@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -32,20 +33,25 @@ func TestAClaudeRunStartsOnlyWhereItsDirectoryLiesInTheHome(t *testing.T) {
 			home := c.box.Home()
 			dir, stream := executor.PathsFor(c.box).ClaudeConfigDir(), executor.PathsFor(c.box).Stream()
 			row := linkedEntry{entry: ".claude", file: "CLAUDE.md", own: "Mine.\n"}
-			for name, tc := range map[string]struct {
+			// THE CASE THAT STARTS A RUN IS LAST: the cases share the box, and a run's
+			// script still clears up behind the exit code that ends it.
+			for _, tc := range []struct {
+				name   string
 				to     linkPlace
 				gone   bool // nothing stands where the link leads
 				linked bool // a file of the directory is itself a link
 				says   string
 			}{
-				"linked out": {to: linkPlace{c.dotfiles(t, false), false}, says: " leads out of the box's home"},
-				"linked out, a link in it": {to: linkPlace{c.dotfiles(t, false), false}, linked: true,
+				{name: "linked out", to: linkPlace{c.dotfiles(t, false), false}, says: " leads out of the box's home"},
+				{name: "linked out, a link in it", to: linkPlace{c.dotfiles(t, false), false}, linked: true,
 					says: " leads out of the box's home"},
-				"a link out to nothing":   {to: linkPlace{c.dotfiles(t, false), false}, gone: true, says: " is a link the box cannot follow"},
-				"a link in it to nothing": {to: linkPlace{c.dotfiles(t, true), true}, gone: true, says: " is a link the box cannot follow"},
-				"an absolute link in it":  {to: linkPlace{c.dotfiles(t, true), false}},
+				{name: "a link out to nothing", to: linkPlace{c.dotfiles(t, false), false}, gone: true,
+					says: " is a link the box cannot follow"},
+				{name: "a link in it to nothing", to: linkPlace{c.dotfiles(t, true), true}, gone: true,
+					says: " is a link the box cannot follow"},
+				{name: "an absolute link in it", to: linkPlace{c.dotfiles(t, true), false}},
 			} {
-				t.Run(name, func(t *testing.T) {
+				t.Run(tc.name, func(t *testing.T) {
 					target := c.link(t, []linkedEntry{row}, tc.to.all)[0].target
 					plantFile(t, filepath.Join(target, "settings.json"), "{\"theme\": \"dark\"}\n")
 					if tc.gone {
@@ -90,7 +96,7 @@ func TestAClaudeRunStartsOnlyWhereItsDirectoryLiesInTheHome(t *testing.T) {
 						}
 						for _, at := range dirs {
 							if now := standsUnder(t, at, at != home); !maps.Equal(now, stood[at]) {
-								t.Errorf("%s, refused, changed %s:\n%.2000q\nwant\n%.2000q", step.name, at, now, stood[at])
+								t.Errorf("%s, refused, changed %s: %.2000s", step.name, at, changedBelow(stood[at], now))
 							}
 						}
 					}
@@ -133,4 +139,21 @@ func standsUnder(t *testing.T, dir string, times bool) map[string]string {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// changedBelow names each path that [standsUnder] reads differently in now than
+// in before, with both.
+func changedBelow(before, now map[string]string) string {
+	var out strings.Builder
+	for at, was := range before {
+		if is, ok := now[at]; !ok || is != was {
+			fmt.Fprintf(&out, "%s was %.200q, is %.200q; ", at, was, is)
+		}
+	}
+	for at, is := range now {
+		if _, ok := before[at]; !ok {
+			fmt.Fprintf(&out, "%s is new, %.200q; ", at, is)
+		}
+	}
+	return out.String()
 }
