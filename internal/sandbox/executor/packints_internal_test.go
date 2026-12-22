@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"errors"
 	"maps"
 	"os"
 	"os/exec"
@@ -40,6 +41,8 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"an Antigravity run's transcript start": agyTranscriptStart(p), "a Stop hook's and a turn's beat's end": holdStops(p),
 		"a listing of sub-agents' records": spawnedListCommand("/home/user/s/", []string{"'agent-a1.jsonl'"}),
 		"a first take's files":             firstTakeCommand("/home/user/r", "/home/user/d"), "a first take's times": firstTakeEach,
+		"a store's sizes":       storeSizesCommand("/home/user/s.sqlite"),
+		"a store put in place":  placeStoreCommand("/home/user/s.sqlite.restoring", "/home/user/s.sqlite", "1 3221225472"),
 		"a held copy set aside": setAsideScript(p.KimiHomeMCPConfig(), p.KimiMCPConfig())}
 	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", AlwaysLoaded: true}, "github": {Name: "github"}}
 	// The release a saver that judges its record's saves on; the others read none.
@@ -77,7 +80,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"codexguard.go": true, "copilot.go": true, "copilotrepo.go": true, "end.go": true,
 		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true, "homehold.go": true, "hookhold.go": true,
 		"hermesrepo.go": true, "kimi.go": true,
-		"kimicarry.go": true, "memoryalso.go": true, "muse.go": true, "museheldopen.go": true, "musetrim.go": true, "opencode.go": true, "opencodeended.go": true,
+		"kimicarry.go": true, "memoryalso.go": true, "memorystores.go": true, "muse.go": true, "museheldopen.go": true, "musetrim.go": true, "opencode.go": true, "opencodeended.go": true,
 		"pi.go": true, "planshed.go": true, "qwenrecall.go": true, "qwenusage.go": true, "spawned.go": true, "threadscount.go": true, "trim.go": true,
 		"trimwhole.go": true}
 	files, err := os.ReadDir(".")
@@ -197,5 +200,25 @@ func TestAPackBesideAWorkingHarnessSumsNoSizePastItsBound(t *testing.T) {
 			t.Errorf("a byte, then %s bytes: refused as past the bound %v, want %v (%q, %s)", tc.size, refused,
 				tc.past, said, errText)
 		}
+	}
+}
+
+// A STORE PAST 2³¹ BYTES IS MEASURED AS IT IS, in every shell a box may run: a
+// store's log can grow so far before its take bounds it. Mutation: add the size
+// up in the shell, and a 32-bit one wraps it.
+func TestAStorePast31BitsIsMeasuredAsItIs(t *testing.T) {
+	t.Parallel()
+	at := filepath.Join(t.TempDir(), "state.sqlite")
+	const size = 3 << 30
+	f, err := os.Create(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = errors.Join(f.Truncate(size), f.Close()); err != nil { // a hole, which takes no disk
+		t.Fatal(err)
+	}
+	out, errText, code := codexShell(t, t.TempDir(), storeSizesCommand(at))
+	if got, want := strings.Fields(out), []string{strconv.Itoa(size), "0", "0"}; code != 0 || !slices.Equal(got, want) {
+		t.Errorf("the box says %v (%d, %s), want %v", got, code, errText, want)
 	}
 }

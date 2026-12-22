@@ -226,13 +226,20 @@ func setBoxStoreAside(ctx context.Context, box sandbox.Sandbox, aside *storeAsid
 // rollback journal's, 0 for one it has not.
 type storeBytes struct{ store, log, journal int64 }
 
+// storeSizesCommand prints the size of the store at, its log's and its
+// journal's, a line each: 0 for one missing, a word for one no regular file.
+// THE SHELL ONLY PRINTS THEM, so one past 2³¹ holds in a 32-bit shell.
+func storeSizesCommand(at string) string {
+	q := shellword.Quote
+	return `for f in ` + q(at) + ` ` + q(at+storeLogSuffix) + ` ` + q(at+storeJournalSuffix) +
+		`; do if [ -L "$f" ]; then echo link; elif [ -f "$f" ]; then wc -c < "$f" || exit 1; ` +
+		`elif [ -e "$f" ]; then echo other; else echo 0; fi; done`
+}
+
 // storeSizes measures the store at in box; one that is no regular file, or a
 // link beside it, is refused.
 func storeSizes(ctx context.Context, box sandbox.Sandbox, at string) (storeBytes, error) {
-	q := shellword.Quote
-	res, err := box.Exec(ctx, `for f in `+q(at)+` `+q(at+storeLogSuffix)+` `+q(at+storeJournalSuffix)+
-		`; do if [ -L "$f" ]; then echo link; elif [ -f "$f" ]; then wc -c < "$f" || exit 1; `+
-		`elif [ -e "$f" ]; then echo other; else echo 0; fi; done`, sandbox.ExecOptions{})
+	res, err := box.Exec(ctx, storeSizesCommand(at), sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
@@ -318,12 +325,25 @@ func (k *keptStore) open(ctx context.Context) (io.ReadCloser, error) {
 	}{endingRead{r: zr, ended: ctx.Err}, f}, nil
 }
 
+// placeStoreCommand moves the store at coming to at, clearing what an older one
+// left beside it, where cksum answers sum, its checksum and size compared as
+// words.
+func placeStoreCommand(coming, at, sum string) string {
+	q := shellword.Quote
+	sides := ""
+	for _, side := range storeSides {
+		sides += " " + q(at+side)
+	}
+	return `[ ! -d ` + q(at) + ` ] || exit 1; set -- $(cksum < ` + q(coming) + `); [ "$1 $2" = ` + q(sum) +
+		` ] || { echo "the box holds other bytes than it was sent" >&2; exit 1; }; rm -f --` + sides +
+		` && mv -f -- ` + q(coming) + ` ` + q(at)
+}
+
 // restoreStore streams f's store into box at the path at: beside it first,
 // then checked there against what was streamed, and moved into place with
 // whatever an earlier job's store left beside it removed, so the box never
 // holds half a store or one under another's log.
 func restoreStore(ctx context.Context, box sandbox.Sandbox, f sandbox.HarnessMemoryFile, at string) error {
-	q := shellword.Quote
 	coming := at + ".restoring"
 	err := func() error {
 		body, err := f.Store.Open(ctx)
@@ -341,16 +361,10 @@ func restoreStore(ctx context.Context, box sandbox.Sandbox, f sandbox.HarnessMem
 		case sent.n != f.Store.Size:
 			return fmt.Errorf("%d bytes of it were read, where it is %d", sent.n, f.Store.Size)
 		}
-		sides := ""
-		for _, side := range storeSides {
-			sides += " " + q(at+side)
-		}
-		return execOK(ctx, box, `[ ! -d `+q(at)+` ] || exit 1; set -- $(cksum < `+q(coming)+`); [ "$1 $2" = `+
-			q(sent.String())+` ] || { echo "the box holds other bytes than it was sent" >&2; exit 1; }; rm -f --`+
-			sides+` && mv -f -- `+q(coming)+` `+q(at), "putting the seat's store in place")
+		return execOK(ctx, box, placeStoreCommand(coming, at, sent.String()), "putting the seat's store in place")
 	}()
 	if err != nil {
-		_ = execOK(ctx, box, "rm -f -- "+q(coming), "removing a store half restored")
+		_ = execOK(ctx, box, "rm -f -- "+shellword.Quote(coming), "removing a store half restored")
 		return fmt.Errorf("executor: restoring the seat's store %q: %w", f.Path, err)
 	}
 	return nil
