@@ -149,7 +149,7 @@ func (h *launchHost) judge(name string, asker gitlet.Principal, ceiling string) 
 func (h *launchHost) Read(_ context.Context, q gitlet.ReadQuery) (gitlet.ReadAnswer, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if q.Kind != gitlet.ReadRepo {
+	if q.Kind != gitlet.ReadRepo && q.Kind != gitlet.ReadRefs {
 		return gitlet.ReadAnswer{}, fmt.Errorf("%w: a launch read kind %s", gitlet.ErrInvalid, q.Kind)
 	}
 	repo, err := h.judge(q.Repo, q.Asker, q.CeilingSeat)

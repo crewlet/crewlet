@@ -2,7 +2,6 @@ package executor_test
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -46,7 +45,7 @@ printf '%s\n' '{"type":"result","exitCode":0}'
 // repository of its name under gitlet, the base its git dials.
 type mirrorRig struct {
 	t      *testing.T
-	git    string
+	client *gittest.Client
 	gitlet string
 	runner *executor.Runner
 	box    sandbox.Sandbox
@@ -54,9 +53,11 @@ type mirrorRig struct {
 
 func newMirrorRig(t *testing.T) *mirrorRig {
 	t.Helper()
-	r := &mirrorRig{t: t, git: gittest.Require(t), gitlet: "file://" + t.TempDir()}
+	git := gittest.Require(t)
+	r := &mirrorRig{t: t, gitlet: "file://" + t.TempDir()}
 	r.runner, r.box = standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotMirrorStandIn,
-		"git": "#!/bin/sh\nexec '" + r.git + "' \"$@\"\n"})
+		"git": "#!/bin/sh\nexec '" + git + "' \"$@\"\n"})
+	r.client = gittest.NewClientWith(t, git).Env("HOME="+r.box.Home(), "GIT_CONFIG_GLOBAL="+r.box.Home()+"/.gitconfig")
 	withBoxNode(t, r.box)
 	plantFile(t, r.box.Home()+"/.gitconfig", "[user]\n\tname = Box Person\n\temail = box@example.com\n")
 	for _, name := range []string{"app", "lib"} {
@@ -74,17 +75,10 @@ func newMirrorRig(t *testing.T) *mirrorRig {
 func (r *mirrorRig) url(name string) string      { return r.gitlet + "/" + name + ".git" }
 func (r *mirrorRig) checkout(name string) string { return r.box.Home() + "/workspace/" + name }
 
-// run runs git in dir under the box's home.
+// run runs git in dir as the box's home configures it.
 func (r *mirrorRig) run(dir string, args ...string) string {
 	r.t.Helper()
-	cmd := exec.Command(r.git, args...) //nolint:gosec // the suite's own git
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "HOME="+r.box.Home(), "GIT_CONFIG_NOSYSTEM=1")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		r.t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-	return string(out)
+	return r.client.Run(r.t, dir, args...)
 }
 
 // request is a run with app mirrored.
@@ -272,7 +266,7 @@ func TestACopilotRunIsHandedNoMirrorItCannotProve(t *testing.T) {
 			req.Env["COPILOT_PROVIDER_BASE_URL"] = "https://models.example.com/v1"
 		}},
 		"the person's settings turn memory off": {plant: func(r *mirrorRig) {
-			plantFile(r.t, r.box.Home()+"/answer.settings", `{"memory":false}`)
+			plantFile(r.t, r.box.Home()+"/answer.settings", `{"memory":false}`+"\n")
 			plantFile(r.t, executor.PathsFor(r.box).CopilotSettings(), `{"memory":false}`)
 		}},
 	} {

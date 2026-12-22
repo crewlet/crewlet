@@ -780,7 +780,7 @@ func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T)
 		{"outside the company", "that the memory leaves the company"},
 		{`as a "user" preference`, "the one scope a run is offered, by its name in the tool"},
 		{`"repository", offered only to a run started inside a checkout of a github.com repository or one mirrored there`, "where the other scope is offered"},
-		{"kept for everyone who can read that repository", "who a repository fact reaches"},
+		{"kept for everyone who can read that GitHub repository", "who a repository fact reaches"},
 		{"GitHub account a Copilot run signs in as", "whose a preference is"},
 		{"shared with other seats", "that seats signed in as one account share it"},
 		{"every seat and person on that account recalls it", "who recalls a preference"},
