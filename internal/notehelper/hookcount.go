@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/boxhome"
 )
 
 // WHAT A RESTING RUN HAS LEFT UNDER ITS CAP: a Stop hook that asks reports it
@@ -136,28 +138,44 @@ func agyFired(path string) error {
 // held by its harness alone, and no steps left are reported.
 var errCountUnknown = errors.New("the run's record does not say what its turn cap counts")
 
-// grokStepPrefix and grokUsagePrefix open the Grok Build daemon log lines the
-// run's turn cap counts, one as each agent's step starts its request, and one
-// as each request is answered: internal/sandbox/executor's, by its
-// grokCapLines, where 2.0.15's wording is pinned.
+// The words of the Grok Build daemon log lines a run's count reads, 2.0.15's as
+// internal/sandbox/executor pins them: an agent's step starting its request,
+// what the turn cap counts; a request answered; a conversation's turn starting;
+// and those around the directory a log's Grok started in.
 const (
 	grokStepPrefix  = "@anysphere/agent: Running step "
 	grokUsagePrefix = "xai-grok-agent-host usage "
+	grokTurnPrefix  = "@anysphere/agent-host:turn-routing: Selected Agent Host turn runtime "
+	grokServingOpen = "[mcp "
+	grokServingAt   = "] serving "
+	grokServingEnd  = "; its MCP servers start at their first use"
 )
 
 // grokDaemonCount is a Grok Build run's agents' steps off its daemon logs, by
 // internal/sandbox/executor's storeRequests: each log in logs read from its
 // size at the launch (start, `<size> <name>` a line), whole where it was not
-// listed; answered requests and no step is [errCountUnknown].
+// listed; answered requests and no step is [errCountUnknown]. Where logs lies
+// out of the box's home it holds others' too, and homes, the box's, tell the
+// run's ([grokDaemonCount.charged]); it is empty for a directory in the home.
 type grokDaemonCount struct {
 	start, logs    string
+	homes          boxhome.Homes
+	session        []byte // as a line names the run's conversation
 	from           map[string]int64
 	tails          map[string]*recordTail
 	steps, answers int
 }
 
-func newGrokDaemonCount(start, logs string) *grokDaemonCount {
-	return &grokDaemonCount{start: start, logs: logs, tails: map[string]*recordTail{}}
+func newGrokDaemonCount(start, logs, home, session string) *grokDaemonCount {
+	g := &grokDaemonCount{start: start, logs: logs, session: []byte(`"conversationId":"` + session + `"`),
+		tails: map[string]*recordTail{}}
+	if !inHome(home, logs) {
+		g.homes = append(g.homes, filepath.Clean(home))
+		if real, err := filepath.EvalSymlinks(home); err == nil {
+			g.homes = append(g.homes, real)
+		}
+	}
+	return g
 }
 
 // count is [hookLeft]'s count: an error where the launch measured no logs, as
@@ -175,13 +193,21 @@ func (g *grokDaemonCount) count() (int, error) {
 		return 0, err
 	}
 	for _, log := range logs {
-		t, ok := g.tails[log]
-		if !ok {
-			t = &recordTail{path: log, off: g.from[filepath.Base(log)]}
-			g.tails[log] = t
-		}
 		// A LOG GONE since the glob is passed over, as the run's count passes over
 		// one it cannot read.
+		t, ok := g.tails[log]
+		if !ok {
+			from := g.from[filepath.Base(log)]
+			charged, err := g.charged(log, from)
+			if err != nil && !os.IsNotExist(err) {
+				return 0, err
+			}
+			if !charged {
+				continue
+			}
+			t = &recordTail{path: log, off: from}
+			g.tails[log] = t
+		}
 		if err = t.read(func(line []byte) {
 			switch {
 			case bytes.HasPrefix(line, []byte(grokStepPrefix)):
@@ -197,6 +223,51 @@ func (g *grokDaemonCount) count() (int, error) {
 		return 0, errCountUnknown
 	}
 	return g.steps, nil
+}
+
+// charged is whether the daemon log at path, of size from at the launch, is the
+// run's to count, by internal/sandbox/executor's grokCharged: every one in the
+// home; else one of its session's, or whose Grok started in the home, by the
+// lines to its first answered request. Another box's is not, nor one that gained
+// nothing or shows no request yet; one that says neither is [errCountUnknown].
+func (g *grokDaemonCount) charged(path string, from int64) (bool, error) {
+	if len(g.homes) == 0 {
+		return true, nil
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Size() == from {
+		return false, err
+	}
+	var own, asked, answered, unread bool
+	var dir string
+	err = (&recordTail{path: path}).read(func(line []byte) {
+		if answered {
+			return
+		}
+		answered = bytes.HasPrefix(line, []byte(grokUsagePrefix))
+		turn := answered || bytes.HasPrefix(line, []byte(grokTurnPrefix))
+		asked = asked || turn || bytes.HasPrefix(line, []byte(grokStepPrefix))
+		own = own || turn && bytes.Contains(line, g.session)
+		_, rest, serving := strings.Cut(string(line), grokServingAt)
+		if !serving || !bytes.HasPrefix(line, []byte(grokServingOpen)) {
+			return
+		}
+		at, whole := strings.CutSuffix(rest, grokServingEnd+"\n")
+		unread = unread || !whole || dir != "" && dir != at
+		dir = at
+	})
+	if err != nil || own {
+		return own, err
+	}
+	if unread {
+		dir = ""
+	}
+	switch whose := g.homes.Of(dir); {
+	case whose == boxhome.Unsaid && asked:
+		return false, errCountUnknown
+	default:
+		return whose == boxhome.Own, nil
+	}
 }
 
 // readDaemonStart is each log's size at the launch, by name.

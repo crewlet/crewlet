@@ -901,12 +901,12 @@ func TestAConfigIsTheBoxsOwnOnlyWhereItLiesInItsHome(t *testing.T) {
 		"/plain/in.json": true, "/out/config.json": false, "/out/absent.json": false, "/plain/out.json": false,
 		"/nowhere/config.json": false} {
 		for _, spelled := range []string{home, root + "/spelled"} {
-			if got := (&launchTrusts{Home: spelled}).inHome(spelled + file); got != want {
+			if got := inHome(spelled, spelled+file); got != want {
 				t.Errorf("%s is in the home %s: %t, want %t", file, spelled, got, want)
 			}
 		}
 	}
-	if (&launchTrusts{Home: root + "/gone"}).inHome(home + "/plain/config.json") {
+	if inHome(root+"/gone", home+"/plain/config.json") {
 		t.Error("a file is taken for the box's though its home cannot be read")
 	}
 }
