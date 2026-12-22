@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -216,4 +217,51 @@ func TestAJobWithNoScriptToAskKeepsItsHold(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "names no script to end") {
 		t.Errorf("the job read as ended (%v), want it said that no script could be asked", err)
 	}
+}
+
+// A PUT-BACK DECIDES ON ONE READING OF THE FILE, through its link, whether the
+// hold is shared or a copy of the run's own (a directory that takes no new
+// file): what the person writes once it was read as unchanged stays, and
+// nothing is held of it.
+//
+// Mutations, each red: write the file back whatever it holds; read it again
+// before writing.
+func TestAPutBackDecidesOnOneReadingOfTheFile(t *testing.T) {
+	t.Parallel()
+	od := prereqtest.OnPath(t, "od", "the case's od runs it", "install coreutils")
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		for how, dir := range map[string]os.FileMode{"held shared": 0o700, "held as a copy of its own": 0o500} {
+			t.Run(how, func(t *testing.T) {
+				t.Parallel()
+				const person, later = `{"theme":"dark"}`, `{"theme":"later"}`
+				s := newSharedBoxes(t, 1, person)
+				if err := os.Chmod(filepath.Dir(s.target), dir); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(filepath.Dir(s.target), 0o700) })
+				s.hold(0)
+				p, bin := s.paths[0], t.TempDir()
+				live := p.CopilotSettings()
+				putAt(t, bin+"/od", "#!/bin/sh\n"+shellword.Quote(od)+` "$@" || exit; for a; do :; done; if [ "$a" -ef `+
+					shellword.Quote(live)+` ]; then echo read >> `+shellword.Quote(bin+"/calls-od")+`; printf %s `+
+					shellword.Quote(later)+` > `+shellword.Quote(s.target)+"; fi\n")
+				if err := os.Chmod(bin+"/od", 0o700); err != nil { //nolint:gosec // a program
+					t.Fatal(err)
+				}
+				code, _, said := saidUnder(t, argv, bin, putBackHome(live, p.CopilotHeldSettings(), p.Box, sandbox.HomeLeftSettings))
+				if code != 0 || said != "" {
+					t.Errorf("the put-back exited %d saying %q, want it quiet", code, said)
+				}
+				if got := readAt(bin + "/calls-od"); got != "read\n" {
+					t.Errorf("the put-back read the file %q, want once", got)
+				}
+				if got := readAt(s.target); got != later {
+					t.Errorf("the file holds %q, want what was written once it was read: %q", got, later)
+				}
+				if left, _ := filepath.Glob(p.CopilotHeldSettings() + "*"); len(left) != 0 || len(sharedLeft(t, s.target)) != 0 {
+					t.Errorf("still held after the put-back: %q", left)
+				}
+			})
+		}
+	})
 }

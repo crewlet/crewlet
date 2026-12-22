@@ -60,10 +60,11 @@ func (h checkoutHome) gateFile() string { return h.state + "/gate.json" }
 func (h checkoutHome) holdsHome() bool { return len(h.agents) > 0 || h.agentsFrom != "" }
 
 // homeHoldable refuses a launch whose script would hold a home instruction
-// file ([checkoutHome.holdHome]) it could never put back, before it starts,
-// nothing of that file held ([sandbox.HomeFiles.Writable]): held, its put-back
-// would fail every later launch's clear in the home, whichever harness ran.
-// Nothing is refused where the box's release holds no home file.
+// file ([checkoutHome.holdHome]) no run could, before it starts, nothing of it
+// held ([sandbox.HomeFiles.Holdable]). One closed to writes is no reason: a run
+// that adds nothing to it leaves it as it is ([heldBack]), and one that would
+// says so itself ([checkoutHome.compose]). Nothing is refused where the box's
+// release holds no home file.
 func (r *Runner) homeHoldable(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths) error {
 	c, ok := r.harness.(checkoutHolder)
 	if !ok {
@@ -74,7 +75,7 @@ func (r *Runner) homeHoldable(ctx context.Context, box sandbox.Sandbox, req sand
 	if err != nil || live == "" {
 		return err
 	}
-	refused := sandbox.HomeWritable(ctx, box, live)
+	refused := sandbox.HomeHoldable(ctx, box, live)
 	if refused == nil {
 		return nil
 	}
@@ -431,11 +432,14 @@ func (h checkoutHome) prepare() string {
 // and holding the home's own afresh ([checkoutHome.gate]).
 func (h checkoutHome) holdHome(line func(string, ...any)) {
 	q := shellword.Quote
-	line(`%s || exit 1`, h.putBack())
+	line(`crkp=; %s || exit 1`, h.putBack())
+	// ONE A RUN LEFT CHANGED AND CLOSED IS STILL HELD ([heldKeeps]), so it stays
+	// the file of the home this run holds, whichever would be chosen now: the
+	// copy held is that file's.
 	if h.agentsFrom != "" {
 		// NO CANDIDATE where the setting names no file: the harness reads no
 		// home file, so none is held or written.
-		line(`ra= rf=; while IFS= read -r rc; do [ -n "$rf" ] || rf=$rc; if [ -e "$rc" ]; then ra=$rc; break; fi; done < %s; [ -n "$ra" ] || ra=$rf`,
+		line(`if [ -n "$crkp" ]; then ra=$rhl; else ra= rf=; while IFS= read -r rc; do [ -n "$rf" ] || rf=$rc; if [ -e "$rc" ]; then ra=$rc; break; fi; done < %s; [ -n "$ra" ] || ra=$rf; fi`,
 			q(h.agentsFrom))
 		line(`[ -z "$ra" ] || printf '%%s\n' "$ra" > "$rha%s" || exit 1`, heldLive)
 	} else if len(h.agents) > 1 {
@@ -445,7 +449,7 @@ func (h checkoutHome) holdHome(line func(string, ...any)) {
 		for i, a := range h.agents {
 			words[i] = q(a)
 		}
-		line(`for rc in %s; do if [ -e "$rc" ]; then ra=$rc; break; fi; done; [ -n "$ra" ] || ra=%s`,
+		line(`if [ -n "$crkp" ]; then ra=$rhl; else for rc in %s; do if [ -e "$rc" ]; then ra=$rc; break; fi; done; [ -n "$ra" ] || ra=%s; fi`,
 			strings.Join(words, " "), q(h.agents[0]))
 		line(`printf '%%s\n' "$ra" > "$rha%s" || exit 1`, heldLive)
 	}
@@ -463,8 +467,10 @@ func (h checkoutHome) holdHome(line func(string, ...any)) {
 // [checkoutHome.prepare] held and the launch wrote: the run's own (where h has
 // a file of them), the home's own, then the sections, through a link as the
 // home keeps it, its directory made where there is none ([heldMade]); left
-// untouched where the run adds nothing or the harness reads no home file. A
-// Copilot run composes again for each launch attempt (copilotAttempts).
+// untouched where the run adds nothing or the harness reads no home file. One
+// closed to writes fails the run before its harness, naming the file and the
+// way out. A Copilot run composes again for each launch attempt
+// (copilotAttempts).
 func (h checkoutHome) compose() string {
 	if !h.holdsHome() {
 		return ""
@@ -480,7 +486,10 @@ func (h checkoutHome) compose() string {
 		text = `{ rs=; for rf in ` + o + ` ` + home + ` "$rq"; do if [ -s "$rf" ]; then printf "$rs"; cat "$rf"; rs='\n\n'; fi; done; }`
 	}
 	return fmt.Sprintf(`if %s && [ -n "$ra" ]; then %s > "$rq.all" && `+
-		`{ rmd=$(dirname "$ra"); rmt=; while [ ! -e "$rmd" ]; do rmt=$rmd; rmd=$(dirname "$rmd"); done; `+
+		`{ rmd=$(dirname "$ra"); rmt=; while [ ! -e "$rmd" ]; do rmt=$rmd; rmd=$(dirname "$rmd"); done; rmw=; `+
+		`if [ -e "$ra" ]; then [ -w "$ra" ] || rmw="it is read-only: make it writable (chmod u+w), or point a link at a writable copy"; `+
+		`elif [ ! -w "$rmd" ]; then rmw="its directory $rmd cannot be written by the box's user: make the directory writable"; fi; `+
+		`[ -z "$rmw" ] || { echo "crewlet: the run was not started: its instructions could not be added to the box home's $ra: $rmw" >&2; exit 1; }; `+
 		`[ -z "$rmt" ] || { printf '%%s\n' "$rmt" > "$rha%s" && mkdir -p "$(dirname "$ra")"; }; } && `+
 		`cat "$rq.all" > "$ra" && rm -f "$rq.all" || exit 1; fi`+"\n", has, text, heldMade)
 }
@@ -553,7 +562,8 @@ func (h checkoutHome) skipped() string { return h.state + "/skipped" }
 
 // putBack is the shell putting the home's own instruction file back
 // ([putBackHome]): of several candidates, the one the run held, named at
-// held+[heldLive], which goes last, so it runs any number of times. One
+// held+[heldLive], which goes last, so it runs any number of times, and stays
+// while the person's own is still held ([heldKeeps]). One
 // candidate is the only file the run can hold, so nothing names it.
 func (h checkoutHome) putBack() string {
 	if !h.holdsHome() {
@@ -561,7 +571,8 @@ func (h checkoutHome) putBack() string {
 	}
 	if len(h.agents) == 1 {
 		live := shellword.Quote(h.agents[0])
-		return "{ " + putBackHomeAt(live, h.held, h.box, sandbox.HomeLeftInstructions) + " && " + h.removeMade(live) + "; }"
+		return "{ " + putBackHomeAt(live, h.held, h.box, sandbox.HomeLeftInstructions) + ` && { [ -n "$crkp" ] || { ` +
+			h.removeMade(live) + "; }; }; }"
 	}
 	q := shellword.Quote
 	at := q(h.held + heldLive)
@@ -571,7 +582,7 @@ func (h checkoutHome) putBack() string {
 	lost := homeLost(strings.Join([]string{at, q(h.held), q(h.held + heldNone), q(h.held + heldLink),
 		q(h.held + heldMade), q(h.held + heldTarget), q(h.held + heldToken)}, " "),
 		sandbox.HomeLeftInstructions, at)
-	return fmt.Sprintf(`{ if %[4]s; then %[5]s; elif [ -f %[1]s ]; then rhl=$(cat %[1]s) && if %[6]s; then %[2]s && %[3]s && rm -f %[1]s; `+
+	return fmt.Sprintf(`{ if %[4]s; then %[5]s; elif [ -f %[1]s ]; then rhl=$(cat %[1]s) && if %[6]s; then %[2]s && { [ -n "$crkp" ] || { %[3]s && rm -f %[1]s; }; }; `+
 		`else %[5]s; fi; fi; }`, at, putBackHomeAt(`"$rhl"`, h.held, h.box, sandbox.HomeLeftInstructions), h.removeMade(`"$rhl"`),
 		lostFile(at), lost, h.candidate(`"$rhl"`))
 }
