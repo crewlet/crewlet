@@ -606,8 +606,8 @@ func (l *logbook) ApplyHarnessTurn(_ context.Context, c executordomain.Call,
 }
 
 func (l *logbook) RemoveHarnessFile(_ context.Context, c executordomain.Call,
-	handle, harness, path string) (executordomain.HarnessResult, error) {
-	return l.harnessWrote(fmt.Sprintf("remove_harness_file:%s:%s:%s", handle, harness, path), c), nil
+	handle, harness, path, with string) (executordomain.HarnessResult, error) {
+	return l.harnessWrote(fmt.Sprintf("remove_harness_file:%s:%s:%s:%s", handle, harness, path, with), c), nil
 }
 
 func (l *logbook) RemoveHarnessEntry(_ context.Context, c executordomain.Call,
@@ -1018,8 +1018,8 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		t.Errorf("a harness write on a node with no object store crossed as %v", err)
 	}
 	for name, write := range map[string]func() (executordomain.HarnessResult, error){
-		"remove_harness_file:swe:claude-code:memory/b.md": func() (executordomain.HarnessResult, error) {
-			return writes.RemoveHarnessFile(ctx, call, "swe", "claude-code", "memory/b.md")
+		"remove_harness_file:swe:claude-code:memory/b.md:memory/of-b": func() (executordomain.HarnessResult, error) {
+			return writes.RemoveHarnessFile(ctx, call, "swe", "claude-code", "memory/b.md", "memory/of-b")
 		},
 		"remove_harness_entry:swe:claude-code:MEMORY.md:memory/a.md": func() (executordomain.HarnessResult, error) {
 			return writes.RemoveHarnessEntry(ctx, call, "swe", "claude-code", "MEMORY.md", "memory/a.md")

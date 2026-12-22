@@ -47,6 +47,23 @@ type memoryThreads struct {
 		room sandbox.MemoryRoom) (string, error)
 }
 
+// MemoryGoesWith is the directory of harness's memory whose files mean nothing
+// without the file at path, "" for none: each of a thread's own files without the
+// database that names the threads. A PERSON WHO DELETES THE ONE DELETES BOTH: the
+// files left alone, no launch could hand its run the threads
+// ([memoryThreads.ready]), and every take would keep nothing.
+func MemoryGoesWith(harness, path string) string {
+	row, _ := memoryOf(harness)
+	return row.goesWith(path)
+}
+
+func (row memoryStore) goesWith(path string) string {
+	if row.Threads == nil || path != row.Threads.Store {
+		return ""
+	}
+	return row.Threads.Texts
+}
+
 // memoryHanded is what a launch handed its run of a memory's threads, as its
 // record keeps it for the take.
 type memoryHanded struct {

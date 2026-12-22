@@ -310,13 +310,14 @@ func HarnessRemoveOpID(asked time.Time, ask string, by iam.Actor, handle, harnes
 }
 
 // RemoveHarnessFile removes one of a seat's harness files, and every entry of
-// the set's indexes that names it. A file the set does not hold is
-// [ErrNotFound].
+// the set's indexes that names it; and, in the one record, every file of the
+// directory with, "" for none: those that mean nothing without it. A file the
+// set does not hold is [ErrNotFound].
 func (w *Writer) RemoveHarnessFile(ctx context.Context, c Call,
-	handle, harness, path string) (HarnessResult, error) {
+	handle, harness, path, with string) (HarnessResult, error) {
 
 	return w.writeHarness(ctx, c, handle, harness, OpHarnessRemove, nil, "",
-		func(p *harnessPlanner) error { return p.removeFile(path) }, nil)
+		func(p *harnessPlanner) error { return p.removeFile(path, with) }, nil)
 }
 
 // RemoveHarnessEntry removes one entry of a seat's harness file, as the
@@ -1355,10 +1356,11 @@ func (p *harnessPlanner) applyStore(t HarnessTurn, f executorkeep.FileChange) {
 }
 
 // removeFile plans one file's removal, or a skill directory's: every file
-// under it, in the one record ([executorkeep.SkillDir]). A file of a skill
+// under it, in the one record ([executorkeep.SkillDir]), and with a file every
+// file of the directory with, "" for none. A file of a skill
 // alone is refused ([PartOfSkillError]). It meets no pins: a delete never
 // crowds a record, so no index is left as stored ([harnessPlanner.pins]).
-func (p *harnessPlanner) removeFile(path string) error {
+func (p *harnessPlanner) removeFile(path, with string) error {
 	f := p.stored(path)
 	if f == nil {
 		skill := p.storedSkill(path + "/" + executorkeep.SkillFile)
@@ -1379,6 +1381,12 @@ func (p *harnessPlanner) removeFile(path string) error {
 	}
 	p.removes = append(p.removes, path)
 	p.goneMark(path)
+	for _, g := range p.snap.set.Files {
+		if name, in := strings.CutPrefix(g.Path, with+"/"); with != "" && in && !strings.Contains(name, "/") && g.Path != path {
+			p.removes = append(p.removes, g.Path)
+			p.goneMark(g.Path)
+		}
+	}
 	return nil
 }
 

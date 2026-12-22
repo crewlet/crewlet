@@ -365,6 +365,21 @@ func TestTheIDsALaunchRecordedAreCheckedWhereTheyAreReadBack(t *testing.T) {
 	}
 }
 
+// A DATABASE'S DELETE TAKES THE FILES IT NAMES, any other file's its own alone.
+//
+// Mutation, red: name no directory.
+func TestADeletedDatabaseNamesTheFilesThatGoWithIt(t *testing.T) {
+	t.Parallel()
+	for path, want := range map[string]string{codexMemoryDatabase: codexSummariesDir, threadsNote: ""} {
+		if got := threadsRow.goesWith(path); got != want {
+			t.Errorf("with %s goes %q, want %q", path, got, want)
+		}
+	}
+	if got := (memoryStore{}).goesWith(codexMemoryDatabase); got != "" {
+		t.Errorf("a memory of no thread names %q", got)
+	}
+}
+
 // codexThreadsShell runs a run's steps over its memory's threads as its script
 // does, helper the stand-in note helper, answering the threads each asking was
 // for, and what it said.

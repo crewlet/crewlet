@@ -299,7 +299,7 @@ func TestAFileKeptWholeIsHeldToTheCopyItsLaunchRestored(t *testing.T) {
 			for _, s := range c.steps {
 				if s.person {
 					if _, err := k.writer.RemoveHarnessFile(t.Context(), personDelete(path, ""), "ana",
-						"claude-code", path); err != nil {
+						"claude-code", path, ""); err != nil {
 						t.Fatalf("%s, %s: %v", kind, c.name, err)
 					}
 					n.drain()
@@ -412,5 +412,34 @@ func TestAFullSetKeepsItsStoresChangeFirst(t *testing.T) {
 		!slices.Equal(res.LeftOut.Files, []executorkeep.LeftOut{{Path: "memory/a.md", Why: executorkeep.LeftOverSet}}) {
 		t.Errorf("the full set holds the store %s and left out %+v; want its change kept and the note named", f.Digest,
 			res.LeftOut.Files)
+	}
+}
+
+// A FILE'S DELETE TAKES EVERY FILE OF THE DIRECTORY NAMED WITH IT, in the one
+// record, and none beside or below that directory.
+//
+// Mutations, each red: delete the file alone; or by the directory's prefix.
+func TestAFilesDeleteTakesTheDirectoryNamedWithIt(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	kept := []string{"memory/of.md", "memory/of/deep/c.md", "memory/often/d.md"}
+	var files []executorkeep.FileChange
+	for _, p := range append([]string{"memory/names.md", "memory/of/a.md", "memory/of/b.md"}, kept...) {
+		files = append(files, memory(p, nil, some(p)))
+	}
+	applyTurn(t, w, turnOf(newTurnID(), files...))
+	if _, err := w.RemoveHarnessFile(t.Context(), personDelete("memory/names.md", ""), "ana", "claude-code",
+		"memory/names.md", "memory/of"); err != nil {
+		t.Fatal(err)
+	}
+	n.drain()
+	var left []string
+	for _, f := range harnessSet(t, n).Files {
+		left = append(left, f.Path)
+	}
+	if slices.Sort(left); !slices.Equal(left, kept) {
+		t.Errorf("the set holds %q after the delete, want %q", left, kept)
 	}
 }

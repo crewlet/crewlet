@@ -81,7 +81,7 @@ type ExecutorWriter interface {
 	ApplyHarnessTurn(ctx context.Context, c executordomain.Call,
 		t executordomain.HarnessTurn) (executordomain.HarnessResult, error)
 	RemoveHarnessFile(ctx context.Context, c executordomain.Call,
-		handle, harness, path string) (executordomain.HarnessResult, error)
+		handle, harness, path, with string) (executordomain.HarnessResult, error)
 	RemoveHarnessEntry(ctx context.Context, c executordomain.Call,
 		handle, harness, path, key string) (executordomain.HarnessResult, error)
 	NameBoxArchive(ctx context.Context, c executordomain.Call,
@@ -499,12 +499,14 @@ var opExecutorApplyHarnessTurn = define("executor.apply_harness_turn", opIdempot
 		return w.ApplyHarnessTurn(ctx, a.Call, a.Turn)
 	}).byEngine()
 
-// executorHarnessRemoveArgs names a file, or one entry of it where Key is set.
+// executorHarnessRemoveArgs names a file, with the directory whose files go with
+// it, or one entry of it where Key is set.
 type executorHarnessRemoveArgs struct {
 	Call    executordomain.Call
 	Handle  string
 	Harness string
 	Path    string
+	With    string
 	Key     string
 }
 
@@ -514,7 +516,7 @@ var opExecutorRemoveHarnessFile = define("executor.remove_harness_file", opIdemp
 		if err != nil {
 			return executordomain.HarnessResult{}, err
 		}
-		return w.RemoveHarnessFile(ctx, a.Call, a.Handle, a.Harness, a.Path)
+		return w.RemoveHarnessFile(ctx, a.Call, a.Handle, a.Harness, a.Path, a.With)
 	}).byEngine()
 
 var opExecutorRemoveHarnessEntry = define("executor.remove_harness_entry", opIdempotentWrite, executorDomain,
@@ -933,11 +935,12 @@ func (x ExecutorWrites) ApplyHarnessTurn(ctx context.Context, c executordomain.C
 	return x.harness(call(ctx, x.r, opExecutorApplyHarnessTurn, nil, executorHarnessTurnArgs{Call: c, Turn: t}))
 }
 
-// RemoveHarnessFile removes one of a seat's harness files.
+// RemoveHarnessFile removes one of a seat's harness files, and with it every
+// file of the directory with, "" for none.
 func (x ExecutorWrites) RemoveHarnessFile(ctx context.Context, c executordomain.Call,
-	handle, harness, path string) (executordomain.HarnessResult, error) {
+	handle, harness, path, with string) (executordomain.HarnessResult, error) {
 	return x.harness(call(ctx, x.r, opExecutorRemoveHarnessFile, nil,
-		executorHarnessRemoveArgs{Call: c, Handle: handle, Harness: harness, Path: path}))
+		executorHarnessRemoveArgs{Call: c, Handle: handle, Harness: harness, Path: path, With: with}))
 }
 
 // RemoveHarnessEntry removes one entry of a seat's harness file.
