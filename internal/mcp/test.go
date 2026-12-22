@@ -231,17 +231,21 @@ func (w *walk) fail(stage TestStage, took time.Duration, class FailureClass, err
 }
 
 // said is a sentence as a report carries it: the address written with its
-// credentials withheld, as it is or as a server's JSON encoder writes it, and
-// every value of the spec withheld.
+// credentials withheld ([withoutAddress]), and every value of the spec.
 func (w *walk) said(s string) string {
-	if w.spec.URL != "" {
-		s = redact.Withhold(s, redact.URL(w.spec.URL), w.spec.URL)
-	}
-	return withheld(s, w.spec)
+	return withheld(withoutAddress(s, w.spec.URL), w.spec)
+}
+
+// withoutAddress is s, what a server said, with address, where it was asked,
+// written with its credentials withheld, and each of them ([redact.URLSecrets])
+// where it stands alone: a server knows its path and query, seldom its host.
+func withoutAddress(s, address string) string {
+	return redact.Withhold(redact.Withhold(s, redact.URL(address), address), "[withheld]",
+		slices.DeleteFunc(redact.URLSecrets(address), tooShortToWithhold)...)
 }
 
 // minWithheldValue is the shortest configured value looked for in what a server
-// said ([withheld], [headerSecrets]). REASONED: a credential a vendor issues is
+// said ([withheld], [headerSecrets], [withoutAddress]). REASONED: a credential a vendor issues is
 // far longer, and a shorter value (a flag's "true", a port) withheld wherever it
 // appears would garble the sentence around it while protecting nothing.
 const minWithheldValue = 8

@@ -224,6 +224,45 @@ func TestATokenGoesToTheServersOriginAloneAndIsNeverLogged(t *testing.T) {
 	}
 }
 
+// A SERVER THAT QUOTES ITS OWN ADDRESS IS LOGGED AND REPORTED WITHOUT THE KEY IN
+// IT, as the whole address, as the path and query a server knows, and decoded.
+//
+// Mutations, each red: look for the whole address alone, in the log or in the
+// report; log the request's address as it is.
+func TestAnAddressesKeyIsWithheldWhereAServerQuotesItsPath(t *testing.T) {
+	t.Parallel()
+	const key, decoded = "opaque%2Fkey-value-42", "opaque/key-value-42"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, "nothing at "+r.URL.RequestURI()+" or http://"+r.Host+r.URL.RequestURI()+
+			" for the key "+r.URL.Query().Get("api_key"))
+	}))
+	t.Cleanup(srv.Close)
+	spec := httpSpec("keyed", srv.URL+"/mcp?api_key="+key+"&region=eu-central-1")
+	log, rec := recorder()
+	if c, err := connect(t.Context(), spec, log); err == nil {
+		_, _ = c.close(context.Background())
+		t.Fatal("a server that only fails connected")
+	}
+	failed := rec.find("http_error")
+	if len(failed) == 0 {
+		t.Fatal("the failure was not logged")
+	}
+	for _, r := range failed {
+		body, _ := r.Attrs["response_body"].(string)
+		at, _ := r.Attrs["url"].(string)
+		for _, said := range []string{body, at} {
+			if strings.Contains(said, key) || strings.Contains(said, decoded) || !strings.Contains(said, "region=eu-central-1") {
+				t.Errorf("the log says %q, want the key alone withheld", said)
+			}
+		}
+	}
+	said := newWalk(spec).said("nothing at /mcp?api_key=" + key + "&region=eu-central-1 for the key " + decoded)
+	if want := "nothing at /mcp?api_key=[withheld]&region=eu-central-1 for the key [withheld]"; said != want {
+		t.Errorf("the report says %q, want %q", said, want)
+	}
+}
+
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
