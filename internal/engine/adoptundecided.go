@@ -146,7 +146,8 @@ func (s *stateLog) evictedForGood(ctx context.Context, domain statelog.Domain, s
 		return false, err
 	}
 	for _, row := range rows {
-		if row.NodeID == s.nodeID && row.Back && !at.After(row.At) {
+		// The row keeps microseconds, so the same eviction is a little older there.
+		if row.NodeID == s.nodeID && row.Back && (at.Before(row.At) || statelog.SameRecord(at, row.At)) {
 			return false, nil
 		}
 	}
