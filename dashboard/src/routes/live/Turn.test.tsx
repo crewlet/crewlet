@@ -234,7 +234,6 @@ describe("turnFacts", () => {
       durationMs: null,
       span: { from: 0, to: 0, timed: false },
       tokens: 0,
-      auxTokens: 0,
       iterations: 0,
       traceIds: [],
       story: tellStory([]),
@@ -315,13 +314,11 @@ describe("turnFacts", () => {
     expect(f?.note).toBe(undefined);
   });
 
-  // THE AUXILIARY SPEND INSIDE THE TURN IS ITS COST AND NO PHASE'S, so it is
-  // noted beside the figure, and the figure with its note is the turn list's
-  // for the same turn.
-  test("tokens are in and out, and name the auxiliary spend outside them", () => {
+  // THE FIGURE IS THE TURN LIST'S FOR THE SAME TURN: its phases' in and out,
+  // with nothing left out to note beside it.
+  test("tokens are in and out", () => {
     const own = [phaseRecord({ inputTokens: 1_200, outputTokens: 300 })];
     expect(fact(view({ own }), "Tokens")?.value).toBe("1,200 in · 300 out");
-    expect(fact(view({ own, auxTokens: 400 }), "Tokens")?.note).toBe("+400 auxiliary");
     expect(fact(view({ own }), "Tokens")?.note).toBe(undefined);
   });
 
@@ -419,9 +416,8 @@ describe("turnFacts", () => {
 
   test("a turn with no phase record in hand counts nothing, and notes nothing", () => {
     // "0 tokens · 0 tool calls" is a claim the turn did nothing. A turn still
-    // loading has not been shown to have done nothing — and a note hanging
-    // under an absent value would outlive the value it qualifies.
-    const empty = view({ own: [], auxTokens: 400 });
+    // loading has not been shown to have done nothing.
+    const empty = view({ own: [] });
     expect(fact(empty, "Tokens")?.value).toBe("");
     expect(fact(empty, "Tokens")?.note).toBe(undefined);
     expect(fact(empty, "Tool calls")?.value).toBe("");

@@ -4701,12 +4701,11 @@ export interface ChatAnswer {
 }
 
 /** What a seat's running turn did with a message it took instead of a turn
- *  of its own: took it into the work (`joined`), read it there, finding it
- *  asks nothing (`absorbed`), read it and handed it back to wait for a turn of
- *  its own, which answers it (`handed_back`, replacing `joined`), or read it and
- *  was stopped by its sender before answering (`stopped`, replacing
- *  `joined` or `handed_back`). OPEN. */
-export type ChatTakenAs = "joined" | "absorbed" | "handed_back" | "stopped" | (string & {});
+ *  of its own: took it into the work (`joined`), read it and handed it back to
+ *  wait for a turn of its own, which answers it (`handed_back`, replacing
+ *  `joined`), or read it and was stopped by its sender before answering
+ *  (`stopped`, replacing `joined` or `handed_back`). OPEN. */
+export type ChatTakenAs = "joined" | "handed_back" | "stopped" | (string & {});
 
 /** A seat's running turn having taken a message it was reached by, while it
  *  has not answered it. */
@@ -4766,8 +4765,8 @@ export interface ChatMessageView {
   /** Which of them took it into a running turn instead of a turn of its own,
    *  and how, while they have not answered it. */
   taken?: ChatTake[];
-  /** Where a person's message stands with them (one whose running turn
-   *  absorbed it counts as answered); absent on anything that is not a
+  /** Where a person's message stands with them (one it stopped the
+   *  running turn of counts as answered); absent on anything that is not a
    *  person's message. */
   delivery?: ChatDelivery;
 }

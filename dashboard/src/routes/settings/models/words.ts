@@ -176,7 +176,7 @@ export const EVERYTHING = {
 /**
  * The category whose jobs have a fixed deadline, and the quiet note shown when
  * the model chosen is not a fast one. The deadlines are the engine's
- * (llm-backends.md, "Auxiliary work and latency"): a busy seat's wake triage
+ * (llm-backends.md, "Auxiliary work and latency"): a busy seat's intake
  * has 90 seconds. A note, never a block: a slow model is cut off and
  * does less, it does not stall a turn.
  */

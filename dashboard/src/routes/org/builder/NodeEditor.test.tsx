@@ -956,7 +956,7 @@ describe("seat fields", () => {
     expect(reviewer.textContent).toContain("smart");
     expect(reviewer.textContent).toContain("fast");
     expect(
-      screen.getByRole("list", { name: "Chosen: Wake triage model providers" }).textContent,
+      screen.getByRole("list", { name: "Chosen: Intake model providers" }).textContent,
     ).toContain("smart");
     tab("Advanced");
     expect(screen.getByRole("list", { name: "Chosen: Node labels" }).textContent).toContain(
@@ -1904,9 +1904,9 @@ describe("a seat's model pickers offer the fleets, then the models", () => {
     );
     tab("Model");
     await waitFor(() =>
-      expect(chips("Wake triage model providers").textContent).toContain("Fleet · Claude Opus"),
+      expect(chips("Intake model providers").textContent).toContain("Fleet · Claude Opus"),
     );
-    expect(chips("Wake triage model providers").textContent).not.toContain("fleet:");
+    expect(chips("Intake model providers").textContent).not.toContain("fleet:");
     const fact = screen.getByText(/^default: /);
     expect(fact.textContent).toBe("default: Fleet · Claude Opus");
   });
