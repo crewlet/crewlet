@@ -135,6 +135,11 @@ const (
 	// a format of entries holds them in one file (Hermes Agent's).
 	HarnessSetMaxEntries = 2 * HarnessSetMaxFiles
 
+	// HarnessSetMaxRemovals bounds the removed files a set keeps the instant of,
+	// the oldest going first: a whole set removed twice. One without its instant
+	// counts as removed after whatever waits, so past the bound a file stays gone.
+	HarnessSetMaxRemovals = 2 * HarnessSetMaxFiles
+
 	// EntryKeyMaxBytes bounds an entry's key, the format's own name for it
 	// (the file an index line points at, a digest of a line): a SHA-256 in
 	// hex fits, and keys are of [ValidEntryKey]'s alphabet, which JSON writes
@@ -162,6 +167,21 @@ const (
 	// counted ([LeftOuts.More]): sixteen paths at their bound, escaped, keep
 	// the naming under a quarter of a record.
 	LeftOutNamedMax = 16
+
+	// HarnessPendingMax bounds the captures of one seat and harness that wait
+	// for a node to apply them ([LeftPending]), one a job: a day of a seat that
+	// runs some thirty, each writing memory. A turn of several jobs files one for
+	// each.
+	HarnessPendingMax = 32
+
+	// HarnessLeftOutTakes bounds the takes of one set that keep what they left
+	// out, the newest: TWICE THE QUEUE. A full queue dropped at once writes a
+	// row for each, and at the queue's own bound the next take leaving a file
+	// out would push out an end nobody has read. At twice, each stands until as
+	// many takes again have left something out. Both count one seat and harness,
+	// so no other takes the room, and 64 rows at their widest (some 26 KB) leave
+	// a set at its caps inside one read answer (statelog.AnswerBytes).
+	HarnessLeftOutTakes = 2 * HarnessPendingMax
 )
 
 // HarnessSealedMaxBytes is the largest object a harness file is stored as:
@@ -422,17 +442,17 @@ const (
 	// from a base the run itself may have rewritten.
 	LeftUnbased LeftOutReason = "unbased"
 
-	// LeftUnapplied is a file of a capture no node applied: a node applying
-	// the executor log reads below the record of harness files, or the data
-	// node the request reached refused its shape, an older build during a
-	// rolling upgrade. The stored copy stands.
+	// LeftUnapplied is a file of a capture no node applied and none will: the
+	// queue it would have waited in refused it, or there is none; the log refused
+	// it for good; it waited too long and was dropped ([TakeDropped]); or its
+	// seat was removed. The stored copy stands. One a later node may still apply
+	// is [LeftPending].
 	LeftUnapplied LeftOutReason = "unapplied"
 
-	// LeftReadersUnknown is a file of a capture no node applied because which
-	// record version every node applying the executor log reads could not be
-	// read: one had not said, or the fleet's store did not answer. The stored
-	// copy stands.
-	LeftReadersUnknown LeftOutReason = "readers_unknown"
+	// LeftPending is a file of a capture that waits, sealed, for a node that
+	// can apply it: the stored copy stands until one does, and the take's own
+	// row on the log then says what became of it.
+	LeftPending LeftOutReason = "pending"
 
 	// LeftStillRunning is a file a run changed while its harness was still
 	// running when its box was read last (a stop or a cap whose end the job
@@ -528,8 +548,12 @@ const (
 
 	// LeftChangedMeanwhile is a file kept whole, a store or a text file, that
 	// the turn changed or removed and another turn or a person had changed or
-	// deleted since its box was given it: what was applied first stands, a
-	// delete too, and this change is named ([ChangedMeanwhile]).
+	// deleted since its box was given it, while the turn ran or, for a capture
+	// that waited, after: what was applied first stands, a delete too, and this
+	// change is named ([ChangedMeanwhile]). So is a file such a capture lost an
+	// entry of, one it removed whose index line another wrote after its filing,
+	// and a store's second change while its first still waits, whose stored copy
+	// is neither's yet.
 	LeftChangedMeanwhile LeftOutReason = "changed_meanwhile"
 
 	// LeftRemovalHeld is a file the turn removed, or one it took entries out
@@ -568,11 +592,11 @@ var leftOutHolds = map[LeftOutReason]bool{
 	LeftChangedMeanwhile: true,
 
 	// Of these no change of the take lands, a removal included.
-	LeftUnbased:        true,
-	LeftUnapplied:      true,
-	LeftReadersUnknown: true,
-	LeftStillRunning:   true,
-	LeftUntaken:        true, // not read: a file it changed may lie there
+	LeftUnbased:      true,
+	LeftUnapplied:    true,
+	LeftPending:      true,
+	LeftStillRunning: true,
+	LeftUntaken:      true, // not read: a file it changed may lie there
 
 	LeftEvicted:           false, // the writer's own, for the set's room
 	LeftRemovalHeld:       false, // what holding leaves
@@ -611,7 +635,7 @@ func (r LeftOutReason) HoldsRemovals() bool {
 
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
-	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
+	LeftDelivered, LeftUnbased, LeftUnapplied, LeftPending, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
 	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted, LeftOutsideHome,
 	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed,
 	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile, LeftRemovalHeld, LeftStateFile,
@@ -725,10 +749,14 @@ const (
 
 	// TakeUntaken is a take that read nothing ([LeftUntaken]).
 	TakeUntaken TakeState = "untaken"
+
+	// TakeDropped is the end of a take that waited and never will be applied
+	// ([LeftPending]): it changes no file and names each ([LeftUnapplied]).
+	TakeDropped TakeState = "dropped"
 )
 
-// TakeStates are the four.
-var TakeStates = []TakeState{TakeFinal, TakeStillRunning, TakeUnbased, TakeUntaken}
+// TakeStates are the five.
+var TakeStates = []TakeState{TakeFinal, TakeStillRunning, TakeUnbased, TakeUntaken, TakeDropped}
 
 // Valid is whether s is one of this build's states.
 func (s TakeState) Valid() bool { return slices.Contains(TakeStates, s) }

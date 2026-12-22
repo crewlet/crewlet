@@ -185,6 +185,14 @@ type retentionDomain struct {
 	NotReady      *retentionRefusal `json:"not_ready"`
 	WritesRefused *retentionRefusal `json:"writes_refused"`
 
+	// LostRecords is how far each node's rows reach on a log that lost records.
+	LostRecords []struct {
+		NodeID   string `json:"node_id"`
+		Seq      uint64 `json:"seq"`
+		Rows     string `json:"rows"`
+		Furthest bool   `json:"furthest"`
+	} `json:"lost_records"`
+
 	// EvictionsUnreadable says the answering node could not read this
 	// log's evictions, so the node block's EVICTED column is not an answer
 	// for it — see [statelog.DomainReport.EvictionsUnreadable].
@@ -467,6 +475,7 @@ func retentionStatus(environ config.Source, args []string, stdout, stderr io.Wri
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	retentionDomains(w, report, *domain)
 	retentionWatermarks(w, report, *domain)
+	retentionLostTails(w, report, *domain)
 	retentionNodes(w, report)
 	retentionReplica(w, report)
 	if err := w.Flush(); err != nil {
@@ -540,6 +549,52 @@ func retentionWatermarks(w io.Writer, report retentionReport, only string) {
 				d.BlockedBy, stampOrDash(d.BlockedSince))
 		}
 	}
+}
+
+// retentionLostTails prints every log that lost records some node's rows hold, with
+// how far each node's rows reach: which node to re-anchor on is one choice for all of
+// them, since the others adopt its database whole. The node judges it
+// ([statelog.DomainReport.LostRecords]), as it judges the alarm; nothing where there
+// is none.
+func retentionLostTails(w io.Writer, report retentionReport, only string) {
+	headed := false
+	for _, d := range report.Domains {
+		if (only != "" && d.Domain != only) || len(d.LostRecords) == 0 {
+			continue
+		}
+		if !headed {
+			fmt.Fprintln(w, "\nLOGS THAT LOST RECORDS\tENDS AT\tNODE\tROWS REACH\tROWS ARE")
+			headed = true
+		}
+		stream, last := d.Stream, strconv.FormatUint(d.LastSeq, 10)
+		for _, at := range d.LostRecords {
+			said := rowsStandingText(at.Rows)
+			if at.Furthest {
+				said += ", the furthest"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n", stream, last, at.NodeID, at.Seq, said)
+			stream, last = "", ""
+		}
+	}
+	if headed {
+		fmt.Fprintln(w, "Re-anchor all of them on one node. The others replace their whole database with its.")
+	}
+}
+
+// rowsStandingText is a [statelog.RowsStanding] in words, and one this build
+// doesn't know as the node sent it.
+func rowsStandingText(rows string) string {
+	switch statelog.RowsStanding(rows) {
+	case statelog.RowsWithin:
+		return "within the log"
+	case statelog.RowsPastEnd:
+		return "past its end"
+	case statelog.RowsOtherHistory:
+		return "another history"
+	case statelog.RowsOtherStream:
+		return "of the deleted stream"
+	}
+	return rows
 }
 
 // retentionNodes prints the fleet's own rows.
@@ -788,7 +843,8 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 				"evict past the live-lease judgement: a node that still holds a "+
 					"presence lease (one wedged in a way that still renews it), or "+
 					"one whose lease this node cannot read (503 eviction_unjudged); "+
-					"only when you know it is gone")
+					"only when you know it is gone, or on the node itself, to "+
+					"give up its rows")
 		}
 	})
 	if err != nil {

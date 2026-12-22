@@ -49,11 +49,21 @@ const codeBase = "https://read.example.com/box/gitlet"
 var fast = checkrun.Timing{Poll: 20 * time.Millisecond, Stagger: 300 * time.Millisecond,
 	Walk: 5 * time.Millisecond, Backstop: 50 * time.Millisecond, End: 10 * time.Second}
 
-// estate is a data node's code domain as a runner reaches it: its reads and
-// its checks writer, in process.
+// estate is a data node's code domain as a runner and a case reach it: its
+// reads and its checks writer, in process.
 type estate struct{ d *gitlettest.DataNode }
 
+// Read answers a LINEARIZABLE read once the node has reached its log's end as
+// of the call, HOWEVER LONG IT TAKES: served as asked it waits
+// [statelog.ReadBudget] and is then refused `behind`, a healthy node's answer
+// on a loaded machine, and it appends a barrier the node must apply too.
 func (e estate) Read(ctx context.Context, q gitlet.ReadQuery) (gitlet.ReadAnswer, error) {
+	if q.Fresh.Level == statelog.ReadLinearizable {
+		if err := e.d.Level(ctx); err != nil {
+			return gitlet.ReadAnswer{}, err
+		}
+		q.Fresh = gitlettest.Stale
+	}
 	return e.d.Served().Read(ctx, q)
 }
 
@@ -246,8 +256,10 @@ func newFleet(t *testing.T) *fleet {
 		Faults: f.faults})
 	f.d.Declare(t, time.Now().UTC().Add(-time.Hour).Truncate(time.Second),
 		gitlet.Declared{Name: "web", Settings: gitlettest.Settings()})
-	ref, err := f.d.Served().Resolve(t.Context(), gitlet.ResolveQuery{Name: "web",
-		Fresh: statelog.Freshness{Level: statelog.ReadLinearizable}})
+	if err := f.d.Level(t.Context()); err != nil {
+		t.Fatalf("the declared repository applied: %v", err)
+	}
+	ref, err := f.d.Served().Resolve(t.Context(), gitlet.ResolveQuery{Name: "web", Fresh: gitlettest.Stale})
 	if err != nil {
 		t.Fatalf("resolve web: %v", err)
 	}
@@ -351,15 +363,22 @@ func (f *fleet) queueAs(key gitlet.CheckKey, def gitlet.CheckDef, reason gitlet.
 // row is key's attempt as its row stands, false where there is none.
 func (f *fleet) row(key gitlet.CheckKey) (gitlet.CheckRow, bool) {
 	f.t.Helper()
-	a, err := f.d.Served().Read(f.t.Context(), gitlet.ReadQuery{Kind: gitlet.ReadCheckBox, CheckBox: &key,
-		Fresh: statelog.Freshness{Level: statelog.ReadLinearizable}})
+	row, held, _ := f.rowAt(key, gitlettest.Linearizable)
+	return row, held
+}
+
+// rowAt is key's attempt's row read at fresh, false where there is none, and
+// the position of the log it was read at.
+func (f *fleet) rowAt(key gitlet.CheckKey, fresh statelog.Freshness) (gitlet.CheckRow, bool, statelog.Position) {
+	f.t.Helper()
+	a, err := estate{f.d}.Read(f.t.Context(), gitlet.ReadQuery{Kind: gitlet.ReadCheckBox, CheckBox: &key, Fresh: fresh})
 	if err != nil {
 		f.t.Fatalf("read %s attempt %d: %v", key.Name, key.Attempt, err)
 	}
 	if len(a.Checks) != 1 {
-		return gitlet.CheckRow{}, false
+		return gitlet.CheckRow{}, false, a.Position
 	}
-	return a.Checks[0], true
+	return a.Checks[0], true, a.Position
 }
 
 // queuedAt is key's attempt's queuing instant as its row holds it: the
@@ -369,20 +388,21 @@ func (f *fleet) queuedAt(key gitlet.CheckKey) time.Time {
 	return f.await(key, "queued", func(r gitlet.CheckRow) bool { return !r.QueuedAt.IsZero() }).QueuedAt
 }
 
-// await waits until key's row says what ok accepts, failing t past ten
-// seconds with what it last said.
+// await waits until key's row says what ok accepts, reading it again as the
+// node applies each record past the one it was read at: nothing else moves a
+// row. It fails t past ten seconds with what the row last said.
 func (f *fleet) await(key gitlet.CheckKey, what string, ok func(gitlet.CheckRow) bool) gitlet.CheckRow {
 	f.t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	ctx, cancel := context.WithTimeout(f.t.Context(), 10*time.Second)
+	defer cancel()
 	for {
-		row, held := f.row(key)
+		row, held, at := f.rowAt(key, gitlettest.Stale)
 		if held && ok(row) {
 			return row
 		}
-		if time.Now().After(deadline) { //fixedwait:measure a poll's own deadline, whose firing only fails the case
-			f.t.Fatalf("attempt %d of %s never %s: %+v", key.Attempt, key.Name, what, row)
+		if err := f.d.WaitApplied(ctx, at.At(at.Seq+1)); err != nil {
+			f.t.Fatalf("attempt %d of %s never %s: %+v (%v)", key.Attempt, key.Name, what, row, err)
 		}
-		time.Sleep(10 * time.Millisecond) //fixedwait:liveness
 	}
 }
 
@@ -395,10 +415,10 @@ func (f *fleet) ended(key gitlet.CheckKey) gitlet.CheckRow {
 // detail is key's attempt read whole, as a person's `check` read reads it.
 func (f *fleet) detail(key gitlet.CheckKey) gitlet.CheckDetail {
 	f.t.Helper()
-	a, err := f.d.Served().Read(f.t.Context(), gitlet.ReadQuery{Kind: gitlet.ReadCheck, Repo: "web",
+	a, err := estate{f.d}.Read(f.t.Context(), gitlet.ReadQuery{Kind: gitlet.ReadCheck, Repo: "web",
 		Asker:  gitlet.Principal{Kind: gitlet.PrincipalOperator, OperatorID: "op-pat", Seat: gitlettest.FixturePat},
 		Checks: &gitlet.CheckQuery{OID: key.OID, Target: key.Target, Name: key.Name, Attempt: key.Attempt},
-		Fresh:  statelog.Freshness{Level: statelog.ReadLinearizable}})
+		Fresh:  gitlettest.Linearizable})
 	if err != nil || a.Check == nil {
 		f.t.Fatalf("read %s attempt %d whole: (%+v, %v)", key.Name, key.Attempt, a.Check, err)
 	}

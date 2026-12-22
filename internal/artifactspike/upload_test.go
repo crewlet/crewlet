@@ -119,7 +119,7 @@ func newUploadRig(tb testing.TB, backend objstore.Backend) *uploadRig {
 	if err != nil {
 		tb.Fatalf("build the object store: %v", err)
 	}
-	runtimes, err := artifactupload.ReleasesIn(fstest.MapFS{"1.0.0/runtime.js": {Data: []byte("//")}})
+	runtimes, err := artifactupload.ReleasesIn(fstest.MapFS{artifacts.RuntimeContract + "/runtime.js": {Data: []byte("//")}})
 	if err != nil {
 		tb.Fatalf("build the runtime set: %v", err)
 	}

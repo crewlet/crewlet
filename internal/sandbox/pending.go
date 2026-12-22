@@ -1589,7 +1589,8 @@ type PendingRun struct {
 
 	// MemoryAuthors is who the turn read the words of, for its harness
 	// memory's provenance (harnessmemory.go): the authors of every
-	// fenced answer its bridge served and the senders that woke it, as an
+	// fenced answer its bridge served, the senders that woke it and the seat
+	// where a job was handed its earlier sessions ([sessionsRead]), as an
 	// [executorkeep.AuthorLedger] counts them, and whether any is outside the
 	// company ([PendingStore.AddMemoryAuthors]), and whether a job read the web
 	// ([PendingStore.RecordMemoryTake]). Its Turn is left empty: the row is the
@@ -2816,9 +2817,24 @@ type PendingStore interface {
 	// files once), and that the job read the web on [PendingRun.MemoryAuthors],
 	// for the turn's later jobs. A taken one marks the job's memory taken in the
 	// same write ([LaunchRecord.MemoryTaken]), after which only a take that is
-	// itself taken is written. FALSE AND NO ERROR where the row is gone, runs
-	// another launch, refuses the take so, or already says it.
-	RecordMemoryTake(ctx context.Context, turnID, launch string, came MemoryOutcome) (bool, error)
+	// itself taken, and does not wait ([MemoryOutcome.Waits]), is written: the
+	// row's own word is that take's or a later one. FALSE AND NO ERROR where the
+	// row is gone, runs another launch, refuses the take so, or already says it.
+	// replaced is the operation of the take whose word this one took the place
+	// of, "" for none.
+	RecordMemoryTake(ctx context.Context, turnID, launch string, came MemoryOutcome) (replaced string, wrote bool,
+		err error)
+
+	// SettleMemoryTake replaces what the take applied under opID left out with
+	// what settle answers of it, nothing left out clearing the word: how a take
+	// that waited ([executorkeep.LeftPending]) says what became of it. Only
+	// where the row holds that take's word, so a later take's stands. FALSE AND
+	// NO ERROR where it holds another's or none, is gone, or already says it.
+	// settle may run more than once, on a fresh copy each time, and changes
+	// nothing it is handed. Unfenced, and taken by a run whose ending is
+	// decided: what became of the take is true whoever holds the seat.
+	SettleMemoryTake(ctx context.Context, turnID, opID string,
+		settle func(executorkeep.LeftOuts) executorkeep.LeftOuts) (bool, error)
 
 	// RecordBrowserHold puts a person's hold of a job's browser on the round's
 	// [PendingRun.BrowserHolds], through the read-decide-write every flip takes:
@@ -3794,8 +3810,9 @@ type BoxRef struct {
 	Browser *types.ExecutorBrowser
 
 	// MemoryLaunch is the job's [RunHandle.MemoryLaunch], written onto its record
-	// by the same attach ([LaunchRecord.MemoryLaunch]), and MemoryAuthors the
-	// senders that woke its turn, added to the run's [PendingRun.MemoryAuthors].
+	// by the same attach ([LaunchRecord.MemoryLaunch]), and MemoryAuthors whose
+	// words its job reads from its start ([sessionsRead]), added to the run's
+	// [PendingRun.MemoryAuthors].
 	MemoryLaunch  string
 	MemoryAuthors []provenance.Author
 

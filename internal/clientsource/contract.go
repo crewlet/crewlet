@@ -399,6 +399,7 @@ var contract = []Entry{
 	{"RetentionTrimFloorState", ReadUnion, "internal/statelog.TestTheDashboardKnowsEveryRetentionReportState"},
 	{"RetentionGenerationState", ReadUnion, "internal/statelog.TestTheDashboardKnowsEveryRetentionReportState"},
 	{"RetentionIdentityCause", ReadUnion, "internal/statelog.TestTheDashboardKnowsEveryRetentionReportState"},
+	{"RetentionRowsStanding", ReadUnion, "internal/statelog.TestTheDashboardKnowsEveryRetentionReportState"},
 	{"RetentionTermName", ReadUnion, "internal/statelog.TestTheDashboardKnowsEveryRetentionReportState"},
 	{"SNAPSHOT_DONORS_REQUIRED", ReadScalar,
 		"internal/statelog.TestTheDashboardCountsTheDonorsTheSnapshotFloorRequires"},
@@ -511,7 +512,7 @@ var contract = []Entry{
 		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
 	{"HarnessLeftOutWhy", ReadUnion,
 		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
-	{"HarnessLeftOutFile", ReadInterface,
+	{"HarnessMemoryWaiting", ReadInterface,
 		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
 	{"HarnessMemoryLeftOut", ReadInterface,
 		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
@@ -1145,7 +1146,7 @@ var contract = []Entry{
 	{"ARTIFACT_PUBLISH_TOOLS", ReadLiteral, "internal/agent/builtin.TestATranscriptLinksTheArtifactAPublishWrote"},
 	{"ARTIFACT_ANSWER_ID", ReadScalar, "internal/agent/builtin.TestATranscriptLinksTheArtifactAPublishWrote"},
 	{"ARTIFACT_ANSWER_VERSION", ReadScalar, "internal/agent/builtin.TestATranscriptLinksTheArtifactAPublishWrote"},
-	{"RUNTIME_CONTRACT", ReadScalar, "internal/artifactupload.TestTheEmbeddedArtifactTreeServesWhatTheDashboardBuilds"},
+	{"RUNTIME_CONTRACT", ReadScalar, "internal/artifactupload.TestTheEngineAndTheDashboardNameOneContract"},
 
 	// brand.ts
 	{"BRAND_NAME_MAX_BYTES", ReadScalar, "internal/api/artifactsapi.TestTheDashboardBoundsArtifactTextAtTheEnginesCaps"},

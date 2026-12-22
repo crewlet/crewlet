@@ -85,7 +85,7 @@ subcommand below is served by it.
 | `crewlet gitlab provision <company.yaml>` | Reconcile GitLab's company-level half: group check, the provisioning token's expiry warning, the webhook with its signing secret. Each agent's account, role and token are per-agent access, applied by the engine. `-dry-run` reports without touching anything. |
 | `crewlet github provision <company.yaml>` | Report a [GitHub](../integrations/github.md) deployment against the config (which account each seat's credential authenticates as) and register the inbound webhooks with a minted secret: one on the organization where the credential may, else one per named repository. GitHub issues no credentials for a provisioner, so it reports more than it changes |
 | `crewlet mcp-relay <socket>` | Not for people: the MCP server a seat's harness starts, relaying the harness's stdio to the engine's tool socket and back; see [`crewlet mcp-relay`](#crewlet-mcp-relay) |
-| `crewlet job-supervisor <grace> <command...>` | Not for people: what a `direct` box's job runs under, ending with it every process it started; see [`crewlet job-supervisor`](#crewlet-job-supervisor) |
+| `crewlet job-supervisor [--left FILE] <grace> <command...>` | Not for people: what a `direct` box's job runs under, ending with it every process it started; see [`crewlet job-supervisor`](#crewlet-job-supervisor) |
 | `crewlet speech prepare -dir <DIR> [-platform GOOS/GOARCH]` | Download the pinned [dictation](../guides/dictation.md) recognizer, a platform's library (this machine's by default) and the model, and verify every file against its SHA-256, into `DIR`: for `dictation.recognizer_dir` on a host with no route to the releases, or a container image |
 | `crewlet speech-worker` | Not for people: the dictation recognizer the engine starts from its own binary as a child process; see [Voice Dictation](../guides/dictation.md#how-it-works) |
 | `crewlet version` | Show the installed version (`--version` and `-v` too) |
@@ -1362,12 +1362,12 @@ record the move ends with.
 - `-to s3` names where the files go; an S3-compatible bucket is the one other store.
 - `-target` is an absolute path **on the engine's host** to the Tier A file every node will run with after the move. Its `store.objects` block names the bucket, and its `${VAR}` references resolve from the engine's environment, so the bucket's credential never crosses the API.
 - Either pass is refused on a node whose memory could not keep its floors with both stores' buffers counted, and on a node running seats the seal and restores it keeps on the bucket, naming the shortfall and what to raise.
-- Without `-final` it runs a **copy pass** on a live fleet: every object a file names that the bucket lacks is read from the fleet's store, checked against its row and written to the bucket, as is every object a [derived](../concepts/object-store.md#live-retired-derived-and-expendable-references) row names (which the engine would otherwise rebuild on every node). Run it as often as you like; it copies only what is missing.
-- `-final` runs the pass that moves the fleet. Every node must be running `crewlet run -mode maintenance`, so no record naming a new file can be written meanwhile. It copies what is left, seals the NATS bucket so an unrestarted node can store nothing there, and moves the fleet's record to the bucket. It refuses while the node cannot read every row that may name a file (a data node running a state log this build does not, or this node's copy of the estate migrated by a newer build; [What a build cannot see](../concepts/object-store.md#what-a-build-cannot-see)): run it from a build that knows every log the fleet runs.
+- Without `-final` it runs a **copy pass** on a live fleet: every object a file names that the bucket lacks is read from the fleet's store, checked against its row and written to the bucket, as is every object a [derived](../concepts/object-store.md#live-retired-derived-and-expendable-references) row names (which the engine would otherwise rebuild on every node) and one a [waiting harness memory](../concepts/object-store.md#named-by-a-jobs-record) names. Run it as often as you like; it copies only what is missing.
+- `-final` runs the pass that moves the fleet. Every node must be running `crewlet run -mode maintenance`, so no record naming a new file can be written meanwhile; it refuses while a node still runs seats, or is stopping with a run's results left to keep. It copies what is left, seals the NATS bucket so an unrestarted node can store nothing there, and moves the fleet's record to the bucket. It refuses while the node cannot read every row that may name a file (a data node running a state log this build does not, or this node's copy of the estate migrated by a newer build; [What a build cannot see](../concepts/object-store.md#what-a-build-cannot-see)): run it from a build that knows every log the fleet runs.
 
 It prints what the pass found: objects the files name, how many the bucket
-already held and how many were copied, the same for derived objects where there
-are any, whether the bucket offers direct uploads, any file the fleet's store
+already held and how many were copied, the same for derived objects and for what
+waiting harness memory names where there are any, whether the bucket offers direct uploads, any file the fleet's store
 could not give back (no copy can restore those), how many derived objects it
 could not give back (the engine rebuilds them, so nothing is lost), and what to
 do next. `-wait` (six hours) is how long it waits for the answer; the node
@@ -2083,7 +2083,10 @@ one row per node per domain, and this node's replica line. `TRIM FLOOR` is
 says which instead of listing terms. Each node row carries its position's
 generation (`GEN`); a position from a generation the log has left prints
 `left gen N` (or `ahead gen N`) in place of a lag; a node that reported its log diverged at its
-checkpoint is marked `LOG DIVERGED`. `RESERVE` is the top of the ceiling every
+checkpoint is marked `LOG DIVERGED`. Above the node rows, `LOGS THAT LOST RECORDS`
+lists every log this node finds has lost records some node's rows hold, as after a broker restored from
+an older copy, with how far each node's rows reach on it and which reach furthest; it is absent when
+there is none, and leaves out the vector changelog and the usage log, which each node re-anchors for itself. `RESERVE` is the top of the ceiling every
 identity-claiming log (tracker, knowledge base, identity estate, artifacts log, artifact datastore,
 Ask Crewlet, chat, executor log, code log)
 keeps for
@@ -2541,6 +2544,16 @@ overrides that rule, and
 an unreadable positions register, and never a re-anchored peer. It never
 opens a generation another node already opened: if a peer got there first,
 the verb reads its record back, names it, and commits nothing.
+
+It also refuses while a peer has already re-anchored **another** of those logs,
+and says what to do instead: the other nodes adopt one node's database whole,
+so two nodes that each re-anchored a log could adopt from neither. `-force`
+does not override this, and an evicted peer does not count.
+
+Without `-confirm` it also prints `LOGS THAT LOST RECORDS`: every log that some
+node's rows are past, or hold another history than, with how far each node's
+rows reach. Choose one node for all of them.
+[`crewlet retention status`](#crewlet-retention-status) prints the same list.
 
 For a recreated log it does not recover records that were on the old stream
 and never applied here, and the refusal says so. The generation record it
@@ -3342,7 +3355,7 @@ and the record a tool call always has. See [LLM Backends](../concepts/llm-backen
 ## `crewlet job-supervisor`
 
 ```
-crewlet job-supervisor <grace> <command...>
+crewlet job-supervisor [--left FILE] <grace> <command...>
 ```
 
 **You never run this.** It is what the engine starts a run's job under in a
@@ -3351,7 +3364,19 @@ crewlet job-supervisor <grace> <command...>
 `SIGTERM`, it ends every process the command started and left, in a session of
 its own or not: `SIGTERM`, the grace (a duration, `5s` as the engine starts it),
 then `SIGKILL`. One that starts during the grace is sent no `SIGTERM`: it is the
-command's own teardown at work. Then it exits. See
+command's own teardown at work. It exits once nothing is left, or once it can end
+no more of what is: a process that was sent `SIGKILL` a whole grace ago and is
+still there, one that has refused the signal for as long, with whatever that goes
+on starting, or one that the kernel says is there and no listing has named for a
+whole grace. Beside one that refuses it goes on for twelve graces at most. It says
+what it left on stderr and, with `--left`, writes it to a new file `FILE`, as JSON:
+`Left`, each process's pid, start time (`hidden` where `/proc` is mounted to hide
+its record), program and whether it refused, empty for a process it could not name;
+and `Why`, what kept it from reading or signalling one. Who refuses is written at
+the first refusal, and taken back if it ends after all. The engine keeps that file with its own records of the box and
+logs what it holds as `local_sandbox_processes_left`. macOS lists only the user's
+own processes, so there a daemon of another user, started through `sudo`, is left
+with nothing said. See
 [Local sandboxes](../concepts/code-sandbox.md#local-sandboxes).
 
 - **It reads its arguments and nothing else**: no config file, no logging

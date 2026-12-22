@@ -5261,20 +5261,22 @@ dashboard/                  the source — React 19 + TypeScript, built by Vite
 static/dashboard/           THE BUILD OUTPUT — what the binary embeds, never
                             committed
 static/artifacts/           the third build target's output — the page runtime and
-                            the artifact kit — committed, and embedded beside it
+                            the artifact kit — embedded beside it; every kit and
+                            older runtime contract is committed
 static/protocol/            the second's, the wire protocol alone — never
                             committed, and embedded nowhere (see below)
 ```
 
-**The dashboard's build is not committed**: its names are content-hashed, so every change rewrote it and conflicted with every other. The make targets, CI and the images build it, a release's tag names a commit that carries it, and an engine built without it serves a page saying how to get it ([Installation](../getting-started/installation.md)). `static/artifacts` is committed, because a published page keeps the kit version it was made with; CI rebuilds it and fails on any difference, and on a commit that carries the other two trees (`make dashboard-check`).
+**The dashboard's build is not committed**: its names are content-hashed, so every change rewrote it and conflicted with every other. The make targets, CI and the images build it, a release's tag names a commit that carries it, and an engine built without it serves a page saying how to get it ([Installation](../getting-started/installation.md)). The page runtime is built the same way. Every kit version and every older runtime contract is committed, because a published page keeps the ones it was made with and a build writes only the newest; CI rebuilds `static/artifacts` and fails on any difference, and on a commit that carries the rest of the build (`make dashboard-check`).
 
 | To | Run |
 |---|---|
 | change the dashboard | edit `dashboard/src` and commit it; `make crewlet` builds an engine with it |
-| change the page runtime or the artifact kit | `make dashboard && git add -A -- static/artifacts` — then commit it with your source change |
+| change the page runtime | edit `dashboard/src/runtime` and commit it, as above; a change a page could tell apart moves `RUNTIME_CONTRACT`, and `static/runtime_test.go` says how to commit the contract it leaves behind |
+| move the artifact kit | `make dashboard && git add -A -- static/artifacts`, and append the version to the ledger in `static/kit_test.go` |
 | develop against a running engine | `make dashboard-dev` (proxies to `localhost:8000`) |
 | run its suites | `make dashboard-test` |
-| check the committed artifact tree is current | `make dashboard-check` |
+| check the committed kits are current, and that no build is committed | `make dashboard-check` |
 
 **The dev server forwards exactly what the source reaches.** `make
 dashboard-dev` proxies to an engine on `localhost:8000`, and
@@ -5682,9 +5684,9 @@ Structure shows the draft as an Org chart and a Table, both reading one module (
     `--color-text-tertiary` (6.1–6.6:1). Ten marks remain on the faint rung (two
     tree characters, a breadcrumb slash, four icons, three icon-only controls),
     each named in `styles/rungs.test.ts` with the reason it is one.
-17. **Commit the source, never the dashboard's build.** Only
-    `static/artifacts` is committed, and only a change to the page runtime or
-    the kit's version moves it (`make dashboard-check`).
+17. **Commit the source, never the dashboard's build.** Of what a build
+    writes, only a new version of the artifact kit is committed
+    (`make dashboard-check`).
 18. **Everything the page runs or loads is its own bundle.** The engine serves
     the shell under a Content-Security-Policy allowing scripts, styles, fonts,
     images and connections from this origin only (images also as `data:`, and

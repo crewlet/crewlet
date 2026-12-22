@@ -240,10 +240,10 @@ func (s *Service) create(ctx context.Context, c artifactsdomain.Call, req Create
 	return published, r.report(), nil
 }
 
-// Publish adds a version to an artifact through THE pipeline: the upload's
-// bytes read back and verified, the edits against the base version, the
-// linter, the copies of CDN files, the search text and the runtime contract,
-// then the domain's decide.
+// Publish adds a version to an artifact through THE pipeline: the runtime
+// contract, the upload's bytes read back and verified, the edits against the
+// base version, the linter, the copies of CDN files and the search text, then
+// the domain's decide.
 //
 // # A refused publish leaves nothing behind
 //
@@ -419,22 +419,46 @@ func (s *Service) restore(ctx context.Context, c artifactsdomain.Call, req Publi
 	if err != nil {
 		return artifactsdomain.Published{}, Report{}, err
 	}
-	contract := req.Contract
-	if contract != "" {
-		// AN EMPTY CONTRACT KEEPS THE RESTORED VERSION'S PIN, which the
-		// domain reads from that version; anything named is resolved here.
-		caps := req.Capabilities
-		if caps == nil {
-			caps = head.Capabilities
-		}
-		if contract, err = s.resolveContract(head.Kind, contract, head.Contract, caps); err != nil {
-			return artifactsdomain.Published{}, Report{}, err
-		}
+	contract, err := s.restoredContract(ctx, req, head)
+	if err != nil {
+		return artifactsdomain.Published{}, Report{}, err
 	}
 	return s.writeOnly(ctx, c, artifactsdomain.PublishInput{
 		Artifact: req.Artifact, Base: req.Base, Force: req.Force, RestoredFrom: req.RestoreFrom,
 		Label: req.Label, Contract: contract, Capabilities: req.Capabilities, Asked: asked,
 	})
+}
+
+// restoredContract is the contract a rollback pins: the one it names, else the
+// restored version's, which this engine must hold as it must any publish's
+// ([Service.resolveContract]). Empty leaves it to the domain, which keeps the
+// restored version's.
+//
+// TWO ANSWERS ARE THE DOMAIN'S: a base that isn't the head, which it refuses, or
+// answers with what this operation landed before its answer was lost; and a
+// version this read doesn't find, since the copy it decides from may be newer.
+func (s *Service) restoredContract(ctx context.Context, req PublishRequest, head artifactsdomain.Head) (string, error) {
+	if !req.Force && req.Base != head.HeadNumber {
+		return "", nil
+	}
+	caps := req.Capabilities
+	if caps == nil {
+		caps = head.Capabilities
+	}
+	if req.Contract != "" {
+		return s.resolveContract(head.Kind, req.Contract, head.Contract, caps)
+	}
+	if !head.Kind.Framed() {
+		return "", nil
+	}
+	from, err := s.reads.Version(ctx, req.Artifact, req.RestoreFrom)
+	switch {
+	case errors.Is(err, artifactsdomain.ErrNotFound):
+		return "", nil
+	case err != nil:
+		return "", err
+	}
+	return s.resolveContract(head.Kind, "", from.Contract, caps)
 }
 
 // writeOnly is a publish whose bytes are all carried, handed straight to the

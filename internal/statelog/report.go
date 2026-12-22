@@ -204,6 +204,11 @@ type DomainReport struct {
 	NotReady      *DomainRefusal `json:"not_ready,omitempty"`
 	WritesRefused *DomainRefusal `json:"writes_refused,omitempty"`
 
+	// LostRecords is, while this node finds that the log lost records some node's
+	// rows hold, how far each node's rows reach on it, for choosing the one node
+	// every such log is re-anchored on ([RowsReach]); absent otherwise.
+	LostRecords []RowsReach `json:"lost_records,omitempty"`
+
 	// Prose is the sentence a blocked trim leads with: the answer to the
 	// question this command is run for.
 	Prose string `json:"prose,omitempty"`
@@ -666,6 +671,10 @@ type DomainInputs struct {
 	// ([ReportInputs.nodes]) count the log's nodes from.
 	Tombstones []Tombstone
 
+	// CarriesNone is that this log carries no evictions, so it counts a node until
+	// every log that does has let it go ([EvictedFromAll]).
+	CarriesNone bool
+
 	// Clock is this log's clock as the report read it, which ages its
 	// tombstones as the trim's does ([CountedSet]); unread, none has passed.
 	Clock coord.LogReading
@@ -821,6 +830,7 @@ func (in ReportInputs) domain(d DomainInputs) DomainReport {
 		SnapshotBlockedBy:   d.SnapshotSkip,
 		NotReady:            d.NotReady,
 		WritesRefused:       d.WritesRefused,
+		LostRecords:         in.lostRecords(d),
 		EvictionsUnreadable: d.EvictionsUnreadable,
 		BackupAt:            d.BackupAt.UTC(),
 		// Never null, though a domain with no conclusion has no terms
@@ -893,8 +903,9 @@ func termState(t Term) TermState {
 func (in ReportInputs) remedy(name TermName) string {
 	switch name {
 	case TermApplied:
-		return "A counted node is behind the rest. Bring it back, or evict it " +
-			"with `crewlet retention evict` once you know it is not coming."
+		return "A counted node is behind the rest, or its last position is on another history " +
+			"of this log. Bring it back, or evict it with `crewlet retention evict` once you " +
+			"know it is not coming."
 	case TermMinHold:
 		return "A live hold pins the log's tail: a backup or a joining node is " +
 			"running, or a crashed one is still heartbeating. It clears itself " +
@@ -949,6 +960,14 @@ func (in ReportInputs) nodes() []NodeReport {
 	// pending is every node some log still counts through its tombstone,
 	// judged on that log's clock: its eviction is not yet effective there.
 	pending := make(map[string]bool)
+	var evictions []LogEvictions
+	for _, d := range in.Domains {
+		if !d.CarriesNone {
+			evictions = append(evictions, LogEvictions{Tombstones: d.Tombstones, Read: !d.EvictionsUnreadable,
+				Clock: d.Clock})
+		}
+	}
+	gone := EvictedFromAll(evictions)
 	for _, d := range in.Domains {
 		var named []NodePosition
 		for _, row := range in.Register {
@@ -956,7 +975,11 @@ func (in ReportInputs) nodes() []NodeReport {
 				named = append(named, NodePosition{NodeID: row.NodeID, At: row.At})
 			}
 		}
-		for _, n := range CountedSet(d.Clock, named, in.Live, d.Tombstones) {
+		set := CountedSet(d.Clock, named, in.Live, d.Tombstones)
+		if d.CarriesNone {
+			set = CountedLess(named, in.Live, gone)
+		}
+		for _, n := range set {
 			counted[n.NodeID] = true
 		}
 		here := map[string]bool{}

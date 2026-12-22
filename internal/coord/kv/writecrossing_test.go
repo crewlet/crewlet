@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -747,21 +746,16 @@ var wholeValues = holding{rest: runValue}
 func openedHoldings(t *testing.T, nc *nats.Conn) []holding {
 	t.Helper()
 	store := openFleetForTest(t, nc, fmt.Sprintf("h%d", bucketSeq.Add(1)))
-	fields := reflect.ValueOf(store).Elem()
 	var found []holding
-	for i := range fields.NumField() {
-		if fields.Type().Field(i).Type != reflect.TypeFor[jetstream.KeyValue]() {
-			continue
-		}
-		// Read without Interface: reflection hands out no unexported value.
-		found = append(found, reflectedHolding(fields.Field(i).Elem().FieldByName("holding")))
+	for _, kv := range bucketsByField(t, store) {
+		found = append(found, kv.(settledBucket).holding)
 	}
 	leases := openStore(t, nc, time.Minute)
 	for _, kv := range []jetstream.KeyValue{leases.leases.kv, leases.duties.kv, leases.counter.kv} {
 		found = append(found, kv.(settledBucket).holding)
 	}
 	for _, want := range []holding{runsHolding, configHolding, positionsHolding, uploadsHolding,
-		chatReadsHolding, secretsHolding, atlasSourcesHolding, atlasSmallHolding, integrationsHolding,
+		chatReadsHolding, harnessPendingHolding, secretsHolding, atlasSourcesHolding, atlasSmallHolding, integrationsHolding,
 		nodeStatusHolding, counterHolding, claimHolding, ledgerHolding, applyStatusHolding, chatterHolding,
 		objectsHolding, leaseHolding, epochsHolding} {
 		if !slices.ContainsFunc(found, want.same) {
@@ -769,21 +763,6 @@ func openedHoldings(t *testing.T, nc *nats.Conn) []holding {
 		}
 	}
 	return found
-}
-
-// reflectedHolding is the holding a settled handle's reflected field holds.
-func reflectedHolding(v reflect.Value) holding {
-	classOf := func(c reflect.Value) class {
-		return class{bound: int(c.FieldByName("bound").Int()), reply: reply(c.FieldByName("reply").Int())}
-	}
-	h := holding{rest: classOf(v.FieldByName("rest"))}
-	keys := v.FieldByName("classes")
-	for j := range keys.Len() {
-		k := keys.Index(j)
-		h.classes = append(h.classes, keyClass{keys: k.FieldByName("keys").String(),
-			class: classOf(k.FieldByName("class"))})
-	}
-	return h
 }
 
 // A SMALL CLASS'S REPLY CROSSES THE FLOOR INSIDE THE READ TERM: at
@@ -902,6 +881,43 @@ func TestASettledWriteIsHeldToItsClassBound(t *testing.T) {
 	}
 	if len(c.writes) != 1 {
 		t.Errorf("the chat reads reached the client %d times, want once", len(c.writes))
+	}
+
+	// AND IN THE HARNESS PENDING BUCKET: a capture's head counts beside its
+	// body, so a body at the bound under any head is refused. A conditional
+	// write is the client's own publish, never the handle's.
+	var published []*nats.Msg
+	publish := func(_ context.Context, m *nats.Msg, _ ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
+		published = append(published, m)
+		return &jetstream.PubAck{Sequence: 7}, nil
+	}
+	waiting, ok := settled(termed{term: jsapi.RequestTerm, publish: publish},
+		named{KeyValue: &deadlined{}, bucket: "harness_pending"}, AcrossLink, false,
+		harnessPendingHolding).(headedWriter)
+	if !ok {
+		t.Fatal("a settled bucket states no header")
+	}
+	capture, head := coord.HarnessPendingKey(coord.HarnessPendingID{Handle: "ada", Harness: "codex",
+		TakenAt: time.UnixMilli(1), OpID: "op"}), headStated(`{"v":1}`)
+	body := make([]byte, coord.MaxHarnessPendingBytes)
+	_, err = waiting.update(t.Context(), capture, body, 1, head)
+	if !errors.Is(err, coord.ErrValueTooLarge) || !strings.Contains(err.Error(), "5242880") {
+		t.Errorf("a capture of %d bytes under a head of %d = %v, want coord.ErrValueTooLarge naming its bound, 5242880",
+			len(body), len(head), err)
+	}
+	if len(published) != 0 {
+		t.Fatalf("the refused capture was published %d times, want never", len(published))
+	}
+	if _, err := waiting.update(t.Context(), capture, body[len(head):], 1, head); err != nil {
+		t.Errorf("a capture at its bound = %v, want it written", err)
+	}
+	if len(published) != 1 {
+		t.Fatalf("the capture at its bound was published %d times, want once", len(published))
+	}
+	if sent := published[0].Header.Get(harnessPendingHeader); sent != string(head) ||
+		len(sent)+len(published[0].Data) != coord.MaxHarnessPendingBytes {
+		t.Errorf("the capture went out under the head %q with a body of %d bytes, want %q and %d in all", sent,
+			len(published[0].Data), head, coord.MaxHarnessPendingBytes)
 	}
 
 	// AND IN THE SECRETS BUCKET, every key a credential's record: one past

@@ -1230,9 +1230,9 @@ func (r *Runner) refuseSearched(req sandbox.RunRequest) error {
 	if len(req.Searched) == 0 {
 		return nil
 	}
-	carries, ok := r.harness.(carrier)
+	carries, ok := r.harness.(sessionSearcher)
 	switch {
-	case !r.SearchesSessions() || !ok:
+	case !ok:
 		return fmt.Errorf("executor: %s searches no other session, and this run was handed some", r.harness.Name())
 	case len(req.Searched) > executorkeep.SearchedMaxSessions:
 		return fmt.Errorf("executor: this run was handed %d other sessions to search, past the %d one is handed",
@@ -1842,13 +1842,6 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	}
 	result.SearchSkipped = rec.searchSkipped()
 	result.SearchUnremoved = rec.unremoved
-	// WHAT ITS LAUNCH COULD NOT CHECK OF ITS BOX, logged for whoever runs the
-	// node: the run started all the same, and one that succeeds shows its error
-	// stream to nobody.
-	if rec.unchecked != "" {
-		log.WarnContext(ctx, "harness_launch_unchecked", "harness", r.harness.Name(), "release", result.HarnessVersion,
-			"detail", sandbox.BoundFellBack(rec.unchecked))
-	}
 	if result.Captured, err = r.captured(ctx, box, paths, rec); err != nil {
 		return sandbox.Result{}, fmt.Errorf("executor: reading the session the box packed: %w", err)
 	}
@@ -2031,6 +2024,15 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		errStream, unread = strings.TrimSpace(tail.shown), tail.before
 	default:
 		said = append(said, result.Error)
+	}
+
+	// WHAT ITS LAUNCH COULD NOT CHECK OF ITS BOX, logged for whoever runs the
+	// node: the run started all the same, and one that succeeds shows its error
+	// stream to nobody. After the last read a collection can fail in: one that
+	// fails is made again, and would say it twice.
+	if rec.unchecked != "" {
+		log.WarnContext(ctx, "harness_launch_unchecked", "harness", r.harness.Name(), "release", result.HarnessVersion,
+			"detail", sandbox.BoundFellBack(rec.unchecked))
 	}
 
 	// A RUN ITS HARNESS ENDED WITHOUT CONNECTING ITS BRIDGE had none of its

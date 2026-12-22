@@ -1002,6 +1002,8 @@ type FakeRunner struct {
 	name      string
 	installed map[string]bool
 	started   []RunRequest
+	// searchedOn is the memory each launch asked [FakeRunner.SessionSearch] of.
+	searchedOn []*HarnessMemory
 	// collected is each handle a collection read a job's box with.
 	collected []RunHandle
 
@@ -1057,10 +1059,11 @@ type FakeRunner struct {
 	// them before the first launch.
 	Refuses, RefusedSaid executorkeep.Loss
 
-	// Searches is what [FakeRunner.SearchesSessions] answers: the harness this
-	// fake stands in for searches its own store. Set it before the first
-	// launch.
+	// Searches is whether the harness this fake stands in for searches its own
+	// store, and Search which sessions there ([FakeRunner.SessionSearch]). Set
+	// them before the first launch.
 	Searches bool
+	Search   SessionSearch
 
 	// Exports is what [FakeRunner.ExportsTelemetry] answers: the harness this
 	// fake stands in for exports its run's OTLP to the engine's receiver.
@@ -2542,12 +2545,24 @@ func (r *FakeRunner) ResumeRefusal() executorkeep.Loss {
 	return r.Refuses
 }
 
-// SearchesSessions implements [SessionSearcher].
-func (r *FakeRunner) SearchesSessions() bool {
+// SessionSearch implements [SessionSearcher].
+func (r *FakeRunner) SessionSearch(memory *HarnessMemory, _ string, _ time.Time) (SessionSearch, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.Searches
+	r.searchedOn = append(r.searchedOn, memory)
+	return r.Search, r.Searches
 }
+
+// SearchedOn is the memory each launch asked [FakeRunner.SessionSearch] of, in
+// order.
+func (r *FakeRunner) SearchedOn() []*HarnessMemory {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.searchedOn)
+}
+
+// TakesSearched implements [SessionSearcher]: any session of its harness.
+func (r *FakeRunner) TakesSearched(archive SessionArchive) bool { return archive.Harness == r.Name() }
 
 var _ SessionSearcher = (*FakeRunner)(nil)
 
