@@ -117,12 +117,14 @@
 //                     logged as {memory, phase} when sent; a step naming a file
 //                     under the memory's directory writes content there
 //                     instead, as a rewrite of a note does, which Qwen Code
-//                     announces nothing of. One whose when is "agent" is taken
-//                     between two requests of the main agent's, "turn" between
-//                     the last one's end and the prompt's answer, once the
-//                     helper has read all sent before, and "usage" before
-//                     context_usage is answered, which it asks past the turn and
-//                     before it waits
+//                     announces nothing of, or removes it, given none. One
+//                     whose when is "agent" is taken between two requests of the
+//                     main agent's, "late" once the last one started and before
+//                     its start is sent, as a helper behind in its reading finds
+//                     it, "turn" between that one's end and the prompt's answer,
+//                     once the helper has read all sent before, and "usage"
+//                     before context_usage is answered, which it asks past the
+//                     turn and before it waits
 //
 // A held run's helper asks for the active-work heartbeat at initialize: the
 // stand-in then beats each change of what holds the session (a cron turn's
@@ -295,6 +297,19 @@ const cancelArrived = new Promise((resolve) => (cancelled = resolve))
 
 function send(message) { process.stdout.write(JSON.stringify(message) + "\n") }
 function emit(m, from) { process.stdout.write(replace(JSON.stringify(strip(m)), from) + "\n") }
+// begun is when each request of the turn's started, by its id, and dated is m, a
+// message of the capture, its request told by this box's clock, as Qwen Code
+// tells one, in place of the capture's.
+const begun = new Map()
+function dated(m) {
+  const life = m.params?.update?._meta?.executionLifecycle
+  if (life?.kind !== "request") return m
+  if (life.phase === "started") begun.set(life.executionId, Date.now())
+  const startedAt = begun.get(life.executionId)
+  const told = { ...life, startedAt, ...(life.phase === "ended" ? { endedAt: startedAt + life.durationMs } : {}) }
+  const { update } = m.params
+  return { ...m, params: { ...m.params, update: { ...update, _meta: { ...update._meta, executionLifecycle: told } } } }
+}
 function answer(id, captured, from) {
   const { dir, id: _, ...rest } = captured
   send(JSON.parse(replace(JSON.stringify({ ...rest, id }), from)))
@@ -352,11 +367,14 @@ async function replay(promptID) {
     }
   }
   const between = memorySteps("agent")
+  const last = turn.findLast((m) => m.params?.update?._meta?.executionLifecycle?.phase === "started")
   for (const m of turn.slice(opened + 1)) {
     if (m.dir === "in-note") {
       if (owedReply) reply()
       owedReply = false
-      emit(m, from)
+      const told = dated(m)
+      if (m === last) await lateSteps()
+      emit(told, from)
     } else if (m.dir === "in-req") {
       for (const step of between.splice(0)) memoryStep(step)
       if (background?.noDrain) continue
@@ -421,6 +439,15 @@ async function memory() {
   }
 }
 
+// lateSteps takes the "late" ones, their files' times past the start just dated:
+// the kernel dates a file by its last tick, up to 10 ms ago.
+async function lateSteps() {
+  const steps = memorySteps("late")
+  const from = Date.now() + 20
+  while (steps.length > 0 && Date.now() < from) await new Promise((resolve) => setTimeout(resolve, 5))
+  for (const step of steps) memoryStep(step)
+}
+
 // memorySteps is the steps to take at when, those past the turn where unset.
 function memorySteps(when) {
   return JSON.parse(env.QWEN_FAKE_MEMORY ?? "[]").filter((step) => step.when === when)
@@ -429,7 +456,9 @@ function memorySteps(when) {
 // memoryStep takes one step.
 function memoryStep(step) {
   if (step.file) {
-    fs.writeFileSync(path.join(env.QWEN_CODE_MEMORY_BASE_DIR, step.file), step.content)
+    const file = path.join(env.QWEN_CODE_MEMORY_BASE_DIR, step.file)
+    if (step.content === undefined) fs.rmSync(file)
+    else fs.writeFileSync(file, step.content)
     log({ memory: step.file })
     return
   }
@@ -544,9 +573,10 @@ function recordPrompt(text) {
 
 // request tells a request of the main agent's for promptId starting or ending,
 // as 0.28.4 tells one (acp-note.jsonl).
-const request = (promptId, phase) => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" },
-  _meta: { executionLifecycle: { v: 1, kind: "request", executionId: "exec-" + promptId, sessionId: session, promptId,
-    model: "stub-model", phase } } })
+const request = (promptId, phase) => send(dated({ jsonrpc: "2.0", method: "session/update", params: { sessionId: session,
+  update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" },
+    _meta: { executionLifecycle: { v: 1, kind: "request", executionId: "exec-" + promptId, sessionId: session, promptId,
+      model: "stub-model", phase, ...(phase === "ended" ? { durationMs: 1, outcome: "success" } : {}) } } } } }))
 
 // cross is a sub-agent's end crossing a prompt's write: its display chunk and
 // its turn's ask as the prompt comes, its turn run where taken and, refused,
