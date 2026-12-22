@@ -330,7 +330,8 @@ func TestAChatGPTPlansCodexLimitsHaveOneWindow(t *testing.T) {
 
 // A RESTORED CODEX ROLLOUT IS NAMED AS A RESUME FINDS IT: Codex resumes a
 // thread only from `rollout-YYYY-MM-DDThh-mm-ss-<id>.jsonl` under sessions/
-// (any other name refused: measured), and the locator looks for that name. Neither names a path for an id a pattern could misread.
+// (any other name refused: measured), and the locator looks for that name, entering sessions/ where the person keeps it as
+// a link (-H). Neither names a path for an id a pattern could misread.
 //
 // Mutation: restore under another name, look under another directory or
 // pattern, or pass an id with a glob character, and a carried session is not
@@ -348,7 +349,7 @@ func TestARestoredCodexRolloutIsNamedAsAResumeFindsIt(t *testing.T) {
 	} else if ok, _ := path.Match("rollout-*-"+id+".jsonl", name); !ok {
 		t.Errorf("restored as %q, a name the locator does not find", name)
 	}
-	want := `find '/home/user/.codex/sessions' -type f -name 'rollout-*-` + id + `.jsonl'`
+	want := `find -H '/home/user/.codex/sessions' -type f -name 'rollout-*-` + id + `.jsonl'`
 	if got := codexRolloutPath(p, id); !strings.HasPrefix(got, want) {
 		t.Errorf("the locator is %q, want it to begin %q", got, want)
 	}
