@@ -260,7 +260,8 @@ func (d divergedLog) err(stream string) error {
 
 // ErrLogTruncated reports a log that has lost records a PEER's rows hold: a
 // node on the same stream, in the same generation and not evicted, stands past
-// the log's end, or says the log diverged from its rows.
+// the log's end, says the log diverged from its rows, or has a checkpoint this node
+// found another record at.
 //
 // A finding about the FLEET, not this node: its rows are the log's own
 // history, so its reads are served, but its writes wait for the operator's
@@ -270,8 +271,8 @@ func (d divergedLog) err(stream string) error {
 var ErrLogTruncated = errors.New("statelog: the log lost records a peer's rows hold")
 
 // Truncation is what established that the log lost records a peer's rows hold:
-// the peer, its checkpoint, where the log ends, and whether the peer reported
-// the log diverged from its rows rather than standing past its end.
+// the peer, its checkpoint, where the log ends, and whether the log holds another
+// record there, by the peer's word or this node's look, rather than ending below it.
 type Truncation struct {
 	Peer     string
 	Seq      uint64
@@ -287,8 +288,7 @@ type Truncation struct {
 func (t Truncation) err(stream string) error {
 	what := fmt.Sprintf("stands at sequence %d of %s, which ends at %d", t.Seq, stream, t.Last)
 	if t.Diverged {
-		what = fmt.Sprintf("reports that %s holds, at its checkpoint %d, another "+
-			"record than the one it consumed there", stream, t.Seq)
+		what = fmt.Sprintf("applied another record at %d than %s now holds there", t.Seq, stream)
 	}
 	return fmt.Errorf("%w: peer %s %s — the broker was restored from a copy older "+
 		"than that node's rows, which hold records the log lost; a write from here "+

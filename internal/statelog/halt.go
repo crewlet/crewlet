@@ -92,10 +92,12 @@ const unrepaired = ". While that record is what is wrong, no crewlet command end
 // reanchorOnOne opens the advice of a stop that whatever happened to the broker
 // can have left on every log at once. A snapshot is adopted whole, so two nodes
 // that each re-anchored a log can adopt from neither, and a node that is down is
-// not in the count of whose rows reach furthest.
-const reanchorOnOne = "Start every data node first, since what only a stopped one holds would be lost, then " +
-	"choose ONE and re-anchor every such log on it: every other data node then replaces its whole database with " +
-	"that one's, and two that each re-anchor one can adopt from neither. Run there "
+// not in the count of whose rows reach furthest. The same restore can leave other
+// logs under `log_truncated`, whose advice is the same one node.
+const reanchorOnOne = "Start every data node first, since what only a stopped one holds would be lost, and " +
+	"evict one that is gone for good. Then choose ONE and re-anchor every such log on it, and every log " +
+	"`log_truncated` names over the same restore too: every other data node then replaces its whole database " +
+	"with that one's, and two that each re-anchor one can adopt from neither. Run there "
 
 // reanchorOwn stands for it on a log that claims no identity
 // ([Domain.ClaimsIdentity]), whose copy every data node keeps and re-anchors.
