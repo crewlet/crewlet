@@ -2631,9 +2631,17 @@ func (d *openCodeEvents) tool(seq int, ev openCodeEvent) {
 	case failure != "":
 		d.transcript.failed(seq, failure, took)
 	case state.Status == "completed":
-		d.transcript.exited(seq, state.Metadata.Metadata.Exit, state.Output, took)
+		printed := state.Output
+		if printed == openCodeNoOutput {
+			printed = ""
+		}
+		d.transcript.exited(seq, state.Metadata.Metadata.Exit, printed, took)
 	}
 }
+
+// openCodeNoOutput is what OpenCode has for what a command printed that printed
+// nothing (measured on 2.3.2).
+const openCodeNoOutput = "(no output)"
 
 // compactInput is a tool's input as compact JSON, for a tool with no subject
 // field of its own; "" for an empty object, no object, or one past

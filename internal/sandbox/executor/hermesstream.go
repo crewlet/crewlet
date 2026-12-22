@@ -193,11 +193,14 @@ func (d *hermesEvents) Line(line []byte) {
 			seq = d.seq
 			d.transcript.call(seq, ev.Name, "")
 		}
-		if ev.IsError {
-			d.transcript.failed(seq, firstNonBlank(hermesFailure(ev.Output), "failed"), activityline.Took{})
+		var said hermesAnswer
+		_ = json.Unmarshal([]byte(ev.Output), &said)
+		if !ev.IsError && (ev.Name != hermesTerminal || said.Code == 0) {
+			d.transcript.ok(seq, activityline.Took{})
 			return
 		}
-		d.transcript.ok(seq, activityline.Took{})
+		d.transcript.failed(seq, firstNonBlank(exitFailure(said.Code, firstNonBlank(said.Output, said.Error)),
+			said.Error, ev.Output, "failed"), activityline.Took{})
 	case "result":
 		if strings.TrimSpace(ev.Text) != "" {
 			d.mainAnswered()
@@ -275,19 +278,15 @@ func hermesEnded(output string) (interrupted, limited bool) {
 	return interrupted, limited
 }
 
-// hermesFailure is why a tool's call failed, off the one line of JSON Hermes
-// answers every tool's call with (measured on 0.23.3): a command's exit code and
-// what it printed, else the error it names. Any other answer is its own words.
-func hermesFailure(answer string) string {
-	var said struct {
-		Output string `json:"output"`
-		Code   int    `json:"exit_code"`
-		Error  string `json:"error"`
-	}
-	if json.Unmarshal([]byte(answer), &said) != nil {
-		return answer
-	}
-	return firstNonBlank(exitFailure(said.Code, firstNonBlank(said.Output, said.Error)), said.Error, answer)
+// hermesTerminal is the tool that runs a command, and hermesAnswer the one line
+// of JSON Hermes answers every tool's call with (measured on 0.23.3): what it
+// printed, a command's exit code, and the error it names.
+const hermesTerminal = "terminal"
+
+type hermesAnswer struct {
+	Output string `json:"output"`
+	Code   int    `json:"exit_code"`
+	Error  string `json:"error"`
 }
 
 // sayWords adds the model's words since its last call as one entry.

@@ -699,15 +699,20 @@ func (d *kimiEvents) completed(it kimiItem) {
 
 // kimiExit is what the command of a finished Bash call exited with and printed,
 // 0 for a call of any other tool: Kimi Code says a code that is not zero on the
-// last line of what the command printed.
+// last line of what the command printed, and has `Process exited with code 1`
+// for what a command printed that printed nothing (measured on 2.7.2).
 func kimiExit(tool, said string) (code int, printed string) {
 	said = strings.TrimSpace(said)
 	last := strings.LastIndexByte(said, '\n') + 1
 	stated, ok := strings.CutPrefix(said[last:], "Command failed with exit code: ")
-	if n, err := strconv.Atoi(strings.TrimSuffix(stated, ".")); tool == "Bash" && ok && err == nil {
-		return n, said[:last]
+	n, err := strconv.Atoi(strings.TrimSuffix(stated, "."))
+	if tool != "Bash" || !ok || err != nil {
+		return 0, ""
 	}
-	return 0, ""
+	if printed = strings.TrimSpace(said[:last]); printed == "Process exited with code "+strconv.Itoa(n) {
+		printed = ""
+	}
+	return n, printed
 }
 
 // kimiSubject is a call's input as a transcript names it: the field that says

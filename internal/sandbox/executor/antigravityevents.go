@@ -325,12 +325,13 @@ func (d *agyEvents) tool(s *agyStep) {
 // 0 for any other tool. Antigravity files one as DONE whatever it exited with,
 // and says the code in its output alone (measured on 1.5.30): its time where it
 // took long, `Command exited with code 1.`, then `Command output:` and the
-// output, a terminal's, each line ended "\r\n", or that there was none.
+// output, a terminal's, each line ended "\r\n", or in its own words that there
+// was none.
 func agyExit(tool, output string) (code int, printed string) {
 	head, rest, _ := strings.Cut(strings.ReplaceAll(output, "\r\n", "\n"), "\n\n")
 	_, said, ok := strings.Cut(head, "Command exited with code ")
 	if code, err := strconv.Atoi(strings.TrimSuffix(said, ".")); ok && err == nil && tool == agyRunCommand {
-		printed, _ = strings.CutPrefix(rest, "Command output:\n")
+		_, printed, _ = strings.Cut(rest, "Command output:\n")
 		return code, printed
 	}
 	return 0, ""
