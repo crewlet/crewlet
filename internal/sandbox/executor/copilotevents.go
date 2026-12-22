@@ -68,6 +68,9 @@ type copilotData struct {
 	ShellExecution *struct {
 		ExitCode int `json:"exitCode"`
 	} `json:"shellExecution"`
+	// Text is a piece of what a call's command printed, on a
+	// `tool.shell_output`.
+	Text json.RawMessage `json:"text"`
 	// Kind is what a `system.notification` tells of, ExitCode a shell's.
 	Kind struct {
 		Type     string `json:"type"`
@@ -263,6 +266,10 @@ type copilotEvents struct {
 	// a seat tool's (one the run's own MCP configuration declared).
 	calls peakMap[string, copilotCall]
 	seq   int
+	// printed is what each running command printed so far, by its call, and
+	// shells the call of each left running, by its shell's id.
+	printed peakMap[string, printedEnds]
+	shells  peakMap[string, string]
 
 	// marked is whether the script's usage mark was read; spent what the
 	// records after it state, requests how many, and window the least prompt
@@ -448,6 +455,10 @@ func (d *copilotEvents) Line(line []byte) {
 		}
 	case "tool.execution_start":
 		d.started(data)
+	case "tool.shell_output":
+		if so, ok := d.printed.get(data.ToolCallID); ok {
+			d.printed.put(data.ToolCallID, so.add(looseString(data.Text)))
+		}
 	case "tool.execution_complete":
 		d.completed(data, root)
 	case "model.call_finished":
@@ -482,8 +493,6 @@ func (d *copilotEvents) Line(line []byte) {
 		d.shellsLeft()
 	case "system.notification":
 		if data.Kind.Type == "shell_completed" {
-			// ITS CODE, AND NOT WHAT IT PRINTED: Copilot reads the shell next, and
-			// that answer names no code past 20 KB of output (measured on 1.0.129).
 			d.commandEnded(data.Kind.ShellID, data.Kind.ExitCode, "")
 		}
 		d.handed(func(id string, by copilotStart) bool {
@@ -649,6 +658,9 @@ func (d *copilotEvents) started(data copilotData) {
 		d.calls.put(data.ToolCallID, copilotCall{seq: d.seq, tool: tool, seat: seat, command: copilotShellCommand(data),
 			given: copilotCallAgents(data, "write_agent"), read: copilotCallAgents(data, "read_agent")})
 	}
+	if tool == copilotShell && d.printed.len() < copilotPrinting {
+		d.printed.put(data.ToolCallID, printedEnds{})
+	}
 	d.transcript.call(d.seq, tool, copilotSubject(data.Arguments), data.Arguments)
 }
 
@@ -665,6 +677,7 @@ func (d *copilotEvents) completed(data copilotData, root bool) {
 	if id := data.Result.Structured.ShellID; id != "" && d.shell(id, call, data) {
 		return
 	}
+	streamed, _ := d.printed.take(data.ToolCallID)
 	if looseTrue(data.Success) {
 		for _, id := range call.given {
 			// It takes the work up only as the main agent's turn ends.
@@ -672,7 +685,7 @@ func (d *copilotEvents) completed(data copilotData, root bool) {
 				d.subagentStarted(id)
 			}
 		}
-		code, printed := copilotExit(data)
+		code, printed := copilotExit(data, streamed.String())
 		d.transcript.exited(call.seq, code, printed, activityline.Took{})
 		return
 	}
@@ -712,6 +725,9 @@ func (d *copilotEvents) shell(id string, call copilotCall, data copilotData) (le
 		if call.command != "" {
 			d.shellStarted(id, call.command)
 		}
+		if d.shells.len() < maxPendingCalls {
+			d.shells.put(id, data.ToolCallID)
+		}
 		d.transcript.left(call.seq, id)
 		return true
 	case call.tool == "stop_bash" && looseTrue(data.Success):
@@ -726,29 +742,49 @@ func (d *copilotEvents) shell(id string, call copilotCall, data copilotData) (le
 	return false
 }
 
-// commandEnded says the shell id is over, its command having exited code after
-// printing printed; stopped where there is no code.
-func (d *copilotEvents) commandEnded(id string, code *int, printed string) {
+// commandEnded says the shell id is over, its command having exited code, and
+// printed what the stream showed as it ran or, where that was not held, what
+// said, a result's text, has of it; stopped where there is no code.
+func (d *copilotEvents) commandEnded(id string, code *int, said string) {
 	d.shellEnded(id)
+	call, _ := d.shells.take(id)
+	streamed, _ := d.printed.take(call)
 	if code == nil {
 		d.transcript.cut(id)
 		return
 	}
-	d.transcript.ended(id, exitFailure(*code, printed))
+	d.transcript.ended(id, exitFailure(*code, firstNonBlank(streamed.String(), copilotPrinted(said, ""))))
 }
+
+// copilotPrinting is how many running commands at once have what they print held:
+// past what a run leaves behind, at 2 KiB each.
+const copilotPrinting = 64
 
 // copilotExit is what the command of a shell's finished call exited with and
 // printed, without the line Copilot ends its result on, which names the shell
 // and the code; 0 for a call of any other tool.
-func copilotExit(data copilotData) (code int, printed string) {
+func copilotExit(data copilotData, streamed string) (code int, printed string) {
 	if data.ShellExecution == nil {
 		return 0, ""
 	}
-	printed = data.Result.Content
-	if last := strings.LastIndexByte(printed, '\n') + 1; strings.HasPrefix(printed[last:], "<shellId: ") {
-		printed = printed[:last]
+	said := data.Result.Content
+	if last := strings.LastIndexByte(said, '\n') + 1; strings.HasPrefix(said[last:], "<shellId: ") {
+		said = said[:last]
 	}
-	return data.ShellExecution.ExitCode, printed
+	return data.ShellExecution.ExitCode, copilotPrinted(said, streamed)
+}
+
+// copilotPrinted is what a command printed, off said, its result's text. Past
+// some 20 KB that is Copilot's own words on the file it saved the output to and
+// the output's first 500 characters (measured on 1.0.129), so it is streamed
+// then, what the command's pieces showed, or those 500 where none were held.
+func copilotPrinted(said, streamed string) string {
+	if !strings.HasPrefix(said, "Output too large to read at once (") {
+		return said
+	}
+	_, said, _ = strings.Cut(said, "\n\nPreview (first ")
+	_, start, _ := strings.Cut(said, "):\n")
+	return firstNonBlank(streamed, cutShort(start))
 }
 
 // copilotCallAgents is the sub-agents a call of the tool names, none for

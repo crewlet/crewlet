@@ -45,11 +45,12 @@ var leftStreams = map[string]struct {
 			`{"type":"tool.execution_complete","data":{"toolCallId":"call_%[1]d","success":true,"result":{"content":"<command started in background with shellId: %[1]d>","structuredContent":{"shellId":"%[1]d"}}}}`,
 			id, command)
 	}, func(id, exit int) string {
-		return fmt.Sprintf(`{"type":"system.notification","data":{"kind":{"type":"shell_completed","shellId":"%d","exitCode":%d}}}`, id, exit)
+		return copilotPiece(id, 0, "two tests ") + "\n" + copilotPiece(id, 1, "failed\n") + "\n" +
+			fmt.Sprintf(`{"type":"system.notification","data":{"kind":{"type":"shell_completed","shellId":"%d","exitCode":%d}}}`, id, exit)
 	}, func(id int) string {
 		return fmt.Sprintf(`{"type":"tool.execution_start","data":{"toolCallId":"stop_%[1]d","toolName":"stop_bash","arguments":{"shellId":"%[1]d"}}}`+"\n"+
 			`{"type":"tool.execution_complete","data":{"toolCallId":"stop_%[1]d","success":true,"result":{"content":"<command with id: %[1]d stopped>","structuredContent":{"shellId":"%[1]d"}}}}`, id)
-	}, "exit code 3"},
+	}, "exit code 3: two tests failed"},
 	executor.GrokName: {func(id int, command string) string {
 		return fmt.Sprintf(`{"type":"tool_call","toolCallId":"call_%[1]d","kind":"execute","status":"pending","toolName":"run_terminal_command","rawInput":{"command":%[2]q}}`+"\n"+
 			`{"type":"tool_call_update","toolCallId":"call_%[1]d","status":"completed","content":[],"rawOutput":{"type":"BackgroundTaskStarted","task_id":"call_%[1]d","task_type":"bash","output_file":"/terminals/%[1]d.txt","status":"running","command":%[2]q,"summary":"Background task %[1]d started"}}`,

@@ -1036,11 +1036,25 @@ func claudeResultText(raw json.RawMessage) string {
 func claudeFailure(said string) string {
 	head, printed, _ := strings.Cut(said, "\n")
 	code, command := strings.CutPrefix(head, "Exit code ")
-	if n, err := strconv.Atoi(code); command && err == nil {
-		return firstNonBlank(exitFailure(n, printed), said)
+	n, err := strconv.Atoi(code)
+	if !command || err != nil {
+		return withoutMiddle(said, claudeLeftOut)
 	}
-	return said
+	m := claudeLeftOut.FindStringSubmatchIndex(printed)
+	if m != nil && printed[m[2]:m[3]] == strconv.Itoa(len(head)+1+claudeKeeps-claudeShows) {
+		printed = cutShort(printed[:m[0]])
+	}
+	return firstNonBlank(exitFailure(n, withoutMiddle(printed, claudeLeftOut)), said)
 }
+
+// claudeLeftOut is Claude Code's line for the middle of a failure longer than
+// claudeShows characters, of which it shows the first and the last 5,000. THE LAST
+// IT SHOWS OF A COMMAND'S MAY NOT BE THE LAST PRINTED, and no word says so: it keeps
+// an output's first claudeKeeps characters alone, so a result of all of those was
+// cut (measured on 2.1.330).
+var claudeLeftOut = regexp.MustCompile(`\n\n\.\.\. \[(\d+) characters truncated\] \.\.\.\n\n`)
+
+const claudeKeeps, claudeShows = 30_000, 10_000
 
 // claudeImagePlaceholder is what a tool result's image reads as in text.
 const claudeImagePlaceholder = "[an image]"

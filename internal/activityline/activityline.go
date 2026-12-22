@@ -1,5 +1,7 @@
 // Package activityline is the grammar of an executor's activity transcript: a
 // tagged line per tool call, input line and result, the agent's words untagged.
+// A call's last result is its result: a harness may show a command as gone well
+// whose record says, once the run is over, that it failed.
 // The executor writes it and every reader parses it here; the dashboard copies [Tags].
 package activityline
 

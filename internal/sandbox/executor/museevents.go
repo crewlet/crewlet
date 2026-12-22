@@ -539,7 +539,7 @@ func (d *museEvents) result(p musePayload) {
 	case ran.State == "background_running":
 		d.transcript.left(call.seq, call.task)
 	case p.Facts.Outcome == "" || p.Facts.Outcome == "success":
-		d.transcript.exited(call.seq, ran.ExitCode, ran.Output, activityline.Took{})
+		d.transcript.exited(call.seq, ran.ExitCode, ran.printed(), activityline.Took{})
 	default:
 		d.transcript.failed(call.seq, firstNonBlank(ran.failure(), p.Text, p.Facts.Outcome), activityline.Took{})
 	}
@@ -562,7 +562,7 @@ func (d *museEvents) commandEnded(record json.RawMessage) {
 	}
 	switch task := r.Payload.Event.TaskID; ran.Status {
 	case "completed":
-		d.transcript.ended(task, exitFailure(ran.ExitCode, ran.Output))
+		d.transcript.ended(task, exitFailure(ran.ExitCode, ran.printed()))
 	case "cancelled":
 		d.transcript.cut(task)
 	default:
@@ -592,7 +592,19 @@ type museCommand struct {
 // failure is why a command failed: its code and what it first printed, or how
 // Muse says it ended where it has no code.
 func (c museCommand) failure() string {
-	return firstNonBlank(exitFailure(c.ExitCode, c.Output), c.Reason)
+	return firstNonBlank(exitFailure(c.ExitCode, c.printed()), c.Reason)
+}
+
+// printed is what the command printed. Of an output past some 40,000 characters
+// Muse keeps the start alone, inside words of its own (measured on 1.4.25).
+func (c museCommand) printed() string {
+	own, kept := strings.CutPrefix(c.Output, "<persisted-output>\n")
+	_, own, _ = strings.Cut(own, "\n\nPreview (first ")
+	_, start, shown := strings.Cut(own, "):\n")
+	if !kept || !shown {
+		return c.Output
+	}
+	return cutShort(strings.TrimSuffix(start, "\n...\n</persisted-output>"))
 }
 
 // spend adds u to the run's spend.

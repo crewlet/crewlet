@@ -99,6 +99,10 @@ const (
 	maxOpen = 1024
 )
 
+// Cut is the last line of an error whose harness kept only its start: what that
+// start ends on is no line the error ended on.
+const Cut = "[the rest of the output was cut]"
+
 // Step is one call of a run, and what became of the times it was made.
 type Step struct {
 	// Tool is the tool as the run's harness names it.
@@ -121,7 +125,8 @@ type Step struct {
 	Of int `json:"of"`
 
 	// First is the first line of why it last failed, and Last the last line
-	// that says something, empty where First is all there was.
+	// that says something, empty where First is all there was and [Cut] where
+	// nobody can tell.
 	First string `json:"first,omitempty" untrusted:"fence"`
 	Last  string `json:"last,omitempty" untrusted:"fence"`
 }
@@ -252,9 +257,24 @@ func (t *Tally) Failed(seq int, why activityline.Redacted) {
 	s.Made = max(s.Made, s.Failed)
 	if s.Failed == 1 || seq > s.At {
 		s.At = seq
-		s.First, s.Last = line(why.First(LineLimit)), line(lastTelling(string(why)))
+		s.says(why)
 	}
 	s.Worked = s.worked > s.At
+}
+
+// Retell replaces why the call numbered seq failed, where a harness first says
+// that it did and only later how it ended, and its step still tells that one.
+func (t *Tally) Retell(seq int, why activityline.Redacted) {
+	for i := range t.told {
+		if s := &t.told[i]; s.Failed > 0 && s.At == seq {
+			s.says(why)
+		}
+	}
+}
+
+// says has s tell why.
+func (s *told) says(why activityline.Redacted) {
+	s.First, s.Last = line(why.First(LineLimit)), line(lastTelling(string(why)))
 }
 
 // Steps is the steps to tell, oldest first, and how many are left out.

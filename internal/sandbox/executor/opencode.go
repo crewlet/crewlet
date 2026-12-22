@@ -1835,11 +1835,13 @@ type openCodeEvent struct {
 			Metadata struct {
 				Metadata struct {
 					SessionID string `json:"sessionID"`
-					// Exit is what a shell's command exited with, and Status
+					// Exit is what a shell's command exited with, Truncated
+					// whether its output is shown by its end alone, and Status
 					// `running` where the call left it so, as ShellID.
-					Exit    int    `json:"exit"`
-					Status  string `json:"status"`
-					ShellID string `json:"shellID"`
+					Exit      int    `json:"exit"`
+					Truncated bool   `json:"truncated"`
+					Status    string `json:"status"`
+					ShellID   string `json:"shellID"`
 				} `json:"metadata"`
 			} `json:"metadata"`
 			// Time is when the call started and ended, in Unix ms.
@@ -2642,6 +2644,11 @@ func (d *openCodeEvents) tool(seq int, ev openCodeEvent) {
 		printed := state.Output
 		if printed == openCodeNoOutput {
 			printed = ""
+		}
+		if at := strings.LastIndex(printed, "\n\n[showing lines "); at >= 0 && state.Metadata.Metadata.Truncated {
+			// OpenCode's own words after it: which lines these are, and the file
+			// that holds them all (2.3.2, past 2,000 lines or 50 KB).
+			printed = printed[:at]
 		}
 		d.transcript.exited(seq, state.Metadata.Metadata.Exit, printed, took)
 	}

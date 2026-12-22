@@ -224,6 +224,29 @@ func TestAResultAnswersItsOwnCallOnce(t *testing.T) {
 	}
 }
 
+// A FAILURE TOLD AGAIN IS THE ONE IT WAS, in the words it is told by last: a
+// harness may first say that a command failed and only later how. It counts once,
+// and a step that tells a later failure keeps that one's.
+//
+// Mutation: count it again, or retell a step whichever call it tells.
+func TestAFailureToldAgainIsTheOneItWas(t *testing.T) {
+	t.Parallel()
+	tally := run("! Bash make => one\n" + runstep.Cut)
+	tally.Retell(1, "exit code 2: one\ntwo tests failed")
+	want := runstep.Step{Tool: "Bash", Call: "make", Made: 1, Failed: 1, At: 1, Of: 1,
+		First: "exit code 2: one (+1 more line(s))", Last: "two tests failed"}
+	if steps, _ := tally.Steps(); !slices.Equal(steps, []runstep.Step{want}) {
+		t.Errorf("steps = %+v, want %+v", steps, want)
+	}
+	tally.Call(2, "Bash", "make", []byte("make"))
+	tally.Failed(2, "no space left")
+	tally.Retell(1, "exit code 2: one")
+	want.Made, want.Failed, want.At, want.Of, want.First, want.Last = 2, 2, 2, 2, "no space left", ""
+	if steps, _ := tally.Steps(); !slices.Equal(steps, []runstep.Step{want}) {
+		t.Errorf("steps = %+v, want %+v", steps, want)
+	}
+}
+
 // NO SECRET REACHES A STEP, in the call or in either line of why it failed, and
 // none is cut into a piece no rule recognises, whether a tally told the step or a
 // box did.

@@ -3,6 +3,7 @@ package executor
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -326,16 +327,22 @@ func (d *agyEvents) tool(s *agyStep) {
 // and says the code in its output alone (measured on 1.5.30): its time where it
 // took long, `Command exited with code 1.`, then `Command output:` and the
 // output, a terminal's, each line ended "\r\n", or in its own words that there
-// was none.
+// was none. All of it stands under words of its own where the output was long, so
+// the code is looked for up to `Command output:`.
 func agyExit(tool, output string) (code int, printed string) {
-	head, rest, _ := strings.Cut(strings.ReplaceAll(output, "\r\n", "\n"), "\n\n")
-	_, said, ok := strings.Cut(head, "Command exited with code ")
-	if code, err := strconv.Atoi(strings.TrimSuffix(said, ".")); ok && err == nil && tool == agyRunCommand {
-		_, printed, _ = strings.Cut(rest, "Command output:\n")
-		return code, printed
+	head, printed, _ := strings.Cut(strings.ReplaceAll(output, "\r\n", "\n"), "Command output:\n")
+	_, said, _ := strings.Cut(head, "Command exited with code ")
+	said, _, _ = strings.Cut(said, ".")
+	code, err := strconv.Atoi(said)
+	if err != nil || tool != agyRunCommand {
+		return 0, ""
 	}
-	return 0, ""
+	return code, withoutMiddle(printed, agyLeftOut)
 }
+
+// agyLeftOut is Antigravity's line for the middle of an output past some 10,000
+// bytes, of which it shows the first and last 5,000 (measured on 1.5.30).
+var agyLeftOut = regexp.MustCompile(`\n<truncated \d+ of \d+ bytes from the middle of the output>\n`)
 
 // agySubject is what a builtin was given as a transcript names it: a command by
 // its CommandLine, a field no other harness has, else as [kimiSubject] reads it.

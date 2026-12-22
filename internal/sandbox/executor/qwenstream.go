@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -858,8 +859,12 @@ func qwenExit(raw json.RawMessage) (code int, printed string) {
 	if !wireObject(raw) || wireAlias(raw, &out) != nil || looseString(out.Type) != "shell_result" {
 		return 0, ""
 	}
-	return int(looseInt(out.ExitCode)), looseString(out.Output)
+	return int(looseInt(out.ExitCode)), withoutMiddle(looseString(out.Output), qwenLeftOut)
 }
+
+// qwenLeftOut is Qwen Code's line for the middle of an output past 32,000
+// characters, of which it shows the first and last 16,000 (measured on 0.28.4).
+var qwenLeftOut = regexp.MustCompile(`\n\[\.\.\. truncated for saved session preview; [^\n]+\n`)
 
 // qwenContentText is a failed call's words: the text of its content blocks.
 func qwenContentText(raw json.RawMessage) string {

@@ -384,9 +384,16 @@ type transcriptLines struct {
 	// steps counts the calls the lines tell ([transcriptLines.call]), every one
 	// of them whatever the record's bound leaves out of the text.
 	steps runstep.Tally
-	// behind is the commands calls left running, each by the id its harness
-	// gives it, with its call's number ([transcriptLines.left]).
-	behind peakMap[string, int]
+	// behind is the calls whose command's end is still to be told, by the id it
+	// will be told under ([transcriptLines.left], [transcriptLines.unfinished]).
+	behind peakMap[string, behindCall]
+}
+
+// behindCall is a call's number, and the tag of the result it has meanwhile, none
+// where its command was left running.
+type behindCall struct {
+	seq   int
+	shown activityline.Tag
 }
 
 // call adds the lines of the call numbered seq, of tool with subject, and counts
@@ -449,21 +456,46 @@ func (t *transcriptLines) exited(seq, code int, printed string, took activitylin
 // written once the stream says how the command ended ([transcriptLines.ended]),
 // and never where the stream does not say.
 func (t *transcriptLines) left(seq int, id string) {
+	t.wait(id, behindCall{seq: seq})
+}
+
+// unfinished adds the result of the call numbered seq as its harness's stream
+// shows it, one that leaves out how the command ended: failed where why says so.
+// What its step tells waits for the run's record of id, which may contradict the
+// stream ([transcriptLines.ended]).
+func (t *transcriptLines) unfinished(seq int, id, why string) {
+	call := behindCall{seq: seq, shown: activityline.TagOK}
+	if why == "" {
+		t.add(activityline.OK(seq, activityline.Took{}))
+	} else {
+		call.shown = activityline.TagFailed
+		t.failed(seq, why, activityline.Took{})
+	}
+	t.wait(id, call)
+}
+
+func (t *transcriptLines) wait(id string, call behindCall) {
 	if id != "" && t.behind.len() < maxPendingCalls {
-		t.behind.put(id, seq)
+		t.behind.put(id, call)
 	}
 }
 
-// ended adds the result of the call that left the command id running, once:
-// failed where why says so, gone well where it is blank. A command no call left
-// running, or already told ended, has none.
+// ended adds the result of the call whose command id is, once: failed where why
+// says so, gone well where it is blank. One that has it already
+// ([transcriptLines.unfinished]) has its step told alone, and a second result
+// where the first said a failed command went well: A CALL'S LAST RESULT IS ITS
+// RESULT. A command no call waits for, or already told ended, has none.
 func (t *transcriptLines) ended(id, why string) {
-	switch seq, ok := t.behind.take(id); {
+	switch call, ok := t.behind.take(id); {
 	case !ok:
-	case why != "":
-		t.failed(seq, why, activityline.Took{})
+	case why == "" && call.shown == "":
+		t.ok(call.seq, activityline.Took{})
+	case why == "":
+		t.steps.OK(call.seq)
+	case call.shown == activityline.TagFailed:
+		t.steps.Retell(call.seq, activityline.Redact(why))
 	default:
-		t.ok(seq, activityline.Took{})
+		t.failed(call.seq, why, activityline.Took{})
 	}
 }
 

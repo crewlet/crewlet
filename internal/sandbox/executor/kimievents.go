@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -720,29 +721,49 @@ func (d *kimiEvents) completed(it kimiItem) {
 		return
 	}
 	why := firstNonBlank(errorText(it.Error), looseString(it.Output))
-	d.transcript.failed(seq, firstNonBlank(exitFailure(kimiExit(it.Name, why)), why, "failed"), activityline.Took{})
+	d.transcript.failed(seq, firstNonBlank(exitFailure(kimiExit(it.Name, why)), kimiShown(why), "failed"), activityline.Took{})
 }
 
 // kimiBash is the tool that runs a command.
 const kimiBash = "Bash"
 
+// kimiShown is an answer without the words Kimi Code puts round one past 50,000
+// characters, of which it shows the first 4,096 and the last 1,024 (measured on
+// 2.7.2).
+func kimiShown(answer string) string {
+	words, shown, ok := strings.Cut(answer, "\n\n[preview: chars [0, ")
+	if !ok || !strings.HasPrefix(words, "Tool output exceeded ") {
+		return answer
+	}
+	_, shown, _ = strings.Cut(shown, "\n")
+	return withoutMiddle(shown, kimiLeftOut)
+}
+
+// kimiLeftOut is its lines between the two.
+var kimiLeftOut = regexp.MustCompile(`\n\n\[elided: chars [^\n]+\n\n\[preview: chars [^\n]+\n`)
+
 // kimiExit is what the command of a Bash call Kimi Code says failed exited with
-// and printed, 0 for a call of any other tool: it says the code on the last line
-// of what the command printed, and has `Process exited with code 1` for what a
-// command printed that printed nothing (measured on 2.7.2). READ OFF NO CALL IT
-// SAYS WENT WELL, whose last line is the command's own.
+// and printed, 0 for a call of any other tool: it says the code on a line after
+// what the command printed, the last but for the task it names where that was
+// long, and has `Process exited with code 1` for what a command printed that
+// printed nothing (measured on 2.7.2). READ OFF NO CALL IT SAYS WENT WELL, whose
+// last line is the command's own.
 func kimiExit(tool, said string) (code int, printed string) {
+	const states = "Command failed with exit code: "
 	said = strings.TrimSpace(said)
-	last := strings.LastIndexByte(said, '\n') + 1
-	stated, ok := strings.CutPrefix(said[last:], "Command failed with exit code: ")
-	n, err := strconv.Atoi(strings.TrimSuffix(stated, "."))
-	if tool != kimiBash || !ok || err != nil {
+	at := strings.LastIndex("\n"+said, "\n"+states)
+	if tool != kimiBash || at < 0 {
 		return 0, ""
 	}
-	if printed = strings.TrimSpace(said[:last]); printed == "Process exited with code "+strconv.Itoa(n) {
+	stated, after, _ := strings.Cut(said[at+len(states):], "\n")
+	n, err := strconv.Atoi(strings.TrimSuffix(stated, "."))
+	if err != nil || after != "" && !strings.HasPrefix(after, "\ntask_id: ") {
+		return 0, ""
+	}
+	if printed = strings.TrimSpace(said[:at]); printed == "Process exited with code "+strconv.Itoa(n) {
 		printed = ""
 	}
-	return n, printed
+	return n, kimiShown(printed)
 }
 
 // kimiSubject is a call's input as a transcript names it: the field that says

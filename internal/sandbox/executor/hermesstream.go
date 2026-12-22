@@ -45,7 +45,10 @@ type hermesRequest struct {
 	ToolCalls     int    `json:"tool_calls"`
 	// Delegated is the calls of it that ran sub-agents.
 	Delegated []string `json:"delegated"`
-	Usage     struct {
+	// Command is, on a line that records no response, how a command ended whose
+	// answer the stream cut.
+	Command *hermesCommand `json:"command"`
+	Usage   struct {
 		Input      int `json:"input_tokens"`
 		Output     int `json:"output_tokens"`
 		CacheRead  int `json:"cache_read_tokens"`
@@ -199,8 +202,14 @@ func (d *hermesEvents) Line(line []byte) {
 			d.asked(call.process, ev.Output)
 		}
 		var said hermesAnswer
-		_ = json.Unmarshal([]byte(ev.Output), &said)
+		whole := hermesSays(ev.Output, &said)
 		switch {
+		case ev.Name == hermesTerminal && !whole && strings.HasPrefix(ev.Output, "{"):
+			why := ""
+			if ev.IsError {
+				why = cutShort(hermesPrinted(ev.Output))
+			}
+			d.transcript.unfinished(call.seq, ev.CallID, why)
 		case ev.IsError || ev.Name == hermesTerminal && said.Code != 0:
 			d.transcript.failed(call.seq, firstNonBlank(exitFailure(said.Code, firstNonBlank(said.Output, said.Error)),
 				said.Error, ev.Output, "failed"), activityline.Took{})
@@ -226,6 +235,10 @@ func (d *hermesEvents) Line(line []byte) {
 	case hermesRequestEvent:
 		var r hermesRequest
 		if json.Unmarshal(ev.Line, &r) != nil {
+			return
+		}
+		if c := r.Command; c != nil {
+			d.transcript.ended(c.CallID, exitFailure(c.Code, printedEnds{c.Start, c.End, c.Over}.String()))
 			return
 		}
 		if !d.following {
@@ -300,6 +313,38 @@ type hermesAnswer struct {
 	Process string `json:"session_id"`
 }
 
+// hermesSays reads into said the JSON answer opens on, and reports whether the
+// stream shows it all: Hermes cuts an answer past 5,000 characters, and adds
+// words of its own after one, as that a call failed again (measured on 0.23.3).
+func hermesSays(answer string, said any) (whole bool) {
+	return json.NewDecoder(strings.NewReader(answer)).Decode(said) == nil
+}
+
+// hermesPrinted is what a command printed as far as its cut answer goes, which
+// opens on it: up to the last whole escape before the `...` Hermes ends on.
+func hermesPrinted(cut string) string {
+	printed, _ := strings.CutPrefix(strings.TrimSuffix(cut, "..."), `{"output": "`)
+	for range len(`\u001b`) {
+		var said string
+		if json.Unmarshal([]byte(`"`+printed+`"`), &said) == nil {
+			return said
+		}
+		printed = printed[:max(len(printed)-1, 0)]
+	}
+	return cut
+}
+
+// hermesCommand is how a command ended, as the plugin records it: its exit code
+// and, of one that failed, the first and last of what it printed, Over where
+// that leaves any out.
+type hermesCommand struct {
+	CallID string `json:"tool_call_id"`
+	Code   int    `json:"exit_code"`
+	Start  string `json:"start"`
+	End    string `json:"end"`
+	Over   bool   `json:"over"`
+}
+
 // hermesProcesses is the tool that asks after, waits for or stops the commands
 // left running, and hermesRan what its answers say of one: how it ended, `exited`
 // or `killed`, with its code (-15 for a killed one, which chose none) and what
@@ -329,7 +374,7 @@ func (d *hermesEvents) asked(process, output string) {
 		hermesRan
 		Processes []hermesRan `json:"processes"`
 	}
-	if json.Unmarshal([]byte(output), &said) != nil {
+	if !hermesSays(output, &said) {
 		return
 	}
 	said.ID = firstNonBlank(said.ID, process)
