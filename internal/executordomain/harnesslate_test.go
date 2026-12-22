@@ -249,6 +249,60 @@ func TestAnApplyNamingAnOldUploadIsRefused(t *testing.T) {
 	}
 }
 
+// A SET TELLS WHETHER ITS NEWEST TAKE LEFT ANYTHING OUT: a take that left nothing
+// out leads the ones that did, which stay, only the newest such has a row, and
+// none does where every take left nothing out or the newest left something.
+//
+// Mutations, each red: write no row for a clean take, or one where nothing was
+// left out before; keep each clean take's; keep one behind a newer take that left
+// a file out; count one for the bound or drop the others for it.
+func TestATakeThatLeftNothingOutIsKnownWhileItIsTheNewest(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	var last string
+	take := func(left string) string {
+		t.Helper()
+		content := newTurnID()
+		ht := turnOf(newTurnID(), memory("memory/kept.md", nil, &content))
+		if last != "" {
+			ht.Files[0] = memory("memory/kept.md", &last, &content)
+		}
+		last = content
+		if left != "" {
+			ht.LeftOut.Add(left, executorkeep.LeftNotText)
+		}
+		applyTurn(t, w, ht)
+		return ht.Provenance.Turn
+	}
+	holds := func(when string, want ...string) {
+		t.Helper()
+		var got []string
+		for _, l := range listedTakes(t, n) {
+			got = append(got, l.Turn)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s the set's rows are of turns %v; want %v", when, got, want)
+		}
+	}
+	take("")
+	holds("after a clean take alone")
+	first := take("memory/a.bin")
+	holds("after one that left a file out", first)
+	take("")
+	clean := take("")
+	holds("after two clean ones", clean, first)
+	second := take("memory/b.bin")
+	holds("after another that left a file out", second, first)
+	want := []string{second, first}
+	for len(want) < executorkeep.HarnessLeftOutTakes {
+		want = slices.Insert(want, 0, take("memory/c.bin"))
+	}
+	clean = take("")
+	holds("with every row in use, after a clean one", slices.Insert(want, 0, clean)...)
+}
+
 // A FULL QUEUE DROPPED AT ONCE STAYS READ FOR AS MANY TAKES AGAIN, and a set
 // keeps no more: every end of [executorkeep.HarnessPendingMax] captures given up
 // still stands after as many later takes that each left a file out, and the next

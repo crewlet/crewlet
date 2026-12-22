@@ -11,7 +11,10 @@
 -- applied again writes the same one, and an apply asked again reads back its
 -- own; the rest is as 0229 has it. A set keeps its newest
 -- executorkeep.HarnessLeftOutTakes, one for each job: a job's later take drops
--- the row of an earlier one. A seat's removal deletes them.
+-- the row of an earlier one. A take that left nothing out has a row, of no file
+-- and none more, only while it is the newest of a set that lists others: with it
+-- a reader tells what the seat's newest take left out from what is since past.
+-- A seat's removal deletes them all.
 --
 -- CREATED AGAIN, EMPTY: no release has shipped 0229, and a row of it names no
 -- operation to be keyed by. 0229 is not edited, since `schema_migrations` keys

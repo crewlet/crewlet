@@ -115,6 +115,7 @@
   - `internal/executordomain.TestASeatsRemovalIsForgottenOnlyPastItsCutoff`
   - `internal/executordomain.TestAJobsLastTakeIsItsOneWordOnTheSet`
   - `internal/executordomain.TestAFullQueueDroppedIsStillReadAfterAsManyTakes`
+  - `internal/executordomain.TestATakeThatLeftNothingOutIsKnownWhileItIsTheNewest`
   - `internal/estate.TestASeatsHarnessFilesAtTheirCapsCrossTheEstateRouter`
   - `internal/api/queries.TestLeftOutsAnOlderNodeDoesNotSayAreNull`
 - **Tag-status:** unreleased
@@ -472,6 +473,11 @@ row is keyed by the take's operation, so a record applied twice writes one, and
 an apply asked again answers its own. A set keeps the newest 64, twice the
 captures that may wait for it: a queue dropped at once stays read until as many
 takes again have left something out.
+
+A take that left nothing out writes an empty row, only where the set lists
+others and only while it is the newest: a reader then knows that what is listed
+is past. It counts for no bound and the next take drops it. A take that changed
+nothing either goes on no log, so it says nothing of the ones before.
 
 **A job has one row, its last take's.** Two takes of one job share its launch's
 instant and its turn, so the later drops the earlier's row, though it leaves

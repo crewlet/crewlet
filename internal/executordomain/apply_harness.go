@@ -91,16 +91,17 @@ const (
 		WHERE agent_handle = ? AND harness = ? AND turn_id = ?`
 
 	// putLeftOutStatement keeps what one take left out, by its operation;
-	// leftOutTakesStatement is a set's takes that left something out, the
-	// newest first, and dropLeftOutStatement drops one's row.
+	// leftOutTakesStatement is a set's rows, the newest first, each with whether
+	// it is a take that left nothing out, and dropLeftOutStatement drops one.
 	putLeftOutStatement = `
 		INSERT INTO executor_harness_left_out (agent_handle, harness, op_id, turn_id, files, more, at, version)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (agent_handle, harness, op_id) DO UPDATE SET turn_id = excluded.turn_id,
 			files = excluded.files, more = excluded.more, at = excluded.at, version = excluded.version
 		WHERE excluded.version > executor_harness_left_out.version`
-	leftOutTakesStatement = `SELECT op_id, turn_id, version FROM executor_harness_left_out INDEXED BY ` +
-		harnessLeftIdx + ` WHERE agent_handle = ? AND harness = ? ORDER BY version DESC`
+	leftOutTakesStatement = `SELECT op_id, turn_id, version, more = 0 AND files = '[]'
+		FROM executor_harness_left_out INDEXED BY ` + harnessLeftIdx + `
+		WHERE agent_handle = ? AND harness = ? ORDER BY version DESC`
 	dropLeftOutStatement = `DELETE FROM executor_harness_left_out INDEXED BY ` + harnessLeftKey + `
 		WHERE agent_handle = ? AND harness = ? AND op_id = ?`
 
@@ -295,42 +296,53 @@ func (w *harnessApply) forget() error {
 
 // leftOut keeps what an apply left out, a row of its own, and drops each row it
 // leaves behind: an earlier take's of its own job, whose one word is its last,
-// though that left nothing out, and every one past
-// [executorkeep.HarnessLeftOutTakes], the oldest first.
+// and every one past [executorkeep.HarnessLeftOutTakes], the oldest first.
+//
+// A TAKE THAT LEFT NOTHING OUT HAS A ROW TOO, while it is the newest and an
+// older one left something out: it is how a reader knows that what is listed is
+// past. It counts for no bound, and the next take drops it.
 func (w *harnessApply) leftOut() error {
-	op, turn := w.c.record.OpID, w.p.Turn.Turn
-	if !w.p.LeftOut.Empty() {
-		files, err := json.Marshal(w.p.LeftOut.Files)
-		if err != nil {
-			return err
-		}
-		if err = w.exec(putLeftOutStatement, w.p.Handle, w.p.Harness, op, turn, string(files), w.p.LeftOut.More,
-			w.c.at(), w.c.packed); err != nil {
-			return err
-		}
-	}
+	op, turn, clean := w.c.record.OpID, w.p.Turn.Turn, w.p.LeftOut.Empty()
 	takes, err := w.leftOutTakes()
 	if err != nil {
 		return err
 	}
-	kept := 0
+	kept, newer := 0, false
+	if !clean {
+		kept++
+	}
 	for _, t := range takes {
-		if t.version >= w.c.packed || t.turn != turn || !sameJob(t.op, op) {
-			if kept++; kept <= executorkeep.HarnessLeftOutTakes {
-				continue
+		switch {
+		case t.op == op:
+			continue // this record, applied again
+		case t.version > w.c.packed:
+			newer = true
+		case t.clean, t.turn == turn && sameJob(t.op, op), kept >= executorkeep.HarnessLeftOutTakes:
+			if err = w.exec(dropLeftOutStatement, w.p.Handle, w.p.Harness, t.op); err != nil {
+				return err
 			}
+			continue
 		}
-		if err = w.exec(dropLeftOutStatement, w.p.Handle, w.p.Harness, t.op); err != nil {
+		kept++
+	}
+	if clean && (kept == 0 || newer) {
+		return nil
+	}
+	files := []byte("[]") // one spelling of no file named, which leftOutTakesStatement reads
+	if len(w.p.LeftOut.Files) > 0 {
+		if files, err = json.Marshal(w.p.LeftOut.Files); err != nil {
 			return err
 		}
 	}
-	return nil
+	return w.exec(putLeftOutStatement, w.p.Handle, w.p.Harness, op, turn, string(files), w.p.LeftOut.More,
+		w.c.at(), w.c.packed)
 }
 
-// leftOutTake is one row of a set's takes that left something out.
+// leftOutTake is one row of a set's takes, clean for one that left nothing out.
 type leftOutTake struct {
 	op, turn string
 	version  int64
+	clean    bool
 }
 
 // leftOutTakes is the set's, the newest first.
@@ -342,7 +354,7 @@ func (w *harnessApply) leftOutTakes() ([]leftOutTake, error) {
 	var out []leftOutTake
 	for rows.Next() {
 		var t leftOutTake
-		if err = rows.Scan(&t.op, &t.turn, &t.version); err != nil {
+		if err = rows.Scan(&t.op, &t.turn, &t.version, &t.clean); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
