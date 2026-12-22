@@ -1447,12 +1447,30 @@ def box_layers():
     return layers, box_dir
 
 
+def home_config():
+    """The home's config.yaml and its content, read without Hermes's own readers: empty where there is none."""
+    import yaml
+    path = os.path.join(os.environ["HERMES_HOME"], "config.yaml")
+    if not os.path.lexists(path):
+        return path, {}
+    with open(path, encoding="utf-8") as f:
+        doc = yaml.safe_load(f.read())
+    return path, doc if isinstance(doc, dict) else {}
+
+
 def plugoff(plugin):
     """Whether a file of the box's own disables plugin before the run first enables it, which Hermes's
     `plugins enable` would undo (measured on 0.23.3): each such file and key, or ok. A `plugins.enabled` list
-    without it is no switch-off: it is Hermes's opt-in list, which every plugin joins as it is enabled."""
+    without it is no switch-off: it is Hermes's opt-in list, which every plugin joins as it is enabled.
+
+    WHERE HERMES'S READERS FAIL the home's config.yaml is read here: the enabling edits no other file, and a disable
+    in the machine's outlives it, the guard's to refuse. One that cannot be read here either is that failure."""
     held = []
-    for file, doc in box_layers()[0]:
+    try:
+        layers = box_layers()[0]
+    except Exception:
+        layers = [home_config()]
+    for file, doc in layers:
         disabled = (doc.get("plugins") or {}).get("disabled") if isinstance(doc.get("plugins"), dict) else None
         if isinstance(disabled, list) and plugin in disabled:
             held.append("%s: its plugins.disabled names %s" % (file, plugin))

@@ -369,37 +369,55 @@ func TestAHermesCheckThatCannotBeMadeIsSaidAndTakesNoOtherWithIt(t *testing.T) {
 	}
 }
 
-// A HERMES RUN NEVER SWITCHES ITS PLUGIN ON OVER A DISABLE IT CANNOT READ. Hermes's
-// `plugins enable` takes the plugin out of the home's plugins.disabled, so where
-// the box's files cannot be asked, a home whose config.yaml names the plugin is
-// refused and left as it was; one that does not name it holds no disable, and the
-// run starts and says the check was not made.
+// A HERMES RUN NEVER SWITCHES ITS PLUGIN ON OVER A DISABLE. Hermes's `plugins enable`
+// takes the plugin out of the home's plugins.disabled. Where a release moved what
+// reads the box's files, the home's list is read without it: a disable refuses the
+// run, and a home that only enables the plugin starts. Where the list cannot be read
+// at all, a home whose config.yaml names the plugin is refused, and one that does not
+// holds no disable, so the run starts and says the check was not made. A refused run
+// leaves the home as it was.
 //
-// Mutation: enable the plugin whatever the check answered, or refuse every box it
-// could not be made on, and a case goes red.
-func TestAHermesRunNeverSwitchesItsPluginOnOverADisableItCannotRead(t *testing.T) {
+// Mutation: enable the plugin whatever the check answered; refuse every box it could
+// not be made on; or read the list through Hermes alone, and a case goes red.
+func TestAHermesRunNeverSwitchesItsPluginOnOverADisable(t *testing.T) {
 	t.Parallel()
-	for config, starts := range map[string]bool{`{"plugins": {"disabled": ["crewlet-runner"]}}`: false,
-		`{"plugins": {"disabled": ["other-plugin"]}}`: true} {
-		t.Run(config, func(t *testing.T) {
+	const off, on, others = `{"plugins": {"disabled": ["crewlet-runner"]}}`, `{"plugins": {"enabled": ["crewlet-runner"], "disabled": []}}`,
+		`{"plugins": {"disabled": ["other-plugin"]}}`
+	const names = "/.hermes/config.yaml names the run's own plugin, crewlet-runner"
+	for name, tc := range map[string]struct {
+		config  string
+		noYAML  bool
+		refused string // "" where the run starts
+	}{
+		"disabled":                    {config: off, refused: "/.hermes/config.yaml: its plugins.disabled names crewlet-runner"},
+		"enabled":                     {config: on},
+		"another disabled":            {config: others},
+		"no configuration":            {},
+		"disabled, no list read":      {config: off, noYAML: true, refused: names},
+		"enabled, no list read":       {config: on, noYAML: true, refused: names},
+		"another disabled, none read": {config: others, noYAML: true},
+	} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			runner, box, bin := hermesGuardBoxAt(t)
 			executor.HermesRenamed(t, bin, "hermes_cli/config.py", "read_raw_config")
-			plant(t, box, map[string]string{".hermes/config.yaml": config})
-			res, errs, _ := hermesGuarded(t, runner, box)
-			if said := "whether the box switches the run's own plugin off was not checked (ImportError: "; !strings.Contains(errs, said) {
-				t.Errorf("the error stream does not say %q:\n%s", said, errs)
+			if tc.noYAML {
+				executor.HermesModule(t, bin, "yaml.py", "raise ImportError('no yaml here')\n")
 			}
-			if starts {
-				if !res.Success {
-					t.Errorf("the run did not start: %s", res.Error)
-				}
+			if tc.config != "" {
+				plant(t, box, map[string]string{".hermes/config.yaml": tc.config})
+			}
+			res, errs, _ := hermesGuarded(t, runner, box)
+			if said := "whether the box switches the run's own plugin off was not checked (ImportError: "; strings.Contains(errs, said) != tc.noYAML {
+				t.Errorf("the error stream says %q: %v, want %v:\n%s", said, !tc.noYAML, tc.noYAML, errs)
+			}
+			if res.Success != (tc.refused == "") || !strings.Contains(res.Error, tc.refused) {
+				t.Errorf("the run ended %v: %s\nwant it refused for %q", res.Success, res.Error, tc.refused)
+			}
+			if tc.refused == "" {
 				return
 			}
-			if want := "/.hermes/config.yaml names the run's own plugin, crewlet-runner"; res.Success || !strings.Contains(res.Error, want) {
-				t.Errorf("the run ended %v: %s\nwant it refused for %q", res.Success, res.Error, want)
-			}
-			if now := boxFile(t, box, box.Home()+"/.hermes/config.yaml"); now != config {
+			if now := boxFile(t, box, box.Home()+"/.hermes/config.yaml"); now != tc.config {
 				t.Errorf("the home's configuration became %s", now)
 			}
 		})

@@ -329,8 +329,9 @@ func hermesInstall(req sandbox.RunRequest, paths Paths) string {
 	// NOT OVER A PERSON'S DISABLE: `plugins enable` takes the plugin out of a
 	// box file's `plugins.disabled` (measured on 0.23.3), so a box that
 	// disables it before its first run is refused rather than switched back on.
-	// WHERE THAT CANNOT BE ASKED, a home's config.yaml that names the plugin at
-	// all is refused, and one that does not holds no disable to undo.
+	// WHERE THE LIST CANNOT BE READ, by Hermes or without it, a home's config.yaml
+	// that names the plugin at all is refused, and one that does not holds no
+	// disable to undo.
 	config := paths.HermesHome() + "/config.yaml"
 	line(`[ -e %s ] || { po=$(hcarry plugoff %s); case "$po" in 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent would not load the run'"'"'s own plugin: %%s, which the run never switches back on (remove it). The run was refused before Hermes Agent started.\n' "${po#crewlet-carry refused }" >&2; exit 1;; %[3]s esac
 case "$po" in 'crewlet-carry ok') ;; *) if grep -qsF %[2]s %[4]s; then echo %[5]s >&2; exit 1; fi;; esac; }`,
