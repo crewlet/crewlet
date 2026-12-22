@@ -787,13 +787,14 @@ func forEachShell(t *testing.T, test func(t *testing.T, sh boxShell)) {
 
 // loginFree reports whether name, in a box's work directory, is a file a run's
 // script leaves there that holds no login: its configuration ([scriptConfig]),
-// its session record, export and export digests, its end protocol's pid and
-// end records, its done marker, its checkouts' directory
+// its session record, export and export digests, the record of the data it
+// settled on ([Paths.OpenCodeDatabase]), its end protocol's pid and end
+// records, its done marker, its checkouts' directory
 // ([Paths.OpenCodeCheckouts]), and its holds' refresher's mark
 // ([Paths.HeldRefresh]), which the refresher drops as it ends.
 func loginFree(p executor.Paths, name string) bool {
 	for _, path := range []string{p.OpenCodeConfig(), p.SessionRecord(), p.SessionCapture(), p.SessionDigests(),
-		p.JobScript(), p.JobEnded(), p.Done(), p.OpenCodeCheckouts(), p.HeldRefresh()} {
+		p.OpenCodeDatabase(), p.JobScript(), p.JobEnded(), p.Done(), p.OpenCodeCheckouts(), p.HeldRefresh()} {
 		if name == filepath.Base(path) {
 			return true
 		}
