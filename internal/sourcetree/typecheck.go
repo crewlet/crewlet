@@ -77,6 +77,12 @@ type TypeCheck struct {
 	// with [parser.SkipObjectResolution] into Fset. A gate that has parsed
 	// the file already hands back its own tree, parsed into the same Fset.
 	Parse func(filename string) (*ast.File, error)
+	// Bodies says which files, by absolute path, a unit's function bodies
+	// are checked in; nil checks every one. A body is most of what a check
+	// costs and no other file sees into it, so a gate that judges some files
+	// leaves the others' functions to their signatures: the record says
+	// nothing of what is in them.
+	Bodies func(filename string) bool
 	// Info makes the record each unit is checked into; nil records Types,
 	// Defs and Uses.
 	Info func() *types.Info
@@ -159,14 +165,24 @@ func (c TypeCheck) Run(root string, each func(*Unit) error) error {
 	check := func(p *Listed, path string, names []string, imports types.Importer,
 		info *types.Info) (*types.Package, []*ast.File, error) {
 		files := make([]*ast.File, 0, len(names))
+		read := make([]*ast.File, 0, len(names))
 		for _, name := range names {
-			f, err := parse(filepath.Join(p.Dir, name))
+			filename := filepath.Join(p.Dir, name)
+			f, err := parse(filename)
 			if err != nil {
-				return nil, nil, fmt.Errorf("sourcetree: parsing %s: %w", filepath.Join(p.Dir, name), err)
+				return nil, nil, fmt.Errorf("sourcetree: parsing %s: %w", filename, err)
 			}
 			files = append(files, f)
+			if c.Bodies != nil && !c.Bodies(filename) {
+				f = signatures(f)
+			}
+			read = append(read, f)
 		}
-		pkg, err := (&types.Config{Importer: imports}).Check(path, c.Fset, files, info)
+		// WITH NO RECORD TO FILL, A PACKAGE IS CHECKED FOR ITS IMPORTERS
+		// ALONE, and an importer reads declarations, never a body. An import
+		// only a body left out uses is not an unused one.
+		pkg, err := (&types.Config{Importer: imports, IgnoreFuncBodies: info == nil,
+			DisableUnusedImportCheck: c.Bodies != nil}).Check(path, c.Fset, read, info)
 		if err != nil {
 			return nil, nil, fmt.Errorf("sourcetree: type-checking %s: %w", path, err)
 		}
@@ -225,6 +241,22 @@ func (c TypeCheck) Run(root string, each func(*Unit) error) error {
 		}
 	}
 	return nil
+}
+
+// signatures is f with every function's body left out but an init's and a
+// generic function's, which go/types refuses to read without one. Everything
+// else is f's own nodes, so what is recorded of them is recorded of f.
+func signatures(f *ast.File) *ast.File {
+	out := *f
+	out.Decls = slices.Clone(f.Decls)
+	for i, d := range out.Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Type.TypeParams == nil && fn.Name.Name != "init" {
+			bare := *fn
+			bare.Body = nil
+			out.Decls[i] = &bare
+		}
+	}
+	return &out
 }
 
 // binaryImporter is a test binary's importer: a package the binary compiles
