@@ -141,35 +141,44 @@ func (h *heldRegister) Positions(context.Context) ([]coord.NodePositions, error)
 // copy's whole length ahead of everything the teardown does after it.
 func TestAStateLogsStopLeavesItsSnapshotToTheTeardown(t *testing.T) {
 	t.Parallel()
-	e := bootDirectoryNode(t, nil)
-	booted := e.core.Load().log
+	node := bootDirectoryNode(t, nil)
+	booted := node.core.Load().log
+	// An engine of its own on the node's backends: the node's holds the loop its
+	// boot started too, which runs until the node stops, after this test.
+	e := &Engine{backends: node.backends}
 	register := &heldRegister{fleetRegister: booted.fleet,
 		asked: make(chan struct{}), release: make(chan struct{})}
 	run, stop := context.WithCancel(t.Context())
 	s := &stateLog{nodeID: booted.nodeID, db: booted.db, logs: booted.logs, fleet: register,
 		run: run, stop: stop, snapshotNudge: make(chan struct{}, 1), heartbeatNudge: make(chan struct{}, 1)}
-	boot := *e.boot
+	boot := *node.boot
 	boot.Store.SnapshotDir = t.TempDir()
 	release := sync.OnceFunc(func() { close(register.release) })
-	// Before the booted node's own stop, which waits for this loop.
+	within := func(done <-chan struct{}, otherwise string) {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(time.Minute): //fixedwait:liveness
+			t.Fatal(otherwise)
+		}
+	}
+	// Before the booted node's own stop closes the backends this loop reads.
 	t.Cleanup(func() { stop(); release() })
 	e.startSnapshots(t.Context(), &boot, s)
-	<-register.asked
+	within(register.asked, "the snapshot loop began no take")
 
 	// The half of [stateLog.Stop] that waits; the logs are the booted node's.
 	stop()
-	ended := make(chan struct{})
-	go func() { defer close(ended); s.done.Wait() }()
-	select {
-	case <-ended:
-	case <-time.After(time.Minute): //fixedwait:liveness
-		t.Fatal("the state log's stop waits for a take still under way")
-	}
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); s.done.Wait() }()
+	within(stopped, "the state log's stop waits for a take still under way")
 
 	// The teardown's wait does. Late only so that a wait that does not is seen
 	// to return first; one that does passes however long this takes.
 	time.AfterFunc(100*time.Millisecond, release) //fixedwait:liveness
-	e.waitSnapshots(context.Background())
+	joined := make(chan struct{})
+	go func() { defer close(joined); e.waitSnapshots(context.Background()) }()
+	within(joined, "the teardown's wait did not end with the take")
 	if !register.answered.Load() {
 		t.Error("the teardown's wait returned with the take still under way")
 	}
