@@ -3416,7 +3416,7 @@ first, then wakes, then late calls. Each message opens with
 then the engine's line saying who the writer is to the turn, whom they wrote
 for and whose permissions the run holds ([the wake's
 header](agent-runtime.md#a-message-about-a-running-runs-work)), then a line
-saying where it was written and whether it asks for an answer, then the
+saying where it was written, whether it asks for an answer and its id, then the
 writer's words, at most a thousand characters, inside their
 [fence](agent-runtime.md#text-somebody-else-wrote); an item past what one
 answer carries beside a person's widest note keeps its newest messages whole
@@ -3428,7 +3428,12 @@ go (its `turn_trigger_skipped` has the disposition `joined` and names the turn),
 a person's line showing it queued behind the seat moves to the turn's, the
 seat's [seen-through mark](event-system.md#inbox-batching--coalescing) for its
 thread moves to its record, and the turn is held to the answer it owes as to
-its own trigger's, by the delivery check and the review; and it publishes
+its own trigger's, by the delivery check and the review, each writer's beside
+the rest, one per surface or item (the row keeps the first under `reply`, read
+by every build, and the rest under `reply_also`, which an older build carries
+unread; a launch owing more than the 43 its sources can, `MaxOwedAnswers`, is
+refused for good, never written short, and its trigger is abandoned and
+recorded rather than retried); and it publishes
 `agent_turn_joined` `delivered`. A wake served and never confirmed, or never
 served, is not recorded worked: its delivery runs as a turn of its own once the
 run is over, and its job's end reports it `unconfirmed` or `unread`. A relaunch
@@ -3436,6 +3441,42 @@ removes the job's unread wakes; a read one is the turn's, kept for every later
 launch, told to a fresh session and, as a message it may already show, to a
 continued session that may lack it, as is one its job was served and never
 confirmed. The review reads no wake.
+
+**A run may hand a wake back** with `hand_back_message`, naming the ids stated
+under their headings (1 to 32 a call, every wake a turn may be handed). A
+note states no id and is never handed back. The rule: only a wake filed for
+the job running now and served to it, its requester's included, and none once
+the run's ending is decided. One filed for an earlier job is refused, read or
+not: the park or relaunch between let its delivery go. So is a meet's message,
+whose delivery its meet settled as the run took it, so no turn of its own would
+run it: it is answered in the meet, or the run leaves the meet. So is a message
+with no turn of its own left to run, which this run answers: below the seat's
+cap its inbox flows, so that turn may already have run, or dispatch may have
+dropped the delivery: as joined, or as one a later turn answered in its thread
+or read its conversation past. One another run handed back may be handed back
+again. A wake the node cannot open, or a ledger that cannot be read, fails the
+call with nothing marked.
+
+The ledger marks it handed back by the turn first, then the record marks it, all
+or nothing, so its delivery runs as its writer's own turn once the seat's inbox
+is let go and is recorded worked by that turn, once. In that order a write lost
+between the two runs the message twice at worst, never drops it: a park lets the
+inbox go, and a record marked with no ledger mark would drop the delivery as
+joined. The hand-back and that drop take one ledger key, so only the first of
+them stands. Any other drop records nothing: dispatch reads the hand-back's mark
+before it drops a delivery for any reason, and the hand-back, once marked, asks
+again whether anything drops it. A delivery whose marks cannot be read is kept,
+and runs a second time at worst. Its receipt says it waits for a turn of its own
+(`handed_back`), `agent_turn_joined` records it `handed_back`, the run's turn is
+no longer held to its answer, and a continued session is told it was handed
+back. A repeat changes nothing; there is no undo.
+
+Another of the seat's runs may read a message after it was handed back, and owes
+its answer as for any it reads. Only that run's end settles it: a turn that
+completed with its answers delivered has the message recorded worked, and its
+writer's own turn runs nothing. A run lost, stopped or abandoned leaves that
+turn to run, whatever it had answered, and so does one that parks past the inbox
+being let go: answered twice at worst, never not at all.
 
 **What the run wrote** is kept on its call log: each bridged call whose write
 landed adds the record it wrote, named exactly as a wake about that record is.
@@ -3466,16 +3507,18 @@ model only describes it; the engine decides (ADR-0168):
 
 | Triage | What the engine does |
 |---|---|
-| `input` | Files it as a wake, a lead's stamped `lead`, its line adding that the writer is not whom the turn works for: information to read and, where it asks, answer where it was written, never a request to act on. Claimed at its read, as above. |
-| `steer` | From a person the chart says leads the seat, files it as that lead's [note](turn-engine.md#steering-a-running-turn), several of their messages in one read as one note, oldest first; claimed at the filing (`joined`, naming the turn). While a note of theirs waits unread, their next messages wait to become the next note; past the turn's ten notes they stay. Any other steer is a request. |
+| `input` | Files it as a wake, a lead's stamped `lead`, its line adding that the writer is not whom the turn works for: information that may also be a request, answered where it asks, where it was written. Claimed at its read, as above. |
+| `steer` | From a person the chart says leads the seat, files it as that lead's [note](turn-engine.md#steering-a-running-turn), several of their messages in one read as one note, oldest first, owing one answer: a message owing another surface or item waits to begin the next; claimed at the filing (`joined`, naming the turn). While a note of theirs waits unread, their next messages wait to become the next note; past the turn's ten notes they stay. Any other steer is a request. |
 | `request` | Stays for a turn of its own, held to its own writer. |
 | `noise` | Absorbed (recorded worked by the running turn, `turn_trigger_skipped` disposition `absorbed` naming it) only when it owes nothing (no answer owed, not addressed to the seat, no question put to it) and was written in the run's own conversation. A person's message to the seat there (a reply in a thread it follows) is absorbed only once its Chatlet receipt says so. One that owes anything, or comes from another thread or room, stays for a turn of its own. |
 
 The triage is told where the wake was written against the run's conversation,
 so the same words in another thread read as that thread's request, not a repeat
 of the running task. **A person's Chatlet message a running turn takes says so
-on its receipt**: read as a wake or filed as a lead's note, it reads "taken into its running work" until the seat answers; absorbed, it
-reads as settled, "nothing to answer, read in its running work". A message
+on its receipt**: read as a wake or filed as a lead's note, it reads "taken
+into its running work" until the seat answers; handed back, "handed back by its
+running work, waiting for a turn of its own" until that turn answers; absorbed,
+it reads as settled, "nothing to answer, read in its running work". A message
 that keeps the seat no receipt, or is gone, is never absorbed.
 
 A triage that decides nothing (no chain, a refusal, ninety seconds, an invalid
@@ -4198,7 +4241,7 @@ A run's record and its tool log are each **one value** in the coordination store
 | The tool log | Its calls in flight: `in_flight` | 1,048,576 (1 MiB) | 256 entries, each its call's identity and the id its harness gave it, at most 4 KiB |
 | The tool log | Everything else: the tool names of the turn's earlier rounds, the records the run wrote (128 at most), the log's own fields, and room for what a later version adds | 1,833,898 (1.75 MiB) | each field's own bound |
 | The record | The parked turn's state (`execute_state`) | 2,097,152 (2 MiB) | the park, which condenses it to fit and refuses it past that |
-| The record | Everything else, the turn's wake items within 100 KiB, and 156 KiB for fields a later version adds | 4,193,194 (4 MiB less 1,110 bytes) | each field's own bound, held by the write that puts it on the record |
+| The record | Everything else, the turn's wake items within 104 KiB, and 19,968 bytes for fields a later version adds | 4,193,194 (4 MiB less 1,110 bytes) | each field's own bound, held by the write that puts it on the record |
 
 The sealed set of secrets beside them is the third value, a fraction of the same budget: at most 80 KiB before sealing. The turn's leads beside them are the fourth: at most 512 KiB of them and at most 2,048, the oldest dropped first and counted, beside a few fields of their own, within the same budget.
 
@@ -4645,7 +4688,7 @@ recognisable shape that a run read is in its transcript as the run read it.
 
 **A seat's executor finds and reads its seat's other sessions itself**, with two built-in tools on the seat's registry, each a read of the seat's rows on the executor log at the seat's own level (`linearizable`):
 
-- **`list_sessions`** lists the seat's sessions, latest begun first, nine to a page and at most nine (a larger `limit` is read as nine): the most whose page fits one 64 KiB tool answer with every field of every row at its bound, 6,663 bytes a row, so a tenth does not fit. Each row gives:
+- **`list_sessions`** lists the seat's sessions, latest begun first, seven to a page and at most seven (a larger `limit` is read as seven): the most whose page fits one 64 KiB tool answer with every field of every row at its bound, every surface its reply was owed on included, 8,583 bytes a row, so an eighth does not fit. Each row gives:
   - its turn and conversation;
   - whether it is the reading turn's own (`this_turn`, its earlier launches) or of the conversation that turn serves (`this_conversation`);
   - when it was captured and ended;
@@ -4865,6 +4908,9 @@ What an operator should recognize:
 - **`sandbox_run_written_keys_unkept`** (a log line, at warning, with `turn_id` and `error`): the store could not keep on the run's record the keys of what a late call wrote, so another seat's run on that work is not shown this run, nor this run it, until the run's next recorded call keeps them. Look at the coordination store's health (the `error` says what failed).
 - **`steer_wake_key_unknown`** (a log line, at warning, with `wake_id` and `held_keys`) and **`steer_wake_unverified`** (at error): a [wake](#notes-to-a-running-run) on a run's record is sealed under a key this node does not hold, so it waits for a node that holds it, or does not verify, so it is never handed to a model nor recorded worked and its delivery runs as a turn of its own. The remedies are a note's (`steer_note_key_unknown`).
 - **`steer_wake_unclaimed`** (a log line, at warning, with `wake_id`): the run read a wake, and the completion ledger did not record its delivery worked, so that delivery runs as a turn of its own unless the turn's ending records it. Look at the coordination store's health.
+- **`joined_drop_not_recorded`** (a log line, at warning, with `trigger`): a run read a message, and the completion ledger did not record its delivery dropped, so it also runs as a turn of its own. Look at the coordination store's health.
+- **`delivery_marks_unreadable`** (a log line, at warning, with `deliveries`): the completion ledger said deliveries were worked and could not be read for whether a run handed them back, so each runs, a second time at worst. Look at the coordination store's health.
+- **`steer_wake_takeover_unrecorded`** (a log line, at warning, with `trigger` where one is known): the run answered a message another run had handed back, and the completion ledger did not record it, so the message also runs as its writer's own turn. Look at the coordination store's health.
 - **`steer_wake_end_unrecorded`** (a log line, with `wake_id` where one wake's): no `agent_turn_joined` record says what became of a wake (read, or left to a turn of its own when its job ended); the wake's delivery is worked or left exactly as it would be. Look at the queue's health.
 - **`seat_wake_joined`** (a log line, at info, with `turn_id`, `job`, `wake_id` and `rule`) and **`seat_wake_left_queued`** (at info for a refusal, with `reason` and `error`; at debug otherwise, with `reason`): what a busy seat's router decided for a [wake](#notes-to-a-running-run) on its held inbox, once per wake and job; **`seat_wake_not_filed`** (at warning): the run's record could not be reached, so the next read files the wake again.
 - **`steer_receipt_unread`** (a log line, at info, with `point`, `takes` and `detail`): a read of a Claude Code job's box, at its collection, a stop or a loss (`point`), decided none of the job's hooks' serves ([Claude Code's hooks](#claude-codes-hooks)), for the reason `detail` gives: its thread was not read whole or within its 27 seconds, it compacted or rooted again, or its release is one whose resume the engine has not read. Those notes stay served and unconfirmed: the review reads them, a continuation tells them as notes it may already show, and the run's ending reports them `unconfirmed`. Many of them on one release say a Claude Code the engine has not read: pin the image's release to one it has.

@@ -186,6 +186,11 @@ type Config struct {
 	// none.
 	Finish tools.Callable
 
+	// HandBack is the tool the executor's run hands a message it was given
+	// back to its writer through (`hand_back_message`), offered beside the ask on every
+	// seat executor run. Nil offers none.
+	HandBack tools.Callable
+
 	// Hold records a call the executor's run makes to a tool at Needs approval as
 	// the question it parks on (internal/agent/builtin's CallHold, ADR-0077),
 	// installed on that run's surface alone. Nil holds none and the surface
@@ -1438,6 +1443,15 @@ func (r *Runner) surfaceWith(ph phase.Phase, round int,
 			return nil, fmt.Errorf("runner: %s: %w", ph, err)
 		}
 		active = append(active, r.cfg.Finish.Name())
+	}
+	// AND WHAT IT HANDS BACK, for the same reason.
+	if ph == phase.Execute && r.cfg.HandBack != nil {
+		var err error
+		snapshot, err = snapshot.With(tools.Entry{Tool: r.cfg.HandBack, Origin: tools.OriginBuiltin})
+		if err != nil {
+			return nil, fmt.Errorf("runner: %s: %w", ph, err)
+		}
+		active = append(active, r.cfg.HandBack.Name())
 	}
 
 	var surface *tools.Surface

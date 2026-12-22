@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -76,7 +77,7 @@ func TestADetachedRunsRowKeepsThePartitionAndTheConversationApart(t *testing.T) 
 		turn: &turnctx.Turn{
 			RunID: "run-1", WorkKey: "wk-1", Seat: seat,
 			ConversationKey: theDM, PartitionKey: theDMThread,
-			Reply: "tool",
+			Reply: "tool:slack", ReplyAlso: []string{"tool:jira"},
 		},
 	}
 
@@ -97,7 +98,7 @@ func TestADetachedRunsRowKeepsThePartitionAndTheConversationApart(t *testing.T) 
 	if ref.WorkKey != "wk-1" {
 		t.Errorf("the row's work key = %q, want the unit a redelivery reproduces", ref.WorkKey)
 	}
-	if ref.Reply != "tool" || ref.AgentHandle != "swe" {
+	if ref.Reply != "tool:slack" || !slices.Equal(ref.ReplyAlso, []string{"tool:jira"}) || ref.AgentHandle != "swe" {
 		t.Errorf("the rest of the row is wrong too: %+v", ref)
 	}
 }
@@ -181,6 +182,12 @@ func TestTheTurnCarriesWhatWorkItDetachesWillNeed(t *testing.T) {
 	}
 	if got.Context.Reply != turn.ToolReply("").String() {
 		t.Errorf("turn context reply = %q, want the delivery obligation", got.Context.Reply)
+	}
+	// EVERY ANSWER OWED: the head, and the rest under a key of their own.
+	two := turn.ToolReply("slack").With(turn.ToolReply("jira"))
+	if got := tel.runnerTurn(company, 0, nil, "", two, nil).Context; got.Reply != "tool:slack" ||
+		!slices.Equal(got.ReplyAlso, []string{"tool:jira"}) {
+		t.Errorf("turn context owes %q and %q, want tool:slack and tool:jira", got.Reply, got.ReplyAlso)
 	}
 }
 
@@ -275,7 +282,8 @@ func TestAResumedSegmentsLauncherKnowsTheWindowItsRelaunchWasRefusedIn(t *testin
 }
 
 // A PARKED ROW OUTLIVES THE BUILD THAT WROTE IT, so who is waiting for a
-// resumed turn is read off it defensively.
+// resumed turn is read off it defensively, each answer it owes included: the
+// further ones ride a key of their own ([sandbox.PendingRun.ReplyAlso]).
 //
 // A value this build does not recognise — a successor's kind, or none at all —
 // is a ROUTING refusal rather than a default, so the completion reaches a peer
@@ -286,19 +294,22 @@ func TestAParkedRunsReplyIsReadOffItsRowDefensively(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		stored string
+		also   []string
 		want   turn.Reply
 	}{
-		{"nobody is waiting", "none", turn.NoReply()},
-		{"somebody is waiting, on no surface the trigger named", "tool", turn.ToolReply("")},
-		{"somebody is waiting on a named surface", "tool:slack", turn.ToolReply("slack")},
+		{"nobody is waiting", "none", nil, turn.NoReply()},
+		{"somebody is waiting, on no surface the trigger named", "tool", nil, turn.ToolReply("")},
+		{"somebody is waiting on a named surface", "tool:slack", nil, turn.ToolReply("slack")},
+		{"two writers are waiting on two surfaces", "tool:slack", []string{"tool:jira"},
+			turn.ToolReply("slack").With(turn.ToolReply("jira"))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := resumeReply(sandbox.PendingRun{TurnID: "wk-1", Reply: tc.stored})
+			got, err := resumeReply(sandbox.PendingRun{TurnID: "wk-1", Reply: tc.stored, ReplyAlso: tc.also})
 			if err != nil {
 				t.Fatalf("resumeReply(%q) = %v", tc.stored, err)
 			}
-			if got != tc.want {
+			if !got.Equal(tc.want) {
 				t.Errorf("resumeReply(%q) = %+v, want %+v", tc.stored, got, tc.want)
 			}
 		})
@@ -311,5 +322,10 @@ func TestAParkedRunsReplyIsReadOffItsRowDefensively(t *testing.T) {
 				"reaches a node that can read it, one another build can make = %v",
 				stored, err, elsewhere)
 		}
+	}
+	if also, err := resumeReply(sandbox.PendingRun{TurnID: "wk-1", Reply: "tool:slack", ReplyAlso: []string{"whisper"}}); err == nil ||
+		!errors.Is(err, sandbox.ErrResumeElsewhere) {
+		t.Fatalf("a further answer this build does not know read as %+v, %v, want a refusal another build "+
+			"can get past, never the answer dropped", also, err)
 	}
 }

@@ -305,11 +305,20 @@ func NotDeliveredOn(surface string) string {
 // tool it meant to call, and a bare "no" sends it round the same loop.
 //
 // ELIGIBILITY IS SURFACE-SCOPED by [turn.DeliveredTo]'s rule, so what is
-// refused at submission is refused after the review too.
+// refused at submission is refused after the review too: EVERY ANSWER OWED
+// ([turn.Reply.Owed]) is cited, so a turn that answered one writer is told of
+// the other waiting elsewhere.
 func citations(cited []string, reply turn.Reply, calls []ledger.Call, s turn.Surface) error {
-	if reply.Kind != turn.ReplyTool {
-		return nil
+	for _, one := range reply.Owed() {
+		if err := citedFor(cited, one, calls, s); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+// citedFor is [citations] for one answer owed.
+func citedFor(cited []string, reply turn.Reply, calls []ledger.Call, s turn.Surface) error {
 	countable := turn.DeliverersFor(s, reply)
 	var eligible []string
 	for _, c := range calls {
