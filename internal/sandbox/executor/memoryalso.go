@@ -321,7 +321,7 @@ func (row memoryStore) firstAtStated(ctx context.Context, box sandbox.Sandbox, p
 }
 
 // runChanged is the paths cmd, a [statusCommand], names in box, and false
-// where the box cannot time them.
+// where the box cannot time them all.
 func runChanged(ctx context.Context, box sandbox.Sandbox, cmd string) ([]string, bool, error) {
 	res, err := box.Exec(ctx, cmd, sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
@@ -330,10 +330,8 @@ func runChanged(ctx context.Context, box sandbox.Sandbox, cmd string) ([]string,
 	if err != nil {
 		return nil, false, fmt.Errorf("executor: reading when the run wrote the seat's memory: %w", err)
 	}
-	if res.Stdout == firstTakeUntimed {
-		return nil, false, nil
-	}
-	return slices.DeleteFunc(strings.Split(res.Stdout, "\x00"), func(p string) bool { return p == "" }), true, nil
+	named, untimed := strings.CutSuffix(res.Stdout, firstTakeUntimed) // no path ends without its NUL
+	return slices.DeleteFunc(strings.Split(named, "\x00"), func(p string) bool { return p == "" }), !untimed, nil
 }
 
 // wroteWherePlaced reports whether the run wrote in sc's directory where the
@@ -374,7 +372,8 @@ func (row memoryStore) wroteWherePlaced(ctx context.Context, box sandbox.Sandbox
 	return len(held)+len(read.never)+len(read.unlisted) > 0, nil
 }
 
-// firstTakeUntimed is what a [statusCommand] answers in a box with no `stat`.
+// firstTakeUntimed ends the answer of a [statusCommand] that did not time every
+// file, and is all of it in a box with no `stat`.
 const firstTakeUntimed = "untimed\n"
 
 // firstTakeCommand names every file below dir whose status changed no earlier
@@ -388,9 +387,11 @@ func changedAfterCommand(record, dir string) string { return statusCommand(recor
 // statusCommand names, each as find names it from dir (`./` and its path, or
 // `.`) and NUL-ended, every path of find's which whose status changed after
 // record's second, or in it where same is 1 (none where record is gone):
-// `stat -c %Z`, which coreutils and busybox share, over find's batches, so no
-// number of files makes one argument too long. A box with no stat, or one that
-// will not time the record, answers [firstTakeUntimed].
+// `stat -c %Z`, which coreutils and busybox share, over every file found
+// ([shellword.OverFound]). A box with no stat, or one that will not time the
+// record, answers [firstTakeUntimed], and one that did not time every file ends
+// its answer with it. A directory find cannot enter is no such one: what lies
+// there is not read either.
 func statusCommand(record, dir, which string, same int) string {
 	q := shellword.Quote
 	return `command -v stat >/dev/null 2>&1 || { printf '%s' ` + q(firstTakeUntimed) + `; exit 0; }
@@ -398,7 +399,8 @@ func statusCommand(record, dir, which string, same int) string {
 r=$(stat -c %Z -- ` + q(record) + ` 2>/dev/null) || r=
 case $r in '' | *[!0-9]*) printf '%s' ` + q(firstTakeUntimed) + `; exit 0 ;; esac
 cd -- ` + q(dir) + ` 2>/dev/null || exit 0
-find . ` + which + `-exec sh -c ` + q(firstTakeEach) + ` _ "$r" ` + strconv.Itoa(same) + ` {} +
+` + shellword.OverFound(`{ find . `+which+`-print0 || :; }`, `sh -c `+q(firstTakeEach)+` _ "$r" `+strconv.Itoa(same)) +
+		` || printf '%s' ` + q(firstTakeUntimed) + `
 exit 0`
 }
 

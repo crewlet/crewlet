@@ -492,6 +492,36 @@ func TestAFirstTakeTellsTheRunsFilesByStatusChangeUnderEveryStat(t *testing.T) {
 	})
 }
 
+// A READ OF WHAT THE RUN CHANGED THAT DID NOT TIME EVERY FILE SAYS SO, beside
+// the files it did name: a box where one batch of them failed has not shown
+// that the run left the rest alone.
+//
+// Mutation, red: end the answer the same whether or not a batch failed.
+func TestAReadOfWhatTheRunChangedSaysWhereItMissedAFile(t *testing.T) {
+	t.Parallel()
+	const oneBatchOfTwo = `xargs() { command cat > /dev/null; printf './seen.md\0'; return 123; }` + "\n"
+	for _, tc := range []struct {
+		prelude string
+		timed   bool
+	}{{"", true}, {oneBatchOfTwo, false}} {
+		_, box, _ := memoryBox(t)
+		dir := t.TempDir()
+		put(t, dir, "seen.md", "s\n")
+		record := filepath.Join(t.TempDir(), "record")
+		put(t, filepath.Dir(record), "record", "{}")
+		long := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+		if err := os.Chtimes(record, long, long); err != nil {
+			t.Fatal(err)
+		}
+		pastSecond(t, dir, fileCtime(t, record))
+		put(t, dir, "seen.md", "again\n")
+		changed, timed, err := runChanged(t.Context(), box, tc.prelude+firstTakeCommand(record, dir))
+		if err != nil || timed != tc.timed || !slices.Equal(changed, []string{"./seen.md"}) {
+			t.Errorf("the read names %v, timed %v (%v), want ./seen.md, %v", changed, timed, err, tc.timed)
+		}
+	}
+}
+
 // A FIRST TAKE CHECKS THE PLACE IN THE BOX AS A LAUNCH DOES, CHANGING
 // NOTHING: a place the run's harness named that the launch never saw, through
 // or below a link (dangling too) or in a checkout, is left out, named why,
