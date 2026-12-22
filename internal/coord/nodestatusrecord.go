@@ -84,6 +84,12 @@ type NodeStatusRecord struct {
 	// waited (the package doc's "A node's runs waiting for an operator").
 	ResumesBlocked *ResumesBlocked
 
+	// Backups is where this node's own backup schedule stands
+	// ([BackupSchedule]). Nil is a node that runs none (its Tier A leaves
+	// backups to somebody else, or it holds no company data), or one that does
+	// not say.
+	Backups *BackupSchedule
+
 	// Growth is what this node's growth products met at their vendors that an
 	// administrator must act on (internal/growth's Signals), read by every
 	// node's platform notices (internal/notice). Nil is a node that met
@@ -183,6 +189,80 @@ type ResumesBlocked struct {
 // bytes, past the longest kind internal/agent/builtin names (24), so a build
 // that adds one travels whole and a value nothing names cannot grow the record.
 const MaxResumeBlockedKindBytes = 64
+
+// BackupSchedule is what a node says of its own backup schedule:
+// internal/backupschedule's Status, in numbers and codes. NO ERROR'S TEXT, which
+// names files and is the node's log's and its history's.
+type BackupSchedule struct {
+	// Dir is where its backups go, on its own host, bounded to
+	// [MaxBackupDirBytes], and Interval how old the newest may be before another
+	// is taken.
+	Dir      string
+	Interval time.Duration
+
+	// Kept is how many finished ones there are, Bytes what they take up and
+	// Newest when the last of them began, zero where there is none.
+	Kept   int
+	Bytes  int64
+	Newest time.Time
+
+	// Next is when another may begin, and Taking when the one being written did,
+	// zero while none is.
+	Next, Taking time.Time
+
+	// Owed is why the one that is due was not taken, one of
+	// internal/backupschedule's reasons bounded to [MaxBackupOwedBytes], empty
+	// where none is owed, and Since when that was first so. Needs and Free are the
+	// bytes a disk without the room wanted and had, Needs zero where nobody could
+	// say.
+	Owed        string
+	Since       time.Time
+	Needs, Free int64
+}
+
+// MaxBackupOwedBytes bounds [BackupSchedule.Owed] on the wire, past the longest
+// reason this build names (8 bytes), so one a newer build adds travels whole.
+const MaxBackupOwedBytes = 32
+
+// meta is the schedule's part of a node's own row, nil where there is none.
+func (b *BackupSchedule) meta() map[string]any {
+	if b == nil {
+		return nil
+	}
+	out := map[string]any{
+		"dir": fitWithin(b.Dir, MaxBackupDirBytes), "interval_ms": millisUp(b.Interval),
+		"kept": b.Kept, "bytes": b.Bytes, "next": stamp(b.Next),
+	}
+	if !b.Newest.IsZero() {
+		out["newest"] = stamp(b.Newest)
+	}
+	if !b.Taking.IsZero() {
+		out["taking"] = stamp(b.Taking)
+	}
+	if b.Owed != "" {
+		out["owed"] = map[string]any{"why": fitWithin(b.Owed, MaxBackupOwedBytes), "since": stamp(b.Since),
+			"needs": b.Needs, "free": b.Free}
+	}
+	return out
+}
+
+// backupsFromMeta reads a node's schedule, nil where its row names none.
+func backupsFromMeta(v any) *BackupSchedule {
+	row, ok := v.(map[string]any)
+	if !ok {
+		return nil
+	}
+	b := &BackupSchedule{Dir: stringFromMeta(row["dir"]), Interval: millis(row["interval_ms"]),
+		Kept: intFromMeta(row["kept"]), Newest: instant(row["newest"]), Next: instant(row["next"]),
+		Taking: instant(row["taking"])}
+	b.Bytes, _ = int64FromMeta(row["bytes"])
+	if owed, ok := row["owed"].(map[string]any); ok {
+		b.Owed, b.Since = stringFromMeta(owed["why"]), instant(owed["since"])
+		b.Needs, _ = int64FromMeta(owed["needs"])
+		b.Free, _ = int64FromMeta(owed["free"])
+	}
+	return b
+}
 
 // NodeStatusRecords is the fleet's status records, each node's filed as rows
 // (nodestatusrows.go).

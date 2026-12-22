@@ -100,8 +100,11 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 		Infra: coord.NodeInfra{Address: long, Cluster: long, BrokerServers: servers, ObjectsBackend: long,
 			Bucket: long, Region: long, Endpoint: long},
 		ResumesBlocked: &coord.ResumesBlocked{Runs: math.MaxInt, Seat: long, Kind: long, Since: widestInstant},
-		Growth:         growth,
-		Machine:        reading,
+		Backups: &coord.BackupSchedule{Dir: long, Interval: math.MaxInt64, Kept: math.MaxInt, Bytes: math.MaxInt64,
+			Newest: widestInstant, Next: widestInstant, Taking: widestInstant, Owed: long,
+			Since: widestInstant, Needs: math.MaxInt64, Free: math.MaxInt64},
+		Growth:  growth,
+		Machine: reading,
 	}
 }
 
@@ -142,6 +145,7 @@ func TestEveryNodeStatusRowsWidestRecordFitsItsBound(t *testing.T) {
 		"an infra address":    {len(read.Infra.Address), coord.MaxInfraText},
 		"a runner cell's fix": {len(read.Runners.Container.Fix), coord.MaxModelSaidBytes},
 		"a volume's mount":    {len(read.Machine.Volumes[0].Mount), coord.MaxMachineNameBytes},
+		"a backup directory":  {len(read.Backups.Dir), coord.MaxBackupDirBytes},
 	} {
 		if got[0] != got[1] {
 			t.Errorf("premise: %s is stored as %d bytes, want its bound %d", what, got[0], got[1])

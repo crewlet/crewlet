@@ -214,6 +214,42 @@ func TestAStatusRecordCarriesTheResumesWaitingForAnOperator(t *testing.T) {
 	}
 }
 
+// A NODE SAYS WHERE ITS BACKUP SCHEDULE STANDS, read back as written whether it
+// owes a backup or not, and says nothing where it runs none: another node draws
+// a server with no schedule from the silence, so an empty one must not travel as
+// a schedule that never took a backup.
+//
+// Mutation: leave the owed part off the wire, or write a zero Newest as the year
+// one, and a case goes red.
+func TestAStatusRecordCarriesItsBackupSchedule(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 3, 11, 12, 0, 0, 891, time.UTC)
+	paid := coord.BackupSchedule{Dir: "/var/lib/crewlet/backups/n1", Interval: 6 * time.Hour, Kept: 4,
+		Bytes: 1<<53 + 1, Newest: at.Add(-time.Hour), Next: at.Add(5 * time.Hour)}
+	owing := paid
+	owing.Owed, owing.Since, owing.Needs, owing.Free = "no_room", at.Add(-time.Minute), 9<<30, 2<<30
+	taking := paid
+	taking.Taking = at
+	for name, s := range map[string]*coord.BackupSchedule{
+		"one that is up to date":  &paid,
+		"one that is taking one":  &taking,
+		"one that owes a backup":  &owing,
+		"one that has taken none": {Dir: paid.Dir, Interval: 90 * time.Minute, Next: at},
+		"one switched off":        nil,
+	} {
+		want := coord.NodeStatusRecord{Node: "n1", Epoch: 2, At: at, Backups: s}
+		if got := recorded(t, want); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: read back %+v, want %+v", name, got.Backups, s)
+		}
+		if _, sent := wireOf(t, want)["backups"]; sent != (s != nil) {
+			t.Errorf("%s: a schedule was written: %t", name, sent)
+		}
+	}
+	if got := decoded(t, map[string]any{"epoch": 2, "backups": "off"}); got.Backups != nil {
+		t.Errorf("a part that is no map reads as %+v, want no schedule", got.Backups)
+	}
+}
+
 // A NODE THAT RUNS NOTHING WRITES ITS EPOCH AND ITS INSTANT, and nothing that a
 // reader could take for a row: no MCP, model, runner or infra key.
 func TestARecordThatSaysNothingCarriesOnlyItsEpochAndInstant(t *testing.T) {
