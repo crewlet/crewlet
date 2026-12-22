@@ -133,7 +133,7 @@ func launchEnvironment(ctx context.Context, e *Engine, c *Company, seat *org.Rol
 	defaults []sandbox.SetupStep, boxDefaults []seataccess.BoxDefault) runEnv {
 
 	return e.runEnvironment(ctx, c, seat, settings, defaults, boxDefaults,
-		e.launchValues(ctx, c, seat, settings, defaults, boxDefaults))
+		e.launchValues(ctx, c, e.Company(), seat, settings, defaults, boxDefaults))
 }
 
 // AN API-KEY ENTRY'S BOX IS HANDED THE KEY ITS OWN CALLS USE, RESOLVED.

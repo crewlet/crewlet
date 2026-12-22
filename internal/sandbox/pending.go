@@ -3762,6 +3762,11 @@ type BoxRef struct {
 	// command, the one write saying the job exists.
 	Handed string
 
+	// SignInID is what the job's harness signs in as ([LaunchRecord.SignInID]),
+	// written with the command as Handed is: it is read with those secrets,
+	// right before the box is made.
+	SignInID string
+
 	// Brief is which brief the launch handed the job's run ([LaunchRecord.Brief]),
 	// written with the command as Handed is, and NotContinued its verdict on the
 	// session it did not continue ([LaunchRecord.NotContinued]); Handover and
@@ -4032,7 +4037,9 @@ type LaunchRecord struct {
 	ProviderKey string `json:"provider_key,omitempty"`
 
 	// SignInID is the sign-in identity the harness was handed at launch: the entry's
-	// harness SignInID, a keyed digest naming no credential. Empty where none.
+	// harness SignInID, a keyed digest naming no credential. Written by the attach
+	// naming the job's command ([BoxRef.SignInID]), so empty before the job exists, and
+	// where nothing signs it in.
 	//
 	// WHY THE ROW CARRIES IT: a credential replaced while a job runs cannot reach it
 	// (a process's environment cannot change), so the job can end refused on the OLD

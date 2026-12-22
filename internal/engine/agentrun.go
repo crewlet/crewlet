@@ -439,10 +439,10 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		BoxWeight: weight,
 		ReadBox:   e.boxUnread(ctx, company, handle, cell),
 		Spec:      spec,
-		// WHAT THE BOX IS GIVEN, read by the launch itself once its waits are
-		// over: a credential issued now could be over before they are.
-		Given: func(ctx context.Context) sandbox.Given {
-			return e.launchGiven(ctx, company, l.seat, agent, req.Surface)
+		// WHAT THE BOX IS GIVEN, read by the launch itself right before its box
+		// is made: a credential issued now could be over by then.
+		Given: func(ctx context.Context) (sandbox.Given, error) {
+			return e.launchGiven(ctx, company, l.seat, agent, req.Surface, l.resumed())
 		},
 		Skills:    req.Skills.Box(),
 		Model:     run.model,
@@ -464,9 +464,6 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		GitHubMirrors: mirrors,
 		Browser:       browserLaunch(company, settings, cell),
 		ProviderKey:   member.Key,
-		// THE SIGN-IN THE JOB'S HARNESS IS HANDED, on the job's record: what
-		// its collection compares the entry's against ([Engine.signInReplaced]).
-		SignInID: string(agent.SignInID()),
 		// AND THE ENTRY IT RUNS UNDER, which every session the launch would
 		// continue is held to ([sandbox.EntryContinues]).
 		Entry:  agent.EntryID(),
@@ -834,6 +831,10 @@ func (l *agentLauncher) droppedAlone(ctx context.Context, s *runner.SessionConti
 	return without
 }
 
+// resumed reports whether a resumed segment makes l's launches, by the window
+// only its launcher holds ([agentLauncher.relaunchRefusedIn]).
+func (l *agentLauncher) resumed() bool { return l.relaunchRefusedIn != nil }
+
 // refusedIn is every window an earlier try of this launcher's work was refused
 // below its floor in, none where none is known: on a resumed segment, the one
 // its job's record names ([agentLauncher.relaunchRefusedIn]); on a dispatched
@@ -847,7 +848,7 @@ func (l *agentLauncher) droppedAlone(ctx context.Context, s *runner.SessionConti
 // ([Dispatcher.Gone]), so a try refused for anything but its floor (a chain at
 // its limit included) leaves the next try held as it was.
 func (l *agentLauncher) refusedIn() []sandbox.BudgetWindow {
-	if l.relaunchRefusedIn != nil {
+	if l.resumed() {
 		return []sandbox.BudgetWindow{*l.relaunchRefusedIn}
 	}
 	if len(l.delivery) == 0 || l.company == nil || l.company.Org == nil {

@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -24,7 +25,15 @@ func givenOf(token string) Given {
 // waitingForMemory launches t1 on a node whose box line is full, handing it
 // what given reads, and runs waited once the launch waits. free gives the line
 // back, ended is the launch's end, and stop cancels it.
-func waitingForMemory(t *testing.T, given func(context.Context) Given, waited func()) (rig *coordRig,
+func waitingForMemory(t *testing.T, given func(context.Context) (Given, error), waited func()) (rig *coordRig,
+	free, stop func(), ended <-chan error) {
+
+	t.Helper()
+	return waitingForMemoryWith(t, func(req *LaunchRequest) { req.Given = given }, waited)
+}
+
+// waitingForMemoryWith is [waitingForMemory] of a request with set its caller's.
+func waitingForMemoryWith(t *testing.T, set func(*LaunchRequest), waited func()) (rig *coordRig,
 	free, stop func(), ended <-chan error) {
 
 	t.Helper()
@@ -39,7 +48,8 @@ func waitingForMemory(t *testing.T, given func(context.Context) Given, waited fu
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	req := launchReq("t1")
-	req.BoxWeight, req.Given = 4, given
+	req.BoxWeight = 4
+	set(&req)
 	done := make(chan error, 1)
 	go func() {
 		_, err := rig.coordinator.Launch(ctx, rig.manager, req)
@@ -66,10 +76,10 @@ func TestABoxIsGivenWhatItsSeatHasOnceTheLaunchsWaitsAreOver(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		now, reads, boxed := "before", 0, false
 		var provider *FakeProvider
-		rig, free, _, ended := waitingForMemory(t, func(context.Context) Given {
+		rig, free, _, ended := waitingForMemory(t, func(context.Context) (Given, error) {
 			reads++
 			boxed = boxed || provider.Box("box-1") != nil
-			return givenOf(now)
+			return givenOf(now), nil
 		}, func() { now = "after" })
 		provider = rig.provider
 		if reads != 0 {
@@ -109,9 +119,9 @@ func TestALaunchThatEndsWaitingReadsNothingForItsBox(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
 		reads := 0
-		_, _, stop, ended := waitingForMemory(t, func(context.Context) Given {
+		_, _, stop, ended := waitingForMemory(t, func(context.Context) (Given, error) {
 			reads++
-			return Given{}
+			return Given{}, nil
 		}, func() {})
 		stop()
 		if err := <-ended; err == nil || reads != 0 {
@@ -131,12 +141,12 @@ func TestARelaunchAfterALostBoxReusesNothingItsFirstLaunchRead(t *testing.T) {
 		tokens := []string{"first", "second"}
 		reads := 0
 		started := relaunchedOverPasses(t, rig, func(req *LaunchRequest) {
-			req.Given = func(context.Context) Given {
+			req.Given = func(context.Context) (Given, error) {
 				reads++
 				if reads == 2 {
 					rig.provider.Vanish("box-1", true)
 				}
-				return givenOf(tokens[reads-1])
+				return givenOf(tokens[reads-1]), nil
 			}
 		})
 		if len(started) != 2 || reads != 2 || rig.provider.Box("box-2") == nil {
@@ -156,4 +166,82 @@ func TestARelaunchAfterALostBoxReusesNothingItsFirstLaunchRead(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A LAUNCH STOPPED WHILE IT WAITED READS NOTHING AND MAKES NO BOX, whichever way
+// the stop is met: a person's, decided on its run, also where the seat was
+// resumed before the memory came, and its turn's fence closing. One stopped
+// while what its box is given was being read makes no box, and is told as the stop
+// where its caller ended with it.
+//
+// Mutations, each red: go on without asking after the wait; go on without
+// asking after the read; ask the fence alone; ask the run's stop alone; ask the
+// caller's end first.
+func TestALaunchStoppedBeforeItsBoxMakesNone(t *testing.T) {
+	t.Parallel()
+	closed := errors.New("the seat moved")
+	for name, tc := range map[string]struct {
+		// stopped is the way it ends: a person's stop with the seat resumed at
+		// once, so its fence is open, else its fence closing,
+		// inRead while the read is under way rather than in the wait,
+		// callerToo where its caller ends with it.
+		stopped, inRead, callerToo bool
+	}{
+		"a person's stop in the wait, the seat resumed": {stopped: true}, "its fence closes in the wait": {},
+		"a person's stop in the read, the seat resumed": {stopped: true, inRead: true}, "its fence closes in the read": {inRead: true},
+		"a person's stop in the read, its caller ended": {stopped: true, inRead: true, callerToo: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				var rig *coordRig
+				var over error
+				var cancel func()
+				reads := 0
+				end := func() {
+					if tc.callerToo {
+						defer cancel()
+					}
+					if !tc.stopped {
+						over = closed
+						return
+					}
+					if err := rig.coordinator.StopSeat(t.Context(), "swe", RunStop{By: "founder"}); err != nil {
+						t.Errorf("StopSeat: %v", err)
+					}
+				}
+				made, free, stop, ended := waitingForMemoryWith(t, func(req *LaunchRequest) {
+					req.Fence = func() error { return over }
+					req.Given = func(context.Context) (Given, error) {
+						reads++
+						if tc.inRead {
+							end()
+						}
+						return givenOf("issued"), nil
+					}
+				}, func() {})
+				rig, cancel = made, stop
+				if !tc.inRead {
+					end()
+				}
+				free()
+				want, wantReads := closed, 0
+				if tc.stopped {
+					want = ErrRunEnding
+				}
+				if tc.inRead {
+					wantReads = 1
+				}
+				if err := <-ended; !errors.Is(err, want) || reads != wantReads {
+					t.Errorf("the launch ended %v over %d reads, want %v over %d", err, reads, want, wantReads)
+				}
+				if rig.provider.Box("box-1") != nil || len(rig.runner.Started()) != 0 {
+					t.Error("a launch that was over made its box")
+				}
+				if held := rig.coordinator.BoxBudget().Held(); held != 0 {
+					t.Errorf("a launch that was over still holds %d of the node's memory", held)
+				}
+			})
+		})
+	}
 }

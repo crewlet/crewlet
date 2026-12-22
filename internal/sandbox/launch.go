@@ -220,11 +220,14 @@ type LaunchRequest struct {
 
 	// Given reads what the job's box is given that can go stale: its
 	// environment, setup and tool servers, with every credential in them.
-	// ASKED ONCE, AFTER THE LAUNCH'S LAST WAIT, for its box's memory, and before
-	// any box is taken or made: read as the request was built, a token could be
-	// over before the job began. Never asked by a launch that ends waiting; nil
-	// gives nothing.
-	Given func(context.Context) Given
+	// ASKED ONCE, AFTER THE WAIT FOR THE BOX'S MEMORY, and before any box is
+	// taken or made: read as the request was built, a token could be over
+	// before the job began. A kubernetes box's pod may wait for a node after
+	// that. Never asked by a launch that ends waiting; nil gives nothing.
+	//
+	// An error ends the launch before its box, whatever the read answered: the
+	// box could not be given what it needs (the caller's to say, in its words).
+	Given func(context.Context) (Given, error)
 
 	// Skills are the skills the job's harness is handed as its own — see
 	// [RunRequest.Skills]. Nil hands none. Where the job reports loading one
@@ -283,10 +286,6 @@ type LaunchRequest struct {
 	// Fleet is why ProviderKey took the run where an LLM fleet picked it, for
 	// the launch's announcement ([types.ExecutorLaunched]); empty when pinned.
 	Fleet types.FleetDecision
-
-	// SignInID is the sign-in identity the run's harness is handed, written onto
-	// the job's record ([LaunchRecord.SignInID]).
-	SignInID string
 
 	// Entry is the providers.llm entry the run is launched under, as an
 	// identity naming no credential (internal/providers/llm/harness's
@@ -369,18 +368,17 @@ type LaunchRequest struct {
 	// ([Result.Continued]).
 	Decided func(LaunchDecision)
 
-	// Fence is the launching turn's own seat fence — its seat still held
-	// under the grant the turn was admitted on, and no person's pause asking
-	// its running work to stop — asked AGAIN once the job's row exists and
-	// before any box does. Nil asks nothing: a launch no turn makes.
+	// Fence is the launching turn's own seat fence: its seat still held under
+	// the grant the turn was admitted on, and no person's pause asking its
+	// running work to stop. Asked AGAIN once the job's row exists, after the
+	// wait for memory and after the read of Given, all before any box does.
+	// Nil asks nothing: a launch no turn makes.
 	//
-	// ASKED AFTER THE ROW, not only before the launch, because a stop is
-	// carried out by listing the seat's rows ([Coordinator.StopSeat]): one
-	// that lands while a launch is between its first check and its row finds
-	// no row to end, and the launch then starts a job on a seat a person has
-	// just stopped. With the check after the row, every stop either finds
-	// the row and ends it, or happened before this check and is refused by
-	// it — the node takes the pause into its copy before it lists.
+	// ASKED AFTER THE ROW, not only before the launch, because a stop lists the
+	// seat's rows ([Coordinator.StopSeat]): one landing between the first check
+	// and the row finds none to end, and the launch would start a job on a seat
+	// just stopped. Now every stop finds the row or is refused here, since the
+	// node takes the pause into its copy before it lists.
 	Fence func() error
 
 	// SteerSeat is the turn's seat, sealed by the engine — the anchor a
@@ -507,6 +505,13 @@ type Given struct {
 	// is in either is no secret, and scrubbed by value it was lost from every
 	// kept transcript that named it. Nil hands none.
 	Secrets []string
+
+	// SignInID is the sign-in identity of what Env and the box's login sign the
+	// run's harness in with, written onto the job's record by the attach naming
+	// its command ([LaunchRecord.SignInID]). READ WITH THEM: named as the
+	// request was built, a credential replaced during the launch's waits would
+	// leave the job on record under the one before it.
+	SignInID string
 
 	// HomePaths is each variable the job is handed a path in its box under,
 	// to that path relative to the box's home: a file a CLI is pointed at by
@@ -915,6 +920,14 @@ type LaunchResult struct {
 	Brief     BriefKind
 }
 
+// fenced asks the launch's fence whether it may go on ([LaunchRequest.Fence]).
+func (r LaunchRequest) fenced() error {
+	if r.Fence == nil {
+		return nil
+	}
+	return r.Fence()
+}
+
 // openLaunch writes a launch's row ([PendingStore.BeginLaunch]) with the seat's
 // slot reserved in the same step, or nothing is written: a seat at its cap, or
 // with the conversation worked by another of its runs, starts no run
@@ -1063,8 +1076,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// The model and the entry the launch's own record is filed under;
 		// the store keys the rest of that record on the launch it mints.
 		Launch: LaunchRecord{Model: req.Model, ProviderKey: req.ProviderKey,
-			SignInID: req.SignInID, Entry: req.Entry, FollowUp: followUpOf(req.Continue),
-			TurnCap: req.Spec.MaxTurns},
+			Entry: req.Entry, FollowUp: followUpOf(req.Continue), TurnCap: req.Spec.MaxTurns},
 		// THE TURN'S NOTES: the seat anchor, the brief's notes and the ones it
 		// tells again, read by the job this write opens, and the box's,
 		// waiting after them. See [PendingStore.BeginLaunch].
@@ -1129,11 +1141,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// [LaunchRequest.Fence]. Refused, the launch is over before any box
 	// exists, and the error is the fence's own, so the turn reads it as the
 	// stop or the move it is.
-	if req.Fence != nil {
-		if fenceErr := req.Fence(); fenceErr != nil {
-			c.abandon(ctx, m, req, fence, "")
-			return LaunchResult{}, fenceErr
-		}
+	if err = req.fenced(); err != nil {
+		c.abandon(ctx, m, req, fence, "")
+		return LaunchResult{}, err
 	}
 	// THE TURN'S FIRST READ, RECORDED ON THE EXECUTOR LOG once the record that
 	// froze it exists and the fence has passed: the turn's row then holds the
@@ -1209,10 +1219,19 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		return LaunchResult{}, err
 	}
 	defer admission.Release()
-	// WHAT THE BOX IS GIVEN, READ NOW: the launch's waits are over, and nothing
-	// of the box exists yet ([LaunchRequest.Given]).
-	if req.Given != nil {
-		req.given = req.Given(ctx)
+	// WHAT THE BOX IS GIVEN, READ NOW: past the wait for memory, which has no
+	// bound, and before anything of the box exists, since it is made with these
+	// ([LaunchRequest.Given]). What a cell still waits for to make the box, a
+	// kubernetes pod its node, runs on their time. NOT FOR A LAUNCH THAT ENDED IN ITS WAIT, whose credentials nobody would
+	// use ([Coordinator.launchOver]).
+	if err = c.launchOver(ctx, req); err == nil && req.Given != nil {
+		if req.given, err = req.Given(ctx); err != nil {
+			err = fmt.Errorf("sandbox: what the run's box is given: %w", err)
+		}
+	}
+	if err != nil {
+		c.abandon(ctx, m, req, fence, "")
+		return LaunchResult{}, err
 	}
 	if fresh != nil {
 		fresh.MCPServers = withServers(req.given.MCPServers, freshServers)
@@ -1249,6 +1268,13 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// WHAT NO CACHED HOME MAY HOLD ([Spec.Secrets]): the launch's own set,
 	// the scrub's, whole and by its JSON strings.
 	req.Spec.Secrets = handedSecrets(req, req.Spec.Env).Values
+	// STILL NOT OVER, asked right before a box is taken or made: the read above
+	// may have waited on a vendor. NEVER AFTER A TAKE, whose refusal would
+	// delete the box it took and what a person's work left in it.
+	if err = c.launchOver(ctx, req); err != nil {
+		c.abandon(ctx, m, req, fence, "")
+		return LaunchResult{}, err
+	}
 	// THE BOX THE CONVERSATION'S LAST TURN LEFT, where it is kept here and this
 	// launch continues that turn's session (keptbox.go); else the turn's own
 	// previous box or a new one.
@@ -1512,6 +1538,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// publishes beside whether its run did continue the session, with the
 		// launch's verdict on the session it did not.
 		Brief: continued.kind, NotContinued: continued.notContinued,
+		// AND WHAT IT SIGNS IN AS, read with the values that sign it in.
+		SignInID: req.given.SignInID,
 		// AND WHAT EACH OF ITS BRIEFS HANDS OF THE LOST SESSION'S SUMMARY, counted
 		// by the one its run reads.
 		Handover: continued.handover, FreshHandover: continued.freshHandover,
@@ -1802,6 +1830,28 @@ func (c *Coordinator) reclaimPrior(ctx context.Context, m *Manager, req LaunchRe
 		"placement", prior.Placement, "harness", prior.Harness,
 		"box_since", prior.Since.Shown(),
 		"next_placement", string(req.Spec.Placement), "next_harness", req.Spec.Harness)
+}
+
+// launchOver is why a launch that has waited goes no further, nil where it
+// does: a stop decided on its run meanwhile, its turn's own fence, or its
+// caller's end, LAST, since a stop may end the caller too and is told as the
+// stop. The stop is looked at beside the fence because a person may resume the
+// seat before the wait is over, which opens the fence again and leaves the run
+// ended; it stays kept for the launching frame ([Coordinator.LaunchStopped]).
+func (c *Coordinator) launchOver(ctx context.Context, req LaunchRequest) error {
+	c.mu.Lock()
+	_, stopped := c.launchStops[req.Turn.TurnID]
+	c.mu.Unlock()
+	if stopped {
+		return fmt.Errorf("sandbox: a person stopped the run before its box was made: %w", ErrRunEnding)
+	}
+	if err := req.fenced(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("sandbox: the launch ended before its box was made: %w", err)
+	}
+	return nil
 }
 
 // abandon closes out a launch that could not finish: the box reclaimed, the

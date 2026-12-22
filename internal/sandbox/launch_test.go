@@ -39,8 +39,8 @@ func launchReq(turnID string) LaunchRequest {
 }
 
 // gives is a launch's [LaunchRequest.Given] answering g.
-func gives(g Given) func(context.Context) Given {
-	return func(context.Context) Given { return g }
+func gives(g Given) func(context.Context) (Given, error) {
+	return func(context.Context) (Given, error) { return g, nil }
 }
 
 // launchWorkSince is when the launching turn's unit of work began.
@@ -678,7 +678,7 @@ func TestAJobRecordsTheSignInItWasHandedAndWhyItFollows(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
 	req := launchReq("t1")
-	req.SignInID = "3f9a1c0e22b1d4"
+	req.Given = gives(Given{SignInID: "3f9a1c0e22b1d4"})
 	if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
@@ -687,7 +687,7 @@ func TestAJobRecordsTheSignInItWasHandedAndWhyItFollows(t *testing.T) {
 	}
 
 	again := launchReq("t1")
-	again.SignInID = "77c0de11aa90"
+	again.Given = gives(Given{SignInID: "77c0de11aa90"})
 	again.Continue = &Continuation{Brief: "continue", Reason: FollowUpSignInReplaced}
 	if _, err := rig.launchVia(t.Context(), rig.manager, again); err != nil {
 		t.Fatalf("relaunch: %v", err)

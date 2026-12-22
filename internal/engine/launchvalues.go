@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"sync"
 
 	awsint "github.com/crewlet/crewlet/internal/aws"
@@ -14,14 +15,14 @@ import (
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// launchReadBound is how long one launch's whole read of what its box is given
-// may take ([sandbox.LaunchRequest.Given]), whatever number of credentials it
-// issues: the launch holds its box's share of the node's memory meanwhile. The
-// longest bound an issuer gives one request of its own (AWS's, over Google's
-// and GitHub's), so no vendor is cut off sooner than its own client would
-// leave it; the credentials are issued side by side, so a slow one takes no
-// other's time. One not issued by then is withheld with its reason, and the
-// launch goes on.
+// launchReadBound is how long one launch waits for the credentials its box is
+// given ([sandbox.LaunchRequest.Given]), whatever number it issues: the launch
+// holds its box's share of the node's memory meanwhile. The longest bound an
+// issuer gives ONE request of its own (AWS's, over Google's and GitHub's), so a
+// vendor asked once is cut off no sooner than its own client would leave it; an
+// issue of several requests, or one asked again, shares it. They are issued
+// side by side, so a slow one takes no other's time. One not issued by then is
+// withheld as not answered in time, and the launch goes on.
 const launchReadBound = awsint.ClientTimeout
 
 // launchValues is how one launch reads its seat's values: the seat's
@@ -32,7 +33,8 @@ type launchValues struct {
 	mint *seatMint
 }
 
-// launchValues is a launch of seat under c, read NOW, after the launch's waits.
+// launchValues is a launch of seat under c, read right before its box is made,
+// when the company running is now.
 //
 // WHICH NAMES IS c'S TO SAY, the company the rest of the launch was built from,
 // or its instructions would name a server its box lacks. WHAT EACH HOLDS IS THE
@@ -40,16 +42,17 @@ type launchValues struct {
 // variable the seat's launch would no longer read under it was withdrawn during
 // the wait, and is withheld.
 //
-// THE CREDENTIALS IT ISSUES ARE ISSUED HERE, side by side and until ctx ends,
-// so every later read of the resolution finds them settled.
-func (e *Engine) launchValues(ctx context.Context, c *Company, seat *org.Role, settings *org.RoleSandbox,
+// THE CREDENTIALS IT ISSUES ARE ISSUED HERE, side by side and within
+// [launchReadBound], so every later read of the resolution finds them settled
+// and none is asked for under that bound's end.
+func (e *Engine) launchValues(ctx context.Context, c, now *Company, seat *org.Role, settings *org.RoleSandbox,
 	defaults []sandbox.SetupStep, boxDefaults []seataccess.BoxDefault) launchValues {
 
 	if c == nil {
 		return launchValues{env: e.resolver()}
 	}
 	names := launchNames(c, seat, settings, defaults, boxDefaults)
-	now, holder := e.Company(), seat
+	holder := seat
 	var withdrawn map[string]string
 	if now == nil || now.Org == nil || now == c {
 		now = c
@@ -65,7 +68,9 @@ func (e *Engine) launchValues(ctx context.Context, c *Company, seat *org.Role, s
 			}
 		}
 	}
-	env, tokens := e.seatResolver(ctx, now, holder, runTokenLife)
+	bounded, cancel := context.WithTimeout(ctx, launchReadBound)
+	defer cancel()
+	env, tokens := e.seatResolver(bounded, now, holder, runTokenLife)
 	var issuing sync.WaitGroup
 	for t := tokens; t != nil; t = t.next {
 		if _, gone := withdrawn[t.name]; names[t.name] && !gone {
@@ -146,9 +151,46 @@ func (n namesRead) Lookup(name string) (string, bool) {
 	return "", false
 }
 
+// entryNow is the entry a launch of c on agent signs its run in with: agent as
+// now, the RUNNING company, has it, its whole environment from that revision.
+//
+// ONE TAKEN OUT OR RE-ROUTED MEANWHILE ENDS THE LAUNCH before its box
+// ([harness.Provider.SameEntry]): a new key belongs to a route this launch's
+// model, login and session were not chosen for. Nothing is misconfigured, so no
+// [sandbox.Why] classes it: the next attempt picks from the new entries.
+//
+// NOT A RESUMED TURN'S RELAUNCH, which goes on under agent whole: failing past
+// its record, it would end the run and a person's answer the turn holds. A run
+// refused on the old key is carried on under the entry as it is then
+// ([Engine.signInReplaced]).
+func entryNow(ctx context.Context, c, now *Company, agent *harness.Provider,
+	resumed bool) (*harness.Provider, error) {
+
+	if now == nil || now == c || now.Models == nil {
+		return agent, nil
+	}
+	happened := "was taken out of the company's configuration"
+	if provider, ok := now.Models.Provider(agent.Key()); ok {
+		entry, isHarness := provider.(*harness.Provider)
+		if isHarness && agent.SameEntry(entry) {
+			return entry, nil
+		}
+		happened = "was changed to another harness, sign-in or route"
+	}
+	if !resumed {
+		return nil, fmt.Errorf("the entry providers.llm.%s %s while the run waited to start: "+
+			"its next attempt picks from the entries as they are now", agent.Key(), happened)
+	}
+	log.WarnContext(ctx, "sandbox_relaunch_on_a_replaced_entry", "provider_key", agent.Key(),
+		"detail", "the entry "+happened+" while the resumed turn's next run waited to start; the run "+
+			"starts on the entry as its turn had it, so what the turn holds is not lost")
+	return agent, nil
+}
+
 // launchGiven is what the box of a launch of seat on agent under c is given
-// ([sandbox.LaunchRequest.Given]), within [launchReadBound]; surface is the
-// seat's tools, which say how many the box's own servers list.
+// ([sandbox.LaunchRequest.Given]); surface is the seat's tools, which say how
+// many the box's own servers list, and resumed is whether a resumed turn makes
+// the launch ([entryNow]).
 //
 // A RUN ENVIRONMENT THAT DOES NOT RESOLVE IS SAID AND NOT REFUSED. This run is
 // the turn's executor itself: refused, the phase fails and the turn with it
@@ -158,18 +200,22 @@ func (n namesRead) Lookup(name string) (string, bool) {
 // credential (toolcredentials.go). The run starts without what is missing, and
 // the line says why it is.
 func (e *Engine) launchGiven(ctx context.Context, c *Company, seat *org.Role, agent *harness.Provider,
-	surface *tools.Surface) sandbox.Given {
+	surface *tools.Surface, resumed bool) (sandbox.Given, error) {
 
-	ctx, cancel := context.WithTimeout(ctx, launchReadBound)
-	defer cancel()
+	// ONE RUNNING COMPANY FOR THE WHOLE READ, though an apply lands during it.
+	now := e.Company()
+	entry, err := entryNow(ctx, c, now, agent, resumed)
+	if err != nil {
+		return sandbox.Given{}, err
+	}
 	handle, settings := seat.Handle(), seatSandbox(c, seat.Handle())
 	defaults, boxDefaults := c.catalogue.DefaultSetup(), e.boxDefaults(c.Config, seat.Handle())
-	values := e.launchValues(ctx, c, seat, settings, defaults, boxDefaults)
+	values := e.launchValues(ctx, c, now, seat, settings, defaults, boxDefaults)
 
 	own := e.runEnvironment(ctx, c, seat, settings, defaults, boxDefaults, values)
 	own.logGap(ctx, handle, "the run starts without them")
 	own.logFacts(ctx, handle)
-	run := newExecutorEnv(agent, own)
+	run := newExecutorEnv(entry, own)
 	if len(run.withheld) > 0 {
 		log.WarnContext(ctx, "sandbox_credential_withheld", "seat", handle, "variables", run.withheld,
 			"detail", "the run's harness signs in by these names, so the agent's own integration "+
@@ -187,6 +233,8 @@ func (e *Engine) launchGiven(ctx context.Context, c *Company, seat *org.Role, ag
 		Env: run.env, Setup: own.setup, HomePaths: run.homePaths,
 		MCPServers: servers, MCPTools: boxServersListed(surface, servers),
 		// WHAT OF IT IS A CREDENTIAL, which only this side can tell.
-		Secrets: launchSecrets(agent, own, run.env),
-	}
+		Secrets: launchSecrets(entry, own, run.env),
+		// AND WHAT THE RUN SIGNS IN AS, of the entry whose credentials these are.
+		SignInID: string(entry.SignInID()),
+	}, nil
 }

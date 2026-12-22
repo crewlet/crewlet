@@ -38,7 +38,10 @@ func TestAJobIsHandedEachPathJoinedOntoItsOwnBoxsHome(t *testing.T) {
 		t.Fatalf("NewManager: %v", err)
 	}
 	req := homePathsReq("t1")
-	req.given = req.Given(t.Context())
+	req.given, err = req.Given(t.Context())
+	if err != nil {
+		t.Fatalf("Given: %v", err)
+	}
 	req.Spec.Env = req.given.Env
 
 	direct := mustCreate(t, newDirect(t), Spec{})
