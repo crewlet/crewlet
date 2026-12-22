@@ -311,19 +311,17 @@ func TestAnEndWithoutWentOnNeverCarriesAnUnkeptCaptureNewerThanItsRow(t *testing
 }
 
 // A CAPTURE THE LOG TOOK AFTER A RELAUNCH SETTLED IT STAYS THE TURN'S SESSION
-// THROUGH ITS END. The first launch's final capture was taken by node-a's
-// process, which stopped before the log took it; the relaunch's wait settled it
-// refused, and only then did the log take the record, so the row names it though
-// the run's record kept nothing. The relaunch started without it and its own
-// final capture was refused. The end names that capture unkept and says the turn
-// went on past the row's session: the applier keeps the late capture on the row.
-// A refused stamp naming no loss ends its turn all the same, read as unstated.
-// DRIVEN THROUGH THE SHIPPED APPLIER AND READER (executordomaintest).
+// THROUGH ITS END. The first launch's final capture reached the log only after
+// the relaunch's wait had settled it refused, so the row names it though the
+// run's record kept nothing; the relaunch's own was refused too. The end names
+// that one unkept and says the turn went on past the row's session. A refused
+// stamp naming no loss ends its turn all the same, read as unstated. Driven
+// through the shipped applier and reader (executordomaintest).
 //
 // Mutation: decide went_on on what the run's record kept alone, and the end says
-// nothing of going on; answer Session.WentOn off the lost outcome alone, and
-// the row reads as the whole turn; write a stamp's empty loss as it is and
-// refuse the end for it, and the turn never ends.
+// nothing of going on; answer Session.WentOn off the lost outcome alone, and the
+// row reads as the whole turn; refuse the end for a stamp's empty loss, and the
+// turn never ends.
 func TestACaptureTheLogTookAfterARelaunchSettledItStaysTheTurnsSession(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct{ stamped, read executorkeep.Loss }{
