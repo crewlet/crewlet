@@ -1306,8 +1306,8 @@ func assertReplayable(m Manifest) error {
 	return nil
 }
 
-// lastBackup is what this node's last backup leaves the next one, where it is
-// still on this host, and zero where it is not.
+// lastBackup is what this node's earlier backups leave the next one, where one is
+// still on this host, and zero where none is.
 type lastBackup struct {
 	// objects is its objects directory, whose files the next one links rather
 	// than reads from the store again. Empty where it holds none.
@@ -1318,38 +1318,91 @@ type lastBackup struct {
 	streams []StreamArtifact
 }
 
-// lastBackup reads this node's last announced backup, when it is still on this
-// host and is not dir itself.
+// lastBackup reads this node's newest backup beside dir, and its last announced
+// one for what that does not say.
+//
+// THE ONE BESIDE IT FIRST, though the other may be newer: its files can be
+// LINKED into dir and take no room. The node's schedule announces from its own
+// disk several times a day, so read off the register alone, every backup a
+// person sends to another disk would hold a whole copy of the company's files.
+func (s *Service) lastBackup(ctx context.Context, dir string) lastBackup {
+	var last lastBackup
+	for _, from := range []string{s.besideBackup(dir), s.announcedBackup(ctx, dir)} {
+		if from == "" {
+			continue
+		}
+		objects := filepath.Join(from, ObjectsDirName)
+		if info, err := os.Stat(objects); last.objects == "" && err == nil && info.IsDir() {
+			last.objects = objects
+		}
+		// A MANIFEST THAT WILL NOT READ is a backup moved away or written by
+		// another build, and what it would have said is an estimate's.
+		if manifest, err := readManifest(from); last.streams == nil && err == nil {
+			last.streams = manifest.Streams
+		}
+	}
+	return last
+}
+
+// besideRead is how many finished backups beside a new one are read, newest
+// first, for this node's own. A HUNDRED: a directory a whole fleet backs up into
+// holds this node's among the newest few, and a node with none there stops after
+// some twenty megabytes of manifests rather than reading years of them.
+const besideRead = 100
+
+// besideBackup is this node's newest finished backup among dir's neighbours, and
+// empty where it has none there.
+func (s *Service) besideBackup(dir string) string {
+	parent := filepath.Dir(dir)
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return ""
+	}
+	type finished struct {
+		dir string
+		at  time.Time
+	}
+	var beside []finished
+	for _, entry := range entries {
+		at := filepath.Join(parent, entry.Name())
+		if at == filepath.Clean(dir) {
+			continue
+		}
+		if info, err := os.Stat(filepath.Join(at, ManifestName)); err == nil && info.Mode().IsRegular() {
+			beside = append(beside, finished{dir: at, at: info.ModTime()})
+		}
+	}
+	slices.SortFunc(beside, func(a, b finished) int { return b.at.Compare(a.at) })
+	for _, candidate := range beside[:min(len(beside), besideRead)] {
+		if manifest, err := readManifest(candidate.dir); err == nil && manifest.NodeID == s.nodeID {
+			return candidate.dir
+		}
+	}
+	return ""
+}
+
+// announcedBackup is where this node's last announced backup went, and empty
+// where it announced none but dir.
 //
 // THIS NODE'S OWN ROW of the backup register, whose Dir is a path on this
 // host: another owner's names a directory on another machine. A register that
 // cannot be read costs what the backup would have learned and nothing else,
 // since every object can still be read from the store.
-func (s *Service) lastBackup(ctx context.Context, dir string) lastBackup {
+func (s *Service) announcedBackup(ctx context.Context, dir string) string {
 	points, err := s.backups.BackupPoints(ctx)
 	if err != nil {
 		log.WarnContext(ctx, "backup_previous_unknown", "error", err,
-			"detail", "every object is read from the store rather than reused, and the "+
-				"room the stream snapshots need is not known before they are written")
-		return lastBackup{}
+			"detail", "unless an earlier backup is beside this one, every object is read "+
+				"from the store rather than reused, and the room the stream snapshots need "+
+				"is not known before they are written")
+		return ""
 	}
 	for _, p := range points {
-		if p.Owner != s.nodeID || p.Dir == "" || filepath.Clean(p.Dir) == filepath.Clean(dir) {
-			continue
+		if p.Owner == s.nodeID && p.Dir != "" && filepath.Clean(p.Dir) != filepath.Clean(dir) {
+			return p.Dir
 		}
-		var last lastBackup
-		objects := filepath.Join(p.Dir, objectsDirName)
-		if info, err := os.Stat(objects); err == nil && info.IsDir() {
-			last.objects = objects
-		}
-		// A MANIFEST THAT WILL NOT READ is a backup moved away or written by
-		// another build, and what it would have said is an estimate's.
-		if manifest, err := readManifest(p.Dir); err == nil {
-			last.streams = manifest.Streams
-		}
-		return last
 	}
-	return lastBackup{}
+	return ""
 }
 
 // announce publishes what this backup covers, stamped taken, for the trim.
