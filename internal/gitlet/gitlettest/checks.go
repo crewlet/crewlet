@@ -103,8 +103,8 @@ func NothingButSyncWritesACache(t *testing.T, newFleet NewFleet) error {
 		return fmt.Errorf("a fetch: %w\n%s", err, stderr)
 	}
 	rows := c.Rows()
-	res, err := c.Fleet.Write(c.Ctx, commitFiles(t, rows.Repo.ID, seatAt(t, FixtureAlice),
-		"refs/heads/seats/alice/w", "", rows.Refs["refs/heads/main"], "a write", put("w.md", "w\n")))
+	res, err := sendWrite(c.Ctx, c.Fleet.Write, commitFiles(t, rows.Repo.ID, seatAt(t, FixtureAlice),
+		"refs/heads/seats/alice/w", "", rows.Refs["refs/heads/main"], "a write", put("w.md", "w\n")), nil)
 	if err != nil || res.Outcome != statelog.OutcomeApplied {
 		return fmt.Errorf("an engine write: %+v %w", res, err)
 	}
