@@ -267,6 +267,12 @@ func (c *Coordinator) heldFromListingLocked(handle string, runs []PendingRun, se
 	for turn, run := range c.waitingRuns {
 		waited[turn] = run.handle == handle
 	}
+	worked := map[string]heldRun{}
+	for turn, run := range c.heldRuns {
+		if run.handle == handle {
+			worked[turn] = run
+		}
+	}
 	for _, set := range []map[string]heldRun{c.heldRuns, c.waitingRuns} {
 		maps.DeleteFunc(set, func(turn string, run heldRun) bool {
 			gone := run.handle == handle && c.writing[turn] == nil
@@ -291,6 +297,11 @@ func (c *Coordinator) heldFromListingLocked(handle string, runs []PendingRun, se
 			c.waitingRuns[run.TurnID] = held
 		}
 	}
+	for turn, run := range worked {
+		if _, works := c.heldRuns[turn]; !works {
+			c.stoppedLocked(turn, run)
+		}
+	}
 }
 
 // heldMovedLocked records where the moves so far leave the run of writes, by
@@ -307,7 +318,9 @@ func (c *Coordinator) heldFromListingLocked(handle string, runs []PendingRun, se
 func (c *Coordinator) heldMovedLocked(turn string, writes *runWrites) {
 	if writes.counted.holding == 0 || writes.handle == "" {
 		run, held := c.heldRuns[turn]
-		if !held {
+		if held {
+			c.stoppedLocked(turn, run)
+		} else {
 			run, held = c.waitingRuns[turn]
 		}
 		delete(c.heldRuns, turn)
@@ -352,6 +365,13 @@ const runKeyPrefix = "run/"
 // conversation, waits aside under: freed when that run leaves [Holding].
 func RunKey(turn string) string { return runKeyPrefix + turn }
 
+// AnyRunKey is the key a delivery related to none of the seat's runs waits
+// aside under while the seat finishes what it is working on (ADR-0169). No run
+// holds it: it is handed back EACH TIME one of the seat's leaves [Holding],
+// whatever the others do, since what the seat chose was chosen beside that run.
+// No turn id is a star.
+const AnyRunKey = runKeyPrefix + "*"
+
 // keyBusyLocked reports whether one of handle's runs still holds key: the run
 // [RunKey] names in [Holding] or parked on another run, or a conversation
 // [Coordinator.busyLocked] finds busy. Under mu.
@@ -392,6 +412,12 @@ func (c *Coordinator) resumedLocked(turn string, run heldRun) {
 	for _, key := range append(slices.Clone(run.conversations), RunKey(turn)) {
 		c.freed[run.handle] = append(c.freed[run.handle], freedKey{key: key, turn: turn, resumed: true})
 	}
+}
+
+// stoppedLocked records that run left [Holding], ended or parked: what waits
+// on any of the seat's runs is handed back, whatever the others do. Under mu.
+func (c *Coordinator) stoppedLocked(turn string, run heldRun) {
+	c.freed[run.handle] = append(c.freed[run.handle], freedKey{key: AnyRunKey, turn: turn})
 }
 
 // readmitFreed hands back on handle's inbox the mail set aside under each key

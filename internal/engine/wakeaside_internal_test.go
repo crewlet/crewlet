@@ -159,6 +159,12 @@ func TestADeliveryBelowTheCapWaitsAsideOnTheRunItRelatesToOrStartsBeside(t *test
 // swe's seat, capped at two, whose inbox hold and readmits are the engine's own.
 func besideRig(t *testing.T) (*routerRig, *sandbox.Coordinator) {
 	t.Helper()
+	return besideRigCapped(t, 2)
+}
+
+// besideRigCapped is [besideRig] with swe's seat capped at limit.
+func besideRigCapped(t *testing.T, limit int) (*routerRig, *sandbox.Coordinator) {
+	t.Helper()
 	r := newRouterRig(t)
 	provider, runner := sandbox.NewFakeProvider(), sandbox.NewFakeRunner("claude-code")
 	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
@@ -172,7 +178,7 @@ func besideRig(t *testing.T) (*routerRig, *sandbox.Coordinator) {
 		Fleet:   sandboxtest.Fleet(nil),
 		Answers: testAnswers(), Pushes: noPushes{}, Audience: noAudience{}, Queue: r.q, Pending: r.store,
 		Manager: manager, Resume: &resumeSpy{}, Hold: seatHold{engine: r.e},
-		SeatCap: func(string) int { return 2 },
+		SeatCap: func(string) int { return limit },
 	})
 	if err != nil {
 		t.Fatalf("NewCoordinator: %v", err)
@@ -300,7 +306,7 @@ func subscribeBeside(t *testing.T, r *routerRig) func() [][]string {
 			ran = append(ran, wakeIDsOf(req.Events))
 			return turn.Result{Decision: phase.Done}, nil
 		},
-		Beside: r.e.beside, SetAside: r.e.setAside, HoldAside: r.e.holdAside,
+		Beside: r.e.beside, Intake: r.e.intake, SetAside: r.e.setAside, HoldAside: r.e.holdAside,
 		HoldSandbox: r.e.holdSandboxSeat,
 	}
 	if err := r.q.SubscribeBatch(t.Context(), r.subject, r.group,
@@ -319,11 +325,17 @@ func subscribeBeside(t *testing.T, r *routerRig) func() [][]string {
 // coordinator recount it: the transition that readmits what waited on it.
 func runLeaves(t *testing.T, r *routerRig, coordinator *sandbox.Coordinator) {
 	t.Helper()
+	parks(t, r, coordinator, "run-1")
+}
+
+// parks is [runLeaves] for the run of turn.
+func parks(t *testing.T, r *routerRig, coordinator *sandbox.Coordinator, turn string) {
+	t.Helper()
 	ctx := t.Context()
-	if err := r.store.SetStatus(ctx, "run-1", sandbox.StatusAwaiting, sandbox.Fence{}); err != nil {
+	if err := r.store.SetStatus(ctx, turn, sandbox.StatusAwaiting, sandbox.Fence{}); err != nil {
 		t.Fatalf("SetStatus: %v", err)
 	}
-	if err := coordinator.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: "run-1"}); err != nil {
+	if err := coordinator.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: turn}); err != nil {
 		t.Fatalf("OnStarted: %v", err)
 	}
 }

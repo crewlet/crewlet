@@ -22,7 +22,7 @@ import (
 )
 
 // A busy seat's small questions go to its role's `triage` chain as one closed
-// decision each (waketriage.go): the model is handed one message,
+// decision each (waketriage.go, intake.go): the model is handed one message,
 // holds one tool and reads nothing else, and the tool's enum is all it can
 // answer. Its reason reaches a log line alone.
 

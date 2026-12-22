@@ -20,6 +20,14 @@
   - `internal/sandbox.TestAMeetClaimIsAReservationOnlyItsOwnLaunchPasses`
   - `internal/sandbox.TestAnUntakenClaimFreesItsSlotAtItsLapse`
   - `internal/sandbox.TestAMeetClaimIsRefusedOnASeatThisNodeDoesNotHold`
+  - `internal/config.TestASeatDecidesItsIntakeOnlyWhereItsDocumentSaysSo`
+  - `internal/sandbox.TestARunThatStopsWorkingHandsBackWhatTheSeatPutOffWhateverItsOthersDo`
+  - `internal/engine.TestAWorkingSeatTakesNewWorkOnOrLetsItWaitAsItDecides`
+  - `internal/engine.TestWaitingWorkIsWeighedAgainAsEachRunStopsAndNeverPastThoseItCameTo`
+  - `internal/engine.TestAConversationsNewerMessageIsWeighedWithItsWaitingOne`
+  - `internal/engine.TestWhatRunsApartIsWeighedApart`
+  - `internal/engine.TestANodePutsNewWorkToItsSeatAndAPublishedCompanyEndsTheWait`
+  - `internal/agent/prompts.TestAnIntakeReasonsFromWhatEachWayCostsNeverFromARule`
 - **Cost-when-tried:** before this record a seat whose executor run held it took no other work for the run's hours, an unrelated person's ask included, and the rule lived in several places (node admission, the coordinator's hold, the owed resume's wait), each assuming one; nothing let an operator give a seat room for two.
 - **Tag-status:** unreleased
 
@@ -62,3 +70,13 @@ A run launched beside the seat's other runs is told of them and may message one 
 A meet's call is answered at once for each seat it calls, and starts nothing when a seat it needs cannot join (crewlet/crewlet#2823). So the node holding a called seat decides its room and **claims the slot in the same step, under the coordinator's lock**: a fourth road into the reservation, taken before any run's write. The claim counts as a reserved slot and keeps its conversation busy, so no other launch takes the room the caller was told of, and it holds no inbox, as no reservation does. Once every needed seat is claimed the caller starts each on the seat's control topic, never its inbox, which the cap, a pause or a park holds, and the start binds the claim to the turn it runs, whose launch takes it over as its slot. A claim no start binds lapses after thirty seconds (`sandbox.MeetClaimLife`), its slot and conversation readmitted; one bound and never launched is given back by the start that bound it. A seat let go takes its claims with it, and its next holder records a seat claimed under an older lease and never started as lost before its control topic opens, so a start still on its way starts nothing.
 
 **Why not the obvious ways.** A check read from the store on the caller's node lags the writes still out and sees neither park, so a seat free in the answer could be full a moment later. A start on the inbox waits behind the cap, a hold or a deferral at its head, which is the wait the meet exists to remove.
+
+## Amendment: a seat can decide what it takes on
+
+**`sandbox.concurrency: auto` has the seat decide what it takes on while it works.** Unset, and `fixed`, are as before: room below the cap is a start. With `auto`, a delivery about to start a turn while at least one of the seat's runs works is one closed question on the seat's `triage` chain: `now`, `finish_first` or `save_usage`. It is asked last, once nothing else keeps the turn from starting, and never of a meet's wake, whose caller was told the seat joins. The question holds the new work and who wants it, what each running run works on, for whom and since when, and what the engine last read of each capped window and each plan limit. It holds no threshold and no default: what is worth starting beside the rest is the judgment being asked for, and a number in the engine would make it instead. The cap stays the ceiling, and a claim for a meet still goes by the count alone.
+
+**The engine keeps the promises the answer cannot.** Work that waits is set aside under one key of the seat (`sandbox.AnyRunKey`), handed back each time a run of the seat leaves `Holding`, whatever its others do, and weighed again. It starts unasked once every run that was working when it was first weighed has left, so a seat can put work off and never for good. A writer's newer message in a conversation is regrouped with their waiting one, or it would run ahead of it; another writer's is a turn of its own (ADR-0109), so it is weighed by itself. A decision stands while the same runs work, a seat is asked at most sixteen times between two changes of them, and a decision nobody made starts the work, as `fixed` does. The writer is told in the engine's words which way it went.
+
+**The question holds every running task's words, whoever they are from.** One requester's words never reach another's run (ADR-0109). These reach one call that starts nothing and holds no tool but its answer, one of three words; its reason goes to the node's log alone, so none of them reaches another requester.
+
+**Why not the obvious ways.** A threshold (stop at 80% of a window) takes one share for every kind of work, though it is plenty for an answer and too little for a migration. Asking the running run puts another requester's words in its session and waits for its next step, which a long command holds for an hour. Letting the turn start and decide for itself spends the launch the decision was to save. A timer on the waiting work starts it at a moment when nothing changed; a run stopping is the moment something did.

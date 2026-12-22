@@ -3379,9 +3379,13 @@ func (h seatHold) Readmit(ctx context.Context, handle, key, turn string) (int, e
 		return 0, err
 	}
 	n, err := h.engine.backends.Queue.Readmit(ctx, subject, group, key)
+	detail := "the run they waited on left the seat; they run at the head of its inbox"
+	if key == sandbox.AnyRunKey {
+		detail = "a run of the seat stopped working; what the seat put off is weighed again, ahead of its other mail"
+	}
 	if n > 0 {
 		log.InfoContext(ctx, "seat_wake_readmitted", "seat", handle, "key", key, "turn_id", turn,
-			"deliveries", n, "detail", "the run they waited on left the seat; they run at the head of its inbox")
+			"deliveries", n, "detail", detail)
 	}
 	return n, err
 }
@@ -4258,6 +4262,7 @@ func (e *Engine) releaseSeat(ctx context.Context, seat placement.Seat) {
 	// bounds each request itself ([notify.StatusDriver.ClearFor]).
 	e.Status().ClearFor(ctx, handle)
 	e.waitsTold.forgetSeat(handle)
+	e.intakes.forgetSeat(handle)
 
 	rt := e.sandbox.Load()
 	if rt == nil {

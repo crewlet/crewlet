@@ -91,5 +91,6 @@ func (e *Engine) seatBusy(handle string) bool {
 // what each was told of why it waited.
 func (e *Engine) settleWaiting(ctx context.Context, handle string, wakes []string) {
 	e.waitsTold.forget(handle, wakes)
+	e.intakes.forget(handle, wakes)
 	e.Status().Dequeue(ctx, handle, wakes)
 }

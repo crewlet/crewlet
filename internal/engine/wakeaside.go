@@ -20,18 +20,22 @@ import (
 // the conversation or the run's key ([sandbox.RunKey]), until the run leaves
 // and the coordinator readmits the key: a joined wake the run read is then
 // dropped as worked, an unread one runs as its own turn. A delivery related to
-// none starts a turn of its own beside them, with no model call. At the cap
-// the inbox is held, as before.
+// none starts a turn of its own beside them, with no model call, unless its
+// seat decides for itself what it takes on (intake.go). At the cap the inbox is
+// held, as before.
 
 // besideAnswer is what a delivery below the seat's cap waits on: the key it
 // waits aside under, the run it waits behind (empty for a served conversation
-// whose run the listing did not name), the rule its count names, and whether
-// that conversation's run is parked waiting on another run (ADR-0176), which
-// its writer is told. The zero answer starts a turn beside the seat's runs.
+// whose run the listing did not name, and for the seat's own choice), the rule
+// its count names, whether that conversation's run is parked waiting on another
+// run (ADR-0176), which its writer is told, and whether it only goes on waiting
+// as it did, with nothing to count or tell. The zero answer starts a turn
+// beside the seat's runs.
 type besideAnswer struct {
 	Key, Run string
 	Rule     routeRule
 	Waits    bool
+	Again    bool
 }
 
 // waitBeside is the dispatcher's step past the answer offer: what [Dispatcher.Beside]
@@ -62,6 +66,14 @@ func (d *Dispatcher) waitBeside(ctx context.Context, handle string, evs []*event
 		d.noteSkipped(ctx, handle, evs, surviving, skipped)
 		return queue.Ack(), true
 	}
+	return d.waitAside(ctx, handle, evs, at, "it waits for the seat's run it relates to"), true
+}
+
+// waitAside sets evs aside on handle's inbox under at, for reason, or holds the
+// inbox and defers them where it keeps no more aside.
+func (d *Dispatcher) waitAside(ctx context.Context, handle string, evs []*events.Event, at besideAnswer,
+	reason string) queue.Result {
+
 	if room, known := queue.AsideRoom(ctx); known && room < len(evs) {
 		if d.HoldAside != nil {
 			d.HoldAside(ctx, handle)
@@ -70,12 +82,12 @@ func (d *Dispatcher) waitBeside(ctx context.Context, handle string, evs []*event
 			d.NoteDeferred(handle)
 		}
 		return queue.Defer(queue.DeferExecutorHolds,
-			"the seat's inbox holds as many deliveries aside as it keeps"), true
+			"the seat's inbox holds as many deliveries aside as it keeps")
 	}
 	if d.SetAside != nil {
 		d.SetAside(ctx, handle, at, evs)
 	}
-	return queue.Aside(at.Key, "it waits for the seat's run it relates to"), true
+	return queue.Aside(at.Key, reason)
 }
 
 // beside is [Dispatcher.Beside]: below the cap, with a run of the seat holding
@@ -143,9 +155,6 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 			at = besideAnswer{}
 		}
 	}
-	if at.Key == "" {
-		e.noteStarted(ctx, handle, evs)
-	}
 	return at, nil
 }
 
@@ -189,30 +198,39 @@ func runWorking(runs []sandbox.PendingRun, conversation string) string {
 }
 
 // noteStarted counts evs as starting a turn beside the seat's runs
-// ([routeStarted]).
-func (e *Engine) noteStarted(ctx context.Context, handle string, evs []*events.Event) {
+// ([routeStarted]), rule naming what an intake let it start on.
+func (e *Engine) noteStarted(ctx context.Context, handle string, evs []*events.Event, rule routeRule) {
 	e.metrics.Add(metrics.SeatWakesRouted, uint64(len(evs)),
-		metrics.Attrs{"outcome": string(routeStarted), "rule": string(ruleNone)})
+		metrics.Attrs{"outcome": string(routeStarted), "rule": string(rule)})
 	log.DebugContext(ctx, "seat_wake_started", "seat", handle, "wakes", len(evs),
 		"detail", "related to none of the seat's running runs, it starts a turn of its own beside them")
 }
 
 // setAside is [Dispatcher.SetAside]: evs counted and said waiting aside under
 // at, and each person among their writers told why, once ([Engine.tellAside]).
+// A seat's own choice is told over a reason told before, since it may choose
+// again for another ([intakeDecision]).
 func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, evs []*events.Event) {
+	if at.Again {
+		return
+	}
 	e.metrics.Add(metrics.SeatWakesRouted, uint64(len(evs)),
 		metrics.Attrs{"outcome": string(routeWaited), "rule": string(at.Rule)})
 	log.InfoContext(ctx, "seat_wake_aside", "seat", handle, "key", at.Key, "turn_id", at.Run,
 		"wake_ids", wakeIDsOf(evs))
-	why := runsAfterLine
+	why, news := runsAfterLine, e.waitsTold.first
 	switch {
 	case at.Waits:
 		why = asideWaitLine
 	case at.Rule == ruleConversation:
 		why = asideLine
+	case at.Rule == ruleIntakeSaveUsage:
+		why, news = savesUsageLine, e.waitsTold.tell
+	case at.Key == sandbox.AnyRunKey:
+		why, news = finishesFirstLine, e.waitsTold.tell
 	}
 	for _, ev := range evs {
-		e.tellAside(ctx, handle, ev, why)
+		e.tellAside(ctx, handle, ev, why, news)
 	}
 }
 
@@ -225,14 +243,15 @@ const asideLine = "is working on this conversation in another run; this runs aft
 const asideWaitLine = "is waiting for its run here to finish the work it waits on; this runs after it"
 
 // tellAside tells the person who wrote ev, waiting aside on handle's inbox, why
-// it waits, on the conversation's queued line ([Engine.tellWaiting]'s memory):
-// once, and never over a reason the routing told first (another writer's,
-// a refusal), which says more of the same wait.
-func (e *Engine) tellAside(ctx context.Context, handle string, ev *events.Event, why string) {
+// it waits, on the conversation's queued line, where news of
+// [Engine.tellWaiting]'s memory says it is news: once, and for a wake waiting on
+// the run it relates to never over a reason the routing told first (another
+// writer's, a refusal), which says more of the same wait.
+func (e *Engine) tellAside(ctx context.Context, handle string, ev *events.Event, why string,
+	news func(handle, wake, why string) bool) {
 	if ev == nil {
 		return
 	}
 	o := e.originOf(handle, ev)
-	e.explainWait(ctx, handle, ev, ev.ID.String(), e.writesAsPerson(o, handle), why,
-		e.waitsTold.first)
+	e.explainWait(ctx, handle, ev, ev.ID.String(), e.writesAsPerson(o, handle), why, news)
 }

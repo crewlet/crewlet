@@ -132,6 +132,11 @@ type Dispatcher struct {
 	SetAside  func(ctx context.Context, handle string, at besideAnswer, evs []*events.Event)
 	HoldAside func(ctx context.Context, handle string)
 
+	// Intake is asked last, of a delivery about to start a turn: whether a
+	// seat that decides what it takes on starts it now, the zero answer, or
+	// lets it wait aside for its running runs (intake.go). Nil starts it.
+	Intake func(ctx context.Context, handle string, evs []*events.Event) besideAnswer
+
 	// Meet decides a delivery of a meet's message by the meet's delivery
 	// order, before the screening acts on it: decided with the result for
 	// every rule but the turn the order starts, which the dispatch then runs
@@ -718,6 +723,12 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	// counted, and a person writing on it is what lifts the hold.
 	if d.Held != nil && d.Held(ctx, handle, conversationIdentityOf(surviving), surviving) {
 		return d.settleHeld(ctx, handle, surviving)
+	}
+
+	// WHETHER THE SEAT TAKES IT ON NOW, last: once nothing else keeps a turn
+	// from starting here, so no model is asked about work that would start none.
+	if result, waits := d.waitIntake(ctx, handle, surviving); waits {
+		return result
 	}
 
 	routing := inbox.Route(surviving, d.ledgered)
