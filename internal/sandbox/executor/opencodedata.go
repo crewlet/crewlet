@@ -48,16 +48,28 @@ if [ -n "$cronamed" ]; then if crocin "$cronamed"; then crodb=$cronamed; else cr
 // what it settled on ([Paths.OpenCodeDatabase]) before the first OpenCode starts:
 // XDG_DATA_HOME, OPENCODE_DB and the database, a line each, the first two after
 // an `=` where they are set. A value of more than one line leaves no record.
+//
+// THE DIGESTS ARE OF THE ARCHIVES ONE DATABASE HOLDS ([Paths.SessionDigests]), so
+// where the last run's was another, or is not known, OpenCode's are dropped before
+// [openCodeSessionGate] reads them: the copy in this one may lack that run's work,
+// and the archive carried in replaces it. The box's own data goes once the home's
+// is used again.
 func openCodeSettleData(paths Paths) string {
-	at := shellword.Quote(paths.OpenCodeDatabase())
-	return openCodeOwnData(paths) + strings.NewReplacer("%AT%", at, "%NEXT%", shellword.Quote(paths.OpenCodeDatabase()+".next")).Replace(openCodeSettleShell)
+	q := shellword.Quote
+	return openCodeOwnData(paths) + strings.NewReplacer("%AT%", q(paths.OpenCodeDatabase()), "%NEXT%", q(paths.OpenCodeDatabase()+".next"),
+		"%DIGESTS%", q(paths.SessionDigests()), "%OWN%", q(paths.OpenCodeData())).Replace(openCodeSettleShell)
 }
 
 const openCodeSettleShell = `cronow=$(printf '%s\n' "${XDG_DATA_HOME+=$XDG_DATA_HOME}" "${OPENCODE_DB+=$OPENCODE_DB}" "$crodb")
 if [ "$(cat %AT% 2> /dev/null)" != "$cronow" ]; then
   rm -f %AT%
+  if [ -f %DIGESTS% ]; then
+    croother=$(grep -v '^ses_' %DIGESTS%)
+    { [ -z "$croother" ] || printf '%s\n' "$croother"; } > %DIGESTS% || rm -f %DIGESTS%
+  fi
   [ "$(printf '%s\n' "$cronow" | wc -l | tr -d ' ')" != 3 ] || { printf '%s\n' "$cronow" > %NEXT% && mv -f %NEXT% %AT%; }
 fi
+[ "${XDG_DATA_HOME-}" = %OWN% ] || rm -rf %OWN%
 `
 
 // openCodeRunData is the shell a save and a pack on demand start with: neither has

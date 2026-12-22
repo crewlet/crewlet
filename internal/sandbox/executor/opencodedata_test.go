@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"log/slog"
@@ -140,6 +141,70 @@ func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 				t.Errorf("the box's own data directory: %v, want it there: %v", err, c.own)
 			}
 		})
+	}
+}
+
+// A SESSION THAT WENT ON IN ANOTHER DATABASE IS NOT CONTINUED FROM AN OLDER COPY:
+// one run works in the home's database, the next, its data linked out, in the
+// box's own, and the third, the link gone, in the home's again, which holds the
+// session as the first left it. The third imports the archive the second packed
+// over that copy. The box's own data is gone after it, and another harness's
+// digests stand.
+//
+// Mutations, each red: keep the digests, or drop every harness's; keep the box's
+// own data.
+func TestAnOpenCodeSessionComesBackFromAnotherDatabaseAsItsArchive(t *testing.T) {
+	t.Parallel()
+	runner, b := openCodeBox(t, t.TempDir())
+	p, theirs := executor.PathsFor(b), t.TempDir()
+	writeBoxStandIn(t, b, p.BinDir()+"/opencode", openCodeInItsData)
+	data := filepath.Join(b.Home(), ".local", "share", "opencode")
+	const secondRound, another = `[{"id":"msg_2","type":"user","text":"the second round"}]`, "a-claude-session 1 2\n"
+	if err := errors.Join(b.WriteFile(t.Context(), p.SessionDigests(), []byte(another)), os.MkdirAll(data, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	var session string
+	var carried *sandbox.CarriedSession
+	run := func(round string) {
+		t.Helper()
+		if _, err := runner.ClearArtifacts(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+		_, res := runToEnd(t, runner, b, sandbox.RunRequest{Brief: round, Resume: session, Carried: carried})
+		if session != "" && res.SessionID != session {
+			t.Fatalf("%s works in %q, want %q continued:\n%s", round, res.SessionID, session, boxFile(t, b, p.Err()))
+		}
+		archive, body, err := runner.OpenCapture(t.Context(), b)
+		if err != nil || body == nil {
+			t.Fatalf("%s left no archive: %v, %v", round, body, err)
+		}
+		raw, err := io.ReadAll(body)
+		if err = errors.Join(err, body.Close()); err != nil {
+			t.Fatal(err)
+		}
+		session, carried = res.SessionID, &sandbox.CarriedSession{Archive: archive, Body: bytes.NewReader(raw)}
+	}
+	run("the first run")
+	if err := errors.Join(os.Rename(data, data+".aside"), os.Symlink(theirs, data)); err != nil {
+		t.Fatal(err)
+	}
+	// What the stand-in's export of the second run says.
+	if err := b.WriteFile(t.Context(), p.OpenCodeData()+"/opencode/export-messages", []byte(secondRound)); err != nil {
+		t.Fatal(err)
+	}
+	run("the run in the box's own data")
+	if err := errors.Join(os.Remove(data), os.Rename(data+".aside", data)); err != nil {
+		t.Fatal(err)
+	}
+	run("the run back in the home's")
+	if got := boxFile(t, b, data+"/imported-session"); !strings.Contains(got, "the second round") {
+		t.Errorf("the third run went on from %s, want the second run's archive", got)
+	}
+	if _, err := os.Stat(p.OpenCodeData()); !os.IsNotExist(err) {
+		t.Errorf("the box's own data is left (%v) with the home's in use again", err)
+	}
+	if got := boxFile(t, b, p.SessionDigests()); !strings.HasPrefix(got, another) || !strings.Contains(got, session+" ") {
+		t.Errorf("the box's digests are %q, want another harness's kept and the third run's own", got)
 	}
 }
 
