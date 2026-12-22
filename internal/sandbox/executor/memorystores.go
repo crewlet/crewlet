@@ -175,9 +175,9 @@ func (t *storeTake) reachable(ctx context.Context, at string) (string, func(), e
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
 	unstage := func() {
-		if err := execOK(context.WithoutCancel(ctx), t.box, clear, "removing a store's copy"); err != nil {
+		if left := execOK(context.WithoutCancel(ctx), t.box, clear, "removing a store's copy"); left != nil {
 			log.WarnContext(ctx, "harness_store_copy_left", "harness", t.harness, "sandbox_id", t.box.ID(),
-				"detail", "the box's next launch removes it", "error", err.Error())
+				"detail", "the box's next launch removes it", "error", left.Error())
 		}
 	}
 	switch {

@@ -39,7 +39,7 @@ var linkRefusals = map[byte]executorkeep.LeftOutReason{'C': executorkeep.LeftInC
 // neither lead to, into nor around: what any runner loads its configuration
 // from ([homeLoads]), where a profile keeps a login, and the executor's own.
 func harnessOwnDirs(paths Paths) []string {
-	own := append(allHomeLoads(paths).Dirs, workDirName)
+	own := slices.Concat(allHomeLoads(paths).Dirs, []string{workDirName})
 	for _, name := range harnessprofile.ExecutorRunners() {
 		prof, _ := harnessprofile.Builtin(name)
 		for _, login := range slices.Concat(prof.CredentialPaths, prof.HostCredentialPaths) {
