@@ -1,0 +1,13 @@
+-- usage_republished.estate_instance: which copy of the replicated estate this
+-- node held when its usage publisher last published every day again
+-- (`statelog_estate`, replicated migration 0060).
+--
+-- A snapshot adopted from a peer replaces this node's rows with the peer's, which
+-- can lack a day this node published into records the log has since lost. The day
+-- does not move, so no ordinary tick sends it again. The adoption names its copy
+-- anew before it installs it, so a name other than the one here owes every day,
+-- however the node stopped in between.
+--
+-- An existing row answers for the copy the migrations made (''). A node that has
+-- adopted since then publishes every day once more, which is what it owes.
+ALTER TABLE usage_republished ADD COLUMN estate_instance TEXT NOT NULL DEFAULT '';

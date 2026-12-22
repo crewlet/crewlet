@@ -255,7 +255,7 @@ func TestANodeAdoptsWhicheverOfTheTwoReanchoredItsUsageDays(t *testing.T) {
 			ea.Stop(context.Background())
 			backA.Close(context.Background())
 
-			eb, _ := bootNodeWith(t, &d.b, d.cfg, offered)
+			eb, backB := bootNodeWith(t, &d.b, d.cfg, offered)
 			b := eb.core.Load().log
 			want := map[string]uint32{tracker: 1, days: 0}
 			if donorDid {
@@ -269,47 +269,42 @@ func TestANodeAdoptsWhicheverOfTheTwoReanchoredItsUsageDays(t *testing.T) {
 			if got := taskState(t, eb, "t-1"); got != d.before {
 				t.Errorf("B holds the task as %+v, want A's %+v", got, d.before)
 			}
+
+			// THE ADOPTED COPY OWES EVERY DAY, and a restart leaves it that copy.
+			adopted := copyAnswered(t, eb)
+			if adopted == "" {
+				t.Error("B's usage publisher answered for the copy its migrations made, not the adopted one")
+			}
+			eb.Stop(context.Background())
+			backB.Close(context.Background())
+			eb, _ = bootNode(t, &d.b, d.cfg)
+			if again := copyAnswered(t, eb); again != adopted {
+				t.Errorf("a restart took B from the copy %q to %q, want the same: "+
+					"every start would publish every day", adopted, again)
+			}
 		})
 	}
 }
 
-// AN ADOPTION OWES THE USAGE DAYS AGAIN: durably before the install, whatever happens
-// after it, and at once in the publisher that is running.
-func TestAnAdoptionOwesEveryUsageDayAgain(t *testing.T) {
-	t.Parallel()
-	e, _ := aRunningNode(t)
+// copyAnswered waits until e's usage publisher has published every day for the copy
+// of the replicated estate e holds, and answers that copy's name.
+func copyAnswered(t *testing.T, e *Engine) string {
+	t.Helper()
 	s, db := e.core.Load().log, e.backends.Store
-	answered := func() bool {
-		t.Helper()
-		_, ok, err := db.UsageRepublished(t.Context())
-		if err != nil {
-			t.Fatalf("UsageRepublished: %v", err)
-		}
-		return ok
+	var instance string
+	if err := db.Replicated().Read(t.Context(), func(tx *sql.Tx) (err error) {
+		instance, err = statelog.EstateInstance(t.Context(), tx)
+		return err
+	}); err != nil {
+		t.Fatalf("read which copy the node holds: %v", err)
 	}
-	waitUntil(t, 30*time.Second, "the publisher's first pass", func() bool {
+	waitUntil(t, 30*time.Second, "the usage publisher to answer for the node's copy", func() bool {
 		s.publishPositions(t.Context())
 		if p := s.usagePublisher.Load(); p != nil {
 			p.Nudge()
 		}
-		return answered()
+		answered, ok, err := db.UsageRepublished(t.Context())
+		return err == nil && ok && answered.EstateInstance == instance
 	})
-	began := time.Now().UTC()
-	record := func(phase statelog.AdoptionPhase) {
-		t.Helper()
-		if err := e.recordAdoption(t.Context(), began, "node-a", statelog.Manifest{SHA256: "x"}, phase); err != nil {
-			t.Fatalf("record the adoption at %s: %v", phase, err)
-		}
-	}
-	record(statelog.AdoptionScrubbed)
-	if answered() {
-		t.Fatal("before the install the days still read as published")
-	}
-	s.estateReplaced()
-	waitUntil(t, 30*time.Second, "the running publisher to publish every day again", answered)
-	record(statelog.AdoptionInstalled)
-	record(statelog.AdoptionComplete)
-	if !answered() {
-		t.Error("the phases after the install forgot what was published since")
-	}
+	return instance
 }

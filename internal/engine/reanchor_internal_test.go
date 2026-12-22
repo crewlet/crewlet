@@ -1300,7 +1300,7 @@ func TestAReanchorOfTheUsageLogEndsByPublishingEveryDayAgain(t *testing.T) {
 	want := usage.Generations{"node-peer": 3, c.nodeID: plan.Generation}.String()
 	waitUntil(t, 20*time.Second, "the reanchor's pass over every day to be answered", func() bool {
 		got, ok, err := e.backends.Store.UsageRepublished(t.Context())
-		return err == nil && ok && got == want
+		return err == nil && ok && got.Generations == want
 	})
 }
 

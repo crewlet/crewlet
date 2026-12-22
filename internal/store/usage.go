@@ -676,55 +676,52 @@ func (d *DB) SetUsageWatermark(ctx context.Context, since time.Time) error {
 	return nil
 }
 
-// UsageRepublished reads the usage log's generation on every data node, in the
-// usage publisher's canonical spelling, as it last republished every day its
-// event log holds under — and false when it never has.
+// UsageAnswered is what the usage publisher last published every day under: the
+// usage log's generation on every data node, in the publisher's own spelling, and
+// which copy of the replicated estate the node held.
+type UsageAnswered struct {
+	Generations    string
+	EstateInstance string
+}
+
+// UsageRepublished reads what the usage publisher last published every day its
+// event log holds under, and false when it never has.
 //
 // THREE ANSWERS, for [DB.UsageRederive]'s reason: a publisher that could not
 // read what it last answered must not take a reanchor it has not answered for
 // one it has, nor republish every day on every tick.
-func (d *DB) UsageRepublished(ctx context.Context) (string, bool, error) {
+func (d *DB) UsageRepublished(ctx context.Context) (UsageAnswered, bool, error) {
 	if d == nil || d.sql == nil {
-		return "", false, ErrNoEstate
+		return UsageAnswered{}, false, ErrNoEstate
 	}
-	var generations string
+	var answered UsageAnswered
 	err := d.sql.QueryRowContext(ctx,
-		`SELECT generations FROM usage_republished WHERE id = 1`).Scan(&generations)
+		`SELECT generations, estate_instance FROM usage_republished WHERE id = 1`).
+		Scan(&answered.Generations, &answered.EstateInstance)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return "", false, nil
+		return UsageAnswered{}, false, nil
 	case err != nil:
-		return "", false, fmt.Errorf("store: read the usage generations last republished under: %w", err)
+		return UsageAnswered{}, false, fmt.Errorf("store: read what the usage days were last republished under: %w", err)
 	}
-	return generations, true, nil
+	return answered, true, nil
 }
 
-// SetUsageRepublished records the usage log's generation on every data node
-// that the usage publisher has answered: every day its event log holds is
+// SetUsageRepublished records the usage log's generation on every data node,
+// and the copy of the estate, that the usage publisher has answered: every day its event log holds is
 // published again under them — or, where they moved without any node
 // re-anchoring, nothing needed publishing. See the migration that made the
 // table for why it is kept across a restart.
-func (d *DB) SetUsageRepublished(ctx context.Context, generations string) error {
+func (d *DB) SetUsageRepublished(ctx context.Context, answered UsageAnswered) error {
 	if d == nil || d.sql == nil {
 		return ErrNoEstate
 	}
 	if _, err := d.sql.ExecContext(ctx, `
-		INSERT INTO usage_republished (id, generations) VALUES (1, ?)
-		ON CONFLICT (id) DO UPDATE SET generations = excluded.generations`, generations); err != nil {
-		return fmt.Errorf("store: write the usage generations republished under: %w", err)
-	}
-	return nil
-}
-
-// ForgetUsageRepublished forgets it, so the publisher publishes every day again:
-// a snapshot that replaces the rows can lack days this node published into a tail
-// the log lost.
-func (d *DB) ForgetUsageRepublished(ctx context.Context) error {
-	if d == nil || d.sql == nil {
-		return ErrNoEstate
-	}
-	if _, err := d.sql.ExecContext(ctx, `DELETE FROM usage_republished`); err != nil {
-		return fmt.Errorf("store: forget the usage generations republished under: %w", err)
+		INSERT INTO usage_republished (id, generations, estate_instance) VALUES (1, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET generations = excluded.generations,
+			estate_instance = excluded.estate_instance`,
+		answered.Generations, answered.EstateInstance); err != nil {
+		return fmt.Errorf("store: write what the usage days were republished under: %w", err)
 	}
 	return nil
 }

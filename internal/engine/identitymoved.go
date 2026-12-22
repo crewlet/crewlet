@@ -52,8 +52,7 @@ func (e *Engine) identityMoved(moved iamdomain.Moved) {
 // ([iamdomain.Moved.Everyone]), closing every socket for its handshake to
 // decide, and rebuilds the party registry now rather than at its next re-read;
 // the artifacts estate's and the datastore's listeners are told everything
-// moved ([artifactsdomain.MoveReset], [artifactdata.Moved.Reset]); the usage
-// publisher owes every day again ([usage.Publisher.RowsReplaced]); and so is
+// moved ([artifactsdomain.MoveReset], [artifactdata.Moved.Reset]); and so is
 // what a forward walk derived from the rows, which cannot see a row it already
 // passed being replaced ([Engine.estateReplaced]).
 func (s *stateLog) estateReplaced() {
@@ -65,9 +64,6 @@ func (s *stateLog) estateReplaced() {
 	}
 	if s.artifactDataMoved != nil {
 		s.artifactDataMoved([]artifactdata.Moved{artifactdata.ResetMove()})
-	}
-	if p := s.usagePublisher.Load(); p != nil {
-		p.RowsReplaced()
 	}
 	if s.replaced != nil {
 		s.replaced()

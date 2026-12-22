@@ -33,6 +33,8 @@ type fleetLog struct {
 	held       map[string]bool
 	sent       []string
 	unresolved int
+	// onSend runs once, as the next record is sent.
+	onSend func()
 }
 
 func (l *fleetLog) Publish(ctx context.Context, req statelog.Request) (statelog.Result, error) {
@@ -47,6 +49,10 @@ func (l *fleetLog) Publish(ctx context.Context, req statelog.Request) (statelog.
 		return statelog.Result{}, err
 	}
 	l.sent = append(l.sent, env.Subject.String())
+	if during := l.onSend; during != nil {
+		l.onSend = nil
+		during()
+	}
 	if l.unresolved > 0 {
 		l.unresolved--
 		return statelog.Result{Outcome: statelog.OutcomeUnknown, OpID: req.OpID}, nil
@@ -218,8 +224,8 @@ func TestARestoredUsageLogConvergesAfterTheReanchor(t *testing.T) {
 		t.Errorf("after the reanchor the peer holds %v five days back, want node-a's 77", got)
 	}
 	recorded, ok, err := own.UsageRepublished(t.Context())
-	if err != nil || !ok || recorded != "node-a@0,node-b@1" {
-		t.Errorf("node-a recorded %q (%v, %v) as answered, want the generations of the rise",
+	if err != nil || !ok || recorded.Generations != "node-a@0,node-b@1" {
+		t.Errorf("node-a recorded %+v (%v, %v) as answered, want the generations of the rise",
 			recorded, ok, err)
 	}
 
@@ -273,8 +279,8 @@ func TestAPassThatDidNotSettleIsAnsweredAgain(t *testing.T) {
 			"process never finished answering is lost")
 	}
 	if recorded, ok, err := own.UsageRepublished(t.Context()); err != nil || !ok ||
-		recorded != "node-a@0,node-b@1" {
-		t.Errorf("after the restart's pass node-a recorded %q (%v, %v)", recorded, ok, err)
+		recorded.Generations != "node-a@0,node-b@1" {
+		t.Errorf("after the restart's pass node-a recorded %+v (%v, %v)", recorded, ok, err)
 	}
 }
 
@@ -326,7 +332,7 @@ func TestADayTheLogLostReachesTheDonorOnceItsRowsAreAdopted(t *testing.T) {
 		t.Fatalf("an ordinary tick sent the day again (%v), so the case shows nothing", got)
 	}
 
-	p.RowsReplaced()
+	nameTheCopy(t, own, "the-donors-rows")
 	c.set(noon.Add(2 * time.Minute))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatalf("the flush after the adoption: %v", err)
@@ -338,10 +344,26 @@ func TestADayTheLogLostReachesTheDonorOnceItsRowsAreAdopted(t *testing.T) {
 	}
 }
 
-// THE DAYS ARE OWED ONCE, HOWEVER THE ADOPTION WENT. Told twice before a tick it is
-// one pass, and an adoption repeated after it adds nothing to the log. A crash after
-// the adoption was recorded owes them to the next start, installed or not, and to no
-// start after that.
+// nameTheCopy names db's replicated rows a new copy, as an adoption names the file
+// it is about to install.
+func nameTheCopy(t *testing.T, db *store.DB, name string) {
+	t.Helper()
+	if err := db.Replicated().Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE statelog_estate SET instance = ? WHERE id = 1`, name)
+		return err
+	}); err != nil {
+		t.Fatalf("name the copy %s: %v", name, err)
+	}
+}
+
+// THE DAYS ARE OWED ONCE FOR EACH COPY OF THE ROWS, WHEREVER THE NODE WAS KILLED.
+//
+// An adoption names its file before the rename that installs it, so a kill leaves
+// one of two states: the old copy, which owes nothing, or the new one, which owes
+// every day to the next start. A pass that began on the old rows and settles after
+// the new ones are in place answers for the old: recorded for the new, the days the
+// donor lacks would be owed by nobody.
+// Mutations: settle for the copy the store holds at that moment; compare nothing.
 func TestAnAdoptionOwesTheDaysOnce(t *testing.T) {
 	t.Parallel()
 	own, peer := openStore(t), openStore(t)
@@ -366,6 +388,8 @@ func TestAnAdoptionOwesTheDaysOnce(t *testing.T) {
 		}
 		return l.sentOn(older.Format(time.DateOnly))
 	}
+	restart := func() *usage.Publisher { t.Helper(); return fleetPublisher(t, own, l, c, seen) }
+
 	once := flush(p)
 	if once == 0 {
 		t.Fatal("the premise: the first pass sent nothing five days back")
@@ -373,31 +397,48 @@ func TestAnAdoptionOwesTheDaysOnce(t *testing.T) {
 	if n := flush(p); n != 0 {
 		t.Fatalf("a tick with nothing moved sent %d record(s) five days back", n)
 	}
-	p.RowsReplaced()
-	p.RowsReplaced()
+
+	nameTheCopy(t, own, "first")
+	end := l.seq
 	if n := flush(p); n != once {
-		t.Errorf("told twice, the next tick sent %d record(s) five days back, want one pass's %d", n, once)
+		t.Errorf("the tick after an adoption sent %d record(s) five days back, want one pass's %d", n, once)
+	}
+	if l.seq != end {
+		t.Errorf("days the log holds took it from %d to %d, want nothing new on it", end, l.seq)
 	}
 	if n := flush(p); n != 0 {
 		t.Errorf("the tick after the pass sent %d record(s) five days back again", n)
 	}
-	end := l.seq
-	p.RowsReplaced()
-	if flush(p); l.seq != end {
-		t.Errorf("the same adoption again took the log from %d to %d, want nothing new on it", end, l.seq)
+
+	// KILLED BEFORE THE RENAME, or simply restarted: the same rows.
+	if n := flush(restart()); n != 0 {
+		t.Errorf("a restart on the same rows sent %d record(s) five days back", n)
 	}
-	if n := flush(fleetPublisher(t, own, l, c, seen)); n != 0 {
-		t.Errorf("a restart that adopted nothing sent %d record(s) five days back", n)
+
+	// KILLED AFTER IT, with no publisher running. The broker has forgotten the
+	// operations by now, so the days land a second time and count once.
+	nameTheCopy(t, own, "second")
+	l.held = map[string]bool{}
+	p = restart()
+	if n := flush(p); n != once {
+		t.Errorf("the start after the kill sent %d record(s) five days back, want one pass's %d", n, once)
 	}
-	// RECORDED, AND THE PROCESS DIED before it told anybody.
-	if err := own.ForgetUsageRepublished(t.Context()); err != nil {
-		t.Fatalf("ForgetUsageRepublished: %v", err)
+	for node, db := range map[string]*store.DB{"node-a": own, "the peer": peer} {
+		if got := spendOn(t, db, older); got["seat-2"] != 7 {
+			t.Errorf("%s counts %v for a day that landed twice, want 7", node, got)
+		}
 	}
-	if n := flush(fleetPublisher(t, own, l, c, seen)); n != once {
-		t.Errorf("the start after the crash sent %d record(s) five days back, want one pass's %d", n, once)
-	}
-	if n := flush(fleetPublisher(t, own, l, c, seen)); n != 0 {
+	if n := flush(restart()); n != 0 {
 		t.Errorf("the start after that one sent %d record(s) five days back again", n)
+	}
+
+	// INSTALLED WHILE A PASS RUNS, and killed once that pass has settled.
+	nameTheCopy(t, own, "third")
+	l.onSend = func() { nameTheCopy(t, own, "fourth") }
+	flush(p)
+	if n := flush(restart()); n != once {
+		t.Errorf("the start after a pass that settled over new rows sent %d record(s) "+
+			"five days back, want one pass's %d", n, once)
 	}
 }
 
@@ -445,8 +486,8 @@ func TestANodeJoiningIsNotAReanchor(t *testing.T) {
 	if n := l.sentOn(older.Format(time.DateOnly)); n != 0 {
 		t.Errorf("a node joining at generation zero sent %d record(s) five days back", n)
 	}
-	if recorded, _, _ := own.UsageRepublished(t.Context()); recorded != "node-a@0,node-c@0" {
-		t.Errorf("the join was recorded as %q, want the generations seen", recorded)
+	if recorded, _, _ := own.UsageRepublished(t.Context()); recorded.Generations != "node-a@0,node-c@0" {
+		t.Errorf("the join was recorded as %+v, want the generations seen", recorded)
 	}
 
 	seen.set(usage.Generations{"node-a": 0, "node-c": 0, "node-d": 2})

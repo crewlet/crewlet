@@ -291,9 +291,8 @@ type stateLog struct {
 
 	// usagePublisher is this node's running usage publisher, else nil: the
 	// usage applier's first drain wakes it ([stateLog.onDrained]), which ends
-	// a reanchor of the usage log, and an adoption tells it that its rows were
-	// replaced ([stateLog.estateReplaced]). Atomic: the engine arms and stops it
-	// while an applier runs.
+	// a reanchor of the usage log. Atomic: the engine arms and stops it while
+	// an applier runs.
 	usagePublisher atomic.Pointer[usage.Publisher]
 
 	// donor is this node's donor once [Engine.startSnapshots] built it, nil
@@ -2064,7 +2063,8 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 		Record: func(ctx context.Context, began time.Time, donor string,
 			m statelog.Manifest, phase statelog.AdoptionPhase) error {
 
-			return e.recordAdoption(ctx, began, donor, m, phase)
+			return statelog.RecordAdoption(ctx, e.backends.Store, began,
+				donor, m, phase)
 		},
 	})
 	if err != nil {
@@ -2117,21 +2117,6 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 	// No line of its own: the adopter writes `statelog_adopted`, and a second
 	// here made one adoption read as two.
 	return joinAdopted, need, nil
-}
-
-// recordAdoption advances the adoption's history row, and BEFORE THE INSTALL has the
-// usage publisher owe every day again, so a crash after it still does: the donor's
-// rows can lack days this node published into a tail the log lost, and it sends a
-// day only when it moves ([usage.Publisher.RowsReplaced]).
-func (e *Engine) recordAdoption(ctx context.Context, began time.Time, donor string,
-	m statelog.Manifest, phase statelog.AdoptionPhase) error {
-
-	if phase == statelog.AdoptionScrubbed {
-		if err := e.backends.Store.ForgetUsageRepublished(ctx); err != nil {
-			return err
-		}
-	}
-	return statelog.RecordAdoption(ctx, e.backends.Store, began, donor, m, phase)
 }
 
 // joinOutcome is what a join concluded. "Adopted nothing" is several facts to a

@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -147,10 +146,11 @@ type Store interface {
 	SetUsageWatermark(ctx context.Context, since time.Time) error
 
 	// UsageRepublished and SetUsageRepublished are the usage log's
-	// generation on every data node as this publisher last republished
-	// every day under, kept across a restart (republish.go).
-	UsageRepublished(ctx context.Context) (string, bool, error)
-	SetUsageRepublished(ctx context.Context, generations string) error
+	// generation on every data node, and this node's copy of the estate, as
+	// this publisher last republished every day under, kept across a restart
+	// (republish.go).
+	UsageRepublished(ctx context.Context) (store.UsageAnswered, bool, error)
+	SetUsageRepublished(ctx context.Context, answered store.UsageAnswered) error
 
 	// UsageDayWindow, UsageDayContaining and PinUsageDay are the cut each
 	// of this node's days was first given, which every later derivation of
@@ -345,14 +345,13 @@ type Publisher struct {
 	// answered is the usage generations this publisher last published every
 	// day under, as the store records them — nil when it never has — and
 	// answeredRead whether the store has been asked yet. republishing is the
-	// generations a pass in progress answers, nil when none is. See
+	// generations a pass in progress answers, nil when none is, and copied the
+	// copy of the estate ([statelog.EstateInstance]) either is about. See
 	// republish.go.
 	answered     Generations
 	answeredRead bool
 	republishing Generations
-
-	// replaced is set by [Publisher.RowsReplaced] and taken by the next tick.
-	replaced atomic.Bool
+	copied       string
 
 	// nudge wakes [Publisher.Run] before its next tick ([Publisher.Nudge]).
 	nudge chan struct{}
@@ -477,15 +476,6 @@ func (p *Publisher) Nudge() {
 	case p.nudge <- struct{}{}:
 	default:
 	}
-}
-
-// RowsReplaced tells the publisher that a peer's snapshot replaced this node's
-// rows. They can lack days it published into a tail the log lost, and it would not
-// send those again, since they did not move: the next tick starts a pass over every
-// day (republish.go). It never blocks.
-func (p *Publisher) RowsReplaced() {
-	p.replaced.Store(true)
-	p.Nudge()
 }
 
 // Run flushes at once and then every [PublisherDeps.Every] — [FlushInterval]
