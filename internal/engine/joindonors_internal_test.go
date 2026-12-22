@@ -237,3 +237,68 @@ func joinBroker(t *testing.T) *server.Server {
 	}
 	return ns
 }
+
+// WHETHER SOMEBODY HAS TO ACT IS READ OFF WHAT THE DONORS ANSWERED: a peer that
+// has just re-anchored has no usable artefact for as long as its copy takes, and
+// one that never will has none either.
+//
+// Mutation: read every no-offer as nobody donating, and an ordinary reanchor
+// raises an alarm on every other node; count any decline as a snapshot to come,
+// and a node whose donor cannot take one waits in silence.
+func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
+	t.Parallel()
+	const domain = "tracker"
+	holder := func(skip statelog.SkipReason) coord.NodePositions {
+		return coord.NodePositions{NodeID: "holder", SnapshotSkip: string(skip),
+			Domains: map[string]coord.DomainPosition{domain: {Generation: 2}}}
+	}
+	passed := coord.NodePositions{NodeID: "passed-too",
+		Domains: map[string]coord.DomainPosition{domain: {Generation: 1}}}
+	unready := func(nodes ...string) *statelog.NoOffer { return &statelog.NoOffer{Unready: nodes} }
+	for name, tc := range map[string]struct {
+		none  *statelog.NoOffer
+		rows  []coord.NodePositions
+		waits statelog.StopCause
+	}{
+		"nobody answered": {&statelog.NoOffer{}, []coord.NodePositions{holder("")}, statelog.StopNoDonor},
+		"only a node the reanchor passed as well": {unready("passed-too"),
+			[]coord.NodePositions{holder(""), passed}, statelog.StopNoDonor},
+		"a node the register does not hold": {unready("holder"), nil, statelog.StopNoDonor},
+		"a donor at its transfer limit":     {&statelog.NoOffer{Busy: true}, nil, ""},
+		"an artefact that did not survive": {&statelog.NoOffer{Unfit: true},
+			[]coord.NodePositions{holder("")}, statelog.StopNotInstalled},
+		"one that did not, and a donor at its limit": {&statelog.NoOffer{Unfit: true, Busy: true}, nil, ""},
+
+		"the peer's loop has not said":     {unready("holder"), []coord.NodePositions{holder("")}, ""},
+		"its row is from before":           {unready("holder"), []coord.NodePositions{holder(statelog.SkipAheadOfLog)}, ""},
+		"its row is from a diverged log":   {unready("holder"), []coord.NodePositions{holder(statelog.SkipLogDiverged)}, ""},
+		"it is catching up":                {unready("holder"), []coord.NodePositions{holder(statelog.SkipLagging)}, ""},
+		"it is starting":                   {unready("holder"), []coord.NodePositions{holder(statelog.SkipUnhydrated)}, ""},
+		"it counted nobody to donate to":   {unready("holder"), []coord.NodePositions{holder(statelog.SkipSoleNode)}, ""},
+		"it holds one too young to retake": {unready("holder"), []coord.NodePositions{holder(statelog.SkipRecent)}, ""},
+		"its copies fail":                  {unready("holder"), []coord.NodePositions{holder(statelog.SkipFailed)}, statelog.StopNoDonor},
+		"its volume is full": {unready("holder"),
+			[]coord.NodePositions{holder(statelog.SkipInsufficientSpace)}, statelog.StopNoDonor},
+		"it holds records it cannot decode": {unready("holder"),
+			[]coord.NodePositions{holder(statelog.SkipDeferred)}, statelog.StopNoDonor},
+		"a reason from a newer build": {unready("holder"),
+			[]coord.NodePositions{holder("licence_expired")}, statelog.StopNoDonor},
+	} {
+		need := joinNeed{passed: []string{domain}, rows: tc.rows,
+			want: statelog.OfferRequest{Generations: map[string]uint32{domain: 2}}}
+		if got := need.unanswered(tc.none).waits(); got != tc.waits {
+			t.Errorf("%s: the node waits over %q, want %q", name, got, tc.waits)
+		}
+	}
+	// EVERY REASON IS JUDGED ABOVE, so a new one is decided rather than defaulted.
+	if got := len(statelog.SkipReasons); got != 9 {
+		t.Errorf("%d reasons a node takes no snapshot, want the 9 judged here", got)
+	}
+	if got := joinUnable.waits(); got != statelog.StopNotInstalled {
+		t.Errorf("a fault of this node's own waits over %q, want %q", got, statelog.StopNotInstalled)
+	}
+	below := joinNeed{behind: []string{domain}, rows: []coord.NodePositions{holder("")}}
+	if got := below.unanswered(unready("holder")); got != joinNoDonor {
+		t.Errorf("a node no peer re-anchored past ended %q, want %q", got, joinNoDonor)
+	}
+}

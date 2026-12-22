@@ -69,8 +69,8 @@ func TestANodeAPeerReanchoredPastIsSentToAdopt(t *testing.T) {
 	}
 
 	// THE CONTROL: a fleet nobody re-anchored sends nobody to adopt.
-	if _, passed, _, err := s.replayable(t.Context(), logs); err != nil || len(passed) != 0 {
-		t.Fatalf("replayable = %v, %v on a fleet nobody re-anchored", passed, err)
+	if need, err := s.replayable(t.Context(), logs); err != nil || len(need.passed) != 0 {
+		t.Fatalf("replayable = %v, %v on a fleet nobody re-anchored", need.passed, err)
 	}
 
 	// THE HEARTBEAT IS WATCHED RATHER THAN OBEYED, so what is read below is
@@ -90,10 +90,11 @@ func TestANodeAPeerReanchoredPastIsSentToAdopt(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("publish the peer's row: %v", err)
 	}
-	behind, passed, want, err := s.replayable(t.Context(), logs)
+	need, err := s.replayable(t.Context(), logs)
 	if err != nil {
 		t.Fatalf("replayable: %v", err)
 	}
+	behind, passed, want := need.behind, need.passed, need.want
 	if !slices.Equal(passed, []string{trackerName}) || len(behind) != 0 {
 		t.Fatalf("replayable judged passed %v and behind %v, want the tracker passed "+
 			"and nothing behind — its rows are the history before the peer's "+
@@ -321,9 +322,10 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 	}
 
 	// WHILE NOBODY CAN DONATE, SOMEBODY IS TOLD: quiet until this node has asked
-	// the fleet, then the halt that says what it waits for.
+	// the fleet, then the halt that says what it waits for. The peer's row names
+	// the artefact it took before its reanchor, so a join waits to hear from it.
 	peer := coord.NodePositions{
-		NodeID: "donor", At: time.Now().UTC(),
+		NodeID: "donor", At: time.Now().UTC(), SnapshotBytes: 4096,
 		Domains: map[string]coord.DomainPosition{running.domain.Name(): {
 			Generation: next, Seq: end, AppliedThrough: end, StreamCreatedAt: live,
 		}},
@@ -335,6 +337,31 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 	}
 	if halt, stands := running.runner.Halted(); stands {
 		t.Fatalf("Halted = %+v before the node asked for a snapshot, want none", halt)
+	}
+	// A PEER STILL COPYING ITS ESTATE offers what it took before, and nobody has to
+	// act on that: an ordinary reanchor may not raise an alarm on every other node.
+	old, err := json.Marshal(statelog.Offer{
+		Donor: "donor", Fetch: statelog.SubjectFetchPrefix + "donor",
+		Manifest: statelog.Manifest{V: statelog.ManifestVersion, NodeID: "donor",
+			Domains: map[string]statelog.DomainPosition{running.domain.Name(): {
+				Stream: spec.Name, Generation: next - 1, Seq: end}}},
+	})
+	if err != nil {
+		t.Fatalf("encode the peer's old offer: %v", err)
+	}
+	copying, err := q.Conn().Subscribe(statelog.SubjectOffer, func(msg *nats.Msg) { _ = msg.Respond(old) })
+	if err != nil {
+		t.Fatalf("answer for the peer: %v", err)
+	}
+	if err := e.rejoin(s.run, s); !errors.Is(err, errNoDonor) {
+		t.Fatalf("rejoin = %v over the peer's old artefact, want %v", err, errNoDonor)
+	}
+	if halt, stands := running.runner.Halted(); stands {
+		t.Fatalf("Halted = %+v while the peer takes its snapshot, want none", halt)
+	}
+	// AND GONE, it answers nothing.
+	if err := copying.Unsubscribe(); err != nil {
+		t.Fatalf("stop answering for the peer: %v", err)
 	}
 	if err := e.rejoin(s.run, s); !errors.Is(err, errNoDonor) {
 		t.Fatalf("rejoin = %v with nobody to donate, want %v", err, errNoDonor)

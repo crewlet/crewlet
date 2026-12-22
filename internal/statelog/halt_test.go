@@ -89,9 +89,15 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 		{statelog.StopNoDonor, func(t *testing.T) *applyHarness {
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
-			h.runner.SnapshotOffered(false)
+			h.runner.SnapshotAsked(statelog.StopNoDonor)
 			return halted(t, h, statelog.ErrGenerationPassed)
 		}, "waits for that peer's snapshot"},
+		{statelog.StopNotInstalled, func(t *testing.T) *applyHarness {
+			h := appliedThrough(t, 1)
+			passByPeer(t, h)
+			h.runner.SnapshotAsked(statelog.StopNotInstalled)
+			return halted(t, h, statelog.ErrGenerationPassed)
+		}, "`statelog_join_unable`"},
 	} {
 		t.Run(string(tc.cause), func(t *testing.T) {
 			t.Parallel()
@@ -121,7 +127,8 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			// refuses with: another code on the same log is another fault.
 			explained := statelog.RefuseStalled
 			switch tc.cause {
-			case statelog.StopRecreated, statelog.StopDiverged, statelog.StopPassed, statelog.StopNoDonor:
+			case statelog.StopRecreated, statelog.StopDiverged, statelog.StopPassed, statelog.StopNoDonor,
+				statelog.StopNotInstalled:
 				explained = statelog.RefuseWrongStream
 			}
 			for _, code := range []statelog.ReadRefusal{statelog.RefuseStalled, statelog.RefuseWrongStream,
@@ -287,17 +294,27 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 	t.Run("a log a peer re-anchored, once a node offers its snapshot", func(t *testing.T) {
 		t.Parallel()
 		h := appliedThrough(t, 1)
-		h.runner.SnapshotOffered(false)
+		h.runner.SnapshotAsked(statelog.StopNoDonor)
 		quiet(t, h, "a node nobody re-anchored past, offered nothing")
 		passByPeer(t, h)
 		quiet(t, h, "a node that has not asked")
-		h.runner.SnapshotOffered(false)
+		h.runner.SnapshotAsked(statelog.StopNoDonor)
 		if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopNoDonor {
 			t.Fatalf("Halted = %+v (%v) with no donor, want %s", halt, stands, statelog.StopNoDonor)
 		}
-		h.runner.SnapshotOffered(true)
+		h.runner.SnapshotFound()
 		quiet(t, h, "a node a donor answered")
-		h.runner.SnapshotOffered(false)
+		// ONE THIS NODE COULD NOT INSTALL is not installed by finding it again: the
+		// next ask finds it first, and the alarm would clear and fire on each.
+		h.runner.SnapshotAsked(statelog.StopNotInstalled)
+		h.runner.SnapshotFound()
+		if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopNotInstalled {
+			t.Fatalf("Halted = %+v (%v) as the snapshot is offered again, want %s", halt, stands,
+				statelog.StopNotInstalled)
+		}
+		h.runner.SnapshotAsked("")
+		quiet(t, h, "a node whose peer is taking its snapshot")
+		h.runner.SnapshotAsked(statelog.StopNoDonor)
 		if _, err := h.runner.RecheckPassed(t.Context(), 1); err != nil {
 			t.Fatalf("RecheckPassed: %v", err)
 		}

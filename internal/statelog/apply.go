@@ -1167,7 +1167,7 @@ func (r *Runner) passedLocked(p passedGeneration) bool {
 		switch {
 		case p.fleet > r.passed.fleet:
 		case p.fleet == r.passed.fleet && r.passed.writer == "" && p.writer != "":
-			p.holder, p.unoffered = r.passed.holder, r.passed.unoffered
+			p.holder, p.waits = r.passed.holder, r.passed.waits
 		default:
 			return false
 		}
@@ -1247,19 +1247,37 @@ func (r *Runner) RecheckPassed(ctx context.Context, fleet uint32) (bool, error) 
 	return true, nil
 }
 
-// SnapshotOffered records whether the fleet, asked for a snapshot this node could
-// adopt, offered one. Only a passed generation turns on it: that node repairs
-// itself while somebody can donate, and waits for somebody once nobody does
-// ([Runner.Halted]).
-func (r *Runner) SnapshotOffered(offered bool) {
+// SnapshotAsked records what this node's ask for a snapshot came to:
+// [StopNoDonor] or [StopNotInstalled] where none comes until somebody acts, and
+// empty while one still can. Only a passed generation turns on it: that node
+// repairs itself while an adoption can come, and waits for somebody once it
+// cannot ([Runner.Halted]).
+func (r *Runner) SnapshotAsked(waits StopCause) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.passed == nil || r.passed.unoffered != offered {
+	r.waitsLocked(waits)
+}
+
+// SnapshotFound records that a node offers a snapshot this one can use, before it
+// is fetched. Only [StopNoDonor] is answered by that: a snapshot this node could
+// not install is not installed by finding it again, and clearing it would raise
+// the alarm afresh on every ask.
+func (r *Runner) SnapshotFound() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.passed != nil && r.passed.waits == StopNoDonor {
+		r.waitsLocked("")
+	}
+}
+
+// waitsLocked is [Runner.SnapshotAsked]'s write. The caller holds mu.
+func (r *Runner) waitsLocked(waits StopCause) {
+	if r.passed == nil || r.passed.waits == waits {
 		return
 	}
 	// A NEW VALUE, never a write through the shared pointer.
 	next := *r.passed
-	next.unoffered = !offered
+	next.waits = waits
 	r.passed = &next
 }
 

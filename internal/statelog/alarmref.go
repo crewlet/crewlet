@@ -65,9 +65,10 @@ var alarmMeaning = map[Kind]string{
 		"cannot go past, and only somebody can end that. It is raised within a " +
 		"heartbeat of the stop, one alarm naming every such log with why. A shutdown " +
 		"and a snapshot install do not raise it, nor does a log a peer re-anchored: " +
-		"this node adopts that peer's snapshot by itself, and the alarm is raised " +
-		"only once it has asked the fleet for one and no node offered it, until a " +
-		"node does.",
+		"this node adopts that peer's snapshot by itself. The alarm is raised only " +
+		"where that needs somebody: this node has asked the fleet, and the peer did " +
+		"not answer or its own snapshots are held up, or this node could not " +
+		"install what it was offered.",
 	KindReadRefusals: "Reads are being refused for something other than " +
 		"ordinary lag, and have been for longer than a heartbeat. A read refused " +
 		"while `log_stopped` said why is not counted.",

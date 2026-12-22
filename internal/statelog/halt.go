@@ -42,13 +42,18 @@ const (
 	StopPassed StopCause = "passed"
 
 	// StopNoDonor is a log a live peer re-anchored past the rows, while no node
-	// offers the snapshot this one would adopt ([Runner.SnapshotOffered]).
+	// has the snapshot this one would adopt or is about to
+	// ([Runner.SnapshotAsked]).
 	StopNoDonor StopCause = "no_donor"
+
+	// StopNotInstalled is a log a live peer re-anchored past the rows, whose
+	// snapshot this node was offered and could not install.
+	StopNotInstalled StopCause = "not_installed"
 )
 
 // StopCauses is every cause, in the order declared.
 var StopCauses = []StopCause{StopNewerBuild, StopUnknownKey, StopForged, StopUnreadable,
-	StopHole, StopRecreated, StopDiverged, StopPassed, StopNoDonor}
+	StopHole, StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNotInstalled}
 
 // Valid reports whether this build defines the cause.
 func (c StopCause) Valid() bool { _, ok := stopWords[c]; return ok }
@@ -58,7 +63,7 @@ func (c StopCause) Valid() bool { _, ok := stopWords[c]; return ok }
 // record the loop cannot go past, and refuses [RefuseStalled] ([Health.Refusal]).
 func (c StopCause) anotherHistory() bool {
 	switch c {
-	case StopRecreated, StopDiverged, StopPassed, StopNoDonor:
+	case StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNotInstalled:
 		return true
 	}
 	return false
@@ -97,9 +102,12 @@ var stopWords = map[StopCause][2]string{
 		"of this node's own that did not finish, so there is no snapshot to adopt",
 		"Re-anchor it: `crewlet retention reanchor -stream %s`, which also finishes one that stopped part-way"},
 	StopNoDonor: {"a peer re-anchored the log past this node's rows, and no node offers a snapshot of what it " +
-		"continues from", "This node waits for that peer's snapshot and adopts it by itself. If the peer is " +
-		"gone for good, evict it (`crewlet retention evict <node> -confirm <node>`), then re-anchor the log " +
+		"continues from", "This node waits for that peer's snapshot and adopts it by itself. If the peer " +
+		"runs, `crewlet retention status` on it says why it takes none. If it is gone for good, evict it (`crewlet retention evict <node> -confirm <node>`), then re-anchor the log " +
 		"here: `crewlet retention reanchor -stream %s`"},
+	StopNotInstalled: {"a peer re-anchored the log past this node's rows, and this node could not install " +
+		"the snapshot it was offered", "Fix what this node's log names on `statelog_join_unable` or " +
+		"`statelog_adoption_refused`: it asks again and adopts the snapshot by itself"},
 }
 
 // stopError is a stop that says its cause. Its text is the error's own.
@@ -151,7 +159,7 @@ func (h Halt) said() string {
 // Halted is the stop this applier stays at until somebody acts, and false for
 // one that is running or that needs nobody: a loop its context ended stopped at
 // nothing ([Runner.Run]), a log a live peer re-anchored is followed by adopting
-// that peer's snapshot until no node offers one ([passedByPeer]), and a
+// that peer's snapshot while one can come ([Runner.SnapshotAsked]), and a
 // recreation no live reading has confirmed may be this runner's own stale
 // instant ([Runner.RecreationStale]).
 //
@@ -167,7 +175,7 @@ func (r *Runner) Halted() (Halt, bool) {
 	halt := func(cause StopCause) Halt { return Halt{Cause: cause, At: at} }
 	switch {
 	case r.passed != nil && r.passed.holder == passedByPeer:
-		return halt(StopNoDonor), r.passed.unoffered
+		return halt(r.passed.waits), r.passed.waits != ""
 	case r.foreign != nil:
 		return halt(StopRecreated), r.foreign.confirmed
 	case r.passed != nil:

@@ -1970,10 +1970,11 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 		return joinNoDonor, statelog.OfferRequest{}, nil
 	}
 
-	behind, passed, want, err := s.replayable(ctx, logs)
+	need, err := s.replayable(ctx, logs)
 	if err != nil {
 		return "", statelog.OfferRequest{}, err
 	}
+	behind, passed, want := need.behind, need.passed, need.want
 	if len(behind) == 0 && len(passed) == 0 {
 		return joinCurrent, want, nil
 	}
@@ -2036,8 +2037,9 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 	if adoption.Release != nil {
 		s.holdUntilCounted(adoption.Release)
 	}
+	var none *statelog.NoOffer
 	switch {
-	case errors.Is(err, statelog.ErrNoOffer):
+	case errors.As(err, &none):
 		// Not a failure (see the doc comment). The error carries each
 		// donor's refusal; the commonest cause, a donor running fewer
 		// domains, is permanent.
@@ -2049,7 +2051,7 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 				"they could not account for, the domains that gate seat "+
 				"admission keep it from claiming work it cannot answer for, "+
 				"and it asks again on a widening interval")
-		return joinNoDonor, want, nil
+		return need.unanswered(none), want, nil
 	case errors.Is(err, statelog.ErrAdoptionUnrecorded):
 		// Adopted (see the doc comment). The adopter has logged
 		// `statelog_adopted` and the history row it could not advance.
@@ -2077,13 +2079,13 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 	return joinAdopted, want, nil
 }
 
-// joinOutcome is what a join concluded. Four answers, since "adopted nothing"
-// is three facts to a running node: current (nothing asked, but [Engine.rejoin]
-// still re-keys, since the file may be an artefact an earlier rejoin installed
-// and [stateLog.restoreEstate] opened since), no donor, or a fault of its own.
-// The last two are acted on alike (rows untouched) and differ only in whose
-// fault it was: an operator reads the donors' refusals for one and fixes this
-// node for the other. Never read off the wire, so it has no Valid.
+// joinOutcome is what a join concluded. "Adopted nothing" is several facts to a
+// running node: current (nothing asked, but [Engine.rejoin] still re-keys, since
+// the file may be an artefact an earlier rejoin installed and
+// [stateLog.restoreEstate] opened since), or behind with nothing installed. The
+// latter's four are acted on alike (rows untouched, asked again) and differ in
+// who has to act, if anybody ([joinOutcome.waits]). Never read off the wire, so
+// it has no Valid.
 type joinOutcome string
 
 const (
@@ -2099,12 +2101,73 @@ const (
 	// no broker connection to ask one over.
 	joinNoDonor joinOutcome = "no_donor"
 
+	// joinDonorUnready: a peer re-anchored past this node, and a donor that
+	// answered will have a usable artefact, or can send the one it has, with
+	// nobody acting.
+	joinDonorUnready joinOutcome = "donor_unready"
+
+	// joinUnfit: this node is behind, and the artefact it was offered did not
+	// survive the transfer or its inspection.
+	joinUnfit joinOutcome = "unfit"
+
 	// joinUnable: this node is behind and could not adopt, for a fault of
 	// its own before anything was installed ([statelog.ErrJoinerFault]).
 	// Rows untouched, so it stands where [joinNoDonor] leaves a node. The one
 	// answer with an error beside it: the fault.
 	joinUnable joinOutcome = "unable"
 )
+
+// waits is what this outcome leaves a node whose log a peer re-anchored waiting
+// for somebody over, and empty where nobody has to act.
+func (o joinOutcome) waits() statelog.StopCause {
+	switch o {
+	case joinNoDonor:
+		return statelog.StopNoDonor
+	case joinUnfit, joinUnable:
+		return statelog.StopNotInstalled
+	}
+	return ""
+}
+
+// unanswered is the outcome of a join that found no snapshot to install, by what
+// the donors answered. BY THEIR ANSWERS, never by how long this node has asked: a
+// peer that has just re-anchored copies its estate for as long as that takes,
+// and one that is gone answers nothing from the first ask on.
+func (n joinNeed) unanswered(none *statelog.NoOffer) joinOutcome {
+	switch {
+	case none.Busy || slices.ContainsFunc(none.Unready, n.donates):
+		return joinDonorUnready
+	case none.Unfit:
+		return joinUnfit
+	}
+	return joinNoDonor
+}
+
+// donates reports whether node, which has no usable artefact yet, will take one
+// with nobody acting. Only from rows at the generation this node needs: another
+// node the reanchor passed declines as well, and has none to come. A node below
+// a floor alone is passed by nobody, and its own decline is no donor.
+func (n joinNeed) donates(node string) bool {
+	i := slices.IndexFunc(n.rows, func(row coord.NodePositions) bool { return row.NodeID == node })
+	if i < 0 || len(n.passed) == 0 {
+		return false
+	}
+	for _, name := range n.passed {
+		if n.rows[i].Domains[name].Generation < n.want.Generations[name] {
+			return false
+		}
+	}
+	switch statelog.SkipReason(n.rows[i].SnapshotSkip) {
+	case "", statelog.SkipRecent, statelog.SkipUnhydrated, statelog.SkipSoleNode, statelog.SkipLagging:
+		return true
+	case statelog.SkipAheadOfLog, statelog.SkipLogDiverged:
+		// What its row still says from before the reanchor that ended it, while
+		// the first copy since is taken.
+		return true
+	}
+	// It waits for somebody, or for what this build cannot name.
+	return false
+}
 
 // joinExpectation is who a join on this node waits to hear from
 // ([statelog.AdoptDeps.Donors]): the live data nodes listed now
@@ -2229,6 +2292,9 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 	}()
 
 	outcome, want, err := e.join(ctx, s, s.openLogs())
+	if outcome != "" {
+		s.snapshotAsked(outcome.waits())
+	}
 	switch {
 	case outcome == joinUnable:
 		// Nothing was installed and the live file never replaced, so nothing
@@ -2243,8 +2309,7 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 		// later at the soonest, while a socket the donor's rows ended streams on.
 		replaced = errors.Is(err, statelog.ErrEstateNotRestored)
 		return err
-	case outcome == joinNoDonor:
-		s.snapshotOffered(false)
+	case outcome == joinNoDonor, outcome == joinDonorUnready, outcome == joinUnfit:
 		return errNoDonor
 	}
 	// Against the instant the join judged the artefact by, not a fresh read
@@ -2260,12 +2325,12 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 	return nil
 }
 
-// snapshotOffered tells every applier whether the fleet, asked for a snapshot,
-// offered one this node can use ([statelog.Runner.SnapshotOffered]): an artefact
-// covers every log, so its absence keeps every passed one waiting.
-func (s *stateLog) snapshotOffered(offered bool) {
+// snapshotAsked tells every applier what the ask for a snapshot came to
+// ([statelog.Runner.SnapshotAsked]): an artefact covers every log, so its absence
+// keeps every passed one waiting.
+func (s *stateLog) snapshotAsked(waits statelog.StopCause) {
 	for _, running := range s.running() {
-		running.runner.SnapshotOffered(offered)
+		running.runner.SnapshotAsked(waits)
 	}
 }
 
@@ -2433,6 +2498,15 @@ func (s *stateLog) requestRejoin(now time.Time) {
 	}()
 }
 
+// joinNeed is what a join asks the fleet for and why ([stateLog.replayable]),
+// with the register rows it was judged by, so what a donor will have is read
+// from the same answer.
+type joinNeed struct {
+	behind, passed []string
+	want           statelog.OfferRequest
+	rows           []coord.NodePositions
+}
+
 // replayable answers, for every registered domain, whether this node can reach
 // the log from where its rows say it is, and what it would need if not. Two
 // lists, since an operator reads two incidents: BEHIND (the record after the
@@ -2441,10 +2515,9 @@ func (s *stateLog) requestRejoin(now time.Time) {
 // is one below the floor per domain, the artefact's acceptance test, with its
 // generation: a bare sequence from before a reanchor names a dead number
 // space; for a passed domain it is the fleet's generation.
-func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.DomainLog) (
-	behind, passed []string, want statelog.OfferRequest, err error) {
-
-	want = statelog.OfferRequest{
+func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.DomainLog) (joinNeed, error) {
+	var behind, passed []string
+	want := statelog.OfferRequest{
 		Need:            map[string]uint64{},
 		Generations:     map[string]uint32{},
 		StreamCreatedAt: map[string]time.Time{},
@@ -2456,7 +2529,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 	for _, domain := range registeredDomains() {
 		at, _, found, readErr := statelog.CursorFor(ctx, s.estate().Reader(), domain.Stream().Name)
 		if readErr != nil {
-			return nil, nil, statelog.OfferRequest{}, readErr
+			return joinNeed{}, readErr
 		}
 		if found {
 			above[domain.Name()] = at.Generation
@@ -2467,7 +2540,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 	// second read.
 	rows, err := s.fleet.Positions(ctx)
 	if err != nil {
-		return nil, nil, statelog.OfferRequest{}, fmt.Errorf("engine: read the "+
+		return joinNeed{}, fmt.Errorf("engine: read the "+
 			"fleet's published positions to establish which generation each "+
 			"domain is on: %w", err)
 	}
@@ -2477,14 +2550,14 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 	// unanswered cannot say what to ask for.
 	for _, name := range registeredNames() {
 		if err := unread[name]; err != nil {
-			return nil, nil, statelog.OfferRequest{}, err
+			return joinNeed{}, err
 		}
 	}
 	for _, domain := range registeredDomains() {
 		name := domain.Name()
 		appendTo, held := logs[name]
 		if !held {
-			return nil, nil, statelog.OfferRequest{}, fmt.Errorf("engine: the %s "+
+			return joinNeed{}, fmt.Errorf("engine: the %s "+
 				"log was not provisioned before the join asked what it holds", name)
 		}
 		// One round trip for every stream term, so they describe one moment:
@@ -2492,12 +2565,12 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		// straddle a rebuild.
 		stats, err := appendTo.Stats(ctx)
 		if err != nil {
-			return nil, nil, statelog.OfferRequest{}, err
+			return joinNeed{}, err
 		}
 		first := stats.FirstSeq
 		at, _, found, err := statelog.CursorFor(ctx, s.estate().Reader(), domain.Stream().Name)
 		if err != nil {
-			return nil, nil, statelog.OfferRequest{}, err
+			return joinNeed{}, err
 		}
 		// A node with no checkpoint is at no generation, not generation 0: in
 		// a re-anchored fleet, reading it as 0 would replay from sequence 1 at
@@ -2512,7 +2585,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		}
 		floor, err := floors.floor(name, generation)
 		if err != nil {
-			return nil, nil, statelog.OfferRequest{}, err
+			return joinNeed{}, err
 		}
 		want.Generations[name] = generation
 		want.StreamCreatedAt[name] = stats.CreatedAt
@@ -2545,7 +2618,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 			behind = append(behind, name)
 		}
 	}
-	return behind, passed, want, nil
+	return joinNeed{behind: behind, passed: passed, want: want, rows: rows}, nil
 }
 
 // passedByAReanchor reports a domain a peer has re-anchored past this node's
@@ -2627,7 +2700,9 @@ func (s *stateLog) stillUsable(ctx context.Context, logs map[string]*jetstream.D
 // once, the trim ignored it a minute into a transfer.
 func (s *stateLog) holdTail(ctx context.Context, at map[string]statelog.DomainPosition) (func(), error) {
 	// The adopter's first step on an offer it can use: a donor is there.
-	s.snapshotOffered(true)
+	for _, running := range s.running() {
+		running.runner.SnapshotFound()
+	}
 	// An earlier adoption still waiting to be counted gives its pin up first:
 	// one key per owner, so its renewals would put old positions back.
 	s.releaseTail()

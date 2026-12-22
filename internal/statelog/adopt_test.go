@@ -3,11 +3,13 @@ package statelog_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1269,5 +1271,96 @@ func TestAnAdoptedEstateIsNamedANewCopy(t *testing.T) {
 		t.Fatalf("a second adoption of the same artefact named the estate %q, "+
 			"after the first named it %q and the donor's is %q — a reader that "+
 			"rebuilt from the first reads the second as no change", again, after, carried)
+	}
+}
+
+// A JOIN THAT FOUND NO SNAPSHOT SAYS WHAT EACH DONOR ANSWERED, since who has to
+// act differs: nobody, for a donor with none yet, one from the generation the log
+// has left or one it could not send now; somebody, for an artefact that did not
+// survive and for silence.
+//
+// Mutation: drop any one of the marks, and its case reads as silence.
+func TestAJoinWithNoOfferSaysWhatTheDonorsAnswered(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		stage   func(t *testing.T, h *joinHarness)
+		unready []string
+		busy    bool
+		unfit   bool
+	}{
+		"an artefact of another build's": {stage: func(_ *testing.T, h *joinHarness) {
+			h.manifest.V = statelog.ManifestVersion + 1
+		}},
+		"one from the generation before": {stage: func(_ *testing.T, h *joinHarness) {
+			at := h.manifest.Domains["probe"]
+			at.Generation = 0
+			h.manifest.Domains = map[string]statelog.DomainPosition{"probe": at}
+		}, unready: []string{"donor"}},
+		"one the donor replaced": {stage: func(t *testing.T, h *joinHarness) {
+			h.refuseFetch(t, 410)
+		}, busy: true},
+		"a donor at its limit": {stage: func(t *testing.T, h *joinHarness) {
+			h.refuseFetch(t, 429)
+		}, busy: true},
+		"one it lost": {stage: func(t *testing.T, h *joinHarness) {
+			h.refuseFetch(t, 404)
+		}, unfit: true},
+		"one that does not survive": {stage: func(_ *testing.T, h *joinHarness) {
+			h.manifest.SHA256 = strings.Repeat("0", 64)
+		}, unfit: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newJoinHarness(t)
+			tc.stage(t, h)
+			_, err := h.adopter(t).Join(t.Context())
+			var none *statelog.NoOffer
+			if !errors.As(err, &none) || !errors.Is(err, statelog.ErrNoOffer) {
+				t.Fatalf("Join = %v, want no offer", err)
+			}
+			if !slices.Equal(none.Unready, tc.unready) || none.Busy != tc.busy || none.Unfit != tc.unfit {
+				t.Errorf("the donors answered %+v, want unready %v, busy %v, unfit %v", none,
+					tc.unready, tc.busy, tc.unfit)
+			}
+		})
+	}
+	t.Run("nothing to offer", func(t *testing.T) {
+		t.Parallel()
+		h := newJoinHarness(t)
+		h.manifest.V = statelog.ManifestVersion + 1
+		h.donors = append(h.donors, "empty")
+		serveEmptyDonor(t, h.broker, "empty")
+		_, err := h.adopter(t).Join(t.Context())
+		var none *statelog.NoOffer
+		if !errors.As(err, &none) || !slices.Equal(none.Unready, []string{"empty"}) {
+			t.Errorf("Join = %v, want the donor that declined named as one with no snapshot yet", err)
+		}
+	})
+}
+
+// refuseFetch leaves the fleet one usable offer, from a donor that ends every
+// fetch of it with status.
+func (h *joinHarness) refuseFetch(t *testing.T, status int) {
+	t.Helper()
+	const fetch = statelog.SubjectFetchPrefix + "refuses"
+	offer, err := json.Marshal(statelog.Offer{Donor: "refuses", Manifest: h.manifest, Fetch: fetch})
+	if err != nil {
+		t.Fatalf("encode the offer: %v", err)
+	}
+	h.manifest.V = statelog.ManifestVersion + 1
+	h.donors = append(h.donors, "refuses")
+	for subject, answer := range map[string]nats.MsgHandler{
+		statelog.SubjectOffer: func(msg *nats.Msg) { _ = msg.Respond(offer) },
+		fetch: func(msg *nats.Msg) {
+			end := nats.NewMsg(string(msg.Data))
+			end.Header.Set("Status", strconv.Itoa(status))
+			_ = h.nc.PublishMsg(end)
+		},
+	} {
+		sub, err := h.nc.Subscribe(subject, answer)
+		if err != nil {
+			t.Fatalf("subscribe to %s: %v", subject, err)
+		}
+		t.Cleanup(func() { _ = sub.Unsubscribe() })
 	}
 }
