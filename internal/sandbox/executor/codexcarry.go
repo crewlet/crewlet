@@ -313,10 +313,12 @@ func codexSessionGate(session Session, paths Paths, rewired bool) string {
 	line(`  [ -z "$rf" ] || torn "$rf"`)
 	// A COPY A PERSON MOVED IS LEFT WHERE THEY PUT IT, and the path Codex gave
 	// it becomes a link to it, since the box's Codex opens the path its own
-	// database names ([codexReplaced]). One that cannot be made is passed over:
-	// that database may name the copy where it is.
+	// database names ([codexReplaced]); so does each path a launch had Codex read
+	// the thread at for the seat's memory ([codexRememberedPlaced]). One that
+	// cannot be made is passed over: that database may name the copy where it is.
 	line(`  pf=$rf; %s`, codexMemberOf())
-	line(`  if [ -n "$pm" ] && [ ! -e %[1]s/"$pm" ]; then pm=%[1]s/$pm; { mkdir -p "${pm%%/*}" && ln -sf "$rf" "$pm"; } 2> /dev/null || :; fi`, q(paths.CodexSessions()))
+	line(`  [ -z "$rf" ] || { printf '%%s\n' "$pm"; cat %[1]s/%[2]s 2> /dev/null; } | while IFS= read -r pm; do case "$pm" in %[3]s"$sid".jsonl) pm=%[1]s/$pm; [ -e "$pm" ] || { mkdir -p "${pm%%/*}" && ln -sf "$rf" "$pm"; } 2> /dev/null || :;; esac; done`,
+		q(paths.CodexSessions()), codexRememberedPlaced, codexRolloutDays+codexRolloutHead)
 	// THE RUN'S OWN STANDING INSTRUCTIONS, in place of the ones the rollout
 	// replays: Codex hands a resumed thread's model the developer message its
 	// first turn recorded, whatever config.toml or thread/resume now says

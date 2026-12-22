@@ -2,9 +2,11 @@ package executor
 
 import (
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -255,5 +257,66 @@ func TestNoWordOfABoxLeadsAFileOutOfCodexsSessions(t *testing.T) {
 		[]string{"thread_id: " + rememberedA + "\ncwd: /a\tb\n"})
 	if fields := strings.Split(line, "\t"); len(fields) != 4 || !slices.Contains(fields, rememberedA) {
 		t.Errorf("a directory with a tab in its name broke the line: %q", line)
+	}
+}
+
+// A SESSION OPENS WHERE A LAUNCH HAD CODEX READ ITS THREAD: Codex's database
+// names that path for good, so it links to the session the home restored or
+// kept, at whatever path that one is, and again once the link leads nowhere. A
+// line that is no session's path, or another thread's, links nothing.
+//
+// Mutations, each red: link the path Codex gave the file alone; make no
+// directory for the link; or link whatever the list names.
+func TestASessionOpensWhereALaunchHadItsThreadRead(t *testing.T) {
+	t.Parallel()
+	whole := codexRolloutFixture(t)
+	packed := codexBox(t, whole)
+	if _, said, code := codexShell(t, packed.Home, "sid="+codexThread+" packed=\n"+codexCapture(packed)); code != 0 {
+		t.Fatalf("the capture exited %d: %s", code, said)
+	}
+	placed := "2026/11/20/rollout-2026-11-20T07-08-09-" + codexThread + ".jsonl"
+	summary := "thread_id: " + codexThread + "\nrollout_path: /a/home/.codex/sessions/" + placed + "\n\nwords\n"
+	for name, kept := range map[string]string{"restored": "", "kept": codexOwnPath, "kept, moved": "mine/" + path.Base(codexOwnPath)} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := codexBox(t, nil)
+			put(t, p.CodexSessions(), "keep", "")
+			put(t, p.WorkDir(), "keep", "")
+			remember(t, p, [][]string{{codexThread, "1796112000"}}, []string{summary})
+			remember(t, p, nil, nil)
+			list := filepath.Join(p.CodexSessions(), codexRememberedPlaced)
+			stray := []string{"../stray-" + codexThread + ".jsonl", "mine/rollout-2026-11-20T07-08-09-" + codexThread + ".jsonl",
+				"2026/11/20/rollout-2026-11-20T07-08-09-" + rememberedB + ".jsonl"}
+			if err := os.WriteFile(list, []byte(string(codexFile(t, list))+strings.Join(stray, "\n")+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			at := codexDated(p)
+			if kept != "" {
+				at = filepath.Join(p.CodexSessions(), kept)
+				put(t, p.CodexSessions(), kept, string(whole))
+			} else if err := os.WriteFile(p.SessionCarried(), codexFile(t, packed.SessionCapture()), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(p.CodexSessions(), placed)
+			for _, launch := range []string{"first", "next"} {
+				if err := os.WriteFile(p.CodexConfig(), []byte("the run's\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if _, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}, false); k != "yes" {
+					t.Fatalf("%s launch: continued %q because %q", launch, k, w)
+				}
+				if to, err := os.Readlink(link); err != nil || to != at {
+					t.Errorf("%s launch: %s links to %q (%v), want the session at %s", launch, placed, to, err, at)
+				}
+				if err := errors.Join(os.Remove(link), os.Symlink("gone.jsonl", link)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, rel := range stray {
+				if _, err := os.Lstat(filepath.Join(p.CodexSessions(), rel)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s was made of a line that is no path of the session: %v", rel, err)
+				}
+			}
+		})
 	}
 }

@@ -207,7 +207,8 @@ done < ` + codexRememberedPlaced + ` )
 // HOLDS KEEPS IT, the one the run continues among them, restored before this:
 // that file makes the row as well. So does one that stands where the file would
 // go, which the search misses behind a linked directory. A thread this home was
-// given before goes to its path then ([codexRememberedPlaced]). It leaves each
+// given before goes to its path then ([codexRememberedPlaced]), and its session,
+// restored at another, is linked from there ([codexSessionGate]). It leaves each
 // thread's id in [Paths.codexRememberIDs], placed or held.
 func codexRemember(paths Paths) string {
 	return `( cd ` + shellword.Quote(paths.CodexSessions()) + ` || exit 1
