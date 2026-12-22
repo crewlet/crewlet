@@ -132,7 +132,7 @@ type asset struct {
 	// gzipped is the body compressed at gzip's best level, or nil when the
 	// kind is not compressible or the result was not smaller. Best rather
 	// than the default because the cost is paid once per file per process
-	// and the saving on every load: measured on the committed bundle, the
+	// and the saving on every load: measured on a build of 2026-12, the
 	// four files a first load fetches go from 1.47 MB to 401 KB at level 9,
 	// about 18 KB less than level 6 gives, for about 60 ms more, once.
 	gzipped func() []byte

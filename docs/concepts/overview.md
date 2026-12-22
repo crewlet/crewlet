@@ -368,9 +368,8 @@ internal/
                           #   grammars
 
 dashboard/                # The dashboard's SOURCE — React + TypeScript, built
-                          #   by Vite. Its output is committed to
-                          #   static/dashboard, so `go build ./...` needs no
-                          #   Node. See reference/dashboard-design.md
+                          #   by Vite into static/dashboard, which main does
+                          #   not commit. See reference/dashboard-design.md
 static/dashboard/         # That build output, embedded in the binary — a
                           #   store mirroring the server projection, one
                           #   websocket as the only read channel (writes

@@ -44,10 +44,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 // THE PROTOCOL MODULE UNDER TEST. CREWLET_PROTOCOL_ROOT names the directory
 // the second build wrote it into; unset, it is `static/protocol`, this
-// checkout's committed build — the one that matters, since this replay is the
+// checkout's build — the one that matters, since this replay is the
 // compatibility reference for the client's half of the wire protocol and has
-// to run the source the bundle a browser is served was built from, which
-// `make dashboard-check` holds the two builds to together. Not inside
+// to run the source the bundle a browser is served was built from, and one
+// `npm run build` writes both. Not inside
 // `static/dashboard`: no page loads the module, and there it rode the embed
 // into every engine binary. golden_test.go always names it, so the gate never
 // rests on the default.
@@ -101,7 +101,7 @@ if (!existsSync(PROTOCOL)) {
     `replay: no protocol.js in ${PROTOCOL_DIR}.\n` +
       `Set CREWLET_PROTOCOL_ROOT to the directory to test, or leave it unset ` +
       `to use the one in this checkout. If it is missing entirely, the second ` +
-      `Vite build target has not been committed — run \`make dashboard\`, ` +
+      `Vite build target has not been built — run \`make dashboard\`, ` +
       `which emits it into static/protocol beside the app bundle.`,
   );
   process.exit(2);

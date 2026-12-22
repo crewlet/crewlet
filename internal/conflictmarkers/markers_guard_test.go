@@ -11,7 +11,7 @@
 // commit that still carries them. A Go file fails to build, which is the one
 // place a marker is loud. Everywhere else it is silent: a markdown page renders
 // the markers as prose and the docs site publishes it, a YAML or SQL comment
-// swallows them, and the committed dashboard bundle ships them in the binary.
+// swallows them, and the committed artifact kit ships them in the binary.
 // Rebasing a long branch resolves the same page several times, one commit at a
 // time, and each of those commits is permanent history in a public repository
 // — so a marker has to be refused at the commit that carries it, not found in

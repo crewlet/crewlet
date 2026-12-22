@@ -3,14 +3,15 @@ package api_test
 // GATE G5 — the dashboard the binary embeds is a REAL, COMPLETE application.
 //
 // The build output (dashboard/ into static/dashboard, embedded by package
-// `static`) is COMMITTED so `go build` works with no Node, and CI's `dashboard`
-// job rebuilds and diffs it. This file asserts what a diff cannot see: every
-// file a browser is sent to fetch (the crawl is in dashboardcrawl_test.go) is
-// reachable from the server with a content type it accepts, since an ES module
-// as text/plain is REFUSED with a MIME error; nothing served renders a price
-// (TestTheDashboardRendersNoPrice, rule 19 of docs/reference/dashboard-design.md);
-// and the size fits TestTheDashboardFitsItsBudget. The dashboard's own
-// assertions run under Vitest (`make dashboard-test`), never from Go.
+// `static`) is never committed: `make test` builds it first, and CI's shards
+// download the one their run built. This file asserts what a build that
+// succeeded does not: every file a browser is sent to fetch (the crawl is in
+// dashboardcrawl_test.go) is reachable from the server with a content type it
+// accepts, since an ES module as text/plain is REFUSED with a MIME error;
+// nothing served renders a price (TestTheDashboardRendersNoPrice, rule 19 of
+// docs/reference/dashboard-design.md); and the size fits
+// TestTheDashboardFitsItsBudget. The dashboard's own assertions run under Vitest
+// (`make dashboard-test`), never from Go.
 
 import (
 	"bytes"
@@ -32,8 +33,8 @@ import (
 	"github.com/crewlet/crewlet/static"
 )
 
-// staticDir is package static's directory on disk: the dashboard's committed
-// build output, which the package embeds all of but the trees
+// staticDir is package static's directory on disk: the dashboard source's build
+// output, which the package embeds all of but the trees
 // [unembeddedTrees] declares.
 func staticDir(t *testing.T) string {
 	t.Helper()
@@ -46,14 +47,13 @@ func servedTree(t *testing.T) string {
 	return filepath.Join(staticDir(t), "dashboard")
 }
 
-// TestTheBuiltDashboardIsWhole checks the committed tree is an application
-// rather than a half-finished build.
+// TestTheBuiltDashboardIsWhole checks the built tree is an application rather
+// than a half-finished build.
 //
-// Every one of these is a real failure mode of a committed build artifact: a
-// merge that took one side's index.html and the other's assets, a `git add`
-// that missed the fonts directory, a build run with the protocol config
-// skipped or writing into the served tree. Each leaves a tree that looks
-// plausible in a diff and serves a blank page.
+// Every one of these is a real failure mode of a build no reviewer reads: one
+// that lost the fonts directory, or ran with the protocol config skipped or
+// writing into the served tree. Each leaves a tree that looks plausible and
+// serves a blank page.
 func TestTheBuiltDashboardIsWhole(t *testing.T) {
 	t.Parallel()
 	requireBuiltDashboard(t)
@@ -339,7 +339,7 @@ func TestEveryFileUnderAssetsIsContentHashed(t *testing.T) {
 	}
 }
 
-// TestTheShellFitsTheDashboardPolicy checks the committed shell and every
+// TestTheShellFitsTheDashboardPolicy checks the built shell and every
 // stylesheet it reaches use nothing the dashboard's Content-Security-Policy
 // refuses.
 //
@@ -914,10 +914,9 @@ func TestTheNoticesAreServedAsText(t *testing.T) {
 // exception TestEveryStaticFileIsInTheBinary makes, holding each to the
 // opposite rule, that none of its files is in the binary.
 //
-// Declared here rather than moved out of static/, because static/ is where
-// every build target of dashboard/ is committed: `make dashboard` writes it,
-// `make dashboard-check` judges it, and .gitattributes keeps it out of text
-// merges. The embed takes the targets a browser asks for; a target that is
+// Declared here rather than moved out of static/, because static/ is where one
+// build of dashboard/ writes every target, and where a release commit carries
+// them. The embed takes the targets a browser asks for; a target that is
 // build output and no asset stays beside them, and is named here.
 var unembeddedTrees = map[string]string{
 	"protocol": "the wire protocol alone (dashboard/vite.protocol.config.ts), which internal/e2e's " +
@@ -935,8 +934,8 @@ var unembeddedTrees = map[string]string{
 //
 // A tree [unembeddedTrees] declares is held the other way, since a pattern
 // that took it would put it back in every binary. The declaration is exact in
-// both directions: an entry whose tree holds no file excuses nothing today and
-// would let the next file to land there pass unread, so it is deleted.
+// both directions: an entry whose tree holds nothing but its .gitignore excuses
+// nothing, and would let the next file to land there pass unread.
 func TestEveryStaticFileIsInTheBinary(t *testing.T) {
 	t.Parallel()
 	static := staticDir(t)
@@ -953,7 +952,9 @@ func TestEveryStaticFileIsInTheBinary(t *testing.T) {
 		rel = filepath.ToSlash(rel)
 		got, ok := embedded[rel]
 		if tree, _, below := strings.Cut(rel, "/"); below && unembeddedTrees[tree] != "" {
-			unembedded[tree]++
+			if path.Base(rel) != ".gitignore" {
+				unembedded[tree]++
+			}
 			if ok {
 				t.Errorf("%s is in the binary, and nothing under static/%s/ is to be: %s; take it out "+
 					"of the embed pattern in static/static.go", rel, tree, unembeddedTrees[tree])
@@ -979,8 +980,8 @@ func TestEveryStaticFileIsInTheBinary(t *testing.T) {
 	}
 	for tree, why := range unembeddedTrees {
 		if unembedded[tree] == 0 {
-			t.Errorf("unembeddedTrees excuses static/%s/, which holds no file: delete the entry. It was: %s",
-				tree, why)
+			t.Errorf("unembeddedTrees excuses static/%s/, which holds nothing the build wrote: run `make "+
+				"dashboard`, and delete the entry if it is still empty. It was: %s", tree, why)
 		}
 	}
 }
@@ -1050,16 +1051,16 @@ func mustFetch(t *testing.T, a *api.App, url, wantType string) []byte {
 // by hand.
 const (
 	// initialBudget is the entry, its static import graph and the stylesheet
-	// the shell links: everything a reader downloads before the first screen
-	// can draw. It began at 300 KiB, under two seconds on a 1.5 Mbit/s link
-	// (the slow end of a phone tether), and has moved up with each kit release
-	// and frame feature; the last measure was 459.1 KiB, about 2.51 seconds,
-	// on kit 0.208.0 (docs/reference/dashboard-design.md lists what rode it).
-	// The one sheet carries every design-system rule by rule (see
-	// TestNoLazyStylesheetCarriesTheDesignSystem), so kit releases grow it even
-	// when no screen joins the entry. A raise names the measured size and its
-	// cause in its commit; a screen's module in the entry is the failure to fix
-	// rather than raise for.
+	// the shell links: everything a reader downloads before the first screen can
+	// draw, about 2.51 seconds on a 1.5 Mbit/s link (the slow end of a phone
+	// tether; docs/reference/dashboard-design.md lists what rode it). Kit releases
+	// grow it even when no screen joins the entry
+	// (TestNoLazyStylesheetCarriesTheDesignSystem says why).
+	//
+	// HELD CLOSE TO THE MEASURE, unlike treeBudget: Spend's screen is 10 KiB and
+	// Inbox's 16, so a cap with room would let one join the entry unnoticed. That
+	// is the failure to fix rather than raise for; any other raise names the
+	// measured size and its cause in its commit.
 	initialBudget = 460 << 10
 	// lazyChunkBudget holds each chunk the page fetches later — a workspace,
 	// the org builder, a stylesheet a preload list names. A chunk is what a
@@ -1075,13 +1076,12 @@ const (
 	// a FIFTH face, which every text-bearing screen would fetch, does not fit.
 	fontBudget = 90_000
 	// treeBudget is the whole of static/dashboard, raw, which every binary and image
-	// carries, opened or not. It began at 3 MiB over a 2.3 MB baseline, so a doubled
-	// baseline is still refused; screens fetched only when opened (the rich editor,
-	// brand and folder screens, the assistant's panel, Gitlet) and kit releases account
-	// for its growth. The last measure was 7828.6 KiB, with Live › Meets, and
-	// docs/reference/dashboard-design.md lists what each raise carried. A raise
-	// names its size and cause there and in its commit.
-	treeBudget = 5<<20 + 2709<<10
+	// carries, opened or not. A round cap with room, never moved to the last
+	// measurement, which had every pull request that grew the tree rewrite it. Over
+	// the 30 days to 2026-12-21 it grew from 7175 to 7829 KiB, 22 KiB a day, so the
+	// cap holds about 110 days at that rate and still refuses a build that carries
+	// everything twice. CI's `dashboard build` job says what each change adds.
+	treeBudget = 10 << 20
 )
 
 // TestTheDashboardFitsItsBudget holds the built dashboard to the four numbers
@@ -1237,7 +1237,7 @@ func TestTheDesignReferenceQuotesTheBudgets(t *testing.T) {
 		{"The initial load:", quotedBudget(initialBudget, 1<<10, "KiB")},
 		{"Each chunk fetched later:", quotedBudget(lazyChunkBudget, 1<<10, "KiB")},
 		{"Every font face", quotedBudget(fontBudget, 1000, "KB")},
-		{"The whole of `static/dashboard`", quotedBudget(treeBudget, 1<<10, "KiB")},
+		{"The whole of `static/dashboard`", quotedBudget(treeBudget, 1<<20, "MiB")},
 	}
 	rows := budgetTable(t, string(raw))
 	if len(rows) != len(want) {
