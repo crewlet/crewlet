@@ -62,7 +62,8 @@ func acceptingOnly(t *testing.T, accept *atomic.Pointer[string]) (*httptest.Serv
 		if r.Header.Get("Authorization") != "Bearer "+*accept.Load() {
 			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = io.WriteString(w, `{"error":"invalid_token","echo":"`+r.Header.Get("Authorization")+`"}`)
+			_, _ = io.WriteString(w, `{"error":"invalid_token","echo":"`+r.Header.Get("Authorization")+
+				`","as_php":"`+strings.ReplaceAll(r.Header.Get("Authorization"), "/", `\/`)+`"}`)
 			return
 		}
 		h.ServeHTTP(w, r)
@@ -152,7 +153,10 @@ func TestAGrantWithNoTokenSendsNothingAndNeedsASignIn(t *testing.T) {
 }
 
 // THE TOKEN GOES TO THE CONFIGURED ORIGIN ALONE, as the configured headers do,
-// and an answer that echoes it is logged with it withheld.
+// and an answer that echoes it is logged with it withheld, as it is and as the
+// server's JSON encoder writes it.
+//
+// Mutation: withhold the token as it is alone.
 func TestATokenGoesToTheServersOriginAloneAndIsNeverLogged(t *testing.T) {
 	t.Parallel()
 	var got atomic.Pointer[http.Header]
@@ -190,7 +194,7 @@ func TestATokenGoesToTheServersOriginAloneAndIsNeverLogged(t *testing.T) {
 		return logged.Write(p)
 	}), nil))
 	spec = httpSpec("vendor", echo.URL)
-	spec.Bearer = &scriptedBearer{token: "at-echoed-0123456789"}
+	spec.Bearer = &scriptedBearer{token: "at-echoed/0123456789"}
 	if c, err := connect(t.Context(), spec, logger); err == nil {
 		_, _ = c.close(context.Background())
 		t.Fatal("a refused server connected")
@@ -200,7 +204,7 @@ func TestATokenGoesToTheServersOriginAloneAndIsNeverLogged(t *testing.T) {
 	if !strings.Contains(logged.String(), "http_error") {
 		t.Fatalf("the refusal was not logged: %s", logged.String())
 	}
-	if strings.Contains(logged.String(), "at-echoed-0123456789") {
+	if strings.Contains(logged.String(), "0123456789") {
 		t.Fatalf("the log carries the token the server echoed: %s", logged.String())
 	}
 }

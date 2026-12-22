@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptrace"
 	"net/netip"
@@ -245,25 +246,13 @@ func (w *walk) said(s string) string {
 const minWithheldValue = 8
 
 // withheld is s with every header and environment value spec carries
-// replaced: a server's error, or its process's last words, can repeat the
+// replaced ([redact.Withhold]): a server's error, or its process's last words, can repeat the
 // credential it was started with, and a test's report is read by people and
 // models the credential was never shown to.
 func withheld(s string, spec Spec) string {
-	values := make([]string, 0, len(spec.Headers)+len(spec.Env))
-	for _, v := range spec.Headers {
-		values = append(values, v)
-	}
-	for _, v := range spec.Env {
-		values = append(values, v)
-	}
-	// LONGEST FIRST, so a value containing another is withheld whole.
-	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
-	for _, v := range values {
-		if len(v) >= minWithheldValue {
-			s = strings.ReplaceAll(s, v, "[withheld]")
-		}
-	}
-	return s
+	values := slices.AppendSeq(slices.Collect(maps.Values(spec.Headers)), maps.Values(spec.Env))
+	values = slices.DeleteFunc(values, func(v string) bool { return len(v) < minWithheldValue })
+	return redact.Withhold(s, "[withheld]", values...)
 }
 
 func (w *walk) run(ctx context.Context, log *slog.Logger) {

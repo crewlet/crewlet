@@ -232,6 +232,12 @@ func TestATestsWordsCarryNoValue(t *testing.T) {
 		t.Errorf("failure = %q, want the credential withheld", report.Failure.Said)
 	}
 
+	// A server quotes it in a document of its own, escaped as its encoder does.
+	said := withheld(`answered {"sent":"key\/of\u0026the-server"}`, Spec{Headers: map[string]string{"X-Key": "key/of&the-server"}})
+	if said != `answered {"sent":"[withheld]"}` {
+		t.Errorf("a quoted answer reads %q", said)
+	}
+
 	address := "http://" + httpxtest.Refusing(t) + "/mcp?api_key=opaque-key-value-42"
 	report = Test(t.Context(), httpSpec("keyed", address), discardLogger())
 	for _, s := range report.Steps {

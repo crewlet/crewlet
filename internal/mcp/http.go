@@ -313,7 +313,7 @@ func (h *httpIdentity) RoundTrip(req *http.Request) (*http.Response, error) {
 		// engine renews it on its own, and no log is a place to keep one.
 		h.log.Error("http_error", "server", h.server, "status_code", resp.StatusCode,
 			"method", req.Method, "url", redact.URL(req.URL.String()),
-			"response_body", withholdToken(boundedBody(body), sent))
+			"response_body", redact.Withhold(boundedBody(body), "[withheld]", sent))
 	}
 	challenge := resp.Header.Get("WWW-Authenticate")
 	h.failed.Store(&answerFailure{status: resp.StatusCode, class: classOfStatus(resp.StatusCode,
@@ -419,15 +419,6 @@ func replay(ctx context.Context, req *http.Request) (*http.Request, bool) {
 	}
 	again.Body = body
 	return again, true
-}
-
-// withholdToken is text with every occurrence of token replaced, for a line
-// that quotes what a server answered a request that carried it.
-func withholdToken(text, token string) string {
-	if token == "" {
-		return text
-	}
-	return strings.ReplaceAll(text, token, "[withheld]")
 }
 
 // answerFailure is one answer a remote server gave that was not a success:
