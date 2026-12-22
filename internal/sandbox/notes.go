@@ -368,9 +368,9 @@ type HookServed struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
-// served is when h was served, and on whose clock.
-func (h HookServed) served() incarnation.Instant {
-	return incarnation.Instant{At: h.At, Clock: h.Clock}
+// served is when s was served, and on whose clock.
+func (s HookServed) served() incarnation.Instant {
+	return incarnation.Instant{At: s.At, Clock: s.Clock}
 }
 
 // MayHold reports whether the session of the serve's job may hold the note from
