@@ -102,6 +102,12 @@ func TestMain(m *testing.M) {
 	if path := os.Getenv(engine.ProbeStoreEnv); path != "" {
 		os.Exit(engine.RunStoreProbe(path))
 	}
+	// The memory limits a case asserts are the engine's own, and a shell's
+	// GOMEMLIMIT, an empty one too, has it set none. This process keeps the
+	// limit its runtime started with.
+	if err := os.Unsetenv("GOMEMLIMIT"); err != nil {
+		panic(err)
+	}
 	// A launch of a real runner writes the note helper into its box, which a
 	// test binary finds only where helperbuild names it.
 	os.Exit(helperbuild.WithHelpers(m.Run))

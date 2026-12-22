@@ -198,7 +198,23 @@
 //
 // Every connection, from [OpenNode], [DB.OpenReplicated] and [Pending], goes
 // through one helper (turso.go): a second path skipped the native-library
-// preparation and panicked.
+// preparation and panicked. The foreign files' and the capability probe's take
+// the same driver and connector (driverfile.go), and nothing outside this
+// package takes the driver at all (TestTheDriverIsReachedOneWay).
+//
+// # A connection is on the file it was opened for
+//
+// tursogo hands its library a path as a bare address, so a short one could be
+// read after Go had moved it: the connection opened on another file, answered
+// "no such table" for a whole estate, and stayed in the pool, first in line,
+// until the process ended. Two things hold here instead. No string the driver
+// is handed is short enough to be moved ([driverStringMin]). And every new
+// connection is asked which file it is on before any other statement
+// ([connector]), whatever the cause: one on another file is closed, said at
+// ERROR (`store_wrong_file`) and opened again, and a caller sees
+// [ErrWrongFile] only where three in a row were. The first of a handle is its
+// migration's, which would build a schema in the stray file and none in the
+// real one.
 //
 // What that buys is spent immediately and deliberately: semantic search's
 // distance arithmetic runs in the database (see internal/search), because
@@ -294,18 +310,18 @@ const (
 	pageCacheShare = 16
 )
 
-// defaultReaderConns is how many connections ORDINARY readers get when
-// [Options.MaxOpenConns] says nothing.
+// ReaderConns is how many connections ORDINARY readers get on a node of cores
+// (GOMAXPROCS) when [Options.MaxOpenConns] says nothing: its cores, at least
+// [MinReaderConns]. Exported for what sizes a node by the cores it states
+// (internal/nodebudget/nodeshape).
 //
-// max(MinReaderConns, GOMAXPROCS): a read is CPU-bound in this process, so a
+// A read is CPU-bound in this process, so a
 // connection without a core buys queue depth, not concurrency (readers never
 // block the writer under WAL; writers serialise on the file lock). The read
 // concurrency of BOTH files, READERS ONLY: the pool adds [identityReserve] and
 // one pinned writer per replicated log ([DB.OpenReplicated]). See
 // [Options.poolSize].
-func defaultReaderConns() int {
-	return max(MinReaderConns, runtime.GOMAXPROCS(0))
-}
+func ReaderConns(cores int) int { return max(MinReaderConns, cores) }
 
 // Options configures [OpenNode]. The zero value is valid.
 type Options struct {
@@ -324,7 +340,7 @@ type Options struct {
 
 	// MaxOpenConns is the ORDINARY READERS of the node's own file's pool and
 	// of its replicated estate's — never fewer than two there; 0 means
-	// [defaultReaderConns] for both.
+	// [ReaderConns] for both.
 	//
 	// What ordinary work may not occupy is ADDED to it, never taken out of
 	// it, configured or not: [identityReserve] on both files, and one
@@ -373,10 +389,10 @@ type Options struct {
 }
 
 // readers is how many connections ORDINARY work may draw: [Options.MaxOpenConns]
-// when it is set, [defaultReaderConns] when it is not.
+// when it is set, [ReaderConns] when it is not.
 func (o Options) readers() int {
 	if o.MaxOpenConns <= 0 {
-		return defaultReaderConns()
+		return ReaderConns(runtime.GOMAXPROCS(0))
 	}
 	return o.MaxOpenConns
 }
@@ -992,15 +1008,14 @@ func (d *DB) SQL() *sql.DB {
 func openPool(path string, busy time.Duration, cacheKiB int,
 	wrap func(driver.Driver) driver.Driver,
 ) (*sql.DB, *connector, error) {
-	// sql.Open is lazy — it validates the driver name and nothing else — so
-	// this costs no I/O and exists only to reach the registered driver
-	// value, which database/sql offers no other accessor for.
-	probeHandle, err := sql.Open(driverName, path)
+	path, err := absolute(path)
 	if err != nil {
-		return nil, nil, fmt.Errorf("store: driver %q: %w", driverName, err)
+		return nil, nil, err
 	}
-	drv := probeHandle.Driver()
-	_ = probeHandle.Close()
+	drv, err := registeredDriver()
+	if err != nil {
+		return nil, nil, err
+	}
 	// THE FULL-DISK MARK, THEN THE BEGIN MODE, so WrapDriver wraps both rather
 	// than the other way round — see [beginModeDriver] for why a fault
 	// injector installed underneath would silently stop injecting — and the
@@ -1013,7 +1028,7 @@ func openPool(path string, busy time.Duration, cacheKiB int,
 
 	conns := &connector{
 		drv:  drv,
-		dsn:  path,
+		path: path,
 		open: open,
 		session: []string{
 			// WAL, so a dashboard read never blocks the engine's write
@@ -1068,38 +1083,6 @@ func openPool(path string, busy time.Duration, cacheKiB int,
 	}
 	return sql.OpenDB(conns), conns, nil
 }
-
-// connector opens driver connections and applies session state to each one.
-type connector struct {
-	drv     driver.Driver
-	dsn     string
-	session []string
-
-	// open counts the connections made through this connector, by the pool
-	// and beside it. Nil for a foreign file's, whose pool no handle closes.
-	open *openConns
-}
-
-func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
-	conn, err := c.drv.Open(c.dsn)
-	if err != nil {
-		return nil, fmt.Errorf("store: connect %s: %w", c.dsn, err)
-	}
-	exec, ok := conn.(driver.ExecerContext)
-	if !ok {
-		_ = conn.Close()
-		return nil, fmt.Errorf("store: driver %T cannot execute session pragmas", c.drv)
-	}
-	for _, stmt := range c.session {
-		if _, err := exec.ExecContext(ctx, stmt, nil); err != nil {
-			_ = conn.Close()
-			return nil, fmt.Errorf("store: session %q: %w", stmt, err)
-		}
-	}
-	return conn, nil
-}
-
-func (c *connector) Driver() driver.Driver { return c.drv }
 
 // Tx runs fn inside a transaction, committing when it returns nil and rolling
 // back otherwise.

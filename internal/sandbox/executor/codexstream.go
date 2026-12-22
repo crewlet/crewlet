@@ -281,9 +281,7 @@ func (d *codexEvents) started(item *codexItem) {
 	}
 	d.seq++
 	d.calls.put(item.ID, d.seq)
-	for _, l := range activityline.Call(d.seq, codexToolName(item), codexSubject(item)) {
-		d.transcript.add(l)
-	}
+	d.transcript.call(d.seq, codexToolName(item), codexSubject(item), codexGiven(item))
 }
 
 // itemCompleted reads a finished item: an agent message's words, a tool's
@@ -311,15 +309,13 @@ func (d *codexEvents) itemCompleted(item *codexItem) {
 		if !known {
 			d.seq++
 			seq = d.seq
-			for _, l := range activityline.Call(seq, codexToolName(item), codexSubject(item)) {
-				d.transcript.add(l)
-			}
+			d.transcript.call(seq, codexToolName(item), codexSubject(item), codexGiven(item))
 		}
 		if why := codexItemFailure(item); why != "" {
-			d.transcript.add(activityline.Failed(seq, why, activityline.Took{}))
+			d.transcript.failed(seq, why, activityline.Took{})
 			return
 		}
-		d.transcript.add(activityline.OK(seq, activityline.Took{}))
+		d.transcript.ok(seq, activityline.Took{})
 	}
 }
 
@@ -362,19 +358,27 @@ func codexSubject(item *codexItem) string {
 	return compactInput(item.Arguments)
 }
 
-// codexItemFailure is the first line of why a finished tool item failed, ""
-// for one that did not.
+// codexGiven is the whole of what a tool item was given: its command, or a
+// server's arguments; nothing for a patch, of which the stream names the paths
+// and not what it changed in them.
+func codexGiven(item *codexItem) []byte {
+	if item.Type == "command_execution" {
+		return []byte(item.Command)
+	}
+	return item.Arguments
+}
+
+// codexItemFailure is why a finished tool item failed, "" for one that did not.
 func codexItemFailure(item *codexItem) string {
-	if item.Error != nil && item.Error.Message != "" {
+	switch {
+	case item.Error != nil && item.Error.Message != "":
 		return item.Error.Message
+	case item.ExitCode != nil && *item.ExitCode != 0:
+		return exitFailure(*item.ExitCode, item.Output)
+	case item.Status == "failed":
+		return firstNonBlank(item.Output, "failed")
 	}
-	if item.Status != "failed" {
-		return ""
-	}
-	if item.ExitCode != nil {
-		return firstNonBlank(item.Output, "exit "+strconv.Itoa(*item.ExitCode))
-	}
-	return "failed"
+	return ""
 }
 
 // keepAnswer holds text as the run's answer, within [codexEvents.bound].
@@ -789,7 +793,7 @@ func (d *codexEvents) Result() sandbox.Result {
 			"answer is read to)", humanSize(int64(d.answerDropped)), humanSize(int64(d.bound()))))
 	}
 	res.Success = d.completed && d.failure == "" && d.answer != "" && !d.roundCapped() && !d.helperLost && !d.holdLost
-	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	d.transcript.hand(&res)
 	if !res.Success {
 		res.Error = firstNonBlank(d.failure, d.lastError, "the harness produced no answer")
 		// A SERVER GONE WITH THE RUN'S WORK is the cause of what failed after

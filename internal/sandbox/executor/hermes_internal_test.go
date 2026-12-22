@@ -1470,7 +1470,7 @@ func TestAHermesNoteIsConfirmedOnlyByThisLaunchsReply(t *testing.T) {
 			{InboxID: "c", Digest: ItemDigest("THIRD")}, {InboxID: "d", Digest: ItemDigest("NEVER")}}, []string{"a", "b", "c"}},
 	} {
 		got, err := hermesNotesHeld(t.Context(), bytes.NewReader(hermesNoteRows(t, c.edit)), c.takes, c.from, nil)
-		if err != nil || !slices.Equal(got, c.want) {
+		if err != nil || !slices.Equal(inboxesOf(got), c.want) {
 			t.Errorf("%s: held %v (%v), want %v", c.name, got, err, c.want)
 		}
 	}
@@ -1638,7 +1638,7 @@ func TestAHermesNoteTheRecordLacksHoldsNoLaterOneBack(t *testing.T) {
 	takes := []ServedTake{{InboxID: "a", Digest: ItemDigest("A")}, {InboxID: "b", Digest: ItemDigest("B")},
 		{InboxID: "c", Digest: ItemDigest("C")}}
 	got, err := hermesNotesHeld(t.Context(), bytes.NewReader(hermesRecordOf(t, note(1, "A"), reply(2), note(3, "C"), reply(4))), takes, 0, nil)
-	if err != nil || !slices.Equal(got, []string{"a", "c"}) {
+	if err != nil || !slices.Equal(inboxesOf(got), []string{"a", "c"}) {
 		t.Errorf("held %v (%v), want a and c with b lost", got, err)
 	}
 }
@@ -1671,7 +1671,7 @@ func TestAHermesRowIsReadWholeBeforeItsNotesAreMatched(t *testing.T) {
 		{"both steered in one request", []ServedTake{x, y}, "fix\nthen push\nfix", []string{"x", "y"}},
 	} {
 		got, err := hermesNotesHeld(t.Context(), bytes.NewReader(hermesRecordOf(t, note(1, c.row), reply(2))), c.takes, 0, nil)
-		if err != nil || !slices.Equal(got, c.want) {
+		if err != nil || !slices.Equal(inboxesOf(got), c.want) {
 			t.Errorf("%s: held %v (%v), want %v", c.name, got, err, c.want)
 		}
 	}
@@ -1748,7 +1748,7 @@ func TestAHermesNoteARotationCopiesIsReadOnce(t *testing.T) {
 	summary := map[string]any{"id": 3, "message_uid": "s", "role": "user", "_compressed_summary": 1, "content": "summary"}
 	takes := []ServedTake{{InboxID: "a", Digest: ItemDigest("W")}, {InboxID: "b", Digest: ItemDigest("W")}}
 	record := hermesRecordOf(t, note(1, "n"), reply(2, "r"), summary, note(4, "n"), reply(5, "r"))
-	if got, err := hermesNotesHeld(t.Context(), bytes.NewReader(record), takes, 0, nil); err != nil || !slices.Equal(got, []string{"a"}) {
+	if got, err := hermesNotesHeld(t.Context(), bytes.NewReader(record), takes, 0, nil); err != nil || !slices.Equal(inboxesOf(got), []string{"a"}) {
 		t.Errorf("held %v (%v), want a alone: the child's row is a copy", got, err)
 	}
 }
@@ -1779,7 +1779,7 @@ func TestAHermesNoteSurvivesAnInPlaceCompactionOnlyAsAConversationRow(t *testing
 				r["content"] = hermesNoteOpen + hermesSteeredNote + hermesNoteClose
 			}
 		})
-		if got, err := hermesNotesHeld(t.Context(), bytes.NewReader(record), take, c.from, nil); err != nil || !slices.Equal(got, c.want) {
+		if got, err := hermesNotesHeld(t.Context(), bytes.NewReader(record), take, c.from, nil); err != nil || !slices.Equal(inboxesOf(got), c.want) {
 			t.Errorf("the note as rows %v from %d: held %v (%v), want %v", c.rows, c.from, got, err, c.want)
 		}
 	}
@@ -2025,7 +2025,7 @@ func TestAFailedHermesTurnSettlesNoNote(t *testing.T) {
 				r["finish_reason"] = "stop"
 			}
 		})
-		if got, err := hermesNotesHeld(t.Context(), bytes.NewReader(record), take, 0, nil); err != nil || !slices.Equal(got, want) {
+		if got, err := hermesNotesHeld(t.Context(), bytes.NewReader(record), take, 0, nil); err != nil || !slices.Equal(inboxesOf(got), want) {
 			t.Errorf("a reply finished %v: held %v (%v), want %v", finished, got, err, want)
 		}
 	}
@@ -2209,9 +2209,7 @@ func TestAHermesGateThatDoesNotAnswerHandsNoCheckout(t *testing.T) {
 	}
 	for name, body := range map[string]string{"hermes": "#!/bin/sh\nexec sleep 60\n",
 		"helper": "#!/bin/sh\necho '{\"roots\":[]}'\n"} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o700); err != nil {
-			t.Fatal(err)
-		}
+		writeHostProgram(t, filepath.Join(bin, name), []byte(body), 0o700)
 	}
 	script := "n=0.23.3 rr=" + shellword.Quote(state) + " rh=" + shellword.Quote(filepath.Join(bin, "helper")) + "\n" +
 		hermesGateCommand(paths, "", time.Second) + "\necho GATE-PASSED\n"

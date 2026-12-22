@@ -395,7 +395,7 @@ var coordinatorEntries = map[string][]entryDrive{
 		name: "the end a turn's frame decided, owed on its run's record",
 		call: func(t *testing.T, rig *coordRig) {
 			if _, err := rig.coordinator.OweEnd(t.Context(), "t1",
-				executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}); err != nil {
+				executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil {
 				t.Logf("OweEnd: %v", err)
 			}
 		},
@@ -1425,12 +1425,12 @@ func (s *refusingStore) AddMemoryAuthors(ctx context.Context, turnID string,
 	return s.inner.AddMemoryAuthors(ctx, turnID, authors)
 }
 
-func (s *refusingStore) RecordMemoryLeftOut(ctx context.Context, turnID, launch string,
-	left executorkeep.LeftOuts) (bool, error) {
-	if s.called("RecordMemoryLeftOut") {
+func (s *refusingStore) RecordMemoryTake(ctx context.Context, turnID, launch string,
+	came MemoryOutcome) (bool, error) {
+	if s.called("RecordMemoryTake") {
 		return false, errRefusedCall
 	}
-	return s.inner.RecordMemoryLeftOut(ctx, turnID, launch, left)
+	return s.inner.RecordMemoryTake(ctx, turnID, launch, came)
 }
 
 func (s *refusingStore) RecordBrowserHold(ctx context.Context, turnID string, hold BrowserHold) (bool, error) {
@@ -1634,6 +1634,27 @@ func (s *refusingStore) HandBackWakes(ctx context.Context, turnID, launch string
 	return s.inner.HandBackWakes(ctx, turnID, launch, ids)
 }
 
+func (s *refusingStore) KeepDropped(ctx context.Context, turnID string, c DroppedCopy) (bool, error) {
+	if s.called("KeepDropped") {
+		return false, errRefusedCall
+	}
+	return s.inner.KeepDropped(ctx, turnID, c)
+}
+
+func (s *refusingStore) TakeDropped(ctx context.Context, turnID string, wakes []string) ([]DroppedCopy, error) {
+	if s.called("TakeDropped") {
+		return nil, errRefusedCall
+	}
+	return s.inner.TakeDropped(ctx, turnID, wakes)
+}
+
+func (s *refusingStore) ForgetDropped(ctx context.Context, turnID, wake string) (DroppedCopy, bool, error) {
+	if s.called("ForgetDropped") {
+		return DroppedCopy{}, false, errRefusedCall
+	}
+	return s.inner.ForgetDropped(ctx, turnID, wake)
+}
+
 func (s *refusingStore) JoinMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error) {
 	if s.called("JoinMeet") {
 		return false, errRefusedCall
@@ -1779,12 +1800,12 @@ func (s *refusingStore) MarkHarnessEnd(ctx context.Context, turnID, launch strin
 }
 
 func (s *refusingStore) MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence,
-	carry ResumeCarry) (bool, error) {
+	carry ResumeCarry, steps *RoundSteps) (bool, error) {
 
 	if s.called("MarkResumeBegun") {
 		return false, errRefusedCall
 	}
-	return s.inner.MarkResumeBegun(ctx, turnID, launch, fence, carry)
+	return s.inner.MarkResumeBegun(ctx, turnID, launch, fence, carry, steps)
 }
 
 func (s *refusingStore) WatchNotes(ctx context.Context, turnID string) (<-chan NotesView, error) {
@@ -1844,11 +1865,13 @@ func (s *refusingStore) RetireSessions(ctx context.Context, turnID string, loss 
 	return s.inner.RetireSessions(ctx, turnID, loss, sessions)
 }
 
-func (s *refusingStore) OweEnd(ctx context.Context, turnID string, ending json.RawMessage) (PendingRun, bool, error) {
+func (s *refusingStore) OweEnd(ctx context.Context, turnID string, ending json.RawMessage,
+	facts EndFacts) (PendingRun, bool, error) {
+
 	if s.called("OweEnd") {
 		return PendingRun{}, false, errRefusedCall
 	}
-	return s.inner.OweEnd(ctx, turnID, ending)
+	return s.inner.OweEnd(ctx, turnID, ending, facts)
 }
 
 func (s *refusingStore) MarkBoxDone(ctx context.Context, turnID, ending string) (bool, error) {

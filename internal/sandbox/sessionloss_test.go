@@ -369,7 +369,7 @@ func TestATurnsConversationIsToldWhatItsRunsLost(t *testing.T) {
 				rig.launchKept(t, "t1")
 				ctx := t.Context()
 				if _, err := rig.coordinator.OweEnd(ctx, "t1",
-					executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}); err != nil {
+					executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil {
 					t.Fatalf("OweEnd: %v", err)
 				}
 				run := rig.get("t1")
@@ -406,7 +406,7 @@ func TestATurnsConversationIsToldWithinItsBudget(t *testing.T) {
 		rig.launchKept(t, "t1")
 		ctx := t.Context()
 		if _, err := rig.coordinator.OweEnd(ctx, "t1",
-			executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}); err != nil {
+			executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil {
 			t.Fatalf("OweEnd: %v", err)
 		}
 		run := rig.get("t1")

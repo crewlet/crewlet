@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -404,6 +406,24 @@ type RecordedEnding struct {
 	Reclaim bool `json:"reclaim,omitempty"`
 }
 
+// EndFacts is what the frame that ended a turn knows of its end, for the run's
+// ending, and the executor log does not keep ([PendingStore.OweEnd]).
+type EndFacts struct {
+	// Stop is who stopped the turn under its frame; nil where nobody did, or
+	// the stop is the run's own ([PendingRun.Stop]).
+	Stop *FrameStop
+
+	// Answered is the wakes, by id, whose owed answer the turn delivered. One
+	// left out counts as unanswered.
+	Answered []string
+}
+
+// FrameStop is who stopped a turn under its own frame, as their pause names them.
+type FrameStop struct {
+	By     string `json:"by"`
+	ByKind string `json:"by_kind,omitempty"`
+}
+
 // RunStop is who ENDED a run by pausing its seat with a stop
 // ([Coordinator.StopSeat]), and what the ending read of the run before it
 // reclaimed the box, recorded on the row ([PendingRun.Stop]).
@@ -720,6 +740,19 @@ type BridgeCall struct {
 	// every bridge call. Additive on the wire.
 	HeldID string `json:"held_id,omitempty"`
 
+	// WrittenAt is when the model wrote an Approved call: when the call it was
+	// made for was held ([HeldCall.HeldAt]), long before a person let it be made.
+	// Zero on every other call, written as it started ([BridgeCall.Written]).
+	// Additive on the wire.
+	WrittenAt time.Time `json:"written_at,omitzero"`
+
+	// Clock is the incarnation of the process whose clock read when the call was
+	// written ([BridgeCall.Written]): the one its bridge ran in, and an Approved
+	// call's the one that held it ([HeldCall.HeldClock]). Empty where not known,
+	// and on an entry in flight, whose bound names it ([BridgeCall.UntilClock]).
+	// Additive on the wire.
+	Clock string `json:"clock,omitempty"`
+
 	// Committed is the kinds of change the call committed to its turn
 	// (types.CommittedChange), which the run's collection settles the turn's
 	// outcome by. The bridge's to give on every call it records as the tool
@@ -900,6 +933,16 @@ func (c BridgeCall) Ends() bool { return EndsRun(c.Name) || c.Held }
 // an over-count no operation id reads, since no builtin is held and only a
 // builtin derives one.
 func (c BridgeCall) Withheld() bool { return c.Held || c.Approved }
+
+// Written is when the model wrote the call: an approved one's own instant
+// ([BridgeCall.WrittenAt]), else its start. Zero where neither is known, an
+// approved call's start among them, which says when a person let it be made.
+func (c BridgeCall) Written() incarnation.Instant {
+	if c.Approved {
+		return incarnation.Instant{At: c.WrittenAt, Clock: c.Clock}
+	}
+	return incarnation.Instant{At: c.StartedAt, Clock: cmp.Or(c.Clock, c.UntilClock)}
+}
 
 // MaxCodeHolds bounds [PendingRun.CodeHolds]: internal/agent/turnctx's
 // MaxHolds, so a turn's whole set always fits its row. This package imports
@@ -1106,6 +1149,11 @@ type PendingRun struct {
 	// crash between the clear and the delete (or a delete refused for a reply
 	// still owed) would decide the end again and answer its colleague twice.
 	EndRecorded bool `json:"end_recorded,omitempty"`
+
+	// FrameStop is who stopped the turn while its own frame ran, written with
+	// the end that frame owed ([EndFacts.Stop]). Never [PendingRun.Stop], a
+	// stop decided on the run, which the ending announces and reads back.
+	FrameStop *FrameStop `json:"frame_stop,omitempty"`
 
 	// BoxDone says the run's ending decided on its box, one it might keep for its
 	// conversation's next turn ([PendingStore.MarkBoxDone]): kept, its own record
@@ -1482,15 +1530,17 @@ type PendingRun struct {
 	// memory's provenance (harnessmemory.go): the authors of every
 	// fenced answer its bridge served and the senders that woke it, as an
 	// [executorkeep.AuthorLedger] counts them, and whether any is outside the
-	// company ([PendingStore.AddMemoryAuthors]). Its Turn is left empty: the
-	// row is the turn's. UNIONED across the turn's launches, as CodeHolds is:
+	// company ([PendingStore.AddMemoryAuthors]), and whether a job read the web
+	// ([PendingStore.RecordMemoryTake]). Its Turn is left empty: the row is the
+	// turn's. UNIONED across the turn's launches, as CodeHolds is:
 	// a later job's memory may hold what an earlier one read.
 	MemoryAuthors executorkeep.AuthorLedger `json:"memory_authors,omitzero"`
 
 	// MemoryLeftOut is what the newest take of the turn's harness memory left out,
-	// each file named by why ([PendingStore.RecordMemoryLeftOut]): past a
+	// each file named by why ([PendingStore.RecordMemoryTake]): past a
 	// bound, a path its launch delivered, a box whose record of its launch
-	// changed, or an apply no data node took. Nil where nothing was.
+	// changed, a directory nothing was taken of, or an apply no data node took.
+	// Nil where nothing was.
 	MemoryLeftOut *RunLeftOut `json:"memory_left_out,omitempty"`
 
 	// Repos are the run's grants on Gitlet: none at a fresh launch, one more with
@@ -1697,6 +1747,13 @@ type PendingRun struct {
 	// opens and ends ([PendingStore.RecordBrowserHold]). Cleared by a new
 	// round; read through [PendingRun.RoundBrowserHolds].
 	BrowserHolds *BrowserHolds `json:"browser_holds,omitempty"`
+
+	// RoundSteps is the steps of the round's collected jobs that failed or were
+	// made over and over, for the round's review, written as a job parks on a
+	// question or its turn resumes ([PendingStore.MarkAwaiting],
+	// [PendingStore.MarkResumeBegun]). Cleared by a new round; read through
+	// [PendingRun.StepsOfRound].
+	RoundSteps *RoundSteps `json:"round_steps,omitempty"`
 
 	// Meets is every meet between seats the run is in (internal/meet), oldest
 	// first, at most [MaxRunMeets]: written by the join that puts it in one,
@@ -2043,6 +2100,32 @@ func (l BridgeLog) LastSeq() int {
 	return last
 }
 
+// beforeLast is the instant just before the last n of the round's calls started,
+// by their places, those in flight included: what n calls of one conversation all
+// started after. Calls it does not count (a subagent's, one the session's record
+// does not show yet) only make it later. Zero where the log holds fewer, or lacks
+// one among them ([BridgeLog.Elided], a withdrawn call's place), and where two
+// processes' clocks dated them, whose first is not known.
+func (l BridgeLog) beforeLast(n int) incarnation.Instant {
+	calls := slices.DeleteFunc(slices.Concat(l.Calls, l.InFlight), func(c BridgeCall) bool { return c.Seq == 0 })
+	if n <= 0 || len(calls) < n {
+		return incarnation.Instant{}
+	}
+	slices.SortFunc(calls, func(a, b BridgeCall) int { return cmp.Compare(a.Seq, b.Seq) })
+	last := calls[len(calls)-n:]
+	first := last[0].Written()
+	for i, c := range last {
+		if c.StartedAt.IsZero() || c.Seq != last[0].Seq+i || !c.Written().SameClock(first) {
+			return incarnation.Instant{}
+		}
+		if first.After(c.Written()) {
+			first = c.Written()
+		}
+	}
+	first.At = first.At.Add(-time.Nanosecond)
+	return first
+}
+
 // Appends is how many calls the round's log has taken: listed plus counted
 // without listing ([BridgeLog.Elided]). One writer adds to either, a call at a
 // time ([BridgeLog.appendCall]), and a new round's log starts from none, taking
@@ -2273,7 +2356,8 @@ type PendingStore interface {
 	// recorded ([PendingRun.EndRecorded]) takes none. ON A ROW IN ANY STATE, its
 	// ending decided included: a loss's or stop's end is decided by that ending's
 	// own steps. A gone row takes nothing, no error.
-	OweEnd(ctx context.Context, turnID string, ending json.RawMessage) (PendingRun, bool, error)
+	// facts go in the same write and only with it, so they are this end's.
+	OweEnd(ctx context.Context, turnID string, ending json.RawMessage, facts EndFacts) (PendingRun, bool, error)
 
 	// ClearEnd removes the end a row owes once the executor log has taken it
 	// ([PendingRun.OwedEnd]), only where the row still owes exactly owed, so a
@@ -2521,7 +2605,8 @@ type PendingStore interface {
 	// "" WHERE THE JOB HAS NONE (unsealed launch, unlanded attach, a later job's set),
 	// never another job's set, which would scrub values the box was not handed: every
 	// capture is refused rather than keep a session scrubbed of less than its box was
-	// given. [ErrHandedIncomplete] where the set was marked as holding less than the box.
+	// given. [ErrHandedIncomplete] where the set was marked as holding less than the
+	// box, or does not decode; any other error is the store's.
 	Handed(ctx context.Context, run PendingRun) (string, error)
 
 	// AddHanded grows run's job's sealed set ([PendingStore.Handed]) by a token a refresh
@@ -2601,11 +2686,15 @@ type PendingStore interface {
 	// code hold: what the turn read is a fact whoever holds the seat.
 	AddMemoryAuthors(ctx context.Context, turnID string, authors []provenance.Author) (bool, error)
 
-	// RecordMemoryLeftOut puts what the take of launch's harness memory left
-	// out on the run's [PendingRun.MemoryLeftOut], in place of what an earlier
-	// take said: a take made again of the same box names the same files once.
-	// FALSE AND NO ERROR where the row is gone or runs another launch.
-	RecordMemoryLeftOut(ctx context.Context, turnID, launch string, left executorkeep.LeftOuts) (bool, error)
+	// RecordMemoryTake puts what came of a take of launch's harness memory on
+	// the run: what it left out on [PendingRun.MemoryLeftOut], in place of what
+	// an earlier take said (a take made again of the same box names the same
+	// files once), and that the job read the web on [PendingRun.MemoryAuthors],
+	// for the turn's later jobs. A taken one marks the job's memory taken in the
+	// same write ([LaunchRecord.MemoryTaken]), after which only a take that is
+	// itself taken is written. FALSE AND NO ERROR where the row is gone, runs
+	// another launch, refuses the take so, or already says it.
+	RecordMemoryTake(ctx context.Context, turnID, launch string, came MemoryOutcome) (bool, error)
 
 	// RecordBrowserHold puts a person's hold of a job's browser on the round's
 	// [PendingRun.BrowserHolds], through the read-decide-write every flip takes:
@@ -2899,6 +2988,26 @@ type PendingStore interface {
 	// its writer's own turn, though a step read it.
 	HandBackWakes(ctx context.Context, turnID, launch string, ids []string) ([]RunNote, error)
 
+	// KeepDropped keeps a copy of a delivery the seat's inbox is about to drop
+	// as joined to turnID's run, beside the record and for as long as it stands
+	// ([coord.RunDropped]), and reports whether it is kept: false, with no
+	// error, where the run has no record left to keep it or its ending took the
+	// copies already. One already kept for the wake stands. A copy the part has
+	// no room for is [ErrDroppedFull].
+	KeepDropped(ctx context.Context, turnID string, c DroppedCopy) (bool, error)
+
+	// TakeDropped takes the copies kept beside turnID's record for its ending to
+	// publish: in ONE WRITE it closes them to every later [KeepDropped] and
+	// [ForgetDropped], keeps those of wakes and removes the rest, and answers
+	// those kept, oldest first. Taken once: an ending repeated is answered the
+	// same copies, whatever wakes it names.
+	TakeDropped(ctx context.Context, turnID string, wakes []string) ([]DroppedCopy, error)
+
+	// ForgetDropped removes the copy kept for wake beside turnID's record, whose
+	// delivery was not dropped after all; none there is no error. One the run's
+	// ending TOOK first stays, answered with true: the ending publishes it.
+	ForgetDropped(ctx context.Context, turnID, wake string) (taken DroppedCopy, ok bool, err error)
+
 	// JoinMeet adds meet id to the run's [PendingRun.Meets], reporting
 	// whether this call wrote it: false where the run is in it already, has
 	// no row or is ending. Past [MaxRunMeets] it is [ErrRunMeetsFull], the
@@ -3073,8 +3182,11 @@ type PendingStore interface {
 	// whether this call recorded it. Only while the run is [StatusResumed] on that job,
 	// ending undecided, under a fence no newer lease outranks. FALSE IS NOT AN ERROR:
 	// moved on, already said, or gone. A carry that is not [ResumeCarry.Valid] is an
-	// error.
-	MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence, carry ResumeCarry) (bool, error)
+	// error. IN THE SAME WRITE it puts steps, the round's with the job's among them,
+	// on the row ([PendingRun.RoundSteps]), which a job carrying the round on keeps;
+	// nil leaves the row's.
+	MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence, carry ResumeCarry,
+		steps *RoundSteps) (bool, error)
 
 	// WatchNotes follows one run's notes: the record's state when the watch began
 	// ([NotesView.Found] false where it has none), then each state it reaches as
@@ -3190,6 +3302,11 @@ type Clarification struct {
 	// AskedAt is when the question was put, taken before it was announced
 	// ([PendingRun.AskedAt]). Required.
 	AskedAt time.Time
+
+	// Steps is the round's steps with the asking job's among them
+	// ([PendingRun.RoundSteps]), for the review of the round its answer carries
+	// on. Nil leaves the row's as they are.
+	Steps *RoundSteps
 }
 
 // RecordedAnswer is a person's reply, recorded on the run it answers before
@@ -4140,6 +4257,13 @@ type LaunchRecord struct {
 	// recorded; a launch that could not read the seat's memory records its
 	// setup listing alone, which a take applies nothing from.
 	MemoryLaunch string `json:"memory_launch,omitempty"`
+
+	// MemoryTaken marks a take of the job's harness memory made once the job was
+	// over and on the executor log, or with nothing to put there: no later read
+	// of the box takes it again, or says of it that it was not taken
+	// ([PendingStore.RecordMemoryTake]). NEVER CLEARED: the next launch's
+	// record replaces this one whole.
+	MemoryTaken bool `json:"memory_taken,omitempty"`
 
 	// HomeLeft is what the clear before this job's launch could not take out of
 	// its harness's home ([RunHandle.HomeLeft]): each valid pair once, so the

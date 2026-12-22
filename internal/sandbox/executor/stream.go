@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/runstep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -378,6 +380,148 @@ type transcriptLines struct {
 	skipped      int
 	skippedBytes int64
 	skippedBound int
+
+	// steps counts the calls the lines tell ([transcriptLines.call]), every one
+	// of them whatever the record's bound leaves out of the text.
+	steps runstep.Tally
+	// behind is the calls whose command's end is still to be told, by the id it
+	// will be told under ([transcriptLines.left], [transcriptLines.unfinished]).
+	behind peakMap[string, behindCall]
+}
+
+// behindCall is a call's number, and the tag of the result it has meanwhile, none
+// where its command was left running.
+type behindCall struct {
+	seq   int
+	shown activityline.Tag
+}
+
+// call adds the lines of the call numbered seq, of tool with subject, and counts
+// it among the run's steps, told from another call by input, the whole of what it
+// was given ([whatGiven]). A live reading, which counts requests alone, counts no
+// step.
+func (t *transcriptLines) call(seq int, tool, subject string, input []byte) {
+	given := activityline.Redact(subject)
+	for _, l := range activityline.Call(seq, tool, given) {
+		t.add(l)
+	}
+	if !t.live {
+		t.steps.Call(seq, tool, given, whatGiven(tool, input))
+	}
+}
+
+// given adds what the call numbered seq was given, for a harness that says so
+// only with the call's result: its lines, and the step it is one of.
+func (t *transcriptLines) given(seq int, tool, subject string, input []byte) {
+	given := activityline.Redact(subject)
+	for _, l := range activityline.Input(seq, given) {
+		t.add(l)
+	}
+	if !t.live {
+		t.steps.Call(seq, tool, given, whatGiven(tool, input))
+	}
+}
+
+// ok adds the result of the call numbered seq, which went well.
+func (t *transcriptLines) ok(seq int, took activityline.Took) {
+	t.add(activityline.OK(seq, took))
+	t.steps.OK(seq)
+}
+
+// failed adds the result of the call numbered seq, which failed, why whole.
+func (t *transcriptLines) failed(seq int, why string, took activityline.Took) {
+	said := activityline.Redact(why)
+	t.add(activityline.Failed(seq, said, took))
+	t.steps.Failed(seq, said)
+}
+
+// exited adds the result of the call numbered seq, a shell command that exited
+// code after printing printed: failed where code is not zero, WHATEVER ITS
+// HARNESS CALLS IT. Several file one as a call that completed, and a reader of
+// the run, its reviewer first, would take a red test run for a clean one. A
+// command that only answers no, as a search that finds nothing does, fails too:
+// which it was is the reader's to judge.
+func (t *transcriptLines) exited(seq, code int, printed string, took activityline.Took) {
+	if why := exitFailure(code, printed); why != "" {
+		t.failed(seq, why, took)
+		return
+	}
+	t.ok(seq, took)
+}
+
+// left notes that the call numbered seq returned with its command still
+// running, which its harness calls id. THE CALL HAS NO RESULT YET, whatever the
+// harness calls what it returned: that says the command started, and a reader
+// would take one that fails a minute later for one that worked. Its result is
+// written once the stream says how the command ended ([transcriptLines.ended]),
+// and never where the stream does not say.
+func (t *transcriptLines) left(seq int, id string) {
+	t.wait(id, behindCall{seq: seq})
+}
+
+// unfinished adds the result of the call numbered seq as its harness's stream
+// shows it, one that leaves out how the command ended: failed where why says so.
+// What its step tells waits for the run's record of id, which may contradict the
+// stream ([transcriptLines.ended]).
+func (t *transcriptLines) unfinished(seq int, id, why string) {
+	call := behindCall{seq: seq, shown: activityline.TagOK}
+	if why == "" {
+		t.add(activityline.OK(seq, activityline.Took{}))
+	} else {
+		call.shown = activityline.TagFailed
+		t.failed(seq, why, activityline.Took{})
+	}
+	t.wait(id, call)
+}
+
+func (t *transcriptLines) wait(id string, call behindCall) {
+	if id != "" && t.behind.len() < maxPendingCalls {
+		t.behind.put(id, call)
+	}
+}
+
+// ended adds the result of the call whose command id is, once: failed where why
+// says so, gone well where it is blank. One that has it already
+// ([transcriptLines.unfinished]) has its step told alone, and a second result
+// where the first said a failed command went well: A CALL'S LAST RESULT IS ITS
+// RESULT. A command no call waits for, or already told ended, has none.
+func (t *transcriptLines) ended(id, why string) {
+	switch call, ok := t.behind.take(id); {
+	case !ok:
+	case why == "" && call.shown == "":
+		t.ok(call.seq, activityline.Took{})
+	case why == "":
+		t.steps.OK(call.seq)
+	case call.shown == activityline.TagFailed:
+		t.steps.Retell(call.seq, activityline.Redact(why))
+	default:
+		t.failed(call.seq, why, activityline.Took{})
+	}
+}
+
+// cut forgets the command id, stopped before it could end by the model or with
+// its run: how it would have ended nobody knows, so its call has no result.
+func (t *transcriptLines) cut(id string) { t.behind.take(id) }
+
+// exitFailure is why a shell command that exited code failed, "" for one that
+// did not: the code and, on the same line, the first of what it printed, since
+// the code alone tells a reader of one line next to nothing.
+func exitFailure(code int, printed string) string {
+	if code == 0 {
+		return ""
+	}
+	why := runstep.ExitCode + strconv.Itoa(code)
+	if printed = strings.TrimSpace(printed); printed != "" {
+		why += ": " + printed
+	}
+	return why
+}
+
+// hand puts on res what the run's record keeps of the transcript, how much of
+// it was left out, and the steps its lines told.
+func (t *transcriptLines) hand(res *sandbox.Result) {
+	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = t.result()
+	res.Steps, res.StepsDropped = t.steps.Steps()
 }
 
 // add adds entry in its own words, trimmed. One with NO WORDS IS NONE: it

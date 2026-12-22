@@ -99,7 +99,7 @@ func TestClaudesMemoryIsWhereEveryMeasuredCaseSaidItWas(t *testing.T) {
 		if rest, ok := strings.CutPrefix(want, "~/"); ok {
 			want = path.Join(c.Home, rest)
 		}
-		if got := claudeAutoMemoryDir(c.facts()); got != want {
+		if got, _ := claudeAutoMemoryDir(c.facts()); got != want {
 			t.Errorf("%s (%s): placed at %s, Claude Code said %s", c.Case, c.Release, got, want)
 		}
 		for _, told := range c.Agent {
@@ -494,10 +494,8 @@ func TestALaunchReadsWhatItPlacesMemoryByAsTheHarnessStarts(t *testing.T) {
 	put(t, paths.Home, "managed.d/20-b.json", `{"b":2}`)
 	put(t, paths.Home, "repo/.git/HEAD", "ref: refs/heads/main\n")
 	put(t, paths.Home, "repo/sub/.claude/settings.json", `{"s":3}`)
-	put(t, paths.BinDir(), "fake-version", "#!/bin/sh\nprintf '9.8.7 (Fake)\\nsecond line\\n'\n")
-	if err := os.Chmod(filepath.Join(paths.BinDir(), "fake-version"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeHostProgram(t, filepath.Join(paths.BinDir(), "fake-version"),
+		[]byte("#!/bin/sh\nprintf '9.8.7 (Fake)\\nsecond line\\n'\n"), 0o700)
 	if err := os.Symlink("repo/sub", filepath.Join(paths.Home, "start")); err != nil { // the start, by a link
 		t.Fatal(err)
 	}

@@ -570,9 +570,7 @@ n=0; while [ ! -e ` + p.ClaudeAgentRecords() + ` ] && [ "$n" -lt 100 ]; do /bin/
 mkdir -p ` + filepath.Dir(transcript) + `; echo '{"type":"assistant","message":{"id":"msg_1"}}' > ` + transcript,
 		"sleep": `[ "$1" = ` + spawnedRecordsPoll + ` ] && exec /bin/sleep 5; exec /bin/sleep "$@"`,
 	} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil { //nolint:gosec // a stand-in the script runs
-			t.Fatal(err)
-		}
+		writeHostProgram(t, filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o700)
 	}
 	script := claudeScript(sandbox.RunRequest{Brief: "x"}, Session{ID: claudeThreadsSession}, p, "", sandbox.JobStopGrace)
 	cmd := exec.Command(sh, "-c", script) //nolint:gosec // the script under test

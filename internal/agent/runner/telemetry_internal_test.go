@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/panics"
+	"github.com/crewlet/crewlet/internal/programtest"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -199,12 +200,7 @@ func TestABoxThatCouldNotBeStartedIsNamedByItsClass(t *testing.T) {
 // read a sandbox class before the cancellation in ErrorKind, and this goes red.
 func TestALaunchThisNodeCancelledIsCanceled(t *testing.T) {
 	dir := t.TempDir()
-	// Under the fork lock, as internal/sandbox's own stand-ins are written: a
-	// fork while the file is open for writing makes its exec fail (ETXTBSY).
-	syscall.ForkLock.RLock()
-	err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\nexec sleep 60\n"), 0o700) //nolint:gosec // the case's own program, to be run
-	syscall.ForkLock.RUnlock()
-	if err != nil {
+	if err := programtest.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\nexec sleep 60\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -313,7 +309,7 @@ func TestATurnsMCPCallsAreCountedOncePerOutcome(t *testing.T) {
 	first := phaseRecord{Phase: phase.Execute, Result: toolloop.Result{Executions: execute}}
 	s.record(first, first.kept().calls)
 	bridged := agentRunResult("done", []BridgedCall{{
-		Call: ledger.Call{Name: "github_search"}, StartedAt: at.Add(time.Hour),
+		Call:     ledger.Call{Name: "github_search", StartedAt: at.Add(time.Hour)},
 		Duration: 70 * time.Millisecond, Origin: mcp.Origin("github"), Server: "github",
 		Source: mcp.Origin("github"),
 	}}, nil, RunRecord{}, at, at.Add(2*time.Hour))

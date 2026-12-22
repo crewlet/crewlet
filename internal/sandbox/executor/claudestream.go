@@ -8,6 +8,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -57,11 +58,16 @@ type claudeEventWire struct {
 	TaskID   json.RawMessage `json:"task_id"`
 	TaskType json.RawMessage `json:"task_type"`
 	// ToolUseID and Description are a `task_started` line's: the call that
-	// started the task, and its words for it.
+	// started the task, and its words for it. Summary is how a task ended, in
+	// words ([claudeTaskFailure]).
 	ToolUseID   json.RawMessage `json:"tool_use_id"`
 	Description json.RawMessage `json:"description"`
 	Status      json.RawMessage `json:"status"`
 	Patch       json.RawMessage `json:"patch"`
+	Summary     json.RawMessage `json:"summary"`
+	// ToolUseResult is what a user line's call returned, as Claude Code itself
+	// holds it ([claudeLeft]).
+	ToolUseResult json.RawMessage `json:"tool_use_result"`
 }
 
 // claudeMessageWire is one line's message, each key raw: its content (blocks,
@@ -550,10 +556,7 @@ func (d *claudeEvents) Line(line []byte) {
 			case "tool_use":
 				d.seq++
 				d.unsaid = d.unsaid || slices.Contains(claudeAskingTools, block.Name)
-				for _, l := range activityline.Call(d.seq, firstNonBlank(block.Name, "tool"),
-					claudeToolSubject(block)) {
-					d.transcript.add(l)
-				}
+				d.transcript.call(d.seq, firstNonBlank(block.Name, "tool"), claudeToolSubject(block), block.Input)
 				if block.ID != "" {
 					d.calls.put(block.ID, claudeCall{seq: d.seq, at: claudeStamp(ev.Timestamp),
 						command: claudeShellCommand(block), stops: claudeStops(block)})
@@ -574,10 +577,17 @@ func (d *claudeEvents) Line(line []byte) {
 			}
 			call, _ := d.calls.take(block.ToolUseID)
 			took := call.took(claudeStamp(ev.Timestamp))
-			if block.IsError {
-				d.transcript.add(activityline.Failed(call.seq, claudeResultText(block.Content), took))
-			} else {
-				d.transcript.add(activityline.OK(call.seq, took))
+			task := claudeLeft(call, ev.ToolUseResult)
+			switch {
+			case block.IsError:
+				d.transcript.failed(call.seq, claudeFailure(claudeResultText(block.Content)), took)
+			case task != "":
+				d.transcript.left(call.seq, task)
+				if call.over {
+					d.transcript.ended(task, call.why)
+				}
+			default:
+				d.transcript.ok(call.seq, took)
 			}
 			return nil
 		})
@@ -770,6 +780,7 @@ func (d *claudeEvents) task(ev claudeEventWire) {
 		}
 		status = looseString(patch.Status)
 	case "task_notification":
+		d.commandEnds(id, status, ev)
 	default:
 		return
 	}
@@ -791,9 +802,49 @@ func (d *claudeEvents) task(ev claudeEventWire) {
 	}
 }
 
+// commandEnds reads a `task_notification` as the end of a command a call left
+// running. ONE THAT FAILS AT ONCE IS TOLD ENDED BEFORE THE CALL THAT STARTED IT
+// RETURNS, so a call still in flight keeps it: its own result says whether the
+// command was left running, and answers for one that was not (measured on
+// 2.1.330, where every command past about two seconds is a task).
+func (d *claudeEvents) commandEnds(id, status string, ev claudeEventWire) {
+	why := ""
+	switch status {
+	case "completed":
+	case "failed":
+		why = claudeTaskFailure(looseString(ev.Summary))
+	default:
+		d.transcript.cut(id)
+		return
+	}
+	started := looseString(ev.ToolUseID)
+	if call, inFlight := d.calls.get(started); inFlight {
+		call.over, call.why = true, why
+		d.calls.put(started, call)
+		return
+	}
+	d.transcript.ended(id, why)
+}
+
+// claudeTaskFailure is why a command left running failed, of the words Claude
+// Code tells its end in, whose end is its code: `Background command "…" failed
+// with exit code 3`, `Monitor "…" script failed (exit 3)` (measured on 2.1.330).
+func claudeTaskFailure(summary string) string {
+	said := ""
+	if m := claudeTaskExit().FindStringSubmatch(summary); m != nil {
+		code, _ := strconv.Atoi(m[1])
+		said = exitFailure(code, "")
+	}
+	return firstNonBlank(said, summary, "failed")
+}
+
+var claudeTaskExit = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`exit (?:code )?(\d+)\)?$`)
+})
+
 func (d *claudeEvents) Result() sandbox.Result {
 	var r sandbox.Result
-	r.Transcript, r.TranscriptElidedLines, r.TranscriptElidedBytes = d.transcript.result()
+	d.transcript.hand(&r)
 	return r
 }
 
@@ -897,6 +948,26 @@ type claudeCall struct {
 	// command is a shell call's, which the task it starts names by the call, and
 	// stops the task a TaskStop call names.
 	command, stops string
+	// over is whether that task was told ended while the call was in flight, and
+	// why how it failed ([claudeEvents.commandEnds]).
+	over bool
+	why  string
+}
+
+// claudeLeft is the task a shell call's result says its command was left running
+// as, "" where the command ended with the call: `backgroundTaskId` of a Bash
+// call and `taskId` of a Monitor one (measured on 2.1.330). Read of a call with
+// a command alone, since other tools' results have a `taskId` that is no
+// command's.
+func claudeLeft(call claudeCall, result json.RawMessage) string {
+	var made struct {
+		Background json.RawMessage `json:"backgroundTaskId"`
+		Monitor    json.RawMessage `json:"taskId"`
+	}
+	if call.command == "" || !wireObject(result) || wireAlias(result, &made) != nil {
+		return ""
+	}
+	return firstNonBlank(looseString(made.Background), looseString(made.Monitor))
 }
 
 // claudeStops is the background task a call stops, "" for any other call.
@@ -959,6 +1030,31 @@ func claudeResultText(raw json.RawMessage) string {
 		return "", false
 	})
 }
+
+// claudeFailure is why a call failed, off its result's text: a command's is its
+// exit code on a line of its own, then what it printed.
+func claudeFailure(said string) string {
+	head, printed, _ := strings.Cut(said, "\n")
+	code, command := strings.CutPrefix(head, "Exit code ")
+	n, err := strconv.Atoi(code)
+	if !command || err != nil {
+		return withoutMiddle(said, claudeLeftOut)
+	}
+	m := claudeLeftOut.FindStringSubmatchIndex(printed)
+	if m != nil && printed[m[2]:m[3]] == strconv.Itoa(len(head)+1+claudeKeeps-claudeShows) {
+		printed = cutShort(printed[:m[0]])
+	}
+	return firstNonBlank(exitFailure(n, withoutMiddle(printed, claudeLeftOut)), said)
+}
+
+// claudeLeftOut is Claude Code's line for the middle of a failure longer than
+// claudeShows characters, of which it shows the first and the last 5,000. THE LAST
+// IT SHOWS OF A COMMAND'S MAY NOT BE THE LAST PRINTED, and no word says so: it keeps
+// an output's first claudeKeeps characters alone, so a result of all of those was
+// cut (measured on 2.1.330).
+var claudeLeftOut = regexp.MustCompile(`\n\n\.\.\. \[(\d+) characters truncated\] \.\.\.\n\n`)
+
+const claudeKeeps, claudeShows = 30_000, 10_000
 
 // claudeImagePlaceholder is what a tool result's image reads as in text.
 const claudeImagePlaceholder = "[an image]"

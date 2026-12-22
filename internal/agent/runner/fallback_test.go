@@ -38,8 +38,8 @@ func (b benched) Complete(context.Context, llm.Request) (*llm.Completion, error)
 
 // fallbacks returns every hand-off the phase published, in order.
 func (c *capture) fallbacks() []*types.ProviderFallback {
-	c.mu <- struct{}{}
-	defer func() { <-c.mu }()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	var out []*types.ProviderFallback
 	for _, ev := range c.events {
 		if got, ok := events.DataAs[*types.ProviderFallback](ev); ok {
@@ -209,8 +209,8 @@ func TestAChainThatDoesNotFallThroughPublishesNothing(t *testing.T) {
 
 // sizes returns every prompt measurement the phase published.
 func (c *capture) sizes() []*types.PromptSize {
-	c.mu <- struct{}{}
-	defer func() { <-c.mu }()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	var out []*types.PromptSize
 	for _, ev := range c.events {
 		if got, ok := events.DataAs[*types.PromptSize](ev); ok {

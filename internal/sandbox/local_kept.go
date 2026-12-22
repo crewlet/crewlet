@@ -130,7 +130,7 @@ func (l *Local) KeepBox(ctx context.Context, id string, secrets []string) (KeptF
 	}
 	removed, bytes, err := homecache.Scrub(layout.home(), secrets)
 	if err != nil {
-		return KeptFacts{}, err
+		return KeptFacts{}, errors.New(withoutValues(err.Error(), secrets))
 	}
 	return KeptFacts{SetupKey: string(key), ImageID: image, Bytes: bytes + layer, Removed: removed}, nil
 }

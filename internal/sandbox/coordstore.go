@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -47,6 +48,9 @@ type CoordStore struct {
 	// undecodable reports the records a listing skips; nil is the
 	// process's own ([undecodableRuns]).
 	undecodable *undecodableReport
+	// incarnation names this process's clock on what the store dates
+	// ([HookServed.Clock], [NoteRead.SeenClock]); "" names none.
+	incarnation string
 }
 
 // NewCoordStore wraps the fleet's run records, judging a held row on fleet.
@@ -75,6 +79,19 @@ func (s *CoordStore) RowReadCrossing() time.Duration { return s.runs.ValueReadCr
 func (s *CoordStore) WithClock(now func() time.Time) *CoordStore {
 	s.now = now
 	return s
+}
+
+// OnIncarnation names this process's clock by its incarnation, for a store that
+// serves notes or records them read: unnamed, no answer of a read's own round is
+// known to follow it (internal/engine's answeredSince).
+func (s *CoordStore) OnIncarnation(incarnation string) *CoordStore {
+	s.incarnation = incarnation
+	return s
+}
+
+// dated is at as this process's clock read it.
+func (s *CoordStore) dated(at time.Time) incarnation.Instant {
+	return incarnation.Instant{At: at, Clock: s.incarnation}
 }
 
 func (s *CoordStore) clock() time.Time {
@@ -165,7 +182,7 @@ func (s *CoordStore) BeginLaunch(ctx context.Context, run PendingRun, fence Fenc
 	// ([PendingRun.WroteKeys]).
 	created.WroteKeys = nil
 	created.Steer = RunSteer{Seat: bytes.Clone(run.Steer.Seat)}
-	openNotes(&created.Steer, run, run.LaunchID, now)
+	openNotes(&created.Steer, run, run.LaunchID, s.dated(now))
 	// A TRIGGER'S WORDS, HELD TO THEIR SHARE OF THE ROW ([MaxRunTitleBytes]):
 	// the run's two names, which nothing else bounds below the broker's
 	// payload. Here because identity fields are never rewritten: a relaunch
@@ -270,7 +287,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		switch {
 		case !run.Continues:
 			existing.Round, existing.AnsweredJob = run.LaunchID, ""
-			existing.RoundRefusals, existing.BrowserHolds = nil, nil
+			existing.RoundRefusals, existing.BrowserHolds, existing.RoundSteps = nil, nil, nil
 		case existing.asked():
 			existing.AnsweredJob = existing.LaunchID
 			// A REFUSAL THE ROUND CARRIES ON FROM is kept for the round's
@@ -384,7 +401,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		if !run.Continues {
 			existing.Steer.Tellings = nil
 		}
-		openNotes(&existing.Steer, run, run.LaunchID, s.clock())
+		openNotes(&existing.Steer, run, run.LaunchID, s.dated(s.clock()))
 		return true
 	})
 	switch {
@@ -662,24 +679,28 @@ func (s *CoordStore) AddMemoryAuthors(ctx context.Context, turnID string, author
 	return wrote, nil
 }
 
-// RecordMemoryLeftOut puts what a take of launch's harness memory left out on
-// the run. See the contract on [PendingStore].
-func (s *CoordStore) RecordMemoryLeftOut(ctx context.Context, turnID, launch string,
-	left executorkeep.LeftOuts) (bool, error) {
-	_, wrote, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
-		switch {
-		case run.LaunchID != launch:
+// RecordMemoryTake puts what came of a take of launch's harness memory on the
+// run. See the contract on [PendingStore].
+func (s *CoordStore) RecordMemoryTake(ctx context.Context, turnID, launch string, came MemoryOutcome) (bool, error) {
+	// A RUN WHOSE ENDING IS DECIDED TOO: a stop's and a loss's read are the
+	// ending's own, made after it is.
+	_, wrote, err := s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
+		if run.LaunchID != launch || (run.Launch.MemoryTaken && !came.Taken) {
 			return false
-		case left.Empty():
-			changed := run.MemoryLeftOut != nil
-			run.MemoryLeftOut = nil
-			return changed
 		}
-		run.MemoryLeftOut = NewRunLeftOut(left)
+		marks := (came.Taken && !run.Launch.MemoryTaken) || (came.Web && !run.MemoryAuthors.Web)
+		run.Launch.MemoryTaken = run.Launch.MemoryTaken || came.Taken
+		run.MemoryAuthors.Web = run.MemoryAuthors.Web || came.Web
+		if came.LeftOut.Empty() {
+			clears := run.MemoryLeftOut != nil
+			run.MemoryLeftOut = nil
+			return marks || clears
+		}
+		run.MemoryLeftOut = NewRunLeftOut(came.LeftOut)
 		return true
 	})
 	if err != nil {
-		return false, fmt.Errorf("sandbox: record what the memory take of run %s left out: %w", turnID, err)
+		return false, fmt.Errorf("sandbox: record what came of the memory take of run %s: %w", turnID, err)
 	}
 	return wrote, nil
 }
@@ -931,7 +952,9 @@ func (s *CoordStore) RetireSessions(ctx context.Context, turnID string, loss exe
 // THROUGH THE WRITE EVERY STATE TAKES ([CoordStore.mutateAny]): a loss's or
 // stop's end is decided by that ending's own steps, on a row whose ending is
 // decided.
-func (s *CoordStore) OweEnd(ctx context.Context, turnID string, ending json.RawMessage) (PendingRun, bool, error) {
+func (s *CoordStore) OweEnd(ctx context.Context, turnID string, ending json.RawMessage,
+	facts EndFacts) (PendingRun, bool, error) {
+
 	if len(bytes.TrimSpace(ending)) == 0 {
 		return PendingRun{}, false, fmt.Errorf("sandbox: run %s is owed an end with no ending", turnID)
 	}
@@ -943,7 +966,8 @@ func (s *CoordStore) OweEnd(ctx context.Context, turnID string, ending json.RawM
 		if len(run.OwedEnd) > 0 || run.EndRecorded {
 			return false
 		}
-		run.OwedEnd = bytes.Clone(ending)
+		run.OwedEnd, run.FrameStop = bytes.Clone(ending), facts.Stop
+		run.Steer.Notes = withAnsweredWakes(run.Steer.Notes, facts.Answered)
 		return true
 	})
 	if err != nil || won {
@@ -1190,6 +1214,7 @@ func (s *CoordStore) MarkAwaiting(ctx context.Context, turnID string, q Clarific
 		run.ParkedInputTokens, run.ParkedOutputTokens = q.InputTokens, q.OutputTokens
 		run.ParkedCacheReadTokens, run.ParkedCacheWriteTokens = q.CacheReadTokens, q.CacheWriteTokens
 		run.ParkedSpendGap = q.SpendGap
+		run.RoundSteps = cmp.Or(q.Steps, run.RoundSteps)
 		// THE PARK SETTLES THE JOB'S COMPLETION: a refusal the seat's holder owed
 		// is owed no more ([LaunchRecord.RefusalOwed]).
 		run.Launch.RefusalOwed, run.Launch.RefusalOwedSince = "", time.Time{}
@@ -1592,17 +1617,19 @@ func (s *CoordStore) RecordHeldResult(ctx context.Context, turnID, launch string
 
 // approvedCall is the call a person approved as its round's log keeps it
 // ([HeldCall.Call]): the held call's tool and id, stamped with its result's
-// instant, marked approved, with no arguments, digest or output (they ride the
-// row sealed, [BridgeCall.Withheld]); every other field held to a call's share
-// ([keptCall]). No place and no mark: the log gives both ([BridgeLog.withApproved]);
-// never late nor Abandoned (only the bridge marks that), and no harness
-// [BridgeCall.CallID] (the box's session holds the HELD call under its own id).
+// instant and the held call's own ([BridgeCall.WrittenAt]), marked approved, with
+// no arguments, digest or output (they ride the row sealed,
+// [BridgeCall.Withheld]); every other field held to a call's share ([keptCall]).
+// No place and no mark: the log gives both ([BridgeLog.withApproved]); never late
+// nor Abandoned (only the bridge marks that), and no harness [BridgeCall.CallID]
+// (the box's session holds the HELD call under its own id).
 // No [BridgeCall.OutputBytes]: a size beside no output reads as an output cut
 // to nothing. Nor a runner or wait bound ([keptCall]). Every field is one this
 // writer keeps or drops, never left to a caller (the engine's resume hands only
 // name, failure, answerer and refusal, internal/engine's heldCommit.Record).
 func approvedCall(made BridgeCall, held HeldCall) BridgeCall {
 	made.Name, made.Approved, made.At, made.HeldID = held.Tool, true, held.MadeAt, held.ID
+	made.WrittenAt, made.Clock = held.HeldAt, held.HeldClock
 	made.Args, made.Output, made.OutputBytes, made.Digest, made.ArgsUnparsed = "", "", 0, "", false
 	made.Held, made.Seq, made.Appended, made.Late, made.Abandoned, made.CallID = false, 0, 0, false, false, ""
 	return keptCall(made, MaxBridgeArgsBytes)
@@ -2256,7 +2283,9 @@ func (s *CoordStore) readHanded(ctx context.Context, turnID string) (handedSet, 
 	}
 	var held handedSet
 	if err := json.Unmarshal(record.Value, &held); err != nil {
-		return handedSet{}, fmt.Errorf("decode what run %s's box was handed: %w", turnID, err)
+		// NEVER THE STORE'S SILENCE, which a read is made again for: no later
+		// read decodes it either.
+		return handedSet{}, fmt.Errorf("%w: decode what run %s's box was handed: %w", ErrHandedIncomplete, turnID, err)
 	}
 	return held, nil
 }
@@ -3371,7 +3400,7 @@ func (s *CoordStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, 
 //
 // THROUGH THE LIVE WRITE ([CoordStore.mutate]): an ending run begins no turn.
 func (s *CoordStore) MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence,
-	carry ResumeCarry) (bool, error) {
+	carry ResumeCarry, steps *RoundSteps) (bool, error) {
 
 	if !carry.Valid() {
 		return false, fmt.Errorf("sandbox: %q is nothing a resumed turn does with its round; it is one of %s",
@@ -3383,6 +3412,7 @@ func (s *CoordStore) MarkResumeBegun(ctx context.Context, turnID, launch string,
 			return false
 		}
 		run.Launch.ResumeCarry = carry
+		run.RoundSteps = cmp.Or(steps, run.RoundSteps)
 		return true
 	})
 	return marked, err

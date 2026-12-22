@@ -1,7 +1,6 @@
 package executor
 
 import (
-	"runtime"
 	"strings"
 	"testing"
 
@@ -132,16 +131,16 @@ func TestTheScrubsLongestValueIsWithinItsBound(t *testing.T) {
 
 // A NODE'S LIVE READINGS REDACT AT ITS TURNS, AT MOST ITS CORES, AT LEAST
 // ONE: a read holding a set is CPU work, so a set past the cores is memory
-// and no throughput. Not parallel: it sets the process's GOMAXPROCS.
+// and no throughput.
 //
 // Mutation: drop the cores' cap, or the floor of one.
 func TestLiveReadingsRedactAtTheTurnsAtMostTheCores(t *testing.T) {
-	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(4))
+	t.Parallel()
 	for _, tc := range []struct {
 		turns, want int
 		by          string
 	}{{32, 4, "cores"}, {5, 4, "cores"}, {4, 4, "turns"}, {3, 3, "turns"}, {1, 1, "turns"}, {0, 1, "turns"}} {
-		if got, by := LiveAdvancesAtMost(tc.turns); got != tc.want || by != tc.by {
+		if got, by := LiveAdvancesAtMost(tc.turns, 4); got != tc.want || by != tc.by {
 			t.Errorf("%d turns on 4 cores redact %d reads at once, bounded by %s, want %d by %s",
 				tc.turns, got, by, tc.want, tc.by)
 		}

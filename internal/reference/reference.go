@@ -15,7 +15,9 @@
 // Adding a metric or an alarm then touches only Go. Whoever serves the page
 // whole replaces the paragraph with [Render]'s text for the same build: the docs
 // site's build runs that version's own image (`crewlet reference <page>`), and
-// the dashboard assistant's docs search calls [Expand] in process.
+// the dashboard assistant's docs search is handed [Expand] by the process that
+// wires it, since this package links what the figures are computed from: another
+// domain's writer among it, which nothing under internal/assistant may reach.
 //
 // # The marker is a contract with the docs site's build
 //
@@ -60,6 +62,7 @@ import (
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 
+	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
@@ -68,6 +71,7 @@ import (
 // its file's under docs/reference/, in lowercase letters and hyphens.
 var generators = map[string]func() string{
 	"alarms":  statelog.AlarmReference,
+	"memory":  nodeshape.MemoryReference,
 	"metrics": metrics.Reference,
 }
 

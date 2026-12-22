@@ -492,6 +492,36 @@ func TestAFirstTakeTellsTheRunsFilesByStatusChangeUnderEveryStat(t *testing.T) {
 	})
 }
 
+// A READ OF WHAT THE RUN CHANGED THAT DID NOT TIME EVERY FILE SAYS SO, beside
+// the files it did name: a box where one batch of them failed has not shown
+// that the run left the rest alone.
+//
+// Mutation, red: end the answer the same whether or not a batch failed.
+func TestAReadOfWhatTheRunChangedSaysWhereItMissedAFile(t *testing.T) {
+	t.Parallel()
+	const oneBatchOfTwo = `xargs() { command cat > /dev/null; printf './seen.md\0'; return 123; }` + "\n"
+	for _, tc := range []struct {
+		prelude string
+		timed   bool
+	}{{"", true}, {oneBatchOfTwo, false}} {
+		_, box, _ := memoryBox(t)
+		dir := t.TempDir()
+		put(t, dir, "seen.md", "s\n")
+		record := filepath.Join(t.TempDir(), "record")
+		put(t, filepath.Dir(record), "record", "{}")
+		long := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+		if err := os.Chtimes(record, long, long); err != nil {
+			t.Fatal(err)
+		}
+		pastSecond(t, dir, fileCtime(t, record))
+		put(t, dir, "seen.md", "again\n")
+		changed, timed, err := runChanged(t.Context(), box, tc.prelude+firstTakeCommand(record, dir))
+		if err != nil || timed != tc.timed || !slices.Equal(changed, []string{"./seen.md"}) {
+			t.Errorf("the read names %v, timed %v (%v), want ./seen.md, %v", changed, timed, err, tc.timed)
+		}
+	}
+}
+
 // A FIRST TAKE CHECKS THE PLACE IN THE BOX AS A LAUNCH DOES, CHANGING
 // NOTHING: a place the run's harness named that the launch never saw, through
 // or below a link (dangling too) or in a checkout, is left out, named why,
@@ -531,8 +561,8 @@ func TestAFirstTakeChecksThePlaceInTheBox(t *testing.T) {
 }
 
 // A FIRST TAKE READS ANY NUMBER OF THE RUN'S FILES: more notes at the place
-// than one shell argument of 128 KiB holds the names of are each carried, and
-// the take does not fail.
+// than one shell argument of 128 KiB holds the names of are each read, as many
+// carried as a set may hold and the rest named, and the take does not fail.
 //
 // Mutation, red: name every file in one command.
 func TestAFirstTakeReadsAnyNumberOfTheRunsFiles(t *testing.T) {
@@ -550,8 +580,16 @@ func TestAFirstTakeReadsAnyNumberOfTheRunsFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the take failed: %v", err)
 	}
-	if got := len(take.Changes); got != n {
-		t.Errorf("the take carried %d notes, want %d", got, n)
+	over := take.LeftOut.More
+	for _, f := range take.LeftOut.Files {
+		if f.Why != executorkeep.LeftOverSet {
+			t.Errorf("the take left %s out as %q, want it past the set's bound", f.Path, f.Why)
+		}
+		over++
+	}
+	if got := len(take.Changes); got != executorkeep.HarnessSetMaxFiles || got+over != n {
+		t.Errorf("the take carried %d notes and named %d over the set, want %d and the rest of %d", got, over,
+			executorkeep.HarnessSetMaxFiles, n)
 	}
 }
 
@@ -687,10 +725,8 @@ func TestStartReadsTheStatedPlaceBeforeItClearsTheStream(t *testing.T) {
 	t.Parallel()
 	r, box, _ := memoryBox(t)
 	paths := PathsFor(box)
-	put(t, paths.BinDir(), "claude", "#!/bin/sh\n[ \"$1\" != --version ] || echo '2.1.330 (Claude Code)'\n")
-	if err := os.Chmod(filepath.Join(paths.BinDir(), "claude"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeHostProgram(t, filepath.Join(paths.BinDir(), "claude"),
+		[]byte("#!/bin/sh\n[ \"$1\" != --version ] || echo '2.1.330 (Claude Code)'\n"), 0o700)
 	put(t, paths.Home, "notes/stray.bin", "the harness's\n")
 	saidAt(t, box, "~/notes/")
 	if _, err := r.Start(t.Context(), box, sandbox.RunRequest{Brief: "x",

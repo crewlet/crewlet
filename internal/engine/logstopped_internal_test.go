@@ -1,0 +1,304 @@
+package engine
+
+import (
+	"database/sql"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
+	"github.com/crewlet/crewlet/internal/worklet"
+)
+
+// A LOG THIS NODE STOPPED APPLYING RAISES `log_stopped`, NAMING IT, AND NOTHING
+// ELSE: at once, while the lag its frozen rows run up and the reads refused over
+// them are that alarm's to say. The record is a purge from a build one ahead,
+// which its applier may not defer.
+//
+// AND ITS REPAIR RAISES NOTHING EITHER: the reads refused meanwhile stay in the
+// recorder's window for a day after the stop ends.
+//
+// Mutation: leave the halt out of the report's inputs and nothing is raised;
+// count the stopped log in the lag, or its refusals, and a second alarm is; judge
+// the refusals by the log's state when they are read, and the reanchor raises one.
+func TestAStoppedLogRaisesOneAlarmNamingIt(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	e := bootDirectoryNode(t, nil)
+	r := quietRetention(t, e)
+	name := worklet.Domain{}.Name()
+	running := r.state.Domain(name)
+	if rep := r.Report(ctx); alarmed(rep, statelog.KindLogStopped) {
+		t.Fatalf("a node applying every log raised log_stopped: %+v", rep.Alarms)
+	}
+
+	subject := worklet.TaskSubject("t-purged-by-a-newer-build")
+	payload, err := worklet.MutationRecord{
+		RecordEnvelope: worklet.RecordEnvelope{
+			V: worklet.RecordVersion + 1, OpID: "op-purge", Subject: subject, Op: worklet.OpPurge,
+			Gen: running.runner.Committed().Generation, CreatedAt: time.Now().UTC(), Writer: "node-b",
+			Scope: worklet.ScopeSet{Subject: true, Container: "ENG"},
+		},
+		Mutation: []byte(`{}`), Actor: "ana", ActorKind: worklet.AuthorHuman,
+	}.Encode()
+	if err != nil {
+		t.Fatalf("encode the purge: %v", err)
+	}
+	signer, err := r.state.signerFor(running.domain)
+	if err != nil {
+		t.Fatalf("signer: %v", err)
+	}
+	r.state.applyMu.Lock()
+	loop := r.state.applying[name]
+	r.state.applyMu.Unlock()
+	address := running.domain.Stream().SubjectPrefix + "." +
+		statelog.Subject{Kind: string(subject.Kind), ID: subject.ID}.String()
+	if _, _, err := running.log.Append(ctx, address, "op-purge", nil, signer.Seal(payload)); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	select {
+	case <-loop.done:
+	case <-time.After(30 * time.Second): //fixedwait:liveness
+		t.Fatal("the applier never stopped at a purge from a newer build")
+	}
+
+	// THE STATE THE OTHER TWO ALARMS JUDGE: the heartbeat found the record owed,
+	// a minute passes, and reads of the log are refused as stalled.
+	r.state.publishPositions(ctx)
+	later := time.Now().Add(statelog.StallGrace + statelog.AlarmInterval)
+	if lag := running.lagAt(later); lag <= statelog.StallGrace {
+		t.Fatalf("the stopped log reads %s behind, so nothing here holds apply_lag back", lag)
+	}
+	r.now = func() time.Time { return later }
+	var refusal *statelog.Refused
+	if _, err := running.reader.Read(ctx, statelog.Query{Level: statelog.ReadLinearizable},
+		func(*sql.Tx) error { return nil }); !errors.As(err, &refusal) || refusal.Code != statelog.RefuseStalled {
+		t.Fatalf("a read of the stopped log = %v, want it refused %s", err, statelog.RefuseStalled)
+	}
+
+	rep := r.Report(ctx)
+	var stopped []statelog.AlarmDomain
+	for _, a := range rep.Alarms {
+		switch a.Kind {
+		case statelog.KindLogStopped:
+			stopped = append(stopped, a.Domains...)
+		case statelog.KindApplyLag, statelog.KindReadRefusals:
+			t.Errorf("one stop raised %s beside log_stopped: %s", a.Kind, a.Detail)
+		}
+	}
+	if len(stopped) != 1 || len(stopped[0].Domains) != 1 || stopped[0].Domains[0] != name {
+		t.Fatalf("log_stopped stands on %+v, want the %s log alone", stopped, name)
+	}
+	// THE STOP ENDS, as a reanchor ends it, with the refused read still counted.
+	at := running.runner.Committed()
+	at.Generation++
+	if err := running.runner.Reanchored(at, running.runner.StreamCreatedAt(), time.Time{}); err != nil {
+		t.Fatalf("Reanchored: %v", err)
+	}
+	if rep := r.Report(ctx); alarmed(rep, statelog.KindLogStopped) || alarmed(rep, statelog.KindReadRefusals) {
+		t.Errorf("once the stop ended the node raises %+v, want neither the stop nor the reads it refused", rep.Alarms)
+	}
+	// A REFUSAL NO ALARM NAMED IS STILL SAID, whatever the log did meanwhile.
+	e.metrics.Add(metrics.StatelogReadRefusals, 1, metrics.Attrs{"domain": name,
+		"level": string(statelog.ReadLinearizable), "code": string(statelog.RefuseWrongStream), "alarm": "none"})
+	if !alarmed(r.Report(ctx), statelog.KindReadRefusals) {
+		t.Error("a read refused with no alarm naming why raised no read_refusals")
+	}
+}
+
+// THE FIRST EVALUATION OF A BOOT JUDGES THE LOG AS IT IS, not as the heartbeat
+// found it: that sample came before the first batch committed, so it divides the
+// backlog by a rate nobody had measured. The request path keeps the sample until
+// the next heartbeat, and so does the gauge.
+//
+// Mutation: judge the alarm by the sample, and a busy node's restart raises
+// `apply_lag` over a log it drained seconds before.
+func TestApplyLagReadsTheBacklogItself(t *testing.T) {
+	t.Parallel()
+	e := bootDirectoryNode(t, nil)
+	r := quietRetention(t, e)
+	running := r.state.Domain(worklet.Domain{}.Name())
+	waitUntil(t, 20*time.Second, "the log to drain", func() bool {
+		h, err := r.state.observe(t.Context(), running)
+		return err == nil && h.Lag != nil && *h.Lag == 0
+	})
+	// NO HEARTBEAT TAKES ANOTHER SAMPLE while this one is judged.
+	r.state.publishing.Lock()
+	defer r.state.publishing.Unlock()
+	running.lagNanos.Store(int64(lagDurationOf(300, 100, 0)))
+	if lag := running.Lag(); lag <= statelog.StallGrace {
+		t.Fatalf("the sample reads %s behind, so nothing here is held", lag)
+	}
+	if rep := r.Report(t.Context()); alarmed(rep, statelog.KindApplyLag) {
+		t.Errorf("a drained log raised apply_lag by a sample taken before it drained: %+v", rep.Alarms)
+	}
+}
+
+// A LOG THAT IS STUCK WITHOUT HAVING STOPPED IS SAID BY THE REPORT, whatever its
+// backlog reads: the row's own health and the alarm are one reading.
+//
+// Mutation: leave the lag out of the report, or its frozen time, and nothing is.
+func TestTheReportRaisesApplyLagOverAStuckLog(t *testing.T) {
+	t.Parallel()
+	e := bootDirectoryNode(t, nil)
+	r := quietRetention(t, e)
+	running := r.state.Domain(worklet.Domain{}.Name())
+	// NO HEARTBEAT LOOKS AGAIN while the last look is judged.
+	r.state.publishing.Lock()
+	defer r.state.publishing.Unlock()
+	running.progress.mu.Lock()
+	running.progress.movedAt, running.progress.behind = time.Now().Add(-2*statelog.StallGrace), true
+	running.progress.mu.Unlock()
+	rep := r.Report(t.Context())
+	if !alarmed(rep, statelog.KindApplyLag) || alarmed(rep, statelog.KindLogStopped) {
+		t.Errorf("a log stuck for %s raised %+v, want apply_lag and no log_stopped",
+			2*statelog.StallGrace, rep.Alarms)
+	}
+	// ITS CHECKPOINT STANDS STILL FOR AS LONG AS A PEER'S SNAPSHOT TAKES once that
+	// peer re-anchored it, and neither alarm asks anybody to look at the applier.
+	if !running.runner.ObserveFleetGeneration(running.runner.Committed().Generation + 1) {
+		t.Fatal("a peer's reanchor past these rows established nothing")
+	}
+	if rep = r.Report(t.Context()); alarmed(rep, statelog.KindApplyLag) || alarmed(rep, statelog.KindLogStopped) {
+		t.Errorf("a log waiting for a peer's snapshot raised %+v", rep.Alarms)
+	}
+}
+
+// LOGS ARE RE-ANCHORED ONE BY ONE after a restore, while the asks of a node left
+// behind on the first grow minutes apart. The next log waits for its first ask as
+// long, which is no fault of its applier; and a log that ENDS AT THE CHECKPOINT owes
+// nothing by its sequence, so only `log_stopped` can say that its asks fail.
+//
+// Mutation: judge a log by its lag until an ask is answered and the first half
+// fails; leave a failed ask untold and the second does.
+func TestALogAPeerReanchoredIsJudgedByItsAsksAlone(t *testing.T) {
+	t.Parallel()
+	e := bootDirectoryNode(t, nil)
+	r := quietRetention(t, e)
+	first, second := r.state.Domain(worklet.Domain{}.Name()), r.state.Domain(doclet.Domain{}.Name())
+	for _, running := range []*runningLog{first, second} {
+		waitUntil(t, 20*time.Second, "the log to drain", func() bool {
+			h, err := r.state.observe(t.Context(), running)
+			return err == nil && h.Lag != nil && *h.Lag == 0
+		})
+	}
+	// NO HEARTBEAT JUDGES THE VERDICTS, which no register row stands behind.
+	r.state.publishing.Lock()
+	defer r.state.publishing.Unlock()
+	pass := func(running *runningLog) {
+		t.Helper()
+		if !running.runner.ObserveFleetGeneration(running.runner.Committed().Generation + 1) {
+			t.Fatal("a peer's reanchor past these rows established nothing")
+		}
+	}
+	pass(first)
+	first.runner.SnapshotAsked(statelog.StopNoDonor)
+	pass(second)
+	second.progress.mu.Lock()
+	second.progress.movedAt, second.progress.behind = time.Now().Add(-2*statelog.StallGrace), true
+	second.progress.mu.Unlock()
+	stopped := func() []string {
+		t.Helper()
+		rep := r.Report(t.Context())
+		if alarmed(rep, statelog.KindApplyLag) {
+			t.Errorf("a log a peer re-anchored raised apply_lag: %+v", rep.Alarms)
+		}
+		var logs []string
+		for _, a := range rep.Alarms {
+			if a.Kind == statelog.KindLogStopped {
+				for _, d := range a.Domains {
+					logs = append(logs, d.Domains...)
+				}
+			}
+		}
+		return logs
+	}
+	if logs := stopped(); !slices.Equal(logs, []string{first.domain.Name()}) {
+		t.Errorf("log_stopped names %v, want the log that was asked for alone", logs)
+	}
+	second.progress.mu.Lock()
+	second.progress.behind = false
+	second.progress.mu.Unlock()
+	second.runner.SnapshotUnasked()
+	second.runner.SnapshotUnasked()
+	r.now = func() time.Time { return time.Now().Add(2 * statelog.StallGrace) }
+	if logs := stopped(); !slices.Contains(logs, second.domain.Name()) {
+		t.Errorf("log_stopped names %v once the asks for a drained log fail, want that log too", logs)
+	}
+}
+
+// THE LAG GAUGE SAYS WHAT A REQUEST IS JUDGED BY, the frozen time included: over
+// the backlog alone, a stuck log would read a fraction of a second behind.
+//
+// Mutation: publish the backlog's term alone and the gauge reads zero.
+func TestTheLagGaugeCarriesTheFrozenTime(t *testing.T) {
+	t.Parallel()
+	rec, err := metrics.New()
+	if err != nil {
+		t.Fatalf("recorder: %v", err)
+	}
+	stuck := &runningLog{domain: worklet.Domain{}}
+	frozen := 2 * statelog.StallGrace
+	stuck.progress.observe(time.Now().Add(-frozen), seen(100, false), true)
+	s := &stateLog{logs: newLogSet([]*runningLog{stuck}), metrics: rec}
+	s.lagGauge(worklet.Domain{}.Name(), stuck)
+	for _, snapshot := range rec.Read() {
+		if snapshot.Name == metrics.StatelogApplyLagSeconds {
+			if got := snapshot.Value; got < frozen.Seconds() {
+				t.Errorf("the gauge reads %vs, want at least the %s the log has been stuck", got, frozen)
+			}
+			return
+		}
+	}
+	t.Error("no lag was published")
+}
+
+// `apply_lag` JUDGES BY THE RULE A REQUEST IS REFUSED ON, so a log whose applier
+// is stuck without having stopped is raised after the grace, however small its
+// backlog reads at the last rate it drained at, or unread altogether. A log
+// frozen with nothing to apply is a quiet company's, and never is.
+//
+// Mutation: judge the backlog over the drain rate alone, and the stuck log
+// raises nothing; drop the gate on owed work, and the idle one is raised.
+func TestApplyLagJudgesAStuckLogAsTheRequestPathDoes(t *testing.T) {
+	t.Parallel()
+	const drain = 20
+	backlog, none := uint64(5), uint64(0)
+	at := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		lag   *uint64
+		owes  bool
+		after time.Duration
+		fires bool
+	}{
+		{"stuck past the grace", &backlog, true, statelog.StallGrace + time.Second, true},
+		{"stuck past it, its log unread", nil, true, statelog.StallGrace + time.Second, true},
+		{"stuck inside it", &backlog, true, statelog.StallGrace - time.Second, false},
+		{"nothing to apply for a day", &none, false, 24 * time.Hour, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			judged := &runningLog{domain: worklet.Domain{}}
+			judged.progress.observe(at, seen(100, false), tc.owes)
+			if tc.lag != nil {
+				judged.lagNanos.Store(int64(lagDurationOf(*tc.lag, 0, drain)))
+			}
+			now := at.Add(tc.after)
+			lag := applyLagOf(statelog.Health{Lag: tc.lag}, drain, judged.progress.frozenFor(now))
+			if want := judged.lagAt(now); lag != want {
+				t.Errorf("the alarm judges %s behind and a request %s", lag, want)
+			}
+			fired := false
+			for _, a := range statelog.Evaluate(statelog.Reading{ApplyLag: lag}) {
+				fired = fired || a.Kind == statelog.KindApplyLag
+			}
+			if fired != tc.fires {
+				t.Errorf("apply_lag fired = %v at %s behind, want %v", fired, lag, tc.fires)
+			}
+		})
+	}
+}

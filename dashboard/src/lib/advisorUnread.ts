@@ -38,6 +38,8 @@ const UNREAD_WORDS: Readonly<Record<string, string>> = {
     "The agents' waits on their models' usage limits couldn't be read, so capacity lost to a limit may be missing.",
   assistant_answers:
     "Ask Crewlet's answers couldn't be read, so a vendor page it keeps naming without a link may be missing.",
+  step_marks:
+    "What the turns' reviews marked couldn't be read, so a step that keeps going wrong may be missing.",
   growth_signals:
     "What the nodes met at the growth vendors couldn't be read, so a clock off from a vendor's, or a vendor API a node was told is retiring, may be missing.",
   oauth_grants:
@@ -66,6 +68,7 @@ const UNREAD_NAMES: Readonly<Record<string, string>> = {
   staffing: "the agents' busy and stopped time",
   capacity: "the agents' waits on their models' usage limits",
   assistant_answers: "Ask Crewlet's answers",
+  step_marks: "what the turns' reviews marked",
   growth_signals: "what the nodes met at the growth vendors",
   oauth_grants: "the company's OAuth sign-ins",
 };

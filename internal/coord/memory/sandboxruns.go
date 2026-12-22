@@ -53,10 +53,13 @@ func (f *Fleet) SandboxRunStandings(context.Context) ([]coord.StoodRun, error) {
 
 // CreateSandboxRun writes a new record stating standing, ignoring a turn id
 // that already exists.
-func (f *Fleet) CreateSandboxRun(_ context.Context, turnID string, value []byte,
+func (f *Fleet) CreateSandboxRun(ctx context.Context, turnID string, value []byte,
 	standing *coord.RunStanding) (bool, error) {
 	if turnID == "" {
 		return false, errors.New("coord/memory: a sandbox run needs a turn id")
+	}
+	if err := unavailable(ctx); err != nil {
+		return false, fmt.Errorf("create the sandbox run %s: %w", turnID, err)
 	}
 	if err := coord.HoldValue("the sandbox run "+turnID, len(value), coord.MaxValueBytes); err != nil {
 		return false, err
@@ -80,8 +83,8 @@ func (f *Fleet) CreateSandboxRun(_ context.Context, turnID string, value []byte,
 // itself, which the contract allows, cannot deadlock.
 //
 // NO PATIENCE: each lost race is another writer's write, so the loop ends when
-// the writers do. A ctx ending between attempts is answered as the KV backend
-// does, the store unavailable for this write.
+// the writers do. A ctx that has ended, before the first attempt or between two,
+// is answered as the KV backend does, the store unavailable for this write.
 func (f *Fleet) MutateSandboxRun(ctx context.Context, turnID string,
 	decide func(coord.Record) (coord.SandboxRunChange, error)) (coord.Record, bool, error) {
 
@@ -91,12 +94,9 @@ func (f *Fleet) MutateSandboxRun(ctx context.Context, turnID string,
 	if decide == nil {
 		return coord.Record{}, false, errors.New("coord/memory: a change to a sandbox run needs a decision")
 	}
-	for attempt := 0; ; attempt++ {
-		if attempt > 0 {
-			if err := ctx.Err(); err != nil {
-				return coord.Record{}, false, fmt.Errorf("%w: change the sandbox run %s: %w",
-					coord.ErrUnavailable, turnID, err)
-			}
+	for {
+		if err := unavailable(ctx); err != nil {
+			return coord.Record{}, false, fmt.Errorf("change the sandbox run %s: %w", turnID, err)
 		}
 		f.mu.Lock()
 		read, ok := f.runs[turnID]
@@ -295,12 +295,9 @@ func (f *Fleet) MutateSandboxRunPart(ctx context.Context, turnID string, part co
 		return coord.Record{}, false, errors.New("coord/memory: a change to a sandbox run's part needs a decision")
 	}
 	key := runPartKey{turnID, part}
-	for attempt := 0; ; attempt++ {
-		if attempt > 0 {
-			if err := ctx.Err(); err != nil {
-				return coord.Record{}, false, fmt.Errorf("%w: change the sandbox run %s's %s: %w",
-					coord.ErrUnavailable, turnID, part, err)
-			}
+	for {
+		if err := unavailable(ctx); err != nil {
+			return coord.Record{}, false, fmt.Errorf("change the sandbox run %s's %s: %w", turnID, part, err)
 		}
 		f.mu.Lock()
 		read, found := f.runParts[key]

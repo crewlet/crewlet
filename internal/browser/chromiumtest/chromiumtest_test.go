@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/procgroup"
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
+	"github.com/crewlet/crewlet/internal/programtest"
 )
 
 // stub is an executable that answers --version as a Chrome for Testing build
@@ -31,7 +32,7 @@ func stub(t *testing.T, version string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "chrome")
 	script := fmt.Sprintf("#!/bin/sh\necho 'Google Chrome for Testing %s '\n", version)
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+	if err := programtest.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -46,7 +47,7 @@ func executable(t *testing.T, body string) string {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "chrome")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+	if err := programtest.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return path

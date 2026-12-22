@@ -75,11 +75,12 @@ func TestALookRefusedIsMadeAgainAndAServerGoneIsLost(t *testing.T) {
 	}
 	defer a.close()
 	src := newHoldSource()
+	_, _, changed, _ := src.now()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go watchCodex(ctx, a, "run", 3, src, quickPacing)
-	changedWithin(t, src)
-	r, _, err := src.now()
+	changedWithin(t, changed)
+	r, _, changed, err := src.now()
 	if want := (&holdReport{Work: []heldWork{{ID: "call_1", Kind: "shell", Name: "make watch"}}, Said: 3}); err != nil ||
 		!reflect.DeepEqual(r, want) {
 		t.Fatalf("after two refused looks it says %+v (%v), want %+v", r, err, want)
@@ -87,24 +88,23 @@ func TestALookRefusedIsMadeAgainAndAServerGoneIsLost(t *testing.T) {
 	for _, c := range app.conns.all() {
 		_ = c.Close()
 	}
-	for {
-		changedWithin(t, src)
-		if _, _, err = src.now(); err != nil {
-			break
-		}
+	for err == nil {
+		changedWithin(t, changed)
+		_, _, changed, err = src.now()
 	}
 	if !errors.Is(err, errHoldSourceGone) {
 		t.Errorf("with the server gone its source ends with %v, want errHoldSourceGone", err)
 	}
 }
 
-// changedWithin waits for src to change, failing the case where a minute
-// passes without: the watch runs over a real socket, outside any bubble, and a
-// watch that never says the server went would hang to the suite's timeout.
-func changedWithin(t *testing.T, src *holdSource) {
+// changedWithin waits for a source's change to close changed, failing the case
+// where a minute passes without: the watch runs over a real socket, outside any
+// bubble, and one that never says the server went would hang to the suite's
+// timeout.
+func changedWithin(t *testing.T, changed <-chan struct{}) {
 	t.Helper()
 	select {
-	case <-src.changed:
+	case <-changed:
 	case <-time.After(time.Minute): //fixedwait:liveness
 		t.Fatal("the watch said nothing within a minute")
 	}

@@ -93,16 +93,21 @@ func toldOf(r *routerRig, ev *events.Event) string {
 	return r.e.waitsTold.told["swe\x00"+ev.ID.String()]
 }
 
-// THE INTAKE'S DECISIONS ARE CLOSED, EACH NAMED IN ITS PROMPT AND COUNTED APART.
+// THE INTAKE'S DECISIONS ARE CLOSED, EACH NAMED IN BOTH ITS PROMPTS AND COUNTED
+// APART, and each but `now` declines a meet's call for a reason the record knows.
 //
-// Mutation: add a decision the prompt does not describe, or count two under one
-// rule, and this goes red.
+// Mutation: add a decision a prompt does not describe, count two under one rule,
+// or join a meet on a decision to stay out, and this goes red.
 func TestTheIntakesDecisionsAreClosedAndItsPromptNamesEach(t *testing.T) {
 	t.Parallel()
 	rules := map[routeRule]bool{ruleIntakeFailed: true, ruleIntakeDue: true, ruleIntakeSpent: true}
 	for _, d := range intakeDecisions {
-		if !d.Valid() || !strings.Contains(prompts.IntakeSystem, "- "+string(d)+":") {
-			t.Errorf("the intake's prompt does not describe %q", d)
+		if named := "- " + string(d) + ":"; !d.Valid() || !strings.Contains(prompts.IntakeSystem, named) ||
+			!strings.Contains(prompts.MeetIntakeSystem, named) {
+			t.Errorf("one of the intake's prompts does not describe %q", d)
+		}
+		if why := d.declines(); (d == intakeNow) != (why == "") || why != "" && !why.Valid() {
+			t.Errorf("a called seat that decides %q is declined for %q", d, why)
 		}
 		if rule := d.rule(); !rule.Valid() || rules[rule] {
 			t.Errorf("decision %q is counted as %q, not a rule of its own", d, rule)
@@ -452,7 +457,7 @@ func TestAnIntakeIsToldWhoWroteTheWorkAndWhatIsLeftOfEachBudget(t *testing.T) {
 			Sender: who, Body: "please look", Addressed: true,
 			Writer: &types.NotificationWriter{Kind: iam.ActorHuman, Seat: who}}, events.TraceContext{})
 	}
-	in := r.e.intakeOf(ctx, company, "swe", []*events.Event{from("boss"), from("ceo"),
+	in := r.e.workIntake(ctx, company, "swe", []*events.Event{from("boss"), from("ceo"),
 		events.New(types.TaskAssigned{Description: "post the standup", Schedule: "standup"}, events.TraceContext{})}, runs, 3)
 	if len(in.New) != 3 || in.New[0].Message == nil || in.New[1].Message == nil {
 		t.Fatalf("the intake was handed %+v, want two messages and a task", in.New)
@@ -479,14 +484,14 @@ func TestAnIntakeIsToldWhoWroteTheWorkAndWhatIsLeftOfEachBudget(t *testing.T) {
 	for i := range burst {
 		burst[i] = from("ceo")
 	}
-	if in := r.e.intakeOf(ctx, company, "swe", burst, runs, 3); len(in.New) != maxIntakeWork || in.Earlier != 3 {
+	if in := r.e.workIntake(ctx, company, "swe", burst, runs, 3); len(in.New) != maxIntakeWork || in.Earlier != 3 {
 		t.Errorf("a burst is shown as %d messages with %d before them, want the newest %d and 3", len(in.New),
 			in.Earlier, maxIntakeWork)
 	}
 
 	_, company.catalogue = artifactBoxManager(t)
 	r.e.epoch.current.Store(&Company{Org: &org.Organization{Name: "Acme"}})
-	if in := r.e.intakeOf(ctx, company, "swe", burst[:1], runs, 3); len(in.Budgets) != 2 {
+	if in := r.e.workIntake(ctx, company, "swe", burst[:1], runs, 3); len(in.Budgets) != 2 {
 		t.Errorf("a seat a revision removed as it was asked is told of the budgets %+v, want those it had", in.Budgets)
 	}
 }
@@ -576,17 +581,16 @@ func TestASeatIsAskedABoundedNumberOfTimesBesideTheSameRuns(t *testing.T) {
 	}
 }
 
-// WHAT A SEAT DECIDED IS FORGOTTEN AS THE MAIL IS GONE, AS A RUN TAKES IT AND AS
-// THE SEAT IS LET GO, so a message that comes back to another node is weighed
-// anew and none that is dealt with keeps a conversation's next message back; and a
-// waiting message is held behind an older one of its writer's alone, never behind
-// a newer, or the two would hold each other. One let start waits no more, though
-// its turn may yet be refused: it holds nothing back, and is not weighed again.
+// WHAT A SEAT DECIDED IS FORGOTTEN AS THE MAIL IS GONE AND AS THE SEAT IS LET GO,
+// so mail back at another node is weighed anew, and none dealt with keeps its
+// conversation's next message back. Waiting mail is held behind an older one of its
+// writer's alone, or two would hold each other. Mail let start, or taken by a run,
+// holds nothing back: the first is not weighed again, and the second, once handed
+// back, waits again at once, past no run it was not first weighed beside.
 //
-// Mutation: keep a message that is gone or that a run took, or hold the next one
-// behind one let start, and the conversation's next one is regrouped with it; keep
-// a released seat's, and its mail is not weighed anew; hold a message behind any
-// other of its conversation, and the older is never asked about.
+// Mutation: keep mail that is gone or a released seat's, hold the next message
+// behind one let start or taken or behind any other of its conversation, or let it
+// past one handed back.
 func TestWhatASeatDecidedIsForgottenAsItsMailIsGone(t *testing.T) {
 	t.Parallel()
 	var m intakeMemo
@@ -626,6 +630,26 @@ func TestWhatASeatDecidedIsForgottenAsItsMailIsGone(t *testing.T) {
 	}
 	if step := m.next("swe", []string{"w3"}, "chat:C1", working); step != intakeDue {
 		t.Errorf("a message let start that came back met step %d, want started unasked", step)
+	}
+	m.wait("swe", []string{"w4"}, "chat:C1", working)
+	m.take("swe", []string{"w4"}, "run-1")
+	if step := m.next("swe", []string{"w5"}, "chat:C1", working); step != intakeAsk {
+		t.Errorf("behind a message a run took the next one met step %d, want asked", step)
+	}
+	m.handBack("swe", []string{"w4"})
+	if step := m.next("swe", []string{"w5"}, "chat:C1", working); step != intakeUnchanged {
+		t.Errorf("behind a message its run just handed back the next one met step %d, want waiting behind it", step)
+	}
+	m.take("swe", []string{"w4"}, "run-1")
+	if step := m.next("swe", []string{"w4"}, "chat:C1", working); step != intakeAsk {
+		t.Errorf("back beside the run it was weighed beside it met step %d, want asked again", step)
+	}
+	if step := m.next("swe", []string{"w5"}, "chat:C1", working); step != intakeUnchanged {
+		t.Errorf("behind a message a run gave up unsaid the next one met step %d, want waiting behind it", step)
+	}
+	m.take("swe", []string{"w4"}, "run-1")
+	if step := m.next("swe", []string{"w4"}, "chat:C1", []string{"run-2"}); step != intakeDue {
+		t.Errorf("back past the run it was weighed beside it met step %d, want started unasked", step)
 	}
 	m.forgetSeat("swe")
 	if step := m.next("swe", []string{"w3"}, "chat:C1", working); step != intakeAsk {

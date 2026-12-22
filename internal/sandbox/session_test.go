@@ -958,7 +958,7 @@ func TestARecordIsAskedAgainUnderOneOperationAndByTheTurnsEnd(t *testing.T) {
 		writes.answer(nil)
 		ctx := t.Context()
 		if owed, err := rig.coordinator.OweEnd(ctx, "t1", executorkeep.Ending{
-			Outcome: executorkeep.OutcomeCompleted}); err != nil || !owed {
+			Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil || !owed {
 			t.Fatalf("OweEnd = %v, %v", owed, err)
 		}
 		if _, err := rig.coordinator.publishEnd(ctx, rig.get("t1")); err != nil {
@@ -1023,7 +1023,7 @@ func TestARefusedUploadIsRecordedAsRefusedAndRidesTheEnd(t *testing.T) {
 		}
 		ctx := t.Context()
 		if _, err := rig.coordinator.OweEnd(ctx, "t1", executorkeep.Ending{
-			Outcome: executorkeep.OutcomeCompleted}); err != nil {
+			Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil {
 			t.Fatalf("OweEnd: %v", err)
 		}
 		if _, err := rig.coordinator.publishEnd(ctx, rig.get("t1")); err != nil {
@@ -1265,7 +1265,7 @@ func TestAnEndNamesWhatItsAskOfAnUnresolvedCaptureSettled(t *testing.T) {
 		writes.answer(nil)
 		ctx := t.Context()
 		if owed, err := rig.coordinator.OweEnd(ctx, "t1", executorkeep.Ending{
-			Outcome: executorkeep.OutcomeCompleted}); err != nil || !owed {
+			Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil || !owed {
 			t.Fatalf("OweEnd = %v, %v", owed, err)
 		}
 		owing := rig.get("t1")
@@ -1463,10 +1463,12 @@ func TestARowOwingItsTurnsEndIsKeptUntilTheEndIsRecorded(t *testing.T) {
 	ctx := t.Context()
 	rig.launch("t1")
 	first, second := []byte(`{"outcome":"completed"}`), []byte(`{"outcome":"failed"}`)
-	if owing, wrote, err := rig.pending.OweEnd(ctx, "t1", first); err != nil || !wrote || string(owing.OwedEnd) != string(first) {
+	if owing, wrote, err := rig.pending.OweEnd(ctx, "t1", first, EndFacts{}); err != nil || !wrote ||
+		string(owing.OwedEnd) != string(first) {
 		t.Fatalf("OweEnd = %s, %v, %v", owing.OwedEnd, wrote, err)
 	}
-	if owing, wrote, err := rig.pending.OweEnd(ctx, "t1", second); err != nil || wrote || string(owing.OwedEnd) != string(first) {
+	if owing, wrote, err := rig.pending.OweEnd(ctx, "t1", second, EndFacts{}); err != nil || wrote ||
+		string(owing.OwedEnd) != string(first) {
 		t.Fatalf("a second end was taken (%s, %v, %v), want the first kept", owing.OwedEnd, wrote, err)
 	}
 	decided, ok, err := rig.pending.DecideEnding(ctx, "t1", Decision{License: License{WhileIn: Active,
@@ -1485,7 +1487,7 @@ func TestARowOwingItsTurnsEndIsKeptUntilTheEndIsRecorded(t *testing.T) {
 	}
 	// RECORDED, AND STILL DECIDED ONCE: an end offered after the turn's was
 	// recorded and cleared takes nothing, and the record says it is recorded.
-	if owing, wrote, err := rig.pending.OweEnd(ctx, "t1", second); err != nil || wrote ||
+	if owing, wrote, err := rig.pending.OweEnd(ctx, "t1", second, EndFacts{}); err != nil || wrote ||
 		len(owing.OwedEnd) != 0 || !owing.EndRecorded {
 		t.Fatalf("an end offered after the turn's was recorded = %s (recorded %v), %v, %v",
 			owing.OwedEnd, owing.EndRecorded, wrote, err)

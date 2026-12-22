@@ -202,6 +202,35 @@ type Adoption struct {
 //   - a join that INSTALLED an artefact is an adoption ([ErrAdoptionUnrecorded]).
 var ErrNoOffer = errors.New("statelog: no usable snapshot was offered")
 
+// NoOffer is [ErrNoOffer] with what the donors answered, for a caller that has to
+// tell a snapshot still on its way from one that is not coming.
+type NoOffer struct {
+	// Unready is every donor that answered with no artefact, or with one from a
+	// generation the log has left. Whether its next one is usable turns on
+	// where its rows stand, which only the register says.
+	Unready []string
+
+	// Busy is whether a donor had a usable artefact and could not send it now.
+	Busy bool
+
+	// Unfit is whether a usable artefact was fetched and did not survive the
+	// transfer or its inspection.
+	Unfit bool
+
+	// refusals is each donor's own reason.
+	refusals []error
+}
+
+func (n *NoOffer) Error() string {
+	if len(n.refusals) == 0 {
+		return ErrNoOffer.Error() + ": nobody answered"
+	}
+	return ErrNoOffer.Error() + ": " + errors.Join(n.refusals...).Error()
+}
+
+// Unwrap is [ErrNoOffer] and every refusal.
+func (n *NoOffer) Unwrap() []error { return append([]error{ErrNoOffer}, n.refusals...) }
+
 // ErrAdoptionUnrecorded reports a join that installed and opened an artefact
 // and could not advance this node's adoption row past the install.
 //
@@ -295,7 +324,7 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 			return named, listErr
 		}
 	}
-	offers, err := collectOffers(ctx, a.deps.Conn, req, OfferWindow, expect)
+	offers, declined, err := collectOffers(ctx, a.deps.Conn, req, OfferWindow, expect)
 	if err != nil {
 		return Adoption{}, err
 	}
@@ -307,10 +336,16 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 	if err != nil {
 		return Adoption{}, fmt.Errorf("statelog: read this binary's schema: %w", err)
 	}
-	var refusals []error
+	none := &NoOffer{Unready: declined}
+	for _, donor := range declined {
+		none.refusals = append(none.refusals, fmt.Errorf("%s: it holds no snapshot", donor))
+	}
 	for _, offer := range offers {
 		if err := offer.Usable(req, a.deps.Domains, known); err != nil {
-			refusals = append(refusals, fmt.Errorf("%s: %w", offer.Manifest.NodeID, err))
+			none.refusals = append(none.refusals, fmt.Errorf("%s: %w", offer.Manifest.NodeID, err))
+			if offer.before(req) {
+				none.Unready = append(none.Unready, offer.Donor)
+			}
 			// LOGGED as well as joined: the engine's no-offer branch
 			// does not say what it turned down. This step-2 refusal is
 			// what a rolling upgrade reaches (a donor running fewer
@@ -354,16 +389,18 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 				"every other offer would meet it too: %w", ErrJoinerFault,
 				offer.Manifest.NodeID, err)
 		}
-		refusals = append(refusals, fmt.Errorf("%s: %w", offer.Manifest.NodeID, err))
+		none.refusals = append(none.refusals, fmt.Errorf("%s: %w", offer.Manifest.NodeID, err))
+		if errors.Is(err, errDonorBusy) {
+			none.Busy = true
+		} else {
+			none.Unfit = true
+		}
 		a.log.WarnContext(ctx, "statelog_adoption_refused",
 			"node", a.deps.NodeID, "donor", offer.Manifest.NodeID, "error", err.Error(),
 			"stage", "transfer",
 			"detail", "the artefact was fetched or inspected and did not survive it")
 	}
-	if len(refusals) == 0 {
-		return Adoption{}, fmt.Errorf("%w: nobody answered", ErrNoOffer)
-	}
-	return Adoption{}, fmt.Errorf("%w: %w", ErrNoOffer, errors.Join(refusals...))
+	return Adoption{}, none
 }
 
 // adopt runs steps 1 and 3 through 10 for one offer, recording each phase

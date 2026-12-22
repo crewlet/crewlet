@@ -34,8 +34,10 @@ type grokEvent struct {
 	StopReason string          `json:"stopReason"`
 	SessionID  string          `json:"sessionId"`
 	Message    string          `json:"message"`
-	// TaskID is a [grokShellMark] line's, whose Status says how its shell ended.
-	TaskID string `json:"task_id"`
+	// TaskID and ExitCode are a [grokShellMark] line's, whose Status says how its
+	// command ended.
+	TaskID   string          `json:"task_id"`
+	ExitCode json.RawMessage `json:"exit_code"`
 	// Agent is a [grokAgentMark] line's, whose Status says how it ended.
 	Agent      string `json:"agent"`
 	ModelUsage map[string]struct {
@@ -272,9 +274,7 @@ func (d *grokEvents) Line(line []byte) {
 	case "tool_call_update":
 		d.updated(e)
 	case grokShellMark:
-		if e.Status != nil && *e.Status == "aborted" && d.shellRuns(e.TaskID) {
-			d.shellStopped(e.TaskID, "")
-		}
+		d.commandEnded(e)
 	case grokAgentMark:
 		if e.Status != nil {
 			d.agentEnds.put(e.Agent, *e.Status)
@@ -515,30 +515,66 @@ func (d *grokEvents) started(e grokEvent) {
 		ToolName  string          `json:"tool_name"`
 		ToolInput json.RawMessage `json:"tool_input"`
 	}
-	subject := compactInput(e.RawInput)
+	subject, given := compactInput(e.RawInput), e.RawInput
 	if tool == "use_tool" && json.Unmarshal(e.RawInput, &input) == nil && input.ToolName != "" {
-		tool, subject = input.ToolName, compactInput(input.ToolInput)
+		tool, subject, given = input.ToolName, compactInput(input.ToolInput), input.ToolInput
 	} else if s := kimiSubject(e.RawInput); s != "" {
 		subject = s
 	}
 	if d.calls.len() < maxPendingCalls {
 		d.calls.put(e.ToolCallID, museCall{seq: d.seq, tool: tool})
 	}
-	for _, l := range activityline.Call(d.seq, tool, subject) {
-		d.transcript.add(l)
-	}
+	d.transcript.call(d.seq, tool, subject, given)
 }
 
-// shell notes the background shell a call's update says it started.
-func (d *grokEvents) shell(e grokEvent) {
+// shell notes the command a call's update says it left running in the
+// background, and is its task, "" where it left none.
+func (d *grokEvents) shell(e grokEvent) string {
 	var out struct {
 		Type    string `json:"type"`
 		TaskID  string `json:"task_id"`
 		Command string `json:"command"`
 	}
-	if json.Unmarshal(e.RawOutput, &out) == nil && out.Type == "BackgroundTaskStarted" {
-		d.shellStarted(out.TaskID, out.Command)
+	if json.Unmarshal(e.RawOutput, &out) != nil || out.Type != "BackgroundTaskStarted" {
+		return ""
 	}
+	d.shellStarted(out.TaskID, out.Command)
+	return out.TaskID
+}
+
+// commandEnded reads a [grokShellMark] line: how a command left running ended,
+// where its file says.
+func (d *grokEvents) commandEnded(e grokEvent) {
+	if e.Status == nil {
+		return
+	}
+	d.flush()
+	switch *e.Status {
+	case "succeeded":
+		d.transcript.ended(e.TaskID, "")
+	case "failed":
+		d.transcript.ended(e.TaskID, firstNonBlank(exitFailure(int(looseInt(e.ExitCode)), ""), *e.Status))
+	case "aborted":
+		d.transcript.cut(e.TaskID)
+		if d.shellRuns(e.TaskID) {
+			d.shellStopped(e.TaskID, "")
+		}
+	}
+}
+
+// grokExit is what the command of a shell's finished call exited with and
+// printed, 0 for a call of any other tool: Grok Build files one as completed
+// whatever it exited with (measured on 2.0.15).
+func grokExit(output json.RawMessage) (code int, printed string) {
+	var out struct {
+		Type    string `json:"type"`
+		Code    int    `json:"exit_code"`
+		Printed string `json:"output_for_prompt"`
+	}
+	if json.Unmarshal(output, &out) != nil || out.Type != "Bash" {
+		return 0, ""
+	}
+	return out.Code, out.Printed
 }
 
 // grokSpawnEnd is how a sub-agent's call returned, off its final update: failed,
@@ -574,18 +610,23 @@ func (d *grokEvents) updated(e grokEvent) {
 	if !ok {
 		return
 	}
-	d.shell(e)
+	task := d.shell(e)
 	switch *e.Status {
 	case "completed":
 		d.calls.take(e.ToolCallID)
-		d.transcript.add(activityline.OK(call.seq, activityline.Took{}))
+		if task != "" {
+			d.transcript.left(call.seq, task)
+			return
+		}
+		code, printed := grokExit(e.RawOutput)
+		d.transcript.exited(call.seq, code, printed, activityline.Took{})
 	case "failed":
 		d.calls.take(e.ToolCallID)
 		var why string
 		for _, c := range e.Content {
 			why = firstNonBlank(why, c.Content.Text)
 		}
-		d.transcript.add(activityline.Failed(call.seq, firstNonBlank(why, "the call failed"), activityline.Took{}))
+		d.transcript.failed(call.seq, firstNonBlank(why, "the call failed"), activityline.Took{})
 	}
 }
 
@@ -672,7 +713,7 @@ func (d *grokEvents) Result() sandbox.Result {
 	// alone.
 	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text),
 		Turns: d.Requests()}
-	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	d.transcript.hand(&res)
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
 	}

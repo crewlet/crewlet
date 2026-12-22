@@ -35,10 +35,12 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	const id, fresh = "01a1ff62-fbda-7aa2-af57-6c0abeb8e50b", "01a1ff62-fbda-7aa2-af57-6c0abeb8e50c"
 	staged, dest := p.SessionPackStaging("t"), p.SessionPackHeld("t")
 	scripts := map[string]string{"OpenCode's context": openCodeContext(p, openCodeTimes{}),
-		"Copilot's attempts": copilotJournalAtLaunch() + copilotAttempts(p, "copilot"), "a read of a box's files": boxFilesCommand([]string{"a"}),
+		"Copilot's attempts": copilotJournalAtLaunch() + copilotAttempts(p, "copilot", map[string]string{"app": "https://github.com/acme/app.git"}), "a read of a box's files": boxFilesCommand([]string{"a"}),
 		"a chat's point":                   chatPointScript(p, chatPointRead{version: "qwen --version"}),
 		"OpenCode's own capture":           openCodeCapture(p, openCodeTimes{}),
-		"a harness memory listing's files": memoryListEach(), "a memory clear's listing": memoryNameEach(),
+		"a harness memory listing's files": memoryListEach(memoryListBounds), "a memory clear's listing": memoryNameEach(),
+		"a harness memory listing": memoryListCommand("/home/user", p.WorkDir(), p.memoryListing(),
+			[]memoryListScope{{dir: "a", stored: "a", enter: true, above: true}}, memoryListEach(memoryListBounds), memoryListBounds),
 		"an Antigravity run's transcript start": agyTranscriptStart(p), "a Stop hook's and a turn's beat's end": holdStops(p),
 		"a listing of sub-agents' records": spawnedListCommand("/home/user/s/", []string{"'agent-a1.jsonl'"}),
 		"a first take's files":             firstTakeCommand("/home/user/r", "/home/user/d"), "a first take's times": firstTakeEach,
@@ -193,9 +195,7 @@ func TestAPackBesideAWorkingHarnessSumsNoSizePastItsBound(t *testing.T) {
 		// lists, then tc.size.
 		fake := "#!/bin/sh\nif [ \"$1\" = -c ] && [ $# -gt 1 ]; then shift; n=1; for f; do echo \"$n $f\"; " +
 			"n=" + tc.size + "; done; exit 0; fi\nexec " + wc + " \"$@\"\n"
-		if err := os.WriteFile(filepath.Join(bin, "wc"), []byte(fake), 0o755); err != nil { //nolint:gosec // the box's stand-in
-			t.Fatal(err)
-		}
+		writeHostProgram(t, filepath.Join(bin, "wc"), []byte(fake), 0o755)
 		script := `PATH=` + bin + `:$PATH; export PATH; set -- a.jsonl b.jsonl; ` + claudeHeldTar(cfg, staged)
 		_, errText, _ := codexShell(t, dir, script)
 		said, _ := os.ReadFile(filepath.Join(staged, "error"))
@@ -249,10 +249,7 @@ func TestADirectoryIsSizedByWhatTheBoxsDuPrints(t *testing.T) {
 			t.Parallel()
 			bin := t.TempDir()
 			if tc.du != "" {
-				body := "#!/bin/sh\n" + tc.du + "\n"
-				if err := os.WriteFile(filepath.Join(bin, "du"), []byte(body), 0o755); err != nil { //nolint:gosec // the box's stand-in
-					t.Fatal(err)
-				}
+				writeHostProgram(t, filepath.Join(bin, "du"), []byte("#!/bin/sh\n"+tc.du+"\n"), 0o700)
 			}
 			_, box, _ := memoryBox(t)
 			got := diskSizes(t.Context(), duOnly{Sandbox: box, bin: bin}, "/h", []string{"p/a\nb", "p/c"})

@@ -102,6 +102,15 @@
 // for a resumed session, nothing is. Each attempt is its own launch: its state
 // is keyed by the attempt the script names, so a refused attempt's count, cursor
 // and sent notes count nothing, and a note it sent is sent again.
+//
+// THE MIRROR'S CONFIGURATION SEEN. A run whose first checkout is mirrored on
+// GitHub hands Copilot alone a variable naming a git configuration
+// (copilotmirror.go), which Copilot keeps from its shell and from this process
+// alike (measured on 1.0.129). Where this process holds one of this run's as
+// the session starts, the release keeps it from neither: the attempt is ended
+// before its first model request, which Copilot holds for the hook, and the
+// run's script starts it again without the configuration. A value the seat set
+// itself is no leak.
 
 import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
@@ -204,6 +213,7 @@ async function arm({
   kept: keptFile,
   sessions,
   armed,
+  mapping,
   ending: endMark,
   graceMs: grace,
 }) {
@@ -449,6 +459,39 @@ async function arm({
     }
   }
 
+  // mapLeaked is whether this process holds the configuration Copilot was to
+  // keep from what it starts (THE MIRROR'S CONFIGURATION SEEN, above).
+  const mapLeaked = () =>
+    typeof mapping?.dir === "string" && String(process.env[mapping.var] ?? "").startsWith(mapping.dir + "/")
+
+  // leaveMapped ends this attempt before its first model request, which Copilot
+  // holds for this hook: the mark for the script, a new session deleted, and
+  // Copilot ended: this process's parent, which the SDK joins the session
+  // through, by SIGTERM and, where it ignores that, SIGKILL. The hook is
+  // answered only then: a launch let go on would work in a session already
+  // deleted. A Copilot that heeds SIGTERM ends this process first, so one that
+  // then hangs is left to the run's deadline.
+  const leaveMapped = async () => {
+    const copilot = process.ppid
+    const end = (signal) => {
+      // STILL THIS PROCESS'S PARENT: once Copilot is gone, another is.
+      if (copilot <= 1 || process.ppid !== copilot) return
+      try {
+        process.kill(copilot, signal)
+      } catch {}
+    }
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+    try {
+      writeFileSync(mapping.seen, "")
+    } catch {
+      return // no mark, no second start: the run goes on as it is
+    }
+    if (source === "new") await Promise.race([removeRefused(), wait(mapping.deleteMs)])
+    end("SIGTERM")
+    await wait(mapping.leaveMs)
+    end("SIGKILL")
+  }
+
   // unbridged stops the run once for the agent agentId's server under a
   // bridge's name: the error that fails it, then the abort.
   const unbridged = async (agentId, server) => {
@@ -481,6 +524,7 @@ async function arm({
             writeFileSync(armed, "")
           } catch {}
         }
+        if (mapLeaked()) return await leaveMapped()
         if (source === "new" && handing) storeKept()
       },
       onUserPromptSubmitted: async (input) => {

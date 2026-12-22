@@ -362,7 +362,8 @@ func testASaveReservesItsPlaceOnlyWhileItsJobRunsUndecided(t *testing.T, s sandb
 			}},
 			{"its turn's end owed", false, func(t *testing.T, turnID string) sandbox.SessionCapture {
 				r := runningRow(t, s, turnID)
-				if _, ok, err := s.OweEnd(t.Context(), turnID, json.RawMessage(`{"outcome":"lost"}`)); err != nil || !ok {
+				if _, ok, err := s.OweEnd(t.Context(), turnID, json.RawMessage(`{"outcome":"lost"}`),
+					sandbox.EndFacts{}); err != nil || !ok {
 					t.Fatalf("OweEnd = %v, %v", ok, err)
 				}
 				return saveAt(r, 1, now)
@@ -370,7 +371,7 @@ func testASaveReservesItsPlaceOnlyWhileItsJobRunsUndecided(t *testing.T, s sandb
 			{"its turn's end recorded", false, func(t *testing.T, turnID string) sandbox.SessionCapture {
 				r := runningRow(t, s, turnID)
 				owed := json.RawMessage(`{"outcome":"lost"}`)
-				if _, ok, err := s.OweEnd(t.Context(), turnID, owed); err != nil || !ok {
+				if _, ok, err := s.OweEnd(t.Context(), turnID, owed, sandbox.EndFacts{}); err != nil || !ok {
 					t.Fatalf("OweEnd = %v, %v", ok, err)
 				}
 				if ok, err := s.ClearEnd(t.Context(), turnID, owed); err != nil || !ok {

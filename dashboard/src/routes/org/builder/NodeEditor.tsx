@@ -2354,12 +2354,20 @@ const BOX_KEYS = new Set([
   "max_turns",
   "hold_check_seconds",
   "max_concurrent_runs",
+  "concurrency",
 ]);
+
+/** When a seat with room starts another run for work unrelated to those it has. */
+const RUN_CONCURRENCY: FieldChoice[] = [
+  { value: "", label: "Not set (whenever there is room)" },
+  { value: "fixed", label: "Whenever there is room" },
+  { value: "auto", label: "When the agent decides to" },
+];
 
 /**
  * How an agent seat runs, beyond its model: which nodes may run it, and the
- * four numbers of its executor box. Each is the seat's own key, written through Apply like
- * every other field.
+ * settings of its executor box in [BOX_KEYS]. Each is the seat's own key,
+ * written through Apply like every other field.
  */
 function RuntimeSection({
   form,
@@ -2450,6 +2458,16 @@ function RuntimeSection({
             help="How many runs the seat works side by side, never two in one conversation. Empty is 2."
             error={runCapError(form.maxRuns) ?? errorFor(["sandbox", "max_concurrent_runs"])}
           />
+          <ConfigField
+            label="Starts another run"
+            kind="choice"
+            choices={RUN_CONCURRENCY}
+            value={form.concurrency}
+            onChange={(concurrency) => set({ concurrency })}
+            disabled={disabled}
+            help="For work unrelated to the runs it has. An agent that decides is asked by one short model call each time."
+            error={errorFor(["sandbox", "concurrency"])}
+          />
         </div>
       </EditorSection>
     </>
@@ -2467,7 +2485,7 @@ function DocumentFacts({ data, handle }: { data: ConfigRole; handle: string }) {
 
   if (isRecord(data.sandbox) && Object.keys(data.sandbox).some((key) => !BOX_KEYS.has(key))) {
     // THE SEAT PAGE'S WORDS: what the seat's own block sets for the box its
-    // executor runs in beyond the three numbers above. Where that box is
+    // executor runs in beyond the settings above. Where that box is
     // belongs to the model entry that launches the run, not to this block.
     facts.push({
       key: "sandbox",

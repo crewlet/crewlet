@@ -454,6 +454,7 @@ const (
 
 	// LeftInCheckout is a memory directory inside a repository's checkout:
 	// the repository's to keep, not the seat's, so neither restored nor taken.
+	// One a run made a link into a checkout, or around one, is not taken.
 	LeftInCheckout LeftOutReason = "in_checkout"
 
 	// LeftNeverCarried is a path inside an entry the take carries (a skill's
@@ -467,9 +468,13 @@ const (
 	// the setup's is not known, so it is neither emptied, restored nor taken.
 	LeftSetupUnknown LeftOutReason = "setup_unknown"
 
-	// LeftUnlisted is a memory directory holding more than one listing of the
-	// box reads: at a launch it is neither restored nor taken, at a take the
-	// files the listing did reach are taken, and no file is read as deleted.
+	// LeftUnlisted is a memory directory a listing of the box did not read
+	// whole: it holds more than its share of what a listing reads, the box
+	// cannot enter it or did not hand over each of its files, a link or a file
+	// stands where it was, or one of those hides it from above. At a launch it
+	// is neither restored nor taken. At a take the files the listing did reach
+	// are taken, none of a directory past its share behind a link, and no file
+	// is read as deleted.
 	LeftUnlisted LeftOutReason = "unlisted"
 
 	// LeftOutsideHome is a memory directory a person's setting moved outside
@@ -478,11 +483,11 @@ const (
 	// not name. It is neither restored nor taken, and the stored copy stands.
 	LeftOutsideHome LeftOutReason = "outside_home"
 
-	// LeftHoldsHarnessFiles is a memory directory a person's setting put at
-	// or around the harness's other files (the home, its configuration
-	// directory, its sessions, credentials or settings, or another scope the
-	// seat carries): carrying it would carry them, so it is neither restored
-	// nor taken.
+	// LeftHoldsHarnessFiles is a memory directory a person's setting, or a
+	// link a run left in its place, put at or around the harness's other files
+	// (the home, its configuration directory, its sessions, credentials or
+	// settings, or another scope the seat carries): carrying it would carry
+	// them, so it is neither restored nor taken.
 	LeftHoldsHarnessFiles LeftOutReason = "holds_harness_files"
 
 	// LeftPlaceUnchecked is a memory directory its harness did not say where
@@ -491,6 +496,7 @@ const (
 	LeftPlaceUnchecked LeftOutReason = "place_unchecked"
 
 	// LeftPlaceUnusable is a memory directory a launch could not use: one
+	// standing in a directory that really lies outside the box's home, one
 	// reached through a link or below a file, or one it could not empty or
 	// make. Where it is the place the box's harness last said it kept
 	// the memory, the memory is restored where the launch places it alone;
@@ -536,6 +542,14 @@ const (
 	// not kept, whatever for: the stored copy stands, and nothing the turn
 	// removed waits for it.
 	LeftStateFile LeftOutReason = "state_file"
+
+	// LeftUntaken is a memory directory no read took anything of: the take
+	// failed or ran out of its time, what to scrub it of was not known, or the
+	// box or its record of its launch was gone. So is what the seat held at a
+	// link the run made below a memory directory, or the skill it lies in, which
+	// no take follows. What the run changed there is not known, and the stored
+	// copy stands.
+	LeftUntaken LeftOutReason = "untaken"
 )
 
 // leftOutHolds answers, for each reason, whether a file left out for it is one
@@ -558,6 +572,7 @@ var leftOutHolds = map[LeftOutReason]bool{
 	LeftUnapplied:      true,
 	LeftReadersUnknown: true,
 	LeftStillRunning:   true,
+	LeftUntaken:        true, // not read: a file it changed may lie there
 
 	LeftEvicted:           false, // the writer's own, for the set's room
 	LeftRemovalHeld:       false, // what holding leaves
@@ -599,7 +614,8 @@ var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, Lef
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
 	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted, LeftOutsideHome,
 	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed,
-	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile, LeftRemovalHeld, LeftStateFile}
+	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile, LeftRemovalHeld, LeftStateFile,
+	LeftUntaken}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }
@@ -688,6 +704,34 @@ func (l LeftOuts) Within() bool {
 	}
 	return true
 }
+
+// TakeState is what a take of a seat's harness memory found its job in: part
+// of the take's operation id (executordomain.HarnessApplyOpID), so a read that
+// could keep no file never spends the id of a later one that can.
+type TakeState string
+
+const (
+	// TakeFinal is a take of a job that is over, from a box holding the record
+	// its launch wrote: the only one that changes files.
+	TakeFinal TakeState = "final"
+
+	// TakeStillRunning is a take whose harness outlived its stop
+	// ([LeftStillRunning]).
+	TakeStillRunning TakeState = "still_running"
+
+	// TakeUnbased is a take whose box holds another record than its launch
+	// wrote ([LeftUnbased]), whether or not its job is over.
+	TakeUnbased TakeState = "unbased"
+
+	// TakeUntaken is a take that read nothing ([LeftUntaken]).
+	TakeUntaken TakeState = "untaken"
+)
+
+// TakeStates are the four.
+var TakeStates = []TakeState{TakeFinal, TakeStillRunning, TakeUnbased, TakeUntaken}
+
+// Valid is whether s is one of this build's states.
+func (s TakeState) Valid() bool { return slices.Contains(TakeStates, s) }
 
 // KeptBytes is what a file costs its set's bound ([HarnessSetMaxBytes]): its
 // content as a record encodes it where kept inline (escaping grows text up to

@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"cmp"
 	"context"
 	"path"
 	"slices"
@@ -125,6 +126,10 @@ func (b memoryBackground) Valid() bool {
 type memoryStore struct {
 	State memoryState
 
+	// ByGitHubRepository is a harness offered the memory GitHub keeps for the
+	// repository a run starts in ([RemembersByGitHubRepository]).
+	ByGitHubRepository bool
+
 	// Name is a memoryOn harness as its model knows itself: the seat's prompt
 	// names it among the harnesses that keep the seat's memory
 	// ([MemoryKeepers]).
@@ -231,6 +236,11 @@ type memoryStore struct {
 	// a box of these facts: a launch then places it there whatever a run of an
 	// earlier launch, on another release, showed ([Runner.placeAlso]).
 	Ruled func(f memoryFacts) bool
+
+	// Move, where set, is where the launch has the harness keep scopes whose
+	// own directory lies outside the box's home; nil for a harness no switch we
+	// know of moves ([memoryMove]).
+	Move *memoryMove
 
 	// Announces, where set, is the stored Dir of the scope whose directory
 	// the launch writes, absolute, to [Paths.memoryAnnounced], for the run's
@@ -342,6 +352,10 @@ type memoryScope struct {
 	Dir  string
 	Kind executorkeep.FileKind
 
+	// At is where a box holds the scope in Dir's place, the row's memory moved
+	// ([memoryStore.moved]); empty but there.
+	At string
+
 	// File is a scope that is the one file at Dir, never a directory: a
 	// harness's state kept beside its directories, where a directory scope
 	// would hold its lock too. A listing reads that path alone, never walking
@@ -380,11 +394,13 @@ type memoryScope struct {
 
 // memoryPlace is where a placed scope lies in a box, a directory under its
 // row's root, or why a launch neither restores nor takes it; Abs is the
-// directory as its harness names it, absolute, where known.
+// directory as its harness names it, absolute, where known, and Chosen whether
+// a setting of the person's or the box's named it, not the harness's default.
 type memoryPlace struct {
-	Dir  string
-	Left executorkeep.LeftOutReason
-	Abs  string
+	Dir    string
+	Left   executorkeep.LeftOutReason
+	Abs    string
+	Chosen bool
 }
 
 // memoryKeyToken is what a stored set names a keyed scope's directory.
@@ -396,16 +412,22 @@ func byRealpath(key func(realpath string) (string, bool)) func(memoryFacts) (str
 	return func(f memoryFacts) (string, bool) { return key(f.Realpath) }
 }
 
+// at is the directory under Root a box holds s in, or a keyed s's keys.
+func (s memoryScope) at() string { return cmp.Or(s.At, s.Dir) }
+
 // placed reports whether a launch finds s's directory in each box.
 func (s memoryScope) placed() bool { return s.Key != nil || s.Place != nil }
 
 // place is where s lies in a box whose launch read facts.
 func (s memoryScope) place(f memoryFacts) memoryPlace {
+	if s.Key == nil && s.At != "" {
+		return memoryPlace{Dir: s.At, Abs: path.Join(f.Paths.Home, s.At)}
+	}
 	if s.Key == nil {
 		return s.Place(f)
 	}
 	if k, ok := s.Key(f); ok {
-		return memoryPlace{Dir: path.Join(s.Dir, k)}
+		return memoryPlace{Dir: path.Join(s.at(), k)}
 	}
 	return memoryPlace{Left: executorkeep.LeftUnkeyed}
 }
@@ -417,7 +439,7 @@ func (s memoryScope) refuses(dir string) executorkeep.LeftOutReason {
 	case dir == "" || !executorkeep.ValidHarnessPath(dir):
 		return executorkeep.LeftBadPath
 	case s.Key != nil:
-		if k := path.Base(dir); path.Dir(dir) != s.Dir || k == "." || k == ".." {
+		if k := path.Base(dir); path.Dir(dir) != s.at() || k == "." || k == ".." {
 			return executorkeep.LeftBadPath
 		}
 	case s.Refuses != nil:
@@ -447,7 +469,7 @@ func (s memoryScope) holds(rel string) bool {
 // Dir, and false for a placed scope places names no directory for.
 func (s memoryScope) inBox(places map[string]string) (string, bool) {
 	if !s.placed() {
-		return s.Dir, true
+		return s.at(), true
 	}
 	d, ok := places[s.Dir]
 	return d, ok && d != ""
@@ -457,7 +479,7 @@ func (s memoryScope) inBox(places map[string]string) (string, bool) {
 // directory named by its stored one.
 func (row memoryStore) toStored(rel string, places map[string]string) string {
 	for _, s := range row.Scopes {
-		if box, ok := s.inBox(places); ok && s.placed() && within(rel, box) {
+		if box, ok := s.inBox(places); ok && box != s.stored() && within(rel, box) {
 			return s.stored() + strings.TrimPrefix(rel, box)
 		}
 	}
@@ -468,7 +490,7 @@ func (row memoryStore) toStored(rel string, places map[string]string) string {
 // a placed scope places names no directory for.
 func (row memoryStore) toBox(rel string, places map[string]string) (string, bool) {
 	for _, s := range row.Scopes {
-		if s.placed() && within(rel, s.stored()) {
+		if (s.placed() || s.At != "") && within(rel, s.stored()) {
 			box, ok := s.inBox(places)
 			return box + strings.TrimPrefix(rel, s.stored()), ok
 		}
@@ -528,18 +550,19 @@ func copilotProvidersFileModel(model string, env map[string]string) bool {
 // copilotMemoryTold is who reads and deletes what a Copilot run stores and
 // who wrote what it recalls, so the seat can judge exposure. "user" is what
 // every run is offered; "repository" only one whose first checkout, where it
-// starts, is a github.com one, which the prompt, written before the box
-// exists, cannot know, so it says both. Written before a launch picks the chain's member too, it says what
-// becomes of what Copilot saves, true for a run of any member and for a
-// Copilot run offered no memory tool, and names no tool (ADR-0214). The
-// account is the run's sign-in, its entry's unless the seat's env signs in
-// (entryEnv). Measured, testdata/copilot/1.0.129/memory/measured.txt; read,
-// GitHub's copilot-memory and `copilot help config`.
+// starts, is of github.com or push mirrored there (copilotmirror.go), which
+// the prompt, written before the box exists, cannot know, so it says both.
+// Written before a launch picks the chain's member too, it says what becomes
+// of what Copilot saves, true for a run of any member and for a Copilot run
+// offered no memory tool, and names no tool (ADR-0214). The account is the
+// run's sign-in, its entry's unless the seat's env signs in (entryEnv).
+// Measured, testdata/copilot/1.0.129/memory/measured.txt; read, GitHub's
+// copilot-memory and `copilot help config`.
 const copilotMemoryTold = "What GitHub Copilot CLI saves to its memory is kept on GitHub, outside the company, " +
-	"as a \"user\" preference (\"repository\", offered only to a run started inside a github.com checkout, is " +
-	"kept for everyone who can read that repository). A preference sits on the GitHub account a Copilot run " +
-	"signs in as, usually its model entry's and so shared with other seats: every seat and person on that " +
-	"account recalls it, the account deletes it at github.com/settings/copilot/memory, and on Copilot Business " +
+	"as a \"user\" preference (\"repository\", offered only to a run started inside a checkout of a github.com " +
+	"repository or one mirrored there, is kept for everyone who can read that GitHub repository). A preference " +
+	"sits on the GitHub account a Copilot run signs in as, usually its model entry's and so shared with other " +
+	"seats: every seat and person on that account recalls it, the account deletes it at github.com/settings/copilot/memory, and on Copilot Business " +
 	"or Enterprise its organization's or enterprise's admins can see, export and delete it. What Copilot " +
 	"recalls under <memories> was written by anyone on that account, not only this seat. Choose what to save " +
 	"with that in mind."
@@ -593,7 +616,9 @@ var harnessMemory = map[string]memoryStore{
 		Reads:       &claudeMemoryReads,
 		Stated:      claudeStatedMemory,
 		StatedScope: claudeAutoMemoryStored,
-		Announces:   claudeAutoMemoryStored,
+		Move: &memoryMove{Name: claudeMemoryOverride, Value: claudeMovedMemory,
+			Scopes: map[string]string{claudeAutoMemoryStored: claudeMovedMemory}},
+		Announces: claudeAutoMemoryStored,
 		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
 			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
 			"policy or the start directory's .claude decides as it would in their own session (read, the " +
@@ -658,15 +683,18 @@ var harnessMemory = map[string]memoryStore{
 		Loader: "the preferences GitHub serves for the signed-in account at the session's start, in a " +
 			"message of their own under <memories> ahead of the brief, store_memory's and vote_memory's " +
 			"instructions in its system prompt; GitHub decides which and how many",
-		Told:  copilotMemoryTold,
-		Tools: []string{"store_memory", "vote_memory"},
+		Told: copilotMemoryTold,
+
+		ByGitHubRepository: true,
+		Tools:              []string{"store_memory", "vote_memory"},
 		Kept: "GitHub Copilot CLI keeps its memory on GitHub, not here: the account its run signs in as " +
 			"reads and deletes it at github.com/settings/copilot/memory.",
 		Why: "--enable-memory offers store_memory and vote_memory, which call GitHub's Copilot API " +
 			"(api.githubcopilot.com/agents/swe/internal/memory/v0) with the run's GitHub token itself; the model " +
 			"picks each memory's scope, and \"repository\" is offered only in a session started inside a " +
 			"github.com checkout (its origin's, else its only remote's), as a run does whose first checkout is " +
-			"one, never above one, its shell in a clone or not; a later session's prompt carries what GitHub served; no model call of its " +
+			"one or, push mirrored there, is read as one by Copilot's own process alone (copilotmirror.go), never " +
+			"above one, its shell in a clone or not; a later session's prompt carries what GitHub served; no model call of its " +
 			"own; `memory` is a user setting alone, refused at `config --repo` and `--local` and ignored there; " +
 			"an entry setting COPILOT_PROVIDER_BASE_URL is offered no memory tool, signed in to GitHub or not, " +
 			"nor is a run naming no model beside COPILOT_PROVIDERS_CONFIG; a model named, a providers file's " +
@@ -827,7 +855,10 @@ var harnessMemory = map[string]memoryStore{
 		Reads:       &memoryReads{Version: QwenCode{}.VersionCommand()},
 		Stated:      qwenStatedProjects,
 		StatedScope: qwenProjects,
-		Ruled:       qwenKeyRuled,
+		Move: &memoryMove{Name: qwenMemoryBase, Value: qwenMovedMemory,
+			Scopes: map[string]string{qwenMemoryDir + "/memories": qwenMovedMemory + "/memories",
+				qwenProjects: qwenMovedMemory + "/projects", qwenUserMeta: qwenMovedMemory + "/user-memory-meta.json"}},
+		Ruled: qwenKeyRuled,
 		Formats: map[string]string{qwenMemoryDir + "/memories/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
 			qwenProjects + "/" + memoryKeyToken + "/memory/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
 			qwenProjects + "/" + memoryKeyToken + "/meta.json":        executorkeep.QwenMemoryMeta.Name(),
@@ -1106,6 +1137,11 @@ func CarriesMemory(runner string) bool {
 	return on
 }
 
+// RemembersByGitHubRepository reports whether runner is offered the memory
+// GitHub keeps for the repository a run starts in, so its launch reads where
+// the run's repositories are mirrored there ([sandbox.RunRequest.GitHubMirrors]).
+func RemembersByGitHubRepository(runner string) bool { return harnessMemory[runner].ByGitHubRepository }
+
 // formatOf is the format a file of row is merged by, the whole file where
 // the row names none: a path of Formats, or one its names match as
 // [path.Match] has them, name by name.
@@ -1140,4 +1176,9 @@ func (row memoryStore) scopeOf(paths Paths, rel string) (memoryScope, bool) {
 		}
 	}
 	return memoryScope{}, false
+}
+
+// scopeOfHome is [memoryStore.scopeOf] of rel, a path under the box's home.
+func (row memoryStore) scopeOfHome(paths Paths, rel string) (memoryScope, bool) {
+	return row.scopeOf(paths, strings.TrimPrefix(path.Join(paths.Home, rel), row.Root(paths)+"/"))
 }

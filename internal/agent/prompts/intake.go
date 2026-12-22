@@ -14,8 +14,9 @@ import (
 
 // THE INTAKE (ADR-0169): a seat set to `sandbox.concurrency: auto` that is
 // working is asked, before new work starts beside its runs, whether it takes it
-// on now. The question gives what each way costs and the facts, and neither a
-// threshold nor a default: what is worth starting is the seat's to reason out.
+// on now, and of a colleague's call, whether it joins the meet. The question
+// gives what each way costs and the facts, and neither a threshold nor a
+// default: what is worth starting is the seat's to reason out.
 
 // IntakeTool is the one call an intake submits its decision by.
 const IntakeTool = "decide_intake"
@@ -38,11 +39,35 @@ const IntakeSystem = "You decide for one seat of a company of AI agents whether 
 	"also undo each other's work. Reason as the seat that has to get all of this work done.\n\n" +
 	provenance.StandingInstruction
 
-// Intake is what a working seat weighs.
+// MeetIntakeSystem is the contract of the same question of a meet's call. The
+// three decisions are one set, so what differs is what each comes to: a call is
+// answered while its caller waits, and is not kept.
+const MeetIntakeSystem = "You decide for one seat of a company of AI agents whether it joins a meet now. In a " +
+	"meet, runs of several seats settle something live, message by message. A colleague's run calls the seat " +
+	"to one, in the middle of its own work, and waits for your decision. The seat is working already, and none " +
+	"of its runs is on what the call is about. Joining starts a run of its own for the meet, beside the others, " +
+	"and they share the seat's usage: its token budgets, and the limits of the model plans its runs sign in " +
+	"with. The seat has room for another run, so nothing but your decision keeps it out of the meet. Call " +
+	IntakeTool + " once, with a decision and a reason of one plain sentence:\n" +
+	"- now: the seat joins the meet, in a run of its own, beside what is running.\n" +
+	"- finish_first: the seat stays out, so it finishes what it is working on.\n" +
+	"- save_usage: the seat stays out, so what is left of its usage goes to what is running.\n" +
+	"A call is not kept for later. The caller is told at once which it was, and goes on without the seat.\n\n" +
+	"Weigh what each way costs, from the facts you are given. Staying out costs the caller an answer it could " +
+	"have now: what it needs from the seat is then asked and answered in writing, and each round waits for the " +
+	"seat to get to it. Joining takes usage the running work needs too, for as long as the meet lasts, and a " +
+	"run that a limit cuts off stays unfinished until that limit turns over. Reason as the seat that has to " +
+	"get all of this work done.\n\n" +
+	provenance.StandingInstruction
+
+// Intake is what a working seat weighs: new work, or a meet's call.
 type Intake struct {
 	// Seat is the seat's handle, and Room how many runs it may hold at once.
 	Seat string
 	Room int
+
+	// Meet is the call, nil where new work is weighed.
+	Meet *IntakeMeet
 
 	// New is the new work, oldest first, and Earlier how many more messages of
 	// it came before the first shown.
@@ -59,6 +84,28 @@ type Intake struct {
 	Budgets       []IntakeBudget
 	BudgetsUnread bool
 	Plans         []IntakePlan
+}
+
+// Contract is the contract in is decided under, by what it weighs.
+func (in Intake) Contract() string {
+	if in.Meet != nil {
+		return MeetIntakeSystem
+	}
+	return IntakeSystem
+}
+
+// IntakeMeet is a colleague's call to a meet.
+type IntakeMeet struct {
+	// Caller is the seat that calls, Leads whether it leads this one, and
+	// Needed whether it meets nobody unless this seat joins.
+	Caller        string
+	Leads, Needed bool
+	// For is whom the calling run works for, and Item the work item it is
+	// charged to, each "" for none.
+	For, Item string
+	// Summary is what the meet is for, in the words Label says are the caller's.
+	Summary string `untrusted:"fence"`
+	Label   provenance.Label
 }
 
 // IntakeWork is one message or task of the new work. Age is how long ago it
@@ -117,12 +164,16 @@ type IntakeLimit struct {
 }
 
 // BuildIntake is the user message for one intake under fence, minted for the
-// call: the new work with who sent it, what the seat is working on, and what
-// is left of its usage. Every name is held to one line and neutralised, and
-// every word somebody else wrote stands in its fence.
+// call: the new work with who sent it, or the meet with who calls; what the
+// seat is working on; and what is left of its usage. Every name is held to one
+// line and neutralised, and every word somebody else wrote stands in its fence.
 func BuildIntake(fence provenance.Boundary, in Intake) string {
 	var b strings.Builder
-	b.WriteString("## The new work\n")
+	if in.Meet != nil {
+		b.WriteString("## The meet\n" + intakeMeet(fence, *in.Meet) + "\n")
+	} else {
+		b.WriteString("## The new work\n")
+	}
 	if in.Earlier > 0 {
 		b.WriteString(words.Count(in.Earlier, "earlier message", "earlier messages") +
 			" of it came before what is shown here.\n")
@@ -138,6 +189,27 @@ func BuildIntake(fence provenance.Boundary, in Intake) string {
 	}
 	b.WriteString("\n## What is left of the seat's usage\n" + intakeUsage(fence, in))
 	return b.String()
+}
+
+// intakeMeet is a meet's call: the engine's line on who calls, for whom and
+// whether they need the seat, then what the meet is for in the caller's fence.
+func intakeMeet(fence provenance.Boundary, m IntakeMeet) string {
+	line := wakeName(fence, m.Caller, "A colleague") + ", an agent "
+	if m.Leads {
+		line += "who leads the seat"
+	} else {
+		line += "in the company"
+	}
+	line += ", calls the seat to a meet. Its run works for " + wakeName(fence, m.For, "nobody in particular")
+	if m.Item != "" {
+		line += ", on work item " + wakeName(fence, m.Item, "unnamed")
+	}
+	if m.Needed {
+		line += ". It needs the seat: if the seat stays out, it meets nobody."
+	} else {
+		line += ". If the seat stays out, it meets whoever else joins."
+	}
+	return line + " What the meet is for, in its words:\n" + m.Label.Fence(fence, strings.TrimSpace(m.Summary))
 }
 
 // intakeWork is one message or task of the new work: the engine's line on it,

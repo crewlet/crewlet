@@ -46,14 +46,13 @@ import { useQuery } from "~/lib/useQuery.ts";
 import { useConfigWriteAccess } from "~/lib/useWriteAccess.ts";
 import { SettingWriteStatus } from "~/components/SettingWriteStatus.tsx";
 import { issueReportsPlan } from "~/lib/diagnosticsSettings.ts";
+import { PRIVATE_REPORT } from "~/lib/issueDraft.ts";
 import { useSettingWrite } from "~/lib/useSettingWrite.ts";
 import { marked } from "~/ui/Problems.tsx";
 import { uiletTone } from "~/ui/primitives.tsx";
 
 /** The guide this screen sums up. */
 const GUIDE = "https://docs.crewlet.com/engine/latest/guides/engine-issue-reports/";
-/** Where a kept report goes: the project's private vulnerability report (SECURITY.md). */
-const PRIVATE_REPORT = "https://github.com/crewlet/crewlet/security/advisories/new";
 
 /** How often a screen reads the record when it is at rest, and while a node applies. */
 const POLL_MS = 60_000;

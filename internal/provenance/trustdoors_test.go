@@ -81,7 +81,7 @@ var trustDoors = map[string]trustDoor{
 		"internal/agent/builtin.TestAHandBackNoteReachesTheModelFencedAsAColleaguesWords",
 	}},
 	// A colleague's words in a meet: its call, and each message.
-	"internal/events/types/meet.go:colleagueLabel": {hosted, []string{
+	"internal/events/types/meet.go:ColleagueLabel": {hosted, []string{
 		"internal/engine.TestEveryWakeTypeFencesSomebodyElsesWords",
 		"internal/events/types.TestAMeetsStartFencesTheCallersWords",
 	}},
@@ -286,6 +286,11 @@ var trustDoors = map[string]trustDoor{
 		"internal/agent/prompts.TestTheLostSessionSectionHandsTheSummaryFenced",
 		"internal/agent/prompts.TestASummarysOwnFenceIsDefused",
 		"internal/agent/runner.TestABriefTellsTheSessionItDoesNotContinue",
+	}},
+	// THE STEPS OF A RUN ITS ROUND'S REVIEWER IS TOLD: what its commands were
+	// and printed, a kept session's words (ExecutorSession), at the least trust.
+	"internal/agent/prompts/review.go:RunSteps": {vendor, []string{
+		"internal/agent/prompts.TestAStepsWordsStayInsideTheirFence",
 	}},
 	"internal/agent/runner/asked.go:waited": {vendor, []string{
 		"internal/agent/runner.TestAWaitedRunsAccountIsToldInItsFence",

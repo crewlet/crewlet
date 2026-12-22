@@ -87,6 +87,7 @@ var neverReached = []string{
 	"internal/doclet",
 	"internal/artifactsdomain",
 	"internal/artifactdata",
+	"internal/executordomain",
 	"internal/engine",
 }
 
@@ -121,8 +122,8 @@ var reachedAnyway = map[string]string{
 // any depth, and fails on the first path into one, a package below a banned
 // root included. Mutation: import internal/api/auth (or anything that does)
 // from any assistant package, internal/store/storetest from one, or
-// internal/worklet from a package [reachedAnyway] names, and this names the
-// path.
+// internal/worklet from a package [reachedAnyway] names, or import
+// internal/reference from the catalogue, and this names the path.
 func TestTheAssistantImportsNoWriterAndNoSeat(t *testing.T) {
 	t.Parallel()
 	root := sourcetree.Root(t)

@@ -126,7 +126,7 @@ func TestTheAdvisorNamesASourceItCouldNotRead(t *testing.T) {
 		// WHAT THIS NODE NEVER READS, with no event log, advisor log or flow record.
 		want := advisor.Evidence{Until: now, RunsUnread: true, FiresUnread: true, StopsUnread: true, UnlinkedUnread: true,
 			EpisodesUnread: true, CapacityUnread: true, FlowUnread: true, StaffingUnread: true,
-			FailuresUnread: true}
+			FailuresUnread: true, MarksUnread: true}
 		c.want(&want)
 		if got := s.advisorEvidence(t.Context(), &config.Company{}, now); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: evidence %+v, want %+v", c.name, got, want)

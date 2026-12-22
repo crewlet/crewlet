@@ -416,24 +416,20 @@ func rotatingHarness(t *testing.T, root, first string) string {
 	if err := os.WriteFile(filepath.Join(root, "vendor"), []byte(first), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cli := filepath.Join(t.TempDir(), "rotating-claude")
-	script := "#!/bin/sh\n" +
-		"case \"$1\" in --version) echo '2.1.310 (Claude Code)'; exit 0;; esac\n" +
-		"case \"$CLAUDE_CONFIG_DIR\" in " + root + "/*) ;; *) exit 1;; esac\n" +
-		"creds=\"$CLAUDE_CONFIG_DIR/.credentials.json\"\n" +
-		"token=$(sed -n 's/.*\"refreshToken\":\"\\([^\"]*\\)\".*/\\1/p' \"$creds\" 2>/dev/null)\n" +
-		"if [ -z \"$token\" ] || [ \"$token\" != \"$(cat " + root + "/vendor)\" ]; then\n" +
-		"  echo \"$token\" >> " + root + "/refused\n" +
-		"  echo 'OAuth token has expired. Please run /login'; exit 1\n" +
-		"fi\n" +
-		"next=\"${token}x\"\n" +
-		"printf '%s' \"$next\" > " + root + "/vendor\n" +
-		"printf '{\"claudeAiOauth\":{\"refreshToken\":\"%s\"}}' \"$next\" > \"$creds\"\n" +
-		"exit 1\n"
-	if err := os.WriteFile(cli, []byte(script), 0o700); err != nil { //nolint:gosec // the test's own stub
-		t.Fatal(err)
-	}
-	return cli
+	dir := t.TempDir()
+	writeTool(t, dir, "rotating-claude", "case \"$1\" in --version) echo '2.1.310 (Claude Code)'; exit 0;; esac\n"+
+		"case \"$CLAUDE_CONFIG_DIR\" in "+root+"/*) ;; *) exit 1;; esac\n"+
+		"creds=\"$CLAUDE_CONFIG_DIR/.credentials.json\"\n"+
+		"token=$(sed -n 's/.*\"refreshToken\":\"\\([^\"]*\\)\".*/\\1/p' \"$creds\" 2>/dev/null)\n"+
+		"if [ -z \"$token\" ] || [ \"$token\" != \"$(cat "+root+"/vendor)\" ]; then\n"+
+		"  echo \"$token\" >> "+root+"/refused\n"+
+		"  echo 'OAuth token has expired. Please run /login'; exit 1\n"+
+		"fi\n"+
+		"next=\"${token}x\"\n"+
+		"printf '%s' \"$next\" > "+root+"/vendor\n"+
+		"printf '{\"claudeAiOauth\":{\"refreshToken\":\"%s\"}}' \"$next\" > \"$creds\"\n"+
+		"exit 1")
+	return filepath.Join(dir, "rotating-claude")
 }
 
 // A DRAFT CHECK ON THE LIVE LOGIN LEAVES IT SIGNED IN. A draft naming no
@@ -546,18 +542,14 @@ func TestARetryNowThatMeetsTheLimitHoldsItsWindow(t *testing.T) {
 	// The probe meets a window resetting in two hours: a plan holds a new
 	// window only when it ends strictly later than the one it holds, so with
 	// the same reset this node would keep the old report's window.
-	cli := filepath.Join(t.TempDir(), "limited-claude")
-	script := "#!/bin/sh\n" +
-		"case \"$1\" in --version) echo '2.1.310 (Claude Code)'; exit 0;; esac\n" +
-		"echo '" + limitReport(time.Now().Add(2*time.Hour)) + "'\n" +
-		"exit 1\n"
-	if err := os.WriteFile(cli, []byte(script), 0o700); err != nil { //nolint:gosec // the test's own stub
-		t.Fatal(err)
-	}
+	dir := t.TempDir()
+	writeTool(t, dir, "limited-claude", "case \"$1\" in --version) echo '2.1.310 (Claude Code)'; exit 0;; esac\n"+
+		"echo '"+limitReport(time.Now().Add(2*time.Hour))+"'\n"+
+		"exit 1")
 	fleet := coordmemory.NewFleet()
 	e, c := retryNode(t, fleet)
 	spec := c.Config.Providers.LLM["plan"]
-	spec.Overrides = map[string]any{"binary": cli}
+	spec.Overrides = map[string]any{"binary": filepath.Join(dir, "limited-claude")}
 	c.Config.Providers.LLM["plan"] = spec
 	reported := time.Now().Add(-time.Minute)
 	spend(t, c, reported)

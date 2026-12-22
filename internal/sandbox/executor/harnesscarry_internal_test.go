@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path"
@@ -455,7 +456,7 @@ func TestEveryListingReaderReadsAnExecutableFileAsAFile(t *testing.T) {
 	if !maps.Equal(got, want) {
 		t.Errorf("the files read %v, want %v", got, want)
 	}
-	r := bufio.NewReader(strings.NewReader(record("X", "run.sh", "echo\n") + "Qodd\x00" + record("F", "after.md", "a")))
+	r := bufio.NewReader(strings.NewReader(record("X", "run.sh", "echo\n") + "Zodd\x00" + record("F", "after.md", "a")))
 	if rec, err := nextListingRecord(r); err != nil || rec.kind != 'F' || !rec.executable || rec.content != "echo\n" {
 		t.Errorf("an X record read as %+v (%v), want an executable file", rec, err)
 	}
@@ -850,5 +851,114 @@ func TestAFileScopeIsOneFileAtEverySite(t *testing.T) {
 	if why := leftByPath(take)["state/link.json"]; why != executorkeep.LeftBadPath || len(take.Changes) != 0 {
 		t.Errorf("a take of a link at a file scope of no state file names it %q and changes %v, want %q and none",
 			why, keysOf(changesByPath(take)), executorkeep.LeftBadPath)
+	}
+}
+
+// A TAKE CARRIES NO MORE THAN A SET MAY HOLD, WHAT ITS HARNESS LOADS FIRST: in
+// path order alone an archived note would take the room of the index the
+// harness reads. What is past the text's bytes or the files is named over_set
+// and carried nowhere; a store's bytes count against its own bound alone, and a
+// removal, which frees room, against none.
+//
+// Mutations, each red: rank by path alone; count a store's bytes with the
+// text's; count a removal; name what is beside the changes before the bound;
+// leave the bound out of the take.
+func TestATakeIsBoundedAsASetIsLoadedFilesFirst(t *testing.T) {
+	t.Parallel()
+	of := func(p string, size int64, with func(*executorkeep.FileChange)) executorkeep.FileChange {
+		c := executorkeep.FileChange{Path: p, Digest: "d-" + p, Size: size}
+		if with != nil {
+			with(&c)
+		}
+		return c
+	}
+	unloaded := func(c *executorkeep.FileChange) { c.Unloaded = true }
+	store := func(c *executorkeep.FileChange) { c.Binary = true }
+	half := int64(executorkeep.HarnessSetMaxBytes / 2)
+	got := boundTake(sandbox.MemoryTake{
+		Changes: []executorkeep.FileChange{of("a-archived.md", half, unloaded), of("b.md", half, nil),
+			of("c.md", half, nil), of("d.sqlite", 3*half, store), {Path: "e-gone.md"}},
+		Stores: map[string]*sandbox.HarnessStore{"d.sqlite": {Size: 3 * half}}}, nil)
+	if paths := slices.Sorted(maps.Keys(changesByPath(got))); !slices.Equal(paths, []string{"b.md", "c.md",
+		"d.sqlite", "e-gone.md"}) || got.Stores["d.sqlite"] == nil {
+		t.Errorf("the take carries %v with stores %v, want every loaded file, the store and the removal", paths,
+			got.Stores)
+	}
+	if left := leftByPath(got); len(left) != 1 || left["a-archived.md"] != executorkeep.LeftOverSet {
+		t.Errorf("the take leaves %v out, want the archived note alone over the set's bound", left)
+	}
+
+	var many sandbox.MemoryTake
+	for i := range executorkeep.HarnessSetMaxFiles + 1 {
+		many.Changes = append(many.Changes, of(fmt.Sprintf("%04d.md", i), 1, nil), executorkeep.FileChange{
+			Path: fmt.Sprintf("gone-%04d.md", i)})
+	}
+	last := fmt.Sprintf("%04d.md", executorkeep.HarnessSetMaxFiles)
+	if got = boundTake(many, nil); len(got.Changes) != 2*executorkeep.HarnessSetMaxFiles+1 ||
+		!maps.Equal(leftByPath(got), map[string]executorkeep.LeftOutReason{last: executorkeep.LeftOverSet}) {
+		t.Errorf("a take of one file too many carries %d changes and leaves %v out, want %s alone", len(got.Changes),
+			got.LeftOut.Files, last)
+	}
+
+	skill := func(c *executorkeep.FileChange) { c.Kind = executorkeep.FileSkill }
+	got = boundTake(sandbox.MemoryTake{Changes: []executorkeep.FileChange{of("skills/a/SKILL.md", half, skill),
+		of("skills/a/b.md", half, skill), of("skills/a/c.md", half, skill)}},
+		map[string]string{"skills/a/SKILL.md": "given-page", "skills/a/c.md": "given-c"})
+	if !maps.Equal(got.Beside, map[string]string{"skills/a/c.md": "given-c"}) {
+		t.Errorf("beside the skill's changes the take names %v, want the copy given of the file past the bound",
+			got.Beside)
+	}
+
+	r, box, dir := memoryBox(t)
+	launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+	for _, name := range []string{"a.md", "b.md", "c.md"} {
+		put(t, dir, name, strings.Repeat("x", int(half)))
+	}
+	take, err := r.TakeMemory(t.Context(), box, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := leftByPath(take); len(take.Changes) != 2 || left[cm+"c.md"] != executorkeep.LeftOverSet {
+		t.Errorf("a take of three files of half the set each carries %d and leaves %v out, want c.md over the set",
+			len(take.Changes), left)
+	}
+}
+
+// A RUNNER NAMES WHERE ITS HARNESS KEEPS THE SEAT'S MEMORY AS THE SET DOES: a
+// directory filed under a box's key by its token, never a key, since no box
+// need be read to name it; and nothing for a harness that carries none.
+//
+// Mutation: name a keyed scope by its bare directory, or answer a harness
+// whose memory is off.
+func TestAMemorysPlacesAreTheSetsOwn(t *testing.T) {
+	t.Parallel()
+	keyed := false
+	for _, h := range Registered() {
+		name := h.Name()
+		row, places := harnessMemory[name], (&Runner{harness: h}).MemoryPlaces()
+		if row.State != memoryOn {
+			if places != nil {
+				t.Errorf("%s carries no memory and names %v", name, places)
+			}
+			continue
+		}
+		if len(places) != len(row.Scopes) || len(places) == 0 {
+			t.Errorf("%s names %d places of its %d scopes", name, len(places), len(row.Scopes))
+			continue
+		}
+		for i, s := range row.Scopes {
+			if s.Key != nil {
+				keyed = true
+				if !strings.HasSuffix(places[i], "/"+memoryKeyToken) {
+					t.Errorf("%s names its keyed directory %q, want its token's", name, places[i])
+				}
+			}
+			if !executorkeep.ValidHarnessPath(places[i]) {
+				t.Errorf("%s names %q, which no set could hold", name, places[i])
+			}
+		}
+	}
+	if !keyed {
+		t.Error("no harness's memory is keyed any more: this holds nothing of the token")
 	}
 }

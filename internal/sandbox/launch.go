@@ -265,6 +265,10 @@ type LaunchRequest struct {
 	// digest ([RunRequest.RepoConfig]).
 	RepoConfig *RepoConfigTrusts
 
+	// GitHubMirrors is where the run's repositories are push mirrored on
+	// GitHub ([RunRequest.GitHubMirrors]).
+	GitHubMirrors map[string]string
+
 	// Browser is a browser seat's setting for the browser the launch readies
 	// in its box, nil for a seat with no browser; see [EnsureBrowser].
 	Browser *BrowserLaunch
@@ -1400,8 +1404,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		ReportedRepos: repoNames(Pushable(req.Spec.Repos)),
 		// THE SEAT'S TRUSTED REPOSITORY CONFIG, each Gitlet repository keyed
 		// by the id its grant names ([RunRequest.RepoConfig]).
-		RepoConfig: repoConfigLaunch(req.RepoConfig, req.Spec.Repos),
-		Placement:  req.Spec.Placement,
+		RepoConfig:    repoConfigLaunch(req.RepoConfig, req.Spec.Repos),
+		GitHubMirrors: req.GitHubMirrors,
+		Placement:     req.Spec.Placement,
 		// THE SKILLS ITS HARNESS IS HANDED AS ITS OWN, and where it reports
 		// loading one, as the job's own opening answered it — see
 		// [Opening.SkillLoads].
@@ -1484,6 +1489,13 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// ([LaunchRecord.Browser]).
 		Browser: browserOut.record(),
 	}, fence); err != nil {
+		if c.takesMemory(req.Spec.Harness) {
+			// ITS JOB RAN UNTIL HERE, and no record says so for a read to be due
+			// ([Coordinator.dueMemory]).
+			log.InfoContext(ctx, "harness_memory_not_kept", "run", req.Turn.TurnID, "launch_id", opened.LaunchID,
+				"detail", "the start of the job could not be recorded, so its launch is abandoned; what it "+
+					"changed of its harness's memory until then is not kept")
+		}
 		c.abandon(ctx, m, req, fence, box.ID())
 		return LaunchResult{}, fmt.Errorf("sandbox: recording the job: %w", err)
 	}
@@ -1978,12 +1990,12 @@ func followUpOf(c *Continuation) FollowUpReason {
 // memorySetupOf is where a job's listing of what its box's setup left comes
 // from ([MemorySetup]): a box made for it, or one kept or restored from its
 // seal that its take ran the steps again in, lists it, with the scopes that
-// take's revert lost; the turn's own carries the record of the job it was made
+// take's revert could not bring back; the turn's own carries the record of the job it was made
 // for.
 func memorySetupOf(took keptTake, reused bool, prior PriorBox) MemorySetup {
 	switch {
 	case took.box != nil:
-		return MemorySetup{Made: true, Lost: took.setupLost}
+		return MemorySetup{Made: true, Reverted: took.reverted}
 	case reused:
 		return MemorySetup{From: prior.MemoryLaunch}
 	}

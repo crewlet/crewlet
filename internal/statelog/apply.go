@@ -293,8 +293,19 @@ type Runner struct {
 	void      voidRange
 	deferred  Deferral
 	hasDefer  bool
-	stopped   error
 	appliedAt time.Time
+
+	// stopped is the stop that stands ([Runner.Stopped]). It OUTLIVES the run it
+	// ended: a run started again on the same rows meets the same record, only as
+	// late as the broker redelivers it, and until then they are as frozen. What
+	// answers it is the checkpoint moving (a later run's commit, [Runner.advance],
+	// a reanchor or an adoption) or a start that gets past it
+	// ([Runner.started]). stoppedIn is the run it ended, counted by runs, and
+	// stoppedStarting whether that run was still starting.
+	stopped         error
+	stoppedIn       uint64
+	stoppedStarting bool
+	runs            uint64
 
 	// fault is the transient error the loop is retrying, and faultSince when the
 	// run of failures began; nil between faults ([Runner.Fault]).
@@ -676,10 +687,8 @@ func (r *Runner) Reanchored(at Position, created, storedAt time.Time) error {
 	if r.passed != nil && at.Generation >= r.passed.fleet {
 		r.passed = nil
 	}
-	// Only the stops the reanchor answers; any other is about this build.
-	if errors.Is(r.stopped, ErrStreamRecreated) || errors.Is(r.stopped, ErrLogDiverged) {
-		r.stopped = nil
-	}
+	// Whatever stopped the loop was about the checkpoint this left.
+	r.stopped = nil
 	return nil
 }
 
@@ -693,6 +702,18 @@ func (r *Runner) Stopped() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.stopped
+}
+
+// started drops the stop a completed start answers: one a start itself met, or
+// one over a verdict on the rows' history, which [Runner.loadCursor] has just
+// found not to hold. A stop at a record past the checkpoint stands, since a start
+// reads none.
+func (r *Runner) started() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stoppedStarting || stopCauseOf(r.stopped).anotherHistory() {
+		r.stopped = nil
+	}
 }
 
 // ObserveStream takes one LIVE reading of the creation instant of this
@@ -709,10 +730,18 @@ func (r *Runner) Stopped() error {
 func (r *Runner) ObserveStream(live time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.foreign != nil || IdentityOf(r.created, live, true) != StreamRecreated {
+	if r.foreign != nil {
+		// A NEW VALUE: [Runner.Identity] reads the shared pointer unlocked.
+		if judged := IdentityOf(r.foreign.keyed, live, true); judged != StreamUnknown {
+			r.foreign = &foreignStream{keyed: r.foreign.keyed, live: r.foreign.live,
+				confirmed: judged == StreamRecreated}
+		}
 		return nil
 	}
-	r.foreign = &foreignStream{keyed: r.created, live: live}
+	if IdentityOf(r.created, live, true) != StreamRecreated {
+		return nil
+	}
+	r.foreign = &foreignStream{keyed: r.created, live: live, confirmed: true}
 	return r.foreign.err(r.domain.Name(), r.spec.Name)
 }
 
@@ -777,11 +806,11 @@ func (r *Runner) ObserveEnd(s Stance, last uint64) (established, reached bool) {
 
 // StreamIdentity is nil while every position this applier holds is a sequence
 // on the stream the broker serves, in the history the log continues. Reads and
-// writes both consult it. Otherwise it wraps, in this order:
+// writes both consult it. Otherwise it wraps, in [findingOf]'s order:
 //
-//   - [ErrStreamRecreated]: the stream was rebuilt; until a reanchor or adoption.
 //   - [ErrGenerationPassed]: a peer re-anchored past this generation; until an
 //     adoption.
+//   - [ErrStreamRecreated]: the stream was rebuilt; until a reanchor or adoption.
 //   - [ErrLogDiverged]: the log's record at the checkpoint is another; until a
 //     reanchor or adoption.
 //   - [ErrAheadOfLog]: the log's end was last read below the checkpoint; while
@@ -816,16 +845,17 @@ func (r *Runner) Identity() IdentityReading {
 func identityOf(domain, stream string, foreign *foreignStream, passed *passedGeneration,
 	diverged *divergedLog, ahead *aheadOfLog) error {
 
-	switch {
-	case foreign != nil:
+	switch findingOf(foreign, passed, diverged) {
+	case foundRecreated:
 		return foreign.err(domain, stream)
-	case passed != nil:
-		return passed.err(domain, stream)
-	case diverged != nil:
-		// Before the end: a divergence is definitive, a checkpoint past the end
-		// may be one member's stale answer, and both can hold at once.
+	case foundPassed:
+		return passed.err(domain, stream, foreign != nil)
+	case foundDiverged:
 		return diverged.err(stream)
-	case ahead != nil:
+	}
+	// Last: a divergence is definitive, a checkpoint past the end may be one
+	// member's stale answer, and both can hold at once.
+	if ahead != nil {
 		return ahead.err(stream)
 	}
 	return nil
@@ -1138,7 +1168,9 @@ func (r *Runner) passedLocked(p passedGeneration) bool {
 		switch {
 		case p.fleet > r.passed.fleet:
 		case p.fleet == r.passed.fleet && r.passed.writer == "" && p.writer != "":
-			p.holder = r.passed.holder
+			writer := p.writer
+			p = *r.passed
+			p.writer = writer
 		default:
 			return false
 		}
@@ -1174,22 +1206,24 @@ func (r *Runner) holderOf(ctx context.Context, writer string) passedHolder {
 }
 
 // RecheckPassed re-derives who holds the generation a passed verdict names,
-// given fleet, the generation the live, un-evicted peers stand at in the
-// register now, and reports whether that changed it.
+// given fleet, the generation the un-evicted peers stand at in the register now,
+// and live, whether a node runs; it reports whether that changed the verdict.
 //
-// The remedy moves while the verdict holds: an evicted peer leaves no snapshot
-// to adopt, and a readmission turns that back. A live peer at the generation
-// means adoption; otherwise a record's writer is judged by its eviction, and a
-// register-only verdict no un-evicted peer holds lost its holders to eviction.
-// This node's own failed attempt stays its own until its reanchor ends it.
-func (r *Runner) RecheckPassed(ctx context.Context, fleet uint32) (bool, error) {
+// The remedy moves while the verdict holds. A peer at the generation means
+// adoption; otherwise a record's writer is judged by its eviction, which leaves
+// nothing to adopt, then by whether it runs (one that does is still finishing its
+// reanchor, one that does not left no row to ask by), and a register-only verdict
+// lost its holders to eviction. This node's own attempt stays its own.
+func (r *Runner) RecheckPassed(ctx context.Context, fleet uint32,
+	live func(context.Context, string) (bool, error)) (bool, error) {
+
 	r.mu.Lock()
 	held := r.passed
 	r.mu.Unlock()
 	if held == nil || held.holder == passedByOwnAttempt {
 		return false, nil
 	}
-	holder := passedByEvicted
+	holder, vanished := passedByEvicted, false
 	switch {
 	case fleet >= held.fleet:
 		holder = passedByPeer
@@ -1205,17 +1239,74 @@ func (r *Runner) RecheckPassed(ctx context.Context, fleet uint32) (bool, error) 
 		}
 		if !evicted {
 			holder = passedByPeer
+			var runs bool
+			if runs, err = live(ctx, held.writer); err != nil {
+				return false, fmt.Errorf("statelog: read whether %s, which opened "+
+					"generation %d of %s, is running: %w", held.writer, held.fleet,
+					r.spec.Name, err)
+			}
+			vanished = !runs
 		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.passed != held || held.holder == holder {
+	next := *held
+	next.holder, next.vanished, next.unread = holder, vanished, failures{}
+	if r.passed != held || next == *held {
 		return false, nil
 	}
-	next := *held
-	next.holder = holder
 	r.passed = &next
-	return true, nil
+	return next.holder != held.holder || next.vanished != held.vanished, nil
+}
+
+// PassedUnread records a heartbeat that could not read who holds the generation a
+// passed verdict names, which [Runner.RecheckPassed] judges by. The verdict stays
+// as it was ([failures]).
+func (r *Runner) PassedUnread() {
+	at := r.now()
+	r.updatePassed(func(p *passedGeneration) { p.unread = p.unread.another(at) })
+}
+
+// SnapshotAsked records what this node's ask for a snapshot came to:
+// [StopNoDonor] or [StopNotInstalled] where none comes until somebody acts, and
+// empty while one still can. Only a passed generation turns on it: that node
+// repairs itself while an adoption can come, and waits for somebody once it
+// cannot ([Runner.Halted]).
+func (r *Runner) SnapshotAsked(waits StopCause) {
+	r.updatePassed(func(p *passedGeneration) { p.waits, p.unasked = waits, failures{} })
+}
+
+// SnapshotUnasked records an ask that failed before anybody answered it, so it
+// says nothing of whether a snapshot is coming ([failures]).
+func (r *Runner) SnapshotUnasked() {
+	at := r.now()
+	r.updatePassed(func(p *passedGeneration) { p.unasked = p.unasked.another(at) })
+}
+
+// SnapshotFound records that a node offers a snapshot this one can use, before it
+// is fetched, or will have one with nobody acting. A snapshot this node could not
+// install is not installed by finding it again, so [StopNotInstalled] stands:
+// clearing it would raise the alarm afresh on every ask.
+func (r *Runner) SnapshotFound() {
+	r.updatePassed(func(p *passedGeneration) {
+		p.unasked = failures{}
+		if p.waits == StopNoDonor {
+			p.waits = ""
+		}
+	})
+}
+
+// updatePassed applies change to a passed verdict, where there is one. TO A NEW
+// VALUE, never through the shared pointer.
+func (r *Runner) updatePassed(change func(*passedGeneration)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.passed == nil {
+		return
+	}
+	next := *r.passed
+	change(&next)
+	r.passed = &next
 }
 
 // Rejoined re-derives what this runner knows about its positions from the
@@ -1275,6 +1366,8 @@ func (r *Runner) Rejoined(at Position, keyed, live time.Time) error {
 		if r.diverged != nil && r.diverged.at != at {
 			r.diverged, r.divergedStored = nil, false
 		}
+		// So does whatever stopped the loop there.
+		r.stopped = nil
 	}
 	if (r.foreign == nil && errors.Is(r.stopped, ErrStreamRecreated)) ||
 		(r.passed == nil && errors.Is(r.stopped, ErrGenerationPassed)) ||
@@ -1451,12 +1544,14 @@ func (r *Runner) Op(ctx context.Context, opID string) (OpEntry, bool, error) {
 //
 // It may be RUN AGAIN after it returns: an adoption ends the loops, replaces
 // the file and restarts the same Runner from the new file's checkpoint, with
-// retained records reprocessed. A previous run's stop, fault, recreation and
+// retained records reprocessed. A previous run's fault, recreation and
 // passed-generation verdicts are re-evaluated against the rows it loads
-// ([Runner.RecreationStale] covers the one case that cannot reach alone).
+// ([Runner.RecreationStale] covers the one case that cannot reach alone). Its
+// stop stands until something answers it ([Runner.stopped]).
 func (r *Runner) Run(ctx context.Context) error {
 	r.mu.Lock()
-	r.stopped, r.fault, r.faultSince, r.faultReported = nil, nil, time.Time{}, false
+	r.runs++
+	r.fault, r.faultSince, r.faultReported = nil, time.Time{}, false
 	// A restart is an adoption or re-anchor: a drain of the old history is no
 	// claim about the new one.
 	r.drained, r.level = false, false
@@ -1672,12 +1767,29 @@ func (r *Runner) startup(ctx context.Context) (*store.Writer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("statelog: pin the applier's connection: %w", err)
 	}
-	if err := r.loadCursor(ctx); err != nil {
+	if err := r.ready(ctx, w); err != nil {
 		_ = w.Close()
+		// EVERY STEP'S STOP IS RECORDED HERE: one returned past [Runner.stop] ends
+		// the loop with no line, no `stalled` read and no alarm.
 		if errors.Is(err, ErrStopped) {
-			return nil, r.stop(ctx, err)
+			err = r.stop(ctx, err)
+			r.mu.Lock()
+			r.stoppedStarting = true
+			r.mu.Unlock()
 		}
 		return nil, err
+	}
+	r.started()
+	r.logger.InfoContext(ctx, "statelog_applier_started",
+		"domain", r.domain.Name(), "stream", r.spec.Name,
+		"protocol", string(r.spec.Replay), "position", r.Committed().String())
+	return w, nil
+}
+
+// ready is [Runner.startup]'s steps on the pinned connection, in their order.
+func (r *Runner) ready(ctx context.Context, w *store.Writer) error {
+	if err := r.loadCursor(ctx); err != nil {
+		return err
 	}
 	// Only the load's doubt is settled by the comparison below
 	// ([Runner.settledLocked]): the heartbeat may read the end below the
@@ -1689,13 +1801,11 @@ func (r *Runner) startup(ctx context.Context) (*store.Writer, error) {
 	// A recorded divergence is recalled first, since the log may have lost the
 	// record it was found by.
 	if _, err := r.recallDiverged(ctx); err != nil {
-		_ = w.Close()
-		return nil, err
+		return err
 	}
-	check, _, checkErr := r.checkCheckpoint(ctx)
-	if checkErr != nil {
-		_ = w.Close()
-		return nil, checkErr
+	check, _, err := r.checkCheckpoint(ctx)
+	if err != nil {
+		return err
 	}
 	r.mu.Lock()
 	verdict := r.diverged
@@ -1705,11 +1815,9 @@ func (r *Runner) startup(ctx context.Context) (*store.Writer, error) {
 	r.mu.Unlock()
 	switch {
 	case verdict != nil:
-		_ = w.Close()
-		return nil, r.stop(ctx, fmt.Errorf("%w: %w", ErrStopped, verdict.err(r.spec.Name)))
+		return fmt.Errorf("%w: %w", ErrStopped, verdict.err(r.spec.Name))
 	case check == checkpointDiverged:
-		_ = w.Close()
-		return nil, fmt.Errorf("statelog: %s's checkpoint moved while its record "+
+		return fmt.Errorf("statelog: %s's checkpoint moved while its record "+
 			"was verified at start — verified again", r.spec.Name)
 	}
 	// Rows are brought to this build's derivation rules before anything is
@@ -1717,19 +1825,11 @@ func (r *Runner) startup(ctx context.Context) (*store.Writer, error) {
 	// incrementally, and an increment on a column the old rules wrote mixes both.
 	// AFTER the verification, so a diverged node stops with its rows as found.
 	if err := r.rederive(ctx, w); err != nil {
-		_ = w.Close()
-		return nil, err
+		return err
 	}
 	// What an earlier build retained, this one may now read: a build changes
 	// only at a boot, so the promise is kept here, before consuming anything above.
-	if err := r.reprocess(ctx, w); err != nil {
-		_ = w.Close()
-		return nil, err
-	}
-	r.logger.InfoContext(ctx, "statelog_applier_started",
-		"domain", r.domain.Name(), "stream", r.spec.Name,
-		"protocol", string(r.spec.Replay), "position", r.Committed().String())
-	return w, nil
+	return r.reprocess(ctx, w)
 }
 
 // faultSide is one part of the apply loop that can fail, as a bit of the run
@@ -1884,6 +1984,9 @@ func (r *Runner) loadCursor(ctx context.Context) error {
 		// resuming part-way through them, after a restart or over a peer's snapshot.
 		r.void = row.void
 		if found {
+			if at.Packed() != r.cursor.Packed() {
+				r.stopped = nil // another file's rows: the stop was over the last one's
+			}
 			// Together, for [Runner.checkpointAt]'s reason.
 			r.cursor, r.checkpointAt = at, row.storedAt
 		}
@@ -1921,8 +2024,11 @@ func (r *Runner) loadCursor(ctx context.Context) error {
 			// No row to judge by: a verdict that holds stands, none is reached.
 		case IdentityOf(created, live, true) == StreamRecreated:
 			// A NEW VALUE, keyed to the ROW'S instant, which [Runner.KeyedTo]
-			// publishes and [Runner.RecreationStale] judges by.
-			r.foreign = &foreignStream{keyed: created, live: live}
+			// publishes and [Runner.RecreationStale] judges by. Confirmed only
+			// where a live reading already was, against these same rows.
+			r.foreign = &foreignStream{keyed: created, live: live,
+				confirmed: r.foreign != nil && r.foreign.confirmed &&
+					IdentityOf(r.foreign.keyed, created, true) == StreamSame}
 		default:
 			r.created, r.foreign = live, nil
 		}
@@ -1937,7 +2043,7 @@ func (r *Runner) loadCursor(ctx context.Context) error {
 		}
 		if r.passed != nil {
 			return fmt.Errorf("%w: %w", ErrStopped,
-				r.passed.err(r.domain.Name(), r.spec.Name))
+				r.passed.err(r.domain.Name(), r.spec.Name, false)) // a recreation returned above
 		}
 		// A divergence is judged by the record the row names: same checkpoint and
 		// record are the same rows, anything else is a file an adoption replaced.
@@ -2004,10 +2110,10 @@ func (r *Runner) reprocess(ctx context.Context, w *store.Writer) error {
 				continue
 			case recordseal.Tampered:
 				r.witness(ctx, verdict, row.payload, at)
-				return fmt.Errorf("%w: %s's retained record at packed position %d is "+
+				return stopFor(StopForged, fmt.Errorf("%w: %s's retained record at packed position %d is "+
 					"not signed by this fleet — it was filed under a key this node "+
 					"did not hold and now fails under one it does",
-					ErrStopped, r.domain.Name(), row.position)
+					ErrStopped, r.domain.Name(), row.position))
 			}
 			env, err := r.domain.Envelope(body)
 			if err != nil {
@@ -2222,25 +2328,25 @@ func (r *Runner) decode(ctx context.Context, batch []Message) ([]Record, error) 
 			r.countWith(metrics.StatelogRecordsTampered, metrics.Attrs{
 				"domain": r.domain.Name(),
 			})
-			return nil, r.stop(ctx, fmt.Errorf("%w: %s's record at sequence %d is not "+
+			return nil, r.stop(ctx, stopFor(StopForged, fmt.Errorf("%w: %s's record at sequence %d is not "+
 				"signed by this fleet — its frame fails under the keys this node "+
 				"holds (%s), so something that can reach the broker wrote it and "+
 				"this node will not apply it or anything after it",
-				ErrStopped, r.domain.Name(), m.Seq, words.And(r.verifier.KeyIDs())))
+				ErrStopped, r.domain.Name(), m.Seq, words.And(r.verifier.KeyIDs()))))
 		}
 		env, err := r.domain.Envelope(body)
 		if err != nil {
 			// A STOP: every build reads the envelope, so the record is not this
 			// domain's; retaining it would index nothing.
-			return nil, r.stop(ctx, fmt.Errorf("%w: %s could not read the envelope "+
+			return nil, r.stop(ctx, stopFor(StopUnreadable, fmt.Errorf("%w: %s could not read the envelope "+
 				"at sequence %d, which every build must be able to: %w",
-				ErrStopped, r.domain.Name(), m.Seq, err))
+				ErrStopped, r.domain.Name(), m.Seq, err)))
 		}
 		if env.Scope.Empty() {
-			return nil, r.stop(ctx, fmt.Errorf("%w: the record at sequence %d "+
+			return nil, r.stop(ctx, stopFor(StopUnreadable, fmt.Errorf("%w: the record at sequence %d "+
 				"declares no scope — an empty scope claims it makes nothing "+
 				"stale, which is the one claim a record no build may be able to "+
-				"read cannot make", ErrStopped, m.Seq))
+				"read cannot make", ErrStopped, m.Seq)))
 		}
 		// A record from a generation this applier never entered is a STOP on a
 		// domain that claims identity: a peer re-anchored and this node did not,
@@ -2259,11 +2365,11 @@ func (r *Runner) decode(ctx context.Context, batch []Message) ([]Record, error) 
 			}
 			r.mu.Lock()
 			r.passedLocked(observed)
-			verdict := *r.passed
+			verdict, rebuilt := *r.passed, r.foreign != nil
 			r.mu.Unlock()
 			return nil, r.stop(ctx, fmt.Errorf("%w: the record at sequence %d, "+
 				"written in generation %d, is not applied: %w", ErrStopped, m.Seq,
-				env.Gen, verdict.err(r.domain.Name(), r.spec.Name)))
+				env.Gen, verdict.err(r.domain.Name(), r.spec.Name, rebuilt)))
 		}
 		out = append(out, Record{
 			Envelope: env,
@@ -2347,13 +2453,13 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 				// same objects wait behind it. A gate is still a STOP, as in the
 				// version arm.
 				if r.domain.InstallsGate(rec.Envelope) {
-					return fmt.Errorf("%w: %s at %s installs an apply gate and is "+
+					return stopFor(StopUnknownKey, fmt.Errorf("%w: %s at %s installs an apply gate and is "+
 						"signed under a key this node does not hold (it holds %s) "+
 						"— a gate this node cannot authenticate would license "+
 						"every record above it, so the applier halts and this "+
 						"node takes its copy of the estate out of service, so its "+
 						"seats read it from a data node that can",
-						ErrStopped, rec.Kind, rec.Position, words.And(r.verifier.KeyIDs()))
+						ErrStopped, rec.Kind, rec.Position, words.And(r.verifier.KeyIDs())))
 				}
 				if err := r.tables.retain(ctx, tx, rec, r.spec.Replay == ReplayCompacted, opts.MaxVariables); err != nil {
 					return err
@@ -2367,13 +2473,13 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 					// A GATE IS A STOP, the one place the retain rule inverts: a
 					// deferred gate licenses every record above it, and an eviction
 					// deferred by the evicted node leaves it passing every fence.
-					return fmt.Errorf("%w: %s at %s installs an apply gate at "+
+					return stopFor(StopNewerBuild, fmt.Errorf("%w: %s at %s installs an apply gate at "+
 						"record version %d and this build reads %d — a gate this "+
 						"node cannot read would license every record above it, so "+
 						"the applier halts and this node takes its copy of this domain "+
 						"out of service, so this domain's operations go to a data node "+
 						"that can",
-						ErrStopped, rec.Kind, rec.Position, rec.V, r.domain.RecordVersion())
+						ErrStopped, rec.Kind, rec.Position, rec.V, r.domain.RecordVersion()))
 				}
 				if err := r.tables.retain(ctx, tx, rec, r.spec.Replay == ReplayCompacted, opts.MaxVariables); err != nil {
 					return err
@@ -2746,6 +2852,11 @@ func (r *Runner) advance(at Position, record time.Time) Position {
 	if r.cursor.Packed() < at.Packed() {
 		// The pair moves together ([Runner.checkpointAt]).
 		r.cursor, r.checkpointAt = at, record
+		// A LATER RUN'S COMMIT answers a stop: the run that stopped may still
+		// commit what it held below the record it stopped at.
+		if r.stoppedIn != r.runs {
+			r.stopped = nil
+		}
 	}
 	if r.reached.Packed() < r.cursor.Packed() {
 		r.reached = r.cursor
@@ -2768,9 +2879,7 @@ func (r *Runner) checkpointRecord() time.Time {
 // through here: the ONE line a stop writes.
 func (r *Runner) stop(ctx context.Context, err error) error {
 	r.mu.Lock()
-	if r.stopped == nil {
-		r.stopped = err
-	}
+	r.stopped, r.stoppedIn, r.stoppedStarting = err, r.runs, false
 	r.mu.Unlock()
 	r.logger.ErrorContext(ctx, "statelog_applier_stopped",
 		"domain", r.domain.Name(), "stream", r.spec.Name,

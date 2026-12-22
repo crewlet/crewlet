@@ -321,10 +321,12 @@ type museEvents struct {
 	following  bool
 }
 
-// museCall is one call the stream started: its place and its tool.
+// museCall is one call the stream started: its place, its tool, and for a call of
+// Muse Code's the task it runs as.
 type museCall struct {
 	seq  int
 	tool string
+	task string
 }
 
 var (
@@ -416,6 +418,8 @@ func (d *museEvents) Line(line []byte) {
 		}
 	case museChildMark:
 		d.marked = true
+	case museShellEndedEvent:
+		d.commandEnded(env.Line)
 	case museShellsEvent:
 		d.shells.line(line)
 	case "runtime.session":
@@ -502,16 +506,15 @@ func (d *museEvents) flush() {
 	d.prose.Reset()
 }
 
-// started notes a call's start and adds its line. The stream carries no
-// call's input, so the line names the tool alone.
+// started notes a call's start and adds its line, which names the tool alone:
+// the stream says what a command was with its result ([museCommand]), and what
+// any other call was given nowhere.
 func (d *museEvents) started(task, tool string) {
 	d.seq++
 	if d.tasks.len() < maxPendingCalls {
-		d.tasks.put(task, museCall{seq: d.seq, tool: tool})
+		d.tasks.put(task, museCall{seq: d.seq, tool: tool, task: task})
 	}
-	for _, l := range activityline.Call(d.seq, tool, "") {
-		d.transcript.add(l)
-	}
+	d.transcript.call(d.seq, tool, "", nil)
 }
 
 // result adds a call's end: `tool.result`'s outcome, its text the reason of
@@ -522,11 +525,86 @@ func (d *museEvents) result(p musePayload) {
 		d.seq++
 		call = museCall{seq: d.seq, tool: firstNonBlank(p.Facts.ToolName, "tool")}
 	}
-	if p.Facts.Outcome == "" || p.Facts.Outcome == "success" {
-		d.transcript.add(activityline.OK(call.seq, activityline.Took{}))
+	var ran museCommand
+	isCommand := (call.tool == museShell || call.tool == museShellInput) &&
+		json.Unmarshal([]byte(p.Text), &ran) == nil && ran.Command != ""
+	if call.tool == museShell && isCommand {
+		d.transcript.given(call.seq, call.tool, ran.Command, []byte(ran.Command))
+	}
+	switch {
+	case call.tool == museShellInput && isCommand:
+		// IT WROTE TO THE COMMAND OR STOPPED IT, whose own call tells how that
+		// ended: Muse calls one it stopped cancelled.
+		d.transcript.ok(call.seq, activityline.Took{})
+	case ran.State == "background_running":
+		d.transcript.left(call.seq, call.task)
+	case p.Facts.Outcome == "" || p.Facts.Outcome == "success":
+		d.transcript.exited(call.seq, ran.ExitCode, ran.printed(), activityline.Took{})
+	default:
+		d.transcript.failed(call.seq, firstNonBlank(ran.failure(), p.Text, p.Facts.Outcome), activityline.Took{})
+	}
+}
+
+// commandEnded reads the session's record of how a command left running ended
+// ([museShellEndedEvent]), under the task of the call that left it so.
+func (d *museEvents) commandEnded(record json.RawMessage) {
+	var r struct {
+		Payload struct {
+			Event struct {
+				TaskID string `json:"task_id"`
+				Chunk  string `json:"chunk"`
+			} `json:"event"`
+		} `json:"payload"`
+	}
+	var ran museCommand
+	if json.Unmarshal(record, &r) != nil || json.Unmarshal([]byte(r.Payload.Event.Chunk), &ran) != nil {
 		return
 	}
-	d.transcript.add(activityline.Failed(call.seq, firstNonBlank(p.Text, p.Facts.Outcome), activityline.Took{}))
+	switch task := r.Payload.Event.TaskID; ran.Status {
+	case "completed":
+		d.transcript.ended(task, exitFailure(ran.ExitCode, ran.printed()))
+	case "cancelled":
+		d.transcript.cut(task)
+	default:
+		d.transcript.ended(task, firstNonBlank(ran.failure(), "failed"))
+	}
+}
+
+// museShell is the tool that runs a command and museShellInput the one that
+// writes to a command left running, or stops it. museCommand is the text of
+// either's result, and of the session's record of a command: that it still runs,
+// or its exit code, none where a signal ended it, with how it ended and what it
+// printed (measured on 1.4.25).
+const (
+	museShell      = "bash"
+	museShellInput = "bash_input"
+)
+
+type museCommand struct {
+	Command  string `json:"command"`
+	State    string `json:"execution_state"`
+	ExitCode int    `json:"exit_code"`
+	Status   string `json:"terminal_status"`
+	Reason   string `json:"terminal_reason"`
+	Output   string `json:"output"`
+}
+
+// failure is why a command failed: its code and what it first printed, or how
+// Muse says it ended where it has no code.
+func (c museCommand) failure() string {
+	return firstNonBlank(exitFailure(c.ExitCode, c.printed()), c.Reason)
+}
+
+// printed is what the command printed. Of an output past some 40,000 characters
+// Muse keeps the start alone, inside words of its own (measured on 1.4.25).
+func (c museCommand) printed() string {
+	own, kept := strings.CutPrefix(c.Output, "<persisted-output>\n")
+	_, own, _ = strings.Cut(own, "\n\nPreview (first ")
+	_, start, shown := strings.Cut(own, "):\n")
+	if !kept || !shown {
+		return c.Output
+	}
+	return cutShort(strings.TrimSuffix(start, "\n...\n</persisted-output>"))
 }
 
 // spend adds u to the run's spend.
@@ -691,7 +769,7 @@ func (d *museEvents) Result() sandbox.Result {
 	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.requests,
 		SubagentGap: d.subagentGap()}
 	res = d.shells.on(res)
-	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	d.transcript.hand(&res)
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
 	}

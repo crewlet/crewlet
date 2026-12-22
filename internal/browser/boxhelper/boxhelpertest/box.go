@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/chromiumtest"
 	"github.com/crewlet/crewlet/internal/procgroup"
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
+	"github.com/crewlet/crewlet/internal/programtest"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -352,7 +353,7 @@ func (b *Box) StandInNPM(t testing.TB, version, body string) {
 	if err := os.Remove(npm); err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(npm, []byte(script), 0o755); err != nil {
+	if err := programtest.WriteFile(npm, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 }

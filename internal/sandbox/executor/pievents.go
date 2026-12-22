@@ -29,7 +29,7 @@ type piLine struct {
 	// Result is a tool's result on tool_execution_end and a compaction's on
 	// compaction_end, each read on its own type.
 	Result json.RawMessage `json:"result"`
-	// Entry is an entry an extension appended (entry_appended).
+	// Entry is an entry pi or an extension appended (entry_appended).
 	Entry *piEntry `json:"entry"`
 	// Aborted is agent_settled's and compaction_end's; Reason, ErrorMessage and
 	// WillRetry a compaction's or a retry's.
@@ -44,7 +44,7 @@ type piLine struct {
 // role (`user`, `assistant`, `toolResult`, `system`, `custom`), its content (a
 // string, or an array of text, thinking and toolCall blocks), and on an
 // assistant message why it stopped (`stop`, `toolUse`, `length`, `error`,
-// `aborted`), its error and its usage.
+// `aborted`), its error and its usage, which a tool's result may carry too.
 type piMessage struct {
 	Role         string          `json:"role"`
 	Content      json.RawMessage `json:"content"`
@@ -63,6 +63,14 @@ type piUsage struct {
 	Output     int `json:"output"`
 	CacheRead  int `json:"cacheRead"`
 	CacheWrite int `json:"cacheWrite"`
+}
+
+// add adds o's usage to u.
+func (u *piUsage) add(o piUsage) {
+	u.Input += o.Input
+	u.Output += o.Output
+	u.CacheRead += o.CacheRead
+	u.CacheWrite += o.CacheWrite
 }
 
 // piEntry is one session entry (session format 3), as the record holds it and
@@ -84,6 +92,9 @@ type piEntry struct {
 	// TargetID is a context_edit's: the entry it takes out of what the model
 	// reads, or replaces.
 	TargetID string `json:"targetId"`
+	// Usage is a usage entry's, or a compaction's: what a request no message
+	// carries spent.
+	Usage *piUsage `json:"usage"`
 }
 
 // inbox is the inbox id a note's details carry, "" for none.
@@ -106,7 +117,7 @@ func (e piEntry) data() piEntryData {
 // piEntryData is the data of the extension's own entries: the cap that
 // stopped the run, the servers that offered no tool or an mcp.json entry
 // redefines, why pi leaves their tools out of its requests, the context pi
-// reported.
+// reported, what a branch summary spent.
 type piEntryData struct {
 	Turns         int      `json:"turns"`
 	Missing       []string `json:"missing"`
@@ -114,6 +125,7 @@ type piEntryData struct {
 	Hidden        string   `json:"hidden"`
 	Tokens        int64    `json:"tokens"`
 	ContextWindow int64    `json:"contextWindow"`
+	Usage         piUsage  `json:"usage"`
 }
 
 // piContent is a message's content as text blocks and tool calls: a string is
@@ -180,8 +192,8 @@ func piAnswered(stop string) bool { return stop == "stop" || stop == "toolUse" |
 // piEvents decodes a Pi run's stream ([Decoder]): its answer, the last
 // assistant message's text; how it ended, off the last assistant message, the
 // extension's entries and agent_settled; the calls for its transcript; and its
-// own spend, every assistant message's usage and every compaction's (the stream
-// carries this process's messages alone, a resumed run's included).
+// own spend, the usage of every assistant message, compaction, tool result,
+// usage entry and branch summary (the stream carries this process's messages alone, a resumed run's included).
 type piEvents struct {
 	// lost is whether pi sent again a request no status refused ([requestLoser]).
 	lost bool
@@ -245,7 +257,8 @@ func (d *piEvents) Entries(end bool) []string {
 // Skipped implements [Decoder].
 func (d *piEvents) Skipped(line LongLine) {
 	d.transcript.skip(line.Size, line.Bound)
-	// AN ASSISTANT MESSAGE'S STOP FOLLOWS ITS CONTENT, so the tail reads it.
+	// AN ASSISTANT MESSAGE'S STOP FOLLOWS ITS CONTENT, so the tail reads it, and
+	// so does a tool result's usage.
 	switch lineType(line) {
 	case "message_end":
 		d.asking = false
@@ -260,6 +273,8 @@ func (d *piEvents) Skipped(line LongLine) {
 			if role == "assistant" {
 				d.skips.skip()
 			}
+		case role == "toolResult" && bytes.Contains(line.Tail, []byte(`"usage":{`)):
+			d.skips.skip()
 		}
 	case "compaction_end":
 		d.asking = false
@@ -288,9 +303,16 @@ func (d *piEvents) Line(line []byte) {
 	case "turn_start", "compaction_start":
 		d.asking = true
 	case "message_end":
-		if ev.Message != nil && ev.Message.Role == "assistant" {
+		switch m := ev.Message; {
+		case m == nil:
+		case m.Role == "assistant":
 			d.asking = false
-			d.assistant(*ev.Message)
+			d.assistant(*m)
+		case m.Role == "toolResult" && m.Usage != nil:
+			// A TOOL THAT ASKED A MODEL ITSELF (codemode's classifier and image
+			// calls, an extension's) states what that spent on its result, and
+			// nowhere else.
+			d.spent.add(*m.Usage)
 		}
 	case "tool_execution_start":
 		d.started(ev)
@@ -318,10 +340,7 @@ func (d *piEvents) assistant(m piMessage) {
 	d.counted(m.StopReason)
 	if m.Usage != nil {
 		u := *m.Usage
-		d.spent.Input += u.Input
-		d.spent.Output += u.Output
-		d.spent.CacheRead += u.CacheRead
-		d.spent.CacheWrite += u.CacheWrite
+		d.spent.add(u)
 		if whole := int64(u.Input + u.CacheRead + u.CacheWrite); whole > 0 {
 			d.last = whole
 		}
@@ -341,10 +360,21 @@ func (d *piEvents) assistant(m piMessage) {
 	}
 }
 
-// entry reads one entry the run appended: the extension's own, and a note it
-// handed over.
+// entry reads one entry the run appended: the extension's own, a note it
+// handed over, and the spend of a request no message carries. That is pi's own
+// where it sends its last prompt again to keep the provider's cache warm
+// (`cache_warm`, on by default), or another extension's (`pi.appendUsage`), and
+// EVERY KIND IS SPEND: pi counts each in its session's totals and asks a reader
+// to take one it does not know for ordinary usage. It is no turn of the
+// agent's, so [piEvents.Requests] and the newest prompt leave it out.
 func (d *piEvents) entry(e piEntry) {
 	switch {
+	case (e.Type == "usage" || e.Type == "compaction") && e.Usage != nil:
+		// A COMPACTION AN EXTENSION APPENDS IS AN ENTRY ALONE: pi's own ends in
+		// a `compaction_end` and appends no such line ([piEvents.compacted]).
+		d.spent.add(*e.Usage)
+	case e.Type == "custom" && e.CustomType == piBranchType:
+		d.spent.add(e.data().Usage)
 	case e.Type == "custom" && e.CustomType == piArmedType:
 		d.armed = true
 	case e.Type == "custom" && e.CustomType == piCapType:
@@ -371,10 +401,7 @@ func (d *piEvents) compacted(ev piLine) {
 		Usage *piUsage `json:"usage"`
 	}
 	if json.Unmarshal(ev.Result, &result) == nil && result.Usage != nil {
-		d.spent.Input += result.Usage.Input
-		d.spent.Output += result.Usage.Output
-		d.spent.CacheRead += result.Usage.CacheRead
-		d.spent.CacheWrite += result.Usage.CacheWrite
+		d.spent.add(*result.Usage)
 	}
 	if ev.ErrorMessage != "" && !ev.Aborted && ev.Reason == "overflow" {
 		d.overflowFailed = ev.ErrorMessage
@@ -390,9 +417,7 @@ func (d *piEvents) started(ev piLine) {
 	if d.calls.len() < maxPendingCalls {
 		d.calls.put(ev.ToolCallID, d.seq)
 	}
-	for _, l := range activityline.Call(d.seq, firstNonBlank(ev.ToolName, "tool"), piSubject(ev.Args)) {
-		d.transcript.add(l)
-	}
+	d.transcript.call(d.seq, firstNonBlank(ev.ToolName, "tool"), piSubject(ev.Args), ev.Args)
 }
 
 // completed adds a call's end.
@@ -402,16 +427,32 @@ func (d *piEvents) completed(ev piLine) {
 		d.seq++
 		seq = d.seq
 	}
+	code, printed := piExit(ev)
 	if !ev.IsError {
-		d.transcript.add(activityline.OK(seq, activityline.Took{}))
+		d.transcript.exited(seq, code, printed, activityline.Took{})
 		return
 	}
 	var result struct {
 		Content json.RawMessage `json:"content"`
 	}
 	_ = json.Unmarshal(ev.Result, &result)
-	d.transcript.add(activityline.Failed(seq, firstNonBlank(firstLine(piText(result.Content), transcriptDetailLimit),
-		"failed"), activityline.Took{}))
+	d.transcript.failed(seq, firstNonBlank(exitFailure(code, printed), piText(result.Content), "failed"),
+		activityline.Took{})
+}
+
+// piExit is what the command of a finished `bash` call exited with and printed,
+// 0 for a call of any other tool, whose structured content is its server's.
+func piExit(ev piLine) (code int, printed string) {
+	var result struct {
+		Shell struct {
+			Output   string `json:"output"`
+			ExitCode int    `json:"exit_code"`
+		} `json:"structuredContent"`
+	}
+	if ev.ToolName != "bash" || json.Unmarshal(ev.Result, &result) != nil {
+		return 0, ""
+	}
+	return result.Shell.ExitCode, result.Shell.Output
 }
 
 // piSubject is a call's input as a transcript names it: the field that says
@@ -431,8 +472,10 @@ func piSubject(raw json.RawMessage) string {
 }
 
 // runSpend is the run's own spend ([runSpender]): every request the stream
-// shows this process making, each assistant message's usage and each
-// compaction's, stated wherever a request was read.
+// shows this process making, the usage of each assistant message, compaction,
+// tool result, usage entry and branch summary (the extension's record of it),
+// stated wherever a request was read. They are the five pi's own session totals
+// add up, each request on one of them.
 func (d *piEvents) runSpend() (runSpend, bool) {
 	if !d.sawEvent {
 		return runSpend{}, false
@@ -542,7 +585,7 @@ func (d *piEvents) Result() sandbox.Result {
 	}
 	text := strings.TrimSpace(d.answer)
 	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.requests}
-	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	d.transcript.hand(&res)
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
 	}

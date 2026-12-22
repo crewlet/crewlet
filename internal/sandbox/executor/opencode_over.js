@@ -15,8 +15,11 @@
 // (`helper`, its hold-stdio adapter, whose lines internal/notehelper's
 // holdstdio.go gives). It then stands for good, its first line `STEP ended`,
 // since what is left running is to be stopped.
+//
+// HOW EACH SHELL ENDED is a line of `file`.shells, for the run's script to add to
+// the stream, which says of a command left running only that it was (2.3.2).
 
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { boundedName, holdThrough, unheardClock } from "./hold_client.mjs"
 
 // SEEN_IDS is opencode_count.js's window, for its reason: each instance's
@@ -106,7 +109,14 @@ const stateFor = (file, main, hold, prompt) => {
       deliver(note.said)
     },
     "shell.created": (d) => shells.set(d.info?.id, { command: d.info?.command, owner: d.info?.metadata?.sessionID }),
-    "shell.exited": (d) => shells.delete(d.id),
+    "shell.exited": (d) => {
+      shells.delete(d.id)
+      try {
+        appendFileSync(file + ".shells", JSON.stringify({ type: "crewlet.shell", shell: d.id, status: d.status, exit: d.exit }) + "\n")
+      } catch (err) {
+        process.stderr.write(`crewlet: how a shell ended could not be written to ${file}.shells: ${err.message}\n`)
+      }
+    },
     "shell.deleted": (d) => shells.delete(d.id),
   }
   if (hold) {

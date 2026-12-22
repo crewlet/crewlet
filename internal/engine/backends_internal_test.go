@@ -3,7 +3,6 @@ package engine
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,8 +11,8 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/seat/placement"
-	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -109,50 +108,47 @@ func TestANodesPageCacheIsSharedByEveryConnectionItHolds(t *testing.T) {
 	}
 }
 
-// THE CONCEPT PAGE COUNTS THE WRITERS A DATA NODE PINS BY THE REGISTER: it
-// sizes a Gitlet node's page cache by them, and gitlet/cache's docs test reads
-// the count off the page.
+// THE STATE LOGS A NODE'S MEMORY IS SIZED FOR ARE THE REGISTER'S: each pins a
+// writer whose connection shares the page cache, and the reference page and
+// every memory line count them from nodeshape's constant, which cannot import
+// the register.
 //
-// Mutation: register a log, or state another count on the page.
-func TestTheConceptPageCountsTheWritersADataNodePins(t *testing.T) {
+// Mutation: register a log, or change the constant.
+func TestTheStateLogsANodeIsSizedForAreTheRegisters(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "docs", "concepts", "gitlet.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := fmt.Sprintf("one pinned writer for each of its %d state logs", estateLogs())
-	if !strings.Contains(strings.Join(strings.Fields(string(raw)), " "), want) {
-		t.Errorf("docs/concepts/gitlet.md does not say %q", want)
+	if nodeshape.StateLogs != estateLogs() {
+		t.Errorf("nodeshape.StateLogs is %d and the register holds %d: a node's page cache would be shared by "+
+			"other connections than it opens", nodeshape.StateLogs, estateLogs())
 	}
 }
 
-// THE DEPLOYMENT GUIDE SIZES A DATA NODE'S PAGE CACHE AS THE NODE DOES: its
-// connections at the default readers on up to eight cores, and each row's
-// figure for one connection and for all of them.
+// THE REFERENCE SIZES A DATA NODE'S PAGE CACHE AS THE NODE DOES: its
+// connections at the default readers on up to eight cores, each row's figure for
+// one connection and for all of them, and the line's rule, the part of the memory
+// and a connection's floor and cap, from the options the engine opens its store
+// with.
 //
 // Mutations, each red: another share, floor or cap; a log more or less.
-func TestTheDeploymentGuideSizesThePageCacheAsTheNodeDoes(t *testing.T) {
+func TestTheReferenceSizesThePageCacheAsTheNodeDoes(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "docs", "guides", "deployment.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	page := strings.Join(strings.Fields(string(raw)), " ")
+	page := nodeshape.MemoryReference()
 	b := testBootstrap(t)
 	b.Store.MaxOpenConns = store.MinReaderConns
 	conns := storeOptions(&b, 0).NodeConnections(estateLogs())
-	wants := []string{fmt.Sprintf("A data node on up to eight cores holds %d connections", conns)}
+	kib := func(memory int64) int { return storeOptions(&b, memory).PageCacheKiB }
+	wants := []string{
+		fmt.Sprintf("A data node on up to %d cores holds %d connections", store.MinReaderConns, conns),
+		fmt.Sprintf("| one part in %d of the memory, from %d MiB to %d MiB a connection |",
+			(8<<20)/(conns*kib(8<<30)), kib(1)>>10, kib(1<<50)>>10),
+	}
 	for _, gib := range []int64{2, 4, 8, 16} {
-		kib := storeOptions(&b, gib<<30).PageCacheKiB
-		all := fmt.Sprintf("%d MiB", int64(conns*kib)>>10)
-		if int64(conns*kib)>>10 == 1024 {
-			all = "1 GiB"
-		}
-		wants = append(wants, fmt.Sprintf("| %d GiB", gib), fmt.Sprintf("| %d MiB | %s |", kib>>10, all))
+		each := kib(gib << 30)
+		wants = append(wants, fmt.Sprintf("| %d GiB | %d MiB | %s MiB |", gib, each>>10,
+			spacedCount(int64(conns*each)>>10)))
 	}
 	for _, want := range wants {
 		if !strings.Contains(page, want) {
-			t.Errorf("docs/guides/deployment.md does not say %q", want)
+			t.Errorf("crewlet reference memory does not say %q", want)
 		}
 	}
 }

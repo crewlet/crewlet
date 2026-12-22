@@ -57,6 +57,8 @@ var answerDecls = map[string]answerDecl{
 		"under 1 KiB"},
 	"internal/engine|topics.HeldMeet": {small: "each asked seat's answer to a meet's claim (meetClaimReply): " +
 		"a state, a reason and ids, no more seats than meet.MaxColleagues"},
+	"internal/engine|topics.HeldIntake": {small: "whether an asked seat stays out of a meet (meetClaimReply): a " +
+		"reason and the turns of its working runs"},
 	"internal/engine|topics.CodeHolds": {small: "which of the asked keys a running turn holds " +
 		"(codeHoldsAnswer), no more than the request named"},
 	"internal/presence|topics.PresenceAsk": {small: "the people of one room on this node, a name and a " +

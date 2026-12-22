@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
 	"reflect"
@@ -99,13 +98,10 @@ func harnessProvider(t *testing.T, m chainMember) *harness.Provider {
 		auth = harness.Auth{Mode: harness.AuthSubscription}
 	}
 	if m.spent {
-		script := filepath.Join(t.TempDir(), "spent-cli")
-		if err := os.WriteFile(script, []byte("#!/bin/sh\ncat >/dev/null\n"+
-			"echo '"+limitReport(time.Now())+"'\n"), 0o755); err != nil {
-			t.Fatalf("writing the spent harness: %v", err)
-		}
+		dir := t.TempDir()
+		writeTool(t, dir, "spent-cli", "cat >/dev/null\necho '"+limitReport(time.Now())+"'")
 		overrides = map[string]any{
-			"binary": script, "complete_args": []any{"run"},
+			"binary": filepath.Join(dir, "spent-cli"), "complete_args": []any{"run"},
 			"output": "text", "prompt_mode": "stdin",
 			// A text stream has no events to tell apart, so the profile's
 			// event filter goes with it — and so does everything else that

@@ -543,15 +543,22 @@ func grokPackAt(paths Paths, at packAt, trim trimPoints) string {
 // store under the shell word in to what a resume reads (the helper's `cut`,
 // on a copy moved over it only once whole) and says so in trw: the staged
 // members' bytes before and after ([trimMarked]). A cut the helper refuses
-// leaves the copy whole, for the take to refuse. Measured on 2.0.15: a store
+// leaves the copy whole, for the take to refuse, and a cut whose bytes were not
+// counted is put back whole, never tarred unsaid. Measured on 2.0.15: a store
 // cut so, restored in another home, sent every request the whole one did,
 // through a resume, a compaction asked for and one a turn ran into.
 func grokTrimmed(helper, in, staged string) string {
-	sz := `$(find ` + in + ` -type f -exec cat {} + 2> /dev/null | wc -c | tr -d ' ')`
-	cut := shellword.Quote(staged + "/cut.sqlite")
-	return `{ trz=` + sz + ` && cp ` + in + `/"$s"/session.sqlite ` + cut + ` && ` + helper + ` cut ` + cut +
-		` 2> /dev/null && mv -f ` + cut + ` ` + in + `/"$s"/session.sqlite && trk=` + sz +
-		` && ` + sizeBelow("trk", "trz") + ` && trw="$trz $trk"; rm -f ` + cut + `; }`
+	sz := `$(` + stagedBytes(in) + ` 2> /dev/null)`
+	store, cut, whole := in+`/"$s"/session.sqlite`, shellword.Quote(staged+"/cut.sqlite"), shellword.Quote(staged+"/whole.sqlite")
+	return `{ trz=` + sz + ` && cp ` + store + ` ` + cut + ` && ` + helper + ` cut ` + cut +
+		` 2> /dev/null && mv -f ` + store + ` ` + whole + ` && { mv -f ` + cut + ` ` + store + ` && trk=` + sz +
+		` && ` + sizeBelow("trk", "trz") + ` && trw="$trz $trk" || mv -f ` + whole + ` ` + store + `; }; rm -f ` + cut + ` ` + whole + `; }`
+}
+
+// stagedBytes is a command printing the bytes of every file under the shell word
+// in, and failing where it did not count each, so no trim is judged by less.
+func stagedBytes(in string) string {
+	return shellword.OverFoundInto(`find `+in+` -type f -print0`, `cat`, `wc -c | tr -d ' '`)
 }
 
 // grokTrimStaged is the shell a pack runs once its members are staged under
@@ -561,8 +568,8 @@ func grokTrimmed(helper, in, staged string) string {
 // twy to say a cut here keeps no whole archive ([sandbox.WholePlain]), and is
 // always true. ONLY PAST A POINT, so every other pack is the one it was.
 func grokTrimStaged(at trimPoints, helper, in, staged string) string {
-	return fmt.Sprintf(`{ trw= twk= twy=%s; if [ "$%s" = %s ] && tsz=$(find %s -type f -exec cat {} + 2> /dev/null | wc -c | tr -d ' ') && %s 2> /dev/null; then %s; fi; }`,
-		sandbox.WholePlain, trimRelVar, shellword.Quote(Grok{}.trimRelease()), in, sizePast("tsz", at.plain),
+	return fmt.Sprintf(`{ trw= twk= twy=%s; if [ "$%s" = %s ] && tsz=$(%s 2> /dev/null) && %s 2> /dev/null; then %s; fi; }`,
+		sandbox.WholePlain, trimRelVar, shellword.Quote(Grok{}.trimRelease()), stagedBytes(in), sizePast("tsz", at.plain),
 		grokTrimmed(helper, in, staged))
 }
 

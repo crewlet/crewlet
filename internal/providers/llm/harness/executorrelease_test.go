@@ -1,12 +1,13 @@
 package harness
 
 import (
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/programtest"
 )
 
 // A RELEASE IS READ AS A BARE MAJOR.MINOR.PATCH, as the run's script reads
@@ -39,7 +40,7 @@ func codexEntry(t *testing.T, probe int) *Provider {
 	// under <StateDir>/codex, where a binary named codex would sit.
 	bin := filepath.Join(t.TempDir(), "codex")
 	script := "#!/bin/sh\n[ \"$1\" = app-server ] && exit " + strconv.Itoa(probe) + "\necho 'codex-cli 0.171.0'\n"
-	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil { //nolint:gosec // the case's own stand-in
+	if err := programtest.WriteFile(bin, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { forgetWorkspace(dir) })

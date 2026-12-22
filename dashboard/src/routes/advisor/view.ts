@@ -285,8 +285,8 @@ export const REASSIGN = -1;
 
 /**
  * A press as the page routes it, or null for one this page does not route: a
- * reassignment naming no item or no seat, and an `open` naming a page this
- * build does not know.
+ * reassignment naming no item or no seat, and an `open` naming a page or a
+ * `fix` of a kind this build does not know.
  */
 export function actionView(a: AdvisorAction, f: AdvisorKeptFinding): ViewAction | null {
   switch (a.kind) {
@@ -314,10 +314,16 @@ export function actionView(a: AdvisorAction, f: AdvisorKeptFinding): ViewAction 
     case "ask":
       return a.question ? { kind: "ask", label: a.label, question: a.question } : null;
     case "fix":
+      // THE DRAFT OF AN ISSUE IS ON THE FINDING'S OWN PAGE, beside the steps
+      // it is about.
+      if (f.fix.kind === "draft_issue") {
+        return { kind: "open", label: a.label, href: href(["advisor", "findings", f.id]) };
+      }
+      if (f.fix.kind !== "atlas_act") return null;
       // AN ATLAS FIX IS SENT WITH THE ATLAS'S OWN TOOLS on the entries the
       // finding names; a reader the engine names none (no atlas app) is
       // sent to the atlas instead.
-      return f.fix.kind === "atlas_act" && f.fix.act && f.entries !== null
+      return f.fix.act && f.entries !== null
         ? { kind: "review", label: a.label }
         : { kind: "open", label: "Open the atlas", href: href(["company", "atlas"]) };
     case "reassign":

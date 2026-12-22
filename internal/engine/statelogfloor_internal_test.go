@@ -351,11 +351,11 @@ func TestTheRecoveryPathDrawsItsLineAtTheNextRecord(t *testing.T) {
 	}
 	behindNow := func() []string {
 		t.Helper()
-		behind, _, _, err := s.replayable(t.Context(), logs)
+		need, err := s.replayable(t.Context(), logs)
 		if err != nil {
 			t.Fatalf("replayable: %v", err)
 		}
-		return behind
+		return need.behind
 	}
 	// THE HEARTBEAT IS WATCHED RATHER THAN OBEYED: a requested rejoin is
 	// counted and does nothing, so no adoption races the assertions.

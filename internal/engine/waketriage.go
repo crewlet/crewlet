@@ -178,7 +178,13 @@ func (e *Engine) writesAsLead(ctx context.Context, handle string, run sandbox.Pe
 	if o.login != "" || writes.Kind != types.ActsAsSeat || pinApart(run, o) {
 		return false
 	}
-	leads, err := ChartAuthorityOf(e).Leads(ctx, writes.Seat, handle)
+	return e.leadsSeat(ctx, writes.Seat, handle)
+}
+
+// leadsSeat reports whether the seat lead leads handle's on the chart; false
+// where that cannot be read.
+func (e *Engine) leadsSeat(ctx context.Context, lead, handle string) bool {
+	leads, err := ChartAuthorityOf(e).Leads(ctx, lead, handle)
 	return err == nil && leads
 }
 
@@ -418,6 +424,13 @@ func (e *Engine) triageRun(ctx context.Context, handle string, run sandbox.Pendi
 	if !ok {
 		memo.mark(job, id)
 		e.noteRouted(ctx, handle, run, id, routeLeftQueued, ruleNone, stayNoWords, nil)
+		return
+	}
+	var err error
+	if w.Earlier, err = e.runSteers.earlierRuns(ctx, handle, id); err != nil {
+		log.WarnContext(ctx, "seat_wake_not_filed", "seat", handle, "turn_id", run.TurnID, "wake_id", id,
+			"error", err.Error(), "detail", "the completion ledger could not be read for an earlier run of the "+
+				"message; the next read weighs the wake again")
 		return
 	}
 	w = e.stamped(w, run, o, func(wakeOrigin) bool { return rel.lead })
