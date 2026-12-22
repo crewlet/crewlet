@@ -1780,3 +1780,41 @@ func TestADeliveryThatNeverArrivedFailsTheFetch(t *testing.T) {
 		})
 	}
 }
+
+// WHAT A PULL HANDED OVER REACHES ITS CALLER, also when the caller's context has ended
+// since: neither the buffer nor the broker holds it for the next fetch, so dropped here
+// it is in flight until the ack window ends.
+//
+// Mutation: answer the ended context first, and the record comes back half a minute later.
+func TestARecordHandedOverAsTheContextEndsIsNotDropped(t *testing.T) {
+	t.Parallel()
+	q, log := openDomain(t, "CREWLET_ENDED_LOG", "crewlet.ended.log")
+	cons, err := q.DomainConsumer(t.Context(), "CREWLET_ENDED_LOG", "node-a", 0)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	drain, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if got, fetchErr := cons.Fetch(drain, 1, 0, 20*time.Second); len(got) != 0 {
+		t.Fatalf("an empty log answered %d record(s) (%v)", len(got), fetchErr)
+	}
+	p, err := cons.standing()
+	if err != nil {
+		t.Fatalf("the standing pull: %v", err)
+	}
+	appendN(t, log, "crewlet.ended.log.task", 1)
+	waitUntil(t, "the record to reach the pull's buffer", func() bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return len(p.buffered) == 1
+	})
+	ended, end := context.WithCancel(t.Context())
+	end()
+	got, err := cons.Fetch(ended, 1, 0, 0)
+	if len(got) == 0 {
+		got, err = cons.Fetch(t.Context(), 1, 0, 2*time.Second)
+	}
+	if err != nil || len(got) != 1 || got[0].Seq != 1 {
+		t.Fatalf("the record the pull handed to a caller that was ending reached nobody: %d record(s), %v", len(got), err)
+	}
+}

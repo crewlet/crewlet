@@ -749,9 +749,8 @@ func domainConsumerName(stream, nodeID string) string {
 // for what it receives, never for what it may"). It returns once a burst is
 // complete (the newest delivery reports nothing pending) or a bound is met,
 // not when the request ends, which one record does not do. What a call does
-// not return stays buffered for the next, as does everything when ctx ends:
-// returned beside the error, a stopping caller would drop records the broker
-// then holds in flight until the ack window.
+// not return stays buffered for the next. What the pull handed over is returned
+// also once ctx has ended: dropped, it stays in flight until the ack window.
 func (c *DomainConsumer) Fetch(ctx context.Context, maxMessages, maxBytes int,
 	wait time.Duration) ([]statelog.Message, error) {
 
@@ -773,7 +772,7 @@ func (c *DomainConsumer) Fetch(ctx context.Context, maxMessages, maxBytes int,
 	p.countFrom(cons.CachedInfo())
 	msgs, err := p.fetch(ctx, maxMessages, max(maxBytes, 0), wait)
 	switch {
-	case ctx.Err() != nil:
+	case err != nil && ctx.Err() != nil, err == nil && len(msgs) == 0:
 		return nil, ctx.Err()
 	case err != nil:
 		return nil, fmt.Errorf("jetstream: fetch from %s: %w", c.name, err)
