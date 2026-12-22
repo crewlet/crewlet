@@ -49,7 +49,7 @@ func TestCodexsMemoryWorkIsOverOnceItsLockIsFree(t *testing.T) {
 		let        bool // the held lock let go once the wait has begun
 		turns      string
 		memories   map[string]any
-		grows      bool // the log is longer at each look
+		grows      bool // the log is longer at every other look
 		quiet      int
 		bound      int
 		gone       bool // no server listens
@@ -60,7 +60,7 @@ func TestCodexsMemoryWorkIsOverOnceItsLockIsFree(t *testing.T) {
 		"free":                             {free: []string{v2}, turns: "0\n", want: memoriesDone},
 		"held, then let go":                {held: []string{v2}, let: true, turns: "0\n", want: memoriesDone},
 		"held to the bound":                {held: []string{v2}, turns: "0\n", quiet: 1, bound: 3, want: memoriesCut},
-		"none yet, and a log that grows":   {turns: "0\n", grows: true, quiet: 1, bound: 3, want: memoriesCut},
+		"none yet, and a log that grows":   {turns: "0\n", grows: true, quiet: 2, bound: 5, want: memoriesCut},
 		"none ever":                        {turns: "0\n", quiet: 1, want: memoriesUnsure},
 		"a later turn after the earlier's": {free: []string{v2}, turns: "0\n1\n", want: memoriesDone},
 		"a later turn over the earlier's":  {free: []string{v2}, turns: "0\n0\n", quiet: 1, want: memoriesUnsure},
@@ -115,7 +115,7 @@ func TestCodexsMemoryWorkIsOverOnceItsLockIsFree(t *testing.T) {
 				if c.grows {
 					looks++
 				}
-				return looks
+				return looks / 2
 			})
 			if err != nil || got != c.want {
 				t.Errorf("the wait said %q (%v), want %q", got, err, c.want)
