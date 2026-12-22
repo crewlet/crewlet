@@ -107,9 +107,9 @@ func placeCopy(ctx context.Context, path string, domains map[string]Registered,
 			if tableErr != nil {
 				return tableErr
 			}
-			if err := t.reanchorCursor(ctx, tx, place.At, place.KeyedTo, place.Names,
-				place.From, 0, now); err != nil {
-				return err
+			if placeErr := t.reanchorCursor(ctx, tx, place.At, place.KeyedTo, place.Names,
+				place.From, 0, now); placeErr != nil {
+				return placeErr
 			}
 		}
 		return nil
