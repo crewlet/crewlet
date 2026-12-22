@@ -567,11 +567,7 @@ func releaseIn(ctx context.Context, box sandbox.Sandbox, h Harness, carries carr
 	if err != nil {
 		return "", "", err
 	}
-	ask := "PATH=" + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH; `
-	if s, ok := h.(startsFrom); ok {
-		ask += s.startsFrom(paths)
-	}
-	ask += version
+	ask := "PATH=" + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH; ` + version
 	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(ask), sandbox.ExecOptions{TimeoutSec: harnessVersionWait.Seconds()})
 	if err != nil {
 		return "", "", fmt.Errorf("executor: asking the box's %s for its release: %w", h.Name(), err)

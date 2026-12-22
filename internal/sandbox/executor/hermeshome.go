@@ -54,13 +54,24 @@ var (
 // the carry script the linked home, and has that gateway connect to no chat
 // platform. Everywhere else that path is a link to it. A box
 // whose Hermes home moved across drops what was kept of the other store; where
-// a link cannot be followed the run is refused first, and the box keeps it.
+// a link cannot be followed, or leads into a directory that is not there, the run
+// is refused first, and the box keeps it.
 func hermesOwnHome(paths Paths) string {
 	q := shellword.Quote
 	return homeInsideShell(paths.Home) + homeFileShell + strings.NewReplacer("%HOME%", q(paths.HermesHome()), "%RUN%", q(paths.HermesRunHome()),
 		"%KEPT%", q(paths.HermesSessions())+" "+q(paths.HermesSearchedHeld()), "%PLUGIN%", hermesPluginName,
 		"%DIRS%", strings.Join(hermesLinkedDirs, " "), "%FILES%", strings.Join(hermesLinkedFiles, " "),
 		"%FOUND%", strings.Join(hermesFoundLinks, " ")).Replace(hermesOwnHomeShell)
+}
+
+// startsFrom has a read of the box's release run in the home its runs have
+// ([startsFrom]), since any `hermes` writes in its home: the box's own where it has
+// one, else as a run's script settles it ([hermesOwnHome]).
+func (Hermes) startsFrom(paths Paths) string {
+	q := shellword.Quote
+	return hermesStopGateway(paths, hermesGatewayStop) + "( umask 077; mkdir -p " + q(paths.WorkDir()) + " )\n" +
+		"if [ -d " + q(paths.HermesRunHome()) + " ] && [ ! -L " + q(paths.HermesRunHome()) + " ]; then HERMES_HOME=" +
+		q(paths.HermesRunHome()) + "; export HERMES_HOME; else\n" + hermesOwnHome(paths) + "fi\n"
 }
 
 // hermesOwnConfig keeps the config.yaml of a home of the run's own, A COPY OF THE
@@ -73,8 +84,7 @@ func hermesOwnHome(paths Paths) string {
 // none, none is made, and one Hermes or the agent made in the box stays; a file
 // behind a directory the box cannot enter is not taken for none.
 const hermesOwnConfig = `  hhc=$hhr/config.yaml hhs=$hhr/.crewlet-config hho=$hhm/config.yaml
-  crocin "$hho"; while [ ! -d "$crof" ]; do case $crof in /*/*) crof=${crof%/*} ;; *) crof=/ ;; esac; done
-  [ -x "$crof" ] || hhno "$hho cannot be read, and the run's own Hermes home keeps a copy of it"
+  crocin "$hho"; [ -x "${crof%/*}/" ] || hhno "$hho cannot be read, and the run's own Hermes home keeps a copy of it"
   if [ -e "$hho" ]; then
     [ -f "$hho" ] && hhv=$(cat "$hho" && echo .) || hhno "$hho cannot be read, and the run's own Hermes home keeps a copy of it"
     if [ -L "$hhc" ] || [ ! -f "$hhc" ] || [ "$(cat "$hhs" 2> /dev/null && echo .)" != "$hhv" ]; then
@@ -94,7 +104,8 @@ crinhome "$hhm"; hhin=$?
 [ "$hhin" != 2 ] || hhno "the Hermes home $hhm is a link this box cannot follow"
 hhout=$hhin; for hhf in state.db config.yaml .env; do
   [ "$hhin$hhf" != 1state.db ] || continue
-  crocin "$hhm/$hhf"; case $? in 0) ;; 1) hhout=1;; *) hhno "$hhm/$hhf is a link this box cannot follow";; esac
+  crocin "$hhm/$hhf"; hhd=$?; [ ! -L "$hhm/$hhf" ] || [ -d "${crof%/*}/" ] || hhd=2 # its disk not mounted
+  case $hhd in 0) ;; 1) hhout=1;; *) hhno "$hhm/$hhf is a link this box cannot follow";; esac
 done
 if [ "$hhout" = 0 ]; then
   if [ -d "$hhr" ] && [ ! -L "$hhr" ]; then endgw; rm -rf "$hhr" %KEPT%; fi

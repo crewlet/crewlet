@@ -379,6 +379,38 @@ func TestALinkedHermesConfigurationTheBoxCannotReadRefusesTheRun(t *testing.T) {
 	}
 }
 
+// A FILE OF THE HERMES HOME LINKED TO A DISK THAT IS NOT MOUNTED REFUSES THE RUN,
+// naming it, its session store, its config.yaml or its .env: the directory it leads
+// into is not there, so the file is not known to be none. One missing from a directory
+// that is there is none, and the run starts.
+//
+// Mutation: ask only whether the box can follow the link's own directory.
+func TestAHermesFileOnADiskNotMountedRefusesTheRun(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			for _, file := range []string{"state.db", "config.yaml", ".env"} {
+				paths, disk := Paths{Home: t.TempDir()}, t.TempDir()
+				if err := errors.Join(os.MkdirAll(paths.HermesHome(), 0o700), os.MkdirAll(paths.WorkDir(), 0o700)); err != nil {
+					t.Fatal(err)
+				}
+				link(t, disk+"/person/"+file, paths.HermesHome()+"/"+file)
+				_, said, err := settleHermesHome(t, sh.argv, paths)
+				if err == nil || !strings.Contains(said, paths.HermesHome()+"/"+file+" is a link this box cannot follow, so the run does not start") {
+					t.Errorf("%s: the launch answered %v, saying %q; want it refused naming the file", file, err, said)
+				}
+				if err := os.Mkdir(disk+"/person", 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if home, _ := settled(t, sh.argv, paths); home != paths.HermesRunHome() {
+					t.Errorf("%s: with its directory there the run runs in %q, want a home of its own", file, home)
+				}
+			}
+		})
+	}
+}
+
 // A HERMES HOME THE BOX CANNOT FOLLOW JUST NOW COSTS IT NOTHING IT KEEPS, as
 // where the disk it lies on is not mounted: the launch is refused naming the
 // link before the box's own home, a gateway's file there or the index of its
@@ -810,13 +842,14 @@ func (b *askedBox) Exec(_ context.Context, cmd string, _ sandbox.ExecOptions) (s
 }
 
 // NO `hermes` OF THE ENGINE'S RUNS IN THE HOME A LINK LEADS TO, since any one
-// writes there, `--version` too: a run's script settles its home first, and a
+// writes there, `--version` too: a run's script settles its home first, as a read of
+// the release does in a box no run has a home in yet, and one after a run, a
 // save, a read of the session's record and a count of its requests, asked
 // outside the script, run in the home the box's last run had. A Hermes home in
 // the box is the one each runs in.
 //
-// Mutations, each red: read the release before the home is settled; run any of
-// the three under the home the box pins.
+// Mutations, each red: read the release before the home is settled, in a script or by
+// itself; run any of the others under the home the box pins.
 func TestNoHermesCommandRunsInTheHomeALinkLeadsTo(t *testing.T) {
 	t.Parallel()
 	for _, linked := range []bool{true, false} {
@@ -827,9 +860,6 @@ func TestNoHermesCommandRunsInTheHomeALinkLeadsTo(t *testing.T) {
 			paths, _ = linkedHermesHome(t, nil)
 			want = paths.HermesRunHome()
 		}
-		if err := os.MkdirAll(paths.WorkDir(), 0o700); err != nil {
-			t.Fatal(err)
-		}
 		box := &askedBox{home: paths.Home}
 		asked := func(ask func() error) string {
 			t.Helper()
@@ -838,17 +868,24 @@ func TestNoHermesCommandRunsInTheHomeALinkLeadsTo(t *testing.T) {
 			}
 			return box.asked
 		}
-		bin, log := t.TempDir(), filepath.Join(t.TempDir(), "log")
+		// A stand-in in the box's own bin, which a login shell's profile leaves first.
+		bin, log := paths.BinDir(), filepath.Join(t.TempDir(), "log")
+		if err := os.MkdirAll(bin, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		release := asked(func() error { _, _, err := releaseIn(t.Context(), box, Hermes{}, Hermes{}); return err })
 		writeHostProgram(t, bin+"/hermes", []byte("#!/bin/sh\nprintf '%s\\n' \"$HERMES_HOME\" >> "+shellword.Quote(log)+"\nexit 1\n"), 0o700)
 		for _, command := range []struct{ name, script string }{
+			{"the release, before any run", release},
 			{"a run", hermesScript(sandbox.RunRequest{}, Session{ID: "a-session"}, paths, hermesRunTimes())},
 			{"a save", hermesOnDemand(paths, "a-session", paths.SessionStaging(), paths.SessionCapture())},
 			{"the record", asked(func() error { _, err := hermesRecordDump(t.Context(), box, "a-session"); return err })},
 			{"the count", asked(func() error { _, _, err := (Hermes{}).storeRequests(t.Context(), box, paths); return err })},
+			{"the release", release},
 		} {
 			_ = os.Remove(log)
 			cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", command.script)...) //nolint:gosec // the script under test
-			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "HERMES_HOME="+paths.HermesHome())
+			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "HOME="+paths.Home, "HERMES_HOME="+paths.HermesHome())
 			out, _ := cmd.CombinedOutput() // each fails, as its hermes does
 			homes := strings.Fields(readAt(log))
 			if len(homes) == 0 || slices.ContainsFunc(homes, func(home string) bool { return home != want }) {
