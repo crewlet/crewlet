@@ -7518,7 +7518,7 @@ its files so it outlives the run (`null` where it left nothing out): the turn
 whose take it was, when it was applied, each file with why (the reasons are
 [the take's](../concepts/code-sandbox.md#where-a-seats-harness-files-are-kept); a
 newer build's is sent as it came), its `size` in bytes for a database, a file
-`changed_meanwhile` or an `other_key` directory (null for any other), and how many `more`. The `size` is
+`changed_meanwhile` or an `other_key` directory (null for any other, and for a file the run emptied), and how many `more`. The `size` is
 the file's in the box, with its write-ahead log's, for `store_refused` and
 `still_running`; the stored copy's for `not_restored`; the turn's copy for
 `changed_meanwhile`, or the copy that stands where the turn removed it; the disk space all in the

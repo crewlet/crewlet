@@ -1546,9 +1546,13 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	if take.Web, err = streamShows(ctx, box, paths.Stream(), row.WebMarks); err != nil {
 		return sandbox.MemoryTake{}, err
 	}
+	var seeded map[string]bool
 	// theirs reports whether the launch, its script or the box's setup left p,
 	// and whether the run changed it: one with no digest then, as past what a
-	// listing reads, is told changed only where its content is read now.
+	// listing reads, is told changed only where its content is read now. A
+	// file the launch restored is the seat's, but where it lies in what is the
+	// harness's own (seeded) no take carries it, so it is judged here too: read
+	// as the run's, it would hold the seat's removals at every take.
 	theirs := func(p string) (left, changed bool) {
 		content, whole := read.files[p]
 		not := func(was string) bool {
@@ -1561,15 +1565,18 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			was, installed := rec.Installed[p]
 			return true, !installed || not(was)
 		}
-		was, ok := rec.Setup[row.homeRel(paths, p)]
-		return ok, ok && not(was.Digest)
+		if was, ok := rec.Setup[row.homeRel(paths, p)]; ok {
+			return true, not(was.Digest)
+		}
+		base, ok := rec.Base[p]
+		ok = ok && seeded[p]
+		return ok, ok && not(base.Digest)
 	}
 	// leave names p, a file of the seat's the take cannot keep, for why; a
 	// state file for being one, so nothing the run removed waits for it.
 	leave := func(p string, why executorkeep.LeftOutReason) {
 		take.LeftOut.Add(p, executorkeep.FileChange{StateFile: row.stateFile(paths, p)}.LeftFor(why))
 	}
-	var seeded map[string]bool
 	if row.Others != nil {
 		var edited memoryEdited
 		if seeded, edited, err = row.Others(ctx, box, paths, read); err != nil {

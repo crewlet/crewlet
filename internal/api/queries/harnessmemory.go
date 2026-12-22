@@ -116,8 +116,9 @@ type HarnessMemoryLeftOut struct {
 
 // HarnessLeftOutFile is one file an apply left out, and why, with its size
 // where the reason sizes one: a store, any file another change met, or a
-// directory of another key ([executorkeep.LeftOut]). Null is one nobody sized,
-// which a screen must not draw as 0 bytes.
+// directory of another key ([executorkeep.LeftOut]). Null is one nobody sized
+// or one the run emptied, which the log does not tell apart, so a screen draws
+// no size for it.
 type HarnessLeftOutFile struct {
 	Path string                     `json:"path" untrusted:"name"`
 	Why  executorkeep.LeftOutReason `json:"why"`
@@ -499,7 +500,7 @@ func leftOutFiles(l executorkeep.LeftOuts) []HarnessLeftOutFile {
 	files := make([]HarnessLeftOutFile, 0, len(l.Files))
 	for _, f := range l.Files {
 		row := HarnessLeftOutFile{Path: f.Path, Why: f.Why}
-		if f.Size != 0 { // 0 is one not sized
+		if f.Size != 0 { // 0 is one not sized, or emptied
 			row.Size = &f.Size
 		}
 		files = append(files, row)

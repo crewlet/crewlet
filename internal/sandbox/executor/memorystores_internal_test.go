@@ -174,6 +174,46 @@ func TestAStoreATakeCannotKeepIsNamedWithItsSize(t *testing.T) {
 	}
 }
 
+// A STORE AT A STATED PLACE IS TAKEN ONLY WHERE ITS ROW DECLARES IT CARRIED
+// THERE ([memoryStore.alsoCarries]), and named never_carried where not: the
+// harness said it kept a keyed scope beside where the launch placed it.
+//
+// Mutations, each red: carry markdown alone there; carry every store there.
+func TestAStoreAtAStatedPlaceIsTakenOnlyWhereItsRowCarriesIt(t *testing.T) {
+	t.Parallel()
+	const stored = "projects/" + memoryKeyToken
+	row := memoryStore{State: memoryOn, Root: func(p Paths) string { return p.Home },
+		Scopes: []memoryScope{{Dir: "projects", Kind: executorkeep.FileMemory,
+			Key: func(memoryFacts) (string, bool) { return "here", true }}},
+		Stores:   []string{"projects/*/state.sqlite", "projects/*/other.sqlite"},
+		Unloaded: []string{"projects/*/state.sqlite"}, StatedScope: "projects",
+		Stated: func(_ context.Context, _ sandbox.Sandbox, paths Paths, _ memoryStore,
+			_ func() (memoryFacts, error)) (string, statedRead, error) {
+			return paths.Home + "/projects/there", statedSaid, nil
+		}}
+	r, box, _ := memoryBox(t)
+	home := PathsFor(box).Home
+	if _, err := r.restoreRow(t.Context(), box, PathsFor(box), sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}},
+		noSetup, row); err != nil {
+		t.Fatalf("restoring the seat's memory: %v", err)
+	}
+	for _, name := range []string{"state.sqlite", "other.sqlite"} {
+		put(t, home, "projects/there/"+name, storeFixture(t, "wal-only.store"))
+		put(t, home, "projects/there/"+name+"-wal", storeFixture(t, "wal-only.wal"))
+	}
+	take, err := r.takeRow(t.Context(), box, nil, (&storeRoom{}).memoryRoom(t.TempDir()), row)
+	if err != nil {
+		t.Fatalf("taking the seat's memory: %v", err)
+	}
+	if got := keysOf(changesByPath(take)); !slices.Equal(got, []string{stored + "/state.sqlite"}) || len(take.Stores) != 1 {
+		t.Errorf("the take carries %v with stores %v, want the declared store alone", got, take.Stores)
+	}
+	want := []executorkeep.LeftOut{{Path: stored + "/other.sqlite", Why: executorkeep.LeftNeverCarried}}
+	if !slices.Equal(take.LeftOut.Files, want) {
+		t.Errorf("the take left out %+v, want %+v", take.LeftOut.Files, want)
+	}
+}
+
 // A STORE WHOSE JOURNAL'S WRITE ENDED IS TAKEN: journal_mode=PERSIST leaves the
 // file beside the store between writes. Mutation: refuse every journal.
 func TestAStoreBesideAnEndedJournalIsTaken(t *testing.T) {

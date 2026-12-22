@@ -14,7 +14,7 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   bad_path: "a path the memory cannot hold",
   over_set: "past what the seat's memory holds",
   no_room: "the object store had no room",
-  delivered: "the launch's own file, not the seat's",
+  delivered: "the launch's own file or a skill of its harness's own, not the seat's",
   unbased: "its box no longer said what it was given",
   unapplied: "no data node could apply it yet",
   readers_unknown: "which version every data node reads could not be told",

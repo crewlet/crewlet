@@ -127,6 +127,73 @@ func TestASkillOfHermessOwnTheRunChangedIsNamed(t *testing.T) {
 	}
 }
 
+// A FILE THE LAUNCH RESTORED IS THE RUN'S ONLY WHERE THE RUN CHANGED IT, in
+// what reads as Hermes's own too: a skill's file with no SKILL.md beside it, or
+// a skill of a name a later Hermes ships. Named untouched, it would hold the
+// seat's removals at every take of every box, and a seat could delete nothing.
+// One the run did change is named, as no take carries it.
+//
+// Mutations, each red: read no restored file as the launch's; name an unchanged
+// one; pass over a changed one.
+func TestARestoredFileAmongHermessOwnIsNamedOnlyOnceChanged(t *testing.T) {
+	t.Parallel()
+	const page, script, shipped = "skills/deploy/SKILL.md", "skills/deploy/run.sh", "skills/beta/SKILL.md"
+	alone := map[string]string{script: "echo 1\n"}
+	whole := map[string]string{page: hermesSkill("deploy"), script: "echo 1\n"}
+	named := map[string]string{shipped: hermesSkill("beta")}
+	for name, c := range map[string]struct {
+		stored  map[string]string
+		run     map[string]string // by path, "" to delete it
+		removed []string
+		want    []string
+	}{
+		"a file with no page beside it":           {stored: alone},
+		"a file with no page beside it, edited":   {stored: alone, run: map[string]string{script: "a note\n"}, want: []string{script}},
+		"a page deleted alone":                    {stored: whole, run: map[string]string{page: ""}, removed: []string{page}},
+		"a skill of a name Hermes ships":          {stored: named},
+		"a skill of a name Hermes ships, edited":  {stored: named, run: map[string]string{shipped: hermesSkill("beta") + "a note\n"}, want: []string{shipped}},
+		"a skill of a name Hermes ships, grown":   {stored: named, run: map[string]string{"skills/beta/notes.md": "a note\n"}, want: []string{"skills/beta"}},
+		"a skill of a name Hermes ships, deleted": {stored: named, run: map[string]string{shipped: ""}, removed: []string{shipped}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, box, home := hermesMemoryBox(t)
+			set := &sandbox.HarnessMemory{}
+			for _, p := range slices.Sorted(maps.Keys(c.stored)) {
+				set.Files = append(set.Files, sandbox.HarnessMemoryFile{Path: p, Content: c.stored[p]})
+			}
+			launchMemory(t, r, box, set, sandbox.MemorySetup{Made: true})
+			for rel, content := range hermesOwnFiles("alpha") {
+				put(t, home, "skills/apps/alpha/"+rel, content)
+			}
+			put(t, home, "skills/.bundled_manifest", "alpha:"+alphaBundled+"\nbeta:"+betaBundled+"\n")
+			for p, content := range c.run {
+				if content != "" {
+					put(t, home, p, content)
+				} else if err := os.Remove(filepath.Join(home, p)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			take, err := r.TakeMemory(t.Context(), box, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := keysOf(leftByPath(take)); !slices.Equal(got, c.want) || take.LeftOut.HoldRemovals() != (len(c.want) > 0) {
+				t.Errorf("the take names %+v, want %v", take.LeftOut.Files, c.want)
+			}
+			changes := changesByPath(take)
+			if got := keysOf(changes); !slices.Equal(got, c.removed) {
+				t.Errorf("the take changes %v, want %v removed", got, c.removed)
+			}
+			for p, change := range changes {
+				if !change.Removed() {
+					t.Errorf("%s came back as %+v, want a removal", p, change)
+				}
+			}
+		})
+	}
+}
+
 // A HASH NO SKILL ANSWERS IS WARNED OF, NEVER SILENT: under a rule this build
 // does not know, an edited skill of Hermes's own is not told, so nothing is
 // left out for it and no removal is held, and the log names the release whose

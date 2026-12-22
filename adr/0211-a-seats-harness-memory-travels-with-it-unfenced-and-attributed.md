@@ -299,9 +299,12 @@ those are judged together:
   (`delivered`): its agent edits a bundled or fetched skill in place, and no
   take carries one. It is told by the hash Hermes keeps of what it wrote, and
   only where that hash answers for another skill of the box, or a release that
-  hashed otherwise would hold every removal for good.
+  hashed otherwise would hold every removal for good. A file its launch left or
+  restored there is told by the copy the launch knew instead, and named itself
+  where it differs. So one Hermes updates after the launch is named too, and
+  holds that one turn's removals: the next launch knows the new copy.
 
-  These ways to lose text stay, each named by the take but the last three:
+  These ways to lose text stay, each named by the take but the last four:
 
   - Text cut from a note the turn kept, pasted into a file left out: the cut is
     an edit like any other, and holding edits would throw good ones away.
@@ -313,6 +316,8 @@ those are judged together:
     a checkout, a shared directory whose setup is unknown), or into a file past
     where a listing stopped (`unlisted`).
   - Text moved into a file its row declares state.
+  - Text moved into a file outside every skill that no take carries, as a
+    note's lock file (`memories/MEMORY.md.lock`).
   - Text added to a file the launch left that was already past 1 MiB, or that
     the launch could not read: it has no digest to tell the change by.
   - Text added to a category's `DESCRIPTION.md` Hermes wrote after the launch:
