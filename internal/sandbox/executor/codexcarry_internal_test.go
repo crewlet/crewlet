@@ -346,45 +346,128 @@ func TestEveryPathACodexCopyWasAtOpensTheRestoredOne(t *testing.T) {
 	}
 }
 
-// A CODEX COPY A PERSON MOVED CONTINUES WHERE THEY PUT IT: the box keeps it, as
-// it holds the carried archive, and the path Codex gave it, which the box's
-// Codex looks at, becomes a link to it. A path that already opens is left as it
-// is, a link that leads nowhere is made anew, and a copy Codex would not name so
-// gets none.
+// A CODEX COPY A PERSON MOVED CONTINUES, HOWEVER OFTEN THEY MOVE IT: each run
+// finds the file wherever under sessions/ it is, puts it back at the path Codex
+// gave it, which is then the one its database names, links every place it was
+// moved to, and renews it there. Codex records the path a link leads to, so
+// a copy kept where it was moved would be refused after the next move.
 //
-// Mutation: make no link, move the copy, or link over a path that opens, and a
-// row fails.
-func TestACodexCopyAPersonMovedContinuesWhereTheyPutIt(t *testing.T) {
+// Mutation: link the first path to the copy where it is, leave no link, renew
+// the path it was found at, or take a dead link for a file, and a row fails.
+func TestACodexCopyAPersonMovedContinuesHoweverOftenTheyMoveIt(t *testing.T) {
+	t.Parallel()
+	whole, name := codexRolloutFixture(t), path.Base(codexOwnPath)
+	const away, on = "my old runs/", "0 it's older/"
+	for row, c := range map[string]struct {
+		moves []string // where the person moves the file, a run after each
+		first string   // what the first path links to before the first run, if anything
+	}{
+		"moved":                {moves: []string{away + name}},
+		"moved, a dead link":   {moves: []string{away + name}, first: "nowhere"},
+		"moved, a link to it":  {moves: []string{away + name}, first: away + name},
+		"moved, then moved on": {moves: []string{away + name, on + name}},
+		"moved, then put back": {moves: []string{away + name, codexOwnPath}},
+		"moved on, then back":  {moves: []string{away + name, on + name, away + name}},
+		"never moved":          {moves: []string{codexOwnPath}},
+	} {
+		p := codexBox(t, whole)
+		at := func(rel string) string { return filepath.Join(p.CodexSessions(), rel) }
+		for i, to := range c.moves {
+			if at(to) != codexDated(p) {
+				if err := errors.Join(os.MkdirAll(filepath.Dir(at(to)), 0o700), os.Rename(codexDated(p), at(to))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.first != "" {
+				if err := os.Symlink(at(c.first), codexDated(p)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(p.CodexConfig(), []byte("continued\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}, false); k != "yes" {
+				t.Fatalf("%s, run %d: continued %q because %q", row, i, k, w)
+			}
+			if info, err := os.Lstat(codexDated(p)); err != nil || !info.Mode().IsRegular() || !bytes.Equal(codexFile(t, codexDated(p)), whole) {
+				t.Errorf("%s, run %d: the path Codex gave the copy does not hold it: %v", row, i, err)
+			}
+			for _, was := range c.moves[:i+1] {
+				if led, _ := os.Readlink(at(was)); at(was) != codexDated(p) && led != codexDated(p) {
+					t.Errorf("%s, run %d: %s links to %q, want the copy", row, i, was, led)
+				}
+			}
+			if argv := string(codexFile(t, p.CodexNoteHelper()+".argv")); !strings.Contains(argv, "\n"+codexDated(p)+"\n") {
+				t.Errorf("%s, run %d: the renew was handed %q, want the copy's path", row, i, argv)
+			}
+		}
+	}
+}
+
+// A KEPT CODEX COPY IS NEVER MOVED OVER ANOTHER FILE, nor where its name gives
+// no path: each file stays as it was.
+//
+// Mutation: move the copy wherever its first path is no link, or name the path
+// by the thread's id alone, and a row fails.
+func TestAKeptCodexCopyIsNeverMovedOverAnotherFile(t *testing.T) {
 	t.Parallel()
 	whole := codexRolloutFixture(t)
-	for name, c := range map[string]struct {
-		at    string
-		first string // what the first path holds before: "", a link to nowhere, or a file
-		links bool
-	}{
-		"moved":              {at: "my old runs/" + path.Base(codexOwnPath), links: true},
-		"moved, a dead link": {at: "my old runs/" + path.Base(codexOwnPath), first: "dead", links: true},
-		"at its first path":  {at: codexOwnPath},
-		"a name of its own":  {at: "mine/rollout-carried-" + codexThread + ".jsonl"},
+	for row, files := range map[string]map[string]string{
+		"a file at its first path": {"0 older/" + path.Base(codexOwnPath): string(whole), codexOwnPath: string(whole) + "{}\n"},
+		"a name of its own":        {"mine/rollout-carried-" + codexThread + ".jsonl": string(whole)},
 	} {
 		p := codexBox(t, nil)
-		at := filepath.Join(p.CodexSessions(), c.at)
-		if err := errors.Join(os.MkdirAll(filepath.Dir(at), 0o700), os.WriteFile(at, whole, 0o600)); err != nil {
-			t.Fatal(err)
-		}
-		if c.first != "" {
-			if err := os.Symlink(filepath.Join(p.CodexSessions(), "nowhere"), codexDated(p)); err != nil {
+		for rel, body := range files {
+			at := filepath.Join(p.CodexSessions(), rel)
+			if err := errors.Join(os.MkdirAll(filepath.Dir(at), 0o700), os.WriteFile(at, []byte(body), 0o600)); err != nil {
 				t.Fatal(err)
 			}
 		}
 		if _, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}, false); k != "yes" {
-			t.Fatalf("%s: continued %q because %q", name, k, w)
+			t.Fatalf("%s: continued %q because %q", row, k, w)
 		}
-		if info, err := os.Lstat(at); err != nil || !info.Mode().IsRegular() || !bytes.Equal(codexFile(t, at), whole) {
-			t.Errorf("%s: the copy did not stay as it was: %v", name, err)
+		for rel, body := range files {
+			at := filepath.Join(p.CodexSessions(), rel)
+			if info, err := os.Lstat(at); err != nil || !info.Mode().IsRegular() || string(codexFile(t, at)) != body {
+				t.Errorf("%s: %s did not stay as it was: %v", row, rel, err)
+			}
 		}
-		if to, _ := os.Readlink(codexDated(p)); (to == at) != c.links {
-			t.Errorf("%s: the path Codex gave it links to %q, want a link to the copy: %v", name, to, c.links)
+	}
+}
+
+// A LINK THAT CANNOT BE MADE COSTS NO SESSION, on a file system that has none:
+// a restore puts its file in place, the box's copy being gone by then, and a
+// moved copy goes back to its first path.
+//
+// Mutation: fail on the link in either, and its row starts a new session or
+// leaves the copy where it was moved.
+func TestALinkThatCannotBeMadeCostsNoCodexSession(t *testing.T) {
+	t.Parallel()
+	whole := codexRolloutFixture(t)
+	packed := codexBox(t, whole)
+	if _, errText, code := codexShell(t, packed.Home, "sid="+codexThread+" packed=\n"+codexCapture(packed)); code != 0 {
+		t.Fatalf("the capture exited %d: %s", code, errText)
+	}
+	bin := t.TempDir()
+	writeHostProgram(t, filepath.Join(bin, "ln"), []byte("#!/bin/sh\necho 'ln: Operation not permitted' >&2\nexit 1\n"), 0o700)
+	for row, own := range map[string]string{"a restore": "old\n", "a moved copy": string(whole)} {
+		p := codexBox(t, nil)
+		moved := filepath.Join(p.CodexSessions(), "my old runs", path.Base(codexOwnPath))
+		if err := errors.Join(os.Mkdir(filepath.Dir(moved), 0o700), os.WriteFile(moved, []byte(own), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		if row == "a restore" {
+			if err := os.WriteFile(p.SessionCarried(), codexFile(t, packed.SessionCapture()), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out, errText, code := codexShell(t, p.Home, "PATH="+shellword.Quote(bin)+":$PATH\n"+codexPrinted("codex-cli "+codexCarryRelease)+
+			codexSessionGate(Session{ID: codexThread, Continues: true}, p, false)+`printf '%s %s\n' "$k" "$rf"`)
+		if code != 0 || strings.TrimSpace(out) != "yes "+codexDated(p) {
+			t.Errorf("%s: exit %d, continued %q: %s", row, code, out, errText)
+		}
+		if got, err := os.ReadFile(codexDated(p)); err != nil || !bytes.Equal(got, whole) {
+			t.Errorf("%s: the path Codex gave the rollout holds %d bytes (%v), want its %d", row, len(got), err, len(whole))
 		}
 	}
 }

@@ -311,13 +311,18 @@ func codexSessionGate(session Session, paths Paths, rewired bool) string {
 	line(`  rf=$(%s)`, codexRolloutPath(paths, session.ID))
 	line(`  %s`, tornCut())
 	line(`  [ -z "$rf" ] || torn "$rf"`)
-	// A COPY A PERSON MOVED IS LEFT WHERE THEY PUT IT, and the path Codex gave
-	// it becomes a link to it, since the box's Codex opens the path its own
-	// database names ([codexReplaced]); so does each path a launch had Codex read
-	// the thread at for the seat's memory ([codexRememberedPlaced]). One that
-	// cannot be made is passed over: that database may name the copy where it is.
+	// A COPY A PERSON MOVED GOES BACK TO THE PATH CODEX GAVE IT, and where they
+	// put it becomes a link to it, as in a restore ([codexReplaced]). NEVER THE
+	// OTHER WAY ROUND: a resume through a link records the path it leads to
+	// (measured on 0.171.0), so Codex would refuse a copy moved on or put back
+	// after. A file already there is left, and a link that cannot be made is
+	// passed over.
 	line(`  pf=$rf; %s`, codexMemberOf())
-	line(`  [ -z "$rf" ] || { printf '%%s\n' "$pm"; cat %[1]s/%[2]s 2> /dev/null; } | while IFS= read -r pm; do case "$pm" in %[3]s"$sid".jsonl) pm=%[1]s/$pm; [ -e "$pm" ] || { mkdir -p "${pm%%/*}" && ln -sf "$rf" "$pm"; } 2> /dev/null || :;; esac; done`,
+	line(`  if [ -n "$pm" ]; then pm=%s/$pm; if [ -L "$pm" ] || [ ! -e "$pm" ]; then { mkdir -p "${pm%%/*}" && mv -f "$rf" "$pm" && { ln -s "$pm" "$rf" || :; rf=$pm; }; } 2> /dev/null; fi; fi`, q(paths.CodexSessions()))
+	// SO DOES EACH PATH A LAUNCH HAD CODEX READ THE THREAD AT for the seat's
+	// memory ([codexRememberedPlaced]), which its database names for good: linked
+	// to the file itself, whatever place it was linked to before.
+	line(`  [ -z "$rf" ] || cat %[1]s/%[2]s 2> /dev/null | while IFS= read -r pm; do case "$pm" in %[3]s"$sid".jsonl) pm=%[1]s/$pm; if [ -L "$pm" ] || [ ! -e "$pm" ]; then { mkdir -p "${pm%%/*}" && ln -sf "$rf" "$pm"; } 2> /dev/null || :; fi;; esac; done`,
 		q(paths.CodexSessions()), codexRememberedPlaced, codexRolloutDays+codexRolloutHead)
 	// THE RUN'S OWN STANDING INSTRUCTIONS, in place of the ones the rollout
 	// replays: Codex hands a resumed thread's model the developer message its
@@ -417,7 +422,8 @@ func codexRestore(paths Paths, thread string) string {
 // and refuses a paginated thread whose file is gone from it rather than look
 // for another: the path Codex gave the file or, where Codex first saw it in a
 // directory of the person's own, that one, which no name tells. Codex opens a
-// link its database names, and its search, list and compression pass links over
-// (read: 0.171.0, 0.179.0), as every reader here does (`-type f`), so the
-// thread stays one file. An earlier link is made anew, so none is left stale.
-const codexReplaced = `to=$1; shift; for f; do at=${f%.zst}; rm -f "$f" && { [ "$at" = "$to" ] || ln -sf "$to" "$at"; } || exit 1; done`
+// link its database names, and its list and compression pass links over
+// (measured on 0.171.0 and 0.179.0), as every reader here does (`-type f`), so
+// the thread stays one file. An earlier link is made anew, so none is left
+// stale; one that cannot be made is passed over, as the copy is gone by then.
+const codexReplaced = `to=$1; shift; for f; do at=${f%.zst}; rm -f "$f" || exit 1; [ "$at" = "$to" ] || ln -sf "$to" "$at" 2> /dev/null || :; done`

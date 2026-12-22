@@ -262,11 +262,12 @@ func TestNoWordOfABoxLeadsAFileOutOfCodexsSessions(t *testing.T) {
 
 // A SESSION OPENS WHERE A LAUNCH HAD CODEX READ ITS THREAD: Codex's database
 // names that path for good, so it links to the session the home restored or
-// kept, at whatever path that one is, and again once the link leads nowhere. A
-// line that is no session's path, or another thread's, links nothing.
+// kept, and again once the link leads nowhere. ONE A PERSON MOVED goes back to
+// the path Codex gave it, and the link leads there, no longer to where it was
+// moved. A line that is no session's path, or another thread's, links nothing.
 //
-// Mutations, each red: link the path Codex gave the file alone; make no
-// directory for the link; or link whatever the list names.
+// Mutations, each red: link no path of the list; make no directory for the
+// link; link whatever the list names; or leave a link that opens as it is.
 func TestASessionOpensWhereALaunchHadItsThreadRead(t *testing.T) {
 	t.Parallel()
 	whole := codexRolloutFixture(t)
@@ -292,7 +293,6 @@ func TestASessionOpensWhereALaunchHadItsThreadRead(t *testing.T) {
 			}
 			at := codexDated(p)
 			if kept != "" {
-				at = filepath.Join(p.CodexSessions(), kept)
 				put(t, p.CodexSessions(), kept, string(whole))
 			} else if err := os.WriteFile(p.SessionCarried(), codexFile(t, packed.SessionCapture()), 0o600); err != nil {
 				t.Fatal(err)
@@ -300,6 +300,11 @@ func TestASessionOpensWhereALaunchHadItsThreadRead(t *testing.T) {
 			link := filepath.Join(p.CodexSessions(), placed)
 			if err := os.Remove(filepath.Dir(link)); err != nil { // empty since its file went
 				t.Fatal(err)
+			}
+			if kept != "" && kept != codexOwnPath { // as an earlier launch linked it, to where the copy then was
+				if err := errors.Join(os.Mkdir(filepath.Dir(link), 0o700), os.Symlink(filepath.Join(p.CodexSessions(), kept), link)); err != nil {
+					t.Fatal(err)
+				}
 			}
 			for _, launch := range []string{"first", "next"} {
 				if err := os.WriteFile(p.CodexConfig(), []byte("the run's\n"), 0o600); err != nil {
@@ -310,6 +315,9 @@ func TestASessionOpensWhereALaunchHadItsThreadRead(t *testing.T) {
 				}
 				if to, err := os.Readlink(link); err != nil || to != at {
 					t.Errorf("%s launch: %s links to %q (%v), want the session at %s", launch, placed, to, err, at)
+				}
+				if info, err := os.Lstat(at); err != nil || !info.Mode().IsRegular() {
+					t.Errorf("%s launch: the path Codex gave the session holds no file of its own: %v", launch, err)
 				}
 				if err := errors.Join(os.Remove(link), os.Symlink("gone.jsonl", link)); err != nil {
 					t.Fatal(err)
