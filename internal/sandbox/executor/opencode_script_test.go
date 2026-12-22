@@ -193,6 +193,7 @@ run)
   if [ -n "${FAKE_RUN_MESSAGE:-}" ]; then
     echo '{"type":"text","part":{"messageID":"'"$FAKE_RUN_MESSAGE"'","text":"done"}}'
   else echo '{"type":"text","part":{"text":"done"}}'; fi
+  [ -z "${FAKE_SHELLS:-}" ] || printf '%s' "$FAKE_SHELLS" > "$HOME/.crewlet/opencode-over.shells"
   if [ -n "${FAKE_OVER:-}" ]; then
     printf '%s\n' "$FAKE_OVER" > "$HOME/.crewlet/opencode-over"; sleep 2
     echo '{"type":"step_finish","part":{"messageID":"msg_last"}}' | tee "$HOME/.crewlet/result.json"

@@ -32,6 +32,7 @@ import (
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/runstep"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -872,6 +873,27 @@ func worstRow(t *testing.T) PendingRun {
 			Seat: plain(iam.MaxLogin), From: worstAt, To: worstAt, EndedBy: coord.ControlHandedBack,
 			Result: browser.HandBackCouldnt}
 	}
+	// AND THE STEPS OF ITS JOBS THAT WENT WRONG, a list at its byte bound in the
+	// bytes that escape the most.
+	step := runstep.Step{Tool: plain(runstep.ToolLimit), Call: markup(runstep.LineLimit), Made: math.MaxInt,
+		Failed: math.MaxInt, Worked: true, At: math.MaxInt, Of: math.MaxInt, First: markup(runstep.LineLimit),
+		Last: markup(runstep.LineLimit)}
+	steps, over := runstep.Keep(slices.Repeat([]runstep.Step{step}, runstep.MaxSteps))
+	if over == 0 {
+		t.Fatalf("the widest %d steps are all kept: the worst list is not at its byte bound", runstep.MaxSteps)
+	}
+	step.First, step.Last = "", ""
+	for call := runstep.LineLimit; call > 0 && over > 0; call-- {
+		// THE ROOM THE NEXT WIDEST LEFT, filled by a narrower one in its place.
+		step.Call = markup(call)
+		if more, dropped := runstep.Keep(append(slices.Clone(steps), step)); dropped == 0 {
+			steps, over = more, 0
+		}
+	}
+	roundSteps := &RoundSteps{Round: uuid.NewString(), Job: uuid.NewString(), Dropped: math.MaxInt}
+	for _, s := range steps {
+		roundSteps.Steps = append(roundSteps.Steps, KeptStep{Step: s})
+	}
 	// AND THE WORK ITS AGENT LEFT RUNNING, as much as a hold keeps, each id at its
 	// bound and each shown name at a bounded line's widest.
 	workIDs := make([]string, MaxHeldWork)
@@ -1098,7 +1120,8 @@ func worstRow(t *testing.T) PendingRun {
 		ParkedInputTokens: math.MaxInt, ParkedOutputTokens: math.MaxInt,
 		ParkedCacheReadTokens: math.MaxInt, ParkedCacheWriteTokens: math.MaxInt, ParkedSpendGap: types.SpendUnknown,
 		AskedAt: worstAt, Answer: &answer, AnswerRefusal: refusal, DeclinedAnswers: handles(maxDeclinedAnswers),
-		HandBack: handBack, EndingReturnsRefusal: true, RoundRefusals: roundRefusals, BrowserHolds: browserHolds, Meets: runMeets, Hold: hold,
+		HandBack: handBack, EndingReturnsRefusal: true, RoundRefusals: roundRefusals, BrowserHolds: browserHolds, RoundSteps: roundSteps,
+		Meets: runMeets, Hold: hold,
 		Ending: &RecordedEnding{ID: uuid.NewString(), At: worstAt, Reason: plain(64), Detail: markup(1 << 10),
 			ErrorKind: plain(32), Returned: true, Unused: true, Reclaim: true},
 		Stop: &RunStop{By: markup(128), ByKind: plain(32), OperatorID: plain(64), Reason: markup(4 * 500),
@@ -1331,6 +1354,12 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	withoutHolds.BrowserHolds = nil
 	if holds := whole - encoded(t, withoutHolds); holds > browserHoldRowBytes {
 		t.Errorf("the round's browser holds weigh %d, past their figure %d", holds, browserHoldRowBytes)
+	}
+	withoutSteps := run
+	withoutSteps.RoundSteps = nil
+	if steps := whole - encoded(t, withoutSteps); steps < runstep.MaxListBytes || steps > stepsRowBytes {
+		t.Errorf("the round's steps weigh %d, past their figure %d or short of the list's own bound %d", steps,
+			stepsRowBytes, runstep.MaxListBytes)
 	}
 	withoutMeets := run
 	withoutMeets.Meets = nil

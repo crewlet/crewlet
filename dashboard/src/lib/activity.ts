@@ -173,7 +173,6 @@ export function activityEntries(text: string, live: boolean, base = 0): ToolCall
         call.entry.status = line.tag === "ok" ? "ok" : "error";
         if (line.tookMs !== null) call.entry.durationMs = line.tookMs;
         if (line.tag === "failed" && line.text) call.entry.error = failure(line.text);
-        calls.delete(line.seq);
         return;
       }
       case "steer":

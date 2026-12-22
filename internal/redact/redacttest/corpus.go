@@ -11,12 +11,37 @@ package redacttest
 
 import (
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // Shape is one credential shape, named for the marker the pass writes for it.
 type Shape struct {
 	Name   string
 	Sample string
+}
+
+// piece is how many bytes in a row are a credential's own and no word's: well
+// under the 20 of the shortest sample, so a head cut off that one is a piece.
+const piece = 12
+
+// In reports whether text holds a piece of the sample that its own redaction
+// takes out, as a cut made BEFORE the redaction leaves one no rule recognises. A
+// key's name, which the pass keeps, is no piece of it.
+func (s Shape) In(text string) bool {
+	kept := redact.Secrets(s.Sample)
+	for i := 0; i+piece <= len(s.Sample); i++ {
+		if p := s.Sample[i : i+piece]; !strings.Contains(kept, p) && strings.Contains(text, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// Across is a line whose bound of limit bytes falls inside the sample at its
+// end, past a head long enough for [Shape.In] to know.
+func (s Shape) Across(limit int) string {
+	return strings.Repeat("a", limit-len(s.Sample)/2-8) + " " + s.Sample
 }
 
 // body is n characters of a token's alphabet, deterministic and obviously
