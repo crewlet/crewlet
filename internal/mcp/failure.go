@@ -17,6 +17,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/crewlet/crewlet/internal/httpx"
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // WHY A SERVER FAILED, in the classes a person tells apart by what fixes them.
@@ -134,7 +135,17 @@ func (f *saidFailure) Unwrap() error { return f.err }
 // server was handed withheld from its words: they go to the node's log and the
 // fleet's status record.
 func (c *client) withholding(err error) error {
-	return &saidFailure{said: said(err.Error(), c.spec), err: err}
+	return &saidFailure{said: c.said(err.Error()), err: err}
+}
+
+// said is [said] of the client's server, with the access tokens its requests
+// carried withheld too.
+func (c *client) said(s string) string {
+	s = said(s, c.spec)
+	if c.ident == nil {
+		return s
+	}
+	return redact.Withhold(s, "[withheld]", slices.DeleteFunc(c.ident.carried(), tooShortToWithhold)...)
 }
 
 // Classed is err with class, for a layer outside this package that decided it

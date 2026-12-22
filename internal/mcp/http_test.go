@@ -31,6 +31,9 @@ type httpMCPServer struct {
 	// refused is the method answered with an error quoting the request's
 	// credentials, its header's and its address's.
 	refused string
+	// garbled puts those words where the answer names its JSON-RPC version,
+	// which ends the session.
+	garbled bool
 	// identity, when set, is the handshake's serverInfo object and
 	// instructions member, raw, in place of the plain name and version.
 	identity string
@@ -82,10 +85,8 @@ func (h *httpMCPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Method == h.refused {
-		answer, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32001,
-			"message": "the key " + strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ") + " is not valid at " + r.URL.String()}})
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(answer)
+		_, _ = w.Write(refusal(r, req, h.garbled))
 		return
 	}
 
@@ -122,6 +123,17 @@ func (h *httpMCPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Mcp-Session-Id", "session-1")
 	_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":`+string(req.ID)+`,"result":`+result+`}`)
+}
+
+// refusal is a JSON-RPC error quoting what r carried: its bearer token, and its
+// address as the server knows it.
+func refusal(r *http.Request, req rpcRequest, garbled bool) []byte {
+	said, rpc := "the key "+strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")+" is not valid at "+r.URL.String(), "2.0"
+	if garbled {
+		rpc = said
+	}
+	answer, _ := json.Marshal(map[string]any{"jsonrpc": rpc, "id": req.ID, "error": map[string]any{"code": -32001, "message": said}})
+	return answer
 }
 
 func (h *httpMCPServer) seen() []recordedRequest {
