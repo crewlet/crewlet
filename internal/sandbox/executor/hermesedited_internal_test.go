@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -300,15 +301,18 @@ func TestEveryFileARowNamesApartHoldsTextOrIsDeclaredState(t *testing.T) {
 			}
 		}
 		files = slices.Concat(files, row.Carried, row.Unloaded)
+		// A format names a keyed scope's file by the key's token, a glob by `*`.
+		names := func(glob, f string) bool { ok, err := path.Match(glob, f); return err == nil && ok }
 		for _, f := range files {
 			named++
-			if base := f[strings.LastIndex(f, "/")+1:]; slices.Contains(row.StateFiles, f) == slices.Contains(text, base) {
+			state := slices.ContainsFunc(row.StateFiles, func(glob string) bool { return names(glob, f) })
+			if state == slices.Contains(text, path.Base(f)) {
 				t.Errorf("%s's row names %s, declared state %v: declare it in StateFiles where it holds no note's "+
-					"text, else list it here", harness, f, slices.Contains(row.StateFiles, f))
+					"text, else list it here", harness, f, state)
 			}
 		}
 		for _, f := range row.StateFiles {
-			if !slices.Contains(files, f) {
+			if !slices.ContainsFunc(files, func(file string) bool { return names(f, file) }) {
 				t.Errorf("%s's row declares %s its state, a file it names nowhere else", harness, f)
 			}
 		}
