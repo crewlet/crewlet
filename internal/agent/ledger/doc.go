@@ -43,10 +43,11 @@
 // seeded by, what a delivery check reads as calls ([Called]), and what a
 // reader is told it is not shown ([FormatElided]).
 //
-// The package imports nothing from crewlet but two leaves over the standard
-// library: internal/plainjson, the one rule for JSON read as text, and
-// internal/textcut, the one rule for a payload shown by its size, so it still
-// drags nothing behind it. The turn loop, the runner and the parked
-// state all hold ledger values, and a ledger that dragged the provider stack
-// behind it would be held by all three; a test holds the import list.
+// The package imports nothing from crewlet but three leaves: internal/plainjson,
+// the one rule for JSON read as text, internal/textcut, the one rule for a payload
+// shown by its size, and internal/incarnation, the one order of two instants read
+// on processes' clocks, so it drags nothing behind it but the uuid package. The
+// turn loop, the runner and the parked state all hold ledger values, and a ledger
+// that dragged the provider stack behind it would be held by all three; a test
+// holds the import list.
 package ledger
