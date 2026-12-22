@@ -1888,7 +1888,7 @@ var table = []rule{
 			"its own. What waits is applied within a quarter of an hour once it can be. Until then what its " +
 			"seat learns next waits behind it: past the seat's or the company's bound a newer run's memory " +
 			"is refused and named on that run. What still waits after 29 days is dropped, and so is, after a day " +
-			"and once its seat's bound is reached, what no live node can open. The seat's Memory page names " +
+			"and once either bound is reached, what no live node can open. The seat's Memory page names " +
 			"its files, or only counts them where no node could open it. A record that cannot be " +
 			"read is removed by itself a day after it was taken, and until then no unused file is deleted from " +
 			"the object store. " +

@@ -216,7 +216,7 @@ func harnessMemoryOf(e *Engine) sandbox.MemoryWrites {
 			runs:   sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime),
 			seats:  func() int { return seatCount(e.Company()) },
 			filing: &e.harnessFiling, swept: &e.harnessSwept,
-			nodes: e.liveHarnessReads, orphans: &e.harnessOrphans}
+			nodes: e.liveHarnessReads, orphans: &e.harnessOrphans, turned: &e.harnessTurned}
 	}
 	return writes
 }
@@ -279,7 +279,17 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 		}
 		behind = err
 	}
-	if err := w.pending.file(ctx, w.OpID(c), c); err != nil {
+	err := w.pending.file(ctx, w.OpID(c), c)
+	// ONLY WHERE WHAT IS AHEAD DOES NOT OPEN HERE: the drain has then found every
+	// node reading what its end writes ([harnessPending.attempt]).
+	if full, ok := errors.AsType[*pendingFull](err); ok && errors.Is(behind, errPendingNotHere) {
+		if made := w.pending.makeRoom(applying, c, full); made == nil {
+			err = w.pending.file(ctx, w.OpID(c), c)
+		} else {
+			err = fmt.Errorf("%w, and no room was made: %w", err, made)
+		}
+	}
+	if err != nil {
 		return unapplied(fmt.Errorf("%w; it does not wait either: %w", behind, err))
 	}
 	log.InfoContext(ctx, "harness_memory_waits", "seat", c.Handle, "harness", c.Harness,

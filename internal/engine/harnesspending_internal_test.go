@@ -50,7 +50,7 @@ func newPendingRig(t *testing.T) *pendingRig {
 		filing:  &ctxGate{},
 		swept:   &harnessSweepTurn{},
 		nodes:   func(context.Context) (map[string]*coord.HarnessReads, error) { return nil, nil },
-		orphans: &harnessOrphans{}}
+		orphans: &harnessOrphans{}, turned: &harnessSweepTurn{}}
 	return r
 }
 

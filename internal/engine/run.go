@@ -1084,7 +1084,9 @@ type Engine struct {
 
 	// harnessOrphans is which waiting captures no live node opens, as this
 	// node's own turns find ([harnessPending.turn]), and harnessTurns their loop.
+	// harnessTurned is when they last came to each set.
 	harnessOrphans harnessOrphans
+	harnessTurned  harnessSweepTurn
 	harnessTurns   harnessTurns
 
 	// harnessWaiting is this node's last sample of the harness memory that

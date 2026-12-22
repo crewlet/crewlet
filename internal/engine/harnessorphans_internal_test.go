@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,8 +14,10 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/maintenance"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -76,6 +79,40 @@ func TestEveryNodeAppliesWhatItOpens(t *testing.T) {
 	}
 }
 
+// stands takes this node's turns for as long as a finding must have stood.
+func (r *pendingRig) stands() {
+	r.t.Helper()
+	r.turns()
+	for range harnessPendingOrphanStood / maintenance.Interval {
+		r.now = r.now.Add(maintenance.Interval)
+		r.turns()
+	}
+}
+
+// silentListing answers a listing of every seat's with an error.
+type silentListing struct{ coord.HarnessPendings }
+
+func (s silentListing) ListHarnessPending(ctx context.Context, handle string) (coord.HarnessPendingListing, error) {
+	if handle == "" {
+		return coord.HarnessPendingListing{}, errors.New("the store did not answer")
+	}
+	return s.HarnessPendings.ListHarnessPending(ctx, handle)
+}
+
+// unlisted takes n turns, one each interval, that cannot list the queue.
+func (r *pendingRig) unlisted(n int) {
+	r.t.Helper()
+	answering := r.store
+	r.store = silentListing{answering}
+	for range n {
+		if err := r.turn(r.t.Context()); err == nil {
+			r.t.Fatal("premise: a turn that could not list the queue did not say so")
+		}
+		r.now = r.now.Add(maintenance.Interval)
+	}
+	r.store = answering
+}
+
 // fullOfKeyGone fills seat swe's bound with captures sealed under k1 and leaves
 // the rig a node that holds k2 alone, a day and more later.
 func fullOfKeyGone(t *testing.T) *pendingRig {
@@ -104,16 +141,13 @@ func fullOfKeyGone(t *testing.T) *pendingRig {
 // the take is not a day in which it could be applied.
 //
 // Mutations, each red: end it by its age alone; take a silent node as one that
-// cannot; end it at the first turn; end it where the nodes are not read; do not
+// cannot; end it at the first turn; count from the first finding to now; keep a
+// finding across a turn that failed; end it where the nodes are not read; do not
 // ask them again as it ends.
 func TestWhatNoLiveNodeOpensEndsAtTheSeatsBound(t *testing.T) {
 	t.Parallel()
 	lacks := map[string]*coord.HarnessReads{"n2": {Version: 1, Keys: []string{"k2"}}}
-	stands := func(r *pendingRig) {
-		r.turns()
-		r.now = r.now.Add(harnessPendingOrphanStood)
-		r.turns()
-	}
+	stands := (*pendingRig).stands
 	for name, c := range map[string]struct {
 		arrange func(*pendingRig)
 		ends    bool
@@ -130,6 +164,34 @@ func TestWhatNoLiveNodeOpensEndsAtTheSeatsBound(t *testing.T) {
 		}, false},
 		"found so only now": {func(r *pendingRig) { r.others(lacks); r.turns() }, false},
 		"never found so":    {func(r *pendingRig) { r.others(lacks) }, false},
+		"found so once, then no turn for an hour": {func(r *pendingRig) {
+			r.others(lacks)
+			r.turns()
+			r.now = r.now.Add(harnessPendingOrphanStood)
+		}, false},
+		"found so for half an hour, then half an hour with no turn": {func(r *pendingRig) {
+			r.others(lacks)
+			r.turns()
+			for range 2 {
+				r.now = r.now.Add(maintenance.Interval)
+				r.turns()
+			}
+			r.now = r.now.Add(harnessPendingOrphanStood - 2*maintenance.Interval)
+		}, false},
+		"found so once, then an hour the queue was not listed": {func(r *pendingRig) {
+			r.others(lacks)
+			r.turns()
+			r.unlisted(4)
+		}, false},
+		"found so again only after a turn that could not list": {func(r *pendingRig) {
+			r.others(lacks)
+			for range 3 {
+				r.turns()
+				r.now = r.now.Add(maintenance.Interval)
+			}
+			r.unlisted(1)
+			r.turns()
+		}, false},
 		"its key back as it ends": {func(r *pendingRig) {
 			r.others(lacks)
 			stands(r)
@@ -170,6 +232,273 @@ func TestWhatNoLiveNodeOpensEndsAtTheSeatsBound(t *testing.T) {
 	}
 }
 
+// crowdedPendings is a store that holds others' bytes beside its own.
+type crowdedPendings struct {
+	coord.HarnessPendings
+	others int64
+}
+
+func (s crowdedPendings) HarnessPendingBytes(ctx context.Context) (int64, error) {
+	held, err := s.HarnessPendings.HarnessPendingBytes(ctx)
+	return held + s.others, err
+}
+
+// crowd has other seats fill the company's bound to the last byte.
+func (r *pendingRig) crowd() {
+	r.t.Helper()
+	held, err := r.fleet.HarnessPendingBytes(r.t.Context())
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.store = crowdedPendings{r.fleet, harnessPendingBound(r.seats()) - held}
+}
+
+// waits files a capture of so many bytes for handle, sealed under the key id.
+func (r *pendingRig) waits(handle, turn, id string, size int) {
+	r.t.Helper()
+	r.ring(id)
+	c := capturedOf(1, size)
+	c.Handle, c.Provenance.Turn, c.Launch, c.MintedAt = handle, turn, "l", r.now
+	if err := r.file(r.t.Context(), r.writes.OpID(c), c); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// fillTo files one more of swe's under k1, so that about free bytes are left of
+// its bound.
+func (r *pendingRig) fillTo(turn string, free int) {
+	r.t.Helper()
+	left := coord.MaxHarnessPendingSeatBytes - free
+	for _, h := range r.heads() {
+		left -= h.Bytes
+	}
+	r.waits("swe", turn, "k1", left*3/4)
+}
+
+func (r *pendingRig) waiting() []string {
+	r.t.Helper()
+	var turns []string
+	for _, h := range r.heads() {
+		turns = append(turns, h.Turn)
+	}
+	return turns
+}
+
+// WHAT ENDS FOR ROOM MAKES IT, AT BOTH BOUNDS, OR NOTHING ENDS: as many of the
+// seat's oldest as let the new capture in and no more, judged by what the filing
+// measured, before the first ends. One that may not end stops it there, a capture
+// that fits or changes nothing ends none, and another seat's never ends for it.
+//
+// Mutations, each red: end before the room is counted; end one more than it takes;
+// judge one bound alone; end for a capture that changes nothing; pass over one
+// that may not end.
+func TestWhatEndsForRoomMakesIt(t *testing.T) {
+	t.Parallel()
+	sized := func(size int) func(*sandbox.MemoryCapture) {
+		return func(c *sandbox.MemoryCapture) { c.Changes = capturedOf(1, size).Changes }
+	}
+	for name, c := range map[string]struct {
+		waits func(*pendingRig)
+		crowd bool // the company's bound is full too
+		as    func(*sandbox.MemoryCapture)
+		ended []string
+		filed bool
+	}{
+		"the next is held by a live node, and room needs both": {waits: func(r *pendingRig) {
+			r.waits("swe", "o1", "k1", 100<<10)
+			r.waits("swe", "o2", "k3", 3<<20)
+			r.waits("swe", "o3", "k3", 2200<<10)
+		}, as: sized(1 << 20)},
+		"many small files, wider than their text": {waits: func(r *pendingRig) {
+			r.waits("swe", "o1", "k1", 60<<10)
+			r.waits("swe", "o2", "k1", 60<<10)
+			r.waits("swe", "o3", "k1", 60<<10)
+			r.waits("swe", "o4", "k1", 3<<20)
+			r.fillTo("o5", 100<<10)
+		}, as: func(c *sandbox.MemoryCapture) {
+			c.Changes = nil
+			for i := range 400 {
+				f := capturedOf(1, 40).Changes[0]
+				f.Path = fmt.Sprintf("skills/%s/reference/%03d-%s.md", strings.Repeat("s", 40), i, strings.Repeat("n", 60))
+				f.Base = &executorkeep.FileBase{Digest: f.Digest}
+				c.Changes = append(c.Changes, f)
+			}
+		}, ended: []string{"o1", "o2"}, filed: true},
+		"it fits as it is": {waits: func(r *pendingRig) {
+			r.waits("swe", "o1", "k1", 100<<10)
+			r.waits("swe", "o2", "k1", 3<<20)
+			r.fillTo("o3", 30<<10)
+		}, as: sized(10), filed: true},
+		"it changes nothing": {waits: func(r *pendingRig) {
+			for i := range coord.MaxHarnessPendingCaptures {
+				r.waits("swe", fmt.Sprintf("o%02d", i), "k1", 10)
+			}
+		}, as: func(c *sandbox.MemoryCapture) {
+			c.Changes = nil
+			c.LeftOut.Add("big.md", executorkeep.LeftNoRoom)
+		}},
+		"the company's bound, and the oldest is enough": {waits: func(r *pendingRig) {
+			r.waits("swe", "o1", "k1", 64<<10)
+			r.waits("swe", "o2", "k1", 64<<10)
+		}, crowd: true, as: sized(10), ended: []string{"o1"}, filed: true},
+		"the company's bound, and all of them are not enough": {waits: func(r *pendingRig) {
+			r.waits("swe", "o1", "k1", 10)
+			r.waits("swe", "o2", "k1", 10)
+		}, crowd: true, as: sized(64 << 10)},
+		"the company's bound, and only another seat's is lost": {waits: func(r *pendingRig) {
+			r.waits("ana", "o1", "k1", 64<<10)
+			r.waits("swe", "o2", "k3", 64<<10)
+		}, crowd: true, as: sized(10)},
+		"both bounds, and the seat's alone would take one": {waits: func(r *pendingRig) {
+			r.waits("swe", "o00", "k1", 10)
+			r.waits("swe", "o01", "k1", 64<<10)
+			for i := range coord.MaxHarnessPendingCaptures - 2 {
+				r.waits("swe", fmt.Sprintf("o%02d", i+2), "k1", 10)
+			}
+		}, crowd: true, as: sized(8 << 10), ended: []string{"o00", "o01"}, filed: true},
+		"both bounds, and the company's needs one that may not end": {waits: func(r *pendingRig) {
+			r.waits("swe", "o00", "k1", 10)
+			r.waits("swe", "o01", "k3", 64<<10)
+			for i := range coord.MaxHarnessPendingCaptures - 2 {
+				r.waits("swe", fmt.Sprintf("o%02d", i+2), "k1", 10)
+			}
+		}, crowd: true, as: sized(8 << 10)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newPendingRig(t)
+			r.others(map[string]*coord.HarnessReads{"n2": {Version: 1, Keys: []string{"k3"}}})
+			c.waits(r)
+			if c.crowd {
+				r.crowd()
+			}
+			r.ring("k2")
+			r.now = r.now.Add(harnessPendingOrphan + time.Hour)
+			r.stands()
+			before := r.waiting()
+			taken := r.run("new")
+			c.as(&taken)
+			left := r.take(taken)
+			after := r.waiting()
+			var ended []string
+			for _, turn := range before {
+				if !slices.Contains(after, turn) {
+					ended = append(ended, turn)
+				}
+			}
+			slices.Sort(ended)
+			if filed := slices.Contains(after, "new"); !slices.Equal(ended, c.ended) || filed != c.filed {
+				t.Errorf("of %d that waited %v ended and the new one waits %v (it left out %d files), want %v and %v",
+					len(before), ended, filed, len(left.Files), c.ended, c.filed)
+			}
+		})
+	}
+}
+
+// A GAP OF TURNS STARTS THE HOUR AGAIN: what this node found before one says
+// nothing of the time between. Mutation: keep the first finding across it.
+func TestAGapOfTurnsStartsTheHourAgain(t *testing.T) {
+	t.Parallel()
+	var o harnessOrphans
+	at := time.Now()
+	o.found([]string{"a"}, at)
+	at = at.Add(harnessPendingOrphanStood)
+	o.found([]string{"a"}, at)
+	if stood := o.stood("a", at); stood != 0 {
+		t.Errorf("found twice an hour apart with no turn between, it has stood %s, want nothing", stood)
+	}
+}
+
+// AN ENDED ONE THAT WOULD STAY FILED ENDS FOR NO ROOM: its take has not marked its
+// run yet, so its record waits for that and frees nothing. Mutation: leave the
+// row unasked.
+func TestOneItsTakeHasNotMarkedMakesNoRoom(t *testing.T) {
+	t.Parallel()
+	r := newPendingRig(t)
+	unmarked := r.run("t0")
+	r.ring("k1")
+	if err := r.file(t.Context(), r.writes.OpID(unmarked), unmarked); err != nil {
+		t.Fatal(err)
+	}
+	for i := range coord.MaxHarnessPendingCaptures - 1 {
+		r.waits("swe", fmt.Sprintf("f%d", i), "k1", 10)
+	}
+	r.ring("k2")
+	r.now = r.now.Add(harnessPendingOrphan + time.Hour)
+	r.stands()
+	r.log.ops = nil
+	r.take(r.run("new"))
+	if len(r.log.ops) != 0 || len(r.heads()) != coord.MaxHarnessPendingCaptures {
+		t.Errorf("the log was told %v and %d wait, want nothing told and all as they were", r.log.ops, len(r.heads()))
+	}
+}
+
+// hangingLog is a log that does not answer for some seats.
+type hangingLog struct {
+	*harnessLog
+	seats []string
+}
+
+func (h hangingLog) ApplyHarnessTurn(ctx context.Context, call executordomain.Call,
+	turn executordomain.HarnessTurn) (executordomain.HarnessResult, error) {
+
+	if slices.Contains(h.seats, turn.Handle) {
+		<-ctx.Done()
+		return executordomain.HarnessResult{}, ctx.Err()
+	}
+	return h.harnessLog.ApplyHarnessTurn(ctx, call, turn)
+}
+
+// SETS THAT USE UP A TURN NEVER KEEP IT FROM THE REST: the next starts with those
+// this node's turns have not come to, as the duty's sweep does, since what only
+// this node opens no other's makes up for. Mutation: go through them by name.
+func TestTheNextTurnStartsWhereTheLastStopped(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newPendingRig(t)
+		slow := []string{"a", "b", "c", "d", "e", "e2"}
+		for _, seat := range append(slices.Clone(slow), "f") {
+			r.waits(seat, "t-"+seat, "k1", 10)
+			r.now = r.now.Add(time.Second)
+		}
+		r.writes.log = hangingLog{r.log, slow}
+		r.now = r.now.Add(2 * harnessPendingTurnAge)
+		_ = r.turn(t.Context())
+		if !slices.Contains(r.waiting(), "t-f") {
+			t.Fatal("premise: the slow sets did not use the first turn up")
+		}
+		r.now = r.now.Add(maintenance.Interval)
+		_ = r.turn(t.Context())
+		if slices.Contains(r.waiting(), "t-f") {
+			t.Errorf("%v wait after a second turn, want the last seat's applied", r.waiting())
+		}
+	})
+}
+
+// A BUILT NODE TAKES TURNS UNTIL IT STOPS. Mutations, each red: start none as the
+// engine is built; leave them running at its stop.
+func TestABuiltNodeTakesTurnsUntilItStops(t *testing.T) {
+	t.Parallel()
+	e := mixedNode(t)
+	e.harnessTurns.mu.Lock()
+	done := e.harnessTurns.done
+	e.harnessTurns.mu.Unlock()
+	if done == nil {
+		t.Fatal("the node takes no turns at the harness memory that waits")
+	}
+	select {
+	case <-done:
+		t.Fatal("its turns ended while it runs")
+	default:
+	}
+	e.Stop(context.WithoutCancel(t.Context()))
+	select {
+	case <-done:
+	default:
+		t.Error("its turns go on after it stopped")
+	}
+}
+
 // SHORT OF THE BOUND NOTHING IS ENDED, however long no node has opened it: its
 // key may come back, and it costs the seat nothing yet. Mutation: end it once it
 // has stood.
@@ -181,9 +510,7 @@ func TestWhatNoLiveNodeOpensWaitsWhileThereIsRoom(t *testing.T) {
 	r.log.err = nil
 	r.ring("k2")
 	r.now = r.now.Add(harnessPendingOrphan + time.Hour)
-	r.turns()
-	r.now = r.now.Add(harnessPendingOrphanStood)
-	r.turns()
+	r.stands()
 	if left := r.take(r.run("t2")); len(left.Files) != 1 || left.Files[0].Why != executorkeep.LeftPending ||
 		len(r.heads()) != 2 {
 		t.Errorf("the new one came to %+v with %d waiting, want both to wait", left, len(r.heads()))
@@ -200,9 +527,10 @@ func TestAnUpgradesTimeIsNotTimeACaptureStood(t *testing.T) {
 	r.writes.readers = func(context.Context, bool) harnessReaders { return reads }
 	r.turns()
 	reads = harnessReaders{below: "node n2"}
-	r.now = r.now.Add(harnessPendingOrphanStood)
+	r.now = r.now.Add(maintenance.Interval)
 	r.turns()
 	reads = harnessReaders{reads: true}
+	r.now = r.now.Add(maintenance.Interval)
 	r.turns()
 	for _, h := range r.heads() {
 		if stood := r.orphans.stood(h.ID.OpID, r.now); stood != 0 {
@@ -211,25 +539,38 @@ func TestAnUpgradesTimeIsNotTimeACaptureStood(t *testing.T) {
 	}
 }
 
+// listingTimes is a store that keeps when every seat's was listed.
+type listingTimes struct {
+	coord.HarnessPendings
+	at *[]time.Time
+}
+
+func (s listingTimes) ListHarnessPending(ctx context.Context, handle string) (coord.HarnessPendingListing, error) {
+	*s.at = append(*s.at, time.Now())
+	return s.HarnessPendings.ListHarnessPending(ctx, handle)
+}
+
 // A NODE TAKES ITS FIRST TURN AT ITS OWN INSTANT AND ONE EACH INTERVAL AFTER,
 // until it is stopped. Mutations, each red: take the first at once; take one
-// alone.
+// alone; take none.
 func TestANodesTurnsComeEachInterval(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
+		r := newPendingRig(t)
+		var at []time.Time
+		r.store = listingTimes{r.fleet, &at}
 		ctx, stop := context.WithCancel(t.Context())
 		start, done := time.Now(), make(chan struct{})
-		var at []time.Duration
 		go func() {
 			defer close(done)
-			takeTurns(ctx, 4*time.Minute, func(context.Context) { at = append(at, time.Since(start)) })
+			r.takeTurns(ctx, 4*time.Minute)
 		}()
 		time.Sleep(4*time.Minute + 2*maintenance.Interval + time.Second)
 		synctest.Wait()
 		stop()
 		<-done
-		if want := []time.Duration{4 * time.Minute, 4*time.Minute + maintenance.Interval,
-			4*time.Minute + 2*maintenance.Interval}; !slices.Equal(at, want) {
+		if want := []time.Time{start.Add(4 * time.Minute), start.Add(4*time.Minute + maintenance.Interval),
+			start.Add(4*time.Minute + 2*maintenance.Interval)}; !slices.EqualFunc(at, want, time.Time.Equal) {
 			t.Errorf("turns came at %v, want %v", at, want)
 		}
 	})
@@ -292,5 +633,8 @@ func TestANodeSaysEveryKeyOfItsRing(t *testing.T) {
 	}
 	if got := (&Engine{boot: &config.Bootstrap{}}).harnessReads(); got == nil || len(got.Keys) != 0 {
 		t.Errorf("without a keyring it says %+v, want that it holds none", got)
+	}
+	if got := (&Engine{}).harnessReads(); got != nil {
+		t.Errorf("without a bootstrap it says %+v, want nothing", got)
 	}
 }
