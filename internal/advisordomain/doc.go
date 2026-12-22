@@ -46,12 +46,11 @@
 // # What a machine did
 //
 // One node reads every node's machine (internal/engine's machine history) and
-// writes the fleet's minute, so a machine that died is in the last one it was read
-// in, and the log takes a record a minute rather than one a minute from each node.
-// The applier adds each machine's part ([machine.Summary]) to a row of each span it
-// is kept by ([MachinesKept]), and drops that machine's finer rows once they are
-// older than those are kept. One that has gone is in no record, so its last hours
-// stay as fine as they were until the retention takes them.
+// writes the fleet's minute (ADR-3138). The applier adds each machine's part
+// ([machine.Summary]) to a row of each span it is kept by ([MachinesKept]), and
+// drops that machine's finer rows once they are older than those are kept. One that
+// has gone is in no record, so its last hours stay as fine as they were until the
+// retention takes them.
 //
 // # Legal moves
 //
