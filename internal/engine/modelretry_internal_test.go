@@ -3,7 +3,6 @@ package engine
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -134,20 +133,17 @@ func TestRetryNowWritesNothingUnlessTheProbeAnswered(t *testing.T) {
 func planNode(t *testing.T, fleet coord.Fleet, weekPercent int) (*Engine, *Company) {
 	t.Helper()
 	c, _ := chainCompany(t, chainMember{key: "plan", agent: "claude-code", model: "opus", subscription: true})
-	script := filepath.Join(t.TempDir(), "claude")
+	dir := t.TempDir()
 	// THE WEEK RESETS DAYS FROM NOW, past any session window, whatever day the
 	// suite runs: a fixed "Mon 9am" is an hour away on a Monday morning.
 	week := time.Now().UTC().AddDate(0, 0, 3).Format("Mon")
 	screen := fmt.Sprintf(`{"num_turns":0,"result":"Current session: 4%% used · resets 6:30am (UTC)\n`+
 		`Current week (all models): %d%% used · resets %s 9am (UTC)"}`, weekPercent, week)
-	body := "#!/bin/sh\ncase \"$*\" in *usage*) [ \"$ANTHROPIC_BASE_URL\" = \"http://127.0.0.1:9\" ] || exit 3; " +
-		"printf '%s' '" + screen + "';; *) exit 1;; esac\n"
-	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeTool(t, dir, "claude", "case \"$*\" in *usage*) [ \"$ANTHROPIC_BASE_URL\" = \"http://127.0.0.1:9\" ] || exit 3; "+
+		"printf '%s' '"+screen+"';; *) exit 1;; esac")
 	spec := c.Config.Providers.LLM["plan"]
 	spec.StateDir = t.TempDir()
-	spec.Overrides = map[string]any{"binary": script}
+	spec.Overrides = map[string]any{"binary": filepath.Join(dir, "claude")}
 	c.Config.Providers.LLM["plan"] = spec
 	rebuilt, err := buildProviders(c.Config, config.NewResolver(config.MapSource{}), harness.NewPlans(nil), nil)
 	if err != nil {

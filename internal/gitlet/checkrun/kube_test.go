@@ -18,6 +18,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/gitlet"
+	"github.com/crewlet/crewlet/internal/programtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/kubetest"
 )
@@ -56,7 +57,7 @@ func newKubeFleet(t *testing.T) *kubeFleet {
 	t.Helper()
 	k := &kubeFleet{fleet: newFleet(t), cluster: kubetest.New(t)}
 	k.cluster.Bin = t.TempDir()
-	if err := os.WriteFile(filepath.Join(k.cluster.Bin, "make"), []byte(kubeMake), 0o755); err != nil {
+	if err := programtest.WriteFile(filepath.Join(k.cluster.Bin, "make"), []byte(kubeMake), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	k.manager = k.newManager(t)

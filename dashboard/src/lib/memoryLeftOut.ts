@@ -48,6 +48,7 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
     "the run removed it, or text from it, while another file it changed was not kept, so the stored copy stands",
   state_file:
     "its harness's own state, with no note's text in it, whose change was not kept, so the stored copy stands",
+  untaken: "it was not taken out of the box, so what the run changed there is not kept",
 };
 
 /** Why a file was left out, in words, or as it came where a newer build named

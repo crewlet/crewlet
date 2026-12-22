@@ -106,7 +106,8 @@ export type HarnessLeftOutWhy =
   | "not_restored"
   | "changed_meanwhile"
   | "removal_held"
-  | "state_file";
+  | "state_file"
+  | "untaken";
 
 /** One file an apply left out, and why; `size` is a store's bytes, those of
  *  any file `changed_meanwhile`, or the disk space of an `other_key`

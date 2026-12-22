@@ -256,6 +256,7 @@ func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.
 	}
 	raw = append(raw, noteRawCases...)
 	raw = append(raw, browserHoldCases...)
+	raw = append(raw, roundStepsCases...)
 	raw = append(raw, bytesRawCases...)
 	raw = append(raw, savingRawCases...)
 	for _, tc := range raw {

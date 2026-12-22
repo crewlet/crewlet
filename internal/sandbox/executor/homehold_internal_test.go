@@ -535,9 +535,9 @@ func TestADeadHolderNeverKeepsThePersonsOwnFromGoingBack(t *testing.T) {
 			// machine may share.
 			s.bin[1] = t.TempDir()
 			s.bin[0] = s.bin[1]
-			putAt(t, s.bin[1]+"/uname", "#!/bin/sh\necho shared.example\n")
+			writeHostProgram(t, s.bin[1]+"/uname", []byte("#!/bin/sh\necho shared.example\n"), 0o700)
 			if tc.unread {
-				putAt(t, s.bin[1]+"/stat", "#!/bin/sh\nexit 1\n")
+				writeHostProgram(t, s.bin[1]+"/stat", []byte("#!/bin/sh\nexit 1\n"), 0o700)
 			}
 			// A BSD'S STAT, which takes no -c and answers -f %m.
 			if tc.bsd {
@@ -545,13 +545,8 @@ func TestADeadHolderNeverKeepsThePersonsOwnFromGoingBack(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				putAt(t, s.bin[1]+"/stat", "#!/bin/sh\n[ \"$1\" = -f ] && [ \"$2\" = %m ] || exit 1\nexec "+
-					shellword.Quote(gnu)+" -c %Y \"$4\"\n")
-			}
-			for _, f := range []string{"uname", "stat"} {
-				if err := os.Chmod(s.bin[1]+"/"+f, 0o700); err != nil && !os.IsNotExist(err) {
-					t.Fatal(err)
-				}
+				writeHostProgram(t, s.bin[1]+"/stat", []byte("#!/bin/sh\n[ \"$1\" = -f ] && [ \"$2\" = %m ] || exit 1\nexec "+
+					shellword.Quote(gnu)+" -c %Y \"$4\"\n"), 0o700)
 			}
 			entry := k + ".d/0123456789abcdef01234567"
 			if tc.here {
@@ -733,10 +728,7 @@ func TestTwoHoldersWhoseHashedNamesWouldCollideKeepAnEntryEach(t *testing.T) {
 	hosts[0], hosts[1] = collidingHosts(t, s.paths[0].CopilotHeldSettings(), s.paths[1].CopilotHeldSettings())
 	for i := range 2 {
 		s.bin[i] = t.TempDir()
-		putAt(t, s.bin[i]+"/uname", "#!/bin/sh\necho "+hosts[i]+"\n")
-		if err := os.Chmod(s.bin[i]+"/uname", 0o700); err != nil {
-			t.Fatal(err)
-		}
+		writeHostProgram(t, s.bin[i]+"/uname", []byte("#!/bin/sh\necho "+hosts[i]+"\n"), 0o700)
 	}
 	s.hold(0)
 	s.hold(1)
@@ -967,8 +959,8 @@ func TestARunWhoseHoldLapsedBeforeItsScriptIsRefused(t *testing.T) {
 			bin, calls := countingSleep(t, lock, false)
 			if c.taken {
 				putAt(t, lock, "another-take")
-				putAt(t, bin+"/sleep", "#!/bin/sh\necho >> "+shellword.Quote(calls)+"\n[ \"$(wc -l < "+
-					shellword.Quote(calls)+")\" -lt 3 ] || rm -f "+shellword.Quote(lock)+"\n")
+				writeHostProgram(t, bin+"/sleep", []byte("#!/bin/sh\necho >> "+shellword.Quote(calls)+"\n[ \"$(wc -l < "+
+					shellword.Quote(calls)+")\" -lt 3 ] || rm -f "+shellword.Quote(lock)+"\n"), 0o700)
 			}
 			res, err := box.Exec(t.Context(), "PATH="+shellword.Quote(bin)+`:"$PATH"; `+heldStands(p)+"echo harness\n",
 				sandbox.ExecOptions{})
@@ -1007,10 +999,7 @@ func countingSleep(t *testing.T, lock string, change bool) (bin, calls string) {
 	if change {
 		body += "wc -l < " + shellword.Quote(calls) + " > " + shellword.Quote(lock) + "\n"
 	}
-	putAt(t, bin+"/sleep", body)
-	if err := os.Chmod(bin+"/sleep", 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeHostProgram(t, bin+"/sleep", []byte(body), 0o700)
 	return bin, calls
 }
 
@@ -1116,10 +1105,7 @@ func (r *lockRig) stand(programs map[string]string, idle ...string) string {
 	})
 	for name, body := range programs {
 		calls := shellword.Quote(bin + "/calls-" + name)
-		putAt(r.t, bin+"/"+name, "#!/bin/sh\necho >> "+calls+"\nn=$(wc -l < "+calls+")\n"+body+"\n")
-		if err := os.Chmod(bin+"/"+name, 0o700); err != nil {
-			r.t.Fatal(err)
-		}
+		writeHostProgram(r.t, bin+"/"+name, []byte("#!/bin/sh\necho >> "+calls+"\nn=$(wc -l < "+calls+")\n"+body+"\n"), 0o700)
 	}
 	return bin
 }
@@ -1481,10 +1467,7 @@ func TestAKilledBreakersClaimIsPassedOnceItStood(t *testing.T) {
 			}
 			putAt(t, lock+".a-killed-hold", claim)
 			bin, calls := countingSleep(t, lock, false)
-			putAt(t, bin+"/stat", "#!/bin/sh\nexit 1\n")
-			if err := os.Chmod(bin+"/stat", 0o700); err != nil {
-				t.Fatal(err)
-			}
+			writeHostProgram(t, bin+"/stat", []byte("#!/bin/sh\nexit 1\n"), 0o700)
 			res, err := s.boxes[0].Exec(t.Context(), "PATH="+shellword.Quote(bin)+`:"$PATH"; `+
 				holdHomeShell(s.paths[0].CopilotSettings(), s.paths[0].CopilotHeldSettings(), s.paths[0].Box), sandbox.ExecOptions{})
 			if err == nil && res.ExitCode != 0 {
@@ -1534,10 +1517,7 @@ func TestATakerKilledAsItsLockAppearsLeavesItsToken(t *testing.T) {
 func noLinks(t *testing.T) string {
 	t.Helper()
 	bin := t.TempDir()
-	putAt(t, bin+"/ln", "#!/bin/sh\necho 'ln: hard link not allowed' >&2\nexit 1\n")
-	if err := os.Chmod(bin+"/ln", 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeHostProgram(t, bin+"/ln", []byte("#!/bin/sh\necho 'ln: hard link not allowed' >&2\nexit 1\n"), 0o700)
 	return bin
 }
 
@@ -1671,10 +1651,7 @@ func TestAHoldWhoseLockWasBrokenFromUnderItStopsBeforeItWrites(t *testing.T) {
 			}
 			putAt(t, s.target, runs)
 			s.bin[0] = t.TempDir()
-			putAt(t, s.bin[0]+"/uname", "#!/bin/sh\nprintf another-take > "+shellword.Quote(k+".lock")+"\necho a-host\n")
-			if err := os.Chmod(s.bin[0]+"/uname", 0o700); err != nil {
-				t.Fatal(err)
-			}
+			writeHostProgram(t, s.bin[0]+"/uname", []byte("#!/bin/sh\nprintf another-take > "+shellword.Quote(k+".lock")+"\necho a-host\n"), 0o700)
 			cmd := holdHomeShell(s.paths[0].CopilotSettings(), s.paths[0].CopilotHeldSettings(), s.paths[0].Box)
 			if release {
 				cmd = putBackHome(s.paths[0].CopilotSettings(), s.paths[0].CopilotHeldSettings(), s.paths[0].Box, sandbox.HomeLeftSettings)
@@ -1745,10 +1722,7 @@ func TestAFirstHoldWhoseLockWasBrokenMakesNoSharedCopy(t *testing.T) {
 			}
 			for name, body := range map[string]string{"uname": ": > " + reaped + "; echo a-host\n",
 				"rm": real["rm"] + dropped + "exit $s\n", "cat": real["cat"] + look + "exit $s\n"} {
-				putAt(t, bin+"/"+name, "#!/bin/sh\n"+body)
-				if err := os.Chmod(bin+"/"+name, 0o700); err != nil {
-					t.Fatal(err)
-				}
+				writeHostProgram(t, bin+"/"+name, []byte("#!/bin/sh\n"+body), 0o700)
 			}
 			err := execOK(t.Context(), pathBox{Sandbox: boxes[0], bin: bin},
 				holdHomeShell(paths[0].CopilotSettings(), paths[0].CopilotHeldSettings(), paths[0].Box), "holding")
@@ -1829,10 +1803,7 @@ func TestAHoldThatHeldLogsWhatItKeptAsLive(t *testing.T) {
 	other := s.target + heldShared + ".d/another-run"
 	putAt(t, other, "another-host\n/elsewhere/held\n")
 	bin := t.TempDir()
-	putAt(t, bin+"/stat", "#!/bin/sh\nexit 1\n")
-	if err := os.Chmod(bin+"/stat", 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeHostProgram(t, bin+"/stat", []byte("#!/bin/sh\nexit 1\n"), 0o700)
 	live := s.paths[0].CopilotSettings()
 	if err := holdHome(t.Context(), pathBox{Sandbox: s.boxes[0], bin: bin}, live, s.paths[0].CopilotHeldSettings()); err != nil {
 		t.Fatal(err)
@@ -1934,10 +1905,7 @@ func TestAScriptThatBeginsLateIsEndedOrRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 		bin := t.TempDir()
-		putAt(t, bin+"/"+name, "#!/bin/sh\n"+strings.ReplaceAll(body, "REAL", q(real))+"\n")
-		if err := os.Chmod(bin+"/"+name, 0o700); err != nil {
-			t.Fatal(err)
-		}
+		writeHostProgram(t, bin+"/"+name, []byte("#!/bin/sh\n"+strings.ReplaceAll(body, "REAL", q(real))+"\n"), 0o700)
 		return bin
 	}
 	t.Run("published as it is refused", func(t *testing.T) {
@@ -2050,11 +2018,8 @@ func TestAHoldWaitsOutAnotherHoldsLock(t *testing.T) {
 	if err = syscall.Mkfifo(waits, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	putAt(t, bin+"/sleep", "#!/bin/sh\n[ -e "+q(bin+"/said")+" ] || { : > "+q(bin+"/said")+"; echo > "+q(waits)+
-		"; }\nexec "+q(real)+` "$@"`+"\n")
-	if err = os.Chmod(bin+"/sleep", 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeHostProgram(t, bin+"/sleep", []byte("#!/bin/sh\n[ -e "+q(bin+"/said")+" ] || { : > "+q(bin+"/said")+"; echo > "+q(waits)+
+		"; }\nexec "+q(real)+` "$@"`+"\n"), 0o700)
 	// The line is read before the pipe closes: a reader gone first kills the
 	// stand-in's echo by SIGPIPE, and the hold, under set -e, with it.
 	waited := make(chan struct{})

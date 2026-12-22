@@ -552,7 +552,8 @@ func harnessTurnOf(harness string) executordomain.HarnessTurn {
 			Size: int64(len(captured)), Executable: true, Captured: &captured, Object: &sealed,
 			Unloaded: true, Binary: true, StateFile: true}},
 		LeftOut: harnessLeftOuts(),
-		Beside:  map[string]string{"skills/deploy/SKILL.md": executorkeep.FileDigest(captured)}}
+		Beside:  map[string]string{"skills/deploy/SKILL.md": executorkeep.FileDigest(captured)},
+		Unless:  "op-final"}
 }
 
 func (l *logbook) HarnessSet(_ context.Context, handle, harness string,
@@ -582,7 +583,7 @@ func (l *logbook) HarnessFile(_ context.Context, handle, harness, path string,
 // apply left out.
 func (l *logbook) harnessWrote(op string, c executordomain.Call) executordomain.HarnessResult {
 	return executordomain.HarnessResult{Result: l.wrote(op, c), LeftOut: harnessLeftOuts(), Recorded: true,
-		RecordsKept: []string{"skills/.usage.json"}}
+		RecordsKept: []string{"skills/.usage.json"}, Yielded: true}
 }
 
 func (l *logbook) ApplyHarnessTurn(_ context.Context, c executordomain.Call,

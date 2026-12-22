@@ -33,6 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/runstep"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -884,6 +885,27 @@ func worstRow(t *testing.T) PendingRun {
 			Seat: plain(iam.MaxLogin), From: worstAt, To: worstAt, EndedBy: coord.ControlHandedBack,
 			Result: browser.HandBackCouldnt}
 	}
+	// AND THE STEPS OF ITS JOBS THAT WENT WRONG, a list at its byte bound in the
+	// bytes that escape the most.
+	step := runstep.Step{Tool: plain(runstep.ToolLimit), Call: markup(runstep.LineLimit), Made: math.MaxInt,
+		Failed: math.MaxInt, Worked: true, At: math.MaxInt, Of: math.MaxInt, First: markup(runstep.LineLimit),
+		Last: markup(runstep.LineLimit)}
+	steps, over := runstep.Keep(slices.Repeat([]runstep.Step{step}, runstep.MaxSteps))
+	if over == 0 {
+		t.Fatalf("the widest %d steps are all kept: the worst list is not at its byte bound", runstep.MaxSteps)
+	}
+	step.First, step.Last = "", ""
+	for call := runstep.LineLimit; call > 0 && over > 0; call-- {
+		// THE ROOM THE NEXT WIDEST LEFT, filled by a narrower one in its place.
+		step.Call = markup(call)
+		if more, dropped := runstep.Keep(append(slices.Clone(steps), step)); dropped == 0 {
+			steps, over = more, 0
+		}
+	}
+	roundSteps := &RoundSteps{Round: uuid.NewString(), Job: uuid.NewString(), Dropped: math.MaxInt}
+	for _, s := range steps {
+		roundSteps.Steps = append(roundSteps.Steps, KeptStep{Step: s})
+	}
 	// AND THE WORK ITS AGENT LEFT RUNNING, as much as a hold keeps, each id at its
 	// bound and each shown name at a bounded line's widest.
 	workIDs := make([]string, MaxHeldWork)
@@ -918,7 +940,8 @@ func worstRow(t *testing.T) PendingRun {
 		TurnCap: math.MaxInt, Brief: BriefKind(plain(32)), NotContinued: worstVerdict(),
 		Handover: SummaryHandover(plain(32)), FreshHandover: SummaryHandover(plain(32)),
 		BriefOmitted: omitted, FreshOmitted: omitted, BriefLateOmitted: lateOmitted, FreshLateOmitted: lateOmitted,
-		LeadMarks: marks, FreshSessionID: plain(128), MemoryLaunch: plain(64), HomeLeft: worstHomeLeft(), SessionStart: SessionStart(plain(32)),
+		LeadMarks: marks, FreshSessionID: plain(128), MemoryLaunch: plain(64), MemoryTaken: true, HomeLeft: worstHomeLeft(),
+		SessionStart:    SessionStart(plain(32)),
 		FellBackRefusal: executorkeep.Loss(plain(executorkeep.WordMaxBytes)), BridgeConnected: true,
 		Minted:      plain(128),
 		ResumeCarry: ResumeCarry(plain(32)), Iteration: math.MaxInt, Published: true, CollectFailures: math.MaxInt,
@@ -1110,7 +1133,8 @@ func worstRow(t *testing.T) PendingRun {
 		ParkedInputTokens: math.MaxInt, ParkedOutputTokens: math.MaxInt,
 		ParkedCacheReadTokens: math.MaxInt, ParkedCacheWriteTokens: math.MaxInt, ParkedSpendGap: types.SpendUnknown,
 		AskedAt: worstAt, Answer: &answer, AnswerRefusal: refusal, DeclinedAnswers: handles(maxDeclinedAnswers),
-		HandBack: handBack, EndingReturnsRefusal: true, RoundRefusals: roundRefusals, BrowserHolds: browserHolds, Meets: runMeets, Hold: hold,
+		HandBack: handBack, EndingReturnsRefusal: true, RoundRefusals: roundRefusals, BrowserHolds: browserHolds, RoundSteps: roundSteps,
+		Meets: runMeets, Hold: hold,
 		Ending: &RecordedEnding{ID: uuid.NewString(), At: worstAt, Reason: plain(64), Detail: markup(1 << 10),
 			ErrorKind: plain(32), Returned: true, Unused: true, Reclaim: true},
 		Stop: &RunStop{By: markup(128), ByKind: plain(32), OperatorID: plain(64), Reason: markup(4 * 500),
@@ -1343,6 +1367,12 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	withoutHolds.BrowserHolds = nil
 	if holds := whole - encoded(t, withoutHolds); holds > browserHoldRowBytes {
 		t.Errorf("the round's browser holds weigh %d, past their figure %d", holds, browserHoldRowBytes)
+	}
+	withoutSteps := run
+	withoutSteps.RoundSteps = nil
+	if steps := whole - encoded(t, withoutSteps); steps < runstep.MaxListBytes || steps > stepsRowBytes {
+		t.Errorf("the round's steps weigh %d, past their figure %d or short of the list's own bound %d", steps,
+			stepsRowBytes, runstep.MaxListBytes)
 	}
 	withoutMeets := run
 	withoutMeets.Meets = nil
@@ -1877,8 +1907,8 @@ func worstMemoryLeftOut() *RunLeftOut {
 }
 
 // A TAKE'S MEMORY FIELDS FIT THE FIGURE MOVED OUT FOR THEM: the run's memory
-// ledger, what its newest take left out and its launch's record digest, each
-// at its widest, weigh no more than memoryRowBytes.
+// ledger, what its newest take left out, its launch's record digest and
+// whether its job's memory is taken, each at its widest, weigh no more than memoryRowBytes.
 //
 // Mutation: raise TurnAuthorsMax or LeftOutNamedMax, or lower
 // memoryRowBytes, and this goes red.
@@ -1887,11 +1917,29 @@ func TestARunsMemoryFieldsFitTheirFigure(t *testing.T) {
 	run := worstRow(t)
 	without := run
 	without.MemoryAuthors, without.MemoryLeftOut, without.Launch.MemoryLaunch = executorkeep.AuthorLedger{}, nil, ""
+	without.Launch.MemoryTaken = false
 	weight := encoded(t, run) - encoded(t, without)
 	t.Logf("a run's memory fields weigh %d of their %d", weight, memoryRowBytes)
 	if weight > memoryRowBytes {
 		t.Errorf("a run's memory fields weigh %d, past the %d moved out for them", weight, memoryRowBytes)
 	}
+}
+
+// AN OLDER BUILD'S WRITE KEEPS THAT A JOB'S MEMORY IS TAKEN: a fleet
+// mid-upgrade rewrites the job's record on a build that does not know the
+// field, and the next read on this build still takes nothing twice.
+//
+// Mutation: tag the field `json:"-"`, and this goes red.
+func TestAnOlderBuildsWriteKeepsThatAJobsMemoryIsTaken(t *testing.T) {
+	t.Parallel()
+	carriedByAnOlderBuild(t, reflect.TypeFor[LaunchRecord](), []string{"memory_taken"},
+		LaunchRecord{MemoryTaken: true}, func(raw []byte) any {
+			var back LaunchRecord
+			if err := json.Unmarshal(raw, &back); err != nil {
+				t.Fatal(err)
+			}
+			return back.MemoryTaken
+		})
 }
 
 // worstHomeLeft is every pair an attach keeps, twice over, as it writes them

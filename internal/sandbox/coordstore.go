@@ -287,7 +287,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		switch {
 		case !run.Continues:
 			existing.Round, existing.AnsweredJob = run.LaunchID, ""
-			existing.RoundRefusals, existing.BrowserHolds = nil, nil
+			existing.RoundRefusals, existing.BrowserHolds, existing.RoundSteps = nil, nil, nil
 		case existing.asked():
 			existing.AnsweredJob = existing.LaunchID
 			// A REFUSAL THE ROUND CARRIES ON FROM is kept for the round's
@@ -679,24 +679,28 @@ func (s *CoordStore) AddMemoryAuthors(ctx context.Context, turnID string, author
 	return wrote, nil
 }
 
-// RecordMemoryLeftOut puts what a take of launch's harness memory left out on
-// the run. See the contract on [PendingStore].
-func (s *CoordStore) RecordMemoryLeftOut(ctx context.Context, turnID, launch string,
-	left executorkeep.LeftOuts) (bool, error) {
-	_, wrote, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
-		switch {
-		case run.LaunchID != launch:
+// RecordMemoryTake puts what came of a take of launch's harness memory on the
+// run. See the contract on [PendingStore].
+func (s *CoordStore) RecordMemoryTake(ctx context.Context, turnID, launch string, came MemoryOutcome) (bool, error) {
+	// A RUN WHOSE ENDING IS DECIDED TOO: a stop's and a loss's read are the
+	// ending's own, made after it is.
+	_, wrote, err := s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
+		if run.LaunchID != launch || (run.Launch.MemoryTaken && !came.Taken) {
 			return false
-		case left.Empty():
-			changed := run.MemoryLeftOut != nil
-			run.MemoryLeftOut = nil
-			return changed
 		}
-		run.MemoryLeftOut = NewRunLeftOut(left)
+		marks := (came.Taken && !run.Launch.MemoryTaken) || (came.Web && !run.MemoryAuthors.Web)
+		run.Launch.MemoryTaken = run.Launch.MemoryTaken || came.Taken
+		run.MemoryAuthors.Web = run.MemoryAuthors.Web || came.Web
+		if came.LeftOut.Empty() {
+			clears := run.MemoryLeftOut != nil
+			run.MemoryLeftOut = nil
+			return marks || clears
+		}
+		run.MemoryLeftOut = NewRunLeftOut(came.LeftOut)
 		return true
 	})
 	if err != nil {
-		return false, fmt.Errorf("sandbox: record what the memory take of run %s left out: %w", turnID, err)
+		return false, fmt.Errorf("sandbox: record what came of the memory take of run %s: %w", turnID, err)
 	}
 	return wrote, nil
 }
@@ -1210,6 +1214,7 @@ func (s *CoordStore) MarkAwaiting(ctx context.Context, turnID string, q Clarific
 		run.ParkedInputTokens, run.ParkedOutputTokens = q.InputTokens, q.OutputTokens
 		run.ParkedCacheReadTokens, run.ParkedCacheWriteTokens = q.CacheReadTokens, q.CacheWriteTokens
 		run.ParkedSpendGap = q.SpendGap
+		run.RoundSteps = cmp.Or(q.Steps, run.RoundSteps)
 		// THE PARK SETTLES THE JOB'S COMPLETION: a refusal the seat's holder owed
 		// is owed no more ([LaunchRecord.RefusalOwed]).
 		run.Launch.RefusalOwed, run.Launch.RefusalOwedSince = "", time.Time{}
@@ -2278,7 +2283,9 @@ func (s *CoordStore) readHanded(ctx context.Context, turnID string) (handedSet, 
 	}
 	var held handedSet
 	if err := json.Unmarshal(record.Value, &held); err != nil {
-		return handedSet{}, fmt.Errorf("decode what run %s's box was handed: %w", turnID, err)
+		// NEVER THE STORE'S SILENCE, which a read is made again for: no later
+		// read decodes it either.
+		return handedSet{}, fmt.Errorf("%w: decode what run %s's box was handed: %w", ErrHandedIncomplete, turnID, err)
 	}
 	return held, nil
 }
@@ -3393,7 +3400,7 @@ func (s *CoordStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, 
 //
 // THROUGH THE LIVE WRITE ([CoordStore.mutate]): an ending run begins no turn.
 func (s *CoordStore) MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence,
-	carry ResumeCarry) (bool, error) {
+	carry ResumeCarry, steps *RoundSteps) (bool, error) {
 
 	if !carry.Valid() {
 		return false, fmt.Errorf("sandbox: %q is nothing a resumed turn does with its round; it is one of %s",
@@ -3405,6 +3412,7 @@ func (s *CoordStore) MarkResumeBegun(ctx context.Context, turnID, launch string,
 			return false
 		}
 		run.Launch.ResumeCarry = carry
+		run.RoundSteps = cmp.Or(steps, run.RoundSteps)
 		return true
 	})
 	return marked, err

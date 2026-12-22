@@ -54,13 +54,15 @@ func openForeign(ctx context.Context, path string, session []string) (*sql.DB, e
 	if err := prepareTursoLibrary(); err != nil {
 		return nil, err
 	}
-	probe, err := sql.Open(driverName, path)
+	path, err := absolute(path)
 	if err != nil {
-		return nil, fmt.Errorf("store: driver %q: %w", driverName, err)
+		return nil, err
 	}
-	drv := probe.Driver()
-	_ = probe.Close()
-	db := sql.OpenDB(&connector{drv: &volumeDriver{inner: drv}, dsn: path, session: session})
+	drv, err := registeredDriver()
+	if err != nil {
+		return nil, err
+	}
+	db := sql.OpenDB(&connector{drv: &volumeDriver{inner: drv}, path: path, session: session})
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	if err := db.PingContext(ctx); err != nil {

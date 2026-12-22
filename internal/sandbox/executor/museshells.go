@@ -11,12 +11,20 @@ import (
 // for each session's shells that ended with the run ([museShellsOut]).
 const museShellsEvent = "crewlet.muse_shells"
 
+// museShellEndedEvent is the type of the line the script adds for each shell
+// that ended by itself or by the model once its call had left it running, its
+// session's own record of that in `line` ([museEvents.commandEnded]): Muse tells
+// the model in the run's context and its stream nowhere (measured on 1.4.25).
+const museShellEndedEvent = "crewlet.muse_shell_ended"
+
 // museShellsJudge is the awk that reads a Muse Code session's records on stdin
 // (its lines from this run) and prints the shells that ended with it, measured
 // on 1.4.25: a shell's task names its command in task_stream_linked's
 // display.prompt_preview, and its output chunks (`exec-` chunk ids, under the
 // task's id) say background_running while it works, then a terminal_status;
-// "cancelled by runtime client" is the status Muse's own end leaves. One line,
+// "cancelled by runtime client" is the status Muse's own end leaves. A record of
+// any other end of one that ran in the background is passed on as it is read
+// ([museShellEndedEvent]). One line,
 // `{"payload_type":…,"stopped":N,"names":[…]}`, names the first max in the
 // order they started, each its preview's first line ([shellNamesAwk]) else
 // its task's id; none where no shell ended so.
@@ -29,8 +37,12 @@ const museShellsJudge = shellNamesAwk + `function task(l) { if (match(l, /"task_
 /chunk_id\\": \\"exec-/ {
 	id = task($0); if (id == "") next
 	if (!(id in state)) order[++k] = id
-	if ($0 ~ /execution_state\\": \\"background_running/ || $0 ~ /terminal_reason\\": \\"cancelled by runtime client/) state[id] = 1
-	else if ($0 ~ /terminal_status\\": \\"/) state[id] = 0
+	if ($0 ~ /execution_state\\": \\"background_running/) state[id] = behind[id] = 1
+	else if ($0 ~ /terminal_reason\\": \\"cancelled by runtime client/) state[id] = 1
+	else if ($0 ~ /terminal_status\\": \\"/) {
+		state[id] = 0
+		if (id in behind) print "{\"payload_type\":\"" ended "\",\"line\":" $0 "}"
+	}
 }
 END {
 	n = 0; out = ""
@@ -44,6 +56,6 @@ END {
 // museShellsOut is the script's command that adds to the stream the shells
 // whose session's lines from this run its stdin holds ([museShellsJudge]).
 func museShellsOut() string {
-	return fmt.Sprintf("awk -v max=%d -v event=%s %s", sandbox.MaxShellsNamed, museShellsEvent,
-		shellword.Quote(museShellsJudge))
+	return fmt.Sprintf("awk -v max=%d -v event=%s -v ended=%s %s", sandbox.MaxShellsNamed, museShellsEvent,
+		museShellEndedEvent, shellword.Quote(museShellsJudge))
 }

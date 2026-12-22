@@ -1530,15 +1530,17 @@ type PendingRun struct {
 	// memory's provenance (harnessmemory.go): the authors of every
 	// fenced answer its bridge served and the senders that woke it, as an
 	// [executorkeep.AuthorLedger] counts them, and whether any is outside the
-	// company ([PendingStore.AddMemoryAuthors]). Its Turn is left empty: the
-	// row is the turn's. UNIONED across the turn's launches, as CodeHolds is:
+	// company ([PendingStore.AddMemoryAuthors]), and whether a job read the web
+	// ([PendingStore.RecordMemoryTake]). Its Turn is left empty: the row is the
+	// turn's. UNIONED across the turn's launches, as CodeHolds is:
 	// a later job's memory may hold what an earlier one read.
 	MemoryAuthors executorkeep.AuthorLedger `json:"memory_authors,omitzero"`
 
 	// MemoryLeftOut is what the newest take of the turn's harness memory left out,
-	// each file named by why ([PendingStore.RecordMemoryLeftOut]): past a
+	// each file named by why ([PendingStore.RecordMemoryTake]): past a
 	// bound, a path its launch delivered, a box whose record of its launch
-	// changed, or an apply no data node took. Nil where nothing was.
+	// changed, a directory nothing was taken of, or an apply no data node took.
+	// Nil where nothing was.
 	MemoryLeftOut *RunLeftOut `json:"memory_left_out,omitempty"`
 
 	// Repos are the run's grants on Gitlet: none at a fresh launch, one more with
@@ -1745,6 +1747,13 @@ type PendingRun struct {
 	// opens and ends ([PendingStore.RecordBrowserHold]). Cleared by a new
 	// round; read through [PendingRun.RoundBrowserHolds].
 	BrowserHolds *BrowserHolds `json:"browser_holds,omitempty"`
+
+	// RoundSteps is the steps of the round's collected jobs that failed or were
+	// made over and over, for the round's review, written as a job parks on a
+	// question or its turn resumes ([PendingStore.MarkAwaiting],
+	// [PendingStore.MarkResumeBegun]). Cleared by a new round; read through
+	// [PendingRun.StepsOfRound].
+	RoundSteps *RoundSteps `json:"round_steps,omitempty"`
 
 	// Meets is every meet between seats the run is in (internal/meet), oldest
 	// first, at most [MaxRunMeets]: written by the join that puts it in one,
@@ -2596,7 +2605,8 @@ type PendingStore interface {
 	// "" WHERE THE JOB HAS NONE (unsealed launch, unlanded attach, a later job's set),
 	// never another job's set, which would scrub values the box was not handed: every
 	// capture is refused rather than keep a session scrubbed of less than its box was
-	// given. [ErrHandedIncomplete] where the set was marked as holding less than the box.
+	// given. [ErrHandedIncomplete] where the set was marked as holding less than the
+	// box, or does not decode; any other error is the store's.
 	Handed(ctx context.Context, run PendingRun) (string, error)
 
 	// AddHanded grows run's job's sealed set ([PendingStore.Handed]) by a token a refresh
@@ -2676,11 +2686,15 @@ type PendingStore interface {
 	// code hold: what the turn read is a fact whoever holds the seat.
 	AddMemoryAuthors(ctx context.Context, turnID string, authors []provenance.Author) (bool, error)
 
-	// RecordMemoryLeftOut puts what the take of launch's harness memory left
-	// out on the run's [PendingRun.MemoryLeftOut], in place of what an earlier
-	// take said: a take made again of the same box names the same files once.
-	// FALSE AND NO ERROR where the row is gone or runs another launch.
-	RecordMemoryLeftOut(ctx context.Context, turnID, launch string, left executorkeep.LeftOuts) (bool, error)
+	// RecordMemoryTake puts what came of a take of launch's harness memory on
+	// the run: what it left out on [PendingRun.MemoryLeftOut], in place of what
+	// an earlier take said (a take made again of the same box names the same
+	// files once), and that the job read the web on [PendingRun.MemoryAuthors],
+	// for the turn's later jobs. A taken one marks the job's memory taken in the
+	// same write ([LaunchRecord.MemoryTaken]), after which only a take that is
+	// itself taken is written. FALSE AND NO ERROR where the row is gone, runs
+	// another launch, refuses the take so, or already says it.
+	RecordMemoryTake(ctx context.Context, turnID, launch string, came MemoryOutcome) (bool, error)
 
 	// RecordBrowserHold puts a person's hold of a job's browser on the round's
 	// [PendingRun.BrowserHolds], through the read-decide-write every flip takes:
@@ -3168,8 +3182,11 @@ type PendingStore interface {
 	// whether this call recorded it. Only while the run is [StatusResumed] on that job,
 	// ending undecided, under a fence no newer lease outranks. FALSE IS NOT AN ERROR:
 	// moved on, already said, or gone. A carry that is not [ResumeCarry.Valid] is an
-	// error.
-	MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence, carry ResumeCarry) (bool, error)
+	// error. IN THE SAME WRITE it puts steps, the round's with the job's among them,
+	// on the row ([PendingRun.RoundSteps]), which a job carrying the round on keeps;
+	// nil leaves the row's.
+	MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence, carry ResumeCarry,
+		steps *RoundSteps) (bool, error)
 
 	// WatchNotes follows one run's notes: the record's state when the watch began
 	// ([NotesView.Found] false where it has none), then each state it reaches as
@@ -3285,6 +3302,11 @@ type Clarification struct {
 	// AskedAt is when the question was put, taken before it was announced
 	// ([PendingRun.AskedAt]). Required.
 	AskedAt time.Time
+
+	// Steps is the round's steps with the asking job's among them
+	// ([PendingRun.RoundSteps]), for the review of the round its answer carries
+	// on. Nil leaves the row's as they are.
+	Steps *RoundSteps
 }
 
 // RecordedAnswer is a person's reply, recorded on the run it answers before
@@ -4235,6 +4257,13 @@ type LaunchRecord struct {
 	// recorded; a launch that could not read the seat's memory records its
 	// setup listing alone, which a take applies nothing from.
 	MemoryLaunch string `json:"memory_launch,omitempty"`
+
+	// MemoryTaken marks a take of the job's harness memory made once the job was
+	// over and on the executor log, or with nothing to put there: no later read
+	// of the box takes it again, or says of it that it was not taken
+	// ([PendingStore.RecordMemoryTake]). NEVER CLEARED: the next launch's
+	// record replaces this one whole.
+	MemoryTaken bool `json:"memory_taken,omitempty"`
 
 	// HomeLeft is what the clear before this job's launch could not take out of
 	// its harness's home ([RunHandle.HomeLeft]): each valid pair once, so the

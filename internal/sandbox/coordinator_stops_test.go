@@ -1425,12 +1425,12 @@ func (s *refusingStore) AddMemoryAuthors(ctx context.Context, turnID string,
 	return s.inner.AddMemoryAuthors(ctx, turnID, authors)
 }
 
-func (s *refusingStore) RecordMemoryLeftOut(ctx context.Context, turnID, launch string,
-	left executorkeep.LeftOuts) (bool, error) {
-	if s.called("RecordMemoryLeftOut") {
+func (s *refusingStore) RecordMemoryTake(ctx context.Context, turnID, launch string,
+	came MemoryOutcome) (bool, error) {
+	if s.called("RecordMemoryTake") {
 		return false, errRefusedCall
 	}
-	return s.inner.RecordMemoryLeftOut(ctx, turnID, launch, left)
+	return s.inner.RecordMemoryTake(ctx, turnID, launch, came)
 }
 
 func (s *refusingStore) RecordBrowserHold(ctx context.Context, turnID string, hold BrowserHold) (bool, error) {
@@ -1800,12 +1800,12 @@ func (s *refusingStore) MarkHarnessEnd(ctx context.Context, turnID, launch strin
 }
 
 func (s *refusingStore) MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence,
-	carry ResumeCarry) (bool, error) {
+	carry ResumeCarry, steps *RoundSteps) (bool, error) {
 
 	if s.called("MarkResumeBegun") {
 		return false, errRefusedCall
 	}
-	return s.inner.MarkResumeBegun(ctx, turnID, launch, fence, carry)
+	return s.inner.MarkResumeBegun(ctx, turnID, launch, fence, carry, steps)
 }
 
 func (s *refusingStore) WatchNotes(ctx context.Context, turnID string) (<-chan NotesView, error) {

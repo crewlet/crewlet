@@ -2069,6 +2069,7 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	// record. First that the box answered, which ends any run of failed
 	// collections behind this one ([Release.Collected]).
 	run.Collected = true
+	run.RoundSteps = run.withSteps(result)
 	// AND WHEN, the first time: the instant a later collection reads the job's
 	// ending against ([LaunchRecord.CollectedAt]).
 	if run.Launch.CollectedAt.IsZero() {
@@ -2434,10 +2435,10 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// run's own stream, as its harness keeps it): a report it never made would
 	// otherwise resume the run with an answer it already had ([Result.HoldSaid]).
 	if asker, ok := runner.(HoldAsker); ok && run.heldAnswerSaid() {
-		tries, err := asker.HoldTries(ctx, box, handle)
-		if err != nil {
+		tries, triesErr := asker.HoldTries(ctx, box, handle)
+		if triesErr != nil {
 			return Result{}, false, fmt.Errorf("sandbox: reading which notes run %s's agent was given: %w",
-				run.TurnID, err)
+				run.TurnID, triesErr)
 		}
 		result.HoldSaid = max(result.HoldSaid, tries.Given)
 	}
@@ -2494,13 +2495,18 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	reading := c.readMainThread(ctx, run, box, runner, read, at, result, asked)
 	countWithheld(c.collectMeter, reading.Withheld)
 	result.ResumedCount, result.CountAnchor, result.NextRequest = reading.Count, reading.Anchor, reading.Next
-	if err := c.settleReceipts(ctx, run, reading.Receipts, read); err != nil {
+	if err = c.settleReceipts(ctx, run, reading.Receipts, read); err != nil {
 		return Result{}, false, &boxAnsweredError{err: err, end: at.harnessEnd()}
 	}
 	// ITS HARNESS'S OWN MEMORY, before its session, which it never costs
 	// ([Coordinator.memoryContext]): applied once the job is over, named left
-	// out where a stop or a cap did not end it (harnessmemory.go).
-	c.keepMemory(ctx, run, box, runner, at.final)
+	// out where a stop or a cap did not end it (harnessmemory.go). A store that
+	// does not answer what it is taken by hands the read back first.
+	memory, err := c.dueMemory(ctx, run, box, runner, nil)
+	if err != nil {
+		return Result{}, false, &boxAnsweredError{err: err, end: at.harnessEnd()}
+	}
+	c.takeMemory(ctx, memory, box, at.final)
 	// ITS NEWEST SUMMARY, which the take keeps beside the session (summary.go).
 	at.summary = c.foundSummary(ctx, run, runner, asked, reading.Summary)
 	spooled, kept := c.takeCapture(ctx, run, box, runner, at)
@@ -3192,6 +3198,7 @@ func (c *Coordinator) park(ctx context.Context, run PendingRun, result Result) e
 		// from the row ([PendingRun.AudienceHandles]).
 		Answerers: c.audience.ResolveAudience(run, run.Audience),
 		AskedAt:   asked,
+		Steps:     run.RoundSteps,
 	})
 	// Freed and opened as one move: between two writes the seat would read idle
 	// and the answer would run as an unrelated turn. Made in the step ending the
@@ -4228,21 +4235,27 @@ func (c *Coordinator) leadsAt(ctx context.Context, run PendingRun) TurnLeads {
 // does with the job's round ([LaunchRecord.ResumeCarry]), as it begins
 // ([ResumeRequest.Begin]), under the claimant's lease. An unsaid carry is none.
 //
+// The round's steps go in the same write ([PendingRun.RoundSteps]), for the review
+// of a round another job carries on.
+//
 // BEST EFFORT, AND BOUNDED ([resumeCarryRecordBudget] plus the row's crossing,
-// [Coordinator.rowContext]): nothing the turn does reads it, only readers of
+// [Coordinator.rowContext]): nothing this segment does reads it, only readers of
 // whether a relaunch would continue the job's session, so an untaken record is
-// logged and read as not said, undecided either way.
+// logged and read as not said, undecided either way; and that later review, which
+// takes a missing step for no evidence, is not told this job's.
 func (c *Coordinator) markResumeBegun(ctx context.Context, run PendingRun, carry ResumeCarry) {
 	if !carry.Valid() {
 		return
 	}
 	ctx, cancel := c.rowContext(ctx, resumeCarryRecordBudget)
 	defer cancel()
-	if _, err := c.pending.MarkResumeBegun(ctx, run.TurnID, run.LaunchID, fenceOf(run), carry); err != nil {
+	if _, err := c.pending.MarkResumeBegun(ctx, run.TurnID, run.LaunchID, fenceOf(run), carry,
+		run.RoundSteps); err != nil {
 		log.WarnContext(ctx, "sandbox_resume_carry_unrecorded", "turn_id", run.TurnID,
 			"carry", string(carry), "error", err.Error(),
 			"detail", "what the resumed turn does with its job's round was not recorded on the run; while "+
-				"the turn runs, whether a relaunch continues the job's session reads as not said")
+				"the turn runs, whether a relaunch continues the job's session reads as not said, and the "+
+				"review of a round another job carries on is not told this job's failed steps")
 	}
 }
 
@@ -5096,7 +5109,7 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 			}
 			run = collected
 		}
-		if run.Ending.Reclaim && !reclaimed && c.capturesLoss(run) {
+		if run.Ending.Reclaim && !reclaimed && (c.capturesLoss(run) || c.memoryGone(run)) {
 			// THE SESSION FIRST, as a stop's: a lost job may still be working, and
 			// nothing it does after this acts as the seat (it kept acting through
 			// its take when the reclaim was first to close it).

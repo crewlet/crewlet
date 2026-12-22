@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/runstep"
 )
 
 // rounds is more loops than any phase's cap, so a prompt that drifted per
@@ -102,9 +104,10 @@ func TestReviewPromptIsByteStableAcrossRounds(t *testing.T) {
 		Outcome:  "delivered",
 		Produced: "Posted the summary.",
 		ToolLog:  "- post_message(...) → success",
-		// The gated rule ON and delivered refs set, so their bytes are held
-		// stable too.
+		// The gated rule ON, and delivered refs and steps set, so their bytes
+		// are held stable too.
 		Delivered: DeliveredRefs([]string{"acme/api#41"}, 0),
+		RunSteps:  RunSteps([]runstep.Step{testsStep}, 1, "swe", frozenBoundary),
 		Skills:    allSkills(),
 	}
 	stableAcrossRounds(t, "review",

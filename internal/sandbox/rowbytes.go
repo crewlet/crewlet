@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/runstep"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
@@ -63,14 +64,21 @@ const (
 	// [SessionCapture.Extra] in each capture section, [ConversationBase.Extra] and
 	// its session's and siblings', [RunSteer.Extra] and its notes', their hooks'
 	// serves', the calls those answered, an item's late call or wakes, the notes'
-	// tellings, and [BrowserHolds.Extra] and its holds'), carried without reading:
+	// tellings, [BrowserHolds.Extra] and its holds', and [RoundSteps.Extra], whose
+	// steps' own weigh in their list's bound), carried without reading:
 	// STATED HERE, so the next field a build adds is added inside it, and that
-	// build moves its own figure out, as the wake items, writes, captures'
-	// media, browser holds and meets took theirs ([wakeRowBytes], [wroteRowBytes],
-	// [mediaRowBytes], [browserHoldRowBytes], [meetsRowBytes]).
+	// build moves its own figure out, as each figure taken from it below was.
 	// The conversation's read ([PendingRun.Base]) is at [ConversationBaseMaxBytes].
 	ExtraRowBytes = 256<<10 - wakeRowBytes - wroteRowBytes - parkedRowBytes - mediaRowBytes -
-		browserHoldRowBytes - memoryRowBytes - holdRowBytes - homeLeftRowBytes - meetsRowBytes - frameStopRowBytes
+		browserHoldRowBytes - memoryRowBytes - holdRowBytes - homeLeftRowBytes - meetsRowBytes - frameStopRowBytes -
+		stepsRowBytes
+
+	// stepsRowBytes is the figure of the round's failed and repeated steps
+	// ([PendingRun.RoundSteps]), moved out of the room a later build adds keys
+	// in: a list at [runstep.MaxListBytes] with its round, its job and its count
+	// at their widest, which half a KiB more leaves a little over
+	// (TestTheWholeRowFitsItsBudget weighs them).
+	stepsRowBytes = runstep.MaxListBytes + 512
 
 	// homeLeftRowBytes is the figure of what the clear before the job's launch
 	// could not take out of its harness's home ([LaunchRecord.HomeLeft]),
@@ -104,8 +112,8 @@ const (
 
 	// memoryRowBytes is the figure of the turn's harness memory fields
 	// ([PendingRun.MemoryAuthors], [PendingRun.MemoryLeftOut],
-	// [LaunchRecord.MemoryLaunch]), moved out of the room a later build adds
-	// keys in: executorkeep.TurnAuthorsMax authors at a seat handle's bound
+	// [LaunchRecord.MemoryLaunch], [LaunchRecord.MemoryTaken]), moved out of the
+	// room a later build adds keys in: executorkeep.TurnAuthorsMax authors at a seat handle's bound
 	// and executorkeep.TurnMoreAuthorsMax hashes past them,
 	// executorkeep.LeftOutNamedMax paths at their bound in the byte that
 	// escapes the most, and a digest, which TestARunsMemoryFieldsFitTheirFigure

@@ -2209,9 +2209,7 @@ func TestAHermesGateThatDoesNotAnswerHandsNoCheckout(t *testing.T) {
 	}
 	for name, body := range map[string]string{"hermes": "#!/bin/sh\nexec sleep 60\n",
 		"helper": "#!/bin/sh\necho '{\"roots\":[]}'\n"} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o700); err != nil {
-			t.Fatal(err)
-		}
+		writeHostProgram(t, filepath.Join(bin, name), []byte(body), 0o700)
 	}
 	script := "n=0.23.3 rr=" + shellword.Quote(state) + " rh=" + shellword.Quote(filepath.Join(bin, "helper")) + "\n" +
 		hermesGateCommand(paths, "", time.Second) + "\necho GATE-PASSED\n"

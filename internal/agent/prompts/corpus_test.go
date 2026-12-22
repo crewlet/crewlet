@@ -5,6 +5,8 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/runstep"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
 
@@ -130,6 +132,14 @@ func richExecutorInput() ExecutorInput {
 var anasHold = BrowserHold{Seat: "ana", From: time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC),
 	To: time.Date(2026, 10, 1, 9, 4, 0, 0, time.UTC), EndedBy: coord.ControlReleased}
 
+// testsStep is a test run that failed, then worked, late in a run; its last line
+// is what a test run ends on.
+var testsStep = runstep.Step{Tool: "Bash", Call: "go test ./...", Made: 3, Failed: 2, Worked: true, At: 4, Of: 40,
+	First: "exit code 1: --- FAIL: TestA", Last: "FAIL a 0.1s"}
+
+// frozenBoundary fences the same words the same way in every prompt built.
+const frozenBoundary = provenance.Boundary("ABCDEFGHIJKLMNOP")
+
 func richReviewInput() ReviewInput {
 	return ReviewInput{
 		Intent:            "Post the deploy summary — in the thread.",
@@ -138,6 +148,7 @@ func richReviewInput() ReviewInput {
 		OpenQuestions:     "Which channel next week? 🤔",
 		Produced:          producedReport,
 		ToolLog:           "- `slack_post` → success",
+		RunSteps:          RunSteps([]runstep.Step{testsStep}, 2, "swe", frozenBoundary),
 		BrowserHolds:      BrowserHolds([]BrowserHold{anasHold}, 1),
 		RefusedReplies:    RefusedReplies([]RefusedReply{{Messages: 2, Bytes: 600 << 10, MaxBytes: 512 << 10}}),
 		EarlierIterations: iterationLedger,

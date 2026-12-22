@@ -36,7 +36,9 @@ func TestAProcessReplacingItsProgramIsAlwaysListed(t *testing.T) {
 	t.Parallel()
 	bash := prereqtest.OnPath(t, "bash", "the case's script runs under it, as it imports its environment", "install bash")
 	script := filepath.Join(t.TempDir(), "again")
-	if err := os.WriteFile(script, []byte("#!"+bash+"\nexec \"$0\"\n"), 0o700); err != nil { //nolint:gosec // a program
+	// Bash reads the script each time, so the kernel never runs a file this
+	// process wrote, which a child forked meanwhile may hold open (ETXTBSY).
+	if err := os.WriteFile(script, []byte("exec '"+bash+"' \"$0\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	entry := "CREWLET_PROCGROUP_AGAIN=" + strconv.Itoa(os.Getpid())

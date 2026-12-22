@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/browser/boxhelper"
+	"github.com/crewlet/crewlet/internal/programtest"
 )
 
 // THE RELAY'S SCRIPT QUOTES EVERY PATH AND PASSES THE SUPERVISOR'S ENVIRONMENT
@@ -28,7 +29,7 @@ func TestTheRelaysScriptQuotesEveryPathAndPassesTheSupervisorsEnvironmentAlone(t
 	node := "#!/bin/sh\n{ printf '%s\\n' \"$$\" \"${NODE_OPTIONS-unset}\" \"${NODE_DEBUG-unset}\" " +
 		"\"${CREWLET_TEST_KEY-unset}\" \"${LANG-unset}\" \"${TZ-unset}\" \"${PATH-unset}\"; " +
 		"printf '%s\\000' \"$@\"; } > '" + got + "'\n"
-	if err := os.WriteFile(filepath.Join(dir, "node"), []byte(node), 0o755); err != nil {
+	if err := programtest.WriteFile(filepath.Join(dir, "node"), []byte(node), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	home := filepath.Join(dir, `a home's "own" $HOME`)

@@ -3,7 +3,6 @@ package engine
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -104,14 +103,11 @@ func TestANodeWithNoModelsPublishesNoRows(t *testing.T) {
 // exits with code, as the login watcher runs it.
 func statusHarness(t *testing.T, key string, code int) *harness.Provider {
 	t.Helper()
-	script := filepath.Join(t.TempDir(), "status-cli")
-	body := fmt.Sprintf("#!/bin/sh\necho '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}'\nexit %d\n", code)
-	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	dir := t.TempDir()
+	writeTool(t, dir, "status-cli", fmt.Sprintf("echo '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}'\nexit %d", code))
 	provider, err := harness.New(harness.Config{
 		Key: key, Harness: "claude-code", Model: "opus", StateDir: t.TempDir(),
-		Overrides: map[string]any{"binary": script}, Timeout: time.Minute,
+		Overrides: map[string]any{"binary": filepath.Join(dir, "status-cli")}, Timeout: time.Minute,
 		Auth: harness.Auth{Mode: harness.AuthSubscription},
 	})
 	if err != nil {

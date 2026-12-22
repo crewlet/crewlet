@@ -1190,6 +1190,41 @@ func TestAKimiRunEndsWhereKimiDeniesItsOwnTool(t *testing.T) {
 	}
 }
 
+// WHAT A CALL WAS GIVEN REACHES THE TRANSCRIPT, off the one update the driver
+// prints: Kimi starts a call while its model still writes it, and states the
+// input as the call starts running. No other update says what the decoder reads.
+//
+// Mutation: print no update, or every one.
+func TestTheKimiDriverPrintsTheUpdateThatSaysWhatACallWasGiven(t *testing.T) {
+	update := func(set string) string {
+		return `{"type":"item.updated","turn_id":"t_1","item_id":"call_1","set":` + set + `,"agent_id":"main"}`
+	}
+	given := update(`{"stage":"executing","input":{"command":"go test ./..."}}`)
+	probe := &kimiProbe{t: t, idle: make(chan struct{}, 1), idleWhenSent: true, events: []string{
+		`{"type":"item.started","turn_id":"t_1","item":{"type":"tool_call","item_id":"call_1","status":"running",` +
+			`"name":"Bash","stage":"input","input_text":"{\"comm"},"agent_id":"main"}`,
+		given, update(`{"fields":{}}`),
+		`{"type":"item.ended","turn_id":"t_1","item":{"type":"tool_call","item_id":"call_1","status":"ended",` +
+			`"name":"Bash","outcome":"completed","output":"ok"},"agent_id":"main"}`}}
+	cmd, stdout := kimiDriverRun(t, probe, "")
+	if code := kimiDriverEnds(t, cmd); code != 0 {
+		t.Fatalf("the driver exited %d, want 0:\n%s%s", code, stdout, &probe.stderr)
+	}
+	var updates []string
+	for line := range strings.SplitSeq(stdout.String(), "\n") {
+		if strings.Contains(line, `"type":"item.updated"`) {
+			updates = append(updates, line)
+		}
+	}
+	if !slices.Equal(updates, []string{given}) {
+		t.Errorf("the driver printed the updates %q, want %q alone", updates, given)
+	}
+	const want = "[tool 1] Bash: go test ./...\n[ok 1]"
+	if got := (Kimi{}).Parse(stdout.Bytes()).Transcript; !strings.Contains(got, want) {
+		t.Errorf("the transcript is %q, want the call as %q", got, want)
+	}
+}
+
 // A PERSON'S NOTE A HOOK KEEPS FROM THE MODEL IS NAMED, AND THE RUN GOES ON:
 // Kimi's record of the main agent's turns holds the note's turn ended
 // `blocked` before any step, as a UserPromptSubmit hook ends it (measured on

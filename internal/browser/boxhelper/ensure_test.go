@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/procgroup"
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
+	"github.com/crewlet/crewlet/internal/programtest"
 )
 
 // readyLine is a ready line with every field it requires, each of its grammar.
@@ -144,7 +145,7 @@ func standIn(t *testing.T, version string) string {
 	t.Helper()
 	dir := t.TempDir()
 	script := "#!/bin/sh\n[ \"$1\" = -p ] && echo '" + version + "'\nexit 0\n"
-	if err := os.WriteFile(filepath.Join(dir, "node"), []byte(script), 0o755); err != nil {
+	if err := programtest.WriteFile(filepath.Join(dir, "node"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return dir

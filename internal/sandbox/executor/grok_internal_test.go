@@ -484,13 +484,7 @@ func TestABoxRunsGrok2015OrNewer(t *testing.T) {
 		"grok":                                                 "no",
 	} {
 		bin := t.TempDir()
-		writeHere(t, bin+"/grok")
-		if err := os.WriteFile(bin+"/grok", []byte("#!/bin/sh\necho '"+printed+"'\n"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(bin+"/grok", 0o700); err != nil { //nolint:gosec // an executable stand-in
-			t.Fatal(err)
-		}
+		writeHostProgram(t, bin+"/grok", []byte("#!/bin/sh\necho '"+printed+"'\n"), 0o700)
 		script := "PATH=" + bin + ":$PATH\n" + grokRelease + `if [ -n "$n" ] && at ` + floorArgs(grokSupported()) + `; then echo ok; else echo no; fi`
 		out, err := exec.Command("sh", "-c", script).Output() //nolint:gosec // the test's own script
 		if err != nil || strings.TrimSpace(string(out)) != want {

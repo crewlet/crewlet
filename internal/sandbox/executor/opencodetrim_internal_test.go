@@ -177,10 +177,7 @@ func openCodePackRun(t *testing.T, export []byte, release, start string, at trim
 	if err := os.WriteFile(printed, export, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(bin, "opencode"), []byte("#!/bin/sh\ncat "+shellword.Quote(printed)+"\n"),
-		0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeHostProgram(t, filepath.Join(bin, "opencode"), []byte("#!/bin/sh\ncat "+shellword.Quote(printed)+"\n"), 0o700)
 	q := shellword.Quote
 	staged, dest := p.SessionPackStaging("trim"), p.SessionPackHeld("trim")
 	script := "PATH=" + q(bin) + `:"$PATH"` + "\nsid=ses_trim " + trimRelVar + "=" + q(release) + " " +
