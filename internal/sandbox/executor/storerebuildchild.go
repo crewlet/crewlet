@@ -113,7 +113,8 @@ func storeRebuildLimitsOf(n int64) storeRebuildLimits {
 // copy is written; the store's name, for a refusal; the limits the child sets
 // itself ([storeRebuildLimits]); the values the scrub takes out
 // ([valueTable.olds]), which never ride an argument or the environment; and
-// the holds it ends ([storeRelease]).
+// the holds it ends ([storeRelease]). Or, with Query, a question the store is
+// only read for ([readStore]).
 type storeRebuildRequest struct {
 	Dir        string   `json:"dir"`
 	Name       string   `json:"name"`
@@ -123,17 +124,21 @@ type storeRebuildRequest struct {
 	Values     []string `json:"values"`
 
 	Releases []storeRelease `json:"releases,omitempty"`
+	Query    string         `json:"query,omitempty"`
 }
 
 // storeRebuildAnswer is the child's answer: why the store is refused, as the
 // child's refusal says it ([storeRefusal]'s why); or that the volume under its
 // copy refused it, as its failure said it and by which errno, which is the
 // node's condition and no refusal of the store's ([storeRebuildAnswer.err]);
-// or why its rebuild failed otherwise; or that the copy is written. Exactly
-// one of them, and success said like the rest: the child can be another build
+// or why its rebuild failed otherwise; or that the copy is written; or that
+// its question was read, with the rows it came to. Exactly one of them, and
+// success said like the rest: the child can be another build
 // ([readStoreRebuildAnswer]).
 type storeRebuildAnswer struct {
 	Rebuilt     bool          `json:"rebuilt,omitempty"`
+	Read        bool          `json:"read,omitempty"`
+	Rows        [][]string    `json:"rows,omitempty"`
 	Refused     string        `json:"refused,omitempty"`
 	Volume      string        `json:"volume,omitempty"`
 	VolumeErrno syscall.Errno `json:"volume_errno,omitempty"`
@@ -173,7 +178,7 @@ func readStoreRebuildAnswer(raw []byte) (storeRebuildAnswer, bool) {
 		return storeRebuildAnswer{}, false // more was said after it
 	}
 	outcomes := 0
-	for _, said := range []bool{a.Rebuilt, a.Refused != "", a.Volume != "", a.Failed != ""} {
+	for _, said := range []bool{a.Rebuilt, a.Read, a.Refused != "", a.Volume != "", a.Failed != ""} {
 		if said {
 			outcomes++
 		}
@@ -182,7 +187,7 @@ func readStoreRebuildAnswer(raw []byte) (storeRebuildAnswer, bool) {
 	if a.Volume != "" {
 		known = slices.Contains(volumeErrnos, a.VolumeErrno)
 	}
-	return a, outcomes == 1 && known
+	return a, outcomes == 1 && known && (a.Read || len(a.Rows) == 0)
 }
 
 // volumeErrnos are the errnos a volume refuses a store's copy with, as the
@@ -246,34 +251,50 @@ func rebuildInChild(ctx context.Context, e *asideStore, l storeRebuildLimits, s 
 	if s.values != nil {
 		values = s.values.olds
 	}
-	req, err := json.Marshal(storeRebuildRequest{Dir: e.dir, Name: e.name, Room: l.room,
-		DataBytes: l.dataBytes, CPUSeconds: uint64(l.cpu / time.Second), Values: values,
-		Releases: e.releases})
+	answer, err := askStoreChild(ctx, e, l, s, storeRebuildRequest{Values: values, Releases: e.releases},
+		storeRebuildAnswerBytes)
 	if err != nil {
 		return err
+	}
+	if answer.Read {
+		return errStoreRefused(e.name, "its rebuild answered in a form this build does not read")
+	}
+	return answer.err(e.name, s)
+}
+
+// askStoreChild asks a child process for what req says of e's store, under l,
+// reading at most answerBytes of its answer: the answer, or why there is none.
+func askStoreChild(ctx context.Context, e *asideStore, l storeRebuildLimits, s scrubber, asked storeRebuildRequest,
+	answerBytes int) (storeRebuildAnswer, error) {
+	asked.Dir, asked.Name, asked.Room = e.dir, e.name, l.room
+	asked.DataBytes, asked.CPUSeconds = l.dataBytes, uint64(l.cpu/time.Second)
+	none := storeRebuildAnswer{}
+	req, err := json.Marshal(asked)
+	if err != nil {
+		return none, err
 	}
 	child, cancel := context.WithTimeout(ctx, l.life)
 	defer cancel()
 	cmd := storeRebuildCmd(child, e.dir)
-	out, errOut := &boundedBuffer{max: storeRebuildAnswerBytes}, &boundedBuffer{max: storeRebuildAnswerBytes}
+	out, errOut := &boundedBuffer{max: answerBytes}, &boundedBuffer{max: storeRebuildAnswerBytes}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(req), out, errOut
 	runErr := cmd.Run()
 	if ctx.Err() != nil {
-		return readEnded(ctx.Err)
+		return none, readEnded(ctx.Err)
 	}
 	switch {
 	case runErr == nil && out.Len() > 0:
 		answer, read := readStoreRebuildAnswer(out.Bytes())
 		if !read {
-			return errStoreRefused(e.name, "its rebuild answered in a form this build does not read")
+			return none, errStoreRefused(e.name, "its rebuild answered in a form this build does not read")
 		}
-		return answer.err(e.name, s)
+		return answer, nil
 	case errors.Is(child.Err(), context.DeadlineExceeded):
-		return errStoreRefused(e.name, "its rebuild ran past the %s it is held to", l.life)
+		return none, errStoreRefused(e.name, "its rebuild ran past the %s it is held to", l.life)
 	case cmd.ProcessState != nil && cmd.ProcessState.UserTime()+cmd.ProcessState.SystemTime() >= l.cpu:
-		return errStoreRefused(e.name, "its rebuild ran past the %s of CPU time it is held to", l.cpu)
+		return none, errStoreRefused(e.name, "its rebuild ran past the %s of CPU time it is held to", l.cpu)
 	}
-	return errStoreRefused(e.name, "its rebuild, of %d bytes with its log, ended without an answer (%v): %s",
+	return none, errStoreRefused(e.name, "its rebuild, of %d bytes with its log, ended without an answer (%v): %s",
 		fileBytes(e.storePath())+fileBytes(e.logPath()), runErr, keptString(s, strings.TrimSpace(errOut.String())))
 }
 
@@ -330,7 +351,12 @@ func runStoreRebuild(args []string, stdin io.Reader, stdout io.Writer) error {
 		return fmt.Errorf("%s: %w", storeRebuildCommand, err)
 	}
 	e := &asideStore{name: req.Name, dir: filepath.Clean(req.Dir), releases: req.Releases}
-	answer := storeRebuildAnswerOf(rebuildCopy(context.Background(), e, req.Room, scrubberOf(req.Values)))
+	var answer storeRebuildAnswer
+	if req.Query != "" {
+		answer = storeReadAnswerOf(readStoreRows(context.Background(), e, req.Query))
+	} else {
+		answer = storeRebuildAnswerOf(rebuildCopy(context.Background(), e, req.Room, scrubberOf(req.Values)))
+	}
 	return json.NewEncoder(stdout).Encode(answer)
 }
 
