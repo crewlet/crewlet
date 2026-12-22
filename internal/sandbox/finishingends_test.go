@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -264,6 +265,57 @@ func TestAnEndingThatFailsAfterItsPassesWereCollectedIsRetried(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A COLLECTION THAT LANDED WITH ITS ANSWER LOST STILL ENDS THE RUN (ADR-2865): the
+// announcement comes again, finds the passes collected, and the ending goes on.
+//
+// Mutation: spend an announcement whose passes are collected, and nothing finishes
+// the run until its seat moves.
+func TestACollectionWhoseAnswerWasLostStillEndsTheRun(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	rig := newCoordRig(t)
+	run := answeredAndFinishing(t, rig, Result{Success: true, Text: "fixed it", InputTokens: 100})
+	rig.coordinator.pending = &collectionAnswerLost{PendingStore: rig.pending}
+	if won, err := rig.pending.EndPasses(ctx, "t1", run.LaunchID, PassDone, ""); err != nil || !won {
+		t.Fatalf("EndPasses = %v, %v", won, err)
+	}
+	rig.runner.Finish(Result{Success: true, Text: "fixed it", InputTokens: 150})
+	over := types.ExecutorPassesOver{Agent: run.AgentID, AgentHandle: run.AgentHandle, TurnID: "t1",
+		LaunchID: run.LaunchID, Over: string(PassDone)}
+	if err := rig.coordinator.OnPassesOver(ctx, over, nil); err == nil {
+		t.Fatal("an announcement whose collection was not confirmed was spent")
+	}
+	if got := rig.get("t1"); got.Status != StatusFinishing || !got.JobPasses().Collected {
+		t.Fatalf("the run reads %s with passes %+v, want it finishing, its passes collected", got.Status,
+			got.JobPasses())
+	}
+	if err := rig.coordinator.OnPassesOver(ctx, over, nil); err != nil {
+		t.Fatalf("the announcement come again: %v", err)
+	}
+	if _, found, err := rig.pending.Get(ctx, "t1"); err != nil || found {
+		t.Fatalf("the run is found %v (%v) after its announcement came again, want it over", found, err)
+	}
+	if total, recs := rig.accountant.total(), rig.collected(); total != 150 || len(recs) != 1 {
+		t.Errorf("the job was charged %d and published %d times, want its 150 once and one record", total, len(recs))
+	}
+}
+
+// collectionAnswerLost is a store whose first record of a passes collection lands
+// with its answer lost.
+type collectionAnswerLost struct {
+	PendingStore
+	lost atomic.Bool
+}
+
+func (s *collectionAnswerLost) CollectPasses(ctx context.Context, turnID string, c PassCollection,
+) (PendingRun, bool, error) {
+	run, won, err := s.PendingStore.CollectPasses(ctx, turnID, c)
+	if err == nil && s.lost.CompareAndSwap(false, true) {
+		return PendingRun{}, false, errors.New("the answer was lost")
+	}
+	return run, won, err
 }
 
 // PASSES CUT SHORT LEAVE THE SESSION WHOLE (ADR-2865): the request ended the

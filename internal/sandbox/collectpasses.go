@@ -317,16 +317,16 @@ func answerOnly(p RunPasses) Result {
 // and the ending goes on ([Coordinator.endRecord]). A turn that resumed while its
 // box ran on is announced nothing: its frame reads the row
 // ([Coordinator.awaitPasses]). The ROW'S VERDICT is the authority and the
-// announcement only a nudge: a row gone, of another job, collected or not waiting
-// spends it. SO THE ANNOUNCEMENT CARRIES THE COLLECTION ALONE: once the row says
-// collected, no copy of it brings the ending round again, and a step that fails
-// after it is this node's own retry's, as every ending's is.
+// announcement only a nudge: a row gone, of another job or not waiting spends it.
+// THE ANNOUNCEMENT CARRIES THE COLLECTION ALONE: a step that fails after it is
+// this node's own retry's, as every ending's is. Passes found collected are an
+// earlier copy's whose answer was lost before the ending was kept, so it goes on.
 func (c *Coordinator) OnPassesOver(ctx context.Context, over types.ExecutorPassesOver, _ *events.Event) error {
 	run, found, err := c.pending.Get(ctx, over.TurnID)
 	switch {
 	case err != nil:
 		return fmt.Errorf("sandbox: reading run %s whose harness's passes ended: %w", over.TurnID, err)
-	case !found || run.AgentID != over.Agent || run.LaunchID != over.LaunchID || !run.passesRunning() ||
+	case !found || run.AgentID != over.Agent || run.LaunchID != over.LaunchID ||
 		run.Status != StatusFinishing || run.Ending == nil:
 		return nil
 	}
@@ -334,7 +334,9 @@ func (c *Coordinator) OnPassesOver(ctx context.Context, over types.ExecutorPasse
 	if !held {
 		return notHeld(ctx, run.AgentHandle, run.TurnID, "finishing the run once its passes ended")
 	}
-	run, err = c.passesStep(ctx, run, fence, true)
+	if run.passesRunning() {
+		run, err = c.passesStep(ctx, run, fence, true)
+	}
 	switch {
 	case errors.Is(err, errPassesRunning):
 		return nil

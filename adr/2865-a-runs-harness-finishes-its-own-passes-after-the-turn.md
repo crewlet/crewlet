@@ -39,6 +39,7 @@
   - `internal/sandbox.TestAJobWhosePassesWereEndedIsAskedToEndOnce`
   - `internal/sandbox.TestAMessageTheEndingGivesBackShortensThePasses`
   - `internal/sandbox.TestAnEndingThatFailsAfterItsPassesWereCollectedIsRetried`
+  - `internal/sandbox.TestACollectionWhoseAnswerWasLostStillEndsTheRun`
   - `internal/sandbox.TestPassesCutShortLeaveTheSessionWhole`
   - `internal/sandbox.TestPassesLostWithTheirBoxNameTheMemoryUntaken`
   - `internal/engine.TestEveryMessageAnEndingWaitsOnShortensThePasses`
@@ -65,10 +66,10 @@ and which report it gave are settled as its answer is read, and kept on the row
 (`RunPasses.Verdict`); the collection at their end adds only spend, passes,
 session and memory. Asking a job in its passes to end is how the engine ends the
 passes, never an end of the run: a job in them is judged by the status its
-marker states and its turn's own requests, so what it asked a person stands. The
-Nor does it cut the session off, which the turn had ended by itself. The
-row holds the report's digest, not its text: a report the box no longer holds as
-it was is left out of the record, which says so.
+marker states and its turn's own requests, so what it asked a person stands. Nor
+does it cut the session off, which the turn had ended by itself. The row holds
+the report's digest, not its text: a report the box no longer holds as it was is
+left out of the record, which says so.
 
 **A turn that ends while its passes run waits for them in `finishing`.** Only
 an ending that announces nothing (the turn came back) moves there: its record
@@ -79,7 +80,7 @@ the box read whole (`BoxReadPasses`), what the passes spent charged past what
 the answer charged, the launch's one record published with the whole job's
 spend, then kept or reclaimed. The announcement carries the collection alone: an
 ending whose later step fails is kept for the node's own retry, as every ending
-is, since no copy of the announcement finds passes to collect. Every other ending (a stop, a loss, the cap, the
+is; a copy that finds the passes collected goes on with an ending not kept. Every other ending (a stop, a loss, the cap, the
 deadline) ends the passes with its own verdict and reads them in its own read.
 
 **A relaunch of the same turn waits in its frame.** The store refuses a launch
