@@ -3156,12 +3156,10 @@ func (c *Coordinator) overBudget(ctx context.Context, run PendingRun, size, budg
 // host ([BoxReadLoss]). ATTACHED, NEVER CONNECTED: a box about to be reclaimed
 // is not woken. Made by the ending's own retry ([Coordinator.finishEnding]).
 //
-// A STEP THE STORE DID NOT ANSWER ([ErrStoreSilent]) is returned and the
-// ending kept, as is a read here that never started ([errReadUnstarted]); only
-// the store's silence to another node's host, rowRead answered, is given up as
-// a stop's is ([Coordinator.hostGivenUp]), the loss then ending with its notes
-// unconfirmed. Every other failure is logged and answers nil, the memory of a
-// box unread, or gone ([Coordinator.memoryGone]), named on the run
+// THE STORE'S SILENCE ([ErrStoreSilent]) keeps the ending, as a read here that
+// never started does ([errReadUnstarted]); only its silence to another node's
+// host, rowRead answered, is given up as a stop's is. Any other failure is
+// logged and answers nil, the memory of a box unread or gone named on the run
 // ([Coordinator.memoryUnread]).
 func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRead bool) error {
 	if !c.capturesLoss(run) {
