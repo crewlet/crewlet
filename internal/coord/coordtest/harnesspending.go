@@ -3,6 +3,7 @@ package coordtest
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -118,14 +119,17 @@ var harnessPendingCases = []fleetCase{{
 	// a listing: a path with every kind of byte a header could lose is kept,
 	// a removal is a removal, and a capture of no database says so.
 	//
-	// Mutation: state the head in the header unencoded, or file one without
-	// its databases, and this is red.
+	// Its list of objects is its databases', and never what its caller set.
+	//
+	// Mutation: state the head in the header unencoded, file one without its
+	// databases, or take the caller's list of objects, and this is red.
 	name: "a capture reads back whole, and its head without its body",
 	fn: func(h *fleetHarness) {
 		p := pendingCapture("ada", "codex", 1)
 		p.Databases = append(p.Databases,
 			coord.HarnessPendingDatabase{Path: "gone é\u2028 <b>&\"q\": x.sqlite ", Removed: true})
 		p.Changes = 3
+		p.Objects = []objstore.Key{objstore.KeyAt(pendingAt)}
 		h.filed(p)
 		texts := pendingCapture("ada", "codex", 2)
 		texts.Databases = nil
@@ -134,6 +138,10 @@ var harnessPendingCases = []fleetCase{{
 		got := h.waiting(p.ID)
 		if !samePending(got, p) || got.Bytes != len(p.Body) || got.Version == 0 {
 			h.t.Errorf("the capture reads back as %+v, want %+v with its size and a version", got, p)
+		}
+		if !slices.Equal(got.Objects, []objstore.Key{p.Databases[0].Object}) {
+			h.t.Errorf("the capture names the objects %v, want its one kept database's, %v", got.Objects,
+				p.Databases[0].Object)
 		}
 		heads, err := h.f.HarnessPendingHeads(h.ctx)
 		if err != nil || len(heads) != 2 {
@@ -144,8 +152,10 @@ var harnessPendingCases = []fleetCase{{
 			h.t.Errorf("the capture lists as %+v, want the head it reads back with, %+v", heads[0],
 				got.HarnessPendingHead)
 		}
-		if heads[1].Databases == nil || len(heads[1].Databases) != 0 {
-			h.t.Errorf("a capture of no database lists %#v, want it to say none", heads[1].Databases)
+		if heads[1].Databases == nil || len(heads[1].Databases) != 0 || heads[1].Objects == nil ||
+			len(heads[1].Objects) != 0 {
+			h.t.Errorf("a capture of no database lists %#v and the objects %#v, want it to say none of either",
+				heads[1].Databases, heads[1].Objects)
 		}
 		if _, found, err := h.f.HarnessPending(h.ctx, pendingCapture("ada", "codex", 9).ID); err != nil || found {
 			h.t.Errorf("a capture nobody filed = (found %v, %v), want not found", found, err)
@@ -217,6 +227,10 @@ var harnessPendingCases = []fleetCase{{
 		if err != nil || !held || head.Version <= read.Version || head.Databases[0] != first.Databases[0] {
 			h.t.Fatalf("a change at its version = (%+v, %v, %v), want it written past version %d", head, held, err,
 				read.Version)
+		}
+		if !slices.Equal(head.Objects, []objstore.Key{first.Databases[0].Object}) {
+			h.t.Errorf("after the change the record names the objects %v, want the fresh key alone, %v", head.Objects,
+				first.Databases[0].Object)
 		}
 		second.Body = []byte("the other drain's")
 		if _, held, err := h.f.UpdateHarnessPending(h.ctx, second); err != nil || held {

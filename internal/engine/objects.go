@@ -283,8 +283,8 @@ func (e *Engine) startObjectCollector(ctx context.Context, refs collect.Referenc
 }
 
 // objectRecords is the collector's sources over the coordination records that
-// name objects no table does (ADR-0206): a company export's parts, and each
-// database a harness memory still waiting changes. Refused on a node holding
+// name objects no table does (ADR-0206): a company export's parts, and every
+// object a harness memory still waiting names. Refused on a node holding
 // no coordination store, where every one of them would read unnamed.
 func (e *Engine) objectRecords() (collect.References, error) {
 	if e.backends == nil || e.backends.Fleet == nil {

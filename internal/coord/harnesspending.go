@@ -24,7 +24,7 @@ import (
 //
 // A RECORD IS A HEAD AND A BODY. The body is the engine's, sealed, and nothing
 // here reads it. The head is what a reader needs without it: whose capture it
-// is, how much waits, and every database the capture keeps in the object store
+// is, how much waits, and every object the capture keeps in the object store
 // by reference, which the object collector reads (ADR-0206). The two land in
 // one write, so no body is stored whose objects nothing names.
 //
@@ -92,7 +92,7 @@ const (
 	// MaxHarnessPendingHeadBytes is the most of that a head takes. The broker
 	// keeps a message's headers in 16 bits (64 KiB), the write's own beside
 	// it; the widest head, [MaxHarnessPendingDatabases] at their widest, is
-	// 44 KB.
+	// 46 KB.
 	MaxHarnessPendingHeadBytes = 48 << 10
 
 	// MaxHarnessPendingDatabases is the most databases one capture changes:
@@ -139,6 +139,11 @@ type HarnessPendingHead struct {
 	Changes int `json:"changes"`
 	// Bytes is the body's size, which the store states as it writes it.
 	Bytes int `json:"bytes"`
+	// Objects is every object the record names, in its body or its head: what
+	// the object collector keeps ([HarnessPendingObjects]). The one field it
+	// reads, so a newer build's record keeps an object this one knows no use
+	// for. [EncodeHarnessPending] states it, whatever a caller set.
+	Objects []objstore.Key `json:"objects"`
 	// Databases is every change of a database the capture holds. Always
 	// stated, empty where there is none: a head without it does not read.
 	Databases []HarnessPendingDatabase `json:"databases"`
@@ -255,6 +260,14 @@ func EncodeHarnessPending(p HarnessPending) (string, error) {
 	if head.Databases == nil {
 		head.Databases = []HarnessPendingDatabase{}
 	}
+	// STATED EVEN WHERE EMPTY, and never the caller's, so the list and the
+	// databases cannot disagree.
+	head.Objects = make([]objstore.Key, 0, len(head.Databases))
+	for _, d := range head.Databases {
+		if !d.Removed {
+			head.Objects = append(head.Objects, d.Object)
+		}
+	}
 	head.Bytes = len(p.Body)
 	// NOT ESCAPED FOR HTML, so a path's byte takes two at most, and the widest
 	// head fits its header.
@@ -299,8 +312,9 @@ func (d HarnessPendingDatabase) read() error {
 }
 
 // DecodeHarnessPendingHead reads the head stored under id at version. A NEWER
-// build's reads too, by the fields this one knows; one that states no database
-// list, or a change of a database that is neither an object nor a removal, is
+// build's reads too, by the fields this one knows; one that states no list of
+// its objects or its databases, a database whose object its list lacks, or a
+// change of a database that is neither an object nor a removal, is
 // an error, since what it names cannot be told from nothing.
 func DecodeHarnessPendingHead(id HarnessPendingID, raw string, version uint64) (HarnessPendingHead, error) {
 	unread := func(err error) error {
@@ -317,12 +331,22 @@ func DecodeHarnessPendingHead(id HarnessPendingID, raw string, version uint64) (
 	if head.V < 1 {
 		return HarnessPendingHead{}, unread(errors.New("it states no version"))
 	}
+	if head.Objects == nil {
+		return HarnessPendingHead{}, unread(errors.New("it does not say which objects it names"))
+	}
 	if head.Databases == nil {
 		return HarnessPendingHead{}, unread(errors.New("it does not say which databases wait"))
+	}
+	if slices.ContainsFunc(head.Objects, objstore.Key.IsZero) {
+		return HarnessPendingHead{}, unread(errors.New("it lists an object with no key"))
 	}
 	for _, d := range head.Databases {
 		if err := d.read(); err != nil {
 			return HarnessPendingHead{}, unread(err)
+		}
+		if !d.Removed && !slices.Contains(head.Objects, d.Object) {
+			return HarnessPendingHead{}, unread(fmt.Errorf("the database %q is in an object its list does not name",
+				d.Path))
 		}
 	}
 	// TO THE MILLISECOND ITS KEY KEEPS, whatever instant the caller named it by.
@@ -331,9 +355,9 @@ func DecodeHarnessPendingHead(id HarnessPendingID, raw string, version uint64) (
 	return head, nil
 }
 
-// HarnessPendingObjects lists every object a waiting capture names: what the
-// object collector keeps (ADR-0206). An unread store or head raises, never
-// answering no objects.
+// HarnessPendingObjects lists every object a waiting capture names, whatever
+// its version: what the object collector keeps (ADR-0206). An unread store or
+// head raises, never answering no objects.
 func HarnessPendingObjects(ctx context.Context, pending HarnessPendings) ([]objstore.Key, error) {
 	heads, err := pending.HarnessPendingHeads(ctx)
 	if err != nil {
@@ -341,11 +365,7 @@ func HarnessPendingObjects(ctx context.Context, pending HarnessPendings) ([]objs
 	}
 	var keys []objstore.Key
 	for _, h := range heads {
-		for _, d := range h.Databases {
-			if !d.Removed {
-				keys = append(keys, d.Object)
-			}
-		}
+		keys = append(keys, h.Objects...)
 	}
 	return keys, nil
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/linktest"
 )
 
@@ -28,10 +29,14 @@ func TestAWaitingCaptureWhoseHeadDoesNotReadFailsTheListing(t *testing.T) {
 	for _, tc := range []struct{ name, key, head string }{
 		{"no head", key, ""},
 		{"no JSON", key, "{"},
-		{"no version", key, `{"databases":[]}`},
-		{"no database list", key, `{"v":1,"turn":"t","launch":"l","changes":1,"bytes":4}`},
-		{"a database naming nothing", key, `{"v":2,"databases":[{"path":"memories.sqlite"}]}`},
-		{"another key", coord.DocumentKey(coord.HarnessPendingClass, "ada", "codex"), `{"v":1,"databases":[]}`},
+		{"no version", key, `{"objects":[],"databases":[]}`},
+		{"no database list", key, `{"v":1,"turn":"t","launch":"l","changes":1,"bytes":4,"objects":[]}`},
+		{"no object list", key, `{"v":2,"databases":[]}`},
+		{"an object with no key", key, `{"v":2,"objects":[null],"databases":[]}`},
+		{"a database its objects lack", key, `{"v":1,"objects":[],"databases":[{"path":"memories.sqlite","digest":"` +
+			strings.Repeat("a", 64) + `","size":1,"object":"` + objstore.KeyAt(time.UnixMilli(1)).String() + `"}]}`},
+		{"a database naming nothing", key, `{"v":2,"objects":[],"databases":[{"path":"memories.sqlite"}]}`},
+		{"another key", coord.DocumentKey(coord.HarnessPendingClass, "ada", "codex"), `{"v":1,"objects":[],"databases":[]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

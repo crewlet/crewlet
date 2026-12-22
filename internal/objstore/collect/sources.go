@@ -284,8 +284,8 @@ func (s *tableSource) walks(tables []objstore.ReferenceTable, pass objstore.Pass
 }
 
 // Records is a source over the coordination records that name objects
-// (ADR-0206) and no replicated table does: a company export's parts, a database
-// a waiting harness memory changes. named lists every key the records name now,
+// (ADR-0206) and no replicated table does: a company export's parts, what a
+// waiting harness memory names. named lists every key the records name now,
 // and raises when the store cannot be read, never answering an empty list. A
 // collection calls it ONCE ([References.recordsRead]).
 //

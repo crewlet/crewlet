@@ -345,9 +345,9 @@ on reads it whole before it applies it, so it is deciding:
 |---|---|---|
 | a waiting capture, `harness_pending.<handle>.<harness>.<taken at>.<op id>` | `coord.MaxHarnessPendingBytes`, 5 MiB | deciding (205 s) |
 
-Its writer states its head (the run, the changes it counts, every database it
-keeps in the object store) as one header, `Crewlet-Harness-Pending`, in the
-same conditional message as the body, and a listing reads heads alone, as the
+Its writer states its head (the run, the changes it counts, each database's
+change, every object the record names) as one header,
+`Crewlet-Harness-Pending`, in the same conditional message as the body, and a listing reads heads alone, as the
 runs' standing is read. Unlike a standing a head has no one width, so the bound
 counts it beside the body rather than in the header a write carries at most,
 and it is held to 48 KiB, under the 64 KiB the broker keeps of a message's
