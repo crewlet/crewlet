@@ -945,10 +945,12 @@ func TestAQwenRunThatWroteAtTheLaunchsPlaceKeepsItsNotesThere(t *testing.T) {
 // Qwen's own root; where the launch could not empty projects/; and where its
 // record does not read, whose own place is named too, nothing telling it apart.
 // A projects/ that could not be emptied says nothing of where the run kept its
-// notes, so the next launch that can empty it restores by its rule.
+// notes, so the next launch that can empty it restores by its rule. One the box
+// cannot list names none, so the scope is `unlisted`, though its own place reads.
 //
 // Mutations, each red: check a stated place under the home; name nothing beside
-// a scope not looked in; read what an unemptied projects/ holds as the run's.
+// a scope not looked in; read what an unemptied projects/ holds as the run's;
+// call a scope listed whole where the listing beside it failed.
 func TestEveryDirectoryBesideAQwenScopeLeftOutIsNamed(t *testing.T) {
 	t.Parallel()
 	_, box, _ := memoryBox(t)
@@ -994,6 +996,14 @@ func TestEveryDirectoryBesideAQwenScopeLeftOutIsNamed(t *testing.T) {
 	}
 
 	put(t, paths.QwenMemoryDir(), qwenProjects+"/-elsewhere/memory/y.md", "y\n")
+	projects := filepath.Join(paths.QwenMemoryDir(), qwenProjects)
+	if err := os.Chmod(projects, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	takes("a projects/ that lists nothing", map[string]executorkeep.LeftOutReason{token: executorkeep.LeftUnlisted})
+	if err := os.Chmod(projects, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(paths.memoryLaunchRecord(), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
