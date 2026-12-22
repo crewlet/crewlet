@@ -124,10 +124,6 @@ func (p Paths) HermesSearched() string { return p.WorkDir() + "/hermes-searched"
 // RUNS, as the store is, so a run reconciles the store against it in place.
 func (p Paths) HermesSearchedHeld() string { return p.WorkDir() + "/hermes-searched-held" }
 
-// HermesEnabled marks that the box's Hermes configuration enables the runner's
-// plugin, so later runs in the box skip the enabling command.
-func (p Paths) HermesEnabled() string { return p.WorkDir() + "/hermes-plugin-enabled" }
-
 // HermesNoteHelper is the note helper a Hermes run writes at every launch
 // ([writeNoteHelper]): its gate runs hermes-peek and checkout-launch, and
 // its plugin hermes-peek and hermes-nested after each of the main loop's tool
