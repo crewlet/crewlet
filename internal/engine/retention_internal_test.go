@@ -940,7 +940,8 @@ func TestOnlyANodeNoLogCountsLosesItsBackup(t *testing.T) {
 			"acknowledgement is nobody's node", got)
 	}
 	unread := slices.Clone(logs)
-	unread[1] = statelog.LogEvictions{Read: false}
+	// WITH ITS EVICTIONS IN HAND, or the count alone would refuse.
+	unread[1].Read = false
 	if got := evictedPoints(statelog.EvictedFromAll(unread), points); len(got) != 0 {
 		t.Errorf("with one log's evictions unread, %v were forgotten", owners(got))
 	}
