@@ -5,7 +5,7 @@
 //
 // A run is DETACHED: the launch starts it, the turn suspends, and the engine
 // resumes it with the run's report, on any node, across restarts. No goroutine
-// waits on a job: the job outlives a deploy, none of them does.
+// waits on a job (a relaunch does, on its passes), which outlives a deploy.
 //
 // A run that asks a person something parks, and the seat goes free. The answer
 // is matched by the CONVERSATION it was asked in ([ConversationRef.Answers]),
