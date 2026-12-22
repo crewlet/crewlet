@@ -1774,6 +1774,33 @@ func TestADeliveryThatNeverArrivedFailsTheFetch(t *testing.T) {
 	}
 }
 
+// A CONSUMER LOST BEFORE IT DELIVERED ANYTHING COMES BACK: its reader's pull is refused
+// as one not yet reachable is, so putting the reader back rebuilds it all the same.
+//
+// Mutation: take a pull nothing arrived on for a consumer in place, and every fetch after
+// it is refused for good.
+func TestAConsumerLostBeforeItsFirstDeliveryComesBack(t *testing.T) {
+	t.Parallel()
+	q, log := openDomain(t, "CREWLET_GONE_LOG", "crewlet.gone.log")
+	cons, err := q.DomainConsumer(t.Context(), "CREWLET_GONE_LOG", "node-a", 0)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if err := q.JetStream().DeleteConsumer(t.Context(), "CREWLET_GONE_LOG", cons.Name()); err != nil {
+		t.Fatalf("delete the consumer: %v", err)
+	}
+	appendN(t, log, "crewlet.gone.log.task", 2)
+	if got, fetchErr := cons.Fetch(t.Context(), 10, 0, 5*time.Second); !errors.Is(fetchErr, jsapi.ErrPullRefused) {
+		t.Fatalf("a fetch from a consumer the broker lost answered %v and %v, want it refused", seqsOf(got), fetchErr)
+	}
+	if err := cons.ResumeAt(t.Context(), 0); err != nil {
+		t.Fatalf("ResumeAt: %v", err)
+	}
+	if got := seqsOf(fetchAll(t, cons, 2)); !slices.Equal(got, []uint64{1, 2}) {
+		t.Fatalf("a reader put back at the start was handed %v, want 1 and 2", got)
+	}
+}
+
 // WHAT A PULL HANDED OVER REACHES ITS CALLER, also when the caller's context has ended
 // since: neither the buffer nor the broker holds it for the next fetch, so dropped here
 // it is in flight until the ack window ends.
