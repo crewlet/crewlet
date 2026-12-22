@@ -14,8 +14,9 @@ import (
 // (internal/sandbox/executor's storerebuild.go). It is opened HERE because
 // this package is the driver's one linkage: the native library is prepared
 // before any connection, under its cross-process lock ([prepareTursoLibrary]),
-// and a second user of the driver would load it unprepared. Nothing else of a
-// store's handle applies: no pool, no migration, no experimental feature.
+// and a second user of the driver would load it unprepared. Of a store's
+// handle only the full-disk mark on a failure applies ([volumeDriver]): no
+// pool, no migration, no experimental feature.
 
 // foreignSession is what every connection to a foreign file runs first:
 // temporary storage in memory, as the store's own handles keep it
@@ -47,7 +48,8 @@ func CreateForeign(ctx context.Context, path string) (*sql.DB, error) {
 	return openForeign(ctx, path, foreignSession)
 }
 
-// openForeign is one connection to path, session run on it.
+// openForeign is one connection to path, session run on it, a full disk
+// marked on its failures as a store's are ([volumeDriver]).
 func openForeign(ctx context.Context, path string, session []string) (*sql.DB, error) {
 	if err := prepareTursoLibrary(); err != nil {
 		return nil, err
@@ -58,7 +60,7 @@ func openForeign(ctx context.Context, path string, session []string) (*sql.DB, e
 	}
 	drv := probe.Driver()
 	_ = probe.Close()
-	db := sql.OpenDB(&connector{drv: drv, dsn: path, session: session})
+	db := sql.OpenDB(&connector{drv: &volumeDriver{inner: drv}, dsn: path, session: session})
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	if err := db.PingContext(ctx); err != nil {

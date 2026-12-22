@@ -421,6 +421,12 @@ func Staged(name string) bool { return strings.HasPrefix(filepath.Base(name), st
 // a filesystem, and created exclusively: the write fails rather than go
 // through whatever stands there.
 func ReplaceFileStaged(root *os.Root, name, tmpName string, content io.Reader) error {
+	return ReplaceFileStagedMode(root, name, tmpName, content, FileMode)
+}
+
+// ReplaceFileStagedMode is [ReplaceFileStaged] whose new file has mode, not
+// [FileMode]: a write that keeps the mode of the file it replaces.
+func ReplaceFileStagedMode(root *os.Root, name, tmpName string, content io.Reader, mode os.FileMode) error {
 	if filepath.Dir(filepath.Clean(tmpName)) != filepath.Dir(filepath.Clean(name)) ||
 		filepath.Base(tmpName) == filepath.Base(name) {
 		return fmt.Errorf("hostbox: the staged file %s is not another name in %s's own directory: stage the "+
@@ -434,7 +440,7 @@ func ReplaceFileStaged(root *os.Root, name, tmpName string, content io.Reader) e
 	// the caller is already returning the failure that matters.
 	defer func() { _ = root.Remove(tmpName) }()
 
-	if err := tmp.Chmod(FileMode); err != nil {
+	if err := tmp.Chmod(mode); err != nil {
 		_ = tmp.Close()
 		return err
 	}

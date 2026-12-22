@@ -720,7 +720,7 @@ func worstRow(t *testing.T) PendingRun {
 		Through: new(math.MaxInt), Omitted: omitted,
 		LateOmitted: lateOmitted, BridgeSeq: math.MaxInt, BridgeOpen: make([]int, maxOpenPlaces),
 		NoteCursor:    math.MaxInt,
-		ContextTokens: math.MaxInt64, NextRequestTokens: math.MaxInt64, NextRequestOlderTokens: math.MaxInt64,
+		ContextTokens: math.MaxInt64, NextRequestTokens: math.MaxInt64,
 		At: worstAt, Harness: plain(32), HarnessVersion: plain(64), Entry: plain(executorkeep.EntryMaxBytes),
 		SessionID: plain(128), ArchiveFormat: 99, ArchiveSize: executorkeep.SessionKeptMaxBytes, KeptBound: true,
 		RunAfter: plain(MaxMessageIDBytes), Object: plain(256), ObjectHash: plain(64), ObjectSize: math.MaxInt64,
@@ -954,7 +954,7 @@ func worstRow(t *testing.T) PendingRun {
 			Node: plain(64), Helper: plain(16), Pin: plain(64)},
 		// AND WHAT THE HARNESS ESTIMATES ITS NEXT REQUEST AT, nineteen digits
 		// at each rate ([LaunchRecord.NextRequestTokens]).
-		NextRequestTokens: math.MaxInt64, NextRequestOlderTokens: math.MaxInt64}
+		NextRequestTokens: math.MaxInt64}
 	// THE PARKED STATE AT ITS SHARE, whatever it holds: the park condenses a
 	// state's closed rounds to fit and refuses one still past it
 	// (internal/agent/execstate's EncodeWithin), and what no park condenses —

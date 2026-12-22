@@ -267,6 +267,15 @@ same way, so the engine continues it no further:
   a relaunch continues neither its kept capture, nor the base it froze, nor its
   box's copy. It starts a session of its own on the fresh brief, kept and
   continued as any other.
+- **The round is carried on once, in a fresh session**, where the run had
+  continued the session and ended before any work (no call through the seat's
+  tools, nothing written by its model, its spend read): the session was written
+  under a larger window, say, and its harness could not bring it under this
+  model's. The engine judges no session by a window it supposes, so this is
+  where one that does not fit is met. It is the one relaunch a
+  [refused](#a-session-its-provider-refuses-is-retired-too) session gets, told
+  that the session no longer fits its model, and logged
+  `run_relaunched_fresh_session`. One that fails again is collected.
 - **After the turn**, its end names the session on the executor log with how it
   was spent (`spent_sessions`), which takes it off every ended row of the
   conversation that names it, on every data node, keeping that loss on each. The

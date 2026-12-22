@@ -263,9 +263,6 @@ func (l boxLayout) credentialsFile() string { return filepath.Join(l.records(), 
 // [CheckBox]).
 func (l boxLayout) runFile() string { return filepath.Join(l.records(), runRecord) }
 
-// envFile is the container runtime's --env-file. See containerBox.envArgs.
-func (l boxLayout) envFile() string { return filepath.Join(l.records(), envRecord) }
-
 // startFile records when a container box's job started and its process group IN
 // ITS CONTAINER, as the exec that started it read them off the kernel
 // ([containerBox.StartBackground]): `<start> <group> <handle>`, so
@@ -287,7 +284,7 @@ const (
 	aliveRecord       = "alive"
 	credentialsRecord = "credentials.json"
 	runRecord         = "run.json"
-	envRecord         = "env"
+	envRecord         = "env" // with a name drawn per exec ([containerBox.envArgs])
 	witnessRecord     = "witness"
 	startRecord       = "job.start"
 )
@@ -1515,10 +1512,12 @@ func (l *Local) reattach(sandboxID string) (Sandbox, error) {
 	if l.opts.Placement == Direct {
 		return &directBox{layout: layout, credentials: credentials}, nil
 	}
-	return &containerBox{
+	box := &containerBox{
 		layout: layout, cli: l.cli,
 		container: l.containerName(sandboxID), credentials: credentials,
-	}, nil
+	}
+	box.sweepEnvFiles()
+	return box, nil
 }
 
 // Kill terminates a box by id WITHOUT resuming it.

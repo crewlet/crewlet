@@ -142,11 +142,9 @@ slack-apps.json
 .vscode/
 .DS_Store
 
-# The dashboard's dependency tree. Its BUILD OUTPUT is deliberately NOT ignored
-# — static/dashboard is committed, because `go build ./...` and
-# `go install …@latest` must work on a clean checkout with no node on the
-# machine and an embed directive cannot run a bundler. CI rebuilds it and diffs
-# the tree, so a stale commit is a red build rather than a silent one.
+# The dashboard's dependency tree. Its build output is ignored by the
+# .gitignore the build writes into each tree (dashboard/ignored.ts), but for
+# static/artifacts, which is committed.
 #
 # Unanchored, so it matches at EVERY depth rather than only under dashboard/.
 # A node tool run from the repository root writes its cache to the root's own
@@ -170,3 +168,12 @@ node_modules
 
 # What a browser run of the layout suites writes beside them (failure screenshots).
 .vitest
+
+# An editor's swap, lock and backup files. Under dashboard/ an untracked file
+# counts as a source, so opening one in vim would rebuild the dashboard.
+.*.sw?
+.*.kate-swp
+.#*
+*~
+*___jb_tmp___
+*___jb_old___

@@ -137,8 +137,8 @@ func (w *kubeFrameWatch) Write(p []byte) (int, error) {
 	return w.next.Write(p)
 }
 
-// Exec runs cmd to its end in the box, bounded by its timeout
-// ([ControlTimeout] where it names none). A timeout stops the engine's wait
+// Exec runs cmd to its end in the box, reading opts.Stdin, bounded by its
+// timeout ([ControlTimeout] where it names none). A timeout stops the engine's wait
 // alone, as a container box's does: it answers exit 124, and the command
 // runs on in the box until its pod ends. A caller that cancelled is an error.
 func (b *kubeBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (ExecResult, error) {
@@ -148,9 +148,17 @@ func (b *kubeBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (ExecR
 	}
 	bounded, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	// Its input follows the script's line on the exec's stdin, as a write's
+	// content does, held so the exec's stream reads none of it once Exec has
+	// returned ([heldReader]); none is /dev/null, never the frame's stdin.
+	body, input, held := "exec /bin/sh -c "+shellword.Quote(cmd)+" </dev/null", io.Reader(nil), (*heldReader)(nil)
+	if opts.Stdin != nil {
+		held = &heldReader{r: opts.Stdin}
+		defer held.release()
+		body, input = "exec /bin/sh -c "+shellword.Quote(cmd), held
+	}
 	var stdout, stderr capture
-	code, err := b.run(bounded, b.script("exec /bin/sh -c "+shellword.Quote(cmd)+" </dev/null", opts), nil,
-		&stdout, &stderr)
+	code, err := b.run(bounded, b.script(body, opts), input, &stdout, &stderr)
 	switch {
 	case cancelledBy(ctx):
 		return ExecResult{}, fmt.Errorf("sandbox: kubernetes box %s's command was stopped by its caller: %w",
@@ -164,7 +172,9 @@ func (b *kubeBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (ExecR
 	case err != nil:
 		return ExecResult{}, err
 	}
-	return ExecResult{ExitCode: code, Stdout: stdout.String(), Stderr: stderr.String()}, nil
+	// A source that failed is closed to the command as an end, which it cannot
+	// tell from the input's own ([stdinUnread]).
+	return ExecResult{ExitCode: code, Stdout: stdout.String(), Stderr: stderr.String()}, stdinUnread(held)
 }
 
 // control runs script for one of the box's own requests (a job's probe or

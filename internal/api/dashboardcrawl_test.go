@@ -30,6 +30,7 @@ import (
 	"testing/fstest"
 
 	"github.com/crewlet/crewlet/internal/api"
+	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/static"
 )
 
@@ -165,6 +166,26 @@ type embedded struct {
 // server's own answers; an app's FIRST serve of each asset is covered by
 // dashboard_test.go, revalidation and gzip negotiation included.
 var embeddedDashboard embedded
+
+// builtDashboard is [embeddedDashboard] for a case about the dashboard build,
+// which it ends where the binary embeds none ([requireBuiltDashboard]).
+func builtDashboard(t testing.TB) embedded {
+	t.Helper()
+	requireBuiltDashboard(t)
+	return embeddedDashboard
+}
+
+// requireBuiltDashboard ends a case that reads the dashboard build where the
+// binary embeds none: the make targets build it first (the Makefile's
+// UI_BUILT), so under them its absence fails the case, and only a bare `go test`
+// skips it (internal/prereqtest).
+func requireBuiltDashboard(t testing.TB) {
+	t.Helper()
+	if _, err := fs.Stat(static.FS(), "dashboard/index.html"); err != nil {
+		prereqtest.Missing(t, "no dashboard build is embedded, and this case reads it",
+			"run `make dashboard`, or the make target that runs the suite, which builds it")
+	}
+}
 
 // crawl is crawlDashboard with no test to report through: everything it finds
 // wrong is a problem it returns rather than a failure.
@@ -480,11 +501,11 @@ func TestTheCrawlNamesEveryFileABrowserWouldMiss(t *testing.T) {
 // file nothing reaches is one of two things, and both are worth a red build.
 // Either the build has started naming a file in a form this crawl does not
 // read, in which case every check above is passing over a chunk it never
-// fetched; or the file is dead weight in every binary, which the embed and the
-// drift gate both carry without complaint.
+// fetched; or the file is dead weight in every binary, which the embed carries
+// without complaint.
 func TestEveryFileUnderAssetsIsReachedFromTheShell(t *testing.T) {
 	t.Parallel()
-	c := embeddedDashboard.crawl
+	c := builtDashboard(t).crawl
 	for _, p := range c.problems {
 		t.Error(p)
 	}

@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
 
 // A CUT-OFF KEPT SESSION IS TOLD ONLY THE CALLS IT LACKS. Its relaunch asks a
@@ -134,6 +135,13 @@ func (l readingLauncher) SessionHoldings(_ context.Context, basis runner.Session
 func cutOffClaude(count *sandbox.ResumedCount) runner.SessionBasis {
 	basis := keptClaude(count, true)
 	basis.Release = "2.1.310"
+	return basis
+}
+
+// cutOffCodex is [cutOffClaude] of a Codex job.
+func cutOffCodex(count *sandbox.ResumedCount) runner.SessionBasis {
+	basis := cutOffClaude(count)
+	basis.Harness = executor.CodexName
 	return basis
 }
 
@@ -385,7 +393,7 @@ func TestAnOpenCodeRelaunchWithNoReadingIsToldAsBefore(t *testing.T) {
 	late := digested(numbered("slack_post", map[string]any{"channel": "C1", "text": "a late post"}, 3, 3))
 	late.Late = true
 	basis := openCodeKept
-	basis.Release, basis.Window, basis.Count = "1.2.3", standard200k, far
+	basis.Release, basis.Count = "1.2.3", far
 	reads := &reading{held: []string{"toolu_02"}}
 	req := lostRelaunchWith(t, buildOpts{reads: reads}, basis, nil, runner.Resume{BasisRestart: new(""),
 		Bridged: []runner.BridgedCall{
@@ -416,7 +424,7 @@ func TestAnOpenCodeRelaunchWithNoReadingIsToldAsBefore(t *testing.T) {
 func TestAContinuedOpenCodeSessionIsToldOnlyTheCallsItsExportLacks(t *testing.T) {
 	t.Parallel()
 	basis := openCodeKept
-	basis.Release, basis.Window, basis.Count = "1.2.3", standard200k, far
+	basis.Release, basis.Count = "1.2.3", far
 	reads := &reading{held: []string{"2"}, byContent: true}
 	req := lostRelaunchWith(t, buildOpts{reads: reads}, basis, nil, runner.Resume{BasisRestart: new(""),
 		Bridged: []runner.BridgedCall{
@@ -434,28 +442,34 @@ func TestAContinuedOpenCodeSessionIsToldOnlyTheCallsItsExportLacks(t *testing.T)
 }
 
 // NO READING IS ASKED WHERE THE FIRST REQUEST COMPACTS WHATEVER ITS BRIEF: a
-// count that compacts with no brief at all never sends a session whole, so a
-// reading of its history could be used for nothing.
+// count a pinned window compacts with no brief at all, and one with no bound,
+// which no box's point proves whole, never send a session whole, so a reading
+// of its history could be used for nothing.
 //
-// Mutation: ask whatever the verdict before any brief, and this goes red.
+// Mutation: ask whatever the verdict before any brief, and a case goes red.
 func TestNoReadingIsAskedWhereTheFirstRequestCompactsWhatever(t *testing.T) {
 	t.Parallel()
-	reads := &reading{held: []string{"toolu_02"}}
-	req := relaunchDown(t, guarded{basis: cutOffClaude(near), reads: reads, bridged: []runner.BridgedCall{
-		calledAs("jira_create", map[string]any{"summary": "at the point"}, 1, "toolu_01"),
-		calledAs("jira_create", map[string]any{"summary": "after it"}, 2, "toolu_02"),
-	}}, carriedOn)
-	if n := len(reads.asked()); n != 0 || req.Session == nil || req.Session.Exact != nil {
-		t.Errorf("a session that compacts whatever its brief was read %d times, its continuation %+v", n,
-			req.Session)
+	for name, basis := range map[string]runner.SessionBasis{
+		"past its pinned window's point": cutOffCodex(nearPinned),
+		"no bound, judged in its box":    cutOffClaude(&sandbox.ResumedCount{Mark: sandbox.CountMedia, Restart: new("")}),
+	} {
+		reads := &reading{held: []string{"toolu_02"}}
+		req := relaunchDown(t, guarded{basis: basis, reads: reads, bridged: []runner.BridgedCall{
+			calledAs("jira_create", map[string]any{"summary": "at the point"}, 1, "toolu_01"),
+			calledAs("jira_create", map[string]any{"summary": "after it"}, 2, "toolu_02"),
+		}}, carriedOn)
+		if n := len(reads.asked()); n != 0 || req.Session == nil || req.Session.Exact != nil {
+			t.Errorf("%s: a session that compacts whatever its brief was read %d times, its continuation %+v", name,
+				n, req.Session)
+		}
 	}
 }
 
 // ONLY A FIRST REQUEST THIS BUILD JUDGES CARRIES A BRIEF TOLD BY A READING. A
-// cut-off OpenCode capture, under a known window and bounded count, is asked
-// a reading by its calls' places, which a reading of ids holds none of, and
-// told nothing of a summary whatever its count; a Claude Code one, the same
-// in all else, carries one.
+// cut-off OpenCode capture with a bounded count is asked a reading by its
+// calls' places, which a reading of ids holds none of, and its held telling
+// says nothing of a summary whatever its count; a Claude Code or a Codex one,
+// the same in all else, carries one.
 //
 // Mutation: judge every harness's first request, or ask OpenCode's calls by
 // their ids, and this goes red.
@@ -471,6 +485,7 @@ func TestOnlyAFirstRequestThisBuildJudgesCarriesABriefToldByAReading(t *testing.
 		asked, exact bool
 	}{
 		"Claude Code":         {harness: "claude-code", count: far, asked: true, exact: true},
+		"Codex":               {harness: "codex", count: far, asked: true, exact: true},
 		"OpenCode":            {harness: "opencode", count: far, asked: true},
 		"OpenCode, near full": {harness: "opencode", count: near, asked: true},
 	} {
@@ -534,13 +549,13 @@ func captureRunnerLogs(t *testing.T) *lineBuffer {
 	return logs
 }
 
-// countAt is the largest count of tokens under which standard200k sends
-// brief whole, found by the predicate itself.
+// countAt is the largest count of tokens under which pinned272k sends brief
+// whole, found by the predicate itself.
 func countAt(brief string) int64 {
 	lo, hi := int64(0), int64(400_000)
 	for lo < hi {
 		mid := (lo + hi + 1) / 2
-		if standard200k.SendsWhole(countOf(mid), brief) {
+		if pinned272k.SendsWhole(countOf(mid), brief) {
 			lo = mid
 		} else {
 			hi = mid - 1
@@ -549,8 +564,9 @@ func countAt(brief string) int64 {
 	return lo
 }
 
-// A BRIEF TOLD BY A READING IS OFFERED ONLY WHERE ITS OWN FIRST REQUEST SENDS
-// WHOLE, never by the held brief's verdict. A reading that moves a call under
+// UNDER A PINNED WINDOW, A BRIEF TOLD BY A READING IS OFFERED ONLY WHERE ITS OWN
+// FIRST REQUEST SENDS WHOLE, never by the held brief's verdict (judged in its
+// box, it rides whatever its size). A reading that moves a call under
 // a subagent and holds none makes the longer brief: under a count that sends
 // the held brief whole but not it, it is not offered, the held telling is
 // handed, and executor_session_holdings_unused says why. A reading that holds
@@ -568,7 +584,7 @@ func TestABriefToldByAReadingIsOfferedOnlyWhereItsOwnFirstRequestSendsWhole(t *t
 			"body": strings.Repeat(fmt.Sprintf("line %d ", n), 20)}, n, fmt.Sprintf("toolu_%02d", n)))
 	}
 	relaunched := func(count *sandbox.ResumedCount, reads *reading) runner.AgentRunRequest {
-		return relaunchDown(t, guarded{basis: cutOffClaude(count), reads: reads, bridged: bridged}, carriedOn)
+		return relaunchDown(t, guarded{basis: cutOffCodex(count), reads: reads, bridged: bridged}, carriedOn)
 	}
 
 	// LONGER: one call under a subagent, none held.
@@ -581,7 +597,7 @@ func TestABriefToldByAReadingIsOfferedOnlyWhereItsOwnFirstRequestSendsWhole(t *t
 			probe.Session.Exact)
 	}
 	count := countAt(probe.Session.Exact.Replaced) + 1
-	if !standard200k.SendsWhole(countOf(count), probe.Session.Replaced) {
+	if !pinned272k.SendsWhole(countOf(count), probe.Session.Replaced) {
 		t.Fatalf("no count sends the held brief whole and not the one told by the reading")
 	}
 	// Only the summary telling tells the save point's call.
@@ -603,7 +619,7 @@ func TestABriefToldByAReadingIsOfferedOnlyWhereItsOwnFirstRequestSendsWhole(t *t
 		t.Fatalf("the brief told by a reading that holds calls is not the shorter: %+v", probe.Session.Exact)
 	}
 	count = countAt(probe.Session.Replaced) + 1
-	if !standard200k.SendsWhole(countOf(count), probe.Session.Exact.Replaced) {
+	if !pinned272k.SendsWhole(countOf(count), probe.Session.Exact.Replaced) {
 		t.Fatalf("no count compacts the held brief and sends the one told by the reading whole")
 	}
 	req = relaunched(countOf(count), held())

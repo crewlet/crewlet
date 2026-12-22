@@ -4096,8 +4096,7 @@ type LaunchRecord struct {
 	// no pair, the copy told as a summary.
 	CountRelease string `json:"count_release,omitempty"`
 
-	// NextRequestTokens and NextRequestOlderTokens are the harness's own estimate of the
-	// copy's next request at each of the two rates Claude Code counts text at
+	// NextRequestTokens is the harness's own estimate of the copy's next request
 	// ([NextRequest], [LaunchRecord.NextRequest]), as the read collecting the job found it
 	// in the same main-thread read as ResumedCount, written with HarnessEnd in its one
 	// write ([PendingStore.MarkHarnessEnd]): what a relaunch continuing the copy is held
@@ -4105,8 +4104,7 @@ type LaunchRecord struct {
 	// input (Context) under-counts it. NEVER CARRIED. Zero where nothing estimated it
 	// (another harness, a thread not read whole, an older build's job, an unlanded write),
 	// each read as Context.
-	NextRequestTokens      int64 `json:"next_request_tokens,omitempty"`
-	NextRequestOlderTokens int64 `json:"next_request_older_tokens,omitempty"`
+	NextRequestTokens int64 `json:"next_request_tokens,omitempty"`
 
 	// BasisRestart is the newest place the session handed the run restarts at
 	// ([ResumedCount.Restart]), as the launch knew it when opening the job: for the copy
@@ -4305,8 +4303,8 @@ const (
 	FollowUpSignInReplaced FollowUpReason = "sign_in_replaced"
 	// FollowUpSessionRefused is a job relaunched in a fresh session because the
 	// session the job before it continued was refused: its provider refused the
-	// request it makes, or its harness refused to resume it. ONCE, whatever the
-	// cause: refused again, it is collected.
+	// request it makes, its harness refused to resume it, or it no longer fits
+	// its model. ONCE, whatever the cause: refused again, it is collected.
 	FollowUpSessionRefused FollowUpReason = "session_refused"
 	// FollowUpLimitedBeforeWork is a job relaunched on the next executor member
 	// because the job before it met its model's usage limit before any work.

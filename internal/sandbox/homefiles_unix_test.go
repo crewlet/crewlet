@@ -3,11 +3,8 @@
 package sandbox_test
 
 import (
-	"context"
-	"errors"
-	"io"
-	"os"
-	"os/exec"
+	"io/fs"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -29,6 +26,12 @@ func TestTheFakeKeepsTheHomeFileContract(t *testing.T) {
 			Link:     func(_ *testing.T, path, target string) { box.LinkInPlace(path, target) },
 			Pipe:     func(_ *testing.T, path string) { box.PipeInPlace(path) },
 			Peek:     func(_ *testing.T, path string) ([]byte, bool) { return box.PeekInPlace(path) },
+			Plant:    func(_ *testing.T, path string, content []byte) { box.PlantInPlace(path, content) },
+			Chmod: func(_ *testing.T, path string, mode fs.FileMode) bool {
+				box.ChmodInPlace(path, mode)
+				return true
+			},
+			Mode: func(_ *testing.T, path string) fs.FileMode { return box.ModeInPlace(path) },
 		}
 	})
 }
@@ -42,14 +45,14 @@ func TestADirectBoxKeepsTheHomeFileContract(t *testing.T) {
 }
 
 // A container box's files are certified on the host side of its mount, as
-// its file contract is; its execs, `docker exec` for real, run on this host
-// with the home spelled as the mount's host side ([hostExecs]).
+// its file contract is; its execs run on this host through a stand-in runtime
+// with the home spelled as the mount's host side
+// ([sandbox.NewContainerBoxOnHost]).
 func TestAContainerBoxKeepsTheHomeFileContract(t *testing.T) {
 	t.Parallel()
 	sandboxtest.HomeFiles(t, func(t *testing.T) (sandbox.Sandbox, sandboxtest.InPlace) {
-		box, home := sandbox.NewContainerBoxAt(t.TempDir())
-		return hostExecs{Sandbox: sandbox.CapReads(box, sandboxtest.ReadCap), home: home},
-			hostLinks(box.Home(), home)
+		box, home := sandbox.NewContainerBoxOnHost(t, t.TempDir())
+		return sandbox.CapReads(box, sandboxtest.ReadCap), hostLinks(box.Home(), home)
 	})
 }
 
@@ -136,57 +139,32 @@ func TestAKilledHomeWriteIsClearedByTheNextLaunchOverItsKeptHome(t *testing.T) {
 func hostLinks(boxHome, hostHome string) sandboxtest.InPlace {
 	edit := hostEdits(boxHome, hostHome)
 	edit.Pipe = func(t *testing.T, path string) {
-		if err := unix.Mkfifo(replaced(t, hostHome+strings.TrimPrefix(path, boxHome)), 0o600); err != nil {
+		if err := unix.Mkfifo(replaced(t, filepath.Clean(hostHome+strings.TrimPrefix(path, boxHome))), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	return edit
 }
 
-// hostExecs is a box whose execs run in /bin/sh on this host, its home's
-// spelling in the command and its environment moved to home, as kubetest's
-// pods run theirs.
-type hostExecs struct {
-	sandbox.Sandbox
-	home string
-}
-
-func (b hostExecs) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
-	move := strings.NewReplacer(b.Home(), b.home)
-	run := exec.CommandContext(ctx, "/bin/sh", "-c", move.Replace(cmd))
-	run.Dir = b.home
-	run.Env = os.Environ()
-	for name, value := range opts.Env {
-		run.Env = append(run.Env, name+"="+move.Replace(value))
-	}
-	var stdout, stderr strings.Builder
-	run.Stdout, run.Stderr = &stdout, &stderr
-	err := run.Run()
-	var exited *exec.ExitError
-	if errors.As(err, &exited) {
-		return sandbox.ExecResult{ExitCode: exited.ExitCode(), Stdout: stdout.String(), Stderr: stderr.String()}, nil
-	}
-	return sandbox.ExecResult{Stdout: stdout.String(), Stderr: stderr.String()}, err
-}
-
-func (b hostExecs) WriteFileStaged(ctx context.Context, path string, content []byte, stage string) error {
-	return b.Sandbox.(sandboxtest.StagedWrites).WriteFileStaged(ctx, path, content, stage)
-}
-
-func (b hostExecs) WriteStreamStaged(ctx context.Context, path string, content io.Reader, stage string) error {
-	return b.Sandbox.(sandboxtest.StagedWrites).WriteStreamStaged(ctx, path, content, stage)
-}
-
 // unstaged is a box that wraps another and forwards no staged write.
 type unstaged struct{ sandbox.Sandbox }
 
-// HOME FILES TAKE ONLY A BOX THAT STAGES ITS WRITES: one that would stage
-// under names of its own (a wrapper forwarding no staged write, whose writes
-// would skip its own WriteFile) is refused naming its type, never written
-// through unrecorded.
+// stagedOnly is a box that wraps another and forwards its staged writes but
+// no reach beyond the home.
+type stagedOnly struct {
+	sandbox.Sandbox
+	sandboxtest.StagedWrites
+}
+
+// HOME FILES TAKE ONLY A BOX THAT STAGES ITS WRITES AND REACHES BEYOND ITS
+// HOME: one that would stage under names of its own (a wrapper forwarding no
+// staged write, whose writes would skip its own WriteFile), or could follow
+// no link out of the home, is refused naming its type, never written through
+// unrecorded or left refusing such a link.
 //
-// Mutation: fall back to the plain write, and the wrapper is taken.
-func TestHomeFilesTakeOnlyABoxThatStagesItsWrites(t *testing.T) {
+// Mutation: fall back to the plain write, or to the contract's refusal out of
+// the home, and the wrapper is taken.
+func TestHomeFilesTakeOnlyABoxThatStagesItsWritesAndReachesBeyondItsHome(t *testing.T) {
 	t.Parallel()
 	box := sandbox.NewFakeSandbox("box-1")
 	if _, err := sandbox.NewHomeFiles(box, box.Home()+"/.crewlet"); err != nil {
@@ -195,5 +173,9 @@ func TestHomeFilesTakeOnlyABoxThatStagesItsWrites(t *testing.T) {
 	_, err := sandbox.NewHomeFiles(unstaged{box}, box.Home()+"/.crewlet")
 	if err == nil || !strings.Contains(err.Error(), "sandbox_test.unstaged") {
 		t.Errorf("NewHomeFiles of a box forwarding no staged write = %v, want it refused naming its type", err)
+	}
+	_, err = sandbox.NewHomeFiles(stagedOnly{box, box}, box.Home()+"/.crewlet")
+	if err == nil || !strings.Contains(err.Error(), "sandbox_test.stagedOnly") {
+		t.Errorf("NewHomeFiles of a box reaching nothing beyond its home = %v, want it refused naming its type", err)
 	}
 }

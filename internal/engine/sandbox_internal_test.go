@@ -1152,6 +1152,11 @@ func TestTheEnginesCoordinatorCountsOnlyTheRunsOwnFailures(t *testing.T) {
 		"a relaunch this node's configuration cannot start": {err: fmt.Errorf("sandbox: resuming t1: %w",
 			sandbox.Because(sandbox.WhyConfiguration, errors.New("docker: the runtime refused the image"))),
 			nodes: true},
+		// The store's mark on a write a full volume refused (internal/store's
+		// full-disk mark), whose driver error alone reads as nobody's.
+		"a store write on a full disk": {err: fmt.Errorf("store: the volume holding /data is full: %w",
+			errors.Join(syscall.ENOSPC, errors.New("turso: error: I/O error (pwritev): no storage space"))),
+			nodes: true},
 		"a resume that ran past its deadline": {err: fmt.Errorf("runner: %w", context.DeadlineExceeded)},
 		"the run's own":                       {err: errors.New("the turn could not be re-entered")},
 	} {
@@ -1606,11 +1611,6 @@ func TestAFakeRunStatesWhatItsHarnesssRunnerStates(t *testing.T) {
 				want.DefersMCPAt())
 		}
 		defers = defers || want.DefersMCPAt() != 0
-		for _, model := range []string{"sonnet", "opus", "anthropic/claude-sonnet-4-5"} {
-			if got, pinned := fake.PinnedWindow(model), want.PinnedWindow(model); got != pinned {
-				t.Errorf("%s: the fake pins %s to %d, its runner to %d", name, model, got, pinned)
-			}
-		}
 	}
 	if !stated {
 		t.Error("no harness's runner says what switches its notes off, so the copy above proves nothing")

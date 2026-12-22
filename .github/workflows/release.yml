@@ -3,9 +3,10 @@ name: release
 # Publishes a `v*` tag: the archives, checksums and GitHub Release, and the
 # container image. See RELEASING.md for the runbook.
 #
-# A release is one command: `git tag v0.2.0 && git push origin v0.2.0`. The
-# TAG is the version: goreleaser stamps it into internal/version at link time,
-# and refuses a tag that is not semver.
+# A release is release-commit.yml's two commits, merged to main, and a tag on
+# the first pushed: `git tag v0.2.0 <B> && git push origin v0.2.0`. The TAG is
+# the version: goreleaser stamps it into internal/version at link time, and
+# refuses a tag that is not semver.
 #
 # A TAG IS THE ONLY TRIGGER, so every job here publishes and none is skipped.
 # release-check.yml rehearses the same build on every pull request touching
@@ -13,6 +14,9 @@ name: release
 # completed run of this workflow as a published tag.
 #
 # ONE BUILD, AND NOTHING IS PUBLIC UNTIL THE IMAGE IS SCANNED:
+# - dashboard: the tag's commit is the release commit release-commit.yml made,
+#   B (the dashboard build on a main commit, removed again on main by R), and
+#   the build in it is what that main commit's source builds.
 # - build: goreleaser builds the binaries, archives and checksums, signs the
 #   checksums and creates the Release as a DRAFT. The image is built from
 #   goreleaser's dist/ (Dockerfile) and pushed by digest, with no tag.
@@ -33,8 +37,37 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  dashboard:
+    name: hold the tag to its dashboard build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Read-only and no secret: it runs npm over the lockfile's packages.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # ALSO WHAT HOLDS THE TAG TO MAIN: the commit it builds is one main stood
+      # at, and it is in main's history. Every later job needs this one.
+      - name: Hold the tag to its release commit
+        id: commit
+        run: |
+          scripts/check-release-tag.sh "${GITHUB_REF_NAME}" origin/main
+          echo "node=$(git log -1 --format='%(trailers:key=Node-Version,valueonly,separator=%x2C)' "${GITHUB_SHA}")" >> "${GITHUB_OUTPUT}"
+      # THE NODE THE RELEASE COMMIT WAS BUILT ON, not today's newest: a Node
+      # released since may write other bytes. No cache, as below.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.commit.outputs.node }}
+      # The build is deterministic; ci.yml's drift gate relies on that too.
+      - name: Hold the tag's dashboard build to its source
+        run: scripts/check-release-build.sh "${GITHUB_REF_NAME}" bash -c 'cd dashboard && npm ci && npm run build'
+
   build:
     name: build the release
+    needs: dashboard
     # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
     runs-on: ubuntu-24.04
     # release-check.yml's snapshot does this job's work (goreleaser's four cold
@@ -68,13 +101,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-
-      - name: Hold the tag to main
-        run: |
-          git merge-base --is-ancestor "${GITHUB_SHA}" origin/main || {
-            echo "::error::${GITHUB_REF_NAME} is not on main: tag a commit main has merged (RELEASING.md)"
-            exit 1
-          }
 
       # A TAG PUBLISHES ITS ISSUE REPORT CATALOGUE, and a release keeps sending that
       # shape after the code moves on, so the tag must have frozen it (RELEASING.md).

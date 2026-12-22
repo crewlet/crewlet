@@ -357,3 +357,91 @@ func fileSizeLimitChild() string {
 	}
 	return "at the limit"
 }
+
+// A VOLUME'S REFUSAL UNDER A REBUILD IS THE NODE'S, NOT THE STORE'S: full, at
+// its quota or read-only. The store marks each its errno (internal/store's
+// volume mark); the copy hands it on unrefused, even with its log at the room,
+// the child answers it apart, and the engine returns the same errno, as the
+// take's other writes to that volume meet it, never as the store's refusal.
+// Words alone would say "its rebuild failed" and refuse a store nothing was
+// wrong with.
+//
+// Mutations, each red: drop the copy's arm for it, an errno from
+// [copyVolumeErrno], the answer's word, or its errno.
+func TestAVolumesRefusalUnderARebuildIsTheNodesNotTheStores(t *testing.T) {
+	t.Parallel()
+	const room = 16 << 10
+	r := &rebuild{e: &asideStore{name: "x.db", dir: t.TempDir()}, room: room, held: room}
+	if err := os.WriteFile(r.e.copyPath()+storeLogSuffix, make([]byte, room), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	copied := func(errno syscall.Errno) error {
+		marked := fmt.Errorf("store: the volume holding /v refused it: %w",
+			errors.Join(errno, errors.New("turso: error: I/O error (pwritev)")))
+		err := r.refused(fmt.Errorf("%q: %w", "INSERT", marked))
+		if !errors.Is(err, errno) || errors.Is(err, errRedaction) {
+			t.Fatalf("a copy its volume refused (%v) came to %v, want that handed on unrefused", errno, err)
+		}
+		return fmt.Errorf("executor: copy table t: %w", err)
+	}
+	for name, c := range map[string]struct {
+		err     error
+		errno   syscall.Errno
+		refusal string
+	}{
+		"a full volume":      {err: copied(syscall.ENOSPC), errno: syscall.ENOSPC},
+		"a quota spent":      {err: copied(syscall.EDQUOT), errno: syscall.EDQUOT},
+		"a read-only volume": {err: copied(syscall.EROFS), errno: syscall.EROFS},
+		"a refusal":          {err: errStoreRefused("x.db", "it is no SQLite file"), refusal: "it is no SQLite file"},
+		"another failure":    {err: errors.New("open copy: permission denied"), refusal: "its rebuild failed"},
+	} {
+		line, err := json.Marshal(storeRebuildAnswerOf(c.err))
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, read := readStoreRebuildAnswer(line)
+		if !read {
+			t.Fatalf("%s: the child's own answer %s was not read", name, line)
+		}
+		got := answer.err("x.db", scrubberOf(nil))
+		if errno := copyVolumeErrno(got); errno != c.errno || errors.Is(got, errRedaction) != (c.errno == 0) ||
+			!strings.Contains(got.Error(), "x.db") || !strings.Contains(got.Error(), c.refusal) {
+			t.Errorf("%s: the child's answer %s came to %v, want errno %d naming the store, or its refusal %q",
+				name, line, got, c.errno, c.refusal)
+		}
+	}
+}
+
+// A COPY IS REBUILT ONLY WHERE ITS CHILD SAYS SO IN A FORM THIS BUILD READS.
+// The child can be a newer build (macOS, upgraded in place), whose answer may
+// name what this one does not know: read short, it would pass a copy half
+// written as rebuilt. An unknown member, no outcome, two of them, a second
+// value, or a volume's refusal by an errno of no volume's are each unread.
+//
+// Mutations, each red: allow unknown members, take any answer or no outcome
+// for one, stop at the first value, or skip the errno's check.
+func TestACopyIsRebuiltOnlyWhereItsChildSaysSo(t *testing.T) {
+	t.Parallel()
+	written, err := json.Marshal(storeRebuildAnswerOf(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer, read := readStoreRebuildAnswer(written); !read || answer.err("x.db", scrubberOf(nil)) != nil {
+		t.Errorf("a copy written, answered as %s, came to %+v (read %v), want it rebuilt", written, answer, read)
+	}
+	for name, line := range map[string]string{
+		"an unknown member":                 `{"half_written":"its log was left out"}`,
+		"an unknown member beside success":  `{"rebuilt":true,"half_written":"its log was left out"}`,
+		"an empty answer":                   `{}`,
+		"success beside a refusal":          `{"rebuilt":true,"refused":"it is no SQLite file"}`,
+		"a volume's refusal by no errno":    `{"volume":"the disk is full"}`,
+		"a volume's refusal by another's":   fmt.Sprintf(`{"volume":"no such file","volume_errno":%d}`, syscall.ENOENT),
+		"an errno beside no volume's words": fmt.Sprintf(`{"rebuilt":true,"volume_errno":%d}`, syscall.ENOSPC),
+		"two values":                        `{"rebuilt":true}{"half_written":"its log was left out"}`,
+		"no JSON":                           `rebuilt`,
+	} {
+		if answer, read := readStoreRebuildAnswer([]byte(line)); read {
+			t.Errorf("%s: %s was read as %+v, want it unread", name, line, answer)
+		}
+	}
+}

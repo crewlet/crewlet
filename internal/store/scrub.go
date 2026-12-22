@@ -26,6 +26,12 @@ var ErrScrubTable = errors.New("store: unscrubbable table")
 // REFUSES a name it cannot find: a renamed table left on a list would travel
 // and be reported scrubbed. Pages stay as free space (no in-place VACUUM).
 func ScrubFile(ctx context.Context, path string, tables []string) ([]string, error) {
+	return scrubFile(ctx, path, tables, Options{})
+}
+
+// scrubFile is [ScrubFile] on a handle opened with opts, a case's driver
+// hooks alone.
+func scrubFile(ctx context.Context, path string, tables []string, opts Options) ([]string, error) {
 	if path == "" {
 		return nil, errors.New("store: scrub: no path")
 	}
@@ -36,7 +42,7 @@ func ScrubFile(ctx context.Context, path string, tables []string) ([]string, err
 				ErrScrubTable, name)
 		}
 	}
-	pool, err := openPrepared(ctx, path, Options{})
+	pool, err := openPrepared(ctx, path, Options{WrapDriver: opts.WrapDriver})
 	if err != nil {
 		return nil, fmt.Errorf("store: scrub: open %s: %w", path, err)
 	}
@@ -67,9 +73,11 @@ func ScrubFile(ctx context.Context, path string, tables []string) ([]string, err
 
 	// A TRUNCATING CHECKPOINT, so the deletions are in the file itself
 	// rather than in a sidecar that will not travel with it. The next
-	// thing that happens to this path is a checksum and an offer.
-	if _, err := pool.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
-		return nil, fmt.Errorf("store: scrub: checkpoint %s: %w", path, err)
+	// thing that happens to this path is a checksum and an offer, and the
+	// sidecars are removed below: one the checkpoint left holding the
+	// deletions would take them with it ([Checkpoint]).
+	if err := Checkpoint(ctx, pool, path); err != nil {
+		return nil, fmt.Errorf("store: scrub: %w", err)
 	}
 	if err := pool.Close(); err != nil {
 		return nil, fmt.Errorf("store: scrub: close %s: %w", path, err)

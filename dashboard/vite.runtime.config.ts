@@ -1,9 +1,9 @@
 // A third build: what the artifact origin serves beside a page.
 //
 // Two trees under ../static/artifacts, the directory package `static` embeds
-// for the api.artifacts listener (internal/artifactserve), committed for the
-// reason the dashboard is: `go build ./...` must work with no Node on the
-// machine, and an embed directive cannot run a bundler.
+// for the api.artifacts listener (internal/artifactserve). Committed, unlike
+// the dashboard's build: a build writes only the newest contract and kit, and a
+// published page is served the ones it was made with.
 //
 //   runtime/<contract>/runtime.js    `window.crewlet`, built from
 //                                    src/runtime/runtime.ts, one classic
@@ -30,8 +30,8 @@
 // outright: its own contract directory and its own kit version directory are
 // emptied first, so a file renamed between builds leaves nothing behind.
 //
-// CI rebuilds and diffs the tree (`make dashboard-check`), as it does the
-// dashboard's.
+// CI rebuilds and diffs the tree (`make dashboard-check`): of the source's three
+// builds it is the one commits carry.
 import { defineConfig, type Plugin } from "vite";
 import { cpSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
