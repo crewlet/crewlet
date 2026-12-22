@@ -2618,8 +2618,21 @@ type PendingStore interface {
 	// for the turn's later jobs. A taken one marks the job's memory taken in the
 	// same write ([LaunchRecord.MemoryTaken]), after which only a take that is
 	// itself taken is written. FALSE AND NO ERROR where the row is gone, runs
-	// another launch, refuses the take so, or already says it.
-	RecordMemoryTake(ctx context.Context, turnID, launch string, came MemoryOutcome) (bool, error)
+	// another launch, refuses the take so, or already says it. replaced is the
+	// operation of the take whose word this one took the place of, "" for none.
+	RecordMemoryTake(ctx context.Context, turnID, launch string, came MemoryOutcome) (replaced string, wrote bool,
+		err error)
+
+	// SettleMemoryTake replaces what the take applied under opID left out with
+	// what settle answers of it, nothing left out clearing the word: how a take
+	// that waited ([executorkeep.LeftPending]) says what became of it. Only
+	// where the row holds that take's word, so a later take's stands. FALSE AND
+	// NO ERROR where it holds another's or none, is gone, or already says it.
+	// settle may run more than once, on a fresh copy each time, and changes
+	// nothing it is handed. Unfenced, and taken by a run whose ending is
+	// decided: what became of the take is true whoever holds the seat.
+	SettleMemoryTake(ctx context.Context, turnID, opID string,
+		settle func(executorkeep.LeftOuts) executorkeep.LeftOuts) (bool, error)
 
 	// RecordBrowserHold puts a person's hold of a job's browser on the round's
 	// [PendingRun.BrowserHolds], through the read-decide-write every flip takes:

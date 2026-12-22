@@ -96,17 +96,20 @@ type HarnessMemoryAnswer struct {
 }
 
 // HarnessMemorySet is one harness's files of a seat, in path order, and what
-// its newest apply left out (null where it left nothing out): kept on the
-// executor log beside the set, so it outlives the run whose take it was.
+// each of its takes left out, the newest first: kept on the executor log beside
+// the set, at most executorkeep.HarnessLeftOutTakes, so it outlives the run
+// whose take it was. Empty where none left anything out, and NULL WHERE IT IS
+// NOT KNOWN: the data node that answered runs a build that does not say.
 type HarnessMemorySet struct {
-	Harness string                `json:"harness"`
-	Files   []HarnessMemoryFile   `json:"files"`
-	LeftOut *HarnessMemoryLeftOut `json:"left_out"`
+	Harness  string                 `json:"harness"`
+	Files    []HarnessMemoryFile    `json:"files"`
+	LeftOuts []HarnessMemoryLeftOut `json:"left_outs"`
 }
 
-// HarnessMemoryLeftOut is what a set's newest apply left out: each file by
-// why (executorkeep.LeftOutReason, a newer build's said as it came), how many
-// more, the turn whose take it was, and when the log applied it.
+// HarnessMemoryLeftOut is what one take left out: each file by why
+// (executorkeep.LeftOutReason, a newer build's said as it came), how many more
+// (all of them, where the take could name none), the turn whose take it was, and
+// when the log applied it.
 type HarnessMemoryLeftOut struct {
 	Turn  string               `json:"turn_id"`
 	At    time.Time            `json:"at"`
@@ -287,7 +290,7 @@ func (s Sources) seatHarnessMemory(ctx context.Context, p Params) (any, error) {
 			}
 			files = append(files, row)
 		}
-		sets = append(sets, HarnessMemorySet{Harness: set.Harness, Files: files, LeftOut: leftOutRow(set.LeftOut)})
+		sets = append(sets, HarnessMemorySet{Harness: set.Harness, Files: files, LeftOuts: leftOutRows(set.LeftOuts)})
 	}
 	kept := s.HarnessMemory.VendorKept(seat.Handle)
 	if kept == nil {
@@ -486,13 +489,17 @@ func harnessFileRow(f executordomain.HarnessFile) HarnessMemoryFile {
 		Size: f.Size, Binary: f.Binary, WrittenBy: f.WrittenBy, WrittenAt: f.WrittenAt.UTC()}, Entries: entries}
 }
 
-// leftOutRow is what a set's newest apply left out as this surface shows it,
-// or nil where it left nothing out.
-func leftOutRow(l *executordomain.HarnessLeftOut) *HarnessMemoryLeftOut {
-	if l == nil {
+// leftOutRows is what each of a set's takes left out as this surface shows it,
+// nil where the answer did not say.
+func leftOutRows(takes []executordomain.HarnessLeftOut) []HarnessMemoryLeftOut {
+	if takes == nil {
 		return nil
 	}
-	return &HarnessMemoryLeftOut{Turn: l.Turn, At: l.At, Files: leftOutFiles(l.LeftOuts), More: l.More}
+	rows := make([]HarnessMemoryLeftOut, 0, len(takes))
+	for _, l := range takes {
+		rows = append(rows, HarnessMemoryLeftOut{Turn: l.Turn, At: l.At, Files: leftOutFiles(l.LeftOuts), More: l.More})
+	}
+	return rows
 }
 
 // leftOutFiles is each file l names as a client reads it.

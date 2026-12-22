@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -58,6 +59,9 @@ func TestAnApplyAskedAgainLandsOnce(t *testing.T) {
 			}
 			if !slices.Equal(res.LeftOut.Files, ht.LeftOut.Files) {
 				t.Errorf("it answers %+v left out, want the first copy's %+v", res.LeftOut.Files, ht.LeftOut.Files)
+			}
+			if takes := leftOuts(t, n); !stored && len(takes) != 1 {
+				t.Errorf("told twice, the set names it %d times, want once", len(takes))
 			}
 		})
 	}
@@ -155,18 +159,20 @@ func TestAnApplyItCannotPlanAgainIsAnsweredFromTheLedger(t *testing.T) {
 
 // AN APPLY YIELDS TO THE OPERATION IT NAMES ONCE THAT HAS LANDED, whichever was
 // asked first: it publishes nothing, so the set's word on the turn stays the
-// landed one's, and answers it. Until then it lands as any other, and a later
-// turn's clean apply leaves it none to answer.
+// landed one's, and answers it, still after a later turn's clean apply. Until
+// then it lands as any other. One that yields to an operation that left nothing
+// out answers nothing.
 //
 // Mutations, each red: publish without asking the ledger; ask it only in the
-// decision, which a held copy never reaches; answer the apply's own names where
-// the set keeps none.
+// decision, which a held copy never reaches; answer the set's newest row, or
+// the apply's own names where the set keeps none.
 func TestAnApplyYieldsToTheOperationItNamesOnceThatLanded(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
 	objects, _ := sessionStore(t, "k1")
 	w := harnessWriter(t, n, objects)
-	turn, finalCall, call := newTurnID(), engineCall(), engineCall()
+	turn := newTurnID()
+	call, finalCall := takesOf(turn)
 	untaken := turnOf(turn)
 	untaken.LeftOut.Add("memory", executorkeep.LeftUntaken)
 	untaken.Unless = finalCall.OpID
@@ -189,11 +195,77 @@ func TestAnApplyYieldsToTheOperationItNamesOnceThatLanded(t *testing.T) {
 	}
 	yields(call, final.LeftOut.Files)         // its own copy landed too
 	yields(engineCall(), final.LeftOut.Files) // it never landed
-	if left := harnessSet(t, n).LeftOut; left == nil || !slices.Equal(left.Files, final.LeftOut.Files) {
+	if left := oneLeftOut(t, n); !slices.Equal(left.Files, final.LeftOut.Files) {
 		t.Errorf("the set names %+v left out, want the landed take's %+v", left, final.LeftOut.Files)
 	}
-	applyTurn(t, w, turnOf(newTurnID(), memory("memory/b.md", nil, some("B"))))
+	clean, later := engineCall(), turnOf(newTurnID(), memory("memory/b.md", nil, some("B")))
+	if _, err = w.ApplyHarnessTurn(t.Context(), clean, later); err != nil {
+		t.Fatal(err)
+	}
+	yields(engineCall(), final.LeftOut.Files)
+	untaken.Unless = clean.OpID
 	yields(engineCall(), nil)
+}
+
+// takesOf is one job's two takes of turn, as the engine mints them: the read of
+// a job still running, and the one after its last request, both at its launch's
+// instant.
+func takesOf(turn string) (untaken, final executordomain.Call) {
+	at := time.Now()
+	of := func(state executorkeep.TakeState) executordomain.Call {
+		c := engineCall()
+		c.OpID = executordomain.HarnessApplyOpID(at, "ana", "claude-code", turn, "launch-1", state)
+		return c
+	}
+	return of(executorkeep.TakeUntaken), of(executorkeep.TakeFinal)
+}
+
+// A JOB HAS ONE WORD ON A SET, ITS LAST TAKE'S: what a read of the job still
+// running named goes once its final take lands, though that left nothing out,
+// while another job of the same turn keeps its own.
+//
+// Mutations, each red: keep a job's earlier row; drop it only where the final
+// take leaves something out; drop a row by its turn alone.
+func TestAJobsLastTakeIsItsOneWordOnTheSet(t *testing.T) {
+	t.Parallel()
+	for name, left := range map[string]string{"the final take leaves nothing out": "",
+		"it leaves a file out": "memory/z.bin"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			turn := newTurnID()
+			earlier := turnOf(turn)
+			earlier.LeftOut.Add("memory/job-1.bin", executorkeep.LeftNotText)
+			first := engineCall()
+			first.OpID = executordomain.HarnessApplyOpID(time.Now().Add(-time.Hour), "ana", "claude-code", turn,
+				"launch-0", executorkeep.TakeFinal)
+			untakenCall, finalCall := takesOf(turn)
+			untaken, final := turnOf(turn), turnOf(turn)
+			untaken.LeftOut.Add("memory", executorkeep.LeftUntaken)
+			want := [][]executorkeep.LeftOut{earlier.LeftOut.Files}
+			if left != "" {
+				final.LeftOut.Add(left, executorkeep.LeftNotText)
+				want = slices.Insert(want, 0, final.LeftOut.Files)
+			}
+			for _, take := range []struct {
+				call executordomain.Call
+				turn executordomain.HarnessTurn
+			}{{first, earlier}, {untakenCall, untaken}, {finalCall, final}} {
+				if _, err := w.ApplyHarnessTurn(t.Context(), take.call, take.turn); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var got [][]executorkeep.LeftOut
+			for _, take := range leftOuts(t, n) {
+				got = append(got, take.Files)
+			}
+			if !slices.EqualFunc(got, want, slices.Equal) {
+				t.Errorf("the set names %+v; want %+v", got, want)
+			}
+		})
+	}
 }
 
 // THE OPERATION IT YIELDS TO IS LOOKED FOR WHERE THE APPLY IS DECIDED, so one
@@ -216,14 +288,14 @@ func TestATakeThatLandedSinceThePlanIsYieldedToInTheDecision(t *testing.T) {
 	if _, err := harnessWriter(t, a, objects).ApplyHarnessTurn(t.Context(), finalCall, final); err != nil {
 		t.Fatal(err)
 	}
-	if left := harnessSet(t, b).LeftOut; left != nil {
-		t.Fatalf("node b already holds %+v, so the untaken apply would not be planned behind the final one", left)
+	if takes := leftOuts(t, b); len(takes) != 0 {
+		t.Fatalf("node b already holds %+v, so the untaken apply would not be planned behind the final one", takes)
 	}
 	res, err := harnessWriter(t, b, objects).ApplyHarnessTurn(t.Context(), engineCall(), untaken)
 	if err != nil || !res.Yielded || !slices.Equal(res.LeftOut.Files, final.LeftOut.Files) {
 		t.Errorf("it answered (%+v, %v), want it yielding with %+v left out", res, err, final.LeftOut.Files)
 	}
-	if left := harnessSet(t, b).LeftOut; left == nil || !slices.Equal(left.Files, final.LeftOut.Files) {
+	if left := oneLeftOut(t, b); !slices.Equal(left.Files, final.LeftOut.Files) {
 		t.Errorf("the set names %+v left out, want the final take's %+v", left, final.LeftOut.Files)
 	}
 }

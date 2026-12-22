@@ -2435,7 +2435,7 @@ test("a run's rail names what the take of its memory left out", () => {
     <MemoryLeftOutSummary run={run({ memory_left_out: { files, more: 2 } })} />,
   );
   expect(container.textContent).toContain("state.sqlite: 38 MiB, a database that could not be");
-  expect(container.textContent).toContain("notes.md: no data node could apply it yet");
+  expect(container.textContent).toContain("notes.md: no data node applied it");
   expect(screen.getByText("and 2 files more")).toBeTruthy();
   cleanup();
   render(<MemoryLeftOutSummary run={run({ memory_left_out: null })} />);

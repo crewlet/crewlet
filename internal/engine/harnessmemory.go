@@ -202,41 +202,41 @@ func (w harnessMemoryWrites) MintedAt(ctx context.Context, turn, launch string,
 	return rebasedAt(ctx, w.rebases(), "executor-harness-apply:"+turn+":"+launch, started, w.now())
 }
 
+// OpID is c's operation ([executordomain.HarnessApplyOpID]).
+func (w harnessMemoryWrites) OpID(c sandbox.MemoryCapture) string {
+	return executordomain.HarnessApplyOpID(c.MintedAt, c.Handle, c.Harness, c.Provenance.Turn, c.Launch, c.State)
+}
+
 // ApplyMemory applies c onto the executor log: once every node applying it
 // reads a record of harness files, with each file the request has no room
 // for sealed first, under the one operation c's launch and state derive, so a
 // box read again applies once. Applied nowhere, never waited for: every file is
-// named [executorkeep.LeftUnapplied] where a reader is below, a data node
-// refuses the request's shape (an older build mid-roll,
-// [estate.ErrUnknownKeys]), or the apply failed or its outcome is not known,
-// and [executorkeep.LeftReadersUnknown] where the readers could not be read.
+// named [executorkeep.LeftUnapplied] where a reader is below or the readers
+// could not be read, a data node refuses the request's shape (an older build
+// mid-roll, [estate.ErrUnknownKeys]), or the apply failed or its outcome is not
+// known.
 //
 // A take that is not the job's final one yields to it: where the final take's
 // operation is on the log, nothing of c is applied and c reads as that take.
 func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCapture) (executorkeep.LeftOuts,
 	executorkeep.TakeState) {
 
-	nowhere := func(why executorkeep.LeftOutReason) (executorkeep.LeftOuts, executorkeep.TakeState) {
-		var left executorkeep.LeftOuts
-		for _, f := range c.Changes {
-			sandbox.LeaveOut(&left, f, why)
-		}
-		left.Join(c.LeftOut)
-		return left, ""
-	}
 	unapplied := func(detail string) (executorkeep.LeftOuts, executorkeep.TakeState) {
 		log.WarnContext(ctx, "harness_memory_unapplied", "seat", c.Handle, "harness", c.Harness,
 			"files", len(c.Changes), "detail", detail)
-		return nowhere(executorkeep.LeftUnapplied)
+		var left executorkeep.LeftOuts
+		for _, f := range c.Changes {
+			sandbox.LeaveOut(&left, f, executorkeep.LeftUnapplied)
+		}
+		left.Join(c.LeftOut)
+		return left, ""
 	}
 	switch readers := w.readers(ctx); {
 	case readers.below != "":
 		return unapplied("a node applying the executor log reads short of a seat's harness files: " + readers.below)
 	case !readers.reads:
-		log.WarnContext(ctx, "harness_memory_readers_unknown", "seat", c.Handle, "harness", c.Harness,
-			"files", len(c.Changes), "detail", "which record version every node applying the executor log "+
-				"reads could not be read: "+readers.unread)
-		return nowhere(executorkeep.LeftReadersUnknown)
+		return unapplied("which record version every node applying the executor log reads could not be read: " +
+			readers.unread)
 	}
 	changes, beside, left, err := w.fit(ctx, c)
 	if err != nil {
@@ -244,14 +244,12 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 	}
 	turn := executordomain.HarnessTurn{Handle: c.Handle, Harness: c.Harness, Provenance: c.Provenance,
 		Files: changes, LeftOut: left, Beside: beside}
-	idOf := func(state executorkeep.TakeState) string {
-		return executordomain.HarnessApplyOpID(c.MintedAt, c.Handle, c.Harness, c.Provenance.Turn, c.Launch, state)
-	}
-	opID := idOf(c.State)
 	if c.State != executorkeep.TakeFinal {
-		turn.Unless = idOf(executorkeep.TakeFinal)
+		final := c
+		final.State = executorkeep.TakeFinal
+		turn.Unless = w.OpID(final)
 	}
-	res, err := w.log.ApplyHarnessTurn(ctx, executordomain.Call{By: sandboxAuthor, OpID: opID}, turn)
+	res, err := w.log.ApplyHarnessTurn(ctx, executordomain.Call{By: sandboxAuthor, OpID: w.OpID(c)}, turn)
 	switch unknown := new(*estate.ErrUnknownKeys); {
 	case errors.As(err, unknown):
 		return unapplied("a data node refused the apply's shape: " + err.Error())

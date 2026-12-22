@@ -162,6 +162,20 @@ const (
 	// counted ([LeftOuts.More]): sixteen paths at their bound, escaped, keep
 	// the naming under a quarter of a record.
 	LeftOutNamedMax = 16
+
+	// HarnessPendingMax bounds the captures of one seat and harness that wait
+	// for a node to apply them ([LeftPending]): a day of a seat whose every
+	// turn writes memory, some thirty turns.
+	HarnessPendingMax = 32
+
+	// HarnessLeftOutTakes bounds the takes of one set that keep what they left
+	// out, the newest: TWICE THE QUEUE. A full queue dropped at once writes a
+	// row for each, and at the queue's own bound the next take leaving a file
+	// out would push out an end nobody has read. At twice, each stands until as
+	// many takes again have left something out. Both count one seat and harness,
+	// so no other takes the room, and 64 rows at their widest (some 26 KB) leave
+	// a set at its caps inside one read answer (statelog.AnswerBytes).
+	HarnessLeftOutTakes = 2 * HarnessPendingMax
 )
 
 // HarnessSealedMaxBytes is the largest object a harness file is stored as:
@@ -428,11 +442,10 @@ const (
 	// rolling upgrade. The stored copy stands.
 	LeftUnapplied LeftOutReason = "unapplied"
 
-	// LeftReadersUnknown is a file of a capture no node applied because which
-	// record version every node applying the executor log reads could not be
-	// read: one had not said, or the fleet's store did not answer. The stored
-	// copy stands.
-	LeftReadersUnknown LeftOutReason = "readers_unknown"
+	// LeftPending is a file of a capture that waits, sealed, for a node that
+	// can apply it: the stored copy stands until one does, and the take's own
+	// row on the log then says what became of it.
+	LeftPending LeftOutReason = "pending"
 
 	// LeftStillRunning is a file a run changed while its harness was still
 	// running when its box was read last (a stop or a cap whose end the job
@@ -560,11 +573,11 @@ var leftOutHolds = map[LeftOutReason]bool{
 	LeftChangedMeanwhile: true,
 
 	// Of these no change of the take lands, a removal included.
-	LeftUnbased:        true,
-	LeftUnapplied:      true,
-	LeftReadersUnknown: true,
-	LeftStillRunning:   true,
-	LeftUntaken:        true, // no take: a file it changed may lie there
+	LeftUnbased:      true,
+	LeftUnapplied:    true,
+	LeftPending:      true,
+	LeftStillRunning: true,
+	LeftUntaken:      true, // no take: a file it changed may lie there
 
 	LeftEvicted:           false, // the writer's own, for the set's room
 	LeftRemovalHeld:       false, // what holding leaves
@@ -603,7 +616,7 @@ func (r LeftOutReason) HoldsRemovals() bool {
 
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
-	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
+	LeftDelivered, LeftUnbased, LeftUnapplied, LeftPending, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
 	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted, LeftOutsideHome,
 	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed,
 	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile, LeftRemovalHeld, LeftStateFile,
@@ -717,10 +730,14 @@ const (
 
 	// TakeUntaken is a take that read nothing ([LeftUntaken]).
 	TakeUntaken TakeState = "untaken"
+
+	// TakeDropped is the end of a take that waited and never will be applied
+	// ([LeftPending]): it changes no file and names each ([LeftUnapplied]).
+	TakeDropped TakeState = "dropped"
 )
 
-// TakeStates are the four.
-var TakeStates = []TakeState{TakeFinal, TakeStillRunning, TakeUnbased, TakeUntaken}
+// TakeStates are the five.
+var TakeStates = []TakeState{TakeFinal, TakeStillRunning, TakeUnbased, TakeUntaken, TakeDropped}
 
 // Valid is whether s is one of this build's states.
 func (s TakeState) Valid() bool { return slices.Contains(TakeStates, s) }

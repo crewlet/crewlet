@@ -293,8 +293,10 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"a harness set's turns":           seek(harnessTurnsKey, harnessTurnsStatement, seat, "claude-code"),
 		"a harness turn":                  seek(harnessTurnsKey, harnessTurnStatement, seat, "claude-code", turn),
 		"a harness turn forgotten":        seek(harnessTurnsKey, forgetHarnessTurnStatement, seat, "claude-code", turn),
-		"a harness set's left-out files":  seek(harnessLeftKey, harnessLeftOutStatement, seat, "claude-code"),
-		"a harness set's left-out forgot": seek(harnessLeftKey, clearLeftOutStatement, seat, "claude-code", 1),
+		"a harness set's left-out files":  inOrder(harnessLeftIdx, harnessLeftOutsStatement, seat, "claude-code"),
+		"a harness take's left-out files": seek(harnessLeftKey, harnessLeftOutStatement, seat, "claude-code", "op-1"),
+		"a harness set's left-out takes":  inOrder(harnessLeftIdx, leftOutTakesStatement, seat, "claude-code"),
+		"a harness take's row dropped":    seek(harnessLeftKey, dropLeftOutStatement, seat, "claude-code", "op-1"),
 	}
 	// THE COLLECTOR'S, THE AUDIT'S AND THE BACKUP'S, as the object store
 	// builds them from the table's declaration: the row naming a key, and a

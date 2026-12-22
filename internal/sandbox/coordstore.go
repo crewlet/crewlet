@@ -664,10 +664,12 @@ func (s *CoordStore) AddMemoryAuthors(ctx context.Context, turnID string, author
 
 // RecordMemoryTake puts what came of a take of launch's harness memory on the
 // run. See the contract on [PendingStore].
-func (s *CoordStore) RecordMemoryTake(ctx context.Context, turnID, launch string, came MemoryOutcome) (bool, error) {
+func (s *CoordStore) RecordMemoryTake(ctx context.Context, turnID, launch string, came MemoryOutcome) (
+	replaced string, wrote bool, err error) {
 	// A RUN WHOSE ENDING IS DECIDED TOO: a stop's and a loss's read are the
 	// ending's own, made after it is.
-	_, wrote, err := s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
+	_, wrote, err = s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
+		replaced = run.MemoryLeftOut.OpID()
 		if run.LaunchID != launch || (run.Launch.MemoryTaken && !came.Taken) {
 			return false
 		}
@@ -679,11 +681,43 @@ func (s *CoordStore) RecordMemoryTake(ctx context.Context, turnID, launch string
 			run.MemoryLeftOut = nil
 			return marks || clears
 		}
-		run.MemoryLeftOut = NewRunLeftOut(came.LeftOut)
+		run.MemoryLeftOut = NewRunLeftOut(came.OpID, came.LeftOut)
 		return true
 	})
 	if err != nil {
-		return false, fmt.Errorf("sandbox: record what came of the memory take of run %s: %w", turnID, err)
+		return "", false, fmt.Errorf("sandbox: record what came of the memory take of run %s: %w", turnID, err)
+	}
+	if !wrote {
+		replaced = ""
+	}
+	return replaced, wrote, nil
+}
+
+// SettleMemoryTake replaces what the take applied under opID left out with what
+// settle answers. See the contract on [PendingStore].
+func (s *CoordStore) SettleMemoryTake(ctx context.Context, turnID, opID string,
+	settle func(executorkeep.LeftOuts) executorkeep.LeftOuts) (bool, error) {
+	if opID == "" {
+		return false, fmt.Errorf("sandbox: settling a memory take of run %s names no operation", turnID)
+	}
+	_, wrote, err := s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
+		if run.MemoryLeftOut.OpID() != opID {
+			return false
+		}
+		was := *run.MemoryLeftOut.LeftOuts()
+		now := settle(was)
+		switch {
+		case now.Empty():
+			run.MemoryLeftOut = nil
+		case now.More == was.More && slices.Equal(now.Files, was.Files):
+			return false
+		default:
+			run.MemoryLeftOut = NewRunLeftOut(opID, now)
+		}
+		return true
+	})
+	if err != nil {
+		return false, fmt.Errorf("sandbox: settle the memory take of run %s: %w", turnID, err)
 	}
 	return wrote, nil
 }

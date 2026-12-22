@@ -14,9 +14,10 @@
  * many more, whether any came from outside the company and whether it read
  * the web. Those marks are why a part is worth reading: a note a turn wrote
  * after reading an outsider's words is one a reader checks before trusting.
- * What a harness's newest apply left out (a file its launch delivered, one
- * past a bound, one the harness was still writing) heads its panel, read off
- * the log, so it outlives the run whose take it was.
+ * What a harness's takes left out (a file the launch delivered, one past a
+ * bound, one the harness was still writing) heads its panel, the newest take
+ * first and the earlier ones a press away, read off the log, so each outlives
+ * the run whose take it was.
  * The seat's lead deletes a file, or one keyed entry of it, from here, asked
  * first (`HarnessMemoryDelete.tsx`). A skill is one entry: its files are
  * listed under its directory, which carries the one delete, and neither a file
@@ -46,6 +47,7 @@ import { Button, Callout, Card, CodeBlock, EmptyState, Skeleton, Tag } from "@cr
 import { BrainGlyph } from "@crewlethq/icons/glyphs";
 import { href, useRoute } from "~/app/router.tsx";
 import { QueryState } from "~/components/common.tsx";
+import { useShown } from "~/components/useShown.tsx";
 import { fmtBytes, fmtDateTime, plural, relTime } from "~/lib/format.ts";
 import { useClient } from "~/lib/store-hooks.ts";
 import { leftOutWords } from "~/lib/memoryLeftOut.ts";
@@ -171,7 +173,7 @@ export function HarnessSets({
             <h4 className="mono">{set.harness}</h4>
             <span className="t-caption">{plural(set.files.length, "file")}</span>
           </div>
-          {set.left_out && <SetLeftOut left={set.left_out} now={now} />}
+          <SetLeftOuts takes={set.left_outs} now={now} />
           <div className="list">
             {bySkill(set.files).map((item) =>
               "skill" in item ? (
@@ -200,25 +202,63 @@ export function HarnessSets({
   );
 }
 
+/** How many takes' left-outs a set shows before the rest take a press. */
+const TAKES_SHOWN = 1;
+
 /**
- * What a set's newest apply left out, file by file, and the turn whose take it
- * was: kept on the log beside the set, so it reads the same after the run is
- * gone.
+ * What a set's takes left out, the newest first and the earlier ones at a press:
+ * kept on the log beside the set, so each reads the same after its run is gone.
+ * Null is not known, which is said, never drawn as none.
  */
-export function SetLeftOut({ left, now }: { left: HarnessMemoryLeftOut; now: number }) {
+export function SetLeftOuts({
+  takes,
+  now,
+}: {
+  takes: readonly HarnessMemoryLeftOut[] | null;
+  now: number;
+}) {
+  const { rows, more, listID } = useShown(takes ?? [], TAKES_SHOWN);
+  if (!takes) {
+    return (
+      <p className="t-caption">
+        What its runs left out is not known: the data node that answered runs an older build.
+      </p>
+    );
+  }
+  if (!takes.length) return null;
   return (
-    <Callout variant="warning" title="Left out of the last apply">
-      <div className="col gap-1">
-        {left.files.map((f) => (
-          <span key={f.path} className="t-caption">
-            <span className="mono">{f.path}</span>: {leftOutWords(f)}
-          </span>
-        ))}
-        {left.more > 0 && <span className="t-caption">and {plural(left.more, "file")} more</span>}
-        <TurnLink turn={left.turn_id} words="Taken from turn" />
-        <span className="t-caption">{relTime(left.at, now)}</span>
+    <Callout variant="warning" title="Left out of its memory">
+      <div className="col gap-2">
+        <div id={listID} className="col gap-2">
+          {rows.map((left) => (
+            <TakeLeftOut key={`${left.turn_id} ${left.at}`} left={left} now={now} />
+          ))}
+        </div>
+        {more}
       </div>
     </Callout>
+  );
+}
+
+/** What one take left out, file by file, and the turn whose take it was. */
+function TakeLeftOut({ left, now }: { left: HarnessMemoryLeftOut; now: number }) {
+  return (
+    <div className="col gap-1">
+      {left.files.map((f) => (
+        <span key={f.path} className="t-caption">
+          <span className="mono">{f.path}</span>: {leftOutWords(f)}
+        </span>
+      ))}
+      {left.more > 0 && (
+        <span className="t-caption">
+          {left.files.length > 0
+            ? `and ${plural(left.more, "file")} more`
+            : `${plural(left.more, "file")}, not named`}
+        </span>
+      )}
+      <TurnLink turn={left.turn_id} words="Taken from turn" />
+      <span className="t-caption">{relTime(left.at, now)}</span>
+    </div>
   );
 }
 

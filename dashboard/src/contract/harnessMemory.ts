@@ -75,7 +75,7 @@ export interface HarnessMemoryFile extends HarnessFileRow {
   entries: HarnessMemoryEntry[];
 }
 
-/** Why an apply left a file out, in the engine's words
+/** Why a take left a file out, in the engine's words
  *  (`executorkeep.LeftOutReasons`). A newer build's reason is sent as it came,
  *  so a file's `why` is read as text. */
 export type HarnessLeftOutWhy =
@@ -87,7 +87,7 @@ export type HarnessLeftOutWhy =
   | "delivered"
   | "unbased"
   | "unapplied"
-  | "readers_unknown"
+  | "pending"
   | "still_running"
   | "unkeyed"
   | "other_key"
@@ -109,7 +109,7 @@ export type HarnessLeftOutWhy =
   | "state_file"
   | "untaken";
 
-/** One file an apply left out, and why; `size` is a store's bytes, those of
+/** One file a take left out, and why; `size` is a store's bytes, those of
  *  any file `changed_meanwhile`, or the disk space of an `other_key`
  *  directory, null for one nobody sized or the run emptied. */
 interface HarnessLeftOutFile {
@@ -118,9 +118,9 @@ interface HarnessLeftOutFile {
   size: number | null;
 }
 
-/** What a set's newest apply left out, kept on the executor log beside the
- *  set: the turn whose take it was, when it was applied, the files named and
- *  how many more. */
+/** What one take of a set left out, kept on the executor log beside the set:
+ *  the turn whose take it was, when it was applied, the files named and how
+ *  many more, all of them where the take could name none. */
 export interface HarnessMemoryLeftOut {
   turn_id: string;
   at: string;
@@ -128,12 +128,13 @@ export interface HarnessMemoryLeftOut {
   more: number;
 }
 
-/** One harness's files of a seat, in path order, and what its newest apply
- *  left out (null where it left nothing out). */
+/** One harness's files of a seat, in path order, and what each of its takes
+ *  left out, the newest first: empty where none left anything out, null where
+ *  the data node that answered runs a build that does not say. */
 export interface HarnessMemorySet {
   harness: string;
   files: HarnessMemoryFile[];
-  left_out: HarnessMemoryLeftOut | null;
+  left_outs: HarnessMemoryLeftOut[] | null;
 }
 
 /** A page of a seat's harness memory, a harness at a time in name order. */

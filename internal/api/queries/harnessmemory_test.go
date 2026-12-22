@@ -344,14 +344,14 @@ func TestASkillsFilesNameTheRecordsItsDeleteTakes(t *testing.T) {
 	}
 }
 
-// WHAT A SET'S NEWEST APPLY LEFT OUT IS SHOWN FROM THE LOG, so it outlives the
-// run whose take it was: a take whose launch delivered a file the run then
-// changed applies no file and names it delivered, and the listing shows that
-// beside the set with the turn, while a set whose apply left nothing out
-// shows null.
+// WHAT EACH TAKE OF A SET LEFT OUT IS SHOWN FROM THE LOG, so it outlives the
+// run whose take it was and the seat's next: a take whose launch delivered a
+// file the run then changed applies no file and names it delivered, a later one
+// names its own, and the listing shows both beside the set, the newest first,
+// each with its turn. A set whose takes left nothing out shows none.
 //
-// Mutation: leave left_out off the set, or read it off anything but the log,
-// and this goes red.
+// Mutations, each red: leave left_outs off the set; show the newest take's
+// alone; show a set whose takes left nothing out as not known.
 func TestADeliveredRefusalIsShownAfterItsRunIsGone(t *testing.T) {
 	t.Parallel()
 	h := newHarnessLog(t)
@@ -364,22 +364,56 @@ func TestADeliveredRefusalIsShownAfterItsRunIsGone(t *testing.T) {
 		LeftOut: executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "skills/deploy/SKILL.md",
 			Why: executorkeep.LeftDelivered}, {Path: "state.sqlite", Why: executorkeep.LeftStoreRefused,
 			Size: 38 << 20}}}})
+	later := anyTurn()
+	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Handle: "ana", Harness: "claude-code",
+		Turn: later, LeftOut: executorkeep.LeftOuts{More: 3}})
 	got, err := askHolding(t, harnessSources(t, h), "ana", "seat_harness_memory", nil)
 	if err != nil {
 		t.Fatalf("list ana's harness memory: %v", err)
 	}
-	left := map[string]*queries.HarnessMemoryLeftOut{}
+	left := map[string][]queries.HarnessMemoryLeftOut{}
 	for _, set := range got.(queries.HarnessMemoryAnswer).Harnesses {
-		left[set.Harness] = set.LeftOut
+		left[set.Harness] = set.LeftOuts
 	}
 	size := int64(38 << 20)
 	want := []queries.HarnessLeftOutFile{{Path: "skills/deploy/SKILL.md", Why: executorkeep.LeftDelivered},
 		{Path: "state.sqlite", Why: executorkeep.LeftStoreRefused, Size: &size}}
-	if l := left["claude-code"]; l == nil || l.Turn != turn || l.At.IsZero() || !reflect.DeepEqual(l.Files, want) {
-		t.Errorf("claude-code's set shows %+v left out, want %v by turn %s", l, want, turn)
+	takes := left["claude-code"]
+	if len(takes) != 2 || takes[0].Turn != later.Turn || takes[0].More != 3 || takes[0].Files == nil ||
+		takes[1].Turn != turn || takes[1].At.IsZero() || !reflect.DeepEqual(takes[1].Files, want) {
+		t.Errorf("claude-code's set shows %+v left out, want 3 unnamed by turn %s, then %v by turn %s", takes,
+			later.Turn, want, turn)
 	}
-	if l, listed := left["codex"]; !listed || l != nil {
-		t.Errorf("codex's set shows %+v left out (listed %v), want null", l, listed)
+	if l := left["codex"]; l == nil || len(l) != 0 {
+		t.Errorf("codex's set shows %+v left out, want an empty list", l)
+	}
+}
+
+// olderAnswer is a seat's harness sets as a data node of a build that kept only
+// its newest take's left-outs answers them: no such list.
+type olderAnswer struct{ *contractHarness }
+
+func (o olderAnswer) HarnessSets(ctx context.Context, handle, after string,
+	fresh statelog.Freshness) (executordomain.HarnessPage, error) {
+	page, err := o.contractHarness.HarnessSets(ctx, handle, after, fresh)
+	for i := range page.Sets {
+		page.Sets[i].LeftOuts = nil
+	}
+	return page, err
+}
+
+// A SET WHOSE LEFT-OUTS ARE NOT KNOWN SAYS SO, never that there are none.
+//
+// Mutation: answer an empty list for them.
+func TestLeftOutsAnOlderNodeDoesNotSayAreNull(t *testing.T) {
+	t.Parallel()
+	got, err := askHolding(t, harnessSources(t, olderAnswer{newContractHarness()}), "ana", "seat_harness_memory", nil)
+	if err != nil {
+		t.Fatalf("list ana's harness memory: %v", err)
+	}
+	set := rowsOf(t, asMap(t, got)["harnesses"])[0]
+	if left, sent := set["left_outs"]; !sent || left != nil {
+		t.Errorf("left_outs reads %v (sent %v), want null", left, sent)
 	}
 }
 
@@ -778,10 +812,10 @@ func newContractHarness() *contractHarness {
 func (c *contractHarness) HarnessSets(context.Context, string, string,
 	statelog.Freshness) (executordomain.HarnessPage, error) {
 	set := executordomain.HarnessSet{Handle: "ana", Harness: "claude-code",
-		LeftOut: &executordomain.HarnessLeftOut{Turn: uuid.NewString(), At: time.Now().UTC(),
+		LeftOuts: []executordomain.HarnessLeftOut{{Turn: uuid.NewString(), At: time.Now().UTC(),
 			LeftOuts: executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "skills/x/SKILL.md",
 				Why: executorkeep.LeftDelivered}, {Path: "state.sqlite", Why: executorkeep.LeftStoreRefused,
-				Size: 1 << 20}}, More: 1}}}
+				Size: 1 << 20}}, More: 1}}}}
 	for _, path := range slices.Sorted(maps.Keys(c.files)) {
 		set.Files = append(set.Files, c.files[path])
 	}
@@ -822,7 +856,7 @@ func TestTheHarnessMemoryScreenReadsWhatTheAnswersSend(t *testing.T) {
 	holdShape(t, "HarnessMemorySet", sets, false)
 	var leftOuts, leftFiles []map[string]any
 	for _, set := range sets {
-		if l, ok := set["left_out"].(map[string]any); ok {
+		for _, l := range rowsOf(t, set["left_outs"]) {
 			leftOuts = append(leftOuts, l)
 			leftFiles = append(leftFiles, rowsOf(t, l["files"])...)
 		}
