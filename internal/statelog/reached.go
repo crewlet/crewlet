@@ -63,7 +63,7 @@ func reachedOver(reached Position, run []Record, arbitrated []string) Position {
 // own transaction ([checkpoints.settle]) or [Runner.unwind]. It verifies
 // nothing: the loop settles a doubt with none in flight
 // ([Runner.verifyBeforeApplying]). Durability is the loop's ([Runner.applyRun]):
-// an uncommitted barrier stays unacknowledged for a restart to re-deliver
+// an uncommitted barrier stays unacknowledged, and goes back when the loop ends
 // ([FetchMessages] bounds them); a failure takes the loop's regime too.
 type checkpoints struct {
 	r *Runner
@@ -180,18 +180,6 @@ func (c *checkpoints) holds() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.done != nil || len(c.pending) > 0 || c.failed != nil
-}
-
-// stop waits for the transaction in flight and takes no further batch: the
-// loop is ending and its writer is about to close.
-func (c *checkpoints) stop() {
-	c.mu.Lock()
-	c.halt = true
-	done := c.done
-	c.mu.Unlock()
-	if done != nil {
-		<-done
-	}
 }
 
 // unwind gives back to the broker every record this loop holds past the moment

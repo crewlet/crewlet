@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -42,8 +43,8 @@ type Message struct {
 	Ack func() error
 
 	// Release hands this delivery back for immediate redelivery, instead of Ack,
-	// on a record the loop will NOT consume: one held from before a doubt
-	// ([Runner.Run]'s unwind). Never inside a transaction. Nil: the record waits
+	// on a record the loop will NOT consume: one held from before a doubt, or when
+	// the loop ends ([Runner.Run]). Never inside a transaction. Nil: the record waits
 	// out its ack window and a strict log stands still behind it.
 	Release func() error
 }
@@ -1592,10 +1593,17 @@ func (r *Runner) Run(ctx context.Context) error {
 	// The one checkpoint transaction beside the loop, on the writer below
 	// ([checkpoints]).
 	beside := &checkpoints{r: r}
+	// tail is what the loop holds in hand and buffer what it holds above a hole.
+	var tail []Record
+	var buffer reorderBuffer
 	defer func() {
 		// It ends first: it writes on the connection closed next, and a commit
 		// closed under it is one nobody can say landed.
-		beside.stop()
+		taken, _ := beside.settle()
+		// WHAT IS HELD GOES BACK, as this runner may run again on the same consumer
+		// (a rejoin that found no donor): kept, the broker counts it as delivered, and
+		// the next loop reads drained and behind until the ack window ends.
+		r.giveBack(ctx, slices.Concat(taken, tail, buffer.held))
 		if w != nil {
 			_ = w.Close()
 		}
@@ -1609,8 +1617,6 @@ func (r *Runner) Run(ctx context.Context) error {
 	// and a returned loop left the domain dead for the process's life. A failure
 	// that is not a STOP is retried in place, on a pause doubling to a ceiling,
 	// with the same run re-applied. [Runner.Fault] reports it past the budget.
-	var tail []Record
-	var buffer reorderBuffer
 	var pause time.Duration
 	// trusted is the doubt ([Runner.doubts]) everything held was delivered under.
 	// Each step that can wait compares it with the runner's count after; a doubt
@@ -1712,6 +1718,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			continue
 		}
 		r.unlevel()
+		tail = run
 		if verifyErr := r.verifyBeforeApplying(ctx, run); verifyErr != nil {
 			if errors.Is(verifyErr, ErrStopped) {
 				verifyErr = r.stop(ctx, verifyErr)
@@ -1719,7 +1726,6 @@ func (r *Runner) Run(ctx context.Context) error {
 			if stopped := r.faulted(ctx, sideVerify, verifyErr); stopped != nil {
 				return stopped
 			}
-			tail = run
 			pause = r.backOff(ctx, pause)
 			continue
 		}
@@ -1728,7 +1734,6 @@ func (r *Runner) Run(ctx context.Context) error {
 		}
 		if r.doubted() != trusted {
 			// A doubt while verifying settled nothing: the run is given back.
-			tail = run
 			continue
 		}
 		// Reached as far as the run carries barriers, now that what follows the
@@ -1751,17 +1756,16 @@ func (r *Runner) Run(ctx context.Context) error {
 		// time) and carries every barrier it had not taken, all below this run.
 		taken, failed := beside.settle()
 		run = append(taken, run...)
+		tail = run
 		if failed != nil {
 			if stopped := r.faulted(ctx, sideBeside, failed); stopped != nil {
 				return stopped
 			}
-			tail = run
 			pause = r.backOff(ctx, pause)
 			continue
 		}
 		if r.doubted() != trusted {
 			// A doubt while waiting (a stalled fsync's seconds): given back.
-			tail = run
 			continue
 		}
 		consumed, err := r.applyRun(ctx, w, run)
@@ -1771,7 +1775,6 @@ func (r *Runner) Run(ctx context.Context) error {
 			}
 			// The same run again: dropped, the loop would fetch above a hole for
 			// the whole ack window.
-			tail = run
 			pause = r.backOff(ctx, pause)
 			continue
 		}
