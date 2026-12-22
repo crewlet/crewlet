@@ -1,7 +1,8 @@
 // Package machine measures what this node runs on: its processors, its memory,
-// the volumes it writes to, its network, and how much of the time work waits
-// for them ([Meter]). Each node measures itself and says it on its status
-// record (internal/coord), which the fleet's readers read.
+// the volumes it writes to, its network, how much of the time work waits for
+// them, and what of it all Crewlet itself uses ([Meter]). Each node measures
+// itself and says it on its status record (internal/coord), which the fleet's
+// readers read.
 //
 // # What the node may use
 //
@@ -31,9 +32,19 @@
 // hide from. Its first reading has none. What crossed the network and the disks
 // in that time is handed out as bytes too ([Moved]), which a counter adds up:
 // a rate read once a minute says nothing of the rest of it.
+//
+// # What Crewlet uses
+//
+// The engine, and each box one of its agents' runs or a check works in, are
+// measured beside the machine ([Crewlet]), so that what else runs on it can be
+// told from them. Their owner counts them ([Counted]: internal/sandbox's
+// MachineUse); this package makes the counts figures. A box on a cluster is a pod
+// on a machine of its own, and in none of them.
 package machine
 
 import (
+	"context"
+	"errors"
 	"math"
 	"slices"
 	"sync"
@@ -50,6 +61,7 @@ type Reading struct {
 	Volumes  []Volume  `json:"volumes,omitempty"`
 	Network  *Network  `json:"network,omitempty"`
 	Pressure *Pressure `json:"pressure,omitempty"`
+	Crewlet  *Crewlet  `json:"crewlet,omitempty"`
 	System   System    `json:"system,omitzero"`
 }
 
@@ -194,6 +206,7 @@ type Dir struct {
 // since the one before. Safe for concurrent use.
 type Meter struct {
 	dirs func() []Dir
+	uses func(context.Context) (Counted, error)
 	now  func() time.Time
 	look func(dirs []Dir) (look, error)
 
@@ -201,24 +214,29 @@ type Meter struct {
 	last look
 }
 
-// NewMeter is a meter of the machine this process runs on and of the volumes
-// dirs are on. dirs is asked at every reading, since a revision may move one.
-func NewMeter(dirs func() []Dir) *Meter {
-	return &Meter{dirs: dirs, now: time.Now, look: newLook()}
+// NewMeter is a meter of the machine this process runs on, of the volumes dirs
+// are on, and of what uses says Crewlet has used of it. Both are asked at every
+// reading, since a revision may move a directory and a run may have ended.
+func NewMeter(dirs func() []Dir, uses func(context.Context) (Counted, error)) *Meter {
+	return &Meter{dirs: dirs, uses: uses, now: time.Now, look: newLook()}
 }
 
 // Read measures the machine now. The reading stands whatever the error: that
 // names each figure that ought to have read and did not, never one this
 // platform or kernel has none of.
-func (m *Meter) Read() (Reading, Moved, error) {
+func (m *Meter) Read(ctx context.Context) (Reading, Moved, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// FIRST, and timed on its own: a container runtime may take seconds to say.
+	uses, usesErr := m.uses(ctx)
+	usesAt := m.now()
 	next, err := m.look(m.dirs())
 	next.at = m.now()
 	next.stands.At = next.at.UTC().Truncate(time.Millisecond)
+	next.uses = counted{uses, usesAt}
 	r, moved := next.since(m.last)
 	m.last = next
-	return r, moved, err
+	return r, moved, errors.Join(err, usesErr)
 }
 
 // look is one look at the machine: the figures that stand as read, and the
@@ -238,6 +256,8 @@ type look struct {
 	// waited is how long some work waited: for a processor, for memory, for a
 	// disk.
 	waited [3]*counter
+	// uses is what Crewlet had used.
+	uses counted
 }
 
 // counter is a count of nanoseconds that only grows, and whose it is: a count
@@ -269,6 +289,7 @@ type cpuTicks struct {
 // bytes moved in it; neither where before is no look.
 func (l look) since(before look) (Reading, Moved) {
 	r, moved := l.stands, Moved{}
+	r.Crewlet = l.uses.since(before.uses)
 	elapsed := l.at.Sub(before.at)
 	if before.at.IsZero() || elapsed <= 0 {
 		return r, moved

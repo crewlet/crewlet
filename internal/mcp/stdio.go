@@ -139,7 +139,7 @@ func exitStory(err error) string {
 // own, which is also what makes the startup deadline meaningful (spawning the
 // process is inside the window, not before it).
 func newStdioTransport(spec Spec, log *slog.Logger) (sdk.Transport, *childProcess, error) {
-	relay, err := newStderrRelay(spec.Name, log)
+	relay, err := newStderrRelay(spec, log)
 	if err != nil {
 		return nil, nil, fmt.Errorf("mcp: server %q: stderr pipe: %w", spec.Name, err)
 	}

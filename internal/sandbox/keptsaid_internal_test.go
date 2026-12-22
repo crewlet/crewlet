@@ -7,17 +7,18 @@ import (
 
 // WHAT A FAILED SCAN SAID IS LOGGED WITHOUT WHAT THE BOX WAS HANDED, at any
 // place in it: a value of several lines by each, one that opens with another
-// whole, and one the cut would have gone through leaves no opening.
+// whole, one as a JSON encoder writes it, and one the cut would have gone through leaves no opening.
 //
 // Mutations, each red: cut before replacing; replace the shortest first; replace
 // a value as a whole alone.
 func TestAFailedScansWordsHoldNoHandedValue(t *testing.T) {
 	t.Parallel()
 	const short, long = "a-handed-value", "a-handed-value-and-more"
-	values := []string{short, long, "the first line\nthe second line"}
+	values := []string{short, long, "a/slashed&value", "the first line\nthe second line"}
 	for name, tc := range map[string]struct{ said, want string }{
 		"one that opens with another": {"home/" + long + "/x", "home/[REDACTED:handed value]/x"},
 		"a line of one":               {"home/the second line/x", "home/[REDACTED:handed value]/x"},
+		"one in a JSON document":      {`{"at":"a\/slashed\u0026value"}`, `{"at":"[REDACTED:handed value]"}`},
 		"none":                        {"home/x could not be removed", "home/x could not be removed"},
 	} {
 		if got := withoutValues(tc.said, values); got != tc.want {

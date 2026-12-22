@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptrace"
 	"net/netip"
@@ -224,47 +225,64 @@ func (w *walk) skip(stage TestStage, detail string) { w.settle(stage, StepSkippe
 // fail stops the test at stage, with class (empty where none fits) and the
 // error's sentence, every value the spec carries withheld from it.
 func (w *walk) fail(stage TestStage, took time.Duration, class FailureClass, err error) {
-	said := w.said(err.Error())
-	w.settle(stage, StepFailed, took, said)
-	w.report.Failure = &Failure{Class: class, Said: said, At: time.Now().UTC()}
+	sentence := said(err.Error(), w.spec)
+	w.settle(stage, StepFailed, took, sentence)
+	w.report.Failure = &Failure{Class: class, Said: sentence, At: time.Now().UTC()}
 }
 
-// said is a sentence as a report carries it: the address written with its
-// credentials withheld, and every value of the spec withheld.
-func (w *walk) said(s string) string {
-	if w.spec.URL != "" {
-		s = strings.ReplaceAll(s, w.spec.URL, redact.URL(w.spec.URL))
-	}
-	return withheld(s, w.spec)
+// said is a sentence about spec's server as a report, a log and the status record
+// carry it: the address written with its credentials withheld ([withoutAddress]),
+// and every value of the spec.
+func said(s string, spec Spec) string {
+	return withheld(withoutAddress(s, spec.URL), spec)
 }
 
-// minWithheldValue is the shortest value [withheld] looks for. REASONED: a
-// credential a vendor issues is far longer, and a shorter value (a flag's
-// "true", a port) withheld wherever it appears would garble the sentence
-// around it while protecting nothing.
+// withoutAddress is s, what a server said, with address, where it was asked,
+// written with its credentials withheld, and each of them ([redact.URLSecrets])
+// where it stands alone: a server knows its path and query, seldom its host.
+func withoutAddress(s, address string) string {
+	return redact.Withhold(redact.Withhold(s, redact.URL(address), address), "[withheld]",
+		slices.DeleteFunc(redact.URLSecrets(address), tooShortToWithhold)...)
+}
+
+// minWithheldValue is the shortest configured value looked for in what a server
+// said ([handed], [headerSecrets], [withoutAddress]). REASONED: a credential a vendor issues is
+// far longer, and a shorter value (a flag's "true", a port) withheld wherever it
+// appears would garble the sentence around it while protecting nothing.
 const minWithheldValue = 8
 
-// withheld is s with every header and environment value spec carries
-// replaced: a server's error, or its process's last words, can repeat the
-// credential it was started with, and a test's report is read by people and
-// models the credential was never shown to.
+// withheld is s with every header and environment value spec carries replaced
+// ([redact.Withhold]), a header's credential without its scheme too: a server's
+// error, or its process's last words, can repeat the credential it was started
+// with, and a test's report is read by people and models the credential was
+// never shown to.
 func withheld(s string, spec Spec) string {
-	values := make([]string, 0, len(spec.Headers)+len(spec.Env))
-	for _, v := range spec.Headers {
-		values = append(values, v)
-	}
-	for _, v := range spec.Env {
-		values = append(values, v)
-	}
-	// LONGEST FIRST, so a value containing another is withheld whole.
-	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
-	for _, v := range values {
-		if len(v) >= minWithheldValue {
-			s = strings.ReplaceAll(s, v, "[withheld]")
-		}
-	}
-	return s
+	return handed(spec).Replace(s, "[withheld]")
 }
+
+// handed finds what [withheld] replaces: a variable that holds a JSON document by
+// each of its strings too ([redact.HandedValue]), and a value of several lines by
+// each ([redact.Lines]), as a process's words are read a line at a time.
+func handed(spec Spec) *redact.Known {
+	values := headerSecrets(spec.Headers)
+	for _, v := range spec.Env {
+		values = append(values, redact.HandedValue(v)...)
+	}
+	values = append(values, redact.Lines(values)...)
+	return redact.NewKnown(slices.DeleteFunc(values, tooShortToWithhold), math.MaxInt)
+}
+
+// headerSecrets is what headers carry that a server may repeat
+// ([redact.HeaderSecrets]), but what is too short to look for.
+func headerSecrets(headers map[string]string) []string {
+	var out []string
+	for _, v := range headers {
+		out = append(out, redact.HeaderSecrets(v)...)
+	}
+	return slices.DeleteFunc(out, tooShortToWithhold)
+}
+
+func tooShortToWithhold(v string) bool { return len(v) < minWithheldValue }
 
 func (w *walk) run(ctx context.Context, log *slog.Logger) {
 	if err := w.spec.validate(); err != nil {

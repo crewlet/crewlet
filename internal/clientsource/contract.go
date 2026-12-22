@@ -667,7 +667,7 @@ var contract = []Entry{
 	// wire.ts
 	{"PushKind", ReadUnion, "internal/api/stream.TestTheDashboardKnowsExactlyThePushKindsTheEngineSends"},
 	{"InboxChange", ReadInterface, "internal/api/stream.TestTheDashboardReadsAnInboxFrameAsTheEngineSendsIt"},
-	{"QUERY_TIMEOUT_MS", ReadScalar, "internal/api.TestTheDashboardWaitsPastAReadOfTheGroup"},
+	{"QUERY_TIMEOUT_MS", ReadScalar, "internal/api.TestTheDashboardWaitsPastEveryReadAQueryWaitsOn"},
 	{"TRANSCRIPT_QUERY_TIMEOUT_MS", ReadScalar,
 		"internal/api/queries.TestTheDashboardWaitsPastAPersonsReadOfASession"},
 	{"MAX_IN_FLIGHT_QUERIES", ReadScalar, "internal/api/stream.TestTheDashboardAsksNoMoreAtOnceThanTheSocketRuns"},

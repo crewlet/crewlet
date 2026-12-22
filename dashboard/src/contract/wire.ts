@@ -140,10 +140,11 @@ export const RECORDED_EVENT_TYPE = "event_recorded";
  * question once it has passed, so a read this tab gave up on frees the slots it
  * holds rather than running on for nobody.
  *
- * AND LONGER THAN THE ENGINE'S OWN READ OF THE BROKER GROUP
- * (`engine.BrokerReadWait`), held there by `internal/api`'s
- * `TestTheDashboardWaitsPastAReadOfTheGroup`: the `fleet_broker` query asks a
- * member for the metadata group and may spend that long on it, and a screen
+ * AND LONGER THAN THE ENGINE'S OWN READS BEHIND AN ANSWER, held there by
+ * `internal/api`'s `TestTheDashboardWaitsPastEveryReadAQueryWaitsOn`: the
+ * `fleet_broker` query asks a member for the metadata group
+ * (`engine.BrokerReadWait`), and `llm_models` asks a harness for its models'
+ * names (`engine.HarnessNamesWait`). Each may spend that long, and a screen
  * that gave up first would report a slow answer as a failed one.
  */
 export const QUERY_TIMEOUT_MS = 10_000;

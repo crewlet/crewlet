@@ -1,6 +1,11 @@
 package mcp
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -8,10 +13,16 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // stepOf is the report's step for stage, failing the test where it has none.
@@ -89,7 +100,7 @@ func TestEachFailureClassIsDecidedAtItsStage(t *testing.T) {
 	empty, _ := newHTTPMCPServer(t, `[]`)
 
 	exits := helperSpec(t, "exits", "serve", map[string]string{helperExitEnv: "3",
-		helperStderrEnv: "Error: DATABASE_URI is not set"})
+		helperStderrEnv: stderrWords("Error: DATABASE_URI is not set")})
 	mute := helperSpec(t, "mute", "mute", nil)
 	mute.StartupTimeout = 300 * time.Millisecond
 
@@ -160,7 +171,7 @@ func TestEachFailureClassIsDecidedAtItsStage(t *testing.T) {
 func TestALocalServerThatExitsIsReportedInItsOwnWords(t *testing.T) {
 	t.Parallel()
 	spec := helperSpec(t, "exits", "serve", map[string]string{helperExitEnv: "3",
-		helperStderrEnv: "starting\nError: DATABASE_URI is not set"})
+		helperStderrEnv: stderrWords("starting\nError: DATABASE_URI is not set")})
 	report := Test(t.Context(), spec, discardLogger())
 	if report.Failure == nil || !strings.Contains(report.Failure.Said, "DATABASE_URI is not set") {
 		t.Fatalf("failure = %+v, want the process's last words in it", report.Failure)
@@ -213,7 +224,12 @@ func TestAServerThatWorksPassesEveryStageItNeeds(t *testing.T) {
 
 // A TEST'S WORDS CARRY NO VALUE: a process that prints the credential it was
 // started with has it withheld from the failure, and an address with a key in
-// its query is written with the key withheld.
+// its query is written with the key withheld, one its server quotes in a JSON
+// document too. A header's credential is withheld where a server repeats it
+// without its scheme.
+//
+// Mutations, each red: replace the address as it is alone; look for a header's
+// whole value alone.
 func TestATestsWordsCarryNoValue(t *testing.T) {
 	t.Parallel()
 	const token = "sk-test-0123456789abcdef"
@@ -232,6 +248,16 @@ func TestATestsWordsCarryNoValue(t *testing.T) {
 		t.Errorf("failure = %q, want the credential withheld", report.Failure.Said)
 	}
 
+	// A server quotes it in a document of its own, escaped as its encoder does.
+	said := withheld(`answered {"sent":"key\/of\u0026the-server"}`, Spec{Headers: map[string]string{"X-Key": "key/of&the-server"}})
+	if said != `answered {"sent":"[withheld]"}` {
+		t.Errorf("a quoted answer reads %q", said)
+	}
+	said = withheld(`no such token: tok/0123456789`, Spec{Headers: map[string]string{"Authorization": "Bearer tok/0123456789"}})
+	if said != `no such token: [withheld]` {
+		t.Errorf("an answer that repeats a header's credential reads %q", said)
+	}
+
 	address := "http://" + httpxtest.Refusing(t) + "/mcp?api_key=opaque-key-value-42"
 	report = Test(t.Context(), httpSpec("keyed", address), discardLogger())
 	for _, s := range report.Steps {
@@ -239,6 +265,184 @@ func TestATestsWordsCarryNoValue(t *testing.T) {
 			t.Errorf("step %s writes the address's key: %q", s.Stage, s.Detail)
 		}
 	}
+	quoted := newWalk(httpSpec("keyed", address))
+	quoted.fail(StageAddress, 0, "", errors.New(`answered {"at":"`+strings.ReplaceAll(address, "/", `\/`)+`"}`))
+	if said := quoted.report.Failure.Said; strings.Contains(said, "opaque-key-value-42") || !strings.Contains(said, redact.URL(address)) {
+		t.Errorf("an answer that quotes the address reads %q", said)
+	}
+
+	// A variable that is a JSON document, whose string the server says alone.
+	said = withheld("no such token: "+token, Spec{Env: map[string]string{"HEADERS": `{"X-Vendor":{"keys":["` + token + `"]}}`}})
+	if said != "no such token: [withheld]" {
+		t.Errorf("an answer that repeats a string of a variable's document reads %q", said)
+	}
+}
+
+// A LIVE SERVER'S ERROR IS WORDED AS A TEST'S REPORT WORDS IT, since it goes to the
+// node's log and the fleet's status record: what the server was handed is withheld
+// from a refused start, listing or call, and the error is still the server's by its
+// type.
+//
+// Mutation: return any of them as the SDK words it, and its case goes red.
+func TestALiveServersErrorWithholdsWhatItWasHanded(t *testing.T) {
+	t.Parallel()
+	const token = "opaque-0123456789-value"
+	for _, refused := range []string{"initialize", "tools/list", "tools/call"} {
+		t.Run(refused, func(t *testing.T) {
+			t.Parallel()
+			srv, h := newHTTPMCPServer(t, `[]`)
+			h.refused = refused
+			spec := httpSpec("keyed", srv.URL+"/mcp?api_key="+token+"-of-the-address")
+			spec.Headers = map[string]string{"Authorization": "Bearer " + token}
+			c, err := connect(t.Context(), spec, discardLogger())
+			if refused != "initialize" {
+				if err != nil {
+					t.Fatalf("connecting: %v", err)
+				}
+				t.Cleanup(func() { _ = c.stop(context.WithoutCancel(t.Context())) })
+				if _, err = c.listTools(t.Context()); refused == "tools/call" {
+					_, err = c.callTool(t.Context(), "get_me", nil)
+				}
+			}
+			if err == nil {
+				t.Fatal("the server's refusal is no error")
+			}
+			if said := err.Error(); strings.Contains(said, token) || !strings.Contains(said, "the key [withheld] is not valid at ") {
+				t.Errorf("the error reads %q, want the key and the address's withheld", said)
+			}
+			if answered, ok := errors.AsType[*jsonrpc.Error](err); !ok || answered.Code != -32001 {
+				t.Errorf("the error is no longer the server's own: %#v", err)
+			}
+		})
+	}
+}
+
+// SO ARE THE CAUSE OF A SESSION'S END, which can quote the answer that ended it,
+// and a failed stop, which quotes the address the engine asked.
+//
+// Mutation: keep either as the transport words it, and it goes red.
+func TestALiveServersEndWithholdsWhatItWasHanded(t *testing.T) {
+	t.Parallel()
+	const token = "opaque-0123456789-value"
+	srv, h := newHTTPMCPServer(t, `[]`)
+	h.refused, h.garbled = "tools/call", true
+	address := srv.URL + "/mcp?api_key=" + token + "-of-the-address"
+	spec := httpSpec("keyed", address)
+	spec.Headers = map[string]string{"Authorization": "Bearer " + token}
+	ended, err := connect(t.Context(), spec, discardLogger())
+	if err != nil {
+		t.Fatalf("connecting: %v", err)
+	}
+	t.Cleanup(func() { _, _ = ended.close(context.WithoutCancel(t.Context())) })
+	stopped, err := connect(t.Context(), spec, discardLogger())
+	if err != nil {
+		t.Fatalf("connecting: %v", err)
+	}
+
+	_, _ = ended.callTool(t.Context(), "get_me", nil)
+	select {
+	case <-ended.ended():
+	case <-t.Context().Done():
+		t.Fatal("an answer of no JSON-RPC version did not end the session")
+	}
+	if said := ended.deathStory(); strings.Contains(said, token) || !strings.Contains(said, "the key [withheld] is not valid at ") {
+		t.Errorf("the session's end reads %q, want the key and the address's withheld", said)
+	}
+
+	srv.Close()
+	err = stopped.stop(t.Context())
+	if err == nil {
+		t.Fatal("the premise: stopping a server that is gone is no error")
+	}
+	if said := err.Error(); strings.Contains(said, token) || !strings.Contains(said, redact.URL(address)) {
+		t.Errorf("the stop reads %q, want the address without its key", said)
+	}
+}
+
+// A CALL'S ERROR WITHHOLDS THE TOKEN IT WAS SENT WITH, though another call renewed
+// it while this one was out.
+//
+// Mutation: remember the latest token alone, or none, and it goes red.
+func TestACallsErrorWithholdsTheTokenItWasSentWith(t *testing.T) {
+	t.Parallel()
+	const stale, fresh = "at-stale-0123456789", "at-fresh-0123456789"
+	var accept atomic.Pointer[string]
+	accept.Store(new(stale))
+	serve, _, _ := acceptingOnly(t, &accept)
+	arrived, answer := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(answer) })
+	var held atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var req rpcRequest
+		_ = json.Unmarshal(body, &req)
+		if req.Method == "tools/call" && held.CompareAndSwap(false, true) {
+			// Its headers at once, so that the client can send another call.
+			w.Header().Set("Content-Type", "text/event-stream")
+			_ = http.NewResponseController(w).Flush()
+			close(arrived)
+			<-answer
+			_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", refusal(r, req, false))
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		serve.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(release)
+	spec := httpSpec("vendor", srv.URL)
+	spec.Bearer = &scriptedBearer{token: stale, next: []string{fresh}}
+	c, err := connect(t.Context(), spec, discardLogger())
+	if err != nil {
+		t.Fatalf("connecting: %v", err)
+	}
+	t.Cleanup(func() { _, _ = c.close(context.WithoutCancel(t.Context())) })
+
+	first := make(chan error, 1)
+	go func() {
+		_, err := c.callTool(t.Context(), "search", nil)
+		first <- err
+	}()
+	<-arrived
+	accept.Store(new(fresh))
+	if _, err := c.callTool(t.Context(), "search", nil); err != nil {
+		t.Fatalf("the call that renews the token: %v", err)
+	}
+	release()
+	err = <-first
+	if err == nil {
+		t.Fatal("the held call's refusal is no error")
+	}
+	if said := err.Error(); strings.Contains(said, stale) || !strings.Contains(said, "the key [withheld] is not valid at ") {
+		t.Errorf("the error reads %q, want its own token withheld", said)
+	}
+}
+
+// A CONNECTION FORGETS A TOKEN NO REQUEST CAN STILL BE OUT WITH, and no other: a
+// server that refuses every token gets a new one with each request.
+//
+// Mutation: drop none, or count from when a token was first sent, and it goes red.
+func TestAConnectionForgetsATokenOnceNoRequestIsOutWithIt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		spec := httpSpec("vendor", "http://mcp.example.com/mcp")
+		_, h := newHTTPTransport(spec, discardLogger(), dialing{})
+		send := func(token string) {
+			h.carry(httptest.NewRequestWithContext(t.Context(), http.MethodPost, spec.URL, nil), token)
+		}
+		send("once")
+		send("again")
+		time.Sleep(h.unsentFor)
+		send("again")
+		if got := slices.Sorted(slices.Values(h.carried())); !slices.Equal(got, []string{"again", "once"}) {
+			t.Errorf("remembers %q while a request can still be out with each", got)
+		}
+		time.Sleep(time.Nanosecond)
+		send("new")
+		if got := slices.Sorted(slices.Values(h.carried())); !slices.Equal(got, []string{"again", "new"}) {
+			t.Errorf("remembers %q, want the one last sent too long ago gone", got)
+		}
+	})
 }
 
 // A TEST STOPPED BEFORE ANYTHING STARTED stops at its first stage, the

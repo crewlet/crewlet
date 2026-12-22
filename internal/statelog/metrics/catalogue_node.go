@@ -74,6 +74,26 @@ func nodeInstruments() []Instrument {
 				"Climbing, the node is short of memory and slows down before " +
 				"anything on it is ended.",
 		},
+		// ---- what Crewlet itself uses ---------------------------------
+		{
+			Name: NodeOwnCPUUsed, Kind: KindGauge, Unit: UnitCount,
+			Attributes: []string{"of"},
+			Shows: "How many processors Crewlet itself kept busy, by `of`: " +
+				"`engine` (this node's own process and what it runs outside any " +
+				"box), `runs` (the boxes its agents' runs work in, together) and " +
+				"`checks` (those a change is checked in). What " +
+				"`crewlet.node.cpu.used` is above their sum is other programs', " +
+				"where the node may use its whole machine. A box on Kubernetes is " +
+				"on another machine and in none of them.",
+		},
+		{
+			Name: NodeOwnMemoryUsed, Kind: KindGauge, Unit: UnitBytes,
+			Attributes: []string{"of"},
+			Shows: "The memory each of them holds, file cache left out, by `of` " +
+				"as `crewlet.node.own.cpu.used`. With " +
+				"`crewlet.node.memory.available_bytes` low, it says whether " +
+				"fewer runs at once would help or something else has the memory.",
+		},
 		// ---- the volumes ----------------------------------------------
 		{
 			Name: NodeVolumeTotal, Kind: KindGauge, Unit: UnitBytes,

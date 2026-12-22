@@ -1244,8 +1244,10 @@ type markerHit struct {
 	Said string
 	// Source is where it matched, which is why it counts as the vendor's.
 	Source markerSource
-	// Window is which limit a rate limit is ([dateLimit]).
+	// Window is which limit a rate limit is, and Of the models a model's own is
+	// of, as the vendor's report names them ([dateLimit]).
 	Window llm.LimitWindow
+	Of     string
 }
 
 // lineAt returns the line of s containing byte offset idx, trimmed.

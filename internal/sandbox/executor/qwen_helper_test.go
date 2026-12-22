@@ -933,6 +933,96 @@ func TestALoadedQwenSessionsEarlierJobIsNeitherTheStreamNorTheConfirm(t *testing
 	}
 }
 
+// EVERY QWEN CODE RUN IS ON ITS ENTRY'S MODEL, A LOADED SESSION'S OWN PUT BACK.
+// Each start names the model by flag. A session loaded on another model, the
+// one it was last run on, is set to the run's by the id Qwen Code offers it
+// under for the run's sign-in, or, offered under none, as the one its flag
+// made, before anything is sent; one already on the run's model, by whichever
+// id, is left as it is. Where the set is refused the run ends with Qwen Code's
+// words, having sent nothing.
+//
+// Mutations, each red: name no model at a start; leave a loaded session on its
+// own; set one that is on the run's model already, or by an id Qwen Code does
+// not offer; pass another sign-in's model of the same name for the run's; go on
+// past a refusal.
+func TestEveryQwenRunIsOnItsEntrysModel(t *testing.T) {
+	t.Parallel()
+	held, err := os.ReadFile(filepath.Join("testdata", "qwen", "0.28.4", "chat-note.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const made = "$runtime|openai|new"
+	old := []string{"old(openai)", "old", "openai"}
+	for name, tc := range map[string]struct {
+		models  map[string]any
+		set     string
+		refused string
+	}{
+		"a new session": {},
+		"on the run's model, as its flag made it": {models: map[string]any{"current": made + "(openai)",
+			"offered": [][]string{{made + "(openai)", "new", "openai"}}}},
+		"on the run's model, one of two routes to it": {models: map[string]any{"current": "qwen-route:v1:b",
+			"offered": [][]string{{"qwen-route:v1:a", "new", "openai"}, {"qwen-route:v1:b", "new", "openai"}}}},
+		"on the run's model, by its bare name": {models: map[string]any{"current": "new",
+			"offered": [][]string{old, {"new(openai)", "new", "openai"}}}},
+		"on the model it was last run on": {set: "new(openai)", models: map[string]any{"current": old[0],
+			"offered": [][]string{old, {"new(openai)", "new", "openai"}}}},
+		"on the model it was last run on, the run's not offered": {set: made, models: map[string]any{"current": old[0],
+			"offered": [][]string{old}}},
+		"on another sign-in's model of the run's name": {set: "new(openai)", models: map[string]any{
+			"current": "new(qwen-subscription)", "offered": [][]string{{"new(qwen-subscription)", "new", "qwen-subscription"},
+				{"new(openai)", "new", "openai"}}}},
+		"refused": {set: "new(openai)", refused: "Missing credentials for modelProviders model 'new'.",
+			models: map[string]any{"current": old[0], "offered": [][]string{old, {"new(openai)", "new", "openai"}},
+				"refuses": "Missing credentials for modelProviders model 'new'."}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mode, chat, env := "new", []byte(nil), []string(nil)
+			if tc.models != nil {
+				mode, chat, env = "load", held, []string{"QWEN_FAKE_MODELS=" + string(mustJSON(t, tc.models))}
+			}
+			run := startQwenHelperAs(t, mode, chat, "", "acp-note.jsonl", map[string]any{"model": "new"}, env...)
+			lines, code := run.finish(t)
+			var sets []any
+			var methods []string
+			for _, saw := range run.standinSaw(t) {
+				if argv, ok := saw["argv"].([]any); ok {
+					if at := slices.Index(argv, any("--model")); at < 0 || at+1 >= len(argv) || argv[at+1] != "new" {
+						t.Errorf("Qwen Code was started as %v, want --model new", argv)
+					}
+				}
+				if set, ok := saw["set"]; ok {
+					sets = append(sets, set)
+				}
+				if m, ok := saw["method"].(string); ok {
+					methods = append(methods, m)
+				}
+			}
+			var want []any
+			if tc.set != "" {
+				want = []any{map[string]any{"sessionId": qwenCapturedSession, "configId": "model", "value": tc.set}}
+			}
+			if string(mustJSON(t, sets)) != string(mustJSON(t, want)) {
+				t.Errorf("the session was set %s, want %s", mustJSON(t, sets), mustJSON(t, want))
+			}
+			prompt := slices.Index(methods, "session/prompt")
+			end := typed(lines, "crewlet_qwen_end")
+			if tc.refused != "" {
+				if said := string(mustJSON(t, end)); code != 1 || prompt >= 0 || !strings.Contains(said, "on new: "+tc.refused) {
+					t.Errorf("a refused set ended the run %d with %s, having asked %v; want Qwen Code's words and nothing sent",
+						code, said, methods)
+				}
+				return
+			}
+			if code != 0 || prompt < 0 || slices.Index(methods, "session/set_config_option") > prompt {
+				t.Errorf("the run ended %d with %v, having asked %v; want its session set before its one prompt", code, end,
+					methods)
+			}
+		})
+	}
+}
+
 // A CARRIED QWEN CODE SESSION IS FILED UNDER THE BOX'S OWN KEY. Qwen Code
 // 0.28.4's chat file, recorded at /work/proj, restored in another working
 // directory: it lies under that directory's key, its first line's cwd the
@@ -1204,13 +1294,14 @@ type qwenMemoryStep struct {
 	Outcome string `json:"outcome,omitempty"`
 
 	// File is a note under the run's memory directory the step rewrites instead,
-	// with Content, saying nothing.
+	// with Content, or removes for "", saying nothing.
 	File    string `json:"file,omitempty"`
 	Content string `json:"content,omitempty"`
 
-	// When is "agent" for a step between two of the main agent's requests, "turn"
-	// for one between its last request and the prompt's answer, "usage" for one past
-	// the answer and before the helper waits, and "" for one at its Ms.
+	// When is "agent" for a step between two of the main agent's requests, "late" for
+	// one past the start of its last and before the helper can read of it, "turn" for
+	// one between that request and the prompt's answer, "usage" for one past the
+	// answer and before the helper waits, and "" for one at its Ms.
 	When string `json:"when,omitempty"`
 }
 
@@ -1313,10 +1404,10 @@ func TestAQwenRunSaysOnlyItsPassesRunAndHowEachEnded(t *testing.T) {
 //
 // Mutations, each red: wait for none; the time from the turn's end alone; the
 // user's not waited for; wait past the ten, or the characters; leave a first note
-// longer than those, or one that just fits; count front matter, or what the agent
-// made whole, or not what was done before the answer or the wait; count anew at a
-// notice's turn; take any change as a rewrite; say the memory done with one
-// waiting; wait with the memory off.
+// longer than those, or one that just fits; count front matter, what the agent made
+// whole or removed, or a length since changed, or not what was done before the
+// helper read of the request, the answer or the wait; count anew at a notice's turn;
+// take any change as a rewrite; call one waiting done; wait with the memory off.
 func TestAQwenRunWaitsForTheNotesItsRecallRewrites(t *testing.T) {
 	t.Parallel()
 	const project, bare = ".qwen-memory/projects/crewlet-workspace/memory/project/", "---\nname: n\ntype: project\n---\n\nA note.\n"
@@ -1334,9 +1425,13 @@ func TestAQwenRunWaitsForTheNotesItsRecallRewrites(t *testing.T) {
 		}
 		return out
 	}
-	// long is the text past its front matter of a note n characters long there.
-	head, _, _ := strings.Cut(bare, "\n\n")
-	long := func(n int) string { return head + "\n" + strings.Repeat("x", n-2) + "\n" }
+	// long is a note n characters long past its front matter, content's, and
+	// rewrite the step that leaves the i-th as one.
+	long := func(content string, n int) string {
+		head, _, _ := strings.Cut(content, "\n\n")
+		return head + "\n" + strings.Repeat("x", n-2) + "\n"
+	}
+	rewrite := func(ms, i, n int) qwenMemoryStep { return rewrites(ms, i+1, long(whole, n))[i] }
 	at := func(when string, steps []qwenMemoryStep) []qwenMemoryStep {
 		for i := range steps {
 			steps[i].When = when
@@ -1363,15 +1458,16 @@ func TestAQwenRunWaitsForTheNotesItsRecallRewrites(t *testing.T) {
 		"a turn's ten of eleven": {notes: 11, steps: rewrites(50, 10, whole),
 			config: map[string]any{"noteRewriteMs": 300_000, "memoryChainMs": 50_000}, sent: 10, ended: "done"},
 		"a turn's characters": {notes: 3, long: []int{25_000, 20_000, 15_000},
-			steps:  []qwenMemoryStep{rewrites(50, 1, whole)[0], rewrites(2500, 3, whole)[2]},
+			steps:  []qwenMemoryStep{rewrite(50, 0, 25_000), rewrite(2500, 2, 15_000)},
 			config: map[string]any{"noteRewriteMs": 300_000, "memoryChainMs": 50_000}, sent: 2, ended: "done"},
-		"the first longer than a turn's characters": {notes: 2, long: []int{50_000}, steps: rewrites(2500, 1, whole),
+		"the first longer than a turn's characters": {notes: 2, long: []int{50_000},
+			steps:  []qwenMemoryStep{rewrite(2500, 0, 50_000)},
 			config: map[string]any{"noteRewriteMs": 300_000, "memoryChainMs": 50_000}, sent: 1, ended: "done"},
 		"some of a turn's before its answer": {notes: 3, long: []int{25_000, 14_000, 5_000},
-			steps:  append(at("turn", rewrites(0, 1, whole)), rewrites(2500, 2, whole)[1]),
+			steps:  append(at("turn", []qwenMemoryStep{rewrite(0, 0, 25_000)}), rewrite(2500, 2, 5_000)),
 			config: map[string]any{"noteRewriteMs": 300_000, "memoryChainMs": 50_000}, sent: 2, ended: "done"},
 		"some of a turn's before the wait": {notes: 3, long: []int{25_000, 14_000, 5_000},
-			steps:  append(at("usage", rewrites(0, 1, whole)), rewrites(2500, 2, whole)[1]),
+			steps:  append(at("usage", []qwenMemoryStep{rewrite(0, 0, 25_000)}), rewrite(2500, 2, 5_000)),
 			config: map[string]any{"noteRewriteMs": 300_000, "memoryChainMs": 50_000}, sent: 2, ended: "done"},
 		"a turn's ten, then a notice's turn": {notes: 12, steps: at("turn", rewrites(0, 10, whole)),
 			left: map[string]any{"launched": []string{"c1"}, "asks": []any{
@@ -1379,8 +1475,19 @@ func TestAQwenRunWaitsForTheNotesItsRecallRewrites(t *testing.T) {
 					"turns": []any{map[string]any{"toolUseId": "c1", "text": "SECOND-ANSWER", "reason": "end_turn"}}}}},
 			config: map[string]any{"noteRewriteMs": 300_000, "memoryChainMs": 50_000}, sent: 10},
 		"one the agent made whole": {notes: 3, long: []int{25_000, 20_000, 20_000},
-			steps:  append(at("agent", rewrites(0, 1, whole)), rewrites(2500, 3, whole)[1:]...),
+			steps:  append(at("agent", []qwenMemoryStep{rewrite(0, 0, 25_000)}), rewrite(2500, 1, 20_000), rewrite(2500, 2, 20_000)),
 			config: map[string]any{"noteRewriteMs": 300_000, "memoryChainMs": 50_000}, sent: 3, ended: "done"},
+		"one the agent removed": {notes: 12,
+			steps:  append(append(at("agent", rewrites(0, 11, "")[10:]), rewrites(50, 9, whole)...), rewrites(2500, 10, whole)[9]),
+			config: map[string]any{"noteRewriteMs": 300_000, "memoryChainMs": 50_000}, sent: 11, ended: "done"},
+		"the first of a turn's ten before the helper read of its request": {notes: 11,
+			steps:  append(at("late", rewrites(0, 1, whole)), rewrites(50, 10, whole)[1:]...),
+			config: map[string]any{"noteRewriteMs": 300_000, "memoryChainMs": 50_000}, sent: 10, ended: "done"},
+		"a turn's ten before the helper read of its request": {notes: 11, steps: at("late", rewrites(0, 10, whole)),
+			config: map[string]any{"noteRewriteMs": 300_000, "memoryChainMs": 50_000}, sent: 10},
+		"one the agent made longer, done before the helper read of the request": {notes: 3, long: []int{100, 14_000, 5_000},
+			steps:  append(at("late", []qwenMemoryStep{rewrite(0, 0, 25_000)}), rewrite(2500, 2, 5_000)),
+			config: map[string]any{"noteRewriteMs": 300_000, "memoryChainMs": 50_000}, sent: 2, ended: "done"},
 		"one never rewritten": {notes: 1, sent: 0, ended: "cut"},
 		"changed by the run's agent, never rewritten": {notes: 1, steps: rewrites(100, 1, bare+"More.\n"),
 			config: map[string]any{"noteRewriteMs": 3000}, sent: 1, ended: "cut"},
@@ -1393,7 +1500,7 @@ func TestAQwenRunWaitsForTheNotesItsRecallRewrites(t *testing.T) {
 			for i, note := range stored(tc.notes) {
 				content := bare
 				if i < len(tc.long) {
-					content = long(tc.long[i])
+					content = long(bare, tc.long[i])
 				}
 				files["memory/projects/-a-box/memory/project/"+filepath.Base(note)] = content
 			}

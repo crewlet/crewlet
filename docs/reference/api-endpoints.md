@@ -2058,11 +2058,12 @@ drawn as "no node knows".
   `{"advisor": "findings", "position": 0}` for the Advisor.
 - `limits` is the sign-in's vendor limit windows, the newest report of each
   across live nodes: `window` (`session`, `weekly`, `model`, `unknown`),
-  `hours` (0 where unsaid), `model` (a model window's family), `state` (`ok`,
-  `warning` from 80% used or the vendor's word, `reached`), `used` (the
-  fraction, null where unsaid or the window has turned over), `resets_at`,
-  `until` (where the model sits this window out), `seen` and `stale` (older than
-  30 minutes). Empty where the harness reports no window.
+  `hours` (0 where unsaid), `model` (the models a `model` window is of, as the
+  vendor names them), `state` (`ok`, `warning` from 80% used or the vendor's
+  word, `reached`), `used` (the fraction, null where unsaid or the window has
+  turned over), `resets_at`, `until` (where the model sits this window out),
+  `seen` and `stale` (older than 30 minutes). Empty where the harness reports no
+  window.
 - `alarms` is this node's latest evaluation of the five model alarms, each with
   its `title` and `person` (the kind's words for a company owner) beside its
   `detail` and `remedy`.
@@ -2165,8 +2166,7 @@ without it every cell reads `unconfigured`. A refusal carries its `fix`.
 
 ```json
 {"source": "models.dev", "fetched_at": "…", "provider": "anthropic",
- "aliases": [{"id": "sonnet", "name": "Sonnet", "detail": "The harness's latest Sonnet",
-   "model": "claude-sonnet-5-5", "version": "5.5"}],
+ "aliases": [{"id": "sonnet", "name": "Sonnet", "model": "claude-sonnet-5-5"}],
  "models": [{"id": "claude-opus-5-5", "name": "Claude Opus 5.5", "family": "claude-opus",
    "released": "2026-…", "tool_call": true}],
  "docs_url": "https://code.claude.com/docs/en/model-config"}
@@ -2177,14 +2177,21 @@ key: no credential leaves the engine to name models, and whether a plan reaches
 one is what the test call says. Claude Code reads provider `anthropic`, Codex
 `openai` and Grok `xai`; OpenCode and Pi name their
 `provider` and are offered `<provider>/<id>`. Every other built-in harness names
-its own models and is answered its aliases and page with `"source": "none"`. An
-alias's `model` and `version` are what it resolves to on the vendor's service,
-from the harness profile, and are absent where the profile does not know. A copy
-is kept for a day and revalidated; a catalogue that cannot be read keeps the
-last copy and says how old it is in `reason`; with no copy the answer is
-`"source": "none"` with `models: []` and the `reason`. `400 bad_params` for an
-unknown `harness`, `custom`, or OpenCode or Pi without `provider`; `422
-unknown_provider` for a provider the catalogue does not list.
+its own models and is answered its aliases and page with `"source": "none"`.
+
+`aliases` are the names the harness gives its own models, each with the `model`
+it runs today on the vendor's service, as the harness installed on the answering
+node says (Claude Code alone is asked; every other harness has none). It is asked
+signed in to nothing and with no model call, and its answer is kept for a day or
+until it is updated. Where it cannot be asked, `aliases` is `[]` and
+`aliases_reason` says why.
+
+A copy of the catalogue is kept for a day and revalidated; a catalogue that
+cannot be read keeps the last copy and says how old it is in `reason`; with no
+copy the answer is `"source": "none"` with `models: []` and the `reason`.
+
+`400 bad_params` for an unknown `harness`, `custom`, or OpenCode or Pi without
+`provider`; `422 unknown_provider` for a provider the catalogue does not list.
 
 #### `PUT /llm/providers/{key}/credential`
 
@@ -8128,7 +8135,7 @@ Backs the **Servers** tab of **Settings › MCP & tools**: every MCP server, wha
 
 `error_class` is why that instance failed, in the classes a person tells apart by what fixes them ([Tools and MCP › Why a server failed](../guides/tools-and-mcp.md#why-a-server-failed)), or `""` where none fits. `down_since` is when the longest-failed instance on the node stopped serving, or first failed to start, the same instant across the retries of one outage (`null` when none has failed). `restarts` is how many times the node brought the server's instances back since each was started from its spec, summed: a count that climbs while the server stays up is a server that flaps.
 
-The `url` is answered with credentials withheld. These read `redacted`: the value of any query parameter whose name marks a credential (`key`, `token`, `secret`, `sig`, `pass`, `auth`, `session`, `credential` and the like, any case) or whose value has a known credential's shape; a path segment of a known credential's shape; a fragment's credential (`#access_token=...`); a user name in the address. Scheme, host and port stay readable, and an address with nothing to withhold is answered as written.
+The `url` is answered with credentials withheld. These read `redacted`: the value of any query parameter whose name marks a credential (`key`, `token`, `secret`, `sig`, `pass`, `auth`, `session`, `credential` and the like, any case) or whose value has a known credential's shape; a parameter's name of such a shape, its value with it; a path segment of a known credential's shape; a fragment's credential (`#access_token=...`); a user name in the address. Scheme, host and port stay readable, and an address with nothing to withhold is answered as written.
 
 `unlisted_annotations` are the entry's `tool_annotations` keys that no instance started on a reporting node lists a tool for (by the server's own name or with the entry's `tool_prefix`), sorted: each overrides nothing anywhere it runs, a misspelling or a tool the server no longer serves. A key only SOME instances lack is not here, because a per-seat child serves what its seat's credentials reach (an `mcp-atlassian` child for a seat holding only a Jira credential lists no Confluence tool). Each node publishes the keys none of its own started instances lists, whole and as many as its 16 KiB status row holds (the first by sort), counting the rest, and the answer keeps those every such node names: past a node's cut it can miss a key but never names one an instance lists. `unlisted_annotations_count` is the list's length where every node's list was whole, and where one was cut the most keys the list may stand for (the fewest a started node counts), so a count above the list's length says a node's list was cut and the list may miss keys; with no instance started the list is empty and the count 0. Each instance's own keys are on its `tools_discovered` log line (`annotation_keys_unlisted`).
 
@@ -9065,14 +9072,16 @@ processors it is pinned to), `cpu` or `memory` is of that, and marked `limited`.
 | `volumes` | One per filesystem the node writes to, and one per directory held to a quota of its own: where it is mounted, or that directory (`mount`), what the node keeps there (`holds`: `store`, `snapshots`, `stream`, `git_cache`, `backups`, `temp`, `boxes`, `harnesses`), its size, what is taken and what the node may still write, and what its disk reads and writes a second |
 | `network` | Bytes in and out a second, loopback left out |
 | `pressure` | The share of the time, 0 to 1, some work stood waiting for a processor, for memory or for a disk |
+| `crewlet` | What Crewlet itself uses: the `engine`, and together the boxes its agents' `runs` and the `checks` of changes work in, each `count` of them with the `cores` they kept busy and the `memory_bytes` they hold, file cache left out, a figure absent where one of them could not say. `boxes` names the 16 of them that hold the most memory: each by its id (`box`), and either the handle of the agent whose run it is with that run's `turn_id`, or the name of the `check` it is for. A box nothing runs in is in none of these, nor is one on Kubernetes |
 | `system` | The OS, kernel and architecture, and since when the machine has been up |
 
 A figure the machine does not give is absent, never `0`: every rate until the
 node's second reading, `pressure` where the kernel does not count it (macOS
 among them), a volume's rates on macOS and where the node sees no disk under it (a
 network mount, a container's own root), `iowait` and `steal` under a CPU quota, and
-`load_average` wherever `cpu` is `limited`. `machine` itself is absent from a node
-that has not said yet.
+`load_average` wherever `cpu` is `limited`. `runs`, `checks` and `boxes` are absent
+where the node could not list its boxes, and `machine` itself from a node that has
+not said yet.
 
 ```json
 {
@@ -9102,6 +9111,17 @@ that has not said yet.
                      "read_bytes_per_second": 1203200, "written_bytes_per_second": 5406720}],
         "network": {"in_bytes_per_second": 121856, "out_bytes_per_second": 54272},
         "pressure": {"cpu": 0.018, "memory": 0, "io": 0.021},
+        "crewlet": {
+          "engine": {"cores": 0.21, "memory_bytes": 412090368},
+          "runs": {"count": 1, "cores": 1.46, "memory_bytes": 3221225472},
+          "checks": {"count": 1, "cores": 0.98, "memory_bytes": 805306368},
+          "boxes": [
+            {"box": "0f6c2b7d-91ae-4c35-8d0b-6a1f7e92c4b8", "agent": "backend-engineer",
+             "turn_id": "0199f1c2-7a41-7c1e-9d53-2f6a0b8e4c11", "cores": 1.46, "memory_bytes": 3221225472},
+            {"box": "5d1e88c0-a3f4-4b27-9c61-e0d58b3f7a12", "check": "unit-tests", "cores": 0.98,
+             "memory_bytes": 805306368}
+          ]
+        },
         "system": {"os": "Debian GNU/Linux 12 (bookworm)", "kernel": "Linux 6.1.0-28-amd64",
                    "arch": "amd64", "booted_at": "2026-09-01T06:12:44Z"}
       }
