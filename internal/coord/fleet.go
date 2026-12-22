@@ -1267,7 +1267,7 @@ const (
 	// step of the run had read it, sealed: what the run's ending publishes where
 	// the run ends without answering it. Whole events, which the record has no
 	// room for.
-	RunDropped RunPart = "dropped"
+	RunDropped RunPart = "drops"
 )
 
 // RunParts is every part a run's record can have beside it: what a delete of
