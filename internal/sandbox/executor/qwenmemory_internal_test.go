@@ -1327,6 +1327,35 @@ func TestQwensProjectSkillsAreTheSeatsNeverTheRunsNamespace(t *testing.T) {
 	}
 }
 
+// A STORED SKILL FILE THE LAUNCH FOUND A LINK ABOVE IS NAMED BESIDE ITS SKILL'S
+// CHANGES, by the stored copy's digest: no launch empties the skills under Qwen
+// Code's working directory, so a link stays there, nothing is restored behind
+// it, and unnamed the apply would read the stored file as another run's and
+// leave the skill's every later change out.
+//
+// Mutation: record no file behind a link as skipped.
+func TestAQwenSkillFileBehindALinkIsNamedBesideItsSkill(t *testing.T) {
+	t.Parallel()
+	const page, ref = qwenSkillsDir + "/deploy/SKILL.md", qwenSkillsDir + "/deploy/scripts/ref.md"
+	_, box, _ := memoryBox(t)
+	r, home := NewQwenCode(), PathsFor(box).Home
+	put(t, home, "plain/ref.md", "not the seat's\n")
+	link(t, filepath.Join(home, "plain"), filepath.Join(home, path.Dir(ref)))
+	skill := "---\nname: deploy\ndescription: d\n---\nDeploy.\n"
+	launchMemory(t, r, box, &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+		{Path: page, Content: skill}, {Path: ref, Content: "the seat's\n"}}}, sandbox.MemorySetup{Made: true})
+	if raw, err := os.ReadFile(filepath.Join(home, "plain/ref.md")); err != nil || string(raw) != "not the seat's\n" {
+		t.Fatalf("the launch left %q behind the link (%v)", raw, err)
+	}
+	put(t, home, page, skill+"learned more\n")
+	take, err := r.TakeMemory(t.Context(), box, nil, nil)
+	if want := map[string]string{ref: executorkeep.FileDigest("the seat's\n")}; err != nil ||
+		!slices.Equal(keysOf(changesByPath(take)), []string{page}) || !maps.Equal(take.Beside, want) {
+		t.Errorf("the take changes %v beside %v (%v), want %s beside %v", keysOf(changesByPath(take)), take.Beside, err,
+			page, want)
+	}
+}
+
 // QWEN CODE'S DREAM STATE TRAVELS WITH THE SEAT, ITS LOCKS AND CURSOR NEVER:
 // each project's meta.json (its capacity dream's batch too) and
 // dream-baseline.json and the home's user-memory-meta.json, so a launch restores
