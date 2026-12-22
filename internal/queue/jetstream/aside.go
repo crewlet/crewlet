@@ -35,7 +35,7 @@ func (a *attachment) beginDispatch() {
 	a.readmits = nil
 }
 
-// asideRoom is how many more deliveries a takes aside ([queue.MaxAside]).
+// asideRoom is how many more deliveries a takes aside now ([queue.AsideRoom]).
 func (a *attachment) asideRoom() int {
 	a.asideMu.Lock()
 	defer a.asideMu.Unlock()

@@ -67,6 +67,7 @@ func (e *Engine) tookOver(ctx context.Context, handle string, took tookWakes) {
 	// says it when it runs, and its receipt says it waits for that turn.
 	if len(triggers) > 0 && took.as != chatlet.TakenHandedBack {
 		e.settleWaiting(ctx, handle, triggers)
+		e.intakes.forget(handle, triggers)
 	}
 	if took.as != chatlet.TakenJoined && took.as != chatlet.TakenHandedBack || len(people) == 0 {
 		return

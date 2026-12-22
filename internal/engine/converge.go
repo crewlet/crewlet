@@ -79,6 +79,9 @@ func (e *Engine) followCompany(ctx context.Context, c *Company) []string {
 			e.readmitResumes(waitProvider)
 		}
 		e.readmitResumes(waitBudget)
+		// Mail waiting by the choice of a seat that no longer decides what it
+		// takes on (intake.go).
+		e.releaseIntakes(ctx)
 		// State keyed on a seat, model or server this company removed goes
 		// with it: seatpause.go, accessreview.go (so a reused handle starts
 		// with no review), boxuse.go, modelretry.go, mcprestart.go,

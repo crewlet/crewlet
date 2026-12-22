@@ -1181,6 +1181,9 @@ type Engine struct {
 	// waitsTold is what each wake waiting behind a busy seat was told of why
 	// it waits, so a person is told each reason once (waittold.go).
 	waitsTold waitsTold
+	// intakes is what waits by each seat's own choice of what it takes on
+	// (intakememo.go, ADR-0169).
+	intakes intakeMemo
 	// receipts is where a running turn's take of a message is recorded on
 	// its receipt (wakereceipt.go); nil records through this node's chat
 	// writer ([Engine.chatHalves]).
@@ -2606,6 +2609,12 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	if d.Beside == nil {
 		d.Beside = e.beside
 	}
+	if d.Intake == nil {
+		d.Intake = e.intake
+	}
+	if d.Started == nil {
+		d.Started = e.noteStarted
+	}
 	if d.Meet == nil {
 		d.Meet = e.dispatchMeet
 	}
@@ -2663,7 +2672,7 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 		d.DeadLettered = e.reportDeadLetter
 	}
 	if d.Gone == nil {
-		d.Gone = e.budgetDeliveryGone
+		d.Gone = e.deliveryGone
 	}
 	if d.Identify == nil {
 		// Live epoch at the moment of the panic: an apply can remove the seat

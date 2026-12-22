@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -534,6 +535,10 @@ type RoleSandbox struct {
 	// [RoleSandbox.ConcurrentRuns], which answers the default for unset.
 	MaxConcurrentRuns *int `yaml:"max_concurrent_runs,omitempty" json:"max_concurrent_runs,omitempty"`
 
+	// Concurrency is how the seat uses the room below that cap; read through
+	// [RoleSandbox.DecidesIntake].
+	Concurrency RunConcurrency `yaml:"concurrency,omitempty" json:"concurrency,omitempty"`
+
 	MCP RoleSandboxMCP `yaml:"mcp,omitempty" json:"mcp,omitzero"`
 
 	// Env is injected into this seat's executor run. External service
@@ -570,6 +575,30 @@ func (s *RoleSandbox) ConcurrentRuns() int {
 	}
 	return *s.MaxConcurrentRuns
 }
+
+// RunConcurrency is how a seat uses the room below its cap of runs
+// ([RoleSandbox.ConcurrentRuns]) for work related to none of them.
+type RunConcurrency string
+
+const (
+	// ConcurrencyFixed starts another run whenever there is room. Empty is it.
+	ConcurrencyFixed RunConcurrency = "fixed"
+	// ConcurrencyAuto has the seat decide, while one of its runs works,
+	// whether to take each new piece of work on now (internal/engine's intake,
+	// ADR-0169).
+	ConcurrencyAuto RunConcurrency = "auto"
+)
+
+// RunConcurrencies is the closed set.
+var RunConcurrencies = []RunConcurrency{ConcurrencyFixed, ConcurrencyAuto}
+
+// Valid reports whether c is one of [RunConcurrencies].
+func (c RunConcurrency) Valid() bool { return slices.Contains(RunConcurrencies, c) }
+
+// DecidesIntake reports whether the seat decides for itself what it takes on
+// while one of its runs works ([ConcurrencyAuto]). Nil-safe: a seat with no
+// sandbox block does not.
+func (s *RoleSandbox) DecidesIntake() bool { return s != nil && s.Concurrency == ConcurrencyAuto }
 
 // MaxTitleLen bounds a seat's [Role.Title], in characters. A title shares one
 // roster line with the name and handle in every lead's prompt; the longest a
