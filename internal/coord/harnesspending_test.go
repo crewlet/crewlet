@@ -164,6 +164,7 @@ func TestACaptureWhoseHeadSaysTooLittleIsNotFiled(t *testing.T) {
 		"no launch":           func(p *coord.HarnessPending) { p.Launch = "" },
 		"no body":             func(p *coord.HarnessPending) { p.Body = nil },
 		"fewer changes":       func(p *coord.HarnessPending) { p.Changes = 1 },
+		"changes below none":  func(p *coord.HarnessPending) { p.Databases, p.Changes = nil, -1 },
 		"no path":             func(p *coord.HarnessPending) { p.Databases[0].Path = "" },
 		"a line in a path":    func(p *coord.HarnessPending) { p.Databases[0].Path = "a\nb" },
 		"a path twice":        func(p *coord.HarnessPending) { p.Databases[1].Path = p.Databases[0].Path },

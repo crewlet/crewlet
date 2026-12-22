@@ -362,3 +362,151 @@ func TestAGitletNodesMigrationIsJudgedOnItsLanes(t *testing.T) {
 			"floor refused", hi, err)
 	}
 }
+
+// sealingBackend is the broker's bucket as a final pass seals it.
+type sealingBackend struct {
+	*memobj.Backend
+	seal func()
+}
+
+func (s sealingBackend) Seal(context.Context) error { s.seal(); return nil }
+
+// waitingDatabase stores a database in e's store and files the harness memory
+// of seat that names it, answering its key.
+func waitingDatabase(t *testing.T, e *Engine, fleet *coordmemory.Fleet, seat string) objstore.Key {
+	t.Helper()
+	o, err := e.objects.store.Put(t.Context(), strings.NewReader("what "+seat+" learned"), 1<<10, objstore.PutMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := fleet.CreateHarnessPending(t.Context(), coord.HarnessPending{
+		HarnessPendingHead: coord.HarnessPendingHead{
+			ID: coord.HarnessPendingID{Handle: seat, Harness: "codex", TakenAt: time.Now(), OpID: "op-1"},
+			V:  coord.HarnessPendingVersion, Turn: "turn-1", Launch: "launch-1", Changes: 1,
+			Databases: []coord.HarnessPendingDatabase{{Path: "memories.sqlite", Digest: strings.Repeat("a", 64),
+				Size: 17, Object: o.Key}}}, Body: []byte("sealed")})
+	if err != nil || !created {
+		t.Fatalf("file what %s learned = (%v, %v), want filed", seat, created, err)
+	}
+	return o.Key
+}
+
+// A DATABASE THAT WAITS MOVES WITH THE FLEET, one filed while the final pass
+// copied among them: no row names it yet, and the row that will is written
+// against the store the fleet moved to.
+//
+// Mutations, each red: leave what waits out of the pass; read it before the
+// bucket is sealed alone.
+func TestAFinalPassMovesTheDatabasesThatWait(t *testing.T) {
+	t.Parallel()
+	e, fleet, src, objects, srv := migrationNode(t, statelog.ModeMaintenance)
+	keys := []objstore.Key{waitingDatabase(t, e, fleet, "ada")}
+	e.backends.Objects = sealingBackend{Backend: memobj.New(), seal: func() {
+		keys = append(keys, waitingDatabase(t, e, fleet, "bo"))
+	}}
+	report := ObjectMigrationReport{From: "nats", To: objects.Identity(), Final: true}
+	final, err := e.migrateTo(t.Context(), true, objects, collect.References{src}, report)
+	if err != nil || !final.Moved || !final.Sealed || final.Pass.Waiting.Copied != 2 {
+		t.Fatalf("the final pass = %+v, %v; want the fleet moved and both waiting databases copied", final, err)
+	}
+	held := srv.Keys()
+	for _, key := range keys {
+		if !slices.ContainsFunc(held, func(name string) bool { return strings.HasSuffix(name, key.Name()) }) {
+			t.Errorf("the bucket holds %v, want the waiting database %s among them", held, key)
+		}
+	}
+}
+
+// AN UNREAD LIST OF WHAT WAITS MOVES NOTHING. Before the bucket is sealed the
+// fleet goes on as it was; behind the seal the refusal says that it is sealed
+// and what to do, since a node started on it stores nothing.
+//
+// Mutations, each red: take the failed listing as nothing waiting; leave the
+// sealed bucket out of the second refusal.
+func TestAFinalPassThatCannotReadWhatWaitsMovesNothing(t *testing.T) {
+	t.Parallel()
+	for _, sealed := range []bool{false, true} {
+		e, fleet, src, objects, _ := migrationNode(t, statelog.ModeMaintenance)
+		silence := func() { e.backends.Fleet = silentPending{coordinationStore: fleet} }
+		if !sealed {
+			silence()
+		}
+		e.backends.Objects = sealingBackend{Backend: memobj.New(), seal: silence}
+		report := ObjectMigrationReport{From: "nats", To: objects.Identity(), Final: true}
+		final, err := e.migrateTo(t.Context(), true, objects, collect.References{src}, report)
+		if !errors.Is(err, coord.ErrUnavailable) || final.Moved || final.Sealed != sealed {
+			t.Fatalf("with the list unread (behind the seal: %v) the final pass = %+v, %v; want it failed and "+
+				"nothing moved", sealed, final, err)
+		}
+		if strings.Contains(err.Error(), "run the final pass again") != sealed {
+			t.Errorf("with the bucket sealed %v the pass answered %q", sealed, err)
+		}
+		if got, _ := fleet.AgreeObjectBackend(t.Context(), "nats"); got != "nats" {
+			t.Fatalf("a failed final pass moved the fleet to %q", got)
+		}
+	}
+}
+
+// A FINAL PASS WAITS FOR EVERY PROCESS THAT MAY STILL FILE A DATABASE: one
+// running seats, which on a node without data holds no admission, and one that
+// stopped and still keeps what its runs left, whose taker lease outlives its
+// presence. A process that is up and holds no seat is a maintenance node's, its
+// taker lease included. One that began while the pass copied is refused behind
+// the seal, before the fleet moves.
+//
+// Mutations, each red: drop either lease from the question; count a present
+// process's taker lease; drop the question from the fence that seals.
+func TestAFinalPassWaitsForEveryProcessThatMayStillFile(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		resources []string
+		late      bool
+		refused   bool
+	}{
+		{name: "a node running seats", refused: true,
+			resources: []string{coord.NodeResource("leaf-a"), coord.SeatResource("ada")}},
+		{name: "a process that is stopping", refused: true, resources: []string{coord.TakerResource("leaf-a:1")}},
+		{name: "a node running seats that began while the pass copied", late: true, refused: true,
+			resources: []string{coord.NodeResource("leaf-a"), coord.SeatResource("ada")}},
+		{name: "a maintenance node", resources: []string{coord.NodeResource("leaf-a"), coord.TakerResource("leaf-a:1")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, fleet, src, objects, _ := migrationNode(t, statelog.ModeMaintenance)
+			begin := func() {
+				for _, resource := range tc.resources {
+					lease, _, err := e.backends.Coord.TryAcquire(t.Context(), resource,
+						coord.AcquireOptions{Owner: "leaf-a:1", TTL: time.Minute, Ungated: true})
+					if err != nil || lease == nil {
+						t.Fatalf("hold %s = (%v, %v), want it held", resource, lease, err)
+					}
+				}
+			}
+			if !tc.late {
+				begin()
+			}
+			e.backends.Objects = sealingBackend{Backend: memobj.New(), seal: func() {
+				if tc.late {
+					begin()
+				}
+			}}
+			report := ObjectMigrationReport{From: "nats", To: objects.Identity(), Final: true}
+			final, err := e.migrateTo(t.Context(), true, objects, collect.References{src}, report)
+			if !tc.refused {
+				if err != nil || !final.Moved {
+					t.Fatalf("the final pass = %+v, %v; want the fleet moved", final, err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrMigrationRefused) || !strings.Contains(err.Error(), `"leaf-a"`) ||
+				final.Moved || final.Sealed != tc.late {
+				t.Fatalf("the final pass = %+v, %v; want it refused naming leaf-a, sealed only where it began late",
+					final, err)
+			}
+			if got, _ := fleet.AgreeObjectBackend(t.Context(), "nats"); got != "nats" {
+				t.Fatalf("a refused final pass moved the fleet to %q", got)
+			}
+		})
+	}
+}

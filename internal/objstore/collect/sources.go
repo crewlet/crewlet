@@ -290,10 +290,11 @@ func (s *tableSource) walks(tables []objstore.ReferenceTable, pass objstore.Pass
 // collection calls it ONCE ([References.recordsRead]).
 //
 // KEPT FROM THE COLLECTOR AND NOTHING ELSE: never audited, carried by a
-// backup, counted against the storage limit or copied by a store move, since a
-// record is short-lived. ADR-0027's rule holds as for
-// a row: a record names only a key minted within [objstore.RecordWithin] of its
-// write, so no record can come to name a key the collector judges.
+// backup or counted against the storage limit, since a record is short-lived.
+// A store move lists what waiting harness memory names for itself
+// (internal/objstore/migrate). ADR-0027's rule holds as for a row: a record names
+// only a key minted within [objstore.RecordWithin] of its write, so no record can
+// come to name a key the collector judges.
 func Records(name string, named func(ctx context.Context) ([]objstore.Key, error)) Source {
 	return recordSource{name: name, named: named}
 }
