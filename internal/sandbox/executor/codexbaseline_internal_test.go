@@ -71,7 +71,7 @@ func TestCodexIsToldWhatChangedSinceItsBaseline(t *testing.T) {
 			t.Errorf("the run's end said %q", said)
 		}
 		tree = strings.TrimSpace(client.Run(t, memory, "rev-parse", "HEAD^{tree}"))
-		named, err := os.ReadFile(filepath.Join(paths.CodexHome(), codexBaselineFile(baselineMemory)))
+		named, err := os.ReadFile(filepath.Join(paths.CodexHome(), codexBaselineFile))
 		if err != nil || strings.TrimSpace(string(named)) != tree {
 			t.Fatalf("the run named the baseline %q (%v), want %s", named, err, tree)
 		}
@@ -104,7 +104,7 @@ func TestCodexIsToldWhatChangedSinceItsBaseline(t *testing.T) {
 			if !c.kept {
 				next := Paths{Home: t.TempDir()}
 				put(t, filepath.Dir(next.CodexRemembered()), filepath.Base(next.CodexRemembered()), "")
-				put(t, next.CodexHome(), codexBaselineFile(baselineMemory), tree+"\n")
+				put(t, next.CodexHome(), codexBaselineFile, tree+"\n")
 				for f, body := range files {
 					put(t, filepath.Join(next.CodexHome(), baselineMemory), f, body)
 				}
@@ -115,13 +115,13 @@ func TestCodexIsToldWhatChangedSinceItsBaseline(t *testing.T) {
 				put(t, memory, f, body)
 			}
 			if c.named != "" {
-				put(t, paths.CodexHome(), codexBaselineFile(baselineMemory), c.named+"\n")
+				put(t, paths.CodexHome(), codexBaselineFile, c.named+"\n")
 			}
 			for _, p := range []struct {
 				gone bool
 				path string
 			}{{c.without != "", filepath.Join(memory, c.without)},
-				{c.unnamed, filepath.Join(paths.CodexHome(), codexBaselineFile(baselineMemory))}} {
+				{c.unnamed, filepath.Join(paths.CodexHome(), codexBaselineFile)}} {
 				if p.gone {
 					if err := os.Remove(p.path); err != nil {
 						t.Fatal(err)
@@ -153,7 +153,7 @@ func TestCodexIsToldWhatChangedSinceItsBaseline(t *testing.T) {
 	t.Run("no memory restored", func(t *testing.T) {
 		t.Parallel()
 		paths, _ := ended(t)
-		named := filepath.Join(paths.CodexHome(), codexBaselineFile(baselineMemory))
+		named := filepath.Join(paths.CodexHome(), codexBaselineFile)
 		for _, p := range []string{paths.CodexRemembered(), named} {
 			if err := os.Remove(p); err != nil {
 				t.Fatal(err)

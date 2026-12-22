@@ -1,28 +1,25 @@
 package executor
 
-import (
-	"strings"
-
-	"github.com/crewlet/crewlet/internal/shellword"
-)
+import "github.com/crewlet/crewlet/internal/shellword"
 
 // codexMemoryDirs are the directories under Codex's home it keeps its memory
-// in, by the version of it a person chose; codexMemoryDir is the newest's, its
-// default.
+// in, by the format of it a person chose; codexMemoryDir is the newer one's,
+// which Codex itself chooses in a home that holds no older one, and the one a
+// seat's memory is carried in.
 var codexMemoryDirs = []string{"memories", codexMemoryDir}
 
 const codexMemoryDir = "memories_v2"
+
+// codexBaselineFile is the stored path of the file naming that directory's
+// baseline: the git tree Codex last consolidated, an id and no note's text.
+// BESIDE THE DIRECTORY, never in it, where Codex would take the file for a
+// memory of its own.
+const codexBaselineFile = "crewlet-" + codexMemoryDir + "-baseline"
 
 // codexMemoryStores are the databases Codex keeps the jobs of each in, beside its
 // own state. A NEW ONE IS ADDED AND NONE IS TAKEN OUT: a home keeps the file its
 // Codex used before, and every run there is marked for one missing here.
 var codexMemoryStores = []string{"memories_1.sqlite", codexMemoryDatabase}
-
-// codexBaselineFile is the stored path of the file naming the baseline of the
-// memory directory dir: the git tree Codex last consolidated, an id and no
-// note's text. BESIDE THE DIRECTORY, never in it, where Codex would take the
-// file for a memory of its own.
-func codexBaselineFile(dir string) string { return "crewlet-" + dir + "-baseline" }
 
 // codexBaselineGit is the shell's git over the memory directory $m, for a
 // repository of Codex's own form: none of the box's git settings apply, nor the
@@ -46,7 +43,7 @@ based() { [ -d "$m/.git" ] && [ ! -L "$m/.git" ] && [ "$(cat "$m/.git/codex-base
 // one left out or another run's. The version is written last, so Codex takes a
 // baseline cut short for none (git-utils/src/baseline.rs at rust-v0.171.0).
 func codexBaseline(paths Paths) string {
-	return codexEachMemory(paths, `want=$(head -c 64 "$at" 2> /dev/null | tr -cd 0-9a-f)
+	return codexInMemory(paths, `want=$(head -c 64 "$at" 2> /dev/null | tr -cd 0-9a-f)
 if [ -n "$want" ] && ! command -v git > /dev/null; then echo 'crewlet: the box has no git, so Codex is not told what changed in its memory since it last consolidated it' >&2; exit 0; fi
 if [ -n "$want" ]; then
 `+codexBaselineGit+`[ "$(based)" != "$want" ] || exit 0
@@ -59,23 +56,23 @@ g update-ref HEAD "$c" && echo 1 > "$m/.git/codex-baseline-version" || rm -rf "$
 `)
 }
 
-// codexBaselineKept is the part of finish that names each memory directory's
+// codexBaselineKept is the part of finish that names the memory directory's
 // baseline for the take, once nothing of Codex runs that could move it, and
 // names none where there is none.
 func codexBaselineKept(paths Paths) string {
-	return codexEachMemory(paths, `rm -f "$at"
+	return codexInMemory(paths, `rm -f "$at"
 command -v git > /dev/null || exit 0
 `+codexBaselineGit+`if t=$(based); then printf '%s\n' "$t" > "$at"; fi
 `)
 }
 
-// codexEachMemory runs script for each memory directory there is, m naming it
-// and at its baseline's file, in a shell of its own and saying nothing but its
+// codexInMemory runs script where the box holds the memory directory, m naming
+// it and at its baseline's file, in a shell of its own and saying nothing but its
 // own words, where the launch restored Codex's memory.
-func codexEachMemory(paths Paths, script string) string {
-	return `if [ -f ` + shellword.Quote(paths.CodexRemembered()) + ` ]; then for d in ` + strings.Join(codexMemoryDirs, " ") + `; do (
-m=` + shellword.Quote(paths.CodexHome()) + `/$d; at=` + shellword.Quote(paths.CodexHome()) + `/` + codexBaselineFile("$d") + `
+func codexInMemory(paths Paths, script string) string {
+	return `if [ -f ` + shellword.Quote(paths.CodexRemembered()) + ` ]; then (
+m=` + shellword.Quote(paths.CodexHome()+"/"+codexMemoryDir) + ` at=` + shellword.Quote(paths.CodexHome()+"/"+codexBaselineFile) + `
 [ -d "$m" ] && [ ! -L "$m" ] || { rm -f "$at"; exit 0; }
-` + script + `) || :; done; fi
+` + script + `) || :; fi
 `
 }

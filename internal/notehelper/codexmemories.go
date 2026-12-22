@@ -28,7 +28,7 @@ import (
 // memoriesConfig is what -config names: the app-server's socket and its log;
 // Codex's home, its memory's directories there, oldest first, and each one's
 // database; the file the run's script says each turn's start in, a line each in
-// Unix seconds; the file a wait writes what it knew nothing of into
+// Unix seconds; the file a wait writes what it saw for the collection into
 // ([memoriesSeen]); and the bounds, in seconds, on the whole wait, on a job
 // not yet claimed, and on a log that says nothing.
 type memoriesConfig struct {
@@ -171,9 +171,11 @@ func strangerStore(stores []string) (string, error) {
 	return "", nil
 }
 
-// memoriesSeen is what a wait found that this helper knows nothing of, for the
-// run's collection to name: a database, by its file's name, or a job's state.
+// memoriesSeen is what a wait found for the run's collection to name: work of the
+// run's on the older memory, and what this helper knows nothing of, a database, by
+// its file's name, or a job's state.
 type memoriesSeen struct {
+	Older bool   `json:"older,omitempty"`
 	Store string `json:"store,omitempty"`
 	State string `json:"state,omitempty"`
 }
@@ -267,7 +269,8 @@ func codexMemories(ctx context.Context, c memoriesConfig, thread string, once bo
 	var seen memoriesSeen
 	w.jobs = func(ctx context.Context) (map[memoryJob]jobState, error) {
 		jobs, err := readJobs(ctx, osFiles{}, stores, thread, first)
-		for _, state := range jobs {
+		for job, state := range jobs {
+			seen.Older = seen.Older || job.store == stores[0]
 			if state.status != memoryAtWork && !slices.Contains(memoryAtRest, state.status) {
 				seen.State = state.status
 			}
@@ -287,7 +290,7 @@ func codexMemories(ctx context.Context, c memoriesConfig, thread string, once bo
 		}
 	}
 	if said == memoriesDone {
-		seen = memoriesSeen{} // a state the job has left since
+		seen.State = "" // the job has left it since
 	}
 	raw, _ := json.Marshal(seen) // strings cannot fail to encode
 	if unsaid := os.WriteFile(c.Seen, raw, 0o600); unsaid != nil {

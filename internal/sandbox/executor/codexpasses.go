@@ -71,7 +71,7 @@ func (p Paths) CodexMemories() string { return p.WorkDir() + "/codex-memories.js
 // CodexMemoryTurns is where the script says when each turn began.
 func (p Paths) CodexMemoryTurns() string { return p.WorkDir() + "/codex-memory-turns" }
 
-// codexMemorySeen is where the wait says what it knew nothing of ([codexSeen]).
+// codexMemorySeen is where the wait says what it saw for the take ([codexSeen]).
 func (p Paths) codexMemorySeen() string { return p.WorkDir() + "/codex-memory-seen.json" }
 
 // codexMemoriesConfig writes [Paths.CodexMemories], nothing without a wait.

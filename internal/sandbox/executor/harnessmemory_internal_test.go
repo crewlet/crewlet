@@ -231,11 +231,11 @@ func memoryScopePaths(paths Paths) []string {
 // EVERY MEMORY PIN IS WHERE ITS LAYER SAYS: each switch a row of
 // [harnessMemory] pins is in what its runner's launch writes at that layer,
 // at the row's value: Qwen Code's system-tier settings and its defaults file,
-// Codex's `-c` command line, Copilot's and Grok's command lines, Grok's settings
-// file and Hermes's managed overlay. A row's word for its layer is thus the
-// launch's, not a claim beside it.
+// Codex's defaults, Copilot's and Grok's command lines, Grok's settings file and
+// Hermes's managed overlay. A row's word for its layer is thus the launch's, not a
+// claim beside it.
 //
-// Mutations, each red: drop `features.memories=false` from codexPosture,
+// Mutations, each red: drop features.memories from codexDefaults,
 // `--enable-memory` from copilotScript, `--memory-flush` from grokScript,
 // memory_v2.enabled from grokConfig or enableManagedAutoMemory from
 // qwenSettings; write Qwen Code's enableAutoSkill false; pin a switch at a layer
@@ -247,7 +247,7 @@ func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 	written := map[string]map[memoryLayer]map[string]string{
 		QwenCodeName: {layerSettingsFile: flatSettings(t, qwenSettings(req, paths, false, true)),
 			layerDefaults: flatSettings(t, qwenDefaults())},
-		CodexName:   {layerCLIFlag: codexOverrides(codexServerFlags(t, req, paths))},
+		CodexName:   {layerDefaults: flatSettings(t, codexDefaults(true))},
 		CopilotName: {layerCLIFlag: copilotFlags(t, copilotScript(req, Session{ID: "s"}, paths, "", sandbox.JobStopGrace))},
 		HermesName:  {layerManaged: flatSettings(t, hermesOverlayOf(t))},
 		GrokName: {layerCLIFlag: grokFlags(t, grokScript(req, Session{ID: "s"}, paths, sandbox.JobStopGrace)),
@@ -301,34 +301,6 @@ func flatSettings(t *testing.T, v any) map[string]string {
 		}
 	}
 	walk("", tree)
-	return out
-}
-
-// codexServerFlags is the flags a Codex run's script starts its server with
-// where the launch has it pin the memory feature by its old name.
-func codexServerFlags(t *testing.T, req sandbox.RunRequest, paths Paths) []string {
-	t.Helper()
-	for line := range strings.Lines(codexScript(req, Session{ID: "s"}, paths, codexRunTimes())) {
-		if _, flags, ok := strings.Cut(line, "codex app-server --listen "); ok {
-			flags = strings.Replace(flags, `${mt:+-c "$mt"}`, "-c "+codexMemoryToolOff, 1)
-			return strings.Fields(flags)
-		}
-	}
-	t.Fatal("a Codex run's script starts no server")
-	return nil
-}
-
-// codexOverrides is each `-c` key of a Codex command line and its value,
-// unquoted.
-func codexOverrides(argv []string) map[string]string {
-	out := map[string]string{}
-	for i := 0; i+1 < len(argv); i++ {
-		if argv[i] != "-c" {
-			continue
-		}
-		k, v, _ := strings.Cut(strings.Trim(argv[i+1], "'"), "=")
-		out[k] = strings.Trim(v, `"`)
-	}
 	return out
 }
 

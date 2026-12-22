@@ -16,7 +16,7 @@
   - `internal/sandbox/executor.TestAQwenSeatTurnsItsOwnMemoryOnAndOff`
   - `internal/sandbox/executor.TestAQwenSeatsOptionalMemoryIsItsOwnOnlyOutsideARepository`
   - `internal/sandbox/executor.TestABoxsHermesMemorySettingsStand`
-  - `internal/sandbox/executor.TestACheckoutsCodexConfigDoesNotMoveWhatALaunchPins`
+  - `internal/sandbox/executor.TestACodexRunsMemoryIsSwitchedAsAPersonsSessionIs`
   - `internal/sandbox/executor.TestNothingAgyLoadsAgentsOrPluginsFromIsCarried`
   - `internal/sandbox/executor.TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure`
   - `internal/sandbox/executor.TestACopilotEntryOnItsOwnProviderIsToldOfNoMemory`

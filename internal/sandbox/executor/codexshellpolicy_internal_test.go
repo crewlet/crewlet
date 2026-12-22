@@ -3,6 +3,7 @@ package executor
 import (
 	"encoding/json"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -382,5 +383,84 @@ func TestAPersonsAnalyticsSettingHolds(t *testing.T) {
 	}
 	if argv := strings.Join(codexPosture(sandbox.RunRequest{}), " "); strings.Contains(argv, codexAnalyticsKey) {
 		t.Errorf("the command line, above the home, sets analytics: %s", argv)
+	}
+}
+
+// CREWLET TURNS CODEX'S MEMORY ON WHERE NOBODY ANSWERS, and a person's own
+// answer holds, the home's or a layer's below it, by the feature's name or its
+// old one; which format it is kept in is said nowhere, Codex's own choice. Where
+// a layer could not be read, it may answer, so nothing is turned on.
+//
+// Mutations, each red: write over the home's; look at no layer below; turn it on
+// where the layers were not read; choose the format.
+func TestAPersonsMemorySettingHolds(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		below, home string
+		off         bool
+		want        string
+	}{
+		"nobody says":           {want: "[features] memories = true"},
+		"the home turns it off": {home: "[features]\nmemories = false\n", want: "[features] memories = false"},
+		"the home, by its old name": {home: "[features]\nmemory_tool = false\n",
+			want: "[features] memories = true memory_tool = false"},
+		"the home says the rest": {home: "[features]\nother = true\n", want: "[features] memories = true other = true"},
+		"the home chooses the format": {home: "[memories]\nversion = \"v1\"\n",
+			want: "[features] memories = true [memories] version = \"v1\""},
+		"the machine says":          {below: "[features]\nmemories = false\n", want: ""},
+		"a layer nobody could read": {off: true, want: ""},
+	} {
+		layers := codexConfigAnswer(codexAnswerOf(t, []string{tc.below}, tc.home, nil)).layers()
+		layers.remembers = !tc.off
+		config, err := codexConfigOver(tc.home, codexConfigTOML(nil, ""), layers, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var loaded struct {
+			Features map[string]any `toml:"features,omitempty"`
+			Memories map[string]any `toml:"memories,omitempty"`
+		}
+		if _, err = toml.Decode(config, &loaded); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var b strings.Builder
+		if err = toml.NewEncoder(&b).Encode(loaded); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(strings.Fields(b.String()), " "); got != tc.want {
+			t.Errorf("%s: the run's copy says %q of the memory, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// ONLY A MEMORY A TAKE CAN READ IS TURNED ON: not in a home whose ~/.codex
+// really lies outside the box's, which may be a person's own and another run's,
+// nor where a layer that may answer could not be read.
+//
+// Mutations, each red: ask neither; turn it on where the home cannot be told.
+func TestCodexsMemoryIsTurnedOnOnlyWhereItIsTheSeats(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ read, linked, want bool }{
+		"the box's own home": {read: true, want: true},
+		"a layer unread":     {},
+		"a home linked away": {read: true, linked: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, box, _ := memoryBox(t)
+			paths := PathsFor(box)
+			if tc.linked {
+				if err := os.RemoveAll(paths.CodexHome()); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(t.TempDir(), paths.CodexHome()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := codexRemembers(t.Context(), box, paths, codexLayers{read: tc.read})
+			if err != nil || got != tc.want {
+				t.Errorf("the memory is turned on: %t (%v), want %t", got, err, tc.want)
+			}
+		})
 	}
 }

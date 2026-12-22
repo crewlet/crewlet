@@ -24,6 +24,8 @@ var unexportedPaths = map[string]func(Paths) string{
 	"codexRememberedControl": Paths.codexRememberedControl,
 	"codexRememberIDs":       Paths.codexRememberIDs,
 	"codexMemorySeen":        Paths.codexMemorySeen,
+	"codexLearnIDs":          Paths.codexLearnIDs,
+	"codexLearnedAnswer":     Paths.codexLearnedAnswer,
 	"claudeMemoryLooks":      Paths.claudeMemoryLooks,
 	"grokMemoryDir":          Paths.grokMemoryDir,
 	"memoryLaunchRecord":     Paths.memoryLaunchRecord,

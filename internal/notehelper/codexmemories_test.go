@@ -284,7 +284,8 @@ func TestCodexSaysWhereItsMemoriesJobsAre(t *testing.T) {
 //
 // Mutations, each red: ask of no thread, or of it alone; take a Codex that says
 // nothing for one that keeps none; take a store that is not there for no work; pass
-// over a database or a state it does not know, or name a known one or none.
+// over a database or a state it does not know, or name a known one or none; say work
+// on the older memory where the newer alone has some, or never.
 func TestAWaitForCodexsMemorySaysOneWord(t *testing.T) {
 	t.Parallel()
 	const older, newer = "memories_1.sqlite", "memories_v2_1.sqlite"
@@ -319,6 +320,8 @@ func TestAWaitForCodexsMemorySaysOneWord(t *testing.T) {
 		}},
 		"an older one beside, both known": {stores: map[string]string{older: "run", newer: "run"}, features: all(true),
 			turns: "2000\n", says: "done\n"},
+		"at work on the older": {stores: map[string]string{older: "run"}, features: all(true), says: "cut\n",
+			seen: memoriesSeen{Older: true}},
 		"over, a stranger beside": {stores: map[string]string{newer: "run"}, features: all(true), turns: "2000\n",
 			beside: "memories_v2_2.sqlite", says: "unsure\n", seen: memoriesSeen{Store: "memories_v2_2.sqlite"}},
 		"a stranger alone": {features: all(true), beside: "memories_2.sqlite", says: "unsure\n",
