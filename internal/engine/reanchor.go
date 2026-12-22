@@ -145,11 +145,10 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (statelog.Re
 	s.forgetSkip()
 	s.publishPositions(ctx)
 	s.nudgeSnapshot()
-	// A reanchor of the usage log owes every day again: a restored copy is
-	// followed from its end, so what data nodes published after the restore is
-	// in a tail never applied. Other nodes republish on the row above; this
-	// node's publisher is woken by the relaunched applier's first drain
-	// ([stateLog.onDrained], internal/usage's republish.go).
+	// A reanchor of the usage log owes every day again: a day this node published
+	// into what the log lost may be in no peer's rows. Other nodes republish on
+	// the row above; this node's publisher is woken by the relaunched applier's
+	// first drain ([stateLog.onDrained], internal/usage's republish.go).
 	// No log line here: [statelog.Reanchor] writes `statelog_reanchored`, and a
 	// second one would make one transition read as two.
 	return plan, nil
@@ -251,8 +250,7 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 	// verification runs. Unreadable refuses, as the stream does. A rebuilt
 	// stream differs at every sequence too, but [statelog.ReanchorInputs.Case]
 	// decides that case by the instant first.
-	_, in.Diverged, err = statelog.CheckpointDiverged(ctx, running.log, checkpoint.At,
-		checkpoint.StoredAt)
+	_, in.Diverged, err = statelog.CheckpointDiverged(ctx, running.log, checkpoint)
 	if err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether %s still "+
 			"holds the record at this node's checkpoint couldn't be read, and it "+
@@ -268,6 +266,15 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 	if !in.ClaimsIdentity {
 		// NO FLEET GUARD APPLIES, and no generation is anybody's but this
 		// node's own: every node re-anchors its own copy of such a log.
+		if which, _, _ := in.Case(); which != statelog.ReanchorRestored {
+			return in, nil
+		}
+		in.Start, err = statelog.StartAfter(ctx, running.log, checkpoint.At.Seq, checkpoint.NewestAt)
+		if err != nil {
+			return statelog.ReanchorInputs{}, reanchorUnread(err, "the first record of %s "+
+				"written after the restore couldn't be read, and this node's rows go on "+
+				"from there. Check the broker and re-run", stream)
+		}
 		return in, nil
 	}
 	domain := running.domain.Name()

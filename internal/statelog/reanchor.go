@@ -116,9 +116,15 @@ type ReanchorInputs struct {
 	// decide the case ([ReanchorCase]) and its checkpoint, and read
 	// separately they can straddle a rebuild. A recreated stream's
 	// checkpoint is one below FirstSeq (zero on a fresh stream); a restored
-	// one's is LastSeq.
+	// one's is LastSeq, or one below Start.
 	FirstSeq uint64
 	LastSeq  uint64
+
+	// Start is, for the RESTORED case of a domain that claims no identity, the
+	// first sequence these rows have to read ([StartAfter]): every node goes on
+	// from its own rows there, so what the others wrote after the restore is
+	// read, not followed from past its end. Zero for every other case.
+	Start uint64
 
 	// Diverged reports that the log holds, at this node's checkpoint,
 	// another record than the one the checkpoint names ([ErrLogDiverged],
@@ -135,10 +141,8 @@ type ReanchorInputs struct {
 	//
 	// Nil for every other case: a recreated log is followed from its first
 	// record and an abandoned one from these rows' checkpoint, so each
-	// applies everything past its start. Nil for a domain claiming no
-	// identity (the vectors, the usage days): each node re-anchors its own
-	// copy, and the vectors' skipped re-embeddings describe sources these
-	// rows already keep.
+	// applies everything past its start, as does a restored log of a domain
+	// claiming no identity (Start).
 	Unheld *TailRecord
 
 	// Opened is the sequence of THIS node's own record opening the
@@ -302,7 +306,8 @@ const (
 	// from an older copy: it ends below their checkpoint, or was written
 	// past it and holds another record there ([ReanchorInputs.Diverged]).
 	// Its records are a PREFIX of the rows' history, so the checkpoint goes
-	// at the log's END: replayed into a higher generation they outrank
+	// at the log's END, or where each node follows its own rows, one below the
+	// first record written since ([ReanchorInputs.Start]): replayed into a higher generation they outrank
 	// every row's version and roll every object back to the copy. What
 	// copy-age nodes wrote to the restored log sits below the end, so a
 	// reanchor over any these rows lack runs only on the operator's word
@@ -375,6 +380,9 @@ func (in ReanchorInputs) Case() (ReanchorCase, uint64, error) {
 		// so the resumed applier applies it first, as [Reanchor] places it.
 		if in.Opened > 0 {
 			return ReanchorRestored, in.Opened - 1, nil
+		}
+		if in.Start > 0 {
+			return ReanchorRestored, min(in.Start-1, in.LastSeq), nil
 		}
 		return ReanchorRestored, in.LastSeq, nil
 	}
@@ -798,6 +806,11 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 	if err != nil {
 		return ReanchorPlan{}, err
 	}
+	if plan.Case == ReanchorRestored && !in.ClaimsIdentity && in.Start == 0 {
+		return ReanchorPlan{}, fmt.Errorf("statelog: a reanchor of %s was handed no first "+
+			"record to follow the restored log from, and its end would skip what was "+
+			"written since", d.Domain.Name())
+	}
 	gen := plan.Generation
 	if d.Evicted != nil {
 		// FENCE 0's QUESTION, since the record below is an append: every
@@ -940,7 +953,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 		"stream", in.Stream, "stream_created_at", in.StreamCreatedAt,
 		"cursor", plan.Cursor, "prev_last_seq_seen", in.Highest,
 		"discarded", discardedSeq(plan),
-		"detail", reanchoredDetail(plan.Case))
+		"detail", reanchoredDetail(plan.Case, in.ClaimsIdentity))
 	return plan, nil
 }
 
@@ -955,10 +968,15 @@ func discardedSeq(plan ReanchorPlan) uint64 {
 
 // reanchoredDetail is the completion line's account of what the transition
 // kept and what it could not, which differs by case.
-func reanchoredDetail(c ReanchorCase) string {
+func reanchoredDetail(c ReanchorCase, claimsIdentity bool) string {
 	const common = "; its applier resumes without a restart, every position " +
 		"below this generation is comparable and safely stale, and no other " +
 		"domain's checkpoint moved"
+	if c == ReanchorRestored && !claimsIdentity {
+		return "the log was restored from an older copy: this domain follows it from " +
+			"the first record written since, and replays none that the rows already " +
+			"hold" + common
+	}
 	if c == ReanchorRestored {
 		return "the log was restored from an older copy: the rows already hold " +
 			"every record it kept, so this domain follows it from its end and " +

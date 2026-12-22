@@ -895,3 +895,64 @@ func TestATruncationReadingIsJudgedAgainstTheRowsItWasAbout(t *testing.T) {
 		t.Fatalf("after a join into another generation the truncation still refuses: %v", err)
 	}
 }
+
+// A CHECKPOINT WHOSE RECORD IS GONE IS JUDGED BY THE NEWEST INSTANT CONSUMED. A log that
+// keeps one record a subject replaces it in the ordinary course, which says nothing; a
+// record below it newer than any these rows consumed was written after a restore.
+//
+// Mutations: a record that is gone settles it, and a restored log goes on being applied
+// from above what was written since; the checkpoint's own instant in place of the newest,
+// and a change of leader stops a healthy node; any answer of the search counts as newer.
+func TestACheckpointWhoseRecordIsGoneIsJudgedByTheNewestInstantConsumed(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		// third is the instant of the record before the checkpoint's.
+		third    time.Time
+		since    func(f *probeFetch)
+		diverged bool
+	}{
+		"the log goes on": {third: probeStoredAt(3), since: func(*probeFetch) {}},
+		"another leader stamped the record before it later": {
+			third: probeStoredAt(4).Add(500 * time.Millisecond), since: func(*probeFetch) {}},
+		"the log was restored and written since": {
+			third: probeStoredAt(3), since: func(f *probeFetch) { f.rewrite(3, otherHistory) }, diverged: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newApplyHarness(t, probeDomain{})
+			for seq := uint64(1); seq <= 4; seq++ {
+				at := probeStoredAt(seq)
+				if seq == 3 {
+					at = tc.third
+				}
+				h.fetch.offerStored(seq, at, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1))
+			}
+			if err := h.run(4); err != nil {
+				t.Fatalf("run through 4: %v", err)
+			}
+			newest := probeStoredAt(4)
+			if tc.third.After(newest) {
+				newest = tc.third
+			}
+			cp, _, err := statelog.CheckpointOf(t.Context(), h.estate, probeStream)
+			if err != nil || !cp.StoredAt.Equal(probeStoredAt(4)) || !cp.NewestAt.Equal(newest) {
+				t.Fatalf("the checkpoint is %+v, %v, want the record stored at %s and the newest at %s",
+					cp, err, probeStoredAt(4), newest)
+			}
+			h.fetch.replacedAtFive(4)
+			tc.since(h.fetch)
+			established, err := h.runner.VerifyCheckpoint(t.Context())
+			if err != nil || errors.Is(established, statelog.ErrLogDiverged) != tc.diverged {
+				t.Errorf("VerifyCheckpoint = %v, %v, want diverged: %v", established, err, tc.diverged)
+			}
+		})
+	}
+}
+
+// replacedAtFive drops the record at seq for a later one of its subject, at 5.
+func (f *probeFetch) replacedAtFive(seq uint64) {
+	f.rewrite(5, probeStoredAt(5))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.log, seq)
+}

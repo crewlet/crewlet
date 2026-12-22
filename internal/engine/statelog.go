@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -1034,7 +1035,7 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 		Node: s.db,
 		// The whole checkpoint and the record it names: what this node
 		// publishes and verifies before its loop has loaded the row.
-		Checkpoint: at, CheckpointStoredAt: checkpoint.StoredAt,
+		Checkpoint: at, CheckpointStoredAt: checkpoint.StoredAt, NewestStoredAt: checkpoint.NewestAt,
 		// The same stream read by position: how the applier establishes
 		// that the log still holds the record it consumed at its checkpoint.
 		Log:             appendTo,
@@ -1662,8 +1663,8 @@ func (s *stateLog) logDiverged(ctx context.Context, domain string, established e
 		"error", established.Error(),
 		"detail", "the log's record at this node's checkpoint is not the one it "+
 			"consumed there: the broker was restored from a copy older than these "+
-			"rows and another record has since been written at their checkpoint's "+
-			"sequence, so the log continues a history they are not. This node "+
+			"rows and has been written since at their checkpoint's sequence or below "+
+			"it, so the log continues a history they are not. This node "+
 			"applies nothing past its checkpoint, remembers the finding across a "+
 			"restart, "+
 			"refuses every read and every write of the domain naming "+
@@ -2052,7 +2053,10 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 		Need: func(context.Context) (statelog.OfferRequest, error) {
 			return want, nil
 		},
-		StillUsable: func(ctx context.Context, m statelog.Manifest) error {
+		Weigh: func(ctx context.Context, m statelog.Manifest) (map[string]statelog.Placement, error) {
+			return s.weighOffer(ctx, logs, m)
+		},
+		StillUsable: func(ctx context.Context, m statelog.Manifest) (map[string]statelog.Placement, error) {
 			return s.stillUsable(ctx, logs, m)
 		},
 		Hold:  s.holdTail,
@@ -2665,8 +2669,8 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		// NO GENERATION ASKED FOR ON A LOG EACH NODE RE-ANCHORS FOR ITSELF: donor
 		// and joiner can stand at two of them over one stream, and one that had
 		// nothing to re-anchor would refuse for good the snapshot of one that had.
-		// The stream's instant and the log's two ends hold such an artefact
-		// instead ([stateLog.stillUsable]).
+		// The stream's instant and the record at the artefact's checkpoint place it
+		// instead ([stateLog.weighCopy]).
 		if domain.ClaimsIdentity() {
 			want.Generations[name] = generation
 		}
@@ -2730,64 +2734,125 @@ func passedByAReanchor(domain statelog.Domain, at statelog.Position, found bool,
 // stillUsable re-checks after the transfer that every position the artefact
 // carries is still above the floor: the hold is the mechanism and this the
 // belt, against a stale hold or a hand purge, and only before the install can
-// this node refuse. Floors and logs are read concurrently.
+// this node refuse. It answers where the rows follow a log each node re-anchors
+// for itself, where that is not their own checkpoint. A log or a floor that could
+// not be read refuses.
 func (s *stateLog) stillUsable(ctx context.Context, logs map[string]*jetstream.DomainLog,
-	m statelog.Manifest) error {
+	m statelog.Manifest) (map[string]statelog.Placement, error) {
+
+	places, refused, unread := s.weighCopy(ctx, logs, m)
+	return places, cmp.Or(refused, unread)
+}
+
+// weighOffer is the same question before the transfer
+// ([statelog.AdoptDeps.Weigh]): what could not be read refuses nothing yet.
+func (s *stateLog) weighOffer(ctx context.Context, logs map[string]*jetstream.DomainLog,
+	m statelog.Manifest) (map[string]statelog.Placement, error) {
+
+	places, refused, unread := s.weighCopy(ctx, logs, m)
+	if unread != nil && refused == nil {
+		log.WarnContext(ctx, "statelog_offer_unweighed",
+			"node", s.nodeID, "donor", m.NodeID, "error", unread.Error(),
+			"detail", "a log could not be read before the transfer, so whether this "+
+				"snapshot follows it is asked again once it has arrived")
+	}
+	return places, refused
+}
+
+// weighCopy holds an artefact's position on every log against that log, all at
+// once: where its rows follow it from when not their own checkpoint, the first
+// refusal, and the first thing that could not be read. The two errors are apart
+// because only the check after the transfer may refuse on the second.
+func (s *stateLog) weighCopy(ctx context.Context, logs map[string]*jetstream.DomainLog,
+	m statelog.Manifest) (places map[string]statelog.Placement, refused, unread error) {
 
 	domains := registeredDomains()
 	for _, domain := range domains {
 		if _, named := m.Domains[domain.Name()]; !named {
-			return fmt.Errorf("the artefact names no position for %s", domain.Name())
+			return nil, fmt.Errorf("the artefact names no position for %s", domain.Name()), nil
 		}
 	}
-	floors := make(chan publishedFloors, 1)
-	go func() { floors <- s.readFloors(ctx) }()
-	stats := make([]jetstream.LogStats, len(domains))
-	errs := make([]error, len(domains))
+	floors := sync.OnceValue(func() publishedFloors { return s.readFloors(ctx) })
+	found := make([]logWeighed, len(domains))
 	var wg sync.WaitGroup
 	for i, domain := range domains {
-		wg.Go(func() { stats[i], errs[i] = logs[domain.Name()].Stats(ctx) })
+		wg.Go(func() {
+			found[i] = weighOnLog(ctx, domain, logs[domain.Name()], m.Domains[domain.Name()], floors)
+		})
 	}
 	wg.Wait()
-	read := <-floors
+	places = map[string]statelog.Placement{}
 	for i, domain := range domains {
-		name := domain.Name()
-		at := m.Domains[name]
-		if errs[i] != nil {
-			return errs[i]
-		}
-		first := stats[i].FirstSeq
-		floor, err := read.floor(domain, at.Generation)
-		if err != nil {
-			return err
-		}
-		// The identity is re-checked too: a rebuild during the transfer
-		// leaves an artefact naming a history this stream lacks, which a
-		// generation cannot see (a rebuilt stream restarts at 0, from 1).
-		if statelog.IdentityOf(at.StreamCreatedAt, stats[i].CreatedAt, true) ==
-			statelog.StreamRecreated {
-
-			return fmt.Errorf("%s's artefact was taken against the stream "+
-				"created at %s and this node's stream was created at %s, so "+
-				"adopting it would install a history this log does not have",
-				name, at.StreamCreatedAt.UTC().Format(time.RFC3339Nano),
-				stats[i].CreatedAt.UTC().Format(time.RFC3339Nano))
-		}
-		// WHERE THE ASK NAMED NO GENERATION, an artefact from before a restore
-		// matches everything but the log's end, which it stands past.
-		if last := stats[i].LastSeq; !domain.ClaimsIdentity() && at.Seq > last {
-			return fmt.Errorf("%s's log ends at %d and the artefact is at %d, so it "+
-				"was taken before the log lost records and adopting it would install "+
-				"rows past its end", name, last, at.Seq)
-		}
-		// The floor is included here, unlike the behind test: a position
-		// the trim may delete will be gone by the time this node replays.
-		if usable := max(first, floor); !statelog.Replayable(at.Seq, usable) {
-			return fmt.Errorf("%s's log now starts at %d and the artefact is "+
-				"at %d, so adopting it would leave a hole", name, usable, at.Seq)
+		refused, unread = cmp.Or(refused, found[i].refused), cmp.Or(unread, found[i].unread)
+		if found[i].place != nil {
+			places[domain.Name()] = *found[i].place
 		}
 	}
-	return nil
+	return places, refused, unread
+}
+
+// logWeighed is one log's part of [stateLog.weighCopy].
+type logWeighed struct {
+	place           *statelog.Placement
+	refused, unread error
+}
+
+// weighOnLog holds an artefact's position on one log against it.
+func weighOnLog(ctx context.Context, domain statelog.Domain, l *jetstream.DomainLog,
+	at statelog.DomainPosition, floors func() publishedFloors) logWeighed {
+
+	name := domain.Name()
+	stats, err := l.Stats(ctx)
+	if err != nil {
+		return logWeighed{unread: err}
+	}
+	// The identity is re-checked too: a rebuild during the transfer
+	// leaves an artefact naming a history this stream lacks, which a
+	// generation cannot see (a rebuilt stream restarts at 0, from 1).
+	if statelog.IdentityOf(at.StreamCreatedAt, stats.CreatedAt, true) == statelog.StreamRecreated {
+		return logWeighed{refused: fmt.Errorf("%s's artefact was taken against the stream "+
+			"created at %s and this node's stream was created at %s, so "+
+			"adopting it would install a history this log does not have",
+			name, at.StreamCreatedAt.UTC().Format(time.RFC3339Nano),
+			stats.CreatedAt.UTC().Format(time.RFC3339Nano))}
+	}
+	var out logWeighed
+	from := at.Seq
+	if domain.ClaimsIdentity() {
+		diverged, readErr := statelog.CopyDiverged(ctx, l, at,
+			statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq})
+		switch {
+		case readErr != nil:
+			return logWeighed{unread: readErr}
+		case diverged:
+			return logWeighed{refused: fmt.Errorf("%s's log holds another record at %d than the "+
+				"artefact's rows applied there, so it was restored from an older copy since "+
+				"and adopting them would install a history it does not have", name, at.Seq)}
+		}
+	} else {
+		// ANOTHER HISTORY IS NO REFUSAL HERE: each node follows this log from its
+		// own rows, so a copy from before a restore is placed where they end.
+		out.place, err = statelog.PlaceCopy(ctx, l, at)
+		switch {
+		case errors.Is(err, statelog.ErrCopyUnusable):
+			return logWeighed{refused: fmt.Errorf("%s: %w", name, err)}
+		case err != nil:
+			return logWeighed{unread: fmt.Errorf("%s: %w", name, err)}
+		case out.place != nil:
+			from = out.place.At.Seq
+		}
+	}
+	floor, err := floors().floor(domain, at.Generation)
+	if err != nil {
+		return logWeighed{unread: err}
+	}
+	// The floor is included here, unlike the behind test: a position
+	// the trim may delete will be gone by the time this node replays.
+	if usable := max(stats.FirstSeq, floor); !statelog.Replayable(from, usable) {
+		return logWeighed{refused: fmt.Errorf("%s's log now starts at %d and the artefact is "+
+			"followed from %d, so adopting it would leave a hole", name, usable, from)}
+	}
+	return out
 }
 
 // holdTail pins the replay tail for the whole transfer and returns the release

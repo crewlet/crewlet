@@ -1131,7 +1131,7 @@ func TestAReanchorOfTheCodeLogIsGitletsOwn(t *testing.T) {
 // frame is signed and stamped as every record on this log is.
 func publishTurns(t *testing.T, running *runningLog, node, day string, turns int) statelog.Result {
 	t.Helper()
-	opID := fmt.Sprintf("usage-test-%d", turns)
+	opID := fmt.Sprintf("usage-test-%s-%s-%d", node, day, turns)
 	rec := usage.Record{
 		RecordEnvelope: usage.RecordEnvelope{OpID: opID, Writer: node,
 			Subject: usage.Subject{Kind: usage.KindSeat, Node: node, Day: day, Seat: "seat-1"}},
@@ -1225,8 +1225,8 @@ func TestAReanchorOfTheUsageLogLetsTodaysSpendMoveAgain(t *testing.T) {
 
 // A REANCHOR OF THE USAGE LOG ENDS BY PUBLISHING EVERY DAY AGAIN.
 //
-// A restored usage log is followed from its end, so the re-anchoring node
-// misses what data nodes published since and a day unmoved after stays stale.
+// What a node published into the records a restored usage log lost is in its own
+// rows alone, and a day unmoved after stays stale on every other node.
 // Its reanchor is a rise in its generation, which every data node's publisher
 // answers by republishing every day its event log holds (internal/usage's
 // republish.go). The heartbeat hands the publisher each data node's generation

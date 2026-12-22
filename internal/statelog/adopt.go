@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -55,8 +57,19 @@ type AdoptDeps struct {
 	// live stream's generation and that stream's creation instant. The
 	// request rather than separate maps, because the terms grow. The adopter
 	// overwrites [OfferRequest.NodeID].
-	Need        func(ctx context.Context) (OfferRequest, error)
-	StillUsable func(ctx context.Context, m Manifest) error
+	Need func(ctx context.Context) (OfferRequest, error)
+
+	// Weigh holds every offer's positions against the logs before any transfer, all
+	// at once inside [WeighBudget]: per offer, why it is refused, and where its
+	// rows would follow the logs it does not follow from its own checkpoint. A log
+	// that could not be read refuses nothing here, since [AdoptDeps.StillUsable]
+	// asks again. Nil weighs none.
+	Weigh func(ctx context.Context, m Manifest) (map[string]Placement, error)
+
+	// StillUsable asks the same after the transfer, when only an answer will do: a
+	// log that could not be read refuses the artefact. What it answers is what the
+	// installed copy's checkpoints are placed at.
+	StillUsable func(ctx context.Context, m Manifest) (map[string]Placement, error)
 
 	// Hold pins the replay tail for the whole transfer and returns the release;
 	// the pin must RENEW ITSELF ([HoldTail] does), as the trim ignores a pin it
@@ -65,8 +78,8 @@ type AdoptDeps struct {
 	// installed; otherwise nothing in the fleet counts that tail yet (a boot
 	// has no presence or published position, a running node's row names the
 	// replaced checkpoint), so [Adoption] hands it on.
-	// at is the ARTEFACT'S OWN positions by domain, in the manifest's
-	// generation ([Offer.Usable] held it to the live stream's) and no other:
+	// at is the ARTEFACT'S OWN positions by domain, the lower one where
+	// [AdoptDeps.Weigh] placed it below, in the manifest's generation ([Offer.Usable] held it to the live stream's) and no other:
 	// the trim reads a hold at a lower generation as an unknown term and
 	// blocks the whole log, and a joiner's own checkpoint is such a generation
 	// (none for a node that never ran, the old one after a reanchor).
@@ -205,16 +218,16 @@ var ErrNoOffer = errors.New("statelog: no usable snapshot was offered")
 // NoOffer is [ErrNoOffer] with what the donors answered, for a caller that has to
 // tell a snapshot still on its way from one that is not coming.
 type NoOffer struct {
-	// Unready is every donor that answered with no artefact, or with one from a
-	// generation the log has left. Whether its next one is usable turns on
+	// Unready is every donor that answered with no artefact, or with one of a
+	// history a log has left. Whether its next one is usable turns on
 	// where its rows stand, which only the register says.
 	Unready []string
 
 	// Busy is whether a donor had a usable artefact and could not send it now.
 	Busy bool
 
-	// Unfit is whether a usable artefact was fetched and did not survive the
-	// transfer or its inspection.
+	// Unfit is whether an artefact its manifest allowed did not survive the logs
+	// it is held against, the transfer or its inspection.
 	Unfit bool
 
 	// refusals is each donor's own reason.
@@ -340,12 +353,16 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 	for _, donor := range declined {
 		none.refusals = append(none.refusals, fmt.Errorf("%s: it holds no snapshot", donor))
 	}
-	for _, offer := range offers {
-		if err := offer.Usable(req, a.deps.Domains, known); err != nil {
+	weighed := a.weigh(ctx, offers, req, known)
+	for i, offer := range offers {
+		if err := weighed[i].refusal; err != nil {
 			none.refusals = append(none.refusals, fmt.Errorf("%s: %w", offer.Manifest.NodeID, err))
-			if offer.before(req) {
+			// AN ARTEFACT OF A HISTORY THE LOG HAS LEFT, by its generation or by
+			// the record at its checkpoint: the donor's next may be of the log's.
+			if offer.before(req) || weighed[i].held {
 				none.Unready = append(none.Unready, offer.Donor)
 			}
+			none.Unfit = none.Unfit || weighed[i].held
 			// LOGGED as well as joined: the engine's no-offer branch
 			// does not say what it turned down. This step-2 refusal is
 			// what a rolling upgrade reaches (a donor running fewer
@@ -354,10 +371,10 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 			a.log.WarnContext(ctx, "statelog_adoption_refused",
 				"node", a.deps.NodeID, "donor", offer.Manifest.NodeID,
 				"error", err.Error(), "stage", "manifest",
-				"detail", "refused from the manifest alone, before any transfer")
+				"detail", "refused from the manifest and the logs, before any transfer")
 			continue
 		}
-		release, err := a.adopt(ctx, offer, began)
+		release, err := a.adopt(ctx, offer, weighed[i].places, began)
 		if release != nil {
 			// THE ARTEFACT IS THE LIVE DATABASE. Checked before the
 			// cancellation below: a caller that gave up after the rename
@@ -408,9 +425,11 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 // the pin on its tail, beside any failure; nil means nothing was installed and
 // the pin is released. A failure before the rename that is this node's own is
 // marked [ownFault], which is how [Adopter.Join] tells it from the offer's.
-func (a *Adopter) adopt(ctx context.Context, offer Offer, began time.Time) (keep func(), err error) {
+func (a *Adopter) adopt(ctx context.Context, offer Offer, places map[string]Placement,
+	began time.Time) (keep func(), err error) {
+
 	// 1. THE HOLD, BEFORE THE FETCH ([AdoptDeps.Hold]).
-	release, err := a.deps.Hold(ctx, offer.Manifest.Domains)
+	release, err := a.deps.Hold(ctx, heldFrom(offer.Manifest.Domains, places))
 	if err != nil {
 		return nil, ownFault(fmt.Errorf("statelog: pin the replay tail: %w", err))
 	}
@@ -495,21 +514,25 @@ func (a *Adopter) adopt(ctx context.Context, offer Offer, began time.Time) (keep
 	}
 	// This node's own store, before any install: a refusal here meets every
 	// offer, so the join ends rather than fetching the next.
-	if err := a.deps.Record(ctx, began, offer.Manifest.NodeID, offer.Manifest, AdoptionScrubbed); err != nil {
+	if err = a.deps.Record(ctx, began, offer.Manifest.NodeID, offer.Manifest, AdoptionScrubbed); err != nil {
 		return nil, ownFault(fmt.Errorf("statelog: record the adoption: %w", err))
 	}
 
 	// 7. RE-CHECK the floor: a belt behind the hold, since a fleet that
 	// trimmed past the artefact anyway must not be followed into a hole.
+	places = nil
 	if a.deps.StillUsable != nil {
-		if err := a.deps.StillUsable(ctx, offer.Manifest); err != nil {
+		if places, err = a.deps.StillUsable(ctx, offer.Manifest); err != nil {
 			return nil, fmt.Errorf("statelog: the artefact stopped being "+
 				"usable during the transfer: %w", err)
 		}
 	}
 
-	// 8. NAME THE COPY, after every check of the file and before the
-	// rename — see [stampEstateInstance] for why on both counts.
+	// 8. PLACE AND NAME THE COPY, after every check of the file and before the
+	// rename — see [placeCopy] and [stampEstateInstance] for why on both counts.
+	if err = placeCopy(ctx, part, a.deps.Domains, places, a.now()); err != nil {
+		return nil, err
+	}
 	instance, stampErr := stampEstateInstance(ctx, part, a.now())
 	if stampErr != nil {
 		return nil, stampErr
@@ -556,6 +579,14 @@ func (a *Adopter) adopt(ctx context.Context, offer Offer, began time.Time) (keep
 		"sha256", offer.Manifest.SHA256, "taken_at", offer.Manifest.TakenAt,
 		"bytes", offer.Manifest.Bytes, "domains", len(offer.Manifest.Domains),
 		"instance", instance)
+	for _, name := range slices.Sorted(maps.Keys(places)) {
+		a.log.WarnContext(ctx, "statelog_copy_placed",
+			"node", a.deps.NodeID, "domain", name, "donor", offer.Manifest.NodeID,
+			"copy_seq", offer.Manifest.Domains[name].Seq, "cursor", places[name].At.Seq,
+			"generation", places[name].At.Generation,
+			"detail", "the log was restored from an older copy after this snapshot was "+
+				"made, so its rows follow the log from the first record written since")
+	}
 	if recordErr != nil {
 		a.log.ErrorContext(ctx, "statelog_adoption_unrecorded",
 			"node", a.deps.NodeID, "donor", offer.Manifest.NodeID,
@@ -569,6 +600,55 @@ func (a *Adopter) adopt(ctx context.Context, offer Offer, began time.Time) (keep
 			phase, recordErr)
 	}
 	return release, nil
+}
+
+// WeighBudget is how long a join holds every offer against the logs before the first
+// transfer, whatever their number: forty-one seconds, one leader read at its worst
+// (the last ask of its thirty and that ask's answer). A log unanswered by then is
+// asked again after the transfer, so a slow broker costs a boot this and no offer.
+const WeighBudget = 41 * time.Second
+
+// weighing is what a join knows of one offer before any transfer: why it is refused,
+// whether it was the logs that refused it (held against them) rather than its
+// manifest, and where its rows would follow them.
+type weighing struct {
+	refusal error
+	held    bool
+	places  map[string]Placement
+}
+
+// weigh judges every offer: from its manifest, then, all at once, against the logs.
+func (a *Adopter) weigh(ctx context.Context, offers []Offer, req OfferRequest, known []string) []weighing {
+	out := make([]weighing, len(offers))
+	bounded, cancel := context.WithTimeout(ctx, WeighBudget)
+	defer cancel()
+	var wg sync.WaitGroup
+	for i, offer := range offers {
+		if err := offer.Usable(req, a.deps.Domains, known); err != nil {
+			out[i].refusal = err
+			continue
+		}
+		if a.deps.Weigh != nil {
+			wg.Go(func() {
+				out[i].places, out[i].refusal = a.deps.Weigh(bounded, offer.Manifest)
+				out[i].held = out[i].refusal != nil
+			})
+		}
+	}
+	wg.Wait()
+	return out
+}
+
+// heldFrom is what an adoption pins: the positions it will replay from, so below a
+// restored log's checkpoint where a copy is placed there.
+func heldFrom(at map[string]DomainPosition, places map[string]Placement) map[string]DomainPosition {
+	out := maps.Clone(at)
+	for name, place := range places {
+		pos := out[name]
+		pos.Seq = min(pos.Seq, place.At.Seq)
+		out[name] = pos
+	}
+	return out
 }
 
 // rollback undoes an install that stopped before its rename: discarding the
@@ -634,6 +714,22 @@ func (a *Adopter) verifyPositions(ctx context.Context, path string, m Manifest) 
 				"metadata claim the file does not keep is a corrupt snapshot",
 				name, want.StreamCreatedAt.UTC().Format(time.RFC3339Nano),
 				got.StreamCreatedAt.UTC().Format(time.RFC3339Nano))
+		}
+		// AND THE RECORD AT THE CHECKPOINT, which places the rows on the log
+		// ([PlaceCopy]). A donor on an earlier build names none.
+		if !want.CheckpointStoredAt.IsZero() && !SameRecord(got.StoredAt, want.CheckpointStoredAt) {
+			return fmt.Errorf("statelog: the artefact's manifest says %s's record at %d was "+
+				"stored at %s and the file says %s — a metadata claim the file does not "+
+				"keep is a corrupt snapshot", name, want.Seq,
+				want.CheckpointStoredAt.UTC().Format(time.RFC3339Nano),
+				got.StoredAt.UTC().Format(time.RFC3339Nano))
+		}
+		if !want.NewestStoredAt.IsZero() && !SameRecord(got.NewestAt, want.NewestStoredAt) {
+			return fmt.Errorf("statelog: the artefact's manifest says the newest record of %s its "+
+				"rows consumed was stored at %s and the file says %s — a metadata claim the file "+
+				"does not keep is a corrupt snapshot", name,
+				want.NewestStoredAt.UTC().Format(time.RFC3339Nano),
+				got.NewestAt.UTC().Format(time.RFC3339Nano))
 		}
 	}
 	return nil

@@ -1,0 +1,363 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/search"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/usage"
+	"github.com/crewlet/crewlet/internal/worklet"
+)
+
+// restoredOwnLogs is a fleet whose vectors' and usage logs came back from an older
+// copy, every other log untouched: the two each node follows from its own rows.
+type restoredOwnLogs struct {
+	// a holds the tail the copy missed, b was the copy's age and wrote the restored
+	// logs since, and c is a node with no rows yet. One broker directory.
+	a, b, c config.Bootstrap
+	cfg     *config.Company
+
+	// checkpoint is where a's rows stood on each log when it stopped, and since the
+	// first sequence b was given on it after the restore.
+	checkpoint, since map[string]uint64
+
+	// offered puts the snapshot a took of the tail on offer to a node that boots.
+	offered func(*Backends)
+}
+
+// stageRestoredOwnLogs stages it for real: a writes, the broker is copied, a writes the
+// tail, the two logs' own directories are brought back from the copy (not where
+// restored is false), and b writes them since, times over so that the logs end above
+// a's checkpoint where past is set. With replaced they do, and hold nothing at a's
+// checkpoint any more: a later record of the same subject took its place, as on any log
+// that keeps one record a subject. The tracker then loses its start, so a node with no
+// rows has to adopt.
+func stageRestoredOwnLogs(t *testing.T, restored, past, replaced bool) restoredOwnLogs {
+	t.Helper()
+	base := brokertest.TempDir(t)
+	// ONE KEYRING, as a fleet has: each node opens the records the others signed.
+	fleet := testBootstrap(t)
+	node := func(id string) config.Bootstrap {
+		b := fleet
+		b.Node.ID = id
+		b.Store.Path = filepath.Join(base, id, "crewlet.db")
+		return b
+	}
+	d := restoredOwnLogs{a: node("node-a"), b: node("node-b"), c: node("node-c"),
+		checkpoint: map[string]uint64{}, since: map[string]uint64{}}
+	brokertest.StoreIn(&d.a.Stream, filepath.Join(base, "stream"))
+	d.b.Stream, d.c.Stream = d.a.Stream, d.a.Stream
+	SeedStore(t, &d.a)
+	SeedStore(t, &d.c)
+	cfg, err := config.ParseCompany([]byte(nativeCleanupCompany))
+	if err != nil {
+		t.Fatalf("parse the company: %v", err)
+	}
+	d.cfg = cfg
+	own := []string{search.Domain{}.Name(), usage.Domain{}.Name()}
+	stop := func(e *Engine, back *Backends) {
+		e.Stop(context.Background())
+		back.Close(context.Background())
+	}
+
+	// WHAT THE COPY HOLDS.
+	e, back := bootNode(t, &d.a, cfg)
+	waitUntil(t, 20*time.Second, "node A to admit seats", hydrated(t, e))
+	putVector(t, e, "untouched", "copy", 1)
+	putVector(t, e, "both-sides", "copy", 1)
+	stop(e, back)
+	copyDir := filepath.Join(base, "copy")
+	copyStoppedBroker(t, copyDir, d.a.Stream.StoreDir)
+	if err := os.CopyFS(filepath.Dir(d.b.Store.Path), os.DirFS(filepath.Dir(d.a.Store.Path))); err != nil {
+		t.Fatalf("copy node A's store as node B's: %v", err)
+	}
+
+	// THE TAIL, and the snapshot A takes of it.
+	e, back = bootNode(t, &d.a, cfg)
+	waitUntil(t, 20*time.Second, "node A to admit seats again", hydrated(t, e))
+	putVector(t, e, "both-sides", "tail", 2)
+	const tail = 6
+	for i := range tail {
+		putVector(t, e, fmt.Sprintf("tail-%d", i), "tail", 1)
+	}
+	usageLog := e.core.Load().log.Domain(usage.Domain{}.Name())
+	for i := range tail {
+		publishTurns(t, usageLog, d.a.Node.ID, "2026-01-01", i+1)
+	}
+	// ITS LAST RECORD OF THE LOG IS ANOTHER NODE'S DAY, which that node replaces.
+	publishTurns(t, usageLog, "node-z", "2026-01-01", 1)
+	d.offered = snapshotOf(t, e, d.a.Node.ID)
+	stop(e, back)
+	// READ OFF THE STOPPED FILE: the node's own publisher writes until then.
+	for _, name := range own {
+		d.checkpoint[name] = stoppedCheckpoint(t, &d.a, streamNamed(t, name)).Seq
+	}
+
+	// THE RESTORE, into a directory of its own ([restoreBroker]).
+	from := d.a.Stream.StoreDir
+	now := filepath.Join(base, "now")
+	copyStoppedBroker(t, now, from)
+	if restored {
+		for _, name := range own {
+			bringBack(t, now, copyDir, streamNamed(t, name))
+		}
+	}
+	restoreBroker(t, now, &d.a, &d.b, &d.c)
+
+	// WRITTEN SINCE, by a node whose rows are the copy's age.
+	e, back = bootNode(t, &d.b, cfg)
+	b := e.core.Load().log
+	waitUntil(t, 20*time.Second, "node B to admit seats", hydrated(t, e))
+	d.since[own[0]] = putVector(t, e, "both-sides", "since", 3)
+	putVector(t, e, "since-only", "since", 1)
+	d.since[own[1]] = publishTurns(t, b.Domain(own[1]), d.b.Node.ID, "2026-01-01", 9).Position.Seq
+	if past {
+		for i := range 3 * tail {
+			putVector(t, e, fmt.Sprintf("since-%d", i), "since", 1)
+		}
+	}
+	if replaced {
+		for i, seq := 0, uint64(0); seq <= d.checkpoint[own[0]]; i++ {
+			seq = putVector(t, e, fmt.Sprintf("tail-%d", tail-1), fmt.Sprintf("again-%d", i), uint64(i+2))
+		}
+		for i, seq := 0, uint64(0); seq <= d.checkpoint[own[1]]; i++ {
+			seq = publishTurns(t, b.Domain(own[1]), "node-z", "2026-01-01", 10+i).Position.Seq
+		}
+		for _, name := range own {
+			if _, _, _, held, err := b.Domain(name).log.At(t.Context(), d.checkpoint[name]); err != nil || held {
+				t.Fatalf("%s still holds a record at node A's checkpoint %d (%v), %v, so nothing is staged",
+					name, d.checkpoint[name], held, err)
+			}
+		}
+	}
+	// THE TRACKER LOSES ITS START, which A's snapshot covers.
+	tracker := b.Domain(worklet.Domain{}.Name())
+	barrierOn(t, tracker)
+	if err := tracker.log.Purge(t.Context(), 2); err != nil {
+		t.Fatalf("purge the tracker's log: %v", err)
+	}
+	stop(e, back)
+	return d
+}
+
+// streamNamed is the stream of a registered domain.
+func streamNamed(t *testing.T, domain string) string {
+	t.Helper()
+	entry, found := registrationFor(domain)
+	if !found {
+		t.Fatalf("no domain is named %s", domain)
+	}
+	return entry.Domain.Stream().Name
+}
+
+// bringBack replaces one stream's directory in the broker store at to with the one in
+// the copy at from.
+func bringBack(t *testing.T, to, from, stream string) {
+	t.Helper()
+	brought := 0
+	err := filepath.WalkDir(from, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.IsDir() || entry.Name() != stream {
+			return err
+		}
+		rel, err := filepath.Rel(from, path)
+		if err != nil {
+			return err
+		}
+		brought++
+		if err := os.RemoveAll(filepath.Join(to, rel)); err != nil {
+			return err
+		}
+		if err := os.CopyFS(filepath.Join(to, rel), os.DirFS(path)); err != nil {
+			return err
+		}
+		return fs.SkipDir
+	})
+	if err != nil || brought != 1 {
+		t.Fatalf("bring %s back from the copy: %d directories, %v", stream, brought, err)
+	}
+}
+
+// stoppedCheckpoint is where a stopped node's rows stand on stream.
+func stoppedCheckpoint(t *testing.T, b *config.Bootstrap, stream string) statelog.Position {
+	t.Helper()
+	cursors, err := statelog.CursorsInFile(t.Context(), store.ReplicatedPath(b.Store.Path, b.Store.ReplicatedPath))
+	if err != nil {
+		t.Fatalf("read the stopped node's checkpoints: %v", err)
+	}
+	return cursors[stream].Position
+}
+
+// putVector publishes one page's vector as the embedding duty does, and answers its
+// sequence.
+func putVector(t *testing.T, e *Engine, page, text string, rev uint64) uint64 {
+	t.Helper()
+	const dim = 8
+	subject := search.Subject{Source: search.SourcePage, ID: page}
+	rec := search.VectorRecord{
+		RecordEnvelope: search.RecordEnvelope{
+			V: search.Domain{}.RecordVersion(), OpID: fmt.Sprintf("op-%s-%s", page, text),
+			Subject: subject, Op: search.OpEmbed, CreatedAt: time.Now().UTC(),
+			Writer: e.core.Load().nodeID,
+			Scope:  statelog.ScopeSet{Paths: []string{search.ScopePath("ENG", subject)}},
+		},
+		Container: "ENG", Model: "suite-embed", Dim: dim, SourceRev: rev, TextSHA: text,
+		Embedding: bytes.Repeat([]byte{0, 0, 128, 63}, dim),
+	}
+	body, err := rec.Encode()
+	if err != nil {
+		t.Fatalf("encode %s's vector: %v", page, err)
+	}
+	env, err := search.Domain{}.Envelope(body)
+	if err != nil {
+		t.Fatalf("read %s's envelope: %v", page, err)
+	}
+	res, err := e.core.Load().log.Domain(search.Domain{}.Name()).publisher.Publish(t.Context(), statelog.Request{
+		Subject: env.Subject, Scope: env.Scope, OpID: rec.OpID, Pattern: statelog.PatternAdditive,
+		Decide: func(_ *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
+			stamped := rec
+			stamped.Gen, stamped.Writer = stamp.Gen, stamp.Writer
+			payload, err := stamped.Encode()
+			return statelog.Decision{Payload: payload}, err
+		},
+	})
+	if err != nil || res.Outcome != statelog.OutcomeApplied {
+		t.Fatalf("publish %s's vector: %+v, %v", page, res, err)
+	}
+	return res.Position.Seq
+}
+
+// holdsSince waits for e to hold what was written since the restore beside its own rows
+// of what nobody touched, and says what it holds when it does not.
+func (d *restoredOwnLogs) holdsSince(t *testing.T, e *Engine) {
+	t.Helper()
+	text := func(page, want string) bool {
+		return countRows(t, e, `SELECT COUNT(*) FROM kb_vectors WHERE source_id = ? AND text_sha = ?`,
+			page, want) == 1
+	}
+	for page, want := range map[string]string{
+		"both-sides": "since", "since-only": "since", "untouched": "copy", "tail-0": "tail"} {
+		waitUntil(t, 10*time.Second, fmt.Sprintf("%s's vector to be the one of the %s", page, want),
+			func() bool { return text(page, want) })
+	}
+	waitUntil(t, 10*time.Second, "the day another node published since the restore", func() bool {
+		return countRows(t, e, `SELECT COUNT(*) FROM usage_turns WHERE day = '2026-01-01' AND node = ? AND turns = 9`,
+			d.b.Node.ID) == 1
+	})
+}
+
+// A NODE READS ITS OWN COPY OF A RESTORED LOG FROM THE FIRST RECORD WRITTEN SINCE, by
+// whichever way it comes to it: re-anchoring its rows, or adopting a snapshot taken
+// before the restore. Followed from the end, a page embedded since keeps no vector here
+// or the one the log lost, and a day another node published since stays missing.
+//
+// Mutations: the end in place of the first record since, in the reanchor and in the
+// copy, and both cases lose what was written since; the copy left at its own
+// checkpoint, and it stands past the end or skips what lies below it.
+func TestANodeReadsARestoredLogFromTheFirstRecordSince(t *testing.T) {
+	t.Parallel()
+	own := []string{search.Domain{}.Name(), usage.Domain{}.Name()}
+	for name, past := range map[string]bool{"the log ends below its rows": false, "the log was written past them": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := stageRestoredOwnLogs(t, true, past, false)
+
+			// ADOPTED, by a node that has no rows.
+			c, back := bootNodeWith(t, &d.c, d.cfg, d.offered)
+			for _, name := range own {
+				if at := c.core.Load().log.Domain(name).runner.Committed(); at.Generation != 1 {
+					t.Errorf("the copy's %s stands at %s, want the generation after its own", name, at)
+				}
+			}
+			d.holdsSince(t, c)
+			c.Stop(context.Background())
+			back.Close(context.Background())
+
+			// RE-ANCHORED, by the node whose rows hold the tail.
+			a, _ := bootNode(t, &d.a, d.cfg)
+			running := a.core.Load().log.Domain(own[0])
+			waitUntil(t, 10*time.Second, "node A to find its vectors on another history", func() bool {
+				a.core.Load().log.publishPositions(t.Context())
+				return running.runner.StreamIdentity() != nil
+			})
+			view, err := a.ReanchorStatus(t.Context(), running.spec.Name)
+			if err != nil || view.Case != statelog.ReanchorRestored || view.Cursor != d.since[own[0]]-1 {
+				t.Fatalf("ReanchorStatus = %+v, %v, want the restored case at %d, below the first record since",
+					view, err, d.since[own[0]]-1)
+			}
+			reanchorWhatItIsAheadOn(t, a)
+			d.holdsSince(t, a)
+		})
+	}
+}
+
+// A COPY OF A LOG NOBODY RESTORED IS FOLLOWED FROM ITS OWN CHECKPOINT, at its own
+// generation: what is above it is the tail the donor had not applied yet.
+//
+// Mutation: place every copy, and a fleet that lost nothing opens a generation on each
+// adoption, each of which publishes every usage day of the fleet once more.
+func TestACopyOfALogNobodyRestoredKeepsItsCheckpoint(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredOwnLogs(t, false, false, false)
+	c, _ := bootNodeWith(t, &d.c, d.cfg, d.offered)
+	d.holdsSince(t, c)
+	for _, name := range []string{search.Domain{}.Name(), usage.Domain{}.Name()} {
+		at := c.core.Load().log.Domain(name).runner.Committed()
+		if at.Generation != 0 || at.Seq < d.checkpoint[name] {
+			t.Errorf("the copy's %s stands at %s, want generation 0 from %d", name, at, d.checkpoint[name])
+		}
+	}
+}
+
+// A NODE THAT WAS AWAY WHILE A LOG WAS RESTORED FINDS IT RESTORED, also where the log was
+// written past its checkpoint since and keeps no record there to compare. Taken as its
+// own history it goes on from above, and what was written below since is read by nothing.
+// On a log nobody restored the same gap is ordinary compaction, and nothing happens.
+//
+// Mutations: the end alone decides, or a record that is gone settles it, and the
+// restored case goes unnoticed; any gap counts as a restore, and the other one opens a
+// generation on every restart.
+func TestANodeThatWasAwayFindsARestoredLogWithNothingAtItsCheckpoint(t *testing.T) {
+	t.Parallel()
+	own := []string{search.Domain{}.Name(), usage.Domain{}.Name()}
+	t.Run("restored", func(t *testing.T) {
+		t.Parallel()
+		d := stageRestoredOwnLogs(t, true, false, true)
+		a, _ := bootNode(t, &d.a, d.cfg)
+		for _, name := range own {
+			running := a.core.Load().log.Domain(name)
+			waitUntil(t, 10*time.Second, "node A to find "+name+" on another history", func() bool {
+				a.core.Load().log.publishPositions(t.Context())
+				return running.runner.StreamIdentity() != nil
+			})
+		}
+		reanchorWhatItIsAheadOn(t, a)
+		d.holdsSince(t, a)
+	})
+	t.Run("never restored", func(t *testing.T) {
+		t.Parallel()
+		d := stageRestoredOwnLogs(t, false, false, true)
+		a, _ := bootNode(t, &d.a, d.cfg)
+		d.holdsSince(t, a)
+		for _, name := range own {
+			running := a.core.Load().log.Domain(name)
+			if _, err := running.runner.VerifyCheckpoint(t.Context()); err != nil {
+				t.Fatalf("verify %s's checkpoint: %v", name, err)
+			}
+			if at := running.runner.Committed(); at.Generation != 0 || running.runner.StreamIdentity() != nil {
+				t.Errorf("%s stands at %s, identity %v, on a log nobody restored", name, at,
+					running.runner.StreamIdentity())
+			}
+		}
+	})
+}

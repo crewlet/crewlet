@@ -352,6 +352,19 @@ func (f *probeFetch) Bounds(context.Context) (uint64, uint64, error) {
 	return first, last, nil
 }
 
+// Since is the oldest record held that was stored at or after at.
+func (f *probeFetch) Since(_ context.Context, at time.Time) (uint64, time.Time, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var oldest uint64
+	for seq, m := range f.log {
+		if !m.StoredAt.Before(at) && (oldest == 0 || seq < oldest) {
+			oldest = seq
+		}
+	}
+	return oldest, f.log[oldest].StoredAt, oldest > 0, nil
+}
+
 // At is the record the log holds at seq.
 func (f *probeFetch) At(_ context.Context, seq uint64) (string, []byte, time.Time, bool, error) {
 	f.mu.Lock()
@@ -639,10 +652,10 @@ func (h *applyHarness) rebuildWith(domain statelog.Domain, created time.Time,
 		Node:               h.db,
 		DB:                 h.estate,
 		Checkpoint:         checkpoint.At,
-		CheckpointStoredAt: checkpoint.StoredAt,
-		StreamCreatedAt:    created,
-		Epoch:              h.epoch,
-		Metrics:            recorder,
+		CheckpointStoredAt: checkpoint.StoredAt, NewestStoredAt: checkpoint.NewestAt,
+		StreamCreatedAt: created,
+		Epoch:           h.epoch,
+		Metrics:         recorder,
 	})
 	if err != nil {
 		h.t.Fatalf("NewRunner: %v", err)
