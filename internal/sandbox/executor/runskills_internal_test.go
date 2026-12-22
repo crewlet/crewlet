@@ -68,7 +68,7 @@ func TestASkillIsJudgedByEveryRunThatUsesIt(t *testing.T) {
 	}
 	give := func() {
 		t.Helper()
-		if err := execOK(t.Context(), boxes[1], releaseRunSkills(paths[1].MuseSkills(), paths[1].MuseSkillHeld, paths[1].Box),
+		if err := execOK(t.Context(), boxes[1], releaseRunSkills(paths[1].MuseSkills(), paths[1].MuseSkillHeld, paths[1]),
 			"giving up"); err != nil {
 			t.Fatal(err)
 		}
@@ -296,7 +296,7 @@ func TestAPersonsSkillThatCouldNotGoBackStaysHeld(t *testing.T) {
 			}
 			release := func() {
 				t.Helper()
-				if err := execOK(t.Context(), boxes[1], releaseRunSkills(p.MuseSkills(), p.MuseSkillHeld, p.Box), "giving up"); err != nil {
+				if err := execOK(t.Context(), boxes[1], releaseRunSkills(p.MuseSkills(), p.MuseSkillHeld, p), "giving up"); err != nil {
 					t.Fatal(err)
 				}
 			}

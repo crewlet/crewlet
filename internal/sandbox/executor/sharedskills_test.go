@@ -26,7 +26,11 @@ type skillSharer struct {
 // skillSharers is each harness whose runs' skills go into the home's own.
 func skillSharers() []skillSharer {
 	of := map[string]func(executor.Paths) string{"grok": executor.Paths.GrokSkills, "muse": executor.Paths.MuseSkills}
-	sharers := []skillSharer{{"codex", waitingCodexBox, executor.Paths.CodexSkills}}
+	sharers := []skillSharer{{"codex", waitingCodexBox, executor.Paths.CodexSkills},
+		{"hermes", func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
+			return standInBox(t, executor.NewHermes(), map[string]string{
+				"hermes": strings.Replace(hermesLoadsStandIn, observedRun, cutOnce+waitGo+observedRun, 1)})
+		}, executor.Paths.HermesSkills}}
 	for _, h := range sharedHolders {
 		if skills, ok := of[h.name]; ok {
 			sharers = append(sharers, skillSharer{h.name, func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {

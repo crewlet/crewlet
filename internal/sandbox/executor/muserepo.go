@@ -82,7 +82,7 @@ var _ homeKeeper = Muse{}
 // run, whichever harness it runs.
 func (m Muse) homeRestore(p Paths) string {
 	return everyStep(musePutBack(p), m.checkoutHome(p).restore(),
-		releaseRunSkills(p.MuseSkills(), p.MuseSkillHeld, p.Box))
+		releaseRunSkills(p.MuseSkills(), p.MuseSkillHeld, p))
 }
 
 // museForeignRules is the foreign personal rules files Muse Code 1.4.25

@@ -76,7 +76,7 @@ var _ homeKeeper = Grok{}
 // run, whichever harness it runs.
 func (g Grok) homeRestore(p Paths) string {
 	return everyStep(grokPutBackConfig(p), g.checkoutHome(p).restore(),
-		releaseRunSkills(p.GrokSkills(), p.GrokSkillHeld, p.Box))
+		releaseRunSkills(p.GrokSkills(), p.GrokSkillHeld, p))
 }
 
 // grokNestedCommand is the nested hook's command: the run's note helper as the

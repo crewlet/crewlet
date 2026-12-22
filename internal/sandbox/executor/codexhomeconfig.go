@@ -197,5 +197,5 @@ func (Codex) homeRestore(p Paths) string { return codexRestoreHome(p) }
 // given up ([releaseRunSkills]).
 func codexRestoreHome(paths Paths) string {
 	return everyStep(putBackHome(paths.CodexLiveConfig(), paths.CodexHomeConfig(), paths.Box, sandbox.HomeLeftSettings),
-		Codex{}.checkoutHome(paths).restore(), releaseRunSkills(paths.CodexSkills(), paths.CodexSkillHeld, paths.Box))
+		Codex{}.checkoutHome(paths).restore(), releaseRunSkills(paths.CodexSkills(), paths.CodexSkillHeld, paths))
 }
