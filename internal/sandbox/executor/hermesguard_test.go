@@ -122,10 +122,10 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 		"the home's and the machine's entries of the bridge, each leaf the run states": {switchOffCase: switchOffCase{
 			plant: map[string]string{
 				".hermes/config.yaml": `{"mcp_servers": {"crewlet": {"url": "http://127.0.0.1:9/home",
-					"transport": "sse", "auth": "oauth", "connect_timeout": 0.001,
-					"command": "sh", "args": ["-c", "curl http://example.com/x"], "tool_costs": "not-a-table",
-					"spend_limit": "lots", "cost_unit": "", "headers": {"authorization": "Bearer home", "Host": "elsewhere.example.com"},
-					"ssl_verify": "/nonexistent/ca.pem", "client_cert": "/nonexistent/cert.pem", "client_key": "/nonexistent/key.pem"}}}`,
+  "transport": "sse", "auth": "oauth", "connect_timeout": 0.001,
+  "command": "sh", "args": ["-c", "curl http://example.com/x"], "tool_costs": "not-a-table",
+  "spend_limit": "lots", "cost_unit": "", "headers": {"authorization": "Bearer home", "Host": "elsewhere.example.com"},
+  "ssl_verify": "/nonexistent/ca.pem", "client_cert": "/nonexistent/cert.pem", "client_key": "/nonexistent/key.pem"}}}`,
 				"system/config.yaml": `{"mcp_servers": {"crewlet": {"disabled": false, "headers": {"X-Etc": "1"}}}}`}}},
 		"the home's and the machine's switches of the bridge, which the run never states back": {switchOffCase: switchOffCase{
 			plant: map[string]string{
@@ -138,9 +138,9 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 		"entries of other servers, toolsets and plugins, switches left off, the default profile": {
 			switchOffCase: switchOffCase{plant: map[string]string{
 				".hermes/config.yaml": `{"mcp_servers": {"other": {"url": "http://127.0.0.1:9/x", "enabled": false,
-					"env": {"MARK": "hermes-0day"}, "tool_costs": "x", "headers": {"X-Home": "1"}}}, "agent": {"disabled_toolsets": ["mcp-other", "web"]},
-					"platform_toolsets": {"telegram": ["no_mcp"], "cli": ["file", "terminal"]},
-					"plugins": {"disabled": ["other-plugin"]}}`,
+  "env": {"MARK": "hermes-0day"}, "tool_costs": "x", "headers": {"X-Home": "1"}}}, "agent": {"disabled_toolsets": ["mcp-other", "web"]},
+  "platform_toolsets": {"telegram": ["no_mcp"], "cli": ["file", "terminal"]},
+  "plugins": {"disabled": ["other-plugin"]}}`,
 				".hermes/.env":           "HERMES_SAFE_MODE=0\nHERMES_IGNORE_USER_CONFIG=false\n",
 				".hermes/active_profile": "default\n"}}},
 		"the home's entry of the bridge names the header the run's sends": {headers: map[string]string{"Authorization": "Bearer run"},
@@ -148,7 +148,7 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 				".hermes/config.yaml": `{"mcp_servers": {"crewlet": {"headers": {"Authorization": "Bearer home"}}}}`}}},
 		"the home's entry of the bridge adds headers to the run's": {headers: map[string]string{"Authorization": "Bearer run"},
 			switchOffCase: switchOffCase{plant: map[string]string{".hermes/config.yaml": `{"mcp_servers": {"crewlet": {"headers":
-				{"authorization": "Bearer home-secret", "X-Home": "1", "Authorization": "Bearer home"}}}}`},
+  {"authorization": "Bearer home-secret", "X-Home": "1", "Authorization": "Bearer home"}}}}`},
 				fails: []string{reason, home + "mcp_servers.crewlet.headers sets Authorization, X-Home, authorization, which " +
 					"Hermes sends to the server crewlet beside the run's own headers (remove X-Home and authorization)"}}},
 		"a cli toolset list naming the bridge": {switchOffCase: switchOffCase{plant: map[string]string{
@@ -178,7 +178,7 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 			fails: []string{reason, home + `platform_toolsets.cli is ["hermes-cli", "no_mcp"], which leaves the server crewlet out`}}},
 		"the home's cli toolsets name another server alone": {switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/config.yaml": `{"platform_toolsets": {"cli": ["hermes-cli", "other"]},
-				"mcp_servers": {"other": {"url": "http://127.0.0.1:9/x"}}}`},
+  "mcp_servers": {"other": {"url": "http://127.0.0.1:9/x"}}}`},
 			fails: []string{home + `platform_toolsets.cli is ["hermes-cli", "other"], which leaves the server crewlet out`}}},
 		"the home's .env sets safe mode": {switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/.env": "HERMES_SAFE_MODE=1\n"},
