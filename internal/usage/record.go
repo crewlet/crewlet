@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/jsoncarry"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
@@ -99,9 +100,6 @@ var versionedFields = statelog.RecordFields{
 	{Name: "Tokens.Gapped", Since: 12, Path: []string{"tokens", "gapped"}},
 	{Name: "LedgerRow.Gapped", Since: 12, Path: []string{"ledger", "gapped"}},
 }
-
-// VersionedFields is the table, for the conformance suite.
-func VersionedFields() statelog.RecordFields { return slices.Clone(versionedFields) }
 
 // Kind is what a usage record is about.
 //
@@ -699,15 +697,9 @@ type Superseded struct {
 	At      time.Time `json:"at"`
 }
 
-// knownKeys are the top-level keys this build writes, so Extra holds exactly
-// what it does not. LISTED RATHER THAN REFLECTED, for the vector record's
-// reason: the list is the format's own reserved set.
-var knownKeys = []string{
-	"v", "op_id", "subject", "subject_id", "created_at", "gen", "writer", "scope",
-	"handle", "role", "tokens", "turns", "reads", "reads_elided", "tools",
-	"tools_elided", "fires", "superseded",
-	"repo_name", "repo_reads", "repo_readers_elided", "code", "meters",
-}
+// knownKeys are the top-level keys a record has a field for, read off the type
+// so that [Record.Extra] holds exactly the rest.
+var knownKeys = jsoncarry.Names(Record{})
 
 // DecodeEnvelope is the FIRST pass, and it never fails on version.
 func DecodeEnvelope(payload []byte) (RecordEnvelope, error) {
@@ -758,22 +750,15 @@ func Decode(payload []byte) (Record, error) {
 		}
 	}
 	var rec Record
-	if err := json.Unmarshal(payload, &rec); err != nil {
+	extra, err := jsoncarry.Decode(payload, &rec, knownKeys)
+	if err != nil {
 		return Record{RecordEnvelope: env}, fmt.Errorf("usage: decode the record "+
 			"on %s: %w", env.Subject, err)
 	}
 	if err := rec.validateBody(); err != nil {
 		return Record{RecordEnvelope: env}, err
 	}
-	var extra map[string]json.RawMessage
-	if err := json.Unmarshal(payload, &extra); err == nil {
-		for _, known := range knownKeys {
-			delete(extra, known)
-		}
-		if len(extra) > 0 {
-			rec.Extra = extra
-		}
-	}
+	rec.Extra = extra
 	return rec, nil
 }
 
@@ -1099,23 +1084,6 @@ func (r Record) Encode() ([]byte, error) {
 	return body, nil
 }
 
-// marshal renders the record with whatever a newer build wrote carried back.
-func (r Record) marshal() ([]byte, error) {
-	body, err := json.Marshal(r)
-	if err != nil || len(r.Extra) == 0 {
-		return body, err
-	}
-	// A RECORD FROM A NEWER BUILD RE-ENCODES WITH ITS UNKNOWN FIELDS, so a
-	// relayed record loses nothing its writer wrote.
-	var merged map[string]json.RawMessage
-	if err := json.Unmarshal(body, &merged); err != nil {
-		return nil, fmt.Errorf("usage: re-encode a record carrying %d field(s) "+
-			"this build does not know: %w", len(r.Extra), err)
-	}
-	for key, value := range r.Extra {
-		if _, taken := merged[key]; !taken {
-			merged[key] = value
-		}
-	}
-	return json.Marshal(merged)
-}
+// marshal renders the record with whatever a newer build wrote carried back, so
+// a relayed record loses nothing its writer wrote.
+func (r Record) marshal() ([]byte, error) { return jsoncarry.Encode(r, r.Extra) }

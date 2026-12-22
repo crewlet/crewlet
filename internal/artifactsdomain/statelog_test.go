@@ -35,7 +35,6 @@ func TestTheArtifactsDomainIsACertifiedDomain(t *testing.T) {
 			Encode: encodeSuiteRecord,
 			// THE VERSIONED-FIELD TABLE names what each later version
 			// added, and carrying builds a record of each.
-			Fields:     artifactsdomain.VersionedFields(),
 			Carrying:   carryingSuiteRecord,
 			Kinds:      kindNames(),
 			Rows:       artifactsdomain.NewRows,
