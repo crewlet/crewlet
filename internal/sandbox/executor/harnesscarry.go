@@ -236,7 +236,7 @@ func memorySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memo
 		for _, s := range read.hidden {
 			unseen[s] = true
 		}
-		return setupState{Files: out, Unseen: sharedOf(row, unseen)}, copySetup(ctx, box, paths, slices.Sorted(maps.Keys(out)))
+		return setupState{Files: out, Unseen: sharedOf(paths, row, unseen)}, copySetup(ctx, box, paths, slices.Sorted(maps.Keys(out)))
 	case src.From == "":
 		return setupState{}, nil
 	}
@@ -257,12 +257,15 @@ func memorySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memo
 	return state, nil
 }
 
-// sharedOf is each of scopes, stored, that row shares with a box's setup.
-func sharedOf(row memoryStore, scopes map[string]bool) map[string]bool {
+// sharedOf is each of scopes, stored, that a launch lists for the box's setup
+// ([sharedListScopes]). Not one in a checkout: no launch lists or empties it, so
+// its files were never told apart, and once back in the home it is restored and
+// taken as ever.
+func sharedOf(paths Paths, row memoryStore, scopes map[string]bool) map[string]bool {
 	out := map[string]bool{}
-	for _, s := range row.Scopes {
-		if s.Shared && scopes[s.stored()] {
-			out[s.stored()] = true
+	for _, l := range sharedListScopes(paths, row, nil) {
+		if scopes[l.stored] {
+			out[l.stored] = true
 		}
 	}
 	return out
@@ -1282,7 +1285,7 @@ func (r *Runner) RevertSetup(ctx context.Context, box sandbox.Sandbox, from stri
 	// back into the home with the seat's restored files in it.
 	maps.Copy(outside, setup.Unseen)
 	lost, hidden, err := r.clearShared(ctx, box, paths, row, nil, setup.Files, outside)
-	unseen := sharedOf(row, outside)
+	unseen := sharedOf(paths, row, outside)
 	for _, s := range hidden {
 		unseen[s] = true
 		delete(lost, s)

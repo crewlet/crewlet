@@ -434,6 +434,47 @@ func TestAScopeWhoseSetupNoLaunchSawIsLeftAlone(t *testing.T) {
 	}
 }
 
+// A SHARED SCOPE NO LAUNCH LISTS IS THE SEAT'S AGAIN ONCE IT LIES IN THE HOME:
+// in the workspace, a repository's, its files were never told apart, so a launch
+// or a revert that found it outside costs the seat nothing after.
+//
+// Mutation, red: name such a scope unseen.
+func TestASharedScopeNoLaunchListsComesBackWithItsHome(t *testing.T) {
+	t.Parallel()
+	for name, s := range linkedStores(t) {
+		if !s.stands {
+			continue
+		}
+		for _, turn := range []string{"the job's next launch", "the next turn's"} {
+			t.Run(name+"/"+turn, func(t *testing.T) {
+				t.Parallel()
+				box := storesBox(t)
+				launchMemory(t, s.runner, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+				at, target := s.dir(t, box), filepath.Join(t.TempDir(), "theirs")
+				parent := s.linkParent(t, box, target, true)
+				last := launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
+				src := sandbox.MemorySetup{From: last}
+				if turn == "the next turn's" {
+					reverted, err := s.runner.RevertSetup(t.Context(), box, last)
+					if err != nil || len(reverted.Lost)+len(reverted.Unseen) != 0 {
+						t.Errorf("the revert names %+v (%v), want nothing", reverted, err)
+					}
+					src = sandbox.MemorySetup{Made: true, Reverted: reverted}
+				}
+				if err := errors.Join(os.Remove(parent), os.Rename(target, parent)); err != nil {
+					t.Fatal(err)
+				}
+				launchMemory(t, s.runner, box, s.memory(), src)
+				take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
+				if why := leftByPath(take)[s.scope.stored()]; err != nil || why != "" || !s.holds(at, s.memory()) {
+					t.Errorf("back in the home the scope is left out as %q (%v), its files restored: %v", why, err,
+						s.holds(at, s.memory()))
+				}
+			})
+		}
+	}
+}
+
 // WHAT A REVERT COULD NOT REACH IS NOT THE SETUP'S LATER: the seat's restored
 // files stand in it, so once the steps bring the scope back into the home no
 // launch lists them as the setup's.
