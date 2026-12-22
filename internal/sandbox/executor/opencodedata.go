@@ -1,6 +1,10 @@
 package executor
 
-import "github.com/crewlet/crewlet/internal/shellword"
+import (
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/shellword"
+)
 
 // openCodeDataDir is, in the box's shell, where OpenCode keeps its data
 // (measured on 2.3.2, `opencode debug paths`), and openCodeDB, once
@@ -15,8 +19,9 @@ const (
 // to the commands the model runs.
 const openCodeDataWas = "CREWLET_XDG_DATA_HOME"
 
-// openCodeOwnData is the shell every script of the runner's starts with before it
-// runs OpenCode. A DATABASE NOT KNOWN TO LIE IN THE HOME IS LEFT ALONE: it may be
+// openCodeOwnData is the shell a script that has the run's environment starts with
+// before it runs OpenCode; one that has not reads what the run settled on
+// ([openCodeRunData]). A DATABASE NOT KNOWN TO LIE IN THE HOME IS LEFT ALONE: it may be
 // a person's or another box's too, and a run removes every login its database
 // holds ([openCodeForgetLogins]) and deletes sessions. So OpenCode is given a data
 // directory of the box's own ([Paths.OpenCodeData]), by XDG_DATA_HOME, which moves
@@ -37,4 +42,34 @@ croleft= crodb="` + openCodeDataDir + `/opencode.db"
 case ${OPENCODE_DB-} in '' | :memory:) cronamed= ;; /*) cronamed=$OPENCODE_DB ;; *) cronamed="` + openCodeDataDir + `/$OPENCODE_DB" ;; esac
 if [ -n "$cronamed" ]; then if crocin "$cronamed"; then crodb=$cronamed; else croleft=$OPENCODE_DB; unset OPENCODE_DB; fi; fi
 `
+}
+
+// openCodeSettleData is [openCodeOwnData] for a run's script, which then records
+// what it settled on ([Paths.OpenCodeDatabase]) before the first OpenCode starts:
+// XDG_DATA_HOME, OPENCODE_DB and the database, a line each, the first two after
+// an `=` where they are set. A value of more than one line leaves no record.
+func openCodeSettleData(paths Paths) string {
+	at := shellword.Quote(paths.OpenCodeDatabase())
+	return openCodeOwnData(paths) + strings.NewReplacer("%AT%", at, "%NEXT%", shellword.Quote(paths.OpenCodeDatabase()+".next")).Replace(openCodeSettleShell)
+}
+
+const openCodeSettleShell = `cronow=$(printf '%s\n' "${XDG_DATA_HOME+=$XDG_DATA_HOME}" "${OPENCODE_DB+=$OPENCODE_DB}" "$crodb")
+if [ "$(cat %AT% 2> /dev/null)" != "$cronow" ]; then
+  rm -f %AT%
+  [ "$(printf '%s\n' "$cronow" | wc -l | tr -d ' ')" != 3 ] || { printf '%s\n' "$cronow" > %NEXT% && mv -f %NEXT% %AT%; }
+fi
+`
+
+// openCodeRunData is the shell a save and a pack on demand start with: neither has
+// the environment of the run whose session it packs, so it takes the data the run
+// recorded ([openCodeSettleData]), judging nothing again, though a link moved since.
+// With no record, from a run that never got that far, it judges its own.
+func openCodeRunData(paths Paths) string {
+	at := shellword.Quote(paths.OpenCodeDatabase())
+	return `crodb=; if [ -f ` + at + ` ] && [ ! -L ` + at + ` ]; then { IFS= read -r croxdg && IFS= read -r cronamed && IFS= read -r crodb; } 2> /dev/null < ` + at + ` || crodb=; fi
+if [ -n "$crodb" ]; then
+case $croxdg in =*) export XDG_DATA_HOME="${croxdg#=}" ;; *) unset XDG_DATA_HOME ;; esac
+case $cronamed in =*) export OPENCODE_DB="${cronamed#=}" ;; *) unset OPENCODE_DB ;; esac
+else
+` + openCodeOwnData(paths) + "fi\n"
 }

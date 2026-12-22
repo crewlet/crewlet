@@ -30,21 +30,27 @@ mkdir -p "${db%/*}"; [ -e "$db" ] || : > "$db"; d=$(dirname "$(readlink -f "$db"
 // removed and no session is written there, and the next launch, past the clear,
 // continues the first's session. In the home its own directory is used as ever, an
 // earlier login removed. An OPENCODE_DB leading out of the home, spelled absolute
-// or relative, is not the run's; one inside it is.
+// or relative, is not the run's; one inside it is. A save, which has nothing of
+// the seat's environment, packs the run's session wherever that is, as it does
+// once the link has gone.
 //
 // Mutations, each red: give OpenCode no directory of its own, or one in the home
 // too; have the clear remove it; leave it out of a pack, or of the read of the
 // box's point; judge the directory and not the database; leave OPENCODE_DB set; look
-// for the database at its default place alone.
+// for the database at its default place alone; have a save judge again, or the run
+// record nothing.
 func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 	t.Parallel()
 	const handed, theirLogins = `[{"id":"handed"}]`, "a-persons-login\nanother-login\n"
 	for name, c := range map[string]struct {
 		lay func(t *testing.T, data, theirs string) error
 		own bool
-		// db is the seat's OPENCODE_DB, HOME and THEIRS in it the box's home and the
-		// person's directory; at, where the run then keeps its sessions in the home.
-		db, at string
+		// db and xdg are the seat's OPENCODE_DB and XDG_DATA_HOME, HOME and THEIRS in
+		// them the box's home and the person's directory; at, where the run then keeps
+		// its sessions in the home.
+		db, xdg, at string
+		// gone takes the link away between the run and the save.
+		gone bool
 	}{
 		"a database linked out": {own: true, lay: func(_ *testing.T, data, theirs string) error {
 			return errors.Join(os.MkdirAll(data, 0o700), os.Symlink(theirs+"/opencode.db", data+"/opencode.db"))
@@ -53,8 +59,11 @@ func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 		"a relative OPENCODE_DB leading out": {db: "out/opencode.db", lay: func(_ *testing.T, data, theirs string) error {
 			return errors.Join(os.MkdirAll(data, 0o700), os.Symlink(theirs, data+"/out"))
 		}},
-		"OPENCODE_DB in the home": {db: "HOME/mine/opencode.db", at: "mine", lay: plainData},
-		"outside the home":        {own: true, lay: func(_ *testing.T, data, theirs string) error { return os.Symlink(theirs, data) }},
+		"OPENCODE_DB in the home":       {db: "HOME/mine/opencode.db", at: "mine", lay: plainData},
+		"XDG_DATA_HOME leading out":     {xdg: "THEIRS", own: true, lay: plainData},
+		"XDG_DATA_HOME in the home":     {xdg: "HOME/mine", at: "mine/opencode", lay: plainData},
+		"outside the home":              {own: true, lay: func(_ *testing.T, data, theirs string) error { return os.Symlink(theirs, data) }},
+		"outside the home, then inside": {own: true, gone: true, lay: func(_ *testing.T, data, theirs string) error { return os.Symlink(theirs, data) }},
 		"behind a link that leads nowhere": {own: true, lay: func(_ *testing.T, data, theirs string) error {
 			return os.Symlink(filepath.Join(theirs, "none"), data)
 		}},
@@ -89,9 +98,11 @@ func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			var env map[string]string
-			if c.db != "" {
-				env = map[string]string{"OPENCODE_DB": strings.NewReplacer("HOME", b.Home(), "THEIRS", theirs).Replace(c.db)}
+			env := map[string]string{}
+			for name, value := range map[string]string{"OPENCODE_DB": c.db, "XDG_DATA_HOME": c.xdg} {
+				if value != "" {
+					env[name] = strings.NewReplacer("HOME", b.Home(), "THEIRS", theirs).Replace(value)
+				}
 			}
 			if err := b.WriteFile(t.Context(), p.CredentialDocument(), []byte(handed)); err != nil {
 				t.Fatal(err)
@@ -108,8 +119,12 @@ func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 			if said := boxFile(t, b, p.Err()); second.SessionID != first.SessionID || strings.Contains(said, "starts a new session") {
 				t.Errorf("the second launch works in %q, want the first's %q continued:\n%s", second.SessionID, first.SessionID, said)
 			}
-			// A save is handed no environment of the seat's, so none finds a database that names.
-			if saved, err := runner.PackSave(t.Context(), b, takerA, ""); c.at == "" && (err != nil || saved.SessionID != first.SessionID) {
+			if c.gone {
+				if err := errors.Join(os.Remove(data), os.Mkdir(data, 0o700)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if saved, err := runner.PackSave(t.Context(), b, takerA, ""); err != nil || saved.SessionID != first.SessionID {
 				t.Errorf("a save packed %+v (%v), want the run's session %q", saved, err, first.SessionID)
 			}
 			if after := filesBelow(t, theirs); !maps.Equal(after, before) {
