@@ -775,7 +775,7 @@ func TestAFileScopeIsOneFileAtEverySite(t *testing.T) {
 		string(got) != "A-RUNS-DIRECTORY\n" {
 		t.Errorf("the directory at the file scope's path holds %q (%v): the clear emptied it", got, err)
 	}
-	take, err := r.TakeMemory(ctx, dirBox, nil)
+	take, err := r.TakeMemory(ctx, dirBox, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -813,7 +813,7 @@ func TestAFileScopeIsOneFileAtEverySite(t *testing.T) {
 	if err = os.Symlink(target, at); err != nil {
 		t.Fatal(err)
 	}
-	if take, err = r.TakeMemory(ctx, linkBox, nil); err != nil {
+	if take, err = r.TakeMemory(ctx, linkBox, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if why := leftByPath(take)[qwenUserMeta]; why != executorkeep.LeftBadPath || len(take.Changes) != 0 {

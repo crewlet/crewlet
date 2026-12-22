@@ -387,7 +387,7 @@ func TestQwensProjectSkillsAreTheSeatsNeverTheRunsNamespace(t *testing.T) {
 	put(t, paths.Home, qwenSkillsDir+"/crewlet-probe/SKILL.md", "no frontmatter\n")
 	put(t, paths.Home, qwenSkillsDir+"/probe/SKILL.md", "---\nname: crewlet-probe\ndescription: d\n---\nx\n")
 	put(t, paths.QwenSkills(), "crewlet-probe/SKILL.md", "---\nname: crewlet-probe\ndescription: the run's\n---\nx\n")
-	take, err := r.TakeMemory(ctx, box, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -465,7 +465,7 @@ func TestQwensDreamStateTravelsWithTheSeatAndItsLocksNever(t *testing.T) {
 	put(t, paths.Home, rel+"/extract-cursor.json", `{"sessionId":"s","offset":9}`)
 	put(t, paths.Home, rel+"/consolidation.lock", "4242\n")
 	put(t, paths.Home, qwenMemoryDir+"/user-memory-consolidation.lock", "4242\n")
-	take, err := r.TakeMemory(ctx, box, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil)
 	if err != nil {
 		t.Fatalf("TakeMemory: %v", err)
 	}
