@@ -344,7 +344,7 @@
 // its conversation, about its work item or about a record its calls wrote
 // ([routeOf], [sandbox.BridgeLog.Wrote]). A lead's message put to the seat joins
 // wherever it was written: the run whose chat room it is in, else the only run,
-// else none ([leadRun]). No model is asked and the agent decides (ADR-JOIN,
+// else none ([leadRun]). No model is asked and the agent decides (ADR-3065,
 // superseding ADR-0167 and ADR-0168):
 // each item states, by identity and outside its fence, who wrote it, their
 // relation ([wakeRelation]) and whose permissions the run holds

@@ -618,7 +618,7 @@ func (s *runSteers) served(ctx context.Context, run sandbox.PendingRun) []string
 
 // turnReply is the obligation run's resumed turn answers: the one its turn
 // parked with ([resumeReply]), held to every wake a step of the run read as
-// well (ADR-JOIN), each one's own ([steer.Wake.Owes]) held beside the rest
+// well (ADR-3065), each one's own ([steer.Wake.Owes]) held beside the rest
 // ([turn.Reply.With]), one per surface or item, so the delivery check and
 // the review hold the turn to answering it. A wake no step read, or one the
 // run handed back, owes this turn nothing: it runs as a turn of its own. A

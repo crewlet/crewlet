@@ -88,7 +88,7 @@ const (
 	// DispositionBreakerHeld is a wake settled unrun because its conversation is held (ADR-0117).
 	DispositionBreakerHeld WakeDisposition = "breaker_held"
 	// DispositionJoined is a wake a running turn's run read as a message about
-	// its work, so it started no turn of its own (ADR-JOIN).
+	// its work, so it started no turn of its own (ADR-3065).
 	DispositionJoined WakeDisposition = "joined"
 )
 

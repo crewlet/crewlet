@@ -181,7 +181,7 @@ func serviceInstruments() []Instrument {
 			Attributes: []string{"outcome", "rule"},
 			Shows: "What the router of a seat whose executor run holds it " +
 				"decided for each wake reaching the seat, once per wake and job " +
-				"(ADR-JOIN, ADR-0169): `joined` when it handed the " +
+				"(ADR-3065, ADR-0169): `joined` when it handed the " +
 				"wake to the run, `refused` when the run's record took no " +
 				"more, and `left_queued` when it waits on the inbox; and " +
 				"below the seat's cap, `waited` for each " +

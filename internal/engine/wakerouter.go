@@ -21,7 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
-// A busy seat's router (ADR-JOIN): while one of a seat's executor runs holds
+// A busy seat's router (ADR-3065): while one of a seat's executor runs holds
 // it, the node holding the seat reads the seat's held inbox without consuming
 // it ([queue.EventQueue.Backlog]) and hands the run, as a wake item, every wake
 // about the run's work, whoever wrote it, and a message a lead of the seat put
@@ -234,7 +234,7 @@ type routed struct {
 
 // routeOf is the runs of runs wake ev, from o, is for, in their order, or why
 // it is for none. EVERY WAKE ABOUT A RUN'S WORK IS FOR IT, WHOEVER WROTE IT
-// (ADR-JOIN): in the conversation it works in, about the item it was charged to
+// (ADR-3065): in the conversation it works in, about the item it was charged to
 // or about a record it created or wrote ([wroteAbout] over wrote, by turn). One
 // about none of them is for a run only as a lead's message to the seat
 // ([addressesSeat], lead asked of the run it would join), and then for one
@@ -332,7 +332,7 @@ func burst(ev *events.Event) bool {
 // wroteAbout reports whether o is about a record in wrote, what a run's calls
 // created or wrote ([sandbox.BridgeLog.Wrote]): its work item by ref, or its
 // conversation, the identity a write records ([types.WrittenRecord]). AN EXACT
-// COMPARE, never a likeness the wake's own words could sway (ADR-JOIN).
+// COMPARE, never a likeness the wake's own words could sway (ADR-3065).
 func wroteAbout(wrote []types.WrittenRecord, o wakeOrigin) bool {
 	var item, conversation types.WrittenRecord
 	if o.item != nil {

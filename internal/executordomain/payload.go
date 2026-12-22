@@ -200,7 +200,7 @@ type End struct {
 	Ending executorkeep.Ending `json:"ending"`
 
 	// Served is every OTHER conversation the turn served, by key: each whose
-	// wake its run read (ADR-JOIN), at most [MaxServed], none twice, never the
+	// wake its run read (ADR-3065), at most [MaxServed], none twice, never the
 	// turn's own. Each then reads the turn's row as a turn of its own that
 	// read it as this end applied (package doc, "A turn serves every
 	// conversation its run read"). Record version 5 ([servedVersion]).

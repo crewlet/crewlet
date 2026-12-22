@@ -33,7 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/toolsession"
 )
 
-// THE RULE: EVERY WAKE ABOUT A RUN'S WORK IS FOR IT, WHOEVER WROTE IT (ADR-JOIN):
+// THE RULE: EVERY WAKE ABOUT A RUN'S WORK IS FOR IT, WHOEVER WROTE IT (ADR-3065):
 // in its conversation, about its work item or about a record it wrote, by exact
 // identity, from its requester, a colleague, a credential, an outside account
 // or the seat's own outcome, to a run somebody woke or nobody did. Nothing the

@@ -328,7 +328,7 @@ func TestResolveNamesTheLevelThatDecided(t *testing.T) {
 		{"the executor's own llm", seat, phase.Execute, []string{"default", "alpha", "beta"},
 			[]string{"alpha"}, phase.SourceSeat},
 		// THE TRIAGE OF A BUSY SEAT'S WAKE falls to the seat's llm, then
-		// the default entry, as llm_review does (ADR-JOIN).
+		// the default entry, as llm_review does (ADR-3065).
 		{"a triage that names nothing falls to llm", seat, phase.Triage, []string{"default", "alpha"},
 			[]string{"alpha"}, phase.SourceExecutor},
 		{"a triage on a seat naming nothing takes the default entry", &org.Role{Name: "none"}, phase.Triage,

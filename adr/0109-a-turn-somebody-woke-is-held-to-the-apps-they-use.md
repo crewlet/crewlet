@@ -631,7 +631,7 @@ A colleague is reached only in a meet ([ADR-0216](0216-agents-meet-live.md)): th
 ## Amendment: a run reads every message about its work
 
 A wake about a running run's work joins it whoever wrote it, and a lead's message to the seat joins it
-wherever it was written ([ADR-JOIN](JOIN-every-message-about-a-running-runs-work-joins-it.md)).
+wherever it was written ([ADR-3065](3065-every-message-about-a-running-runs-work-joins-it.md)).
 **Who may be read and whose reach a turn has are two questions, and this record decides the second.** The
 turn still works for one requester: its apps, the `WorkingFor` its writes carry and the requester its
 asks hand on are that one's, whatever its run reads. The engine states each message's writer, their

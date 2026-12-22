@@ -134,7 +134,7 @@ func TestACommentsPromptSaysWhereItWasMadeAndHowToAnswer(t *testing.T) {
 	}
 	stamped := notify.NewPrompts(p).Conversation(in)
 	if got := artifactsdomain.ArtifactConversation(artifact); got == "" || got != stamped {
-		t.Errorf("a remark on the artifact records %q, and a wake about it is stamped %q (ADR-JOIN)", got, stamped)
+		t.Errorf("a remark on the artifact records %q, and a wake about it is stamped %q (ADR-3065)", got, stamped)
 	}
 	if _, err := json.Marshal(in.Writer); err != nil || in.Writer == nil || in.Writer.Seat != "jane" {
 		t.Errorf("the wake's writer is %+v", in.Writer)

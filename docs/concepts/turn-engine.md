@@ -619,7 +619,7 @@ that writer's message rather than a note, and so it does a lead's message to the
 seat wherever it was written. The engine says who wrote it and whose permissions
 the run holds; the agent folds it into the work or hands it back to run as its
 writer's own turn ([Who reaches a running run](code-sandbox.md#who-reaches-a-running-run),
-[ADR-JOIN](../../adr/JOIN-every-message-about-a-running-runs-work-joins-it.md)).
+[ADR-3065](../../adr/3065-every-message-about-a-running-runs-work-joins-it.md)).
 
 ### Rules
 

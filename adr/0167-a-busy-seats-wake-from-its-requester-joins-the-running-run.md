@@ -1,7 +1,7 @@
 # ADR-0167: A busy seat's wake from its run's requester, about the run's work, joins the running run
 
 - **Status:** superseded
-- **Superseded-by:** ADR-JOIN
+- **Superseded-by:** ADR-3065
 - **Authority:** `internal/engine`
 - **Enforced-by:**
   - `internal/engine.TestARequestersFollowUpJoinsTheRunOnceAndItsDeliveryIsSkippedNamingTheTurn`

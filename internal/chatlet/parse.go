@@ -301,7 +301,7 @@ func heldSeats(n *Notify, known func(string) (exists, human bool)) []Recipient {
 // keys [Parser.inbound] stamps give it ([notify.ChatPrompt.ConversationIdentity]
 // under [AddressRule]) namespaced by this source. A seat's post records it
 // (internal/agent/builtin), and a running run's router finds a reply in the
-// thread by it, exactly (ADR-JOIN): the thread in a room, the line in a direct
+// thread by it, exactly (ADR-3065): the thread in a room, the line in a direct
 // conversation. "" for a room or message with no id.
 func MessageConversation(c Channel, m Message) string {
 	if c.ID == "" || m.ID == "" {

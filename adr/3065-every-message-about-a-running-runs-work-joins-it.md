@@ -1,4 +1,4 @@
-# ADR-JOIN: Every message about a running run's work joins it, and the engine says who wrote it
+# ADR-3065: Every message about a running run's work joins it, and the engine says who wrote it
 
 - **Status:** accepted
 - **Authority:** `internal/engine`
