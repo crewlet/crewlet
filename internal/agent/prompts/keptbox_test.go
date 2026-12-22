@@ -111,7 +111,7 @@ func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 	}
 
 	taken := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxTaken})
-	for _, want := range []string{"went on with another conversation's turn", "You are in a new box",
+	for _, want := range []string{"went on with another run", "You are in a new box",
 		"FRESH checkout"} {
 		if !strings.Contains(taken, want) {
 			t.Errorf("the taken box's lead lacks %q:\n%s", want, taken)

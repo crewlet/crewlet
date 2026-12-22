@@ -72,7 +72,7 @@ has the mechanism):
   Otherwise its box is new: the lead says it is a fresh checkout, that what the
   session had not committed and pushed went with its old box, and that absolute
   paths under the base's home were that box's, first saying where the old box
-  went on with another conversation's turn or is kept on another node. A run
+  went on with another run or is kept on another node. A run
   offered `code_checkout` is told that only a repository the box's setup clones
   is a fresh checkout: one the session checked out of Gitlet is absent until
   checked out again, at its branch's head

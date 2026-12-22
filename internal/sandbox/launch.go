@@ -375,8 +375,8 @@ type LaunchRequest struct {
 	// what this check refuses by.
 	//
 	// AND BEFORE IT TAKES A BOX, past each wait the seat may move in
-	// ([launchHolds.wait]). A seat that moves later stops no launch: its job is
-	// the next holder's to adopt, where refusing it would delete the taken home.
+	// ([launchHolds.wait]). A seat that moves later stops no launch, or the taken
+	// home would go: its next holder adopts a running job, and ends a launching one.
 	Fence func() error
 
 	// SteerSeat is the turn's seat, sealed by the engine — the anchor a

@@ -426,7 +426,7 @@ func (k *KubeBoxes) ownClaim(ctx context.Context, home *kubeHome, claim *corev1.
 // the epoch of the lease it runs under, 0 for none. BY THE LEASE, not by who
 // came last: the kept record lets its turn take it a second time, and a node's
 // fence knows its own leases alone, so nothing else would order two launches of
-// one turn. No caller makes two today.
+// one turn, which a seat that moved while the first readied the home makes.
 type homeTaker struct {
 	turn  string
 	epoch int64
