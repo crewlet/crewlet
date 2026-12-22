@@ -1,5 +1,5 @@
 {
- "measured": "Qwen Code 0.28.4 under ACP, started by the run's own helper (qwen_helper.mjs run) against a stand-in model, one turn, Crewlet's defaults tier as qwenDefaults writes it. The project's chats directory holds whole sessions the same release wrote before under other working directories, each file's mtime set to kept_hours_ago before the run; dreamed_hours_ago is the project meta.json's lastDreamAt before the run, absent for no meta.json. dream is whether the stand-in was sent the dream's request; searched is how many chat files the dream's own grep for the sessions' brief listed, the run's own among them, the stand-in answering its prompt with that grep.",
+ "measured": "Qwen Code 0.28.4 under ACP, started by the run's own helper (qwen_helper.mjs run) against a stand-in model, one turn, Crewlet's defaults tier as qwenDefaults writes it. The project's chats directory holds whole sessions the same release wrote before under other working directories, each file's mtime set to kept_hours_ago before the run; dreamed_hours_ago is the project meta.json's lastDreamAt before the run, absent for no meta.json. dream is whether the stand-in was sent the dream's request; searched is how many chat files the dream's own grep for the sessions' brief listed, the run's own among them, the stand-in answering its prompt with that grep. In the cases that say so, the helper's own place mode (qwen_helper.mjs place) filed the sessions from their unpacked archives, at those times.",
  "cases": [
   {
    "name": "five sessions, never dreamed",
@@ -55,6 +55,32 @@
    "kept_hours_ago": [802, 804, 806, 808, 810],
    "dream": true,
    "searched": 6
+  },
+  {
+   "name": "five sessions since a dream 23 hours ago",
+   "dreamed_hours_ago": 23,
+   "kept_hours_ago": [2, 4, 6, 8, 10],
+   "dream": false
+  },
+  {
+   "name": "five sessions since a dream 25 hours ago",
+   "dreamed_hours_ago": 25,
+   "kept_hours_ago": [2, 4, 6, 8, 10],
+   "dream": true,
+   "searched": 6
+  },
+  {
+   "name": "five sessions the helper placed, since a dream 25 hours ago",
+   "dreamed_hours_ago": 25,
+   "kept_hours_ago": [3, 5, 7, 9, 11],
+   "dream": true,
+   "searched": 6
+  },
+  {
+   "name": "four sessions the helper placed, since a dream 25 hours ago",
+   "dreamed_hours_ago": 25,
+   "kept_hours_ago": [3, 5, 7, 9],
+   "dream": false
   }
  ]
 }

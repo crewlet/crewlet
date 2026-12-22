@@ -38,8 +38,8 @@ func qwenMemoryOf(meta string) *sandbox.HarnessMemory {
 // one, and none where it did not. So a release that moves either number turns
 // this red once it is measured.
 //
-// Mutations, each red: either constant moved by one; the instant left out; a
-// dream's time read off the user's file.
+// Mutations, each red: the five moved by one; the day by two hours either way;
+// the instant left out; a dream's time read off the user's file.
 func TestAQwenRunIsHandedSessionsWhereItsDreamTakesThem(t *testing.T) {
 	t.Parallel()
 	files, err := filepath.Glob(filepath.Join("testdata", "qwen", "*", "dream", "earlier.json"))
