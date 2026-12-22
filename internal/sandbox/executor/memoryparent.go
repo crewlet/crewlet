@@ -60,8 +60,8 @@ func (row memoryStore) recorded(rec memoryLaunch) memoryStore {
 }
 
 // scopeParents is the directory each of row's scopes, stored, stands in, in a box
-// whose placed scopes places names; a keyed one places names none for by the
-// directory its keys lie in.
+// whose placed scopes places names; for a keyed one places names none for, the
+// directory above the one its keys lie in.
 func (row memoryStore) scopeParents(paths Paths, places map[string]string) map[string]string {
 	parents := map[string]string{}
 	for _, s := range row.Scopes {
@@ -82,11 +82,16 @@ func (row memoryStore) scopeParents(paths Paths, places map[string]string) map[s
 func (row memoryStore) scopesOutside(ctx context.Context, box sandbox.Sandbox, paths Paths,
 	places map[string]string) (map[string]bool, error) {
 	sides, err := homeSides(ctx, box, paths.Home, row.scopeParents(paths, places))
+	return notInside(sides), err
+}
+
+// notInside is each name of sides, whose directory is not known to lie in the home.
+func notInside(sides map[string]homeSide) map[string]bool {
 	outside := map[string]bool{}
 	for stored := range sides {
 		outside[stored] = true
 	}
-	return outside, err
+	return outside
 }
 
 // scopesElsewhere is which of row's scopes, stored, stand in a directory that

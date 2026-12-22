@@ -968,13 +968,13 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 	req sandbox.RunRequest, stated string) (memoryCleared, error) {
 	row, on := memoryOf(r.harness.Name())
 	var setup memoryCleared
-	var outside map[string]bool
+	var sides map[string]homeSide
 	if on {
 		var err error
-		if outside, err = row.scopesOutside(ctx, box, paths, nil); err != nil {
+		if sides, err = homeSides(ctx, box, paths.Home, row.scopeParents(paths, nil)); err != nil {
 			return memoryCleared{}, err
 		}
-		if setup.Files, err = memorySetup(ctx, box, paths, row, req.MemorySetup, outside); err != nil {
+		if setup.Files, err = memorySetup(ctx, box, paths, row, req.MemorySetup, notInside(sides)); err != nil {
 			return memoryCleared{}, err
 		}
 		setup.Lost = map[string]bool{}
@@ -1022,11 +1022,11 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 				// launch: it is the run's to break, and the rest of the memory stands.
 				// A place no longer used that will not empty is merely left. JUDGED IN
 				// THE COMMAND THAT EMPTIES, so nothing outside the home is.
-				rm = "{ crinhome " + q(path.Dir(dir)) + " && " + rm + "; }"
+				inside := "crinhome " + q(path.Dir(dir))
 				if d != here {
-					cmd += "\n" + rm + " || :"
+					cmd += "\n{ " + inside + " && " + rm + "; } || :"
 				} else {
-					cmd += "\n" + rm + " || printf 'U%s\\0' " + q(s.stored())
+					cmd += "\n" + inside + "; crat=$?; if [ $crat != 0 ] || ! { " + rm + "; }; then printf 'U%s%s\\0' $crat " + q(s.stored()) + "; fi"
 				}
 			}
 		}
@@ -1041,28 +1041,51 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 	if !on {
 		return setup, nil
 	}
+	left := map[homeSide][]string{}
+	leave := func(side homeSide, stored string) {
+		if !slices.Contains(setup.uncleared, stored) {
+			setup.uncleared, left[side] = append(setup.uncleared, stored), append(left[side], stored)
+		}
+	}
 	for rec := range strings.SplitSeq(res.Stdout, "\x00") {
-		if logLinkReplaced(ctx, box, r.harness.Name(), rec) {
+		if logLinkReplaced(ctx, box, r.harness.Name(), rec) || len(rec) < 2 || rec[0] != 'U' {
 			continue
 		}
-		if stored, ok := strings.CutPrefix(rec, "U"); ok && !slices.Contains(setup.uncleared, stored) {
-			setup.uncleared = append(setup.uncleared, stored)
-		}
+		leave(homeSide(rec[1]-'0'), rec[2:])
 	}
 	if err = r.placeAlso(ctx, box, paths, row, stated, prior, &setup.placing); err != nil {
 		return memoryCleared{}, err
 	}
 	for _, s := range row.Scopes {
-		if s.Shared && outside[s.stored()] {
-			setup.uncleared = append(setup.uncleared, s.stored())
+		if side := sides[s.stored()]; s.Shared && side != homeInside {
+			leave(side, s.stored())
 		}
 	}
+	logLeftAlone(ctx, box, r.harness.Name(), left)
 	if setup.Files == nil {
 		return setup, nil
 	}
-	lost, err := r.clearShared(ctx, box, paths, row, &req, setup.Files, outside)
+	lost, err := r.clearShared(ctx, box, paths, row, &req, setup.Files, notInside(sides))
 	maps.Copy(setup.Lost, lost)
 	return setup, err
+}
+
+// logLeftAlone logs the scopes a launch neither emptied nor restores, left, by
+// why: the take's one reason ([executorkeep.LeftPlaceUnusable]) reads alike for
+// a person's directory elsewhere and for one the box failed at.
+func logLeftAlone(ctx context.Context, box sandbox.Sandbox, harness string, left map[homeSide][]string) {
+	for side, why := range map[homeSide]string{
+		homeInside: "the box could not empty the directory: look at the modes and mounts of what is in it",
+		homeOutside: "the directory really lies outside the box's home, so it may be a person's and another box's: " +
+			"move it into the home for the seat's memory to be kept there",
+		homeUnknown: "the directory is behind a link that leads nowhere the box can enter, or the box cannot enter its home: " +
+			"point the link at a directory in the home, or remove it",
+	} {
+		if scopes := left[side]; len(scopes) > 0 {
+			log.WarnContext(ctx, "harness_memory_left_alone", "harness", harness, "scopes", scopes, "sandbox_id", box.ID(),
+				"detail", why)
+		}
+	}
 }
 
 // dirsOf is each of dirs named, once.

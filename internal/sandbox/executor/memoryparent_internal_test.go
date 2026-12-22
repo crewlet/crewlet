@@ -1,6 +1,10 @@
 package executor
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"log/slog"
 	"maps"
 	"os"
 	"path"
@@ -10,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -381,5 +386,69 @@ func TestAStoreIsRestoredBehindAnAbsoluteLinkInTheHome(t *testing.T) {
 	if got := readBoxFile(really, declaredAt); got != want || len(readLaunchRecord(t, box).NotRestored) != 0 {
 		t.Errorf("the store holds %d bytes, want %d, and the launch names %v not restored", len(got), len(want),
 			readLaunchRecord(t, box).NotRestored)
+	}
+}
+
+// A LAUNCH SAYS IN ITS LOG WHICH SCOPES IT LEFT ALONE, AND WHY: the take's one
+// reason reads alike for a person's directory elsewhere and for one the box
+// failed at.
+//
+// NOT PARALLEL: it reads the process's log, which parallel cases write to.
+//
+// Mutations, each red: log nothing; name every scope as outside the home.
+func TestALaunchLogsWhyItLeftAScopeAlone(t *testing.T) {
+	var logs bytes.Buffer
+	logging.Configure(slog.LevelInfo, logging.FormatJSON, &logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
+	const memories = "memories"
+	for name, tc := range map[string]struct {
+		at     func(t *testing.T, home string)
+		says   string
+		shared bool // the skills as well
+	}{
+		"outside the home": {says: "really lies outside the box's home", shared: true, at: func(t *testing.T, home string) {
+			link(t, t.TempDir(), home)
+		}},
+		"behind a link that leads nowhere": {says: "leads nowhere", shared: true, at: func(t *testing.T, home string) {
+			link(t, "nowhere", home)
+		}},
+		"holding a closed directory": {says: "could not empty", at: func(t *testing.T, home string) {
+			put(t, home, memories+"/closed/a.md", "")
+			closeDir(t, filepath.Join(home, memories, "closed"))
+		}},
+		"as ever": {at: func(t *testing.T, home string) { put(t, home, memories+"/a.md", "") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, box, home := hermesMemoryBox(t)
+			if err := os.RemoveAll(home); err != nil {
+				t.Fatal(err)
+			}
+			tc.at(t, home)
+			logs.Reset()
+			launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+			var scopes, said []string
+			for line := range strings.Lines(logs.String()) {
+				var l struct {
+					Detail string
+					Scopes []string
+				}
+				if err := json.Unmarshal([]byte(line), &l); err != nil {
+					t.Fatal(err)
+				}
+				if len(l.Scopes) > 0 {
+					scopes, said = append(scopes, l.Scopes...), append(said, l.Detail)
+				}
+			}
+			if tc.says == "" {
+				if len(said) != 0 {
+					t.Errorf("the launch says %q of %v, want nothing", said, scopes)
+				}
+				return
+			}
+			if len(said) != 1 || !strings.Contains(said[0], tc.says) || !slices.Contains(scopes, memories) ||
+				slices.Contains(scopes, hermesSkillsDir) != tc.shared {
+				t.Errorf("the launch says %q of %v, want %q once", said, scopes, tc.says)
+			}
+		})
 	}
 }
