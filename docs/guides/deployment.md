@@ -2250,8 +2250,9 @@ everywhere. A repository NO Gitlet node can hold is still
 served, without a bitmap for what was pushed since its last publication, and
 its home raises [`code_maintenance_refused`](../reference/alarms.md), its
 `code_cache_maintenance_refused` line naming the repository and the charge.
-Size a node by the background budget Memory lines gives, not by its memory: a
-Gitlet node keeps the executor's pools, the answers in flight, the store's [page
+Size a node by the background budget [Memory
+lines](../reference/memory.md#every-line) gives, not by its memory: a Gitlet node
+keeps the executor's pools, the answers in flight, the store's [page
 cache](#the-page-cache) and the read lane first and sizes Gitlet by what is left
 ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)). The pools of one
 that runs seats too are several times those of one that does not, and it keeps
@@ -2259,7 +2260,8 @@ its stores' rebuilds beside them. They are the executor's in-process pools
 alone: a node running seats also holds its harness calls and boxes ([Replica
 count](#replica-count)). A small node running seats beside Gitlet is left
 nothing for its background's floor and is refused at boot: give it the memory
-that page names, or run Gitlet on a node of its own.
+[Memory lines](../reference/memory.md#every-line) says such a node boots from, or
+run Gitlet on a node of its own.
 
 The node that publishes also holds:
 

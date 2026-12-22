@@ -1166,7 +1166,7 @@ func TestTheBitmapAlarmSaysWhatLeavesItsBudgetShort(t *testing.T) {
 		}},
 		{filepath.Join("docs", "guides", "deployment.md"), []string{
 			"A small node running seats beside Gitlet is left nothing for its background's floor and is refused at " +
-				"boot: give it the memory that page names",
+				"boot: give it the memory [Memory lines](../reference/memory.md#every-line) says such a node boots from",
 		}},
 	} {
 		path := filepath.Join(sourcetree.Root(t), page.path)
@@ -1435,6 +1435,17 @@ func TestTheReferenceDividesAGitletNodesMemoryAsItsPoolAndCacheDo(t *testing.T) 
 		}
 		says(fmt.Sprintf("%s %d | %d |\n", row, lanesOf(t, cores, memory, keepsOf(on, cores)),
 			cache.TransfersHeld(memory, keepsOf(on, cores)(memory))))
+	}
+	// THE NODES THE PAGES SIZE A LARGE REPOSITORY BY, more memory a core than its
+	// shape's, so the background budget is most of what they keep.
+	for _, n := range []node{{4, 16 << 30, false}, {16, 96 << 30, false}} {
+		transfers := lanesOf(t, n.cores, n.memory, gitletKeeps(false, n.cores))
+		lines := gitletNode(false, n.cores, config.ObjectBackendNATS).WithSets(n.memory, n.cores,
+			int64(transfers)*gitproc.TransferMemory+cache.MaintenanceFloor())
+		background := n.memory - cache.MemoryReserve(transfers, n.cores, n.memory, lines.Kept())
+		says(fmt.Sprintf("%s %s MiB | %s | %s |\n", nodeRow(t, n.cores, n.memory, false), mib(background),
+			holds(background/(cache.BitmapBytesPerObject+gitproc.TransferBytesPerObject)),
+			holds((background-cache.IndexBaseBytes)/(cache.IndexBytesPerObject+gitproc.TransferBytesPerObject))))
 	}
 	says(fmt.Sprintf("a node running seats beside Gitlet boots from %s.", amount(t, seatsFloor(t))))
 	if cost := max(readsCost(t, false), readsCost(t, true)); cost != 0 {
