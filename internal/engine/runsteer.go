@@ -1170,9 +1170,10 @@ func (s *runSteers) publish(ctx context.Context, ident runIdentity, note steer.N
 // the ending and the note, at the ending's own instant, so a repeat publishes
 // the same records. THE ONE PUBLISHER of these for a note that reached a
 // record, so none is reported twice. A note that does not open gets no record.
-// Every wake is ended too ([runSteers.endWakes], [runSteers.takenOver]).
+// Every wake is ended too ([runSteers.endWakes], [runSteers.takenOver]). Called at
+// every run's end, so on an engine that hands its runs nothing it does nothing.
 func (s *runSteers) ended(ctx context.Context, run sandbox.PendingRun) error {
-	if run.Ending == nil {
+	if s == nil || run.Ending == nil {
 		return nil
 	}
 	ident := identityOfRun(run)
