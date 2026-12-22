@@ -32,6 +32,8 @@ func keptRecords(p Paths) []keptRecord {
 		p.ClaudeRepoSkills(), p.CodexRepoSkills(),
 		p.CopilotRepoSkills(), p.GrokCheckoutCopied(), p.HermesCheckoutSkillsCopied(), p.KimiCheckoutSkillsCopied(),
 		p.MuseCheckoutCopied(), p.QwenCheckoutSkills(), p.HermesInstalledSkills(),
+		// What stood where a run wrote its skills, each a held file ([releaseRunSkills]).
+		p.CodexSkillHeld("*"), p.GrokSkillHeld("*"), p.MuseSkillHeld("*"),
 		// The sessions the box holds, the plugin enabled in its Hermes, the
 		// login a harness keeps in a database of its own ([CredentialDocument]),
 		// and where each harness last kept its memory ([Paths.memoryStated]).

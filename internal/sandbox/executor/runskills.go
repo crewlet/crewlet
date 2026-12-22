@@ -1,0 +1,211 @@
+package executor
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
+)
+
+// A RUN'S SKILLS IN A DIRECTORY OF THE HOME'S (Codex, Grok Build, Muse Code)
+// are each held as any home file a run writes is ([holdHomeAt]), since two
+// boxes' homes may lead to one directory: a launch removes only the skills its
+// own box wrote, and one that another live run uses stays until the last of
+// its holders ends. A list of names alone would not do: a run that found its
+// text standing would lose it to the next launch of the box that wrote it.
+
+// runSkill is one of a run's skills as it is written: its listed name and its
+// rendered SKILL.md.
+type runSkill struct {
+	name string
+	file []byte
+}
+
+// runSkillFiles renders the run's skills, refusing one that does not render
+// before anything is written ([skillFile]).
+func runSkillFiles(skills []sandbox.Skill) ([]runSkill, error) {
+	out := make([]runSkill, 0, len(skills))
+	for _, s := range skills {
+		file, err := skillFile(s.Listed(), s.Description, s.Body)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, runSkill{name: s.Listed(), file: file})
+	}
+	return out, nil
+}
+
+// CodexSkillHeld is where a Codex run holds the home's own of its skill name
+// ([writeRunSkills]), GrokSkillHeld and MuseSkillHeld the other harnesses'.
+func (p Paths) CodexSkillHeld(name string) string { return p.WorkDir() + "/codex-skill-" + name }
+
+// GrokSkillHeld is [Paths.CodexSkillHeld] for a Grok Build run.
+func (p Paths) GrokSkillHeld(name string) string { return p.WorkDir() + "/grok-skill-" + name }
+
+// MuseSkillHeld is [Paths.CodexSkillHeld] for a Muse Code run.
+func (p Paths) MuseSkillHeld(name string) string { return p.WorkDir() + "/muse-skill-" + name }
+
+// RunSkillsStaged is the directory a launch writes its skills' texts in, a
+// file each under its listed name, to judge what stands in the home by before
+// it writes there ([writeRunSkills]).
+func (p Paths) RunSkillsStaged() string { return p.WorkDir() + "/run-skills" }
+
+// skillMade marks, beside a skill's shared hold ([heldShared]), a directory
+// the runs holding it made, which the last of them removes once it is empty
+// ([skillDirGone]). skillIn, a random token after it, is a launch's own there
+// while it takes its hold, so the directory never goes from under it.
+const (
+	skillMade = ".made"
+	skillIn   = ".in."
+)
+
+// writeRunSkills writes each of skills as `<dir>/<name>/SKILL.md`, dir being a
+// skills directory of the home's and held where the run holds what stood
+// there. ALL ARE JUDGED BEFORE ANY IS WRITTEN: one another live run uses for
+// another text refuses the launch, no skill of it written and none held; one
+// it uses for the same text is joined, not written. The home's own at a name
+// is kept and put back ([releaseRunSkills]).
+func writeRunSkills(ctx context.Context, box sandbox.Sandbox, paths Paths, skills []runSkill, dir string,
+	held func(name string) string) (err error) {
+	if len(skills) == 0 {
+		return nil
+	}
+	if err = skillsWritable(ctx, box, skills, dir); err != nil {
+		return err
+	}
+	for _, s := range skills {
+		if err = box.WriteFile(ctx, paths.RunSkillsStaged()+"/"+s.name, s.file); err != nil {
+			return fmt.Errorf("executor: staging the run's skill %q: %w", s.name, err)
+		}
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, execOK(context.WithoutCancel(ctx), box, releaseRunSkills(dir, held, paths.Box),
+				"giving up the skills of a run that did not start"))
+		}
+	}()
+	res, err := sourced(ctx, box, paths, holdRunSkills(skills, dir, held, paths))
+	if err != nil {
+		return fmt.Errorf("executor: holding the run's skills in %s: %w", dir, err)
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("executor: holding the run's skills in %s: exit %d: %s", dir, res.ExitCode,
+			strings.TrimPrefix(firstLine(res.Stderr, transcriptDetailLimit), "crewlet: "))
+	}
+	logHoldSaid(ctx, "skills", dir, res.Stderr)
+	stands := map[string]bool{}
+	for line := range strings.Lines(res.Stdout) {
+		if name, ok := strings.CutPrefix(strings.TrimSpace(line), "="); ok {
+			stands[name] = true
+		}
+	}
+	for _, s := range skills {
+		if stands[s.name] {
+			continue
+		}
+		if err = box.WriteFile(ctx, dir+"/"+s.name+"/SKILL.md", s.file); err != nil {
+			return fmt.Errorf("executor: writing the run's skill %q: %w", s.name, err)
+		}
+	}
+	return nil
+}
+
+// skillsWritable refuses skills where a write of one through the home's links
+// would be ([sandbox.HomeFiles.Writable]), before anything is held: asked of
+// the first, which judges dir for all, and of each something stands at.
+func skillsWritable(ctx context.Context, box sandbox.Sandbox, skills []runSkill, dir string) error {
+	names := make([]string, len(skills))
+	for i, s := range skills {
+		names[i] = s.name
+	}
+	res, err := box.Exec(ctx, "cd "+shellword.Quote(dir)+" 2> /dev/null || exit 0; for n in "+shellQuoteAll(names)+
+		`; do if [ -e "$n" ] || [ -L "$n" ]; then printf '%s\n' "$n"; fi; done; exit 0`, sandbox.ExecOptions{})
+	if err != nil {
+		return fmt.Errorf("executor: reading which of the run's skills stand in %s: %w", dir, err)
+	}
+	ask := map[string]bool{names[0]: true}
+	for line := range strings.Lines(res.Stdout) {
+		ask[strings.TrimSpace(line)] = true
+	}
+	for _, name := range names {
+		if !ask[name] {
+			continue
+		}
+		if err = sandbox.HomeWritable(ctx, box, dir+"/"+name+"/SKILL.md"); err != nil {
+			return fmt.Errorf("executor: the run's skill %q cannot be written: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// holdRunSkills is the shell holding each of skills in dir, printing `=<name>`
+// for one that stands as the run would write it. An entry's fourth line is its
+// text's SHA-256, by which a launch is told from one that has not written yet.
+func holdRunSkills(skills []runSkill, dir string, held func(string) string, paths Paths) string {
+	q := shellword.Quote
+	words := make([]string, 0, 2*len(skills))
+	for _, s := range skills {
+		sum := sha256.Sum256(s.file)
+		words = append(words, s.name, hex.EncodeToString(sum[:]))
+	}
+	hold := holdHomeWith(`"$skl"`, `"$skh"`, paths.Box, holdTerms{
+		judge: strings.NewReplacer("BOXID", q(paths.Box), "TARGET", heldTarget, "TOKEN", heldToken).Replace(skillJudge),
+		alone: skillUnheld,
+		entry: `printf '%s\n%s\n%s\n%s\n' "$hn" "$h" ` + q(paths.Box) + ` "$skw"`,
+	})
+	return strings.NewReplacer("HOLD", hold, "WORDS", shellQuoteAll(words), "DIR", q(dir), "HELD", q(held("")),
+		"STAGED", q(paths.RunSkillsStaged()), "MADE", heldShared+skillMade, "INSIDE", heldShared+skillIn,
+		"UNHELD", skillUnheld, "GONE", skillDirGone()).Replace(
+		`( hsame() { hsa=$(od -An -v -tx1 "$1" 2> /dev/null) && hsb=$(od -An -v -tx1 "$2" 2> /dev/null) && [ "$hsa" = "$hsb" ]; }; ` +
+			`skp=HELD sks=STAGED; ski=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); [ -n "$ski" ] || exit 1; ` +
+			`set -- WORDS; while [ -n "${1-}" ]; do skn=$1 skw=$2; shift 2; skl=DIR/$skn/SKILL.md skh=$skp$skn skt=....; l=$skl; ` +
+			`until { [ -d "${skl%/*}" ] || { mkdir -p DIR && mkdir "${skl%/*}" && : > "$sklMADE"; }; : > "$sklINSIDE$ski"; } 2> /dev/null; do ` +
+			`[ -n "$skt" ] || { UNHELD; }; skt=${skt#.}; done; HOLD; skr=$?; rm -f "$sklINSIDE$ski"; ` +
+			`if [ "$skr" != 0 ]; then GONE; exit "$skr"; fi; if hsame "$skl" "$sks/$skn"; then printf '=%s\n' "$skn"; fi; done )`)
+}
+
+// skillUnheld is the shell failing the hold of the skill file "$l" names.
+const skillUnheld = `echo "crewlet: $l was not held: its directory takes no new file" >&2; exit 1`
+
+// skillDirGone is the shell removing the directory of the skill file "$skl"
+// names where the runs holding it made it, none is left and nothing stands in
+// it, never with what a person put there. The mark is put back where a new
+// hold came in between.
+func skillDirGone() string {
+	return strings.NewReplacer("SHARED", heldShared, "MADE", skillMade).Replace(`skk=$sklSHARED; ` +
+		`if [ -f "$skkMADE" ] && [ ! -L "$skkMADE" ] && [ ! -e "$skk.d" ]; then rm -f "$skkMADE"; ` +
+		`rmdir "${skl%/*}" 2> /dev/null || { set -- "$skk"*; [ ! -e "$1" ] || : > "$skkMADE"; } 2> /dev/null || :; fi`)
+}
+
+// skillJudge is the shell a skill's hold runs under its lock where live holders
+// may remain ([holdTerms]). An entry of this box's own is an earlier run's,
+// its records lost, and goes. Where another remains, the launch joins only a
+// text that is its own: every entry's, and the file's too unless that is not
+// written yet (absent, or the home's own as held).
+const skillJudge = `hjo= hjx=; for f in "$k.d"/*; do [ -f "$f" ] && [ ! -L "$f" ] || continue; eh= ep= eb= ew=; ` +
+	`{ IFS= read -r eh; IFS= read -r ep; IFS= read -r eb; IFS= read -r ew; } < "$f" || :; ` +
+	`if [ "$ep" = "$h" ] && [ "$eb" = BOXID ]; then rm -f "$f"; continue; fi; hjo=1; [ "$ew" = "$skw" ] || hjx=1; done; ` +
+	`if [ -n "$hjo" ] && { [ -n "$hjx" ] || { [ -e "$t" ] && ! hsame "$t" "$sks/$skn" && ! hsame "$t" "$k"; }; }; then ` +
+	`rm -f "$hTARGET" "$hTOKEN"; echo "crewlet: $l is in use by another run with another text under the same name, ` +
+	`so this run was not started: launch it again once that run has ended" >&2; exit 1; fi; `
+
+// releaseRunSkills is the shell giving up every skill the box holds in dir,
+// by the records it holds them by ([putBackHomeAt]): run by the run's script
+// as it ends and by the clear before every run. No record of one names no
+// skill, so a `crewlet:` skill the box never wrote stays. A directory the runs
+// made goes with the last of them ([skillDirGone]).
+func releaseRunSkills(dir string, held func(string) string, box string) string {
+	q := shellword.Quote
+	return strings.NewReplacer("BACK", putBackHomeWord(`"$skl"`, `"$skh"`, box, sandbox.HomeLeftSkills), "DIR", q(dir),
+		"HELD", q(held("")), "SPACE", q(sandbox.SkillNamespace+":"), "GONE", skillDirGone()).Replace(
+		`( skr=0 sks= skp=HELD; for skf in "$skp"*; do { [ -e "$skf" ] || [ -L "$skf" ]; } || continue; ` +
+			`skn=${skf#"$skp"}; skn=${skn%%.*}; case $skn in SPACE?*) ;; *) continue;; esac; ` +
+			`case "$sks " in *" $skn "*) continue;; esac; sks="$sks $skn"; skh=$skp$skn skl=DIR/$skn/SKILL.md; ` +
+			`BACK || { skr=1; continue; }; GONE; done; ` +
+			`[ "$skr" = 0 ] )`)
+}

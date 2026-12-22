@@ -36,8 +36,8 @@ func homeLeftNotes(p Paths, left []sandbox.HomeLeft) string {
 			words = fmt.Sprintf("the clear before this launch found what a killed %s run kept in the box lost "+
 				"(%s), so what it put in the box's home may remain there", h.Harness, h.What)
 		case h.What == sandbox.HomeLeftSkills:
-			words = fmt.Sprintf("the clear before this launch found a killed %s run's list of the skills it "+
-				"copied into the box's home lost, so its copies may remain: check %s in the box", title, path)
+			words = fmt.Sprintf("the clear before this launch found a killed %s run's record of the skills it "+
+				"put in the box's home lost, so they may remain: check %s in the box", title, path)
 		default:
 			words = fmt.Sprintf("the clear before this launch found the copy a killed %s run held of the box "+
 				"home's own %s lost, so the run's may remain in its place: check %s in the box", title,
