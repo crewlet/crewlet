@@ -605,9 +605,9 @@ func TestASavesDescriptionSaysWhatItsPackCouldNotCheck(t *testing.T) {
 		p := PathsFor(box)
 		box.Put(p.SessionRecord(), "id "+id+"\ncontinued yes\nwhy \nunchecked the launch's own\nrelease "+piSupported()+"\n")
 		var dest string
-		box.ExecFunc = func(_ context.Context, _ string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+		box.ExecFunc = func(ctx context.Context, _ string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 			dest = regexp.MustCompile(regexp.QuoteMeta(p.WorkDir()) + `/session-save\.[0-9a-f]+\.[0-9a-f-]{36}`).
-				FindString(packedBy(t, box))
+				FindString(packedBy(ctx, t, box))
 			box.Put(dest, "an archive")
 			return sandbox.ExecResult{Stdout: c.stdout}, nil
 		}
@@ -666,7 +666,7 @@ func TestEveryPiPackTrimsAtTheTakesBounds(t *testing.T) {
 	if _, err := NewPi().PackSave(t.Context(), box, "node:1", piTrimSession); err != nil {
 		t.Fatal(err)
 	}
-	if script, want := packedBy(t, box), trimRelVar+"="+shellword.Quote(piSupported())+"\n"; !strings.Contains(script, want) {
+	if script, want := packedBy(t.Context(), t, box), trimRelVar+"="+shellword.Quote(piSupported())+"\n"; !strings.Contains(script, want) {
 		t.Errorf("a save names no release off its record to trim by: %.400s", script)
 	}
 }
