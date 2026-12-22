@@ -67,7 +67,9 @@ func hermesOwnHome(paths Paths) string {
 
 // startsFrom has a read of the box's release run in the home its runs have
 // ([startsFrom]), since any `hermes` writes in its home: the box's own where it has
-// one, else as a run's script settles it ([hermesOwnHome]).
+// one, else as a run's script settles it ([hermesOwnHome]). That makes the link of a
+// home in the box anew each time, so for a moment there is none: no read of the release
+// runs beside a live run.
 func (Hermes) startsFrom(paths Paths) string {
 	q := shellword.Quote
 	return hermesStopGateway(paths, hermesGatewayStop) + "( umask 077; mkdir -p " + q(paths.WorkDir()) + " )\n" +

@@ -1342,6 +1342,18 @@ def held_at(config, *keys):
     return config
 
 
+def covered(off, on):
+    """Those of off, toolsets off, whose every tool one of on brings, taken off the list with it as `hermes tools enable
+    web` takes `search` (_save_platform_tools), judged by Hermes's own word for an entry's tools; none where a release
+    moved that, and the run's record names what stays off."""
+    try:
+        from hermes_cli.tools_config import _disabled_entry_tools as tools
+        brought = {tool for name in on for tool in tools(name)}
+        return {name for name in off if tools(name) and set(tools(name)) <= brought}
+    except Exception:
+        return set()
+
+
 def last_word(kept_path, run, managed, linked):
     """What a save of Hermes's dropped from the run home's config.yaml, to be stated again: the toolsets off, its
     tools.tool_search.enabled or MISSING, and a sentence for the run's record, empty where nothing was.
@@ -1349,8 +1361,10 @@ def last_word(kept_path, run, managed, linked):
     HERMES DROPS EVERY KEY THE RUN'S OVERLAY PINS from what it saves (_strip_managed_keys_for_save; read in 0.23.3 to
     1.0.8), so the first `hermes mcp add` takes the home's own agent.disabled_toolsets with it, and no other place takes a
     run's toolsets off for sure. So what the file says is kept at kept_path at every launch, an empty list too, and holds
-    once the key is gone, but for a toolset platform_toolsets names now and did not then: `hermes tools enable` put it
-    there. A key taken out by hand reads as a save's: the sentence says how to switch a toolset on. Nothing is stated
+    once the key is gone, but for a toolset a platform's platform_toolsets names now and did not then, and what it covers
+    ([covered]): `hermes tools enable` put it there. So does any `hermes tools` command run without the overlay, for every
+    toolset at once, which the file cannot tell apart: the sentence names what went on. A key taken out by hand reads as a
+    save's: the sentence says how to switch a toolset on. Nothing is stated
     where managed, the machine's scope, states the key itself, or for one of linked, off already ([linked_toolsets])."""
     path = os.path.join(os.environ["HERMES_HOME"], "config.yaml")
     try:
@@ -1363,14 +1377,18 @@ def last_word(kept_path, run, managed, linked):
     except (OSError, ValueError):
         kept = {}
     platforms = held_at(home, "platform_toolsets")
-    named = sorted({n for v in (platforms.values() if isinstance(platforms, dict) else ()) for n in toolset_names(v)})
+    named = {str(p): sorted(set(toolset_names(v))) for p, v in (platforms if isinstance(platforms, dict) else {}).items()}
     off, search = held_at(home, "agent", "disabled_toolsets"), held_at(home, "tools", "tool_search", "enabled")
-    back, sought = [], MISSING
+    back, risen, sought = [], [], MISSING
     if off is MISSING:
-        on = set(named) - set(toolset_names(held_at(kept, "platforms")))
-        off = [n for n in toolset_names(held_at(kept, "off")) if n not in on]
+        was = toolset_names(held_at(kept, "off"))
+        on = {n for p, names in named.items() for n in names if n not in toolset_names(held_at(kept, "platforms", p))}
+        on |= covered(was, on) if on else set()
+        off = [n for n in was if n not in on]
         if held_at(managed, "agent", "disabled_toolsets") is MISSING:
             back = [n for n in off if n not in linked]
+            still = linked + toolset_names(held_at(run, "agent", "disabled_toolsets"))
+            risen = [n for n in was if n in on and n not in still]
     if search is MISSING:
         search = held_at(kept, "search")
         if all(held_at(scope, "tools", "tool_search", "enabled") is MISSING for scope in (run, managed)):
@@ -1385,8 +1403,11 @@ def last_word(kept_path, run, managed, linked):
                     "it, [] where none is left)" % (", ".join(back), "" if len(back) > 1 else "s"))
     if sought is not MISSING:
         said.append("tools.tool_search.enabled, which stays %s (write it there to change it)" % json.dumps(sought, default=str))
-    return back, sought, "%s no longer holds, as a save of Hermes Agent's leaves it, %s" % (
-        home_file(path), " and ".join(said)) if said else ""
+    said = ["%s no longer holds, as a save of Hermes Agent's leaves it, %s" % (home_file(path), " and ".join(said))] if said else []
+    if risen:
+        said.append("%s went on since the box's last run, by a `hermes tools` command or by hand (to keep one off, write it "
+                    "into agent.disabled_toolsets in %s)" % (", ".join(risen), home_file(path)))
+    return back, sought, "; ".join(said)
 
 
 # NO_PROXY's entries as Hermes splits them (agent/proxy_bypass.no_proxy_entries), and the characters a host,
