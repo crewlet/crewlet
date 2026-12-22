@@ -19,9 +19,9 @@ func (Pi) trimRelease() string { return piSupported() }
 // firstKept line linked onto the last of them; and every line after it as
 // written. It fails where the compaction or its firstKept line is not on that
 // branch (a tree moved to before them resumes what the cut would leave out),
-// the branch does not reach its root, the header is no v3 session's, a line up
-// to the firstKept one is of a shape 1.6.0 does not write, or nothing would be
-// left out.
+// the branch does not reach its root by lines each before its child's (of an id
+// written twice pi reads the last), the header is no v3 session's, a line up to
+// the firstKept one is of a shape 1.6.0 does not write, or nothing is left out.
 var piTrimAwk = `function shape(l) {
   if (l ~ /^[{]"type":"custom(_message)?",/) {
     if (!match(l, /,"id":"[0-9a-f-]+","parentId":(null|"[0-9a-f-]+"),"timestamp":"[^"]*"[}]$/)) return 0
@@ -38,17 +38,16 @@ function keep(l) {
   if (l ~ /^[{]"type":"(model_change|thinking_level_change)",/) return 1
   if (l ~ /^[{]"type":"message","id":"[0-9a-f-]+","parentId":(null|"[0-9a-f-]+"),"timestamp":"[^"]*","message":[{]"role":"system",/) return 1
   return index(l, "{\"type\":\"custom\",\"customType\":\"pi.virtual-model-state\",") == 1 }
-function walk(i) {
+function walk(i, n) {
   if (i == "") return 0
-  while (i != "") { if (!(i in par) || (i in on)) return 0; on[i] = 1; i = par[i] }
+  for (n = 0; i != ""; i = par[i]) { if (!(i in at) || (n && at[i] >= n)) return 0; n = at[i]; on[i] = 1 }
   return 1 }
 BEGIN { h = "{\"type\":\"session\",\"version\":3,\"id\":\""; c = "{\"type\":\"compaction\",\"id\":\""
   f = "\"firstKeptEntryId\":\""; p = "null" }
 NR == FNR { if (FNR == 1) hd = (index($0, h) == 1)
   else if (substr($0, length($0)) != "}") { if (!bad) bad = FNR }
   else if (!shape($0)) { if (!bad) bad = FNR; last = "" }
-  else { if (!(id in at)) at[id] = FNR
-    last = id; par[id] = (substr($0, ps, 1) == "\"") ? substr($0, ps + 1, pl - 2) : ""
+  else { at[id] = FNR; last = id; par[id] = (substr($0, ps, 1) == "\"") ? substr($0, ps + 1, pl - 2) : ""
     if (index($0, c) == 1) { cn = FNR; cid = id; fk = ""; i = index($0, f)
       if (i) { fk = substr($0, i + length(f)); fk = substr(fk, 1, index(fk, "\"") - 1) } } }
   next }
@@ -56,7 +55,7 @@ FNR == 1 { k = (fk ~ /^[0-9a-f-]+$/ && (fk in at)) ? at[fk] : 0
   ok = hd && k && k <= cn && (!bad || bad > k) && walk(last) && (cid in on) && (fk in on)
   if (!ok) exit
   print; next }
-FNR < k { if (keep($0) && shape($0) && (id in on)) { print point($0, p); p = "\"" id "\"" } else cut++; next }
+FNR < k { if (keep($0) && shape($0) && (id in on) && at[id] == FNR) { print point($0, p); p = "\"" id "\"" } else cut++; next }
 FNR == k { print point($0, p); next }
 { print }
 END { exit !(ok && cut > 0) }`

@@ -97,7 +97,12 @@ func piResumeLoads(t *testing.T, record []byte) []byte {
 	if !whole || !branch[compaction] {
 		return record
 	}
-	kept := slices.IndexFunc(entries[1:], func(e piTrimEntry) bool { return e.ID == entries[compaction].FirstKept }) + 1
+	kept := 0
+	for i, e := range entries {
+		if i > 0 && e.ID == entries[compaction].FirstKept {
+			kept = i
+		}
+	}
 	if kept < 1 || kept > compaction || !branch[kept] {
 		return record
 	}
@@ -260,7 +265,8 @@ var piMeasuredCuts = map[string]int{"compacted-twice.session.jsonl": 23535, "com
 // a kept line's link or the firstKept line's as it was, cut at the oldest
 // compaction, read an id, a link or a firstKept inside a payload, match a
 // custom entry's own members short of its end, keep a setting off the active
-// branch, or walk from a torn line, and a case goes red.
+// branch, walk from a torn line, or read the first line of an id written twice,
+// and a case goes red.
 func TestATrimmedPiPackKeepsWhatItsResumeLoads(t *testing.T) {
 	t.Parallel()
 	twice, custom := piFixture(t, "compacted-twice.session.jsonl"), piFixture(t, "compacted-custom.session.jsonl")
@@ -286,6 +292,10 @@ func TestATrimmedPiPackKeepsWhatItsResumeLoads(t *testing.T) {
 	abandoned := piInserted(t, twice, `{"type":"message","id":"3795d494"`, slices.Concat(
 		piTreeLine("thinking_level_change", "dddd0001", "3795d494", `"thinkingLevel":"xhigh"`),
 		piTreeLine("message", "dddd0002", "dddd0001", `"message":{"role":"system","content":"another branch's"}`)))
+	repeated := piInserted(t, piInserted(t, twice, `{"type":"thinking_level_change","id":"6bef7a09"`,
+		piTreeLine("thinking_level_change", "6bef7a09", "c5a74b3d", `"thinkingLevel":"xhigh"`)),
+		`{"type":"message","id":"59dd48fa"`, piTreeLine("message", "59dd48fa", "8b53d9e9",
+			`"message":{"role":"assistant","content":[{"type":"text","text":"again"}]}`))
 	for name, record := range map[string][]byte{
 		"compacted.session.jsonl":        piFixture(t, "compacted.session.jsonl"),
 		"compacted-twice.session.jsonl":  twice,
@@ -297,6 +307,7 @@ func TestATrimmedPiPackKeepsWhatItsResumeLoads(t *testing.T) {
 			`"firstKeptEntryId":"59dd48fa"`, `"firstKeptEntryId":"c6ea41c9"`),
 		"nothing kept before the firstKept":        alone,
 		"a tree moved to after the compaction":     piMovedTree(twice, "09571dce"),
+		"ids written twice":                        repeated,
 		"settings on a branch left before the cut": abandoned,
 		"a torn last line naming an earlier parent": append(slices.Clone(twice),
 			`{"type":"message","id":"eeee0001","parentId":"c4c6fcf4","timestamp":"t","message":{"ro`+"\n"...),
@@ -374,6 +385,8 @@ func TestAPiPackWithNothingToTrimAtIsPackedWhole(t *testing.T) {
 			piFixtureLines(t, "compacted-twice.session.jsonl", 24)...),
 		"a parent missing before the firstKept": append(piFixtureLines(t, "compacted-twice.session.jsonl", through(6)...),
 			piFixtureLines(t, "compacted-twice.session.jsonl", through(24)[7:]...)...),
+		"a parent written after its child": append(piFixtureLines(t, "compacted-twice.session.jsonl", 1, 3, 2),
+			piFixtureLines(t, "compacted-twice.session.jsonl", through(24)[3:]...)...),
 		"a last line of another shape": append(slices.Clone(twice),
 			`{"id":"cccc0001","type":"message","parentId":"c4c6fcf4","timestamp":"t"}`+"\n"...),
 	} {
