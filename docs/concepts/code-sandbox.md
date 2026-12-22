@@ -1946,7 +1946,7 @@ A person who keeps `~/.claude` or `~/.hermes` behind a link to a directory outsi
 
 Outside the home, or behind a link that leads nowhere, Crewlet **empties, restores and takes nothing**, the files the box's setup left there included, and nothing there reads as deleted. The harness still reads and writes its memory there as it does for a person, so what one run saves the next in that directory finds, whichever seat's it is. The run's **Memory left out** and the seat's **Memory** name the directory (`place_unusable`; `unlisted` where the run itself left a link that leads nowhere), and the launch logs `harness_memory_left_alone` with the reason: outside the home, behind a link that leads nowhere, or a directory the box could not empty.
 
-A directory the box's setup may fill too, a harness's skills among them, that lay outside the home or was hidden when the setup was listed stays left alone while the box is kept, even once it lies in the home (`setup_unknown`): nothing tells the setup's files and the person's there from a run's.
+A directory the box's setup may fill too, a harness's skills among them, that lay outside the home or was hidden when the setup was listed, or when a kept box was brought back to it, stays left alone while the box is kept, even once it lies in the home (`setup_unknown`): nothing there tells the setup's files, the seat's and a person's apart.
 
 Where a variable tells the harness to keep its memory elsewhere, the launch gives it a directory of the box's own instead, restored and taken as ever:
 

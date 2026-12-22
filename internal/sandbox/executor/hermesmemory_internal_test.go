@@ -786,7 +786,7 @@ func TestAKeptBoxsSetupIsItsLastLaunchs(t *testing.T) {
 	}
 	take := func(src sandbox.MemorySetup, from string) sandbox.MemorySetup {
 		t.Helper()
-		lost, err := r.RevertSetup(ctx, box, from)
+		reverted, err := r.RevertSetup(ctx, box, from)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -794,7 +794,7 @@ func TestAKeptBoxsSetupIsItsLastLaunchs(t *testing.T) {
 			t.Error("the kept box's revert left the seat's skill, which a new box would not hold")
 		}
 		put(t, home, "skills/updated/SKILL.md", v2) // a step run in every box
-		src.Lost = lost
+		src.Reverted = reverted
 		return src
 	}
 	last := launch(sandbox.MemorySetup{Made: true})
@@ -900,8 +900,8 @@ func TestAKeptBoxsRevertKeepsTheHarnesssOwnSkills(t *testing.T) {
 	for rel, content := range theirs {
 		put(t, home, rel, content)
 	}
-	if lost, err := r.RevertSetup(ctx, box, last); err != nil || len(lost) != 0 {
-		t.Fatalf("the revert lost %v (%v), want nothing", lost, err)
+	if got, err := r.RevertSetup(ctx, box, last); err != nil || len(got.Lost)+len(got.Unseen) != 0 {
+		t.Fatalf("the revert could not bring back %+v (%v), want nothing", got, err)
 	}
 	for rel, want := range theirs {
 		if got, err := os.ReadFile(filepath.Join(home, rel)); err != nil || string(got) != want {

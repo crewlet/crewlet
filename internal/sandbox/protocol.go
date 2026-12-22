@@ -1410,13 +1410,25 @@ type MemorySetup struct {
 	// Made is a box whose setup steps just ran, made for this job or kept or
 	// restored and reverted: the runner lists it before its clear.
 	Made bool
-	// Lost is each shared scope, stored, the taken box's revert could not
-	// bring back to its last setup: named, neither restored nor taken.
-	Lost []string
+	// Reverted is what the taken box's revert answered.
+	Reverted SetupReverted
 	// From is the digest of the record ([RunHandle.MemoryLaunch]) of the job
 	// the box was made for, or that carried its listing on; empty where that
 	// job recorded none.
 	From string
+}
+
+// SetupReverted is each shared scope, stored, a revert ([SetupReverter]) could
+// not bring back to the box's last setup: named, neither restored nor taken.
+type SetupReverted struct {
+	// Lost is each with a file of the setup's that changed and had no copy to
+	// put back: it is gone, and the launch lists the scope afresh.
+	Lost []string
+	// Unseen is each that lay outside the box's home or was hidden, at the revert
+	// or as its setup was listed: nothing tells the setup's files, the seat's and
+	// a person's apart in it, so no launch lists or empties it while the box is
+	// kept.
+	Unseen []string
 }
 
 // RunRequest is one launch's inputs.

@@ -3,6 +3,7 @@ package executor
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"maps"
@@ -366,11 +367,12 @@ func TestAMovedMemoryIsTheLaunchsOwnChoiceAlone(t *testing.T) {
 // A SHARED SCOPE WHOSE SETUP NO LAUNCH SAW IS LEFT ALONE FOR AS LONG AS ITS BOX
 // IS KEPT: what stands there once it lies in the home may be the setup's or the
 // person's, so no launch, take or revert after it removes a file there, restores
-// one beside it or takes one.
+// one beside it or takes one: not those a listing leaves out as the seat's
+// (the curator's records), nor one added since.
 //
 // Mutations, each red: record it as a scope the setup left nothing in; record no
 // hidden one; carry it to no later launch; empty it at a launch, or at a revert;
-// have the revert name nothing.
+// have the revert name nothing; list it at the next turn's launch.
 func TestAScopeWhoseSetupNoLaunchSawIsLeftAlone(t *testing.T) {
 	t.Parallel()
 	for name, hide := range map[string]func(t *testing.T, at string){
@@ -396,6 +398,8 @@ func TestAScopeWhoseSetupNoLaunchSawIsLeftAlone(t *testing.T) {
 			}
 			put(t, home, "skills/own/SKILL.md", hermesSkill("own"))
 			put(t, home, "skills/own/notes.md", "a person's own\n")
+			put(t, home, "skills/.archive/old/SKILL.md", hermesSkill("old"))
+			put(t, home, "skills/.usage.json", `{"own":{"use_count":1}}`)
 			skills := filepath.Join(home, "skills")
 			before := treeOf(t, skills)
 			stands := func(after string) {
@@ -413,14 +417,95 @@ func TestAScopeWhoseSetupNoLaunchSawIsLeftAlone(t *testing.T) {
 						why, err, executorkeep.LeftSetupUnknown)
 				}
 			}
-			lost, err := r.RevertSetup(t.Context(), box, last)
-			if err != nil || !slices.Equal(lost, []string{hermesSkillsDir}) {
-				t.Errorf("the revert names %v (%v), want %s", lost, err, hermesSkillsDir)
+			for _, turn := range []string{"the next turn", "the one after it"} {
+				reverted, err := r.RevertSetup(t.Context(), box, last)
+				if err != nil || len(reverted.Lost) != 0 || !slices.Equal(reverted.Unseen, []string{hermesSkillsDir}) {
+					t.Errorf("%s: the revert names %+v (%v), want %s unseen", turn, reverted, err, hermesSkillsDir)
+				}
+				stands(turn + "'s revert")
+				last = launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true, Reverted: reverted})
+				stands(turn + "'s launch")
+				put(t, home, "skills/own/added in "+turn+".md", "a person's own\n")
+				before = treeOf(t, skills)
+				last = launchMemory(t, r, box, mem, sandbox.MemorySetup{From: last})
+				stands(turn + "'s second launch")
 			}
-			stands("the revert")
-			launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true, Lost: lost})
-			stands("the next turn's launch")
 		})
+	}
+}
+
+// WHAT A REVERT COULD NOT REACH IS NOT THE SETUP'S LATER: the seat's restored
+// files stand in it, so once the steps bring the scope back into the home no
+// launch lists them as the setup's.
+//
+// Mutations, each red: have the revert name nothing it passed over as outside, or
+// as hidden.
+func TestAScopeTheRevertCouldNotReachIsLeftAlone(t *testing.T) {
+	t.Parallel()
+	for name, hide := range map[string]func(t *testing.T, at, moved string){
+		"outside the home": func(t *testing.T, at, moved string) { link(t, moved, at) },
+		"below a file":     func(t *testing.T, at, _ string) { put(t, filepath.Dir(at), filepath.Base(at), "no directory\n") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, box, home := hermesMemoryBox(t)
+			mem := memoryOfFiles(sandbox.HarnessMemoryFile{Path: "skills/mine/SKILL.md", Content: hermesSkill("mine")})
+			put(t, home, "skills/from-setup/SKILL.md", hermesSkill("from-setup"))
+			last := launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true})
+			skills, moved := filepath.Join(home, "skills"), filepath.Join(t.TempDir(), "hermes")
+			before := treeOf(t, skills)
+			if err := os.Rename(home, moved); err != nil {
+				t.Fatal(err)
+			}
+			hide(t, home, moved)
+			reverted, err := r.RevertSetup(t.Context(), box, last)
+			if err != nil || len(reverted.Lost) != 0 || !slices.Equal(reverted.Unseen, []string{hermesSkillsDir}) {
+				t.Errorf("the revert names %+v (%v), want %s unseen", reverted, err, hermesSkillsDir)
+			}
+			if err := errors.Join(os.Remove(home), os.Rename(moved, home)); err != nil { // a step's doing
+				t.Fatal(err)
+			}
+			last = launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true, Reverted: reverted})
+			if rec := readLaunchRecord(t, box); len(rec.Setup) != 0 {
+				t.Errorf("the launch calls %v the setup's", slices.Sorted(maps.Keys(rec.Setup)))
+			}
+			launchMemory(t, r, box, mem, sandbox.MemorySetup{From: last})
+			if got := treeOf(t, skills); !maps.Equal(got, before) {
+				t.Errorf("after the next turn's launches the skills are\n%v\nwant them as they stood\n%v", got, before)
+			}
+		})
+	}
+}
+
+// A SETUP FILE A REVERT COULD NOT PUT BACK COSTS THE SEAT ONE JOB'S SKILLS: the
+// next launch lists the scope afresh, and the one after it restores and takes.
+//
+// Mutation, red: carry a lost scope from the record to the launch after it.
+func TestALostSetupFileCostsOneJob(t *testing.T) {
+	t.Parallel()
+	r, box, home := hermesMemoryBox(t)
+	const setup, mine = "skills/from-setup/SKILL.md", "skills/mine/SKILL.md"
+	mem := memoryOfFiles(sandbox.HarnessMemoryFile{Path: mine, Content: hermesSkill("mine")})
+	put(t, home, setup, hermesSkill("from-setup"))
+	last := launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true})
+	put(t, home, setup, "a run's rewrite\n")
+	if err := os.RemoveAll(PathsFor(box).memorySetupCopy()); err != nil {
+		t.Fatal(err)
+	}
+	reverted, err := r.RevertSetup(t.Context(), box, last)
+	if err != nil || len(reverted.Unseen) != 0 || !slices.Equal(reverted.Lost, []string{hermesSkillsDir}) {
+		t.Fatalf("the premise: the revert names %+v (%v), want %s lost", reverted, err, hermesSkillsDir)
+	}
+	put(t, home, setup, hermesSkill("from-setup")) // the step run again
+	src := sandbox.MemorySetup{Made: true, Reverted: reverted}
+	for _, want := range []executorkeep.LeftOutReason{executorkeep.LeftSetupUnknown, ""} {
+		last = launchMemory(t, r, box, mem, src)
+		take, err := r.TakeMemory(t.Context(), box, nil, nil)
+		if err != nil || leftByPath(take)[hermesSkillsDir] != want || (readBoxFile(home, mine) != "") != (want == "") {
+			t.Errorf("a take names the scope %q (%v) with the seat's skill reading %q, want %q", leftByPath(take)[hermesSkillsDir], err,
+				readBoxFile(home, mine), want)
+		}
+		src = sandbox.MemorySetup{From: last}
 	}
 }
 
