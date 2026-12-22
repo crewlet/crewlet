@@ -336,6 +336,9 @@ func TestAHermesCheckThatCannotBeMadeIsSaidAndTakesNoOtherWithIt(t *testing.T) {
 		"the servers' code in no place": {moved: gone("tools/mcp_tool_config.py"),
 			said: []string{skips + "ImportError: Hermes Agent keeps _load_mcp_config, _suspicious_mcp_issues, _malformed_cost_table in none of",
 				"whether Hermes Agent runs the run's MCP servers as the run wrote them was not checked (ImportError: "}},
+		"one of the servers' functions gone": {moved: func(t *testing.T, bin string) {
+			executor.HermesRenamed(t, bin, "tools/mcp_tool_config.py", "_malformed_cost_table")
+		}, said: []string{skips + "ImportError: Hermes Agent keeps _malformed_cost_table in none of"}},
 		"and a toolset that hides the bridge": {moved: gone("tools/mcp_tool_config.py"),
 			plant:   map[string]string{".hermes/config.yaml": `{"agent": {"disabled_toolsets": ["crewlet"]}}`},
 			said:    []string{skips + "ImportError: "},

@@ -44,7 +44,9 @@
 # route; for trim, no row to leave out), route answers `crewlet-carry moved` for another route, live
 # `crewlet-carry ok N` or `crewlet-carry over N` with the history's bytes, servers
 # `crewlet-carry taken` and why, and guard `crewlet-carry refused <why>` where the box would switch the run's
-# own plugin or servers off. Anything else is a failure, its traceback on stderr. CHECKOUT_INTERNALS names what the
+# own plugin or servers off. servers, guard and plugoff answer `crewlet-carry short <sentences>` where a check could
+# not be made, or a name the run's plugin reads is gone: what was not checked or is lost, and why, the run starting
+# all the same. Anything else is a failure, its traceback on stderr. CHECKOUT_INTERNALS names what the
 # script reads of Hermes's own code for checkout handing, CONTRACT_INTERNALS what the rest reads.
 #
 # A dump is JSON lines: the store's schema ({"ddl", "kind"}, never the full-text index's own tables, which
@@ -1346,7 +1348,8 @@ BUDGET_PLACES = ("tools.results", "tools.budget_config")
 def mcp_config():
     """The first of MCP_PLACES that has every one of MCP_NAMES: judged by the names, since 0.23.6 has a
     tools.mcp.transport without them. Only a module that is not there is passed over; one that fails as it loads is
-    that failure, never a move."""
+    that failure, never a move. Where none does, what no place has is named."""
+    had = set()
     for place in MCP_PLACES:
         try:
             module = importlib.import_module(place)
@@ -1354,9 +1357,13 @@ def mcp_config():
             if e.name and (place + ".").startswith(e.name + "."):
                 continue
             raise
-        if all(hasattr(module, name) for name in MCP_NAMES):
+        here = {name for name in MCP_NAMES if hasattr(module, name)}
+        if len(here) == len(MCP_NAMES):
             return module
-    raise ImportError("Hermes Agent keeps %s in none of %s" % (", ".join(MCP_NAMES), ", ".join(MCP_PLACES)))
+        had |= here
+    gone = [name for name in MCP_NAMES if name not in had]
+    raise ImportError("Hermes Agent keeps %s in none of %s" % (", ".join(gone), ", ".join(MCP_PLACES)) if gone else
+                      "Hermes Agent keeps %s in no one of %s together" % (", ".join(MCP_NAMES), ", ".join(MCP_PLACES)))
 
 
 def servers(staged_path, guarded):
