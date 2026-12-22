@@ -27,8 +27,8 @@ rather than by how much work your company has done.
 
 <!-- crewlet reference metrics -->
 The tables of histograms, gauges and counters are generated from the engine's
-catalogue: see [Metrics](https://docs.crewlet.com/engine/next/reference/metrics/)
-on the docs site, or run `crewlet reference metrics`.
+catalogue: the docs site shows them here, and `crewlet reference metrics` prints
+them for the version you run.
 
 ## What is deliberately not here
 

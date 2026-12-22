@@ -29,9 +29,9 @@ threshold is 1m is raised within a beat of passing it.
 
 A node without `data` (a satellite, or an operator's seat pod) runs no
 state log, so it evaluates the alarms it measures of itself alone, on a loop of
-its own every 10s, and they reach every surface above from that node. The data
-nodes judge every other alarm. [Every alarm](#every-alarm) ends with which alarms
-those are, and which are about a log, a model or an MCP server.
+its own every 10s, and they reach every surface above from that node. The
+generated part of [Every alarm](#every-alarm) lists the alarms such a node judges
+itself. The data nodes judge every other alarm.
 
 The log line is the one to read first. It carries the measurement that raised
 the alarm, in the units of the thing measured, and the remedy from the table
@@ -67,6 +67,5 @@ the budgets surfaces show the refusing window (see
 [The budget park](../concepts/agent-runtime.md#the-budget-park)).
 
 <!-- crewlet reference alarms -->
-The table is generated from the engine's catalogue: see
-[Alarms](https://docs.crewlet.com/engine/next/reference/alarms/) on the docs
-site, or run `crewlet reference alarms`.
+The table is generated from the engine's catalogue: the docs site shows it here,
+and `crewlet reference alarms` prints it for the version you run.
