@@ -18,7 +18,8 @@ const mirrorOf = "https://github.com/acme/app.git"
 // copilotMirrorStandIn is a Copilot that records each launch's arguments,
 // session and GIT_CONFIG_GLOBAL, runs $HOME/probe.sh as its own process would
 // run git, and prints a run that answered, failing after it where $HOME/fails
-// is.
+// is. It says its extension runs wherever the run wrote one, which a run with a
+// bridge requires.
 //
 // Where $HOME/leaky is, it is a release that keeps no variable to itself: it
 // starts the run's own extension with all it holds, calls its session-start
@@ -32,6 +33,8 @@ s="$HOME/seen"; mkdir -p "$s"; id=; prev=; for a in "$@"; do [ "$prev" = --sessi
 printf '%s|%s\n' "$id" "${GIT_CONFIG_GLOBAL-unset}" >> "$s/launches"
 printf ' %s ' "$*" >> "$s/args"; cat > /dev/null
 : > "$HOME/.crewlet/copilot-armed"
+[ ! -f "$COPILOT_HOME/extensions/crewlet-notes/extension.mjs" ] ||
+  echo '{"type":"session.info","data":{"message":"crewlet: the run'"'"'s extension is running"}}'
 d="$COPILOT_HOME/session-state/$id"; src=new; [ ! -d "$d" ] || src=resume
 if [ -e "$HOME/leaky" ]; then
   rm -f "$s/in"; mkfifo "$s/in"; exec 3<> "$s/in"
