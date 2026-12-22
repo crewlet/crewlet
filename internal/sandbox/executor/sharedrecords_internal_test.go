@@ -299,8 +299,9 @@ func TestAGrokRunIsChargedTheDaemonLogsOfItsHome(t *testing.T) {
 // do logs none of which is known to be its own.
 //
 // Mutations, each red: fail a run on any unplaced log; judge none by its known
-// steps; leave the log's name out; take no known step as none made; judge a
-// run whose logs were not read by its stream's requests.
+// steps; leave a log's name out of the note, or of the failure; take no known
+// step as none made; judge a run whose logs were not read by its stream's
+// requests.
 func TestAPersonsGrokBesideACappedRunFailsNoRunWithinItsCap(t *testing.T) {
 	t.Parallel()
 	main, other := grokFixture(t, "resumed-subagent.daemon-log.txt"), string(grokFixture(t, "capture-retried.daemon-log.txt"))
@@ -324,16 +325,16 @@ func TestAPersonsGrokBesideACappedRunFailsNoRunWithinItsCap(t *testing.T) {
 		after    func(p Paths)
 		named    string // in the transcript, none where the count is known or there is no cap
 		past     bool
-		uncounts bool // the run's own steps are not known
+		uncounts string // what the run's record says instead of its steps, none where it counts them
 	}{
 		"within its cap":              {logs: map[string][]byte{own: main, beside: theirs}, turnCap: steps, named: beside},
 		"within its cap, no server":   {logs: map[string][]byte{own: main, beside: noServer}, turnCap: steps, named: beside},
 		"past its cap by its own":     {logs: map[string][]byte{own: main, beside: theirs}, turnCap: steps - 1, named: beside, past: true},
 		"no cap":                      {logs: map[string][]byte{own: main, beside: theirs}},
 		"more of them than are named": {logs: map[string][]byte{own: main, beside: theirs, "daemon-3 s.log": theirs, "daemon-4-dd.log": noServer, "daemon-5-ee.log": theirs}, turnCap: steps, named: beside + ", daemon-3?s.log, daemon-4-dd.log and 1 more"},
-		"its own log unreadable":      {logs: map[string][]byte{own: main, beside: theirs}, turnCap: steps, after: func(p Paths) { unreadable(filepath.Join(p.GrokDaemonLogs(), own)) }, uncounts: true},
-		"the launch's sizes gone bad": {logs: map[string][]byte{own: main}, turnCap: steps, after: func(p Paths) { unreadable(p.GrokDaemonStart()) }, uncounts: true},
-		"none known to be the run's":  {logs: map[string][]byte{beside: theirs}, turnCap: steps, uncounts: true},
+		"its own log unreadable":      {logs: map[string][]byte{own: main, beside: theirs}, turnCap: steps, after: func(p Paths) { unreadable(filepath.Join(p.GrokDaemonLogs(), own)) }, uncounts: "could not be read where the run left it (" + own + ")"},
+		"the launch's sizes gone bad": {logs: map[string][]byte{own: main}, turnCap: steps, after: func(p Paths) { unreadable(p.GrokDaemonStart()) }, uncounts: "could not be read where the run left it, so"},
+		"none known to be the run's":  {logs: map[string][]byte{beside: theirs}, turnCap: steps, uncounts: "shows no step known to be its own (" + beside + " may be another Grok's)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -351,17 +352,17 @@ func TestAPersonsGrokBesideACappedRunFailsNoRunWithinItsCap(t *testing.T) {
 			}
 			runner, handle := New(Grok{}), sandbox.RunHandle{TurnCap: c.turnCap}
 			live, err := Watch(runner, runner.Count(handle)).Read(t.Context(), box)
-			if (err != nil) != c.uncounts || live.PastCap(c.turnCap) != c.past {
-				t.Errorf("the live count read %+v (%v), past the cap: %v; want it past: %v, unknown: %v", live, err,
+			if (err != nil) != (c.uncounts != "") || live.PastCap(c.turnCap) != c.past {
+				t.Errorf("the live count read %+v (%v), past the cap: %v; want it past: %v, unknown: %q", live, err,
 					live.PastCap(c.turnCap), c.past, c.uncounts)
 			}
 			res, err := runner.Collect(t.Context(), box, handle, queue.NewAnswerBudget(nil))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if res.Success != (!c.past && !c.uncounts) || res.TurnCapExceeded != c.past ||
-				strings.Contains(res.Error, "its steps were not counted") != c.uncounts {
-				t.Errorf("collected success %v, exceeded %v (%q); want past its cap: %v, its cap not held: %v",
+			if res.Success != (!c.past && c.uncounts == "") || res.TurnCapExceeded != c.past ||
+				strings.Contains(res.Error, "its steps were not counted") != (c.uncounts != "") || !strings.Contains(res.Error, c.uncounts) {
+				t.Errorf("collected success %v, exceeded %v (%q); want past its cap: %v, its cap not held for: %q",
 					res.Success, res.TurnCapExceeded, res.Error, c.past, c.uncounts)
 			}
 			said := strings.Contains(res.Transcript, "this run's turn count is unknown")
