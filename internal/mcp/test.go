@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"math"
 	"net/http"
 	"net/http/httptrace"
@@ -261,10 +260,14 @@ func withheld(s string, spec Spec) string {
 	return handed(spec).Replace(s, "[withheld]")
 }
 
-// handed finds what [withheld] replaces, a value of several lines by each too
-// ([redact.Lines]): a process's words are read a line at a time.
+// handed finds what [withheld] replaces: a variable that holds a JSON document by
+// each of its strings too ([redact.HandedValue]), and a value of several lines by
+// each ([redact.Lines]), as a process's words are read a line at a time.
 func handed(spec Spec) *redact.Known {
-	values := slices.AppendSeq(headerSecrets(spec.Headers), maps.Values(spec.Env))
+	values := headerSecrets(spec.Headers)
+	for _, v := range spec.Env {
+		values = append(values, redact.HandedValue(v)...)
+	}
 	values = append(values, redact.Lines(values)...)
 	return redact.NewKnown(slices.DeleteFunc(values, tooShortToWithhold), math.MaxInt)
 }

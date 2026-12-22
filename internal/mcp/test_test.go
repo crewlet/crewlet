@@ -264,6 +264,12 @@ func TestATestsWordsCarryNoValue(t *testing.T) {
 	if said := quoted.report.Failure.Said; strings.Contains(said, "opaque-key-value-42") || !strings.Contains(said, redact.URL(address)) {
 		t.Errorf("an answer that quotes the address reads %q", said)
 	}
+
+	// A variable that is a JSON document, whose string the server says alone.
+	said = withheld("no such token: "+token, Spec{Env: map[string]string{"HEADERS": `{"X-Vendor":{"keys":["` + token + `"]}}`}})
+	if said != "no such token: [withheld]" {
+		t.Errorf("an answer that repeats a string of a variable's document reads %q", said)
+	}
 }
 
 // A LIVE SERVER'S ERROR IS WORDED AS A TEST'S REPORT WORDS IT, since it goes to the
