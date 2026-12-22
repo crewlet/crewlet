@@ -15,6 +15,10 @@ func (e *Engine) BackupOptions() (backup.Options, error) {
 	if err != nil {
 		return backup.Options{}, err
 	}
+	var streamDir string
+	if e.boot != nil {
+		streamDir = e.boot.Stream.StoreDir
+	}
 	return backup.Options{
 		Store: e.backends.Store,
 		// WHAT THIS NODE HOLDS, never whether the replicated estate is open,
@@ -39,6 +43,9 @@ func (e *Engine) BackupOptions() (backup.Options, error) {
 		Keyring: records,
 		Metrics: e.metrics,
 		Logs:    registeredLogs(),
+		// Empty on a leaf and beside an external cluster, whose streams are
+		// on their members' disks.
+		StreamDir: streamDir,
 		// The fleet's time the announced point is stamped on, so every
 		// node's trim ages this node's copy alike.
 		Clock: e.FleetTime(),

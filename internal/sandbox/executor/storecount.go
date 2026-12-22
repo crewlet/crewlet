@@ -109,7 +109,7 @@ func (Hermes) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Path
 			firstLine(string(raw), transcriptDetailLimit), errStoreAnswer)
 	}
 	q := shellword.Quote
-	res, err := box.Exec(ctx, boundedInBox(hermesCarryRun(paths)+fmt.Sprintf("hcarry requests %s %s %d",
+	res, err := box.Exec(ctx, boundedInBox(hermesCarryAlone(paths)+fmt.Sprintf("hcarry requests %s %s %d",
 		q(paths.HermesStateDB()), q(session), after), storeCountWait),
 		sandbox.ExecOptions{TimeoutSec: storeCountWait.Seconds()})
 	if err != nil {

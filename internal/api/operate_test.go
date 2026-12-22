@@ -727,6 +727,21 @@ func TestABadStagingDirectoryNamesNoPath(t *testing.T) {
 	}
 }
 
+// AN OPERATE BACKUP WITH NO ROOM POINTS AT THE SETTING, not at a directory: whoever
+// asks for one names none, and Tier A's is the one to move.
+//
+// Mutation: answer it as POST /backup does and it asks for a directory.
+func TestAnOperateBackupWithNoRoomPointsAtItsSetting(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	w.backup.err = &backup.NoRoomError{Dir: w.boot.Operate.StagingDir(), Needs: 2 << 30, Free: 1 << 30}
+	got := do(t, w.app, http.MethodPost, "/operate/v1/backup", operateCredential)
+	if got.status != http.StatusInsufficientStorage || !strings.Contains(got.body, "backup_no_room") ||
+		!strings.Contains(got.body, "operate.backup_dir") || strings.Contains(got.body, w.boot.Operate.StagingDir()) {
+		t.Errorf("a staging directory with no room answered %d: %s", got.status, got.body)
+	}
+}
+
 // NO ASSISTANT GRANT REACHES THE OPERATE SURFACE, whatever it carries.
 func TestNoAssistantGrantReachesOperate(t *testing.T) {
 	t.Parallel()

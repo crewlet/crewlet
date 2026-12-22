@@ -373,16 +373,20 @@ var (
 	// page and atlas read of the rows.
 	nodeStatusRowValue = class{bound: coord.MaxNodeStatusRowBytes, reply: replyTerm}
 
-	// nodeStatusHolding is the node status bucket's: a node's own row, each
-	// MCP server's, each model entry's and its growth signals, and the rest,
-	// which no writer writes, small.
-	nodeStatusHolding = holding{classes: []keyClass{
-		{keys: coord.DocumentFilter(string(coord.NodeStatusOwn)), class: nodeStatusRowValue},
-		{keys: coord.DocumentFilter(string(coord.NodeStatusMCP)), class: nodeStatusRowValue},
-		{keys: coord.DocumentFilter(string(coord.NodeStatusModel)), class: nodeStatusRowValue},
-		{keys: coord.DocumentFilter(string(coord.NodeStatusGrowth)), class: nodeStatusRowValue},
-	}, rest: smallValue}
+	// nodeStatusHolding is the node status bucket's: a row of each class
+	// ([coord.NodeStatusClasses]), and the rest, which no writer writes, small.
+	nodeStatusHolding = holding{classes: nodeStatusKeys(), rest: smallValue}
 )
+
+// nodeStatusKeys is every class of the node status bucket's rows, each held as
+// a row of it is.
+func nodeStatusKeys() []keyClass {
+	out := make([]keyClass, 0, len(coord.NodeStatusClasses))
+	for _, class := range coord.NodeStatusClasses {
+		out = append(out, keyClass{keys: coord.DocumentFilter(string(class)), class: nodeStatusRowValue})
+	}
+	return out
+}
 
 // quiet is how long a pass or a watch over keys may go without a delivery
 // before it is presumed stalled: [passIdle], and the RAW crossing of the

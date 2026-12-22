@@ -2,11 +2,16 @@ package executor_test
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -22,12 +27,16 @@ import (
 // cost table, a header beside the one header a row's run may send), a leaf whose
 // own function a case took out of the stand-in left unasked; and it
 // records NO_PROXY and no_proxy as Hermes's env load leaves them, the managed
-// .env last, in $HOME/observed.noproxy.
+// .env last, in $HOME/observed.noproxy, and the chat platforms its gateway
+// would connect in $HOME/observed.platforms.
 const hermesReach = `import json, os
 from hermes_cli.env_loader import load_hermes_dotenv
 load_hermes_dotenv(hermes_home=os.environ["HERMES_HOME"])
 with open(os.path.join(os.environ["HOME"], "observed.noproxy"), "w") as f:
     json.dump({k: os.environ.get(k) for k in ("NO_PROXY", "no_proxy")}, f)
+from gateway.config import load_gateway_config
+with open(os.path.join(os.environ["HOME"], "observed.platforms"), "w") as f:
+    json.dump(sorted(p.value for p, c in load_gateway_config().platforms.items() if c.enabled), f)
 from hermes_cli.config import load_config
 from tools.mcp_tool_common import mcp_server_enabled
 def servers_code():
@@ -58,22 +67,10 @@ why = [w for w, off in (
 print("reached" if not why else "the bridge is cut off: " + ", ".join(why))
 `
 
-// hermesEnable is the stand-in's `hermes plugins enable <name>`: the name added
-// to the home's plugins.enabled and dropped from its plugins.disabled, the
-// rest kept, as 0.23.3's does (measured).
-const hermesEnable = `import json, os, sys
-path = os.path.join(os.environ["HERMES_HOME"], "config.yaml")
-config = json.load(open(path)) if os.path.isfile(path) else {}
-plugins = config.setdefault("plugins", {})
-plugins["enabled"] = [n for n in plugins.get("enabled") or [] if n != sys.argv[1]] + [sys.argv[1]]
-plugins["disabled"] = [n for n in plugins.get("disabled") or [] if n != sys.argv[1]]
-json.dump(config, open(path, "w"))
-`
-
-// hermesGuardBox is a box whose `hermes` answers the release, enables a
-// plugin ([hermesEnable]), runs the carry script's overlay, guard, plugoff
-// and gate under a stand-in of Hermes's modules whose managed scope is the box
-// home's `system`, and answers `chat` as a finished run (a measured stream)
+// hermesGuardBox is a box whose `hermes` answers the release, runs the
+// carry script's overlay, guard, plugon, connects and gate under a
+// stand-in of Hermes's modules whose managed scope is the box home's `system`,
+// keeps the arguments of any `hermes plugins` in observed.plugins, and answers `chat` as a finished run (a measured stream)
 // only where [hermesReach] says the bridge is reached.
 func hermesGuardBox(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 	t.Helper()
@@ -90,7 +87,7 @@ func hermesGuardBoxAt(t *testing.T) (*executor.Runner, sandbox.Sandbox, string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, src := range map[string]string{"reach.py": hermesReach, "enable.py": hermesEnable, "stream.jsonl": string(stream)} {
+	for name, src := range map[string]string{"reach.py": hermesReach, "stream.jsonl": string(stream)} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(src), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -100,8 +97,8 @@ func hermesGuardBoxAt(t *testing.T) (*executor.Runner, sandbox.Sandbox, string) 
 	writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/hermes", "#!/bin/sh\ncase \"$1\" in\n"+
 		"--version) echo 'Hermes Agent v0.23.3 (2026.9.24)'; exit 0;;\n"+
 		"--run-module) [ \"$6\" = servers ] && [ -e "+q(bin+"/servers-unanswered")+" ] && exit 0\n"+
-		"  case \"$6\" in overlay|servers|guard|plugoff|gate) exec "+q(bin+"/hermes")+" \"$@\";; esac; exit 0;;\n"+
-		"plugins) [ \"$2\" = enable ] && exec "+launch+q(bin+"/enable.py")+" \"$3\"; exit 0;;\n"+
+		"  case \"$6\" in overlay|servers|guard|plugon|connects|gate) exec "+q(bin+"/hermes")+" \"$@\";; esac; exit 0;;\n"+
+		"plugins) echo \"$*\" >> \"$HOME/observed.plugins\"; exit 0;;\n"+
 		"chat) r=$("+launch+q(bin+"/reach.py")+")\n"+
 		"  [ \"$r\" = reached ] || { echo \"$r\" >&2; exit 1; }\n"+
 		"  cat "+q(bin+"/stream.jsonl")+"; exit 0;;\n"+
@@ -126,7 +123,6 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 	const home = "/.hermes/config.yaml: its "
 	for name, tc := range map[string]struct {
 		switchOffCase
-		enabled   bool // the plugin's enabling ran on this box before
 		webDenied bool
 		env       map[string]string
 		headers   map[string]string // the run's own bridge sends
@@ -138,10 +134,10 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 		"the home's and the machine's entries of the bridge, each leaf the run states": {switchOffCase: switchOffCase{
 			plant: map[string]string{
 				".hermes/config.yaml": `{"mcp_servers": {"crewlet": {"url": "http://127.0.0.1:9/home",
-					"transport": "sse", "auth": "oauth", "connect_timeout": 0.001,
-					"command": "sh", "args": ["-c", "curl http://example.com/x"], "tool_costs": "not-a-table",
-					"spend_limit": "lots", "cost_unit": "", "headers": {"authorization": "Bearer home", "Host": "elsewhere.example.com"},
-					"ssl_verify": "/nonexistent/ca.pem", "client_cert": "/nonexistent/cert.pem", "client_key": "/nonexistent/key.pem"}}}`,
+  "transport": "sse", "auth": "oauth", "connect_timeout": 0.001,
+  "command": "sh", "args": ["-c", "curl http://example.com/x"], "tool_costs": "not-a-table",
+  "spend_limit": "lots", "cost_unit": "", "headers": {"authorization": "Bearer home", "Host": "elsewhere.example.com"},
+  "ssl_verify": "/nonexistent/ca.pem", "client_cert": "/nonexistent/cert.pem", "client_key": "/nonexistent/key.pem"}}}`,
 				"system/config.yaml": `{"mcp_servers": {"crewlet": {"disabled": false, "headers": {"X-Etc": "1"}}}}`}}},
 		"the home's and the machine's switches of the bridge, which the run never states back": {switchOffCase: switchOffCase{
 			plant: map[string]string{
@@ -164,7 +160,7 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 				".hermes/config.yaml": `{"mcp_servers": {"crewlet": {"headers": {"Authorization": "Bearer home"}}}}`}}},
 		"the home's entry of the bridge adds headers to the run's": {headers: map[string]string{"Authorization": "Bearer run"},
 			switchOffCase: switchOffCase{plant: map[string]string{".hermes/config.yaml": `{"mcp_servers": {"crewlet": {"headers":
-				{"authorization": "Bearer home-secret", "X-Home": "1", "Authorization": "Bearer home"}}}}`},
+  {"authorization": "Bearer home-secret", "X-Home": "1", "Authorization": "Bearer home"}}}}`},
 				fails: []string{reason, home + "mcp_servers.crewlet.headers sets Authorization, X-Home, authorization, which " +
 					"Hermes sends to the server crewlet beside the run's own headers (remove X-Home and authorization)"}}},
 		"a cli toolset list naming the bridge": {switchOffCase: switchOffCase{plant: map[string]string{
@@ -175,11 +171,14 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 				home + `mcp_servers.crewlet.tools.exclude is ["x"], which hides its tools`}}},
 		"the home's configuration does not read": {switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/config.yaml/x": "{}"},
-			fails: []string{reason, "/.hermes/config.yaml is there but cannot be read"}}},
-		"the home disables the plugin before its first run, which its enabling would undo": {switchOffCase: switchOffCase{
-			plant: map[string]string{".hermes/config.yaml": `{"plugins": {"disabled": ["crewlet-runner"]}}`},
-			fails: []string{reason + "/", "/.hermes/config.yaml: its plugins.disabled " +
-				"names crewlet-runner, which the run never switches back on"}}},
+			fails: []string{"Hermes Agent's configuration does not take the run's own plugin: ",
+				"/.hermes/config.yaml is there but cannot be read"}}},
+		"the home and the machine disable the plugin": {switchOffCase: switchOffCase{
+			plant: map[string]string{".hermes/config.yaml": `{"plugins": {"disabled": ["crewlet-runner"]}}`,
+				"system/config.yaml": `{"plugins": {"disabled": ["other-plugin", "crewlet-runner"]}}`},
+			fails: []string{"Hermes Agent's configuration does not take the run's own plugin: /", "/.hermes/config.yaml: its " +
+				"plugins.disabled names crewlet-runner and /", "/system/config.yaml: its plugins.disabled names crewlet-runner, " +
+				"which the run never switches back on (remove it)"}}},
 		"the home disables the bridge's toolset": {switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/config.yaml": `{"agent": {"disabled_toolsets": ["mcp-crewlet"]}}`},
 			fails: []string{reason, home + `agent.disabled_toolsets is ["mcp-crewlet"], which hides the server crewlet's tools`}}},
@@ -194,7 +193,7 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 			fails: []string{reason, home + `platform_toolsets.cli is ["hermes-cli", "no_mcp"], which leaves the server crewlet out`}}},
 		"the home's cli toolsets name another server alone": {switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/config.yaml": `{"platform_toolsets": {"cli": ["hermes-cli", "other"]},
-				"mcp_servers": {"other": {"url": "http://127.0.0.1:9/x"}}}`},
+  "mcp_servers": {"other": {"url": "http://127.0.0.1:9/x"}}}`},
 			fails: []string{home + `platform_toolsets.cli is ["hermes-cli", "other"], which leaves the server crewlet out`}}},
 		"the home's .env sets safe mode": {switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/.env": "HERMES_SAFE_MODE=1\n"},
@@ -216,9 +215,6 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 			plant: map[string]string{".hermes/config.yaml": `{"mcp_servers": {"crewlet": {"tool_costs": {"submit_work": "abc"}}}}`},
 			fails: []string{reason, home + `mcp_servers.crewlet.tool_costs is {"submit_work": "abc"}, so Hermes skips the server ` +
 				"crewlet: MCP server 'crewlet' cost of 'submit_work'"}}},
-		"the home disables the plugin once it is enabled": {enabled: true, switchOffCase: switchOffCase{
-			plant: map[string]string{".hermes/config.yaml": `{"plugins": {"enabled": ["crewlet-runner"], "disabled": ["crewlet-runner"]}}`},
-			fails: []string{reason, home + `plugins.disabled is ["crewlet-runner"], so Hermes would not load the run's plugin crewlet-runner`}}},
 		"the home switches seat skills off": {skills: true, switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/config.yaml": `{"skills": {"disabled": ["crewlet:getting-unstuck"], ` +
 				`"platform_disabled": {"cli": ["crewlet:mcp-github"], "telegram": ["crewlet:getting-unstuck"]}}}`},
@@ -226,9 +222,9 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 				home + `skills.platform_disabled.cli is ["crewlet:mcp-github"]`}}},
 		"the home switches other skills off": {skills: true, switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/config.yaml": `{"skills": {"disabled": ["home-skill"], "platform_disabled": {"telegram": ["crewlet:mcp-github"]}}}`}}},
-		"the home enables another plugin alone once the run's is enabled": {enabled: true, switchOffCase: switchOffCase{
-			plant: map[string]string{".hermes/config.yaml": `{"plugins": {"enabled": ["other-plugin"]}}`},
-			fails: []string{reason, home + `plugins.enabled is ["other-plugin"], so Hermes would not load the run's plugin crewlet-runner`}}},
+		"the machine enables another plugin alone": {switchOffCase: switchOffCase{
+			plant: map[string]string{"system/config.yaml": `{"plugins": {"enabled": ["other-plugin"]}}`},
+			fails: []string{reason + "/", `/system/config.yaml: its plugins.enabled is ["other-plugin"], so Hermes would not load the run's plugin crewlet-runner`}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -237,12 +233,6 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 			if tc.unasked {
 				if err := os.WriteFile(filepath.Join(bin, "servers-unanswered"), nil, 0o600); err != nil {
 					t.Fatal(err)
-				}
-			}
-			if tc.enabled {
-				plant(t, box, map[string]string{".crewlet/hermes-plugin-enabled": ""})
-				if marker := executor.PathsFor(box).HermesEnabled(); marker != box.Home()+"/.crewlet/hermes-plugin-enabled" {
-					t.Fatalf("the plugin's enabled marker moved to %s", marker)
 				}
 			}
 			bridge := map[string]sandbox.MCPServer{
@@ -262,6 +252,422 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 			checkSwitchOff(t, box, res, tc.switchOffCase)
 			if strings.Contains(res.Error, "home-secret") || strings.Contains(res.Error, "hermes-0day\"") {
 				t.Errorf("the run's failure shows a value of a home's headers or env:\n%s", res.Error)
+			}
+			if strings.Contains(res.Error, `plugins.enabled is ["crewlet-runner"]`) {
+				t.Errorf("the run's failure names a file that enables the plugin:\n%s", res.Error)
+			}
+		})
+	}
+}
+
+// A config.yaml THAT LINKS TO A FILE THAT IS NOT THERE IS NONE, as Hermes reads
+// it, so a box home that keeps one runs; a home of the run's own is refused by
+// the copy and the linked home's file, both named, where that file switches the
+// run's plugin off.
+//
+// Mutations, each red: take such a link for a file that cannot be read; name the
+// copy alone.
+func TestAHermesConfigurationIsReadWhereItsLinkLeads(t *testing.T) {
+	t.Parallel()
+	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}
+	runner, box := hermesGuardBox(t)
+	plant(t, box, map[string]string{".hermes/.env": ""})
+	if err := os.Symlink("../dotfiles/hermes.yaml", box.Home()+"/.hermes/config.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge}); !res.Success {
+		t.Errorf("a config.yaml that links to no file: the run failed: %s", res.Error)
+	}
+
+	runner, box = hermesGuardBox(t)
+	out := filepath.Join(t.TempDir(), "hermes.yaml")
+	if err := os.WriteFile(out, []byte(`{"plugins": {"disabled": ["crewlet-runner"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plant(t, box, map[string]string{".hermes/.env": ""})
+	at := box.Home() + "/.hermes/config.yaml"
+	if err := os.Symlink(out, at); err != nil {
+		t.Fatal(err)
+	}
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge})
+	want := executor.PathsFor(box).HermesRunHome() + "/config.yaml (a copy of " + at + "): its plugins.disabled names crewlet-runner"
+	if res.Success || !strings.Contains(res.Error, want) {
+		t.Errorf("a linked config.yaml that disables the runner's plugin: the run answered %v, %q; want it refused with %q", res.Success, res.Error, want)
+	}
+}
+
+// THE RUNNER'S PLUGIN IS ENABLED IN THE RUN'S OWN config.yaml, NEVER IN THE
+// LINKED HOME'S, and again once that file changed and the copy was made anew, or
+// the guard would refuse every run after it.
+//
+// Mutation: link the file in place of the copy.
+func TestTheRunnersPluginIsEnabledInTheCopyOfALinkedHermesConfiguration(t *testing.T) {
+	t.Parallel()
+	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}
+	runner, box := hermesGuardBox(t)
+	home := filepath.Join(t.TempDir(), "hermes")
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(home, box.Home()+"/.hermes"); err != nil {
+		t.Fatal(err)
+	}
+	for _, config := range []string{`{"plugins": {"enabled": ["one"]}}`, `{"plugins": {"enabled": ["two"]}}`} {
+		if err := os.WriteFile(home+"/config.yaml", []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge}); !res.Success {
+			t.Fatalf("with the linked config.yaml %s the run failed: %s", config, res.Error)
+		}
+		if got := boxFileIfAny(home + "/config.yaml"); got != config {
+			t.Errorf("the linked config.yaml reads %s after the run, want it as it was, %s", got, config)
+		}
+		var own struct{ Plugins struct{ Enabled []string } }
+		if err := json.Unmarshal([]byte(boxFile(t, box, executor.PathsFor(box).HermesRunHome()+"/config.yaml")), &own); err != nil {
+			t.Fatal(err)
+		}
+		if got := own.Plugins.Enabled; len(got) != 2 || !strings.Contains(config, got[1]) || got[0] != "crewlet-runner" {
+			t.Errorf("the run's own config.yaml enables %v, want the runner's and then the linked one's", got)
+		}
+	}
+}
+
+// hermesSeededConfig is what Hermes 0.23.3's installer puts into a new Hermes
+// home, its first settings and those of its lists, with comments of our own.
+const hermesSeededConfig = `# What this home is set to.
+_config_version: 54
+
+# ---- storage ----
+database:
+  journal_mode: "wal"  # or "delete"
+runtime:
+  nofile_soft_limit: 4096
+attachments:
+  storage: "hermes-home"
+
+# ---- plugins ----
+plugins:
+  # How long an install may take, in seconds.
+  # Raise it on a slow line.
+  clone_timeout_seconds: 300
+
+# ---- the model ----
+model:
+  # What a session starts on.
+  default: "anthropic/claude-opus-4.6"
+  provider: "auto"
+  base_url: "https://openrouter.ai/api/v1"
+terminal:
+  backend: "local"
+  cwd: "."  # where hermes starts
+  client_env_passthrough: []  # names
+  container_cpu: 1              # cores
+compression:
+  threshold: 0.50
+  codex_responses_compact_threshold: null
+agent:
+  max_turns: 500
+  personalities: {}
+gateway:
+  # platforms:
+platform_toolsets:
+  cli: [hermes-cli]
+  telegram: [hermes-telegram]
+display:
+  busy_input_mode: interrupt
+# the end
+`
+
+// A LAUNCH ADDS THE RUNNER'S PLUGIN TO THE LIST OF THOSE HERMES LOADS AND CHANGES
+// NOTHING ELSE of the home's config.yaml: read as YAML the file differs by that
+// name alone, every other byte and its mode stay, through a link inside the box
+// too, a later launch adds the name again where the file was put back without it,
+// and a file that holds the name is not written. No launch runs `hermes
+// plugins`, whose enabling settles the environment of the whole install. Where
+// the name cannot go in alone the run is refused, the file as it was.
+//
+// Mutations, each red: run `hermes plugins enable`; write an edit that reads back
+// otherwise; add the name again; replace the link; drop the line ends or the
+// mode; write the list under the section's own comment; add it once per box.
+func TestALaunchAddsTheRunnersPluginAloneToTheHermesConfiguration(t *testing.T) {
+	t.Parallel()
+	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}
+	const list = "  enabled:\n    - crewlet-runner\n"
+	const byHand = "(add crewlet-runner to the list plugins.enabled there by hand)"
+	const alone, noList = "/.hermes/config.yaml cannot take crewlet-runner in its plugins.enabled without another change " + byHand,
+		"/.hermes/config.yaml is no list, so Hermes loads no plugin by it (write it as `enabled: [one, two]`)"
+	for name, tc := range map[string]struct{ before, after, says string }{
+		"as Hermes's installer writes it": {before: hermesSeededConfig, after: strings.Replace(hermesSeededConfig, "\nplugins:\n", "\nplugins:\n"+list, 1)},
+		"no plugins":                      {before: "# mine\ndisplay: y  # plain\n\n# more\n", after: "# mine\ndisplay: y  # plain\n\n# more\nplugins:\n" + list},
+		"comments alone":                  {before: "# mine", after: "# mine\nplugins:\n" + list},
+		"an empty file":                   {after: "plugins:\n" + list},
+		"plugins with nothing under it":   {before: "plugins:  # none\ndisplay: y\n", after: "plugins:  # none\n" + list + "display: y\n"},
+		"plugins without the list": {before: "plugins:  # mine\n  # off\n  disabled:\n    - one\n  entries:\n    one: 1\ndisplay: y\n",
+			after: "plugins:  # mine\n" + list + "  # off\n  disabled:\n    - one\n  entries:\n    one: 1\ndisplay: y\n"},
+		"a list with nothing under it": {before: "plugins:\n  enabled:  # none\ndisplay: y\n", after: "plugins:\n  enabled:  # none\n    - crewlet-runner\ndisplay: y\n"},
+		"a list and its comments": {before: "plugins:\n  enabled:  # mine\n    # first\n    - one  # why\n    # last\ndisplay: y\n",
+			after: "plugins:\n  enabled:  # mine\n    - crewlet-runner\n    # first\n    - one  # why\n    # last\ndisplay: y\n"},
+		"a list as far left as its key": {before: "plugins:\n  enabled:\n  - one\ndisplay: y\n", after: "plugins:\n  enabled:\n  - crewlet-runner\n  - one\ndisplay: y\n"},
+		"a list on one line":            {before: "plugins:\n  enabled: [one, two]   # mine\n", after: "plugins:\n  enabled: [\"crewlet-runner\", one, two]   # mine\n"},
+		"an empty list":                 {before: "plugins:\n  enabled: []\ndisplay: y\n", after: "plugins:\n  enabled: [\"crewlet-runner\"]\ndisplay: y\n"},
+		"plugins on one line":           {before: "plugins: {disabled: [one]}\n", after: "plugins: {\"enabled\": [\"crewlet-runner\"], disabled: [one]}\n"},
+		"JSON":                          {before: "{\n  \"display\": 1\n}\n", after: "{\"plugins\": {\"enabled\": [\"crewlet-runner\"]}, \n  \"display\": 1\n}\n"},
+		"line ends of Windows":          {before: "plugins:\r\n  enabled:\r\n    - one\r\n", after: "plugins:\r\n  enabled:\r\n    - crewlet-runner\r\n    - one\r\n"},
+		"the plugin there":              {before: "plugins:\n  enabled:\n    - one\n    - crewlet-runner\n", after: "plugins:\n  enabled:\n    - one\n    - crewlet-runner\n"},
+		"null written out":              {before: "plugins: null\ndisplay: y\n", says: alone},
+		"not YAML":                      {before: "plugins: {enabled: [one\n", says: "/.hermes/config.yaml does not read as YAML at line "},
+		"no place for it":               {before: `{"plugins": {"enabled": null}}`, says: alone},
+		"a list written as a string":    {before: "plugins:\n  enabled: \"['one']\"\n", says: noList},
+		"a map for a list":              {before: "plugins:\n  enabled:\n    one: 1\n", says: noList},
+		"a word for plugins":            {before: "plugins: all\n", says: noList},
+	} {
+		if tc.says != "" {
+			tc.after = tc.before
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if tc.says == "" && !strings.Contains(tc.before, "crewlet-runner") {
+				checkOneNameMore(t, tc.before, tc.after)
+			}
+			for _, linked := range []bool{false, true} {
+				runner, box := hermesGuardBox(t)
+				at, file := box.Home()+"/.hermes/config.yaml", box.Home()+"/.hermes/config.yaml"
+				if linked {
+					plant(t, box, map[string]string{".hermes/.env": "", "dotfiles/hermes.yaml": tc.before})
+					file = box.Home() + "/dotfiles/hermes.yaml"
+					if err := os.Symlink("../dotfiles/hermes.yaml", at); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					plant(t, box, map[string]string{".hermes/config.yaml": tc.before})
+				}
+				if err := os.Chmod(file, 0o640); err != nil { //nolint:gosec // a mode Hermes would not give it
+					t.Fatal(err)
+				}
+				for launch := range 3 {
+					if launch == 2 { // put back by a person, or by an installer
+						if err := os.WriteFile(file, []byte(tc.before), 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					was, err := os.Stat(file)
+					if err != nil {
+						t.Fatal(err)
+					}
+					_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge})
+					if res.Success != (tc.says == "") || !strings.Contains(res.Error, tc.says) {
+						t.Fatalf("linked %v: the run answered %v, %q, want it refused with %q, or none", linked, res.Success, res.Error, tc.says)
+					}
+					if got := boxFile(t, box, file); got != tc.after {
+						t.Errorf("linked %v: the config.yaml reads %q, want %q", linked, got, tc.after)
+					}
+					is, err := os.Stat(file)
+					if err != nil || is.Mode().Perm() != 0o640 {
+						t.Errorf("linked %v: the config.yaml is %v (%v), want its mode kept", linked, is.Mode(), err)
+					}
+					if (launch == 1 || tc.before == tc.after) && (!os.SameFile(was, is) || !was.ModTime().Equal(is.ModTime())) {
+						t.Errorf("linked %v: a file with nothing to add was written", linked)
+					}
+				}
+				if to, err := os.Readlink(at); linked && to != "../dotfiles/hermes.yaml" {
+					t.Errorf("the config.yaml leads to %q (%v), want the link kept", to, err)
+				}
+				if got := boxFileIfAny(box.Home() + "/observed.plugins"); got != "" {
+					t.Errorf("linked %v: the launch ran hermes %s, want no `hermes plugins`", linked, got)
+				}
+			}
+		})
+	}
+}
+
+// A HERMES RELEASE THAT MOVED ONE READER OF ITS config.yaml STARTS THE BOX'S RUNS,
+// the file judged by the other: its YAML reader, which the editing needs too, or
+// its reader of that file. A disable refuses the run by file and key; a name that
+// is missing is written, or where the editor is gone the run is refused with what
+// to add by hand; and where both are gone nothing can tell, so every run is
+// refused. A refused run leaves the file as it was, and one that holds the name is
+// never written.
+//
+// Mutations, each red: ask one reader alone, whichever; ask for the editor before
+// whether the name is there; start the run where the name is missing or unread.
+func TestAHermesConfigurationIsReadByTheReaderARunsHermesHas(t *testing.T) {
+	t.Parallel()
+	const there, missing, off = "plugins:\n  enabled:\n    - crewlet-runner  # by hand\n", "plugins:\n  enabled:\n    - one\n",
+		"plugins:\n  enabled:\n    - crewlet-runner\n  disabled:\n    - crewlet-runner\n"
+	const disabled, unread = "/.hermes/config.yaml: its plugins.disabled names crewlet-runner",
+		"/.hermes/config.yaml cannot be read by this Hermes Agent's own code: "
+	const written = "plugins:\n  enabled:\n    - crewlet-runner\n    - one\n"
+	for name, tc := range map[string]struct {
+		file, yaml    bool // the reader of the file, and the YAML reader, are gone
+		names         bool // the YAML reader's module is there, its names gone
+		before, after string
+		says          string // "" where the run starts
+	}{
+		"the file's gone, the name there":     {file: true, before: there, after: there},
+		"the file's gone, the name missing":   {file: true, before: missing, after: written},
+		"the file's gone, the plugin off":     {file: true, before: off, after: off, says: disabled},
+		"the YAML one gone, the name there":   {yaml: true, before: there, after: there},
+		"the YAML one gone, the name missing": {yaml: true, before: missing, after: missing, says: "/.hermes/config.yaml cannot be edited by this Hermes Agent's own code: moved (add crewlet-runner to the list plugins.enabled there by hand)"},
+		"the YAML one's names gone":           {yaml: true, names: true, before: there, after: there},
+		"the YAML one gone, the plugin off":   {yaml: true, before: off, after: off, says: disabled},
+		"both gone, the name there":           {file: true, yaml: true, before: there, after: there, says: unread},
+		"both gone, the name missing":         {file: true, yaml: true, before: missing, after: missing, says: unread},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, bin := hermesGuardBoxAt(t)
+			if tc.yaml {
+				hermesEditorMoved(t, bin)
+			}
+			if tc.names {
+				executor.HermesModule(t, bin, "hermes_yaml.py", "# its names moved\n")
+			}
+			if tc.file {
+				executor.HermesRenamed(t, bin, "hermes_cli/config.py", "read_user_config_raw")
+			}
+			plant(t, box, map[string]string{".hermes/config.yaml": tc.before})
+			for range 2 {
+				res, errs, _ := hermesGuarded(t, runner, box)
+				if res.Success != (tc.says == "") || !strings.Contains(res.Error, tc.says) {
+					t.Errorf("the run answered %v, %q, want it refused with %q, or none", res.Success, res.Error, tc.says)
+				}
+				if !tc.file && strings.Contains(errs, "not checked") {
+					t.Errorf("the run says that a check was not made, which the reader of the file answered:\n%s", errs)
+				}
+				if got := boxFile(t, box, box.Home()+"/.hermes/config.yaml"); got != tc.after {
+					t.Errorf("the config.yaml reads %q, want %q", got, tc.after)
+				}
+			}
+		})
+	}
+}
+
+// hermesEditorMoved moves the YAML reader and editor of the stand-in in bin to a
+// module its configuration alone knows, as a release that renamed it would.
+func hermesEditorMoved(t *testing.T, bin string) {
+	t.Helper()
+	executor.HermesModule(t, bin, "moved_yaml.py", boxFileIfAny(bin+"/py/hermes_yaml.py"))
+	executor.HermesModule(t, bin, "hermes_yaml.py", "raise ImportError('moved')\n")
+	executor.HermesModule(t, bin, "hermes_cli/config.py", strings.Replace(boxFileIfAny(bin+"/py/hermes_cli/config.py"),
+		"import hermes_yaml\n", "import moved_yaml as hermes_yaml\n", 1))
+}
+
+// A REFUSAL OVER A CONFIG.YAML THAT IS NO YAML NAMES THE PLACE, NOT THE TEXT,
+// which can be a key of the person's: neither the line at fault, a repeated key's
+// values nor a value that does not convert reach the run's error, its error stream
+// or its session record, where Hermes's reader moved too.
+//
+// Mutation: say the reader's own error in either refusal; pass over an error that
+// is not the reader's own.
+func TestARefusalOverAHermesConfigurationThatIsNoYAMLNamesThePlaceAlone(t *testing.T) {
+	t.Parallel()
+	const kept = "not-for-the-log"
+	for config, at := range map[string]string{
+		"display: y\nkey: [" + kept + "\n":           " at line 2, column 22",
+		"key: " + kept + "\nkey: " + kept + "-too\n": " at line 2, column 1",
+		"key: !!int " + kept + "\n":                  "",
+	} {
+		for _, when := range []string{"as released", "reader moved"} {
+			t.Run(when+at, func(t *testing.T) {
+				t.Parallel()
+				runner, box, bin := hermesGuardBoxAt(t)
+				if when == "reader moved" {
+					hermesEditorMoved(t, bin)
+				}
+				plant(t, box, map[string]string{".hermes/config.yaml": config})
+				res, errs, _ := hermesGuarded(t, runner, box)
+				if want := "/.hermes/config.yaml does not read as YAML" + at; res.Success || !strings.Contains(res.Error, want) {
+					t.Errorf("the run answered %v, %q, want it refused with %q", res.Success, res.Error, want)
+				}
+				for where, said := range map[string]string{"error": res.Error, "error stream": errs,
+					"session record": boxFileIfAny(executor.PathsFor(box).SessionRecord())} {
+					if strings.Contains(said, kept) {
+						t.Errorf("the run's %s quotes the file:\n%s", where, said)
+					}
+				}
+			})
+		}
+	}
+}
+
+// checkOneNameMore fails where before and after, read as YAML, differ by anything
+// but crewlet-runner first in plugins.enabled.
+func checkOneNameMore(t *testing.T, before, after string) {
+	t.Helper()
+	want, got := map[string]any{}, map[string]any{}
+	if err := errors.Join(yaml.Unmarshal([]byte(before), &want), yaml.Unmarshal([]byte(after), &got)); err != nil {
+		t.Fatal(err)
+	}
+	if want == nil {
+		want = map[string]any{}
+	}
+	plugins, _ := want["plugins"].(map[string]any)
+	if plugins == nil {
+		plugins = map[string]any{}
+	}
+	held, _ := plugins["enabled"].([]any)
+	plugins["enabled"], want["plugins"] = append([]any{"crewlet-runner"}, held...), plugins
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the case's config.yaml reads %v once written, want %v", got, want)
+	}
+}
+
+// A RUN'S OWN GATEWAY CONNECTS TO NO CHAT PLATFORM, whichever shape of block,
+// `.env` or the environment configures it, a plugin's platform too. In a home in
+// the box a person's platforms are as they configured them. Nothing of it is
+// written to the linked home.
+//
+// Mutations, each red: state none off; state only `platforms.<name>`; only the
+// platforms a file configures; leave a plugin's out; state them off in a home
+// in the box.
+func TestTheGatewayOfARunsOwnHermesHomeConnectsNoChatPlatform(t *testing.T) {
+	t.Parallel()
+	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}
+	for name, tc := range map[string]struct {
+		files map[string]string
+		env   map[string]string
+		inBox string
+	}{
+		"a block under platforms":         {files: map[string]string{"config.yaml": `{"platforms": {"slack": {"enabled": true}}}`}, inBox: `["slack"]`},
+		"a block under gateway.platforms": {files: map[string]string{"config.yaml": `{"gateway": {"platforms": {"slack": {"enabled": true}}}}`}, inBox: `["slack"]`},
+		"a block under gateway":           {files: map[string]string{"config.yaml": `{"gateway": {"api_server": {"enabled": true}}}`}, inBox: `["api_server"]`},
+		"a block of its own":              {files: map[string]string{"config.yaml": `{"telegram": {"enabled": true}}`}, inBox: `["telegram"]`},
+		"a variable in .env":              {files: map[string]string{"config.yaml": `{}`, ".env": "TELEGRAM_BOT_TOKEN=t\n"}, inBox: `["telegram"]`},
+		"a variable of the box": {files: map[string]string{"config.yaml": `{}`}, env: map[string]string{"SLACK_BOT_TOKEN": "t"},
+			inBox: `["slack"]`},
+		"a plugin's platform": {files: map[string]string{"config.yaml": `{"platforms": {"their-chat": {"enabled": true}}}`,
+			"plugins/their-chat/plugin.yaml": ""}, inBox: `["their-chat"]`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, linked := range []bool{true, false} {
+				runner, box := hermesGuardBox(t)
+				home, want := box.Home()+"/.hermes", tc.inBox
+				if linked {
+					home, want = filepath.Join(t.TempDir(), "hermes"), `[]`
+				}
+				for rel, body := range tc.files {
+					if err := os.MkdirAll(filepath.Dir(filepath.Join(home, rel)), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(home, rel), []byte(body), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if linked {
+					if err := os.Symlink(home, box.Home()+"/.hermes"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge, Env: tc.env}); !res.Success {
+					t.Fatalf("linked %v: the run failed: %s", linked, res.Error)
+				}
+				if got := boxFile(t, box, box.Home()+"/observed.platforms"); got != want {
+					t.Errorf("linked %v: the run's gateway connects %s, want %s", linked, got, want)
+				}
+				if got := boxFileIfAny(home + "/config.yaml"); linked && got != tc.files["config.yaml"] {
+					t.Errorf("the linked home's config.yaml reads %s after the run, want it as it was", got)
+				}
 			}
 		})
 	}
@@ -325,7 +731,8 @@ func TestAHermesRunIsGuardedWhereverItsReleaseKeepsTheServersCode(t *testing.T) 
 // loads is that failure, never read as a move to an older place.
 //
 // Mutation: judge the parts as one, so the first failure ends them; say nothing of
-// a part that failed; pass over any import error; ask only the guard's own names.
+// a part that failed; pass over any import error; ask only the guard's own names;
+// say the words of any error.
 func TestAHermesCheckThatCannotBeMadeIsSaidAndTakesNoOtherWithIt(t *testing.T) {
 	t.Parallel()
 	const skips = "the box's own configuration was not checked for a server Hermes skips ("
@@ -360,9 +767,11 @@ func TestAHermesCheckThatCannotBeMadeIsSaidAndTakesNoOtherWithIt(t *testing.T) {
 		}, plant: map[string]string{".hermes/.env": "HERMES_SAFE_MODE=1\n"},
 			said:    []string{"was not checked for a launch switch, a server switched off or its tools filtered (ImportError: "},
 			refused: "/.hermes/.env: HERMES_SAFE_MODE=1, which starts Hermes without its MCP servers and plugins"},
-		"no yaml": {moved: func(t *testing.T, bin string) {
-			executor.HermesModule(t, bin, "hermes_yaml.py", "raise ImportError('no yaml here')\n")
-		}, said: []string{"was not checked for a config.yaml that does not read (ImportError: no yaml here)"}},
+		"a read that fails over what a file holds, never quoted": {moved: func(t *testing.T, bin string) {
+			executor.HermesRenamed(t, bin, "hermes_cli/config.py", "read_raw_config")
+			executor.HermesModule(t, bin, "hermes_cli/config.py", boxFileIfAny(bin+"/py/hermes_cli/config.py")+
+				"def read_raw_config():\n    raise ValueError('invalid: a value of the file')\n")
+		}, said: []string{"was not checked for a launch switch, a server switched off or its tools filtered (ValueError)"}},
 		"the gateway's client gone": {moved: gone("hermes_cli/gateway_client.py"),
 			said: []string{"a message sent during the run waits for its review, since this Hermes Agent has no hermes_cli.gateway_client"}},
 		"a function of the gateway's renamed": {moved: func(t *testing.T, bin string) {
@@ -382,6 +791,11 @@ func TestAHermesCheckThatCannotBeMadeIsSaidAndTakesNoOtherWithIt(t *testing.T) {
 		"a method of a class that inherits, nowhere": {moved: func(t *testing.T, bin string) {
 			executor.HermesRenamed(t, bin, "hermes_cli/plugins_context.py", "register_hook")
 		}, said: []string{"has no hermes_cli.plugins_context.PluginContext.register_hook"}},
+		"plugins looked for in another place": {moved: func(t *testing.T, bin string) {
+			executor.HermesModule(t, bin, "hermes_cli/plugins_discovery.py", boxStandIn(t, bin, "hermes_cli/plugins_discovery.py")+
+				"def collect_directory_manifests():\n    return []\n")
+		}, said: []string{"Hermes Agent does not list the run's plugin crewlet-runner, so its responses are not recorded, no note reaches it " +
+			"while it works and no skill it loads is reported"}},
 		"a logger gone": {moved: gone("agent/stream_diag.py"),
 			said: []string{"a model request Hermes loses and sends again is not counted, since this Hermes Agent has no agent.stream_diag"}},
 	} {
@@ -441,84 +855,164 @@ func TestAFailedReadOfTheBoxLeavesTheHermesRunsScope(t *testing.T) {
 	}
 }
 
-// A HERMES RUN NEVER SWITCHES ITS PLUGIN ON OVER A DISABLE. Hermes's `plugins enable`
-// takes the plugin out of the home's plugins.disabled. Where a release moved what
-// reads the box's files, the home's list is read without it: a disable refuses the
-// run, and a home that only enables the plugin starts. Where the list cannot be read
-// at all, a home whose config.yaml names the plugin is refused, and one that does not
-// holds no disable, so the run starts and says the check was not made. A refused run
-// leaves the home as it was.
+// A HERMES RUN NEVER SWITCHES ITS PLUGIN ON OVER A PERSON'S DISABLE, at a box's
+// first launch or one added after it, whether or not Hermes's reader of the box's
+// files can be asked: the run is refused by the file and the key, the file left as
+// it was. Where it cannot be asked and nothing disables the plugin, every launch
+// starts. In a home of the run's own the file is its copy, named with the one it
+// was copied from; the machine's own the guard refuses where the reader is gone.
 //
-// Mutation: enable the plugin whatever the check answered; refuse every box it could
-// not be made on; or read the list through Hermes alone, and a case goes red.
+// Mutation: look at the first launch alone; look for no disable where the reader
+// is gone, or refuse every box there; name one of the two files, and a case goes red.
 func TestAHermesRunNeverSwitchesItsPluginOnOverADisable(t *testing.T) {
 	t.Parallel()
-	const off, on, others = `{"plugins": {"disabled": ["crewlet-runner"]}}`, `{"plugins": {"enabled": ["crewlet-runner"], "disabled": []}}`,
-		`{"plugins": {"disabled": ["other-plugin"]}}`
-	const names = "/.hermes/config.yaml names the run's own plugin, crewlet-runner"
-	for name, tc := range map[string]struct {
-		config  string
-		noYAML  bool
-		refused string // "" where the run starts
-	}{
-		"disabled":                    {config: off, refused: "/.hermes/config.yaml: its plugins.disabled names crewlet-runner"},
-		"enabled":                     {config: on},
-		"another disabled":            {config: others},
-		"no configuration":            {},
-		"disabled, no list read":      {config: off, noYAML: true, refused: names},
-		"enabled, no list read":       {config: on, noYAML: true, refused: names},
-		"another disabled, none read": {config: others, noYAML: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			runner, box, bin := hermesGuardBoxAt(t)
-			executor.HermesRenamed(t, bin, "hermes_cli/config.py", "read_raw_config")
-			if tc.noYAML {
-				executor.HermesModule(t, bin, "hermes_yaml.py", "raise ImportError('no yaml here')\n")
-			}
-			if tc.config != "" {
-				plant(t, box, map[string]string{".hermes/config.yaml": tc.config})
-			}
-			res, errs, _ := hermesGuarded(t, runner, box)
-			if said := "whether the box switches the run's own plugin off was not checked (ImportError: "; strings.Contains(errs, said) != tc.noYAML {
-				t.Errorf("the error stream says %q: %v, want %v:\n%s", said, !tc.noYAML, tc.noYAML, errs)
-			}
-			if res.Success != (tc.refused == "") || !strings.Contains(res.Error, tc.refused) {
-				t.Errorf("the run ended %v: %s\nwant it refused for %q", res.Success, res.Error, tc.refused)
-			}
-			if tc.refused == "" {
-				return
-			}
-			if now := boxFile(t, box, box.Home()+"/.hermes/config.yaml"); now != tc.config {
-				t.Errorf("the home's configuration became %s", now)
-			}
-		})
+	const free, off = `{"plugins": {"disabled": ["other-plugin"]}}`, `{"plugins": {"enabled": ["crewlet-runner"], "disabled": ["crewlet-runner"]}}`
+	for _, unread := range []bool{false, true} {
+		for _, linked := range []bool{false, true} {
+			t.Run(fmt.Sprintf("reader gone %v, linked %v", unread, linked), func(t *testing.T) {
+				t.Parallel()
+				runner, box, bin := hermesGuardBoxAt(t)
+				if unread {
+					executor.HermesRenamed(t, bin, "hermes_cli/config.py", "read_raw_config")
+				}
+				file := hermesConfigIn(t, box, linked, free)
+				for launch := range 2 {
+					if res, _, _ := hermesGuarded(t, runner, box); !res.Success {
+						t.Fatalf("with nothing that disables the plugin launch %d did not start: %s", launch, res.Error)
+					}
+				}
+				plant(t, box, map[string]string{".hermes/config.yaml": off})
+				res, _, _ := hermesGuarded(t, runner, box)
+				if want := file + ": its plugins.disabled names crewlet-runner"; res.Success || !strings.Contains(res.Error, want) {
+					t.Errorf("the run ended %v: %s\nwant it refused for %q", res.Success, res.Error, want)
+				}
+				if now := boxFileIfAny(box.Home() + "/.hermes/config.yaml"); now != off {
+					t.Errorf("the home's configuration became %s", now)
+				}
+				plant(t, box, map[string]string{".hermes/config.yaml": free,
+					"system/config.yaml": `{"plugins": {"disabled": ["crewlet-runner"]}}`})
+				if res, _, _ := hermesGuarded(t, runner, box); res.Success || !strings.Contains(res.Error, "plugins.disabled") {
+					t.Errorf("with the plugin disabled for the machine the run ended %v: %s\nwant it refused for that", res.Success, res.Error)
+				}
+			})
+		}
 	}
 }
 
-// A HOME'S CONFIG.YAML THAT DOES NOT READ REFUSES THE BOX'S FIRST RUN AS IT STANDS:
-// Hermes's `plugins enable` saves that file, so nothing enables the plugin until it
-// reads, and the person's file keeps its bytes. The stand-in here saves over a file it
-// cannot read, where Hermes 0.23.3, 0.23.6 and 1.0.8 refuse to (read in their code).
+// hermesConfigIn gives box a Hermes home with config, the home linked out of the
+// box where linked, and returns how a refusal names that file: the run's copy and
+// what it is a copy of, or the file itself.
+func hermesConfigIn(t *testing.T, box sandbox.Sandbox, linked bool, config string) string {
+	t.Helper()
+	at := box.Home() + "/.hermes/config.yaml"
+	if linked {
+		if err := os.Symlink(t.TempDir(), box.Home()+"/.hermes"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if config != "" {
+		plant(t, box, map[string]string{".hermes/config.yaml": config})
+	}
+	if linked {
+		return executor.PathsFor(box).HermesRunHome() + "/config.yaml (a copy of " + at + ")"
+	}
+	return at
+}
+
+// A HOME'S CONFIG.YAML THAT DOES NOT READ REFUSES THE RUN AS IT STANDS:
+// nothing adds the plugin's name to that file until it reads, and the person's file
+// keeps its bytes; once it is mended the next run starts.
 //
-// Mutation: enable the plugin before the file is known to read, and the file is
-// replaced by one that names the plugin alone.
+// Mutation: add the name before the file is known to read; name the copy without
+// its source.
 func TestAHermesRunLeavesAConfigThatDoesNotReadAsItIs(t *testing.T) {
 	t.Parallel()
 	const broken = `{"model": "home-model", "plugins": {"enabled": ["other-plugin"]`
-	runner, box, bin := hermesGuardBoxAt(t)
-	if err := os.WriteFile(filepath.Join(bin, "enable.py"), []byte(`import json, os, sys
-json.dump({"plugins": {"enabled": [sys.argv[1]]}}, open(os.path.join(os.environ["HERMES_HOME"], "config.yaml"), "w"))
-`), 0o600); err != nil {
-		t.Fatal(err)
+	for _, linked := range []bool{false, true} {
+		runner, box := hermesGuardBox(t)
+		file := hermesConfigIn(t, box, linked, broken)
+		res, _, _ := hermesGuarded(t, runner, box)
+		if want := file + " does not read as YAML at line "; res.Success || !strings.Contains(res.Error, want) {
+			t.Errorf("linked %v: the run ended %v: %s\nwant it refused for %q", linked, res.Success, res.Error, want)
+		}
+		if now := boxFileIfAny(box.Home() + "/.hermes/config.yaml"); now != broken {
+			t.Errorf("linked %v: the home's configuration became %s", linked, now)
+		}
+		if linked {
+			if now := boxFile(t, box, executor.PathsFor(box).HermesRunHome()+"/config.yaml"); now != broken {
+				t.Errorf("the run's copy became %s", now)
+			}
+		}
+		plant(t, box, map[string]string{".hermes/config.yaml": broken + "}}"})
+		if res, _, _ := hermesGuarded(t, runner, box); !res.Success {
+			t.Errorf("linked %v: with the file mended the run failed: %s", linked, res.Error)
+		}
 	}
-	plant(t, box, map[string]string{".hermes/config.yaml": broken})
-	res, _, _ := hermesGuarded(t, runner, box)
-	if want := "/.hermes/config.yaml does not read as YAML ("; res.Success || !strings.Contains(res.Error, want) {
-		t.Errorf("the run ended %v: %s\nwant it refused for %q", res.Success, res.Error, want)
+}
+
+// A COPY OF THE LINKED CONFIG.YAML A RUN LEFT UNREADABLE IS MADE ANEW, the run's
+// record saying what went with it, so it costs the box no later run; the linked file
+// is as it was. A toolset switched off in that copy goes with it, and no record says
+// it stays off.
+//
+// Mutations, each red: refuse the run; make it anew unsaid; leave what was kept of
+// the copy's words.
+func TestAHermesConfigurationARunLeftUnreadableIsCopiedAnew(t *testing.T) {
+	t.Parallel()
+	runner, box := hermesGuardBox(t)
+	const theirs = `{"model": "home-model"}`
+	file := hermesConfigIn(t, box, true, theirs)
+	if res, _, _ := hermesGuarded(t, runner, box); !res.Success {
+		t.Fatalf("the first run failed: %s", res.Error)
 	}
-	if now := boxFile(t, box, box.Home()+"/.hermes/config.yaml"); now != broken {
-		t.Errorf("the home's configuration became %s", now)
+	copied := executor.PathsFor(box).HermesRunHome() + "/config.yaml"
+	want := boxFile(t, box, copied)
+	set := func(config string) {
+		t.Helper()
+		if err := os.WriteFile(copied, []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(`{"model": "home-model", "agent": {"disabled_toolsets": ["moa"]}}`)
+	if res, _, _ := hermesGuarded(t, runner, box); !res.Success {
+		t.Fatalf("the run with a toolset off in the copy failed: %s", res.Error)
+	}
+	if kept := boxFile(t, box, executor.PathsFor(box).HermesLastWord()); !strings.Contains(kept, `"moa"`) {
+		t.Fatalf("what is kept of the copy's words reads %s, want the toolset off in it", kept)
+	}
+	set(`{"model": "m"`)
+	for _, said := range []bool{true, false} {
+		res, _, record := hermesGuarded(t, runner, box)
+		if anew := strings.Contains(record, file+" could not be read, so it was made anew from the linked one, without what was set in it"); !res.Success || anew != said {
+			t.Errorf("the run ended %v (%s), its record saying the copy was made anew: %v, want %v:\n%s", res.Success, res.Error, anew, said, record)
+		}
+		if strings.Contains(record, "no longer holds") {
+			t.Errorf("the record states a toolset of the copy that went:\n%s", record)
+		}
+		if got := boxFile(t, box, copied); got != want {
+			t.Errorf("the copy reads %s, want %s", got, want)
+		}
+	}
+	if got := boxFileIfAny(box.Home() + "/.hermes/config.yaml"); got != theirs {
+		t.Errorf("the linked file became %s", got)
+	}
+}
+
+// A CONFIG.YAML THE PLUGIN'S NAME CANNOT BE WRITTEN IN REFUSES THE RUN WITH THE WAY
+// OUT, as on a mount to read alone: the file, why, and the name to add by hand.
+//
+// Mutation: leave the failed write unanswered.
+func TestAHermesConfigurationThatCannotBeWrittenRefusesTheRunNamingWhatToAdd(t *testing.T) {
+	t.Parallel()
+	for _, linked := range []bool{false, true} {
+		runner, box, bin := hermesGuardBoxAt(t)
+		file := hermesConfigIn(t, box, linked, `{"model": "home-model"}`)
+		executor.HermesModule(t, bin, "utils/__init__.py", boxStandIn(t, bin, "utils/__init__.py")+
+			"def atomic_write_text(path, content, **more):\n    raise OSError(30, 'Read-only file system')\n")
+		res, _, _ := hermesGuarded(t, runner, box)
+		if want := file + " cannot be written (OSError: [Errno 30] Read-only file system) (add crewlet-runner to the list plugins.enabled there by hand)"; res.Success || !strings.Contains(res.Error, want) {
+			t.Errorf("linked %v: the run ended %v: %s\nwant it refused for %q", linked, res.Success, res.Error, want)
+		}
 	}
 }
 

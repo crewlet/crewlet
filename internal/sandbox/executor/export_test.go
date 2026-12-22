@@ -63,6 +63,13 @@ func WriteHostProgram(t *testing.T, path, script string) {
 	writeHostProgram(t, path, []byte(script), 0o700)
 }
 
+// Watcher is a loop beside a run's harness ([watcher]) that only polls, by
+// [watcherPoll], and the end it is stopped with ([endFunction]) at stop.
+func Watcher(pid string, stop time.Duration) string {
+	start, _ := watcher(pid, "while :; do "+watcherPoll+"; done")
+	return endFunction(stop) + start
+}
+
 // Bounded holds r's failure — the end of the error stream it shows, and the
 // whole failure it composes — to failure bytes, and the lines of an event
 // stream it reads to line bytes, and returns r.
@@ -218,6 +225,7 @@ const (
 	ClaudeArchiveFormat   = claudeArchiveFormat
 	OpenCodeArchiveFormat = openCodeArchiveFormat
 	QwenArchiveFormat     = qwenArchiveFormat
+	CodexArchiveFormat    = codexArchiveFormat
 )
 
 // HeldPlainMax is the most plaintext a pack beside a working harness packs

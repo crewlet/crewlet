@@ -31,6 +31,7 @@ func TestARunThatMovesItsMemoryBehindALinkKeepsTheSeatsFiles(t *testing.T) {
 case "$1" in --version) echo 'Hermes Agent v0.23.3 (2026.9.24)'; exit 0;; chat) ;;
 --run-module) shift 4; case "$2" in
 	gate) echo '{}' > "$4"; echo 'crewlet-carry ok';;
+	plugon) echo 'crewlet-carry ok';;
 	overlay) mkdir -p "$4" && cp "$3" "$4/config.yaml" && echo 'crewlet-carry ok';;
 	dump) cp "$3" "$6" && echo 'crewlet-carry ok';;
 	esac; exit 0;;

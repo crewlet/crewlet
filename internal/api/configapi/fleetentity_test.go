@@ -10,8 +10,9 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 )
 
-// fleetDoc is a company with two Opus sign-ins in one fleet, a Sonnet entry,
-// a seat whose executor runs on the fleet and Ask Crewlet on default-fleet.
+// fleetDoc is a company with two Opus sign-ins in one fleet, a Sonnet entry, a
+// Codex one, a seat whose executor runs on the fleet and Ask Crewlet on
+// default-fleet.
 const fleetDoc = `
 name: Acme
 providers:
@@ -20,6 +21,7 @@ providers:
     claude-max: {model: opus}
     claude-team: {model: opus, effort: medium}
     sonnet: {model: sonnet}
+    codex: {harness: codex, model: gpt-6.1}
   llm_fleets:
     claude-opus: {name: Claude Opus, members: [claude-max, claude-team]}
 roles:
@@ -125,10 +127,10 @@ func TestAFleetIsCreatedAndReplacedByKey(t *testing.T) {
 		t.Fatalf("create of a taken key = %d, want 412 entity_exists", res.Code)
 	}
 	res = s.do(t, http.MethodPut, "/config/llm-fleets/claude-opus",
-		`{"name": "Claude Opus", "members": ["claude-max", "sonnet"]}`, map[string]string{"X-Summary": "add sonnet"})
+		`{"name": "Claude Opus", "members": ["claude-max", "codex"]}`, map[string]string{"X-Summary": "add codex"})
 	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(),
-		`"said":"Runs Claude Sonnet; this fleet runs Claude Opus."`) {
-		t.Fatalf("a member of another class = %d %s, want 400 naming the class", res.Code, res.Body)
+		`"said":"Runs on codex; this fleet runs on claude-code."`) {
+		t.Fatalf("a member on another harness = %d %s, want 400 naming the harness", res.Code, res.Body)
 	}
 	if res = s.do(t, http.MethodPut, "/config/llm-fleets/nope", `{"name": "Nope"}`,
 		map[string]string{"X-Summary": "edit"}); res.Code != http.StatusNotFound {
