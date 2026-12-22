@@ -8,10 +8,11 @@
 // Two callers need the same answer. The engine sizes the node it boots by it,
 // and [MemoryReference] prints what nodes of ordinary shapes keep, for
 // docs/reference/memory.md. A second copy of the rules would let the page state
-// a node nobody runs, and the page's generator cannot import the engine: the
-// engine imports the assistant, whose docs search imports internal/reference.
-// So the pure part lives here and the engine adds what only a running process
-// knows: its company's runs, its cores and how its memory is read.
+// a node nobody runs, and the engine is no place for the one copy: everything
+// that renders or checks a page imports internal/reference, which would then link
+// the whole engine, and so would internal/gitlet/cache's suite, which holds the
+// page to a real pool. So the pure part lives here and the engine adds what only a
+// running process knows: its company's runs, its cores and how its memory is read.
 //
 // # What the reference page is for
 //

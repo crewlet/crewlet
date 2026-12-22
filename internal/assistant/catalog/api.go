@@ -346,11 +346,15 @@ func (t *RouteTable) readerOf(path string) (Route, bool) {
 	return Route{}, false
 }
 
-// API is the curated catalogue and the generic API tools over the route table
-// the API binds once it is built: the [Catalogue] a node's assistant offers.
-// Until [API.Bind] has run it offers the curated tools alone, so a node whose
-// table is not bound offers nothing it could not check.
+// API is the curated catalogue, the engine's documentation and the generic API
+// tools over the route table the API binds once it is built: the [Catalogue] a
+// node's assistant offers. Until [API.Bind] has run it offers no generic tool, so
+// a node whose table is not bound offers nothing it could not check.
 type API struct {
+	// Docs is the engine's documentation, everybody's to read as its site is: it
+	// holds no company's data. Nil offers no docs tool.
+	Docs *EngineDocs
+
 	table atomic.Pointer[RouteTable]
 }
 
@@ -377,10 +381,10 @@ func (a *API) Bind(routes []Route) error {
 // Table is the bound route table, nil before [API.Bind].
 func (a *API) Table() *RouteTable { return a.table.Load() }
 
-// Offered are [Offered]'s curated tools, then the generic API tools over the
-// bound table.
+// Offered are [Offered]'s curated tools, then the engine's documentation, then
+// the generic API tools over the bound table.
 func (a *API) Offered(p iam.Principal, acts []string) []Tool {
-	out := Offered(p, acts)
+	out := append(Offered(p, acts), a.Docs.Tools()...)
 	if table := a.table.Load(); table != nil {
 		out = append(out, GenericTools(table, p, acts)...)
 	}
@@ -402,11 +406,16 @@ func GenericTools(table *RouteTable, p iam.Principal, acts []string) []Tool {
 	if len(table.patterns(func(r Route) bool { return !r.reads() })) > 0 {
 		tools = append(tools, g.change())
 	}
+	return declaredTools(tools)
+}
+
+// declaredTools are tools a value of this package declares, each with its schema as the
+// model reads it. One that does not validate is A BUILD DEFECT, as a curated tool
+// is ([Tools]): every descriptor is this package's own.
+func declaredTools(tools []Tool) []Tool {
 	for i := range tools {
 		tools[i].Parameters = tools[i].schema.JSON()
 		if err := tools[i].validate(); err != nil {
-			// A BUILD DEFECT, as a curated tool that does not validate
-			// is ([Tools]): the descriptors are this file's own.
 			panic(err)
 		}
 	}
