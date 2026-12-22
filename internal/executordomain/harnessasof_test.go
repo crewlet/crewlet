@@ -127,11 +127,16 @@ func TestTwoRunsFromOneBaseLandAlikeHoweverTheyWaited(t *testing.T) {
 					applyTurn(t, w, turnOf(newTurnID(), change(f.path, f.format, nil, c.base)))
 					first := turnOf(newTurnID(), change(f.path, f.format, c.base, c.first))
 					second := turnOf(newTurnID(), change(f.path, f.format, c.base, c.second))
+					taken := takenNow(t, n)
 					if firstWaits {
-						first = takenAt(first, takenNow(t, n))
+						first = takenAt(first, taken)
 					}
 					applyTurn(t, w, first)
-					if secondWaits {
+					switch {
+					case firstWaits && secondWaits:
+						// TAKEN BEFORE THE FIRST LANDED, which its rows may not hide.
+						second = takenAt(second, taken.Add(time.Microsecond))
+					case secondWaits:
 						second = takenAt(second, takenNow(t, n))
 					}
 					if res := applyTurn(t, w, second); !res.LeftOut.Empty() {
@@ -266,7 +271,7 @@ func TestAFileALateRunRemovedStandsWithANewerLine(t *testing.T) {
 	for name, c := range map[string]struct {
 		base   *string
 		since  []*string // what each newer run left of the index, in turn
-		before bool      // the run was taken after them
+		before int       // how many of them landed before the take
 		mine   *string   // what the late run left of the index, base for no change
 		want   string
 		stands bool
@@ -275,8 +280,10 @@ func TestAFileALateRunRemovedStandsWithANewerLine(t *testing.T) {
 			want: *saidLines("newer", "given"), stands: true},
 		"the line added since": {base: only, since: []*string{saidLines("newer", "given")}, mine: only,
 			want: *saidLines("newer", "given"), stands: true},
-		"the line rewritten before the take": {base: both, since: []*string{saidLines("newer", "given")}, before: true,
+		"the line rewritten before the take": {base: both, since: []*string{saidLines("newer", "given")}, before: 1,
 			mine: only, want: *only},
+		"the line rewritten before the take, another since": {base: both, since: []*string{saidLines("newer", "given"),
+			saidLines("newer", "newer")}, before: 1, mine: only, want: *saidLines("", "newer")},
 		"another line rewritten since": {base: both, since: []*string{saidLines("given", "newer")}, mine: only,
 			want: *saidLines("", "newer")},
 		"the line removed and written back": {base: both, since: []*string{only, both}, mine: only, want: *only},
@@ -291,12 +298,12 @@ func TestAFileALateRunRemovedStandsWithANewerLine(t *testing.T) {
 			}
 			applyTurn(t, w, turnOf(newTurnID(), index(nil, c.base), memory(path, nil, some("a note"))))
 			taken, was := takenNow(t, n), c.base
-			for _, left := range c.since {
+			for i, left := range c.since {
 				applyTurn(t, w, turnOf(newTurnID(), index(was, left)))
 				was = left
-			}
-			if c.before {
-				taken = takenNow(t, n)
+				if i+1 == c.before {
+					taken = takenNow(t, n)
+				}
 			}
 			mine := turnOf(newTurnID(), memory(path, some("a note"), nil))
 			if c.mine != c.base {
