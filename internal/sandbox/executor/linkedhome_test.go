@@ -50,9 +50,10 @@ while IFS= read -r e; do cp -RL "$HOME/$e" "$c/seen/$n"; n=$((n+1)); done < "$c/
 //
 // in is the one of `container` and `kubernetes` whose case links it inside the
 // home, the other's out of it ([linkedEntry.inside]); `direct` links it both ways.
-// apart is own as a run leaves it in a box that is no person's, "" where every
-// box leaves it as it is. unwritten says the launch holds it and writes nothing
-// in it, so one closed to writes refuses no launch.
+// apart is own as a run leaves it in the home of a box that is no person's, ""
+// where every box leaves it as it is, as any does out of its home. unwritten says
+// the launch holds it and writes nothing in it, so one closed to writes refuses no
+// launch.
 type linkedEntry struct {
 	entry, file, own, lands string
 	apart                   string
@@ -230,10 +231,10 @@ p=$COPILOT_HOME/session-state/$s; mkdir -p "$p" && cp "$c/record" "$p/events.jso
 		entries: []linkedEntry{
 			{entry: ".copilot", file: "settings.json", own: `{"theme":"mine"}`, lands: "experimental", in: "container"},
 			{entry: ".copilot/settings.json", own: `{"theme":"mine"}`, lands: "experimental", engine: true, unwritten: true, in: "container"},
-			// THE FOLDERS TRUSTED are the person's answer in their own box alone
-			// ([copilottrust.Kept]), and the file's every other byte, a login in it,
-			// stays in each.
-			{entry: ".copilot/config.json", own: `{"trustedFolders":["/"],"theme":"mine"}`,
+			// THE FOLDERS TRUSTED are the person's answer in their own box and in a
+			// file out of the home ([copilottrust.Decide]), and the file's every
+			// other byte, a login in it, stays in each.
+			{entry: ".copilot/config.json", own: `{"trustedFolders":["/srv/theirs"],"theme":"mine"}`,
 				apart: `{"trustedFolders":[],"theme":"mine"}`, in: "kubernetes"},
 			{entry: ".copilot/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedRepoSkill, in: "kubernetes"},
 			{entry: ".copilot/copilot-instructions.md", own: "Mine.\n", lands: linkedRule, in: "container"},
@@ -929,12 +930,13 @@ func (c linkedCase) linkKept(t *testing.T, step string, l linkedAt) {
 }
 
 // ownKept holds l's link and the person's own bytes in its target to what they
-// were after step, or, in a box that is no person's, to what l says it leaves.
+// were after step, or, in the home of a box that is no person's, to what l says
+// it leaves.
 func (c linkedCase) ownKept(t *testing.T, step string, l linkedAt) {
 	t.Helper()
 	c.linkKept(t, step, l)
 	want := l.own
-	if l.apart != "" && c.req.Placement != sandbox.Direct {
+	if l.apart != "" && c.req.Placement != sandbox.Direct && !filepath.IsAbs(l.text) {
 		want = l.apart
 	}
 	if got := hostFile(t, filepath.Join(l.target, l.file)); got != want {
