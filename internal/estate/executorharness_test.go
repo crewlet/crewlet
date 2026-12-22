@@ -103,3 +103,28 @@ func TestASeatsHarnessFilesAtTheirCapsCrossTheEstateRouter(t *testing.T) {
 		executordomain.HarnessPage{Sets: []executordomain.HarnessSet{set}, Next: set.Harness})
 	t.Logf("sealed at their caps: a file %d bytes, a page of one set %d, of %d", file, page, statelog.AnswerBytes)
 }
+
+// WHEN A SET'S PARTS WERE CHANGED IS ONE ANSWER AT ITS CAPS: every file it holds,
+// every one it keeps a removal's instant for and a turn an entry, each path of
+// characters JSON escapes. Mutation: raise executorkeep.HarnessSetMaxRemovals to
+// 2,048.
+func TestASetsInstantsAtTheirCapsCrossTheEstateRouter(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 14, 23, 59, 59, 999_999_000, time.UTC)
+	path := func(i int) string {
+		return strings.Repeat("<", executorkeep.HarnessPathMaxBytes-4) + fmt.Sprintf("%04d", i)
+	}
+	instants := executordomain.HarnessInstants{Files: map[string]executordomain.HarnessFileInstants{},
+		Turns: map[string]time.Time{}, Lost: map[string]time.Time{}, SeatRemovedAt: at, Complete: true}
+	for i := range executorkeep.HarnessSetMaxFiles {
+		instants.Files[path(i)] = executordomain.HarnessFileInstants{WrittenAt: at, AsOf: at}
+	}
+	for i := range executorkeep.HarnessSetMaxRemovals {
+		instants.Lost[path(i)] = at
+	}
+	for i := range executorkeep.HarnessSetMaxEntries {
+		instants.Turns[fmt.Sprintf("%0*d", executorkeep.TurnIDMaxBytes, i)] = at
+	}
+	t.Logf("sealed at their caps: %d bytes, of %d", crossesTheRouter(t, opExecutorHarnessInstants.spec, instants),
+		statelog.AnswerBytes)
+}

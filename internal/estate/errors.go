@@ -291,6 +291,7 @@ var sentinels = []sentinel{
 	{"executordomain.ErrCarryGone", executordomain.ErrCarryGone},
 	{"executordomain.ErrConflict", executordomain.ErrConflict},
 	{"executordomain.ErrFollowUpCap", executordomain.ErrFollowUpCap},
+	{"executordomain.ErrHarnessMoved", executordomain.ErrHarnessMoved},
 	{"executordomain.ErrIncomplete", executordomain.ErrIncomplete},
 	{"executordomain.ErrInvalid", executordomain.ErrInvalid},
 	{"executordomain.ErrNoObjects", executordomain.ErrNoObjects},

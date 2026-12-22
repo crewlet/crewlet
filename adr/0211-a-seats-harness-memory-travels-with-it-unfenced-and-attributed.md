@@ -130,6 +130,11 @@
   - `internal/api/queries.TestLeftOutsAnOlderNodeDoesNotSayAreNull`
   - `internal/api/queries.TestWhatEveryTakeLeavesOutIsOneLine`
   - `internal/api/queries.TestMemoryThatWaitsIsSaidOnItsSeatsPage`
+  - `internal/executordomain.TestTheOverlayIsWhatTheDrainStores`
+  - `internal/executordomain.TestAnOverlayRefusesASetWrittenBetweenItsReads`
+  - `internal/engine.TestALaunchIsGivenWhatStillWaits`
+  - `internal/engine.TestALaunchThatCannotLayStartsFromTheStoredSet`
+  - `internal/estate.TestASetsInstantsAtTheirCapsCrossTheEstateRouter`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -570,6 +575,15 @@ the take landed unseen, saying its files were dropped would be false. A key the
 node lacks is no such end, since another may hold it. An entry
 whose take has not yet marked the run stays, ended, until it has, or that mark
 would say for good that something waits.
+
+**A launch lays what still waits over the set it restores**, on the box's copy
+alone, by the planner its drain will apply it by, so the seat's next run knows
+what its last ones learned and its own changes rest on that. A capture that does
+not open there is passed and the rest are laid: what it and a later run both
+changed is named for the later one, as it is where nothing is laid, so passing
+one costs nothing that laying nothing keeps. The set and the instants it is
+judged by are two reads, since the set's answer has no room for both, and an
+overlay is made only where they show one state.
 
 **Past a bound the newest is refused**, named on its own run as it ends.
 Dropping the oldest would lose what its run was told waits. The bounds are what

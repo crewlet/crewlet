@@ -570,6 +570,15 @@ func (l *logbook) HarnessSet(_ context.Context, handle, harness string,
 	return executordomain.HarnessRead{Set: harnessSetOf(handle, harness), Position: atLog(5), Complete: true}, nil
 }
 
+func (l *logbook) HarnessInstants(_ context.Context, _, _ string, fresh statelog.Freshness) (
+	executordomain.HarnessInstants, error) {
+	l.asked("harness_instants", fresh)
+	at := time.Unix(1_700_000_000, 0).UTC()
+	return executordomain.HarnessInstants{Files: map[string]executordomain.HarnessFileInstants{
+		"MEMORY.md": {WrittenAt: at, AsOf: at.Add(-time.Hour)}}, Turns: map[string]time.Time{endedTurn: at},
+		Lost: map[string]time.Time{"gone.md": at}, SeatRemovedAt: at, Complete: true}, nil
+}
+
 func (l *logbook) HarnessSets(_ context.Context, handle, after string,
 	fresh statelog.Freshness) (executordomain.HarnessPage, error) {
 	l.asked("harness_sets", fresh)
@@ -776,6 +785,15 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	whole(t, "a provenance's author", setFile.Entries[0].Provenance.Authors[0])
 	hereSet, err := here.HarnessSet(ctx, "swe", "claude-code", linearizable)
 	sameHere(t, "harness set", set, hereSet, err)
+
+	instants, err := reads.HarnessInstants(ctx, "swe", "claude-code", linearizable)
+	if err != nil {
+		t.Errorf("harness instants = (%+v, %v)", instants, err)
+	}
+	whole(t, "a harness set's instants", instants)
+	whole(t, "a harness file's instants", instants.Files["MEMORY.md"])
+	hereInstants, err := here.HarnessInstants(ctx, "swe", "claude-code", linearizable)
+	sameHere(t, "harness instants", instants, hereInstants, err)
 
 	sets, err := reads.HarnessSets(ctx, "swe", "codex", linearizable)
 	if err != nil || sets.Next != "codex+1" || len(sets.Sets) != 1 {
