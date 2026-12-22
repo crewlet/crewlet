@@ -56,7 +56,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"panics": true,
 		"period": true, "phase": true, "pickup": true, "placement": true,
 		"plainjson": true, "platformmail": true, "prefetch": true, "procgroup": true,
-		"procgrouptest": true, "prompts": true,
+		"procgrouptest": true, "procfs": true, "prompts": true,
 		"prereqtest": true, "presence": true, "programtest": true, "provenance": true,
 		"provision": true, "queries": true, "queue": true, "queuetest": true, "readaudit": true, "reads": true, "recordseal": true, "redeliver": true,
 		"redact": true, "repoconfigapi": true, "research": true, "redacttest": true, "references": true, "reference": true, "regexlit": true, "regexlittest": true, "repoconfig": true, "rendezvous": true, "replicated": true, "routing": true, "runner": true, "runanswer": true, "runstep": true, "runtoken": true,
