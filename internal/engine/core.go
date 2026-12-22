@@ -170,6 +170,10 @@ func (e *Engine) startCore(ctx context.Context, boot *config.Bootstrap) error {
 		return err
 	}
 	c.log = sl
+	// Once every log has its reservation: the queue takes what they leave.
+	if err = e.keepHarnessPending(ctx); err != nil {
+		return err
+	}
 	if c.gate, err = newNodeGate(sl, e.backends.Coord); err != nil {
 		return err
 	}

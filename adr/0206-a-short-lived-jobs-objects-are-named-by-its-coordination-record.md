@@ -50,6 +50,17 @@ records twice, the second time once the store it leaves is sealed and no process
 holds a seat or still keeps what a run left, since filing needs none of the
 admissions a move waits out. An unread list fails it.
 
+The memory that waits is held to 256 MiB, which its bucket reserves whole, so the
+broker refuses every node past it, one that cannot read the broker's room
+included. A data node makes the bucket after the logs and the files bucket, and
+only where the other coordination records keep 768 MiB; without it nothing waits,
+no record names an object, and the pass reads none. **One narrow case follows**: a
+host with 1 to 1.25 GiB to spare keeps the queue, and a later build that adds a
+1 GiB log finds up to 256 MiB too little for it. That node refuses to boot and
+names the log, what it needed and what was left. The operator gives the broker
+more room (a larger volume, or a higher `stream.store_max_bytes`) and starts it
+again.
+
 ## Why the obvious alternative is wrong
 
 The obvious alternative is a replicated table, declared in

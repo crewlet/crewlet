@@ -3,8 +3,10 @@ package engine
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
@@ -130,5 +132,57 @@ func TestTheHarnessQueuesReservationIsReadOffItsStream(t *testing.T) {
 		if got := harnessPendingReserved(t.Context(), c.host); got != c.want {
 			t.Errorf("%s: %d bytes, want %d", name, got, c.want)
 		}
+	}
+}
+
+// A RESTART BESIDE THE QUEUE SIZES THE LOGS AS THE BOOT BEFORE IT DID, under a
+// broker that states its limit and one that states none: the queue took what the
+// logs left, so counted as another stream's it would shrink their pool at every
+// boot after it was made.
+//
+// Mutation: leave the queue's reservation out of what the logs hold.
+func TestARestartBesideTheHarnessQueueSizesTheLogsAsBefore(t *testing.T) {
+	t.Parallel()
+	const free = 64 * gib
+	for name, budget := range map[string]jetstream.StorageBudget{
+		"a stated limit": {Limit: 20 * gib, Source: jetstream.BudgetServerStore},
+		"no limit":       {Limit: -1, Source: jetstream.BudgetUnstated},
+	} {
+		host := sizingHost{budget: budget, held: map[string]int64{}}
+		first, err := sizeCeilings(t.Context(), host, config.Stream{}, free, "/var/lib/crewlet/stream")
+		if err != nil {
+			t.Fatalf("%s: sizeCeilings: %v", name, err)
+		}
+		for _, domain := range registeredDomains() {
+			host.held[domain.Stream().Name] = first[domain.Name()].Bytes
+			host.budget.Committed += first[domain.Name()].Bytes
+		}
+		host.held[kv.HarnessPendingStream] = coord.HarnessPendingMaxBytes
+		host.budget.Committed += coord.HarnessPendingMaxBytes
+		again, err := sizeCeilings(t.Context(), host, config.Stream{}, free, "/var/lib/crewlet/stream")
+		if err != nil {
+			t.Fatalf("%s: sizeCeilings: %v", name, err)
+		}
+		if !reflect.DeepEqual(first, again) {
+			t.Errorf("%s: the first boot sized %+v and a restart beside the queue %+v", name, first, again)
+		}
+	}
+}
+
+// A DATA NODE WITH ROOM BOOTS WITH THE QUEUE, reserved at its whole ceiling on
+// the broker it started.
+//
+// Mutation: leave the step out of the core's start.
+func TestADataNodeBootsWithTheHarnessQueue(t *testing.T) {
+	t.Parallel()
+	e := mixedNode(t)
+	host, ok := e.backends.Queue.(domainHost)
+	if !ok {
+		t.Fatalf("premise: the node's queue is a %T, which reads no stream's ceiling", e.backends.Queue)
+	}
+	holds, found, err := host.DomainStreamCeiling(t.Context(), kv.HarnessPendingStream)
+	if err != nil || !found || holds != coord.HarnessPendingMaxBytes {
+		t.Fatalf("the queue's stream holds %d bytes (found %t, %v), want %d", holds, found, err,
+			coord.HarnessPendingMaxBytes)
 	}
 }

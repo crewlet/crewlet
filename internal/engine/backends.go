@@ -978,6 +978,10 @@ func (e *Engine) keepHarnessPending(ctx context.Context) error {
 // [objectsCoordinationFloor]: by what the broker in this process has beside
 // every stream's ceiling, and by an account's own limit elsewhere. A broker that
 // states no limit decides for itself.
+//
+// ONE NARROW CASE IS LEFT (ADR-0206): a host with 1 to 1.25 GiB to spare keeps
+// the queue, and a build that adds a 1 GiB log then finds no room for it. The
+// log's refusal says how much is missing.
 func roomForHarnessPending(ctx context.Context, q any) error {
 	if broker, ok := q.(coordinationRoomReader); ok {
 		switch room, holds, err := broker.CoordinationRoom(); {

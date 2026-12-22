@@ -512,7 +512,9 @@ buckets keep 768 MiB beside it. So a fresh node has one of two sizes:
 
 A node that makes none logs `harness_memory_keeps_no_queue` with the room it
 found. Give the volume more room, or raise `stream.store_max_bytes`, and the next
-data node to start makes it. On an external broker the account's stated limit is
+data node to start makes it. A host with only 1 to 1.25 GiB to spare when the
+queue is made has less than 1 GiB left after it, so an upgrade that adds a log
+can need more room first; the refusal below says how much. On an external broker the account's stated limit is
 held to the same figures, and one that states none decides for itself.
 
 Below the minimum the node refuses to boot with an error naming the log it
