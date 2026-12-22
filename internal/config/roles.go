@@ -114,7 +114,7 @@ type Role struct {
 	// in-box runner serves a seat: only a harness with one can be its executor
 	// ([ExecutorHarnesses]), and any harness can be its reviewer.
 	LLMReview ProviderKeys `yaml:"llm_review,omitempty" json:"llm_review,omitzero" desc:"Provider chain for the reviewer."`
-	LLMTriage ProviderKeys `yaml:"llm_triage,omitempty" json:"llm_triage,omitzero" desc:"Cheap model that triages a wake from somebody other than the requester while the seat's run works."`
+	LLMTriage ProviderKeys `yaml:"llm_triage,omitempty" json:"llm_triage,omitzero" desc:"Cheap model that triages a wake from somebody other than the requester while the seat's run works, and with sandbox.concurrency auto decides whether new work starts beside its runs."`
 
 	// MCPEnv is this seat's TOOL credentials, keyed by server name then by
 	// variable: environment variables for a stdio server, HTTP headers for
@@ -132,7 +132,7 @@ type Role struct {
 
 	// Sandbox is what this seat's executor box reads beyond the engine-wide
 	// catalogue. See [RoleSandbox].
-	Sandbox *RoleSandbox `yaml:"sandbox,omitempty" json:"sandbox,omitempty" desc:"What this seat's executor box reads beyond providers.sandbox: setup, env, optional_keys, mcp, pause_ttl_seconds, max_turns, hold_check_seconds, max_concurrent_runs, browser. Absent = the engine-wide settings only."`
+	Sandbox *RoleSandbox `yaml:"sandbox,omitempty" json:"sandbox,omitempty" desc:"What this seat's executor box reads beyond providers.sandbox: setup, env, optional_keys, mcp, pause_ttl_seconds, max_turns, hold_check_seconds, max_concurrent_runs, concurrency, browser. Absent = the engine-wide settings only."`
 
 	// Placement constrains which nodes may run this seat; absent is
 	// anywhere, which is what a single-process deployment always means.
@@ -338,6 +338,10 @@ type RoleSandbox struct {
 	// default and one that says nothing stay apart on a round trip.
 	MaxConcurrentRuns *int `yaml:"max_concurrent_runs,omitempty" json:"max_concurrent_runs,omitempty" js:"min=1" desc:"How many of this seat's executor runs hold it at once, at most one per conversation. Unset = 2."`
 
+	// Concurrency is how this seat uses the room below MaxConcurrentRuns.
+	// Empty is [org.ConcurrencyFixed].
+	Concurrency org.RunConcurrency `yaml:"concurrency,omitempty" json:"concurrency,omitempty" js:"enum=fixed|auto" desc:"How this seat uses the room below max_concurrent_runs. fixed (the default) starts another run whenever there is room. auto has the seat decide, while one of its runs works, whether to take each new piece of work on now or finish first, from what its runs work on and what is left of its token budgets and plan limits: one call on llm_triage a decision."`
+
 	// MCP names which of the seat's MCP servers run in its box rather than
 	// reach it over the seat's tool bridge, which every executor box is
 	// given and which serves every other MCP server the seat holds, each
@@ -419,6 +423,10 @@ func (s *RoleSandbox) validate(path Path) error {
 		p.add(at(path, "max_concurrent_runs"), ErrOutOfRange,
 			"%d (a seat holding no run could take no turn; omit the field for "+
 				"the default of two, or set a count of 1 or more)", *s.MaxConcurrentRuns)
+	}
+	if s.Concurrency != "" && !s.Concurrency.Valid() {
+		p.add(at(path, "concurrency"), ErrUnknownValue, "%q (want %s; omit the field for fixed)",
+			s.Concurrency, words.Or(org.RunConcurrencies))
 	}
 	for i := range s.Setup {
 		p.wrap(s.Setup[i].validate(idx(at(path, "setup"), i)))
@@ -835,6 +843,7 @@ func (r *Role) Seat() *org.Role {
 			MaxTurns:          s.MaxTurns,
 			HoldCheckSeconds:  s.HoldCheckSeconds,
 			MaxConcurrentRuns: s.MaxConcurrentRuns,
+			Concurrency:       s.Concurrency,
 			Setup:             seatSetupSteps(s.Setup),
 			MCP:               org.RoleSandboxMCP{Servers: append([]string(nil), s.MCP.Servers...)},
 			Env:               env,

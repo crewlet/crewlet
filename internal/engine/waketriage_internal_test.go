@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/steer"
-	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -166,7 +165,7 @@ func TestATriagePlaysOverTheRealToolSessionAndFencesTheWake(t *testing.T) {
 		{Calls: []llmtest.Call{{Name: prompts.TriageTool,
 			Args: `{"decision":"input","reason":"a fact the release needs"}`}}},
 	}}}}
-	v, err := runTriage(t.Context(), triageDeps{provider: decides, key: "cheap", host: host}, in)
+	v, err := runTriage(t.Context(), decisionDeps{provider: decides, key: "cheap", host: host}, in)
 	if err != nil || v.decision != triageInput || v.reason != "a fact the release needs" {
 		t.Fatalf("the triage decided %+v, %v; want input after its invalid call was refused", v, err)
 	}
@@ -184,7 +183,7 @@ func TestATriagePlaysOverTheRealToolSessionAndFencesTheWake(t *testing.T) {
 	}
 
 	silent := &llmtest.Script{Runs: []llmtest.Run{{Responses: []llmtest.Response{{Text: "it is input"}}}}}
-	if _, err := runTriage(t.Context(), triageDeps{provider: silent, key: "cheap", host: host}, in); err == nil {
+	if _, err := runTriage(t.Context(), decisionDeps{provider: silent, key: "cheap", host: host}, in); err == nil {
 		t.Error("a triage whose model called nothing decided something")
 	}
 }
@@ -353,19 +352,11 @@ func TestAnInputWakeFromALeadJoinsAsInformationAndBindsTheTurn(t *testing.T) {
 	if got := r.filed(t); !slices.Equal(got, []string{fact.ID.String()}) {
 		t.Fatalf("the record holds wakes %v, want the lead's input", got)
 	}
-	box := boundInbox(t, r.runs, r.store, "run-1", r.job)
-	viewHolds(t, box, 1)
-	read := box.Take(ctx, mcpbridge.SteerEventToolBatch, hookCall())
+	read := readByRun(t, r)
 	if !strings.Contains(read, "leads this seat, and is not whom this turn works for") ||
 		!strings.Contains(read, "the customer is on the EU region") {
 		t.Fatalf("the run was not told the wake is another writer's information:\n%s", read)
 	}
-	settled, err := r.store.SettleHook(ctx, "run-1", sandbox.HookSettle{Launch: r.job,
-		Held: []string{takeOf(t, read)}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.runs.confirmed(ctx, mustRow(t, r.store, "run-1"), settled)
 	if got, want := parkedReply(t, r.runs, mustRow(t, r.store, "run-1")),
 		ReplyFor([]*events.Event{fact}); !got.Equal(want) || !got.Awaited() {
 		t.Errorf("the turn whose run read the input owes %v, want its own %v", got, want)

@@ -10,9 +10,9 @@ import (
 )
 
 // Auxiliary spend: what a model call cost for work that is not a phase of a
-// turn: wake triage (`llm_triage`), the provider park's probe, the Advisor's
-// model pass (`advisor.model`) and a person's Dashboard Assistant
-// (`assistant.model`). Those calls reached no event, so spend figures
+// turn: wake triage and a seat's intake (`llm_triage`), the provider park's
+// probe, the Advisor's model pass (`advisor.model`) and a person's Dashboard
+// Assistant (`assistant.model`). Those calls reached no event, so spend figures
 // understated them. Not an `agent_phase_completed` with `phase: auxiliary`:
 // that type DRIVES the live seat state, so a late call would reopen an ended
 // turn and clear a held provider stop; this type is read by no state machine.
@@ -41,8 +41,8 @@ const (
 	// (ADR-0022).
 	AuxStageTurn AuxStage = "turn"
 
-	// AuxStageBackground is spent on no turn: the provider park's probe
-	// and the Advisor's model pass.
+	// AuxStageBackground is spent on no turn: the provider park's probe, a
+	// seat's intake and the Advisor's model pass.
 	AuxStageBackground AuxStage = "background"
 
 	// AuxStageOperator is spent for a PERSON: every round of their Dashboard
@@ -96,12 +96,16 @@ const (
 	// ran, for the engine's gate (ADR-0168): spent for the running turn and
 	// charged to its seat's meter.
 	AuxWakeTriage AuxPurpose = "wake_triage"
+	// AuxIntake decides whether a working seat takes a new piece of work on now
+	// or finishes first (ADR-0169): spent before that work has a turn, and
+	// charged to the seat's and the company's windows as it returns.
+	AuxIntake AuxPurpose = "intake"
 )
 
 // auxPurposes is every purpose this build publishes.
 var auxPurposes = []AuxPurpose{
 	AuxProviderProbe, AuxAssistantTurn, AuxAssistantTitle, AuxAssistantBrief,
-	AuxAssistantSummary, AuxAssistantSearch, AuxAdvisorModel, AuxWakeTriage,
+	AuxAssistantSummary, AuxAssistantSearch, AuxAdvisorModel, AuxWakeTriage, AuxIntake,
 }
 
 // AuxPurposes is every purpose this build publishes.

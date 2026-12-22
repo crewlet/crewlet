@@ -68,10 +68,11 @@ const (
 	// by the running turn ([Engine.absorbWake]).
 	routeAbsorbed routeOutcome = "absorbed"
 	// routeStarted: below the cap, related to no running run, it starts a turn
-	// of its own beside them ([Engine.beside]).
+	// of its own beside them ([Engine.intake]).
 	routeStarted routeOutcome = "started"
 	// routeWaited: below the cap, it was set aside to wait for the run it
-	// relates to, whatever else was counted of it ([Engine.setAside]).
+	// relates to, or by its seat's own choice, whatever else was counted of it
+	// ([Engine.setAside]).
 	routeWaited routeOutcome = "waited"
 )
 
@@ -107,11 +108,22 @@ const (
 	// ruleAnotherWriter: from neither the turn's requester nor a lead of the
 	// seat, left for a turn of its own before any triage ([weighed]).
 	ruleAnotherWriter routeRule = "another_writer"
+	// What a seat deciding its own intake did with new work ([Engine.intake]):
+	// its three decisions ([intakeDecision.rule]), none it could make, a wait
+	// that ended with the runs it waited on, and one made without asking again
+	// ([maxIntakeAsks]).
+	ruleIntakeNow         routeRule = "intake_now"
+	ruleIntakeFinishFirst routeRule = "intake_finish_first"
+	ruleIntakeSaveUsage   routeRule = "intake_save_usage"
+	ruleIntakeFailed      routeRule = "intake_failed"
+	ruleIntakeDue         routeRule = "intake_due"
+	ruleIntakeSpent       routeRule = "intake_spent"
 )
 
 // routeRules is the closed set.
 var routeRules = []routeRule{ruleConversation, ruleWorkItem, ruleWrote, ruleNone, ruleRun, ruleTriageInput,
-	ruleTriageSteer, ruleTriageRequest, ruleTriageNoise, ruleTriageFailed, ruleAnotherWriter}
+	ruleTriageSteer, ruleTriageRequest, ruleTriageNoise, ruleTriageFailed, ruleAnotherWriter,
+	ruleIntakeNow, ruleIntakeFinishFirst, ruleIntakeSaveUsage, ruleIntakeFailed, ruleIntakeDue, ruleIntakeSpent}
 
 // Valid reports whether r is one of [routeRules].
 func (r routeRule) Valid() bool { return slices.Contains(routeRules, r) }

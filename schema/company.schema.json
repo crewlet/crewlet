@@ -4517,7 +4517,7 @@
               "type": "array"
             }
           ],
-          "description": "Cheap model that triages a wake from somebody other than the requester while the seat's run works."
+          "description": "Cheap model that triages a wake from somebody other than the requester while the seat's run works, and with sandbox.concurrency auto decides whether new work starts beside its runs."
         },
         "manages": {
           "description": "Seat handles or unit keys this seat manages; a unit key expands to its seats.",
@@ -4605,7 +4605,7 @@
         },
         "sandbox": {
           "$ref": "#/$defs/RoleSandbox",
-          "description": "What this seat's executor box reads beyond providers.sandbox: setup, env, optional_keys, mcp, pause_ttl_seconds, max_turns, hold_check_seconds, max_concurrent_runs, browser. Absent = the engine-wide settings only."
+          "description": "What this seat's executor box reads beyond providers.sandbox: setup, env, optional_keys, mcp, pause_ttl_seconds, max_turns, hold_check_seconds, max_concurrent_runs, concurrency, browser. Absent = the engine-wide settings only."
         },
         "schedules": {
           "description": "Recurring work fired into this seat's inbox.",
@@ -5757,6 +5757,15 @@
             "boolean",
             "string",
             "null"
+          ]
+        },
+        "concurrency": {
+          "description": "How this seat uses the room below max_concurrent_runs. fixed (the default) starts another run whenever there is room. auto has the seat decide, while one of its runs works, whether to take each new piece of work on now or finish first, from what its runs work on and what is left of its token budgets and plan limits: one call on llm_triage a decision.",
+          "enum": [
+            "fixed",
+            "auto",
+            "",
+            null
           ]
         },
         "env": {

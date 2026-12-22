@@ -68,6 +68,7 @@ func (e *Engine) tookOver(ctx context.Context, handle string, took tookWakes) {
 	// leaves it so too: no turn follows.
 	if len(triggers) > 0 && (took.as == chatlet.TakenJoined || took.as == chatlet.TakenAbsorbed) {
 		e.settleWaiting(ctx, handle, triggers)
+		e.intakes.forget(handle, triggers)
 	}
 	if took.as == chatlet.TakenAbsorbed || len(people) == 0 {
 		return

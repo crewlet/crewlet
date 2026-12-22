@@ -194,6 +194,10 @@ type turnTelemetry struct {
 	// workers), nil without a counter.
 	budget *meter
 
+	// goesBack is whether the turn's messages go back to its seat's inbox
+	// ([goesBack]), which its completion says ([types.AgentTurnCompleted.WillRetry]).
+	goesBack bool
+
 	// closesStop marks the segment that only CLOSES a turn a person
 	// stopped ([Engine.closeStopped]): charged as a segment of its own
 	// ([segmentStop]) and counting no turn.
@@ -527,6 +531,7 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 		Iterations:      res.Rounds,
 		Decision:        decision,
 		Failed:          failed,
+		WillRetry:       t.goesBack,
 		Stopped:         stopped,
 		ConversationKey: t.convKey,
 	}

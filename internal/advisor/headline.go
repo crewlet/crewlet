@@ -203,6 +203,13 @@ func headlines() map[Class]headlineFunc {
 			return fmt.Sprintf("%s's %s sat idle %d%% of their capacity over two weeks.", who,
 				countSaid(int(n("seats")), "seat", "seats"), n("idle_percent"))
 		},
+		ClassTurnFailed: func(f Finding, _ string, n func(string) int64) string {
+			failed := turnsOfAgents(n("turns"), n("seats")) + " failed this week"
+			if said, ok := failures[f.Focus]; ok {
+				return failed + " because " + said.because + "."
+			}
+			return failed + "."
+		},
 		ClassSandboxUnstartable: paused,
 		ClassModelsCredential:   paused,
 		ClassAtlasOwnerGone:     atlasCounted,
