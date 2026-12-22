@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
@@ -171,6 +172,17 @@ func TestTheReferencesMachineHasEveryFigure(t *testing.T) {
 			t.Errorf("wholeReading leaves %s out, so the reference's example is never held to it", path)
 		}
 	}
+}
+
+// THE DASHBOARD HAS WORDS FOR EVERYTHING A VOLUME HOLDS, and for nothing the
+// engine never says: one it does not know it draws as the engine spells it.
+func TestTheDashboardKnowsEverythingAVolumeHolds(t *testing.T) {
+	t.Parallel()
+	var holds []string
+	for _, h := range machine.Holdings {
+		holds = append(holds, string(h))
+	}
+	holdStrings(t, clientsource.Tree(t), "MACHINE_HOLDINGS", holds, "thing a volume holds")
 }
 
 // leaves is every field v's structs, pointers and lists lead to, by its path; a
