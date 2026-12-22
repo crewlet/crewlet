@@ -66,8 +66,17 @@ type qwenHanded struct {
 	Before  time.Time `json:"before,omitzero"`
 }
 
-// qwenDreamed is when the project's dream and capacity dream last ran.
-type qwenDreamed struct{ full, capacity time.Time }
+// qwenDreamed is when the project's dream and capacity dream last ran, and the
+// session each ran in, "" where Qwen Code named none.
+type qwenDreamed struct {
+	full, capacity     time.Time
+	fullIn, capacityIn string
+}
+
+// in reports whether session is one of the two.
+func (d qwenDreamed) in(session string) bool {
+	return session != "" && (session == d.fullIn || session == d.capacityIn)
+}
 
 // qwenDreamState is what memory says of the seat's dreams, a file that does not
 // read taken as none, as Qwen Code takes its own. Where a dream has run since
@@ -83,11 +92,13 @@ func qwenDreamState(memory *sandbox.HarnessMemory) (qwenDreamed, qwenDream) {
 		LastDreamSessionID string    `json:"lastDreamSessionId"`
 		LastCapacityDream  struct {
 			CompletedAt time.Time `json:"completedAt"`
+			SessionID   string    `json:"sessionId"`
 		} `json:"lastCapacityDream"`
 	}
 	var ran qwenDreamed
 	if read(qwenProjectMeta, &meta) {
-		ran = qwenDreamed{full: meta.LastDreamAt, capacity: meta.LastCapacityDream.CompletedAt}
+		ran = qwenDreamed{full: meta.LastDreamAt, capacity: meta.LastCapacityDream.CompletedAt,
+			fullIn: meta.LastDreamSessionID, capacityIn: meta.LastCapacityDream.SessionID}
 	}
 	var state qwenDream
 	if !read(qwenDreamFile, &state) {
@@ -109,7 +120,12 @@ var _ sessionSearcher = QwenCode{}
 // [qwenDreamEvery], the last launch that handed any within it brought none
 // (switched off, or failing), or when one last ran is not known. A run that
 // passes that mark while it works leaves the dream to the next.
-func (QwenCode) sessionSearch(memory *sandbox.HarnessMemory, now time.Time) sandbox.SessionSearch {
+//
+// NOR WHERE THE RUN GOES ON WITH THE SESSION THAT DREAMED LAST: Qwen Code never
+// dreams twice running in one, however long ago (measured on 0.28.4 and 0.31.0).
+// Handed some, that run would hold them back a day from the conversations whose
+// dream can come; handed none, it writes no record.
+func (QwenCode) sessionSearch(memory *sandbox.HarnessMemory, continuing string, now time.Time) sandbox.SessionSearch {
 	if memory == nil {
 		return sandbox.SessionSearch{None: "the seat's memory was not read, so when Qwen Code's dream last ran is not known"}
 	}
@@ -120,6 +136,9 @@ func (QwenCode) sessionSearch(memory *sandbox.HarnessMemory, now time.Time) sand
 			return sandbox.SessionSearch{None: fmt.Sprintf("Qwen Code's dream last ran at %s, and it runs at most once in %d hours",
 				at.UTC().Format(time.RFC3339), hours)}
 		}
+	}
+	if ran.in(continuing) {
+		return sandbox.SessionSearch{None: "the run continues the session Qwen Code's dream last ran in, and it runs in another next"}
 	}
 	// A time ahead of now is no launch's: the file is the run's to rewrite.
 	if h := state.Handed; h != nil && !h.At.After(now) && now.Sub(h.At) < qwenDreamEvery {
@@ -144,9 +163,10 @@ func (QwenCode) searchesWriter(string) bool { return true }
 // goes again. A box with no tar files none.
 //
 // THE FILE TIME IS NEVER BEFORE THE LAST DREAM: the dream counts a file only
-// past it, and one with a baseline is told to search only those (read and
-// measured, 0.31.0), so a session kept before it that no dream was handed is
-// dated just past it.
+// past it, one dated a second later among them and one dated at it not (measured
+// on 0.28.4 and 0.31.0), and one with a baseline is told to search only those
+// (0.31.0), so a session kept before it that no dream was handed is dated just
+// past it.
 func qwenSearched(paths Paths, session Session, memory *sandbox.HarnessMemory, searched []sandbox.SearchedSession) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
@@ -219,7 +239,8 @@ func qwenDreamWrite(paths Paths, state qwenDream) string {
 // the next run for one killed first ([QwenCode.homeRestore]); a direct box
 // reclaimed first is swept by its host ([sandbox.PlacedRecord]). Only what this
 // box's runs placed goes, by name, since `~/.qwen` may be a link other boxes
-// and a person's own Qwen Code write through too. A line that names no chat of
+// and a person's own Qwen Code write through too; the name is enough, a random
+// uuid made for that one copy, which no one else's file has. A line that names no chat of
 // the store is passed over: the record is the run's to rewrite. IT NEVER
 // FAILS, and says what stays, its record kept for the next try: a chat left is
 // no reason to refuse the box's next run, whichever harness it runs.

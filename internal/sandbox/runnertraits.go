@@ -124,7 +124,8 @@ type freshStarter interface{ StartsFresh() bool }
 type SessionSearcher interface {
 	// SessionSearch is which of them a run launched now with memory
 	// ([RunRequest.Memory]) searches, false where the harness searches none.
-	SessionSearch(memory *HarnessMemory, now time.Time) (SessionSearch, bool)
+	// continuing is the session the run goes on with, "" where it starts one.
+	SessionSearch(memory *HarnessMemory, continuing string, now time.Time) (SessionSearch, bool)
 
 	// TakesSearched reports whether the harness searches archive, by its
 	// harness, format and writer. The entry it ran under never binds it: a

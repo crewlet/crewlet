@@ -2492,7 +2492,7 @@ func (r *FakeRunner) ResumeRefusal() executorkeep.Loss {
 }
 
 // SessionSearch implements [SessionSearcher].
-func (r *FakeRunner) SessionSearch(*HarnessMemory, time.Time) (SessionSearch, bool) {
+func (r *FakeRunner) SessionSearch(*HarnessMemory, string, time.Time) (SessionSearch, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.Search, r.Searches

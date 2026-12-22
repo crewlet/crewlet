@@ -83,7 +83,7 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 	if c.searches == nil || !ok || req.Turn.ConversationKey == "" {
 		return set
 	}
-	search, searches := searcher.SessionSearch(req.Memory, c.now())
+	search, searches := searcher.SessionSearch(req.Memory, continuing, c.now())
 	if !searches {
 		return set
 	}
@@ -155,6 +155,9 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 		left -= plain
 	}
 	// JUDGED AGAIN on what was read: handed fewer, the harness searches none.
+	// NOT REMEMBERED: a seat with the fewest and one of them unreadable has the
+	// others read at each launch until it keeps another, which costs those reads
+	// and no answer.
 	if n := len(set.sessions); n < search.Fewest {
 		set.sessions = nil
 		set.record.Unsearched = tooFew(runner, search, n)

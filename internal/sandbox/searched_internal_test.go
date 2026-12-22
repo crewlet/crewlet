@@ -61,10 +61,14 @@ type searchingRunner struct {
 	Runner
 	searches bool
 	search   SessionSearch
+	asked    *string // the session the launch said the run continues
 }
 
 func (searchingRunner) Name() string { return "hermes" }
-func (r searchingRunner) SessionSearch(*HarnessMemory, time.Time) (SessionSearch, bool) {
+func (r searchingRunner) SessionSearch(_ *HarnessMemory, continuing string, _ time.Time) (SessionSearch, bool) {
+	if r.asked != nil {
+		*r.asked = continuing
+	}
 	return r.search, r.searches
 }
 
@@ -186,8 +190,8 @@ func TestAHarnessSearchingItsStoreIsHandedTheSeatsOtherSessions(t *testing.T) {
 //
 // Mutation: ask the log from the zero instant, trust its answer or its cut, drop
 // Kept or date it by the capture alone, count the continued session or one of a
-// release no box takes among the fewest, or read the log before None, and a check
-// goes red.
+// release no box takes among the fewest, read the log before None, or leave the
+// harness untold which session the run continues, and a check goes red.
 func TestAHarnessSearchingOnlyWhatIsNewIsHandedOnlyThat(t *testing.T) {
 	t.Parallel()
 	log := searchedWorld(t)
@@ -197,12 +201,17 @@ func TestAHarnessSearchingOnlyWhatIsNewIsHandedOnlyThat(t *testing.T) {
 	older := log.rows["older"]
 	older.EndedAt = after.Add(time.Minute)
 	log.rows["older"] = older
+	var asked string
 	run := func(search SessionSearch) searchedSet {
-		return c.searchedSessions(t.Context(), searchedRequest, searchingRunner{searches: true, search: search}, "s-continued")
+		return c.searchedSessions(t.Context(), searchedRequest,
+			searchingRunner{searches: true, search: search, asked: &asked}, "s-continued")
 	}
 	// Kept after it: newest, elsewhere and older; floor, which no box takes;
 	// and continued, which the run goes on in.
 	set := run(SessionSearch{After: after, Fewest: 3})
+	if asked != "s-continued" {
+		t.Errorf("the harness was asked what a run continuing %q searches, want s-continued", asked)
+	}
 	if got := handedOf(t, set); !slices.Equal(got, []string{"s-newest", "s-elsewhere", "s-older"}) {
 		t.Errorf("the run is handed %v, want those kept after %v", got, after)
 	}

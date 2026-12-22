@@ -260,18 +260,18 @@ func (r *Runner) ReadBoxPoint(ctx context.Context, box sandbox.Sandbox,
 // wrote. Optional: a harness that is none is handed none.
 type sessionSearcher interface {
 	carrier
-	sessionSearch(memory *sandbox.HarnessMemory, now time.Time) sandbox.SessionSearch
+	sessionSearch(memory *sandbox.HarnessMemory, continuing string, now time.Time) sandbox.SessionSearch
 	searchesWriter(writer string) bool
 }
 
 // SessionSearch is which sessions the runner's harness searches in a run
 // launched now ([sandbox.SessionSearcher]).
-func (r *Runner) SessionSearch(memory *sandbox.HarnessMemory, now time.Time) (sandbox.SessionSearch, bool) {
+func (r *Runner) SessionSearch(memory *sandbox.HarnessMemory, continuing string, now time.Time) (sandbox.SessionSearch, bool) {
 	s, ok := r.harness.(sessionSearcher)
 	if !ok {
 		return sandbox.SessionSearch{}, false
 	}
-	return s.sessionSearch(memory, now), true
+	return s.sessionSearch(memory, continuing, now), true
 }
 
 // TakesSearched reports whether the runner's harness searches archive

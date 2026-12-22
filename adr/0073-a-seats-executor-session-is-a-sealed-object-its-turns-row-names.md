@@ -7106,7 +7106,10 @@ THE DREAM'S OWN TIME: what other boxes kept while that run worked was handed to
 nobody. That instant is Crewlet's own record, carried with the seat's memory,
 and it says too when a launch last handed any: where no dream followed, for
 whatever reason, none is handed again for 24 hours, and no setting of a
-person's is read to know. A session the bounds cut, or one its box could not
+person's is read to know. Nor is a run that goes on with the session the dream
+last ran in handed any: Qwen Code never dreams twice running in one, and handing
+it some would hold them back those 24 hours from the conversations whose dream
+can come. A session the bounds cut, or one its box could not
 place, is searched by no later dream, so the run's records name it. The dream reads a
 chat file as text and parses none, so no release binds a searched one, only
 the harness and the archive's format; Hermes's are bound to the schema its

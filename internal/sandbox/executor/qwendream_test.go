@@ -51,7 +51,8 @@ func qwenMemoryOf(meta, dream string) *sandbox.HarnessMemory {
 // it. So a release that moves either number turns this red once it is measured.
 //
 // Mutations, each red: the five moved by one; the day by two hours either way;
-// the instant left out; a dream's time read off the user's file.
+// the instant left out; a dream's time read off the user's file; the session
+// that dreamed last, or that a capacity dream ran in, handed some as another is.
 func TestAQwenRunIsHandedSessionsWhereItsDreamTakesThem(t *testing.T) {
 	t.Parallel()
 	files, err := filepath.Glob(filepath.Join("testdata", "qwen", "*", "dream", "earlier.json"))
@@ -70,6 +71,7 @@ func TestAQwenRunIsHandedSessionsWhereItsDreamTakesThem(t *testing.T) {
 				Name      string
 				Dreamed   float64   `json:"dreamed_hours_ago"`
 				Kept      []float64 `json:"kept_hours_ago"`
+				Continues string    `json:"continues"`
 				SwitchOff bool      `json:"home_switches_it_off"`
 				Dream     bool
 			}
@@ -85,9 +87,14 @@ func TestAQwenRunIsHandedSessionsWhereItsDreamTakesThem(t *testing.T) {
 			meta, dream := "", ""
 			if tc.Dreamed != 0 {
 				at := ago(tc.Dreamed).Format("2006-01-02T15:04:05.000Z")
-				meta, dream = `{"version":1,"lastDreamAt":"`+at+`"}`, `{"through":"`+at+`"}`
+				capacity := ""
+				if tc.Continues == "capacity" {
+					capacity = `,"lastCapacityDream":{"sessionId":"capacity","completedAt":"` + at + `"}`
+				}
+				meta = `{"version":1,"lastDreamAt":"` + at + `","lastDreamSessionId":"dreamed"` + capacity + `}`
+				dream = `{"through":"` + at + `"}`
 			}
-			search, searches := executor.NewQwenCode().SessionSearch(qwenMemoryOf(meta, dream), now)
+			search, searches := executor.NewQwenCode().SessionSearch(qwenMemoryOf(meta, dream), tc.Continues, now)
 			handed := 0
 			for _, kept := range tc.Kept {
 				//fixedwait:stated a case's hours before this test's own fixed now, against the instant the runner read from one
@@ -104,15 +111,17 @@ func TestAQwenRunIsHandedSessionsWhereItsDreamTakesThem(t *testing.T) {
 }
 
 // NONE IS HANDED WHERE NO DREAM IS DUE, a day not being up since the last one,
-// a capacity dream, or a launch that handed some and brought none; nor where the
-// seat's memory was not read. AND WHAT IS HANDED IS WHAT NO DREAM WAS: past the
+// a capacity dream, or a launch that handed some and brought none; nor to a run
+// of the session that dreamed last, in which none comes; nor where the seat's
+// memory was not read. AND WHAT IS HANDED IS WHAT NO DREAM WAS: past the
 // newest session handed to the run that dreamed, never past its dream, others
 // having kept sessions while it worked; another run's dream moves nothing. A
 // state that does not read, or says a time to come, says nothing.
 //
 // Mutations, each red: drop the capacity dream, or the day after a launch that
 // brought none; take an unread memory for an empty one; ask past the dream's own
-// time; settle a launch by another run's dream; believe a time to come.
+// time; settle a launch by another run's dream; believe a time to come; take a run
+// that starts a session for one going on with a dream's that names none.
 func TestAQwenRunIsHandedNoSessionWhileItsDreamIsNotDue(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
@@ -129,28 +138,35 @@ func TestAQwenRunIsHandedNoSessionWhileItsDreamIsNotDue(t *testing.T) {
 			`"session":"run","before":"2026-12-20T09:00:00Z"}}`
 	}
 	day := func(d, h int) time.Time { return time.Date(2026, 12, d, h, 0, 0, 0, time.UTC) }
+	const sameAgain = "continues the session Qwen Code's dream last ran in"
 	for name, tc := range map[string]struct {
 		memory *sandbox.HarnessMemory
 		due    bool
 		after  time.Time
 		why    string
+		goesOn string // the session the run continues
 	}{
-		"memory not read": {nil, false, time.Time{}, "not read"},
-		"never dreamed":   {qwenMemoryOf("", ""), true, time.Time{}, ""},
-		"does not read":   {qwenMemoryOf("{", "{"), true, time.Time{}, ""},
+		"memory not read": {nil, false, time.Time{}, "not read", ""},
+		"never dreamed":   {qwenMemoryOf("", ""), true, time.Time{}, "", ""},
+		"does not read":   {qwenMemoryOf("{", "{"), true, time.Time{}, "", ""},
 		"a capacity dream today": {qwenMemoryOf(`{"lastDreamAt":"2026-12-20T09:00:00.000Z",`+
-			`"lastCapacityDream":{"completedAt":"2026-12-22T01:00:00.000Z"}}`, ""), false, time.Time{}, "last ran at 2026-12-22T01"},
+			`"lastCapacityDream":{"completedAt":"2026-12-22T01:00:00.000Z"}}`, ""), false, time.Time{}, "last ran at 2026-12-22T01", ""},
 		"a capacity dream before": {qwenMemoryOf(`{"lastDreamAt":"2026-12-20T09:00:00.000Z",`+
-			`"lastCapacityDream":{"completedAt":"2026-12-21T01:00:00.000Z"}}`, ""), true, time.Time{}, ""},
-		"a dream before any record":          {qwenMemoryOf(old, ""), true, time.Time{}, ""},
-		"the run handed them dreamed":        {qwenMemoryOf(dreamed, handed), true, day(20, 7), ""},
-		"another run dreamed":                {qwenMemoryOf(old, handed), true, day(1, 0), ""},
-		"handed today, no dream":             {qwenMemoryOf(old, brought("2026-12-22T08:00:00Z")), false, time.Time{}, "no dream followed"},
-		"handed the day before, no dream":    {qwenMemoryOf(old, brought("2026-12-21T08:00:00Z")), true, day(19, 0), ""},
-		"handed at a time to come, no dream": {qwenMemoryOf(old, brought("2027-12-21T08:00:00Z")), true, day(19, 0), ""},
-		"searched to a time to come":         {qwenMemoryOf(old, `{"through":"2027-01-01T00:00:00Z"}`), true, time.Time{}, ""},
+			`"lastCapacityDream":{"completedAt":"2026-12-21T01:00:00.000Z"}}`, ""), true, time.Time{}, "", ""},
+		"a dream before any record":          {qwenMemoryOf(old, ""), true, time.Time{}, "", ""},
+		"the run handed them dreamed":        {qwenMemoryOf(dreamed, handed), true, day(20, 7), "", ""},
+		"another run dreamed":                {qwenMemoryOf(old, handed), true, day(1, 0), "", ""},
+		"handed today, no dream":             {qwenMemoryOf(old, brought("2026-12-22T08:00:00Z")), false, time.Time{}, "no dream followed", ""},
+		"handed the day before, no dream":    {qwenMemoryOf(old, brought("2026-12-21T08:00:00Z")), true, day(19, 0), "", ""},
+		"handed at a time to come, no dream": {qwenMemoryOf(old, brought("2027-12-21T08:00:00Z")), true, day(19, 0), "", ""},
+		"searched to a time to come":         {qwenMemoryOf(old, `{"through":"2027-01-01T00:00:00Z"}`), true, time.Time{}, "", ""},
+		"the session that dreamed goes on":   {qwenMemoryOf(dreamed, handed), false, time.Time{}, sameAgain, "run"},
+		"another session goes on":            {qwenMemoryOf(dreamed, handed), true, day(20, 7), "", "other"},
+		"a capacity dream's session goes on": {qwenMemoryOf(`{"lastDreamAt":"2026-12-20T09:00:00.000Z",`+
+			`"lastDreamSessionId":"other","lastCapacityDream":{"completedAt":"2026-12-21T01:00:00.000Z","sessionId":"run"}}`, ""),
+			false, time.Time{}, sameAgain, "run"},
 	} {
-		search, _ := executor.NewQwenCode().SessionSearch(tc.memory, now)
+		search, _ := executor.NewQwenCode().SessionSearch(tc.memory, tc.goesOn, now)
 		if (search.None == "") != tc.due || !search.After.Equal(tc.after) || !strings.Contains(search.None, tc.why) {
 			t.Errorf("%s: the launch searches %+v, want due %v, after %v, saying %q", name, search, tc.due, tc.after, tc.why)
 		}
@@ -377,10 +393,10 @@ func TestWhatAQwenRunsDreamWasHandedIsKnownToTheNextLaunch(t *testing.T) {
 	meta := func(session string) string {
 		return `{"lastDreamAt":"` + dreamt.Format("2006-01-02T15:04:05.000Z") + `","lastDreamSessionId":"` + session + `"}`
 	}
-	if search, _ := runner.SessionSearch(qwenMemoryOf(meta(res.SessionID), record), next); search.None != "" || !search.After.Equal(kept) {
+	if search, _ := runner.SessionSearch(qwenMemoryOf(meta(res.SessionID), record), "", next); search.None != "" || !search.After.Equal(kept) {
 		t.Errorf("after the run handed them dreamed the launch searches %+v, want after %v (%s)", search, kept, record)
 	}
-	if search, _ := runner.SessionSearch(qwenMemoryOf("", record), dreamt); search.None == "" {
+	if search, _ := runner.SessionSearch(qwenMemoryOf("", record), "", dreamt); search.None == "" {
 		t.Errorf("within a day of a launch that brought no dream the next searches %+v (%s)", search, record)
 	}
 
@@ -389,7 +405,7 @@ func TestWhatAQwenRunsDreamWasHandedIsKnownToTheNextLaunch(t *testing.T) {
 	if again.SessionID != res.SessionID {
 		t.Fatalf("the second run went on in %s, want the first's session %s", again.SessionID, res.SessionID)
 	}
-	if search, _ := runner.SessionSearch(qwenMemoryOf(meta(res.SessionID), dreamRecordOf(t, runner, box)), next); search.None != "" ||
+	if search, _ := runner.SessionSearch(qwenMemoryOf(meta(res.SessionID), dreamRecordOf(t, runner, box)), "", next); search.None != "" ||
 		!search.After.IsZero() {
 		t.Errorf("after a dream of the session's later run, handed none, the launch searches %+v, want all the seat's", search)
 	}
