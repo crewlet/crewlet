@@ -139,6 +139,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -912,6 +913,23 @@ func OutOfCapacity(err error) bool {
 	}
 	return false
 }
+
+// StreamFull reports a publish the broker refused because the stream holds its
+// MaxBytes: an object's piece past the files bucket's reservation, or a waiting
+// harness memory past its bucket's.
+//
+// BY THE SERVER'S OWN TEXT, [maxBytesExceeded]: a stream created to discard
+// nothing new answers a message past its ceiling with its store's ErrMaxBytes,
+// carried back as the generic store failure (10077) every other store error
+// shares, so the code alone cannot tell a full stream from a failing disk and
+// the description is the one part that does.
+func StreamFull(err error) bool {
+	return err != nil && strings.Contains(err.Error(), maxBytesExceeded)
+}
+
+// maxBytesExceeded is the pinned nats-server's ErrMaxBytes, verbatim
+// (server/store.go).
+const maxBytesExceeded = "maximum bytes exceeded"
 
 // The broker's codes for a create refused ON THE REQUEST ALONE (before it
 // looked for a same-name assignment, or with that name not counted), so no

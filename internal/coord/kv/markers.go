@@ -284,7 +284,11 @@ func (f *FleetStore) SweepMarkers(ctx context.Context, cutoff time.Time) (int64,
 		swept int64
 		errs  []error
 	)
-	for _, kv := range f.ageless {
+	buckets, err := f.sweptBuckets(ctx)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	for _, kv := range buckets {
 		pass, err := walkForSweep(ctx, f.js, kv)
 		if err != nil {
 			errs = append(errs, err)
@@ -316,6 +320,20 @@ func (f *FleetStore) SweepMarkers(ctx context.Context, cutoff time.Time) (int64,
 		}
 	}
 	return swept, errors.Join(errs...)
+}
+
+// sweptBuckets is every bucket the broker never ages, the harness pending one
+// among them where the company has one, and the rest beside an error where the
+// broker did not say.
+func (f *FleetStore) sweptBuckets(ctx context.Context) ([]jetstream.KeyValue, error) {
+	pending, err := openPending(ctx, f.harnessPending)
+	switch {
+	case errors.Is(err, coord.ErrNoHarnessPendingRoom):
+		return f.ageless, nil
+	case err != nil:
+		return f.ageless, err
+	}
+	return append(slices.Clone(f.ageless), pending), nil
 }
 
 // SweepBodies removes the activation's bodies no pointer names, written before

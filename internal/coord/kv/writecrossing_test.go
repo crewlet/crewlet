@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -747,14 +746,9 @@ var wholeValues = holding{rest: runValue}
 func openedHoldings(t *testing.T, nc *nats.Conn) []holding {
 	t.Helper()
 	store := openFleetForTest(t, nc, fmt.Sprintf("h%d", bucketSeq.Add(1)))
-	fields := reflect.ValueOf(store).Elem()
 	var found []holding
-	for i := range fields.NumField() {
-		if fields.Type().Field(i).Type != reflect.TypeFor[jetstream.KeyValue]() {
-			continue
-		}
-		// Read without Interface: reflection hands out no unexported value.
-		found = append(found, reflectedHolding(fields.Field(i).Elem().FieldByName("holding")))
+	for _, kv := range bucketsByField(t, store) {
+		found = append(found, kv.(settledBucket).holding)
 	}
 	leases := openStore(t, nc, time.Minute)
 	for _, kv := range []jetstream.KeyValue{leases.leases.kv, leases.duties.kv, leases.counter.kv} {
@@ -769,21 +763,6 @@ func openedHoldings(t *testing.T, nc *nats.Conn) []holding {
 		}
 	}
 	return found
-}
-
-// reflectedHolding is the holding a settled handle's reflected field holds.
-func reflectedHolding(v reflect.Value) holding {
-	classOf := func(c reflect.Value) class {
-		return class{bound: int(c.FieldByName("bound").Int()), reply: reply(c.FieldByName("reply").Int())}
-	}
-	h := holding{rest: classOf(v.FieldByName("rest"))}
-	keys := v.FieldByName("classes")
-	for j := range keys.Len() {
-		k := keys.Index(j)
-		h.classes = append(h.classes, keyClass{keys: k.FieldByName("keys").String(),
-			class: classOf(k.FieldByName("class"))})
-	}
-	return h
 }
 
 // A SMALL CLASS'S REPLY CROSSES THE FLOOR INSIDE THE READ TERM: at
