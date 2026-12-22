@@ -43,8 +43,8 @@ type Message struct {
 	Ack func() error
 
 	// Release hands this delivery back for immediate redelivery, instead of Ack,
-	// on a record the loop will NOT consume: one held from before a doubt, or when
-	// the loop ends ([Runner.Run]). Never inside a transaction. Nil: the record waits
+	// on a strict log's record the loop will NOT consume: one held from before a doubt,
+	// or when the loop ends ([Runner.Run]). Never inside a transaction. Nil: the record waits
 	// out its ack window and a strict log stands still behind it.
 	Release func() error
 }
@@ -2376,6 +2376,12 @@ func (r *Runner) nextRun(ctx context.Context, tail []Record, buffer *reorderBuff
 		}
 		records, err := r.decode(ctx, batch)
 		if err != nil {
+			// The loop ends with this batch in no run: it goes back whole ([Runner.Run]).
+			back := make([]Record, len(batch))
+			for i, m := range batch {
+				back[i] = Record{Position: Position{Stream: r.spec.Name, Seq: m.Seq}, release: m.Release}
+			}
+			r.giveBack(ctx, back)
 			return run, false, err
 		}
 		// Contiguous from the REACHED position, not the checkpoint: records

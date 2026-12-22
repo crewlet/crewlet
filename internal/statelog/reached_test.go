@@ -519,6 +519,23 @@ func TestAnApplierThatEndsHandsBackWhatItHeld(t *testing.T) {
 	}
 }
 
+// A BATCH THAT STOPS THE LOOP GOES BACK WHOLE, the records it could read beside the one
+// it could not: none is in the loop's hand yet.
+func TestABatchThatStopsTheLoopIsHandedBack(t *testing.T) {
+	t.Parallel()
+	h := newApplyHarness(t, probeDomain{})
+	scopeless := env(2, "edit", "b", "op-2", 1)
+	scopeless.Scope = statelog.ScopeSet{}
+	h.fetch.offerTogether(1, env(1, "edit", "a", "op-1", 1), scopeless, env(3, "edit", "c", "op-3", 1))
+	halted(t, h, statelog.ErrStopped)
+	for _, seq := range []uint64{1, 2, 3} {
+		if released, acked := h.fetch.releaseCount(seq), h.fetch.ackCount(seq); released != 1 || acked != 0 {
+			t.Errorf("the record at %d was handed back %d time(s) and acknowledged %d, want 1 and 0",
+				seq, released, acked)
+		}
+	}
+}
+
 // A LOG WITH GAPS LOSES NO RECORD TO A RESTART. Records a loop held come back from the
 // broker behind the newer ones a request had already taken, and a compacted log's loop
 // has no hole to wait at: it applied the newer ones, its checkpoint passed the others,

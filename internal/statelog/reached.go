@@ -233,13 +233,18 @@ func (r *Runner) unwind(ctx context.Context, beside *checkpoints, held []Record,
 	return failed, nil
 }
 
-// giveBack hands each record back to the broker unconsumed ([Message.Release]).
+// giveBack hands each record back to the broker unconsumed ([Message.Release]). NOT on
+// a compacted log, whose next loop places its consumer at the checkpoint instead
+// ([Runner.unwind]).
 //
 // A FAILED HAND-BACK IS A REDELIVERY AT THE ACK WINDOW, waited out behind the
 // hole it leaves on a strict log: one line naming how many, never a stop, never
 // a line a record, since it fails when the connection that failed a fetch is
 // still down, which is every record at once.
 func (r *Runner) giveBack(ctx context.Context, records []Record) {
+	if r.spec.Replay == ReplayCompacted {
+		return
+	}
 	failed := 0
 	var first error
 	var at Position
