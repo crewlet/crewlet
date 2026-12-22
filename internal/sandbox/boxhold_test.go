@@ -414,14 +414,15 @@ func TestATakeThatLostItsHomeLeavesItsRecord(t *testing.T) {
 // Mutation: wait for a box the launch holds, and this goes red.
 func TestALaunchNeverWaitsForABoxItHolds(t *testing.T) {
 	t.Parallel()
-	over, cancel := context.WithCancel(t.Context())
-	cancel() // A WAIT ENDS AT ONCE, so one that is made fails
 	var claims boxClaims
 	launch := launchHolds{of: &claims}
-	for range 2 {
-		if err := launch.wait(over, "box-1"); err != nil {
-			t.Fatalf("holding the box: %v", err)
-		}
+	if err := launch.wait(t.Context(), "box-1"); err != nil {
+		t.Fatalf("holding the box: %v", err)
+	}
+	over, cancel := context.WithCancel(t.Context())
+	cancel() // A WAIT ENDS AT ONCE, so one that is made fails
+	if err := launch.wait(over, "box-1"); err != nil {
+		t.Fatalf("holding the box the launch holds: %v", err)
 	}
 	if _, ok := claims.try("box-1"); ok {
 		t.Error("the box is free while the launch holds it")
