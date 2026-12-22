@@ -993,7 +993,7 @@ func TestAHermesConfigurationARunLeftUnreadableIsCopiedAnew(t *testing.T) {
 			t.Errorf("the copy reads %s, want %s", got, want)
 		}
 	}
-	if got := boxFile(t, box, box.Home()+"/.hermes/config.yaml"); got != theirs {
+	if got := boxFileIfAny(box.Home() + "/.hermes/config.yaml"); got != theirs {
 		t.Errorf("the linked file became %s", got)
 	}
 }
@@ -1007,7 +1007,7 @@ func TestAHermesConfigurationThatCannotBeWrittenRefusesTheRunNamingWhatToAdd(t *
 	for _, linked := range []bool{false, true} {
 		runner, box, bin := hermesGuardBoxAt(t)
 		file := hermesConfigIn(t, box, linked, `{"model": "home-model"}`)
-		executor.HermesModule(t, bin, "utils.py", boxStandIn(t, bin, "utils.py")+
+		executor.HermesModule(t, bin, "utils/__init__.py", boxStandIn(t, bin, "utils/__init__.py")+
 			"def atomic_write_text(path, content, **more):\n    raise OSError(30, 'Read-only file system')\n")
 		res, _, _ := hermesGuarded(t, runner, box)
 		if want := file + " cannot be written (OSError: [Errno 30] Read-only file system) (add crewlet-runner to the list plugins.enabled there by hand)"; res.Success || !strings.Contains(res.Error, want) {

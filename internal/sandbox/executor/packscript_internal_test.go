@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -19,6 +20,27 @@ type longHomeBox struct {
 
 func (b longHomeBox) Home() string { return b.home }
 
+// packScripts is every pack's script the fake holds under b's home, which no fake runs.
+func packScripts(b sandbox.Sandbox, fake *sandbox.FakeSandbox) []string {
+	return slices.DeleteFunc(fake.Files(), func(f string) bool {
+		return !strings.HasPrefix(f, PathsFor(b).WorkDir()+"/session-") || !strings.HasSuffix(f, ".sh")
+	})
+}
+
+// packedBy is the one script the fake's box was handed to pack its session by.
+func packedBy(t *testing.T, b *sandbox.FakeSandbox) string {
+	t.Helper()
+	scripts := packScripts(b, b)
+	if len(scripts) != 1 {
+		t.Fatalf("the box holds the pack scripts %q, want one", scripts)
+	}
+	script, err := b.ReadFile(t.Context(), scripts[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(script)
+}
+
 // NO PACK OR SAVE IS AN ARGUMENT: the box's login shell sources each one's script from
 // a file beside its staging directory, which the script removes first, so none meets
 // the one argument Linux takes (MAX_ARG_STRLEN, 128 KiB). Under a home of 3,800 bytes
@@ -29,7 +51,7 @@ func (b longHomeBox) Home() string { return b.home }
 func TestNoPackOrSaveIsAnArgument(t *testing.T) {
 	t.Parallel()
 	const id = "01a1ff62-fbda-7aa2-af57-6c0abeb8e50b"
-	releases := map[string]string{OpenCodeName: openCodeCountReleases[0], AntigravityCLIName: agySupported()}
+	releases := map[string]string{OpenCodeName: openCodeRelease(), CodexName: codexCarryRelease}
 	home, packed := "/"+strings.Repeat("h", 3799), 0
 	for _, h := range Registered() {
 		runner := New(h)
@@ -53,7 +75,7 @@ func TestNoPackOrSaveIsAnArgument(t *testing.T) {
 			t.Run(h.Name()+"/"+name, func(t *testing.T) {
 				t.Parallel()
 				b := longHomeBox{sandbox.NewFakeSandbox("box-1"), home}
-				b.Put(PathsFor(b).SessionRecord(), "id "+id+"\ncontinued yes\nwhy \nrelease "+releases[h.Name()]+"\n")
+				b.Put(PathsFor(b).SessionRecord(), "id "+id+"\ncontinued yes\nwhy \nrelease "+cmp.Or(releases[h.Name()], runnerFloor(h.Name()))+"\n")
 				err := pack(b) // no archive, from a box that runs nothing
 				var commands []string
 				for _, e := range b.Execs() {
@@ -63,12 +85,7 @@ func TestNoPackOrSaveIsAnArgument(t *testing.T) {
 					}
 					commands = append(commands, e.Command)
 				}
-				var scripts []string
-				for _, f := range b.Files() {
-					if strings.HasPrefix(f, PathsFor(b).WorkDir()+"/session-") && strings.HasSuffix(f, ".sh") {
-						scripts = append(scripts, f)
-					}
-				}
+				scripts := packScripts(b, b.FakeSandbox)
 				if len(scripts) != 1 || !slices.Contains(commands, "sh -lc "+shellword.Quote(". "+shellword.Quote(scripts[0]))) {
 					t.Fatalf("the box holds %d pack script(s), want one its login shell sourced (the pack answered %.300v)", len(scripts), err)
 				}

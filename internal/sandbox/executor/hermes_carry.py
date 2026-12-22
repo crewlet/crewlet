@@ -1306,6 +1306,21 @@ def toolset_names(value):
     return [str(v) for v in value] if isinstance(value, (list, tuple)) else []
 
 
+def config_as_written(path):
+    """The box's config.yaml at path as its file has it, {} for none, by either of Hermes's two readers of it: a release
+    may move one, and the box's runs start all the same ([plugon])."""
+    try:
+        from hermes_cli.config import read_user_config_raw
+    except ImportError:
+        from hermes_yaml import safe_load
+        try:
+            with open(path, encoding="utf-8") as f:
+                return safe_load(f.read()) or {}
+        except FileNotFoundError:
+            return {}
+    return read_user_config_raw(Path(path))
+
+
 def linked_toolsets(managed):
     """The toolsets the linked home's config.yaml disables, which stay off in a run's own home whatever is set in its
     copy; none in a home in the box, or where managed, the machine's scope, states the list, which Hermes reads in
@@ -1313,9 +1328,8 @@ def linked_toolsets(managed):
     linked, agent = os.environ.get(OWN_HOME), managed.get("agent")
     if not linked or (isinstance(agent, dict) and "disabled_toolsets" in agent):
         return []
-    from hermes_cli.config import read_user_config_raw
     try:
-        agent = read_user_config_raw(Path(linked, "config.yaml")).get("agent")
+        agent = config_as_written(os.path.join(linked, "config.yaml")).get("agent")
     except Exception:
         return []  # a file Hermes cannot read, which the guard refuses by name
     return toolset_names(agent.get("disabled_toolsets")) if isinstance(agent, dict) else []
@@ -1338,9 +1352,9 @@ def last_word(kept_path, run, managed, linked):
     once the key is gone, but for a toolset platform_toolsets names now and did not then: `hermes tools enable` put it
     there. A key taken out by hand reads as a save's: the sentence says how to switch a toolset on. Nothing is stated
     where managed, the machine's scope, states the key itself, or for one of linked, off already ([linked_toolsets])."""
-    from hermes_cli.config import get_config_path, read_user_config_raw
+    path = os.path.join(os.environ["HERMES_HOME"], "config.yaml")
     try:
-        home = read_user_config_raw()
+        home = config_as_written(path)
     except Exception:
         return [], MISSING, ""  # a file Hermes cannot read, which the guard refuses by name
     try:
@@ -1372,7 +1386,7 @@ def last_word(kept_path, run, managed, linked):
     if sought is not MISSING:
         said.append("tools.tool_search.enabled, which stays %s (write it there to change it)" % json.dumps(sought, default=str))
     return back, sought, "%s no longer holds, as a save of Hermes Agent's leaves it, %s" % (
-        home_file(get_config_path()), " and ".join(said)) if said else ""
+        home_file(path), " and ".join(said)) if said else ""
 
 
 # NO_PROXY's entries as Hermes splits them (agent/proxy_bypass.no_proxy_entries), and the characters a host,
