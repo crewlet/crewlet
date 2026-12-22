@@ -116,8 +116,8 @@ func (p codexModelPolicy) env(vars map[string]string) map[string]string {
 	return env
 }
 
-// codexAnswerOf is the guard's `config/read` answer over the layers below and
-// above the home, each lowest first, with two disabled repositories' among
+// codexAnswerOf is a `config/read` answer over the layers below the home, the
+// machine's and then an organization's, and above it, each lowest first, with two disabled repositories' among
 // them: one of no shape Codex reads, and one whose policy would show.
 func codexAnswerOf(t *testing.T, below []string, home string, above []string) string {
 	t.Helper()
@@ -134,8 +134,12 @@ func codexAnswerOf(t *testing.T, below []string, home string, above []string) st
 		return config
 	}
 	var layers []layer
-	for _, text := range below {
-		layers = append(layers, layer{Name: map[string]string{"type": "system"}, Config: read(text)})
+	for i, text := range below {
+		kind := "system"
+		if i > 0 {
+			kind = codexOrganizationLayer
+		}
+		layers = append(layers, layer{Name: map[string]string{"type": kind}, Config: read(text)})
 	}
 	layers = append(layers, layer{Name: map[string]string{"type": "user"}, Config: read(home)},
 		layer{Name: map[string]string{"type": "project"}, DisabledReason: "untrusted",
@@ -208,19 +212,18 @@ func TestTheShellPolicyOfEveryLayerHoldsInACodexRun(t *testing.T) {
 		"all said aloud":               {home: "inherit = \"all\"\nexclude = [\"LOG_*\"]", want: without("LOG_FORMAT")},
 		"Codex's own exclusions":       {home: `ignore_default_excludes = false`, want: without("AWS_KEY", "SEAT_TOKEN")},
 
-		"a machine's include_only":                {below: []string{`include_only = ["PATH", "HOME"]`}, want: "HOME=/h PATH=/bin"},
-		"one under a home that inherits all":      {below: []string{`include_only = ["PATH"]`}, home: `inherit = "all"`, want: "PATH=/bin"},
-		"one under a home that sets":              {below: []string{`include_only = ["PATH"]`}, home: `set = { X = "1" }`, want: "PATH=/bin"},
-		"one under a home's filters":              {below: []string{`include_only = ["PATH"]`}, home: `filters = { "AWS_*" = "exclude" }`, want: without("AWS_KEY")},
-		"a machine's exclude":                     {below: []string{`exclude = ["*TOKEN*", "*KEY*"]`}, want: without("AWS_KEY", "SEAT_TOKEN")},
-		"one under a home's include_only":         {below: []string{`exclude = ["*TOKEN*"]`}, home: `include_only = ["PATH", "*TOKEN*"]`, want: "PATH=/bin"},
-		"one of the filter":                       {below: []string{`exclude = ["RUST_LOG"]`}, want: without("RUST_LOG")},
-		"a machine's filters":                     {below: []string{`filters = { "*TOKEN*" = "exclude" }`}, want: without("SEAT_TOKEN")},
-		"some including the filter":               {below: []string{`filters = { rust_log = "include", PATH = "include" }`}, want: "PATH=/bin RUST_LOG=debug"},
-		"some under a home's exclude":             {below: []string{`filters = { "*TOKEN*" = "exclude" }`}, home: `exclude = ["AWS_*"]`, want: without("AWS_KEY")},
-		"a machine's inherit":                     {below: []string{`inherit = "core"`}, want: "HOME=/h PATH=/bin"},
-		"a machine's set of the filter":           {below: []string{`set = { RUST_LOG = "warn" }`}, want: strings.Replace(all, "debug", "warn", 1)},
-		"an organization's filters over an array": {below: []string{`exclude = ["AWS_*"]`, `filters = { "SEAT_*" = "exclude" }`}, want: without("SEAT_TOKEN")},
+		"a machine's include_only":           {below: []string{`include_only = ["PATH", "HOME"]`}, want: "HOME=/h PATH=/bin"},
+		"one under a home that inherits all": {below: []string{`include_only = ["PATH"]`}, home: `inherit = "all"`, want: "PATH=/bin"},
+		"one under a home that sets":         {below: []string{`include_only = ["PATH"]`}, home: `set = { X = "1" }`, want: "PATH=/bin"},
+		"one under a home's filters":         {below: []string{`include_only = ["PATH"]`}, home: `filters = { "AWS_*" = "exclude" }`, want: without("AWS_KEY")},
+		"a machine's exclude":                {below: []string{`exclude = ["*TOKEN*", "*KEY*"]`}, want: without("AWS_KEY", "SEAT_TOKEN")},
+		"one under a home's include_only":    {below: []string{`exclude = ["*TOKEN*"]`}, home: `include_only = ["PATH", "*TOKEN*"]`, want: "PATH=/bin"},
+		"one of the filter":                  {below: []string{`exclude = ["RUST_LOG"]`}, want: without("RUST_LOG")},
+		"a machine's filters":                {below: []string{`filters = { "*TOKEN*" = "exclude" }`}, want: without("SEAT_TOKEN")},
+		"some including the filter":          {below: []string{`filters = { rust_log = "include", PATH = "include" }`}, want: "PATH=/bin RUST_LOG=debug"},
+		"some under a home's exclude":        {below: []string{`filters = { "*TOKEN*" = "exclude" }`}, home: `exclude = ["AWS_*"]`, want: without("AWS_KEY")},
+		"a machine's inherit":                {below: []string{`inherit = "core"`}, want: "HOME=/h PATH=/bin"},
+		"a machine's set of the filter":      {below: []string{`set = { RUST_LOG = "warn" }`}, want: strings.Replace(all, "debug", "warn", 1)},
 
 		"a repository's filter of the format": {above: []string{`filters = { log_format = "exclude" }`}, want: without("LOG_FORMAT")},
 		"a repository's inherit":              {above: []string{`inherit = "none"`}, want: ""},
@@ -267,9 +270,10 @@ func TestTheShellPolicyOfEveryLayerHoldsInACodexRun(t *testing.T) {
 }
 
 // WHERE NOBODY READ THE LAYERS THE RUN'S EXCLUSIONS ARE AN ARRAY, and the
-// policy below the home holds.
+// policy below the home holds, as do the filters known where another layer
+// was not read.
 //
-// Mutation: write `filters` for a home with no patterns whatever is known.
+// Mutations, each red: always write one form; leave the filters known out.
 func TestARunOfUnreadLayersWritesItsExclusionsAsAnArray(t *testing.T) {
 	t.Parallel()
 	config, err := codexConfigOver("", codexConfigTOML(nil, ""), codexLayers{}, nil)
@@ -279,6 +283,21 @@ func TestARunOfUnreadLayersWritesItsExclusionsAsAnArray(t *testing.T) {
 	p := codexModelMerged(t, codexPolicyText(`include_only = ["PATH"]`), config)
 	if got := p.env(map[string]string{"PATH": "/bin", "SEAT_TOKEN": "t", "RUST_LOG": "error"}); len(got) != 1 || got["PATH"] == "" {
 		t.Errorf("the model's commands start with %v, want PATH alone\n%s", got, config)
+	}
+	for policy, want := range map[string]string{
+		`filters = { "*TOKEN*" = "exclude" }`:                     "OTHER PATH",
+		`filters = { "*TOKEN*" = "exclude", "path" = "include" }`: "PATH",
+	} {
+		below := codexPolicyText(policy)
+		layers := codexConfigAnswer(codexAnswerOf(t, []string{below}, "", nil)).layers()
+		layers.read = false
+		if config, err = codexConfigOver("", codexConfigTOML(nil, ""), layers, nil); err != nil {
+			t.Fatal(err)
+		}
+		got := codexModelMerged(t, below, config).env(map[string]string{"PATH": "/bin", "SEAT_TOKEN": "t", "OTHER": "o"})
+		if names := strings.Join(slices.Sorted(maps.Keys(got)), " "); names != want {
+			t.Errorf("under a machine's %s the commands start with %s, want %s\n%s", policy, names, want, config)
+		}
 	}
 }
 

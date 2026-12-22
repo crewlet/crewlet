@@ -14,7 +14,10 @@ import (
 // credit among them, which a policy that inherits less than everything takes
 // from the model's commands though it never named them. Those are handed back
 // through the policy's `set`. WHAT A PATTERN NAMES IS THE PERSON'S CHOICE and
-// stays out ([codexCommandPolicy.hides]); the run says so ([codexGitLostNote]).
+// stays out ([codexCommandPolicy.hides]), and the run says so
+// ([codexGitLostNote]); the entries git counts stay out where a pattern names
+// the parameters too, one naming those entries alone being read as aimed at a
+// credential's name.
 
 // codexGitNames are the variables the run's git and its workspace are reached
 // by, beside the entries git counts.
@@ -31,7 +34,8 @@ var codexGitEntries = []string{sandbox.GitConfigCountVar, "GIT_CONFIG_KEY_*", "G
 // entry being possibly a credential, and only in place of what p dropped: the
 // parameters, and the counted entries where one of them is gone, as one leaving
 // out `*KEY*` drops, since git refuses every command under a count it cannot
-// fill. Where the entries cannot be given the count is zero for that reason.
+// fill. Where the entries cannot be given the count is zero for that reason, and
+// a count the person set themselves is left with the entries it counts.
 func codexGitHanded(p codexCommandPolicy, req sandbox.RunRequest, paths Paths) (handed map[string]string, lost []string) {
 	handed = map[string]string{}
 	own := map[string]string{sandbox.GitConfigParametersVar: req.GitOwn[sandbox.GitConfigParametersVar]}
@@ -51,17 +55,22 @@ func codexGitHanded(p codexCommandPolicy, req sandbox.RunRequest, paths Paths) (
 			handed[name] = own[name]
 		}
 	}
-	count := sandbox.GitConfigCountVar
-	if p.sets(count) || p.inherits(count) && !sandbox.GitEntriesCut(req.Env, p.reaches) {
+	count, entries := sandbox.GitConfigCountVar, maps.Clone(req.GitOwn)
+	maps.DeleteFunc(entries, func(name, _ string) bool { return slices.Contains(codexGitNames, name) })
+	if p.sets(count) {
+		if len(entries) > 0 {
+			lost = append(lost, codexGitEntries...)
+		}
 		return handed, lost
 	}
-	entries := maps.Clone(req.GitOwn)
-	maps.DeleteFunc(entries, func(name, _ string) bool { return slices.Contains(codexGitNames, name) })
+	if p.inherits(count) && !sandbox.GitEntriesCut(req.Env, p.reaches) {
+		return handed, lost
+	}
 	kept := func(name string) bool { return p.includes(name) && !p.sets(name) }
 	if !p.hides(sandbox.GitConfigParametersVar) && !slices.ContainsFunc(slices.Collect(maps.Keys(entries)),
 		func(name string) bool { return !kept(name) }) {
 		maps.Copy(handed, entries)
-	} else {
+	} else if len(entries) > 0 {
 		lost = append(lost, codexGitEntries...)
 	}
 	if p.inherits(count) && handed[count] == "" {
@@ -81,16 +90,35 @@ const codexGitLostNote = "What your brief says about git being configured for Gi
 // to Gitlet lost what a push authenticates by, and the warning the person who
 // wrote the policy hears of it by, wherever anything is lost.
 func withCodexGitLost(ctx context.Context, req sandbox.RunRequest, lost []string, system string) string {
-	if req.GitOwn == nil || len(lost) == 0 {
+	if len(lost) == 0 {
 		return system
 	}
 	log.WarnContext(ctx, "executor_codex_shell_policy_hides_git", "setting", codexShellPolicyKey,
 		"hidden", lost, "fix", "let these names through the policy's exclude, include_only or filters, and set none of them")
-	if !slices.Contains(lost, sandbox.GitConfigParametersVar) && !slices.Contains(lost, sandbox.GitAccessFileVar) {
+	if req.GitOwn == nil || !slices.Contains(lost, sandbox.GitConfigParametersVar) && !slices.Contains(lost, sandbox.GitAccessFileVar) {
 		return system
 	}
 	if system == "" {
 		return codexGitLostNote
 	}
 	return system + "\n\n" + codexGitLostNote
+}
+
+// logCodexGitReplaced warns, by their variables' names alone, where handed puts
+// the engine's own git settings, or none, in place of ones that have an
+// operator's among them: a proxy or a certificate file git no longer reads there.
+func logCodexGitReplaced(ctx context.Context, req sandbox.RunRequest, handed map[string]string) {
+	var replaced []string
+	for name, names := range map[string][]string{sandbox.GitConfigParametersVar: {sandbox.GitConfigParametersVar},
+		sandbox.GitConfigCountVar: codexGitEntries} {
+		if handed[name] != "" && req.Env[name] != "" && req.Env[name] != req.GitOwn[name] {
+			replaced = append(replaced, names...)
+		}
+	}
+	if len(replaced) == 0 {
+		return
+	}
+	slices.Sort(replaced)
+	log.WarnContext(ctx, "executor_codex_shell_policy_replaces_git", "setting", codexShellPolicyKey, "replaced", replaced,
+		"fix", "let these names through the policy, or put the operator's own settings in the box's git configuration")
 }

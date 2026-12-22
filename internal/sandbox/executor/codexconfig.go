@@ -104,11 +104,9 @@ func codexPosture(req sandbox.RunRequest) []string {
 		`features.mcp_tool_list_changed=false`,
 		// NO MEMORY PIPELINE, whose two phases are model calls no run's
 		// stream counts, over a trusted repository's config turning it on
-		// (harnessMemory's Codex row). BY BOTH ITS NAMES: Codex applies each key
-		// a configuration holds in name order, so the old one, memory_tool,
-		// has the last word.
+		// (harnessMemory's Codex row); its old name is the script's to pin
+		// ([codexMemoryToolOff]).
 		`features.memories=false`,
-		`features.memory_tool=false`,
 	}
 	for _, name := range crewletServers(req.MCPServers) {
 		set = append(set, "mcp_servers."+name+".enabled=true", "mcp_servers."+name+".disabled_tools=[]")
@@ -136,6 +134,16 @@ func codexPosture(req sandbox.RunRequest) []string {
 	}
 	return append(out, "${"+codexKeyEnv+":+-c "+shellword.Quote(codexMemoryStore)+"}")
 }
+
+// codexMemoryTool is the old name of Codex's memory feature, a key of its own:
+// Codex applies each key a configuration holds in name order, so this one has
+// the last word over `memories`. codexMemoryToolOff is its pin, given ONLY
+// WHERE A LAYER HOLDS IT or one could not be read: Codex tells every session
+// started with the name that it is deprecated (measured on 0.171.0).
+const (
+	codexMemoryTool    = "memory_tool"
+	codexMemoryToolOff = "features." + codexMemoryTool + "=false"
+)
 
 // tomlString is s as a TOML basic string: `"` and `\` escaped, every control
 // character as an escape, and bytes that are not UTF-8 as U+FFFD, which TOML
@@ -265,6 +273,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	policy := guarded.layers.commandPolicy(home)
 	handed, lost := codexGitHanded(policy, req, paths)
 	system := withCodexGitLost(ctx, req, lost, req.System)
+	logCodexGitReplaced(ctx, req, handed)
 	if req.Steer.Set() {
 		system = withNoteInstruction(system, c.NoteInstruction())
 	}
@@ -274,6 +283,13 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	}
 	if err = box.WriteFile(ctx, paths.CodexHooksOffBy(), []byte(strings.Join(guarded.hooksOff, "; "))); err != nil {
 		return "", fmt.Errorf("executor: writing which settings switch the run's nested hook off: %w", err)
+	}
+	var pinned string
+	if guarded.memoryTool {
+		pinned = codexMemoryToolOff
+	}
+	if err = box.WriteFile(ctx, paths.CodexMemoryPin(), []byte(pinned)); err != nil {
+		return "", fmt.Errorf("executor: writing whether the run pins Codex's memory by its old name: %w", err)
 	}
 	var fresh string
 	if f := req.FreshWiring; f != nil {

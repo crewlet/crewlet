@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -139,13 +141,15 @@ func TestAPatternThatNamesTheRunsGitHoldsAndIsSaid(t *testing.T) {
 		said   bool
 		zero   bool
 	}{
-		"inherits less":           {policy: `inherit = "core"`},
-		"an exclude of git":       {policy: "inherit = \"core\"\nexclude = [\"GIT_*\"]", lost: append([]string{"GIT_CONFIG_PARAMETERS"}, codexGitEntries...), said: true},
-		"an exclude over all":     {policy: `exclude = ["CREWLET_*"]`, lost: []string{"CREWLET_GIT_ACCESS_FILE", "CREWLET_GIT_URL", "CREWLET_WORKSPACE"}, said: true},
-		"an include_only":         {policy: `include_only = ["PATH"]`, lost: slices.Concat(codexGitNames, codexGitEntries), said: true},
-		"one that has the count":  {policy: `include_only = ["GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "CREWLET_*"]`, lost: codexGitEntries, zero: true},
-		"one that has them":       {policy: `include_only = ["PATH", "GIT_*", "CREWLET_*"]`},
-		"the workspace alone":     {policy: `exclude = ["CREWLET_WORKSPACE"]`, lost: []string{"CREWLET_WORKSPACE"}},
+		"inherits less":          {policy: `inherit = "core"`},
+		"an exclude of git":      {policy: "inherit = \"core\"\nexclude = [\"GIT_*\"]", lost: append([]string{"GIT_CONFIG_PARAMETERS"}, codexGitEntries...), said: true},
+		"an exclude over all":    {policy: `exclude = ["CREWLET_*"]`, lost: []string{"CREWLET_GIT_ACCESS_FILE", "CREWLET_GIT_URL", "CREWLET_WORKSPACE"}, said: true},
+		"an include_only":        {policy: `include_only = ["PATH"]`, lost: slices.Concat(codexGitNames, codexGitEntries), said: true},
+		"one that has the count": {policy: `include_only = ["GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "CREWLET_*"]`, lost: codexGitEntries, zero: true},
+		"one that has them":      {policy: `include_only = ["PATH", "GIT_*", "CREWLET_*"]`},
+		"the workspace alone":    {policy: `exclude = ["CREWLET_WORKSPACE"]`, lost: []string{"CREWLET_WORKSPACE"}},
+		"a set of the count": {policy: "exclude = [\"*KEY*\"]\nset = { GIT_CONFIG_COUNT = \"1\", GIT_CONFIG_KEY_0 = \"http.proxy\", " +
+			"GIT_CONFIG_VALUE_0 = \"http://proxy.example.com\" }", lost: codexGitEntries},
 		"a set of the parameters": {policy: `set = { GIT_CONFIG_PARAMETERS = "'a.b=c'" }`, lost: []string{"GIT_CONFIG_PARAMETERS"}, said: true},
 	} {
 		home := codexPolicyText(tc.policy)
@@ -169,5 +173,49 @@ func TestAPatternThatNamesTheRunsGitHoldsAndIsSaid(t *testing.T) {
 	}
 	if got := withCodexGitLost(t.Context(), sandbox.RunRequest{}, codexGitNames, "Be brief."); got != "Be brief." {
 		t.Errorf("a run with no access to Gitlet is told %q", got)
+	}
+}
+
+// A PERSON HEARS OF THE GIT SETTINGS THEIR POLICY COSTS A RUN, by the names of
+// the variables and never a value: the seat's identity or the commit credit
+// hidden, with access to Gitlet or without, and an operator's entries the
+// engine's own stand in for. A policy that costs nothing warns of nothing.
+//
+// Mutations, each red: warn of no run without Gitlet; take a count the person
+// set for nothing lost; say nothing of the operator's; name a value.
+func TestAPolicyThatCostsARunsGitSettingsIsWarnedOf(t *testing.T) {
+	out := &strings.Builder{}
+	logging.Configure(slog.LevelInfo, logging.FormatJSON, out)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+	gitlet, paths := codexGitRun(t, "https://git.example.com/box/git", "t")
+	credited := sandbox.RunRequest{Attribution: &sandbox.CommitAttribution{}, Env: map[string]string{"PATH": "/bin"}}
+	const hides, replaces = "executor_codex_shell_policy_hides_git", "executor_codex_shell_policy_replaces_git"
+	for name, tc := range map[string]struct {
+		req    sandbox.RunRequest
+		policy string
+		want   []string
+		not    []string
+	}{
+		"nothing":               {gitlet, "", nil, []string{hides, replaces}},
+		"the count set":         {gitlet, "set = { GIT_CONFIG_COUNT = \"0\" }", []string{hides, "GIT_CONFIG_COUNT"}, []string{replaces}},
+		"the entries cut":       {gitlet, `exclude = ["*KEY*"]`, []string{replaces, "GIT_CONFIG_KEY_*"}, []string{hides, "GIT_CONFIG_PARAMETERS"}},
+		"everything cut":        {gitlet, `inherit = "core"`, []string{replaces, "GIT_CONFIG_KEY_*", "GIT_CONFIG_PARAMETERS"}, []string{hides}},
+		"no Gitlet, the credit": {credited, `exclude = ["GIT_*"]`, []string{hides, "GIT_CONFIG_PARAMETERS"}, []string{replaces, "GIT_CONFIG_COUNT"}},
+		"no Gitlet, nothing":    {credited, `inherit = "core"`, nil, []string{hides, replaces}},
+	} {
+		out.Reset()
+		handed, lost := codexGitHanded(codexLayers{read: true}.commandPolicy(codexPolicyText(tc.policy)), tc.req, paths)
+		withCodexGitLost(t.Context(), tc.req, lost, "")
+		logCodexGitReplaced(t.Context(), tc.req, handed)
+		for _, want := range tc.want {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("%s: the log does not say %s:\n%s", name, want, out)
+			}
+		}
+		for _, not := range append(tc.not, "operators-own", "alice@example.com") {
+			if strings.Contains(out.String(), not) {
+				t.Errorf("%s: the log says %s:\n%s", name, not, out)
+			}
+		}
 	}
 }

@@ -266,10 +266,12 @@ func TestOnlyCrewletsServersRefuseARunWhoseCodexCannotBeAsked(t *testing.T) {
 // repository's .codex/config.toml asking for it, by the feature's name or its
 // old one, reaches neither the home nor the app-server's command line, which
 // pins both off with a `-c`, the session-flags layer that outranks a project's
-// (harnessMemory's Codex row, read at rust-v0.171.0).
+// (harnessMemory's Codex row, read at rust-v0.171.0). The old name is pinned
+// only where a layer Codex loads holds it: Codex calls it deprecated to every
+// session started with it.
 //
-// Mutation: drop either pin from the posture, or copy the checkout's config
-// into the home, and this goes red.
+// Mutations, each red: drop either pin; pin the old name always; copy the
+// checkout's config into the home.
 func TestACheckoutsCodexConfigDoesNotMoveWhatALaunchPins(t *testing.T) {
 	t.Parallel()
 	runner, box, record := codexBox(t, "0.171.0")
@@ -287,17 +289,29 @@ func TestACheckoutsCodexConfigDoesNotMoveWhatALaunchPins(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"}); !res.Success {
-		t.Fatalf("the run failed: %s", res.Error)
-	}
-	server := recorded(t, record, "server-argv")
-	for _, pin := range []string{"features.memories=false", "features.memory_tool=false"} {
-		pinned := false
-		for i := 1; i < len(server); i++ {
-			pinned = pinned || (server[i-1] == "-c" && server[i] == pin)
+	for _, tc := range []struct {
+		layer string
+		old   bool
+	}{
+		{`{"name":{"type":"project","dotCodexFolder":"/r/.codex"},"config":{"features":{"memories":true,"memory_tool":true}}}`, true},
+		{`{"name":{"type":"project","dotCodexFolder":"/r/.codex"},"config":{"features":{"memory_tool":true}},"disabledReason":"untrusted"}`, false},
+		{`{"name":{"type":"project","dotCodexFolder":"/r/.codex"},"config":{"features":{"memories":true}}}`, false},
+	} {
+		plantFile(t, filepath.Join(record, "config-read"), `{"id":2,"result":{"config":{},"layers":[`+tc.layer+
+			`,{"name":{"type":"user","file":"/h/config.toml"},"config":{}}]}}`)
+		if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"}); !res.Success {
+			t.Fatalf("the run failed: %s", res.Error)
 		}
-		if !pinned {
-			t.Errorf("the app-server was not started with -c %s:\n%s", pin, strings.Join(server, "\n"))
+		server := recorded(t, record, "server-argv")
+		for pin, want := range map[string]bool{"features.memories=false": true, "features.memory_tool=false": tc.old} {
+			pinned := false
+			for i := 1; i < len(server); i++ {
+				pinned = pinned || (server[i-1] == "-c" && server[i] == pin)
+			}
+			if pinned != want {
+				t.Errorf("under %s the app-server was started with -c %s: %t, want %t:\n%s", tc.layer, pin, pinned, want,
+					strings.Join(server, "\n"))
+			}
 		}
 	}
 	p := executor.PathsFor(box)

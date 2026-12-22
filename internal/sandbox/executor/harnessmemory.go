@@ -626,7 +626,8 @@ var harnessMemory = map[string]memoryStore{
 			{Setting: "features.memory_tool", Value: "false", Layer: layerCLIFlag,
 				Above: "beside features.memories on the same command line: its old name, a key of its own to Codex, " +
 					"which applies both in name order, so this one last (read, features/src/legacy.rs:41 and " +
-					"lib.rs:746-797 at rust-v0.171.0)", Off: true}},
+					"lib.rs:746-797 at rust-v0.171.0); only where a layer the launch read holds it, or one could " +
+					"not be read, since Codex calls it deprecated to every session started with it (measured)", Off: true}},
 		// The pipeline's two phases are model calls of their own.
 		Background: backgroundOff,
 		Off: "the store and its pipeline: memories/ is rebuilt by the pipeline from a database of rollouts and " +

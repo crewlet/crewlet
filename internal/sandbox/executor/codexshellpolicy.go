@@ -72,8 +72,8 @@ func codexPolicyForms(policy map[string]any) (filters, excludes, includes bool) 
 // [codexServerLogNames] excluded, and handed set where neither it nor a layer
 // below sets the name. THE FORM IS THE HOME'S, ELSE THE ONE THE SETTINGS BELOW
 // IT ALREADY USE: `exclude`, with what the array it replaces holds, over arrays
-// or layers nobody read; else `filters`, which a repository's own add to. A
-// policy of a shape Codex does not read is left as it is, for Codex to refuse.
+// or where a layer was not read, the filters known then written as arrays too;
+// else `filters`, which a repository's own add to. A policy of a shape Codex does not read is left as it is, for Codex to refuse.
 func codexShellPolicyOver(policy map[string]any, layers codexLayers, handed map[string]string) map[string]any {
 	if policy == nil {
 		policy = map[string]any{}
@@ -103,6 +103,20 @@ func codexShellPolicyOver(policy map[string]any, layers codexLayers, handed map[
 			return policy
 		}
 		list = slices.Clone(list)
+		if !excludes && !includes {
+			var kept []any
+			under, _ := below["filters"].(map[string]any)
+			for _, pattern := range slices.Sorted(maps.Keys(under)) {
+				if under[pattern] == "include" {
+					kept = append(kept, pattern)
+				} else {
+					list = append(list, pattern)
+				}
+			}
+			if len(kept) > 0 {
+				policy["include_only"] = kept
+			}
+		}
 		for _, name := range codexServerLogNames() {
 			list = append(list, name)
 		}

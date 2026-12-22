@@ -1,9 +1,197 @@
 package executor
 
 import (
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
+
+// codexLoginBox is a box whose stand-in Codex answers `config/read` as Codex
+// 0.171.0 does (measured): under a home that holds a login with own, under any
+// other with guard. The file it returns lists each home of a login it was
+// started in.
+func codexLoginBox(t *testing.T, login bool, guard, own string) (sandbox.Sandbox, Paths, string) {
+	t.Helper()
+	state, err := os.MkdirTemp("", "cx") //nolint:usetesting // a socket path's bound, as codexstandin_test.go
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(state) })
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: state})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := local.Create(t.Context(), sandbox.Spec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { box.Close(t.Context()) })
+	paths, record := PathsFor(box), t.TempDir()
+	for _, dir := range []string{paths.CodexHome(), paths.BinDir()} {
+		if err = os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := map[string]string{filepath.Join(record, "guard"): guard, filepath.Join(record, "own"): own}
+	if login {
+		files[paths.CodexHome()+"/auth.json"] = "{}"
+	}
+	for path, body := range files {
+		if err = os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeHostProgram(t, paths.BinDir()+"/codex", []byte("#!/bin/sh\nrec="+shellword.Quote(record)+`
+[ "$1" = app-server ] || exit 0
+i=0; while [ "$i" -lt 3 ] && IFS= read -r l; do i=$((i+1)); done
+if [ -s "$CODEX_HOME/auth.json" ]; then printf '%s\n' "$CODEX_HOME" >> "$rec/logins"; cat "$rec/own"; else cat "$rec/guard"; fi
+`), 0o700)
+	return box, paths, filepath.Join(record, "logins")
+}
+
+// AN ORGANIZATION'S SETTINGS HOLD IN A RUN AS IN A PERSON'S SESSION: Codex gives
+// them only under the home that holds its login, so the launch asks there too,
+// and the commands start with what each case writes out, the run's git whole.
+// Where they cannot be read the run starts all the same, saying so, with its
+// own exclusions in the form that keeps them. A run signed in by a key, or in a
+// home with no login, has none to ask for.
+//
+// Mutations, each red: ask under the guard's home alone; refuse a run whose
+// organization is not read; count one not read as read; ask whatever signs the
+// run in; put the login in the guard's home.
+func TestAnOrganizationsSettingsHoldInACodexRun(t *testing.T) {
+	t.Parallel()
+	const refused = `{"id":2,"error":{"code":-32603,"message":"failed to read configuration layers: sign in again"}}`
+	for name, tc := range map[string]struct {
+		machine, organization, home string
+		login, key, unread          bool
+		want                        string
+		git, corrected              bool
+	}{
+		"an include_only":       {organization: `include_only = ["PATH", "HOME"]`, login: true, want: "PATH", corrected: true},
+		"filters":               {organization: `filters = { "*KEY*" = "exclude" }`, login: true, want: "PATH SEAT_TOKEN", git: true},
+		"Codex's own excludes":  {organization: `ignore_default_excludes = false`, login: true, want: "PATH", git: true},
+		"an inherit":            {organization: `inherit = "core"`, login: true, want: "PATH", git: true},
+		"over a machine's":      {machine: `exclude = ["AWS_*"]`, organization: `filters = { "SEAT_*" = "exclude" }`, login: true, want: "AWS_KEY PATH", git: true},
+		"under a home's":        {organization: `exclude = ["AWS_*"]`, home: `exclude = ["SEAT_*"]`, login: true, want: "AWS_KEY PATH", git: true},
+		"one not read":          {organization: `include_only = ["PATH", "HOME"]`, login: true, unread: true, want: "PATH"},
+		"a key over the login":  {login: true, key: true, want: "AWS_KEY CODEX_API_KEY PATH SEAT_TOKEN", git: true},
+		"a home with no login":  {want: "AWS_KEY PATH SEAT_TOKEN", git: true},
+		"a login that has none": {login: true, want: "AWS_KEY PATH SEAT_TOKEN", git: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			machine, organization, home := codexPolicyText(tc.machine), codexPolicyText(tc.organization), codexPolicyText(tc.home)
+			own := codexAnswerOf(t, []string{machine, organization}, home, nil)
+			if tc.unread {
+				own = refused
+			}
+			box, paths, logins := codexLoginBox(t, tc.login, codexAnswerOf(t, []string{machine}, home, nil), own)
+			if err := os.WriteFile(paths.CodexLiveConfig(), []byte(home), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			req, _ := codexGitRun(t, "https://git.example.com/box/git", "t")
+			maps.Copy(req.Env, map[string]string{"SEAT_TOKEN": "t", "AWS_KEY": "k"})
+			if tc.key {
+				req.Env[codexKeyEnv] = "k"
+			}
+			if _, err := (Codex{}).WriteConfig(t.Context(), box, req, Session{ID: "s"}, paths); err != nil {
+				t.Fatal(err)
+			}
+			read := func(path string) string {
+				raw, err := os.ReadFile(path)
+				if err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+				return string(raw)
+			}
+			asked := ""
+			if tc.login && !tc.key {
+				asked = paths.CodexHome() + "\n"
+			}
+			if got := read(logins); got != asked {
+				t.Errorf("Codex was asked in the homes of a login %q, want %q", got, asked)
+			}
+			if said := read(paths.CodexGuardSaid()); strings.Contains(said, "sign in again") != tc.unread {
+				t.Errorf("the run says %q of an organization not read: %t", said, tc.unread)
+			}
+			config := read(paths.CodexConfig())
+			env := codexModelMerged(t, machine, organization, config).env(req.Env)
+			var names []string
+			for n := range env {
+				if !strings.HasPrefix(n, "GIT_") && !strings.HasPrefix(n, "CREWLET_") && n != "HOME" {
+					names = append(names, n)
+				}
+			}
+			slices.Sort(names)
+			if got := strings.Join(names, " "); got != tc.want {
+				t.Errorf("the model's commands start with %s, want %s\n%s", got, tc.want, config)
+			}
+			has := func(name string) bool { return env[name] != "" }
+			if got := has(sandbox.GitConfigParametersVar) && has(sandbox.GitAccessFileVar) && has(sandbox.GitConfigCountVar) &&
+				!sandbox.GitEntriesCut(env, has); got != tc.git {
+				t.Errorf("the run's git is whole: %t, want %t: %v", got, tc.git, env)
+			}
+			if got := strings.Contains(config, "does not hold in this run"); got != tc.corrected {
+				t.Errorf("the instructions correct the brief: %t, want %t", got, tc.corrected)
+			}
+		})
+	}
+}
+
+// WHAT ELSE THE GUARD READS OF A LAYER IT READS OF AN ORGANIZATION'S: an entry
+// for Crewlet's own server refuses the run, naming whose it is, and a hooks
+// feature it switches off, or a limit on a repository's instructions, counts
+// where no layer above says otherwise.
+//
+// Mutations, each red: leave the organization's layer out of the verdict; read
+// the settled values of the guard's home alone; let it outrank the home.
+func TestTheGuardReadsAnOrganizationsLayerWhereCodexRanksIt(t *testing.T) {
+	t.Parallel()
+	const says = "project_doc_max_bytes = 4096\n[features]\nhooks = false\nmemory_tool = true\n"
+	for name, tc := range map[string]struct {
+		organization, home string
+		limit              int
+		hooksOff, refused  bool
+	}{
+		"what it settles":         {organization: says, limit: 4096, hooksOff: true},
+		"what the home settles":   {organization: says, home: "project_doc_max_bytes = 9\n[features]\nhooks = true\n", limit: 9},
+		"an entry for our server": {organization: "[mcp_servers.crewlet]\nurl = \"http://x.example.com\"\n", refused: true},
+		"another server's of its": {organization: "[mcp_servers.other]\nurl = \"http://x.example.com\"\n", limit: codexProjectDocMaxBytes},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			guard := codexAnswerOf(t, []string{""}, tc.home, nil)
+			if tc.home != "" {
+				guard = strings.Replace(guard, `"config":{},"layers"`, `"config":{"project_doc_max_bytes":9,"features":{"hooks":true}},"layers"`, 1)
+			}
+			box, paths, _ := codexLoginBox(t, true, guard, codexAnswerOf(t, []string{"", tc.organization}, tc.home, nil))
+			if err := os.MkdirAll(paths.WorkDir(), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			got, err := codexGuard(t.Context(), box, sandbox.RunRequest{MCPServers: map[string]sandbox.MCPServer{
+				"crewlet": {URL: "http://127.0.0.1:1/mcp", AlwaysLoaded: true}}}, paths, tc.home)
+			if tc.refused {
+				if err == nil || !strings.Contains(err.Error(), "the organization of the box's Codex login manages sets mcp_servers.crewlet.url") {
+					t.Fatalf("an organization's entry for Crewlet's own server gave %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.docLimit != tc.limit || (len(got.hooksOff) > 0) != tc.hooksOff || got.memoryTool != (tc.organization == says) {
+				t.Errorf("the guard learned the limit %d, hooks off by %q and the old memory name %t", got.docLimit, got.hooksOff, got.memoryTool)
+			}
+		})
+	}
+}
 
 // A MACHINE'S CODEX REQUIREMENTS SWITCH THE NESTED HOOK OFF, NAMED. Codex
 // 0.171.0's /etc/codex/requirements.toml runs managed hooks alone where its
@@ -33,7 +221,8 @@ func TestACodexMachinesRequirementsSwitchTheNestedHookOffNamed(t *testing.T) {
 			if strings.HasSuffix(name, "no layers read") {
 				out = "\n" + codexRequirementsMark + "\n" + tc.requirements
 			}
-			off := codexHooksSwitchedOff(out, "/home/box/.codex/config.toml")
+			answer, requirements, _ := codexGuardAnswers(out)
+			off := codexHooksSwitchedOff(codexConfigAnswer(answer), requirements, "/home/box/.codex/config.toml")
 			if (len(off) > 0) != tc.off {
 				t.Fatalf("switched off by %q, want %t", off, tc.off)
 			}

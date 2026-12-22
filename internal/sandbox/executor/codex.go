@@ -233,7 +233,8 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// where the person's own policy lets it through ([codexLogHandedBack]).
 	line(`back() { [ -z "$2" ] || ! grep -q -x "$1" %s || printf 'shell_environment_policy.set.%%s="%%s"' "$1" "$(printf '%%s' "$2" | sed 's/[\\"]/\\&/g')"; }`, q(paths.CodexLogHandedBack()))
 	line(`rl=$(back RUST_LOG "${RUST_LOG-}"); lf=$(back LOG_FORMAT "${LOG_FORMAT-}")`)
-	line(`RUST_LOG="${RUST_LOG:-error},%s,%s" LOG_FORMAT=json codex app-server --listen %s %s ${rl:+-c "$rl"} ${lf:+-c "$lf"} ${hk:+-c "$hp" -c "$hs"} < /dev/null > %s 2>&1 &`,
+	line(`mt=$(cat %s)`, q(paths.CodexMemoryPin()))
+	line(`RUST_LOG="${RUST_LOG:-error},%s,%s" LOG_FORMAT=json codex app-server --listen %s %s ${mt:+-c "$mt"} ${rl:+-c "$rl"} ${lf:+-c "$lf"} ${hk:+-c "$hp" -c "$hs"} < /dev/null > %s 2>&1 &`,
 		codexFrameLog, codexRetryLog, q("unix://"+paths.CodexSocket()), strings.Join(codexPosture(req), " "), serverLog)
 	line(`apid=$!`)
 	b.WriteString(sinceShell(times.clock))
@@ -731,7 +732,7 @@ func (Codex) artifactFiles(p Paths) []string {
 	return []string{p.CodexConfig(), p.CodexConfigFresh(), p.CodexSocket(),
 		p.CodexCapFired(), p.CodexHelperLost(), p.CodexHelperEnded(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
 		p.CodexThread(), p.CodexThread() + ".next", p.CodexSettled(), p.CodexSettled() + ".next", p.CodexUndelivered(), p.CodexUndelivered() + ".next", p.CodexFollowUp(), p.CodexHeld(), p.CodexHeld() + ".next", p.CodexNote(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords() + ".next", p.CodexNoteHelper(), p.CodexNotesURL(),
-		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(), p.CodexLogHandedBack(),
+		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(), p.CodexMemoryPin(), p.CodexLogHandedBack(),
 		p.CodexServerLog(), p.CodexGuardConfig(), p.CodexGuardSaid(), p.CodexCheckoutLaunch(),
 		// Where the last run began is the next run's to write once it knows its
 		// thread: until then a take of a continued session reads none, never

@@ -247,7 +247,7 @@ func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 	written := map[string]map[memoryLayer]map[string]string{
 		QwenCodeName: {layerSettingsFile: flatSettings(t, qwenSettings(req, paths, false, true)),
 			layerDefaults: flatSettings(t, qwenDefaults()), layerEnv: harnessEnvironment(t, QwenCode{}, req, paths)},
-		CodexName:   {layerCLIFlag: codexOverrides(codexPosture(req))},
+		CodexName:   {layerCLIFlag: codexOverrides(codexServerFlags(t, req, paths))},
 		CopilotName: {layerCLIFlag: copilotFlags(t, copilotScript(req, Session{ID: "s"}, paths, "", sandbox.JobStopGrace))},
 		HermesName:  {layerManaged: flatSettings(t, hermesOverlayOf(t))},
 		GrokName: {layerCLIFlag: grokFlags(t, grokScript(req, Session{ID: "s"}, paths, sandbox.JobStopGrace)),
@@ -317,6 +317,20 @@ func flatSettings(t *testing.T, v any) map[string]string {
 	}
 	walk("", tree)
 	return out
+}
+
+// codexServerFlags is the flags a Codex run's script starts its server with
+// where the launch has it pin the memory feature by its old name.
+func codexServerFlags(t *testing.T, req sandbox.RunRequest, paths Paths) []string {
+	t.Helper()
+	for line := range strings.Lines(codexScript(req, Session{ID: "s"}, paths, codexRunTimes())) {
+		if _, flags, ok := strings.Cut(line, "codex app-server --listen "); ok {
+			flags = strings.Replace(flags, `${mt:+-c "$mt"}`, "-c "+codexMemoryToolOff, 1)
+			return strings.Fields(flags)
+		}
+	}
+	t.Fatal("a Codex run's script starts no server")
+	return nil
 }
 
 // codexOverrides is each `-c` key of a Codex command line and its value,

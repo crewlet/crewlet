@@ -2,6 +2,7 @@ package executor
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 )
 
@@ -11,6 +12,8 @@ import (
 // ([codexDefaults]). The guard reads them ([codexGuard]); the zero value is
 // layers nobody read.
 type codexLayers struct {
+	// read is whether every layer was read: what is below may be known where the
+	// organization's could not be.
 	read bool
 	// below is the layers under the home as Codex merges them, by key: the
 	// machine's and the organization's.
@@ -71,4 +74,76 @@ func (r codexConfigRead) layers() codexLayers {
 	}
 	out.below = map[string]any{codexShellPolicyKey: codexShellPolicyMerged(policies...), codexAnalyticsKey: analytics}
 	return out
+}
+
+// codexOrganizationLayer is the kind Codex 0.171.0 gives a layer of the
+// settings an organization manages for a login, which it ranks under the home's
+// and over the machine's (measured).
+const codexOrganizationLayer = "enterpriseManaged"
+
+// withOrganization is r with the organization's layers of managed, the answer
+// under the box's own home, where Codex ranks them, and what they settle
+// settled. ONLY THOSE LAYERS: another run sharing the home may have its own
+// configuration standing there.
+func (r codexConfigRead) withOrganization(managed codexConfigRead) codexConfigRead {
+	if r.Result == nil || managed.Result == nil {
+		return r
+	}
+	home := slices.IndexFunc(r.Result.Layers, func(l codexConfigLayer) bool { return l.Name.Type == "user" })
+	var theirs []codexConfigLayer
+	for _, layer := range managed.Result.Layers {
+		if layer.Name.Type == codexOrganizationLayer {
+			theirs = append(theirs, layer)
+		}
+	}
+	if home < 0 || len(theirs) == 0 {
+		return r
+	}
+	result := *r.Result
+	result.Layers = slices.Insert(slices.Clone(result.Layers), home+1, theirs...)
+	// settle has set take what the organization says of a setting, where no
+	// layer above says anything.
+	settle := func(of func(codexSettled) json.RawMessage, set func(json.RawMessage)) {
+		for _, layer := range result.Layers[:home+1+len(theirs)] {
+			if v := of(layer.Config.codexSettled); layer.DisabledReason == "" && len(v) > 0 && string(v) != "null" {
+				if layer.Name.Type == codexOrganizationLayer {
+					set(v)
+				}
+				return
+			}
+		}
+	}
+	settle(func(c codexSettled) json.RawMessage { return c.DocLimit }, func(v json.RawMessage) { result.Config.DocLimit = v })
+	features := maps.Clone(result.Config.Features)
+	if features == nil {
+		features = map[string]json.RawMessage{}
+	}
+	for _, name := range codexHookFeatures {
+		settle(func(c codexSettled) json.RawMessage { return c.Features[name] }, func(v json.RawMessage) { features[name] = v })
+	}
+	result.Config.Features = features
+	r.Result = &result
+	return r
+}
+
+// names reports whether a layer Codex loads, the command line's aside, holds
+// feature, whatever it sets it to.
+func (r codexConfigRead) names(feature string) bool {
+	return r.Result != nil && slices.ContainsFunc(r.Result.Layers, func(l codexConfigLayer) bool {
+		v, ok := l.Config.Features[feature]
+		return ok && string(v) != "null" && l.DisabledReason == "" && l.Name.Type != "sessionFlags"
+	})
+}
+
+// file is where a layer beside the home's is set, for a person to find it.
+func (l codexConfigLayer) file() string {
+	switch {
+	case l.Name.DotCodexFolder != "":
+		return l.Name.DotCodexFolder + "/config.toml"
+	case l.Name.File != "":
+		return l.Name.File
+	case l.Name.Type == codexOrganizationLayer:
+		return "the configuration the organization of the box's Codex login manages"
+	}
+	return "Codex's " + l.Name.Type + " configuration"
 }
