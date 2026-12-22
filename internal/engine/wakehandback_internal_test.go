@@ -720,7 +720,7 @@ var unjoinedDrops = map[string]func(*testing.T, *routerRig, *events.Event){
 	},
 }
 
-// asideInChat posts a chat message that asks the swe seat nothing.
+// asideInChat posts a message in a chat thread that asks the swe seat nothing.
 func (r *routerRig) asideInChat(t *testing.T) *events.Event {
 	t.Helper()
 	ev := r.postChatlet(t, "lead", "chat:C1", "for your information", 7)
@@ -728,7 +728,7 @@ func (r *routerRig) asideInChat(t *testing.T) *events.Event {
 	if !ok {
 		t.Fatal("the post is no notification")
 	}
-	n.Addressed, n.Owes = false, ""
+	n.Addressed, n.Owes, n.Metadata[notify.ThreadField] = false, "", "msg-0"
 	if obliges(ev) {
 		t.Fatal("the message asks the seat for something")
 	}
