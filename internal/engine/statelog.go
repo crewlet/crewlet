@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/artifactdata"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
@@ -657,7 +658,7 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 	// otherwise apply while its record still says the newer's fields. Inside
 	// the ceiling, so a store that does not answer adds nothing to the time a
 	// boot is given.
-	if err = s.recordReads(provisionCtx); err != nil {
+	if err = s.recordReads(provisionCtx, s.putReadsAsking(host.Clustered().Timing())); err != nil {
 		s.Stop()
 		return nil, fmt.Errorf("engine: record which fields this node's build reads "+
 			"before it applies a record, %w", err)
@@ -3612,20 +3613,23 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	// the stamp-to-ack it carries bounds (fleetclock.go).
 	at, ack := s.clock.stamp()
 	row.At, row.AckWithin = at.UTC(), ack
-	if err := s.fleet.PutPositions(ctx, row); err != nil {
-		if ctx.Err() != nil {
-			return
-		}
+	unpublished := s.fleet.PutPositions(ctx, row)
+	switch {
+	case unpublished == nil:
+		s.clock.wrote(at)
+	case ctx.Err() != nil:
+		return
+	default:
 		log.WarnContext(ctx, "statelog_position_not_published",
-			"node", s.nodeID, "error", err.Error(),
+			"node", s.nodeID, "error", unpublished.Error(),
 			"detail", "the trim cannot see this node until it publishes again, "+
 				"so it may delete records this node still needs; the next "+
 				"heartbeat retries")
-		return
 	}
-	s.clock.wrote(at)
-	// Behind the row, so a store slow to answer never holds the position back.
-	if err := s.recordReads(ctx); err != nil && ctx.Err() == nil {
+	// Behind the row, so a store slow to answer never holds the position back,
+	// and whether or not the row landed: a row refused beat after beat leaves
+	// no lost record of these unwritten.
+	if err := s.recordReads(ctx, s.fleet.PutRecordReads); err != nil && ctx.Err() == nil {
 		log.WarnContext(ctx, "statelog_reads_not_recorded",
 			"node", s.nodeID, "error", err.Error(),
 			"detail", "whether the coordination store still holds which record fields this "+
@@ -3633,29 +3637,29 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	}
 	// A row the trim now counts releases the pin an adoption held for exactly
 	// this moment, once written.
-	s.releaseCountedTail(ctx, tail, row)
+	if unpublished == nil {
+		s.releaseCountedTail(ctx, tail, row)
+	}
 }
 
 // recordReads writes this node's record of which fields its build reads on each
 // log ([coord.RecordReads]), where the store holds none or holds another
-// build's: at boot, and on every heartbeat, so a register lost or remade under a
-// running fleet says it again with no restart.
+// build's, with put: at boot, and on every heartbeat, so a register lost or
+// remade under a running fleet says it again with no restart.
 //
-// ONE READ A LOG A BEAT when nothing is wrong, beside the read of the log's end
-// the beat already makes. Cheaper signs miss a case: this node's own row still
-// standing says nothing of a record beside it.
+// ONE READ A LOG A BEAT when nothing is wrong. Cheaper signs miss a case: this
+// node's own row still standing says nothing of a record beside it.
 //
-// The logs at once, so a slow store holds the beat for one record's time and
-// never for every log's. One failure is returned, the first in the register's
-// order, with how many logs it stands for: a store that does not answer fails
-// every log alike.
-func (s *stateLog) recordReads(ctx context.Context) error {
+// The logs at once, so a slow store holds the beat for one record's time. One
+// failure is returned, the first in the register's order, with how many logs it
+// stands for: a store that does not answer fails every log alike.
+func (s *stateLog) recordReads(ctx context.Context, put putReads) error {
 	domains := registeredDomains()
 	failed := make([]error, len(domains))
 	var wg sync.WaitGroup
 	for i, domain := range domains {
 		wg.Go(func() {
-			failed[i] = s.recordReadsOn(ctx, domain)
+			failed[i] = s.recordReadsOn(ctx, domain, put)
 		})
 	}
 	wg.Wait()
@@ -3679,7 +3683,7 @@ func (s *stateLog) recordReads(ctx context.Context) error {
 
 // recordReadsOn is [stateLog.recordReads] for one log. A store that did not
 // answer the read is not written to; a record that no longer decodes is replaced.
-func (s *stateLog) recordReadsOn(ctx context.Context, domain statelog.Domain) error {
+func (s *stateLog) recordReadsOn(ctx context.Context, domain statelog.Domain, put putReads) error {
 	name, fields := domain.Name(), domain.RecordFields().Names()
 	held, said, err := s.fleet.RecordReadsOf(ctx, name, s.nodeID)
 	if errors.Is(err, coord.ErrUnavailable) {
@@ -3688,7 +3692,31 @@ func (s *stateLog) recordReadsOn(ctx context.Context, domain statelog.Domain) er
 	if err == nil && said && held.Says(fields) {
 		return nil
 	}
-	return s.fleet.PutRecordReads(ctx, coord.RecordReads{Log: name, NodeID: s.nodeID, Fields: fields})
+	return put(ctx, coord.RecordReads{Log: name, NodeID: s.nodeID, Fields: fields})
+}
+
+// putReads writes one record of what this node reads on a log
+// ([coord.RecordReadsRegister.PutRecordReads]).
+type putReads func(ctx context.Context, r coord.RecordReads) error
+
+// putReadsAsking is the boot's [putReads]: asked again, at timing's cadence and
+// until ctx ends, while nobody answers. The client gives up on a stream with no
+// leader within a second, and a rolling upgrade restarts the broker's members as
+// each node boots, so a plain put would refuse a boot over an election. The
+// repeat is the same fact, since only this node writes its record.
+//
+// NO RESPONSE IS AN ELECTION HERE ([jsprovision.Unheard]): the read that found
+// the record wanting was the same stream's leader answering.
+func (s *stateLog) putReadsAsking(timing jsprovision.Timing) putReads {
+	return func(ctx context.Context, r coord.RecordReads) error {
+		return timing.Ask(ctx, func(ctx context.Context) error {
+			err := s.fleet.PutRecordReads(ctx, r)
+			if errors.Is(err, natsjs.ErrNoStreamResponse) {
+				return jsprovision.Unheard(err)
+			}
+			return err
+		}, nil)
+	}
 }
 
 // positionGauges publishes each domain's progress on the beat the register row
