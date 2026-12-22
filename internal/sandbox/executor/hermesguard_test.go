@@ -791,6 +791,11 @@ func TestAHermesCheckThatCannotBeMadeIsSaidAndTakesNoOtherWithIt(t *testing.T) {
 		"a method of a class that inherits, nowhere": {moved: func(t *testing.T, bin string) {
 			executor.HermesRenamed(t, bin, "hermes_cli/plugins_context.py", "register_hook")
 		}, said: []string{"has no hermes_cli.plugins_context.PluginContext.register_hook"}},
+		"plugins looked for in another place": {moved: func(t *testing.T, bin string) {
+			executor.HermesModule(t, bin, "hermes_cli/plugins_discovery.py", boxStandIn(t, bin, "hermes_cli/plugins_discovery.py")+
+				"def collect_directory_manifests():\n    return []\n")
+		}, said: []string{"Hermes Agent does not list the run's plugin crewlet, so its responses are not recorded, no note reaches it " +
+			"while it works and no skill it loads is reported"}},
 		"a logger gone": {moved: gone("agent/stream_diag.py"),
 			said: []string{"a model request Hermes loses and sends again is not counted, since this Hermes Agent has no agent.stream_diag"}},
 	} {
@@ -941,6 +946,56 @@ func TestAHermesRunLeavesAConfigThatDoesNotReadAsItIs(t *testing.T) {
 		plant(t, box, map[string]string{".hermes/config.yaml": broken + "}}"})
 		if res, _, _ := hermesGuarded(t, runner, box); !res.Success {
 			t.Errorf("linked %v: with the file mended the run failed: %s", linked, res.Error)
+		}
+	}
+}
+
+// A COPY OF THE LINKED CONFIG.YAML A RUN LEFT UNREADABLE IS MADE ANEW, the run's
+// record saying what went with it, so it costs the box no later run; the linked file
+// is as it was.
+//
+// Mutations, each red: refuse the run; make it anew unsaid.
+func TestAHermesConfigurationARunLeftUnreadableIsCopiedAnew(t *testing.T) {
+	t.Parallel()
+	runner, box := hermesGuardBox(t)
+	const theirs = `{"model": "home-model"}`
+	file := hermesConfigIn(t, box, true, theirs)
+	if res, _, _ := hermesGuarded(t, runner, box); !res.Success {
+		t.Fatalf("the first run failed: %s", res.Error)
+	}
+	copied := executor.PathsFor(box).HermesRunHome() + "/config.yaml"
+	want := boxFile(t, box, copied)
+	if err := os.WriteFile(copied, []byte(`{"model": "m"`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, said := range []bool{true, false} {
+		res, _, record := hermesGuarded(t, runner, box)
+		if anew := strings.Contains(record, file+" could not be read, so it was made anew from the linked one, without what was set in it"); !res.Success || anew != said {
+			t.Errorf("the run ended %v (%s), its record saying the copy was made anew: %v, want %v:\n%s", res.Success, res.Error, anew, said, record)
+		}
+		if got := boxFile(t, box, copied); got != want {
+			t.Errorf("the copy reads %s, want %s", got, want)
+		}
+	}
+	if got := boxFile(t, box, box.Home()+"/.hermes/config.yaml"); got != theirs {
+		t.Errorf("the linked file became %s", got)
+	}
+}
+
+// A CONFIG.YAML THE PLUGIN'S NAME CANNOT BE WRITTEN IN REFUSES THE RUN WITH THE WAY
+// OUT, as on a mount to read alone: the file, why, and the name to add by hand.
+//
+// Mutation: leave the failed write unanswered.
+func TestAHermesConfigurationThatCannotBeWrittenRefusesTheRunNamingWhatToAdd(t *testing.T) {
+	t.Parallel()
+	for _, linked := range []bool{false, true} {
+		runner, box, bin := hermesGuardBoxAt(t)
+		file := hermesConfigIn(t, box, linked, `{"model": "home-model"}`)
+		executor.HermesModule(t, bin, "utils.py", boxStandIn(t, bin, "utils.py")+
+			"def atomic_write_text(path, content, **more):\n    raise OSError(30, 'Read-only file system')\n")
+		res, _, _ := hermesGuarded(t, runner, box)
+		if want := file + " cannot be written (OSError: [Errno 30] Read-only file system) (add crewlet to the list plugins.enabled there by hand)"; res.Success || !strings.Contains(res.Error, want) {
+			t.Errorf("linked %v: the run ended %v: %s\nwant it refused for %q", linked, res.Success, res.Error, want)
 		}
 	}
 }

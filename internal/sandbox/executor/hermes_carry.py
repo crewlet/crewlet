@@ -1618,9 +1618,21 @@ def box_layers():
     return layers, box_dir
 
 
+def copied_anew(path):
+    """Whether path, the run home's copy of a linked config.yaml, is made anew from what it was copied from, as which the
+    launch has just found the linked file to read (hermeshome.go): a run that left its copy unreadable costs the box what
+    was set in it, never its later runs."""
+    source = os.path.join(os.path.dirname(path), ".crewlet-config")
+    if not os.environ.get(OWN_HOME) or not os.path.isfile(source):
+        return False
+    with open(source, "rb") as f:
+        put(path, f.read())
+    return True
+
+
 def plugon(plugin):
     """plugin first in the plugins.enabled of the run home's config.yaml, looked for at every launch, since a person or
-    an installer puts that file back: ok, or refused and why. A file of the box's own whose plugins.disabled names
+    an installer puts that file back: ok, short where the run's copy was made anew ([copied_anew]), or refused and why. A file of the box's own whose plugins.disabled names
     plugin is refused first of all; a plugins.enabled without it is no switch-off, but Hermes's opt-in list.
 
     THE FILE BEFORE AND AFTER, READ BY HERMES'S OWN YAML READER, DIFFER BY THAT NAME ALONE, or nothing is written; what
@@ -1631,9 +1643,13 @@ def plugon(plugin):
     another (read in 0.23.3's code); a plugin without Python dependencies needs none, and a start counts none (read in
     0.23.3, 0.23.4 and 1.0.0)."""
     path = os.path.join(os.environ["HERMES_HOME"], "config.yaml")
-    text = ""
+    text, done = "", "ok"
     try:
         why = unreadable(path)
+        if why and copied_anew(path):
+            why = unreadable(path)
+            done = "short %s could not be read, so it was made anew from the linked one, without what was set in it" % (
+                home_file(path))
         if why:
             return "refused " + why
         if os.path.exists(path):
@@ -1658,7 +1674,7 @@ def plugon(plugin):
     if held:
         return "refused %s, which the run never switches back on (remove it)" % " and ".join(held)
     if plugin in listed(config, "enabled"):
-        return "ok"
+        return done
     by_hand = "(add %s to the list plugins.enabled there by hand)" % plugin
     try:
         from hermes_yaml import safe_load
@@ -1679,9 +1695,12 @@ def plugon(plugin):
         alone = False  # no such place, or a file that no longer reads
     if not alone:
         return "refused %s cannot take %s in its plugins.enabled without another change %s" % (home_file(path), plugin, by_hand)
-    os.makedirs(os.path.dirname(os.path.realpath(path)), 0o700, exist_ok=True)  # a link to no file yet
-    atomic_write_text(Path(path), edited, preserve_mode=True, create_mode=0o600)
-    return "ok"
+    try:
+        os.makedirs(os.path.dirname(os.path.realpath(path)), 0o700, exist_ok=True)  # a link to no file yet
+        atomic_write_text(Path(path), edited, preserve_mode=True, create_mode=0o600)
+    except OSError as e:  # a mount to read alone, say
+        return "refused %s cannot be written (%s) %s" % (home_file(path), because(e), by_hand)
+    return done
 
 
 def listed(config, key):
@@ -2222,7 +2241,7 @@ def guard(plugin, servers, skills):
     names = json.loads(servers)
     os.environ.pop("CREWLET_HERMES_PLUGIN", None)  # a plugin Hermes loads while answering registers nothing
     home_dir = os.environ.get("HERMES_HOME", "")
-    found, failed = [], {}
+    found, failed, lost = [], {}, []
 
     def part(what, judge, *args):
         try:
@@ -2235,7 +2254,7 @@ def guard(plugin, servers, skills):
 
     def answer():
         short = ["the box's own configuration was not checked for %s (%s)" % (", ".join(parts), why)
-                 for why, parts in failed.items()]
+                 for why, parts in failed.items()] + lost
         try:
             short += lost_to_plugin()
         except Exception as e:
@@ -2380,10 +2399,11 @@ def guard(plugin, servers, skills):
         from hermes_cli.plugins_discovery import (_get_disabled_plugins, _get_enabled_plugins,
                                                   collect_directory_manifests, gate_manifest)
         from hermes_cli.plugins_manifest import manifest_key
-        ours = Path(home_dir, "plugins", plugin).resolve()
+        ours, listed_here = Path(home_dir, "plugins", plugin).resolve(), False
         for m in collect_directory_manifests():
             if manifest_key(m) != plugin or not m.path or Path(m.path).resolve() != ours:
                 continue
+            listed_here = True
             disabled, enabled = _get_disabled_plugins(), _get_enabled_plugins()
             verdict = gate_manifest(m, disabled, enabled)
             if verdict.action not in ("load", "load_now", "defer"):
@@ -2391,6 +2411,9 @@ def guard(plugin, servers, skills):
                         if plugin in disabled else
                         where(("plugins", "enabled"), lambda v: not isinstance(v, list) or plugin not in v))
                 found.append("%s, so Hermes would not load the run's plugin %s: %s" % (held, plugin, verdict.error))
+        if not listed_here:  # a release that looks for plugins elsewhere: no reason to stop the seat
+            lost.append("Hermes Agent does not list the run's plugin %s, so its responses are not recorded, no note "
+                        "reaches it while it works and no skill it loads is reported" % plugin)
 
     part("a sticky profile", profile)
     part("a launch switch", switches)
