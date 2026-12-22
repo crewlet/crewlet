@@ -169,3 +169,35 @@ func TestWhatIsBesideASkillsChangeIsNeverNil(t *testing.T) {
 		}
 	}
 }
+
+// A REASON THIS BUILD DOES NOT NAME IS KEPT, NEVER REFUSED: an older
+// node applies a newer one's left-outs as they came, held to their bounds and to
+// saying why at all, so a reason is added with no record version moving. Each
+// one this build names is its own word.
+//
+// Mutation: hold a left-out's reason to LeftOutReasons, or admit none.
+func TestALeftOutReasonANewerBuildNamesIsWithinBounds(t *testing.T) {
+	t.Parallel()
+	var newer, none LeftOuts
+	newer.Add("memory", "a_later_builds_reason")
+	none.Add("memory", "")
+	if !newer.Within() || none.Within() {
+		t.Errorf("a newer build's reason is within bounds: %v, and none given: %v; want true and false",
+			newer.Within(), none.Within())
+	}
+	seen := map[LeftOutReason]bool{}
+	for _, r := range LeftOutReasons {
+		if !r.Valid() || seen[r] {
+			t.Errorf("reason %q is not valid, or named twice", r)
+		}
+		seen[r] = true
+	}
+	for _, s := range TakeStates {
+		if !s.Valid() {
+			t.Errorf("state %q is not valid", s)
+		}
+	}
+	if !LeftUntaken.Valid() || TakeState("later").Valid() {
+		t.Error("untaken is no reason of this build, or a state it does not know is one")
+	}
+}
