@@ -1506,10 +1506,10 @@ any diff that touches
 A `@crewlethq/*` bump moves `@crewlethq/artifact-kit`, whose release is a new
 directory of `static/artifacts/kit`. A published page keeps the kit it was made
 with and a build writes only the newest, so every version is committed, and
-Dependabot's pull request fails `dashboard gates` until one is. Land it from a
-branch of your own: Dependabot stops rebasing its branch once it holds a commit of
-yours, and [a conflict there](#a-conflicted-bump-is-asked-to-recreate) has the
-branch recreated without it.
+Dependabot's pull request fails `dashboard gates` until the new one is. Land it
+from a branch of your own: Dependabot stops rebasing its branch once it holds a
+commit of yours, and [a conflict there](#a-conflicted-bump-is-asked-to-recreate)
+has the branch recreated without it.
 
 1. Branch from Dependabot's branch, which holds the manifest's and the lock's
    move.
