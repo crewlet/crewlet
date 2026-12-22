@@ -1082,12 +1082,19 @@ func TestAMessageGivenBackAgainTellsOfTheFirstRunAndTheLast(t *testing.T) {
 	}
 }
 
+// chatletPost is a post of sender's that asks the seat.
+func chatletPost(sender, body string) *events.Event {
+	return events.New(types.ExternalNotification{NotificationSource: "chatlet", SourceEventType: "post",
+		Sender: sender, Body: body, Addressed: true}, events.TraceContext{})
+}
+
 // WHAT A TURN IS TOLD OF AN EARLIER RUN REACHES IT: from the ledger to the
 // request a dispatch hands its turn, from that request to the task the turn
 // reads, and to the wake a triage weighs and files.
 //
 // Mutations: leave EarlierRuns off the request, off the task, or Earlier off the
-// triage's wake, and one of the three says nothing.
+// triage's wake, and one of them says nothing; keep what the first pass of the gates
+// read.
 func TestAnEarlierRunIsToldAllTheWayToTheReader(t *testing.T) {
 	t.Parallel()
 	fact := `[{"turn":"run-0","outcome":"lost"}]`
@@ -1095,8 +1102,7 @@ func TestAnEarlierRunIsToldAllTheWayToTheReader(t *testing.T) {
 		t.Parallel()
 		ctx := t.Context()
 		ledger := ledgerstore.NewMemoryCompletions()
-		asked := events.New(types.ExternalNotification{NotificationSource: "chatlet", SourceEventType: "post",
-			Sender: "lead", Body: "and also bump the version", Addressed: true}, events.TraceContext{})
+		asked := chatletPost("lead", "and also bump the version")
 		if err := ledger.Record(ctx, "swe", givenBackKey(asked.ID.String(), ""), fact, time.Now().UTC()); err != nil {
 			t.Fatal(err)
 		}
@@ -1113,6 +1119,37 @@ func TestAnEarlierRunIsToldAllTheWayToTheReader(t *testing.T) {
 		}
 		if !strings.Contains(task, "Your earlier turn run-0 read this message") {
 			t.Errorf("the turn's task says nothing of run-0:\n%s", task)
+		}
+	})
+	// A DELIVERY PASSES THE GATES AGAIN ONCE THE SEAT WAS ASKED OF IT, and what the
+	// second pass read is what its turn is told: a run that gave the message back
+	// meanwhile is named, and one read no longer is not.
+	t.Run("the last pass of the gates", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		first, second := ledgerstore.NewMemoryCompletions(), ledgerstore.NewMemoryCompletions()
+		asked := chatletPost("lead", "and also bump the version")
+		for ledger, run := range map[ledgerstore.Completions]string{first: "run-0", second: "run-9"} {
+			if err := ledger.Record(ctx, "swe", givenBackKey(asked.ID.String(), ""),
+				`[{"turn":"`+run+`","outcome":"lost"}]`, time.Now().UTC()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var told []prompts.EarlierRun
+		d := &Dispatcher{Completions: first, Ledgered: inbox.Ledgered,
+			Turn: func(_ context.Context, req Request) (turn.Result, error) {
+				told = req.EarlierRuns
+				return turn.Result{}, nil
+			}}
+		d.Intake = func(context.Context, string, []*events.Event) besideAnswer {
+			d.Completions = second
+			return besideAnswer{Asked: true}
+		}
+		if got := d.Dispatch(ctx, "swe", []*events.Event{asked}); got.Err != nil {
+			t.Fatalf("Dispatch: %v", got.Err)
+		}
+		if len(told) != 1 || told[0].Turn != "run-9" {
+			t.Errorf("the turn is told of %+v, want run-9, which the last pass read", told)
 		}
 	})
 	t.Run("a triaged wake", func(t *testing.T) {

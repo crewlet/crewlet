@@ -158,7 +158,7 @@ func notesBenchHarnesses() []notesBenchHarness {
 			}},
 		{name: GrokName, pastLast: true,
 			held: func(ctx context.Context, r io.Reader, _ []ServedTake) ([]string, error) {
-				held, err := grokHeld(ctx, r, nil)
+				held, err := grokHeld(ctx, r, "ab12cd", nil)
 				return notesBenchTokens(held, err)
 			},
 			before: `{"user":{"content":[{"text":{"text":"## A note from ada\n\nUse main."}}]},"hook":"PostToolUse",` +

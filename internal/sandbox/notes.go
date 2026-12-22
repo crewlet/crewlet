@@ -659,9 +659,9 @@ type NoteRead struct {
 	// handed it over; the launch itself for a brief's.
 	//
 	// ZERO WHERE THAT IS NOT KNOWN, and then nothing the read's own round posted
-	// counts: the message is worked twice at worst, never lost. The record's times
-	// are its box's clock: held to the serve, one behind the node's can still place
-	// it early, by no more than the time since the serve. Additive on the wire.
+	// counts: the message is worked twice at worst, never lost. On the clock of the
+	// node that read the record, dated back by how long ago the box's own said it
+	// was, so no box's clock moves it. Additive on the wire.
 	Seen time.Time `json:"seen,omitzero"`
 
 	// Retold is the read a launch's brief told the note again in place of,

@@ -221,7 +221,8 @@ var errNoDroppedSeal = errors.New("engine: these run steers hold no seal for a d
 var errWakeKeyUnknown = errors.New("sealed under a key this node does not hold; add the key to secrets.keys")
 
 // lostKeyWait is how long a run's ending waits for a key this node does not hold
-// before it ends without the messages sealed under it, each lost and said at
+// before it ends without the messages sealed under it, each marked given back unread:
+// its delivery runs where the inbox still holds it, and one dropped is lost, said at
 // ERROR. Nothing else ends its retries, and THE SEAT'S WHOLE INBOX WAITS behind
 // an ending not made ([sandbox.Coordinator]). FIFTEEN MINUTES: what a retry can
 // catch is a rolling restart or the seat's move reaching a node with the key,

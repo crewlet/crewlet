@@ -4,7 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+	"maps"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -178,9 +182,9 @@ type ServedTake struct{ InboxID, Digest string }
 
 // heldNote is a note a session record shows reached the model: the inbox id it
 // was admitted under, and seen, when the request that first carried it went out
-// by the record's own times ([sandbox.NoteRead.Seen]): past the start of every
-// call of the step before it, and before any call that read it. Zero where the
-// record does not say.
+// by the record's own times, its BOX'S clock's ([sawInBox] dates it by the node's):
+// past the start of every call of the step before it, and before any call that read
+// it. Zero where the record does not say.
 type heldNote struct {
 	inbox string
 	seen  time.Time
@@ -196,6 +200,56 @@ func heldOf(takes []ServedTake, held map[string]time.Time) []heldNote {
 		}
 	}
 	return out
+}
+
+// boxNow prints the box's clock: whole seconds, then its nanoseconds where the
+// box's date knows them ([boxInstant]).
+const boxNow = "date '+%s %N'"
+
+// boxInstant is the time [boxNow] printed, to the second below where its date
+// knows no nanoseconds: BusyBox's and an older macOS's print the letter.
+func boxInstant(printed string) (time.Time, error) {
+	secs, nanos, _ := strings.Cut(strings.TrimSpace(printed), " ")
+	at, err := strconv.ParseInt(secs, 10, 64)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("the box's clock reads %q: %w", firstLine(printed, transcriptDetailLimit), err)
+	}
+	if n, err := strconv.ParseInt(nanos, 10, 64); err == nil && len(nanos) == 9 && n >= 0 {
+		return time.Unix(at, n), nil
+	}
+	return time.Unix(at, 0), nil
+}
+
+// sawInBox says in receipts when each take's note was seen, seen holding the
+// instants its box's session record gives, each on the BOX'S CLOCK, which may stand
+// anywhere against a node's. So each is dated by how long ago it was on that clock,
+// back from the node's own, read once the box has answered: the wait for the answer
+// makes it later, never earlier, and later only works a message twice where an
+// answer was given in between ([sandbox.NoteRead.Seen]). An instant ahead of the
+// box's clock was no time ago. A box whose clock cannot be read dates nothing.
+func sawInBox(ctx context.Context, box sandbox.Sandbox, receipts *sandbox.TakeReceipts, seen map[string]time.Time) {
+	maps.DeleteFunc(seen, func(_ string, at time.Time) bool { return at.IsZero() })
+	if len(seen) == 0 {
+		return
+	}
+	res, err := box.Exec(ctx, boxNow, sandbox.ExecOptions{})
+	now := time.Now().UTC()
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	}
+	var clock time.Time
+	if err == nil {
+		clock, err = boxInstant(res.Stdout)
+	}
+	if err != nil {
+		log.WarnContext(ctx, "steer_notes_undated", "notes", len(seen), "error", err.Error(),
+			"detail", "the box's clock could not be read, so nothing this round posted counts as an answer "+
+				"to these messages, and each may be worked again")
+		return
+	}
+	for take, at := range seen {
+		receipts.Saw(take, now.Add(-max(0, clock.Sub(at))))
+	}
 }
 
 // recordInstant is a record's RFC 3339 time, zero where it is none.
@@ -248,14 +302,16 @@ func recordReceipts(ctx context.Context, h recordConfirmer, box sandbox.Sandbox,
 		return sandbox.TakeReceipts{Why: "the session record could not be read: " + err.Error()}, recordChanged(err)
 	}
 	var out sandbox.TakeReceipts
+	seen := map[string]time.Time{}
 	for _, id := range ids {
 		i := slices.IndexFunc(held, func(n heldNote) bool { return n.inbox == id })
 		if i < 0 {
 			continue
 		}
 		out.Held = append(out.Held, id)
-		out.Saw(id, held[i].seen)
+		seen[id] = held[i].seen
 	}
+	sawInBox(ctx, box, &out, seen)
 	if len(out.Held) == 0 {
 		out.Why = "the session record holds none of the notes asked"
 	}

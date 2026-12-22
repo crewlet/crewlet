@@ -149,7 +149,7 @@ func TestAGrokRunsAnswerIsItsMainSessionsRecord(t *testing.T) {
 func TestAGrokTakeIsHeldOnceAModelAnsweredAfterItsHook(t *testing.T) {
 	t.Parallel()
 	record := grokFixture(t, "notes.record.jsonl")
-	held, err := grokHeld(t.Context(), bytes.NewReader(record), nil)
+	held, err := grokHeld(t.Context(), bytes.NewReader(record), "ab12cd", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,13 +161,13 @@ func TestAGrokTakeIsHeldOnceAModelAnsweredAfterItsHook(t *testing.T) {
 	}
 	lines := bytes.SplitAfter(record, []byte("\n"))
 	cut := bytes.Join(lines[:len(lines)-2], nil) // the Stop answer, no model's after it
-	held, err = grokHeld(t.Context(), bytes.NewReader(cut), nil)
+	held, err = grokHeld(t.Context(), bytes.NewReader(cut), "ab12cd", nil)
 	if err != nil || tokensOf(held)[claudeTakeToken("11111111-0000-4000-8000-00000000c0a2")] {
 		t.Errorf("the Stop's take is held (%v) with no model's answer after it", err)
 	}
 	said := `{"assistant":{"content":[{"text":{"text":"` + claudeTakeToken("0f0e0d0c-0000-4000-8000-000000000009") + `"}}]}}` + "\n" +
 		`{"assistant":{"content":[{"text":{"text":"done"}}]}}` + "\n"
-	held, err = grokHeld(t.Context(), strings.NewReader(said), nil)
+	held, err = grokHeld(t.Context(), strings.NewReader(said), "ab12cd", nil)
 	if err != nil || len(held) != 0 {
 		t.Errorf("held %v (%v) off the model's own words", held, err)
 	}
@@ -182,7 +182,7 @@ func TestAGrokTakeIsHeldOnceAModelAnsweredAfterItsHook(t *testing.T) {
 func TestAGrokCompactionReadsAsItsSummary(t *testing.T) {
 	t.Parallel()
 	read := &summaryRead{}
-	_, err := grokHeld(t.Context(), bytes.NewReader(grokFixture(t, "compacted.record.jsonl")), read)
+	_, err := grokHeld(t.Context(), bytes.NewReader(grokFixture(t, "compacted.record.jsonl")), "ab12cd", read)
 	summary := read.reading().Text
 	if err != nil || summary == "" || strings.HasPrefix(summary, "[Previous") {
 		t.Errorf("summary %.80q (%v), want the compaction's own words", summary, err)

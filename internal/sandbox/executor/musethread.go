@@ -97,16 +97,18 @@ func (Muse) readMainThread(ctx context.Context, box sandbox.Sandbox, paths Paths
 		return reading
 	}
 	var receipts sandbox.TakeReceipts
+	seen := map[string]time.Time{}
 	for _, asked := range ask.Takes {
-		seen, isHeld := held[claudeTakeToken(asked.Take)]
+		at, isHeld := held[claudeTakeToken(asked.Take)]
 		switch {
 		case isHeld:
 			receipts.Held = append(receipts.Held, asked.Take)
-			receipts.Saw(asked.Take, seen)
+			seen[asked.Take] = at
 		case ask.Ended:
 			receipts.Absent = append(receipts.Absent, asked.Take)
 		}
 	}
+	sawInBox(ctx, box, &receipts, seen)
 	if len(receipts.Held) == 0 && len(receipts.Absent) == 0 {
 		receipts.Why = "the run's session record does not show the takes yet, and its job is not over"
 	}

@@ -82,6 +82,18 @@ func confirms(body string, ids ...string) bool {
 	})
 }
 
+// seenAgo is how many milliseconds ago body, a read, says id was seen.
+func seenAgo(t *testing.T, body, id string) int64 {
+	t.Helper()
+	var read struct {
+		Seen map[string]int64 `json:"seen_ago_ms"`
+	}
+	if err := json.Unmarshal([]byte(body), &read); err != nil {
+		t.Fatalf("the read %s: %v", body, err)
+	}
+	return read.Seen[id]
+}
+
 // notesCall is one request the plugin made of the notes route, held until the
 // case answers it or the plugin lets go of it.
 type notesCall struct {
@@ -522,7 +534,14 @@ func pluginAdmitsNotesAtTheRunsNextStep(t *testing.T) {
 		if !confirms(read.body, "note-1") {
 			t.Errorf("the confirmation reads %s, want the note's id", read.body)
 		}
-		read.reply(http.StatusNoContent, "")
+		// HOW LONG AGO IS COUNTED AFRESH ON EVERY TRY: a pause passed since the first,
+		// so a plugin that always says none ago would date the note late by the wait.
+		read.reply(http.StatusServiceUnavailable, "")
+		again := route.next("POST read", "confirm the note again after the failed try")
+		if first, second := seenAgo(t, read.body, "note-1"), seenAgo(t, again.body, "note-1"); second <= first {
+			t.Errorf("the note was seen %d ms ago at the first try and %d at the next, want it longer ago", first, second)
+		}
+		again.reply(http.StatusNoContent, "")
 		pr.sees("a", steerSession, userText("msg_brief", "Fix the flake."), plainNote(first))
 		route.none(300*time.Millisecond, "the note was confirmed already")
 

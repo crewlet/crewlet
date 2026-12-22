@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -80,7 +79,7 @@ func (Grok) readMainThread(ctx context.Context, box sandbox.Sandbox, paths Paths
 	if err != nil {
 		return undecided(fmt.Sprintf("the run's Grok Build session %s has no record in the box: %v", ask.Session, err))
 	}
-	held, err := grokHeld(ctx, record, summary)
+	held, err := grokHeld(ctx, record, sessionNonce(ask.Session), summary)
 	_ = record.Close()
 	if err != nil {
 		return undecided("the run's session record could not be read whole: " + err.Error())
@@ -132,12 +131,15 @@ type grokMessage struct {
 	Content []grokPart `json:"content"`
 	// ToolCallID is the call a tool's message answers.
 	ToolCallID string `json:"toolCallId"`
+	// IsError says the call was answered as an error: refused by its server, or
+	// failed by Grok Build itself.
+	IsError bool `json:"isError"`
 }
 
-// failed reports whether a tool's message is Grok Build's own failure of its
-// call ([grokFailedCall]).
+// failed reports whether a tool's message is no answer of a call that surely ran:
+// one answered as an error, or Grok Build's own failure of it ([grokFailedCall]).
 func (m *grokMessage) failed() bool {
-	return slices.ContainsFunc(m.Content, func(p grokPart) bool { return strings.HasPrefix(p.words(), grokFailedCall) })
+	return m.IsError || slices.ContainsFunc(m.Content, func(p grokPart) bool { return strings.HasPrefix(p.words(), grokFailedCall) })
 }
 
 // grokPart is one part of a message's content: its text, or a call.
@@ -168,13 +170,14 @@ const grokSummaryOpen = "[Previous conversation summary]: "
 // person's hook wrote it.
 const grokFeedbackOpen = "Stop hook feedback:"
 
-// grokBridged reports whether name is a tool of the run's bridge as Grok Build
-// names it ([grokServerName]): `crewlet_<nonce>__<tool>`. The nonce holds no
-// `_`, so another server of the seat's whose name opens so is not taken for it.
-func grokBridged(name string) bool {
+// grokBridged reports whether name is a tool the run reached through the bridge, as
+// Grok Build names it: `<server>_<nonce>__<tool>` ([grokServerName]). EVERY SERVER
+// OF THE RUN'S IS THE BRIDGE'S, the seat's own MCP servers served apart beside
+// `crewlet`, so an answer posted through one of those is a call it logged too. Under
+// nonce alone, the session's own: a server the home or a checkout brings holds none.
+func grokBridged(name, nonce string) bool {
 	server, tool, ok := strings.Cut(name, "__")
-	nonce, named := strings.CutPrefix(server, config.ToolServerName+"_")
-	return ok && named && tool != "" && nonce != "" && !strings.Contains(nonce, "_")
+	return ok && tool != "" && nonce != "" && strings.HasSuffix(server, "_"+nonce)
 }
 
 // grokFailedCall opens the result Grok Build records of a call it failed itself
@@ -183,15 +186,17 @@ func grokBridged(name string) bool {
 const grokFailedCall = "Error: "
 
 // grokHeld is the take tokens r, a session's record, shows held, as the receipt
-// above says, each with how many calls the replies after it made that certainly
-// reached the run's bridge, the record holding no time
-// ([sandbox.TakeReceipts.CallsSince]): a call answered, and not by an error of
-// Grok Build's own. It reads its newest compaction summary into summary where
-// that is not nil, against its claim on the box read's budget. A line it cannot
+// above says, each with how many calls the replies after it made that the run's
+// bridge ([grokBridged]) certainly logged, the record holding no time
+// ([sandbox.TakeReceipts.CallsSince]): a call answered, and NEVER ONE REFUSED,
+// though the bridge logs most of those: it logs none reaching an opening that ended
+// or one it could not record, and one counted that the log does not hold would date
+// the note a call too early. It reads its newest compaction summary into summary
+// where that is not nil, against its claim on the box read's budget. A line it cannot
 // read (no message, or past [maxLineBytes] with a later line after it) makes the
 // reading fail, since it may be the one that held or dropped a take, or the
 // newest summary; one past the bound last held none, as no answer follows it.
-func grokHeld(ctx context.Context, r io.Reader, summary *summaryRead) (map[string]int, error) {
+func grokHeld(ctx context.Context, r io.Reader, nonce string, summary *summaryRead) (map[string]int, error) {
 	held, pending := map[string]int{}, map[string]bool{}
 	// asked is the takes held as each bridged call still unanswered was made.
 	asked := map[string][]string{}
@@ -232,7 +237,7 @@ func grokHeld(ctx context.Context, r io.Reader, summary *summaryRead) (map[strin
 			}
 			clear(pending)
 			for _, p := range l.Assistant.Content {
-				if p.ToolCall != nil && grokBridged(p.ToolCall.Name) {
+				if p.ToolCall != nil && grokBridged(p.ToolCall.Name, nonce) {
 					asked[p.ToolCall.ID] = slices.Collect(maps.Keys(held))
 				}
 			}
