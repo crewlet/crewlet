@@ -82,7 +82,7 @@ func hermesCheckoutBox(t *testing.T) (*executor.Runner, sandbox.Sandbox, string)
 	launch := q(bin+"/hermes") + " --run-module cProfile -o /dev/null "
 	writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/hermes", "#!/bin/sh\ncase \"$1\" in\n"+
 		"--version) echo 'Hermes Agent v0.23.3 (2026.9.24)'; exit 0;;\n"+
-		"--run-module) case \"$6\" in overlay|guard|plugoff|gate) exec "+q(bin+"/hermes")+" \"$@\";; esac; exit 0;;\n"+
+		"--run-module) case \"$6\" in overlay|servers|guard|plugoff|gate) exec "+q(bin+"/hermes")+" \"$@\";; esac; exit 0;;\n"+
 		"plugins) [ \"$2\" = enable ] && exec "+launch+q(bin+"/enable.py")+" \"$3\"; exit 0;;\n"+
 		"chat) exec "+launch+q(bin+"/chat.py")+" "+q(bin+"/stream.jsonl")+";;\n"+
 		"esac\nexit 0\n")
@@ -353,27 +353,34 @@ func TestAHermesWhoseReadCodeMovedStartsWithoutItsCheckouts(t *testing.T) {
 }
 
 // A HERMES THAT MOVED WHAT ONLY SIZES A HAND STILL HANDS ITS CHECKOUTS, at launch
-// and during the run: its result budget where 1.0.0 put it, and its budget or its
-// hint tracker in no place the runner knows, where a hand keeps to the floor.
+// and during the run: whole where its result budget is where a release put it
+// ([executor.HermesModules]), and cut to the floor every budget keeps, 8,000
+// characters with the result, where its budget or its hint tracker is in no place
+// the runner knows.
 //
 // Mutation: list either among what checkout handing cannot do without
-// (CHECKOUT_INTERNALS), and its case hands nothing.
+// (CHECKOUT_INTERNALS), and its case hands nothing; lift the floor, and the clone
+// is handed whole; read the budget in one place alone, and a release's case is cut.
 func TestAHermesThatMovedWhatSizesAHandStillHandsItsCheckouts(t *testing.T) {
 	t.Parallel()
-	for name, gone := range map[string]string{"the budget in 1.0's place": "",
-		"the budget in neither place": "tools/results.py", "no hint tracker": "agent/subdirectory_hints.py"} {
+	const head, tail = "LATE-INSTRUCTIONS", "LATE-END"
+	long := head + "\n" + strings.Repeat("Keep every change small.\n", 400) + tail + "\n"
+	for name, c := range map[string]struct{ release, gone string }{
+		"the budget in 0.23.6's place": {release: "0.23.6"}, "the budget in 1.0.0's place": {release: "1.0.0"},
+		"the budget in neither place": {release: "1.0.0", gone: "tools/results.py"},
+		"no hint tracker":             {release: "1.0.0", gone: "agent/subdirectory_hints.py"}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			runner, box, bin := hermesCheckoutBox(t)
-			executor.HermesSince1(t, bin)
-			if gone != "" {
-				if err := os.Remove(filepath.Join(bin, "py", gone)); err != nil {
+			executor.HermesAt(t, bin, c.release)
+			if c.gone != "" {
+				if err := os.Remove(filepath.Join(bin, "py", c.gone)); err != nil {
 					t.Fatal(err)
 				}
 			}
 			plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO-AGENTS\n"}))
 			late := t.TempDir()
-			for rel, body := range piCheckout("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n"}) {
+			for rel, body := range piCheckout("late", map[string]string{"AGENTS.md": long}) {
 				plantFile(t, filepath.Join(late, rel), body)
 			}
 			plant(t, box, map[string]string{"clone-src": filepath.Join(late, "late"),
@@ -390,8 +397,12 @@ func TestAHermesThatMovedWhatSizesAHandStillHandsItsCheckouts(t *testing.T) {
 			}
 			var nested map[string]*string
 			seenBy(t, box, "nested", &nested)
-			if got := nested["main-1"]; got == nil || !strings.Contains(*got, "LATE-INSTRUCTIONS") {
-				t.Errorf("the clone was not handed: %v\n%s", got, errs)
+			got := nested["main-1"]
+			if got == nil || !strings.Contains(*got, head) {
+				t.Fatalf("the clone was not handed: %v\n%s", got, errs)
+			}
+			if whole := strings.Contains(*got, tail); whole != (c.gone == "") || c.gone != "" && len(*got) > 8000 {
+				t.Errorf("the clone was handed whole: %v, in %d characters", whole, len(*got))
 			}
 		})
 	}

@@ -35,10 +35,10 @@ func hermesGuarded(req sandbox.RunRequest) []string {
 }
 
 // hermesGuard is the part of a run's script that ends it before Hermes starts
-// where the guard refuses it, saying why. A guard that cannot read the box's
-// configuration is no verdict: Hermes's own load decides then, as it does on
-// a newer release whose modules moved, and the run says so ([hermesUnchecked]).
-func hermesGuard(paths Paths, req sandbox.RunRequest) string {
+// where the guard refuses it, saying why. A part of the guard that cannot be
+// judged, as on a newer release that moved what it reads, refuses nothing:
+// Hermes's own load decides then, and the run says which ([hermesUnchecked]).
+func hermesGuard(req sandbox.RunRequest) string {
 	type entry struct {
 		Headers []string `json:"headers"`
 		Tools   []string `json:"tools"`
@@ -65,5 +65,5 @@ func hermesGuard(paths Paths, req sandbox.RunRequest) string {
 	listed, _ := json.Marshal(skills) // names always marshal
 	return fmt.Sprintf(`hg=$(hcarry guard %s %s %s); case "$hg" in 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent would not start with the run'"'"'s own plugin and MCP servers as written: %%s. The run was refused before Hermes Agent started.\n' "${hg#crewlet-carry refused }" >&2; exit 1;; %s esac
 `, hermesPluginName, shellword.Quote(string(raw)), shellword.Quote(string(listed)),
-		hermesUnchecked(paths, "the box's own configuration leaves the run's plugin, tools and skills on"))
+		hermesUnchecked("hg", "whether the box's own configuration switches off the run's plugin, tools or skills was not checked"))
 }

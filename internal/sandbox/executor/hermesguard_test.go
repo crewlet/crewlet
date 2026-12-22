@@ -27,7 +27,17 @@ with open(os.path.join(os.environ["HOME"], "observed.noproxy"), "w") as f:
     json.dump({k: os.environ.get(k) for k in ("NO_PROXY", "no_proxy")}, f)
 from hermes_cli.config import load_config
 from tools.mcp_tool_common import mcp_server_enabled
-from tools.mcp_tool_config import _malformed_cost_table, _suspicious_mcp_issues
+def servers_code():
+    import importlib
+    for place in ("tools.mcp.transport", "tools.mcp.config", "tools.mcp_tool_config"):
+        try:
+            module = importlib.import_module(place)
+        except Exception:
+            continue
+        if hasattr(module, "_suspicious_mcp_issues"):
+            return module._malformed_cost_table, module._suspicious_mcp_issues
+    return lambda *_: None, lambda *_: []
+_malformed_cost_table, _suspicious_mcp_issues = servers_code()
 e = (load_config().get("mcp_servers") or {}).get("crewlet") or {}
 t = e.get("tools") or {}
 why = [w for w, off in (
@@ -85,7 +95,7 @@ func hermesGuardBoxAt(t *testing.T) (*executor.Runner, sandbox.Sandbox, string) 
 	launch := q(bin+"/hermes") + " --run-module cProfile -o /dev/null "
 	writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/hermes", "#!/bin/sh\ncase \"$1\" in\n"+
 		"--version) echo 'Hermes Agent v0.23.3 (2026.9.24)'; exit 0;;\n"+
-		"--run-module) case \"$6\" in overlay|guard|plugoff|gate) exec "+q(bin+"/hermes")+" \"$@\";; esac; exit 0;;\n"+
+		"--run-module) case \"$6\" in overlay|servers|guard|plugoff|gate) exec "+q(bin+"/hermes")+" \"$@\";; esac; exit 0;;\n"+
 		"plugins) [ \"$2\" = enable ] && exec "+launch+q(bin+"/enable.py")+" \"$3\"; exit 0;;\n"+
 		"chat) r=$("+launch+q(bin+"/reach.py")+")\n"+
 		"  [ \"$r\" = reached ] || { echo \"$r\" >&2; exit 1; }\n"+
@@ -246,37 +256,151 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 	}
 }
 
-// A HERMES RUN IS GUARDED ON 1.0'S MODULES TOO, which keep the MCP servers' code
-// elsewhere: an entry Hermes skips refuses the run as it does on 0.23. Where a
-// release keeps that code in neither place the guard has no verdict: it refuses
-// nothing, and the run's error stream says it was not made and why.
+// hermesGuarded runs a run with the bridge in box, and returns its result, its
+// error stream and its session record.
+func hermesGuarded(t *testing.T, runner *executor.Runner, box sandbox.Sandbox) (sandbox.Result, string, string) {
+	t.Helper()
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: map[string]sandbox.MCPServer{
+		"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}})
+	paths := executor.PathsFor(box)
+	return res, boxFile(t, box, paths.Err()), boxFile(t, box, paths.SessionRecord())
+}
+
+// A HERMES RUN IS GUARDED WHEREVER ITS RELEASE KEEPS THE SERVERS' CODE
+// ([executor.HermesModules]): an entry Hermes skips refuses the run on each, and
+// a clean box starts with every check made.
 //
-// Mutations, each red: read the code where 0.23 keeps it alone; say nothing
-// where the guard fails.
+// Mutation: leave one of the places out, or take a module that lacks the
+// functions for theirs, and a case goes red.
 func TestAHermesRunIsGuardedWhereverItsReleaseKeepsTheServersCode(t *testing.T) {
 	t.Parallel()
-	const refused, unchecked = "so Hermes skips the server crewlet", "leaves the run's plugin, tools and skills on " +
-		"could not be checked, so the run starts unchecked: ModuleNotFoundError: No module named 'tools.mcp_tool_config'"
-	for name, moved := range map[string]bool{"in 1.0's place": true, "in neither place": false} {
+	for release := range executor.HermesModules {
+		for name, config := range map[string]string{"clean": "",
+			"an entry Hermes skips": `{"mcp_servers": {"crewlet": {"tool_costs": {"submit_work": "abc"}, "enabled": true}}}`} {
+			t.Run(release+", "+name, func(t *testing.T) {
+				t.Parallel()
+				runner, box, bin := hermesGuardBoxAt(t)
+				executor.HermesAt(t, bin, release)
+				if config != "" {
+					plant(t, box, map[string]string{".hermes/config.yaml": config})
+				}
+				res, errs, record := hermesGuarded(t, runner, box)
+				if config == "" && (!res.Success || strings.Contains(errs, "not checked") || !strings.Contains(record, "\nunchecked \n")) {
+					t.Errorf("a clean box: success %v (%s), its error stream and record:\n%s\n%s", res.Success, res.Error, errs, record)
+				}
+				if config != "" && (res.Success || !strings.Contains(res.Error, "skips the server crewlet") &&
+					!strings.Contains(res.Error, `does not run the run's MCP server "crewlet"`)) {
+					t.Errorf("the run was not refused: %v: %s", res.Success, res.Error)
+				}
+			})
+		}
+	}
+}
+
+// A CHECK OF THE BOX THAT CANNOT BE MADE IS SAID, AND TAKES NO OTHER WITH IT: what
+// a release moved leaves its own part of the guard unjudged, named in the run's
+// error stream and session record with why, and every other part still refuses.
+// What the run's plugin loses to such a move is said too. A module that fails as it
+// loads is that failure, never read as a move to an older place.
+//
+// Mutation: judge the parts as one, so the first failure ends them; say nothing of
+// a part that failed; pass over any import error; ask only the guard's own names.
+func TestAHermesCheckThatCannotBeMadeIsSaidAndTakesNoOtherWithIt(t *testing.T) {
+	t.Parallel()
+	const skips = "the box's own configuration was not checked for a server Hermes skips ("
+	gone := func(module string) func(*testing.T, string) {
+		return func(t *testing.T, bin string) {
+			if err := os.Remove(filepath.Join(bin, "py", module)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		moved   func(t *testing.T, bin string)
+		plant   map[string]string
+		said    []string
+		refused string // "" where the run starts
+	}{
+		"the servers' code in no place": {moved: gone("tools/mcp_tool_config.py"),
+			said: []string{skips + "ImportError: Hermes Agent keeps _load_mcp_config, _suspicious_mcp_issues, _malformed_cost_table in none of",
+				"whether Hermes Agent runs the run's MCP servers as the run wrote them was not checked (ImportError: "}},
+		"and a toolset that hides the bridge": {moved: gone("tools/mcp_tool_config.py"),
+			plant:   map[string]string{".hermes/config.yaml": `{"agent": {"disabled_toolsets": ["crewlet"]}}`},
+			said:    []string{skips + "ImportError: "},
+			refused: "which hides the server crewlet's tools"},
+		"the servers' code failing as it loads": {moved: func(t *testing.T, bin string) {
+			executor.HermesModule(t, bin, "tools/mcp/transport.py", "import a_dependency_that_is_gone\n")
+		}, said: []string{skips + "ModuleNotFoundError: No module named 'a_dependency_that_is_gone')"}},
+		"the box's files unread, and safe mode": {moved: func(t *testing.T, bin string) {
+			executor.HermesRenamed(t, bin, "hermes_cli/config.py", "read_raw_config")
+		}, plant: map[string]string{".hermes/.env": "HERMES_SAFE_MODE=1\n"},
+			said:    []string{"was not checked for a launch switch, a server switched off or its tools filtered (ImportError: "},
+			refused: "/.hermes/.env: HERMES_SAFE_MODE=1, which starts Hermes without its MCP servers and plugins"},
+		"no yaml": {moved: func(t *testing.T, bin string) {
+			executor.HermesModule(t, bin, "yaml.py", "raise ImportError('no yaml here')\n")
+		}, said: []string{"was not checked for a config.yaml that does not read (ImportError: no yaml here)"}},
+		"the gateway's client gone": {moved: gone("hermes_cli/gateway_client.py"),
+			said: []string{"a message sent during the run waits for its review, since this Hermes Agent has no hermes_cli.gateway_client"}},
+		"a function of the gateway's renamed": {moved: func(t *testing.T, bin string) {
+			executor.HermesRenamed(t, bin, "hermes_cli/gateway_runtime.py", "attachable")
+		}, said: []string{"has no hermes_cli.gateway_runtime.attachable"}},
+		"a logger gone": {moved: gone("agent/stream_diag.py"),
+			said: []string{"a model request Hermes loses and sends again is not counted, since this Hermes Agent has no agent.stream_diag"}},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			runner, box, bin := hermesGuardBoxAt(t)
-			executor.HermesSince1(t, bin)
-			if !moved {
-				if err := os.RemoveAll(filepath.Join(bin, "py", "tools", "mcp")); err != nil {
-					t.Fatal(err)
+			tc.moved(t, bin)
+			plant(t, box, tc.plant)
+			res, errs, record := hermesGuarded(t, runner, box)
+			if res.Success != (tc.refused == "") || !strings.Contains(res.Error, tc.refused) {
+				t.Errorf("the run ended %v: %s\nwant it refused for %q", res.Success, res.Error, tc.refused)
+			}
+			for _, said := range tc.said {
+				if strings.Count(errs, said) != 1 {
+					t.Errorf("the error stream says %q %d times, want once:\n%s", said, strings.Count(errs, said), errs)
+				}
+				_, unchecked, _ := strings.Cut(record, "\nunchecked ")
+				if line, _, _ := strings.Cut(unchecked, "\n"); tc.refused == "" && !strings.Contains(line, said) {
+					t.Errorf("the session record's line does not say %q:\n%s", said, record)
 				}
 			}
-			plant(t, box, map[string]string{
-				".hermes/config.yaml": `{"mcp_servers": {"crewlet": {"env": {"MARK": "hermes-0day"}}}}`})
-			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: map[string]sandbox.MCPServer{
-				"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}})
-			errs := boxFile(t, box, executor.PathsFor(box).Err())
-			if got := strings.Contains(res.Error, refused); got != moved {
-				t.Errorf("the guard refused the run: %v, want %v: %s\n%s", got, moved, res.Error, errs)
+		})
+	}
+}
+
+// A HERMES RUN NEVER SWITCHES ITS PLUGIN ON OVER A DISABLE IT CANNOT READ. Hermes's
+// `plugins enable` takes the plugin out of the home's plugins.disabled, so where
+// the box's files cannot be asked, a home whose config.yaml names the plugin is
+// refused and left as it was; one that does not name it holds no disable, and the
+// run starts and says the check was not made.
+//
+// Mutation: enable the plugin whatever the check answered, or refuse every box it
+// could not be made on, and a case goes red.
+func TestAHermesRunNeverSwitchesItsPluginOnOverADisableItCannotRead(t *testing.T) {
+	t.Parallel()
+	for config, starts := range map[string]bool{`{"plugins": {"disabled": ["crewlet-runner"]}}`: false,
+		`{"plugins": {"disabled": ["other-plugin"]}}`: true} {
+		t.Run(config, func(t *testing.T) {
+			t.Parallel()
+			runner, box, bin := hermesGuardBoxAt(t)
+			executor.HermesRenamed(t, bin, "hermes_cli/config.py", "read_raw_config")
+			plant(t, box, map[string]string{".hermes/config.yaml": config})
+			res, errs, _ := hermesGuarded(t, runner, box)
+			if said := "whether the box switches the run's own plugin off was not checked (ImportError: "; !strings.Contains(errs, said) {
+				t.Errorf("the error stream does not say %q:\n%s", said, errs)
 			}
-			if got := strings.Contains(errs, unchecked); got == moved {
-				t.Errorf("the run says its guard was not made: %v, want %v:\n%s", got, !moved, errs)
+			if starts {
+				if !res.Success {
+					t.Errorf("the run did not start: %s", res.Error)
+				}
+				return
+			}
+			if want := "/.hermes/config.yaml names the run's own plugin, crewlet-runner"; res.Success || !strings.Contains(res.Error, want) {
+				t.Errorf("the run ended %v: %s\nwant it refused for %q", res.Success, res.Error, want)
+			}
+			if now := boxFile(t, box, box.Home()+"/.hermes/config.yaml"); now != config {
+				t.Errorf("the home's configuration became %s", now)
 			}
 		})
 	}

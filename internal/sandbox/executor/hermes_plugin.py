@@ -24,10 +24,9 @@ Loaded in the run's gateway, it does these things for the run its settings file 
   rewrites the same one (security guidance on a risky write), that clone's instructions are not handed during
   the run; the plugin never orders itself ahead of another, which would drop that plugin's words.
 
-What it reads of Hermes's own code beyond its hooks, the carry script's checkout_gate, is in that script's
-CHECKOUT_INTERNALS, checked at every launch: a Hermes release bump re-checks that list, and a launch on a
-release that moved a part hands no checkout and marks the hand off (nested-off). Hermes's result budget and
-its subdirectory hint tracker are not in it, since a hand keeps to a floor without them (_room).
+What it reads of Hermes's own code beyond its hooks is listed in the carry script. CHECKOUT_INTERNALS is what
+its checkout_gate reads, checked at every launch: a release that moved a part hands no checkout and marks the
+hand off (nested-off). PLUGIN_INTERNALS is the rest, each with what the run loses, which the launch says.
 
 The routes carry the job's token, so each is read from its file at each use and never logged.
 """
@@ -66,7 +65,7 @@ _STEER_SECONDS = 10.0
 _STREAM_SHOWS = 5000
 _END_KEPT = 1024
 
-# The smallest result Hermes 0.23.3 keeps whole on any model (tools/budget_config.py's _MIN_RESULT_SIZE_CHARS):
+# The smallest result Hermes 0.23.3 keeps whole on any model (its budget's _MIN_RESULT_SIZE_CHARS, _room):
 # a nested hand's room where Hermes's own budget cannot be read, so its answer never makes a result spill.
 _FLOOR_RESULT_CHARS = 8_000
 
@@ -398,7 +397,7 @@ def _room(tool, args, result, window, calls):
     spilled). Within its share it is never the batch's largest while the batch passes its budget."""
     try:
         try:
-            from tools.results import budget_for_context_window  # since 1.0.0
+            from tools.results import budget_for_context_window  # since 0.23.6
         except ImportError:
             from tools.budget_config import budget_for_context_window
         budget = budget_for_context_window(int(window) if window else None)

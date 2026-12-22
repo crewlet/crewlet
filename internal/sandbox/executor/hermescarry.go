@@ -344,18 +344,22 @@ func hermesInstallOverlay(paths Paths, overlay string, hosts, guarded []string) 
 	return fmt.Sprintf("if [ \"$(hcarry overlay %[1]s %[2]s %[3]s)\" != 'crewlet-carry ok' ]; then echo 'crewlet: the Hermes overlay of the run could not be installed, so the run does not start' >&2; exit 1; fi\n"+
 		"hs=$(hcarry servers %[1]s %[4]s); case \"$hs\" in 'crewlet-carry taken '?*) printf 'crewlet: %%s, so the run does not start\\n' \"${hs#crewlet-carry taken }\" >&2; exit 1;; %[5]s esac\n"+
 		"rm -f %[1]s\n", q(overlay), q(paths.HermesManaged()), q(strings.Join(hosts, ",")), q(string(names)),
-		hermesUnchecked(paths, "Hermes Agent runs the run's MCP servers as the run wrote them"))
+		hermesUnchecked("hs", "whether Hermes Agent runs the run's MCP servers as the run wrote them was not checked"))
 }
 
-// hermesUnchecked is the rest of a `case` on the carry script's answer: nothing
-// on `ok`, and on an answer it cannot read, a failure's, the run goes on and its
-// error stream says that whether what holds was not checked, and why. A release
-// that moved what a check reads would otherwise end the check for good without
-// a word (1.0.0 did).
-func hermesUnchecked(paths Paths, what string) string {
-	return fmt.Sprintf(`'crewlet-carry ok') ;; *) printf 'crewlet: whether %%s could not be checked, so the run starts unchecked: %%s\n' %s "$(tail -n 1 %s | head -c 500)" >&2;;`,
-		shellword.Quote(what), shellword.Quote(paths.HermesCarryErrors()))
+// hermesUnchecked is the rest of a `case` on the carry script's answer in the
+// shell variable answer: nothing on `ok`; a `short` answer's sentences said
+// ([hermesCarryRun]'s `unchecked`), which name what was not checked and why;
+// and where Hermes gave no answer, failed. The run goes on.
+func hermesUnchecked(answer, failed string) string {
+	return fmt.Sprintf(`'crewlet-carry ok') ;; 'crewlet-carry short '?*) unchecked "${%s#crewlet-carry short }";; *) unchecked %s;;`,
+		answer, shellword.Quote(failed+" (Hermes Agent gave no answer)"))
 }
+
+// hermesUncheckedMax bounds what the session record's `unchecked` line holds,
+// in bytes: the sentences of a box whose Hermes moved most of what a launch
+// reads. The log's reader cuts it again ([sandbox.BoundFellBack]).
+const hermesUncheckedMax = 2 << 10
 
 // hermesRestore is the restore of a carried archive of session sid: unpacked in
 // staging, its one member required to be a plain file, the box's gateway
@@ -447,9 +451,14 @@ const searchUnremovedMax = executorkeep.UnkeptReasonMaxBytes
 // Hermes's (the 0.23.3 image's is, measured). The launcher runs modules, so the
 // script goes through the standard library's cProfile, whose output is
 // discarded; it keeps no exit status, so the answer is the last line printed.
+//
+// And `unchecked`, which says on the run's error stream what a launch could not
+// check or loses, and keeps it in $unc for the session record: nobody reads the
+// error stream of a run that succeeds.
 func hermesCarryRun(paths Paths) string {
-	return fmt.Sprintf("hcarry() { hermes --run-module cProfile -o /dev/null %s \"$@\" < /dev/null 2> %s | tail -n 1; }\n",
-		shellword.Quote(paths.HermesCarry()), shellword.Quote(paths.HermesCarryErrors()))
+	return "unc=\nunchecked() { printf 'crewlet: %s\\n' \"$1\" >&2; unc=\"$unc${unc:+; }$1\"; }\n" +
+		fmt.Sprintf("hcarry() { hermes --run-module cProfile -o /dev/null %s \"$@\" < /dev/null 2> %s | tail -n 1; }\n",
+			shellword.Quote(paths.HermesCarry()), shellword.Quote(paths.HermesCarryErrors()))
 }
 
 // meter is the take's meter of a Hermes archive ([carrier.meter]): no figure.
