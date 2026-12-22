@@ -21,7 +21,7 @@ import (
 // the pattern it holds today; these certify the derivation.
 var gatePatterns = map[string][][]string{
 	// internal/adr: a citation.
-	`\bADR-(\d{4})\b`: {{"ADR-"}},
+	`\bADR-(\d{4,})\b`: {{"ADR-"}},
 	// internal/adr: a test declaration. The capture ends the run, so its
 	// "Test" is a clause of its own rather than an extension of "func ".
 	`(?m)^func (Test[A-Za-z0-9_]*)\(`: {{"func "}, {"Test"}, {"("}},

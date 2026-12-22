@@ -526,7 +526,7 @@ func TestALinkedOrEmptyCodexHomeFileComesBackAsItWas(t *testing.T) {
 	}
 	withNoteHelper(t, p)
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-	if out, err := exec.Command(sh, "-c", holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig())+
+	if out, err := exec.Command(sh, "-c", holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig(), p.Box)+
 		" && printf 'run = 1\\n' > "+shellword.Quote(p.CodexLiveConfig())).CombinedOutput(); err != nil {
 		t.Fatalf("holding the config: %v\n%s", err, out)
 	}
@@ -625,7 +625,7 @@ func TestADanglingHomeLinkComesBackAsItWas(t *testing.T) {
 	}
 	withNoteHelper(t, p)
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-	if out, err := exec.Command(sh, "-c", holdHomeShell(config, p.CodexHomeConfig())+
+	if out, err := exec.Command(sh, "-c", holdHomeShell(config, p.CodexHomeConfig(), p.Box)+
 		" && printf 'run = 1\\n' > "+shellword.Quote(config)).CombinedOutput(); err != nil {
 		t.Fatalf("holding the config: %v\n%s", err, out)
 	}
@@ -737,7 +737,7 @@ func TestAHomeFileIsHeldWholeOrNotAtAll(t *testing.T) {
 			}
 			env := append(slices.DeleteFunc(os.Environ(), func(e string) bool { return strings.HasPrefix(e, "PATH=") }),
 				"PATH="+bin)
-			for _, hold := range []string{holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig()),
+			for _, hold := range []string{holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig(), p.Box),
 				"cd " + shellword.Quote(work) + " || exit 1\n" + Codex{}.checkoutHome(p).gate()} {
 				cmd := exec.Command(sh, "-c", hold)
 				cmd.Env = env

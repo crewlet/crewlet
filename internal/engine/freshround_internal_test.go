@@ -81,7 +81,7 @@ func TestARunLostWithItsHostCarriesItsRoundOnInAFreshRunToldItsCalls(t *testing.
 // the resume reads into the runner's terms ([runnerResume]). The relaunch in
 // the job's own box tells that copy those two reads, which it holds only as a
 // count, and no other call: its record's count is far below its threshold, so
-// the copy is judged to hold every other call ([collectedFarBelow]).
+// the copy is judged to hold every other call ([collectedWhole]).
 //
 // Mutation: leave the record's set out of the resume (runnerResume not reading
 // it), and the copy is told none of them.
@@ -111,7 +111,7 @@ func TestAFreshJobsLeftOutReadsReachItsCopysNextBrief(t *testing.T) {
 	// ended its own run.
 	resumed.Launch.Brief, resumed.Launch.BriefOmitted = sandbox.BriefFresh, []int{2, 3}
 	resumed.Launch.HarnessEnd = sandbox.HarnessEndOwnRun
-	collectedFarBelow(&resumed.Launch)
+	collectedWhole(&resumed.Launch)
 	brief := relaunchedInPlace(t, asking, runnerResume(resumeInput{Run: resumed, Bridged: logged,
 		BridgedRead: logged.Read(), State: execstate.State{Version: execstate.Version, Round: 1},
 		Asked: &sandbox.AskedRun{Question: "which branch?", Answer: "use main", By: "founder",

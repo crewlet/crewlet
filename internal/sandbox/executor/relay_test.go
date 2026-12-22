@@ -647,7 +647,7 @@ func TestTheRelaysWiringsNameTheEngineHostAsTheBoxReachesIt(t *testing.T) {
 	at := func(host, token string) sandbox.BrowserWiring {
 		return sandbox.BrowserWiring{URL: "http://" + host + ":8000/mcp/" + token + "/browser", Job: job}
 	}
-	p := executor.Paths{Home: sandbox.DefaultHome}
+	p := executor.Paths{Home: sandbox.DefaultHome, Box: "box-1"}
 	for name, tc := range map[string]struct {
 		req     sandbox.RunRequest
 		offHost bool

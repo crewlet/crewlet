@@ -25,8 +25,8 @@
 // A run's subjects are named by its row's seat ID (ADR-0013); the handle is
 // this node's bookkeeping key, never an address. A box is touched only on its
 // launching node's host (ADR-0065, boxhost.go). [HomeFiles] resolves a refused
-// home file in its box and tries the target once, never out of the home or into
-// the work dir; a relative link (os.Root's rule) may reach ~/.crewlet,
+// home file in its box and tries the target once, wherever it leads but the
+// work dir; a relative link (os.Root's rule) may reach ~/.crewlet,
 // harmless: file access runs as its owner. What a run pushed to Gitlet is its
 // push record's account ([RunPushes]); an unreadable one is said unknown, never
 // "nothing pushed".
@@ -37,8 +37,8 @@
 // take ([PendingStore.SettleHook]), so a capture's cursor counts only what was
 // confirmed; a verdict the store does not answer is [ErrStoreSilent].
 //
-// An OpenCode or Qwen Code continuation's first request is judged in its box,
-// whose own settings can move the point: the held telling only where the box's
+// Every continuation's first request but Codex's is judged in its box, whose
+// harness alone knows its point: the held telling only where the box's
 // point is read and the count sits below it ([BoxPoint.SendsWhole]), else the
 // summarized one. A session a run starts of its own keeps its task as a
 // [LeadKindFresh] lead. The harness's estimate of a session's next request

@@ -145,6 +145,7 @@ func homeRestored(ctx context.Context, box sandbox.Sandbox, harness, restore str
 	if err != nil {
 		return nil, fmt.Errorf("executor: putting back the box home's own files a killed %s run held: %w", harness, err)
 	}
+	logHoldSaid(ctx, "harness", harness, res.Stderr)
 	var left []sandbox.HomeLeft
 	for _, line := range strings.Split(res.Stdout, "\n") {
 		if k, ok := strings.CutPrefix(strings.TrimSpace(line), homeLeftMark); ok &&

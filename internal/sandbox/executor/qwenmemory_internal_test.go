@@ -230,9 +230,10 @@ func TestAQwenRunKeepsItsProjectNotesWhereItsRowCarriesThem(t *testing.T) {
 	t.Parallel()
 	row := harnessMemory[QwenCodeName]
 	var dir string
-	for file := range row.Formats {
-		if strings.HasPrefix(file, "projects/") {
-			dir = "<base>/" + strings.ReplaceAll(path.Dir(file), memoryKeyToken, "<key>")
+	for file, format := range row.Formats {
+		under, ok := strings.CutPrefix(file, qwenMemoryDir+"/")
+		if ok && strings.HasPrefix(under, "projects/") && format == executorkeep.QwenMemoryIndex.Name() {
+			dir = "<base>/" + strings.ReplaceAll(path.Dir(under), memoryKeyToken, "<key>")
 		}
 	}
 	unset := (QwenCode{}).Output(Paths{}).Unset
@@ -403,8 +404,8 @@ func qwenUnkeyedLaunch(t *testing.T, box sandbox.Sandbox, paths Paths) ([]os.Dir
 	t.Helper()
 	ctx, r := t.Context(), NewQwenCode()
 	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
-		{Path: "projects/" + memoryKeyToken + "/memory/MEMORY.md", Content: "- [a](project/a.md) — a\n"},
-		{Path: "memories/MEMORY.md", Content: "- [b](user/b.md) — b\n"}}}
+		{Path: qwenProjects + "/" + memoryKeyToken + "/memory/MEMORY.md", Content: "- [a](project/a.md) — a\n"},
+		{Path: qwenMemoryDir + "/memories/MEMORY.md", Content: "- [b](user/b.md) — b\n"}}}
 	req := sandbox.RunRequest{Memory: mem}
 	setup, err := r.clearMemory(ctx, box, paths, req, "")
 	if err != nil {
@@ -413,7 +414,7 @@ func qwenUnkeyedLaunch(t *testing.T, box sandbox.Sandbox, paths Paths) ([]os.Dir
 	if _, err = r.restoreMemory(ctx, box, paths, req, setup); err != nil {
 		t.Fatal(err)
 	}
-	projects, _ := os.ReadDir(filepath.Join(paths.QwenMemoryDir(), "projects"))
+	projects, _ := os.ReadDir(filepath.Join(paths.Home, qwenProjects))
 	user, err := os.ReadFile(filepath.Join(paths.QwenMemoryDir(), "memories", "MEMORY.md"))
 	take, takeErr := r.TakeMemory(ctx, box, nil)
 	if takeErr != nil {
@@ -460,7 +461,7 @@ func TestAQwenBoxTooLongToKeyLeavesItsProjectNotesUnkeyed(t *testing.T) {
 				t.Fatalf("the workspace %q is within %d units; the case proves nothing", realpath, qwenKeyMax)
 			}
 			projects, user, left, changes := qwenUnkeyedLaunch(t, box, paths)
-			if len(projects) != 0 || !user || changes != 0 || left["projects/"+memoryKeyToken] != executorkeep.LeftUnkeyed {
+			if len(projects) != 0 || !user || changes != 0 || left[qwenProjects+"/"+memoryKeyToken] != executorkeep.LeftUnkeyed {
 				t.Errorf("projects/ holds %v, the user notes restored: %v, the take changes %d and leaves out %v: "+
 					"want the user notes alone restored and the project notes named unkeyed", projects, user,
 					changes, left)
@@ -503,7 +504,7 @@ func TestAQwenBoxWhoseReleaseNoRuleWasMeasuredForLeavesItsProjectNotesUnkeyed(t 
 			paths := PathsFor(box)
 			setQwenRelease(t, paths, tc.printed)
 			projects, user, left, changes := qwenUnkeyedLaunch(t, box, paths)
-			unkeyed := left["projects/"+memoryKeyToken] == executorkeep.LeftUnkeyed
+			unkeyed := left[qwenProjects+"/"+memoryKeyToken] == executorkeep.LeftUnkeyed
 			if !user || changes != 0 || unkeyed == tc.keyed || (len(projects) == 1) != tc.keyed {
 				t.Errorf("printing %q, projects/ holds %v, the user notes restored: %v, the take changes %d and "+
 					"leaves out %v: want the project notes keyed: %v", tc.printed, projects, user, changes, left,
@@ -535,7 +536,7 @@ func TestAQwenSeatsProjectNotesFollowItAcrossAnUpdate(t *testing.T) {
 			ctx := t.Context()
 			_, box, _ := memoryBox(t)
 			r, paths := NewQwenCode(), PathsFor(box)
-			stored := "projects/" + memoryKeyToken + "/memory/"
+			stored := qwenProjects + "/" + memoryKeyToken + "/memory/"
 			mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
 				{Path: stored + "MEMORY.md", Content: "- [deploys](deploys.md) — deploy day\n"},
 				{Path: stored + "deploys.md", Content: "Fridays\n"}}}
@@ -559,18 +560,18 @@ func TestAQwenSeatsProjectNotesFollowItAcrossAnUpdate(t *testing.T) {
 					t.Fatalf("the test box's workspace %q has no key on %s", realpath, run.release)
 				}
 				keys = append(keys, key)
-				projects, _ := os.ReadDir(filepath.Join(paths.QwenMemoryDir(), "projects"))
+				projects, _ := os.ReadDir(filepath.Join(paths.Home, qwenProjects))
 				if len(projects) != 1 || projects[0].Name() != key {
 					t.Errorf("on %s projects/ holds %v, want %s's key %s alone", run.release, projects,
 						run.release, key)
 				}
 				for _, f := range mem.Files {
-					at := filepath.Join(paths.QwenMemoryDir(), "projects", key, "memory", path.Base(f.Path))
+					at := filepath.Join(paths.Home, qwenProjects, key, "memory", path.Base(f.Path))
 					if got, err := os.ReadFile(at); err != nil || string(got) != f.Content {
 						t.Errorf("on %s %s reads %q (%v), want the seat's %q", run.release, at, got, err, f.Content)
 					}
 				}
-				put(t, paths.QwenMemoryDir(), "projects/"+key+"/memory/"+run.note, run.note+" on "+run.release+"\n")
+				put(t, paths.Home, qwenProjects+"/"+key+"/memory/"+run.note, run.note+" on "+run.release+"\n")
 				take, err := r.TakeMemory(ctx, box, nil)
 				if err != nil {
 					t.Fatal(err)
@@ -669,10 +670,10 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 			realpath, sanitized, hashed := qwenWorkspaceKeys(t, paths)
 			dirs := tc.dirs(sanitized, hashed)
 			for _, d := range dirs {
-				put(t, paths.QwenMemoryDir(), qwenProjects+"/"+d+"/memory/first.md", "written in "+d+"\n")
+				put(t, paths.Home, qwenProjects+"/"+d+"/memory/first.md", "written in "+d+"\n")
 			}
 			if tc.held {
-				put(t, paths.QwenMemoryDir(), qwenProjects+"/"+dirs[0]+"/memory/deploys.md", "Mondays\n")
+				put(t, paths.Home, qwenProjects+"/"+dirs[0]+"/memory/deploys.md", "Mondays\n")
 			}
 			take, err := r.TakeMemory(ctx, box, nil)
 			if err != nil {
@@ -713,17 +714,17 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 			}
 			mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: stored + "first.md", Content: *c.Captured})
 			qwenLaunch(t, r, box, paths, req)
-			projects, _ := os.ReadDir(filepath.Join(paths.QwenMemoryDir(), qwenProjects))
+			projects, _ := os.ReadDir(filepath.Join(paths.Home, qwenProjects))
 			if len(projects) != 1 || projects[0].Name() != dirs[0] {
 				t.Fatalf("the next launch restored into %v, want %s alone, where the run kept them", projects, dirs[0])
 			}
 			for _, f := range mem.Files {
-				at := filepath.Join(paths.QwenMemoryDir(), qwenProjects, dirs[0], "memory", path.Base(f.Path))
+				at := filepath.Join(paths.Home, qwenProjects, dirs[0], "memory", path.Base(f.Path))
 				if got, err := os.ReadFile(at); err != nil || string(got) != f.Content {
 					t.Errorf("%s reads %q (%v), want the seat's %q", at, got, err, f.Content)
 				}
 			}
-			put(t, paths.QwenMemoryDir(), qwenProjects+"/"+dirs[0]+"/memory/second.md", "and then\n")
+			put(t, paths.Home, qwenProjects+"/"+dirs[0]+"/memory/second.md", "and then\n")
 			if take, err = r.TakeMemory(ctx, box, nil); err != nil {
 				t.Fatal(err)
 			}
@@ -812,7 +813,7 @@ func TestAQwenRunsOtherDirectoryIsItsOwnOnlyWhereItsKeyMayHaveChanged(t *testing
 		if tc.rekeyed {
 			dir = hashed
 		}
-		put(t, paths.QwenMemoryDir(), qwenProjects+"/"+dir+"/memory/first.md", "first\n")
+		put(t, paths.Home, qwenProjects+"/"+dir+"/memory/first.md", "first\n")
 		take, err := r.TakeMemory(ctx, box, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -821,7 +822,7 @@ func TestAQwenRunsOtherDirectoryIsItsOwnOnlyWhereItsKeyMayHaveChanged(t *testing
 		kept := ""
 		if tc.adopted {
 			changed, left = []string{token + "/memory/first.md"}, map[string]executorkeep.LeftOutReason{}
-			kept = filepath.Join(paths.QwenMemoryDir(), qwenProjects, dir)
+			kept = filepath.Join(paths.Home, qwenProjects, dir)
 		}
 		if got := takenPaths(take); !slices.Equal(got, changed) || !maps.Equal(leftByPath(take), left) {
 			t.Errorf("%s: the take changes %v and leaves out %v, want %v and %v", tc.name, got, leftByPath(take), changed, left)
@@ -833,7 +834,7 @@ func TestAQwenRunsOtherDirectoryIsItsOwnOnlyWhereItsKeyMayHaveChanged(t *testing
 	if rec := launch(unread); len(rec.Places) != 0 {
 		t.Errorf("a launch after an update since the take restored at %v, want nowhere", rec.Places)
 	}
-	put(t, paths.QwenMemoryDir(), qwenProjects+"/"+elsewhere+"/memory/first.md", "first\n")
+	put(t, paths.Home, qwenProjects+"/"+elsewhere+"/memory/first.md", "first\n")
 	if rec := launch(unread); rec.Places[qwenProjects] != qwenProjects+"/"+elsewhere {
 		t.Errorf("a launch whose release is unread restored at %v, want where the run showed", rec.Places)
 	}
@@ -848,8 +849,8 @@ func TestAQwenRunsOtherDirectoryIsItsOwnOnlyWhereItsKeyMayHaveChanged(t *testing
 // and the next launch restores at the launch's place. A write is a note added,
 // changed or removed, in the launch record's own second too, or in a box that
 // cannot time it; a status changed since, as a clock stepped back before the
-// record leaves the restore's; the extractor's own state; or a directory the
-// box cannot list, which leaves the scope out (`unlisted`).
+// record leaves the restore's; the extractor's own state, its cursor too, which
+// never travels; or a directory the box cannot list (`unlisted`).
 //
 // Mutations, each red: adopt a lone other directory whatever that place shows;
 // judge it by time alone, or by content alone; count no file the row never
@@ -874,7 +875,7 @@ func TestAQwenRunThatWroteAtTheLaunchsPlaceKeepsItsNotesThere(t *testing.T) {
 	add := func(own string) { put(t, own, "memory/x.md", "x\n") }
 	qwenLaunch(t, r, box, paths, req)
 	own := readLaunchRecord(t, box).Places[qwenProjects]
-	at := filepath.Join(paths.QwenMemoryDir(), own)
+	at := filepath.Join(paths.Home, own)
 	// Each case's run follows the launch the last one ends with.
 	for _, tc := range []struct {
 		name string
@@ -897,14 +898,15 @@ func TestAQwenRunThatWroteAtTheLaunchsPlaceKeepsItsNotesThere(t *testing.T) {
 			wrote: func(own string) { must(os.RemoveAll(own)) }},
 		{name: "a clock stepped back before the record", later: true,
 			wrote: func(own string) { must(os.Chmod(own+note, 0o600)) }},
-		{name: "the extractor's state", wrote: func(own string) { put(t, own, "meta.json", "{}\n") }},
+		{name: "the extractor's state", wrote: func(own string) { put(t, own, "meta.json", "{}\n") }, changed: "/meta.json"},
+		{name: "the extractor's cursor", wrote: func(own string) { put(t, own, "extract-cursor.json", "{}\n") }},
 		{name: "a directory it locked", unlisted: true, wrote: func(own string) { lockedDir(t, own, "locked") }},
 	} {
 		if tc.later {
 			pastSecond(t, t.TempDir(), fileCtime(t, paths.memoryLaunchRecord()))
 		}
 		tc.wrote(at)
-		put(t, paths.QwenMemoryDir(), qwenProjects+"/-elsewhere/memory/y.md", "y\n")
+		put(t, paths.Home, qwenProjects+"/-elsewhere/memory/y.md", "y\n")
 		in := box
 		if tc.untimed {
 			in = stateless
@@ -933,7 +935,7 @@ func TestAQwenRunThatWroteAtTheLaunchsPlaceKeepsItsNotesThere(t *testing.T) {
 			t.Errorf("%s: the listing begins %.40q, want what lies beside the scope first", tc.name, listing)
 		}
 		qwenLaunch(t, r, in, paths, req)
-		if projects, _ := os.ReadDir(filepath.Join(paths.QwenMemoryDir(), qwenProjects)); len(projects) != 1 ||
+		if projects, _ := os.ReadDir(filepath.Join(paths.Home, qwenProjects)); len(projects) != 1 ||
 			path.Join(qwenProjects, projects[0].Name()) != own {
 			t.Fatalf("%s: the next launch restored into %v, want %s alone", tc.name, projects, own)
 		}
@@ -948,9 +950,9 @@ func TestAQwenRunThatWroteAtTheLaunchsPlaceKeepsItsNotesThere(t *testing.T) {
 // notes, so the next launch that can empty it restores by its rule. One the box
 // cannot list names none, so the scope is `unlisted`, though its own place reads.
 //
-// Mutations, each red: check a stated place under the home; name nothing beside
-// a scope not looked in; read what an unemptied projects/ holds as the run's;
-// call a scope listed whole where the listing beside it failed.
+// Mutations, each red: name nothing beside a scope not looked in; read what an
+// unemptied projects/ holds as the run's; call a scope listed whole where the
+// listing beside it failed.
 func TestEveryDirectoryBesideAQwenScopeLeftOutIsNamed(t *testing.T) {
 	t.Parallel()
 	_, box, _ := memoryBox(t)
@@ -971,23 +973,23 @@ func TestEveryDirectoryBesideAQwenScopeLeftOutIsNamed(t *testing.T) {
 	}
 	qwenLaunch(t, r, box, paths, req)
 	own := readLaunchRecord(t, box).Places[qwenProjects]
-	put(t, paths.QwenMemoryDir(), qwenProjects+"/-checkout/.git/HEAD", "ref: refs/heads/main\n")
-	put(t, paths.QwenMemoryDir(), qwenProjects+"/-checkout/memory/first.md", "first\n")
+	put(t, paths.Home, qwenProjects+"/-checkout/.git/HEAD", "ref: refs/heads/main\n")
+	put(t, paths.Home, qwenProjects+"/-checkout/memory/first.md", "first\n")
 	takes("a checkout", map[string]executorkeep.LeftOutReason{token: executorkeep.LeftInCheckout,
 		qwenProjects + "/-checkout": executorkeep.LeftOtherKey})
 	if err := os.RemoveAll(paths.memoryStated(QwenCodeName)); err != nil {
 		t.Fatal(err)
 	}
 
-	put(t, paths.QwenMemoryDir(), own+"/memory/x.md", "x\n")
-	lockedDir(t, paths.QwenMemoryDir(), qwenProjects+"/-stale/locked")
+	put(t, paths.Home, own+"/memory/x.md", "x\n")
+	lockedDir(t, paths.Home, qwenProjects+"/-stale/locked")
 	qwenLaunch(t, r, box, paths, req)
 	if rec := readLaunchRecord(t, box); !slices.Equal(rec.Uncleared, []string{token}) {
 		t.Fatalf("the launch named %v uncleared, want %s", rec.Uncleared, token)
 	}
 	takes("not emptied", map[string]executorkeep.LeftOutReason{token: executorkeep.LeftPlaceUnusable,
 		qwenProjects + "/-stale": executorkeep.LeftOtherKey})
-	if err := os.Chmod(filepath.Join(paths.QwenMemoryDir(), qwenProjects, "-stale", "locked"), 0o700); err != nil {
+	if err := os.Chmod(filepath.Join(paths.Home, qwenProjects, "-stale", "locked"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	qwenLaunch(t, r, box, paths, req)
@@ -995,8 +997,8 @@ func TestEveryDirectoryBesideAQwenScopeLeftOutIsNamed(t *testing.T) {
 		t.Errorf("the next launch restored at %s, want %s", at, own)
 	}
 
-	put(t, paths.QwenMemoryDir(), qwenProjects+"/-elsewhere/memory/y.md", "y\n")
-	projects := filepath.Join(paths.QwenMemoryDir(), qwenProjects)
+	put(t, paths.Home, qwenProjects+"/-elsewhere/memory/y.md", "y\n")
+	projects := filepath.Join(paths.Home, qwenProjects)
 	if err := os.Chmod(projects, 0o300); err != nil {
 		t.Fatal(err)
 	}
@@ -1023,6 +1025,139 @@ func TestAPreReleaseNamesTheReleaseItBuildsToward(t *testing.T) {
 		"qwen code": "", "0.30-nightly.1": "", "0.30.9.1-rc.1": ""} {
 		if got := prereleaseOf(printed); got != want {
 			t.Errorf("%q names the pre-release of %q, want %q", printed, got, want)
+		}
+	}
+}
+
+// QWEN CODE'S SKILLS UNDER ITS WORKING DIRECTORY ARE THE SEAT'S, NEVER ONE OF
+// THE RUN'S NAMESPACE (#2612): a skill the seat kept comes back where 0.28.4
+// lists project skills, `workspace/.qwen/skills/`; one its skill review wrote
+// there in the turn is taken as a skill; one whose name, frontmatter or
+// directory, is the run's namespace's would hide the run's own skill of that
+// name, and is left out as delivered; and the run's own skills, installed in
+// its own directory, are never taken.
+//
+// Mutations, each red: drop the skills scope; drop the row's Reserved; take
+// the namespace by directory name alone.
+func TestQwensProjectSkillsAreTheSeatsNeverTheRunsNamespace(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	_, box, _ := memoryBox(t)
+	r, paths := NewQwenCode(), PathsFor(box)
+	kept := qwenSkillsDir + "/kept/SKILL.md"
+	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+		{Path: kept, Content: "---\nname: kept\ndescription: the seat's\n---\nKeep it.\n"}}}
+	req := sandbox.RunRequest{Memory: mem, MemorySetup: sandbox.MemorySetup{Made: true}}
+	setup, err := r.clearMemory(ctx, box, paths, req, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.restoreMemory(ctx, box, paths, req, setup); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(paths.Home, kept)); err != nil || !strings.Contains(string(got), "Keep it.") {
+		t.Fatalf("the seat's skill came back as %q (%v)", got, err)
+	}
+	reviewed := qwenSkillsDir + "/auto-skill-probe-steps/SKILL.md"
+	put(t, paths.Home, reviewed, "---\nname: probe-steps\ndescription: how\nsource: auto-skill\n---\nGlob.\n")
+	put(t, paths.Home, qwenSkillsDir+"/crewlet-probe/SKILL.md", "no frontmatter\n")
+	put(t, paths.Home, qwenSkillsDir+"/probe/SKILL.md", "---\nname: crewlet-probe\ndescription: d\n---\nx\n")
+	put(t, paths.QwenSkills(), "crewlet-probe/SKILL.md", "---\nname: crewlet-probe\ndescription: the run's\n---\nx\n")
+	take, err := r.TakeMemory(ctx, box, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := changesByPath(take)
+	if c, ok := changes[reviewed]; !ok || c.Kind != executorkeep.FileSkill || len(changes) != 1 {
+		t.Errorf("the take changes %v, want the review's skill alone, as a skill", keysOf(changes))
+	}
+	left := leftByPath(take)
+	for _, p := range []string{qwenSkillsDir + "/crewlet-probe/SKILL.md", qwenSkillsDir + "/probe/SKILL.md"} {
+		if left[p] != executorkeep.LeftDelivered {
+			t.Errorf("%s, of the run's namespace, is left out as %q, want delivered (left: %v)", p, left[p], left)
+		}
+	}
+}
+
+// QWEN CODE'S DREAM STATE TRAVELS WITH THE SEAT, ITS LOCKS AND CURSOR NEVER:
+// each project's meta.json (its capacity dream's batch too) and
+// dream-baseline.json and the home's user-memory-meta.json, so a launch restores
+// each where Qwen Code reads it and a take hands back the run's rewrite, against
+// its base, unloaded; the extractor's cursor, the dream's manifest, a project's
+// consolidation.lock and user-memory-consolidation.lock never leave the box.
+//
+// Mutations, each red: put meta.json back in the row's Never; drop
+// dream-baseline.json's Unloaded, or the user-memory-meta.json scope; list a
+// file scope as a directory; mkdir a file scope's path at the restore.
+func TestQwensDreamStateTravelsWithTheSeatAndItsLocksNever(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	_, box, _ := memoryBox(t)
+	r, paths := NewQwenCode(), PathsFor(box)
+	setQwenRelease(t, paths, qwenKeyNewestRead)
+	stored := qwenProjects + "/" + memoryKeyToken + "/"
+	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+		{Path: stored + "meta.json", Content: "{\n  \"version\": 1,\n  \"lastDreamAt\": \"2026-12-20T09:00:00.000Z\"\n}\n"},
+		{Path: stored + "dream-baseline.json", Content: `{"version":1,"topics":{},"sessions":{}}`},
+		{Path: qwenUserMeta, Content: "{\n  \"dirtyMutations\": 2,\n  \"lastDreamAt\": \"2026-12-19T09:00:00.000Z\"\n}\n"},
+		{Path: stored + "memory/MEMORY.md", Content: "- [a](project/a.md) — a\n"}}}
+	req := sandbox.RunRequest{Memory: mem}
+	setup, err := r.clearMemory(ctx, box, paths, req, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.restoreMemory(ctx, box, paths, req, setup); err != nil {
+		t.Fatalf("restoreMemory: %v", err)
+	}
+	_, _, key := qwenWorkspaceKeys(t, paths)
+	project := filepath.Join(paths.Home, qwenProjects, key)
+	for at, want := range map[string]string{filepath.Join(project, "meta.json"): mem.Files[0].Content,
+		filepath.Join(project, "dream-baseline.json"): mem.Files[1].Content,
+		filepath.Join(paths.Home, qwenUserMeta):       mem.Files[2].Content} {
+		if got, err := os.ReadFile(at); err != nil || string(got) != want {
+			t.Errorf("%s restored as %q (%v), want the seat's %q", at, got, err, want)
+		}
+	}
+
+	dreamt := "{\n  \"version\": 1,\n  \"lastDreamAt\": \"2026-12-20T09:00:00.000Z\",\n  \"lastCapacityDream\": {\n" +
+		"    \"fingerprint\": \"f\",\n    \"pending\": {\n      \"startedAt\": \"2026-12-21T09:00:00.000Z\",\n" +
+		"      \"inputHashes\": [\n        \"h\"\n      ]\n    }\n  }\n}\n"
+	baseline := `{"version":1,"topics":{"project/a.md":"d"},"sessions":{}}`
+	userDreamt := "{\n  \"dirtyMutations\": 0,\n  \"lastDreamAt\": \"2026-12-21T09:00:00.000Z\"\n}\n"
+	rel, err := filepath.Rel(paths.Home, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, paths.Home, rel+"/meta.json", dreamt)
+	put(t, paths.Home, rel+"/dream-baseline.json", baseline)
+	put(t, paths.Home, rel+"/memory/.dream-operations.json", `{"version":1,"delete":[]}`)
+	put(t, paths.Home, qwenUserMeta, userDreamt)
+	put(t, paths.Home, rel+"/extract-cursor.json", `{"sessionId":"s","offset":9}`)
+	put(t, paths.Home, rel+"/consolidation.lock", "4242\n")
+	put(t, paths.Home, qwenMemoryDir+"/user-memory-consolidation.lock", "4242\n")
+	take, err := r.TakeMemory(ctx, box, nil)
+	if err != nil {
+		t.Fatalf("TakeMemory: %v", err)
+	}
+	changes := changesByPath(take)
+	meta, whole := executorkeep.QwenMemoryMeta.Name(), executorkeep.WholeFile.Name()
+	for p, want := range map[string][2]string{stored + "meta.json": {dreamt, meta},
+		stored + "dream-baseline.json": {baseline, whole}, qwenUserMeta: {userDreamt, meta}} {
+		c, ok := changes[p]
+		switch {
+		case !ok || c.Captured == nil || *c.Captured != want[0]:
+			t.Errorf("the take hands back %s as %+v, want the run's %q", p, c, want[0])
+		case c.Base == nil || c.Base.Unsplit || !c.Unloaded || c.Format != want[1]:
+			t.Errorf("%s comes back with base %v, unloaded %v, format %q: want its keyed base, unloaded, %s",
+				p, c.Base, c.Unloaded, c.Format, want[1])
+		}
+	}
+	if len(changes) != 3 {
+		t.Errorf("the take changes %v, want the dreams' three state files alone", keysOf(changes))
+	}
+	for _, f := range take.LeftOut.Files {
+		if strings.Contains(f.Path, "lock") || strings.Contains(f.Path, "cursor") || strings.Contains(f.Path, "operations") {
+			t.Errorf("the take names %s (%s): a lock, the cursor or a dream's manifest is never the seat's", f.Path, f.Why)
 		}
 	}
 }

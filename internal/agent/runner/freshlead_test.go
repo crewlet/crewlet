@@ -25,7 +25,7 @@ func freshOf(job string, seq int64) sandbox.Lead {
 }
 
 // summarizedWith is the kept capture a send-back continues told as a session
-// that may be a summary (its count near Claude Code's window), the run keeping
+// that may be a summary (its count near its box's point), the run keeping
 // leads beside its record, none marked told by the job's brief.
 func summarizedWith(t *testing.T, leads ...sandbox.Lead) string {
 	t.Helper()
@@ -35,10 +35,10 @@ func summarizedWith(t *testing.T, leads ...sandbox.Lead) string {
 			r.Leads = append(r.Leads, runner.ResumeLead{Lead: lead})
 		}
 	}}.relaunch(t)
-	if kept.Session == nil || !strings.Contains(kept.Session.Replaced, prompts.MayCompactSession) {
+	if kept.Session == nil || !strings.Contains(keptHanded(kept.Session).replaced, prompts.MayCompactSession) {
 		t.Fatalf("the send-back hands %+v, want the kept capture told as one that may be a summary", kept.Session)
 	}
-	return kept.Session.Replaced
+	return keptHanded(kept.Session).replaced
 }
 
 // EVERY BRIEF THAT MAY START A SESSION HANDS ITS TASK. A turn's first launch, a
@@ -104,8 +104,8 @@ func TestAFreshTaskIsToldAgainWhereTheSessionMayBeASummary(t *testing.T) {
 // A CUT-OFF FRESH SESSION IS NOT TOLD ITS TASK. A session the run started of
 // its own holds its opening message wherever it can be continued, cut off or
 // not: only one that may be a summary may lack it. So a copy cut off, its count
-// far from its window, is told no fresh task its job's record did not mark,
-// while the same copy near its window is.
+// far from its box's point, is told no fresh task its job's record did not mark,
+// while the same copy near it is.
 //
 // Mutation: tell a fresh lead whatever the session may be, and this goes red.
 func TestACutOffFreshSessionIsNotToldItsTask(t *testing.T) {
@@ -113,12 +113,12 @@ func TestACutOffFreshSessionIsNotToldItsTask(t *testing.T) {
 	for name, tc := range map[string]struct {
 		count *sandbox.ResumedCount
 		told  bool
-	}{"far from its window": {count: far}, "near it": {count: near, told: true}} {
-		brief := guarded{basis: inBoxBasis, carry: func(r *runner.Resume) {
+	}{"far from its point": {count: far}, "near it": {count: near, told: true}} {
+		brief := inPlaceOf(t, guarded{basis: inBoxBasis, carry: func(r *runner.Resume) {
 			r.Rotated = &runner.Rotated{SessionID: "sess-1", BoxKept: true}
 			copyOf(sandbox.HarnessEndCutOff, tc.count)(r)
 			r.Leads = []runner.ResumeLead{{Lead: freshOf("job-1", 1)}}
-		}}.relaunch(t).Continue.Brief
+		}})
 		if strings.Contains(brief, freshHeading) != tc.told {
 			t.Errorf("%s: the cut-off copy is told its fresh task again: %v, want %v:\n%s", name, !tc.told,
 				tc.told, brief)

@@ -100,9 +100,6 @@ func (r meterReading) unscrubbed(taken int64) meterReading {
 	if r.next.Tokens > 0 {
 		r.next.Tokens += taken
 	}
-	if r.next.OlderTokens > 0 {
-		r.next.OlderTokens += taken
-	}
 	return r
 }
 

@@ -122,49 +122,76 @@ func TestASessionNoWindowCanCarryIsNotContinued(t *testing.T) {
 	}
 }
 
-// A SESSION THE LAUNCH'S MODEL CANNOT CARRY IS NOT CONTINUED. The launch reads the
-// window its run is pinned to ([floorWindow]), so a session kept
-// under a long window, continued on a member whose model has a standard one,
+// A SESSION THE LAUNCH'S PINNED WINDOW CANNOT CARRY IS NOT CONTINUED. The launch
+// reads the window the engine pins its run to ([executor.Window]), so a session
+// kept under a long one, continued on a member whose model has a standard one,
 // starts a session of its own rather than one whose first request cannot be sent.
 //
 // Mutation: read a fixed window, or skip the check, and a row goes red.
 func TestASessionTheLaunchsModelCannotCarryIsNotContinued(t *testing.T) {
 	t.Parallel()
-	seat := &org.Role{Name: "Engineer", DeclaredHandle: "swe"}
-	l := &agentLauncher{engine: &Engine{}, seat: seat, turn: &turnctx.Turn{RunID: "run-1", Seat: seat}}
 	for name, c := range map[string]struct {
 		model     string
 		context   int64
 		continues bool
 	}{
-		"a long window carries it":            {model: "claude-opus-5-5", context: 600_000, continues: true},
-		"a standard window cannot":            {model: "claude-haiku-4-5", context: 600_000},
-		"a standard window carries a smaller": {model: "claude-haiku-4-5", context: 150_000, continues: true},
-		"an unknown model is held to the fallback": {model: "claude-next-preview",
-			context: 200_000},
+		"a long window carries it":                 {model: "gpt-6.2-sol", context: 450_000, continues: true},
+		"a standard window cannot":                 {model: "gpt-6-sol", context: 450_000},
+		"a standard window carries a smaller":      {model: "gpt-6-sol", context: 250_000, continues: true},
+		"an unknown model is held to the fallback": {model: "gpt-next-preview", context: 272_000},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			member := harnessProvider(t, chainMember{key: "head", agent: executor.ClaudeCodeName, model: c.model})
-			req := runner.AgentRunRequest{Session: &runner.SessionContinuation{Brief: "carry on",
-				Basis: runner.SessionBasis{LaunchSeq: 1, CaptureSeq: 1, SessionID: "s-1",
-					Harness: executor.ClaudeCodeName, ContextTokens: c.context}}}
-			got, floor := l.continuedFloor(t.Context(), req, member, true)
-			if (got.Session != nil) != c.continues {
-				t.Fatalf("the session continues: %v, want %v", got.Session != nil, c.continues)
-			}
-			if want := claudeWindowOf(c.model).Carries(floor.context, floor.brief); !want && c.continues {
-				t.Errorf("the floor kept (%d, %d), which the run's own window cannot carry", floor.context, floor.brief)
+			if continues := continuesOn(t, executor.CodexName, c.model, c.context); continues != c.continues {
+				t.Fatalf("the session continues: %v, want %v", continues, c.continues)
 			}
 		})
 	}
 }
 
+// NO SESSION IS REFUSED FOR A WINDOW ITS HARNESS KEEPS. The engine pins one
+// harness's window; every other holds its run to its model's own, which it knows
+// and the engine does not, so the launch refuses it no session for its size,
+// whatever model the entry names: the harness compacts one its model cannot
+// hold, and a run it ends on its context instead starts once more in a session
+// of its own ([sessionRefused]).
+//
+// Mutation: judge a harness that keeps its own by any window, a table's or a
+// fallback's, and its row goes red.
+func TestNoSessionIsRefusedForAWindowItsHarnessKeeps(t *testing.T) {
+	t.Parallel()
+	for _, name := range executor.Names() {
+		if name == executor.CodexName {
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if !continuesOn(t, name, "vendor/a-model-of-next-year", 5_000_000) {
+				t.Error("a session of 5,000,000 tokens is refused for a window the engine supposed of a model it " +
+					"does not know")
+			}
+		})
+	}
+}
+
+// continuesOn reports whether a launch on a member of agent and model, nothing
+// capped, continues the session of context tokens that member wrote.
+func continuesOn(t *testing.T, agent, model string, context int64) bool {
+	t.Helper()
+	seat := &org.Role{Name: "Engineer", DeclaredHandle: "swe"}
+	l := &agentLauncher{engine: &Engine{}, seat: seat, turn: &turnctx.Turn{RunID: "run-1", Seat: seat}}
+	member := harnessProvider(t, chainMember{key: "head", agent: agent, model: model, fleet: true})
+	got, _ := l.continuedFloor(t.Context(), runner.AgentRunRequest{Session: &runner.SessionContinuation{
+		Brief: "carry on", Basis: runner.SessionBasis{LaunchSeq: 1, CaptureSeq: 1, SessionID: "s-1",
+			Harness: agent, Entry: member.EntryID(), ContextTokens: context}}}, member, true)
+	return got.Session != nil
+}
+
 // Each session a launch may continue is held to its own floor. A relaunch may
 // be offered the turn's kept session and the job before's own copy in its box,
 // each with its own brief; the box takes up the kept one where it can restore
-// it, the copy only where it cannot. So a session whose floor one request of
-// the model cannot carry is dropped alone; the launch is held to the larger
+// it, the copy only where it cannot. So a session whose floor no window of the
+// seat's leaves room for is dropped alone; the launch is held to the larger
 // floor of those still offered, since the box may take up either; and only
 // where neither is left does the run start its own, on its fresh brief's floor.
 // Dropping both together would drop a kept session whose short brief fits for
@@ -174,20 +201,18 @@ func TestASessionTheLaunchsModelCannotCarryIsNotContinued(t *testing.T) {
 // launch to the floor of a session it dropped, and a row goes red.
 func TestEachSessionALaunchMayContinueIsHeldToItsOwnFloor(t *testing.T) {
 	t.Parallel()
-	seat := &org.Role{Name: "Engineer", DeclaredHandle: "swe"}
-	l := &agentLauncher{engine: &Engine{}, seat: seat, turn: &turnctx.Turn{RunID: "run-1", Seat: seat}}
-	const model = "claude-haiku-4-5"
-	member := harnessProvider(t, chainMember{key: "head", agent: executor.ClaudeCodeName, model: model})
-	// A CONTEXT ONE REQUEST UNDER THE MODEL'S WINDOW CARRIES with a short brief,
-	// and not with a long one.
-	const contextTokens = 150_000
+	// A CONTEXT THE SEAT'S DAY HAS ROOM FOR with a short brief, and not with a
+	// long one.
+	const ceiling, contextTokens = 300_000, 150_000
+	_, l, _ := floorRig(t, ceiling, 0, nil)
+	member := harnessProvider(t, chainMember{key: "head", agent: executor.ClaudeCodeName, model: "claude-golden"})
 	short, long := "carry on", strings.Repeat("a call the copy may lack. ", 40_000)
-	window := claudeWindowOf(model)
-	carriesShort := window.Carries(contextTokens, harness.EstimateTokens(short))
-	carriesLong := window.Carries(contextTokens, harness.EstimateTokens(long))
-	if !carriesShort || carriesLong {
-		t.Fatalf("the %d-token window carries the short brief %v and the long one %v: the case is not the one "+
-			"it means", window.Tokens, carriesShort, carriesLong)
+	static := staticFloor(l.company)
+	for brief, carried := range map[string]bool{short: true, long: false} {
+		if fits := static.continuing(contextTokens, harness.EstimateTokens(brief)).tokens() <= ceiling; fits != carried {
+			t.Fatalf("a day of %d has room for a brief of %d bytes: %v, so the case is not the one it means", ceiling,
+				len(brief), fits)
+		}
 	}
 	for name, tc := range map[string]struct {
 		kept, inPlace string
@@ -216,11 +241,11 @@ func TestEachSessionALaunchMayContinueIsHeldToItsOwnFloor(t *testing.T) {
 			if copies := got.Continue != nil && got.Continue.SessionID != ""; copies != tc.copies {
 				t.Errorf("the launch offers the copy in its box: %v, want %v", copies, tc.copies)
 			}
-			want := staticFloor(nil)
+			want := static
 			if tc.floor != "" {
 				want = want.continuing(contextTokens, harness.EstimateTokens(tc.floor))
 			}
-			if floor != want {
+			if floor.tokens() != want.tokens() || floor.context != want.context || floor.brief != want.brief {
 				t.Errorf("the launch is held to %+v, want %+v", floor, want)
 			}
 		})

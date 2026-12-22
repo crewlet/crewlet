@@ -12,28 +12,27 @@ import (
 )
 
 // WHETHER A CONTINUED SESSION REACHES ITS RUN'S FIRST REQUEST WHOLE. A relaunch
-// tells it what it lacks and counts the rest as held, which can be gone: Claude
-// Code may compact it before that request (internal/sandbox's SendsWhole), and
+// tells it what it lacks and counts the rest as held, which can be gone: its
+// harness may compact it before that request (internal/sandbox's SendsWhole), and
 // a session its job restarted after its brief holds only what the restart left.
 // So each path decides ONE VALUE, once ([sessionHolds]), after its briefs and
-// lead exist ([firstRequest] judges the held brief); its tellings and guard
-// read it, one that may lack what it is counted as holding told as cut off, its
-// guard arming no skill a summary may hold only in words. A thread that ever
-// restarted holds the closed rounds only in a summary no listed call's value
-// compares with ([sessionHolds.closedSummarized], [Runner.otherCalls]). A kept
-// cut-off session may get a telling by a reading of its calls, and an unread
+// lead exist ([firstRequest] judges the held brief, or hands the launch both);
+// its tellings and guard read it, one that may lack what it is counted as holding
+// told as cut off, its guard arming no skill a summary may hold only in words. A
+// thread that ever restarted holds the closed rounds only in a summary no listed
+// call's value compares with ([sessionHolds.closedSummarized], [Runner.otherCalls]).
+// A kept cut-off session may get a telling by a reading of its calls, and an unread
 // release's box an unheld one, each judged on its own brief ([keptTellings]).
 
 // firstRequest is how a relaunch judges whether the session a path continues
-// still holds, at its run's first request, what its telling counts as held:
-// Claude Code may compact it there, leaving the model a summary
-// (internal/sandbox's SendsWhole).
+// still holds, at its run's first request, what its telling counts as held: its
+// harness may compact it there, leaving the model a summary (internal/sandbox's
+// SendsWhole).
 type firstRequest struct {
 	// traits is what the relaunch reads of the harness that wrote the
 	// session, the only one that continues it ([SessionBasis.Traits]).
 	traits sandbox.SessionTraits
-	// window is what the session's harness may hold the run to: the least
-	// standard window of the chain's members that compact by their window
+	// window is the least window the engine pins a run of the chain to
 	// ([SessionBasis.Window]).
 	window sandbox.ExecutorWindow
 	// count is what the session's harness counts it at, nil where nothing
@@ -266,7 +265,7 @@ func (r *Runner) judged(ctx context.Context, f firstRequest, path, brief string,
 	if f.count != nil {
 		mark, reported = f.count.Mark, f.count.Window
 	}
-	window := int64(f.window.Standard)
+	window := int64(f.window.Tokens)
 	if reported > 0 && reported < window {
 		window = reported
 	}
@@ -277,7 +276,7 @@ func (r *Runner) judged(ctx context.Context, f firstRequest, path, brief string,
 	}
 	log.InfoContext(ctx, "executor_session_may_compact", "agent_id", r.cfg.Turn.AgentID,
 		"turn_id", r.cfg.Turn.RunID, "path", path, "bound", bound, "mark", string(mark),
-		"reported_window", reported, "standard_window", f.window.Standard, "known", f.window.Known,
+		"reported_window", reported, "pinned_window", f.window.Tokens, "known", f.window.Known,
 		"brief_tokens", f.window.Charge.Tokens(int64(len(brief))), "point", f.window.Point(window),
 		"outcome", outcome)
 	return true

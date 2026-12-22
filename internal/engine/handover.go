@@ -10,7 +10,6 @@ import (
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/objstore"
-	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // A RUN THAT DOES NOT CONTINUE ITS SESSION IS HANDED THAT SESSION'S NEWEST
@@ -22,29 +21,21 @@ import (
 // executorkeep.SummaryMaxBytes, which no brief has room for, so the probe
 // hands its END within [handOverBytes].
 
-// handOverFallbackWindow is the window a hand-over is held to where no member
-// of the seat's chain states one (OpenCode, Qwen Code and the rest compact by
-// a window this build does not read): 200,000, the least of the windows the
-// runners that state one assume of a model they do not know (Claude Code's
-// claudeFallbackWindow; Codex's is 272,000).
-const handOverFallbackWindow = 200_000
+// handOverWindow is the window a hand-over is held to, on every harness and
+// model alike, since only the harness knows what its model holds: 200,000
+// tokens, what OpenCode 2.3.2 and Claude Code 2.1.322 assume of a model they do
+// not recognise.
+const handOverWindow = 200_000
 
-// handOverBytes is the most of a summary a brief hands: HALF of what the
-// chain's least window leaves below its compaction point beside
-// turn_engine.executor_min_budget_tokens (floor), at the four bytes a token the
-// launch floor reads a brief at (harness.EstimateTokens). Half, because the
-// rest of the brief and the run's own work before its first compaction share
-// the other half: handed more, the run would compact the summary away before it
-// worked as far as the summary tells. Never past what is kept, and 0 where the
-// floor leaves no room.
-func handOverBytes(w sandbox.ExecutorWindow, floor int) int {
-	window := int64(w.Standard)
-	if window <= 0 {
-		window = handOverFallbackWindow
-	}
-	room := (w.Point(window) - int64(floor)) / 2
-	return int(min(max(room, 0)*4, executorkeep.SummaryMaxBytes))
-}
+// handOverBytes is the most of a summary a brief hands: HALF of what
+// [handOverWindow] leaves beside turn_engine.executor_min_budget_tokens
+// (floor), at the four bytes a token the launch floor reads a brief at
+// (harness.EstimateTokens). Half, because the rest of the brief and the run's
+// own work before its first compaction share the other half: handed more, the
+// run would compact the summary away before it worked as far as the summary
+// tells. 0 where the floor leaves no room; short of executorkeep.SummaryMaxBytes
+// whatever the floor.
+func handOverBytes(floor int) int { return max(handOverWindow-floor, 0) / 2 * 4 }
 
 // handOver is basis with the summary of the session its verdict names, as its
 // run is handed it ([handedSummary]), read through the launcher's estate router
@@ -72,10 +63,9 @@ type summarySource interface {
 // handedSummary is basis with the summary of the session its verdict names
 // ([runner.SessionBasis.Summary]): own, the run's turn's record's, where the
 // verdict loses that turn's own session, else the lost turn's row's, read from
-// src; its end within [handOverBytes] of basis's window beside floor, and newer
-// than what the run continues as [newerThanContinued] reads it against the
-// capture the lost turn's row names. One kept and not read is SummaryUnread,
-// with why.
+// src; its end within [handOverBytes] beside floor, and newer than what the run
+// continues as [newerThanContinued] reads it against the capture the lost
+// turn's row names. One kept and not read is SummaryUnread, with why.
 func handedSummary(ctx context.Context, src summarySource, basis runner.SessionBasis,
 	own *executorkeep.Summary, runTurn string, floor int) (runner.SessionBasis, error) {
 
@@ -95,11 +85,11 @@ func handedSummary(ctx context.Context, src summarySource, basis runner.SessionB
 	if summary == nil {
 		return basis, nil
 	}
-	bound := handOverBytes(basis.Window, floor)
+	bound := handOverBytes(floor)
 	if bound <= 0 {
 		basis.SummaryUnread = true
-		return basis, fmt.Errorf("the seat's least window (%d tokens) leaves no room beside "+
-			"turn_engine.executor_min_budget_tokens (%d)", basis.Window.Standard, floor)
+		return basis, fmt.Errorf("the %d tokens a brief is held to beside a summary leave no room beside "+
+			"turn_engine.executor_min_budget_tokens (%d)", handOverWindow, floor)
 	}
 	text, err := src.readSummary(ctx, turn, *summary)
 	if err != nil {

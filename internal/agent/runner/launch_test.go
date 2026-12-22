@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // playLauncher is the engine's launch seam with no box behind it: it records
@@ -71,18 +72,52 @@ func (l *playLauncher) LaunchExecutor(_ context.Context, req runner.AgentRunRequ
 	return runner.Launched{LaunchID: fmt.Sprintf("job-%d", n)}, nil
 }
 
+// boxPoint is where the harness in every relaunch's box says it compacts a
+// continued session: 167,000 tokens, 40,000 bytes handed over beside the brief,
+// two bytes a token, as Claude Code's does on a 200,000-token model.
+var boxPoint = sandbox.BoxPoint{Tokens: 167_000, BoxBytes: 40_000, Charge: 2}
+
+// telling is one telling of a continued session as its launch hands it: its
+// brief for the box the session was last worked in, the one for any other, what
+// it told, and whether the launch says it handed the summarized one.
+type telling struct {
+	brief, replaced string
+	told            sandbox.BriefTold
+	summarized      bool
+}
+
+// keptHanded is the telling its launch hands of the kept session s at
+// [boxPoint]: the summarized one where s carries it and the point does not
+// prove the held one whole, as the sandbox's launch judges the two in its box.
+func keptHanded(s *runner.SessionContinuation) telling {
+	if x := s.Summarized; x != nil && !boxPoint.SendsWhole(s.Count, s.CountProvider, s.CountProvider, s.Replaced) {
+		return telling{brief: x.Brief, replaced: x.Replaced, told: x.Told, summarized: true}
+	}
+	return telling{brief: s.Brief, replaced: s.Replaced, told: s.Told}
+}
+
+// inPlaceHanded is [keptHanded] of the copy c continues in its job's own box.
+func inPlaceHanded(c *runner.Continuation) telling {
+	if c.Summarized != "" && !boxPoint.SendsWhole(c.Count, c.CountProvider, c.CountProvider, c.Brief) {
+		return telling{brief: c.Summarized, told: c.SummarizedTold, summarized: true}
+	}
+	return telling{brief: c.Brief, told: c.Told}
+}
+
 // decidedAsAsked decides as a launch whose box takes up what it was asked to
 // continue: the conversation's last-turn session where handed one, in a new
 // box; else the turn's kept session, in a new box as a relaunch after a
 // collection gets; else the job before's own session in its box; else none.
+// Which telling it hands is its box's to judge ([keptHanded], [inPlaceHanded]).
 func decidedAsAsked(req runner.AgentRunRequest) runner.SessionDecision {
 	switch {
 	case req.Session != nil && req.Session.Basis.ContinuesBase():
 		return runner.SessionDecision{Continues: true, Kept: true, NewBox: true, Base: true}
 	case req.Session != nil:
-		return runner.SessionDecision{Continues: true, Kept: true, NewBox: true}
+		return runner.SessionDecision{Continues: true, Kept: true, NewBox: true,
+			Summarized: keptHanded(req.Session).summarized}
 	case req.Continue != nil && req.Continue.SessionID != "":
-		return runner.SessionDecision{Continues: true}
+		return runner.SessionDecision{Continues: true, Summarized: inPlaceHanded(req.Continue).summarized}
 	}
 	return runner.SessionDecision{}
 }

@@ -1,0 +1,4 @@
+# Build output: `make dashboard` writes everything here, this file too, and
+# only this file is tracked, so the directory is there before any build.
+*
+!.gitignore

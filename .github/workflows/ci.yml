@@ -194,7 +194,7 @@ jobs:
       #
       # The cost: a new Node can turn CI red with no commit behind it. The fix
       # is `lts/*`, here and in dependabot-dashboard.yml's `build` job together,
-      # since that job rebuilds the bundle `dashboard gates` diffs.
+      # since that job rebuilds the tree `dashboard gates` diffs.
       #
       # Here it runs the Playwright tree recipe's own suite (`make
       # playwright-tree-test`), against a stand-in registry on 127.0.0.1 with
@@ -234,7 +234,8 @@ jobs:
   # THE DCO GATE, the one job whose subject is git history rather than the tree:
   # a missing trailer is repaired by rewriting the commit, which costs least
   # before anyone has reviewed it. `make signoff-check` runs the same script
-  # locally.
+  # locally. Beside it, the ADR number gate, which also judges what a pull
+  # request adds rather than the tree.
   #
   # Nothing checked this until it existed, and 61 of the 361 non-merge commits
   # behind it carry no trailer, which is what a convention held by memory alone
@@ -251,7 +252,8 @@ jobs:
     runs-on: *linux
     timeout-minutes: 5 # slowest green 2.0
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Not shallow: a single-commit fetch has neither the base nor the
           # branch's history, so there would be no range to walk.
@@ -269,15 +271,29 @@ jobs:
       # failing certifies nothing, and one that starts failing wedges every pull
       # request.
       - run: scripts/check-signoff_test.sh
+      # A record the pull request adds under adr/ takes its number
+      # (adr/README.md), so two open at once never take one: the other half of
+      # what a pull request adds that only its history shows. Run even when the
+      # sign-off steps fail, so a pull request sees both answers at once; never
+      # after a failed checkout, which has nothing to judge.
+      - name: every decision record added is numbered by its pull request
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: scripts/check-adr-numbers.sh "$BASE_SHA" "$HEAD_SHA" "$PR_NUMBER"
+      - if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: scripts/check-adr-numbers_test.sh
+      # The release commit's own suite (`make release-commit-test`), for the
+      # same reason: git history no Go test reaches, failing silently.
+      - name: the release commit's own suite
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: scripts/release-commit_test.sh
 
   # THE DASHBOARD'S GATES: `dashboard-lint` (prettier), `dashboard-check` (the
   # rebuild-and-diff below) and `dashboard-test` (typecheck, Vitest and the
   # layout suites in a headless browser).
-  #
-  # `dashboard-check` is the load-bearing one. The bundle is committed, since
-  # `go build` and `go install …@latest` must work with no node and an embed
-  # cannot run a bundler, so a bundle that drifted from its source would
-  # compile, serve and pass every Go test while running code nobody wrote.
   #
   # Three jobs: this one runs all but the unit suite, `dashboard unit I/N` runs
   # a shard of it each, and `dashboard`, the check `main`'s ruleset requires,
@@ -394,24 +410,101 @@ jobs:
           npx --no playwright install --only-shell chromium
       - run: npm run test:layout
         working-directory: dashboard
-      # The same predicate as `make dashboard-check`, whose comment carries the
-      # reasoning; change the two together. `git ls-files --others` catches a
-      # new content-hashed chunk the commit left out, which `git diff` cannot
-      # see, with no `--exclude-standard`, since the embed (`all:dashboard`)
-      # ships ignored files too.
-      - name: the committed bundle is what this source builds
+      # The same predicates as `make dashboard-check`, whose comment carries the
+      # reasoning; change the two together.
+      - name: no commit carries the dashboard's build
         run: |
-          npm --prefix dashboard run build
-          untracked="$(git ls-files --others -- static/dashboard static/artifacts static/protocol)"
-          if ! git diff --exit-code -- static/dashboard static/artifacts static/protocol || [ -n "$untracked" ]; then
-            echo "::error::static/dashboard, static/artifacts or static/protocol is not what dashboard/ builds."
-            echo "What a rebuild changed or wrote that the commit does not carry:"
-            git status --porcelain --untracked-files=all --ignored=matching \
-              -- static/dashboard static/artifacts static/protocol | grep -v '^. ' || true
+          committed="$(git ls-files -- static/dashboard static/protocol ':(exclude)*/.gitignore')"
+          if [ -n "$committed" ]; then
+            echo "::error::the dashboard's build is committed, and no commit on main carries it."
+            echo "$committed" | head -5
             echo "Run:"
-            echo "  make dashboard && git add -A -- static/dashboard static/artifacts static/protocol"
+            echo "  git rm -rq --cached -- static/dashboard static/protocol && git add -- static/dashboard/.gitignore static/protocol/.gitignore"
             exit 1
           fi
+      - name: the committed artifact tree is what this source builds
+        run: |
+          npm --prefix dashboard run build
+          untracked="$(git ls-files --others -- static/artifacts)"
+          if ! git diff --exit-code -- static/artifacts static/dashboard static/protocol || [ -n "$untracked" ]; then
+            echo "::error::static/artifacts or a build tree's .gitignore is not what dashboard/ builds."
+            echo "What a rebuild changed or wrote that the commit does not carry:"
+            git status --porcelain --untracked-files=all --ignored=matching \
+              -- static/artifacts static/dashboard/.gitignore static/protocol/.gitignore | grep -v '^. ' || true
+            echo "Run:"
+            echo "  make dashboard && git add -A -- static/artifacts static/dashboard static/protocol"
+            exit 1
+          fi
+
+  # THE DASHBOARD BUILD THE SUITE READS, made once and handed to every test
+  # leg: internal/api serves and crawls the real shell, and internal/e2e
+  # replays frames through the protocol module. Its own job rather than a step
+  # of the gates above, which install a browser and run the layout suites
+  # first; this is npm ci and the build alone, so the legs wait on little. A
+  # leg downloads it over its checkout, newer than every source, so the
+  # Makefile's UI_BUILT finds it current and runs no npm.
+  dashboard-build:
+    name: dashboard build
+    runs-on: *linux
+    timeout-minutes: 5 # slowest green 0.6
+    # `actions: read` lists main's runs and downloads their artifacts.
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *setup-node
+      - *npm-locate
+      - *npm-restore
+      - *npm-ci
+      - run: npm run build
+        working-directory: dashboard
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dashboard-build
+          # Both trees under static/, so the artifact's root is static/ and a
+          # leg downloads it there. Hidden files too: the embed is `all:`. Kept
+          # and overwritten as `test-plan` is, for a leg re-run alone.
+          path: |
+            static/dashboard
+            static/protocol
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+      # WHAT THE CHANGE ADDS to the tree every binary carries. Its budget is a cap
+      # with months of room (internal/api, treeBudget), so nothing else says a
+      # change grew it. Against main's newest run that published its size, found
+      # as `test plan` finds main's timings. It reports and NEVER FAILS THE JOB,
+      # which every race and e2e leg needs: hence both steps' continue-on-error.
+      - name: say how far the dashboard's size moved from main's
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          size="$(find static/dashboard -type f -printf '%s\n' | awk '{ s += $1 } END { print s + 0 }')"
+          mkdir -p "$RUNNER_TEMP/size"
+          echo "$size" > "$RUNNER_TEMP/size/bytes"
+          main=""
+          for run in $(gh run list -R "$REPO" --workflow ci.yml --branch main --event push --limit 20 --json databaseId --jq '.[].databaseId'); do
+            if gh run download "$run" -R "$REPO" -n dashboard-size -D "$RUNNER_TEMP/main-size" 2> /dev/null; then
+              main="$(head -c 20 "$RUNNER_TEMP/main-size/bytes")"
+              break
+            fi
+          done
+          awk -v size="$size" -v main="$main" 'BEGIN {
+            printf "static/dashboard is %.1f KiB", size / 1024
+            if (main ~ /^[0-9]+$/) printf ", %+.1f KiB on main", (size - main) / 1024
+            print "."
+          }' | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        with:
+          name: dashboard-size
+          path: ${{ runner.temp }}/size
+          if-no-files-found: error
+          overwrite: true
 
   # ONE SHARD OF THE UNIT SUITE per leg, by Vitest's own deal (`--shard=I/N`):
   # an equal count of files each, every file in one shard, and a shard with none
@@ -595,7 +688,7 @@ jobs:
   # has, and each shard hands on its timings, which a cancelled leg never does.
   race-shards:
     name: test (race) ${{ matrix.shard }}/${{ matrix.of }}
-    needs: plan
+    needs: [plan, dashboard-build]
     runs-on: *linux
     timeout-minutes: 90 # TEST_TIMEOUT 45 + slowest green 43.7
     env:
@@ -607,6 +700,12 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.race) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &dashboard-download
+        name: the dashboard build this run made
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dashboard-build
+          path: static
       - *setup-go
       - *go-caches
       - *gomod-restore
@@ -753,7 +852,7 @@ jobs:
       # Node runs part of the suite, so `make test` refuses to start without it:
       # the executor's plugin and driver probes, the box helper's cases, which
       # install the Playwright tree with each Node's own npm, and internal/e2e's
-      # replay through the committed protocol module.
+      # replay through the protocol module this run built.
       - *setup-node
       # CHROMIUM'S OWN SANDBOX needs unprivileged user namespaces, which
       # AppArmor restricts on GitHub's Ubuntu runners. Lifted for the job, the
@@ -840,7 +939,7 @@ jobs:
   # fetches the same builds.
   e2e-shards:
     name: end-to-end gates ${{ matrix.shard }}/${{ matrix.of }}
-    needs: plan
+    needs: [plan, dashboard-build]
     runs-on: *linux
     timeout-minutes: 65 # TEST_TIMEOUT 45 + slowest green 17.9
     env:
@@ -852,6 +951,7 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.e2e) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *dashboard-download
       - *setup-go
       - *go-caches
       - *gomod-restore
@@ -980,13 +1080,17 @@ jobs:
   # THE SUITE'S BUILD CACHE: every test package of both halves compiled as the
   # test targets compile them (`make test-prebuild`), the one entry every shard
   # restores. Main only, beside the shards: it serves the runs after this one.
+  # Over the dashboard build the shards download: package static embeds it, so
+  # compiled without it every package importing static would miss in a shard.
   suitebuild:
     name: suite build cache
+    needs: dashboard-build
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: *linux
     timeout-minutes: 25 # slowest green 10.8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *dashboard-download
       - *setup-go
       - *go-caches
       - *gomod-restore

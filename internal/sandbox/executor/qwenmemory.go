@@ -59,6 +59,36 @@ const qwenKeyMax = 255
 // ([Paths.QwenMemoryDir]).
 const qwenMemoryDir = ".qwen-memory"
 
+// qwenUserMeta is the user-level dream's gate, under the box's home: 0.28.4
+// writes it after any user note is written (measured,
+// testdata/qwen/0.28.4/memory/measured.txt) and gates the dream over the user
+// notes on its dirtyMutations and lastDreamAt (read, its bundle). Each
+// project's gate is its projects/<key>/meta.json, which extraction writes and
+// the dream stamps (testdata/qwen/<release>/dream/measured.json), 24 hours after
+// lastDreamAt beside five sessions since in the box's own chats, which only a
+// kept box holds, or on 0.30.9 notes that need compacting, its capacity dream
+// (read, each bundle's scheduleDream).
+const qwenUserMeta = qwenMemoryDir + "/user-memory-meta.json"
+
+// qwenSkillsDir is where Qwen 0.28.4's and 0.30.9's skill review writes the
+// skills it makes, each `auto-skill-<name>/SKILL.md`: the project skills
+// directory of the directory it started in, the box's workspace, which it
+// lists at the project level beside the home's own (measured,
+// testdata/qwen/<release>/dream).
+const qwenSkillsDir = sandbox.WorkspaceSubdir + "/.qwen/skills"
+
+// qwenListedName is the name Qwen 0.28.4 lists a skill under: its SKILL.md
+// frontmatter's `name:`, which it requires (read, its bundle's
+// parseSkillContent), the directory's name standing in where there is none.
+func qwenListedName(content, dir string) string { return frontmatterSkillName(content, dir) }
+
+// qwenReserved reports whether name is the run's namespace's, which Qwen lists
+// the run's own skills under ([qwenSkillName]) from a directory of its user
+// level. 0.28.4 lists one skill of a name, a project skill's first (read: its
+// bundle's collectCachedSkills, levels project, user, extension, bundled), so
+// a seat's of that name would hide the run's ([memoryStore.Reserved]).
+func qwenReserved(name string) bool { return strings.HasPrefix(name, sandbox.SkillNamespace+"-") }
+
 // qwenMemoryFits reports whether a box whose workspace is realpath runs
 // with Qwen's memory on, whatever its release ([qwenKeyMax]): one unit for
 // each UTF-16 unit, whatever its class, so no unmeasured character turns a
@@ -164,8 +194,9 @@ func qwenSanitized(realpath string) (string, bool) {
 	return key.String(), true
 }
 
-// qwenProjects is the Dir of Qwen's keyed project scope, its stated one.
-const qwenProjects = "projects"
+// qwenProjects is the Dir of Qwen's keyed project scope, its stated one, under
+// the box's home.
+const qwenProjects = qwenMemoryDir + "/projects"
 
 // qwenStatedProjects is where the box's Qwen kept its project notes in the
 // run of the box's last launch ([memoryStore.Stated]): the directory under
@@ -199,7 +230,7 @@ func qwenStatedProjects(ctx context.Context, box sandbox.Sandbox, paths Paths, r
 	q := shellword.Quote
 	res, err := box.Exec(ctx, `w=$(cd -P -- `+q(path.Join(paths.Home, sandbox.WorkspaceSubdir))+
 		` 2>/dev/null && pwd -P) && printf 'W%s\0' "$w"
-cd -P -- `+q(path.Join(paths.QwenMemoryDir(), qwenProjects))+` 2>/dev/null || exit 0
+cd -P -- `+q(path.Join(paths.Home, qwenProjects))+` 2>/dev/null || exit 0
 for d in * .[!.]* ..?*; do [ -d "$d" ] && [ ! -L "$d" ] && printf 'D%s\0' "$d"; done; exit 0`,
 		sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
@@ -236,7 +267,7 @@ for d in * .[!.]* ..?*; do [ -d "$d" ] && [ ! -L "$d" ] && printf 'D%s\0' "$d"; 
 	}
 	switch {
 	case len(made) == 1:
-		return path.Join(paths.QwenMemoryDir(), qwenProjects, made[0]), statedSaid, nil
+		return path.Join(paths.Home, qwenProjects, made[0]), statedSaid, nil
 	case ruled:
 		return "", statedSilent, nil
 	}

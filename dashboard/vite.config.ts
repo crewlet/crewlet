@@ -1,18 +1,18 @@
 // How the dashboard becomes bytes the engine binary embeds.
 //
 // `outDir` is ../static/dashboard, the tree package `static` embeds with
-// `//go:embed all:dashboard`, and the build output is COMMITTED. That is not
-// laziness about a .gitignore: `go build ./...` and `go install ...@latest`
-// must work on a clean checkout with no Node on the machine, and an embed
-// directive cannot run a bundler. CI rebuilds and diffs the tree
-// (.github/workflows/ci.yml, the `dashboard` job) so a committed bundle that
-// does not match this source is a red build rather than a silent lie, the
-// same idiom `go mod tidy -diff` and the generated `schema/` already use.
+// `//go:embed all:dashboard`. No commit on main carries the output (ignored.ts):
+// whatever builds an engine that serves the dashboard builds this first (the
+// Makefile's targets, CI, the images), and a release's tag names a commit that
+// does carry it, so `go install …@latest` serves it with no Node on the machine
+// (scripts/release-commit.sh). An engine built without it serves a page saying
+// how to get one.
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ignoredOutput } from "./ignored.ts";
 import { withPackageNotices } from "./notices.ts";
 
 // The notices for everything the built dashboard redistributes, served beside it
@@ -21,11 +21,11 @@ import { withPackageNotices } from "./notices.ts";
 //
 // Two halves, one file. Vite's own `build.license` writes every npm package the
 // bundle contains, each with its license text, sorted by package, so the output
-// is as reproducible as the bundle the CI diff checks. It only sees what a
-// MODULE GRAPH reaches, so `sourceNotices` appends what travels as files: the
-// faces, and the Lucide drawings behind every glyph, both
-// redistributed by a package under a license of their own that the package's
-// own MIT text does not cover.
+// is as reproducible as the bundle a release rebuilds and compares. It only sees
+// what a MODULE GRAPH reaches, so `sourceNotices` appends what travels as files:
+// the faces, and the Lucide drawings behind every glyph, both redistributed by a
+// package under a license of their own that the package's own MIT text does not
+// cover.
 //
 // A `.txt` name rather than Vite's default `.vite/license.md`: the engine serves
 // this tree, and a notice under a dot directory with a Markdown type is one
@@ -285,8 +285,8 @@ function real(path: string): string {
  * under the path the constants above spell. Compared as spelled, no kit sheet
  * matched there: each component's sheet went into the chunk that imported
  * it, which is the cascade this plugin exists to prevent, and `npm run build`
- * wrote 125 files other than the ones a plain install writes, so the
- * committed bundle could not be rebuilt from a worktree at all.
+ * wrote 125 files other than the ones a plain install writes, so a worktree
+ * could not rebuild what CI builds at all.
  */
 export function isComponentSheet(file: string, ui: string, icons: string): boolean {
   if (!file.endsWith(".css")) return false;
@@ -349,6 +349,7 @@ function designSystemSheet(): Plugin {
 export default defineConfig({
   plugins: [
     react(),
+    ignoredOutput(),
     designSystemSheet(),
     fontLicence(),
     brandAssets(),
@@ -367,9 +368,10 @@ export default defineConfig({
   build: {
     outDir: fileURLToPath(new URL("../static/dashboard", import.meta.url)),
     emptyOutDir: true,
-    // The tree is committed and diffed by CI, so the build has to be
-    // reproducible. Content hashes already are; what is not is a sourcemap
-    // carrying absolute paths from the machine that built it.
+    // A release rebuilds its tag's tree and compares the bytes
+    // (scripts/check-release-build.sh), so the build has to be reproducible.
+    // Content hashes already are; what is not is a sourcemap carrying absolute
+    // paths from the machine that built it.
     sourcemap: false,
     target: "es2022",
     assetsDir: "assets",
@@ -409,10 +411,8 @@ export default defineConfig({
             ? "fonts/[name][extname]"
             : "assets/[name]-[hash][extname]",
         // One vendor chunk, so a change to our own code does not invalidate
-        // React in every reader's cache, and so the committed diff of an
-        // ordinary UI change stays readable. (Vite 8 bundles with Rolldown,
-        // whose chunking knob is `codeSplitting`, not Rollup's
-        // `manualChunks`.)
+        // React in every reader's cache. (Vite 8 bundles with Rolldown, whose
+        // chunking knob is `codeSplitting`, not Rollup's `manualChunks`.)
         codeSplitting: {
           groups: [
             { name: "react", test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ },

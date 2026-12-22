@@ -106,6 +106,10 @@ session whose resume its harness refuses (`resume_refused`, ADR-0073) takes the
 same one relaunch in a fresh session, under the same guard, and holds nothing:
 a fresh session cannot meet it again.
 
+**Amended by ADR-2950.** A run that ends out of context in a session it
+continued, before any work, takes that one relaunch too, so a conversation whose
+brief alone does not fit is held after one wake rather than two.
+
 **A held conversation is told, and is never released by a timer.** Each hold is
 a platform notice of the engine's cause (ADR-0116, class `conversation.held`,
 with its `cause`: `context_exhausted`, `out_of_memory` or `request_refused`),

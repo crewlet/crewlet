@@ -116,7 +116,20 @@ A binary from `go install` carries no note helper, the small program a seat's
 executor writes into its box, so every executor launch is refused until it finds
 one: put the `notehelper-*` files from the release archive of the same
 version beside it, or in a directory `CREWLET_NOTE_HELPER_DIR` names (while that
-is set, the engine looks nowhere else).
+is set, the engine looks nowhere else). It takes only that release's helpers, so
+a binary installed at a commit (`@main`, `@<sha>`) launches no executor: build
+from source or run the image.
+
+The dashboard is part of the binary, but not of every build:
+
+| Build | Serves the dashboard |
+|---|---|
+| `go install …@latest` or `@vX.Y.Z`, a release archive, the image of a release or of `main` | yes |
+| `make crewlet` in a checkout | yes; it builds the dashboard first, with Node.js and npm |
+| `go install …@main` or `@<sha>`, `go build` in a checkout | no, unless `make dashboard` ran in that checkout |
+
+A binary without it serves, at the dashboard's address, a page saying how to get
+one that has it. Its API and everything else work the same.
 
 Or take a signed release binary: every tag publishes archives for linux and
 macOS on amd64 and arm64, plus a `checksums.txt` with a keyless
@@ -208,7 +221,9 @@ make crewlet
 ```
 
 It builds `./crewlet` and, beside it, the note helper an executor writes into its
-box (a bare `go build ./cmd/crewlet` builds no helper). That is the whole setup; see [CONTRIBUTING.md](https://github.com/crewlet/crewlet/blob/main/CONTRIBUTING.md) for test and lint commands.
+box, stamping both with the helper's source. A bare `go build ./cmd/crewlet` or
+`go run ./cmd/crewlet` builds no helper and stamps nothing, so its engine
+launches no executor. That is the whole setup; see [CONTRIBUTING.md](https://github.com/crewlet/crewlet/blob/main/CONTRIBUTING.md) for test and lint commands.
 
 ## Infrastructure
 

@@ -37,8 +37,8 @@ func codexWindow(model string) sandbox.ExecutorWindow {
 	if !known {
 		tokens = codexFallbackWindow
 	}
-	return sandbox.ExecutorWindow{Tokens: tokens, Standard: tokens, Known: known,
-		Reserve: tokens / 20, Buffer: tokens / 20, Charge: codexChargeBytes}
+	return sandbox.ExecutorWindow{Tokens: tokens, Known: known, Reserve: tokens / 20, Buffer: tokens / 20,
+		Charge: codexChargeBytes}
 }
 
 // codexCompactLimit is the count a Codex run on model compacts at, pinned in
@@ -50,9 +50,6 @@ func codexCompactLimit(model string) int64 {
 	return w.Point(int64(w.Tokens))
 }
 
-// Window is the window a Codex run of ask's member is pinned to and held to,
-// whatever its sign-in: Codex holds every route to one window.
-func (Codex) Window(ask WindowAsk) sandbox.ExecutorWindow { return codexWindow(ask.Model) }
-
-// PinnedWindow is the window a Codex run on model is pinned to.
-func (Codex) PinnedWindow(model string) int { return codexWindow(model).Tokens }
+// Window is the window a Codex run on model is pinned to and held to, whatever
+// its sign-in: Codex holds every route to one window.
+func (Codex) Window(model string) sandbox.ExecutorWindow { return codexWindow(model) }

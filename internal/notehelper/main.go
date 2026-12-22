@@ -87,11 +87,10 @@
 //
 // A harness whose hooks run a program (Muse Code's, Grok Build's) runs the
 // helper once per firing instead (once.go): it takes the run's notes over the
-// bridge's steer_take, as a hook that calls an MCP tool would, hands the answer
-// over through the adapter, and exits 0 whatever happened, so a firing never
-// stops the harness; a take the harness never got is told again. A run
-// continuing a Codex session runs it first as codex-renew (codexrenew.go;
-// below).
+// bridge's steer_take, hands the answer over through the adapter, and exits 0
+// whatever happened, so a firing never stops the harness; a take the harness
+// never got is told again. A run continuing a Codex session runs it as
+// codex-renew (codexrenew.go; below), then codex-resume (codexresume.go).
 //
 // # Checkouts below the working directory
 //
@@ -118,7 +117,7 @@
 //     frontmatter is a line `---` first, after an optional BOM, to the next
 //     `---` line, and the first of keys present in it holds an entry outside
 //     whole. Each form is its harness's walk of .claude/rules (measured).
-//     `copilot` (1.0.114): s in any case, dot entries skipped, a directory link
+//     `copilot` (1.0.129): s in any case, dot entries skipped, a directory link
 //     never followed; keys read as its line reader reads them, a case-exact
 //     `<key>:` line, indentation trimmed, whose value, split on `,` or read as
 //     `[a, b]`, quotes trimmed, is the entries. `claude` (2.1.310): s in its
@@ -290,8 +289,8 @@
 // Serving a harness, 0 on SIGTERM or SIGINT and once its connection closes; 1
 // when the harness cannot be reached; 2 for a command line or environment it
 // cannot run with; checkout-launch exits 1 where it wrote no instructions,
-// codex-renew where it renewed none, and codex-bridge where the run may not
-// start or it cannot tell, codex-settle where it cannot read the threads,
+// codex-renew where it renewed none, codex-bridge and codex-resume where the run
+// may not start or it cannot tell, codex-settle where it cannot read the threads,
 // codex-hold 3 where the harness's server is gone with the work the run held
 // or cannot be dialled or joined, hold-stdio 1 where it cannot tell the plugin
 // the run ends, codex-materialize where a compressed rollout is left, agy-save
@@ -436,10 +435,15 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	var f flags
 	set := flag.NewFlagSet("notehelper", flag.ContinueOnError)
 	set.SetOutput(stderr)
-	// The source this build was made from, which also keeps the stamp in the
-	// binary for the engine to read (internal/notehelper/helpersource).
+	// The source this build was made from, and the release it was built for,
+	// which also keeps the stamps in the binary for the engine to read
+	// (internal/notehelper/helpersource).
 	set.Usage = func() {
-		_, _ = fmt.Fprintf(stderr, "notehelper, built from %s:\n", helpersource.Digest)
+		_, _ = fmt.Fprintf(stderr, "notehelper, built from %s", helpersource.Digest())
+		if r := helpersource.Release(); r != "" {
+			_, _ = fmt.Fprintf(stderr, " for %s", r)
+		}
+		_, _ = fmt.Fprintln(stderr, ":")
 		set.PrintDefaults()
 	}
 	set.StringVar(&f.adapter, "adapter", "", "the harness to hand notes to: codex-app-server")

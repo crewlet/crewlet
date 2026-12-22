@@ -3,7 +3,9 @@ package executor_test
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -48,15 +50,15 @@ func writtenQwen(t *testing.T, req sandbox.RunRequest) (settings, helper map[str
 // A QWEN RUN'S SETTINGS ARE THE MEASURED SHAPES, AND ITS HOOK AND SKILLS
 // FOLLOW ITS WIRING: the key in the settings and the shell's environment; the
 // bridge as `httpUrl` held to the question hold, its tools always offered;
-// managed memory on, its dream, structured recall and team memory off;
-// co-author trailer, statistics and updates off, the chat file kept; ask and
-// plan tools denied, agent offered; the run's skills named, a hook reporting a
-// load; the note instruction last; the helper told the routes and the bridge,
-// nothing secret. A run wired to nothing has no hook, skills or instruction;
-// one handed no key signs in with the paid login. Mutations, each red: key to
-// OPENAI_API_KEY (or unset for the shell); drop alwaysLoadTools; gitCoAuthor
-// on; drop a denied tool or a memory switch, or deny agent; an unwired
-// instruction or hook; the helper handed the key; keyless as openai.
+// managed memory on, structured recall and team memory off; co-author trailer,
+// statistics and updates off, the chat file kept; ask and plan tools denied,
+// agent offered; the run's skills named, a hook reporting a load; the note
+// instruction last; the helper told the routes and the bridge, nothing secret.
+// A run wired to nothing has no hook, skills or instruction; one handed no key
+// signs in with the paid login. Mutations, each red: key to OPENAI_API_KEY (or
+// unset for the shell); drop alwaysLoadTools; gitCoAuthor on; drop a denied
+// tool or a memory switch, or deny agent; an unwired instruction or hook; the
+// helper handed the key; keyless as openai.
 func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 	t.Parallel()
 	settings, helper, b, p := writtenQwen(t, qwenWired())
@@ -65,8 +67,7 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 		`"apiKey":"key-placeholder"`,
 		`"httpUrl":"http://127.0.0.1:7/mcp/run-token-placeholder"`, `"timeout":300000`, `"alwaysLoadTools":true`,
 		`"gitCoAuthor":{"commit":false,"pr":false}`, `"enableManagedAutoMemory":true`,
-		`"enableManagedAutoDream":false`, `"enableAutoSkill":false`, `"enableStructuredRecall":false`,
-		`"enableTeamMemory":false`, `"usageStatisticsEnabled":false`,
+		`"enableStructuredRecall":false`, `"enableTeamMemory":false`, `"usageStatisticsEnabled":false`,
 		`"enableAutoUpdate":false`,
 		`"chatRecording":true`, `"enableFollowupSuggestions":false`,
 		`"directories":["` + p.QwenSkills() + `"]`, `"matcher":"skill"`, `"timeout":10,"type":"command"`,
@@ -94,7 +95,8 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 	}
 	want := map[string]any{"authType": "openai", "qwenHome": p.QwenDir(), "servers": []any{"crewlet"},
 		"bridge": "crewlet", "mcpWaitMs": float64(60000), "notes": qwenWired().Steer.URL,
-		"skills": qwenWired().SkillLoads.URL, "namespace": "crewlet", "kept": p.QwenRunStart()}
+		"skills": qwenWired().SkillLoads.URL, "namespace": "crewlet", "kept": p.QwenRunStart(),
+		"defaults": p.QwenSystemDefaults(), "memoryChainMs": float64(420000), "memoryAnswerMs": float64(30000)}
 	for key, value := range want {
 		got, _ := json.Marshal(helper[key])
 		if exp, _ := json.Marshal(value); string(got) != string(exp) {
@@ -167,39 +169,56 @@ func TestAQwenRunIsItsHelperUnderTheEndProtocol(t *testing.T) {
 	}
 }
 
-// NO LOWER TIER CAN TURN ON A QWEN SIDE CALL THAT GOES UNCOUNTED. The dream
-// and auto-skill's review are requests neither a session/update nor the usage
-// file is read for; memory's extraction is one the usage file counts. The
-// run's settings are Qwen Code's system tier, which outranks the user's and a
-// checkout's .qwen/settings.json. The fixture records what 0.28.4 sent with
-// each system tier against a checkout turning every switch on: with the
-// memory switches the run writes, memory on or (where its path is too long to
-// key) off, every side request must be one the usage file counted.
+// QWEN CODE'S DREAM AND SKILL REVIEW ARE CREWLET'S DEFAULTS, WHICH EVERY TIER
+// OUTRANKS, AND EVERY REQUEST THEY MAKE IS COUNTED. The run writes them in its
+// defaults file, below the home's and the workspace's settings, never in its
+// system tier, which would outrank a person's own. Each release's fixture,
+// 0.28.4's and 0.30.9's, records it with those defaults: a tier setting a
+// switch off turns its pass off, none leaves it on, and every request of a
+// session not cut off at the turn's end is one the usage file counted.
 //
-// Mutation, red: drop enableAutoSkill or enableManagedAutoDream (the
-// checkout's file then made a skill review, measured), or write memory's
-// switch as anything but the measured tier.
-func TestNoCheckoutTurnsOnAnUncountedQwenRequest(t *testing.T) {
+// Mutations, each red: write either switch in the system tier; leave the
+// defaults file out; write autoSkillConfirm true (the review only stages);
+// read one release's fixture alone.
+func TestQwensDreamAndSkillReviewAreDefaultsEveryTierOutranks(t *testing.T) {
 	t.Parallel()
-	var measured struct {
+	type tier = map[string]any
+	type measuredCases struct {
 		Cases []struct {
-			System    map[string]any `json:"system"`
-			Workspace map[string]any `json:"workspace"`
-			Counted   int            `json:"counted"`
-			Side      map[string]int `json:"side"`
-			UsageFile int            `json:"usage_file"`
+			Name                      string
+			Defaults, Home, Workspace tier
+			BoxDefaults               tier `json:"box_defaults"`
+			Client                    string
+			SessionsBefore            *int `json:"sessions_before"`
+			Sent, Answered            map[string]int
+			UsageFile                 int `json:"usage_file"`
+			Skill                     string
 		} `json:"cases"`
 	}
-	raw, err := os.ReadFile("testdata/qwen/0.28.4/tiers.json")
+	files, err := filepath.Glob(filepath.Join("testdata", "qwen", "*", "dream", "measured.json"))
 	if err != nil {
-		t.Fatalf("read the tiers fixture: %v", err)
+		t.Fatal(err)
 	}
-	if err := json.Unmarshal(raw, &measured); err != nil {
-		t.Fatalf("the tiers fixture does not decode: %v", err)
+	measured := map[string]measuredCases{}
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("read the fixture: %v", err)
+		}
+		var m measuredCases
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatalf("%s does not decode: %v", f, err)
+		}
+		measured[filepath.Base(filepath.Dir(filepath.Dir(f)))] = m
 	}
-	for name, workspace := range map[string]string{"memory on": "/home/user/workspace",
-		"memory off": "/" + strings.Repeat("w", 255)} {
-		req := qwenWired()
+	for _, release := range []string{"0.28.4", "0.30.9"} {
+		if _, ok := measured[release]; !ok {
+			t.Fatalf("no dream was measured on %s: the releases measured are %v", release, slices.Sorted(maps.Keys(measured)))
+		}
+	}
+	const offs = `,"enableStructuredRecall":false,"enableTeamMemory":false}`
+	for workspace, want := range map[string]string{"/home/user/workspace": `{"enableManagedAutoMemory":true` + offs,
+		"/" + strings.Repeat("w", 255): `{"enableManagedAutoMemory":false` + offs} {
 		b := sandbox.NewFakeSandbox("box-1")
 		b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 			if strings.HasSuffix(cmd, "pwd -P") {
@@ -208,36 +227,57 @@ func TestNoCheckoutTurnsOnAnUncountedQwenRequest(t *testing.T) {
 			return sandbox.ExecResult{}, nil
 		}
 		p := executor.PathsFor(b)
-		if _, err := (executor.QwenCode{}).WriteConfig(t.Context(), b, req, executor.Session{}, p); err != nil {
-			t.Fatalf("%s: WriteConfig: %v", name, err)
+		if _, err := (executor.QwenCode{}).WriteConfig(t.Context(), b, qwenWired(), executor.Session{}, p); err != nil {
+			t.Fatalf("WriteConfig: %v", err)
 		}
-		var settings map[string]any
+		var settings struct{ Memory any }
 		if err := json.Unmarshal([]byte(boxFile(t, b, p.QwenSettings())), &settings); err != nil {
-			t.Fatalf("%s: the settings do not decode: %v", name, err)
+			t.Fatalf("the settings do not decode: %v", err)
 		}
-		ours, _ := json.Marshal(settings["memory"])
-		found := false
-		for _, c := range measured.Cases {
-			if c.System == nil || c.Workspace["enableAutoSkill"] != true || c.Workspace["enableManagedAutoMemory"] != true {
+		if ours, _ := json.Marshal(settings.Memory); string(ours) != want {
+			t.Errorf("in %.40s, the run's system tier sets memory %s, want %s alone: a switch there outranks "+
+				"the home's and the workspace's", workspace, ours, want)
+		}
+	}
+	_, _, b, p := writtenQwen(t, qwenWired())
+	var defaults struct{ Memory tier }
+	if err := json.Unmarshal([]byte(boxFile(t, b, p.QwenSystemDefaults())), &defaults); err != nil {
+		t.Fatalf("the defaults file does not decode: %v", err)
+	}
+	ours, _ := json.Marshal(defaults.Memory)
+	off := func(c tier, key string) bool { v, set := c[key]; return set && v == false }
+	for release, m := range measured {
+		cases := 0
+		for _, c := range m.Cases {
+			if theirs, _ := json.Marshal(c.Defaults); string(theirs) != string(ours) {
 				continue
 			}
-			if system, _ := json.Marshal(c.System); string(system) != string(ours) {
+			cases++
+			for key, kind := range map[string]string{"enableAutoSkill": "skill-review", "enableManagedAutoDream": "dream"} {
+				turnedOff := off(c.Home, key) || off(c.Workspace, key) || off(c.BoxDefaults, key)
+				due := kind != "dream" || c.SessionsBefore == nil
+				if ran := c.Sent[kind] > 0; ran && turnedOff || !ran && !turnedOff && due {
+					t.Errorf("%s, %s: with %s, the %s sent %d requests", release, c.Name, ours, kind, c.Sent[kind])
+				}
+			}
+			if c.Client == "close" {
 				continue
 			}
-			found = true
-			side := 0
-			for _, n := range c.Side {
-				side += n
+			sent := 0
+			for _, n := range c.Sent {
+				sent += n
 			}
-			if side > 0 && c.UsageFile != c.Counted+side {
-				t.Errorf("%s: with the memory settings the run writes, %s, a checkout's .qwen/settings.json "+
-					"turning every switch on made side requests %v the usage file did not count (%d of %d)",
-					name, ours, c.Side, c.UsageFile, c.Counted+side)
+			if c.UsageFile != sent {
+				t.Errorf("%s, %s: the usage file counted %d of the %d requests sent", release, c.Name, c.UsageFile, sent)
+			}
+			if c.Sent["skill-review"] > 0 && !strings.HasPrefix(c.Skill, ".qwen/skills/") {
+				t.Errorf("%s, %s: the skill review left its skill at %q, not where Qwen Code lists it", release, c.Name,
+					c.Skill)
 			}
 		}
-		if !found {
-			t.Errorf("%s: the run's memory settings %s are not a system tier the fixture measured against a "+
-				"checkout turning every switch on: measure them and record the case", name, ours)
+		if cases == 0 {
+			t.Errorf("the run's defaults %s are not ones %s's fixture measured: measure them and record the cases",
+				ours, release)
 		}
 	}
 }

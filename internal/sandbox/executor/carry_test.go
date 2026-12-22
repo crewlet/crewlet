@@ -132,8 +132,7 @@ func TestTheWrapperPinsClaudeCodesSessionLayout(t *testing.T) {
 	b := box(t, runner)
 	p := paths(b)
 	script := startAndScript(t, runner, b, sandbox.RunRequest{Brief: "x"})
-	unset := strings.Index(script, "unset CLAUDE_CODE_SIMPLE CLAUDE_CODE_SAFE_MODE CLAUDE_CODE_REMOTE "+
-		"DISABLE_AUTO_COMPACT DISABLE_COMPACT CLAUDE_AUTOCOMPACT_PCT_OVERRIDE CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE; ")
+	unset := strings.Index(script, "unset CLAUDE_CODE_SIMPLE CLAUDE_CODE_SAFE_MODE CLAUDE_CODE_REMOTE; ")
 	pinned := strings.Index(script, "export CLAUDE_CONFIG_DIR=")
 	start := strings.Index(script, "claude -p ")
 	if unset < 0 || pinned < unset || start < pinned {
@@ -1364,7 +1363,7 @@ func TestABoxContinuesOnlyACopyItsOneReleaseWrote(t *testing.T) {
 	}{
 		{executor.NewCodex(), "codex-cli 0.171.0", "codex-cli 0.172.0", "0.171.0", "0.172.0"},
 		{executor.NewQwenCode(), "0.28.4", "0.28.5", "0.28.4", "0.28.5"},
-		{executor.NewCopilot(), "GitHub Copilot CLI 1.0.114.", "GitHub Copilot CLI 1.0.115.", "1.0.114", "1.0.115"},
+		{executor.NewCopilot(), "GitHub Copilot CLI 1.0.129.", "GitHub Copilot CLI 1.0.130.", "1.0.129", "1.0.130"},
 		{executor.NewKimi(), "2.7.2", "2.7.3", "2.7.2", "2.7.3"},
 		{executor.NewMuse(), "Muse Code 1.4.25 (1.4.25-R9361.1)", "Muse Code 1.4.26 (1.4.26-R1.1)", "1.4.25", "1.4.26"},
 		{executor.NewPi(), "1.6.0", "1.7.0", "1.6.0", "1.7.0"},

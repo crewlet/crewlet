@@ -218,7 +218,7 @@ func testTheNextRequestIsNeverCarried(t *testing.T, s sandbox.PendingStore) {
 	const turn = "t-next-own"
 	launch := mustLaunched(t, s, run(turn))
 	claimed := mustClaim(t, s, turn)
-	estimate := sandbox.NextRequest{Tokens: 42_000, OlderTokens: 31_500}
+	estimate := sandbox.NextRequest{Tokens: 42_000}
 	mark := func(read sandbox.NextRequest) {
 		t.Helper()
 		if _, err := s.MarkHarnessEnd(t.Context(), turn, launch, sandbox.EndRead{End: sandbox.HarnessEndOwnRun,
@@ -264,7 +264,7 @@ func testAHarnessEndWritesTheNextRequest(t *testing.T, s sandbox.PendingStore) {
 		!ok {
 		t.Fatalf("the first read's record = %v, %v", ok, err)
 	}
-	for _, estimate := range []sandbox.NextRequest{{Tokens: 42_000, OlderTokens: 31_500}, {Tokens: 43_000}} {
+	for _, estimate := range []sandbox.NextRequest{{Tokens: 42_000}, {Tokens: 43_000}} {
 		read := sandbox.EndRead{End: sandbox.HarnessEndCutOff, Next: estimate}
 		if ok, err := s.MarkHarnessEnd(t.Context(), turn, launch, read); err != nil || !ok {
 			t.Fatalf("a read bringing the estimate %+v beside the end recorded = %v, %v, want it written",

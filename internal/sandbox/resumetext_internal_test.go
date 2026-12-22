@@ -76,7 +76,7 @@ func TestARunWhoseSubAgentWasCutSaysItsReportIsNotItsWholeWork(t *testing.T) {
 		if !strings.HasPrefix(got, "The executor's run succeeded.\n"+words+"\n") {
 			t.Errorf("a %s run's report reads:\n%s", gap, got)
 		}
-		if rec := collectedRecord(PendingRun{}, LaunchRecord{}, Result{SubagentGap: gap}, 0, time.Time{}); rec.SubagentGap != gap {
+		if rec := collectedRecord(PendingRun{}, LaunchRecord{}, Result{SubagentGap: gap}, time.Time{}); rec.SubagentGap != gap {
 			t.Errorf("a %s run's record carries %q", gap, rec.SubagentGap)
 		}
 	}
