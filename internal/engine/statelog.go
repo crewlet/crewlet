@@ -658,7 +658,7 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 	// otherwise apply while its record still says the newer's fields. Inside
 	// the ceiling, so a store that does not answer adds nothing to the time a
 	// boot is given.
-	if err = s.recordReads(provisionCtx, s.putReadsAsking(host.Clustered().Timing())); err != nil {
+	if err = s.recordReads(provisionCtx, s.writeReads(host.Clustered().Timing())); err != nil {
 		s.Stop()
 		return nil, fmt.Errorf("engine: record which fields this node's build reads "+
 			"before it applies a record, %w", err)
@@ -3629,7 +3629,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	// Behind the row, so a store slow to answer never holds the position back,
 	// and whether or not the row landed: a row refused beat after beat leaves
 	// no lost record of these unwritten.
-	if err := s.recordReads(ctx, s.fleet.PutRecordReads); err != nil && ctx.Err() == nil {
+	if err := s.recordReads(ctx, s.repairReads); err != nil && ctx.Err() == nil {
 		log.WarnContext(ctx, "statelog_reads_not_recorded",
 			"node", s.nodeID, "error", err.Error(),
 			"detail", "whether the coordination store still holds which record fields this "+
@@ -3642,24 +3642,20 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	}
 }
 
-// recordReads writes this node's record of which fields its build reads on each
-// log ([coord.RecordReads]), where the store holds none or holds another
-// build's, with put: at boot, and on every heartbeat, so a register lost or
-// remade under a running fleet says it again with no restart.
+// recordReads runs record, which puts this node's record of which fields its
+// build reads on one log ([coord.RecordReads]), for every log: at boot
+// ([stateLog.writeReads]) and on every heartbeat ([stateLog.repairReads]).
 //
-// ONE READ A LOG A BEAT when nothing is wrong. Cheaper signs miss a case: this
-// node's own row still standing says nothing of a record beside it.
-//
-// The logs at once, so a slow store holds the beat for one record's time. One
+// The logs at once, so a slow store holds the caller for one record's time. One
 // failure is returned, the first in the register's order, with how many logs it
 // stands for: a store that does not answer fails every log alike.
-func (s *stateLog) recordReads(ctx context.Context, put putReads) error {
+func (s *stateLog) recordReads(ctx context.Context, record func(context.Context, statelog.Domain) error) error {
 	domains := registeredDomains()
 	failed := make([]error, len(domains))
 	var wg sync.WaitGroup
 	for i, domain := range domains {
 		wg.Go(func() {
-			failed[i] = s.recordReadsOn(ctx, domain, put)
+			failed[i] = record(ctx, domain)
 		})
 	}
 	wg.Wait()
@@ -3681,35 +3677,54 @@ func (s *stateLog) recordReads(ctx context.Context, put putReads) error {
 	return fmt.Errorf("on %d of %d logs, %s first: %w", count, len(domains), of, first)
 }
 
-// recordReadsOn is [stateLog.recordReads] for one log. A store that did not
-// answer the read is not written to; a record that no longer decodes is replaced.
-func (s *stateLog) recordReadsOn(ctx context.Context, domain statelog.Domain, put putReads) error {
-	name, fields := domain.Name(), domain.RecordFields().Names()
-	held, said, err := s.fleet.RecordReadsOf(ctx, name, s.nodeID)
+// writeReads is the boot's record of one log, WRITTEN WITHOUT READING FIRST: a
+// put an earlier process of this node sent and never heard of can commit after
+// a read that found nothing to repair, and leave another build's names standing
+// while this one applies. A write comes after it.
+//
+// Asked again at timing's cadence, until ctx ends, while nobody answers
+// ([bootPut]): the client gives up on a stream with no leader within a second,
+// and a rolling upgrade restarts the broker's members as each node boots. That
+// can be the whole window, so a slow one says so ([jsprovision.WhenSlow]).
+func (s *stateLog) writeReads(timing jsprovision.Timing) func(context.Context, statelog.Domain) error {
+	return func(ctx context.Context, domain statelog.Domain) error {
+		stop := jsprovision.WhenSlow(ctx, func(after time.Duration) {
+			log.WarnContext(ctx, "statelog_reads_record_slow",
+				"node", s.nodeID, "domain", domain.Name(), "waited", after,
+				"detail", "this node is recording which of this log's record fields its "+
+					"build reads, before it applies a record, and the coordination store "+
+					"has not answered; the boot asks again until it does or its bring-up "+
+					"window ends")
+		})
+		defer stop()
+		return timing.Ask(ctx, func(ctx context.Context) error {
+			return bootPut(s.fleet.PutRecordReads(ctx, s.readsOn(domain)))
+		}, nil)
+	}
+}
+
+// repairReads is a heartbeat's record of one log, written where the store holds
+// none or holds another build's, so a register lost or remade under a running
+// fleet says it again with no restart. ONE READ A LOG A BEAT when nothing is
+// wrong: this node's own row still standing says nothing of a record beside it.
+//
+// A store that did not answer the read is not written to; a record that no
+// longer decodes is replaced.
+func (s *stateLog) repairReads(ctx context.Context, domain statelog.Domain) error {
+	reads := s.readsOn(domain)
+	held, said, err := s.fleet.RecordReadsOf(ctx, reads.Log, s.nodeID)
 	if errors.Is(err, coord.ErrUnavailable) {
 		return err
 	}
-	if err == nil && said && held.Says(fields) {
+	if err == nil && said && held.Says(reads.Fields) {
 		return nil
 	}
-	return put(ctx, coord.RecordReads{Log: name, NodeID: s.nodeID, Fields: fields})
+	return s.fleet.PutRecordReads(ctx, reads)
 }
 
-// putReads writes one record of what this node reads on a log
-// ([coord.RecordReadsRegister.PutRecordReads]).
-type putReads func(ctx context.Context, r coord.RecordReads) error
-
-// putReadsAsking is the boot's [putReads]: asked again, at timing's cadence and
-// until ctx ends, while nobody answers. The client gives up on a stream with no
-// leader within a second, and a rolling upgrade restarts the broker's members as
-// each node boots, so a plain put would refuse a boot over an election. The
-// repeat is the same fact, since only this node writes its record.
-func (s *stateLog) putReadsAsking(timing jsprovision.Timing) putReads {
-	return func(ctx context.Context, r coord.RecordReads) error {
-		return timing.Ask(ctx, func(ctx context.Context) error {
-			return bootPut(s.fleet.PutRecordReads(ctx, r))
-		}, nil)
-	}
+// readsOn is what this node's build reads on one log.
+func (s *stateLog) readsOn(domain statelog.Domain) coord.RecordReads {
+	return coord.RecordReads{Log: domain.Name(), NodeID: s.nodeID, Fields: domain.RecordFields().Names()}
 }
 
 // bootPut is a boot's put to the coordination store, whose buckets this node

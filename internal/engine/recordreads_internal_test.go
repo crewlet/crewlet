@@ -9,12 +9,14 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 )
 
@@ -116,7 +118,9 @@ func saysThisBuilds(t *testing.T, e *Engine, when string) {
 // logs before their appliers.
 //
 // Mutation: log the failure and go on, or write the records after the logs are
-// provisioned or the appliers launched, and this is red.
+// provisioned or the appliers launched, and this is red. A refusal is an answer,
+// so it comes back from one ask of each record: read every error as no answer
+// ([bootPut]), and the boot asks the whole window for it and this is red.
 func TestANodeThatCannotSayWhatItReadsDoesNotStart(t *testing.T) {
 	t.Parallel()
 	refused := &refusedReads{}
@@ -133,6 +137,9 @@ func TestANodeThatCannotSayWhatItReadsDoesNotStart(t *testing.T) {
 	if !strings.Contains(err.Error(), "which fields this node's build reads") ||
 		!errors.Is(err, errReadsRefused) {
 		t.Errorf("the start answers %v, want it to say what could not be recorded and why", err)
+	}
+	if asks, logs := refused.asks.Load(), len(registeredDomains()); int(asks) != logs {
+		t.Errorf("the refused records were asked %d times, want once for each of the %d logs", asks, logs)
 	}
 	rows, err := refused.stampedStore.Positions(t.Context())
 	if err != nil || len(rows) != 0 {
@@ -158,11 +165,11 @@ type stampedStore = coord.Fleet
 // A STORE THAT DOES NOT ANSWER STOPS THE BOOT HERE AS IT DOES A STEP LATER: one
 // line naming what the node was doing, the store unavailable, and the cause,
 // from the same call. Whoever watches a node start reads one refusal, whichever
-// of the two reads met the outage.
+// of the two calls met the outage.
 //
 // Mutation: join every log's failure, or drop the engine's name or the store's
 // own error from the refusal, and this is red.
-func TestAnUnreachableStoreStopsTheBootInOneWordingAtEitherRead(t *testing.T) {
+func TestAnUnreachableStoreStopsTheBootInOneWordingAtEitherCall(t *testing.T) {
 	t.Parallel()
 	said := regexp.MustCompile(`^engine: [^\n]+: ` +
 		regexp.QuoteMeta(coord.ErrUnavailable.Error()+": "+errNoAnswer.Error()) + `$`)
@@ -211,7 +218,7 @@ func TestAStoreThatHangsEndsTheBootWithItsWindow(t *testing.T) {
 		t.Fatal("a node whose coordination store never answered started")
 	}
 	if hung.outside.Load() {
-		t.Error("the read of what the node records was given no deadline: it is outside the window")
+		t.Error("the write of what the node reads was given no deadline: it is outside the window")
 	}
 	said := regexp.MustCompile(`^engine: [^\n]*which fields this node's build reads[^\n]+: ` +
 		regexp.QuoteMeta(coord.ErrUnavailable.Error()) + `: [^\n]*` +
@@ -224,14 +231,21 @@ func TestAStoreThatHangsEndsTheBootWithItsWindow(t *testing.T) {
 }
 
 // THE RECORDS SPEND THE WINDOW THE LOGS ARE PROVISIONED IN, and no time beside
-// it: a boot's longest time is what its operator sizes a startup probe by.
+// it: a boot's longest time is what its operator sizes a startup probe by. That
+// window ends here before one ask's own term would, so each write shows it.
 //
-// Mutation: record the fields under a window or a term of the step's own, or
-// write one under no deadline, and this is red.
+// WRITTEN AND NOT READ FIRST: a put an earlier process of this node sent can
+// commit after a read that found nothing to repair.
+//
+// Mutation: record the fields under a term of the step's own, write one under no
+// deadline, or read a record before writing it, and this is red.
 func TestTheRecordsShareTheWindowTheLogsAreProvisionedIn(t *testing.T) {
 	t.Parallel()
 	step := &timedStep{}
-	aRunningNodeOver(t, nativeCleanupCompany, Options{}, func(b *Backends) {
+	soon := sync.OnceValue(func() time.Time { return time.Now().Add(jsprovision.AskTerm(false) - 5*time.Second) })
+	_, err := aNodeBootedUnder(t, func(ctx context.Context) context.Context {
+		return &nearContext{Context: ctx, step: step, at: soon}
+	}, nativeCleanupCompany, Options{}, nil, func(b *Backends) {
 		real, ok := b.Queue.(*jetstream.Queue)
 		if !ok {
 			t.Fatalf("the stream is %T, not the JetStream backend this case needs", b.Queue)
@@ -239,23 +253,38 @@ func TestTheRecordsShareTheWindowTheLogsAreProvisionedIn(t *testing.T) {
 		b.Queue = &timedHost{Queue: real, step: step}
 		b.Fleet = &timedStore{stampedStore: b.Fleet, step: step}
 	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
 	step.mu.Lock()
 	defer step.mu.Unlock()
 	logs := len(registeredDomains())
-	if step.window.IsZero() || len(step.reads) != logs || len(step.writes) != logs {
-		t.Fatalf("before the first log was made, by %v, the boot read %d records and wrote %d, want %d of each",
-			step.window, len(step.reads), len(step.writes), logs)
-	}
-	for _, at := range step.reads {
-		if !at.Equal(step.window) {
-			t.Errorf("a record was read by %v, want the logs' own window, %v", at, step.window)
-		}
+	if step.window.IsZero() || len(step.reads) != 0 || len(step.writes) != logs {
+		t.Fatalf("before the first log was made, by %v, the boot read %d records and wrote %d, want none read "+
+			"and %d written", step.window, len(step.reads), len(step.writes), logs)
 	}
 	for _, at := range step.writes {
-		if at.IsZero() || at.After(step.window) {
-			t.Errorf("a record was written by %v, want it inside the logs' window, %v", at, step.window)
+		if !at.Equal(step.window) {
+			t.Errorf("a record was written by %v, want the logs' own window, %v", at, step.window)
 		}
 	}
+}
+
+// nearContext is a context whose deadline is at until the first log is made, and
+// none after. It never ends by it, so a slow machine fails nothing.
+type nearContext struct {
+	context.Context
+	step *timedStep
+	at   func() time.Time
+}
+
+func (c *nearContext) Deadline() (time.Time, bool) {
+	c.step.mu.Lock()
+	defer c.step.mu.Unlock()
+	if c.step.made {
+		return time.Time{}, false
+	}
+	return c.at(), true
 }
 
 // timedStep is the deadline each read and write of a record was given before
@@ -269,9 +298,10 @@ type timedStep struct {
 }
 
 func (s *timedStep) note(ctx context.Context, to *[]time.Time) {
+	at, _ := ctx.Deadline()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if at, _ := ctx.Deadline(); !s.made {
+	if !s.made {
 		*to = append(*to, at)
 	}
 }
@@ -299,18 +329,59 @@ type timedHost struct {
 }
 
 func (h *timedHost) EnsureDomainStream(ctx context.Context, spec jetstream.DomainStream) error {
+	window, _ := ctx.Deadline()
 	h.step.mu.Lock()
 	if !h.step.made {
 		h.step.made = true
-		h.step.window, _ = ctx.Deadline()
+		h.step.window = window
 	}
 	h.step.mu.Unlock()
 	return h.Queue.EnsureDomainStream(ctx, spec)
 }
 
+// A BOOT THAT WAITS ON THE STORE SAYS SO WHILE IT WAITS, once for each log it is
+// recording: the wait can be the whole window, minutes, and the refusal at its
+// end is otherwise the first anybody hears of it.
+//
+// Not parallel: it reads the process's own log.
+//
+// Mutation: write the records with no [jsprovision.WhenSlow], or one line for
+// the step that names no log, and this is red.
+func TestABootWaitingOnTheRegisterSaysWhichLogItIsRecording(t *testing.T) {
+	logs := captureLogs(t)
+	synctest.Test(t, func(t *testing.T) {
+		s := &stateLog{fleet: unansweringStore{}, nodeID: "data-1"}
+		ctx, cancel := context.WithTimeout(t.Context(), jsprovision.SequenceBudget(false))
+		defer cancel()
+		err := s.recordReads(ctx, s.writeReads(jsprovision.Clustered(false).Timing()))
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("a store that never answered = %v, want the window's end", err)
+		}
+	})
+	waited := map[string]int{}
+	for _, line := range logs.records(t) {
+		if line["msg"] == "statelog_reads_record_slow" && line["node"] == "data-1" {
+			waited[fmt.Sprint(line["domain"])]++
+		}
+	}
+	for _, domain := range registeredDomains() {
+		if n := waited[domain.Name()]; n != 1 {
+			t.Errorf("%d lines say the boot is waiting to record what it reads on %s, want one", n, domain.Name())
+		}
+	}
+}
+
+// unansweringStore is a fleet store that never answers a record's write.
+type unansweringStore struct{ stampedStore }
+
+func (unansweringStore) PutRecordReads(ctx context.Context, _ coord.RecordReads) error {
+	<-ctx.Done()
+	return fmt.Errorf("%w: %w", coord.ErrUnavailable, ctx.Err())
+}
+
 // A BOOT WAITS OUT AN ELECTION OF THE REGISTER'S STREAM: a write nobody answers
-// is asked again within the window, as the read before it is, for a rolling
-// upgrade restarts the broker's members as each node boots.
+// is asked again within the window, for a rolling upgrade restarts the broker's
+// members as each node boots.
 //
 // Mutation: write the records at boot with a plain put, or take the client's "no
 // response from stream" for an answer, and this is red.
@@ -351,7 +422,7 @@ func (f *electingRecords) PutRecordReads(ctx context.Context, r coord.RecordRead
 	return f.stampedStore.PutRecordReads(ctx, r)
 }
 
-// hungStore is a fleet store whose read of what a node records waits until the
+// hungStore is a fleet store whose write of what a node reads waits until the
 // caller's context ends, which it brings about.
 type hungStore struct {
 	stampedStore
@@ -359,13 +430,13 @@ type hungStore struct {
 	outside atomic.Bool
 }
 
-func (f *hungStore) RecordReadsOf(ctx context.Context, log, node string) (coord.RecordReads, bool, error) {
+func (f *hungStore) PutRecordReads(ctx context.Context, r coord.RecordReads) error {
 	if _, set := ctx.Deadline(); !set {
 		f.outside.Store(true)
 	}
 	f.expire()
 	<-ctx.Done()
-	return f.stampedStore.RecordReadsOf(ctx, log, node)
+	return f.stampedStore.PutRecordReads(ctx, r)
 }
 
 // expiringContext is a context whose deadline passes when ended closes.
@@ -388,17 +459,17 @@ func (c *expiringContext) Err() error {
 // errNoAnswer is why [silentStore] does not answer.
 var errNoAnswer = errors.New("no responders")
 
-// silentStore is a fleet store that does not answer one step's read.
+// silentStore is a fleet store that does not answer one step's call.
 type silentStore struct {
 	stampedStore
 	step string
 }
 
-func (f *silentStore) RecordReadsOf(ctx context.Context, log, node string) (coord.RecordReads, bool, error) {
+func (f *silentStore) PutRecordReads(ctx context.Context, r coord.RecordReads) error {
 	if f.step == "reads" {
-		return coord.RecordReads{}, false, fmt.Errorf("%w: %w", coord.ErrUnavailable, errNoAnswer)
+		return fmt.Errorf("%w: %w", coord.ErrUnavailable, errNoAnswer)
 	}
-	return f.stampedStore.RecordReadsOf(ctx, log, node)
+	return f.stampedStore.PutRecordReads(ctx, r)
 }
 
 func (f *silentStore) Positions(ctx context.Context) ([]coord.NodePositions, error) {
@@ -409,10 +480,12 @@ func (f *silentStore) Positions(ctx context.Context) ([]coord.NodePositions, err
 }
 
 // refusedReads is a fleet store that refuses to record what a node reads while
-// it is down, and a position row while rows is set, and does everything else.
+// it is down, counting the asks it refused, and a position row while rows is
+// set, and does everything else.
 type refusedReads struct {
 	stampedStore
 	down, rows atomic.Bool
+	asks       atomic.Int32
 }
 
 func (f *refusedReads) PutPositions(ctx context.Context, row coord.NodePositions) error {
@@ -424,6 +497,7 @@ func (f *refusedReads) PutPositions(ctx context.Context, row coord.NodePositions
 
 func (f *refusedReads) PutRecordReads(ctx context.Context, r coord.RecordReads) error {
 	if f.down.Load() {
+		f.asks.Add(1)
 		return errReadsRefused
 	}
 	return f.stampedStore.PutRecordReads(ctx, r)
