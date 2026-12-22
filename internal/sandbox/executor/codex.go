@@ -232,11 +232,8 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// commands, which start without the server's ([codexShellExcluded]).
 	line(`back() { [ -z "$2" ] || printf 'shell_environment_policy.set.%%s="%%s"' "$1" "$(printf '%%s' "$2" | sed 's/[\\"]/\\&/g')"; }`)
 	line(`rl=$(back RUST_LOG "${RUST_LOG-}"); lf=$(back LOG_FORMAT "${LOG_FORMAT-}")`)
-	// WHERE THE RUN HOLDS A KEY, its sign-in is in the server's memory alone
-	// ([codexSignIn]).
-	line(`ak=%s`, q(codexMemoryStore))
-	line(`RUST_LOG="${RUST_LOG:-error},%s,%s" LOG_FORMAT=json codex app-server --listen %s %s ${%s:+-c "$ak"} ${rl:+-c "$rl"} ${lf:+-c "$lf"} ${hk:+-c "$hp" -c "$hs"} < /dev/null > %s 2>&1 &`,
-		codexFrameLog, codexRetryLog, q("unix://"+paths.CodexSocket()), strings.Join(codexPosture(req), " "), codexKeyEnv, serverLog)
+	line(`RUST_LOG="${RUST_LOG:-error},%s,%s" LOG_FORMAT=json codex app-server --listen %s %s ${rl:+-c "$rl"} ${lf:+-c "$lf"} ${hk:+-c "$hp" -c "$hs"} < /dev/null > %s 2>&1 &`,
+		codexFrameLog, codexRetryLog, q("unix://"+paths.CodexSocket()), strings.Join(codexPosture(req), " "), serverLog)
 	line(`apid=$!`)
 	b.WriteString(sinceShell(times.clock))
 	line(`wfrom=$(%s)`, times.clock)
@@ -438,7 +435,10 @@ const codexKeyEnv = "CODEX_API_KEY"
 
 // codexMemoryStore keeps the app-server's sign-in in its own memory: a key it
 // is signed in with is written to no file, and a login the home holds is
-// neither read nor changed (measured on 0.171.0 and 0.179.0).
+// neither read nor changed. The question of where the box compacts sets it too
+// ([codexPointScript]): it would otherwise answer under the configuration that
+// login's organization manages, which a run on the key is not under (measured
+// on 0.171.0 and 0.179.0).
 const codexMemoryStore = `cli_auth_credentials_store="ephemeral"`
 
 // codexSignIn is the part of a run's script that, where its environment holds
