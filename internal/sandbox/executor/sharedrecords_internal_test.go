@@ -7,7 +7,86 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
+
+// siblingBoxes is two boxes of one engine host, each ~/.qwen, ~/.grok and
+// ~/.codex a link to one directory outside both homes where shared.
+func siblingBoxes(t *testing.T, shared bool) [2]sandbox.Sandbox {
+	t.Helper()
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var boxes [2]sandbox.Sandbox
+	theirs := t.TempDir()
+	for i := range boxes {
+		box, err := local.Create(t.Context(), sandbox.Spec{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { box.Close(t.Context()) })
+		boxes[i] = box
+		for _, dir := range []string{".qwen", ".grok", ".codex"} {
+			if shared {
+				put(t, theirs, dir+"/theirs", "")
+				link(t, filepath.Join(theirs, dir), filepath.Join(PathsFor(box).Home, dir))
+			}
+		}
+	}
+	return boxes
+}
+
+// A QWEN RUN IS CHARGED THE USAGE LINES THAT NAME ITS BOX'S HOME: where another
+// box's home leads to the same ~/.qwen, the lines of a Qwen Code that worked in
+// this home are the run's, its own shell's among them, however many another
+// box's stand beside them; another box's are not, and alone they are the run's
+// line missing. One that names neither leaves no total. In a ~/.qwen of the
+// box's own every line is the run's.
+//
+// Mutations, each red: count every line; count another box's as unnamed; pass
+// one that names neither over; hold others' lines to the run's bound; tell the
+// lines of a ~/.qwen in the home apart.
+func TestAQwenRunIsChargedTheUsageLinesThatNameItsHome(t *testing.T) {
+	t.Parallel()
+	for _, shared := range []bool{true, false} {
+		boxes := siblingBoxes(t, shared)
+		paths := PathsFor(boxes[0])
+		line := func(project string) string {
+			return `{"sessionId":"s","project":"` + project + `","models":{"m":{"requests":1,"inputTokens":10,"outputTokens":5,"cachedTokens":0}}}` + "\n"
+		}
+		own, nested := line(paths.Home+"/workspace"), line(paths.Home+"/workspace/repo/sub")
+		others, elsewhere := line(PathsFor(boxes[1]).Home+"/workspace"), line("/tmp")
+		for _, c := range []struct {
+			name, file      string
+			requests, alone int // with the directory shared, and in the home
+			unwritten       bool
+		}{
+			{"its own", own, 1, 1, false},
+			{"one its shell started", own + nested, 2, 2, false},
+			{"another box's beside it", others + own + others, 1, 3, false},
+			{"more of another box's than a run writes", strings.Repeat(others, qwenUsageMaxLines) + own, 1, 0, false},
+			{"another box's alone", others, 0, 1, true},
+			{"one started elsewhere", own + elsewhere, 0, 2, false},
+			{"one that names no directory", own + line(""), 0, 2, false},
+			{"another box's name, longer", own + line(PathsFor(boxes[1]).Home+"2/workspace"), 0, 2, false},
+		} {
+			t.Run(c.name+map[bool]string{true: "/shared", false: "/in the home"}[shared], func(t *testing.T) {
+				put(t, paths.WorkDir(), filepath.Base(paths.QwenUsageBefore()), "0\n")
+				put(t, paths.QwenDir(), "usage_record.jsonl", c.file)
+				total, err := QwenCode{}.usageTotal(t.Context(), boxes[0], paths, &recordSpend{})
+				want, unwritten := c.requests, c.unwritten
+				if !shared {
+					want, unwritten = c.alone, false
+				}
+				if err != nil || total.requests != want || total.unwritten != unwritten || (total.why == "") != (want > 0) {
+					t.Errorf("the total reads %+v (%v), want %d requests, unwritten %v", total, err, want, unwritten)
+				}
+			})
+		}
+	}
+}
 
 // A CODEX RUN READS NO OTHER SESSION'S ROLLOUT: two homes may lead to one
 // ~/.codex, so another run's rollout, or the person's, is written there while
