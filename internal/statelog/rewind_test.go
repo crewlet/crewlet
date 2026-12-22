@@ -71,15 +71,6 @@ func TestALogBelowTheFleetsRowsIsNamedByWhoeverRefusesOverIt(t *testing.T) {
 			if past.Node != tc.node || past.At.Seq != tc.seq || past.Ahead != tc.ahead {
 				t.Errorf("Rewound = %+v, want %s at %d, ahead %v", past, tc.node, tc.seq, tc.ahead)
 			}
-			// A READ REFUSED OVER THIS NODE'S OWN ROWS is this alarm's, and a peer's
-			// rows alone refuse no read, so one refused then is another fault.
-			for _, code := range []statelog.ReadRefusal{statelog.RefuseWrongStream, statelog.RefuseStalled} {
-				kind, named := h.runner.NamedBy(code)
-				if named != (tc.ahead && code == statelog.RefuseWrongStream) ||
-					(named && kind != statelog.KindLogTruncated) {
-					t.Errorf("a %s refusal is named by %q (%v)", code, kind, named)
-				}
-			}
 			fired := statelog.Evaluate(statelog.Reading{Rewound: &past})
 			if len(fired) != 1 || fired[0].Kind != statelog.KindLogTruncated {
 				t.Fatalf("past the grace it raised %+v, want log_truncated alone", fired)
@@ -93,6 +84,46 @@ func TestALogBelowTheFleetsRowsIsNamedByWhoeverRefusesOverIt(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A READ REFUSED OVER ROWS PAST THE LOG'S END IS THIS ALARM'S FROM THE FIRST ONE,
+// though the runner learns of the end only on a later heartbeat, or never, where a
+// member that has not caught up answered the read alone. Another code is another
+// fault, and so is a read refused beside a peer's rows, which refuse none.
+//
+// Mutation: ask the runner, and `read_refusals` stands for a day over it.
+func TestAReadRefusedPastTheLogsEndIsNamedBeforeTheRunnerIsTold(t *testing.T) {
+	t.Parallel()
+	h, _ := clockedThrough(t, 3)
+	health := func(last uint64) statelog.Health {
+		return statelog.Health{Position: h.runner.Committed(), LastSeq: &last}
+	}
+	if _, stands := h.runner.Rewound(time.Now()); stands {
+		t.Fatal("the premise: the runner has been told of the end")
+	}
+	for _, tc := range []struct {
+		name  string
+		last  uint64
+		code  statelog.ReadRefusal
+		named bool
+	}{
+		{"past the end", 2, statelog.RefuseWrongStream, true},
+		{"past the end, refused for something else", 2, statelog.RefuseStalled, false},
+		{"at the end", 3, statelog.RefuseWrongStream, false},
+	} {
+		if kind, named := h.runner.NamedBy(health(tc.last), tc.code); named != tc.named ||
+			(named && kind != statelog.KindLogTruncated) {
+			t.Errorf("%s: a %s refusal is named by %q (%v), want %v", tc.name, tc.code, kind, named, tc.named)
+		}
+	}
+	// WHAT `log_stopped` JUDGES IS ITS OWN, rows past the end or not.
+	h.fetch.rewrite(3, otherHistory)
+	if _, err := h.runner.VerifyCheckpoint(t.Context()); err != nil {
+		t.Fatalf("VerifyCheckpoint: %v", err)
+	}
+	if kind, named := h.runner.NamedBy(health(2), statelog.RefuseWrongStream); kind != statelog.KindLogStopped {
+		t.Errorf("a refusal on a diverged log is named by %q (%v), want %s", kind, named, statelog.KindLogStopped)
 	}
 }
 

@@ -228,23 +228,26 @@ func (r *Runner) Halted(now time.Time) (Halt, bool) {
 }
 
 // NamedBy is the alarm that judges what this log refuses a read with code over,
-// and false where none does. Asked as the read is refused, since what it judges
-// may have ended by the time anybody counts the refusal.
+// and false where none does; h is the health it was refused on. Asked as the read
+// is refused, since what it judges may have ended by the time anybody counts the
+// refusal.
 //
 // WHETHER THAT ALARM IS RAISED OR HOLDS OFF: a log a live peer re-anchored needs
 // nobody, and the reads refused until its snapshot lands need nobody either.
 //
 // BY THE CODE EACH REFUSES WITH, never any refusal of a stopped log: another
 // code is another fault, a stopped loop's `wrong_stream` too.
-func (r *Runner) NamedBy(code ReadRefusal) (Kind, bool) {
+func (r *Runner) NamedBy(h Health, code ReadRefusal) (Kind, bool) {
 	if refuses, judged := r.Judged(); judged {
 		if code != refuses {
 			return "", false
 		}
 		return KindLogStopped, true
 	}
-	// A peer's rows alone past the end refuse this node's writes, never its reads.
-	if rewind, rewound := r.Rewound(r.now()); rewound && rewind.Ahead && code == RefuseWrongStream {
+	// BY THE READ'S OWN HEALTH, never the runner's finding, which a heartbeat
+	// brings seconds after the first read is refused: one counted under no alarm
+	// raises `read_refusals` for a day.
+	if code == RefuseWrongStream && h.AheadOfLog() {
 		return KindLogTruncated, true
 	}
 	return "", false

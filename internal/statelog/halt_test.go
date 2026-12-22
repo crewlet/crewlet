@@ -160,7 +160,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			}
 			for _, code := range []statelog.ReadRefusal{statelog.RefuseStalled, statelog.RefuseWrongStream,
 				statelog.RefuseBelowFloor} {
-				kind, named := h.runner.NamedBy(code)
+				kind, named := h.runner.NamedBy(statelog.Health{}, code)
 				if named != (code == explained) || (named && kind != statelog.KindLogStopped) {
 					t.Errorf("over %s a %s refusal is named by %q (%v)", tc.cause, code, kind, named)
 				}
@@ -189,7 +189,7 @@ func TestAHaltOutlivesTheRunItEnded(t *testing.T) {
 	if halt, stands := h.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopForged {
 		t.Fatalf("Halted = %+v (%v) in a second run that applied nothing, want the first one's", halt, stands)
 	}
-	if kind, named := h.runner.NamedBy(statelog.RefuseStalled); !named {
+	if kind, named := h.runner.NamedBy(statelog.Health{}, statelog.RefuseStalled); !named {
 		t.Errorf("a read refused meanwhile is named by %q (%v)", kind, named)
 	}
 	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
@@ -582,7 +582,7 @@ func noNodeRuns(context.Context, string) (bool, error)    { return false, nil }
 func namedByLogStopped(t *testing.T, h *applyHarness) {
 	t.Helper()
 	for _, code := range []statelog.ReadRefusal{statelog.RefuseWrongStream, statelog.RefuseStalled} {
-		kind, named := h.runner.NamedBy(code)
+		kind, named := h.runner.NamedBy(statelog.Health{}, code)
 		if named != (code == statelog.RefuseWrongStream) || (named && kind != statelog.KindLogStopped) {
 			t.Errorf("a %s refusal is named by %q (%v)", code, kind, named)
 		}
