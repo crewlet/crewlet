@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -37,6 +38,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -51,30 +53,30 @@ import (
 func TestTheFloorIsThePublishedFloorRatherThanTheTicksConclusion(t *testing.T) {
 	t.Parallel()
 	floors := []coord.TrimFloor{
-		{Domain: "tracker", Generation: 3, TrimTo: 4_200, Floor: 4_200},
-		{Domain: "pages", Generation: 3, TrimTo: 0, Floor: 3_000, BlockedBy: "backup_floor"},
-		{Domain: "readmitted", Generation: 3, TrimTo: 700, Floor: 3_000},
-		{Domain: "vectors", Generation: 5, TrimTo: 90, Floor: 90},
+		{Domain: worklet.Domain{}.Name(), Generation: 3, TrimTo: 4_200, Floor: 4_200},
+		{Domain: doclet.Domain{}.Name(), Generation: 3, TrimTo: 0, Floor: 3_000, BlockedBy: "backup_floor"},
+		{Domain: iamdomain.Domain{}.Name(), Generation: 3, TrimTo: 700, Floor: 3_000},
+		{Domain: gitlet.Domain{}.Name(), Generation: 5, TrimTo: 90, Floor: 90},
 	}
 	// ONE READ OF EACH DOMAIN'S KEY, as every reader holds it: a row per
 	// domain, one asked about and found absent, one never asked about.
-	read := publishedFloors{domains: map[string]domainFloor{"other": {}}, at: time.Now()}
+	read := publishedFloors{domains: map[string]domainFloor{executordomain.Domain{}.Name(): {}}, at: time.Now()}
 	for _, f := range floors {
 		read.domains[f.Domain] = domainFloor{row: f, found: true}
 	}
 	for name, tc := range map[string]struct {
-		domain string
+		domain statelog.Domain
 		gen    uint32
 		want   uint64
 		err    bool
 	}{
-		"the trim's own floor":                     {domain: "tracker", gen: 3, want: 4_200},
-		"a blocked trim keeps what it licensed":    {domain: "pages", gen: 3, want: 3_000},
-		"a conclusion the counted minimum dragged": {domain: "readmitted", gen: 3, want: 3_000},
-		"a domain the trim never reached":          {domain: "other", gen: 3, want: 0},
-		"a domain the read never asked about":      {domain: "unasked", gen: 3, err: true},
-		"a floor from a previous generation":       {domain: "tracker", gen: 4, want: 0},
-		"a floor from a generation ahead":          {domain: "vectors", gen: 3, err: true},
+		"the trim's own floor":                     {domain: worklet.Domain{}, gen: 3, want: 4_200},
+		"a blocked trim keeps what it licensed":    {domain: doclet.Domain{}, gen: 3, want: 3_000},
+		"a conclusion the counted minimum dragged": {domain: iamdomain.Domain{}, gen: 3, want: 3_000},
+		"a domain the trim never reached":          {domain: executordomain.Domain{}, gen: 3, want: 0},
+		"a domain the read never asked about":      {domain: search.Domain{}, gen: 3, err: true},
+		"a floor from a previous generation":       {domain: worklet.Domain{}, gen: 4, want: 0},
+		"a floor from a generation ahead":          {domain: gitlet.Domain{}, gen: 3, err: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := read.floor(tc.domain, tc.gen)
@@ -548,7 +550,7 @@ func TestANodeBelowTheLogIsRefusedZeroWhateverThePublishedFloorSays(t *testing.T
 
 	// AND THE PUBLISHED FLOOR CANNOT SEE IT: the one this node's own trim
 	// wrote at boot, before any of this, still clears the checkpoint.
-	floor, err := s.trimFloor(t.Context(), running.domain.Name(), at.Generation)
+	floor, err := s.trimFloor(t.Context(), running.domain, at.Generation)
 	if err != nil {
 		t.Fatalf("read the published floor: %v", err)
 	}
@@ -794,7 +796,7 @@ func TestAWriteFenceReadsTheFloorAtTheGenerationItNames(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("publish a floor: %v", err)
 	}
-	read := s.floorOf(worklet.Domain{}.Name())
+	read := s.floorOf(worklet.Domain{})
 
 	if got, err := read(t.Context(), generation); err != nil || got != 700 {
 		t.Fatalf("the floor at the generation it was published at reads %d (err "+
@@ -808,9 +810,80 @@ func TestAWriteFenceReadsTheFloorAtTheGenerationItNames(t *testing.T) {
 		t.Fatalf("a floor from the generation ahead reads %d, want a refusal — "+
 			"the cursor is the one on the dead number space", got)
 	}
-	if got, err := s.floorOf(doclet.Domain{}.Name())(t.Context(), generation); err != nil || got != 0 {
+	if got, err := s.floorOf(doclet.Domain{})(t.Context(), generation); err != nil || got != 0 {
 		t.Fatalf("the pages fence reads the tracker's floor as %d (err %v), want 0",
 			got, err)
+	}
+}
+
+// A FLOOR FROM THE GENERATION AHEAD COUNTS ON A LOG EACH NODE RE-ANCHORS FOR
+// ITSELF, for every reader, since its generations are one stream's; on every other
+// log it is a dead number space against a live one, and refuses. A floor from the
+// generation before licenses nothing on either.
+func TestAFloorIsReadAcrossTheGenerationsOfOneStream(t *testing.T) {
+	t.Parallel()
+	const generation = 4
+	read := publishedFloors{domains: map[string]domainFloor{}, at: time.Now()}
+	for _, domain := range registeredDomains() {
+		read.domains[domain.Name()] = domainFloor{found: true,
+			row: coord.TrimFloor{Domain: domain.Name(), Generation: generation, Floor: 700}}
+	}
+	for _, domain := range registeredDomains() {
+		if got, err := read.floor(domain, generation); err != nil || got != 700 {
+			t.Errorf("%s's floor at its own generation reads %d, %v, want 700", domain.Name(), got, err)
+		}
+		if got, err := read.floor(domain, generation+1); err != nil || got != 0 {
+			t.Errorf("%s's floor from the generation before reads %d, %v, want 0", domain.Name(), got, err)
+		}
+		got, err := read.floor(domain, generation-1)
+		if domain.ClaimsIdentity() && err == nil {
+			t.Errorf("%s's floor from the generation ahead reads %d, want a refusal", domain.Name(), got)
+		}
+		if !domain.ClaimsIdentity() && (err != nil || got != 700) {
+			t.Errorf("%s's floor from the generation ahead reads %d, %v, want 700", domain.Name(), got, err)
+		}
+	}
+}
+
+// AN ARTEFACT PAST THE END OF A LOG WHOSE GENERATION THE ASK LEFT OUT IS REFUSED:
+// it was taken before the log lost records, and nothing else about it says so.
+func TestAnArtefactPastTheEndOfALogEachNodeReanchorsIsRefused(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	s := e.core.Load().log
+	artefact := statelog.Manifest{Domains: map[string]statelog.DomainPosition{}}
+	for _, domain := range registeredDomains() {
+		at := s.Domain(domain.Name()).runner.Committed()
+		artefact.Domains[domain.Name()] = statelog.DomainPosition{Stream: at.Stream, Seq: at.Seq,
+			Generation: at.Generation}
+	}
+	if err := s.stillUsable(t.Context(), s.openLogs(), artefact); err != nil {
+		t.Fatalf("the control, an artefact of this node's own positions: %v", err)
+	}
+	own := 0
+	for _, domain := range registeredDomains() {
+		if domain.ClaimsIdentity() {
+			continue
+		}
+		own++
+		name := domain.Name()
+		stats, err := s.Domain(name).log.Stats(t.Context())
+		if err != nil {
+			t.Fatalf("read %s's log: %v", name, err)
+		}
+		past := statelog.Manifest{Domains: maps.Clone(artefact.Domains)}
+		at := past.Domains[name]
+		// Far past it: this node goes on publishing to the log meanwhile.
+		at.Seq = stats.LastSeq + 1_000
+		past.Domains[name] = at
+		if err := s.stillUsable(t.Context(), s.openLogs(), past); err == nil ||
+			!strings.Contains(err.Error(), "past its end") {
+			t.Errorf("an artefact at %d of %s, which ends at %d, answers %v, want a refusal", at.Seq, name,
+				stats.LastSeq, err)
+		}
+	}
+	if own == 0 {
+		t.Fatal("no log is re-anchored by each node, so the case asks nothing")
 	}
 }
 
@@ -1040,17 +1113,17 @@ func TestOneDomainsUnreadableFloorRefusesThatDomainAlone(t *testing.T) {
 	s := &stateLog{fleet: fleet}
 
 	read := s.readFloors(t.Context())
-	if floor, err := read.floor(trackerName, generation); err != nil || floor != 500 {
+	if floor, err := read.floor(worklet.Domain{}, generation); err != nil || floor != 500 {
 		t.Fatalf("the tracker's floor read (%d, %v) beside a knowledge base floor "+
 			"that does not read, want its own 500", floor, err)
 	}
-	if _, err := read.floor(doclet.Domain{}.Name(), generation); err == nil {
+	if _, err := read.floor(doclet.Domain{}, generation); err == nil {
 		t.Fatal("the knowledge base's floor does not read, and its floor was answered")
 	}
-	if floor, err := s.trimFloor(t.Context(), trackerName, generation); err != nil || floor != 500 {
+	if floor, err := s.trimFloor(t.Context(), worklet.Domain{}, generation); err != nil || floor != 500 {
 		t.Fatalf("the tracker's fence read (%d, %v), want its own 500", floor, err)
 	}
-	_, err := s.trimFloor(t.Context(), doclet.Domain{}.Name(), generation)
+	_, err := s.trimFloor(t.Context(), doclet.Domain{}, generation)
 	if err == nil {
 		t.Fatal("the knowledge base's fence cleared over a floor nobody could read")
 	}
@@ -1078,4 +1151,51 @@ func (u *oneFloorUnread) Floor(ctx context.Context, domain string) (coord.TrimFl
 			"does not decode", coord.ErrFloorUnreadable, domain)
 	}
 	return u.fleetRegister.Floor(ctx, domain)
+}
+
+// A FLOOR PAST THE END OF A LOG EACH NODE RE-ANCHORS FOR ITSELF GOES WITH THE NEXT TRIM,
+// at whatever generation it stands: it is from before the log came back shorter. Kept,
+// every read of that log here is refused as behind, and no node adopts anything, since
+// no snapshot reaches it.
+//
+// Mutation: carry the row by its generation alone, and the floor stays at 900.
+func TestATrimDropsAFloorPastTheEndOfALogEachNodeReanchors(t *testing.T) {
+	t.Parallel()
+	days := usage.Domain{}.Name()
+	for name, gen := range map[string]uint32{"at this node's generation": 0, "at a higher one": 1} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := aRunningNode(t)
+			s := e.core.Load().log
+			running, fleet := s.Domain(days), e.backends.Fleet
+			// The case ticks the trim itself: a tick of the node's own that read the
+			// floor before this one was put would publish over it.
+			trim := quietRetention(t, e)
+			waitUntil(t, 20*time.Second, "the usage log to drain", func() bool { return running.runner.Drained() })
+			stats, err := running.log.Stats(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: days, Generation: gen, Floor: stats.LastSeq + 900,
+				At: time.Now().UTC(), By: "node-gone"}); err != nil {
+				t.Fatal(err)
+			}
+			var got coord.TrimFloor
+			waitUntil(t, 20*time.Second, "this node's trim to publish over it", func() bool {
+				trim.tick(t.Context())
+				got, _, err = fleet.Floor(t.Context(), days)
+				return err == nil && got.By != "node-gone"
+			})
+			if stats, err = running.log.Stats(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got.Floor > stats.LastSeq+1 || got.Generation != gen {
+				t.Errorf("the floor is %d at generation %d over a log that ends at %d, want it on the log, at generation %d",
+					got.Floor, got.Generation, stats.LastSeq, gen)
+			}
+			if need, err := s.replayable(t.Context(), s.openLogs()); err != nil || need.want.Need[days] > stats.LastSeq {
+				t.Errorf("a join asks for the usage log at %d (%v), past its end at %d", need.want.Need[days], err, stats.LastSeq)
+			}
+		})
+	}
 }

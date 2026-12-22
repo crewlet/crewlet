@@ -171,6 +171,18 @@ func (s *SessionStore) OpenHarnessFile(ctx context.Context, f HarnessFile) (stri
 	return string(plain), nil
 }
 
+// HoldsHarnessObject reports whether this node's object store holds anything
+// under key, unread. An error is a store that did not say.
+func (s *SessionStore) HoldsHarnessObject(ctx context.Context, key objstore.Key) (bool, error) {
+	switch _, err := s.objects.Stat(ctx, key); {
+	case errors.Is(err, objstore.ErrNotFound):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("executordomain: %w", err)
+	}
+	return true, nil
+}
+
 // PutHarnessStore seals a store's content, the size bytes r yields, into a
 // new object as [SessionStore.PutHarnessFile] does, streamed: sealed as it
 // uploads, never held whole. Content that is not size bytes of digest, or past

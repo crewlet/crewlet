@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executordomain/executordomaintest"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -344,14 +345,15 @@ func TestASkillsFilesNameTheRecordsItsDeleteTakes(t *testing.T) {
 	}
 }
 
-// WHAT A SET'S NEWEST APPLY LEFT OUT IS SHOWN FROM THE LOG, so it outlives the
-// run whose take it was: a take whose launch delivered a file the run then
-// changed applies no file and names it delivered, and the listing shows that
-// beside the set with the turn, while a set whose apply left nothing out
-// shows null.
+// WHAT EACH TAKE OF A SET LEFT OUT IS SHOWN FROM THE LOG, so it outlives the
+// run whose take it was and the seat's next: a take whose launch delivered a
+// file the run then changed applies no file and names it delivered, a later one
+// counts its own, and the listing shows both beside the set, the newest first,
+// each with its turn and only the later as the newest take's. A set whose takes
+// left nothing out shows none.
 //
-// Mutation: leave left_out off the set, or read it off anything but the log,
-// and this goes red.
+// Mutations, each red: leave left_outs off the set; show the newest take's
+// alone; show a set whose takes left nothing out as not known.
 func TestADeliveredRefusalIsShownAfterItsRunIsGone(t *testing.T) {
 	t.Parallel()
 	h := newHarnessLog(t)
@@ -364,22 +366,195 @@ func TestADeliveredRefusalIsShownAfterItsRunIsGone(t *testing.T) {
 		LeftOut: executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "skills/deploy/SKILL.md",
 			Why: executorkeep.LeftDelivered}, {Path: "state.sqlite", Why: executorkeep.LeftStoreRefused,
 			Size: 38 << 20}}}})
+	later := anyTurn()
+	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Handle: "ana", Harness: "claude-code",
+		Turn: later, LeftOut: executorkeep.LeftOuts{More: 3}})
 	got, err := askHolding(t, harnessSources(t, h), "ana", "seat_harness_memory", nil)
 	if err != nil {
 		t.Fatalf("list ana's harness memory: %v", err)
 	}
-	left := map[string]*queries.HarnessMemoryLeftOut{}
+	left := map[string][]queries.HarnessMemoryLeftOut{}
 	for _, set := range got.(queries.HarnessMemoryAnswer).Harnesses {
-		left[set.Harness] = set.LeftOut
+		left[set.Harness] = set.LeftOuts
 	}
 	size := int64(38 << 20)
-	want := []queries.HarnessLeftOutFile{{Path: "skills/deploy/SKILL.md", Why: executorkeep.LeftDelivered},
-		{Path: "state.sqlite", Why: executorkeep.LeftStoreRefused, Size: &size}}
-	if l := left["claude-code"]; l == nil || l.Turn != turn || l.At.IsZero() || !reflect.DeepEqual(l.Files, want) {
-		t.Errorf("claude-code's set shows %+v left out, want %v by turn %s", l, want, turn)
+	lines := left["claude-code"]
+	for i := range lines {
+		if lines[i].At.IsZero() {
+			t.Errorf("%+v says no instant it was applied at", lines[i])
+		}
+		lines[i].At = time.Time{}
 	}
-	if l, listed := left["codex"]; !listed || l != nil {
-		t.Errorf("codex's set shows %+v left out (listed %v), want null", l, listed)
+	if want := []queries.HarnessMemoryLeftOut{{Files: 3, Takes: 1, Turn: later.Turn, Newest: true},
+		{Path: "skills/deploy/SKILL.md", Why: executorkeep.LeftDelivered, Files: 1, Takes: 1, Turn: turn},
+		{Path: "state.sqlite", Why: executorkeep.LeftStoreRefused, Size: &size, Files: 1, Takes: 1, Turn: turn},
+	}; !reflect.DeepEqual(lines, want) {
+		t.Errorf("claude-code's set shows %+v left out, want %+v", lines, want)
+	}
+	if l := left["codex"]; l == nil || len(l) != 0 {
+		t.Errorf("codex's set shows %+v left out, want an empty list", l)
+	}
+}
+
+// takesAnswer is a seat's one harness set with what takes left out.
+type takesAnswer struct {
+	*contractHarness
+	takes []executordomain.HarnessLeftOut
+}
+
+func (a takesAnswer) HarnessSets(ctx context.Context, handle, after string,
+	fresh statelog.Freshness) (executordomain.HarnessPage, error) {
+	page, err := a.contractHarness.HarnessSets(ctx, handle, after, fresh)
+	page.Sets[0].LeftOuts = a.takes
+	return page, err
+}
+
+// WHAT EVERY TAKE LEAVES OUT IS ONE LINE, A FILE AND REASON, with how many takes
+// did and the last one's turn, instant and size: a file its seat can never carry
+// does not bury the change another run lost. A line is the newest take's only
+// where that take is one of them, so none is where it left nothing out.
+//
+// Mutations, each red: a line a take; join two reasons of one file; keep the
+// first take's turn or size; count a line's takes from the newest alone; call the
+// newest line the newest take's though that one left nothing out.
+func TestWhatEveryTakeLeavesOutIsOneLine(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2031, 4, 7, 9, 0, 0, 0, time.UTC)
+	take := func(turn string, ago time.Duration, more int, files ...executorkeep.LeftOut) executordomain.HarnessLeftOut {
+		return executordomain.HarnessLeftOut{Turn: turn, At: at.Add(-ago), LeftOuts: executorkeep.LeftOuts{Files: files,
+			More: more}}
+	}
+	refused := func(size int64) executorkeep.LeftOut {
+		return executorkeep.LeftOut{Path: "state.sqlite", Why: executorkeep.LeftStoreRefused, Size: size}
+	}
+	lost := executorkeep.LeftOut{Path: "state.sqlite", Why: executorkeep.LeftUnapplied}
+	third, second := take("t3", 0, 0, refused(3)), take("t2", time.Hour, 2, refused(2), lost)
+	first := take("t1", 2*time.Hour, 5, refused(1))
+	size := int64(3)
+	line := func(newest bool) []queries.HarnessMemoryLeftOut {
+		return []queries.HarnessMemoryLeftOut{
+			{Path: "state.sqlite", Why: executorkeep.LeftStoreRefused, Size: &size, Files: 1, Takes: 3, Turn: "t3", At: at,
+				Newest: newest},
+			{Path: "state.sqlite", Why: executorkeep.LeftUnapplied, Files: 1, Takes: 1, Turn: "t2", At: at.Add(-time.Hour)},
+			{Files: 2, Takes: 2, Turn: "t2", At: at.Add(-time.Hour)},
+		}
+	}
+	for name, c := range map[string]struct {
+		takes []executordomain.HarnessLeftOut
+		want  []queries.HarnessMemoryLeftOut
+	}{
+		"the newest take left a file out": {[]executordomain.HarnessLeftOut{third, second, first}, line(true)},
+		"a later take left nothing out":   {[]executordomain.HarnessLeftOut{take("t4", 0, 0), third, second, first}, line(false)},
+		"no take left anything out":       {[]executordomain.HarnessLeftOut{}, []queries.HarnessMemoryLeftOut{}},
+		"what they left out is not known": {nil, nil},
+	} {
+		got, err := askHolding(t, harnessSources(t, takesAnswer{newContractHarness(), c.takes}), "ana",
+			"seat_harness_memory", nil)
+		if err != nil {
+			t.Fatalf("%s: list ana's harness memory: %v", name, err)
+		}
+		if lines := got.(queries.HarnessMemoryAnswer).Harnesses[0].LeftOuts; !reflect.DeepEqual(lines, c.want) {
+			t.Errorf("%s: the set shows %+v, want %+v", name, lines, c.want)
+		}
+	}
+}
+
+// waits is the coordination store's answer of what waits of one seat.
+type waits struct {
+	of      string
+	listing coord.HarnessPendingListing
+	err     error
+}
+
+func (w waits) ListHarnessPending(_ context.Context, handle string) (coord.HarnessPendingListing, error) {
+	if handle != w.of {
+		return coord.HarnessPendingListing{}, fmt.Errorf("asked what waits of %q", handle)
+	}
+	return w.listing, w.err
+}
+
+// waitsOf is a listing of ana's: a capture for each turn, an hour apart, the
+// first the oldest, and unread more that do not read.
+func waitsOf(unread int, turns ...string) waits {
+	w := waits{of: "ana"}
+	for i, turn := range turns {
+		w.listing.Heads = append(w.listing.Heads, coord.HarnessPendingHead{Turn: turn, Changes: 1,
+			ID: coord.HarnessPendingID{Handle: "ana", Harness: "claude-code",
+				TakenAt: time.Date(2031, 4, 7, 9+i, 0, 0, 0, time.UTC)}})
+	}
+	w.listing.Unread = make([]coord.UnreadHarnessPending, unread)
+	return w
+}
+
+// changing sets how many files the nth of what waits changes.
+func (w waits) changing(n, files int) waits {
+	w.listing.Heads[n].Changes = files
+	return w
+}
+
+// MEMORY THAT WAITS IS SAID ON THE SEAT'S PAGE, by its runs and its oldest's
+// instant, a turn's two jobs being one run, one of no change none, and the records
+// that do not read apart. A store that does not say is not known, never none, and costs the page
+// nothing else.
+//
+// Mutations, each red: count records, or one that changes nothing; say the newest's instant; drop the unread;
+// answer none, or fail the page, where the store does not say; ask for every seat.
+func TestMemoryThatWaitsIsSaidOnItsSeatsPage(t *testing.T) {
+	t.Parallel()
+	oldest := time.Date(2031, 4, 7, 9, 0, 0, 0, time.UTC)
+	second := oldest.Add(time.Hour)
+	silent := waits{of: "ana", err: errors.New("no answer")}
+	for name, c := range map[string]struct {
+		store queries.HarnessWaiting
+		want  *queries.HarnessMemoryWaiting
+	}{
+		"two runs, one of two jobs": {waitsOf(2, "t1", "t1", "t2"), &queries.HarnessMemoryWaiting{Runs: 2, Since: &oldest, Unread: 2}},
+		"one of no change, the oldest": {waitsOf(0, "t0", "t1").changing(0, 0),
+			&queries.HarnessMemoryWaiting{Runs: 1, Since: &second}},
+		"nothing waits":               {waitsOf(0), &queries.HarnessMemoryWaiting{}},
+		"the store does not answer":   {silent, nil},
+		"no store was given the page": {nil, nil},
+	} {
+		s := harnessSources(t, newContractHarness())
+		s.HarnessWaiting = c.store
+		got, err := askHolding(t, s, "ana", "seat_harness_memory", nil)
+		if err != nil {
+			t.Errorf("%s: the page failed: %v", name, err)
+			continue
+		}
+		answer := got.(queries.HarnessMemoryAnswer)
+		if !reflect.DeepEqual(answer.Waiting, c.want) || len(answer.Harnesses) != 1 {
+			t.Errorf("%s: the page says %+v waits beside %d harnesses, want %+v beside one", name, answer.Waiting,
+				len(answer.Harnesses), c.want)
+		}
+	}
+}
+
+// olderAnswer is a seat's harness sets as a data node of a build that kept only
+// its newest take's left-outs answers them: no such list.
+type olderAnswer struct{ *contractHarness }
+
+func (o olderAnswer) HarnessSets(ctx context.Context, handle, after string,
+	fresh statelog.Freshness) (executordomain.HarnessPage, error) {
+	page, err := o.contractHarness.HarnessSets(ctx, handle, after, fresh)
+	for i := range page.Sets {
+		page.Sets[i].LeftOuts = nil
+	}
+	return page, err
+}
+
+// A SET WHOSE LEFT-OUTS ARE NOT KNOWN SAYS SO, never that there are none.
+//
+// Mutation: answer an empty list for them.
+func TestLeftOutsAnOlderNodeDoesNotSayAreNull(t *testing.T) {
+	t.Parallel()
+	got, err := askHolding(t, harnessSources(t, olderAnswer{newContractHarness()}), "ana", "seat_harness_memory", nil)
+	if err != nil {
+		t.Fatalf("list ana's harness memory: %v", err)
+	}
+	set := rowsOf(t, asMap(t, got)["harnesses"])[0]
+	if left, sent := set["left_outs"]; !sent || left != nil {
+		t.Errorf("left_outs reads %v (sent %v), want null", left, sent)
 	}
 }
 
@@ -696,7 +871,8 @@ func TestTheHarnessMemoryViewDeclaresEveryHarnessWrittenField(t *testing.T) {
 		"HarnessMemoryEntry.Key": provenance.FieldName, "HarnessAuthor.Seat": provenance.FieldName,
 		"HarnessFilePart.Key": provenance.FieldName, "HarnessFilePart.Text": provenance.FieldFence,
 		"HarnessFileAnswer.Whole": provenance.FieldFence, "HarnessFileAnswer.Unreadable": provenance.FieldFence,
-		"HarnessLeftOutFile.Path": provenance.FieldName, "HarnessMemoryFile.Skill": provenance.FieldName,
+		"HarnessLeftOutFile.Path": provenance.FieldName, "HarnessMemoryLeftOut.Path": provenance.FieldName,
+		"HarnessMemoryFile.Skill":        provenance.FieldName,
 		"HarnessMemoryFile.SkillRecords": provenance.FieldName,
 	}
 	// THE ENGINE'S OWN: the seat it resolved, the harness it keys by, the
@@ -706,7 +882,7 @@ func TestTheHarnessMemoryViewDeclaresEveryHarnessWrittenField(t *testing.T) {
 		"HarnessMemoryEntry.Turn": true, "HarnessFileAnswer.Handle": true, "HarnessFileAnswer.Harness": true,
 		"HarnessFilePart.Turn": true, "HarnessMemoryAnswer.Next": true, "HarnessFileRow.Kind": true,
 		"HarnessAuthor.Kind": true, "HarnessMemoryAnswer.ReadLevel": true, "HarnessFileAnswer.ReadLevel": true,
-		"HarnessMemoryLeftOut.Turn": true, "HarnessLeftOutFile.Why": true,
+		"HarnessMemoryLeftOut.Turn": true, "HarnessMemoryLeftOut.Why": true, "HarnessLeftOutFile.Why": true,
 	}
 	got := map[string]string{}
 	for _, typ := range []reflect.Type{
@@ -716,7 +892,7 @@ func TestTheHarnessMemoryViewDeclaresEveryHarnessWrittenField(t *testing.T) {
 		reflect.TypeFor[queries.HarnessTurnRead](), reflect.TypeFor[queries.HarnessAuthor](),
 		reflect.TypeFor[queries.HarnessFileAnswer](), reflect.TypeFor[queries.HarnessFilePart](),
 		reflect.TypeFor[queries.HarnessMemoryLeftOut](), reflect.TypeFor[queries.HarnessLeftOutFile](),
-		reflect.TypeFor[queries.RunMemoryLeftOut](),
+		reflect.TypeFor[queries.RunMemoryLeftOut](), reflect.TypeFor[queries.HarnessMemoryWaiting](),
 	} {
 		for i := range typ.NumField() {
 			field := typ.Field(i)
@@ -778,10 +954,10 @@ func newContractHarness() *contractHarness {
 func (c *contractHarness) HarnessSets(context.Context, string, string,
 	statelog.Freshness) (executordomain.HarnessPage, error) {
 	set := executordomain.HarnessSet{Handle: "ana", Harness: "claude-code",
-		LeftOut: &executordomain.HarnessLeftOut{Turn: uuid.NewString(), At: time.Now().UTC(),
+		LeftOuts: []executordomain.HarnessLeftOut{{Turn: uuid.NewString(), At: time.Now().UTC(),
 			LeftOuts: executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "skills/x/SKILL.md",
 				Why: executorkeep.LeftDelivered}, {Path: "state.sqlite", Why: executorkeep.LeftStoreRefused,
-				Size: 1 << 20}}, More: 1}}}
+				Size: 1 << 20}}, More: 1}}}}
 	for _, path := range slices.Sorted(maps.Keys(c.files)) {
 		set.Files = append(set.Files, c.files[path])
 	}
@@ -812,23 +988,22 @@ func (c *contractHarness) OpenHarnessFile(_ context.Context, f executordomain.Ha
 func TestTheHarnessMemoryScreenReadsWhatTheAnswersSend(t *testing.T) {
 	t.Parallel()
 	h := newContractHarness()
-	listed, err := askHolding(t, harnessSources(t, h), "ana", "seat_harness_memory", nil)
+	sources := harnessSources(t, h)
+	sources.HarnessWaiting = waitsOf(1, "t1")
+	listed, err := askHolding(t, sources, "ana", "seat_harness_memory", nil)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
 	page := asMap(t, listed)
 	holdShape(t, "HarnessMemoryAnswer", []map[string]any{page}, false)
+	holdShape(t, "HarnessMemoryWaiting", []map[string]any{asMap(t, page["waiting"])}, false)
 	sets := rowsOf(t, page["harnesses"])
 	holdShape(t, "HarnessMemorySet", sets, false)
-	var leftOuts, leftFiles []map[string]any
+	var leftOuts []map[string]any
 	for _, set := range sets {
-		if l, ok := set["left_out"].(map[string]any); ok {
-			leftOuts = append(leftOuts, l)
-			leftFiles = append(leftFiles, rowsOf(t, l["files"])...)
-		}
+		leftOuts = append(leftOuts, rowsOf(t, set["left_outs"])...)
 	}
 	holdShape(t, "HarnessMemoryLeftOut", leftOuts, false)
-	holdShape(t, "HarnessLeftOutFile", leftFiles, false)
 	var files, entries, reads, authors []map[string]any
 	collect := func(entryRows []map[string]any) {
 		for _, e := range entryRows {

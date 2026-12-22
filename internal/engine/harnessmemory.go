@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -62,6 +63,16 @@ type harnessObjects interface {
 func (e *Engine) launchMemory(ctx context.Context, handle, harness string) *sandbox.HarnessMemory {
 	if !executor.CarriesMemory(harness) || e.router == nil {
 		return nil
+	}
+	// WHAT WAITS IS APPLIED FIRST, so the run is given what the seat's last turns
+	// saved. What still cannot be is not waited for past [harnessPendingWait]:
+	// the run starts from the stored set.
+	if writes, ok := harnessMemoryOf(e).(harnessMemoryWrites); ok && writes.pending != nil {
+		draining, cancel := context.WithTimeout(ctx, harnessPendingWait)
+		if err := writes.pending.drain(draining, handle, harness); err != nil {
+			stillWaits(ctx, handle, harness, err)
+		}
+		cancel()
 	}
 	store, err := e.ExecutorSessions()
 	var objects harnessObjects
@@ -156,14 +167,19 @@ type harnessMemoryWrites struct {
 	objects func() (harnessObjects, error)
 
 	// readers is whether every node applying the executor log reads a
-	// record of a seat's harness files (executordomain.HarnessRecordVersion):
-	// yes, below, or not known.
-	readers func(ctx context.Context) harnessReaders
+	// record of a seat's harness files (executordomain.HarnessRecordVersion), or
+	// a late one's (executordomain.HarnessLateRecordVersion): yes, below, or not
+	// known.
+	readers func(ctx context.Context, late bool) harnessReaders
 
 	// rebases records the instant an apply is minted at past the operation
 	// ledger's horizon, judged at now, this node's clock.
 	rebases func() rebaseStore
 	now     func() time.Time
+
+	// pending is where a final take no node applied waits, nil on a node with
+	// no coordination store, whose takes are then applied at once or not at all.
+	pending *harnessPending
 }
 
 var _ sandbox.MemoryWrites = harnessMemoryWrites{}
@@ -174,7 +190,7 @@ func harnessMemoryOf(e *Engine) sandbox.MemoryWrites {
 	if e.router == nil {
 		return nil
 	}
-	return harnessMemoryWrites{log: e.router.ExecutorWrites(), rebases: e.rebases, now: time.Now,
+	writes := harnessMemoryWrites{log: e.router.ExecutorWrites(), rebases: e.rebases, now: time.Now,
 		objects: func() (harnessObjects, error) {
 			store, err := e.ExecutorSessions()
 			if err != nil || store == nil {
@@ -182,15 +198,26 @@ func harnessMemoryOf(e *Engine) sandbox.MemoryWrites {
 			}
 			return store, nil
 		},
-		readers: func(ctx context.Context) harnessReaders {
+		readers: func(ctx context.Context, late bool) harnessReaders {
 			answer := e.executorMediaRead(ctx)
-			if !answer.harness.reads && answer.harness.below == "" {
+			readers := answer.harness
+			if late {
+				readers = answer.late
+			}
+			if !readers.reads && readers.below == "" {
 				// A GATE THAT COULD NOT READ THE READERS AT ALL says why on the
 				// media's answer, never the harness's.
-				answer.harness.unread = cmp.Or(answer.harness.unread, answer.unread)
+				readers.unread = cmp.Or(readers.unread, answer.unread)
 			}
-			return answer.harness
+			return readers
 		}}
+	if e.backends != nil && e.backends.Fleet != nil {
+		writes.pending = &harnessPending{store: e.backends.Fleet, cipher: e.Cipher, writes: writes,
+			runs:   sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime),
+			seats:  func() int { return seatCount(e.Company()) },
+			filing: &e.harnessFiling, swept: &e.harnessSwept}
+	}
+	return writes
 }
 
 // MintedAt is started, or the instant recorded for the job past the operation
@@ -202,90 +229,189 @@ func (w harnessMemoryWrites) MintedAt(ctx context.Context, turn, launch string,
 	return rebasedAt(ctx, w.rebases(), "executor-harness-apply:"+turn+":"+launch, started, w.now())
 }
 
-// ApplyMemory applies c onto the executor log: once every node applying it
-// reads a record of harness files, with each file the request has no room
-// for sealed first, under the one operation c's launch and state derive, so a
-// box read again applies once. Applied nowhere, never waited for: every file is
-// named [executorkeep.LeftUnapplied] where a reader is below, a data node
-// refuses the request's shape (an older build mid-roll,
-// [estate.ErrUnknownKeys]), or the apply failed or its outcome is not known,
-// and [executorkeep.LeftReadersUnknown] where the readers could not be read.
-//
-// A take that is not the job's final one yields to it: where the final take's
-// operation is on the log, nothing of c is applied and c reads as that take.
-func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCapture) (executorkeep.LeftOuts,
-	executorkeep.TakeState) {
+// OpID is c's operation ([executordomain.HarnessApplyOpID]).
+func (w harnessMemoryWrites) OpID(c sandbox.MemoryCapture) string {
+	return executordomain.HarnessApplyOpID(c.MintedAt, c.Handle, c.Harness, c.Provenance.Turn, c.Launch, c.State)
+}
 
-	nowhere := func(why executorkeep.LeftOutReason) (executorkeep.LeftOuts, executorkeep.TakeState) {
-		var left executorkeep.LeftOuts
-		for _, f := range c.Changes {
-			sandbox.LeaveOut(&left, f, why)
-		}
-		left.Join(c.LeftOut)
-		return left, ""
-	}
-	unapplied := func(detail string) (executorkeep.LeftOuts, executorkeep.TakeState) {
+// ApplyMemory applies c onto the executor log under the one operation its launch
+// and state derive, so a box read again applies once, and answers what was not
+// kept. A final take's changes that no node applied WAIT ([harnessPending.file]),
+// each named [executorkeep.LeftPending], and are taken all the same; so do those
+// of a take whose seat has an earlier one still waiting, and a take that changed
+// nothing, whose word clears an earlier read's on the log. One that may not wait,
+// or that no later try would land, is named [executorkeep.LeftUnapplied].
+//
+// THE STORES ARE SEALED FIRST: the disk copy a take reads them from goes as it
+// ends, and an entry names them by their objects. A take that is not the job's
+// final one never waits, and yields to it: where the final take's operation is
+// on the log, nothing of c is applied and c reads as that take.
+func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCapture) (executorkeep.LeftOuts,
+	executorkeep.TakeState, bool) {
+
+	unapplied := func(err error) (executorkeep.LeftOuts, executorkeep.TakeState, bool) {
 		log.WarnContext(ctx, "harness_memory_unapplied", "seat", c.Handle, "harness", c.Harness,
-			"files", len(c.Changes), "detail", detail)
-		return nowhere(executorkeep.LeftUnapplied)
+			"files", len(c.Changes), "detail", err.Error())
+		return leftAs(c, executorkeep.LeftUnapplied), "", false
 	}
-	switch readers := w.readers(ctx); {
-	case readers.below != "":
-		return unapplied("a node applying the executor log reads short of a seat's harness files: " + readers.below)
-	case !readers.reads:
-		log.WarnContext(ctx, "harness_memory_readers_unknown", "seat", c.Handle, "harness", c.Harness,
-			"files", len(c.Changes), "detail", "which record version every node applying the executor log "+
-				"reads could not be read: "+readers.unread)
-		return nowhere(executorkeep.LeftReadersUnknown)
+	waits := w.pending != nil && c.State == executorkeep.TakeFinal && w.pending.kept(ctx)
+	applying, cancel := ctx, context.CancelFunc(func() {})
+	if waits {
+		applying, cancel = withoutLast(ctx, harnessPendingFiling(c))
 	}
-	changes, beside, left, err := w.fit(ctx, c)
+	defer cancel()
+	var ahead []coord.HarnessPendingHead
+	var behind error
+	if waits {
+		ahead, behind = w.pending.before(applying, c)
+	}
+	c = w.sealStores(ctx, c, ahead)
+	if behind == nil {
+		res, err := w.apply(applying, c, time.Time{})
+		switch {
+		case err == nil && res.Yielded:
+			return res.LeftOut, executorkeep.TakeFinal, false
+		case err == nil:
+			return res.LeftOut, c.State, false
+		case !waits, errors.Is(err, executordomain.ErrInvalid), errors.Is(err, queue.ErrTooLarge):
+			return unapplied(err)
+		}
+		behind = err
+	}
+	if err := w.pending.file(ctx, w.OpID(c), c); err != nil {
+		return unapplied(fmt.Errorf("%w; it does not wait either: %w", behind, err))
+	}
+	log.InfoContext(ctx, "harness_memory_waits", "seat", c.Handle, "harness", c.Harness,
+		"files", len(c.Changes), "detail", behind.Error())
+	return leftAs(c, executorkeep.LeftPending), c.State, true
+}
+
+// withoutLast is ctx ended keep before its own deadline, so what follows it has
+// that long.
+func withoutLast(ctx context.Context, keep time.Duration) (context.Context, context.CancelFunc) {
+	if by, ok := ctx.Deadline(); ok {
+		return context.WithDeadline(ctx, by.Add(-keep))
+	}
+	return context.WithCancel(ctx)
+}
+
+// apply is one attempt at c, each store of it sealed already: once every node
+// applying the log reads its record, each file the request has no room for
+// sealed first. FiledAt is when c was filed to wait, zero where it did not.
+// AN ERROR IS NOTHING KNOWN TO BE ON THE LOG, an outcome it did not say among
+// them.
+func (w harnessMemoryWrites) apply(ctx context.Context, c sandbox.MemoryCapture, filedAt time.Time) (
+	executordomain.HarnessResult, error) {
+
+	if readers := w.readers(ctx, !filedAt.IsZero()); !readers.reads {
+		return executordomain.HarnessResult{}, fmt.Errorf("not every node applying the executor log is known "+
+			"to read a seat's harness files: %s", cmp.Or(readers.below, readers.unread))
+	}
+	changes, err := w.fit(ctx, c)
 	if err != nil {
-		return unapplied(err.Error())
+		return executordomain.HarnessResult{}, err
 	}
 	turn := executordomain.HarnessTurn{Handle: c.Handle, Harness: c.Harness, Provenance: c.Provenance,
-		Files: changes, LeftOut: left, Beside: beside}
-	idOf := func(state executorkeep.TakeState) string {
-		return executordomain.HarnessApplyOpID(c.MintedAt, c.Handle, c.Harness, c.Provenance.Turn, c.Launch, state)
-	}
-	opID := idOf(c.State)
+		Files: changes, LeftOut: c.LeftOut, Beside: c.Beside, FiledAt: filedAt}
 	if c.State != executorkeep.TakeFinal {
-		turn.Unless = idOf(executorkeep.TakeFinal)
+		final := c
+		final.State = executorkeep.TakeFinal
+		turn.Unless = w.OpID(final)
 	}
-	res, err := w.log.ApplyHarnessTurn(ctx, executordomain.Call{By: sandboxAuthor, OpID: opID}, turn)
-	switch unknown := new(*estate.ErrUnknownKeys); {
-	case errors.As(err, unknown):
-		return unapplied("a data node refused the apply's shape: " + err.Error())
+	res, err := w.log.ApplyHarnessTurn(ctx, executordomain.Call{By: sandboxAuthor, OpID: w.OpID(c)}, turn)
+	switch {
+	case errors.As(err, new(*estate.ErrUnknownKeys)):
+		return res, fmt.Errorf("a data node refused the apply's shape: %w", err)
 	case err != nil:
-		return unapplied("the apply failed: " + err.Error())
+		return res, fmt.Errorf("the apply failed: %w", err)
 	case res.Outcome == statelog.OutcomeUnknown:
-		return unapplied("the executor log did not say whether the apply landed")
-	case res.Yielded:
-		return res.LeftOut, executorkeep.TakeFinal
+		return res, errors.New("the executor log did not say whether the apply landed")
 	}
-	return res.LeftOut, c.State
+	return res, nil
+}
+
+// sealStores is c with each store it changed sealed into its object. One that
+// cannot be is left out as [executorkeep.LeftNoRoom], since a store without its
+// object would read as one the run removed; one whose path an earlier capture
+// among ahead still changes is left out as [executorkeep.LeftChangedMeanwhile]:
+// kept whole, it was made on a copy that one replaces. WHERE THAT IS THE STORE THE
+// REST MEANS NOTHING WITHOUT ([sandbox.MemoryTake]'s Together), every other change
+// is left out with it, for its reason. Beside then holds the base of each left
+// out, the copy the box was given and so no other's change.
+func (w harnessMemoryWrites) sealStores(ctx context.Context, c sandbox.MemoryCapture,
+	ahead []coord.HarnessPendingHead) sandbox.MemoryCapture {
+
+	if !slices.ContainsFunc(c.Changes, func(f executorkeep.FileChange) bool { return f.Binary }) {
+		return c
+	}
+	waiting := map[string]bool{}
+	for _, h := range ahead {
+		for _, d := range h.Databases {
+			waiting[d.Path] = true
+		}
+	}
+	objects, objectsErr := w.objects()
+	given := maps.Clone(c.Beside)
+	// A COPY of what was left out: the caller's own is still its own.
+	left := executorkeep.LeftOuts{}
+	left.Join(c.LeftOut)
+	kept := make([]executorkeep.FileChange, 0, len(c.Changes))
+	without := executorkeep.LeftOutReason("") // why the store Together names is left out
+	leave := func(f executorkeep.FileChange, why executorkeep.LeftOutReason) {
+		if f.Path == c.Together {
+			without = why
+		}
+		sandbox.LeaveOut(&left, f, why)
+		if f.Base != nil && given != nil {
+			given[f.Path] = f.Base.Digest
+		}
+	}
+	for _, f := range c.Changes {
+		switch {
+		case f.Binary && waiting[f.Path]:
+			leave(f, executorkeep.LeftChangedMeanwhile)
+			continue
+		case f.Binary && f.Digest != "":
+			obj, err := sealStore(ctx, objects, objectsErr, c, f)
+			if err != nil {
+				log.WarnContext(ctx, "harness_memory_file_unsealed", "seat", c.Handle, "path", f.Path,
+					"bytes", f.Size, "detail", err.Error())
+				leave(f, executorkeep.LeftNoRoom)
+				continue
+			}
+			f.Object = &obj
+		}
+		kept = append(kept, f)
+	}
+	if without != "" {
+		for _, f := range kept {
+			leave(f, without)
+		}
+		kept = nil
+	}
+	if given != nil {
+		given = executorkeep.SkillFilesBeside(given, kept)
+	}
+	c.Changes, c.LeftOut, c.Beside = kept, left, given
+	return c
 }
 
 // fit is c's changes as the request carries them: inline, smallest first,
-// while the encoded request stays within [harnessRequestBytes] and each
-// within [executordomain.HarnessInlineMaxBytes]; every other one, and every
-// store, sealed into its object first. A file that cannot be sealed is named
-// [executorkeep.LeftNoRoom]: a store left without its object would read as
-// one the run removed. Beside is c's for the changes still carried, a dropped
-// one's base among it: the box was given that copy, so it is no other's change.
-// Where c's Together cannot be sealed nothing is kept.
-func (w harnessMemoryWrites) fit(ctx context.Context, c sandbox.MemoryCapture) (
-	kept []executorkeep.FileChange, beside map[string]string, left executorkeep.LeftOuts, err error) {
+// while the encoded request stays within [harnessRequestBytes] and each within
+// [executordomain.HarnessInlineMaxBytes], every other one sealed into its
+// object. A file that cannot be sealed fails the attempt, never the file: c
+// waits whole, and is sealed afresh by the next.
+func (w harnessMemoryWrites) fit(ctx context.Context, c sandbox.MemoryCapture) ([]executorkeep.FileChange, error) {
 	changes := slices.Clone(c.Changes)
-	left = c.LeftOut
 	bare := make([]executorkeep.FileChange, len(changes))
 	for i, f := range changes {
 		f.Captured = nil
 		bare[i] = f
 	}
 	raw, err := json.Marshal(executordomain.HarnessTurn{Handle: c.Handle, Harness: c.Harness,
-		Provenance: c.Provenance, Files: bare, LeftOut: left, Beside: c.Beside})
+		Provenance: c.Provenance, Files: bare, LeftOut: c.LeftOut, Beside: c.Beside})
 	if err != nil {
-		return nil, nil, left, fmt.Errorf("measuring the turn's harness memory request: %w", err)
+		return nil, fmt.Errorf("measuring the turn's harness memory request: %w", err)
 	}
 	weight := len(raw) + len(changes)*harnessObjectRefBytes
 	order := make([]int, 0, len(changes))
@@ -296,25 +422,6 @@ func (w harnessMemoryWrites) fit(ctx context.Context, c sandbox.MemoryCapture) (
 	}
 	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(changes[a].Size, changes[b].Size) })
 	var objects harnessObjects
-	var objectsErr error
-	dropped := map[int]bool{}
-	for i, f := range changes {
-		if !f.Binary || f.Digest == "" {
-			continue
-		}
-		if objects == nil && objectsErr == nil {
-			objects, objectsErr = w.objects()
-		}
-		obj, err := sealStore(ctx, objects, objectsErr, c, f)
-		if err != nil {
-			log.WarnContext(ctx, "harness_memory_file_unsealed", "seat", c.Handle, "path", f.Path,
-				"bytes", f.Size, "detail", err.Error())
-			sandbox.LeaveOut(&left, f, executorkeep.LeftNoRoom)
-			dropped[i] = true
-			continue
-		}
-		changes[i].Object = &obj
-	}
 	for _, i := range order {
 		f := changes[i]
 		encoded, _ := json.Marshal(*f.Captured)
@@ -322,47 +429,18 @@ func (w harnessMemoryWrites) fit(ctx context.Context, c sandbox.MemoryCapture) (
 			weight += len(encoded)
 			continue
 		}
-		if objects == nil && objectsErr == nil {
-			objects, objectsErr = w.objects()
-		}
-		if objectsErr != nil {
-			sandbox.LeaveOut(&left, f, executorkeep.LeftNoRoom)
-			dropped[i] = true
-			continue
+		if objects == nil {
+			if objects, err = w.objects(); err != nil {
+				return nil, fmt.Errorf("sealing %q: %w", f.Path, err)
+			}
 		}
 		obj, err := objects.PutHarnessFile(ctx, c.Handle, c.Harness, f.Path, *f.Captured)
 		if err != nil {
-			log.WarnContext(ctx, "harness_memory_file_unsealed", "seat", c.Handle, "path", f.Path,
-				"detail", err.Error())
-			sandbox.LeaveOut(&left, f, executorkeep.LeftNoRoom)
-			dropped[i] = true
-			continue
+			return nil, fmt.Errorf("sealing %q: %w", f.Path, err)
 		}
 		changes[i].Captured, changes[i].Object = nil, &obj
 	}
-	// WHAT MEANS NOTHING WITHOUT ITS STORE goes with it ([sandbox.MemoryTake]'s Together).
-	if i := slices.IndexFunc(changes, func(f executorkeep.FileChange) bool { return f.Path == c.Together }); c.Together != "" &&
-		i >= 0 && dropped[i] {
-		for i, f := range changes {
-			if !dropped[i] {
-				sandbox.LeaveOut(&left, f, executorkeep.LeftNoRoom)
-				dropped[i] = true
-			}
-		}
-	}
-	given := maps.Clone(c.Beside)
-	for i, f := range changes {
-		switch {
-		case !dropped[i]:
-			kept = append(kept, f)
-		case f.Base != nil && given != nil:
-			given[f.Path] = f.Base.Digest
-		}
-	}
-	if given == nil {
-		return kept, nil, left, nil
-	}
-	return kept, executorkeep.SkillFilesBeside(given, kept), left, nil
+	return changes, nil
 }
 
 // sealStore seals the store change f of c keeps into an object of objects,

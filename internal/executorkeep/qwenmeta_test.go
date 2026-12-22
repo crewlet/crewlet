@@ -348,7 +348,7 @@ func TestAFormatDecidingItsOwnEntriesHoldsNone(t *testing.T) {
 	was := qwenMeta(t, "version", 1, "lastDreamAt", "2026-12-19T08:00:00.000Z", "lastDreamStatus", "updated")
 	left := qwenMeta(t, "version", 1, "lastDreamAt", "2026-12-20T08:00:00.000Z")
 	base := BaseOf(QwenMemoryMeta, was)
-	m, err := MergeStanding(QwenMemoryMeta, &was, &base, &left, func(Entry, bool) bool { return true })
+	m, err := MergeStanding(QwenMemoryMeta, &was, &base, &left, func(Entry, bool) bool { return true }, nil)
 	if err != nil || m.Content == nil || *m.Content != left {
 		t.Errorf("the metadata merged as %q, %v; want it as the turn left it, %q", shown(m), err, left)
 	}

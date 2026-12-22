@@ -22,6 +22,13 @@
 // ends with every node restarted onto the target, so no reader is left that
 // has not caught up with what replaced it.
 //
+// AND EVERY OBJECT A WAITING HARNESS MEMORY NAMES (ADR-0206), which no row does
+// until a node applies it: applied after the move, its row names that key in
+// the store the fleet moved to. Its record states the key alone, so the source
+// says what is under it ([pass.waits]). They are listed again behind
+// [Options.Fence], for one filed while the rest was copied. One the source
+// cannot give back is counted apart and holds nothing up ([Report.Waiting]).
+//
 // # Why a copy by key is safe to repeat
 //
 // A key is minted for one upload and never names other bytes (ADR-0026), so an
@@ -52,8 +59,11 @@ package migrate
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"sync"
@@ -88,6 +98,16 @@ type Options struct {
 	// References is every domain whose rows name objects.
 	References collect.References
 
+	// Waiting lists every object a harness memory that waits names (ADR-0206).
+	// One it cannot list fails the pass, which would otherwise leave behind
+	// the only copy.
+	Waiting func(ctx context.Context) ([]objstore.Key, error)
+
+	// Fence closes the source for a final pass, nil for any other: called once
+	// everything named was copied, it returns once nothing can file another
+	// object to wait. The pass then lists Waiting again and copies what is new.
+	Fence func(ctx context.Context) error
+
 	// Pin takes a barrier on every domain's log before the walk, so the
 	// pass reads an estate at least as new as its start. A node in a
 	// maintenance mode appends no barrier, and nothing publishes there, so
@@ -96,10 +116,10 @@ type Options struct {
 }
 
 // Counts is what one pass found and did for one kind of object: those the
-// estate's Required rows name ([Report]'s own), or those its Derived rows name
-// ([Report.Derived]).
+// estate's Required rows name ([Report]'s own), those its Derived rows name
+// ([Report.Derived]), or those a waiting harness memory does ([Report.Waiting]).
 type Counts struct {
-	// Referenced is how many such objects the estate names.
+	// Referenced is how many such objects are named.
 	Referenced int `json:"referenced"`
 
 	// Present is how many the target already held, verified; Copied how
@@ -133,6 +153,11 @@ type Report struct {
 	// up, since nothing is lost without it: the engine builds it again.
 	Derived Counts `json:"derived"`
 
+	// Waiting is for the objects a harness memory that waits names, each
+	// counted once however often the pass listed it. One the source could not
+	// give back whole holds nothing up: no store has it.
+	Waiting Counts `json:"waiting"`
+
 	// Complete is whether every domain's estate was complete: false while
 	// this node holds a record it could not apply, which may name an
 	// object the walk did not see.
@@ -149,12 +174,24 @@ type UnreadableFile struct {
 // Done reports whether the target holds every object the source can give
 // back, from an estate this node read whole: what the move of the fleet's
 // record waits for.
-func (r Report) Done() bool { return r.Complete && r.Counts.settled() && r.Derived.settled() }
+func (r Report) Done() bool {
+	return r.Complete && r.Counts.settled() && r.Derived.settled() && r.Waiting.settled()
+}
 
-// counts is the counts ref's object is kept in: [Report.Derived] for one a
-// Derived row names, [Report.Counts] for every other.
-func (r *Report) counts(ref objstore.Reference) *Counts {
-	if ref.Standing == objstore.Derived {
+// named is one object a pass copies: what a row says of it, or for one that
+// waits its key, which is all its record states.
+type named struct {
+	objstore.Reference
+	waits bool
+}
+
+// counts is the counts n is kept in: [Report.Waiting] for one that waits,
+// [Report.Derived] for one a Derived row names, [Report.Counts] for every other.
+func (r *Report) counts(n named) *Counts {
+	switch {
+	case n.waits:
+		return &r.Waiting
+	case n.Standing == objstore.Derived:
 		return &r.Derived
 	}
 	return &r.Counts
@@ -162,10 +199,12 @@ func (r *Report) counts(ref objstore.Reference) *Counts {
 
 // Run copies every object the estate names that the target does not hold, and
 // verifies what it copied. A transient failure of either store ends the pass
-// with what it did so far in the report; running it again resumes it.
+// with what it did so far in the report; running it again resumes it. The fence
+// closes only behind a pass that is [Report.Done].
 func Run(ctx context.Context, opts Options) (Report, error) {
-	if opts.Source == nil || opts.Target == nil || len(opts.References) == 0 {
-		return Report{}, errors.New("objstore/migrate: a pass needs a source, a target and the estate's references")
+	if opts.Source == nil || opts.Target == nil || len(opts.References) == 0 || opts.Waiting == nil {
+		return Report{}, errors.New("objstore/migrate: a pass needs a source, a target, the estate's references " +
+			"and what waits")
 	}
 	at := make([]statelog.Position, len(opts.References))
 	if opts.Pin {
@@ -177,44 +216,122 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 			at[i] = p
 		}
 	}
-	p := &pass{opts: opts, refs: make(chan objstore.Reference)}
+	p := &pass{opts: opts, listed: map[objstore.Key]bool{}}
 	p.report.Complete = true
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	var workers sync.WaitGroup
-	for range Copies {
-		workers.Go(func() {
-			for ref := range p.refs {
-				if err := p.one(ctx, ref); err != nil {
-					cancel(err)
-				}
-			}
-		})
+	err := p.copy(ctx, func(ctx context.Context) error {
+		if err := p.walk(ctx, at); err != nil {
+			return err
+		}
+		return p.waiting(ctx)
+	})
+	if err == nil && opts.Fence != nil && p.report.Done() {
+		if err = opts.Fence(ctx); err == nil {
+			err = p.copy(ctx, p.waiting)
+		}
 	}
-	walkErr := p.walk(ctx, at)
-	close(p.refs)
-	workers.Wait()
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	slices.SortFunc(p.report.Files, func(a, b UnreadableFile) int {
 		return strings.Compare(a.NamedBy, b.NamedBy)
 	})
-	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
-		return p.report, cause
-	}
-	if walkErr != nil {
-		return p.report, walkErr
-	}
-	return p.report, ctx.Err()
+	return p.report, err
 }
 
 // pass is one run's shared state.
 type pass struct {
 	opts Options
-	refs chan objstore.Reference
+
+	// refs feeds the copiers of the [pass.copy] under way, and listed is every
+	// waiting object handed to them so far, by this one or the one before.
+	refs   chan named
+	listed map[objstore.Key]bool
 
 	mu     sync.Mutex
 	report Report
+}
+
+// copy runs the copiers over what list hands on, and returns once every one of
+// them has ended.
+func (p *pass) copy(ctx context.Context, list func(ctx context.Context) error) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	p.refs = make(chan named)
+	var workers sync.WaitGroup
+	for range Copies {
+		workers.Go(func() {
+			for n := range p.refs {
+				if err := p.one(ctx, n); err != nil {
+					cancel(err)
+				}
+			}
+		})
+	}
+	listErr := list(ctx)
+	close(p.refs)
+	workers.Wait()
+	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
+		return cause
+	}
+	if listErr != nil {
+		return listErr
+	}
+	return ctx.Err()
+}
+
+// hand counts n and hands it to a copier.
+func (p *pass) hand(ctx context.Context, n named) error {
+	p.count(func(r *Report) { r.counts(n).Referenced++ })
+	select {
+	case p.refs <- n:
+		return nil
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
+}
+
+// waiting hands on every object that waits and was not handed on before.
+func (p *pass) waiting(ctx context.Context) error {
+	keys, err := p.opts.Waiting(ctx)
+	if err != nil {
+		return fmt.Errorf("objstore/migrate: list the objects the waiting harness memory names: %w", err)
+	}
+	for _, key := range keys {
+		if p.listed[key] {
+			continue
+		}
+		p.listed[key] = true
+		if err = p.hand(ctx, named{waits: true, Reference: objstore.Reference{
+			Object: objstore.Object{Key: key}, NamedBy: "a waiting harness memory"}}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// waits is the object the source holds under key, whose record states neither
+// its digest nor its size. A source that keeps no digest of it (a bucket, for
+// one uploaded in parts) is read once for one, so the copy is checked as every
+// other is.
+func (p *pass) waits(ctx context.Context, key objstore.Key) (objstore.Object, error) {
+	info, err := p.opts.Source.Stat(ctx, key)
+	if err != nil {
+		return objstore.Object{}, err
+	}
+	o := objstore.Object{Key: key, Hash: info.Digest, Size: info.Size}
+	if o.Hash != "" {
+		return o, nil
+	}
+	ctx, cancel := objstore.WithBudget(ctx, objstore.ReadBudget(o.Size))
+	defer cancel()
+	body, err := p.opts.Source.Backend().Get(ctx, key.Name(), 0, -1)
+	if err != nil {
+		return objstore.Object{}, err
+	}
+	defer func() { _ = body.Close() }()
+	sum := sha256.New()
+	if o.Size, err = io.Copy(sum, body); err != nil {
+		return objstore.Object{}, err
+	}
+	o.Hash = objstore.Hash(hex.EncodeToString(sum.Sum(nil)))
+	return o, nil
 }
 
 // walk hands every reference a table the move copies names to the copiers —
@@ -236,11 +353,8 @@ func (p *pass) walk(ctx context.Context, at []statelog.Position) error {
 					break
 				}
 				for _, ref := range page {
-					p.count(func(r *Report) { r.counts(ref).Referenced++ })
-					select {
-					case p.refs <- ref:
-					case <-ctx.Done():
-						return context.Cause(ctx)
+					if err = p.hand(ctx, named{Reference: ref}); err != nil {
+						return err
 					}
 				}
 			}
@@ -250,8 +364,19 @@ func (p *pass) walk(ctx context.Context, at []statelog.Position) error {
 }
 
 // one makes sure the target holds ref's object.
-func (p *pass) one(ctx context.Context, ref objstore.Reference) error {
+func (p *pass) one(ctx context.Context, ref named) error {
 	name := ref.Object.Key.Name()
+	if ref.waits {
+		o, err := p.waits(ctx, ref.Object.Key)
+		switch damaged := errors.Is(err, objstore.ErrCorrupt); {
+		case damaged, errors.Is(err, objstore.ErrNotFound):
+			p.unreadable(ref, damaged)
+			return nil
+		case err != nil:
+			return fmt.Errorf("objstore/migrate: read %s (%s): %w", ref.Object.Key, ref.NamedBy, err)
+		}
+		ref.Object = o
+	}
 	held, err := p.holds(ctx, name, ref.Object)
 	if err != nil {
 		return err
@@ -316,12 +441,12 @@ func (p *pass) count(fn func(*Report)) {
 
 // unreadable counts ref's object as one the source cannot give back whole,
 // and names it among the files where a Required row names it: a derived one
-// is counted alone ([Report.Derived]).
-func (p *pass) unreadable(ref objstore.Reference, damaged bool) {
+// and one that waits are counted alone ([Report.Derived], [Report.Waiting]).
+func (p *pass) unreadable(ref named, damaged bool) {
 	p.count(func(r *Report) {
 		c := r.counts(ref)
 		c.Unreadable++
-		if c == &r.Derived {
+		if c != &r.Counts {
 			return
 		}
 		if len(r.Files) < UnreadableShown {

@@ -1,11 +1,13 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/backoff"
@@ -103,6 +105,14 @@ type MemoryOutcome struct {
 	LeftOut executorkeep.LeftOuts
 	Taken   bool
 
+	// OpID is the operation whose word LeftOut is ([MemoryWrites.OpID]), kept
+	// beside it so a take that waited settles its own.
+	OpID string
+
+	// Waits is that LeftOut is said of a take still to be applied: where the row
+	// is taken it comes late, whatever it names ([PendingStore.RecordMemoryTake]).
+	Waits bool
+
 	// Web is that the job read the web ([MemoryTake.Web]), kept for the turn's
 	// later jobs: the seat's set holds nothing of a job that changed no file.
 	Web bool
@@ -165,13 +175,20 @@ type MemoryWrites interface {
 	// coordination store's silence, and nothing may be applied without it.
 	MintedAt(ctx context.Context, turn, launch string, started time.Time) (time.Time, error)
 
-	// ApplyMemory answers what c's apply left out, and what the log holds the
-	// job taken as: c's State, by this apply or an earlier one of the same
-	// operation, or [executorkeep.TakeFinal] where c is none and the job's final
-	// take is on the log, which nothing of c then replaces. "" where no apply is
-	// known to be on it, each file then named [executorkeep.LeftUnapplied] or
-	// [executorkeep.LeftReadersUnknown], whatever failed.
-	ApplyMemory(ctx context.Context, c MemoryCapture) (left executorkeep.LeftOuts, as executorkeep.TakeState)
+	// OpID is the operation c is applied under, a function of what names the
+	// take and of nothing it holds ([MemoryCapture]).
+	OpID(c MemoryCapture) string
+
+	// ApplyMemory answers what c's apply left out, what the job is taken as, and
+	// whether c waits. It is taken as c's State where its apply is on the log, by
+	// this call or an earlier one of the same operation; where c waits for a node,
+	// its files named [executorkeep.LeftPending]; and where every change was a
+	// store left out, so nothing goes on it. [executorkeep.TakeFinal] where c is
+	// none and the job's final take is on the log, which nothing of c then
+	// replaces. "" where c is applied nowhere and does not wait, each file named
+	// [executorkeep.LeftUnapplied].
+	ApplyMemory(ctx context.Context, c MemoryCapture) (left executorkeep.LeftOuts, as executorkeep.TakeState,
+		waits bool)
 }
 
 // memoryDue is a take of a run's harness memory that is due, with what the
@@ -347,21 +364,47 @@ func (c *Coordinator) takeMemory(ctx context.Context, due *memoryDue, box Sandbo
 		// IT, where the final take landed and its mark did not: a node that died
 		// between the two, or a host slower than its asker. One landing after
 		// this marks the row itself, and replaces these names in the set.
-		if c.recordMemoryTake(ctx, due, MemoryOutcome{LeftOut: take.LeftOut}) && taking.Err() == nil {
-			left, as := c.memory.ApplyMemory(taking, due.capture(take, executorkeep.TakeUntaken))
+		untaken := due.capture(take, executorkeep.TakeUntaken)
+		_, wrote := c.recordMemoryTake(ctx, due, MemoryOutcome{LeftOut: take.LeftOut, OpID: c.memory.OpID(untaken)})
+		if wrote && taking.Err() == nil {
+			left, as, _ := c.memory.ApplyMemory(taking, untaken)
 			if as == executorkeep.TakeFinal {
-				c.recordMemoryTake(ctx, due, MemoryOutcome{LeftOut: left, Taken: true})
+				c.recordMemoryTake(ctx, due, MemoryOutcome{LeftOut: left, Taken: true, OpID: c.appliedAs(untaken, as)})
 			}
 		}
 	case take.Empty():
-		// NOTHING GOES ON THE LOG, so an untaken read of the same job, made by an
-		// asker its host was too slow for, has nothing there to yield to: what it
-		// named stays on the set until the seat's next apply.
-		c.recordMemoryTake(ctx, due, MemoryOutcome{Taken: state == executorkeep.TakeFinal, Web: take.Web})
+		// NOTHING GOES ON THE LOG for a job no read spoke of before. One whose
+		// earlier read named files there, kept as that take's row, is applied
+		// naming none: the row is the job's word until its next, and this is it.
+		whole := due.capture(take, state)
+		replaced, _ := c.recordMemoryTake(ctx, due, MemoryOutcome{Taken: state == executorkeep.TakeFinal, Web: take.Web})
+		if state == executorkeep.TakeFinal && c.saidShort(whole, replaced) {
+			c.memory.ApplyMemory(taking, whole)
+		}
 	default:
-		left, as := c.memory.ApplyMemory(taking, due.capture(take, state))
-		c.recordMemoryTake(ctx, due, MemoryOutcome{LeftOut: left, Taken: as == executorkeep.TakeFinal, Web: take.Web})
+		taken := due.capture(take, state)
+		left, as, waits := c.memory.ApplyMemory(taking, taken)
+		c.recordMemoryTake(ctx, due, MemoryOutcome{LeftOut: left, Taken: as == executorkeep.TakeFinal, Web: take.Web,
+			Waits: waits, OpID: c.appliedAs(taken, as)})
 	}
+}
+
+// appliedAs is the operation the log holds capture's job taken under, as
+// [MemoryWrites.ApplyMemory] answered it: the final take's where capture
+// yielded to it, and otherwise capture's own, on the log or not.
+func (c *Coordinator) appliedAs(capture MemoryCapture, as executorkeep.TakeState) string {
+	capture.State = cmp.Or(as, capture.State)
+	return c.memory.OpID(capture)
+}
+
+// saidShort reports whether opID is a take of capture's job that was not its
+// final one: a read that kept nothing, whose word on the log a final take that
+// found nothing changed must still replace.
+func (c *Coordinator) saidShort(capture MemoryCapture, opID string) bool {
+	return opID != "" && slices.ContainsFunc(executorkeep.TakeStates, func(state executorkeep.TakeState) bool {
+		capture.State = state
+		return state != executorkeep.TakeFinal && c.memory.OpID(capture) == opID
+	})
 }
 
 // readMemory is due's take out of box and what it found the job in; an error is
@@ -537,25 +580,27 @@ func LeaveOut(left *executorkeep.LeftOuts, f executorkeep.FileChange, why execut
 }
 
 // recordMemoryTake puts came on due's run's record in one write
-// ([PendingStore.RecordMemoryTake]), answering whether the row took it. Each
-// file named is logged too, so the operator sees what the turn's memory lost
-// without opening the run. UNDER A CONTEXT OF ITS OWN within the read's: a take
-// that spent its time leaves its own dead, and that is when there is most to
-// say.
-func (c *Coordinator) recordMemoryTake(ctx context.Context, due *memoryDue, came MemoryOutcome) bool {
+// ([PendingStore.RecordMemoryTake]), answering the operation whose word it
+// replaced and whether the row took it. Each file named is logged too, so the
+// operator sees what the turn's memory lost without opening the run. UNDER A
+// CONTEXT OF ITS OWN within the read's: a take that spent its time leaves its
+// own dead, and that is when there is most to say.
+func (c *Coordinator) recordMemoryTake(ctx context.Context, due *memoryDue, came MemoryOutcome) (replaced string,
+	wrote bool) {
+
 	run, left := due.row, came.LeftOut
 	row, cancel := c.rowContext(ctx, c.recordBudget)
 	row, cancel = before(row, cancel, due.sessionBy)
 	defer cancel()
-	wrote, err := c.pending.RecordMemoryTake(row, run.TurnID, run.LaunchID, came)
+	replaced, wrote, err := c.pending.RecordMemoryTake(row, run.TurnID, run.LaunchID, came)
 	if err != nil {
 		log.WarnContext(ctx, "harness_memory_left_out_unrecorded", "run", run.TurnID, "files", left.Files,
 			"more", left.More, "detail", err.Error())
-		return false
+		return "", false
 	}
 	if wrote && !left.Empty() {
 		log.InfoContext(ctx, "harness_memory_left_out", "run", run.TurnID, "files", left.Files,
 			"more", left.More)
 	}
-	return wrote
+	return replaced, wrote
 }

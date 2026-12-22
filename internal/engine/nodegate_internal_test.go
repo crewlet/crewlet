@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,7 +14,10 @@ import (
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/providers/embeddings"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/usage"
+	"github.com/crewlet/crewlet/internal/worklet"
 )
 
 // AN EVICTION STOPS EVERY IDENTITY-CLAIMING LOG COUNTING THE NODE ONCE ITS
@@ -343,6 +348,128 @@ func identityLogs(t *testing.T, s *stateLog) []*runningLog {
 			"a gesture that has to reach more than one", len(out))
 	}
 	return out
+}
+
+// THE LOGS THAT CARRY NO EVICTIONS LET A NODE GO ONCE EVERY LOG THAT DOES HAS, past the
+// fence window. The node's last position names a deleted stream, which is no place on the
+// log, so nothing the fleet does moves it: counted for good, it would hold both trims
+// until their logs were full. Evicted on one log alone it may come back with usage only it
+// holds, so it stays counted, by the trim, the snapshot loop and the report alike.
+func TestTheLogsWithoutEvictionsLetGoOfANodeEvictedOnEveryOther(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNodeOf(t, embeddingDutyCompany)
+	e.stopRetention()
+	e.stopEmbedding()
+	s := e.core.Load().log
+	const away = "node-away"
+	// A RECORD ON EACH OF THE TWO, so that nothing but the node holds their trims.
+	var embedder embeddings.Embedder = embeddings.NewFake(64)
+	e.embeddings.Store(&embedder)
+	seedTasks(t, e, 1)
+	duty := e.newEmbedDuty(s)
+	duty.claim = nil
+	if report := duty.tick(t.Context()); report.published == 0 {
+		t.Fatalf("no vector was published: %+v", report)
+	}
+	publishTurns(t, s.Domain(usage.Domain{}.Name()), s.nodeID, time.Now().UTC().Format(time.DateOnly), 1)
+	for _, running := range s.running() {
+		if !running.domain.ClaimsIdentity() {
+			waitApplied(t, running)
+		}
+	}
+	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, db: e.backends.Store, nodeID: s.nodeID,
+		cfg: config.TrackerRetention{MinAgeRaw: "1ns"}})
+	gone := coord.NodePositions{NodeID: away, At: time.Now().UTC().Add(-time.Hour),
+		Domains: map[string]coord.DomainPosition{}}
+	point := coord.BackupPoint{Owner: s.nodeID, At: provedAt(time.Now()), Verified: true,
+		Streams: map[string]coord.Position{}}
+	var none []*runningLog
+	for _, running := range s.running() {
+		at := running.runner.Committed()
+		point.Streams[running.spec.Name] = coord.Position{Stream: running.spec.Name, Generation: at.Generation, Seq: at.Seq}
+		if running.domain.ClaimsIdentity() {
+			continue
+		}
+		none = append(none, running)
+		gone.Domains[running.domain.Name()] = coord.DomainPosition{Generation: at.Generation,
+			StreamCreatedAt: time.Now().UTC().Add(-48 * time.Hour)}
+	}
+	if len(none) != 2 {
+		t.Fatalf("the premise: %d logs carry no evictions, want the vectors' and the usage days'", len(none))
+	}
+	if err := e.backends.Fleet.PutPositions(t.Context(), gone); err != nil {
+		t.Fatalf("publish %s's row: %v", away, err)
+	}
+	if err := e.backends.Fleet.PutBackupPoint(t.Context(), point); err != nil {
+		t.Fatalf("record the backup: %v", err)
+	}
+	s.publishPositions(t.Context())
+
+	// held is whether each trim is blocked on the node at a reading of every log's
+	// clock, and what the snapshot loop and the report say of it.
+	check := func(when string, onLog time.Time, want bool) {
+		t.Helper()
+		r.logClocks = func(*runningLog) logClock { return logClockAt(onLog) }
+		shared, err := r.read(t.Context())
+		if err != nil {
+			t.Fatalf("read the tick's inputs: %v", err)
+		}
+		for _, running := range none {
+			name := running.domain.Name()
+			if err := trimLog(t.Context(), r, running, shared); err != nil {
+				t.Fatalf("the tick on %s: %v", name, err)
+			}
+			floors, err := fleetFloors(t.Context(), e.backends.Fleet)
+			if err != nil {
+				t.Fatalf("floors: %v", err)
+			}
+			i := slices.IndexFunc(floors, func(f coord.TrimFloor) bool { return f.Domain == name })
+			if i < 0 {
+				t.Fatalf("%s: %s published no floor", when, name)
+			}
+			row, detail := floors[i], ""
+			for _, term := range row.Terms {
+				if term.Name == row.BlockedBy {
+					detail = term.Detail
+				}
+			}
+			if row.Blocked() != want {
+				t.Errorf("%s: %s's trim is blocked by %q (%s), want blocked %v", when, name, row.BlockedBy,
+					detail, want)
+			}
+			if want && (row.BlockedBy != string(statelog.TermApplied) ||
+				!strings.Contains(detail, "crewlet retention evict "+away+" -confirm "+away)) {
+				t.Errorf("%s: %s's trim is blocked by %q (%s), want the applied term, naming %s and how to evict it",
+					when, name, row.BlockedBy, detail, away)
+			}
+		}
+		counted, err := e.counted(t.Context(), s, func(context.Context, string) coord.LogReading { return coord.LogAt(onLog) })
+		if err != nil || slices.Contains(counted, away) != want {
+			t.Errorf("%s: the snapshot loop counts %v (err %v), want %s among them %v", when, counted, err, away, want)
+		}
+		for _, n := range r.Report(t.Context()).Nodes {
+			if n.NodeID == away && n.Counted != want {
+				t.Errorf("%s: the report marks %s counted %v, want %v", when, away, n.Counted, want)
+			}
+		}
+	}
+	now := time.Now().UTC()
+	past := now.Add(statelog.EvictionFenceWindow + time.Minute)
+	check("before any eviction", past, true)
+	mustApply(t, "evict the node on the tracker's log alone", func() (worklet.WriteResult, error) {
+		return e.native.Load().writer.EvictNode(t.Context(), statelog.NewOpID(now, "evict-one"), away)
+	})
+	check("evicted on one log", past, true)
+	res, err := e.core.Load().gate.Evict(t.Context(), GateRequest{
+		Node: away, OpID: statelog.NewOpID(time.Now(), "evict"), By: gateOperator})
+	if err != nil || !res.Complete() {
+		t.Fatalf("evict %s: %v (%+v)", away, err, res)
+	}
+	for _, running := range identityLogs(t, s) {
+		waitApplied(t, running)
+	}
+	check("evicted on every log, inside the window", now, true)
+	check("evicted on every log, past the window", past, false)
 }
 
 // containerRecord is a container's settings as writer's page store would
