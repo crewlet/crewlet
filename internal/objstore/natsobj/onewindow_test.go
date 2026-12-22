@@ -9,9 +9,12 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
@@ -187,6 +190,44 @@ func TestOnlyWhatWasAskedBeforeARequestCountsBack(t *testing.T) {
 			t.Errorf("%s: asked after the request = %v, want %v (asked %v)", name, got, c.after, asked)
 		}
 	}
+}
+
+// A SPAN IS READ ONCE ITS OWN END IS SEEN, however late the record gets it.
+// The requests of a case share a subject, so the first one's message, seen long
+// before, would end the second one's wait with its marker and what crossed
+// after it still on their way to the record (#3007).
+//
+// Mutation: wait in between for any message end matches, and this goes red.
+func TestASpanIsReadOnceItsOwnEndIsSeen(t *testing.T) {
+	t.Parallel()
+	const request = "$JS.API.STREAM.INFO.REPLAY"
+	isRequest := func(m *nats.Msg) bool { return m.Subject == request }
+	synctest.Test(t, func(t *testing.T) {
+		up := record(t)
+		up.msgs <- &nats.Msg{Subject: "mark.up.0"}
+		up.msgs <- &nats.Msg{Subject: request}
+		if n, _ := up.between(t, "mark.up.0", isRequest, nil); n != 0 {
+			t.Fatalf("the first request's span holds %d bytes, want none", n)
+		}
+
+		piece := &nats.Msg{Subject: "$O.b.C.x", Data: make([]byte, 1000)}
+		pull := &nats.Msg{Subject: pullNext + "OBJ_b.get", Data: []byte(`{"batch":2}`)}
+		var late sync.WaitGroup
+		defer late.Wait()
+		late.Go(func() {
+			for _, m := range []*nats.Msg{{Subject: "mark.up.1"}, piece, pull, {Subject: request}, piece} {
+				time.Sleep(time.Second)
+				up.msgs <- m
+			}
+		})
+		if n, _ := up.between(t, "mark.up.1", isRequest, nil); n != piece.Size()+pull.Size() {
+			t.Errorf("the second request's span holds %d bytes, want the %d seen between its marker and it",
+				n, piece.Size()+pull.Size())
+		}
+		if got := up.asked("mark.up.1", isRequest)["OBJ_b.get"]; got != 2 {
+			t.Errorf("the pulls before the second request asked %d messages, want 2", got)
+		}
+	})
 }
 
 // A DOWNLOAD ACROSS A LINK HOLDS ONE PIECE AT A TIME.
@@ -486,8 +527,7 @@ type ordered struct {
 // watchInOrder subscribes nc to subjects, every one into one ordered record.
 func watchInOrder(t *testing.T, nc *nats.Conn, subjects ...string) *ordered {
 	t.Helper()
-	w := &ordered{msgs: make(chan *nats.Msg, 1<<14), arrived: make(chan struct{}, 1)}
-	w.seen.Store(&[]*nats.Msg{})
+	w := record(t)
 	for _, subject := range subjects {
 		sub, err := nc.ChanSubscribe(subject, w.msgs)
 		if err != nil {
@@ -498,6 +538,14 @@ func watchInOrder(t *testing.T, nc *nats.Conn, subjects ...string) *ordered {
 	if err := nc.Flush(); err != nil {
 		t.Fatal(err)
 	}
+	return w
+}
+
+// record is an ordered record of what is sent on its msgs.
+func record(t *testing.T) *ordered {
+	t.Helper()
+	w := &ordered{msgs: make(chan *nats.Msg, 1<<14), arrived: make(chan struct{}, 1)}
+	w.seen.Store(&[]*nats.Msg{})
 	stop := make(chan struct{})
 	t.Cleanup(func() { close(stop) })
 	go func() {
@@ -543,18 +591,21 @@ func (w *ordered) all() []*nats.Msg { return *w.seen.Load() }
 // await returns once w has seen a message match says is one.
 func (w *ordered) await(t *testing.T, match func(*nats.Msg) bool) {
 	t.Helper()
+	w.until(t, "the watched transfer never crossed the link", func(seen []*nats.Msg) bool {
+		return slices.ContainsFunc(seen, match)
+	})
+}
+
+// until returns once there says it is, of everything w has seen, and fails
+// with never at its liveness bound.
+func (w *ordered) until(t *testing.T, never string, there func([]*nats.Msg) bool) {
+	t.Helper()
 	deadline := time.After(time.Minute) //fixedwait:liveness
-	for {
-		for _, m := range w.all() {
-			if match(m) {
-				return
-			}
-		}
+	for !there(w.all()) {
 		select {
 		case <-w.arrived:
 		case <-deadline:
-			t.Fatalf("the watched transfer never crossed the link; of %d messages seen, the subjects began %v",
-				len(w.all()), w.kinds())
+			t.Fatalf("%s; of %d messages seen, the subjects began %v", never, len(w.all()), w.kinds())
 		}
 	}
 }
@@ -582,25 +633,32 @@ func (w *ordered) awaitPast(t *testing.T, n int) {
 
 // between is the bytes of everything w saw after the message on marker and
 // before the first that end says ends the span, and of those the bytes of
-// what apart says lies outside the count (none when apart is nil).
+// what apart says lies outside the count (none when apart is nil). It returns
+// once w has seen THAT end: an earlier span's, which end may match too, says
+// nothing of whether this one has reached w's record yet (#3007).
 func (w *ordered) between(t *testing.T, marker string, end, apart func(*nats.Msg) bool) (counted, set int) {
 	t.Helper()
-	w.await(t, end)
-	in := false
-	for _, m := range w.all() {
-		switch {
-		case m.Subject == marker:
-			in = true
-		case in && end(m):
-			return counted, set
-		case in && apart != nil && apart(m):
+	var span []*nats.Msg
+	w.until(t, "the span after "+marker+" never ended", func(seen []*nats.Msg) bool {
+		from := slices.IndexFunc(seen, func(m *nats.Msg) bool { return m.Subject == marker })
+		if from < 0 {
+			return false
+		}
+		to := slices.IndexFunc(seen[from+1:], end)
+		if to < 0 {
+			return false
+		}
+		span = seen[from+1:][:to]
+		return true
+	})
+	for _, m := range span {
+		if apart != nil && apart(m) {
 			set += m.Size()
-		case in:
+		} else {
 			counted += m.Size()
 		}
 	}
-	t.Fatalf("the marker %s was never seen before the span's end", marker)
-	return 0, 0
+	return counted, set
 }
 
 // pullNext is the subject a pull reaches a member's JetStream on, less its
@@ -609,7 +667,8 @@ const pullNext = "$JS.API.CONSUMER.MSG.NEXT."
 
 // asked is, by "stream.consumer", how many messages the pulls that reached
 // the member before the span after marker ended (end) asked: every pull w
-// saw, from its start, its batch each.
+// saw, from its start, its batch each. Asked once between has returned for
+// that span: before its end is seen, it is the pulls seen so far.
 func (w *ordered) asked(marker string, end func(*nats.Msg) bool) map[string]uint64 {
 	n, in := map[string]uint64{}, false
 	for _, m := range w.all() {
