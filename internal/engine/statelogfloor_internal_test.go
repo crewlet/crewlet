@@ -1217,6 +1217,8 @@ func TestATrimDropsAFloorPastTheEndOfALogEachNodeReanchors(t *testing.T) {
 			if h, healthErr := s.health(t.Context(), running, s.readFloors(t.Context())); healthErr != nil ||
 				h.Floor.State != statelog.FloorOK {
 				t.Errorf("under that floor this node, which holds all the log does, reads as %s (%v)", h.Floor.State, healthErr)
+			} else if keyed := running.runner.KeyedTo(); keyed.IsZero() || !h.KeyedTo.Equal(keyed) {
+				t.Errorf("its health is about the stream of %s and its rows are on that of %s", h.KeyedTo, keyed)
 			}
 			var got coord.TrimFloor
 			waitUntil(t, 20*time.Second, "this node's trim to publish over it", func() bool {
