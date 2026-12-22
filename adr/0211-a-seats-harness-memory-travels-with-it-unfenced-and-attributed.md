@@ -13,6 +13,8 @@
   - `internal/sandbox/executor.TestARunsOwnWebToolMarksItsTake`
   - `internal/sandbox/executor.TestAClaudeRunsMemoryIsSwitchedAsAPersonsSessionIs`
   - `internal/sandbox/executor.TestEveryMemoryPinIsWhereItsLayerSays`
+  - `internal/sandbox/executor.TestAQwenSeatTurnsItsOwnMemoryOnAndOff`
+  - `internal/sandbox/executor.TestAQwenSeatsOptionalMemoryIsItsOwnOnlyOutsideARepository`
   - `internal/sandbox/executor.TestABoxsHermesMemorySettingsStand`
   - `internal/sandbox/executor.TestACheckoutsCodexConfigDoesNotMoveWhatALaunchPins`
   - `internal/sandbox/executor.TestNothingAgyLoadsAgentsOrPluginsFromIsCarried`
@@ -39,6 +41,10 @@
   - `internal/engine.TestWhatNoNodeAppliedIsAppliedInOrderLater`
   - `internal/engine.TestOneNeverAppliedIsDroppedByName`
   - `internal/engine.TestPastABoundTheNewestIsRefusedByName`
+  - `internal/engine.TestEveryNodeAppliesWhatItOpens`
+  - `internal/engine.TestWhatNoLiveNodeOpensEndsAtTheSeatsBound`
+  - `internal/engine.TestAnEndLetsSomethingIn`
+  - `internal/engine.TestASeatBehindALostKeyLearnsAgain`
   - `internal/engine.TestAnOldDatabaseIsCopiedToAFreshKeyFirst`
   - `internal/engine.TestARemovedSeatsWaitingMemoryGoesFirst`
   - `internal/engine.TestTheHarnessGateTellsBelowFromUnknown`
@@ -163,8 +169,12 @@ order, naming `env_overlay` after `user_config`). No overlay reaches a run:
 it strips `GROK_CONFIG` and `GROK_CONFIG_PATH`. Nor could one set memory
 either way: its allowlist holds no memory key.
 A switch Crewlet keeps off is pinned at the layer that wins, one no checkout's
-own settings outrank. Each runner says whether its memory makes model calls of
-its own: none, off, counted or uncounted.
+own settings outrank. A memory feature its harness ships off by default (Qwen
+Code's structured recall, team memory and local memory) is neither turned on
+nor held off: a person's setting for it stands, and what it keeps in the
+workspace is carried, unless the workspace is itself a repository's checkout,
+whose files are the repository's (`in_checkout`). Each runner says whether its
+memory makes model calls of its own: none, off, counted or uncounted.
 
 **It comes back unfenced, as the harness loads it: an exception to ADR-0040.**
 The harness reads its memory itself, before any tool answers, so no fence can
@@ -550,8 +560,9 @@ go and its memory was lost. It is now sealed and filed in the coordination
 store, the one store every node reaches without a data node.
 
 **Applied under the take's own operation, late, in the order taken**, by any
-node that launches or takes from the seat and by the maintenance duty. Nothing
-excludes two of them: the operation makes the second write the first's. The
+node that launches or takes from the seat, by the maintenance duty, and by every
+node's own turn at what has waited an hour: the duty's holder may lack a key
+another node has. Nothing excludes two of them: the operation makes the second write the first's. The
 order is the instant of filing, never earlier than what already waits, so one
 node's slow clock does not reorder a seat's captures. An entry that cannot be
 ended holds up those behind it: applied after them, it would lose to them what
@@ -565,11 +576,18 @@ applied late, leaves standing.
 each step may be made again. A capture never to be applied is an apply of no
 file naming each, under an operation of its own that yields to the take's: had
 the take landed unseen, saying its files were dropped would be false. A key the
-node lacks is no such end, since another may hold it. An entry
+node lacks is no such end, since another may hold it: a node ends one early only
+where its own seat's next would be refused behind it, at the seat's bound or the
+company's, its end lets that one in or what waits behind it, and every live node's
+status record says it cannot open it. What waits behind and opens is applied, never
+ended. A node that says nothing counts as one that can. An hour of
+finding it so is asked beside a day's age, since an upgrade or an outage may have
+held everything for that day. An entry
 whose take has not yet marked the run stays, ended, until it has, or that mark
 would say for good that something waits.
 
-**Past a bound the newest is refused**, named on its own run as it ends.
+**Past a bound the newest is refused**, named on its own run as it ends, except
+behind its seat's own that no live node opens.
 Dropping the oldest would lose what its run was told waits. The bounds are what
 the coordination store can give up without failing the leases and run records it
 holds beside them.

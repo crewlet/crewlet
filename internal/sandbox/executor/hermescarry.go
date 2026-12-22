@@ -137,7 +137,7 @@ func (Hermes) PackSave(paths Paths, rec sessionRecord, staged, dest string) (str
 // script: [packNothing] where the box holds nothing of it, [packFailed] where
 // no archive was made. The carry script is the one the box's last run wrote.
 func hermesOnDemand(paths Paths, session, staged, dest string) string {
-	return "sid=" + shellword.Quote(session) + " packed=\n" + hermesCarryRun(paths) +
+	return "sid=" + shellword.Quote(session) + " packed=\n" + hermesCarryAlone(paths) +
 		hermesPack(paths, staged, dest, fmt.Sprintf("exit %d", packNothing)) +
 		fmt.Sprintf("[ -n \"$packed\" ] || exit %d\n", packFailed)
 }
@@ -333,7 +333,8 @@ func hermesFreshRoutes(req sandbox.RunRequest, paths Paths) string {
 // hermesInstallOverlay writes the run's managed scope from overlay: the box's
 // own (`/etc/hermes`, which HERMES_MANAGED_DIR hides) with overlay's keys over
 // it, through Hermes's own loader, and its .env stating NO_PROXY and no_proxy
-// with hosts ([directHosts]), which Hermes loads last. The run ends before
+// with hosts ([directHosts]), which Hermes loads last; what a save dropped of the
+// home's own is stated again, and said ([Paths.HermesLastWord]). The run ends before
 // Hermes starts where the overlay cannot be installed, or where the box runs
 // one of its servers otherwise than written (the carry script's `servers`),
 // naming what declares it. On guarded, Crewlet's own servers, a switch off, a
@@ -343,10 +344,13 @@ func hermesFreshRoutes(req sandbox.RunRequest, paths Paths) string {
 func hermesInstallOverlay(paths Paths, overlay string, hosts, guarded []string) string {
 	q := shellword.Quote
 	names, _ := json.Marshal(guarded) // names always marshal
-	return fmt.Sprintf("if [ \"$(hcarry overlay %[1]s %[2]s %[3]s)\" != 'crewlet-carry ok' ]; then echo 'crewlet: the Hermes overlay of the run could not be installed, so the run does not start' >&2; exit 1; fi\n"+
-		"hs=$(hcarry servers %[1]s %[4]s); case \"$hs\" in 'crewlet-carry taken '?*) printf 'crewlet: %%s, so the run does not start\\n' \"${hs#crewlet-carry taken }\" >&2; exit 1;; %[5]s esac\n"+
-		"rm -f %[1]s\n", q(overlay), q(paths.HermesManaged()), q(strings.Join(hosts, ",")), q(string(names)),
-		hermesUnchecked("hs", "whether Hermes Agent runs the run's MCP servers as the run wrote them was not checked"))
+	return fmt.Sprintf("ho=$(hcarry overlay %[1]s %[2]s %[3]s %[7]s); case \"$ho\" in 'crewlet-carry ok') ;; 'crewlet-carry unasked') %[5]s;;\n"+
+		"'crewlet-carry short '?*) unchecked \"${ho#crewlet-carry short }\";;\n"+
+		"*) echo 'crewlet: the Hermes overlay of the run could not be installed, so the run does not start' >&2; exit 1;; esac\n"+
+		"hs=$(hcarry servers %[1]s %[4]s); case \"$hs\" in 'crewlet-carry taken '?*) printf 'crewlet: %%s, so the run does not start\\n' \"${hs#crewlet-carry taken }\" >&2; exit 1;; %[6]s esac\n"+
+		"rm -f %[1]s\n", q(overlay), q(paths.HermesManaged()), q(strings.Join(hosts, ",")), q(string(names)), hermesPlatformsUnasked,
+		hermesUnchecked("hs", "whether Hermes Agent runs the run's MCP servers as the run wrote them was not checked"),
+		q(paths.HermesLastWord()))
 }
 
 // hermesUnchecked is the rest of a `case` on the carry script's answer in the
@@ -395,7 +399,7 @@ func hermesRestore(paths Paths) string {
 // sessionSearch is every session: Hermes's session_search reads all its store
 // holds, so a run's store holds the seat's other sessions beside its own
 // ([hermesSearched]).
-func (Hermes) sessionSearch(*sandbox.HarnessMemory, string, time.Time) sandbox.SessionSearch {
+func (Hermes) sessionSearch(*sandbox.HarnessMemory, map[string]string, string, time.Time) sandbox.SessionSearch {
 	return sandbox.SessionSearch{}
 }
 
@@ -468,8 +472,16 @@ const searchUnremovedMax = executorkeep.UnkeptReasonMaxBytes
 // error stream of a run that succeeds.
 func hermesCarryRun(paths Paths) string {
 	return "unc=\nunchecked() { printf 'crewlet: %s\\n' \"$1\" >&2; unc=\"$unc${unc:+; }$1\"; }\n" +
-		fmt.Sprintf("hcarry() { hermes --run-module cProfile -o /dev/null %s \"$@\" < /dev/null 2> %s | tail -n 1; }\n",
+		fmt.Sprintf("hcarry() { CREWLET_HERMES_OWN_HOME=\"$hhown\" hermes --run-module cProfile -o /dev/null %s \"$@\" < /dev/null 2> %s | tail -n 1; }\n",
 			shellword.Quote(paths.HermesCarry()), shellword.Quote(paths.HermesCarryErrors()))
+}
+
+// hermesCarryAlone is [hermesCarryRun] for a command outside a run's script, under
+// the Hermes home the box's last run had: one of the box's own is a directory,
+// where any other is a link ([hermesOwnHome]).
+func hermesCarryAlone(paths Paths) string {
+	return fmt.Sprintf("hhown=; [ -L %[1]s ] || [ ! -d %[1]s ] || { HERMES_HOME=%[1]s; export HERMES_HOME; }\n",
+		shellword.Quote(paths.HermesRunHome())) + hermesCarryRun(paths)
 }
 
 // meter is the take's meter of a Hermes archive ([carrier.meter]): no figure.

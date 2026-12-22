@@ -192,6 +192,14 @@ func TestAServiceIdentitysRefusalIsTheVendorsWordsAndNeverTheSecret(t *testing.T
 	if strings.Contains(err.Error(), service.Secret) || !strings.Contains(refused.Description, "[withheld]") {
 		t.Fatalf("the refusal quotes the secret the vendor echoed: %q", refused.Description)
 	}
+	// And where the vendor quotes the request it was sent, as JSON.
+	slashed := service
+	slashed.Secret = "svc/s3cr3t/value"
+	v.set("/token", 401, `{"error":"invalid_client","error_description":"sent {\"secret\":\"svc\\/s3cr3t\\/value\"}"}`)
+	_, err = oauth.ClientCredentials(t.Context(), ep, slashed, nil, now)
+	if !errors.As(err, &refused) || refused.Description != `sent {"secret":"[withheld]"}` {
+		t.Fatalf("the refusal quotes the secret as the vendor's JSON: %v", err)
+	}
 	v.set("/token", 429, `{"error":"slow_down"}`)
 	_, err = oauth.ClientCredentials(t.Context(), ep, service, nil, now)
 	if !errors.As(err, &refused) || refused.Definitive() || refused.Status != 429 {

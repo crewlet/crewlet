@@ -22,7 +22,8 @@ name: release
 #   goreleaser's dist/ (Dockerfile) and pushed by digest, with no tag.
 # - scan: each platform's digest, held to the image scan (RELEASING.md, "The
 #   image scan"), with no credential that can push, sign or publish.
-# - publish: signs the digest, tags it, attests it and publishes the draft.
+# - publish: signs and attests the digest, holds both to what the registry
+#   lists and to verifying, and only then tags it and publishes the draft.
 
 on:
   push:
@@ -217,6 +218,10 @@ jobs:
     env:
       DIGEST: ${{ needs.build.outputs.digest }}
     steps:
+      # For the scripts below, the tag's own.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -228,30 +233,43 @@ jobs:
       # Keyless, by digest, before any tag names it.
       - name: sign the image
         run: cosign sign --yes "ghcr.io/crewlet/crewlet@${DIGEST}"
-
-      # The tags docker/metadata-action chose in the build job, onto the index
-      # scanned and signed; `imagetools create` from one index pushes it
-      # unchanged.
-      - name: tag the image
-        env:
-          TAGS: ${{ needs.build.outputs.tags }}
-        run: |
-          set -euo pipefail
-          args=()
-          while IFS= read -r tag; do args+=(--tag "${tag}"); done <<<"${TAGS}"
-          docker buildx imagetools create "${args[@]}" "ghcr.io/crewlet/crewlet@${DIGEST}"
-
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ghcr.io/crewlet/crewlet
           subject-digest: ${{ needs.build.outputs.digest }}
           push-to-registry: true
-      - name: Verify the image's provenance as a user would
+
+      # BEFORE A TAG NAMES THE IMAGE: the attestation can be written over the
+      # signature with no step red, and `cosign verify` passes on either one, so
+      # the registry must first list both (scripts/check-signed.sh). Then the
+      # commands RELEASING.md gives a user must pass. All three read what was
+      # just pushed, so each is run again on an error.
+      - name: Verify the image's signature and provenance as a user would
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh attestation verify "oci://ghcr.io/crewlet/crewlet:${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
+          set -euo pipefail
+          image="ghcr.io/crewlet/crewlet@${DIGEST}"
+          scripts/retry.sh scripts/check-signed.sh "${image}"
+          scripts/retry.sh cosign verify "${image}" \
+            --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          scripts/retry.sh gh attestation verify "oci://${image}" --repo "${GITHUB_REPOSITORY}" \
             --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml" --source-ref "${GITHUB_REF}"
+
+      # The tags docker/metadata-action chose in the build job, onto the index
+      # scanned and signed; `imagetools create` from one index pushes it
+      # unchanged, and each tag is read back to hold that.
+      - name: tag the image
+        env:
+          TAGS: ${{ needs.build.outputs.tags }}
+        run: |
+          set -euo pipefail
+          mapfile -t tags <<<"${TAGS}"
+          args=()
+          for tag in "${tags[@]}"; do args+=(--tag "${tag}"); done
+          docker buildx imagetools create "${args[@]}" "ghcr.io/crewlet/crewlet@${DIGEST}"
+          for tag in "${tags[@]}"; do scripts/check-tag.sh "${tag}" "${DIGEST}"; done
 
       # Only now is the Release public, its image scanned, signed and tagged.
       # GitHub marks it Latest unless goreleaser created it as a pre-release.

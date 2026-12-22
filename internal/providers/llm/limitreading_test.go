@@ -47,3 +47,37 @@ func TestAWindowIsJudgedTheSameByItsResetAndByTheTimeItHasLeft(t *testing.T) {
 		}
 	}
 }
+
+// A SIT-OUT IS THE WINDOW ITS OWN REPORT NAMED, whatever that name is: the vendor's
+// name for a model's window need not be the model's, so the model an entry runs
+// says which window it sits out only where the report named none.
+//
+// Mutation: tell a model's window by the entry's model alone, or drop the report's
+// name, and this is red.
+func TestASitOutIsTheWindowItsReportNamed(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name    string
+		window  llm.LimitWindow
+		models  string
+		sitting llm.LimitWindow
+		of      string
+		entry   string
+		want    bool
+	}{
+		{"the plan's week, sat out", llm.LimitWeekly, "", llm.LimitWeekly, "", "claude-opus-5-6", true},
+		{"the session while the week is sat out", llm.LimitSession, "", llm.LimitWeekly, "", "claude-opus-5-6", false},
+		{"a window named nothing like the model", llm.LimitModel, "overage included", llm.LimitModel,
+			"overage included", "claude-fable-5-2", true},
+		{"another model's window beside a named one", llm.LimitModel, "fable", llm.LimitModel,
+			"overage included", "claude-fable-5-2", false},
+		{"no name, and the model's own window", llm.LimitModel, "opus", llm.LimitModel, "", "claude-opus-5-6", true},
+		{"no name, and another model's window", llm.LimitModel, "sonnet", llm.LimitModel, "", "claude-opus-5-6", false},
+		{"no name on either side", llm.LimitModel, "", llm.LimitModel, "", "claude-opus-5-6", false},
+	} {
+		r := llm.LimitReading{Window: c.window, Model: c.models}
+		if got := r.SitsOut(c.sitting, c.of, c.entry); got != c.want {
+			t.Errorf("%s: SitsOut = %v, want %v", c.name, got, c.want)
+		}
+	}
+}

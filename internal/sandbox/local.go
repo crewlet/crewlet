@@ -1170,6 +1170,8 @@ type Local struct {
 	// before a box is made (export_test.go's ObserveCredentialWrites), and
 	// carried to each teardown on the box's layout.
 	credentialSteps hostbox.CredentialSteps
+	// groups is where this machine counts what each container box uses.
+	groups boxGroups
 }
 
 var _ Provider = (*Local)(nil)
@@ -1373,7 +1375,9 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 		localLog.Warn("local_sandbox_credential_map_unwritable", "sandbox_id", layout.id, "error", err.Error())
 	}
 	if !opts.build {
-		if err = recordRun(layout, boxRun{TurnID: spec.TurnID, Check: spec.Check, Placement: l.opts.Placement}); err != nil {
+		if err = recordRun(layout, boxRun{TurnID: spec.TurnID, Check: spec.Check, Placement: l.opts.Placement,
+			Seat: spec.Seat}); err != nil {
+
 			// LOST, the box is one its host's waiter or check runner cannot tell
 			// is still in use, so neither reclaims it — only, once nothing runs
 			// in it, the orphan reaper. Worth saying; not worth the box.
@@ -1611,6 +1615,7 @@ func (l *Local) Kill(ctx context.Context, sandboxID string) error {
 // THROUGH THE ROOT OF THE DIRECTORY HOLDING EVERY BOX, by the box's name, so
 // no link in the box leads the removal anywhere else.
 func removeBox(l boxLayout) {
+	boxTally.Forget(l.id)
 	err := func() error {
 		boxes, err := os.OpenRoot(filepath.Dir(l.root))
 		if err != nil {
@@ -1665,6 +1670,10 @@ type boxRun struct {
 	TurnID    string    `json:"turn_id,omitempty"`
 	Check     string    `json:"check,omitempty"`
 	Placement Placement `json:"placement"`
+
+	// Seat is the agent id of the run's seat ([Spec.Seat]), for what the box uses to
+	// be told as whose ([BoxUse]).
+	Seat string `json:"seat,omitempty"`
 }
 
 // recordRun writes the box's record of what it was made for. A box made for
@@ -1870,9 +1879,18 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 	}
 }
 
+// madeAt is when this box was made: its directory's own mtime, which nothing done
+// in it later moves.
+func madeAt(l boxLayout) (time.Time, error) {
+	info, err := os.Stat(l.root)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return info.ModTime(), nil
+}
+
 // lastSeen is when this box was last known to be in use: the keepalive stamp
-// when there is one, else the directory's own mtime — which is the box's
-// CREATION time and nothing else.
+// when there is one, else when it was made.
 func lastSeen(l boxLayout) time.Time {
 	if records, err := l.openRecords(); err == nil {
 		info, err := records.Stat(aliveRecord)
@@ -1881,8 +1899,8 @@ func lastSeen(l boxLayout) time.Time {
 			return info.ModTime()
 		}
 	}
-	if info, err := os.Stat(l.root); err == nil {
-		return info.ModTime()
+	if made, err := madeAt(l); err == nil {
+		return made
 	}
 	// Vanished mid-scan. Report it as brand new so this pass leaves it alone
 	// rather than racing whatever is deleting it.

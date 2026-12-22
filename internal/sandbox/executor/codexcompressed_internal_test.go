@@ -6,9 +6,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/klauspost/compress/zstd"
+
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // codexMaterializer is a stand-in note helper whose codex-materialize writes
@@ -99,6 +104,65 @@ func TestACodexSessionItsHomeCompressedContinues(t *testing.T) {
 				t.Errorf("the helper ran %q, want %q and then the renew", log, want)
 			}
 		})
+	}
+}
+
+// A MOVED CODEX SESSION COMPRESSED BETWEEN TWO MOVES CONTINUES, by the note
+// helper's own build: a run put the copy back at the path Codex gave it and
+// linked where the person had it; their Codex compressed it there, so the link
+// leads nowhere; and the person moved the `.zst`, the session's only copy,
+// beside that link. The next run writes it plain, puts it back and links there
+// again.
+//
+// Mutation: let any entry at the plain name cost the `.zst`, and no copy of the
+// session is left.
+func TestAMovedCodexSessionCompressedBetweenTwoMovesContinues(t *testing.T) {
+	t.Parallel()
+	whole := codexRolloutFixture(t)
+	p := codexBox(t, whole)
+	built, err := noteHelperBinary(linuxBuild(runtime.GOARCH))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The renew alone is a stand-in's: the fixture records nothing to renew.
+	writeHostProgram(t, p.CodexNoteHelper()+".built", built, 0o700)
+	writeHostProgram(t, p.CodexNoteHelper(),
+		[]byte("#!/bin/sh\n[ \"$2\" = codex-materialize ] || exit 0\nexec \"$0.built\" \"$@\"\n"), 0o600)
+	moved := filepath.Join(p.CodexSessions(), "my old runs", filepath.Base(codexOwnPath))
+	if err = os.Mkdir(filepath.Dir(moved), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, turn := range []struct {
+		name string
+		move func() error
+	}{
+		{"moved", func() error { return os.Rename(codexDated(p), moved) }},
+		{"compressed, then moved beside its link", func() error {
+			zw, err := zstd.NewWriter(nil)
+			if err != nil {
+				return err
+			}
+			body := zw.EncodeAll(codexFile(t, codexDated(p)), nil)
+			return errors.Join(zw.Close(), os.WriteFile(moved+".zst", body, 0o600), os.Remove(codexDated(p)))
+		}},
+	} {
+		if err := errors.Join(turn.move(), os.WriteFile(p.CodexConfig(), []byte("continued\n"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		if _, k, w, said := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}, false); k != "yes" {
+			left, _, _ := codexShell(t, p.Home, "find "+shellword.Quote(p.CodexSessions())+" -type f")
+			t.Fatalf("%s: continued %q because %q (%s); the copies left are %q", turn.name, k, w, said, left)
+		}
+		if got, err := os.ReadFile(codexDated(p)); err != nil || !bytes.Equal(got, whole) {
+			t.Errorf("%s: the path Codex gave the copy holds %d bytes (%v), want the session's %d", turn.name, len(got), err,
+				len(whole))
+		}
+		if to, err := os.Readlink(moved); err != nil || to != codexDated(p) {
+			t.Errorf("%s: where the person moved it links to %q (%v), want the copy", turn.name, to, err)
+		}
+		if _, err := os.Lstat(moved + ".zst"); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: the compressed copy is left: %v", turn.name, err)
+		}
 	}
 }
 

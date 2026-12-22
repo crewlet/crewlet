@@ -215,7 +215,8 @@ func harnessMemoryOf(e *Engine) sandbox.MemoryWrites {
 		writes.pending = &harnessPending{store: e.backends.Fleet, cipher: e.Cipher, writes: writes,
 			runs:   sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime),
 			seats:  func() int { return seatCount(e.Company()) },
-			filing: &e.harnessFiling, swept: &e.harnessSwept}
+			filing: &e.harnessFiling, swept: &e.harnessSwept,
+			nodes: e.liveHarnessReads, orphans: &e.harnessOrphans, turned: &e.harnessTurned}
 	}
 	return writes
 }
@@ -260,30 +261,58 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 		applying, cancel = withoutLast(ctx, harnessPendingFiling(c))
 	}
 	defer cancel()
-	var ahead []coord.HarnessPendingHead
-	var behind error
-	if waits {
-		ahead, behind = w.pending.before(applying, c)
-	}
-	c = w.sealStores(ctx, c, ahead)
-	if behind == nil {
-		res, err := w.apply(applying, c, time.Time{})
-		switch {
-		case err == nil && res.Yielded:
-			return res.LeftOut, executorkeep.TakeFinal, false
-		case err == nil:
-			return res.LeftOut, c.State, false
-		case !waits, errors.Is(err, executordomain.ErrInvalid), errors.Is(err, queue.ErrTooLarge):
-			return unapplied(err)
+	taken, ended := c, 0
+	for {
+		var ahead []coord.HarnessPendingHead
+		var behind error
+		if waits {
+			ahead, behind = w.pending.before(applying, c)
 		}
-		behind = err
+		c = w.sealStores(ctx, c, ahead)
+		if behind == nil {
+			res, err := w.apply(applying, c, time.Time{})
+			switch {
+			case err == nil && res.Yielded:
+				return res.LeftOut, executorkeep.TakeFinal, false
+			case err == nil:
+				return res.LeftOut, c.State, false
+			case !waits, errors.Is(err, executordomain.ErrInvalid), errors.Is(err, queue.ErrTooLarge):
+				return unapplied(err)
+			}
+			behind = err
+		}
+		err := w.pending.file(ctx, w.OpID(c), c)
+		// ONCE, AND ONLY WHERE WHAT IS AHEAD DOES NOT OPEN HERE: the drain has then
+		// found every node reading what an end writes ([harnessPending.attempt]).
+		if full, ok := errors.AsType[*pendingFull](err); ok && ended == 0 && errors.Is(behind, errPendingNotHere) {
+			var made error
+			if ended, made = w.pending.makeRoom(applying, taken, full); ended > 0 {
+				c = sealedAlready(taken, c)
+				continue
+			}
+			err = fmt.Errorf("%w, and no room was made: %w", err, made)
+		}
+		if err != nil {
+			return unapplied(fmt.Errorf("%w; it does not wait either: %w", behind, err))
+		}
+		log.InfoContext(ctx, "harness_memory_waits", "seat", c.Handle, "harness", c.Harness,
+			"files", len(c.Changes), "detail", behind.Error())
+		return leftAs(c, executorkeep.LeftPending), c.State, true
 	}
-	if err := w.pending.file(ctx, w.OpID(c), c); err != nil {
-		return unapplied(fmt.Errorf("%w; it does not wait either: %w", behind, err))
+}
+
+// sealedAlready is taken, all its take changed, with each store sealed has an object
+// of named by it: what was left out of sealed for an entry that has ended since is
+// judged again, and nothing is uploaded twice.
+func sealedAlready(taken, sealed sandbox.MemoryCapture) sandbox.MemoryCapture {
+	taken.Changes = slices.Clone(taken.Changes)
+	for i, f := range taken.Changes {
+		at := slices.IndexFunc(sealed.Changes, func(s executorkeep.FileChange) bool { return s.Path == f.Path })
+		if at >= 0 {
+			taken.Changes[i].Object = sealed.Changes[at].Object
+		}
 	}
-	log.InfoContext(ctx, "harness_memory_waits", "seat", c.Handle, "harness", c.Harness,
-		"files", len(c.Changes), "detail", behind.Error())
-	return leftAs(c, executorkeep.LeftPending), c.State, true
+	return taken
 }
 
 // withoutLast is ctx ended keep before its own deadline, so what follows it has
@@ -367,7 +396,7 @@ func (w harnessMemoryWrites) sealStores(ctx context.Context, c sandbox.MemoryCap
 		case f.Binary && waiting[f.Path]:
 			leave(f, executorkeep.LeftChangedMeanwhile)
 			continue
-		case f.Binary && f.Digest != "":
+		case f.Binary && f.Digest != "" && f.Object == nil:
 			obj, err := sealStore(ctx, objects, objectsErr, c, f)
 			if err != nil {
 				log.WarnContext(ctx, "harness_memory_file_unsealed", "seat", c.Handle, "path", f.Path,
