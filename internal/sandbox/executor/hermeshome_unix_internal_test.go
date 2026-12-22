@@ -94,13 +94,13 @@ func TestAHermesHomeLinkedOutOfTheBoxGivesTheRunAHomeOfItsOwn(t *testing.T) {
 					got = append(got, e.Name())
 				}
 			}
-			want := []string{".anthropic_oauth.json", ".env", "SOUL.md", "auth.json", "auth.lock", "config.yaml", "hooks",
-				"mcp-tokens", "memories", "plugin-data", "shared", "skills", "skins"}
+			want := []string{".anthropic_oauth.json", ".env", ".op.env", "SOUL.md", "auth.json", "auth.lock", "config.yaml",
+				"hooks", "mcp-tokens", "memories", "plugin-data", "shared", "skill-bundles", "skills", "skins", "vault"}
 			if !slices.Equal(got, want) {
 				t.Errorf("the run's own home links %v, want %v", got, want)
 			}
 			for rel, body := range map[string]string{"auth.lock": "locked", "shared/nous_auth.json": "{}", "auth.json": "refreshed",
-				"mcp-tokens/one.json": "{}"} {
+				"mcp-tokens/one.json": "{}", "vault/vault.json.enc": "a login"} {
 				if err := os.WriteFile(filepath.Join(home, rel), []byte(body), 0o600); err != nil {
 					t.Fatalf("writing %s through the run's own home: %v", rel, err)
 				}
@@ -253,6 +253,51 @@ func TestARunsOwnHermesHomeSharesTheProgramsInstalledInTheLinkedHome(t *testing.
 			if got := linked(); got != nil {
 				t.Errorf("with the programs gone the run links %v, want none", got)
 			}
+		})
+	}
+}
+
+// A SIGN-IN WHOSE WRITER REPLACES ITS LINK STAYS THE LINKED HOME'S: the Google
+// skill's, which a refresh in a run leaves as a file in the box, is linked anew
+// at the next launch, and goes from the box once the linked home has none. One
+// made in the box while the linked home has none stays in the box.
+//
+// Mutations, each red: link it only where the box has none; keep the box's file
+// once the linked home's is gone; remove one the box made itself.
+func TestASignInARunReplacedIsTheLinkedHomesAgain(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			const name = "google_token.json"
+			paths, person := linkedHermesHome(t, map[string]string{name: "theirs"})
+			replace := func(body string) {
+				t.Helper()
+				putAt(t, paths.HermesRunHome()+"/next", body)
+				if err := os.Rename(paths.HermesRunHome()+"/next", paths.HermesRunHome()+"/"+name); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reads := func(when, want string) {
+				t.Helper()
+				home, _ := settled(t, sh.argv, paths)
+				if got := readAt(home + "/" + name); got != want {
+					t.Errorf("%s the run's sign-in reads %q, want %q", when, got, want)
+				}
+			}
+			reads("at first", "theirs")
+			replace("refreshed in the box")
+			reads("after a run refreshed it", "theirs")
+			replace("refreshed again")
+			if err := os.Remove(filepath.Join(person, name)); err != nil {
+				t.Fatal(err)
+			}
+			reads("once the linked home has none", "")
+			replace("the box's own")
+			reads("made in the box", "the box's own")
+			reads("at the launch after", "the box's own")
+			putAt(t, filepath.Join(person, name), "theirs anew")
+			reads("once the linked home has one again", "theirs anew")
 		})
 	}
 }

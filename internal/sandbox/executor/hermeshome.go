@@ -16,17 +16,20 @@ import (
 // one sign-in at once, which signed the person out (measured). No cron, whose
 // jobs every run's gateway would start.
 var (
-	hermesLinkedDirs = []string{"memories", hermesSkillsDir, "plugin-data", "hooks", "skins", "shared", "mcp-tokens"}
+	hermesLinkedDirs = []string{"memories", hermesSkillsDir, "skill-bundles", "plugin-data", "hooks", "skins", "shared",
+		"mcp-tokens", "vault"}
 
-	hermesLinkedFiles = []string{"config.yaml", ".env", "SOUL.md", "auth.json", "auth.lock", ".anthropic_oauth.json"}
+	hermesLinkedFiles = []string{"config.yaml", ".env", ".op.env", "SOUL.md", "auth.json", "auth.lock", ".anthropic_oauth.json"}
 
-	// hermesInstallDirs are linked where they stand: an account's own install of
-	// Hermes keeps its programs there, and prepares them again in a home that has
-	// none: 497 MB, and offline no start (measured on 0.23.3). Not `installs`
-	// where the linked home has profiles: Hermes picks the environment there by the
-	// plugins of the home and its profiles, so a run's start, which has no
-	// profiles, would pick another for everybody (read in its code).
-	hermesInstallDirs = []string{"installs", "tools"}
+	// hermesFoundLinks are linked only where they stand. An account's own install
+	// of Hermes keeps its programs in installs and tools, and prepares them again
+	// in a home that has none: 497 MB, and offline no start (measured on 0.23.3).
+	// Not `installs` where the linked home has profiles: Hermes picks the
+	// environment there by the plugins of the home and its profiles, so a run's
+	// start, which has no profiles, would pick another for everybody (read in its
+	// code). The Google skill puts a new file in its link's place (read in its
+	// code), so a sign-in made in a box whose linked home has none stays there.
+	hermesFoundLinks = []string{"installs", "tools", "google_token.json", "google_client_secret.json"}
 )
 
 // hermesOwnHome is the part of a run's script that settles the Hermes home it
@@ -42,7 +45,7 @@ func hermesOwnHome(paths Paths) string {
 	return homeInsideShell(paths.Home) + strings.NewReplacer("%HOME%", q(paths.HermesHome()), "%RUN%", q(paths.HermesRunHome()),
 		"%KEPT%", q(paths.HermesSessions())+" "+q(paths.HermesSearchedHeld()), "%PLUGIN%", hermesPluginName,
 		"%DIRS%", strings.Join(hermesLinkedDirs, " "), "%FILES%", strings.Join(hermesLinkedFiles, " "),
-		"%INSTALL%", strings.Join(hermesInstallDirs, " ")).Replace(hermesOwnHomeShell)
+		"%FOUND%", strings.Join(hermesFoundLinks, " ")).Replace(hermesOwnHomeShell)
 }
 
 const hermesOwnHomeShell = `hhm=%HOME% hhr=%RUN%
@@ -62,9 +65,12 @@ else
   done
   for hhf in %DIRS% %FILES%; do hhlink "$hhf"; done
   hhp=; for hhf in "$hhm"/profiles/*/; do [ ! -d "$hhf" ] || hhp=installs; done
-  for hhf in %INSTALL%; do
-    if [ -d "$hhm/$hhf" ] && [ "$hhf" != "$hhp" ]; then hhlink "$hhf"; elif [ -L "$hhr/$hhf" ]; then rm -f "$hhr/$hhf"; fi
+  hhl=" $(cat "$hhr/.crewlet-linked" 2> /dev/null) " hhk=
+  for hhf in %FOUND%; do
+    if [ -e "$hhm/$hhf" ] && [ "$hhf" != "$hhp" ]; then hhlink "$hhf"; hhk="$hhk $hhf"; continue; fi
+    case $hhl in *" $hhf "*) rm -rf "$hhr/$hhf";; *) [ ! -L "$hhr/$hhf" ] || rm -f "$hhr/$hhf";; esac
   done
+  printf '%s\n' "$hhk" > "$hhr/.crewlet-linked" || hhno "what is linked into the run's own Hermes home could not be kept"
   mkdir -p "$hhr/plugins" || hhno "the run's own Hermes plugins could not be kept at $hhr/plugins"
   for hhf in "$hhr"/plugins/* "$hhr"/plugins/.[!.]*; do
     if [ -L "$hhf" ]; then case $(readlink "$hhf") in "$hhm"/plugins/*) rm -f "$hhf";; esac; fi
