@@ -22,8 +22,8 @@ paths:
 ## What `make check` runs
 - `gofmt -l` over `go run ./internal/sourcetree/gofiles`, and `golangci-lint run`'s stricter `gofmt` (with `simplify`) and `goimports`: a redundant composite-literal type passes the first and fails the second (`CLAUDE.md` says how to repair both)
 - `go mod tidy -diff` (`make tidy` applies it)
-- `scripts/check-signoff.sh`, and the suites `check-signoff_test.sh`, `check-adr-numbers_test.sh` (CI alone runs that gate: it needs the PR's number) and `release-commit_test.sh`
-- `scripts/git-pin_test.sh` (`make git-test`), `scripts/chromium-pin_test.sh` (`make chromium-test`), `scripts/node-pin_test.sh` (`make node-test`) and `scripts/sherpa-pin_test.sh` (`make speech-pin-test`): the recipes' and weekly pin checks' suites, offline, building nothing; git's and Node's need GnuPG and `xz`, Chromium's `zip` and `unzip`
+- `scripts/check-signoff.sh`, and the suites `check-signoff_test.sh`, `check-adr-numbers_test.sh` (that gate is CI's: it needs the PR's number), `release-commit_test.sh` and `docs-changed_test.sh`
+- `scripts/git-pin_test.sh` (`make git-test`), `scripts/chromium-pin_test.sh` (`make chromium-test`), `scripts/node-pin_test.sh` (`make node-test`) and `scripts/sherpa-pin_test.sh` (`make speech-pin-test`): the recipes' and weekly pin checks' suites, offline; git's and Node's need GnuPG and `xz`, Chromium's `zip` and `unzip`
 - `scripts/playwright-tree_test.sh` (`make playwright-tree-test`): the Playwright tree recipe's suite, against a stand-in registry and reading no network; it needs `node` and an npm of `MinNPMMajor` or newer
 - `go vet ./...`, the only vet (both test targets run `go test -vet=off`)
 - `golangci-lint run`, a prebuilt release (`CLAUDE.md` says which Go)

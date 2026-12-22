@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/enginedocs"
+	"github.com/crewlet/crewlet/internal/reference"
 	"github.com/crewlet/crewlet/internal/regexlit"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
@@ -73,6 +74,13 @@ func TestEveryAnchorNamesAHeading(t *testing.T) {
 				target = found
 			}
 			anchors++
+			if target.generatedAnchors[l.fragment] {
+				t.Errorf("%s:%d links %q, and %s's heading #%s is in its generated part.\n"+
+					"\tThe page as committed holds a marker there, so the anchor is dead for a "+
+					"reader on GitHub — link the page, or a heading it commits.",
+					page.rel, l.line, l.raw, target.rel, l.fragment)
+				continue
+			}
 			if !target.anchors[l.fragment] {
 				t.Errorf("%s:%d links %q, and %s has no heading with the slug %q.\n"+
 					"\tThe anchor is GitHub's slug of the heading's text (see the package "+
@@ -84,6 +92,62 @@ func TestEveryAnchorNamesAHeading(t *testing.T) {
 	}
 	if anchors < 50 {
 		t.Fatalf("checked only %d anchors — this gate is asserting nothing", anchors)
+	}
+}
+
+// TestEveryGeneratedPageIsPlacedOnce holds docs/ to the pages this build
+// generates (internal/reference), both ways: each has exactly one marker, each
+// marker names one of them and is one the docs site's build takes, and the
+// sentence sharing its paragraph tells a reader on GitHub, who sees no table,
+// which command prints it.
+func TestEveryGeneratedPageIsPlacedOnce(t *testing.T) {
+	t.Parallel()
+	placed := map[string][]string{}
+	for _, page := range load(t).pages {
+		if page.markerErr != nil {
+			t.Errorf("%s: %v", page.rel, page.markerErr)
+			continue
+		}
+		if page.marker == "" {
+			continue
+		}
+		placed[page.marker] = append(placed[page.marker], page.rel)
+		if !strings.HasPrefix(page.rel, "docs/") {
+			t.Errorf("%s holds the marker for %q, and only pages under docs/ are served whole",
+				page.rel, page.marker)
+		}
+		if !strings.Contains(page.markerSays, "`crewlet reference "+page.marker+"`") {
+			t.Errorf("%s's marker for %q is not followed, in its own paragraph, by a sentence "+
+				"naming `crewlet reference %s`: a reader on GitHub sees an empty section",
+				page.rel, page.marker, page.marker)
+		}
+	}
+	for _, name := range reference.Pages() {
+		if at := placed[name]; len(at) != 1 {
+			t.Errorf("the generated page %q has its marker in %v, want exactly one page: put "+
+				"%q where its text goes", name, at, reference.Marker(name))
+		}
+		delete(placed, name)
+	}
+	for name, at := range placed {
+		t.Errorf("%v places %q, which this build does not generate; the pages are %v",
+			at, name, reference.Pages())
+	}
+}
+
+// TestALinkInAGeneratedPartIsHeld pins what a page with a marker is checked for:
+// the links its generated part renders are the page's own, and its generated
+// headings are known apart from the committed ones.
+func TestALinkInAGeneratedPartIsHeld(t *testing.T) {
+	t.Parallel()
+	p := newPage("docs/reference/x.md", "/x.md", "# X\n\n[a](a.md)\n")
+	p.addGenerated("## Rows\n\n[b](b.md#c)\n")
+	if len(p.links) != 2 || p.links[1].path != "b.md" || p.links[1].fragment != "c" {
+		t.Errorf("the links are %+v, want the committed one and the generated one", p.links)
+	}
+	if p.anchors["rows"] || !p.generatedAnchors["rows"] {
+		t.Errorf("anchors %v, generated %v: want #rows in the generated ones alone",
+			keys(p.anchors), keys(p.generatedAnchors))
 	}
 }
 
@@ -200,6 +264,36 @@ type page struct {
 	rel, abs string
 	links    []link
 	anchors  map[string]bool
+
+	// marker is the generated page this one places, "" for none; markerSays
+	// its paragraph after the marker's own line; and markerErr why its marker
+	// is one the docs site's build would refuse.
+	marker, markerSays string
+	markerErr          error
+	// generatedAnchors are the headings of the generated part, which a reader
+	// on GitHub does not have.
+	generatedAnchors map[string]bool
+}
+
+// newPage is the page at rel whose committed text is body.
+func newPage(rel, abs, body string) *page {
+	lines := strings.Split(body, "\n")
+	p := &page{rel: rel, abs: abs, links: linksOf(lines), anchors: anchorsOf(lines)}
+	at, ok, err := reference.Find(body)
+	if err != nil || !ok {
+		p.markerErr = err
+		return p
+	}
+	p.marker, p.markerSays = at.Page, strings.Join(lines[at.Start+1:at.End], " ")
+	return p
+}
+
+// addGenerated adds what p's generated part renders: its links are held as the
+// page's own, counted by the generated part's lines.
+func (p *page) addGenerated(text string) {
+	lines := strings.Split(text, "\n")
+	p.links = append(p.links, linksOf(lines)...)
+	p.generatedAnchors = anchorsOf(lines)
 }
 
 type corpus struct {
@@ -257,8 +351,11 @@ func read(root string) (*corpus, error) {
 		if err != nil {
 			return err
 		}
-		lines := strings.Split(string(raw), "\n")
-		p := &page{rel: rel, abs: filepath.Clean(path), links: linksOf(lines), anchors: anchorsOf(lines)}
+		p := newPage(rel, filepath.Clean(path), string(raw))
+		// A marker naming no page is TestEveryGeneratedPageIsPlacedOnce's to report.
+		if text, err := reference.Render(p.marker); err == nil {
+			p.addGenerated(text)
+		}
 		c.pages = append(c.pages, p)
 		c.byAbs[p.abs] = p
 		c.byRel[p.rel] = p

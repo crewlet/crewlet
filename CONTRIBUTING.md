@@ -248,6 +248,8 @@ scripts/release-commit_test.sh # the release commit's maker's and checks' own su
 scripts/git-pin_test.sh        # the git recipe's and the pin check's own suite (git-test)
 scripts/chromium-pin_test.sh   # the Chromium recipe's and the pin check's own suite (chromium-test)
 scripts/node-pin_test.sh       # the floor Node's recipe's and the pin check's own suite (node-test)
+scripts/sherpa-pin_test.sh     # the sherpa-onnx pin check's own suite (speech-pin-test)
+scripts/docs-changed_test.sh   # the docs site comparison's own suite (docs-changed-test)
 scripts/playwright-tree_test.sh  # the Playwright tree's recipe's own suite (playwright-tree-test)
 go vet ./...
 golangci-lint run        # what CI's lint job runs
@@ -2063,8 +2065,15 @@ for the page's path before cutting one. Shortening a page keeps every heading's
 text, because code, `examples/`, absolute docs.crewlet.com links and
 `crewlet-operator` link to its anchors and `internal/docsgate` checks only
 relative markdown links: grep the tree for a heading and its slug before
-changing it. `docs/reference/metrics.md` and `alarms.md` are generated (`make
-metrics-doc`, `make alarms-doc`): edit their source, never the page.
+changing it.
+
+A page reads whole on GitHub, with one exception: `docs/reference/metrics.md` and
+`alarms.md` commit their prose and, where the generated tables go, a marker
+(`<!-- crewlet reference metrics -->`) with a sentence saying where to read them.
+The docs site's build replaces that paragraph with what `crewlet reference
+metrics` prints for the version, so a new metric or alarm touches only its Go
+catalogue. Link the page or a heading it commits: `internal/docsgate` refuses a
+link into the generated part.
 
 `docs/` is written for people *running* Crewlet. Reasoning aimed at people
 *changing* it, including why the obvious alternative is wrong and what it cost
