@@ -1588,6 +1588,13 @@ type RunRequest struct {
 	// runner whose harness does then loads no checkout's config.
 	RepoConfig *RepoConfigLaunch
 
+	// GitHubMirrors is the github.com repository each Gitlet repository the
+	// run is granted is push mirrored to, `https://github.com/<owner>/<name>.git`
+	// by the directory the box is given it in ([RunRepo.Repo]): only those
+	// with one the seat may read, for a harness whose memory GitHub keeps by
+	// repository. Nil for every other run.
+	GitHubMirrors map[string]string
+
 	// Placement is the cell the run's box is in ([BoxSpec.Placement]). In a
 	// [Direct] one the person's own answers in their harness are honoured,
 	// where elsewhere the same file can only hold a run's.
