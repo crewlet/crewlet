@@ -69,6 +69,7 @@ var fieldsRead = map[string][]string{
 		"Notify.Asks",
 		"Notify.Held",
 		"ReceiptTake.As handed_back",
+		"ReceiptTake.As stopped",
 		"RecordEnvelope.Op take",
 		"WorkingFor.Grants",
 	},
