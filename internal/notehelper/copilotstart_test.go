@@ -157,6 +157,74 @@ func TestACopilotRunStartsInItsFirstCheckoutTrustedAsItsSeatSaysNow(t *testing.T
 	}
 }
 
+// A START THAT IS A LINK IS TRUSTED WHERE IT LEADS, BUT NEVER THE WORKSPACE OR A
+// FOLDER ABOVE IT, whose trust would cover every checkout: such a start keeps no
+// entry in any box, the run is told why, and checkout-start names none.
+//
+// Mutations, each red: trust it wherever it leads; refuse every link; refuse it
+// on a box that is no person's alone.
+func TestACopilotStartThatIsALinkIsNeverTrustedAboveTheCheckouts(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		to      func(work string) string
+		trusted bool
+	}{
+		{"the home", filepath.Dir, false},
+		{"the workspace itself", func(work string) string { return work }, false},
+		{"a folder elsewhere", func(work string) string { return filepath.Join(filepath.Dir(work), "elsewhere") }, true},
+	} {
+		for _, person := range []bool{false, true} {
+			r := newCopilotRig(t, "app", "lib")
+			work := r.workdir(t)
+			app, to := filepath.Join(work, "app"), tc.to(work)
+			trusted := []launchTrust{r.trust(t, "app")}
+			if err := os.MkdirAll(to, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			held, err := os.ReadDir(app)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range held {
+				if err = os.Rename(filepath.Join(app, e.Name()), filepath.Join(to, e.Name())); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err = os.Remove(app); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Symlink(to, app); err != nil {
+				t.Fatal(err)
+			}
+			want, named := "", ""
+			if tc.trusted {
+				want, named = to, app
+			}
+			start, marked, folders := r.start(t, person, trusted, []string{"app"})
+			if start != app || marked != tc.trusted || strings.Join(folders, " ") != want {
+				t.Errorf("a link to %s (person %t): starts in %q, marked %t, trusting %q; want %q, %t, %q", tc.name, person,
+					start, marked, folders, app, tc.trusted, want)
+			}
+			if told := strings.Contains(read(t, r.agents), "is a link to the workspace or a folder above it"); told == tc.trusted {
+				t.Errorf("a link to %s (person %t): the run is told why it is not trusted: %t", tc.name, person, told)
+			}
+			raw, err := json.Marshal(launchConfig{State: r.state, First: []string{"app"}, RepoConfig: &launchRepoConfig{
+				Harness: repoconfig.Copilot, Trusted: trusted, RuleMax: 4096, Trusts: &launchTrusts{File: r.config, Person: person}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			config := filepath.Join(t.TempDir(), "launch.json")
+			if err = os.WriteFile(config, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(work)
+			if got, err := loadedStart(config, "", io.Discard); err != nil || got != named {
+				t.Errorf("a link to %s (person %t): checkout-start names %q (%v), want %q", tc.name, person, got, err, named)
+			}
+		}
+	}
+}
+
 // WHAT COPILOT READS OF ITS START ITSELF IS NOT HANDED TOO: the start's
 // instructions and the skills it lists are left to it, the ones it lists only
 // where it trusts the folder handed where it does not, and every other
@@ -331,7 +399,7 @@ func TestTheFileOfTheTrustedFoldersIsReplacedWholeOrNotAtAll(t *testing.T) {
 		content := `{` + login + strings.Repeat(" ", copilottrust.MaxBytes) + `}`
 		r, file, _ := rig(t, content)
 		rc := launchRepoConfig{Harness: repoconfig.Copilot, Trusts: &launchTrusts{File: r.config}}
-		_, err := rc.setTrusts(copilottrust.Run{Workspace: r.workdir(t)})
+		_, err := rc.setTrusts(copilottrust.Run{Workspace: r.workdir(t)}, replaceUnchanged)
 		if err == nil || !strings.Contains(err.Error(), file) || !strings.Contains(err.Error(), strconv.Itoa(len(content))) {
 			t.Errorf("a file past the bound answers %v, want it refused by name and size", err)
 		}
@@ -341,18 +409,31 @@ func TestTheFileOfTheTrustedFoldersIsReplacedWholeOrNotAtAll(t *testing.T) {
 	})
 	t.Run("written each time", func(t *testing.T) {
 		t.Parallel()
-		asked := 0
-		answers := func(last int) func() ([]string, bool, error) {
-			asked = 0
-			return func() ([]string, bool, error) { asked++; return []string{"/w/app"}, asked == last, nil }
-		}
-		if folders, err := untilUnchanged("/h/config.json", answers(trustsTries)); err != nil || len(folders) != 1 {
-			t.Errorf("a file unchanged at the last try sets %q (%v), want its folders", folders, err)
-		}
-		folders, err := untilUnchanged("/h/config.json", answers(0))
-		if err == nil || !strings.Contains(err.Error(), "/h/config.json") || folders != nil || asked != trustsTries {
-			t.Errorf("a file that changes each time sets %q after %d tries (%v), want it refused by name after %d",
-				folders, asked, err, trustsTries)
+		const refreshed = `{"copilotTokens":"refreshed"`
+		for last, sets := range map[int]bool{trustsTries: true, trustsTries + 1: false} {
+			r, file, _ := rig(t, `{"copilotTokens":"stale"}`)
+			rc := launchRepoConfig{Harness: repoconfig.Copilot, Trusts: &launchTrusts{File: r.config}}
+			run := copilottrust.Run{Workspace: r.workdir(t), Start: filepath.Join(r.workdir(t), "app"), Trusted: true}
+			tries := 0
+			folders, err := rc.setTrusts(run, func(file string, was, next []byte) (bool, error) {
+				if tries++; tries < last { // a sign-in refreshed at each try before the last
+					if err := os.WriteFile(file, []byte(refreshed+strings.Repeat(" ", tries)+"}"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return replaceUnchanged(file, was, next)
+			})
+			got := read(t, file)
+			if !strings.Contains(got, refreshed[1:]) {
+				t.Errorf("the sign-in refreshed meanwhile is gone: %s", got)
+			}
+			if sets && (err != nil || len(folders) != 1 || !strings.Contains(got, run.Start)) {
+				t.Errorf("a file unchanged at the last try trusts %q (%v), holding %s", folders, err, got)
+			}
+			if !sets && (err == nil || !strings.Contains(err.Error(), file) || folders != nil || tries != trustsTries) {
+				t.Errorf("a file that changes each time trusts %q after %d tries (%v), want it refused by name after %d",
+					folders, tries, err, trustsTries)
+			}
 		}
 	})
 	t.Run("written meanwhile", func(t *testing.T) {

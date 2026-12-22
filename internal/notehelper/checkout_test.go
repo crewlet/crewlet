@@ -859,12 +859,13 @@ func TestAGitThatIsNeitherADirectoryNorAFileNamesNoGitDirectory(t *testing.T) {
 	}
 }
 
-// A CLONE'S OWN GIT FILES ARE READ WHOLE OR NOT USED, since a first part alone
-// could name another repository than git reads: a .git file, a commondir and a
-// config each past its bound name nothing, whatever they open with.
+// THE FILES THAT SAY WHICH REPOSITORY A CLONE IS OF ARE READ WHOLE OR NOT USED,
+// since a first part alone could name another than git reads: a .git file, a
+// commondir and a config each past its bound name nothing, whatever they open
+// with.
 //
 // Mutation: read any of the three to its bound, and its row is red.
-func TestAClonesGitFilesAreReadWholeOrNotUsed(t *testing.T) {
+func TestTheFilesNamingAClonesRepositoryAreReadWholeOrNotUsed(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	gitDir := filepath.Join(root, "real")

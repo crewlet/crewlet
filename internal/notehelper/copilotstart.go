@@ -17,8 +17,8 @@ import (
 )
 
 // launchTrusts is where a harness that starts in a checkout keeps the folders
-// it trusts (Copilot's config.json), and whether an entry above the workspace
-// is the person's own ([copilottrust.Run]).
+// it trusts (Copilot's config.json), and whether the file is a person's own, so
+// that what it lists outside the workspace stays ([copilottrust.Run]).
 type launchTrusts struct {
 	File   string `json:"file"`
 	Person bool   `json:"person,omitempty"`
@@ -45,11 +45,11 @@ func (rc *launchRepoConfig) startIn(state, work string, first []string, gitlet s
 		return nil, err
 	}
 	if len(names) == 0 {
-		_, err = rc.setTrusts(copilottrust.Run{Workspace: work, Person: rc.Trusts.Person})
+		_, err = rc.setTrusts(copilottrust.Run{Workspace: work, Person: rc.Trusts.Person}, replaceUnchanged)
 		return nil, err
 	}
 	run, why := rc.startTrust(work, names[0], gitlet, stderr)
-	folders, err := rc.setTrusts(run)
+	folders, err := rc.setTrusts(run, replaceUnchanged)
 	if err != nil {
 		return nil, err
 	}
@@ -94,11 +94,17 @@ func (rc *launchRepoConfig) startIn(state, work string, first []string, gitlet s
 
 // startTrust is what decides the trusted folders of a start in the checkout
 // name under work, and why the seat's trust does not load its config, "" where
-// it does or there is none.
+// it does or there is none. A START THAT LEADS TO THE WORKSPACE OR ABOVE IT IS
+// TRUSTED IN NO BOX: Copilot trusts what lies below a folder, so every checkout
+// would be trusted with it.
 func (rc *launchRepoConfig) startTrust(work, name, gitlet string, stderr io.Writer) (copilottrust.Run, string) {
 	run := copilottrust.Run{Workspace: work, Start: filepath.Join(work, name), Person: rc.Trusts.Person}
 	var why string
 	run.Trusted, why = rc.loads(name, run.Start, gitlet, stderr)
+	if run.Trusted && copilottrust.Trusts([]string{run.Start}, work) {
+		run.Trusted, why = false, fmt.Sprintf("its %s config is trusted but not loaded: it is a link to the workspace "+
+			"or a folder above it, and trusting that would trust every checkout", rc.Harness)
+	}
 	return run, why
 }
 
@@ -210,14 +216,21 @@ func readTrusts(path string) ([]byte, error) {
 // removes one a start cut short left.
 const trustsStaged = ".crewlet-trusts-"
 
-// setTrusts sets the harness's trusted folders for r, and is what they are.
+// trustsTries is how often a start sets the folders of a file that changed
+// meanwhile: a write in the instant it takes to stage the next content, five
+// times over, is no refreshed sign-in but a program that keeps writing.
+const trustsTries = 5
+
+// setTrusts sets the harness's trusted folders for r, and is what they are,
+// putting the file's next content in place by replace ([replaceUnchanged]).
 // THE FILE IS THE LOGIN'S TOO: it is replaced whole, in its own mode, where its
 // links lead, by a rename no cut leaves half done, and one another program
 // wrote meanwhile, a sign-in refreshed, is read again rather than written over.
 // WHAT IS WRITTEN BETWEEN THAT READING AND THE RENAME IS STILL LOST: Copilot
 // takes no lock another program could wait on, so the gap is kept small, never
 // closed.
-func (rc *launchRepoConfig) setTrusts(r copilottrust.Run) ([]string, error) {
+func (rc *launchRepoConfig) setTrusts(r copilottrust.Run, replace func(file string, was, next []byte) (bool, error)) (
+	[]string, error) {
 	file, missing, err := rc.trustsFile()
 	if err != nil {
 		return nil, err
@@ -239,19 +252,8 @@ func (rc *launchRepoConfig) setTrusts(r copilottrust.Run) ([]string, error) {
 			}
 		}
 	}
-	return untilUnchanged(file, func() ([]string, bool, error) { return setTrustsOnce(file, r) })
-}
-
-// trustsTries is how often a start sets the folders of a file that changed
-// meanwhile: a write in the instant it takes to stage the next content, five
-// times over, is no refreshed sign-in but a program that keeps writing.
-const trustsTries = 5
-
-// untilUnchanged is the folders once set in file, asked again while the file
-// changed meanwhile and refused, naming it, after [trustsTries].
-func untilUnchanged(file string, once func() ([]string, bool, error)) ([]string, error) {
 	for range trustsTries {
-		folders, done, err := once()
+		folders, done, err := setTrustsOnce(file, r, replace)
 		if err != nil || done {
 			return folders, err
 		}
@@ -262,7 +264,8 @@ func untilUnchanged(file string, once func() ([]string, bool, error)) ([]string,
 
 // setTrustsOnce sets the folders of the config.json file for r, false where
 // the file changed while its next content was written.
-func setTrustsOnce(file string, r copilottrust.Run) ([]string, bool, error) {
+func setTrustsOnce(file string, r copilottrust.Run, replace func(file string, was, next []byte) (bool, error)) (
+	[]string, bool, error) {
 	raw, err := readTrusts(file)
 	if err != nil {
 		return nil, false, err
@@ -279,7 +282,7 @@ func setTrustsOnce(file string, r copilottrust.Run) ([]string, bool, error) {
 	if !changed {
 		return folders, true, nil
 	}
-	done, err := replaceUnchanged(file, raw, next)
+	done, err := replace(file, raw, next)
 	return folders, done, err
 }
 
