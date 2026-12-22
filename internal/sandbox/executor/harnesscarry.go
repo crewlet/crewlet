@@ -187,7 +187,7 @@ func memorySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memo
 	case !slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return s.Shared }):
 		return nil, nil
 	case src.Made:
-		read, err := listScopes(ctx, box, paths, row, nil, scopes, memoryListEach())
+		read, err := listScopes(ctx, box, paths, row, nil, scopes, memoryListEach(memoryListBounds), memoryListBounds)
 		if err != nil || len(read.unlisted) > 0 {
 			return nil, err
 		}
@@ -310,14 +310,32 @@ func (row memoryStore) homeRel(paths Paths, rel string) string {
 // reach the end of ([executorkeep.LeftUnlisted]).
 const memoryListingMaxBytes = 8 << 20
 
-// memoryLinkedMaxFiles bounds the files of a scope a take enters through a
-// link, which may lead to a person's whole home. Counting them costs a take
-// nothing (find passes 500,000 in half a second, busybox's in two, and stops at
-// the bound), but each file's record takes about 5 ms, so a tree of 22,000 would
-// outlast the command ([sandbox.ControlTimeout]) and lose the whole take. 4,096
-// is sixteen times what a seat may keep ([executorkeep.HarnessSetMaxFiles]),
-// and four scopes of it, the most a row has, are read in 90 seconds.
-const memoryLinkedMaxFiles = 4096
+// memoryListingMaxFiles bounds the files one listing reads, every scope of it
+// together, so it ends inside its command's 120 seconds ([sandbox.ControlTimeout]):
+// a file took up to 0.86 ms on a busy machine, so this many take 56, and the
+// files read alone 37 more ([memoryAloneMaxFiles]). Both are CALCULATED, NOT RUN:
+// no listing at these bounds was timed. One lost to the time is every scope
+// lost, where one past the bound is that scope named unlisted.
+const memoryListingMaxFiles = 1 << 16
+
+// memoryAloneMaxFiles bounds the files of a listing read one at a time, each a
+// file that changed while it was read with others and up to 9 ms. Past it such a
+// file is unread at once, so a run's process still writing costs a listing 37
+// seconds at most, beside the 56 of [memoryListingMaxFiles].
+const memoryAloneMaxFiles = 4096
+
+// memoryLaterMaxFiles is what a scope leaves of [memoryListingMaxFiles] for each
+// scope after it, however many files it holds itself: sixteen times what a seat
+// may keep ([executorkeep.HarnessSetMaxFiles]), so a scope that uses its room up
+// never keeps the memory in another from being taken.
+const memoryLaterMaxFiles = 4096
+
+// memoryBounds is how many files a listing reads: together, alone, and left to
+// each later scope.
+type memoryBounds struct{ files, alone, later int }
+
+// memoryListBounds is what every listing is held to.
+var memoryListBounds = memoryBounds{files: memoryListingMaxFiles, alone: memoryAloneMaxFiles, later: memoryLaterMaxFiles}
 
 // memoryRead is a box's memory scopes as a listing read them, by stored
 // path ([memoryStore.toStored]).
@@ -395,13 +413,6 @@ type memoryListScope struct {
 const memoryReached = `reached() { a=$1; while [ ! -e "$a" ] && [ ! -L "$a" ]; do case $a in */*) a=${a%/*} ;; *) a=. ;; esac; done; ` +
 	`[ -d "$a" ] && [ -x "$a" ]; }; `
 
-// memoryFew is a shell function that fails where more than
-// [memoryLinkedMaxFiles] files lie under the directory its argument leads to.
-func memoryFew() string {
-	return `few() { c=$(find -H "$1" ! -type d -print0 2>/dev/null | tr -dc '\000' | head -c ` +
-		strconv.Itoa(memoryLinkedMaxFiles+1) + ` | wc -c | tr -d ' '); ` + sizeWithin("c", memoryLinkedMaxFiles) + `; }; `
-}
-
 // memoryPart is the shell of one part of a listing: cut is the pipe holding it
 // to [memoryListingMaxBytes], in the file part beside out, and the function
 // `part` appends it to out under its length, so a cut part ends where it says
@@ -426,7 +437,8 @@ func memoryPart(out, part string) (cut, shell string) {
 // stored path alone. Paths are NUL-ended; a missing scope is an empty one, and
 // so is every scope of a missing root, unless what is above hides it
 // ([memoryReached]). Whatever a run left at out, in within, is removed first.
-func memoryListCommand(root, within, out string, scopes []memoryListScope, each string) string {
+func memoryListCommand(root, within, out string, scopes []memoryListScope, each string,
+	bounds memoryBounds) string {
 	q, piece, tmp := shellword.Quote, out+".part", memoryListTmp(out)
 	ends, reached := "", ""
 	for _, s := range scopes {
@@ -441,8 +453,9 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 		}
 	}
 	bounded, part := memoryPart(out, piece)
-	cmd := `LC_ALL=C; export LC_ALL; ` + memoryReached + memoryFew() + part + memoryFiles(tmp) + `each=` + q(each) + `; ` + clearLaunchFiles(within, out, piece, tmp) +
-		`; mkdir -p -- ` + q(tmp) + ` && : > ` + q(out) + ` || exit 1; cd -- ` +
+	cmd := `LC_ALL=C; export LC_ALL; ` + memoryReached + part + `each=` + q(each) + `; ` +
+		clearLaunchFiles(within, out, piece, tmp) + `; mkdir -p -- ` + q(tmp) + ` && : > ` + q(out) + ` || exit 1
+` + memoryFiles(tmp, bounds) + `cd -- ` +
 		q(root) + ` 2>/dev/null || { ` + reached + `printf '%s\0'` + ends + ` >> ` + q(out) + `; exit; }`
 	find := func(s memoryListScope) string {
 		if s.enter {
@@ -450,10 +463,19 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 		}
 		return ``
 	}
+	later := 0 // the scopes not listed yet
+	for _, s := range scopes {
+		if !s.besideAlone {
+			later++
+		}
+	}
+	files := func(at, script string) string {
+		return `files ` + strconv.Itoa(later*bounds.later) + ` ` + q(at) + ` ` + script + ` `
+	}
 	for _, s := range scopes {
 		if s.parent != "" {
-			cmd += `; { if [ -d ` + q(s.parent) + ` ]; then files 'shift; printf "S%s\0" "$@"' ` + find(s) + q(s.parent) + ` -mindepth 1 -maxdepth 1 ! -name ` +
-				q(s.key) + `; fi && printf 'D%s\0' ` + q(s.stored) + `; }` + bounded + `part ""`
+			cmd += `; { if [ -d ` + q(s.parent) + ` ]; then ` + files("", `'shift; printf "S%s\0" "$@"'`) + find(s) + q(s.parent) +
+				` -mindepth 1 -maxdepth 1 ! -name ` + q(s.key) + `; fi && printf 'D%s\0' ` + q(s.stored) + `; }` + bounded + `part ""`
 		}
 	}
 	for _, s := range scopes {
@@ -462,20 +484,21 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 		}
 		// WHAT IS AT NO DIRECTORY has no end where the scope is a link to one
 		// entered, or something above hides it ([memoryListScope]).
-		linked, few, missing := `files "$each" `+q(s.dir)+` -prune`, ``, ``
+		later--
+		itself := files("", `"$each"`) + q(s.dir) + ` -prune`
+		linked, missing := itself, ``
 		if s.enter {
-			linked, few = `false`, `{ [ ! -L `+q(s.dir)+` ] || few `+q(s.dir)+`; } && `
+			linked = `false`
 		}
 		if s.above {
 			missing = `; else reached ` + q(s.dir)
 		}
-		list := `if [ -d ` + q(s.dir) + ` ]; then ` + few + `files "$each" ` + find(s) + q(s.dir) + ` ! -type d` +
+		list := `if [ -d ` + q(s.dir) + ` ]; then ` + files(s.dir, `"$each"`) + find(s) + q(s.dir) + ` ! -type d` +
 			`; elif [ -L ` + q(s.dir) + ` ]; then ` + linked + missing + `; fi`
 		if s.file {
 			// A FILE SCOPE IS ITS ONE PATH, never walked: what stands there is
 			// read, a directory or a link as no file.
-			list = `if [ -e ` + q(s.dir) + ` ] || [ -L ` + q(s.dir) + ` ]; then files "$each" ` + q(s.dir) + ` -prune` +
-				missing + `; fi`
+			list = `if [ -e ` + q(s.dir) + ` ] || [ -L ` + q(s.dir) + ` ]; then ` + itself + missing + `; fi`
 		}
 		list = `{ ` + list + ` && printf 'E%s\0' ` + q(s.stored) + `; }` + bounded + `part ` + q(s.dir)
 		if s.checkout != "" {
@@ -533,14 +556,29 @@ func memoryListScopes(paths Paths, row memoryStore, places map[string]string,
 	return out
 }
 
-// memoryFiles is the shell function `files`: a listing's script, its first
-// argument, over what find prints of the rest, with tmp, a directory of the
-// listing's own, its own first argument. It fails where a file was not handed
-// over ([shellword.OverFound]), so a listing that misses one never ends whole. A
+// memoryFiles starts a listing with tmp, an empty directory of its own, and is
+// the shell function `files`: a script, its third argument, over what find
+// prints of the rest, with tmp as its first. It fails where a file was not
+// handed over ([shellword.OverFound]), so a listing that misses one never ends
+// whole, and past bounds.files less those read before it and its first
+// argument, the room of the scopes after it: then nothing is read where a link
+// is at its second, a person's own tree, and the first of the files elsewhere. A
 // path too long for a batch fails its scope: no program opens a path that long
 // by its name, and no record could hold it.
-func memoryFiles(tmp string) string {
-	return `files() { e=$1; shift; ` + shellword.OverFound(`find "$@" -print0`, `sh -c "$e" _ `+shellword.Quote(tmp)) + `; }; `
+func memoryFiles(tmp string, bounds memoryBounds) string {
+	q := func(name string) string { return shellword.Quote(path.Join(tmp, name)) }
+	// head and sed count lines, so a name's end and a newline in it change places.
+	// Not `wc -l`, which needs 512 KiB of stack to itself (coreutils 9.7).
+	const swap = `tr '\n\000' '\000\n'`
+	n := int64(bounds.files)
+	return `: > ` + q("alone") + `; echo 0 > ` + q("used") + `
+files() { r=$1; at=$2; e=$3; shift 3; u=; read -r u < ` + q("used") + `; ` + sizeWithin("u", n) + ` && ` + sizeWithin("r", n) + ` || return 1
+l=$((` + strconv.Itoa(bounds.files) + `-u-r)); w=$({ { find "$@" -print0; echo "$?" >&3; } | ` + swap + ` | head -n "$((l+1))" > ` + q("names") + `; } 3>&1)
+c=$(sed -n '$=' ` + q("names") + `) && c=${c:-0} && ` + sizeWithin("c", n+1) + ` || return 1
+if [ "$c" -gt "$l" ]; then [ ! -L "$at" ] || return 1; c=$l; w=1; fi
+echo "$((u+c))" > ` + q("used") + `
+` + shellword.OverFound(`head -n "$c" `+q("names")+` | `+swap, `sh -c "$e" _ `+shellword.Quote(tmp)) + ` && [ "$w" = 0 ]; }
+`
 }
 
 // memoryChunkFiles and memoryChunkBytes bound what [memoryListEach] reads at
@@ -565,9 +603,9 @@ const (
 // header, one cat joins them and wc sizes the chunk again. One that is not what
 // its headers say, a file having changed under it, is read again a file at a
 // time ([memoryListOne]).
-func memoryListEach() string {
+func memoryListEach(bounds memoryBounds) string {
 	limit, chunk := int64(executorkeep.HarnessFileMaxBytes), int64(memoryChunkBytes)
-	return "d=$1; shift; lf='\n'\n" + memoryListOne() +
+	return "d=$1; shift; lf='\n'\n" + memoryListOne(bounds.alone) +
 		// 255 stops xargs, which would go on with the next batch.
 		//
 		// put writes i files of s bytes with their headers, handed a header and
@@ -602,10 +640,12 @@ if [ "$j" = ` + strconv.Itoa(memoryChunkFiles) + ` ]; then chunk "$@"; set --; j
 }
 
 // memoryListOne is the shell function `one`, which writes the record of one
-// file: a copy of it, so what is sized is what is written.
-func memoryListOne() string {
+// file: a copy of it, so what is sized is what is written. Past alone of them
+// in a listing, each a byte of the file `alone`, it is unread ([memoryAloneMaxFiles]).
+func memoryListOne(alone int) string {
 	limit := int64(executorkeep.HarnessFileMaxBytes)
-	return `one() { if [ -f "$1" ] && [ ! -L "$1" ] && head -c ` + strconv.FormatInt(limit+1, 10) + ` -- "$1" > "$d/one" 2>/dev/null; then n=$(wc -c < "$d/one"); n=${n##* }; k=F; [ -z "$(find "$1" -prune -perm -100)" ] || k=X
+	return `a=$(wc -c < "$d/alone"); a=${a##* }
+one() { if [ -f "$1" ] && [ ! -L "$1" ] && ` + sizeWithin("a", int64(alone)-1) + ` && a=$((a+1)) && printf . >> "$d/alone" && head -c ` + strconv.FormatInt(limit+1, 10) + ` -- "$1" > "$d/one" 2>/dev/null; then n=$(wc -c < "$d/one"); n=${n##* }; k=F; [ -z "$(find "$1" -prune -perm -100)" ] || k=X
 if ` + sizePast("n", limit) + `; then printf 'B%s\0' "$1"; else printf "$k"'%s\0%s\0' "$1" "$n"; cat -- "$d/one" || exit 255; fi
 else printf 'L%s\0' "$1"; fi; }
 `
@@ -638,7 +678,7 @@ func listMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 	for i := range scopes {
 		scopes[i].above = true
 	}
-	return listScopes(ctx, box, paths, row, places, scopes, memoryListEach())
+	return listScopes(ctx, box, paths, row, places, scopes, memoryListEach(memoryListBounds), memoryListBounds)
 }
 
 // listTaken is [listMemory] as a take lists: each scope's own link entered,
@@ -649,14 +689,14 @@ func listTaken(ctx context.Context, box sandbox.Sandbox, paths Paths, row memory
 	for i := range scopes {
 		scopes[i].above, scopes[i].enter = true, true
 	}
-	return listScopes(ctx, box, paths, row, places, scopes, memoryListEach())
+	return listScopes(ctx, box, paths, row, places, scopes, memoryListEach(memoryListBounds), memoryListBounds)
 }
 
 // listScopes lists scopes of row in box with each ([memoryListCommand]),
 // reading at most [memoryListingMaxBytes] of the listing.
 func listScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore, places map[string]string,
-	scopes []memoryListScope, each string) (memoryRead, error) {
-	if err := execOK(ctx, box, memoryListCommand(row.Root(paths), paths.WorkDir(), paths.memoryListing(), scopes, each),
+	scopes []memoryListScope, each string, bounds memoryBounds) (memoryRead, error) {
+	if err := execOK(ctx, box, memoryListCommand(row.Root(paths), paths.WorkDir(), paths.memoryListing(), scopes, each, bounds),
 		"listing the seat's memory"); err != nil {
 		return memoryRead{}, err
 	}
@@ -1045,14 +1085,15 @@ func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Pat
 	if len(scopes) == 0 {
 		return nil, nil
 	}
-	read, err := listScopes(ctx, box, paths, row, nil, scopes, memoryNameEach())
+	read, err := listScopes(ctx, box, paths, row, nil, scopes, memoryNameEach(), memoryListBounds)
 	if err != nil {
 		return nil, err
 	}
 	if len(read.unlisted) > 0 {
-		return nil, fmt.Errorf("executor: the seat's shared memory scopes under %s hold more than a clear lists "+
-			"(%d bytes of names): nothing in them can be shown to be the harness's, the setup's or the seat's; "+
-			"empty them in the box's setup or image", row.Root(paths), memoryListingMaxBytes)
+		return nil, fmt.Errorf("executor: the seat's shared memory scopes under %s could not be listed whole: nothing in "+
+			"them can be shown to be the harness's, the setup's or the seat's. Where they hold more than a clear lists "+
+			"(%d files, or %d bytes of names), empty them in the box's setup or image; where the image has no xargs, add it",
+			row.Root(paths), memoryListingMaxFiles, memoryListingMaxBytes)
 	}
 	keepSetup, putBack, lost, err := judgeSetup(ctx, box, paths, row, setup, read)
 	if err != nil {
@@ -1223,8 +1264,8 @@ func readSetupFiles(ctx context.Context, box sandbox.Sandbox, paths Paths, dir s
 			args[i] = q(f)
 		}
 		// find fails for a file that is missing, which has no record.
-		cmds = append(cmds, `{ cd -- `+q(dir)+` 2>/dev/null || exit 0; LC_ALL=C; export LC_ALL; `+memoryFiles(tmp)+`files `+
-			q(memoryListEach())+` `+strings.Join(args, " ")+` -prune >> `+q(out)+` 2>/dev/null; :; }`)
+		cmds = append(cmds, `{ cd -- `+q(dir)+` 2>/dev/null || exit 0; LC_ALL=C; export LC_ALL; `+memoryFiles(tmp, memoryListBounds)+`files `+
+			`0 "" `+q(memoryListEach(memoryListBounds))+` `+strings.Join(args, " ")+` -prune >> `+q(out)+` 2>/dev/null; :; }`)
 		files = files[n:]
 	}
 	for _, cmd := range append(cmds, "rm -rf -- "+q(tmp)) {
