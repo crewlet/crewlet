@@ -382,7 +382,8 @@ func TestATakesStoreIsSealedOrNamedWithItsSize(t *testing.T) {
 		Digest: executorkeep.FileDigest(content), Size: int64(len(content)), Binary: true}
 	gone := executorkeep.FileChange{Path: "db/old.sqlite", Kind: executorkeep.FileMemory, Binary: true,
 		Format: executorkeep.WholeFile.Name(), Base: &executorkeep.FileBase{Digest: store.Digest}}
-	c := sandbox.MemoryCapture{Handle: "swe", Harness: "codex", Changes: []executorkeep.FileChange{store, gone},
+	c := sandbox.MemoryCapture{Handle: "swe", Harness: "codex", State: executorkeep.TakeFinal,
+		Changes: []executorkeep.FileChange{store, gone},
 		Stores: map[string]*sandbox.HarnessStore{at: {Size: store.Size, Digest: store.Digest,
 			Open: func(context.Context) (io.ReadCloser, error) {
 				return io.NopCloser(strings.NewReader(content)), nil

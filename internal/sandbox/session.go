@@ -3288,9 +3288,9 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 // session, in a company that keeps sessions ([Coordinator.capturing]), or for
 // its served notes' receipts ([PendingRun.asksReceipts]) or its harness's memory
 // ([Coordinator.owesMemory]), whatever the company keeps; of a run whose job was
-// in a box, by a loss that leaves the box behind ([LossCause.LeavesBox]). A job already taken whole ([keptWhole]) is read
-// again only for its receipts: beside a take still being kept, the read stands
-// by for it.
+// in a box, by a loss that leaves the box behind ([LossCause.LeavesBox]). A job
+// already taken whole ([keptWhole]) is read again only for its receipts: beside
+// a take still being kept, the read stands by for it.
 func (c *Coordinator) capturesLoss(run PendingRun) bool {
 	receipts := run.asksReceipts()
 	if (!c.capturing() && !receipts && !c.owesMemory(run)) || run.SandboxID == "" || !run.lost() ||
