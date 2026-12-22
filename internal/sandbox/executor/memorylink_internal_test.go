@@ -530,17 +530,16 @@ func TestEveryBoxShellReadsALinkedMemoryDirectoryAlike(t *testing.T) {
 	}
 }
 
-// WHAT HIDES OR DISPLACES A MEMORY DIRECTORY DELETES NOTHING IN IT: over every
-// store, where a file stands in its place, or a file, a link leading nowhere or
-// a closed directory where the one it lies in was, a take changes nothing and
-// names the scope unlisted. The box's next launch goes on, restoring the seat's
-// files or leaving the scope out; left out, its take leaves it out too, whatever
-// the run made there, and a new box has every file back. A directory above that
-// is plainly gone took the memory with it, and the take says so.
+// WHAT HIDES OR DISPLACES A MEMORY DIRECTORY DELETES NOTHING IN IT, over every
+// store: a take names the scope unlisted and changes nothing, but where a
+// directory above it is plainly gone, which took the memory with it. The next
+// launch restores the seat's files, and the setup's in a shared scope, or leaves
+// the scope out, as its take then does; a new box has every file back.
 //
 // Mutations, each red: end a scope hidden from above; end every scope of a root
 // so hidden; end one a file stands for; restore into a hidden scope; take a
-// scope its launch left out.
+// scope its launch left out; clear a file in a scope's place unlisted; put a
+// setup's file back into a hidden scope.
 func TestATakeDeletesNothingWhatStandsInItsDirectorysWayHides(t *testing.T) {
 	t.Parallel()
 	const gone, aFile, fileItself = "gone above", "a file above", "a file in its place"
@@ -549,6 +548,13 @@ func TestATakeDeletesNothingWhatStandsInItsDirectorysWayHides(t *testing.T) {
 			t.Run(name+"/"+lead, func(t *testing.T) {
 				t.Parallel()
 				box, mem := storesBox(t), s.memory()
+				setups, setup := s.scope.Shared && !s.stands, "setup.md"
+				if s.scope.Kind == executorkeep.FileSkill {
+					setup = "setup/SKILL.md"
+				}
+				if setups {
+					put(t, s.dir(t, box), setup, "the setup's\n")
+				}
 				first := launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{Made: true})
 				dir := s.dir(t, box)
 				at, open := path.Dir(dir), func() {}
@@ -585,8 +591,11 @@ func TestATakeDeletesNothingWhatStandsInItsDirectorysWayHides(t *testing.T) {
 
 				launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{From: first})
 				restored := s.holds(dir, mem)
-				if lead == fileItself && restored == s.scope.Shared {
-					t.Errorf("the next launch restored the seat's files: %v, want it only where the scope is no shared one", restored)
+				if lead == fileItself && restored == s.stands {
+					t.Errorf("the next launch restored the seat's files: %v, want it wherever a clear empties the scope", restored)
+				}
+				if setups && restored != (readBoxFile(dir, setup) == "the setup's\n") {
+					t.Errorf("the next launch restored the seat's files: %v, and not so the setup's", restored)
 				}
 				if !restored {
 					open()
@@ -600,7 +609,8 @@ func TestATakeDeletesNothingWhatStandsInItsDirectorysWayHides(t *testing.T) {
 				if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil); err != nil {
 					t.Fatal(err)
 				}
-				if why := leftByPath(take)[s.scope.stored()]; len(take.Changes) != 0 || (why == "") != restored {
+				why = leftByPath(take)[s.scope.stored()]
+				if len(take.Changes) != 0 || (why == "") != restored || (setups && !restored && why != executorkeep.LeftSetupUnknown) {
 					t.Errorf("the take after the next launch changes %v and names the scope %q, the launch having restored it: %v",
 						keysOf(changesByPath(take)), why, restored)
 				}

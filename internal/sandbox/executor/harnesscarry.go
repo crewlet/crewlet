@@ -361,7 +361,11 @@ type memoryRead struct {
 	// box, beside a keyed scope's own ([executorkeep.LeftOtherKey]), or in its
 	// place where the listing looked in none.
 	inCheckout []string
-	otherKeys  []string
+
+	// hidden is each scope, stored, that a clear's listing found hidden from
+	// above ([memoryReached]): nothing can be put back in it.
+	hidden    []string
+	otherKeys []string
 
 	// never is each path a scope holds that its row never carries
 	// ([executorkeep.LeftNeverCarried] where it lies in a carried entry).
@@ -403,7 +407,9 @@ type memoryListScope struct {
 
 	// above is a restore's and a take's listing, which has no end mark for a
 	// scope that a dangling link, or a directory the box cannot enter, above it
-	// hides: it is not known to be missing ([memoryReached]).
+	// hides: it is not known to be missing ([memoryReached]). Every other names
+	// such a scope, `H`, and whatever stands at a scope and is no directory by
+	// its own path, for a clear to remove as it does a link.
 	above bool
 }
 
@@ -444,7 +450,7 @@ parts() { { cat -- ` + lens + ` && printf 'T\0' && cat -- ` + body + `; } > ` + 
 func memoryListCommand(root, within, out string, scopes []memoryListScope, each string,
 	bounds memoryBounds) string {
 	q, piece, tmp := shellword.Quote, out+".part", memoryListTmp(out)
-	ends, reached := "", ""
+	ends, hides, reached := "", "", ""
 	for _, s := range scopes {
 		if s.parent != "" {
 			ends += ` D` + q(s.stored)
@@ -454,14 +460,19 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 		}
 		if s.above {
 			reached = `reached ` + q(root) + ` || exit 0; `
+		} else {
+			hides += ` H` + q(s.stored)
 		}
+	}
+	if hides != "" {
+		hides = `reached ` + q(root) + ` || printf '%s\0'` + hides + `; `
 	}
 	lens, body := q(path.Join(tmp, "lengths")), q(path.Join(tmp, "parts"))
 	bounded, part := memoryPart(q(out), q(piece), lens, body)
 	cmd := `LC_ALL=C; export LC_ALL; ` + memoryReached + part + `each=` + q(each) + `; ` +
 		clearLaunchFiles(within, out, piece, tmp) + `; mkdir -p -- ` + q(tmp) + ` && : > ` + q(out) + ` && : > ` + lens + ` && : > ` + body + ` || exit 1
 ` + memoryFiles(tmp, bounds) + `cd -- ` +
-		q(root) + ` 2>/dev/null || { ` + reached + `printf '%s\0'` + ends + ` > ` + q(piece) + `; part ""; parts; exit; }`
+		q(root) + ` 2>/dev/null || { ` + reached + `{ ` + hides + `printf '%s\0'` + ends + `; } > ` + q(piece) + `; part ""; parts; exit; }`
 	find := func(s memoryListScope) string {
 		if s.enter {
 			return `-H `
@@ -491,7 +502,8 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 		// entered, or something above hides it ([memoryListScope]).
 		later--
 		itself := files("", `"$each"`) + q(s.dir) + ` -prune`
-		linked, missing := itself, ``
+		linked, missing := itself, `; elif [ -e `+q(s.dir)+` ]; then `+itself+`; else reached `+q(s.dir)+
+			` || printf 'H%s\0' `+q(s.stored)
 		if s.enter {
 			linked = `false`
 		}
@@ -744,6 +756,9 @@ func listScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 		case 'S':
 			read.otherKeys = append(read.otherKeys, rel)
 			continue
+		case 'H':
+			read.hidden = append(read.hidden, rec.name)
+			continue
 		}
 		rel = row.toStored(rel, places)
 		if _, in := row.scopeOf(paths, rel); !in {
@@ -772,7 +787,7 @@ func listScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 
 // listingRecord is one record of a [memoryListEach] or [memoryNameEach]
 // listing: its kind ('F' for a file read, its bytes in content, an `X`
-// record's executable bit in executable; 'B', 'L', 'C', 'D', 'E' or 'S' for a
+// record's executable bit in executable; 'B', 'L', 'C', 'D', 'E', 'H' or 'S' for a
 // path alone; 'P', 'Q' and 'T' for its parts, [memoryPart]) and its path as the
 // box wrote it.
 type listingRecord struct {
@@ -902,7 +917,7 @@ func nextListingRecord(r *bufio.Reader) (listingRecord, error) {
 	}
 	rec := listingRecord{kind: kind, name: strings.TrimSuffix(name, "\x00")}
 	switch kind {
-	case 'B', 'L', 'C', 'D', 'E', 'P', 'Q', 'S', 'T':
+	case 'B', 'L', 'C', 'D', 'E', 'H', 'P', 'Q', 'S', 'T':
 		return rec, nil
 	case 'F', 'X':
 		rec.kind, rec.executable = 'F', kind == 'X'
@@ -1274,7 +1289,8 @@ func execEach(ctx context.Context, box sandbox.Sandbox, cmds []string, what stri
 // path (find follows no link, so one reached through a linked directory is
 // not) and its content and executable bit are the setup's. Else one whose
 // copy has both, the listing alone vouching for a copy the box could write
-// too, is put back. Else its scope is lost, neither restored nor taken.
+// too, is put back. Else its scope is lost, neither restored nor taken, as is
+// one hidden from above, where nothing can be put back.
 func judgeSetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
 	setup map[string]setupFile, found memoryRead) (keep map[string]bool, putBack []string, lost map[string]bool,
 	err error) {
@@ -1296,14 +1312,16 @@ func judgeSetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 	}
 	keep, lost = map[string]bool{}, map[string]bool{}
 	for _, f := range files {
+		scope, _ := row.scopeOf(paths, strings.TrimPrefix(path.Join(paths.Home, f), row.Root(paths)+"/"))
 		switch want := setup[f]; {
+		case slices.Contains(found.hidden, scope.stored()):
+			lost[scope.stored()] = true
 		case inPlace[f] && inBox[f] == want:
 			keep[f] = true
 		case copies[f] == want:
 			keep[f] = true
 			putBack = append(putBack, f)
 		default:
-			scope, _ := row.scopeOf(paths, strings.TrimPrefix(path.Join(paths.Home, f), row.Root(paths)+"/"))
 			lost[scope.stored()] = true
 		}
 	}
