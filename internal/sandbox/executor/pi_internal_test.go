@@ -764,3 +764,31 @@ func TestAPiRunIsChargedTheRequestsNoReplyCarries(t *testing.T) {
 		t.Errorf("the newest prompt measures %d tokens, want the message's 3500", got)
 	}
 }
+
+// A RECORDED PI RUN IS CHARGED EVERY REQUEST IT MADE, ONCE: a run on 1.11.0 that
+// made each kind (six answers, pi's own compaction and an extension's, two warmed
+// caches, a tool's own request and a branch summary) is charged what the model
+// was asked for in all and what pi's session sums to, and has six turns.
+//
+// Mutation: drop any kind, or count one twice, and the sum is another.
+func TestARecordedPiRunIsChargedEveryRequestOnce(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("testdata", "pi", "1.11.0", "spend.stream.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := &piEvents{}
+	if err := eachLine(bytes.NewReader(raw), dec, maxLineBytes); err != nil {
+		t.Fatal(err)
+	}
+	want := runSpend{input: 113152, output: 222354, cacheRead: 521456, cacheWrite: 444908}
+	if got, stated := dec.runSpend(); !stated || got != want {
+		t.Errorf("the run is charged %+v (stated %v), want %+v", got, stated, want)
+	}
+	if dec.Requests() != 6 {
+		t.Errorf("%d requests counted, want the agent's six", dec.Requests())
+	}
+	if got := dec.request().measure.Tokens; got != 80 {
+		t.Errorf("the newest prompt measures %d tokens, want the last answer's 80", got)
+	}
+}
