@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/executordomain"
@@ -26,6 +27,7 @@ import (
 type harnessLaying struct {
 	captures []waitingCapture
 	passed   []error   // why each other that waits is not laid
+	unlisted error     // why what waits is not known, nil where it is
 	until    time.Time // when laying them ends
 }
 
@@ -38,12 +40,14 @@ type waitingCapture struct {
 // beforeLaunch drains what waits of handle's memory of harness, within
 // [harnessPendingWait], and answers what of the rest a launch may lay, which has
 // what the drain left of that time, and [harnessPendingAsk] at least. READ BEFORE
-// THE SET IS, by its caller: an entry applied between the two is then in both, and
-// laid again changes nothing.
+// THE SET IS, by its caller: one another node applies between the two is in the set,
+// and laid again there changes nothing nobody changed since. ONE THIS DRAIN ENDED IS NEVER LAID, though it may be filed still
+// ([harnessPending.settle]): the set has it, less what a person deleted since, and
+// laid again it would bring that back.
 func (p harnessPending) beforeLaunch(ctx context.Context, handle, harness string) harnessLaying {
 	started := time.Now()
 	draining, cancel := context.WithTimeout(ctx, harnessPendingWait)
-	err := p.drain(draining, handle, harness)
+	ended, err := p.drain(draining, handle, harness)
 	cancel()
 	if err == nil {
 		return harnessLaying{}
@@ -54,12 +58,13 @@ func (p harnessPending) beforeLaunch(ctx context.Context, handle, harness string
 	defer cancel()
 	heads, err := p.waiting(ctx, handle, harness)
 	if err != nil {
-		out.passed = append(out.passed, err)
+		out.unlisted = err
 		return out
 	}
 	for _, h := range heads {
 		// ONE THAT EXPIRED IS NEVER APPLIED, though it may be filed still.
-		if minted, ok := statelog.OpMintedAt(h.ID.OpID); ok && p.writes.now().Sub(minted) > statelog.MintHorizon {
+		minted, ok := statelog.OpMintedAt(h.ID.OpID)
+		if ok && p.writes.now().Sub(minted) > statelog.MintHorizon || slices.Contains(ended, h.ID.OpID) {
 			continue
 		}
 		entry, c, found, err := p.open(ctx, h)
@@ -93,17 +98,15 @@ func (l harnessLaying) memory(ctx context.Context, reads harnessLogReads, object
 	if err != nil {
 		return nil, err
 	}
-	if len(l.captures)+len(l.passed) > 0 {
-		var laid int
-		var passed error
-		set, laid, passed, err = l.over(ctx, reads, objects, set)
-		if err != nil {
-			return nil, err
+	if len(l.captures)+len(l.passed) > 0 || l.unlisted != nil {
+		over := l.over(ctx, reads, objects, set)
+		set = over.set
+		attrs := []any{"seat", handle, "harness", harness, "laid", over.laid, "files_left_out", over.leftOut}
+		if l.unlisted == nil {
+			attrs = append(attrs, "not_laid", len(l.captures)+len(l.passed)-over.laid)
 		}
-		attrs := []any{"seat", handle, "harness", harness, "laid", laid,
-			"not_laid", len(l.captures) + len(l.passed) - laid}
-		if passed != nil {
-			log.WarnContext(ctx, "harness_memory_not_all_laid", append(attrs, "detail", passed.Error())...)
+		if why := errors.Join(append(over.passed, l.unlisted)...); why != nil {
+			log.WarnContext(ctx, "harness_memory_not_all_laid", append(attrs, "detail", why.Error())...)
 		} else {
 			log.InfoContext(ctx, "harness_memory_laid", attrs...)
 		}
@@ -111,39 +114,61 @@ func (l harnessLaying) memory(ctx context.Context, reads harnessLogReads, object
 	return openMemory(ctx, objects, set)
 }
 
-// over is set with each of l's captures that can be laid over it, how many those
-// are, and why any other is not. The set answered is another where it was written
-// meanwhile: both reads are then made once more. Err is that read's alone.
-func (l harnessLaying) over(ctx context.Context, reads harnessLogReads, objects harnessObjects,
-	set executordomain.HarnessSet) (_ executordomain.HarnessSet, laid int, passed, err error) {
+// laidOver is a set with captures laid over it: how many changed it, how many files
+// those left out, and why each other is not laid.
+type laidOver struct {
+	set           executordomain.HarnessSet
+	laid, leftOut int
+	passed        []error
+}
 
-	passed = errors.Join(l.passed...)
+// over is set with each of l's captures that can be laid over it. Where it was
+// written meanwhile both reads are made once more, and the set answered is the newer.
+// NOTHING HERE COSTS THE RUN THE SET IT HAS: whatever fails, that one is answered.
+func (l harnessLaying) over(ctx context.Context, reads harnessLogReads, objects harnessObjects,
+	set executordomain.HarnessSet) laidOver {
+
+	out := laidOver{set: set, passed: slices.Clone(l.passed)}
 	if len(l.captures) == 0 {
-		return set, 0, passed, nil
+		return out
 	}
 	if objects == nil {
-		return set, 0, errors.Join(passed, executordomain.ErrNoObjects), nil
+		out.passed = append(out.passed, executordomain.ErrNoObjects)
+		return out
 	}
 	laying, cancel := context.WithDeadline(ctx, l.until)
 	defer cancel()
 	overlay, why := l.overlay(laying, reads, objects, set)
 	if errors.Is(why, executordomain.ErrHarnessMoved) {
-		if set, err = readSet(ctx, reads, set.Handle, set.Harness); err != nil {
-			return set, 0, nil, err
+		var newer executordomain.HarnessSet
+		if newer, why = readSet(laying, reads, set.Handle, set.Harness); why == nil {
+			out.set = newer
+			overlay, why = l.overlay(laying, reads, objects, newer)
 		}
-		overlay, why = l.overlay(laying, reads, objects, set)
 	}
 	if why != nil {
-		return set, 0, errors.Join(passed, why), nil
+		out.passed = append(out.passed, why)
+		return out
 	}
 	for _, c := range l.captures {
-		if _, err := overlay.Lay(laying, c.call, c.turn); err != nil {
-			passed = errors.Join(passed, fmt.Errorf("the capture of turn %s: %w", c.turn.Provenance.Turn, err))
+		before := overlay.Set().Files
+		left, err := overlay.Lay(laying, c.call, c.turn)
+		lost := len(left.Files) + left.More - len(c.turn.LeftOut.Files) - c.turn.LeftOut.More
+		if err == nil && lost > 0 && slices.EqualFunc(before, overlay.Set().Files, sameFile) {
+			err = errors.New("every file it changed is left out")
+		}
+		if err != nil {
+			out.passed = append(out.passed, fmt.Errorf("the capture of turn %s: %w", c.turn.Provenance.Turn, err))
 			continue
 		}
-		laid++
+		out.laid, out.leftOut = out.laid+1, out.leftOut+lost
 	}
-	return overlay.Set(), laid, passed, nil
+	out.set = overlay.Set()
+	return out
+}
+
+func sameFile(a, b executordomain.HarnessFile) bool {
+	return a.Path == b.Path && a.Digest == b.Digest && a.Executable == b.Executable
 }
 
 // overlay is an overlay of set with nothing laid yet.
