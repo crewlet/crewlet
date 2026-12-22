@@ -102,9 +102,14 @@ const kubeHomeLook = 15 * time.Second
 // duty node starts it over: later, which errs toward keeping.
 const kubeClaimOrphanAge = kubeStartBudget
 
-// kubeKeepScanTimeout bounds a keep's scan of a home, which reads each byte
-// once: the largest turn-end home measured (4.08 GB, a cold Go build) at
-// 25 MB/s is under three minutes, so five leaves a slower volume room.
+// kubeKeepScanTimeout bounds a keep's scan of a home: the largest turn-end home
+// measured (4.08 GB, a cold Go build) at 25 MB/s is under three minutes, so five
+// leaves a slower volume room. A home it runs out for is not kept. MEASURED with
+// 40 values on two cores: 200 MiB takes GNU's tools a second and busybox's five,
+// and 10,000 files 13 s and 22 s, for the programs started. Two kinds of file
+// take busybox's far longer: one holding a value's longest run of letters and
+// digits ([redact.Core]) that is an ordinary word, read by every pattern, 29 s for
+// 20 MiB; and one with a NUL at every other byte (UTF-16), 58 s for 200 MiB.
 const kubeKeepScanTimeout = 5 * time.Minute
 
 // kubeHomeWaits are a kept home's waits: a take's ([kubeClaimTakeWait]), a
