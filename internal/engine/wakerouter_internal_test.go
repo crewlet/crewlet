@@ -167,7 +167,7 @@ func TestAWakeIsClaimedByTheKeysItsDeliveryIsDroppedBy(t *testing.T) {
 			d := &Dispatcher{Completions: one, Ledgered: inbox.Ledgered}
 			if kept, _ := d.dropWorked(t.Context(), "swe", []*events.Event{ev}); len(kept) == 0 {
 				drops = append(drops, key)
-			} else if key != givenBackKey(ev.ID.String()) {
+			} else if key != givenBackKey(ev.ID.String(), "") {
 				t.Errorf("%s: the drop reads %s, which drops nothing and is not the give-back's mark", name, key)
 			}
 		}
