@@ -108,3 +108,49 @@ func TestTheKeepScanCoversEveryFileOfTheHomeOrFails(t *testing.T) {
 		}
 	}
 }
+
+// THE KEEP SCAN FAILS WHERE IT CANNOT DO ITS WORK, with each kind of tool a box
+// has and wherever in a batch that is.
+//
+// Mutation, red: go on past a step that failed.
+func TestTheKeepScanFailsWhereItCannotDoItsWork(t *testing.T) {
+	t.Parallel()
+	const word = "a-word-of-its-own"
+	script, err := kubeKeepScan([]string{word})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The sweep before it ends processes, so the scan alone is run.
+	from := "H=" + shellword.Quote(DefaultHome) + "; P=" + shellword.Quote(KubeBoxStateDir+"/keep-scan") + "\n"
+	_, scan, ok := strings.Cut(script, from)
+	if !ok {
+		t.Fatalf("the premise: the scan no longer begins with %q", from)
+	}
+	for tools, search := range scanTools(t) {
+		for name, plant := range map[string]func(dir string) error{
+			"by its name":       func(dir string) error { return os.WriteFile(filepath.Join(dir, word), nil, 0o600) },
+			"by what it holds":  func(dir string) error { return os.WriteFile(filepath.Join(dir, "a"), []byte(word), 0o600) },
+			"by where it leads": func(dir string) error { return os.Symlink(word, filepath.Join(dir, "a")) },
+			"nothing to remove": func(dir string) error { return os.WriteFile(filepath.Join(dir, "a"), nil, 0o600) },
+		} {
+			t.Run(tools+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				home, state := t.TempDir(), t.TempDir()
+				// Its own directory follows it in the batch: find lists that last.
+				dir := filepath.Join(home, "read-only")
+				if err := errors.Join(os.Mkdir(dir, 0o700), plant(dir), os.Chmod(dir, 0o500)); err != nil { //nolint:gosec // a directory needs its search bit
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })           //nolint:gosec // as above
+				cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", //nolint:gosec // the scan's own script
+					"H="+shellword.Quote(home)+"; P="+shellword.Quote(filepath.Join(state, "scan"))+"\n"+scan)
+				cmd.Env = append(os.Environ(), "PATH="+search)
+				out, err := cmd.Output()
+				exit := (*exec.ExitError)(nil)
+				if failed := errors.As(err, &exit); failed != (name != "nothing to remove") || (err != nil && !failed) {
+					t.Errorf("the scan answered %q (%v)", out, err)
+				}
+			})
+		}
+	}
+}
