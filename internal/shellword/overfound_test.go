@@ -2,14 +2,21 @@ package shellword_test
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/shellword"
+	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
 // boxShells is each shell a box may run its commands under with this machine's
@@ -101,3 +108,49 @@ func TestARunOverEveryFoundFileFailsWhereItMissedOne(t *testing.T) {
 		}
 	}
 }
+
+// NO BOX SCRIPT BATCHES ITS FILES WITH find's OWN `-exec … {} +`, in any string
+// of the engine's: [shellword.OverFound] is the one way, where a batch that
+// cannot run is an error, never an empty answer.
+//
+// Mutation: write one back.
+func TestNoBoxScriptBatchesWithFind(t *testing.T) {
+	t.Parallel()
+	scripts := 0
+	err := sourcetree.Walk(sourcetree.Root(t), func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			return err
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			lit, ok := n.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			text, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				t.Errorf("%s: %s: %v", name, lit.Value, err)
+			}
+			if strings.Contains(text, "find ") {
+				scripts++
+			}
+			if finds.MatchString(text) {
+				t.Errorf("%s: a script hands files over with find's own `-exec … {} +`: use shellword.OverFound", name)
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scripts < 20 {
+		t.Errorf("%d strings hold a find, so the sweep reads too little", scripts)
+	}
+}
+
+// finds is the end of find's batched -exec, as a string of the engine's holds it.
+var finds = regexp.MustCompile(`\{\} *\\?\+`)

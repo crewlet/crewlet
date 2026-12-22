@@ -12,8 +12,8 @@ const batchBytes = 64 << 10
 // batch did, so its status says whether each path was handed over; a path longer
 // than a batch fails it. run reads no input, and one that exits 255 ends it.
 //
-// NEVER find's OWN `-exec … {} +`: a batch that cannot run is an error here,
-// never an empty answer.
+// NEVER find's OWN `-exec … {} +` (TestNoBoxScriptBatchesWithFind): a batch
+// that cannot run is an error here, never an empty answer.
 //
 // The statuses leave by descriptor 3, as a pipeline has only its last command's,
 // and run's output by 4, made inside braces so a caller may redirect the whole.
