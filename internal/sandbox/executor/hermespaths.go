@@ -6,7 +6,7 @@ package executor
 func (p Paths) HermesHome() string { return p.Home + "/.hermes" }
 
 // HermesRunHome is where the run's gateway, session store and plugins stand: a
-// link to [Paths.HermesHome], or, where that is a link out of the box, a home
+// link to [Paths.HermesHome], or, where that leads out of the box, a home
 // of the box's own, KEPT BETWEEN RUNS ([hermesOwnHome]).
 func (p Paths) HermesRunHome() string { return p.WorkDir() + "/hermes-home" }
 

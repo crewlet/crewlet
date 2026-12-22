@@ -421,6 +421,72 @@ func TestABoxsOwnHermesHomeOutlivesALinkThatLeadsNowhere(t *testing.T) {
 	}
 }
 
+// ONE FILE OF THE HERMES HOME LEADING OUT OF THE BOX GIVES THE RUN A HOME OF ITS
+// OWN TOO, its session store, its config.yaml or its .env: the gateway of the
+// home it leaves is stopped, what was kept of that store and its plugin goes,
+// and what the link leads to is as it was. One that stays in the box, though
+// through a link, gives it none, and one the box cannot follow refuses the run
+// before the box's own home is touched.
+//
+// Mutations, each red: ask `.hermes` alone; drop one of the three; leave the
+// gateway; take a link that cannot be followed for one in the box.
+func TestAHermesFileLinkedOutOfTheBoxGivesTheRunAHomeOfItsOwn(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			for _, name := range []string{"state.db", "config.yaml", ".env"} {
+				paths := Paths{Home: t.TempDir()}
+				at, out := paths.HermesHome()+"/"+name, filepath.Join(t.TempDir(), name)
+				putAt(t, out, "theirs")
+				putAt(t, paths.Home+"/dotfiles/"+name, "the box's")
+				link(t, "../dotfiles/"+name, at)
+				if err := os.MkdirAll(paths.WorkDir(), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if home, _ := settled(t, sh.argv, paths); home != paths.HermesHome() {
+					t.Errorf("%s a link in the box: the run runs in %q, want %s", name, home, paths.HermesHome())
+				}
+				kept := []string{paths.HermesSessions(), paths.HermesSearchedHeld(), paths.HermesEnabled()}
+				for _, record := range kept {
+					putAt(t, record, "of the box's home")
+				}
+				relink := func(to string) {
+					t.Helper()
+					if err := os.Remove(at); err != nil {
+						t.Fatal(err)
+					}
+					link(t, to, at)
+				}
+				relink(out)
+				settle := "endgw() { echo stopped >&2; }\n" + hermesOwnHome(paths)
+				home, said, err := settleWith(t, sh.argv, paths, settle)
+				if err != nil || home != paths.HermesRunHome() || !strings.Contains(said, "stopped") {
+					t.Errorf("%s a link out of the box: the run runs in %q, saying %q (%v); want its own, the gateway it leaves stopped",
+						name, home, said, err)
+				}
+				for _, record := range kept {
+					if got := readAt(record); got != "" {
+						t.Errorf("%s a link out of the box: %s reads %q, want none", name, record, got)
+					}
+				}
+				if got := readAt(out); got != "theirs" {
+					t.Errorf("what %s leads to reads %q, want it as it was", name, got)
+				}
+				putAt(t, paths.HermesStateDB(), "the box's store")
+				relink(name)
+				_, said, err = settleHermesHome(t, sh.argv, paths)
+				if err == nil || !strings.Contains(said, at+" is a link this box cannot follow, so the run does not start") {
+					t.Errorf("%s a link to itself: the launch answered %v, saying %q; want it refused naming the link", name, err, said)
+				}
+				if got := readAt(paths.HermesStateDB()); got != "the box's store" {
+					t.Errorf("%s a link to itself: the box's store reads %q, want it kept", name, got)
+				}
+			}
+		})
+	}
+}
+
 // HERMES'S OWN PROGRAMS ARE LINKED WHERE THE LINKED HOME HOLDS THEM, so a run's
 // start prepares none again, and not where it holds none, with what a memory
 // provider, a local model and the like keep there alike; its `installs` not
@@ -541,7 +607,7 @@ func TestALinkedHermesHomeThatTakesNoDirectoryRefusesTheRun(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = os.Chmod(person, 0o700) })
 			_, said, err := settleHermesHome(t, sh.argv, paths)
-			if err == nil || !strings.Contains(said, paths.HermesHome()+" links to has no shared") || !strings.Contains(said, "so the run does not start") {
+			if err == nil || !strings.Contains(said, paths.HermesHome()+" has no shared") || !strings.Contains(said, "so the run does not start") {
 				t.Errorf("the launch answered %v, saying %q; want it refused naming shared", err, said)
 			}
 		})

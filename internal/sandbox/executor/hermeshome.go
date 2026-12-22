@@ -42,16 +42,16 @@ var (
 )
 
 // hermesOwnHome is the part of a run's script that settles the Hermes home it
-// runs in, once the release is read. Where [Paths.HermesHome] is a link out of
-// the box ([homeInsideShell]), that is a home of the box's own at
-// [Paths.HermesRunHome], so the run has a gateway of its own and its launch
-// never edits the session store the link leads to; what
+// runs in, once the release is read. Where [Paths.HermesHome], or its state.db,
+// config.yaml or .env, is a link out of the box ([homeInsideShell]), that is a
+// home of the box's own at [Paths.HermesRunHome], so the run has a gateway of its
+// own and its launch never edits the session store a link leads to; what
 // [hermesLinkedDirs] names is linked in, and every plugin there but one of the
 // name of the runner's; config.yaml is copied ([hermesOwnConfig]). `hhown` gives
 // the carry script the linked home, and has that gateway connect to no chat
 // platform. Everywhere else that path is a link to it. A box
 // whose Hermes home moved across drops what was kept of the other store; where
-// the link cannot be followed the run is refused first, and the box keeps it.
+// a link cannot be followed the run is refused first, and the box keeps it.
 func hermesOwnHome(paths Paths) string {
 	q := shellword.Quote
 	return homeInsideShell(paths.Home) + homeFileShell + strings.NewReplacer("%HOME%", q(paths.HermesHome()), "%RUN%", q(paths.HermesRunHome()),
@@ -71,8 +71,7 @@ func hermesOwnHome(paths Paths) string {
 // agent made in the box stays; a file behind a directory the box cannot enter is
 // not taken for none.
 const hermesOwnConfig = `  hhc=$hhr/config.yaml hhs=$hhr/.crewlet-config hho=$hhm/config.yaml
-  crocin "$hho"; [ $? != 2 ] || hhno "$hho is a link this box cannot follow"
-  while [ ! -d "$crof" ]; do case $crof in /*/*) crof=${crof%/*} ;; *) crof=/ ;; esac; done
+  crocin "$hho"; while [ ! -d "$crof" ]; do case $crof in /*/*) crof=${crof%/*} ;; *) crof=/ ;; esac; done
   [ -x "$crof" ] || hhno "$hho cannot be read, and the run's own Hermes home keeps a copy of it"
   if [ -e "$hho" ]; then
     [ -f "$hho" ] && hhv=$(cat "$hho" && echo .) || hhno "$hho cannot be read, and the run's own Hermes home keeps a copy of it"
@@ -91,16 +90,21 @@ hhno() { echo "crewlet: $1, so the run does not start" >&2; exit 1; }
 hhlink() { [ "$(readlink "$hhr/$1")" = "$hhm/$1" ] || { rm -rf "$hhr/$1" && ln -s "$hhm/$1" "$hhr/$1"; } || hhno "$hhm/$1 could not be linked into the run's own Hermes home"; }
 crinhome "$hhm"; hhin=$?
 [ "$hhin" != 2 ] || hhno "the Hermes home $hhm is a link this box cannot follow"
-if [ "$hhin" = 0 ]; then
+hhout=$hhin; for hhf in state.db config.yaml .env; do
+  [ "$hhin$hhf" != 1state.db ] || continue
+  crocin "$hhm/$hhf"; case $? in 0) ;; 1) hhout=1;; *) hhno "$hhm/$hhf is a link this box cannot follow";; esac
+done
+if [ "$hhout" = 0 ]; then
   if [ -d "$hhr" ] && [ ! -L "$hhr" ]; then endgw; rm -rf "$hhr" %KEPT%; fi
   mkdir -p "$hhm" || hhno "the Hermes home $hhm could not be made"
   { rm -f "$hhr" && ln -s "$hhm" "$hhr"; } || hhno "the run's Hermes home could not be linked at $hhr"
 else
   if [ -L "$hhr" ] || [ ! -d "$hhr" ]; then
+    [ "$hhin" = 1 ] || endgw
     { rm -rf "$hhr" %KEPT% && mkdir -m 700 "$hhr"; } || hhno "the run's own Hermes home could not be made at $hhr"
   fi
   for hhf in %DIRS%; do
-    [ -d "$hhm/$hhf" ] || ( umask 077; mkdir -p "$hhm/$hhf" ) || hhno "the Hermes home that $hhm links to has no $hhf, which could not be made there"
+    [ -d "$hhm/$hhf" ] || ( umask 077; mkdir -p "$hhm/$hhf" ) || hhno "the Hermes home $hhm has no $hhf, which could not be made there for the run's own to link"
   done
   for hhf in %DIRS% %FILES%; do hhlink "$hhf"; done
 ` + hermesOwnConfig + `  hhp=; for hhf in "$hhm"/profiles/*/; do [ ! -d "$hhf" ] || hhp=installs; done
