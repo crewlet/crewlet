@@ -21,13 +21,12 @@ import (
 // value cut short, another key's file, a document's ordinary line.
 //
 // Mutation: look for the values as they are in either scan (`grep -F`, or
-// [redact.Pattern] answering its value), or for a key's armour, or take a value
-// of no letter for one no file holds ([redact.Core]), and the two part.
+// [redact.Pattern] answering its value), or for a key's armour, and the two part.
 func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
 	t.Parallel()
 	const begin, end = "-----BEGIN " + "EC PRIVATE KEY-----\n", "-----END " + "EC PRIVATE KEY-----\n"
 	secrets := []string{"plain-value-0123", `p&ss<w>"rd\é/+x`, `/begins&with/one`, `"quoted"'value'`, `ends-in-one\`,
-		"caf\u00e9-\U0001f511-\u2028-key", "tab\tand\x01control", "^[a].b*c$(d)|{2}?", "not\xffutf8\xfe8", "&&&&<<<<>>>>",
+		"caf\u00e9-\U0001f511-\u2028-key", "tab\tand\x01control", "^[anchor].b*c$(d)|{2}?", "not\xffutf8\xfe8",
 		begin + "headline0000\nkeyline00001\nkeyline2==\n" + end}
 	files := map[string]string{}
 	var want []string
@@ -73,6 +72,37 @@ func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
 		}
 		held(t, removed)
 	})
+	for _, grep := range []string{"grep", "busybox"} {
+		t.Run("the pod's under "+grep, func(t *testing.T) {
+			t.Parallel()
+			held(t, podScan(t, grep, home(t), secrets))
+		})
+	}
+}
+
+// A VALUE OF NO LETTER AND NO DIGIT IS LOOKED FOR IN EVERY FILE of a pod's home,
+// since it has no core for the scan to look for first ([redact.Core]).
+//
+// Mutation: leave a value of no core out of the first look.
+func TestAPodsScanFindsAValueOfNoLetter(t *testing.T) {
+	t.Parallel()
+	for _, grep := range []string{"grep", "busybox"} {
+		dir := t.TempDir()
+		for name, body := range map[string]string{"held": `{"at":"\u0026&\u003c<\\\\\u0026&\u003c<"}`, "clean": "a & b < c\n"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if removed := podScan(t, grep, dir, []string{`&&<<\&&<<`, "plain-value-0123"}); !slices.Equal(removed, []string{"held"}) {
+			t.Errorf("under %s it removed %v, want the one file holding the value", grep, removed)
+		}
+	}
+}
+
+// podScan is what [kubeKeepScan]'s script removes of the home at dir for secrets,
+// run here with the grep of the program named grep.
+func podScan(t *testing.T, grep, dir string, secrets []string) []string {
+	t.Helper()
 	script, err := kubeKeepScan(secrets)
 	if err != nil {
 		t.Fatal(err)
@@ -82,30 +112,25 @@ func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
 	if strings.Contains(script, "/proc") {
 		t.Fatal("the scan's script does not begin with the sweep")
 	}
-	for _, name := range []string{"grep", "busybox"} {
-		grep := prereqtest.OnPath(t, name, "a box's image may run its scripts under it",
-			"install "+name+", as ci.yml does")
-		t.Run("the pod's under "+name, func(t *testing.T) {
-			t.Parallel()
-			dir, bin, state := home(t), t.TempDir(), t.TempDir()
-			if err := os.Symlink(grep, filepath.Join(bin, "grep")); err != nil {
-				t.Fatal(err)
-			}
-			script := strings.NewReplacer(KubeBoxStateDir, state, DefaultHome, dir).Replace(script)
-			run := exec.CommandContext(t.Context(), "/bin/sh", "-c", script) //nolint:gosec // the scan's own script
-			run.Env = append(run.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
-			out, err := run.Output()
-			if err != nil {
-				t.Fatalf("the scan: %v", err)
-			}
-			removed, _, err := kubeScanSaid(string(out))
-			if err != nil {
-				t.Fatal(err)
-			}
-			held(t, removed)
-			if left, _ := os.ReadDir(state); len(left) != 0 {
-				t.Errorf("the scan left %v in the box's state directory", left)
-			}
-		})
+	at := prereqtest.OnPath(t, grep, "a box's image may run its scripts under it",
+		"install "+grep+", as ci.yml does")
+	bin, state := t.TempDir(), t.TempDir()
+	if err := os.Symlink(at, filepath.Join(bin, "grep")); err != nil {
+		t.Fatal(err)
 	}
+	script = strings.NewReplacer(KubeBoxStateDir, state, DefaultHome, dir).Replace(script)
+	run := exec.CommandContext(t.Context(), "/bin/sh", "-c", script) //nolint:gosec // the scan's own script
+	run.Env = append(run.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+	out, err := run.Output()
+	if err != nil {
+		t.Fatalf("the scan: %v", err)
+	}
+	removed, _, err := kubeScanSaid(string(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := os.ReadDir(state); len(left) != 0 {
+		t.Errorf("the scan left %v in the box's state directory", left)
+	}
+	return removed
 }
