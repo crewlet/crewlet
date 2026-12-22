@@ -36,7 +36,7 @@ func codexRequestsOpen() string { return `printf '\n{"type":"` + codexRequestsEv
 
 // codexRequestLines prints a [codexRequestEvent] for each line of the server's
 // log that is one, by its place among the line's own keys, and nothing else of it.
-var codexRequestLines = func() string {
+func codexRequestLines() string {
 	const (
 		head = `s/` + codexRecordOpens + `"event\.name":"`
 		asks = `.*"conversation\.id":"\([^"]*\)".*"model":"\([^"]*\)","slug":.*"target":"codex_otel\.trace_safe".*/`
@@ -51,12 +51,12 @@ var codexRequestLines = func() string {
 		head + `codex\.api_request",.*"http\.response\.status_code":2[0-9][0-9],.*"endpoint":"\/responses"` +
 		asks + fmt.Sprintf(line, `\1`, `\2`, "") + "\n" +
 		head + `codex\.websocket_request",.*"success":"true"` + asks + fmt.Sprintf(line, `\1`, `\2`, "")
-}()
+}
 
 // codexAskedRead is the part of `finish` that writes them.
 func codexAskedRead(paths Paths) string {
 	log := shellword.Quote(paths.CodexServerLog())
-	return `! crplain ` + log + ` || sed -n ` + shellword.Quote(codexRequestLines) + ` ` + log + " 2> /dev/null\n"
+	return `! crplain ` + log + ` || sed -n ` + shellword.Quote(codexRequestLines()) + ` ` + log + " 2> /dev/null\n"
 }
 
 // codexLoggedReply is a reply by its thread and what it spent, all that the server's

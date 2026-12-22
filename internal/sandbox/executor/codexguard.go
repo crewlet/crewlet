@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -140,11 +141,11 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 // there.
 func codexSaid(message, config string) string {
 	said := strings.Join(strings.Fields(message), " ")
-	said = codexQuoted.ReplaceAllString(said, "${1}…")
-	said = codexPrivate.ReplaceAllString(said, "…")
-	said = codexGuardHome.ReplaceAllStringFunc(said, func(at string) string {
+	said = codexQuoted().ReplaceAllString(said, "${1}…")
+	said = codexPrivate().ReplaceAllString(said, "…")
+	said = codexGuardHome().ReplaceAllStringFunc(said, func(at string) string {
 		const file = "~/.codex/config.toml"
-		n, _ := strconv.Atoi(codexGuardHome.FindStringSubmatch(at)[1])
+		n, _ := strconv.Atoi(codexGuardHome().FindStringSubmatch(at)[1])
 		lines := strings.Split(config, "\n")
 		for _, line := range slices.Backward(lines[:min(n, len(lines))]) {
 			if line = strings.TrimSpace(line); strings.HasPrefix(line, "[") {
@@ -159,11 +160,18 @@ func codexSaid(message, config string) string {
 // codexQuoted is a value as a refusal quotes one (measured on 0.171.0),
 // codexPrivate an address or one of Codex's access tokens (`at-`, read in its
 // login/src/auth/access_token.rs), which no redaction rule of ours knows, and
-// codexGuardHome a place in the file of the guard's own home.
+// codexGuardHome a place in the file of the guard's own home. Compiled at first
+// use: every push's hook pays for what a package builds at init.
 var (
-	codexQuoted    = regexp.MustCompile(`((?:unknown variant|integer|floating point|boolean|character) )` + "`[^`]*`" + `|"(?:[^"\\]|\\.)*"`)
-	codexPrivate   = regexp.MustCompile(`[a-z][a-z0-9+.-]*://[^\s)\]]+|\bat-[A-Za-z0-9_-]{16,}`)
-	codexGuardHome = regexp.MustCompile(`/[^\s` + "`" + `]*/tmp\.[[:alnum:]]+/config\.toml(?::(\d+)(?::\d+)?)?`)
+	codexQuoted = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`((?:unknown variant|integer|floating point|boolean|character) )` + "`[^`]*`" + `|"(?:[^"\\]|\\.)*"`)
+	})
+	codexPrivate = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`[a-z][a-z0-9+.-]*://[^\s)\]]+|\bat-[A-Za-z0-9_-]{16,}`)
+	})
+	codexGuardHome = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`/[^\s` + "`" + `]*/tmp\.[[:alnum:]]+/config\.toml(?::(\d+)(?::\d+)?)?`)
+	})
 )
 
 // CodexGuardSaid is what the launch's guard has the run's error stream say

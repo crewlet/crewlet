@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -103,12 +104,14 @@ const (
 
 // codexMemberName is a Codex archive's member name, as Go reads it: the
 // rollout's path under sessions/ ([codexArchiveFormat]).
-var codexMemberName = regexp.MustCompile(
-	`^[0-9]{4}/[0-9]{2}/[0-9]{2}/rollout-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}-[A-Za-z0-9_-]+\.jsonl$`)
+var codexMemberName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(
+		`^[0-9]{4}/[0-9]{2}/[0-9]{2}/rollout-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}-[A-Za-z0-9_-]+\.jsonl$`)
+})
 
 // codexIsMember reports whether name is a Codex archive's member, whatever
 // thread it names.
-func codexIsMember(name string) bool { return codexMemberName.MatchString(name) }
+func codexIsMember(name string) bool { return codexMemberName().MatchString(name) }
 
 // codexMemberOf is the shell that sets pm to the path under
 // [Paths.CodexSessions] Codex made the rollout in pf at, read off its name,
