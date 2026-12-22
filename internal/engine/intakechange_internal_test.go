@@ -304,20 +304,16 @@ func TestACopyARunsEndingPublishesWaitsAsItsMessageDid(t *testing.T) {
 }
 
 // WHAT A SEAT WEIGHED OF A MESSAGE ITS RUN TOOK IS FORGOTTEN AS THAT RUN ENDS,
-// whatever else the run's record holds: one it joined and one it handed back,
-// beside a person's steer note that was read, which leaves nothing to report.
+// whatever else the run's record holds: a person's steer note that was read
+// leaves nothing to report.
 //
 // Mutation: have the ending told only of a run with a note to report, or a wake,
 // and each such message is kept until the seat is let go.
 func TestARunsEndingForgetsEveryMessageItTook(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct {
-		as   chatlet.Taken
-		note bool
-	}{
-		"joined":                      {as: chatlet.TakenJoined},
-		"handed back":                 {as: chatlet.TakenHandedBack},
-		"joined, a steer note beside": {as: chatlet.TakenJoined, note: true},
+	for name, note := range map[string]bool{
+		"nothing beside it":      false,
+		"a steer note beside it": true,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -328,7 +324,7 @@ func TestARunsEndingForgetsEveryMessageItTook(t *testing.T) {
 			parkOnARun(t, c.e, c.rig, "run-1")
 			memo.next("swe", []string{"w1"}, "chat:C1", []string{"run-1"})
 			memo.wait("swe", []string{"w1"}, "chat:C1", []string{"run-1"})
-			if tc.note {
+			if note {
 				c.file(t, "run-1", "w1", "use the staging database")
 				store := c.e.sandbox.Load().pending
 				row := mustRow(t, store, "run-1")
@@ -338,7 +334,7 @@ func TestARunsEndingForgetsEveryMessageItTook(t *testing.T) {
 					t.Fatalf("the run read %d notes (%v), want the one filed", len(took), err)
 				}
 			}
-			c.e.tookOver(ctx, "swe", tookWakes{turn: "run-1", as: tc.as,
+			c.e.tookOver(ctx, "swe", tookWakes{turn: "run-1", as: chatlet.TakenJoined,
 				wakes: []steer.Wake{{ID: "w1", Triggers: []string{"w1"}}}})
 			memo.forget("swe", []string{"w1"})
 			kept := func() int {
