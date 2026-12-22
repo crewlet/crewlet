@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"log/slog"
@@ -18,43 +19,55 @@ import (
 
 // openCodeInItsData is [fakeOpenCode] keeping its sessions and logins in the
 // directory its database lies in, as XDG_DATA_HOME, OPENCODE_DB and the
-// database's own link move it; asked its release, it answers and keeps nothing.
+// database's own link move it; asked its release, it answers, saying in the home
+// where it was sent for its data. Its server says there what it holds for the
+// commands it runs.
 var openCodeInItsData = strings.Replace(fakeOpenCode, `d="$FAKE_DIR"`,
-	`[ "$1" != --version ] || { echo "opencode v2.3.2"; exit 0; }
+	`[ "$1" != --version ] || { printf %s "${XDG_DATA_HOME-}" > "$HOME/versioned"; echo "opencode v2.3.2"; exit 0; }
+[ "$1" != serve ] || printf '%s|%s' "${CREWLET_XDG_DATA_HOME-kept}" "${CREWLET_OPENCODE_DB-kept}" > "$HOME/moved"
 db=${OPENCODE_DB:-opencode.db}; case $db in /*) ;; *) db="${XDG_DATA_HOME:-$HOME/.local/share}/opencode/$db";; esac
 mkdir -p "${db%/*}"; [ -e "$db" ] || : > "$db"; d=$(dirname "$(readlink -f "$db")")`, 1)
 
-// AN OPENCODE RUN OUTSIDE THE HOME WORKS IN A DATABASE OF THE BOX'S OWN: where the
-// data directory lies outside the box's home, or behind a link that leads
-// nowhere, or its database is a link out, no login a person keeps there is
-// removed and no session is written there, and the next launch, past the clear,
-// continues the first's session. In the home its own directory is used as ever, an
-// earlier login removed. An OPENCODE_DB leading out of the home, spelled absolute
-// or relative, is not the run's; one inside it is.
+// AN OPENCODE RUN OUTSIDE THE HOME WORKS IN A DATABASE OF THE BOX'S OWN: no login a
+// person keeps there is removed and no session is written there, and the next
+// launch, past the clear, continues the first's session. In the home its own
+// directory is used as ever. An OPENCODE_DB leading out is not the run's; one in the
+// home is. A save, which has nothing of the seat's environment, packs the run's
+// session wherever that is, as it does once the link has gone.
 //
-// Mutations, each red: give OpenCode no directory of its own, or one in the home
-// too; have the clear remove it; leave it out of a pack, or of the read of the
-// box's point; judge the directory and not the database; leave OPENCODE_DB set; look
-// for the database at its default place alone.
+// Mutations, each red: own data nowhere, or in the home too, or cleared, or not for a
+// pack, the point or the release; judge the directory and not the database; keep
+// OPENCODE_DB, or drop it unsaid; take the database at its default place, or by its
+// link; have a save judge again, or the run record nothing.
 func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 	t.Parallel()
 	const handed, theirLogins = `[{"id":"handed"}]`, "a-persons-login\nanother-login\n"
 	for name, c := range map[string]struct {
 		lay func(t *testing.T, data, theirs string) error
 		own bool
-		// db is the seat's OPENCODE_DB, HOME and THEIRS in it the box's home and the
-		// person's directory; at, where the run then keeps its sessions in the home.
-		db, at string
+		// db and xdg are the seat's OPENCODE_DB and XDG_DATA_HOME, HOME and THEIRS in
+		// them the box's home and the person's directory; at, where the run then keeps
+		// its sessions in the home.
+		db, xdg, at string
+		// gone takes the link away between the run and the save.
+		gone bool
 	}{
 		"a database linked out": {own: true, lay: func(_ *testing.T, data, theirs string) error {
 			return errors.Join(os.MkdirAll(data, 0o700), os.Symlink(theirs+"/opencode.db", data+"/opencode.db"))
+		}},
+		"a database linked in the home": {at: "mine", lay: func(_ *testing.T, data, _ string) error {
+			mine := strings.TrimSuffix(data, ".local/share/opencode") + "mine"
+			return errors.Join(os.MkdirAll(data, 0o700), os.Mkdir(mine, 0o700), os.Symlink(mine+"/opencode.db", data+"/opencode.db"))
 		}},
 		"OPENCODE_DB leading out": {db: "THEIRS/opencode.db", lay: plainData},
 		"a relative OPENCODE_DB leading out": {db: "out/opencode.db", lay: func(_ *testing.T, data, theirs string) error {
 			return errors.Join(os.MkdirAll(data, 0o700), os.Symlink(theirs, data+"/out"))
 		}},
-		"OPENCODE_DB in the home": {db: "HOME/mine/opencode.db", at: "mine", lay: plainData},
-		"outside the home":        {own: true, lay: func(_ *testing.T, data, theirs string) error { return os.Symlink(theirs, data) }},
+		"OPENCODE_DB in the home":       {db: "HOME/mine/opencode.db", at: "mine", lay: plainData},
+		"XDG_DATA_HOME leading out":     {xdg: "THEIRS", own: true, lay: plainData},
+		"XDG_DATA_HOME in the home":     {xdg: "HOME/mine", at: "mine/opencode", lay: plainData},
+		"outside the home":              {own: true, lay: func(_ *testing.T, data, theirs string) error { return os.Symlink(theirs, data) }},
+		"outside the home, then inside": {own: true, gone: true, lay: func(_ *testing.T, data, theirs string) error { return os.Symlink(theirs, data) }},
 		"behind a link that leads nowhere": {own: true, lay: func(_ *testing.T, data, theirs string) error {
 			return os.Symlink(filepath.Join(theirs, "none"), data)
 		}},
@@ -89,16 +102,29 @@ func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			var env map[string]string
-			if c.db != "" {
-				env = map[string]string{"OPENCODE_DB": strings.NewReplacer("HOME", b.Home(), "THEIRS", theirs).Replace(c.db)}
+			env := map[string]string{}
+			for name, value := range map[string]string{"OPENCODE_DB": c.db, "XDG_DATA_HOME": c.xdg} {
+				if value != "" {
+					env[name] = strings.NewReplacer("HOME", b.Home(), "THEIRS", theirs).Replace(value)
+				}
 			}
 			if err := b.WriteFile(t.Context(), p.CredentialDocument(), []byte(handed)); err != nil {
 				t.Fatal(err)
 			}
 			before := filesBelow(t, theirs)
-			if _, err := runner.ReadBoxPoint(t.Context(), b, sandbox.PointAsk{Release: "2.3.2", Env: env}); err != nil {
+			if _, err := runner.ReadBoxPoint(t.Context(), b, sandbox.PointAsk{Model: "stub/m", Release: "2.3.2", Writer: "2.3.2", Env: env}); err != nil {
 				t.Fatal(err)
+			}
+			if check, err := runner.CheckCarry(t.Context(), b, sandbox.SessionArchive{Harness: executor.OpenCodeName,
+				SessionID: carriedOpenCode, Format: executor.OpenCodeArchiveFormat, Version: "2.3.2"}); err != nil || !check.Continues {
+				t.Fatalf("CheckCarry = %+v, %v", check, err)
+			}
+			sent := b.Home() + "/.local/share" // the box's own
+			if c.own && c.xdg == "" {          // which the check is not handed
+				sent = p.OpenCodeData()
+			}
+			if got := boxFile(t, b, b.Home()+"/versioned"); got != sent {
+				t.Errorf("the check of its release had OpenCode keep its data in %q, want %q", got, sent)
 			}
 			_, first := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "go", Env: env})
 			if _, err := runner.ClearArtifacts(t.Context(), b); err != nil {
@@ -108,12 +134,32 @@ func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 			if said := boxFile(t, b, p.Err()); second.SessionID != first.SessionID || strings.Contains(said, "starts a new session") {
 				t.Errorf("the second launch works in %q, want the first's %q continued:\n%s", second.SessionID, first.SessionID, said)
 			}
-			// A save is handed no environment of the seat's, so none finds a database that names.
-			if saved, err := runner.PackSave(t.Context(), b, takerA, ""); c.at == "" && (err != nil || saved.SessionID != first.SessionID) {
+			if c.gone {
+				if err := errors.Join(os.Remove(data), os.Mkdir(data, 0o700)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if saved, err := runner.PackSave(t.Context(), b, takerA, ""); err != nil || saved.SessionID != first.SessionID {
 				t.Errorf("a save packed %+v (%v), want the run's session %q", saved, err, first.SessionID)
 			}
 			if after := filesBelow(t, theirs); !maps.Equal(after, before) {
 				t.Errorf("the person's directory holds %v, want it as it stood, %v", slices.Sorted(maps.Keys(after)), slices.Sorted(maps.Keys(before)))
+			}
+			dataWas, dbWas := "kept", "kept"
+			if c.own {
+				if dataWas = env["XDG_DATA_HOME"]; dataWas == "" {
+					dataWas = b.Home() + "/.local/share" // the box's own
+				}
+			}
+			if c.db != "" && c.at == "" {
+				dbWas = env["OPENCODE_DB"]
+			}
+			if got, was := boxFile(t, b, b.Home()+"/moved"), dataWas+"|"+dbWas; got != was {
+				t.Errorf("the server holds %q for the commands, want what the box had where the run moved it, %q", got, was)
+			}
+			// The file whose size bounds what an export of it takes.
+			if got := strings.Split(boxFile(t, b, p.OpenCodeDatabase()), "\n"); len(got) != 4 || got[2] != filepath.Join(kept, "opencode.db") {
+				t.Errorf("the run recorded its database as %q, want the one in %s", got, kept)
 			}
 			if _, err := os.Stat(filepath.Join(kept, "sessions", first.SessionID)); err != nil {
 				t.Errorf("the run's session is not in %s: %v", kept, err)
@@ -125,6 +171,70 @@ func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 				t.Errorf("the box's own data directory: %v, want it there: %v", err, c.own)
 			}
 		})
+	}
+}
+
+// A SESSION THAT WENT ON IN ANOTHER DATABASE IS NOT CONTINUED FROM AN OLDER COPY:
+// one run works in the home's database, the next, its data linked out, in the
+// box's own, and the third, the link gone, in the home's again, which holds the
+// session as the first left it. The third imports the archive the second packed
+// over that copy. The box's own data is gone after it, and another harness's
+// digests stand.
+//
+// Mutations, each red: keep the digests, or drop every harness's; keep the box's
+// own data.
+func TestAnOpenCodeSessionComesBackFromAnotherDatabaseAsItsArchive(t *testing.T) {
+	t.Parallel()
+	runner, b := openCodeBox(t, t.TempDir())
+	p, theirs := executor.PathsFor(b), t.TempDir()
+	writeBoxStandIn(t, b, p.BinDir()+"/opencode", openCodeInItsData)
+	data := filepath.Join(b.Home(), ".local", "share", "opencode")
+	const secondRound, another = `[{"id":"msg_2","type":"user","text":"the second round"}]`, "a-claude-session 1 2\n"
+	if err := errors.Join(b.WriteFile(t.Context(), p.SessionDigests(), []byte(another)), os.MkdirAll(data, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	var session string
+	var carried *sandbox.CarriedSession
+	run := func(round string) {
+		t.Helper()
+		if _, err := runner.ClearArtifacts(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+		_, res := runToEnd(t, runner, b, sandbox.RunRequest{Brief: round, Resume: session, Carried: carried})
+		if session != "" && res.SessionID != session {
+			t.Fatalf("%s works in %q, want %q continued:\n%s", round, res.SessionID, session, boxFile(t, b, p.Err()))
+		}
+		archive, body, err := runner.OpenCapture(t.Context(), b)
+		if err != nil || body == nil {
+			t.Fatalf("%s left no archive: %v, %v", round, body, err)
+		}
+		raw, err := io.ReadAll(body)
+		if err = errors.Join(err, body.Close()); err != nil {
+			t.Fatal(err)
+		}
+		session, carried = res.SessionID, &sandbox.CarriedSession{Archive: archive, Body: bytes.NewReader(raw)}
+	}
+	run("the first run")
+	if err := errors.Join(os.Rename(data, data+".aside"), os.Symlink(theirs, data)); err != nil {
+		t.Fatal(err)
+	}
+	// What the stand-in's export of the second run says.
+	if err := b.WriteFile(t.Context(), p.OpenCodeData()+"/opencode/export-messages", []byte(secondRound)); err != nil {
+		t.Fatal(err)
+	}
+	run("the run in the box's own data")
+	if err := errors.Join(os.Remove(data), os.Rename(data+".aside", data)); err != nil {
+		t.Fatal(err)
+	}
+	run("the run back in the home's")
+	if got := boxFile(t, b, data+"/imported-session"); !strings.Contains(got, "the second round") {
+		t.Errorf("the third run went on from %s, want the second run's archive", got)
+	}
+	if _, err := os.Stat(p.OpenCodeData()); !os.IsNotExist(err) {
+		t.Errorf("the box's own data is left (%v) with the home's in use again", err)
+	}
+	if got := boxFile(t, b, p.SessionDigests()); !strings.HasPrefix(got, another) || !strings.Contains(got, session+" ") {
+		t.Errorf("the box's digests are %q, want another harness's kept and the third run's own", got)
 	}
 }
 

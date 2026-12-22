@@ -194,11 +194,12 @@ func TestAQwenDebugDirThatIsALinkKeepsWhatItNames(t *testing.T) {
 // run starts, one an earlier run of the session left, and as it ends; killed
 // with its script, as the next clear runs, whichever harness that is for, by the
 // session the run recorded before Qwen Code started. `latest` goes only where it
-// names that log. A record naming no session removes nothing.
+// names that log. A record naming no session removes nothing. While the directory
+// cannot be reached the record stands, and the first clear that can removes the log.
 //
 // Mutations, each red: remove every `*.txt` there; remove `latest` whatever it
 // names; write the record after the log is on; leave it out of the clear; take
-// a record as it reads.
+// a record as it reads; drop it with the directory away.
 func TestAQwenRunRemovesOnlyItsOwnLogOutsideTheHome(t *testing.T) {
 	t.Parallel()
 	const other = "another-session"
@@ -206,11 +207,13 @@ func TestAQwenRunRemovesOnlyItsOwnLogOutsideTheHome(t *testing.T) {
 		latest string // what `latest` names as the run is over
 		record string // what the box's record holds as the clear runs, "" for the run's
 		killed bool
+		away   bool // the directory cannot be reached as a first clear runs
 		left   []string
 	}{
 		"ended, its log the latest":           {latest: fixtureSession, left: []string{other + ".txt"}},
 		"ended, another's the latest":         {latest: other, left: []string{other + ".txt", "latest"}},
 		"killed, its log the latest":          {latest: fixtureSession, killed: true, left: []string{other + ".txt"}},
+		"killed, its directory away":          {latest: other, killed: true, away: true, left: []string{other + ".txt", "latest"}},
 		"killed, another's the latest":        {latest: other, killed: true, left: []string{other + ".txt", "latest"}},
 		"killed, its record another file":     {latest: other, killed: true, record: "../kept", left: []string{other + ".txt", fixtureSession + ".txt", "latest"}},
 		"killed, its record every log's name": {latest: other, killed: true, record: "*", left: []string{other + ".txt", fixtureSession + ".txt", "latest"}},
@@ -245,6 +248,20 @@ func TestAQwenRunRemovesOnlyItsOwnLogOutsideTheHome(t *testing.T) {
 			}
 			if c.record != "" {
 				if err := os.WriteFile(p.QwenDebugged(), []byte(c.record+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.away {
+				if err := os.Rename(theirs, theirs+".away"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := runner.ClearArtifacts(t.Context(), b); err != nil {
+					t.Fatal(err)
+				}
+				if got := boxFile(t, b, p.QwenDebugged()); got != fixtureSession+"\n" {
+					t.Errorf("with the directory away the clear left the record %q, want the run's session", got)
+				}
+				if err := os.Rename(theirs+".away", theirs); err != nil {
 					t.Fatal(err)
 				}
 			}

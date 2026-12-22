@@ -147,8 +147,14 @@ func (p Paths) OpenCodeCheckoutsPlugin() string { return p.WorkDir() + "/opencod
 
 // OpenCodeData is where a run has OpenCode keep its data where the home's own
 // data directory is not known to lie in the box's home ([openCodeOwnData]). KEPT
-// BY THE CLEAR ([keptRecords]): it holds the sessions a next launch continues.
+// BY THE CLEAR ([keptRecords]): it holds the sessions a next launch continues, and
+// goes at the first run the home's own directory serves again.
 func (p Paths) OpenCodeData() string { return p.WorkDir() + "/opencode-data" }
+
+// OpenCodeDatabase is the record of the data a run settled on, which a save and a
+// pack on demand read ([openCodeSettleData], [openCodeRunData]). KEPT BY THE CLEAR
+// ([keptRecords]): the next launch learns from it whether its database is another.
+func (p Paths) OpenCodeDatabase() string { return p.WorkDir() + "/opencode-database" }
 
 // OpenCodeServer is where a run's script keeps its OpenCode server's address
 // while it runs.

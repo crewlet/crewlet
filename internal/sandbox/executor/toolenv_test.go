@@ -307,8 +307,9 @@ func TestEveryOpenCodeRunNamesTheToolEnvironmentPluginLast(t *testing.T) {
 			if !slices.Equal(last.Options.Names, want) {
 				t.Errorf("the plugin keeps %v out of the commands, want %v", last.Options.Names, want)
 			}
-			if got := last.Options.Restores; len(got) != 1 || got["XDG_DATA_HOME"] != "CREWLET_XDG_DATA_HOME" {
-				t.Errorf("the plugin gives the commands back %v, want the box's XDG_DATA_HOME", got)
+			if got := last.Options.Restores; !maps.Equal(got, map[string]string{
+				"XDG_DATA_HOME": "CREWLET_XDG_DATA_HOME", "OPENCODE_DB": "CREWLET_OPENCODE_DB"}) {
+				t.Errorf("the plugin gives the commands back %v, want the box's XDG_DATA_HOME and OPENCODE_DB", got)
 			}
 			if got := boxFile(t, b, last.Package+"/index.js"); got != string(embedded) {
 				t.Error("the box holds a tool-environment plugin that is not this build's")

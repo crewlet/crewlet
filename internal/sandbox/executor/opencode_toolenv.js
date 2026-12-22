@@ -1,7 +1,7 @@
 // crewlet.toolenv — the plugin an OpenCode run's server loads so the commands
 // its model runs start without the run's wiring: its configuration and the
 // session its notes plugin admits to. A variable the run moved for OpenCode
-// alone (its data directory, opencodedata.go) goes back to what the box had. The
+// alone (its data, opencodedata.go) goes back to what the box had. The
 // sign-in and the rest of the run's environment stay.
 //
 // The engine embeds this file (opencodetoolenv.go) and writes it as index.js
