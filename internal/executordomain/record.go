@@ -307,9 +307,6 @@ var versionedFields = statelog.RecordFields{
 		Equals: string(OpFollowUpFired)},
 }
 
-// VersionedFields is the table, for the conformance suite.
-func VersionedFields() statelog.RecordFields { return slices.Clone(versionedFields) }
-
 // OpKind is what a record does.
 type OpKind string
 

@@ -38,7 +38,6 @@ func TestTheExecutorDomainIsACertifiedDomain(t *testing.T) {
 			// conversations an end served (5); each op on a seat's harness files (16), and an
 			// executable one (20).
 			// A build reading a lower version retains each rather than applies it.
-			Fields:     executordomain.VersionedFields(),
 			Carrying:   carryingSuiteRecord,
 			Kinds:      kindNames(),
 			Rows:       executordomain.NewRows,

@@ -39,7 +39,6 @@ func TestTheTrackerIsACertifiedDomain(t *testing.T) {
 			Kinds: suiteKinds(),
 			// THE PRODUCTION TABLE, each field carried by a record built
 			// through the writer's own encoder ([carryingSuiteRecord]).
-			Fields:     worklet.VersionedFields(),
 			Carrying:   carryingSuiteRecord,
 			Rows:       worklet.NewRows,
 			Write:      suiteWrite,
