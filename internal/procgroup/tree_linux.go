@@ -73,3 +73,9 @@ func Under(root Running) ([]Running, error) { return procfs.under(root) }
 // a shell importing it. An entry whose value is empty or holds '=' is refused
 // ([ErrAmbiguousEntry]), as no reading tells it from two variables.
 func WithEnv(entry string) ([]Running, error) { return procfs.withEnv(entry) }
+
+// WithEnvBeside is [WithEnv] without beside and all that descends from it, which
+// it adds to beside: one reading of the table, however many those are.
+func WithEnvBeside(entry string, beside map[Running]bool) ([]Running, error) {
+	return procfs.withEnvBeside(entry, beside)
+}

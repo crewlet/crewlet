@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os/exec"
 	"slices"
 	"sync"
@@ -148,32 +147,22 @@ func besideJob(l boxLayout, supervisor procgroup.Running) (map[procgroup.Running
 // whose every process starts the next and exits can slip past each listing, and
 // with its supervisor gone it is nobody's child: found by the box's mark, now
 // rather than at the box's keep or release, which would leave it running beside
-// the box's next job. beside, and what that starts, is left ([besideJob]).
+// the box's next job. beside, and what that starts, is left ([besideJob]), but
+// for what lost its parent before a listing tied it to beside: that is ended as
+// the job's.
 func endFreed(ctx context.Context, l boxLayout, beside map[procgroup.Running]bool, wait time.Duration) {
 	logUnended(l.id, procgroup.End(ctx, func() ([]procgroup.Running, error) {
-		marked, err := markedIn(l)
-		if err != nil {
-			return nil, err
-		}
-		// AFTER the marked are listed, so one that something beside the job
-		// started before that is known as its own.
-		for p := range maps.Clone(beside) {
-			started, err := procgroup.Under(p)
-			if err != nil {
-				return nil, err
-			}
-			for _, child := range started {
-				beside[child] = true
-			}
-		}
-		return slices.DeleteFunc(marked, func(p procgroup.Running) bool { return beside[p] }), nil
+		return procgroup.WithEnvBeside(boxMark(l), beside)
 	}, 0, wait))
 }
 
 // markedIn is every process running that was started in the box ([BoxMarkVar]).
 func markedIn(l boxLayout) ([]procgroup.Running, error) {
-	return procgroup.WithEnv(BoxMarkVar + "=" + l.id)
+	return procgroup.WithEnv(boxMark(l))
 }
+
+// boxMark is the variable every process of the box was started with.
+func boxMark(l boxLayout) string { return BoxMarkVar + "=" + l.id }
 
 // jobSupervisor is the box's recorded job process while it is running.
 func jobSupervisor(l boxLayout) (procgroup.Running, bool) {

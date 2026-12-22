@@ -559,6 +559,15 @@ func (s scanned) held(procs map[Running]bool) map[int]bool {
 	return pids
 }
 
+// without is the living of pids but beside's, once it has added those of spared
+// to beside.
+func (s scanned) without(pids, spared map[int]bool, beside map[Running]bool) []Running {
+	for _, p := range s.living(spared) {
+		beside[p] = true
+	}
+	return slices.DeleteFunc(s.living(pids), func(p Running) bool { return beside[p] })
+}
+
 // living is the processes of pids that have not exited, by pid.
 func (s scanned) living(pids map[int]bool) []Running {
 	var out []Running
@@ -666,6 +675,12 @@ func (t procTable) descendants() ([]Listed, error) {
 func (t procTable) withEnv(entry string) ([]Running, error) {
 	procs, roots, err := t.startedIn(entry)
 	return procs.living(procs.with(roots)), err
+}
+
+// withEnvBeside is [WithEnvBeside] on this table.
+func (t procTable) withEnvBeside(entry string, beside map[Running]bool) ([]Running, error) {
+	procs, roots, err := t.startedIn(entry)
+	return procs.without(procs.with(roots), procs.with(procs.held(beside)), beside), err
 }
 
 // startedIn is the table, and the pids of what was started with entry.

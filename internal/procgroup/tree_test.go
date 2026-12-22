@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -285,6 +286,46 @@ func TestOneThatProcBeginsToHideIsLeftByName(t *testing.T) {
 			t.Fatalf("End = %v, want pid %d left as one that refused", err, hidden.PID)
 		}
 	})
+}
+
+// ONE READING TELLS A MARKED PROCESS FROM WHAT RUNS BESIDE THE JOB, however many
+// that is: a sweep has a second for all its listings. Whatever something beside
+// it started is beside it from then on.
+//
+// Mutation: read the table again for each, and the readings grow with them; keep
+// what one started out of beside, and once that is an orphan it is the job's.
+func TestWhatIsBesideAJobCostsNoReadingOfItsOwn(t *testing.T) {
+	t.Parallel()
+	const besides = 20
+	entries := map[string]fakeProc{"10": {line: treeLine(10, 1, "S")}, "11": {line: treeLine(11, 10, "S")}}
+	all := map[Running]bool{}
+	for pid := 100; pid < 100+besides; pid++ {
+		entries[strconv.Itoa(pid)] = fakeProc{line: treeLine(pid, 1, "S")}
+		all[rootOf(pid)] = true
+	}
+	entries["200"] = fakeProc{line: treeLine(200, 100, "S")}
+	table := fakeTable(entries, nil)
+	table.environ = func(int) ([]byte, error) { return []byte("MARK=b1\x00"), nil }
+	readings, names := 0, table.list
+	table.list = func() ([]string, error) { readings++; return names() }
+	cost := func(beside map[Running]bool) int {
+		readings = 0
+		if _, err := table.withEnvBeside("MARK=b1", beside); err != nil {
+			t.Fatal(err)
+		}
+		return readings
+	}
+	if none, many := cost(map[Running]bool{}), cost(maps.Clone(all)); many != none {
+		t.Errorf("%d processes beside a job cost %d readings of the table, want the %d that none cost", besides, many, none)
+	}
+	got, err := table.withEnvBeside("MARK=b1", all)
+	if err != nil || !slices.Equal(pids(got), []int{10, 11}) {
+		t.Fatalf("withEnvBeside = %v, %v; want 10 and 11, the job's", pids(got), err)
+	}
+	entries["200"] = fakeProc{line: treeLine(200, 1, "S")}
+	if got, err := table.withEnvBeside("MARK=b1", all); err != nil || !slices.Equal(pids(got), []int{10, 11}) {
+		t.Errorf("withEnvBeside = %v, %v; want 200 still beside the job, its parent gone", pids(got), err)
+	}
 }
 
 // A TABLE THAT HIDES OTHER USERS' ENTRIES still names this user's, after a

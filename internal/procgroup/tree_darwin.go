@@ -128,6 +128,15 @@ func WithEnv(entry string) ([]Running, error) {
 	return procs.living(procs.with(roots)), err
 }
 
+// WithEnvBeside is [WithEnv] without beside and all that is [Under] one of
+// those, which it adds to beside: one reading of the table, however many they
+// are.
+func WithEnvBeside(entry string, beside map[Running]bool) ([]Running, error) {
+	procs, roots, err := startedIn(entry)
+	spared := procs.with(procs.tied(procs.held(beside), responsibleOrNone()))
+	return procs.without(procs.with(roots), spared, beside), err
+}
+
 // startedIn is the table, and the pids of what was started with entry.
 func startedIn(entry string) (procs scanned, roots map[int]bool, err error) {
 	want, err := newEnvEntry(entry)
