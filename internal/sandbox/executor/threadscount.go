@@ -214,6 +214,8 @@ func (c childCounter) read(ctx context.Context, box sandbox.Sandbox, stream sand
 // names, each with the lines it held as the run began off the file lines
 // (`<lines> <path>`, one not listed holding none). Nothing is named where lines
 // was not written: an earlier run's requests are never counted as this one's.
+// INTO A FILE OF ITS OWN, any there unlinked: what a watcher killed past its
+// grace left running writes on into that.
 func threadsNamed(paths Paths, list, root, lines, names string) string {
 	q := shellword.Quote
 	pointer, lines, names := q(paths.CountRecord()), q(lines), q(names)
@@ -222,7 +224,7 @@ func threadsNamed(paths Paths, list, root, lines, names string) string {
 		name = `case "$f" in ` + root + `) [ -s ` + pointer + ` ] || { printf '%s\n%s\n' "$f" "${n:-0}" > ` + pointer +
 			`.next && mv -f ` + pointer + `.next ` + pointer + `; } ;; *) ` + name + ` ;; esac`
 	}
-	return `crthreads() { crplain ` + lines + ` || return 0; { ` + list + `; } | LC_ALL=C sort | while IFS= read -r f; do crplain "$f" || continue; ` +
+	return `crthreads() { crplain ` + lines + ` || return 0; rm -f ` + names + `.next; { ` + list + `; } | LC_ALL=C sort | while IFS= read -r f; do crplain "$f" || continue; ` +
 		`n=; [ ! -s ` + lines + ` ] || n=$(while IFS=' ' read -r a b; do [ "$b" != "$f" ] || { echo "$a"; break; }; done < ` + lines + `); ` +
 		name + `; done > ` + names + `.next && mv -f ` + names + `.next ` + names + `; }
 `

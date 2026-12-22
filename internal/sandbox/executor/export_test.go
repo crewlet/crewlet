@@ -876,3 +876,11 @@ func AgyScript(p Paths) string { return agyScript(sandbox.RunRequest{}, Session{
 func QwenScript(p Paths, session string) string {
 	return qwenScript(sandbox.RunRequest{Brief: "x"}, Session{ID: session}, p, sandbox.JobStopGrace)
 }
+
+// ClaudeThreads is the parts of a Claude Code run's script that name session's
+// sub-agents for the live count: its `crthreads` ([claudeThreads]), and the
+// watcher that keeps them named ([threadsWatch]), start and stop.
+func ClaudeThreads(p Paths, session string) (define, start, stop string) {
+	start, stop = threadsWatch()
+	return "s=" + session + "\n" + claudeThreads(p), start, stop
+}

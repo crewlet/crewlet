@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -160,6 +161,46 @@ func TestAScriptSignalsNoLoopItHasReaped(t *testing.T) {
 					t.Errorf("the script signalled %d loops of its own, want %d: %v", held, tc.loops, first)
 				}
 			})
+		}
+	})
+}
+
+// namedAgents is the box of a Claude Code session with the sub-agents earlier,
+// each holding as many lines as its place, and where a sub-agent's transcript
+// is.
+func namedAgents(t *testing.T, earlier ...string) (p executor.Paths, at func(agent string) string) {
+	t.Helper()
+	p = executor.Paths{Home: t.TempDir()}
+	at = func(agent string) string {
+		return p.ClaudeConfigDir() + "/projects/-a b/" + namedSession + "/subagents/" + agent + ".jsonl"
+	}
+	plantFile(t, p.JobScript(), "")
+	for i, agent := range earlier {
+		plantFile(t, at(agent), strings.Repeat("{}\n", i+1))
+	}
+	return p, at
+}
+
+const namedSession = "0b5e0000-0000-4000-8000-0000000000d2"
+
+// THE LAST NAMING STANDS OVER A KILLED WATCHER'S: what the watcher left running,
+// here its sort, held past the grace, writes its older list on into a file of
+// its own, never into the one the script moved into place.
+//
+// Mutation: write into the staging file the watcher left, and the list loses
+// the sub-agent that started last.
+func TestARunsLastNamingStandsOverAKilledWatchers(t *testing.T) {
+	t.Parallel()
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		p, at := namedAgents(t, "agent-b", "agent-c")
+		define, start, stop := executor.ClaudeThreads(p, namedSession)
+		// THE SCRIPT IS OVER ONCE THE HELD SORT'S NAMING IS, which holds its output.
+		run := startPieces(t, sh, `sort() { if ( set -C; : > held ) 2> /dev/null; then until [ -e over ]; do command sleep 0.01; done; fi; command sort "$@"; }
+`+executor.EndFunction(300*time.Millisecond)+define+start+"until [ -e held ]; do sleep 0.01; done\n: > "+shellword.Quote(at("agent-a"))+
+			"\n"+stop+"crthreads\n: > over\n").wait()
+		want := "0 " + at("agent-a") + "\n1 " + at("agent-b") + "\n2 " + at("agent-c") + "\n"
+		if got := readIn(t, "", p.ClaudeAgentRecords()); run.code != 0 || got != want {
+			t.Errorf("exit %d, the list reads\n%s\nwant\n%s\nthe script said:\n%s", run.code, got, want, run.stderr)
 		}
 	})
 }
