@@ -198,6 +198,8 @@ Where a reviewer marked a step as a likely bug in Crewlet, the dashboard drafts 
 
 **Crewlet files nothing itself.** The draft is made in your browser. Read it, change what you like, then press **Open on GitHub**, which opens GitHub's new issue form with your text in it, or copy it. GitHub has the text from the moment that page opens, and an issue on [`crewlet/crewlet`](https://github.com/crewlet/crewlet/issues) is public.
 
+What you change is kept in your browser until you close the tab, so you can leave the page and come back to it. **Discard changes** gives you the draft as Crewlet would write it now. [Ask Crewlet](assistant.md) can read a draft you have open and propose text for it, which you approve before it lands there.
+
 - **It says** which tool failed and how often, what it was given and what it printed, why the reviewer marked it, your Crewlet version, and which harness and release ran the step in which kind of box.
 - **It adds nothing about you**: not your company's name, an agent's, a turn's id or your dashboard's address. But what the tool was given, what it printed and the reviewer's reason are quoted as they stand, so **take out any name, path, address or message you would not publish**.
 - **A security problem never goes there.** Send it as a [private report](https://github.com/crewlet/crewlet/security/advisories/new) instead ([`SECURITY.md`](https://github.com/crewlet/crewlet/blob/main/SECURITY.md)).

@@ -348,6 +348,10 @@ export interface RunStep {
   of: number;
   first?: string;
   last?: string;
+  /** What ran it: the harness by its id, its release and the kind of box, each absent where it is not known. */
+  harness?: string;
+  release?: string;
+  run_in?: string;
 }
 
 /** A step a finding rests on, as its turn's newest review that marked it did. */

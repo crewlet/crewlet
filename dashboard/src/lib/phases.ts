@@ -204,6 +204,11 @@ export interface StepMark {
   /** The first line of why it last failed, and the last that says something. */
   first: string;
   last: string;
+  /** What ran it: the coding harness by its id, that harness's release, and the
+   *  kind of box (`run_in`). Each "" where its record doesn't say. */
+  harness: string;
+  release: string;
+  runIn: string;
   cause: StepCause;
   /** The review's own sentence, "" where it gave none. */
   why: string;
@@ -545,6 +550,9 @@ export function stepMark(v: unknown): StepMark | null {
     worked: step.worked === true,
     first: str(step.first),
     last: str(step.last),
+    harness: str(step.harness),
+    release: str(step.release),
+    runIn: str(step.run_in),
     cause: str(m.cause),
     why: str(m.why),
   };
