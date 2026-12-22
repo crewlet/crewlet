@@ -692,6 +692,42 @@ func TestPassesLostWithTheirBoxNameTheMemoryUntaken(t *testing.T) {
 	})
 }
 
+// THE MEMORY OF A JOB WHOSE PASSES RUN ON PAST ITS ANSWER IS TAKEN ONCE, AS THEY
+// END: the answer's read leaves it, so what a pass writes after is what is kept.
+//
+// Mutation: take it at the answer's read too, or in its place.
+func TestThePassesReadAloneTakesTheMemory(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		ctx := t.Context()
+		rig, writes, box := memoryRig(t)
+		rig.handOver(t, "t1", HandedSecrets{Values: []string{handedToken}})
+		if _, won, err := rig.pending.MarkFinishing(ctx, "t1", rig.get("t1").LaunchID, []HarnessPass{PassMemory},
+			time.Hour); err != nil || !won {
+			t.Fatalf("MarkFinishing = %v, %v", won, err)
+		}
+		if _, _, err := rig.coordinator.readBox(ctx, rig.get("t1"), BoxReadAnswer); err != nil {
+			t.Fatalf("the answer's read: %v", err)
+		}
+		if got := writes.applied(); len(got) != 0 || rig.get("t1").Launch.MemoryTaken {
+			t.Fatalf("the answer's read handed over %+v, want nothing while the passes write", got)
+		}
+		after := memoryChange("a.md", "as the pass left it")
+		box.take.Changes = []executorkeep.FileChange{after}
+		if _, _, err := rig.coordinator.readBox(ctx, rig.get("t1"), BoxReadPasses); err != nil {
+			t.Fatalf("the passes' read: %v", err)
+		}
+		got := writes.applied()
+		if len(got) != 1 || got[0].State != executorkeep.TakeFinal || len(got[0].Changes) != 1 ||
+			got[0].Changes[0].Digest != after.Digest {
+			t.Errorf("the memory handed over is %+v, want one final take of what the pass left", got)
+		}
+		if !rig.get("t1").Launch.MemoryTaken {
+			t.Error("the run does not say its memory was taken")
+		}
+	})
+}
+
 // memoryBox is what a [memoryRig]'s box answers each take of its memory: err,
 // or take, once during has run. order is each take made of it.
 type memoryBox struct {

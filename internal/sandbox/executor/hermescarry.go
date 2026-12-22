@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -391,10 +392,19 @@ func hermesRestore(paths Paths) string {
 	}, " && ")
 }
 
-// searchesSessions is true: Hermes's session_search reads every session of
-// its store, so a run's store holds the seat's other sessions beside its own
+// sessionSearch is every session: Hermes's session_search reads all its store
+// holds, so a run's store holds the seat's other sessions beside its own
 // ([hermesSearched]).
-func (Hermes) searchesSessions() bool { return true }
+func (Hermes) sessionSearch(*sandbox.HarnessMemory, string, time.Time) sandbox.SessionSearch {
+	return sandbox.SessionSearch{}
+}
+
+// searchesWriter binds a searched session to the releases a continued one is
+// bound to: it is taken into the store as rows of its schema.
+func (h Hermes) searchesWriter(writer string) bool {
+	ok, _ := h.ContinuesWriter(writer)
+	return ok
+}
 
 // hermesSearched is the part of a run's script, once the session gate has
 // settled sid and k, that leaves the store holding sid's tree where k is yes

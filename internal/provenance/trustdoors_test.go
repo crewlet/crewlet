@@ -235,6 +235,12 @@ var trustDoors = map[string]trustDoor{
 	"internal/assistant/resume.go:pageReport": {scripted, []string{
 		"internal/assistant.TestAResumedTurnRunsOnTheScreenTheDecisionWasMadeFrom",
 	}},
+	// The seat's earlier sessions its harness searches inside the box, named in
+	// its memory's provenance: kept sessions (ExecutorSession), at the least
+	// trust, since each holds the words of whoever wrote to its turn.
+	"internal/sandbox/searched.go:sessionsRead": {vendor, []string{
+		"internal/sandbox.TestARunHandedTheSeatsSessionsCountsTheSeatAmongItsMemorysAuthors",
+	}},
 	// HOW A CONVERSATION'S EARLIER TURNS ENDED, as the engine recorded each
 	// on the executor log and the next turn's brief tells it: what the turn
 	// was asked, what its reviewer and its executor wrote, a stop's reason

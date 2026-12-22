@@ -138,8 +138,9 @@ The harness reads its memory itself, before any tool answers, so no fence can
 be put around it. What stands in the fence's place:
 
 - **provenance**: every entry records the turn that wrote it and who that turn
-  read (the authors of every fenced answer its bridge served and the senders
-  that woke it, at most eight named and the rest counted once each, up to a
+  read (the authors of every fenced answer its bridge served, the senders that
+  woke it, and the seat itself where the run was handed its earlier sessions,
+  at most eight named and the rest counted once each, up to a
   bound past which the count says "more than"), whether any is
   outside the company, and whether the run called its harness's own web tool;
   a shell's own network calls cannot be seen and are not claimed;
