@@ -38,8 +38,8 @@ mkdir -p "${db%/*}"; [ -e "$db" ] || : > "$db"; d=$(dirname "$(readlink -f "$db"
 // Mutations, each red: give OpenCode no directory of its own, or one in the home
 // too; have the clear remove it; leave it out of a pack, or of the read of the
 // box's point; judge the directory and not the database; leave OPENCODE_DB set; look
-// for the database at its default place alone; have a save judge again, or the run
-// record nothing.
+// for the database at its default place alone, or by the link that names it; have a
+// save judge again, or the run record nothing.
 func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 	t.Parallel()
 	const handed, theirLogins = `[{"id":"handed"}]`, "a-persons-login\nanother-login\n"
@@ -55,6 +55,10 @@ func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 	}{
 		"a database linked out": {own: true, lay: func(_ *testing.T, data, theirs string) error {
 			return errors.Join(os.MkdirAll(data, 0o700), os.Symlink(theirs+"/opencode.db", data+"/opencode.db"))
+		}},
+		"a database linked in the home": {at: "mine", lay: func(_ *testing.T, data, _ string) error {
+			mine := strings.TrimSuffix(data, ".local/share/opencode") + "mine"
+			return errors.Join(os.MkdirAll(data, 0o700), os.Mkdir(mine, 0o700), os.Symlink(mine+"/opencode.db", data+"/opencode.db"))
 		}},
 		"OPENCODE_DB leading out": {db: "THEIRS/opencode.db", lay: plainData},
 		"a relative OPENCODE_DB leading out": {db: "out/opencode.db", lay: func(_ *testing.T, data, theirs string) error {
@@ -130,6 +134,10 @@ func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 			}
 			if after := filesBelow(t, theirs); !maps.Equal(after, before) {
 				t.Errorf("the person's directory holds %v, want it as it stood, %v", slices.Sorted(maps.Keys(after)), slices.Sorted(maps.Keys(before)))
+			}
+			// The file whose size bounds what an export of it takes.
+			if got := strings.Split(boxFile(t, b, p.OpenCodeDatabase()), "\n"); len(got) != 4 || got[2] != filepath.Join(kept, "opencode.db") {
+				t.Errorf("the run recorded its database as %q, want the one in %s", got, kept)
 			}
 			if _, err := os.Stat(filepath.Join(kept, "sessions", first.SessionID)); err != nil {
 				t.Errorf("the run's session is not in %s: %v", kept, err)

@@ -19,28 +19,27 @@ const (
 // to the commands the model runs.
 const openCodeDataWas = "CREWLET_XDG_DATA_HOME"
 
-// openCodeOwnData is the shell a script that has the run's environment starts with
-// before it runs OpenCode; one that has not reads what the run settled on
-// ([openCodeRunData]). A DATABASE NOT KNOWN TO LIE IN THE HOME IS LEFT ALONE: it may be
-// a person's or another box's too, and a run removes every login its database
-// holds ([openCodeForgetLogins]) and deletes sessions. So OpenCode is given a data
-// directory of the box's own ([Paths.OpenCodeData]), by XDG_DATA_HOME, which moves
-// its log too (measured on 2.3.2). OPENCODE_DB, which names the database whatever
-// that says, relative to the data directory, is unset where it leads out of the
-// home, its value kept as croleft for the launch to name ([openCodeDocs]).
+// openCodeOwnData is the shell a script with the run's environment starts with before
+// it runs OpenCode (one without: [openCodeRunData]). A DATABASE NOT KNOWN TO LIE IN
+// THE HOME IS LEFT ALONE: it may be a person's or another box's too, and a run removes
+// every login its database holds ([openCodeForgetLogins]) and deletes sessions. So
+// OpenCode is given a data directory of the box's own ([Paths.OpenCodeData]), by
+// XDG_DATA_HOME, which moves its log too (measured on 2.3.2). OPENCODE_DB, which names
+// the database whatever that says, relative to the data directory, is unset where it
+// leads out, its value kept as croleft for the launch to name ([openCodeDocs]).
 //
 // crocin answers of the file $1 as crinhome does of a directory, its own links
-// followed first: a database in the home may be a link out of it.
+// followed first, to crof: a database in the home may be a link out of it. crodb
+// is the file itself, beside which SQLite keeps what it has not written back yet.
 func openCodeOwnData(paths Paths) string {
 	return homeInsideShell(paths.Home) + `crocin() { crof=$1 cron=; while [ -L "$crof" ]; do
 case $cron in ????????????????????) return 2 ;; esac; cron=x$cron
 crol=$(readlink "$crof" && echo .) || return 2; crol=${crol%?.}
 case $crol in /*) crof=$crol ;; *) crof=${crof%/*}/$crol ;; esac; done; crinhome "$crof"; }
-{ crinhome "` + openCodeDataDir + `" && crocin "` + openCodeDataDir + `/opencode.db"; } || export ` + openCodeDataWas +
-		`="${XDG_DATA_HOME-}" XDG_DATA_HOME=` + shellword.Quote(paths.OpenCodeData()) + `
-croleft= crodb="` + openCodeDataDir + `/opencode.db"
+croleft=; if crinhome "` + openCodeDataDir + `" && crocin "` + openCodeDataDir + `/opencode.db"; then crodb=$crof
+else export ` + openCodeDataWas + `="${XDG_DATA_HOME-}" XDG_DATA_HOME=` + shellword.Quote(paths.OpenCodeData()) + `; crodb="` + openCodeDataDir + `/opencode.db"; fi
 case ${OPENCODE_DB-} in '' | :memory:) cronamed= ;; /*) cronamed=$OPENCODE_DB ;; *) cronamed="` + openCodeDataDir + `/$OPENCODE_DB" ;; esac
-if [ -n "$cronamed" ]; then if crocin "$cronamed"; then crodb=$cronamed; else croleft=$OPENCODE_DB; unset OPENCODE_DB; fi; fi
+if [ -n "$cronamed" ]; then if crocin "$cronamed"; then crodb=$crof; else croleft=$OPENCODE_DB; unset OPENCODE_DB; fi; fi
 `
 }
 
