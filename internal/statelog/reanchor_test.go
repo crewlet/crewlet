@@ -314,14 +314,19 @@ func TestAReanchorThatWouldSplitTheFleetIsRefused(t *testing.T) {
 	// WHERE THIS NODE RE-ANCHORED ONE PAST THE PEER TOO, sending it to the peer would
 	// send it round: the peer refuses in the same words, and neither can adopt.
 	both := statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2", Needs: true, Behind: true}
-	if said := says(restored(both)); !strings.Contains(said, "neither can adopt from the other any more") ||
-		!strings.Contains(said, "stop node-2, evict it here (`crewlet retention evict node-2 -confirm node-2`)") ||
-		strings.Contains(said, "by itself") {
-		t.Errorf("where each re-anchored a log the refusal says %q, want one of the two evicted", said)
+	// The one given up EVICTS ITSELF: over a rebuilt log the other one can't.
+	const itself = "evict this node here (`crewlet retention evict node-1 -confirm node-1 -force`)"
+	const peerItself, peerHere = "evict node-2 on node-2 the same way", "`crewlet retention evict node-2 -confirm node-2`"
+	split := restored(both)
+	split.Node = "node-1"
+	if said := says(split); !strings.Contains(said, "neither can adopt from the other any more") ||
+		!strings.Contains(said, itself) || !strings.Contains(said, peerItself) || !strings.Contains(said, peerHere) ||
+		!strings.Contains(said, "what only its rows hold is given up") || strings.Contains(said, "adopts its snapshot") {
+		t.Errorf("where each re-anchored a log the refusal says %q, want one of the two evicted, on itself", said)
 	}
-	rebuilt.Elsewhere = []statelog.ReanchoredElsewhere{both}
-	if said := says(rebuilt); strings.Contains(said, "retention evict") || !strings.Contains(said, "evict it there") {
-		t.Errorf("and over a rebuilt log %q, want the eviction on the peer alone", said)
+	rebuilt.Elsewhere, rebuilt.Node = []statelog.ReanchoredElsewhere{both}, "node-1"
+	if said := says(rebuilt); !strings.Contains(said, itself) || !strings.Contains(said, peerItself) || strings.Contains(said, peerHere) {
+		t.Errorf("and over a rebuilt log %q, want no eviction of the peer from here", said)
 	}
 	// EACH NODE'S OWN COPY splits nothing, and nor does a fleet where nobody did.
 	own := restored(statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2"})

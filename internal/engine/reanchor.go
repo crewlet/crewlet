@@ -273,6 +273,7 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 	domain := running.domain.Name()
 	c := e.core.Load()
 	self := c.nodeID
+	in.Node = self
 
 	// UNREADABLE IS NOT "no peers": that outage is when re-anchoring is most
 	// tempting and least justified, so RegisterReadable stays false and the

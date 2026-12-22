@@ -1,13 +1,18 @@
 package engine
 
 import (
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -120,5 +125,115 @@ func TestAReanchorIsRefusedWhileAPeerReanchoredAnotherLog(t *testing.T) {
 	}
 	if says := splitting("", 0, nil); !strings.Contains(says, "node-c already re-anchored "+tracker.spec.Name) {
 		t.Errorf("over a record no row names the status says %q, want node-c", says)
+	}
+}
+
+// OF TWO NODES THAT EACH RE-ANCHORED A LOG OF A REBUILT BROKER, ONE EVICTS ITSELF AND
+// THE OTHER GOES ON. The one that goes on has rows of the first one's log keyed to the
+// deleted stream, so an eviction from there is refused; the first one stands on the new
+// stream of the log it re-anchored, and its own lands.
+//
+// Mutation: refuse a node's eviction of itself, or read an eviction off this node's rows
+// alone, and B never gets past A's reanchor.
+func TestANodeThatReanchoredARebuiltLogEvictsItselfAndAnotherGoesOn(t *testing.T) {
+	t.Parallel()
+	base := brokertest.TempDir(t)
+	a := testBootstrap(t)
+	a.Node.ID = "node-a"
+	a.Store.Path = filepath.Join(base, "a", "crewlet.db")
+	brokertest.StoreIn(&a.Stream, filepath.Join(base, "stream"))
+	SeedStore(t, &a)
+	cfg, err := config.ParseCompany([]byte(nativeCleanupCompany))
+	if err != nil {
+		t.Fatalf("parse the company: %v", err)
+	}
+	tracker, pages := worklet.Domain{}.Name(), doclet.Domain{}.Name()
+
+	// HISTORY ON BOTH LOGS, held by A and by B, then both deleted.
+	e, back := bootNode(t, &a, cfg)
+	waitUntil(t, 20*time.Second, "node A to admit seats", hydrated(t, e))
+	for _, name := range []string{tracker, pages} {
+		running := e.core.Load().log.Domain(name)
+		seq := barrierOn(t, running)
+		waitUntil(t, 10*time.Second, name+"'s applier to apply a barrier", func() bool {
+			return running.runner.Committed().Seq >= seq
+		})
+	}
+	js := jetStreamOn(t, back)
+	e.Stop(context.Background())
+	for _, stream := range []string{worklet.Domain{}.Stream().Name, doclet.Domain{}.Stream().Name} {
+		if err := js.DeleteStream(t.Context(), stream); err != nil {
+			t.Fatalf("delete %s: %v", stream, err)
+		}
+	}
+	back.Close(context.Background())
+	b := a
+	b.Node.ID = "node-b"
+	b.Store.Path = filepath.Join(base, "b", "crewlet.db")
+	if err := os.CopyFS(filepath.Dir(b.Store.Path), os.DirFS(filepath.Dir(a.Store.Path))); err != nil {
+		t.Fatalf("copy node A's store as node B's: %v", err)
+	}
+	reanchor := func(e *Engine, name string) (statelog.ReanchorPlan, error) {
+		running := e.core.Load().log.Domain(name)
+		waitUntil(t, 10*time.Second, name+" to stop on its rebuilt log", func() bool {
+			return errors.Is(running.runner.StreamIdentity(), statelog.ErrStreamRecreated)
+		})
+		view, err := e.ReanchorStatus(t.Context(), running.spec.Name)
+		if err != nil {
+			t.Fatalf("ReanchorStatus of %s: %v", name, err)
+		}
+		return e.Reanchor(t.Context(), ReanchorRequest{Stream: running.spec.Name,
+			Confirm: statelog.ConfirmationOf(view.CreatedAt), By: reanchorOperator})
+	}
+	evict := func(e *Engine, op string) map[string]DomainGate {
+		t.Helper()
+		res, err := e.core.Load().gate.Evict(t.Context(), GateRequest{Node: a.Node.ID,
+			OpID: statelog.NewOpID(time.Now(), op), By: gateOperator, Force: true})
+		if err != nil {
+			t.Fatalf("evict %s: %v", a.Node.ID, err)
+		}
+		on := map[string]DomainGate{}
+		for _, d := range res.Domains {
+			on[d.Domain] = d
+		}
+		return on
+	}
+
+	// A RE-ANCHORS THE TRACKER, and goes down with its row on the register.
+	e, back = bootNode(t, &a, cfg)
+	if plan, err := reanchor(e, tracker); err != nil || plan.Generation != 1 {
+		t.Fatalf("A's reanchor of the tracker = %+v, %v, want generation 1", plan, err)
+	}
+	e.core.Load().log.publishPositions(t.Context())
+	e.Stop(context.Background())
+	back.Close(context.Background())
+
+	// B CAN NEITHER RE-ANCHOR ANOTHER LOG NOR EVICT A from the one that stops it.
+	e, back = bootNode(t, &b, cfg)
+	if _, err := reanchor(e, pages); !errors.Is(err, statelog.ErrReanchorRefused) ||
+		!strings.Contains(toldOrError(err), "node-a already re-anchored") {
+		t.Fatalf("B's reanchor of the knowledge base = %v, want it refused over A's of the tracker", err)
+	}
+	if on := evict(e, "from-b"); on[tracker].Err == nil {
+		t.Fatalf("B's eviction of A on the rebuilt tracker = %+v, want it refused", on[tracker])
+	}
+	e.Stop(context.Background())
+	back.Close(context.Background())
+
+	// A EVICTS ITSELF while it runs: refused on the log it has not re-anchored.
+	e, back = bootNode(t, &a, cfg)
+	if on := evict(e, "from-a"); on[tracker].Err != nil || on[tracker].Outcome != statelog.OutcomeApplied || on[pages].Err == nil {
+		t.Fatalf("A's eviction of itself = tracker %+v, knowledge base %+v, want it on the tracker alone",
+			on[tracker], on[pages])
+	}
+	e.Stop(context.Background())
+	back.Close(context.Background())
+
+	// AND B GOES ON, on both logs, past the generation A opened.
+	e, _ = bootNode(t, &b, cfg)
+	for name, want := range map[string]uint32{pages: 1, tracker: 2} {
+		if plan, err := reanchor(e, name); err != nil || plan.Generation != want {
+			t.Errorf("B's reanchor of %s once A evicted itself = %+v, %v, want generation %d", name, plan, err, want)
+		}
 	}
 }

@@ -843,7 +843,8 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 				"evict past the live-lease judgement: a node that still holds a "+
 					"presence lease (one wedged in a way that still renews it), or "+
 					"one whose lease this node cannot read (503 eviction_unjudged); "+
-					"only when you know it is gone")
+					"only when you know it is gone, or on the node itself, to "+
+					"give up its rows")
 		}
 	})
 	if err != nil {

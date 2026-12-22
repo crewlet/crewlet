@@ -87,6 +87,10 @@ func confirms(typed string, instant time.Time) bool {
 // ReanchorInputs is everything the guards read, and the one stream they were
 // read from.
 type ReanchorInputs struct {
+	// Node is this node's id, for a refusal that has it evict itself
+	// ([ReanchorInputs.Splitting]).
+	Node string
+
 	// Stream is the log the operator named, the one these facts were read
 	// from. No guard reads it; the log lines carry it so a high-water mark
 	// has a stream to be read against.
@@ -217,8 +221,9 @@ type ReanchoredElsewhere struct {
 	// refuses on Peer too: that log goes on from its own records.
 	Needs bool
 
-	// Behind is whether this node re-anchored a log past Peer's rows as well, so
-	// that neither can adopt from the other any more.
+	// Behind is whether this node stands past Peer's rows of a log as well, by its
+	// own reanchor or an adopted one, so that neither can adopt from the other any
+	// more.
 	Behind bool
 }
 
@@ -252,13 +257,23 @@ func (in ReanchorInputs) Splitting() error {
 		gone = "If no live node holds that generation, " + rebuiltRemedy
 	}
 	if first.Behind {
-		// Each was told to go on at the other, and neither could adopt.
-		instead = fmt.Sprintf("This node re-anchored one past %s's rows as well, so neither can adopt from the "+
-			"other any more, and one of the two has to be evicted. To go on with %s's rows, stop this node, evict "+
-			"it there and, if they reach past %s, re-anchor that log there", first.Peer, first.Peer, stream)
-		if keyed != StreamRecreated {
-			gone = fmt.Sprintf("To go on with this node's, stop %s, evict it here (`crewlet retention evict %s "+
-				"-confirm %s`) and re-run", first.Peer, first.Peer, first.Peer)
+		// Each was told to go on at the other, and neither could adopt. THE ONE
+		// GIVEN UP EVICTS ITSELF, before it stops: it stands on the stream of the
+		// log it re-anchored, where the other's rows can be keyed to a deleted
+		// one, and then the other's eviction is refused ([Publisher.checkIdentity]).
+		instead = fmt.Sprintf("This node stands past %s's rows of another log as well, so neither can adopt from "+
+			"the other any more. One of the two has to be evicted, and what only its rows hold is given up. To go "+
+			"on with %s's rows, evict this node here (`crewlet retention evict %s -confirm %s -force`), stop it "+
+			"and, if %s's rows reach past %s, re-anchor that log there; once every log is re-anchored there, evict "+
+			"this node there as well", first.Peer, first.Peer, in.Node, in.Node,
+			first.Peer, stream)
+		onward := fmt.Sprintf("To go on with this node's, evict %s on %s the same way, stop it and re-run, "+
+			"then evict it here as well", first.Peer, first.Peer)
+		if keyed == StreamRecreated {
+			gone = onward + ". " + gone
+		} else {
+			gone = fmt.Sprintf("%s. If it no longer starts, evict it here (`crewlet retention evict %s -confirm %s`)",
+				onward, first.Peer, first.Peer)
 		}
 	}
 	return refuseReanchor("%s already re-anchored %s past this node's rows. A snapshot is adopted whole, so "+
