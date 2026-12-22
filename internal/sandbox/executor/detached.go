@@ -1037,6 +1037,7 @@ func (r *Runner) putBackUnstarted(ctx context.Context, box sandbox.Sandbox, path
 	if putErr != nil {
 		return errors.Join(err, fmt.Errorf("executor: putting back the box home's own files the run held: %w", putErr))
 	}
+	logHoldSaid(ctx, "harness", r.harness.Name(), res.Stderr)
 	return err
 }
 

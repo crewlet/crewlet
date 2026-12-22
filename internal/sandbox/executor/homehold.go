@@ -314,13 +314,14 @@ func holdHome(ctx context.Context, box sandbox.Sandbox, live, held string) error
 	if err != nil {
 		return fmt.Errorf("executor: holding the box home's own %s: %w", live, err)
 	}
-	logHoldSaid(ctx, live, res.Stderr)
+	logHoldSaid(ctx, "file", live, res.Stderr)
 	return nil
 }
 
-// holdSaid is what a hold that held said on its error stream, its own lines
-// alone: an entry kept as live since no time of it could be read ([heldReap]).
-// Read only where it failed otherwise, nobody would hear it.
+// holdSaid is what a hold that held, or a put-back that put back, said on its
+// error stream, its own lines alone: an entry kept as live since no time of it
+// could be read ([heldReap]), or nothing written back as the run's own was
+// gone ([sharedRelease]). Read only where it failed, nobody would hear it.
 func holdSaid(stderr string) []string {
 	var said []string
 	for l := range strings.Lines(stderr) {
@@ -331,10 +332,12 @@ func holdSaid(stderr string) []string {
 	return said
 }
 
-// logHoldSaid logs what the hold of live said where it held ([holdSaid]).
-func logHoldSaid(ctx context.Context, live, stderr string) {
+// logHoldSaid logs what a hold or a put-back the engine ran said where it did
+// not fail ([holdSaid]), of naming it: a hold's file, a put-back's harness,
+// whose lines name each file.
+func logHoldSaid(ctx context.Context, of, name, stderr string) {
 	for _, s := range holdSaid(stderr) {
-		log.WarnContext(ctx, "executor_home_hold_said", "file", live, "said", s)
+		log.WarnContext(ctx, "executor_home_hold_said", of, name, "said", s)
 	}
 }
 

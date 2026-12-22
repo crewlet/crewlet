@@ -1817,6 +1817,67 @@ func TestAHoldThatHeldLogsWhatItKeptAsLive(t *testing.T) {
 	}
 }
 
+// A PUT-BACK THE ENGINE RUNS LOGS WHAT IT SAID: one whose run's entry was
+// dropped as lapsed writes nothing back and says so on its error stream, which
+// nobody reads where it did not fail, so the engine logs it, for the clear and
+// for a start that failed.
+//
+// Mutation, for each: read the put-back's error stream only where it failed.
+func TestAPutBackTheEngineRunsLogsWhatItSaid(t *testing.T) {
+	var logs logBuffer
+	logging.Configure(slog.LevelInfo, logging.FormatText, &logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
+	for name, back := range map[string]func(box sandbox.Sandbox, p Paths) error{
+		"the clear": func(box sandbox.Sandbox, p Paths) error {
+			_, err := homeRestored(t.Context(), box, CopilotName, Copilot{}.homeRestore(p))
+			return err
+		},
+		"a start that failed": func(box sandbox.Sandbox, p Paths) error {
+			return (&Runner{harness: Copilot{}}).putBackUnstarted(t.Context(), box, p, nil)
+		},
+	} {
+		s := newSharedBoxes(t, 1, `{"theme":"dark"}`)
+		s.hold(0)
+		if err := os.RemoveAll(s.target + heldShared + ".d"); err != nil {
+			t.Fatal(err)
+		}
+		before := len(logs.lines("executor_home_hold_said"))
+		if err := back(s.boxes[0], s.paths[0]); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got := strings.Join(logs.lines("executor_home_hold_said")[before:], "")
+		if !strings.Contains(got, "nothing was written back") || !strings.Contains(got, "harness="+CopilotName) {
+			t.Errorf("%s logged %q, want what its put-back said, naming the harness", name, got)
+		}
+	}
+}
+
+// EVERY HARNESS THAT HANDS CHECKOUTS NAMES ITS BOX IN ITS HOLD: a shared
+// hold's entry is found again by its box's id ([sharedRelease]), and one with
+// none would be any box's.
+//
+// Mutation: leave the box out of one harness's checkoutHome.
+func TestEveryCheckoutHomeNamesItsBox(t *testing.T) {
+	t.Parallel()
+	const id = "box-of-the-run"
+	p, seen := PathsFor(sandbox.NewFakeSandbox(id)), 0
+	for _, h := range Registered() {
+		c, ok := h.(interface {
+			checkoutHome(paths Paths) checkoutHome
+		})
+		if !ok {
+			continue
+		}
+		seen++
+		if got := c.checkoutHome(p).box; got != id {
+			t.Errorf("%s's hold names the box %q, want %q", h.Name(), got, id)
+		}
+	}
+	if seen < 2 {
+		t.Errorf("%d registered harnesses hand checkouts, want every one that does", seen)
+	}
+}
+
 // publishingBox is a box whose script publishes itself ([Paths.JobScript]) the
 // moment its start refuses it ([Paths.JobRefused]), and whose job is then gone.
 type publishingBox struct {

@@ -39,7 +39,7 @@ func codexHomeConfig(ctx context.Context, box sandbox.Sandbox, paths Paths) (str
 		return "", fmt.Errorf("executor: putting back the box home's own Codex configuration an earlier run "+
 			"left held, and holding it: %w", err)
 	}
-	logHoldSaid(ctx, paths.CodexLiveConfig(), res.Stderr)
+	logHoldSaid(ctx, "file", paths.CodexLiveConfig(), res.Stderr)
 	home, held := strings.CutPrefix(res.Stdout, "h")
 	if !held {
 		return "", nil
