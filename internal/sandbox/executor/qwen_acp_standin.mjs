@@ -114,7 +114,15 @@
 //                     ended (phase) under its id, as a session/update's
 //                     executionLifecycle, as 0.28.4 sends its dream's and skill
 //                     review's, its end's outcome `success` unless given; each
-//                     logged as {memory, phase} when sent
+//                     logged as {memory, phase} when sent; a step naming a file
+//                     under the memory's directory writes content there
+//                     instead, as a rewrite of a note does, which Qwen Code
+//                     announces nothing of. One whose when is "agent" is taken
+//                     between two requests of the main agent's, "turn" between
+//                     the last one's end and the prompt's answer, once the
+//                     helper has read all sent before, and "usage" before
+//                     context_usage is answered, which it asks past the turn and
+//                     before it waits
 //
 // A held run's helper asks for the active-work heartbeat at initialize: the
 // stand-in then beats each change of what holds the session (a cron turn's
@@ -133,6 +141,11 @@
 // loadSession does: the session's history replayed first as session/update
 // (one agent message here, its text replayedHistory), then the load's answer;
 // the load's parameters are logged.
+//   QWEN_FAKE_MODELS  what that answer says of models, as JSON: current, the id
+//                     of the one the session is on; offered, each model the box
+//                     offers as [id, model, sign-in]; and refuses, the words
+//                     setting one is refused with. Unset, it says nothing of
+//                     models. Each set asked for is logged as {set}
 //
 // Like Qwen Code it records a drained note in the session's chat file as a
 // `mid_turn_user_message` record, the captured record's shape with the note's
@@ -189,6 +202,7 @@ let statusAsks = 0
 let nextID = 1000
 const waiting = new Map()
 const background = JSON.parse(env.QWEN_FAKE_BACKGROUND ?? "null")
+const models = JSON.parse(env.QWEN_FAKE_MODELS ?? "null")
 // scheduleNow is the clock the run's schedule is told by, stopped where the
 // test's preload stops the helper's (QWEN_FAKE_CLOCK_MS).
 const fakeClockMs = Number(env.QWEN_FAKE_CLOCK_MS)
@@ -337,12 +351,14 @@ async function replay(promptID) {
       usage()
     }
   }
+  const between = memorySteps("agent")
   for (const m of turn.slice(opened + 1)) {
     if (m.dir === "in-note") {
       if (owedReply) reply()
       owedReply = false
       emit(m, from)
     } else if (m.dir === "in-req") {
+      for (const step of between.splice(0)) memoryStep(step)
       if (background?.noDrain) continue
       for (let tries = 0; ; tries++) {
         const { m: got, ms } = await ask(m.method, JSON.parse(replace(JSON.stringify(m.params), from)))
@@ -387,6 +403,8 @@ async function replay(promptID) {
       if (owedReply) reply()
       owedReply = false
       briefEnded = Date.now()
+      if (memorySteps("turn").length > 0) await ask("standin/read", {}) // refused in its turn, so all before it is read
+      for (const step of memorySteps("turn")) memoryStep(step)
       answer(promptID, m, from)
       memory()
       return
@@ -397,13 +415,28 @@ async function replay(promptID) {
 // memory sends the lifecycle of memory's own agents past the turn
 // (QWEN_FAKE_MEMORY).
 async function memory() {
-  for (const step of JSON.parse(env.QWEN_FAKE_MEMORY ?? "[]")) {
+  for (const step of memorySteps()) {
     await new Promise((resolve) => setTimeout(resolve, step.ms))
-    log({ memory: step.id, phase: step.phase })
-    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" }, _meta: { executionLifecycle: {
-      v: 1, kind: "request", executionId: step.id, subagentId: step.agent, phase: step.phase,
-      ...(step.phase === "ended" ? { outcome: step.outcome ?? "success" } : {}) } } })
+    memoryStep(step)
   }
+}
+
+// memorySteps is the steps to take at when, those past the turn where unset.
+function memorySteps(when) {
+  return JSON.parse(env.QWEN_FAKE_MEMORY ?? "[]").filter((step) => step.when === when)
+}
+
+// memoryStep takes one step.
+function memoryStep(step) {
+  if (step.file) {
+    fs.writeFileSync(path.join(env.QWEN_CODE_MEMORY_BASE_DIR, step.file), step.content)
+    log({ memory: step.file })
+    return
+  }
+  log({ memory: step.id, phase: step.phase })
+  update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" }, _meta: { executionLifecycle: {
+    v: 1, kind: "request", executionId: step.id, subagentId: step.agent, phase: step.phase,
+    ...(step.phase === "ended" ? { outcome: step.outcome ?? "success" } : {}) } } })
 }
 
 // update sends one session/update of the main agent's.
@@ -596,7 +629,9 @@ async function tasks(id) {
       update({ ...call, sessionUpdate: "tool_call_update", status: "completed", rawOutput: "Continued" })
     }
     if (t.text) {
+      request(turnId, "started")
       notice(about, t.text, "background_notification_response")
+      request(turnId, "ended")
       usage()
     }
     if (!t.reason) await cancelArrived
@@ -635,13 +670,21 @@ process.stdin.on("data", (chunk) => {
         log({ load: m.params })
         send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: session,
           update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: replayedHistory } } } })
-        send({ jsonrpc: "2.0", id: m.id, result: {} })
+        send({ jsonrpc: "2.0", id: m.id, result: models === null ? {} : { models: { currentModelId: models.current,
+          availableModels: models.offered.map(([modelId, baseModelId, authType]) => ({ modelId, name: baseModelId,
+            description: null, _meta: { contextLimit: 200000, authType, baseModelId, isRuntime: modelId.startsWith("$runtime|") } })) } } })
+        break
+      case "session/set_config_option":
+        log({ set: m.params })
+        if (models?.refuses) send({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "Internal error", data: { details: models.refuses } } })
+        else send({ jsonrpc: "2.0", id: m.id, result: { configOptions: [] } })
         break
       case "qwen/status/workspace/mcp":
         statusAsks++
         answer(m.id, env.QWEN_FAKE_NEVER_CONNECT || statusAsks === 1 ? disconnected : connected, sessionOf(start))
         break
       case "qwen/status/session/context_usage": {
+        for (const step of memorySteps("usage")) memoryStep(step)
         const window = () => answer(m.id, answersTo(turn, m.method)[0] ?? answersTo(capture(path.join(path.dirname(env.QWEN_FAKE_TURN),
           "acp-note.jsonl")), m.method)[0], sessionOf(turn))
         if (background?.usageSlowMs) setTimeout(window, background.usageSlowMs)

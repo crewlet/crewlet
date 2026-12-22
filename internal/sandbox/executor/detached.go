@@ -658,8 +658,15 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) ([]san
 	// ([sandbox.StagedWrites]) are named per taker, pack
 	// or write, so are matched by a glob outside the quotes, else one whose
 	// writer stopped part way would stay for the box's life.
+	// What a run staged in the home goes first, by its record ([homeStager]).
 	work := shellword.Quote(p.WorkDir())
-	cmd := "(" + keptInShape(keptRecords(p)) + "); (" + clearLaunchFiles(p.WorkDir(), r.launchClears(p)...) + "); {\n" +
+	cmd := "(" + keptInShape(keptRecords(p)) + "); "
+	for _, h := range Registered() {
+		if s, ok := h.(homeStager); ok {
+			cmd += "(" + s.stagedGone(p) + "); "
+		}
+	}
+	cmd += "(" + clearLaunchFiles(p.WorkDir(), r.launchClears(p)...) + "); {\n" +
 		clearHomeDirs(p) + "}"
 	for _, glob := range clearGlobs {
 		cmd += "; rm -rf " + work + "/" + glob
@@ -843,6 +850,11 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if f := req.FreshWiring; f != nil && f.Browser.Set() != req.Browser.Set() {
 		return sandbox.RunHandle{}, fmt.Errorf("executor: this run was handed a browser relay's wiring under " +
 			"one of its two bridge tokens alone, and is handed one under both or neither")
+	}
+	// A HOME THE HARNESS DOES NOT RUN OVER REFUSED FIRST, before the clear
+	// writes in it.
+	if err = r.refuseHome(ctx, box); err != nil {
+		return sandbox.RunHandle{}, err
 	}
 	paths := PathsFor(box)
 	// What the session had spent ([sessionTotals]), read before the clear

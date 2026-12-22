@@ -398,7 +398,7 @@ func hermesRestore(paths Paths) string {
 // sessionSearch is every session: Hermes's session_search reads all its store
 // holds, so a run's store holds the seat's other sessions beside its own
 // ([hermesSearched]).
-func (Hermes) sessionSearch(*sandbox.HarnessMemory, string, time.Time) sandbox.SessionSearch {
+func (Hermes) sessionSearch(*sandbox.HarnessMemory, map[string]string, string, time.Time) sandbox.SessionSearch {
 	return sandbox.SessionSearch{}
 }
 

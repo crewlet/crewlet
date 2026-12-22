@@ -3,10 +3,10 @@ package engine
 import "github.com/crewlet/crewlet/internal/agent/builtin"
 
 // HealthToolDeps are the health tools' dependencies on this node — the fleet's
-// presence leases, the requester ceiling's halves ([turnRequesters],
-// [ChartAuthorityOf]) and, where this node serves Gitlet, the status scatter
-// ([Engine.CodeStatus]) with the code tools' deps — or the zero value (which
-// serves neither) on a node with no coordination store.
+// presence leases and status records, the requester ceiling's halves
+// ([turnRequesters], [ChartAuthorityOf]) and, where this node serves Gitlet, the
+// status scatter ([Engine.CodeStatus]) with the code tools' deps — or the zero
+// value (which serves neither) on a node with no coordination store.
 //
 // fleet_health is offered on every node, in a turn woken only for someone of
 // the company who may act; code_status exactly where the code tools are
@@ -20,6 +20,9 @@ func HealthToolDeps(e *Engine) builtin.HealthDeps {
 	}
 	deps := builtin.HealthDeps{Leases: e.backends.Coord, Self: e.id,
 		Requesters: turnRequesters{engine: e}, Chart: ChartAuthorityOf(e), Clock: e.FleetTime()}
+	if e.backends.Fleet != nil {
+		deps.Records = e.backends.Fleet
+	}
 	if reads := CodeToolDeps(e); reads.Code != nil {
 		deps.Status, deps.Code = e, reads
 	}

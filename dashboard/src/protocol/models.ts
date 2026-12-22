@@ -70,7 +70,7 @@ export interface ModelLimit {
   window: ModelLimitWindow;
   /** The window's length in hours as the vendor names it; 0 where unsaid. */
   hours: number;
-  /** The model family a `model` window is of ("opus"). */
+  /** The models a `model` window is of, as the vendor names them ("opus"). */
   model?: string;
   state: ModelLimitState;
   /** The fraction used; null where unsaid, or the window has turned over since. */

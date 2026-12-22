@@ -347,6 +347,67 @@ func TestARecallNeverTurnsThisNodesOwnReadingHeard(t *testing.T) {
 	}
 }
 
+// A READING OF A WINDOW THAT HAS TURNED OVER LEAVES THE FILE: the vendor names
+// a model's window, so nothing else ends the row of a name it stops using.
+//
+// Mutation: drop the delete, and the turned-over window is recalled too.
+func TestAReadingOfAWindowTurnedOverLeavesTheFile(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
+	company := readingsCompany(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	running := company()
+	for model, seen := range map[string]time.Time{
+		"zephyr": now.Add(-harness.LongestWindow - time.Minute),
+		"opus":   now.Add(-harness.LongestWindow + time.Minute),
+		"sonnet": now,
+	} {
+		planOfEntry(running).Observe([]llm.LimitReading{{Window: llm.LimitModel, Model: model, Hours: 168,
+			State: llm.LimitOK}}, seen)
+	}
+	(&Engine{backends: &Backends{Store: db}, clock: fixedClock(now)}).keepReadings(t.Context(), running)
+
+	after := company()
+	(&Engine{backends: &Backends{Store: db}}).recallReadings(t.Context(), after)
+	var got []string
+	for _, l := range planOfEntry(after).State(now).Limits {
+		got = append(got, l.Model)
+	}
+	slices.Sort(got)
+	if want := []string{"opus", "sonnet"}; !slices.Equal(got, want) {
+		t.Errorf("recalled the windows of %v, want %v: the third turned over", got, want)
+	}
+}
+
+// A READING THE FILE DID NOT TAKE IS KEPT AT THE NEXT HEARTBEAT, though nothing
+// newer was heard between the two.
+//
+// Mutation: count a reading kept before its write lands, and nothing is recalled.
+func TestAReadingTheFileDidNotTakeIsKeptAtTheNextHeartbeat(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
+	company := readingsCompany(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	running := company()
+	planOfEntry(running).Observe([]llm.LimitReading{{Window: llm.LimitWeekly, Hours: 168, State: llm.LimitOK}}, now)
+	e := &Engine{backends: &Backends{Store: db}}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	recalled := func() int {
+		after := company()
+		(&Engine{backends: &Backends{Store: db}}).recallReadings(t.Context(), after)
+		return len(planOfEntry(after).State(now).Limits)
+	}
+	e.keepReadings(ended, running)
+	if n := recalled(); n != 0 {
+		t.Fatalf("premise: a write on an ended context kept %d window(s)", n)
+	}
+	e.keepReadings(t.Context(), running)
+	if n := recalled(); n != 1 {
+		t.Errorf("the next heartbeat kept %d window(s), want the one the first could not", n)
+	}
+}
+
 // readingsCompany builds a company of one harness entry on a fresh registry
 // of sign-ins each call, as a restarted node's would be.
 func readingsCompany(t *testing.T) func() *Company {

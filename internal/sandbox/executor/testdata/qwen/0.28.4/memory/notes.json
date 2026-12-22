@@ -1,0 +1,365 @@
+{
+ "about": "What Qwen Code 0.28.4's own validateStructuredAutoMemoryDocument says of each note: whether it holds the metadata structured recall needs, and what is missing or wrong.",
+ "notes": [
+  {
+   "name": "every field",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, owner]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": true,
+   "missing_or_invalid": []
+  },
+  {
+   "name": "every field, lines ended CRLF",
+   "content": "---\r\nname: Release owner\r\ndescription: Who cuts a release\r\ntype: project\r\ncategory: task_summary\r\nkeywords: [release, owner]\r\nusage_scenarios: [cutting a release]\r\n---\r\n\r\nAda cuts it.\r\n",
+   "valid": true,
+   "missing_or_invalid": []
+  },
+  {
+   "name": "every field, ending at its front matter",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, owner]\nusage_scenarios: [cutting a release]\n---",
+   "valid": true,
+   "missing_or_invalid": []
+  },
+  {
+   "name": "every field as block lists",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords:\n  - release\n  - owner\nusage_scenarios:\n  - cutting a release\n---\n\nAda cuts it.\n",
+   "valid": true,
+   "missing_or_invalid": []
+  },
+  {
+   "name": "only a name, a description and a type",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "category",
+    "keywords",
+    "usage_scenarios"
+   ]
+  },
+  {
+   "name": "no front matter",
+   "content": "Ada cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "frontmatter-missing"
+   ]
+  },
+  {
+   "name": "an empty note",
+   "content": "",
+   "valid": false,
+   "missing_or_invalid": [
+    "frontmatter-missing"
+   ]
+  },
+  {
+   "name": "front matter never closed",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, owner]\nusage_scenarios: [cutting a release]\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "frontmatter-malformed"
+   ]
+  },
+  {
+   "name": "empty front matter",
+   "content": "---\n---\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "frontmatter-malformed"
+   ]
+  },
+  {
+   "name": "front matter that is no YAML",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, owner]\nusage_scenarios: [cutting a release]\nextra: [open\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "frontmatter-malformed"
+   ]
+  },
+  {
+   "name": "front matter that is a list",
+   "content": "---\n- release\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "frontmatter-malformed"
+   ]
+  },
+  {
+   "name": "a field given twice",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, owner]\nusage_scenarios: [cutting a release]\ntype: user\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "frontmatter-malformed"
+   ]
+  },
+  {
+   "name": "no category",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\nkeywords: [release, owner]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "category"
+   ]
+  },
+  {
+   "name": "a category Qwen Code does not have",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: releases\nkeywords: [release, owner]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "category"
+   ]
+  },
+  {
+   "name": "a type Qwen Code does not have",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: note\ncategory: task_summary\nkeywords: [release, owner]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "type"
+   ]
+  },
+  {
+   "name": "an empty name",
+   "content": "---\nname: \"\"\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, owner]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "name"
+   ]
+  },
+  {
+   "name": "a name that begins with a hash",
+   "content": "---\nname: #12 release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, owner]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": true,
+   "missing_or_invalid": []
+  },
+  {
+   "name": "a name with a comment after it",
+   "content": "---\nname: Release owner # today\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, owner]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": true,
+   "missing_or_invalid": []
+  },
+  {
+   "name": "a type with a comment after it",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project # ours\ncategory: task_summary\nkeywords: [release, owner]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": true,
+   "missing_or_invalid": []
+  },
+  {
+   "name": "a category with a comment after it",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary # ours\nkeywords: [release, owner]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": true,
+   "missing_or_invalid": []
+  },
+  {
+   "name": "keywords alike but for the comment after each",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords:\n  - release # one\n  - release # two\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": true,
+   "missing_or_invalid": []
+  },
+  {
+   "name": "a comment on a line of its own",
+   "content": "---\n# about releases\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, owner]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": true,
+   "missing_or_invalid": []
+  },
+  {
+   "name": "a quoted number among the keywords",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, \"42\"]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": true,
+   "missing_or_invalid": []
+  },
+  {
+   "name": "no value for a keyword",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, ~]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "keywords"
+   ]
+  },
+  {
+   "name": "true among the keywords",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, true]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "keywords"
+   ]
+  },
+  {
+   "name": "a grouped number among the keywords",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, 1_000]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": true,
+   "missing_or_invalid": []
+  },
+  {
+   "name": "a field that is not Qwen Code's, a date in it",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, owner]\nusage_scenarios: [cutting a release]\nseen: 2026-12-22\n---\n\nAda cuts it.\n",
+   "valid": true,
+   "missing_or_invalid": []
+  },
+  {
+   "name": "a keyword of 65 characters that folds to 64",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk​]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": true,
+   "missing_or_invalid": []
+  },
+  {
+   "name": "a full-width keyword beside its plain form",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, ｒelease]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "keywords"
+   ]
+  },
+  {
+   "name": "text before the front matter",
+   "content": "Ada.\n---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, owner]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "frontmatter-missing"
+   ]
+  },
+  {
+   "name": "a blank line before the front matter",
+   "content": "\n---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, owner]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "frontmatter-malformed"
+   ]
+  },
+  {
+   "name": "a number for a name",
+   "content": "---\nname: 42\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, owner]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": true,
+   "missing_or_invalid": []
+  },
+  {
+   "name": "a list for a description",
+   "content": "---\nname: Release owner\ndescription: [a, b]\ntype: project\ncategory: task_summary\nkeywords: [release, owner]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "description"
+   ]
+  },
+  {
+   "name": "one keyword",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "keywords"
+   ]
+  },
+  {
+   "name": "six keywords",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [a, b, c, d, e, f]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": true,
+   "missing_or_invalid": []
+  },
+  {
+   "name": "seven keywords",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [a, b, c, d, e, f, g]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "keywords"
+   ]
+  },
+  {
+   "name": "a keyword twice in another case",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [Release, release]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "keywords"
+   ]
+  },
+  {
+   "name": "a keyword twice but for its spaces",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [cut  release, cut release]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "keywords"
+   ]
+  },
+  {
+   "name": "a blank keyword",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, \" \"]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "keywords"
+   ]
+  },
+  {
+   "name": "a number among the keywords",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, 42]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "keywords"
+   ]
+  },
+  {
+   "name": "a date among the keywords",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, 2026-12-22]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": true,
+   "missing_or_invalid": []
+  },
+  {
+   "name": "yes among the keywords",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, yes]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": true,
+   "missing_or_invalid": []
+  },
+  {
+   "name": "a keyword of 64 characters",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": true,
+   "missing_or_invalid": []
+  },
+  {
+   "name": "a keyword of 65 characters",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk]\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "keywords"
+   ]
+  },
+  {
+   "name": "keywords as text",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: release, owner\nusage_scenarios: [cutting a release]\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "keywords"
+   ]
+  },
+  {
+   "name": "no scenario",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, owner]\nusage_scenarios: []\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "usage_scenarios"
+   ]
+  },
+  {
+   "name": "three scenarios",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, owner]\nusage_scenarios: [a, b, c]\n---\n\nAda cuts it.\n",
+   "valid": true,
+   "missing_or_invalid": []
+  },
+  {
+   "name": "four scenarios",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, owner]\nusage_scenarios: [a, b, c, d]\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "usage_scenarios"
+   ]
+  },
+  {
+   "name": "a long scenario",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, owner]\nusage_scenarios: [ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss]\n---\n\nAda cuts it.\n",
+   "valid": true,
+   "missing_or_invalid": []
+  },
+  {
+   "name": "two scenarios alike in their first 64 characters",
+   "content": "---\nname: Release owner\ndescription: Who cuts a release\ntype: project\ncategory: task_summary\nkeywords: [release, owner]\nusage_scenarios: [ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssa, ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssb]\n---\n\nAda cuts it.\n",
+   "valid": false,
+   "missing_or_invalid": [
+    "usage_scenarios"
+   ]
+  }
+ ]
+}

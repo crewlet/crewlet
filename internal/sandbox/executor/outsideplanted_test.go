@@ -76,8 +76,7 @@ type refusedLink struct {
 var linkedHomes = map[string]linkedHome{
 	executor.ClaudeCodeName: {
 		dirs: []string{".claude/projects", ".claude/file-history"},
-		// The proxy its settings name, read for the run's own.
-		refused: []refusedLink{{dir: ".claude", at: ".claude/settings.json"}},
+		// `.claude` itself: TestAClaudeRunStartsOnlyWhereItsDirectoryLiesInTheHome.
 		session: func(id string) map[string]string {
 			project := executor.ClaudeProjectDir
 			if id == plantedPerson {

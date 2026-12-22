@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"encoding/base64"
 	"net/url"
 	"strings"
 )
@@ -33,9 +34,9 @@ var credentialParams = []string{
 // URL is raw with every credential in it withheld:
 //
 //   - in the query, the value of each parameter named as a credential
-//     ([credentialParams]) or that the text pass would redact ([Contains]);
-//   - in the path, each segment the text pass would redact (a path has no
-//     names to judge, so only a known credential's shape);
+//     ([credentialParams]) or that the text pass would redact ([Contains]), and a
+//     name that it would, its value with it;
+//   - in the path, which has no names to judge, each segment it would redact;
 //   - in the fragment, the query's rule where it is a parameter list
 //     (`#access_token=...&state=...`), the text pass otherwise;
 //   - the user name and password.
@@ -43,90 +44,124 @@ var credentialParams = []string{
 // An address that does not parse is passed through [Secrets] whole, since it
 // can still carry a key.
 func URL(raw string) string {
+	withheld, _ := readURL(raw)
+	return withheld
+}
+
+// URLSecrets is what [URL] withholds of raw, each as raw writes it and decoded,
+// for [Withhold] to take out of what a server said of its own address: it may
+// know the path and the query alone, or a header its password was sent in.
+// Nothing for an address that does not parse.
+func URLSecrets(raw string) []string {
+	_, secrets := readURL(raw)
+	return secrets
+}
+
+// readURL is [URL]'s answer and [URLSecrets]' of raw.
+func readURL(raw string) (withheld string, secrets []string) {
 	if raw == "" {
-		return raw
+		return raw, nil
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return Secrets(raw)
+		return Secrets(raw), nil
 	}
-	changed := false
+	var took taken
 	if u.User != nil {
-		u.User, changed = url.User(redactedValue), true
-	}
-	if path, withheld := redactPath(u.EscapedPath()); withheld {
-		unescaped, err := url.PathUnescape(path)
-		if err != nil {
-			return Secrets(raw)
+		name, _, _ := strings.Cut(u.User.String(), ":")
+		took.part(name, url.PathUnescape)
+		if password, ok := u.User.Password(); ok {
+			_, written, _ := strings.Cut(u.User.String(), ":")
+			took.part(written, url.PathUnescape)
+			took = append(took, HeaderSecrets("Basic "+
+				base64.StdEncoding.EncodeToString([]byte(u.User.Username()+":"+password)))...)
 		}
-		u.Path, u.RawPath, changed = unescaped, path, true
+		u.User = url.User(redactedValue)
 	}
-	if query, withheld := redactParams(u.RawQuery); withheld {
-		u.RawQuery, changed = query, true
+	path := redactPath(u.EscapedPath(), &took)
+	if u.Path, err = url.PathUnescape(path); err != nil {
+		return Secrets(raw), took
 	}
-	if fragment, withheld := redactFragment(u.EscapedFragment()); withheld {
-		unescaped, err := url.PathUnescape(fragment)
-		if err != nil {
-			return Secrets(raw)
-		}
-		u.Fragment, u.RawFragment, changed = unescaped, fragment, true
+	u.RawPath = path
+	u.RawQuery = redactParams(u.RawQuery, &took)
+	fragment := redactFragment(u.EscapedFragment(), &took)
+	if u.Fragment, err = url.PathUnescape(fragment); err != nil {
+		return Secrets(raw), took
 	}
-	if !changed {
-		return raw
+	u.RawFragment = fragment
+	if len(took) == 0 {
+		return raw, nil
 	}
-	return u.String()
+	return u.String(), took
+}
+
+// taken is what was withheld of an address, in every form of it.
+type taken []string
+
+// part adds a part of an address as it is written and as unescape reads it.
+func (t *taken) part(written string, unescape func(string) (string, error)) {
+	*t = append(*t, written)
+	if read, err := unescape(written); err == nil && read != written {
+		*t = append(*t, read)
+	}
 }
 
 // redactPath is an escaped path with each segment the text pass would redact
-// replaced, and whether any was.
-func redactPath(path string) (string, bool) {
+// replaced.
+func redactPath(path string, took *taken) string {
 	segments := strings.Split(path, "/")
-	withheld := false
 	for i, segment := range segments {
 		if segment != "" && credentialText(segment) {
-			segments[i], withheld = redactedValue, true
+			took.part(segment, url.PathUnescape)
+			segments[i] = redactedValue
 		}
 	}
-	return strings.Join(segments, "/"), withheld
+	return strings.Join(segments, "/")
 }
 
 // redactParams is a raw `name=value&...` list with each credential's value
-// replaced, in the order and the spelling it was written, and whether any was.
-func redactParams(raw string) (string, bool) {
+// replaced, and a name that is a credential itself, in the order and the
+// spelling it was written.
+func redactParams(raw string, took *taken) string {
 	if raw == "" {
-		return raw, false
+		return raw
 	}
 	pairs := strings.Split(raw, "&")
-	withheld := false
 	for i, pair := range pairs {
 		rawName, rawValue, hasValue := strings.Cut(pair, "=")
 		name, err := url.QueryUnescape(rawName)
 		if err != nil {
 			name = rawName
 		}
-		credential := (hasValue && credentialName(name)) || credentialText(rawValue) || credentialText(rawName)
-		if !credential {
+		named := credentialText(rawName)
+		valued := hasValue && credentialName(name) || credentialText(rawValue)
+		if !named && !valued {
 			continue
 		}
-		pairs[i], withheld = rawName+"="+redactedValue, true
+		if named {
+			took.part(rawName, url.QueryUnescape)
+			rawName = redactedValue
+		}
+		if pairs[i] = rawName; hasValue {
+			took.part(rawValue, url.QueryUnescape)
+			pairs[i] = rawName + "=" + redactedValue
+		}
 	}
-	return strings.Join(pairs, "&"), withheld
+	return strings.Join(pairs, "&")
 }
 
 // redactFragment is an escaped fragment with its credentials withheld: as a
 // parameter list where it is one, and whole where the text pass would redact
 // it otherwise.
-func redactFragment(fragment string) (string, bool) {
-	if fragment == "" {
-		return fragment, false
-	}
+func redactFragment(fragment string, took *taken) string {
 	if strings.Contains(fragment, "=") {
-		return redactParams(fragment)
+		return redactParams(fragment, took)
 	}
-	if credentialText(fragment) {
-		return redactedValue, true
+	if fragment != "" && credentialText(fragment) {
+		took.part(fragment, url.PathUnescape)
+		return redactedValue
 	}
-	return fragment, false
+	return fragment
 }
 
 // credentialText reports whether a raw part of an address, decoded or as
