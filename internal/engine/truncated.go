@@ -35,14 +35,15 @@ type truncationReading struct {
 	// standing is what this node found before, nil for nothing, and looks what
 	// it remembers of asking about the others.
 	standing *statelog.Truncation
-	looks    peerLooks
+	looks    *peerLooks
 }
 
 // peerLooks is, by peer, what a node remembers of asking which record a log holds
 // at the checkpoint of a peer at or below its end. A peer that is up says itself
 // that the log diverged, so it is asked about ONCE after this node's start, and
 // again once its row stands still: down, it says nothing more. In memory, so a
-// restart asks again. Used under [stateLog.publishing].
+// restart asks again. Used under [stateLog.publishing]; the zero value has asked
+// about nobody.
 type peerLooks map[string]peerLook
 
 // peerLook is one peer's: its row's instant when last seen, and when an answer
@@ -51,15 +52,22 @@ type peerLook struct{ seen, settled time.Time }
 
 // due reports whether row's peer is asked about on this beat, and remembers that
 // the row was seen.
-func (p peerLooks) due(row coord.NodePositions) bool {
-	was := p[row.NodeID]
-	p[row.NodeID] = peerLook{seen: row.At, settled: was.settled}
+func (p *peerLooks) due(row coord.NodePositions) bool {
+	was := (*p)[row.NodeID]
+	p.keep(row.NodeID, peerLook{seen: row.At, settled: was.settled})
 	return was.settled.IsZero() || was.seen.Equal(row.At) && !was.settled.Equal(row.At)
 }
 
 // settle remembers that an answer showed no divergence of the peer's row at at.
-func (p peerLooks) settle(node string, at time.Time) {
-	p[node] = peerLook{seen: at, settled: at}
+func (p *peerLooks) settle(node string, at time.Time) {
+	p.keep(node, peerLook{seen: at, settled: at})
+}
+
+func (p *peerLooks) keep(node string, look peerLook) {
+	if *p == nil {
+		*p = peerLooks{}
+	}
+	(*p)[node] = look
 }
 
 // truncation is the peer whose rows hold records one domain's log lost, nil when

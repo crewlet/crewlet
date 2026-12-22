@@ -1078,7 +1078,6 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 	}
 
 	running := &runningLog{
-		looks:  peerLooks{},
 		domain: domain, spec: spec,
 		runner: runner, publisher: publisher,
 		log: appendTo, consumer: consumer, evicted: evicted, reserve: reserve,
@@ -3744,7 +3743,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 			if genErr(name) == nil {
 				truncation, truncErr := s.truncation(ctx, running, truncationReading{
 					rows: rows, at: at, first: stats.FirstSeq, last: stats.LastSeq,
-					standing: running.runner.Truncation(), looks: running.looks,
+					standing: running.runner.Truncation(), looks: &running.looks,
 				})
 				switch {
 				case truncErr == nil:
