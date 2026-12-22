@@ -918,19 +918,19 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if err != nil {
 		return sandbox.RunHandle{}, err
 	}
-	configPath, err := r.harness.WriteConfig(ctx, box, req, session, paths)
-	if err != nil {
-		return sandbox.RunHandle{}, err
-	}
 	// A START THAT FAILS FROM HERE ON PUTS BACK what WriteConfig held of the
-	// box home, as WriteConfig's own failure does: a run that never started
-	// has no script to, and a shared hold it kept would keep the person's own
-	// from going back for every other run holding the file.
+	// box home and wrote there, WriteConfig's own failure included: a run that
+	// never started has no script to, and a shared hold it kept would keep the
+	// person's own from going back for every other run holding the file.
 	defer func() {
 		if err != nil {
 			err = r.putBackUnstarted(context.WithoutCancel(ctx), box, paths, err)
 		}
 	}()
+	configPath, err := r.harness.WriteConfig(ctx, box, req, session, paths)
+	if err != nil {
+		return sandbox.RunHandle{}, err
+	}
 	if err = writeRelayWirings(ctx, box, paths, req); err != nil {
 		return sandbox.RunHandle{}, err
 	}
@@ -1003,19 +1003,20 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 		MemoryLaunch: memoryLaunch, SearchedNotWritten: notWritten, HomeLeft: homeLeft}, nil
 }
 
-// putBackUnstarted puts back what the harness's run held of the box home
-// ([homeKeeper]) where the run failed to start after [Harness.WriteConfig],
-// answering err with what would not go back joined to it. Only once its job
-// is known not to run: a box's start can fail after the job began (an exec
-// cut off once the job was backgrounded, an unrecorded group the box then
-// kills), and a put-back under a running harness would give the person's own
-// back for the harness to write over. So it takes the job's claim
-// ([Paths.JobClaim]) first; where the job took it, the job is ended first
+// putBackUnstarted puts back what the harness's run held of the box home and
+// wrote there ([Runner.putBackRun]) where the run failed to start from
+// [Harness.WriteConfig] on, answering err with what would not go back joined
+// to it. Only once its job is known not to run: a box's start can fail after
+// the job began (an exec cut off once the job was backgrounded, an unrecorded
+// group the box then kills), and a put-back under a running harness would give
+// the person's own back for the harness to write over. So it takes the job's
+// claim ([Paths.JobClaim]) first; where the job took it, the job is ended first
 // ([Runner.endBegun]): its caller abandons the box, killing it with no trap
 // run and no clear to follow.
 func (r *Runner) putBackUnstarted(ctx context.Context, box sandbox.Sandbox, paths Paths, err error) error {
-	k, ok := r.harness.(homeKeeper)
-	if !ok {
+	_, mends := r.harness.(homeMender)
+	_, keeps := r.harness.(homeKeeper)
+	if !mends && !keeps {
 		return err
 	}
 	claim, claimErr := box.Exec(ctx, jobClaim(paths), sandbox.ExecOptions{})
@@ -1030,15 +1031,38 @@ func (r *Runner) putBackUnstarted(ctx context.Context, box sandbox.Sandbox, path
 				"gone, the next hold of a shared file once the run's lapsed", endErr))
 		}
 	}
-	res, putErr := sourced(ctx, box, paths, k.homeRestore(paths))
-	if putErr == nil && res.ExitCode != 0 {
-		putErr = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	return errors.Join(err, r.putBackRun(ctx, box, paths))
+}
+
+// putBackRun takes what the harness's run wrote into the box home's own
+// settings out of them ([homeMender]) and puts back the files it held
+// ([homeKeeper]), as the clear does for every harness
+// ([Runner.ClearArtifacts]), one whatever came of the other. What a lost
+// record leaves of the run's is logged: the launch that failed has no
+// transcript to say it.
+func (r *Runner) putBackRun(ctx context.Context, box sandbox.Sandbox, paths Paths) error {
+	var mendErr, putErr error
+	if m, ok := r.harness.(homeMender); ok {
+		var left []sandbox.HomeLeft
+		if left, mendErr = m.mendHome(ctx, box, paths); mendErr != nil {
+			mendErr = fmt.Errorf("executor: taking the run's entries out of the box home: %w", mendErr)
+		}
+		for _, l := range left {
+			log.WarnContext(ctx, "executor_home_left", "harness", l.Harness, "what", l.What)
+		}
 	}
-	if putErr != nil {
-		return errors.Join(err, fmt.Errorf("executor: putting back the box home's own files the run held: %w", putErr))
+	if k, ok := r.harness.(homeKeeper); ok {
+		var res sandbox.ExecResult
+		if res, putErr = sourced(ctx, box, paths, k.homeRestore(paths)); putErr == nil && res.ExitCode != 0 {
+			putErr = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+		}
+		if putErr != nil {
+			putErr = fmt.Errorf("executor: putting back the box home's own files the run held: %w", putErr)
+		} else {
+			logHoldSaid(ctx, "harness", r.harness.Name(), res.Stderr)
+		}
 	}
-	logHoldSaid(ctx, "harness", r.harness.Name(), res.Stderr)
-	return err
+	return errors.Join(mendErr, putErr)
 }
 
 // endBegunPoll is how often [Runner.endBegun] reads a begun job's end: each

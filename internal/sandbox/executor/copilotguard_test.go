@@ -648,18 +648,7 @@ type beganThenFailed struct {
 
 func (b beganThenFailed) StartBackground(ctx context.Context, _ string, _ sandbox.ExecOptions) (string, error) {
 	p := executor.PathsFor(b.Sandbox)
-	launch, err := os.ReadFile(p.Launch())
-	if err != nil {
-		b.t.Fatal(err)
-	}
-	// THE WRAPPER'S FIRST STATEMENT, run as the job would run it.
-	first, _, cut := strings.Cut(string(launch), " || exit 1; ")
-	if !cut || !strings.Contains(first, "set -C") {
-		b.t.Fatalf("the wrapper takes no claim first: %.200s", launch)
-	}
-	if res, err := b.Exec(ctx, first, sandbox.ExecOptions{}); err != nil || res.ExitCode != 0 {
-		b.t.Fatalf("the wrapper's first statement took no claim: %v, exit %d", err, res.ExitCode)
-	}
+	takeJobClaim(ctx, b.t, b.Sandbox)
 	if b.script != "" {
 		if err := os.WriteFile(p.JobScript(), []byte(b.script), 0o600); err != nil {
 			b.t.Fatal(err)
