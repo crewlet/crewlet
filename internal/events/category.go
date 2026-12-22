@@ -181,6 +181,9 @@ var categories = map[string]placement{
 	// beside every other audit record and NOT FED, see [unfed].
 	"own_record_marked": {"lifecycle", RateAuthenticated},
 	"backup_requested":  {"lifecycle", RateAuthenticated},
+	// A backup a node took by itself, or failed to: the ENGINE's, on its own
+	// schedule, and NOT FED: see [unfed].
+	"scheduled_backup_ended": {"lifecycle", RateEngine},
 	// A person's gesture on a model (Settings › Models & Fleets): a check, a retry,
 	// a credential test or write, a device sign-in, a host login read.
 	"model_acted": {"lifecycle", RateAuthenticated},
@@ -552,6 +555,9 @@ var unfed = map[string]string{
 		"watch of an agent's browser, opened and closed as fast as a person scrolls past a " +
 		"run's panel, faster than a feed is read. The Audit log keeps every one, read with " +
 		"every other runtime audit record",
+	"scheduled_backup_ended": "AN AUDIT, NOT ACTIVITY: a node backing itself up, " +
+		"several times a day on each of them with nobody asking. What a person acts " +
+		"on is a backup that is overdue, which an alarm says whatever a feed carried",
 	"code_mirror_pushed": "AN AUDIT, NOT ACTIVITY: what a repository's home " +
 		"published to its push mirror, as often as once a minute for a busy " +
 		"repository, which went where the repository's " +

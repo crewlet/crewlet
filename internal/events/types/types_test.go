@@ -84,6 +84,8 @@ func catalogue() []events.Payload {
 		IAMSessionGenerationBumped{}, RecordUnverifiable{}, RecordTampered{},
 		// operator.go
 		OperatorActed{}, OwnRecordMarked{}, BackupRequested{}, ModelActed{},
+		// backup.go
+		ScheduledBackupEnded{},
 		// operatortools.go
 		OperatorToolsChanged{},
 		// mcpservers.go
@@ -198,6 +200,7 @@ var wireTypes = []string{
 	"executor_launched",
 	"executor_wait_over",
 	"executor_stopped",
+	"scheduled_backup_ended",
 	"scheduled_fire_superseded",
 	"scheduled_task_fired",
 	"seat_access_drift_restored",
@@ -377,6 +380,7 @@ var wireTags = map[string][]string{
 	"operator_acted":            {"actor", "actor_kind", "assistant", "conversation_id", "count", "failed", "limits", "operator_id", "outcome", "position", "refusal", "remote", "repo", "request_id", "tool", "transport"},
 	"own_record_marked":         {"actor", "actor_kind", "assistant", "conversation_id", "count", "failed", "limits", "operator_id", "outcome", "position", "refusal", "remote", "repo", "request_id", "tool", "transport"},
 	"backup_requested":          {"actor", "actor_kind", "dir", "failed", "operator_id", "outcome", "remote", "streams"},
+	"scheduled_backup_ended":    {"dir", "error", "failed", "outcome", "streams"},
 	"model_acted": {"action", "actor", "actor_kind", "dry_run", "failed", "names",
 		"operator_id", "outcome", "provider_key", "refusal", "revision_id", "status"},
 	"mcp_server_acted": {"accepted", "action", "actor", "actor_kind", "address", "answer", "approval", "blocked", "changes", "draft",
