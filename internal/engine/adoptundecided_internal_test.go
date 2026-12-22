@@ -232,21 +232,26 @@ func usageCheckpoint(t *testing.T, e *Engine, past uint64) {
 }
 
 // trimPublishes ticks e's trim until node has published the usage floor at generation
-// 1. One tick may publish nothing: it declines while a log whose evictions it counts
-// is out of service, as one can be right after its reanchor.
+// 1. A tick publishes nothing where it declines, while a log whose evictions it counts
+// is out of service, as one still reads right after its reanchor. A tick that declines
+// nothing and does not publish is a failure.
 func trimPublishes(t *testing.T, e *Engine, back *Backends, node string) {
 	t.Helper()
-	var floor coord.TrimFloor
-	defer func() {
-		if t.Failed() {
-			t.Logf("%s's trim left the usage floor at %+v", node, floor)
-		}
-	}()
+	r := e.retention.Load()
 	waitUntil(t, 20*time.Second, node+"'s trim to publish its usage floor at generation 1", func() bool {
-		e.retention.Load().tick(t.Context())
-		var err error
-		floor, _, err = back.Fleet.Floor(t.Context(), usage.Domain{}.Name())
-		return err == nil && floor.Generation == 1 && floor.By == node
+		r.tick(t.Context())
+		floor, _, err := back.Fleet.Floor(t.Context(), usage.Domain{}.Name())
+		if err == nil && floor.Generation == 1 && floor.By == node {
+			return true
+		}
+		r.declines.mu.Lock()
+		declined := r.declines.out.key
+		r.declines.mu.Unlock()
+		if declined == "" {
+			t.Fatalf("%s's trim declined nothing and left the usage floor at %+v (%v)", node, floor, err)
+		}
+		t.Logf("%s's trim declined over %s", node, declined)
+		return false
 	})
 }
 
