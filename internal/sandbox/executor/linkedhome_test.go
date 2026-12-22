@@ -51,12 +51,14 @@ while IFS= read -r e; do cp -RL "$HOME/$e" "$c/seen/$n"; n=$((n+1)); done < "$c/
 // in is the one of `container` and `kubernetes` whose case links it inside the
 // home, the other's out of it ([linkedEntry.inside]); `direct` links it both ways.
 // apart is own as a run leaves it in a box that is no person's, "" where every
-// box leaves it as it is.
+// box leaves it as it is. unwritten says the launch holds it and writes nothing
+// in it, so one closed to writes refuses no launch.
 type linkedEntry struct {
 	entry, file, own, lands string
 	apart                   string
 	in                      string
 	engine, stays           bool
+	unwritten               bool
 }
 
 // inside reports whether backend's case of e links it inside the home.
@@ -227,7 +229,7 @@ p=$COPILOT_HOME/session-state/$s; mkdir -p "$p" && cp "$c/record" "$p/events.jso
 		starts: true,
 		entries: []linkedEntry{
 			{entry: ".copilot", file: "settings.json", own: `{"theme":"mine"}`, lands: "experimental", in: "container"},
-			{entry: ".copilot/settings.json", own: `{"theme":"mine"}`, lands: "experimental", engine: true, in: "container"},
+			{entry: ".copilot/settings.json", own: `{"theme":"mine"}`, lands: "experimental", engine: true, unwritten: true, in: "container"},
 			// THE FOLDERS TRUSTED are the person's answer in their own box alone
 			// ([copilottrust.Kept]), and the file's every other byte, a login in it,
 			// stays in each.
@@ -989,7 +991,8 @@ func (c linkedCase) launchesAndClears(t *testing.T, linked []linkedAt, whole boo
 // NOTHING HELD: for each entry a runner's launch holds or writes, on each
 // backend, linked into the engine's own directory or to what the person made
 // read-only, the launch is refused naming the entry, the link and its target
-// stay as they were, and the next launch, of another harness, starts.
+// stay as they were, and the next launch, of another harness, starts. One the
+// launch holds and writes nothing in runs over what is read-only.
 //
 // Mutation: hold the file before asking whether it can be written back, and
 // the held copy fails the next launch's clear.
@@ -1023,6 +1026,11 @@ func TestAHomeEntryALaunchCannotWriteRefusesItByNameWithNothingHeld(t *testing.T
 					t.Run(entry+" read-only", func(t *testing.T) {
 						l := c.link(t, []linkedEntry{e}, linkPlace{c.dotfiles(t, false), false}.all)[0]
 						readOnly(t, l.target)
+						if e.unwritten {
+							c.ended(t, "the launch over a file closed to writes", c.run, c.req)
+							c.ownKept(t, "the run over a file closed to writes", l)
+							return
+						}
 						c.refused(t, l, sandbox.PathDenied)
 					})
 				}

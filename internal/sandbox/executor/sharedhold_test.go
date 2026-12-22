@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -90,7 +91,7 @@ func TestTwoRunsOfOneHarnessHoldingOneLinkedFileKeepThePersonsOwn(t *testing.T) 
 		} {
 			t.Run(r.name+", "+c.name, func(t *testing.T) {
 				t.Parallel()
-				target, runners, boxes := r.linked(t)
+				target, runners, boxes := r.watched().linked(t)
 				var handles [2]sandbox.RunHandle
 				home := func(i int, name string) string { return filepath.Join(boxes[i].Home(), name) }
 				for i := range boxes {
@@ -111,7 +112,13 @@ func TestTwoRunsOfOneHarnessHoldingOneLinkedFileKeepThePersonsOwn(t *testing.T) 
 						t.Fatalf("run 1 holds no copy to lose (%v), so this case shows nothing", err)
 					}
 				}
-				// THE RUNS' OWN SAVE, as a harness writes its settings as it works.
+				// THE RUNS' OWN SAVE, as a harness writes its settings as it works,
+				// so once each has started: its script writes them until then.
+				for i := range boxes {
+					if c.killed != i+1 {
+						waitForFile(t, home(i, ".up"), fmt.Sprintf("run %d's harness to start", i+1))
+					}
+				}
 				const runs = "the runs' own\n"
 				plantFile(t, target, runs)
 				order := []int{0, 1}

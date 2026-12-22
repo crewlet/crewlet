@@ -22,9 +22,13 @@ import (
 // case goes red.
 func TestARunRefusedAtItsReleaseCheckGivesThePersonsOwnBack(t *testing.T) {
 	t.Parallel()
+	// What a launch asks before its script checks the release: Copilot its
+	// settings, Codex the layers of its configuration.
+	const layers = `{"id":2,"result":{"config":{},"layers":[{"name":{"type":"sessionFlags"},"config":{}}]}}`
 	old := func(printed string) string {
-		return "#!/bin/sh\ncase \"$1\" in --version) echo '" + printed + "'; exit 0;; config) echo '{}'; exit 0;; " +
-			"inspect) exit 1;; esac\n: > \"$HOME/.up\"\n"
+		return "#!/bin/sh\ncase \" $* \" in *\" config --list --json\"*) cat \"$HOME/.copilot/settings.json\"; echo; exit 0;;\n" +
+			"*\" app-server --listen\"*) ;; *\" app-server\"*) echo '" + layers + "'; exit 0;; esac\n" +
+			"case \"$1\" in --version) echo '" + printed + "'; exit 0;; inspect) exit 1;; esac\n: > \"$HOME/.up\"\n"
 	}
 	for _, r := range []sharedHolder{
 		{"kimi", executor.NewKimi, map[string]string{"kimi": old("0.0.1"), "node": old("v0.0.1")},
