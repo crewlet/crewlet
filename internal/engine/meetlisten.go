@@ -127,7 +127,9 @@ func (l *meetListens) hand(handle string, msg types.MeetMessage, runs []sandbox.
 // listed run, else carrying on a run parked in its meet, which its closing
 // word takes out of the meet in the same write. heard is
 // whether the message is the run's now, durably where it was parked; false
-// and no error is the order's next rule's; an error is undecided. Offered the
+// and no error is the order's next rule's; an error is a write that did not land, but for
+// [sandbox.ErrHeardPending], which names the run another message or mail already
+// carries on: this one is for the job that opens. Offered the
 // same delivery again (one id per meet, place and recipient), it answers
 // heard by the run that holds it.
 func (e *Engine) heardInMeet(ctx context.Context, handle string, runs []sandbox.PendingRun,
@@ -150,9 +152,7 @@ func (e *Engine) heardInMeet(ctx context.Context, handle string, runs []sandbox.
 			Wake: &sealed, Closing: msg.Closing})
 		switch {
 		case err != nil:
-			// UNDECIDED, [sandbox.ErrHeardPending] too: another message carries
-			// the run on, and this one reaches its next job as a note.
-			return sandbox.PendingRun{}, false, err
+			return run, false, err
 		case outcome != sandbox.HeardNotParked:
 			return run, true, nil
 		}

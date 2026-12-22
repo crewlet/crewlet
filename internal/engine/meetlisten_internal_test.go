@@ -122,9 +122,10 @@ func TestARunParkedInAMeetIsCarriedOnDurablyByItsMeetsMessage(t *testing.T) {
 		by.TurnID != "run-m" {
 		t.Errorf("the same delivery again = %s, %v, %v; want heard by run-m", by.TurnID, heard, err)
 	}
-	if _, heard, err := w.e.heardInMeet(ctx, "swe", w.listed(t), inMeet(meet),
-		meetMessage("mw-3", "and the docs")); heard || !errors.Is(err, sandbox.ErrHeardPending) {
-		t.Errorf("a second message = %v, %v; want undecided, ErrHeardPending", heard, err)
+	if by, heard, err := w.e.heardInMeet(ctx, "swe", w.listed(t), inMeet(meet),
+		meetMessage("mw-3", "and the docs")); heard || by.TurnID != "run-m" ||
+		!errors.Is(err, sandbox.ErrHeardPending) {
+		t.Errorf("a second message = %s, %v, %v; want it unheard, for run-m, ErrHeardPending", by.TurnID, heard, err)
 	}
 }
 
