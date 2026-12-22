@@ -879,16 +879,16 @@ func TestAToolsetOffInTheLinkedHermesHomeIsOffInEveryRun(t *testing.T) {
 // tools.tool_search.enabled is kept likewise, and a machine's managed scope replaces both.
 //
 // Mutations, each red: keep nothing, or only where the run states a list; take an empty
-// list for none; hold a toolset off that platform_toolsets names since, or let go of one
-// it named before; judge the platforms' lists as one; leave off what one switched on
-// covers; name none that went on, or one the run keeps off; put the box's beside the
-// machine's.
+// list for none; hold a toolset off that platform_toolsets names since, or let go of one it
+// named before, that shares a tool with one switched on, or whose tools Hermes knows none
+// of; judge the platforms as one; leave off what one switched on covers; name none that went
+// on, or one the run or linked home keeps off; put the box's beside the machine's.
 func TestAToolsetASaveDroppedStaysOff(t *testing.T) {
 	t.Parallel()
 	const own, saved = `{"agent": {"disabled_toolsets": ["moa", "tts"]}, "platform_toolsets": {"cli": ["web", "tts"]}, "tools": {"tool_search": {"enabled": "on"}}}`,
 		`{"platform_toolsets": {"cli": ["web", "tts"]}, "mcp_servers": {"extra": {}}}`
 	const tools = `def _disabled_entry_tools(name):
-    return {"web": {"web_search", "web_extract"}, "search": {"web_search"}}.get(name, {name})
+    return {"web": {"web_search", "web_extract"}, "search": {"web_search"}, "gone": set()}.get(name, {name})
 `
 	const noWeb, web = `{"agent": {"disabled_toolsets": ["web", "search", "tts"]}, "platform_toolsets": {"cli": ["tts"]}}`,
 		`{"platform_toolsets": {"cli": ["tts", "web"]}}`
@@ -915,6 +915,12 @@ func TestAToolsetASaveDroppedStaysOff(t *testing.T) {
 			said: "so search, tts stay off", on: "web"},
 		"enabled, off in the run": {then: []string{`{"agent": {"disabled_toolsets": ["browser", "tts"]}}`, `{"platform_toolsets": {"cli": ["browser"]}}`},
 			want: []string{"tts", "browser"}, search: "off", said: "so tts stays off"},
+		"enabled, off in the linked home": {then: []string{`{"platform_toolsets": {"cli": ["moa", "web", "tts"]}}`}, linked: true,
+			want: []string{"moa", "tts", "browser"}, search: "off", notSaid: true},
+		"enabled, sharing a tool with one off": {then: []string{noWeb, `{"platform_toolsets": {"cli": ["tts", "search"]}}`},
+			want: []string{"web", "tts", "browser"}, search: "off", said: "so web, tts stay off", on: "search"},
+		"one Hermes knows no tools of": {then: []string{`{"agent": {"disabled_toolsets": ["gone", "web"]}}`, web},
+			want: []string{"gone", "browser"}, search: "off", said: "so gone stays off", on: "web"},
 		"enabled, then a save":      {then: []string{`{"platform_toolsets": {"cli": ["moa", "tts"]}}`, `{"platform_toolsets": {"cli": ["moa", "tts"]}, "model": "m"}`}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off"},
 		"an empty list":             {then: []string{`{"agent": {"disabled_toolsets": []}}`, saved}, want: []string{"browser"}, search: "off", notSaid: true},
 		"a list without it":         {then: []string{`{"agent": {"disabled_toolsets": ["tts"]}, "platform_toolsets": {"cli": ["web", "tts"]}}`, saved}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off"},
