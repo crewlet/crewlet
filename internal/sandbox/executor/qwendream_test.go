@@ -459,7 +459,7 @@ exit 0
 		if state.Over() {
 			break
 		}
-		if time.Now().After(deadline) { //fixedwait:liveness
+		if time.Now().After(deadline) { //fixedwait:measure a poll's own deadline, whose firing only fails the case
 			t.Fatal("the run never finished")
 		}
 	}
