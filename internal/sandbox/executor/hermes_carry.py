@@ -32,8 +32,8 @@
 #   hermes_carry.py guard PLUGIN SERVERS SKILLS     whether the box's Hermes would start with the run's plugin
 #                                                   and its servers (JSON: each name's own header names) as the
 #                                                   run wrote them, and its skills listed
-#   hermes_carry.py plugoff PLUGIN                  whether a file of the box's own disables PLUGIN
-#   hermes_carry.py plugon PLUGIN                   PLUGIN in the plugins.enabled of the run home's config.yaml
+#   hermes_carry.py plugon PLUGIN                   PLUGIN in the plugins.enabled of the run home's config.yaml, unless
+#                                                   a file of the box's own disables it
 #   hermes_carry.py gate PEEK OUT MODEL BOUND       what Hermes makes of each checkout PEEK's roots name at the
 #                                                   window it resolves for MODEL, the note helper's gate, written
 #                                                   to OUT (checkout_gate); `off <why>` where Hermes's hook bound is
@@ -46,7 +46,7 @@
 # route; for trim, no row to leave out), route answers `crewlet-carry moved` for another route, live
 # `crewlet-carry ok N` or `crewlet-carry over N` with the history's bytes, servers
 # `crewlet-carry taken` and why, and guard `crewlet-carry refused <why>` where the box would switch the run's
-# own plugin or servers off (plugoff and plugon answer it too), or `crewlet-carry connects <names>` where a home of the run's own would connect them.
+# own plugin or servers off (plugon answers it too), or `crewlet-carry connects <names>` where a home of the run's own would connect them.
 # overlay answers `crewlet-carry unasked` where such a home's chat platforms cannot be stated off.
 # Anything else is a failure, its traceback on stderr. CHECKOUT_INTERNALS names what the script reads of Hermes's own
 # code for checkout handing, CONTRACT_INTERNALS what the rest reads.
@@ -54,7 +54,7 @@
 # A dump is JSON lines: the store's schema ({"ddl", "kind"}, never the full-text index's own tables, which
 # its triggers fill again), the store's own bookkeeping rows whole, then the session's rows ({"t", "r"}),
 # and the launch Hermes froze with it ({"crewlet_policy"}). Text, so the engine's scrub can rewrite it.
-# Standard library only, but for overlay, route, servers, guard, plugoff and plugon, which read the box's configuration
+# Standard library only, but for overlay, route, servers, guard and plugon, which read the box's configuration
 # through Hermes's own modules, and live, which counts what Hermes answers through its own.
 import ast
 import base64
@@ -1586,22 +1586,14 @@ def box_layers():
     return layers, box_dir
 
 
-def plugoff(plugin):
-    """Whether a file of the box's own disables plugin before the run first enables it: each such file and key, or
-    ok. A `plugins.enabled` list without it is no switch-off: it is Hermes's opt-in list, which every plugin joins
-    as it is enabled (plugon)."""
-    held = []
-    for file, doc in box_layers()[0]:
-        disabled = (doc.get("plugins") or {}).get("disabled") if isinstance(doc.get("plugins"), dict) else None
-        if isinstance(disabled, list) and plugin in disabled:
-            held.append("%s: its plugins.disabled names %s" % (file, plugin))
-    return "ok" if not held else "refused " + " and ".join(held)
-
-
 def plugon(plugin):
-    """plugin first in the plugins.enabled of the run home's config.yaml: ok, or refused and why. THE FILE BEFORE AND
-    AFTER, READ BY HERMES'S OWN YAML READER, DIFFER BY THAT NAME ALONE, or nothing is written; what is written is
-    whole, in the file's mode, through a link too (one out of the box has the run a home of its own, hermeshome.go).
+    """plugin first in the plugins.enabled of the run home's config.yaml, looked for at every launch, since a person or
+    an installer puts that file back: ok, or refused and why. A file of the box's own whose plugins.disabled names
+    plugin is refused first of all; a plugins.enabled without it is no switch-off, but Hermes's opt-in list.
+
+    THE FILE BEFORE AND AFTER, READ BY HERMES'S OWN YAML READER, DIFFER BY THAT NAME ALONE, or nothing is written; what
+    is written is whole, in the file's mode, through a link too (one out of the box has the run a home of its own,
+    hermeshome.go).
 
     Never `hermes plugins enable`, which has Hermes's package manager settle the install's environment and can build
     another (read in 0.23.3's code); a plugin without Python dependencies needs none, and a start counts none (read in
@@ -1617,12 +1609,19 @@ def plugon(plugin):
     try:
         from hermes_cli.config import read_user_config_raw
         section = read_user_config_raw().get("plugins")
-        if isinstance(section, dict) and isinstance(section.get("enabled"), list) and plugin in section["enabled"]:
-            return "ok"
     except ImportError as e:  # nor could it be told once the name is there
         return "refused %s cannot be read by this Hermes Agent's own code: %s" % (home_file(path), e)
     except Exception as e:
         return "refused " + misread(path, e) + " (fix it)"
+    try:
+        layers = box_layers()[0]
+    except Exception:  # the home's own alone: the guard judges the machine's, or says that it could not
+        layers = [(home_file(path), {"plugins": section})]
+    held = ["%s: its plugins.disabled names %s" % (file, plugin) for file, doc in layers if plugin in listed(doc, "disabled")]
+    if held:
+        return "refused %s, which the run never switches back on (remove it)" % " and ".join(held)
+    if plugin in listed({"plugins": section}, "enabled"):
+        return "ok"
     try:
         from hermes_yaml import safe_load
         from utils import atomic_write_text
@@ -1651,6 +1650,13 @@ def plugon(plugin):
     os.makedirs(os.path.dirname(os.path.realpath(path)), 0o700, exist_ok=True)  # a link to no file yet
     atomic_write_text(Path(path), edited, preserve_mode=True, create_mode=0o600)
     return "ok"
+
+
+def listed(config, key):
+    """The list at plugins.key of config, a configuration file's content, or none."""
+    section = config.get("plugins")
+    held = section.get(key) if isinstance(section, dict) else None
+    return held if isinstance(held, list) else []
 
 
 def as_told(config):
@@ -2163,16 +2169,6 @@ def guard(plugin, servers, skills):
         said = " | ".join(found + short) if found else "; ".join(short)
         return ("refused " if found else "short " if short else "ok") + said.replace("\n", " ")
 
-    def readable():
-        from hermes_cli.config import get_config_path
-        why = unreadable(str(get_config_path()))
-        if why:
-            found.append(why)
-
-    part("a config.yaml that does not read", readable)
-    if found:
-        return answer()
-
     @functools.cache
     def config():
         from hermes_cli.config import load_config
@@ -2317,7 +2313,8 @@ def guard(plugin, servers, skills):
             verdict = gate_manifest(m, disabled, enabled)
             if verdict.action not in ("load", "load_now", "defer"):
                 held = (where(("plugins", "disabled"), lambda v: isinstance(v, list) and plugin in v)
-                        if plugin in disabled else where(("plugins", "enabled"), lambda v: True))
+                        if plugin in disabled else
+                        where(("plugins", "enabled"), lambda v: not isinstance(v, list) or plugin not in v))
                 found.append("%s, so Hermes would not load the run's plugin %s: %s" % (held, plugin, verdict.error))
 
     part("a sticky profile", profile)
@@ -2335,13 +2332,12 @@ def guard(plugin, servers, skills):
 # THE CHECKS A RUN GOES ON WITHOUT, each with what is said where it fails whole: the answer is then `short` and that
 # sentence, its reason beside it, and the script says it (hermescarry.go's hermesUnchecked).
 CHECKS = {"servers": "whether Hermes Agent runs the run's MCP servers as the run wrote them was not checked",
-          "guard": "whether the box's own configuration switches off the run's plugin, tools or skills was not checked",
-          "plugoff": "whether the box switches the run's own plugin off was not checked"}
+          "guard": "whether the box's own configuration switches off the run's plugin, tools or skills was not checked"}
 
 COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "reseat": (reseat, 5),
             "search": (search, 5), "overlay": (overlay, 3),
             "top": (top, 1), "requests": (requests, 3), "route": (route, 3), "live": (live, 3), "servers": (servers, 2),
-            "guard": (guard, 3), "plugoff": (plugoff, 1), "plugon": (plugon, 1),
+            "guard": (guard, 3), "plugon": (plugon, 1),
             "connects": (connects, 0), "gate": (gate, 4)}
 
 if __name__ == "__main__":
@@ -2350,7 +2346,7 @@ if __name__ == "__main__":
         sys.stderr.write("usage: hermes_carry.py dump DB TITLE POLICY OUT | trim SRC DST | renew DB TITLE SYSTEM | "
                          "restore MEMBER DB POLICY TITLE | reseat MEMBER DB POLICY TITLE HELD | search DB TITLE ARCHIVES HELD OUT | overlay STAGED MANAGED HOSTS | top DB | requests DB TITLE AFTER | "
                          "route DB TITLE MODEL | live DB TITLE LIMIT | "
-                         "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugoff PLUGIN | plugon PLUGIN | "
+                         "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugon PLUGIN | "
                          "connects | gate PEEK OUT MODEL BOUND\n")
         sys.exit(2)
     try:

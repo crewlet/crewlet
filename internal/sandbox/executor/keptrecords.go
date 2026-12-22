@@ -33,11 +33,11 @@ func keptRecords(p Paths) []keptRecord {
 		p.CopilotRepoSkills(), p.GrokCheckoutCopied(), p.HermesCheckoutSkillsCopied(), p.KimiCheckoutSkillsCopied(),
 		p.MuseCheckoutCopied(), p.QwenCheckoutSkills(), p.HermesInstalledSkills(),
 		// The sessions the box holds, the database its last OpenCode run used,
-		// the plugin enabled in its Hermes, the login a harness keeps in a
-		// database of its own ([CredentialDocument]), and where each harness
-		// last kept its memory ([Paths.memoryStated]).
+		// the login a harness keeps in a database of its own
+		// ([CredentialDocument]), and where each harness last kept its memory
+		// ([Paths.memoryStated]).
 		p.SessionDigests(), p.OpenCodeDatabase(), p.HermesSessions(), p.HermesPolicy("*"), p.HermesSearchedHeld(),
-		p.HermesEnabled(), p.CredentialDocument(), p.memoryStated("*"),
+		p.CredentialDocument(), p.memoryStated("*"),
 		// The debug logs the clear could not reach ([qwenDebuggedGone]).
 		p.QwenDebugged(),
 	}

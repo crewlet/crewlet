@@ -227,31 +227,26 @@ func TestABoxsOwnHermesHomeIsKeptWhileTheHomeIsLinkedOut(t *testing.T) {
 }
 
 // ownConfig is what stands of the config.yaml of a home of the run's own: it, the
-// record of what it was copied from, and whether the runner's plugin is recorded
-// enabled in it and a copy begun and not done.
+// record of what it was copied from, and whether a copy is begun and not done.
 func ownConfig(paths Paths) string {
-	there := func(at string) string {
-		if _, err := os.Lstat(at); err != nil {
-			return "no"
-		}
-		return "yes"
+	home, begun := paths.HermesRunHome(), "yes"
+	if _, err := os.Lstat(home + "/.crewlet-config.next"); err != nil {
+		begun = "no"
 	}
-	home := paths.HermesRunHome()
-	return "config " + readAt(home+"/config.yaml") + ", of " + readAt(home+"/.crewlet-config") + ", enabled " +
-		there(paths.HermesEnabled()) + ", begun " + there(home+"/.crewlet-config.next")
+	return "config " + readAt(home+"/config.yaml") + ", of " + readAt(home+"/.crewlet-config") + ", begun " + begun
 }
 
 // A HERMES HOME OF THE RUN'S OWN HAS A config.yaml OF ITS OWN, copied from the
 // linked home's and never a link to it, in a file of the run's user alone: what
 // is set in it stays from run to run while the linked home's reads the same, and
 // once that reads otherwise, a newline at its end included, appears or goes, it
-// is made anew and the runner's plugin no longer recorded as enabled in it. The
-// linked home's file is as it was, and where there is none, a link to one that is
-// not there included, none is made and one made in the box stays.
+// is made anew. The linked home's file is as it was, and where there is none, a
+// link to one that is not there included, none is made and one made in the box
+// stays.
 //
-// Mutations, each red: link it; copy it at every launch; copy it once; leave the
-// record of the plugin; keep a copy whose file is gone; remove one made in the
-// box; read the linked home's through a shell variable alone.
+// Mutations, each red: link it; copy it at every launch; copy it once; keep a
+// copy whose file is gone; remove one made in the box; read the linked home's
+// through a shell variable alone.
 func TestARunsOwnHermesHomeKeepsACopyOfTheLinkedConfiguration(t *testing.T) {
 	t.Parallel()
 	for _, sh := range boxShellsAndTools(t) {
@@ -270,34 +265,30 @@ func TestARunsOwnHermesHomeKeepsACopyOfTheLinkedConfiguration(t *testing.T) {
 					t.Errorf("%s the linked home's reads %q, want it as it was, %q", when, got, before)
 				}
 			}
-			settles("with none there", "config , of , enabled no, begun no")
+			settles("with none there", "config , of , begun no")
 			putAt(t, own, "the box's")
-			putAt(t, paths.HermesEnabled(), "")
-			settles("one made in the box", "config the box's, of , enabled yes, begun no")
+			settles("one made in the box", "config the box's, of , begun no")
 			putAt(t, theirs, "a: 1\n\n")
-			settles("once the linked home has one", "config a: 1\n\n, of a: 1\n\n, enabled no, begun no")
+			settles("once the linked home has one", "config a: 1\n\n, of a: 1\n\n, begun no")
 			if fi, err := os.Lstat(own); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 {
 				t.Errorf("the run's config.yaml is %v (%v), want a file of the run's user alone", fi, err)
 			}
 			putAt(t, own, "a: 1\nset: here\n")
-			putAt(t, paths.HermesEnabled(), "")
-			settles("with something set in it", "config a: 1\nset: here\n, of a: 1\n\n, enabled yes, begun no")
+			settles("with something set in it", "config a: 1\nset: here\n, of a: 1\n\n, begun no")
 			putAt(t, theirs, "a: 1\n")
-			settles("once the linked home's changed", "config a: 1\n, of a: 1\n, enabled no, begun no")
-			putAt(t, paths.HermesEnabled(), "")
+			settles("once the linked home's changed", "config a: 1\n, of a: 1\n, begun no")
 			if err := os.Remove(theirs); err != nil {
 				t.Fatal(err)
 			}
 			link(t, person+"/gone/config.yaml", theirs)
-			settles("once the linked home's is gone", "config , of , enabled no, begun no")
+			settles("once the linked home's is gone", "config , of , begun no")
 		})
 	}
 }
 
 // A LAUNCH KILLED WHILE IT COPIES THE LINKED config.yaml HAS THE NEXT ONE COPY IT
 // ANEW, at whichever step it died, or remove what it copied where the linked file
-// is gone by then, and never leaves the plugin recorded as enabled in a copy it
-// is not enabled in, which would refuse every later run.
+// is gone by then.
 //
 // Mutations, each red: remove the record after the new copy stands; write what
 // was copied before the copy stands; take a copy without its record for a file
@@ -316,7 +307,6 @@ func TestALaunchKilledWhileItCopiesTheHermesConfigurationIsMadeUpFor(t *testing.
 				paths, person := linkedHermesHome(t, map[string]string{"config.yaml": "old"})
 				settled(t, sh.argv, paths)
 				putAt(t, paths.HermesRunHome()+"/config.yaml", "old, enabled")
-				putAt(t, paths.HermesEnabled(), "")
 				putAt(t, person+"/config.yaml", "new")
 				whole := hermesOwnHome(paths)
 				done := strings.TrimSuffix(step, " &&")
@@ -330,15 +320,12 @@ func TestALaunchKilledWhileItCopiesTheHermesConfigurationIsMadeUpFor(t *testing.
 				if _, _, err := settleWith(t, sh.argv, paths, killed); err == nil {
 					t.Fatalf("the launch killed after %s went on", step)
 				}
-				if at := ownConfig(paths); strings.HasPrefix(at, "config new,") && strings.Contains(at, "enabled yes") {
-					t.Errorf("killed after %s the launch left %q, a new copy whose plugin is recorded enabled", step, at)
-				}
-				want := "config new, of new, enabled no, begun no"
+				want := "config new, of new, begun no"
 				if gone {
 					if err := os.Remove(person + "/config.yaml"); err != nil {
 						t.Fatal(err)
 					}
-					want = "config , of , enabled no, begun no"
+					want = "config , of , begun no"
 				}
 				settled(t, sh.argv, paths)
 				if got := ownConfig(paths); got != want {
@@ -465,7 +452,7 @@ func TestAHermesFileLinkedOutOfTheBoxGivesTheRunAHomeOfItsOwn(t *testing.T) {
 				if home, _ := settled(t, sh.argv, paths); home != paths.HermesHome() {
 					t.Errorf("%s a link in the box: the run runs in %q, want %s", name, home, paths.HermesHome())
 				}
-				kept := []string{paths.HermesSessions(), paths.HermesSearchedHeld(), paths.HermesEnabled()}
+				kept := []string{paths.HermesSessions(), paths.HermesSearchedHeld()}
 				for _, record := range kept {
 					putAt(t, record, "of the box's home")
 				}
