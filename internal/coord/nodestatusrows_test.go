@@ -173,6 +173,8 @@ func TestEveryNodeStatusRowsWidestRecordFitsItsBound(t *testing.T) {
 		"a box's agent":       {len(read.Machine.Crewlet.Boxes[0].Agent), coord.MaxMachineBoxNameBytes},
 		"a box's turn":        {len(read.Machine.Crewlet.Boxes[0].TurnID), coord.MaxMachineBoxIDBytes},
 		"a backup directory":  {len(read.Backups.Dir), coord.MaxBackupDirBytes},
+		"a copy's bucket":     {len(read.Backups.Copies.Where), coord.MaxBackupWhereBytes},
+		"a copy's failure":    {len(read.Backups.Copies.Failure), coord.MaxBackupCopyFailureBytes},
 	} {
 		if got[0] != got[1] {
 			t.Errorf("premise: %s is stored as %d bytes, want its bound %d", what, got[0], got[1])
