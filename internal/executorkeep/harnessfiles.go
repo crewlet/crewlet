@@ -551,8 +551,9 @@ const (
 	// deleted since its box was given it, while the turn ran or, for a capture
 	// that waited, after: what was applied first stands, a delete too, and this
 	// change is named ([ChangedMeanwhile]). So is a file such a capture lost an
-	// entry of, and a store's second change while its first still waits, whose
-	// stored copy is neither's yet.
+	// entry of, one it removed whose index line another wrote after its filing,
+	// and a store's second change while its first still waits, whose stored copy
+	// is neither's yet.
 	LeftChangedMeanwhile LeftOutReason = "changed_meanwhile"
 
 	// LeftRemovalHeld is a file the turn removed, or one it took entries out

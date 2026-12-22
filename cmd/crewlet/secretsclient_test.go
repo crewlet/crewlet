@@ -549,7 +549,7 @@ func TestAListingCountsWhatNoCommandNames(t *testing.T) {
 	waitOut(&out, held, "k2")
 	if !strings.Contains(out.String(), "7 values in Ask Crewlet conversations") ||
 		!strings.Contains(out.String(), "6 executor sessions") ||
-		!strings.Contains(out.String(), "the harness memory of 3 runs waits") ||
+		!strings.Contains(out.String(), "the harness memory of 3 jobs waits") ||
 		!strings.Contains(out.String(), "1 outstanding invitations") {
 		t.Errorf("the rotation's wait-out said %q, want the conversations, the "+
 			"sessions and the invitation still under another key", out.String())

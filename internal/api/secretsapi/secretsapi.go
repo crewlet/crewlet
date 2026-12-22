@@ -469,7 +469,7 @@ func (s *Service) Routes(mux authz.Mux) error {
 // for the identity estate's sealed values, `assistant_values` for the Dashboard
 // Assistant's, `executor_values` for the seats' executor sessions,
 // `waiting_memory_values` for the harness memory that waits to be applied (a
-// run's once under each key sealing part of it), `access_values` for the
+// job's once under each key sealing part of it), `access_values` for the
 // recorded SSH commands.
 func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	// ONE PASS OF THE BUCKET for the names and the engine's count: each
@@ -543,7 +543,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// WaitingCount is how many runs' harness memory waits to be applied with
+// WaitingCount is how many jobs' harness memory waits to be applied with
 // something sealed under each keyring key.
 type WaitingCount struct {
 	Values secrets.KeyCounts `json:"values"`

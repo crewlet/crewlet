@@ -1092,10 +1092,11 @@ func waitOut(stdout io.Writer, held engineHeld, active string) {
 	}
 	if held.Waiting != nil {
 		if n := held.Waiting.Outside(active); n > 0 {
-			fmt.Fprintf(stdout, "the harness memory of %d runs waits to be applied "+
+			fmt.Fprintf(stdout, "the harness memory of %d jobs waits to be applied "+
 				"and is sealed under another key: keep that key on the ring until none "+
 				"waits (a node applies it within a quarter of an hour once one can); "+
-				"dropped sooner, that memory is lost\n", n)
+				"dropped sooner, that memory is lost after 29 days without the key, "+
+				"and what its seats learn meanwhile waits behind it\n", n)
 		}
 	}
 	if held.Identity == nil {

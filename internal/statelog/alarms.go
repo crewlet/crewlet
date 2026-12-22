@@ -1881,8 +1881,10 @@ var table = []rule{
 			"same `secrets.keys`, that key among them. An executor log that refuses writes has an alarm of " +
 			"its own. What waits is applied within a quarter of an hour once it can be. Until then what its " +
 			"seat learns next waits behind it: past the seat's or the company's bound a newer run's memory " +
-			"is refused, and at 29 days what waits is dropped, each named on its run. A record that cannot be read is removed by itself " +
-			"a day after it was taken, and until then no unused file is deleted from the object store. " +
+			"is refused and named on that run. What still waits after 29 days is dropped, and the seat's Memory " +
+			"page names its files, or only counts them where no node could open it. A record that cannot be " +
+			"read is removed by itself a day after it was taken, and until then no unused file is deleted from " +
+			"the object store. " +
 			"With no data node running nothing raises this alarm, since a data node's reading does.",
 	},
 	{
