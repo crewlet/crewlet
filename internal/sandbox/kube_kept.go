@@ -397,13 +397,24 @@ func (k *KubeBoxes) createClaim(ctx context.Context, claim *corev1.PersistentVol
 // never from a launch of that turn made under a newer lease ([homeTaker]).
 func (k *KubeBoxes) ownClaim(ctx context.Context, home *kubeHome, claim *corev1.PersistentVolumeClaim,
 	pod *corev1.Pod, taker homeTaker) error {
-	read := claimOwner(claim)
+	read, again := claimOwner(claim), false
+	was, _ := claimRecord(claim)
 	var updated *corev1.PersistentVolumeClaim
 	err := home.ask(ctx, func() (err error) {
 		updated, err = k.rewriteClaim(ctx, claim.Name, func(c *corev1.PersistentVolumeClaim) error {
-			if r, ok := claimRecord(c); taker.turn != "" &&
-				(!ok || r.TakenBy != taker.turn || !taker.mayOwn(c, read, pod.UID)) {
-				return errClaimMoved
+			if taker.turn != "" {
+				r, ok := claimRecord(c)
+				// GIVEN BACK MEANWHILE by an earlier launch of this turn, whose taker's
+				// name was this one's too: taken again, by this write.
+				if ok && r.waiting() && r.Turn == was.Turn {
+					r.TakenBy, again = taker.turn, true // STILL SO ONCE ITS LANDED WRITE IS READ AGAIN
+					if recordErr := setClaimRecord(c, r); recordErr != nil {
+						return recordErr
+					}
+				}
+				if !ok || r.TakenBy != taker.turn || !taker.mayOwn(c, read, pod.UID) {
+					return errClaimMoved
+				}
 			}
 			if taker.epoch > 0 {
 				metav1.SetMetaDataAnnotation(&c.ObjectMeta, kubeAnnotateEpoch, strconv.FormatInt(taker.epoch, 10))
@@ -424,6 +435,9 @@ func (k *KubeBoxes) ownClaim(ctx context.Context, home *kubeHome, claim *corev1.
 			"started", claim.Name))
 	case err != nil:
 		return kubeRefusal(ctx, "give the box's home claim to its pod", err)
+	}
+	if again {
+		(&kubeClaims{boxes: k}).noteLoss(ctx, was.Turn, executorkeep.BoxTaken, true)
 	}
 	*claim = *updated
 	return nil
@@ -488,7 +502,7 @@ func (k *KubeBoxes) endOthersOn(ctx context.Context, home *kubeHome, claim, mine
 			kubeLabelComponent + "=box," + kubeLabelFor + "=run"})
 		return err
 	}); err != nil {
-		return home.unmet(bounded, kubeRefusal(ctx, "list the pods on the kept home", err))
+		return kubeRefusal(ctx, "list the pods on the kept home", err)
 	}
 	var others []*corev1.Pod
 	for i := range pods.Items {
@@ -508,7 +522,7 @@ func (k *KubeBoxes) endOthersOn(ctx context.Context, home *kubeHome, claim, mine
 			"earlier_turn_id", p.Annotations[kubeAnnotateTurn], "detail", "one box works in a kept home at a time; "+
 				"the launch waits until the earlier one's pod is gone")
 		if err := home.ask(bounded, func() error { return k.Kill(bounded, p.Name) }); err != nil {
-			return home.unmet(bounded, err)
+			return err
 		}
 	}
 	for _, p := range others {
@@ -520,14 +534,15 @@ func (k *KubeBoxes) endOthersOn(ctx context.Context, home *kubeHome, claim, mine
 }
 
 // awaitGone watches pod until it is gone or ended, so nothing of it runs any
-// more, within ctx, the take's wait. An API server away is asked again: the
-// home is lost with the take.
+// more, within ctx, the take's wait. An API server away is asked again, and one
+// still away as the wait ends has not said that the pod did not end.
 func (k *KubeBoxes) awaitGone(ctx context.Context, pod *corev1.Pod) error {
 	away := 0
 	for {
 		read, done := context.WithTimeout(ctx, kubeCallBudget)
 		p, err := k.pods().Get(read, pod.Name, metav1.GetOptions{})
 		done()
+		unread := err != nil
 		if err == nil && p.UID == pod.UID && !podStopped(p) {
 			_, err = k.watchPod(ctx, p.Name, p.ResourceVersion, podStopped)
 			if err == nil || apierrors.IsResourceExpired(err) || apierrors.IsGone(err) {
@@ -540,6 +555,8 @@ func (k *KubeBoxes) awaitGone(ctx context.Context, pod *corev1.Pod) error {
 			return nil
 		case cancelledBy(ctx):
 			return ctx.Err()
+		case ctx.Err() != nil && unread:
+			return kubeRefusal(ctx, "read the kept home's last pod", err)
 		case ctx.Err() != nil:
 			return claimUnreachable{fmt.Errorf("sandbox: the kept home's last pod %s did not end within %s",
 				pod.Name, k.homeWaits.take)}
@@ -624,42 +641,40 @@ func (k *KubeBoxes) deleteClaimIf(ctx context.Context, name string,
 	return err
 }
 
-// unclaim undoes claim for a start that failed: a taken home its pod owns goes
-// back to no owner, for its take's caller to judge, one another launch's pod
-// owns by now stays that pod's; a new one is deleted. pod is the start's, "" for
-// none made, which owns nothing.
-func (k *KubeBoxes) unclaim(ctx context.Context, home *kubeHome, claim *corev1.PersistentVolumeClaim, pod types.UID) {
-	if claim == nil || home.taking() && pod == "" {
-		return
-	}
-	var err error
-	if home.taking() {
-		// ASKED AGAIN, or the pod's delete takes the home from a start again on it.
-		bounded, cancel := context.WithTimeout(ctx, kubeUndoWait)
-		defer cancel()
-		var updated *corev1.PersistentVolumeClaim
-		err = kubeAgain(bounded, func() (err error) {
-			updated, err = k.rewriteClaim(bounded, claim.Name, func(c *corev1.PersistentVolumeClaim) error {
-				if claimOwner(c) != pod {
-					return errClaimMoved
-				}
-				c.OwnerReferences = nil
-				return nil
-			})
-			return err
-		})
-		if err == nil {
-			// AS NOW WRITTEN, for a start again on it, with a wait of its own.
-			home.taken, home.ownBy = updated, time.Now().Add(k.homeWaits.take)
-		}
-	} else {
+// unclaim undoes claim for the start of box that failed: a taken home its pod
+// owns goes back to no owner, for its take's caller to give back
+// ([KubeHomes.GiveBack]), one another launch's pod owns by now stays that pod's;
+// a new one is deleted. pod is the start's, "" for none made, which owns
+// nothing. False is a taken home the pod may still own, which must not go yet:
+// the collector would delete the home with it.
+func (k *KubeBoxes) unclaim(ctx context.Context, home *kubeHome, claim *corev1.PersistentVolumeClaim, box string,
+	pod types.UID) bool {
+
+	switch {
+	case claim == nil || home.taking() && pod == "":
+		return true
+	case !home.taking():
 		// NAMED FOR THIS BOX AND NEVER KEPT, so nobody else holds it: a write
 		// since (the scheduler's selected-node) is read again, not judged.
-		err = k.deleteClaimIf(ctx, claim.Name, func(*corev1.PersistentVolumeClaim) bool { return true })
+		if err := k.deleteClaimIf(ctx, claim.Name,
+			func(*corev1.PersistentVolumeClaim) bool { return true }); err != nil {
+			log.WarnContext(ctx, "kubernetes_box_home_not_undone", "claim", claim.Name, "sandbox_id", box,
+				"error", err.Error())
+		}
+		return true
 	}
-	if err != nil && !apierrors.IsNotFound(err) && !errors.Is(err, errClaimMoved) {
-		log.WarnContext(ctx, "kubernetes_box_home_not_undone", "claim", claim.Name, "error", err.Error())
+	updated, err := k.disown(ctx, claim.Name, box)
+	switch {
+	case err == nil:
+		// AS NOW WRITTEN, for a start again on it, with a wait of its own.
+		home.taken, home.ownBy = updated, time.Now().Add(k.homeWaits.take)
+	case !apierrors.IsNotFound(err) && !errors.Is(err, errClaimMoved):
+		log.WarnContext(ctx, "kubernetes_box_home_not_undone", "claim", claim.Name, "sandbox_id", box,
+			"error", err.Error(), "detail", "the pod stays, since the home would go with it; whatever ends the "+
+				"pod later ends the home")
+		return false
 	}
+	return true
 }
 
 // evictOldest deletes the fleet's waiting home kept longest ago, as read, and
@@ -973,7 +988,7 @@ func (h *KubeHomes) TakeBox(ctx context.Context, kept KeptBox, spec Spec) (Sandb
 	case apierrors.IsNotFound(err) || err == nil && home.taken.DeletionTimestamp != nil:
 		return nil, "", claimUnreachable{fmt.Errorf("sandbox: kept home %s's claim is gone", kept.Box)}
 	case err != nil:
-		return nil, "", home.unmet(asking, kubeRefusal(asking, "read the kept home's claim", err))
+		return nil, "", kubeRefusal(asking, "read the kept home's claim", err)
 	}
 	box, err := h.create(ctx, spec, home)
 	if err != nil {
@@ -1051,6 +1066,22 @@ func claimRecord(c *corev1.PersistentVolumeClaim) (KeptBox, bool) {
 	return r, true
 }
 
+// setClaimRecord writes r as c's record, and c's state by it. A waiting home
+// names no lease: its next turn's take names its own.
+func setClaimRecord(c *corev1.PersistentVolumeClaim, r KeptBox) error {
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	c.Labels[kubeLabelKept] = kubeKeptTaken
+	if r.TakenBy == "" {
+		c.Labels[kubeLabelKept] = kubeKeptWaiting
+		delete(c.Annotations, kubeAnnotateEpoch)
+	}
+	metav1.SetMetaDataAnnotation(&c.ObjectMeta, kubeAnnotateRecord, string(raw))
+	return nil
+}
+
 // claimOf is the fleet's claim of box, as read now.
 func (s *kubeClaims) claimOf(ctx context.Context, box string) (*corev1.PersistentVolumeClaim, error) {
 	bounded, cancel := context.WithTimeout(ctx, kubeCallBudget)
@@ -1095,22 +1126,11 @@ func (s *kubeClaims) Keep(ctx context.Context, box KeptBox) error {
 		s.noteLoss(ctx, r.Turn, executorkeep.BoxTaken, true)
 	}
 	box.KeptAt = at
-	raw, err := json.Marshal(box)
-	if err != nil {
-		return err
-	}
 	_, err = s.boxes.rewriteClaim(ctx, claim.Name, func(c *corev1.PersistentVolumeClaim) error {
 		if c.Labels[kubeLabelKeptBox] != box.Box {
 			return errClaimMoved
 		}
-		c.Labels[kubeLabelKept] = kubeKeptWaiting
-		if box.TakenBy != "" {
-			c.Labels[kubeLabelKept] = kubeKeptTaken
-		} else {
-			delete(c.Annotations, kubeAnnotateEpoch) // ITS NEXT TURN'S TAKE names its own
-		}
-		metav1.SetMetaDataAnnotation(&c.ObjectMeta, kubeAnnotateRecord, string(raw))
-		return nil
+		return setClaimRecord(c, box)
 	})
 	if err != nil {
 		return fmt.Errorf("sandbox: writing kept box %s's record on its claim: %w", box.Box, err)
@@ -1149,13 +1169,7 @@ func (s *kubeClaims) Take(ctx context.Context, box, turn, by string) (executorke
 				return errClaimMoved
 			}
 			r.TakenBy = by
-			raw, marshalErr := json.Marshal(r)
-			if marshalErr != nil {
-				return marshalErr
-			}
-			c.Labels[kubeLabelKept] = kubeKeptTaken
-			metav1.SetMetaDataAnnotation(&c.ObjectMeta, kubeAnnotateRecord, string(raw))
-			return nil
+			return setClaimRecord(c, r)
 		})
 		return writeErr
 	})

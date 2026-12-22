@@ -278,11 +278,11 @@ func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size K
 	made, err := k.createPod(asking, home, k.pod(name, spec, seat, size, claim))
 	if err != nil {
 		cleanup := context.WithoutCancel(ctx)
-		k.unclaim(cleanup, home, claim, "")
+		k.unclaim(cleanup, home, claim, name, "")
 		if kubeAway(err) {
 			k.remove(cleanup, name, "") // ITS ANSWER LOST, it may have landed
 		}
-		return nil, home.unmet(asking, k.createRefusal(asking, err))
+		return nil, k.createRefusal(asking, err)
 	}
 	defer func() {
 		if err != nil {
@@ -292,8 +292,9 @@ func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size K
 			}
 			// UNCLAIMED FIRST: a kept home taken goes back to no owner before its
 			// pod goes, or the collector would delete it with the pod.
-			k.unclaim(cleanup, home, claim, made.UID)
-			k.remove(cleanup, name, made.UID)
+			if k.unclaim(cleanup, home, claim, name, made.UID) {
+				k.remove(cleanup, name, made.UID)
+			}
 		}
 	}()
 	if claim != nil {
@@ -302,7 +303,7 @@ func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size K
 			taker = homeTaker{turn: spec.TurnID, epoch: spec.SeatEpoch}
 		}
 		if err = k.ownClaim(asking, home, claim, made, taker); err != nil {
-			return nil, home.unmet(asking, err)
+			return nil, err
 		}
 		if home.taking() {
 			if err = k.endOthersOn(ctx, home, claim.Name, made.Name, taker); err != nil {
@@ -322,7 +323,7 @@ func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size K
 		Data: map[string][]byte{kubeEnvKey: []byte(kubeExports(name, spec.Env))},
 	})
 	if err != nil {
-		return nil, home.unmet(bounded, kubeRefusal(ctx, "store the box's Secret", err))
+		return nil, kubeRefusal(ctx, "store the box's Secret", err)
 	}
 	ready, err := k.awaitReady(ctx, made, home, claim)
 	if err != nil {
@@ -599,10 +600,7 @@ func (k *KubeBoxes) awaitReady(ctx context.Context, pod *corev1.Pod, home *kubeH
 		case bounded.Err() != nil:
 			late := Because(WhyProviderUnavailable, fmt.Errorf("sandbox: the box's pod was not ready within %s (%s)",
 				budget, podWaitSaid(last)))
-			switch {
-			case away > 0 && home.taking():
-				return nil, claimUnreachable{late}
-			case podUnscheduled(last):
+			if podUnscheduled(last) {
 				return nil, notGranted{late}
 			}
 			return nil, late

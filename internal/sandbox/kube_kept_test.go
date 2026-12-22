@@ -547,12 +547,12 @@ func onceWatchedAgain(f *kubeFixture, do func(pod string)) {
 		})
 }
 
-// AN API SERVER AWAY PAST THE TAKE'S WAIT LEAVES THE HOME UNREACHABLE, a refusal
-// of what the engine may do or a launch stopped meanwhile ends the take at its
-// first call, and none of them leaves a pod.
+// AN API SERVER AWAY PAST THE TAKE'S WAIT ENDS THE TAKE AND SAYS NOTHING OF THE
+// HOME, which it never called unreachable; a refusal of what the engine may do or
+// a launch stopped meanwhile ends it at its first call, and none leaves a pod.
 //
-// Mutation: go on past the wait, make a refused call again, or wait out a
-// stopped launch, and a case goes red.
+// Mutation: go on past the wait, call the home unreachable there, make a refused
+// call again, or wait out a stopped launch, and a case goes red.
 func TestATakeAsksAnAPIServerAgainOnlyWhileItMayAnswer(t *testing.T) {
 	t.Parallel()
 	// MORE CALLS THAN THE WAIT HOLDS, four in 3 s as [kubeBackOff] spaces them, and
@@ -580,10 +580,8 @@ func TestATakeAsksAnAPIServerAgainOnlyWhileItMayAnswer(t *testing.T) {
 				t.Fatalf("the take asked for the call %d times and then went on (%v), want it ended with its wait of %s",
 					away, err, wait)
 			}
-			var lost interface{ Loss() executorkeep.BoxLoss }
-			if !errors.Is(err, sandbox.ErrBoxGone) || !errors.As(err, &lost) ||
-				lost.Loss() != executorkeep.BoxClaimUnreachable {
-				t.Fatalf("the take of an API server that stays away = %v; want the home unreachable", err)
+			if why, _ := sandbox.WhyOf(err); why != sandbox.WhyProviderUnavailable || errors.Is(err, sandbox.ErrBoxGone) {
+				t.Fatalf("the take of an API server that stays away = %v (%q); want the provider unavailable", err, why)
 			}
 			if n := away - f.cluster.Failing(); n < 2 {
 				t.Errorf("the call was made %d times, want it asked again within the wait", n)

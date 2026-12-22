@@ -250,9 +250,12 @@ type boxLoser interface {
 // setup key is compared under; zero for a company no activation named.
 // TakeRecords is KeptRecords for a launch that takes a box: List and Take ask
 // again while the cell's API does not answer, within the take's own bound.
+// GiveBack has a box that a turn took wait again, its taker's box ended
+// ([KubeHomes.GiveBack]).
 type selfRecording interface {
 	KeptRecords() KeptBoxes
 	TakeRecords() KeptBoxes
+	GiveBack(ctx context.Context, kept KeptBox, box string) error
 	KeptLoss(ctx context.Context, turn string) (executorkeep.BoxLoss, error)
 	Activated() time.Time
 }
@@ -1068,11 +1071,11 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{err: heldErr}
 	}
 	lost, err := store.Take(ctx, r.Box, r.Turn, req.Turn.TurnID)
+	taken := r
+	taken.TakenBy = req.Turn.TurnID
 	switch {
 	case own != nil && unasked(ctx, err):
-		log.WarnContext(ctx, "sandbox_kept_untaken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
-			"error", err.Error(), "detail", "the launch ends, and a later one takes the home")
-		return keptTake{err: fmt.Errorf("sandbox: taking the home the conversation's last turn left: %w", err)}
+		return giveBack(ctx, own, taken, "", err) // ITS WRITE MAY HAVE LANDED
 	case err != nil:
 		log.WarnContext(ctx, "sandbox_kept_untaken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 			"error", err.Error())
@@ -1080,7 +1083,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	case lost != "":
 		return keptTake{reason: lost}
 	}
-	r.TakenBy = req.Turn.TurnID // AS NOW RECORDED, which a drop below forgets
+	r = taken // AS NOW RECORDED, which a drop below forgets
 	if r.MemoryLaunch == "" && revertsSetup(m, req.Spec.Harness) {
 		// NO RECORD TO BRING ITS MEMORY BACK BY, for good. Refused before
 		// TakeBox, which would make a kubernetes home's new pod for nothing, and
@@ -1104,10 +1107,16 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		c.dropKept(ctx, m, r, loss)
 		return keptTake{reason: loss}
 	}
+	if own != nil && err != nil {
+		return giveBack(ctx, own, taken, "", err)
+	}
 	var runner Runner
 	var reverted SetupReverted
 	if err == nil {
 		runner, reverted, err = readyTaken(ctx, m, req, box, r.MemoryLaunch, slices.Concat(steps, rest[prefix:]))
+	}
+	if own != nil && unasked(ctx, err) {
+		return giveBack(ctx, own, taken, box.ID(), err)
 	}
 	if err != nil && box != nil {
 		r.Box = box.ID() // THE BOX TAKEN, a new pod where the cell moved the home
@@ -1129,6 +1138,21 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	_, homeOnly := keeper.(homeKeeper)
 	return keptTake{box: box, runner: runner, outcome: outcome, since: r.BoxSince, reverted: reverted,
 		homeOnly: homeOnly}
+}
+
+// giveBack ends a launch whose take of taken, a box its cell records itself,
+// failed for err, which says nothing of the box: the box is given back for a
+// later turn's launch, never deleted, and the taker's own box, "" for none, is
+// ended. A new box would need what failed here too.
+func giveBack(ctx context.Context, own selfRecording, taken KeptBox, box string, err error) keptTake {
+	log.WarnContext(ctx, "sandbox_kept_take_failed", "turn_id", taken.TakenBy, "sandbox_id", taken.Box,
+		"error", err.Error(), "detail", "the launch ends, and the kept box waits for a later one")
+	if backErr := own.GiveBack(ctx, taken, box); backErr != nil {
+		log.ErrorContext(ctx, "sandbox_kept_not_given_back", "turn_id", taken.TakenBy, "sandbox_id", taken.Box,
+			"kept_turn", taken.Turn, "error", backErr.Error(), "detail", "the kept box stays the turn's that took "+
+				"it: only that turn, launched again, continues in it, until the cell's sweep deletes it")
+	}
+	return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left: %w", err)}
 }
 
 // unasked reports whether err, of a step of a take, is no answer: its cell did
