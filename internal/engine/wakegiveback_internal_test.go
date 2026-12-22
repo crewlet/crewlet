@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
+	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -356,18 +357,19 @@ func TestARunIsToldOfTheRunThatReadItsMessageBefore(t *testing.T) {
 	}
 	r.runs.claimingIn(r.ledger)
 	r.readWakes(t, 1)
+	var filed []steer.Wake
 	for _, n := range mustRow(t, r.store, "run-1").Steer.Notes {
-		for _, w := range r.runs.openWakes("run-1", n) {
-			said := prompts.WakeMessage(w, provenance.NewBoundary(), "chat:C1")
-			for _, want := range []string{"run-0", "pm stopped it.", "may already have acted"} {
-				if !strings.Contains(said, want) {
-					t.Errorf("the run is told %q, want it to say %q", said, want)
-				}
-			}
-			return
+		filed = append(filed, r.runs.openWakes("run-1", n)...)
+	}
+	if len(filed) != 1 {
+		t.Fatalf("once the ledger answered the run holds %d messages, want 1", len(filed))
+	}
+	said := prompts.WakeMessage(filed[0], provenance.NewBoundary(), "chat:C1")
+	for _, want := range []string{"run-0", "pm stopped it.", "may already have acted"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("the run is told %q, want it to say %q", said, want)
 		}
 	}
-	t.Fatal("the message was not filed once the ledger answered")
 }
 
 // AN ENDING AFTER THE DROP'S MARK EXPIRED STILL FINDS THE COPY. The ledger keeps a
