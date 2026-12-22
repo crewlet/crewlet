@@ -95,7 +95,7 @@ func TestATurnsMemoryLandsWithItsStoreOrNotAtAll(t *testing.T) {
 			want: moved, why: executorkeep.LeftChangedMeanwhile, named: 3},
 		"a person deleted it and its files": {
 			meanwhile: func(t *testing.T, w *executordomain.Writer, _ *executordomain.SessionStore) {
-				if _, err := w.RemoveHarnessFile(t.Context(), personDelete(store, ""), "ana", "claude-code", store, "of"); err != nil {
+				if _, err := w.RemoveHarnessFile(t.Context(), personDelete(store, ""), "ana", "claude-code", store, []string{"of"}); err != nil {
 					t.Fatal(err)
 				}
 			},
