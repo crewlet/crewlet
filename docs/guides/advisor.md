@@ -312,6 +312,7 @@ Or with `crewlet doctor`, which reads every open finding and prints the classes,
 
 - `GET /advisor/findings`: a page of findings, the open ones by default, the most costly first, with the open ones counted by severity and the latest run.
 - `GET /advisor/findings/{id}`: one finding with its history.
+- `GET /advisor/findings/{id}/steps`: the steps a `step.repeated` finding rests on.
 - `GET /advisor/runs/latest`: the latest run.
 - `GET /advisor/reports` and `GET /advisor/reports/{week}`: the [weekly reports](#the-weekly-report).
 - `POST /advisor/runs`: runs everything now.

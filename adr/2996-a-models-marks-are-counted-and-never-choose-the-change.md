@@ -6,6 +6,7 @@
   - `internal/advisor.TestAStepThatKeepsGoingWrongIsOneFindingWithItsSeats`
   - `internal/advisor.TestAMarkIsNeverAChangeToSend`
   - `internal/api/queries.TestTheAdvisorCountsMarksOffTheReviewsListing`
+  - `internal/api/queries.TestTheStepsAFindingRestsOnAreReadOffItsTurns`
 - **Measured:** 202 failed calls in 220 sessions were 95 problems. 74 of them were met in one session, 8 in two and 13 in three or more.
 - **Tag-status:** unreleased
 

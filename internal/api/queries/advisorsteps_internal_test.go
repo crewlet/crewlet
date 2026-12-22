@@ -2,14 +2,19 @@ package queries
 
 import (
 	"encoding/json"
+	"errors"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/advisor"
+	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/runstep"
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
 // missingGH and denied are steps of two problems, as a review marks one.
@@ -35,8 +40,8 @@ func phaseRecord(t *testing.T, id, agent, role, turn string, at time.Time, marks
 		AgentID: agent, Tags: store.ExtractTags(payload), Payload: payload}
 }
 
-// THE ADVISOR COUNTS A WEEK OF MARKS OFF THE REVIEWS' LISTING, one a problem and
-// cause of each review, by the marks' own index and never a payload: a seat off
+// THE ADVISOR COUNTS A WEEK OF MARKS OFF THE REVIEWS' LISTING, one a problem of
+// each review, by the marks' own index and never a payload: a seat off
 // the chart and a record naming no turn are left out, and a week not every node
 // answered for is unread, never read in part.
 //
@@ -72,5 +77,84 @@ func TestTheAdvisorCountsMarksOffTheReviewsListing(t *testing.T) {
 	s.Events = events
 	if got, err := s.markedSteps(t.Context(), now); err == nil {
 		t.Errorf("a week a node did not answer for reads as %+v", got)
+	}
+}
+
+// stepFinding is a finding of class resting on turns, about gh's absence, as
+// the advisor log keeps it.
+func stepFinding(t *testing.T, class advisor.Class, turns ...string) advisordomain.FindingRow {
+	t.Helper()
+	f := advisor.Finding{Class: class, Severity: advisor.SeverityCosts, Actor: advisor.ActorOwner,
+		Source: advisor.SourceEvidence, Area: advisor.AreaSetup, Subject: advisor.Subject{Kind: advisor.SubjectCompany},
+		Focus: missingGH("", "").Problem, Fix: advisor.Fix{Kind: advisor.FixAskCrewlet, Options: []advisor.Option{}}}
+	for _, turn := range turns {
+		f.Records = append(f.Records, advisor.Record{Kind: advisor.RecordTurn, ID: turn})
+	}
+	body, err := json.Marshal(advisor.Observe(f, advisor.Span{}, "r1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return advisordomain.FindingRow{ID: "f-1", Key: advisor.Key(f), Class: string(class),
+		State: advisordomain.StateOpen, Revision: 1, Body: body}
+}
+
+// THE STEPS A FINDING RESTS ON ARE READ OFF ITS TURNS' OWN RECORDS: one a turn,
+// as the mark that was counted has it, the first of the finding's problem in the
+// newest review of it that marked one; newest first, each with whose turn it
+// was. A seat the company no longer has keeps the name its record gives, a turn
+// no longer in the log has none and is still counted, and a finding of another
+// class rests on none.
+//
+// Mutations, each red: take a turn's oldest mark, or its review's last; take a
+// mark of another problem; drop the sort; answer the steps of any class; name a
+// seat that left by the chart alone; answer an unknown finding with an empty
+// list; count the turns that have a step.
+func TestTheStepsAFindingRestsOnAreReadOffItsTurns(t *testing.T) {
+	t.Parallel()
+	s, ceo := acmeSources(t)
+	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
+	t.Cleanup(func() { _ = db.Close() })
+	at := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+	for _, rec := range []store.EventRecord{
+		phaseRecord(t, "a1", ceo, "CEO", "t-a", at, missingGH(runstep.CauseAgent, "It never looked for gh.")),
+		phaseRecord(t, "a2", ceo, "CEO", "t-a", at.Add(time.Minute), denied(runstep.CauseSetup),
+			missingGH(runstep.CauseSetup, "The box has no gh."), missingGH(runstep.CauseAgent, "It asked for gh again.")),
+		phaseRecord(t, "a3", ceo, "CEO", "t-a", at.Add(2*time.Minute), denied(runstep.CauseSetup)),
+		phaseRecord(t, "b1", "a-gone", "QA", "t-b", at.Add(3*time.Minute), missingGH(runstep.CauseSetup, "")),
+	} {
+		if err := db.Events().Append(t.Context(), rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Events = eventfan.Solo("node-a", db.Events(), s.FleetTime)
+	s.Advisor = historyLog{row: stepFinding(t, advisor.ClassStepRepeated, "t-a", "t-b", "t-aged-out")}
+	got, err := s.advisorFindingSteps(t.Context(), FromMap(map[string]any{"id": "f-1"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []AdvisorStep{
+		{At: at.Add(3 * time.Minute), TurnID: "t-b", Name: "QA", Mark: missingGH(runstep.CauseSetup, "")},
+		{At: at.Add(time.Minute), TurnID: "t-a", Seat: "ceo", Name: "CEO", Mark: missingGH(runstep.CauseSetup, "The box has no gh.")}}
+	steps := got.(AdvisorSteps)
+	if !slices.Equal(steps.Steps, want) || steps.Turns != 3 {
+		t.Errorf("the finding's steps are %+v of %d turns\nwant %+v of 3", steps.Steps, steps.Turns, want)
+	}
+	if !steps.Coverage.Complete || len(steps.Coverage.Nodes) != 1 {
+		t.Errorf("read over %+v, want this node, whole", steps.Coverage)
+	}
+
+	s.Advisor = historyLog{row: stepFinding(t, advisor.ClassRoundCap, "t-a")}
+	got, err = s.advisorFindingSteps(t.Context(), FromMap(map[string]any{"id": "f-1"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other := got.(AdvisorSteps); other.Steps == nil || len(other.Steps) != 0 || other.Turns != 0 || !other.Coverage.Complete {
+		t.Errorf("a finding of another class rests on %+v, want no step", other)
+	}
+
+	s.Advisor = noticeLog{}
+	var absent *NotFound
+	if _, err := s.advisorFindingSteps(t.Context(), FromMap(map[string]any{"id": "f-2"})); !errors.As(err, &absent) {
+		t.Errorf("a finding nobody has answers %v, want it named as absent", err)
 	}
 }
