@@ -71,12 +71,13 @@ type HarnessTurn struct {
 	// none, and like Beside no record carries it.
 	Unless string
 
-	// Late is that the capture waited to be applied, its turn over: an entry
-	// another turn or a person changed or deleted since its box was given it
-	// stands so, its file named ([executorkeep.MergeStanding]), and a capture of
-	// a job that started before the seat was last removed is refused
-	// [ErrSeatRemoved]. Like Beside, no record carries it.
-	Late bool
+	// TakenAt is when a capture that waited was taken, zero for one applied as it
+	// is taken. Late, it lands as if it had landed then: an entry another turn
+	// or a person changed or deleted after it stands as stored and its file is
+	// named, and one changed before it, or by a capture taken before it, is
+	// judged in order ([executorkeep.MergeStanding]). A late turn whose job
+	// started before its seat was last removed is refused ([ErrSeatRemoved]).
+	TakenAt time.Time
 }
 
 // HarnessResult is what a write of a seat's harness files answers: the
@@ -156,7 +157,7 @@ func (w *Writer) ApplyHarnessTurn(ctx context.Context, c Call, t HarnessTurn) (H
 	}
 	turn := t.Provenance
 	res, err := w.writeHarness(ctx, c, t.Handle, t.Harness, harnessWrite{op: OpHarnessApply, turn: &turn,
-		unless: t.Unless, late: t.Late, plan: func(p *harnessPlanner) error { return p.applyTurn(t) },
+		unless: t.Unless, takenAt: t.TakenAt, plan: func(p *harnessPlanner) error { return p.applyTurn(t) },
 		sealed: capturedObjects(t)})
 	switch {
 	case errors.Is(err, errHarnessYields):
@@ -384,15 +385,15 @@ func (w *Writer) RemoveHarnessEntry(ctx context.Context, c Call,
 
 // harnessWrite is one write of a set: what it does and how it plans that from a
 // snapshot, and of an apply its turn, the operation it yields to
-// ([HarnessTurn.Unless]), whether it waited ([HarnessTurn.Late]) and the objects
-// its capture uploaded, by [uploadKey].
+// ([HarnessTurn.Unless]), when a late one was taken ([HarnessTurn.TakenAt]) and
+// the objects its capture uploaded, by [uploadKey].
 type harnessWrite struct {
-	op     OpKind
-	plan   func(*harnessPlanner) error
-	turn   *executorkeep.TurnProvenance
-	unless string
-	late   bool
-	sealed map[string]executorkeep.SealedObject
+	op      OpKind
+	plan    func(*harnessPlanner) error
+	turn    *executorkeep.TurnProvenance
+	unless  string
+	takenAt time.Time
+	sealed  map[string]executorkeep.SealedObject
 }
 
 // writeHarness is every harness write: plan from a snapshot, keep what the
@@ -430,7 +431,7 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 		if err != nil {
 			return HarnessResult{}, err
 		}
-		if write.late && !jobSince(snap.removedAt, c.OpID, unless) {
+		if !write.takenAt.IsZero() && !jobSince(snap.removedAt, c.OpID, unless) {
 			return HarnessResult{}, fmt.Errorf("%w: %s's %s files, removed at %s", ErrSeatRemoved, handle, harness,
 				snap.removedAt.Format(time.RFC3339))
 		}
@@ -442,7 +443,7 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 			turn = &said
 		}
 		planner, record, err := w.planHarness(ctx, c, harnessPlanner{ctx: ctx, objects: objects, formats: w.formats,
-			snap: snap, turn: turn, op: op, late: write.late}, write.plan, uploaded)
+			snap: snap, turn: turn, op: op, takenAt: write.takenAt}, write.plan, uploaded)
 		if err != nil {
 			return w.landedUnplanned(ctx, c, op, subject, scope, unless, err)
 		}
@@ -654,25 +655,45 @@ type harnessSnap struct {
 	removedAt time.Time
 }
 
-// harnessBasis is what a plan is a function of: every file's version and the
-// seat's removal. Equal bases are equal sets, so one plan stands for both.
+// harnessBasis is what a plan is a function of: every file's version, the seat's
+// removal, and what each was last changed as of. Equal bases are equal sets, so
+// one plan stands for both.
 type harnessBasis struct {
 	removal  int64
 	versions []harnessFileVersion
+
+	// turns is the instant each turn the entries name is as of, and lost that of
+	// the files the set lost, 0 for none ([harnessPlanner.since]).
+	turns map[string]int64
+	lost  int64
 
 	// outside and web are what the set's row of the writing turn says it read.
 	outside, web bool
 }
 
-// harnessFileVersion is one file's path and the position that last wrote it.
+// harnessFileVersion is one file's path, the position that last wrote it, and the
+// instant it was last changed as of: a late record's take, or the record's own.
 type harnessFileVersion struct {
 	path    string
 	version int64
+	asOf    int64
+}
+
+// readHarnessVersion is the version of one file, and whether the set holds it.
+func readHarnessVersion(ctx context.Context, tx *sql.Tx, handle, harness, path string) (harnessFileVersion, bool,
+	error) {
+
+	var v harnessFileVersion
+	err := tx.QueryRowContext(ctx, harnessFileVersionStatement, handle, harness, path).Scan(&v.path, &v.version, &v.asOf)
+	if errors.Is(err, sql.ErrNoRows) {
+		return harnessFileVersion{}, false, nil
+	}
+	return v, err == nil, err
 }
 
 func (b harnessBasis) equal(o harnessBasis) bool {
-	return b.removal == o.removal && b.outside == o.outside && b.web == o.web &&
-		slices.Equal(b.versions, o.versions)
+	return b.removal == o.removal && b.outside == o.outside && b.web == o.web && b.lost == o.lost &&
+		slices.Equal(b.versions, o.versions) && maps.Equal(b.turns, o.turns)
 }
 
 // harnessSnapshot reads a set and its basis for turn's write ("" for none's) in
@@ -731,13 +752,42 @@ func readHarnessBasis(ctx context.Context, tx *sql.Tx, handle, harness, turn str
 	}
 	for rows.Next() {
 		var v harnessFileVersion
-		if err = rows.Scan(&v.path, &v.version); err != nil {
+		if err = rows.Scan(&v.path, &v.version, &v.asOf); err != nil {
 			_ = rows.Close()
 			return harnessBasis{}, err
 		}
 		b.versions = append(b.versions, v)
 	}
-	return b, errors.Join(rows.Err(), rows.Close())
+	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		return harnessBasis{}, err
+	}
+	if b.turns, err = readHarnessTurnsAsOf(ctx, tx, handle, harness); err != nil {
+		return harnessBasis{}, err
+	}
+	err = tx.QueryRowContext(ctx, harnessRemovalStatement, handle, harness).Scan(&b.lost)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return harnessBasis{}, err
+	}
+	return b, nil
+}
+
+// readHarnessTurnsAsOf is the instant each of a set's turns is as of, by turn.
+func readHarnessTurnsAsOf(ctx context.Context, tx *sql.Tx, handle, harness string) (map[string]int64, error) {
+	rows, err := tx.QueryContext(ctx, harnessTurnsAsOfStatement, handle, harness)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]int64{}
+	for rows.Next() {
+		var turn string
+		var at int64
+		if err = rows.Scan(&turn, &at); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		out[turn] = at
+	}
+	return out, errors.Join(rows.Err(), rows.Close())
 }
 
 // harnessRecorded reports whether the set holds every file record wrote, at
@@ -760,15 +810,13 @@ func (w *Writer) harnessRecorded(ctx context.Context, record HarnessFiles) (bool
 			}
 		}
 		for _, path := range record.Remove {
-			var version int64
-			err := tx.QueryRowContext(ctx, harnessFileVersionStatement, record.Handle, record.Harness, path).
-				Scan(&version)
-			if err == nil {
+			_, held, err := readHarnessVersion(ctx, tx, record.Handle, record.Harness, path)
+			if err != nil {
+				return err
+			}
+			if held {
 				recorded = false
 				return nil
-			}
-			if !errors.Is(err, sql.ErrNoRows) {
-				return err
 			}
 		}
 		return nil
@@ -788,7 +836,8 @@ func (w *Writer) packHarness(ctx context.Context, c Call, objects HarnessObjects
 	uploaded map[string]executorkeep.SealedObject) (record HarnessFiles, crowded string, err error) {
 
 	record = HarnessFiles{V: baseRecordVersion, Handle: p.snap.set.Handle, Harness: p.snap.set.Harness,
-		Turn: p.turn, Remove: p.removes, LeftOut: p.leftOut, SeenRemoval: p.snap.basis.removal}
+		Turn: p.turn, Remove: p.removes, LeftOut: p.leftOut, AsOf: p.takenAt,
+		SeenRemoval: p.snap.basis.removal}
 	putObject := func(i int) error {
 		put := &record.Put[i]
 		key := uploadKey(put.Path, put.Digest)
@@ -902,7 +951,7 @@ type harnessPlanner struct {
 	snap    harnessSnap
 	turn    *executorkeep.TurnProvenance
 	op      OpKind
-	late    bool // the capture waited ([HarnessTurn.Late])
+	takenAt time.Time // a late capture's ([HarnessTurn.TakenAt])
 
 	// contents is each stored file's content read so far, by path.
 	contents map[string]string
@@ -1347,7 +1396,7 @@ func (p *harnessPlanner) merge(f executorkeep.FileChange, stored, captured *stri
 
 	format, base, held := f.Format, f.Base, false
 	m, err := executorkeep.MergeStanding(p.format(format), stored, base, captured,
-		p.stands(f.Path, p.format(format), &held), p.late)
+		p.stands(f.Path, p.format(format), &held), p.since(f.Path))
 	if held && !p.noRoom[f.Path] {
 		p.leave(f.Path, executorkeep.LeftRemovalHeld)
 	}
@@ -1364,6 +1413,70 @@ func (p *harnessPlanner) merge(f executorkeep.FileChange, stored, captured *stri
 		p.overtaken(f, m)
 	}
 	return m, format, err
+}
+
+// since is [executorkeep.Since] for the file at path, nil where the turn is
+// judged in order there: it is not late, or nobody changed the file after its
+// take. An entry is as of the turn that wrote it, and as of the file where it
+// names none or is gone, which a row does not say of an entry.
+func (p *harnessPlanner) since(path string) executorkeep.Since {
+	if p.takenAt.IsZero() {
+		return nil
+	}
+	taken, at := store.EncodeTime(p.takenAt), p.snap.basis.lost
+	f := p.stored(path)
+	if f != nil {
+		i := slices.IndexFunc(p.snap.basis.versions, func(v harnessFileVersion) bool { return v.path == path })
+		at = p.snap.basis.versions[i].asOf
+	}
+	if at < taken {
+		return nil
+	}
+	turns := map[string]string{}
+	if f != nil {
+		for _, e := range f.Entries {
+			turns[e.Key] = e.Turn
+		}
+	}
+	return func(key string) bool {
+		wrote, known := p.snap.basis.turns[turns[key]]
+		return !known || wrote >= taken
+	}
+}
+
+// linedSince is every file an index's line names that was written after a late
+// turn's take, none for one in order. The turn never saw the line, so a file it
+// removed that one names stands with it: a newer run keeps it. A line that says
+// what the index the turn was given did is not newer, where the turn changed
+// that index and so says what it was given.
+func (p *harnessPlanner) linedSince(t HarnessTurn) (map[string]bool, error) {
+	out := map[string]bool{}
+	for i := range p.snap.set.Files {
+		f := &p.snap.set.Files[i]
+		index, ok := p.format(f.Format).(executorkeep.Index)
+		since := p.since(f.Path)
+		if !ok || since == nil {
+			continue
+		}
+		content, err := p.content(f)
+		if err != nil {
+			return nil, err
+		}
+		entries, err := index.Split(*content)
+		if err != nil {
+			continue // it keys no line, so nothing says which are newer
+		}
+		var given *executorkeep.FileBase
+		if at := slices.IndexFunc(t.Files, func(c executorkeep.FileChange) bool { return c.Path == f.Path }); at >= 0 {
+			given = t.Files[at].Base
+		}
+		for _, e := range entries {
+			if target, names := index.Refers(f.Path, e); names && since(e.Key) && !given.Says(index, e) {
+				out[target] = true
+			}
+		}
+	}
+	return out, nil
 }
 
 // overtaken names f, a file merged by entry of which m keeps part of the turn's
@@ -1401,6 +1514,10 @@ func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 	}
 	files := slices.Clone(t.Files)
 	slices.SortFunc(files, func(a, b executorkeep.FileChange) int { return strings.Compare(a.Path, b.Path) })
+	lined, linedErr := p.linedSince(t)
+	if linedErr != nil {
+		return linedErr
+	}
 	seen := map[string]bool{}
 	for _, f := range files {
 		if seen[f.Path] {
@@ -1417,6 +1534,9 @@ func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 			continue
 		case split[f.Path]:
 			p.loseSplit(f)
+			continue
+		case lined[f.Path] && f.Removed() && f.Base != nil && p.stored(f.Path) != nil:
+			p.lose(f, executorkeep.LeftChangedMeanwhile, p.stored(f.Path).Size)
 			continue
 		case f.Binary:
 			p.applyStore(t, f)

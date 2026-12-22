@@ -241,6 +241,11 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		h.LeftOut.AddSized("memory/"+id+".sqlite", executorkeep.LeftStoreRefused, 8<<10)
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessApply, seatScope(id), h
+	case "HarnessFiles.AsOf":
+		h := harnessOf(id)
+		h.AsOf = suiteStamped
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
 	case "RecordEnvelope.Op harness_remove":
 		subject, op, scope = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessRemove, seatScope(id)
@@ -506,22 +511,23 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 // APPLY IT WRONG, AND NONE ABOVE HarnessRecordVersion, what their writers'
 // gate asks of every reader: each op at the version that brought it, so a
 // build before them defers the seat's records rather than apply an op it has
-// no case for, one writing an executable or an unloaded file at its bit's
-// version and one writing a store at HarnessRecordVersion itself, so a build
-// with no column for any never applies it without. Mutations, each red: drop
-// one op's row from the versioned-field table; drop any file's; leave
-// HarnessRecordVersion below the store's.
+// no case for, one writing an executable or an unloaded file or a store at its
+// bit's version and a late one at HarnessRecordVersion itself, so a build with no
+// column for any never applies it without. Mutations, each red: drop one op's
+// row from the versioned-field table; drop any field's; leave
+// HarnessRecordVersion below the late one's.
 func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 	t.Parallel()
-	const ops, executable, unloaded = 16, 20, 23
+	const ops, executable, unloaded, binary = 16, 20, 23, 25
 	for name, want := range map[string]int{
 		"RecordEnvelope.Op " + string(executordomain.OpHarnessApply):       ops,
 		"RecordEnvelope.Op " + string(executordomain.OpHarnessRemove):      ops,
 		"RecordEnvelope.Op " + string(executordomain.OpHarnessRemoveEntry): ops,
 		"HarnessFiles.Put.Executable":                                      executable,
 		"HarnessFiles.Put.Unloaded":                                        unloaded,
-		"HarnessFiles.Put.Binary":                                          executordomain.HarnessRecordVersion,
-		"HarnessFiles.LeftOut.Files.Size":                                  executordomain.HarnessRecordVersion,
+		"HarnessFiles.Put.Binary":                                          binary,
+		"HarnessFiles.LeftOut.Files.Size":                                  binary,
+		"HarnessFiles.AsOf":                                                executordomain.HarnessRecordVersion,
 	} {
 		raw, err := carryingSuiteRecord(statelog.VersionedField{Name: name})
 		if err != nil {
@@ -536,8 +542,8 @@ func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 				name, env.V, want, executordomain.HarnessRecordVersion)
 		}
 	}
-	if executordomain.HarnessRecordVersion <= unloaded {
-		t.Errorf("HarnessRecordVersion is %d, where a build with no column for a store reads it",
+	if executordomain.HarnessRecordVersion <= binary {
+		t.Errorf("HarnessRecordVersion is %d, where a build with no column for a late apply's instant reads it",
 			executordomain.HarnessRecordVersion)
 	}
 }

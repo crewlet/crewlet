@@ -133,7 +133,7 @@ func (r *pendingRig) drains() error {
 // and its run says nothing was left out.
 //
 // Mutations, each red: apply a take's own capture first; drain past the first
-// that stays; apply under a new operation; leave Late out; leave the row's word.
+// that stays; apply under a new operation; leave its take's instant out; leave the row's word.
 func TestWhatNoNodeAppliedIsAppliedInOrderLater(t *testing.T) {
 	t.Parallel()
 	r := newPendingRig(t)
@@ -150,6 +150,7 @@ func TestWhatNoNodeAppliedIsAppliedInOrderLater(t *testing.T) {
 	if slices.Contains(r.log.ops, r.writes.OpID(second)) || len(r.heads()) != 2 {
 		t.Fatalf("with one waiting ahead of it the second was tried in %v; %d wait, want 2", r.log.ops, len(r.heads()))
 	}
+	waiting := r.heads()
 	r.log.err, r.log.ops, r.log.turns = nil, nil, nil
 	if err := r.drains(); err != nil {
 		t.Fatal(err)
@@ -159,9 +160,9 @@ func TestWhatNoNodeAppliedIsAppliedInOrderLater(t *testing.T) {
 	}
 	for i, c := range []sandbox.MemoryCapture{first, second} {
 		turn := r.log.turns[i]
-		if !turn.Late || len(turn.Files) != 1 || turn.Files[0].Captured == nil ||
+		if at := waiting[i].ID.TakenAt; at.IsZero() || !turn.TakenAt.Equal(at) || len(turn.Files) != 1 || turn.Files[0].Captured == nil ||
 			*turn.Files[0].Captured != *c.Changes[0].Captured || turn.Provenance.Turn != c.Provenance.Turn {
-			t.Errorf("the drain applied %+v late %v, want the capture as it was taken", turn, turn.Late)
+			t.Errorf("the drain applied %+v as taken %s, want the capture as it was taken, %s", turn, turn.TakenAt, at)
 		}
 		if said := r.says(c.Provenance.Turn); len(said) != 0 {
 			t.Errorf("run %s still says %v was left out", c.Provenance.Turn, said)

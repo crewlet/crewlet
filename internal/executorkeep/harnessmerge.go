@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // THE MERGE RULE (package doc, "A seat's harness files"): a turn's diff
@@ -71,6 +72,28 @@ type Resolver interface {
 type BaseValuer interface {
 	Format
 	BaseValues() []string
+}
+
+// LastLineOpen is a format whose last entry may end without the newline it gets
+// once another is written after it (Join): the harness then changed nothing of
+// it, so an entry is compared without its last newline ([sameText]).
+type LastLineOpen interface {
+	Format
+	LastLineMayBeOpen()
+}
+
+// sameText reports whether text is an entry digest is of in f. EITHER SPELLING
+// MATCHES, not a digest of one: a base states each entry's digest as its launch
+// read it, the newline included.
+func sameText(f Format, text, digest string) bool {
+	if FileDigest(text) == digest {
+		return true
+	}
+	if _, open := f.(LastLineOpen); !open {
+		return false
+	}
+	bare := strings.TrimSuffix(text, "\n")
+	return FileDigest(bare) == digest || FileDigest(bare+"\n") == digest
 }
 
 // BaseValueMaxBytes bounds an entry's text a base keeps: the one kept is a
@@ -192,6 +215,14 @@ func (b FileBase) Whole() FileBase {
 	return FileBase{Digest: b.Digest, Entries: []EntryDigest{{Digest: b.Digest}}, Executable: b.Executable}
 }
 
+// Says reports whether e is an entry of b in format f, as b had it; false for
+// no base, or one that keyed no entry.
+func (b *FileBase) Says(f Format, e Entry) bool {
+	return b != nil && slices.ContainsFunc(b.Entries, func(was EntryDigest) bool {
+		return was.Key == e.Key && sameText(f, e.Text, was.Digest)
+	})
+}
+
 // Within reports whether b names a digest and entries a set could hold, each
 // key once and of [ValidEntryKey]'s alphabet, and any text kept within
 // [BaseValueMaxBytes] and its entry's digest's: a base a writer can trust to
@@ -249,7 +280,7 @@ func Merge(f Format, stored, base, captured *string) (Merged, error) {
 // a new entry is placed after the entry captured had before it ([placeNew]).
 // A file left with no entry goes. A [Resolver] decides each entry itself.
 func MergeOn(f Format, stored *string, base *FileBase, captured *string) (Merged, error) {
-	return MergeStanding(f, stored, base, captured, nil, false)
+	return MergeStanding(f, stored, base, captured, nil, nil)
 }
 
 // Stands reports whether an entry a turn changed, or removed, stands as stored
@@ -262,18 +293,19 @@ type Stands func(e Entry, removed bool) bool
 // MergeStanding is [MergeOn] with each entry stands reports left as stored
 // has it, absent where stored has none; nil reports none. A [Resolver] is never
 // asked: its entries are facts written together, not text, and one kept beside
-// the rest of a newer group would be a state its harness never wrote; nor is it
-// held to late.
+// the rest of a newer group would be a state its harness never wrote; nor is
+// since.
 //
-// late is a turn whose capture waited to be applied: an entry changed, added or
-// deleted since the base, by another turn or a person, stands so
-// ([ChangedMeanwhile]), and the merge says it was [Merged.Overtaken]. What else
-// the turn changed lands, what it added included.
+// since is given for a capture that waited to be applied, where somebody changed
+// the file after it was taken: an entry changed, added or deleted since the base
+// ([ChangedMeanwhile]) stands so where since says that was after the take, and
+// the merge says it was [Merged.Overtaken]. What else the turn changed lands,
+// what it added included. Nil is a turn applied in order.
 func MergeStanding(f Format, stored *string, base *FileBase, captured *string, stands Stands,
-	late bool) (Merged, error) {
+	since Since) (Merged, error) {
 	decides, own := f.(Resolver)
 	if own {
-		stands, late = nil, false // each entry is its own to decide, whoever wrote it
+		stands, since = nil, nil // each entry is its own to decide, whoever wrote it
 	}
 	if stands == nil {
 		stands = func(Entry, bool) bool { return false }
@@ -293,13 +325,13 @@ func MergeStanding(f Format, stored *string, base *FileBase, captured *string, s
 	was := byKey(s)
 	after := byKey(c)
 	var overtook map[string]bool
-	if late {
-		overtook = overtaken(f, base, s, c)
+	if since != nil {
+		overtook = overtaken(f, base, s, c, since)
 	}
 	wrote := map[string]bool{}
 	for _, e := range c {
 		prior, had := before[e.Key]
-		if (had && prior == FileDigest(e.Text)) || overtook[e.Key] || stands(e, false) {
+		if (had && sameText(f, e.Text, prior)) || overtook[e.Key] || stands(e, false) {
 			continue
 		}
 		wrote[e.Key] = true
@@ -323,7 +355,7 @@ func MergeStanding(f Format, stored *string, base *FileBase, captured *string, s
 	}
 	m := finish(f, stored, out, func(e Entry) bool {
 		prior, ok := was[e.Key]
-		return wrote[e.Key] && (!ok || prior != e.Text)
+		return wrote[e.Key] && (!ok || !sameText(f, e.Text, FileDigest(prior)))
 	})
 	m.Overtaken = len(overtook) > 0
 	for key := range overtook {

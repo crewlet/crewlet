@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -35,13 +36,31 @@ var log = logging.Get("executordomain")
 // The statements the harness case reads and writes by.
 const (
 	// harnessVersionsStatement is the version each of a set's files was
-	// last written at, in path order: what a writer's plan is held to.
-	harnessVersionsStatement = `SELECT path, version FROM executor_harness_files INDEXED BY ` +
+	// last written at and the instant it is as of, in path order: what a
+	// writer's plan is held to. harnessFileVersionStatement is one file's.
+	harnessVersionsStatement = `SELECT path, version, ` + harnessFileAsOf + ` FROM executor_harness_files INDEXED BY ` +
 		harnessFilesKey + ` WHERE agent_handle = ? AND harness = ? ORDER BY path`
-
-	// harnessFileVersionStatement is one file's version, by its key.
-	harnessFileVersionStatement = `SELECT version FROM executor_harness_files INDEXED BY ` +
+	harnessFileVersionStatement = `SELECT path, version, ` + harnessFileAsOf + ` FROM executor_harness_files INDEXED BY ` +
 		harnessFilesKey + ` WHERE agent_handle = ? AND harness = ? AND path = ?`
+
+	// harnessFileAsOf and harnessTurnAsOf are the instant a row is as of, its
+	// own where the column names none ([harnessApply.asOf]).
+	harnessFileAsOf = `CASE as_of WHEN 0 THEN written_at ELSE as_of END`
+	harnessTurnAsOf = `CASE as_of WHEN 0 THEN at ELSE as_of END`
+
+	// harnessTurnsAsOfStatement is the instant each of a set's turns is as of,
+	// harnessTurnAsOfStatement one's, and harnessRemovalStatement that of the
+	// files the set lost, which putHarnessRemovalStatement raises.
+	harnessTurnsAsOfStatement = `SELECT turn_id, ` + harnessTurnAsOf + ` FROM executor_harness_turns INDEXED BY ` +
+		harnessTurnsKey + ` WHERE agent_handle = ? AND harness = ?`
+	harnessTurnAsOfStatement = `SELECT ` + harnessTurnAsOf + ` FROM executor_harness_turns INDEXED BY ` +
+		harnessTurnsKey + ` WHERE agent_handle = ? AND harness = ? AND turn_id = ?`
+	harnessRemovalStatement = `SELECT as_of FROM executor_harness_removals INDEXED BY ` + harnessRemovalsKey + `
+		WHERE agent_handle = ? AND harness = ?`
+	putHarnessRemovalStatement = `
+		INSERT INTO executor_harness_removals (agent_handle, harness, as_of) VALUES (?, ?, ?)
+		ON CONFLICT (agent_handle, harness) DO UPDATE SET as_of = excluded.as_of
+		WHERE excluded.as_of > executor_harness_removals.as_of`
 
 	// harnessFileTurnsStatement is the turns one file's entries name.
 	harnessFileTurnsStatement = `SELECT turn_id FROM executor_harness_entries INDEXED BY ` +
@@ -55,8 +74,8 @@ const (
 	putHarnessFileStatement = `
 		INSERT INTO executor_harness_files (agent_handle, harness, path, kind, format, digest, size,
 			executable, unloaded, binary, kept_bytes, content, object, object_hash, object_size, content_key,
-			written_by, written_at, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			written_by, written_at, as_of, version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (agent_handle, harness, path) DO UPDATE SET kind = excluded.kind,
 			format = excluded.format, digest = excluded.digest, size = excluded.size,
 			executable = excluded.executable, unloaded = excluded.unloaded, binary = excluded.binary,
@@ -64,7 +83,8 @@ const (
 			content = excluded.content, object = excluded.object,
 			object_hash = excluded.object_hash, object_size = excluded.object_size,
 			content_key = excluded.content_key, written_by = excluded.written_by,
-			written_at = excluded.written_at, version = excluded.version
+			written_at = excluded.written_at, as_of = excluded.as_of,
+			version = excluded.version
 		WHERE excluded.version > executor_harness_files.version`
 
 	// removeHarnessFileStatement and removeHarnessEntriesStatement remove one
@@ -81,11 +101,11 @@ const (
 	// removes one no entry names any more.
 	putHarnessTurnStatement = `
 		INSERT INTO executor_harness_turns (agent_handle, harness, turn_id, authors, more_authors, outside,
-			web, at, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			web, at, as_of, version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (agent_handle, harness, turn_id) DO UPDATE SET authors = excluded.authors,
 			more_authors = excluded.more_authors, outside = excluded.outside, web = excluded.web,
-			at = excluded.at, version = excluded.version
+			at = excluded.at, as_of = excluded.as_of, version = excluded.version
 		WHERE excluded.version > executor_harness_turns.version`
 	forgetHarnessTurnStatement = `DELETE FROM executor_harness_turns INDEXED BY ` + harnessTurnsKey + `
 		WHERE agent_handle = ? AND harness = ? AND turn_id = ?`
@@ -110,6 +130,8 @@ const (
 	seatHarnessEntriesStatement = `DELETE FROM executor_harness_entries WHERE agent_handle = ?`
 	seatHarnessTurnsStatement   = `DELETE FROM executor_harness_turns WHERE agent_handle = ?`
 	seatHarnessLeftOutStatement = `DELETE FROM executor_harness_left_out WHERE agent_handle = ?`
+
+	seatHarnessRemovalsStatement = `DELETE FROM executor_harness_removals WHERE agent_handle = ?`
 )
 
 // applyHarness writes one record of a seat's harness files.
@@ -155,9 +177,7 @@ func applyHarness(ctx context.Context, tx *sql.Tx, c applyContext, payload any) 
 		}
 	}
 	if p.Turn != nil {
-		authors, _ := json.Marshal(nonNil(p.Turn.Authors))
-		if err = w.exec(putHarnessTurnStatement, p.Handle, p.Harness, p.Turn.Turn, string(authors),
-			p.Turn.MoreAuthors, flag(p.Turn.Outside), flag(p.Turn.Web), c.at(), c.packed); err != nil {
+		if err = w.putTurn(*p.Turn); err != nil {
 			return w.written, err
 		}
 		// A TURN WHOSE CHANGE NAMES NO ENTRY (it only removed files) keeps
@@ -195,15 +215,51 @@ func (w *harnessApply) exec(statement string, args ...any) error {
 	return nil
 }
 
-// current reports whether path was last written at or past this record, so a
-// redelivered record writes nothing new over it.
-func (w *harnessApply) current(path string) (bool, error) {
-	var version int64
-	err := w.tx.QueryRowContext(w.ctx, harnessFileVersionStatement, w.p.Handle, w.p.Harness, path).Scan(&version)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+// file is path's version row, and whether it was last written at or past this
+// record, so a redelivered record writes nothing new over it. Zero for no row.
+func (w *harnessApply) file(path string) (_ harnessFileVersion, done bool, _ error) {
+	v, _, err := readHarnessVersion(w.ctx, w.tx, w.p.Handle, w.p.Harness, path)
+	return v, v.version >= w.c.packed, err
+}
+
+// change is the instant this record's change is of: a late apply's take, or the
+// broker's own.
+func (w *harnessApply) change() int64 {
+	if w.p.AsOf.IsZero() {
+		return w.c.at()
 	}
-	return err == nil && version >= w.c.packed, err
+	return store.EncodeTime(w.p.AsOf)
+}
+
+// asOf is the column of a row this record writes over one as of was, 0 for none.
+// NEVER LOWERED: what a late record writes was changed since by whoever wrote
+// was. 0 where it is the record's own instant, which the row says already.
+func (w *harnessApply) asOf(was int64) int64 {
+	if of := max(was, w.change()); of != w.c.at() {
+		return of
+	}
+	return 0
+}
+
+// one is the instant statement answers over the set and args, 0 for no row.
+func (w *harnessApply) one(statement string, args ...any) (int64, error) {
+	var at int64
+	err := w.tx.QueryRowContext(w.ctx, statement, append([]any{w.p.Handle, w.p.Harness}, args...)...).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return at, err
+}
+
+// putTurn writes the provenance of the record's turn.
+func (w *harnessApply) putTurn(turn executorkeep.TurnProvenance) error {
+	was, err := w.one(harnessTurnAsOfStatement, turn.Turn)
+	if err != nil {
+		return err
+	}
+	authors, _ := json.Marshal(nonNil(turn.Authors))
+	return w.exec(putHarnessTurnStatement, w.p.Handle, w.p.Harness, turn.Turn, string(authors),
+		turn.MoreAuthors, flag(turn.Outside), flag(turn.Web), w.c.at(), w.asOf(was), w.c.packed)
 }
 
 // clearEntries removes path's entries, noting the turns they named.
@@ -228,12 +284,18 @@ func (w *harnessApply) clearEntries(path string) error {
 	return w.exec(removeHarnessEntriesStatement, w.p.Handle, w.p.Harness, path)
 }
 
-// remove takes one file and its entries off the set.
+// remove takes one file and its entries off the set, which keeps the instant the
+// file was last changed as of: a person may have deleted an entry of it after a
+// late record that empties it was taken.
 func (w *harnessApply) remove(path string) error {
-	if done, err := w.current(path); err != nil || done {
+	was, done, err := w.file(path)
+	if err != nil || done {
 		return err
 	}
-	if err := w.clearEntries(path); err != nil {
+	if err = w.exec(putHarnessRemovalStatement, w.p.Handle, w.p.Harness, max(was.asOf, w.change())); err != nil {
+		return err
+	}
+	if err = w.clearEntries(path); err != nil {
 		return err
 	}
 	return w.exec(removeHarnessFileStatement, w.p.Handle, w.p.Harness, path)
@@ -241,10 +303,17 @@ func (w *harnessApply) remove(path string) error {
 
 // put writes one file whole, replacing its entries.
 func (w *harnessApply) put(f HarnessPut) error {
-	if done, err := w.current(f.Path); err != nil || done {
+	was, done, err := w.file(f.Path)
+	if err != nil || done {
 		return err
 	}
-	if err := w.clearEntries(f.Path); err != nil {
+	if was.version == 0 {
+		// MADE AGAIN, perhaps, over a removal since a late record's take.
+		if was.asOf, err = w.one(harnessRemovalStatement); err != nil {
+			return err
+		}
+	}
+	if err = w.clearEntries(f.Path); err != nil {
 		return err
 	}
 	var content, object any
@@ -253,15 +322,15 @@ func (w *harnessApply) put(f HarnessPut) error {
 	} else {
 		object = f.Object
 	}
-	if err := w.exec(putHarnessFileStatement, w.p.Handle, w.p.Harness, f.Path, string(f.Kind), f.Format,
+	if err = w.exec(putHarnessFileStatement, w.p.Handle, w.p.Harness, f.Path, string(f.Kind), f.Format,
 		f.Digest, f.Size, flag(f.Executable), flag(f.Unloaded), flag(f.Binary), f.keptBytes(), content, object,
 		f.ObjectHash, f.ObjectSize, f.ContentKey,
-		w.c.record.Actor, w.c.at(), w.c.packed); err != nil {
+		w.c.record.Actor, w.c.at(), w.asOf(was.asOf), w.c.packed); err != nil {
 		return err
 	}
 	for _, group := range f.Entries {
 		for _, key := range group.Keys {
-			if err := w.exec(insertHarnessEntryStatement, w.p.Handle, w.p.Harness, f.Path, key, group.Turn,
+			if err = w.exec(insertHarnessEntryStatement, w.p.Handle, w.p.Harness, f.Path, key, group.Turn,
 				w.c.packed); err != nil {
 				return err
 			}
@@ -407,6 +476,8 @@ func harnessWellFormed(op OpKind, p HarnessFiles) error {
 		return invalid("%q's harness %q names no set", p.Handle, p.Harness)
 	case (op == OpHarnessApply) != (p.Turn != nil):
 		return invalid("a turn's provenance rides an apply, and only an apply")
+	case op != OpHarnessApply && !p.AsOf.IsZero():
+		return invalid("only a late apply names the instant its change is of")
 	case op != OpHarnessApply && !p.LeftOut.Empty():
 		return invalid("only an apply names files it left out")
 	case !p.LeftOut.Within():
