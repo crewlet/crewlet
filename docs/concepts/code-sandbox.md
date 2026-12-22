@@ -3764,7 +3764,7 @@ authority of their own then runs as their turn.
 | `rule` | Why | What becomes of the message |
 |---|---|---|
 | `record_closed` | The job had ended, or the turn's ending was decided | A turn of its own |
-| `wakes_spent` | The job or the turn holds as many wakes as it takes; part of that room is kept for the run's requester and the seat's leads, and, while the run is in a [meet](meets.md), part for the meet's messages | A turn of its own; a meet's message is said not delivered, to its writer |
+| `wakes_spent` | The job or the turn holds as many wakes as it takes; part of that room is kept for the run's requester and the seat's leads, and, while the run is in a [meet](meets.md), part for the meet's messages | A turn of its own; a meet's message is [said not delivered, or waits](event-system.md#a-meets-message-reaches-a-run) |
 | `wake_too_large` | The wake is past what the run's record takes | A turn of its own |
 | `paused` | The seat is [paused](agent-runtime.md#pausing-a-seat), the [company is held](../guides/operate.md#holding-the-company), or the node has not read which yet (`reason` `mail_held`) | It waits on the inbox, in order, and is read again at the lift: by the run where it still works, else as a turn |
 

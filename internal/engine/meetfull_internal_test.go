@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -118,7 +119,7 @@ func TestTheEnginesWordInAMeetWaitsForAFullRun(t *testing.T) {
 		events.TraceContext{})
 
 	got := r.decide(t, ev)
-	if got.Outcome != queue.OutcomeAside || got.Key != sandbox.RunKey("run-1") || r.e.meetSettled(ctx, "swe", ev) {
+	if got.Outcome != queue.OutcomeAside || got.Key != sandbox.MeetWordKey("run-1") || r.e.meetSettled(ctx, "swe", ev) {
 		t.Fatalf("a close a full run could not take came to %+v, settled %v; want it aside for the run", got,
 			r.e.meetSettled(ctx, "swe", ev))
 	}
@@ -206,5 +207,169 @@ func TestACloseACutWaitWasHandedEndsTheMeetForItsRun(t *testing.T) {
 	}
 	if row := mustRow(t, r.store, "run-1"); len(row.Meets) != 0 || !slices.Contains(r.idsOn(t, "run-1"), "mw-2") {
 		t.Errorf("the run is in %d meets and holds %v, want it in none and told", len(row.Meets), r.idsOn(t, "run-1"))
+	}
+}
+
+// closes is ops closing m on the record, and the engine's word of it.
+func closes(t *testing.T, r *routerRig, m meet.Meet) *events.Event {
+	t.Helper()
+	closed, err := r.e.meets.Update(t.Context(), m.ID, func(cur meet.Meet) (meet.Meet, error) {
+		next, _, _, err := closeWithWord(cur, "ops", meet.CloseOutcome, time.Now())
+		return next, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return events.New(meetFor("swe", closed.Message(closed.Seq, "", "", nil, "ops closed the meet", false, true)),
+		events.TraceContext{})
+}
+
+// A MEMBER'S LAST MESSAGE IS NEVER LOST TO THE CLOSE THAT FOLLOWS IT: decided once
+// the meet is over, it has no writer to be told that the run's record is full, so
+// it waits for the run's next job as the close does; and one the close overtook,
+// since the meet's record did not answer for it at first, still finds the run,
+// whose row no longer names the meet.
+//
+// Mutation: settle a message whose writer is past telling, or match a run in a
+// closed meet by its row alone, and a case goes red.
+func TestAMembersLastMessageReachesTheRunThoughTheMeetIsOver(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ full, closeFirst bool }{
+		"the record full, the message handed back first": {full: true},
+		"the record full, the close handed back first":   {full: true, closeFirst: true},
+		"the close overtook the message":                 {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, m, meets := fullMeetRig(t, c.full)
+			last := events.New(meetFor("swe", m.Message(1, "ops", "ops-turn", nil, "do not deploy before 17:00",
+				false, false)), events.TraceContext{})
+			word := closes(t, r, m)
+			if !c.full {
+				meets.unread = true
+				if got := r.decide(t, last); got.Outcome != queue.OutcomeNak || !got.NodeFault {
+					t.Fatalf("with the meet unread the message came to %+v, want it offered again", got)
+				}
+				meets.unread = false
+				r.decide(t, word)
+				if row := mustRow(t, r.store, "run-1"); len(row.Meets) != 0 {
+					t.Fatalf("the close left the run in %d meets", len(row.Meets))
+				}
+				r.decide(t, last)
+			} else {
+				for _, ev := range []*events.Event{last, word} {
+					if got := r.decide(t, ev); got.Outcome != queue.OutcomeAside ||
+						got.Key != sandbox.MeetWordKey("run-1") || r.e.meetSettled(t.Context(), "swe", ev) {
+						t.Fatalf("a full run's message of a closed meet came to %+v, want it aside for the run", got)
+					}
+				}
+				next := mustRow(t, r.store, "run-1")
+				next.LaunchID = ""
+				if _, err := r.store.BeginLaunch(t.Context(), next, sandbox.Fence{}); err != nil {
+					t.Fatal(err)
+				}
+				back := []*events.Event{last, word}
+				if c.closeFirst {
+					slices.Reverse(back)
+				}
+				for _, ev := range back {
+					r.decide(t, ev)
+				}
+			}
+			for what, ev := range map[string]*events.Event{"the message": last, "the close": word} {
+				if !slices.Contains(r.idsOn(t, "run-1"), ev.ID.String()) || !r.e.meetSettled(t.Context(), "swe", ev) {
+					t.Errorf("%s is on the run %v and settled %v, want both", what,
+						slices.Contains(r.idsOn(t, "run-1"), ev.ID.String()), r.e.meetSettled(t.Context(), "swe", ev))
+				}
+			}
+		})
+	}
+}
+
+// A RUN THAT WAITS IN A MEET HEARS THE WORD SET ASIDE FOR IT, HELD OR PARKED: "swe
+// did not get your message" waits for a full run's next job, and the run then waits
+// for the very answer that will never come. What else waits on the run stays
+// aside: handed back with it, what its record cannot take would end every wait.
+//
+// Mutation: hand nothing back as either wait starts, or hand back all that waits
+// on the run, and a case goes red.
+func TestAWaitInAMeetHearsTheWordSetAsideForItsRun(t *testing.T) {
+	t.Parallel()
+	for _, park := range []bool{false, true} {
+		t.Run("parked "+strconv.FormatBool(park), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r, m, _ := fullMeetRig(t, true)
+			key := sandbox.MeetWordKey("run-1")
+			word := events.New(meetFor("swe", m.Message(2, "", "", []string{"swe"}, "ops did not get message 1",
+				false, false)), events.TraceContext{})
+			other := events.New(meetFor("swe", m.Message(3, "", "", nil, "other", false, false)), events.TraceContext{})
+			var mu sync.Mutex
+			came := map[string][]queue.Result{}
+			seen := func(ev *events.Event) []queue.Result {
+				mu.Lock()
+				defer mu.Unlock()
+				return slices.Clone(came[ev.ID.String()])
+			}
+			inboxOf := func(ctx context.Context, evs []*events.Event) queue.Result {
+				got := queue.Aside(sandbox.RunKey("run-1"), "it waits on the run")
+				if evs[0].ID != other.ID {
+					got, _ = r.e.dispatchMeet(ctx, "swe", evs,
+						inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true}, inbox.Screening{})
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				came[evs[0].ID.String()] = append(came[evs[0].ID.String()], got)
+				return got
+			}
+			if err := r.q.SubscribeBatch(ctx, r.subject, r.group, inboxOf, notify.KeyOf, nil); err != nil {
+				t.Fatal(err)
+			}
+			for _, ev := range []*events.Event{other, word} {
+				if err := r.q.Publish(ctx, r.subject, ev); err != nil {
+					t.Fatal(err)
+				}
+				eventually(t, "the mail to be set aside", func() bool { return len(seen(ev)) == 1 })
+			}
+			if got := seen(word)[0]; got.Outcome != queue.OutcomeAside || got.Key != key {
+				t.Fatalf("the engine's word to a full run came to %+v, want it aside under %s", got, key)
+			}
+
+			// THE FULL RECORD READ, or its waiting items end a held wait by themselves.
+			run := mustRow(t, r.store, "run-1")
+			readAll(t, r, run)
+			if park {
+				if _, err := r.e.parkInMeet(ctx, run, m, "swe"); err != nil {
+					t.Fatal(err)
+				}
+				eventually(t, "the parked run to be carried on by the word", func() bool {
+					wait := mustRow(t, r.store, "run-1").MeetWait
+					return wait != nil && wait.Heard != nil && wait.Heard.ID == word.ID.String()
+				})
+			} else {
+				heard, ended, err := r.e.holdInMeet(ctx, "swe", "swe", "run-1", run.LaunchID, m.ID, time.Minute, nil)
+				if err != nil || ended != meetHeard || len(heard) != 1 || heard[0].msg.Seq != 2 {
+					t.Fatalf("the held wait ended %q with %d messages (%v), want the word heard", ended, len(heard), err)
+				}
+			}
+			eventually(t, "the word to be settled", func() bool { return r.e.meetSettled(ctx, "swe", word) })
+			if got := seen(other); len(got) != 1 {
+				t.Errorf("the other mail that waits on the run was handed back %d times, want it left aside", len(got)-1)
+			}
+		})
+	}
+}
+
+// readAll has run's job read every item its record holds.
+func readAll(t *testing.T, r *routerRig, run sandbox.PendingRun) {
+	t.Helper()
+	var ids []string
+	for _, n := range run.Steer.Notes {
+		ids = append(ids, n.ID)
+	}
+	if _, err := r.store.TakeNotes(t.Context(), run.TurnID, sandbox.NoteTake{Launch: run.LaunchID, IDs: ids,
+		Statuses: sandbox.ItemStatuses, Confirms: true, Read: sandbox.NoteRead{Phase: "execute", Boundary: "step",
+			Launch: run.LaunchID, Take: "take-all"}}); err != nil {
+		t.Fatal(err)
 	}
 }
