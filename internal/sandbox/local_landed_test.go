@@ -15,8 +15,8 @@ import (
 
 // landedHost is one engine host whose container boxes run on this host
 // ([containerOnHost]), each over the container layer and the volume of every
-// other: layer is gone from a container made over a box's volumes, and df says
-// which of the two a file lies in.
+// other: layer is gone from a container made over a box's volumes, its home
+// among them, and df says which of the two a file lies in.
 type landedHost struct {
 	root, layer, volume, bin string
 }
@@ -57,7 +57,7 @@ case $1 in
 container) case "$*" in *SizeRw*) echo 'sha256:img 1024' ;; *) echo 'sha256:img 1000:1000' ;; esac; exit 0 ;;
 run)
 	for last; do :; done
-	exec /bin/sh -c "$(printf '%s\n' "$last" | sed 's|`+h.layer+`|/nonexistent|g')" ;;
+	exec /bin/sh -c "$(printf '%s\n' "$last" | sed 's|`+h.layer+`|/nonexistent|g; s|`+DefaultHome+`|`+layout.home()+`|g')" ;;
 esac
 `+strings.TrimPrefix(containerOnHost(layout.home()), "#!/bin/sh\n"))
 	if err := writeRecord(layout, setupRecord, []byte("a-key")); err != nil {
@@ -243,5 +243,120 @@ func TestARefusedCredentialWriteEmptiesNothing(t *testing.T) {
 	}
 	if got := holds(t, target); got != "the person's" {
 		t.Errorf("the person's file holds %q after the box's end, want it as it was", got)
+	}
+}
+
+// A WRITE CUT SHORT LEAVES NO VALUE BESIDE ITS FILE: the stage of one killed
+// before its rename is cleared at the box's keep, and at its end by the
+// container over its volumes, whoever else records the file it was for.
+//
+// Mutation: clear no stage at the keep, or at the end, or leave the end's
+// container unrun where another box records every file, and a row goes red.
+func TestAWriteCutShortLeavesNoStageBeyondTheHome(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ kept, shared bool }{
+		"kept": {kept: true}, "ended": {}, "ended beside another box": {shared: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newLandedHost(t)
+			target := filepath.Join(h.volume, "netrc")
+			if c.shared {
+				_, other, _ := h.box(t, "box2")
+				if err := setsUp(t, other, map[string]string{linked(t, other, ".netrc", target): landedToken}); err != nil {
+					t.Fatalf("the other box's ApplySetup: %v", err)
+				}
+			}
+			local, box, _ := h.box(t, "box1")
+			asked, mv := linked(t, box, ".netrc", target), filepath.Join(h.bin, "mv")
+			writeExecutable(t, mv, "#!/bin/sh\nkill -9 $PPID\n")
+			if err := setsUp(t, box, map[string]string{asked: landedToken}); err == nil {
+				t.Fatal("a write killed before its rename was taken for one that landed")
+			}
+			if err := os.Remove(mv); err != nil {
+				t.Fatal(err)
+			}
+			if got := stagesIn(t, h.volume); len(got) != 1 {
+				t.Fatalf("the killed write left the stages %v, so this case shows nothing", got)
+			}
+			if c.kept {
+				if _, err := local.KeepBox(t.Context(), "box1", []string{landedToken}); err != nil {
+					t.Fatalf("KeepBox: %v", err)
+				}
+			} else if err := local.Kill(t.Context(), "box1"); err != nil {
+				t.Fatalf("Kill: %v", err)
+			}
+			if got := stagesIn(t, h.volume); len(got) != 0 {
+				t.Errorf("the volume holds the stages %v, want none", got)
+			}
+		})
+	}
+}
+
+// stagesIn is the staged writes dir holds.
+func stagesIn(t *testing.T, dir string) []string {
+	t.Helper()
+	stages, err := filepath.Glob(filepath.Join(dir, homeStagedPrefix+"*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stages
+}
+
+// ONE FILE THAT CANNOT BE EMPTIED STOPS NO OTHER, AND IS SAID: one the box's
+// user may not open, and one in a directory it may not search, which looks as
+// one that is gone. The keep of such a box fails, and its end logs both. Root searches and opens
+// everything, so it finds the second and empties it.
+//
+// Mutation: stop at the first failure, or take a file nobody could look for as
+// gone, and a check goes red.
+func TestAFileThatCannotBeEmptiedStopsNoOther(t *testing.T) {
+	root := os.Geteuid() == 0
+	for end, ends := range map[string]func(*Local) error{
+		"keep": func(l *Local) error { _, err := l.KeepBox(t.Context(), "box1", []string{landedToken}); return err },
+		"end":  func(l *Local) error { return l.Kill(t.Context(), "box1") },
+	} {
+		logs := captureLogs(t)
+		h := newLandedHost(t)
+		shut, unseen, open := filepath.Join(h.volume, "a"), filepath.Join(h.volume, "dir", "b"), filepath.Join(h.volume, "c")
+		if err := os.Mkdir(filepath.Dir(unseen), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		local, box, _ := h.box(t, "box1")
+		if err := setsUp(t, box, map[string]string{linked(t, box, ".a", shut): landedToken,
+			linked(t, box, ".b", unseen): landedToken, linked(t, box, ".c", open): landedToken}); err != nil {
+			t.Fatalf("ApplySetup: %v", err)
+		}
+		// CLOSED TO WRITES AND NOT OPENED AGAIN, as a file of another user's is.
+		writeExecutable(t, filepath.Join(h.bin, "chmod"), "#!/bin/sh\nexit 1\n")
+		if err := os.Chmod(shut, 0o400); err != nil {
+			t.Fatal(err)
+		}
+		dir, err := os.Open(filepath.Dir(unseen))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = dir.Chmod(0o700), dir.Close() }) //nolint:gosec // the case's own directory
+		if err = dir.Chmod(0); err != nil {
+			t.Fatal(err)
+		}
+		said := ""
+		if err = ends(local); err != nil {
+			said = err.Error()
+		}
+		if end == "end" {
+			if err != nil {
+				t.Fatalf("Kill: %v", err)
+			}
+			said = logs.String()
+		}
+		if got := holds(t, open); got != "" {
+			t.Errorf("the %s left %q in the file beside those it cannot empty, want nothing", end, got)
+		}
+		for _, stuck := range []string{shut + ": it could not be emptied", unseen + ": its directory cannot be searched"} {
+			if strings.Contains(said, stuck) == root {
+				t.Errorf("the %s says %q; want %q in it (root: %v)", end, said, stuck, root)
+			}
+		}
 	}
 }
