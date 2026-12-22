@@ -356,7 +356,7 @@ func TestAFileARunChangedIsSetAsideAndTheRepositorysOwnUsedAgain(t *testing.T) {
 				for i := range 3 {
 					said := runs[1].start(t)
 					if i == 0 && (strings.Count(said, "\n") != 1 || !strings.Contains(said, copied+"/"+file+" was changed since it was copied") ||
-						!strings.Contains(said, aside)) || i > 0 && said != "" {
+						!strings.Contains(said, " set aside as "+filepath.Base(aside)+" ")) || i > 0 && said != "" {
 						t.Errorf("launch %d said %q, want the file set aside said by the first alone", i, said)
 					}
 					got := copyTree(t, copied)
