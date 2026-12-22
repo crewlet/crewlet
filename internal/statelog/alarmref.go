@@ -67,9 +67,16 @@ var alarmMeaning = map[Kind]string{
 		"a snapshot install and a log a peer re-anchored, whose snapshot this node " +
 		"adopts by itself, do not raise it; one of those that does not finish shows " +
 		"as `apply_lag`.",
+	KindLogTruncated: "A log has ended below rows a data node holds for more than " +
+		"a minute, as after a broker restored from an older copy. No rows were " +
+		"deleted. The node with those rows refuses the log's reads and writes, every " +
+		"other data node its writes, and each of them raises this, naming that node, " +
+		"until somebody chooses which history to keep. A node that also stopped " +
+		"applying the log raises `log_stopped` instead.",
 	KindReadRefusals: "Reads are being refused for something other than " +
 		"ordinary lag, and have been for longer than a heartbeat. The refusals of " +
-		"a log `log_stopped` names are that alarm's.",
+		"a log `log_stopped` names, or of one that ends below this node's rows " +
+		"(`log_truncated`), are that alarm's.",
 	KindBarrierSlow: "The read barrier (the append every linearizable read " +
 		"waits on) is spending a quarter of the whole read budget.",
 	KindLogHeadroom: "A log is within a tenth of the byte ceiling its " +

@@ -85,8 +85,8 @@ it from your own cron and page on the exit code; the engine owns no notification
 channel. The full alarm list is in [Alarms](../reference/alarms.md).
 
 **An alarm is one per kind, however many logs it stands on.** A condition that
-is a property of a log (`log_stopped`, `log_headroom`, `log_ceiling_short`,
-`backup_age`, `trim_blocked`, `deferred_old`, `floor_unknown`,
+is a property of a log (`log_stopped`, `log_truncated`, `log_headroom`,
+`log_ceiling_short`, `backup_age`, `trim_blocked`, `deferred_old`, `floor_unknown`,
 `feed_dead_lettered`, `census_drift`) lists every log
 it stands on in its `domains`, each with its own measurement; a measurement in
 the same words on several logs no term holds is given once, naming them. So four
@@ -1061,7 +1061,7 @@ A checkpoint a reanchor placed where the log held no record (below a rebuilt str
 
 **The rest of the fleet stops writing to it too.** A node whose rows were the copy's age sees a log that is its own history, yet its writes after the restore would be applied nowhere by a newer node's reanchor, though acknowledged. So every data node reads the positions register on its heartbeat. A peer on the same stream, in the same generation and not evicted, whose position is past the log's end (confirmed against the log, which must not hold the record there) or whose row says `log_diverged`, stops this node's **writes** of that domain: each refuses `log_truncated`, naming the peer, and the node logs `statelog_log_truncated`. Its **reads** go on. The peer's eviction is still written, being one of the ways out, into the [gate reserve](#the-gate-reserve) if the log has filled meanwhile. The refusal lifts on its own (`statelog_log_truncated_cleared`) once the peer re-anchors, is rebuilt from a peer's snapshot, or is evicted. It cannot see a newer node that has not published since the restore (after a whole broker restore the register is the copy's too), so writes made before that node boots still land.
 
-**After restoring a broker, re-anchor the most caught-up node whose checkpoint was past the restored log's end, before anything else writes to it.** The verb below treats it as the *restored* case and follows the log from its end (a node the log has diverged from is treated the same way); every other node then adopts from it on its own: see [a node a peer re-anchored past](#a-node-a-peer-re-anchored-past).
+**After restoring a broker, re-anchor the most caught-up node whose checkpoint was past the restored log's end, before anything else writes to it.** Restoring the broker deletes no node's rows, and after a minute in this state the node with the newer rows, and every peer refusing its writes over them, raises the `log_truncated` [alarm](../reference/alarms.md), naming that node and the command. The verb below treats it as the *restored* case and follows the log from its end (a node the log has diverged from is treated the same way); every other node then adopts from it on its own: see [a node a peer re-anchored past](#a-node-a-peer-re-anchored-past).
 
 **If something wrote the restored log first, the reanchor asks you what to keep.** A restored reanchor follows the log from its end, so any record written after the restore by a node whose rows were the copy's age sits below that end and would be applied on no node. Before it runs, the verb walks the log back from its end to the newest record that writes rows (a linearizable read's barrier writes none and is stepped over) and asks whether this node applied that very record: same operation, position and broker instant. If so, nothing written after the restore wrote rows, and the reanchor runs. If not, the verb prints that record (kind, subject, writer, operation, sequence) before the command it would run, and **refuses unless you pass `-discard`**. Two ways out:
 

@@ -766,8 +766,11 @@ func (r *Runner) ObserveEnd(s Stance, last uint64) (established, reached bool) {
 		r.doubtLocked()
 	}
 	if pastEnd(at.Seq, last) {
-		established = r.ahead == nil
-		r.ahead = &aheadOfLog{at: at, last: last}
+		since := r.now()
+		if established = r.ahead == nil; !established {
+			since = r.ahead.since
+		}
+		r.ahead = &aheadOfLog{at: at, last: last, since: since}
 		return established, false
 	}
 	if r.ahead == nil {
@@ -776,7 +779,7 @@ func (r *Runner) ObserveEnd(s Stance, last uint64) (established, reached bool) {
 	if pastEnd(r.ahead.at.Seq, last) {
 		// Still past it: moves only the end. A NEW value, never a write through
 		// the shared pointer ([Runner.StreamIdentity] reads it unlocked).
-		r.ahead = &aheadOfLog{at: r.ahead.at, last: last}
+		r.ahead = &aheadOfLog{at: r.ahead.at, last: last, since: r.ahead.since}
 		return false, false
 	}
 	r.ahead = nil
@@ -864,6 +867,9 @@ func (r *Runner) ObserveTruncation(s Stance, t *Truncation) (established, cleare
 	}
 	// A NEW VALUE, never a write through the shared pointer.
 	found := *t
+	if found.since = r.now(); had {
+		found.since = r.truncated.since
+	}
 	r.truncated = &found
 	return !had, false
 }

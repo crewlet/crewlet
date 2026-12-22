@@ -277,6 +277,10 @@ type Truncation struct {
 	Seq      uint64
 	Last     uint64
 	Diverged bool
+
+	// since is when the runner holding this verdict first held one
+	// ([Runner.Rewound]).
+	since time.Time
 }
 
 // err is the one sentence every refusal over a truncated log carries.
@@ -402,6 +406,10 @@ func pastEnd(checkpoint, last uint64) bool { return checkpoint > last }
 type aheadOfLog struct {
 	at   Position
 	last uint64
+
+	// since is when an applier's verdict of it began ([Runner.Rewound]), zero
+	// on a fence's own reading.
+	since time.Time
 }
 
 // err is the one sentence every refusal over a checkpoint past the log's end

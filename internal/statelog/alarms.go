@@ -273,6 +273,7 @@ type Kind string
 const (
 	KindApplyLag            Kind = "apply_lag"
 	KindLogStopped          Kind = "log_stopped"
+	KindLogTruncated        Kind = "log_truncated"
 	KindReadRefusals        Kind = "read_refusals"
 	KindBarrierSlow         Kind = "barrier_slow"
 	KindLogHeadroom         Kind = "log_headroom"
@@ -373,6 +374,10 @@ type Reading struct {
 	// ([Runner.Halted]), nil while it runs or its stop needs nobody. Per DOMAIN:
 	// every log's copy is judged on its own (ADR-0079).
 	Stopped *Halt
+
+	// Rewound is one log ending below rows the fleet holds ([Runner.Rewound]),
+	// nil while it does not or Stopped names it. Per DOMAIN, as Stopped is.
+	Rewound *Rewind
 
 	// RefusalsSince is how long reads have been refused for a reason other
 	// than ordinary lag. Zero when nothing is being refused.
@@ -1151,6 +1156,29 @@ var table = []rule{
 			"other data nodes, or are refused where there is none, while every other " +
 			"log's copy keeps serving and the node keeps its seats. `crewlet retention " +
 			"status` on this node gives the applier's own words for it.",
+	},
+	{
+		// Per log, on every node that refuses over it: the one whose rows the log
+		// lost may be the only data node there is. After the stall's grace, since a
+		// stream member that has not caught up reads the same after an election.
+		kind:  KindLogTruncated,
+		title: "The message broker is missing recent changes",
+		person: "No data was deleted, but the message broker is missing changes a server still has. " +
+			"Some changes are refused until somebody picks which to keep.",
+		perLog: true,
+		fires: func(r Reading) (string, bool) {
+			if r.Rewound == nil {
+				return "", false
+			}
+			return r.Rewound.said(), r.Rewound.For > StallGrace
+		},
+		remedy: "Choose which history the fleet keeps, starting with the node each " +
+			"log's line names, whose rows reach furthest. To keep its rows, run the " +
+			"line's command there before anything else writes to the log: the other data " +
+			"nodes adopt from it. To give them up, replace that node's rows (move its " +
+			"replicated database aside and start it again) or evict it with `crewlet " +
+			"retention evict`. See docs/guides/retention.md, \"Re-anchoring a " +
+			"recreated or restored log\".",
 	},
 	{
 		kind:  KindReadRefusals,

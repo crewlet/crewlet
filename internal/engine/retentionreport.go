@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"time"
 
@@ -78,11 +79,12 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	// perLog is each identity-claiming log's own tombstones, which the node
 	// block folds into one answer per node below.
 	var perLog [][]statelog.Tombstone
-	// halts is every log whose applier waits for somebody, read ONCE here and
-	// handed to the alarm reading below: read again there, a stop ending between
-	// the two would leave its log named by two alarms, or by none.
+	// named is, for every log an alarm of its own names, the reads refused over
+	// what it says, read ONCE here and handed to the alarm reading below: read
+	// again there, a stop ending between the two would leave its log named by two
+	// alarms, or by none.
 	held := r.state.running()
-	halts := make(map[string]statelog.Halt)
+	named := make(map[string][]statelog.ReadRefusal)
 	// EACH LOG'S CENSUS, read off the recorder once for every log, as the
 	// reading's other windowed figures are ([retention.census]) — and sized,
 	// for a log whose census counts readers of its own, by the ceiling the
@@ -173,7 +175,15 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		}
 		d.SnapshotSkip = r.skipFor(in.Register, running)
 		if halt, halted := running.runner.Halted(); halted {
-			halts[name], d.Stopped = halt, &halt
+			d.Stopped = &halt
+			named[name] = []statelog.ReadRefusal{statelog.RefuseStalled, statelog.RefuseWrongStream}
+		} else if rewind, rewound := running.runner.Rewound(now); rewound {
+			d.Rewound = &rewind
+			if rewind.Ahead {
+				// FROM THE FIRST READING, before the alarm's grace is out: a member
+				// that has not caught up is no fault to raise another alarm over.
+				named[name] = []statelog.ReadRefusal{statelog.RefuseWrongStream}
+			}
 		}
 		r.deferral(&d, running, now)
 		// THE HEARTBEAT'S OBSERVATION OF THIS LOG'S FLOOR, read back rather
@@ -215,13 +225,13 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	in.Tombstones = fleetTombstones(perLog)
 
 	// THE CAPACITY WINDOWS, READ ONCE and handed to both the banner and the
-	// alarm, for the halts' reason: two reads a round trip apart could
+	// alarm, for named's reason: two reads a round trip apart could
 	// disagree about whether a window is open, and the report would show one
 	// answer under an alarm evaluated on the other. A log whose window
 	// couldn't be read is named as such ([readWindows]), never read as one
 	// with no window.
 	windows := readWindows(ctx, r.fleet)
-	in.Reading = r.reading(ctx, now, halts, r.windows.observe(ctx, now, windows))
+	in.Reading = r.reading(ctx, now, named, r.windows.observe(ctx, now, windows))
 	in.Maintenance = r.openMaintenance(ctx, windows)
 	in.MaintenanceUnread = windows.unread
 	return statelog.NewReport(in)
@@ -466,7 +476,7 @@ func (r *retention) replica() statelog.ReplicaReport {
 // backend and no maintenance in flight evaluate the same table as one with all
 // three.
 func (r *retention) reading(ctx context.Context, now time.Time,
-	halts map[string]statelog.Halt, windows []judgedWindow) statelog.Reading {
+	named map[string][]statelog.ReadRefusal, windows []judgedWindow) statelog.Reading {
 
 	var out statelog.Reading
 	// WHAT IS UP NOW, so an alarm that clears past its raise is judged against
@@ -475,8 +485,8 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 		out.Up, _ = r.alarms.Standing()
 	}
 	for _, running := range r.state.running() {
-		// ONE STOP, ONE ALARM: `log_stopped` names this log, and why.
-		if _, halted := halts[running.domain.Name()]; halted {
+		// ONE CAUSE, ONE ALARM: another names this log, and why.
+		if _, said := named[running.domain.Name()]; said {
 			continue
 		}
 		// THE WORST OF THE DOMAINS, because the reading describes one
@@ -517,7 +527,7 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 	window := measures.window()
 	measures.read(ctx, &out, now, window)
 	oldestWindow(now, windows, &out)
-	r.observed(&out, lessHalted(window, halts))
+	r.observed(&out, lessNamed(window, named))
 	// HOW FAR THIS NODE'S CLOCK, AND THE BROKER MEMBER'S, STAND FROM THE
 	// FLEET'S, as the position heartbeat last measured them — read back,
 	// since the heartbeat is the loop that holds the register's instants and
@@ -559,20 +569,18 @@ func oldestWindow(now time.Time, windows []judgedWindow, out *statelog.Reading) 
 	}
 }
 
-// lessHalted is window without the reads refused because a log in halts has
-// stopped: `log_stopped` says that, and why, so `read_refusals` does not say it
-// again. By the two codes a stop refuses with alone, so any other refusal of the
-// same log still counts.
-func lessHalted(window []metrics.Snapshot, halts map[string]statelog.Halt) []metrics.Snapshot {
-	if len(halts) == 0 {
+// lessNamed is window without the reads refused over what another alarm says of
+// their log: `log_stopped` or `log_truncated` names it, and why, so
+// `read_refusals` does not say it again. By the codes named lists for the log
+// alone, so any other refusal of it still counts.
+func lessNamed(window []metrics.Snapshot, named map[string][]statelog.ReadRefusal) []metrics.Snapshot {
+	if len(named) == 0 {
 		return window
 	}
 	out := make([]metrics.Snapshot, 0, len(window))
 	for _, s := range window {
-		_, halted := halts[s.Attrs["domain"]]
-		code := statelog.ReadRefusal(s.Attrs["code"])
-		if halted && s.Name == metrics.StatelogReadRefusals &&
-			(code == statelog.RefuseStalled || code == statelog.RefuseWrongStream) {
+		if s.Name == metrics.StatelogReadRefusals &&
+			slices.Contains(named[s.Attrs["domain"]], statelog.ReadRefusal(s.Attrs["code"])) {
 			continue
 		}
 		out = append(out, s)
