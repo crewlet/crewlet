@@ -462,9 +462,9 @@ func appendPastTheNode(t *testing.T, e *Engine, q *jetstream.Queue) (
 		t.Fatal("the tracker domain is not running")
 	}
 
-	// Left running, the collector's boot pass pins between the two staged
-	// below and moves where they land.
-	quietTheCollector(t, e)
+	// Left running, the collector's audit pins between the two staged below
+	// and moves where they land.
+	quietTheCollector(e)
 
 	body, err := worklet.EncodeBarrier(statelog.Envelope{
 		V: statelog.BarrierVersion, Kind: statelog.BarrierKind,
@@ -542,23 +542,14 @@ func copyAdvancedTo(t *testing.T, back *Backends, running *runningLog,
 	}
 }
 
-// quietTheCollector lets the object collector finish its first pass and stops
-// it, so nothing but the case itself appends to the tracker's log from here.
+// quietTheCollector stops the object collector, so nothing but the case itself
+// appends to the tracker's log from here: a case reading the log's end or
+// staging records at chosen sequences must not race the audit, which pins the
+// tracker's estate with a barrier of its own a [collectorPoll] after boot.
 //
-// A pass with an object to judge pins the tracker's estate with a barrier of
-// its own, and the first runs at boot on its own goroutine, landing whenever
-// its duty claim and decline check return, even after a case's first write: a
-// case reading the log's end or staging records at chosen sequences must not
-// race it. The pass is waited out, not stopped mid-way: a barrier's publish
-// outlives the read that asked for it.
-func quietTheCollector(t testing.TB, e *Engine) {
-	t.Helper()
-	waitUntil(t, 20*time.Second, "the collector's first pass to be recorded", func() bool {
-		_, found, err := e.backends.ObjectCollection(t.Context())
-		return err == nil && found
-	})
-	e.stopObjectCollector()
-}
+// THE PASS AT BOOT IS NOT WAITED FOR: a collection pins only once it has an
+// object past its grace to judge, and a node just booted holds none.
+func quietTheCollector(e *Engine) { e.stopObjectCollector() }
 
 // moveCheckpoint moves db's checkpoint on at's stream to at, keyed to created,
 // NAMING THE RECORD log holds at that sequence by its broker instant, as every
