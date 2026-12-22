@@ -68,6 +68,8 @@ type codexEvent struct {
 	// Model and Tokens are a [codexRequestEvent]'s, its thread ThreadID.
 	Model  string       `json:"model"`
 	Tokens *codexTokens `json:"tokens"`
+	// Incomplete is one whose reply ended incomplete, its tokens not stated.
+	Incomplete bool `json:"incomplete"`
 }
 
 // codexError is a turn.failed event's error.
@@ -242,6 +244,8 @@ func (d *codexEvents) Line(line []byte) {
 		d.transcript.add(activityline.Words(activityline.TagNote, ev.Message))
 	case codexRolloutEvent:
 		d.keepRollout(ev.Line)
+	case codexRequestsEvent:
+		d.asked = codexAsked{}
 	case codexRequestEvent:
 		d.asked.logged(ev)
 	case codexCappedEvent:

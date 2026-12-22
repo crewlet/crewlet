@@ -543,6 +543,7 @@ func codexFinish(paths Paths) string {
 	b.WriteString(`[ -z "$tid" ] || sid=$tid` + "\n")
 	fmt.Fprintf(&b, `rr=; r=; [ -z "$sid" ] || r=$(find %s -type f -name "rollout-*-$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1)`+"\n",
 		shellword.Quote(paths.CodexSessions()))
+	b.WriteString(codexRequestsOpen())
 	fmt.Fprintf(&b, `if [ -n "$sid" ] && crrecords %[1]s; then cu=$(find %[1]s -name "rollout-*-$sid.jsonl" 2> /dev/null)
 if [ -n "$r" ]; then if crrecord "$r"; then rr=$r; crpast "$before" "$r" | grep -E -e '%[2]s' -e '%[3]s' | %[4]s; fi; elif [ -n "$cu" ]; then crunread; else crlisted %[1]s; fi; fi`+"\n",
 		shellword.Quote(paths.CodexSessions()), codexRolloutKinds, unreadRecordERE,

@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -48,6 +49,12 @@ func recordedReply(n int, thread, turn, root string, in, out int) string {
 		n, thread, turn, root, n, in, in/10, out, in+out)
 }
 
+// codexIncompleteAt is the line of a reply that ended incomplete.
+func codexIncompleteAt(thread, model string) string {
+	return codexTelemetry("codex_otel.trace_safe", "sse_event", `"event.kind":"response.completed","error.message":`+
+		`"Incomplete response returned, reason: max_output_tokens"`, thread, model)
+}
+
 // A CODEX RUN IS CHARGED WHAT ITS MEMORY SPENT, which no rollout records: each
 // reply its server logged and no rollout does, once, though the first of the
 // memory's two passes asks under the run's own thread, and may ask the run's own
@@ -84,6 +91,8 @@ func TestACodexRunIsChargedWhatItsMemorySpent(t *testing.T) {
 		"logged twice":      {log: []string{codexAnsweredAt(private, askedMemory, "gpt-large", 2000, 200)}, in: 300, out: 30},
 		"refused":           {log: []string{codexAcceptedAt(askedMemory, "gpt-large", 429)}, in: 300, out: 30},
 		"the warm-up":       {log: []string{warmUp}, in: 300, out: 30},
+		"the memory's ended incomplete": {log: []string{codexAcceptedAt(askedMemory, "gpt-large", 200),
+			codexIncompleteAt(askedMemory, "gpt-large")}, in: 300, out: 30, gap: types.SpendCut},
 		"left unanswered": {log: []string{codexAcceptedAt(askedMemory, "gpt-large", 200)}, in: 300, out: 30,
 			gap: types.SpendCut},
 		"left unanswered under the run's thread": {log: []string{codexAcceptedAt(askedRoot, "gpt-small", 200)}, in: 300,
@@ -141,6 +150,8 @@ func TestALogThatStatesRepliesInAnotherFormChargesNoneTwice(t *testing.T) {
 		"no line reads, a memory":      {log: "words", memory: true, gap: types.SpendCut},
 		"no line reads":                {log: "words"},
 		"the memory's alone, a memory": {log: memory, memory: true, gap: types.SpendCut},
+		"another reply's end incomplete, a memory": {log: codexIncompleteAt(askedSub, "gpt-run"), memory: true,
+			gap: types.SpendCut},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -166,6 +177,97 @@ func TestALogThatStatesRepliesInAnotherFormChargesNoneTwice(t *testing.T) {
 				(gap != "") != (why == types.SpendWhyMemoryUncounted) {
 				t.Errorf("the run is charged %d in, %d out, gap %q (%s); want its one reply's 100 and 10, %q",
 					res.InputTokens, res.OutputTokens, gap, why, c.gap)
+			}
+		})
+	}
+}
+
+// A REPLY OF THE RUN'S THAT ENDED INCOMPLETE CASTS NO DOUBT ON THE REST: the log
+// says it ended so and no figure, its rollout has the figure, and the memory's
+// replies are charged as logged, unmarked. One such line settles one reply.
+//
+// Mutations, each red: read no such line; or let one settle every reply.
+func TestAReplyThatEndedIncompleteIsChargedByItsRollout(t *testing.T) {
+	t.Parallel()
+	const safe = "codex_otel.trace_safe"
+	for replies, c := range map[int]struct {
+		in, out int
+		gap     types.SpendGap
+	}{1: {in: 2100, out: 210}, 2: {in: 200, out: 20, gap: types.SpendCut}} {
+		_, box, _ := memoryBox(t)
+		paths := PathsFor(box)
+		put(t, filepath.Dir(paths.CodexServerLog()), filepath.Base(paths.CodexServerLog()), strings.Join([]string{
+			codexAcceptedAt(askedRoot, "gpt-run", 200), codexIncompleteAt(askedRoot, "gpt-run"),
+			codexAcceptedAt(askedMemory, "gpt-large", 200), codexAnsweredAt(safe, askedMemory, "gpt-large", 2000, 200)}, "\n")+"\n")
+		out, said, code := codexShell(t, paths.Home, unreadRecordShell+codexAskedRead(paths))
+		if code != 0 || said != "" || strings.Contains(out, "max_output") {
+			t.Fatalf("the read ended %d, saying %q, and wrote %q", code, said, out)
+		}
+		stream := `{"type":"thread.started","thread_id":"` + askedRoot + `"}` + "\n" +
+			`{"type":"` + codexRolloutEvent + `","line":{"timestamp":"t","ordinal":1,"type":"turn_context","payload":{"model":"gpt-run"}}}` + "\n"
+		for n := range replies {
+			stream += recordedReply(2+n, askedRoot, fmt.Sprintf("t%d", n), fmt.Sprintf("t%d", n), 100, 10) + "\n"
+		}
+		d := &codexEvents{memory: true}
+		if err := eachLine(strings.NewReader(stream+`{"type":"turn.completed"}`+"\n"+out), d, maxLineBytes); err != nil {
+			t.Fatal(err)
+		}
+		res := d.Result()
+		if spent, ok := d.runSpend(); ok {
+			res = spent.on(res)
+		}
+		if gap, _ := d.spendGap(); res.InputTokens != c.in || res.OutputTokens != c.out || gap != c.gap {
+			t.Errorf("%d replies beside one said to end incomplete: %d in, %d out, gap %q; want %d, %d, %q", replies,
+				res.InputTokens, res.OutputTokens, gap, c.in, c.out, c.gap)
+		}
+	}
+}
+
+// AN END THAT REACHES THE RUN AS IT READS ITS RECORDS CHARGES NOTHING TWICE, nor
+// marks a figure all of which was read: the reading made again takes the first's
+// place, whether that had read the rollouts alone or all there is.
+//
+// Mutation, red: count the second reading beside the first.
+func TestAnEndWhileARunReadsItsRecordsChargesNothingTwice(t *testing.T) {
+	t.Parallel()
+	const safe = "codex_otel.trace_safe"
+	for name, end := range map[string]string{
+		"between the rollouts and the log": "crplain() { [ -n \"$again\" ] || { again=1; kill -TERM $$; }; [ -f \"$1\" ]; }\nfinish\n",
+		"after both":                       "finish\nkill -TERM $$\n",
+		"none":                             "finish\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, box, _ := memoryBox(t)
+			paths := PathsFor(box)
+			put(t, filepath.Dir(paths.CodexServerLog()), filepath.Base(paths.CodexServerLog()), strings.Join([]string{
+				codexAcceptedAt(askedRoot, "gpt-run", 200), codexAnsweredAt(safe, askedRoot, "gpt-run", 100, 10),
+				codexAcceptedAt(askedMemory, "gpt-large", 200), codexAnsweredAt(safe, askedMemory, "gpt-large", 2000, 200)}, "\n")+"\n")
+			var record struct {
+				Line json.RawMessage `json:"line"`
+			}
+			if err := json.Unmarshal([]byte(recordedReply(1, askedRoot, "t1", "t1", 100, 10)), &record); err != nil {
+				t.Fatal(err)
+			}
+			put(t, paths.CodexSessions(), "2026/12/22/rollout-2026-12-22T07-27-33-"+askedRoot+".jsonl",
+				`{"timestamp":"t","ordinal":0,"type":"turn_context","payload":{"model":"gpt-run"}}`+"\n"+string(record.Line)+"\n")
+			out, said, code := codexShell(t, paths.Home, "sid="+askedRoot+" tid= before=0 packed= again=\n"+codexFinish(paths)+
+				"trap 'trap - TERM; finish; exit 0' TERM\n"+end)
+			if code != 0 {
+				t.Fatalf("the script ended %d: %s", code, said)
+			}
+			d := &codexEvents{memory: true}
+			stream := `{"type":"thread.started","thread_id":"` + askedRoot + `"}` + "\n" + `{"type":"turn.completed"}` + "\n" + out
+			if err := eachLine(strings.NewReader(stream), d, maxLineBytes); err != nil {
+				t.Fatal(err)
+			}
+			res := d.Result()
+			if spent, ok := d.runSpend(); ok {
+				res = spent.on(res)
+			}
+			if gap, why := d.spendGap(); res.InputTokens != 2100 || res.OutputTokens != 210 || gap != "" {
+				t.Errorf("the run is charged %d in, %d out, gap %q (%s); want 2100, 210 and none\n%s", res.InputTokens,
+					res.OutputTokens, gap, why, out)
 			}
 		})
 	}

@@ -253,6 +253,7 @@ func TestEveryMapAReadingHoldsIsChargedAtItsPuts(t *testing.T) {
 		"codexAsked.replies":    "each different reply logged or recorded, counted up and down, never deleted",
 		"codexAsked.open":       "each thread and model the server's log names a request of, counted, never deleted",
 		"codexAsked.recorded":   "each thread a rollout records a reply of, set, never deleted",
+		"codexAsked.incomplete": "each thread the server's log names an incomplete reply of, counted, never deleted",
 		"museEvents.children":   "each subagent thread the script added records of, set, never deleted",
 		"museEvents.sessionOf":  "each subagent's session the main thread bound, set, never deleted",
 		"museEvents.stopped":    "each subagent the main agent stopped, set, never deleted",

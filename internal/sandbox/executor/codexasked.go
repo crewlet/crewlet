@@ -21,8 +21,18 @@ import (
 const codexRequestLog = "codex_otel.trace_safe=info"
 
 // codexRequestEvent is the type of the line a run's script writes for each
-// request the app-server logged: accepted, with no tokens, or answered, with them.
+// request the app-server logged: accepted, with no tokens; answered, with them;
+// or answered and ended incomplete, whose tokens Codex states in the rollout
+// alone.
 const codexRequestEvent = "crewlet.codex_request"
+
+// codexRequestsEvent opens what a run's script reads of its replies, off the
+// rollouts and the log: A READING CUT BY AN END IS MADE AGAIN, from the start, and
+// this one takes the place of what the cut one had counted.
+const codexRequestsEvent = "crewlet.codex_requests"
+
+// codexRequestsOpen writes it, on a line of its own whatever stands before.
+func codexRequestsOpen() string { return `printf '\n{"type":"` + codexRequestsEvent + `"}\n'` + "\n" }
 
 // codexRequestLines prints a [codexRequestEvent] for each line of the server's
 // log that is one, by its place among the line's own keys, and nothing else of it.
@@ -36,6 +46,8 @@ var codexRequestLines = func() string {
 		`"output_token_count":"\([0-9]*\)","cached_token_count":\([0-9]*\),"cache_write_token_count":\([0-9]*\),` +
 		asks + fmt.Sprintf(line, `\5`, `\6`, `,"tokens":{"input_tokens":\1,"output_tokens":\2,`+
 		`"cached_input_tokens":\3,"cache_write_input_tokens":\4}`) + "\n" +
+		head + `codex\.sse_event","event\.kind":"response\.completed","error\.message":"Incomplete response returned, reason: ` +
+		asks + fmt.Sprintf(line, `\1`, `\2`, `,"incomplete":true`) + "\n" +
 		head + `codex\.api_request",.*"http\.response\.status_code":2[0-9][0-9],.*"endpoint":"\/responses"` +
 		asks + fmt.Sprintf(line, `\1`, `\2`, "") + "\n" +
 		head + `codex\.websocket_request",.*"success":"true"` + asks + fmt.Sprintf(line, `\1`, `\2`, "")
@@ -67,6 +79,10 @@ type codexAsked struct {
 	// threads a rollout records a reply of.
 	open     map[codexAsker]int
 	recorded map[string]bool
+	// incomplete is each thread's replies the log states no tokens of: one
+	// explains a recorded reply the log seems to lack, and one no rollout
+	// records stays open.
+	incomplete map[string]int
 }
 
 // logged takes one [codexRequestEvent].
@@ -74,6 +90,13 @@ func (a *codexAsked) logged(ev codexEvent) {
 	asker := codexAsker{ev.ThreadID, ev.Model}
 	if a.open == nil {
 		a.open = map[codexAsker]int{}
+	}
+	if ev.Incomplete {
+		if a.incomplete == nil {
+			a.incomplete = map[string]int{}
+		}
+		a.incomplete[ev.ThreadID]++
+		return
 	}
 	if ev.Tokens == nil {
 		a.open[asker]++
@@ -114,17 +137,17 @@ func (a *codexAsked) count(thread string, tokens codexTokens, n int) {
 }
 
 // doubted reports whether a rollout records a reply the server's log has none
-// of, so that the two do not state replies alike, and whether the log holds one
+// of, nor says ended incomplete, so that the two do not state replies alike, and whether the log holds one
 // on such a reply's own thread that no rollout has: then a reply may be there
 // twice, in two forms.
 func (a *codexAsked) doubted() (unlogged, twice bool) {
-	of := map[string]bool{}
+	missing := map[string]int{}
 	for reply, n := range a.replies {
-		of[reply.thread] = of[reply.thread] || n < 0
-		unlogged = unlogged || n < 0
+		missing[reply.thread] += max(-n, 0)
 	}
 	for reply, n := range a.replies {
-		twice = twice || n > 0 && of[reply.thread]
+		doubt := missing[reply.thread] > a.incomplete[reply.thread]
+		unlogged, twice = unlogged || doubt, twice || doubt && n > 0
 	}
 	return unlogged, twice
 }
