@@ -549,7 +549,6 @@ var allowed = []Entry{
 	{File: "internal/engine/republish_internal_test.go", Func: "TestTheCallerDoesNotWaitForTheRebuild", ExemptWait: 1, Piece: 20},
 	{File: "internal/engine/republish_internal_test.go", Func: "republishLog.waitFor", ExemptWait: 1, Piece: 20},
 	{File: "internal/engine/retained_internal_test.go", Func: "retain", ExemptWait: 1, ExemptElapsed: 1, Piece: 17},
-	{File: "internal/engine/retention_internal_test.go", Func: "TestTheAgeFloorNeverLetsTheTrimPassARecordInsideTheWindow", ExemptElapsed: 1, Piece: 17},
 	{File: "internal/engine/retention_internal_test.go", Func: "TestTheSearchRosterIsWhoIsAliveRatherThanWhoHeldTheLogBack", ExemptWait: 1, ExemptElapsed: 1, Piece: 17},
 	{File: "internal/engine/router_internal_test.go", Func: "within", ExemptWait: 1, Piece: 17},
 	{File: "internal/engine/run_internal_test.go", Func: "TestAPausedInboxStopsDelivering", NegativeWindow: 1, Piece: 22},
