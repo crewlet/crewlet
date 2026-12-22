@@ -178,6 +178,11 @@ func TestNoFrameWithoutTheRuntimeItsPageRunsOn(t *testing.T) {
 			t.Errorf("%s: a page running on no runtime was refused: %v", name, err)
 		}
 	}
+	odd := request
+	odd.Version.Contract = "../runtime/1.0.0"
+	if _, err := r.frames.For(odd); !errors.Is(err, artifactserve.ErrRuntimeMissing) {
+		t.Errorf("a contract that is no exact version answered %v", err)
+	}
 	if _, err := artifactserve.NewFrames(r.tickets, r.origins, nil); err == nil {
 		t.Error("frames were built over no embedded tree, so none could say a runtime is missing")
 	}

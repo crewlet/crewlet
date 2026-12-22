@@ -736,12 +736,13 @@ func TestThePinnedRuntimeRunsBeforeEveryScriptOfThePage(t *testing.T) {
 		t.Errorf("a version pinning no contract was served a runtime: %s", got)
 	}
 	odd := newRig(t)
+	frame := odd.frame() // minted before the row went bad: no mint takes one that has
 	odd.reads.set(func(rd *reads) {
 		v := rd.versions[2]
 		v.Contract = `1.0.0"><script>alert(1)</script>`
 		rd.versions[2] = v
 	})
-	if got := string(body(t, odd.document(odd.frame()))); strings.Contains(got, "/_crewlet/runtime/") {
+	if got := string(body(t, odd.document(frame))); strings.Contains(got, "/_crewlet/runtime/") {
 		t.Errorf("a contract that is no exact version was written into the page: %s", got)
 	}
 	r := newRig(t)
