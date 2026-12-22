@@ -54,8 +54,8 @@ var (
 // the carry script the linked home, and has that gateway connect to no chat
 // platform. Everywhere else that path is a link to it. A box
 // whose Hermes home moved across drops what was kept of the other store; where
-// a link cannot be followed, or leads into a directory that is not there, the run
-// is refused first, and the box keeps it.
+// a link cannot be followed, or leads out of the box into a directory that is not
+// there, the run is refused first, and the box keeps it.
 func hermesOwnHome(paths Paths) string {
 	q := shellword.Quote
 	return homeInsideShell(paths.Home) + homeFileShell + strings.NewReplacer("%HOME%", q(paths.HermesHome()), "%RUN%", q(paths.HermesRunHome()),
@@ -107,7 +107,7 @@ crinhome "$hhm"; hhin=$?
 [ "$hhin" != 2 ] || hhno "the Hermes home $hhm is a link this box cannot follow"
 hhout=$hhin; for hhf in state.db config.yaml .env; do
   [ "$hhin$hhf" != 1state.db ] || continue
-  crocin "$hhm/$hhf"; hhd=$?; [ ! -L "$hhm/$hhf" ] || [ -d "${crof%/*}/" ] || hhd=2 # its disk not mounted
+  crocin "$hhm/$hhf"; hhd=$?; [ "$hhd" != 1 ] || [ ! -L "$hhm/$hhf" ] || [ -d "${crof%/*}/" ] || hhd=2 # its disk not mounted
   case $hhd in 0) ;; 1) hhout=1;; *) hhno "$hhm/$hhf is a link this box cannot follow";; esac
 done
 if [ "$hhout" = 0 ]; then
