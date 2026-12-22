@@ -2,12 +2,12 @@ name: dependabot-recreate
 
 # Ask Dependabot to recreate the bumps in conflict that it will not fix by
 # itself. Dependabot rebases a conflicted bump on its own while every commit on
-# it is its own or marked `[dependabot skip]` (the bundle commit is) and the bump
-# is under 30 days old, so those are left to it. A bump holding any other commit
-# it never rebases again, and `@dependabot rebase` is refused there, so this
-# comments `@dependabot recreate`, which rebuilds the branch and OVERWRITES EVERY
-# COMMIT ON IT, a person's included. A bump over 30 days old that is
-# Dependabot's alone is named for a person instead.
+# it is its own or marked `[dependabot skip]` and the bump is under 30 days old,
+# so those are left to it. A bump holding any other commit it never rebases
+# again, and `@dependabot rebase` is refused there, so this comments
+# `@dependabot recreate`, which rebuilds the branch and OVERWRITES EVERY COMMIT
+# ON IT, a person's included. A bump over 30 days old that is Dependabot's alone
+# is named for a person instead.
 #
 # The comment has to come from a user account: Dependabot ignores commands from
 # `github-actions[bot]` and from GitHub Apps (dependabot-core#9147). So it is made
