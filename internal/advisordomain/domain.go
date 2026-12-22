@@ -21,13 +21,15 @@ func (Domain) Name() string { return "advisor" }
 
 // AdvisorLogMaxBytes is the ceiling this domain declares for its log, which the
 // framework's own suites provision the stream with; a node sizes it from Tier A
-// (`stream.advisor_log_max_bytes`, config.DefaultAdvisorLogMaxBytes).
-const AdvisorLogMaxBytes = 64 << 20
+// (`stream.advisor_log_max_bytes`, config.DefaultAdvisorLogMaxBytes, scaled down
+// to its 64 MiB floor where the broker is short).
+const AdvisorLogMaxBytes = 512 << 20
 
-// MaxRecordBytes is the largest record this domain publishes: a report at its
-// cap ([MaxReportBytes]) with its envelope, signed. 256 KiB is the access
-// log's bound; the gate reserve it sizes, about 2.7 MiB, stays under a
-// sixteenth of the 64 MiB floor.
+// MaxRecordBytes is the largest record this domain publishes: a report, or a
+// part of a minute's machines, at its cap ([MaxReportBytes],
+// [MaxMachinesBytes]) with its envelope, signed. 256 KiB is the access log's
+// bound; the gate reserve it sizes, about 2.7 MiB, stays under a sixteenth of
+// the 64 MiB floor.
 const MaxRecordBytes = 256 << 10
 
 // AdvisorLogDuplicates is the broker's duplicate window: every strict log's two

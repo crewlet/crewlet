@@ -45,6 +45,12 @@
 // once it is over ([RunUse]): what the next of its agent's may need. The most
 // memory, since a run that finds none dies; and the processors on average, since
 // one that finds them busy is only slower.
+//
+// # What is kept of it
+//
+// A reading is gone with the next one. What a machine did is kept summed up by the
+// minute ([Summary]), on the Advisor's log (internal/advisordomain's Machines), so
+// that it can still be read when the machine itself cannot.
 package machine
 
 import (
