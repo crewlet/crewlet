@@ -164,18 +164,16 @@ func (s *runSteers) answeredWakes(run sandbox.PendingRun, answered []turn.RoundA
 }
 
 // answeredSince reports whether answered holds owes delivered after read: by a call
-// a later round than read's made itself ([turn.GivenAnswer.Own]), or, IN THAT ROUND
-// or by a call a later one's log took late, by one the model wrote with the message
-// in front of it: after the request that first carried it went out
+// a later round than read's made itself ([turn.GivenAnswer.Own]), or by a call of
+// READ'S OWN ROUND, or one that may be, that the model wrote with the message in
+// front of it: after the request that first carried it went out
 // ([sandbox.NoteRead.Seen]), as the job's session tells, never the serve or its
-// confirmation, which a call of the step in flight may follow or the answer
-// precede. Where either time is not known ([ledger.Call.Written]), or TWO
-// PROCESSES' CLOCKS DATED THEM, as where the seat moved between the read and the
-// answer, it counts for nothing: twice at worst, never lost.
-//
-// A round is a whole job, so what it posted first answers nothing it read later. A
-// message the round's review read is answered by a later round alone, the review
-// posting nothing.
+// confirmation, which a call of the step in flight may follow or the answer precede.
+// Where either time is not known ([ledger.Call.Written]), or TWO PROCESSES' CLOCKS
+// DATED THEM, as where the seat moved in between, it counts for nothing: twice at
+// worst, never lost. A round is a whole job, so what it posted first answers nothing
+// it read later. A message the round's review read is answered by a later round
+// alone, the review posting nothing.
 func answeredSince(answered []turn.RoundAnswers, owes turn.Reply, read sandbox.NoteRead) bool {
 	return slices.ContainsFunc(answered, func(r turn.RoundAnswers) bool {
 		if r.Round < read.Iteration || r.Round == read.Iteration && read.Phase != string(types.PhaseExecute) {

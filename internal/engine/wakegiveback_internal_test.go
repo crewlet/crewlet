@@ -327,18 +327,15 @@ func (r *routerRig) owedRow(t *testing.T, end string, facts sandbox.EndFacts) sa
 
 // A COMPLETED TURN GIVES BACK ONLY THE MESSAGES IT DID NOT ANSWER, one by one: a
 // message is answered by a delivery on its writer's surface the model wrote once it
-// had seen it, in that round or a later one, the last or not, never by an earlier
-// one, by one of no known time in that round, by any of that round where when it
-// was seen is not known, or by one elsewhere. Whatever the turn's Delivered says. A
-// call a later round's log took late, or kept no line of, may be the read's own
-// round's, so it is judged as one.
+// had seen it, in that round or a later one, the last or not. A call of that round
+// counts by its time alone, and so does one a later round's log took late or kept no
+// line of, which may be that round's. Whatever the turn's Delivered says.
 //
-// Mutations: mark every wake by the turn's Delivered alone, and one read after its
-// surface was answered is lost; count any answer of the round that read it, or any
-// round's, and the same; judge by the read's own time, and by none known, every
-// answer counts; count none of that round's, and an answered one runs again;
-// compare across two clocks, and one another node answered before its read is lost;
-// count a late call without its time, and one the job gave up before the read is.
+// Mutations: mark every wake by the turn's Delivered, or count any answer of the
+// round that read it, or any round's; judge by the read's own time; count one of no
+// known time, or two clocks', and a message answered before its read is lost, as is
+// one where a late call counts without its time; count none of that round's, and an
+// answered one runs again.
 func TestACompletedTurnGivesBackOnlyWhatItDidNotAnswer(t *testing.T) {
 	t.Parallel()
 	chat, tracker := turn.ToolReply("chatlet"), turn.ToolReply("work")

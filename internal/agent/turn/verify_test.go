@@ -1073,20 +1073,17 @@ func TestAMeetsAnswerIsAMeetToolsCallNeverADelivery(t *testing.T) {
 	}
 }
 
-// WHICH ANSWERS EACH ROUND DELIVERED, judged where each is owed: a round that was
-// sent back keeps the answer it gave, a failed post answers nobody, an answer owed
-// anywhere is given by any delivery, and rounds folded into a span stand at their
-// first.
-//
-// Each is given when the model wrote the last call that gave it, a call the record
-// left out by its tool's last, and at no time where that is not known. It is the
-// round's own where a call its record lists gave it, never a late one alone, which the
-// round before may have made, nor one the record left out.
+// WHICH ANSWERS EACH ROUND DELIVERED, judged where each is owed: a round sent back
+// keeps the answer it gave, a failed post answers nobody, an answer owed anywhere is
+// given by any delivery, and rounds folded into a span stand at their first. Each is
+// given when the model wrote the last call that gave it, one left out by its tool's
+// last, at no time where that is not known; and is the round's own where a call its
+// record lists gave it, never a late one alone, nor one left out.
 //
 // Mutations: read the last round alone, place a span at its last round, take a
-// failed or another surface's call for the answer's, or a call's start for when it
-// was written, or the later of two clocks' for both, or a late call or a left-out one
-// for the round's own, and a row below reads otherwise.
+// failed or another surface's call for the answer's, a call's start for when it was
+// written, the later of two clocks' for both, or a late or left-out call for the
+// round's own, and a row below reads otherwise.
 func TestEachRoundsAnswersAreKeptByRound(t *testing.T) {
 	t.Parallel()
 	s := turn.Surface{Catalogue: []string{"slack_post", "jira_comment"},
