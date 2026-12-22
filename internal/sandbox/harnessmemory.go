@@ -71,6 +71,16 @@ type MemoryTake struct {
 	// take is applied.
 	Stores map[string]*HarnessStore
 
+	// Together is the store of Stores the rest of the take means nothing
+	// without, by its path, empty for none: where its change cannot be kept, no
+	// other is.
+	Together string
+
+	// Unheard is what of the memory the harness did not read and may have
+	// dropped, in words for the log, though the take keeps the rest: empty for
+	// nothing.
+	Unheard string
+
 	// Web says the run's stream shows the harness's own web tool, which reads
 	// words nobody in the company wrote and no fence names.
 	Web bool
@@ -125,6 +135,9 @@ type MemoryCapture struct {
 	// Beside is [MemoryTake]'s, and Stores, read before the apply returns.
 	Beside map[string]string
 	Stores map[string]*HarnessStore
+
+	// Together is [MemoryTake]'s.
+	Together string
 
 	// Launch is the job's launch, State what the take found the job in and
 	// MintedAt the instant [MemoryWrites.MintedAt] answered: with the seat, the
@@ -308,6 +321,10 @@ func (c *Coordinator) takeMemory(ctx context.Context, due *memoryDue, box Sandbo
 	room := memorySpool{c: c}
 	defer room.release()
 	take, state, err := c.readMemory(taking, due, box, over, &room)
+	if take.Unheard != "" && state == executorkeep.TakeFinal {
+		log.WarnContext(ctx, "harness_memory_partly_read", "seat", due.row.AgentHandle, "run", due.row.TurnID,
+			"harness", take.Harness, "detail", take.Unheard)
+	}
 	switch {
 	case err != nil:
 		if errors.Is(taking.Err(), context.DeadlineExceeded) {
@@ -374,8 +391,8 @@ func (d *memoryDue) capture(take MemoryTake, state executorkeep.TakeState) Memor
 	prov := d.row.MemoryAuthors.TurnProvenance
 	prov.Turn, prov.Web = d.row.TurnID, prov.Web || take.Web
 	return MemoryCapture{Handle: d.row.AgentHandle, Harness: take.Harness, Provenance: prov, Changes: take.Changes,
-		LeftOut: take.LeftOut, Beside: take.Beside, Stores: take.Stores, Launch: d.row.LaunchID, State: state,
-		MintedAt: d.mintedAt}
+		LeftOut: take.LeftOut, Beside: take.Beside, Stores: take.Stores, Together: take.Together,
+		Launch: d.row.LaunchID, State: state, MintedAt: d.mintedAt}
 }
 
 // memoryUnread names run's harness memory untaken where its box was read by

@@ -479,6 +479,7 @@ var keptReaders = map[string]string{
 	"museHold":           "recordShapes",
 	"Runner.priorPlaces": "setupRecordRefused",
 	"Runner.takeRow":     "setupRecordRefused",
+	"codexThreadsChosen": "readCodexAnswered",
 	"codexThreadsKept":   "readCodexAnswered",
 	"judgeSetup":         "readSetupFiles",
 	"keepStated":         "setupRecordRefused",

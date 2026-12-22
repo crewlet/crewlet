@@ -162,6 +162,9 @@ type memoryLaunch struct {
 	// Unready is why the launch could not hand the harness the threads its
 	// memory is of ([memoryThreads]), empty where it did: nothing is taken.
 	Unready string `json:"unready,omitempty"`
+
+	// Handed is what it handed the harness of them.
+	Handed memoryHanded `json:"handed,omitzero"`
 }
 
 // setupFile is a file as the box's setup left it: its content's digest and
@@ -1702,7 +1705,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		return "", err
 	}
 	if row.Threads != nil {
-		if rec.Unready, err = row.Threads.ready(ctx, box, paths, req, rec); err != nil {
+		if rec.Unready, err = row.Threads.ready(ctx, box, paths, req, &rec); err != nil {
 			return "", err
 		}
 	}
@@ -2108,7 +2111,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			"of: %s", r.harness.Name(), rec.Unready)
 	}
 	if row.Threads != nil {
-		if err = row.Threads.Kept(ctx, box, paths); err != nil {
+		if take.Unheard, err = row.Threads.Kept(ctx, box, paths, rec.Handed); err != nil {
 			return sandbox.MemoryTake{}, fmt.Errorf("executor: %w", err)
 		}
 	}
@@ -2397,7 +2400,14 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	for p, base := range rec.Base {
 		given[p] = base.Digest
 	}
-	return boundTake(take, given), nil
+	take = boundTake(take, given)
+	if row.Threads != nil {
+		if err = row.Threads.whole(ctx, box, paths, rec, take, room); err != nil {
+			return sandbox.MemoryTake{}, err
+		}
+		take.Together = row.Threads.Store
+	}
+	return take, nil
 }
 
 // MemoryPlaces is each directory the runner's harness keeps the seat's memory

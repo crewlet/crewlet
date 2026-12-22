@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -15,11 +16,14 @@ import (
 // CODEX IS ASKED FOR EACH THREAD ITS MEMORY IS OF, one at a time and in order.
 // A refusal costs its own thread and is named; a Codex that answers for none,
 // answers with another thread, or gives no answer inside the step's bound
-// leaves the memory not whole, saying how many had answered.
+// leaves the memory not whole, saying how many had answered. So does one that
+// refuses every file the launch wrote, though it answers for one the home held:
+// it does not read the launch's form.
 //
 // Mutations, each red: stop at the first refusal, take an answer unread, call
-// a memory whole that nobody answered for, or drop a refusal's reason or what
-// stopped the asking.
+// a memory whole that nobody answered for or whose placed files were all
+// refused, take a held file for a placed one, or drop a refusal's reason, its
+// thread, what stopped the asking, or the age limit in force.
 func TestCodexIsAskedForEachThreadItsMemoryIsOf(t *testing.T) {
 	t.Parallel()
 	refused := &rpcError{Code: -32600, Message: "thread not loaded"}
@@ -30,15 +34,26 @@ func TestCodexIsAskedForEachThreadItsMemoryIsOf(t *testing.T) {
 		other   string   // the thread answered with another's id
 		silent  string   // the thread never answered
 		stopped bool     // the asking stops short of the rest, saying why
+		days    int64    // the memories.max_unused_days in force, 0 for unset
 		want    remembered
 		asked   []string
 	}{
 		{name: "every one answered", threads: "a\nb\nc\n", asked: []string{"a", "b", "c"},
 			want: remembered{Threads: 3, Answered: 3, Whole: true}},
 		{name: "one refused", threads: "a\nb\nc\n", refuse: []string{"a"}, asked: []string{"a", "b", "c"},
-			want: remembered{Threads: 3, Answered: 2, Refused: 1, Refusal: "-32600 thread not loaded", Whole: true}},
+			want: remembered{Threads: 3, Answered: 2, Refused: 1, Refusal: "-32600 thread not loaded",
+				RefusedIDs: []string{"a"}, Whole: true}},
+		{name: "one placed refused", threads: "a\tplaced\nb\tplaced\nc\theld\n", refuse: []string{"a"},
+			asked: []string{"a", "b", "c"}, want: remembered{Threads: 3, Answered: 2, Refused: 1, Placed: 2,
+				PlacedRefused: 1, Refusal: "-32600 thread not loaded", RefusedIDs: []string{"a"}, Whole: true}},
+		{name: "every one placed refused", threads: "a\tplaced\nb\tplaced\nc\theld\n", refuse: []string{"a", "b"},
+			asked: []string{"a", "b", "c"}, want: remembered{Threads: 3, Answered: 1, Refused: 2, Placed: 2,
+				PlacedRefused: 2, Refusal: "-32600 thread not loaded", RefusedIDs: []string{"a", "b"}}},
+		{name: "an age limit of a person's", threads: "a\n", days: 7, asked: []string{"a"},
+			want: remembered{Threads: 1, Answered: 1, UnusedDays: new(int64(7)), Whole: true}},
 		{name: "none answered", threads: "a\nb\n", refuse: []string{"a", "b"}, asked: []string{"a", "b"},
-			want: remembered{Threads: 2, Refused: 2, Refusal: "-32600 thread not loaded"}},
+			want: remembered{Threads: 2, Refused: 2, Refusal: "-32600 thread not loaded",
+				RefusedIDs: []string{"a", "b"}}},
 		{name: "another thread's answer", threads: "a\nb\nc\n", other: "b", asked: []string{"a", "b"}, stopped: true,
 			want: remembered{Threads: 3, Answered: 1}},
 		{name: "no answer in time", threads: "a\nb\nc\n", silent: "b", asked: []string{"a", "b"}, stopped: true,
@@ -49,6 +64,9 @@ func TestCodexIsAskedForEachThreadItsMemoryIsOf(t *testing.T) {
 			t.Parallel()
 			asked, held := &record[string]{}, make(chan struct{})
 			socket := fakeCodex(t, func(method string, params json.RawMessage) (any, *rpcError) {
+				if method == "config/read" && c.days > 0 {
+					return map[string]any{"config": map[string]any{"memories": map[string]any{"max_unused_days": c.days}}}, nil
+				}
 				if method != "thread/read" {
 					return map[string]any{}, nil
 				}
@@ -96,7 +114,7 @@ func TestCodexIsAskedForEachThreadItsMemoryIsOf(t *testing.T) {
 			var got remembered
 			err := json.Unmarshal(out.Bytes(), &got)
 			stopped := got.Stopped
-			if got.Stopped = ""; err != nil || got != c.want || c.stopped != (stopped != "") {
+			if got.Stopped = ""; err != nil || !reflect.DeepEqual(got, c.want) || c.stopped != (stopped != "") {
 				t.Errorf("it said %s (%v), want %+v, stopped short %v", out.String(), err, c.want, c.stopped)
 			}
 			if !slices.Equal(asked.all(), c.asked) {

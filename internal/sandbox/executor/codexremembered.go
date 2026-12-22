@@ -21,10 +21,12 @@ import (
 // helper then has Codex read each (codex-remember).
 
 // codexRememberedThread is one thread a memory is of ([codexRememberedQuery]):
-// its id, and its own last time.
+// its id, its own last time, and when Codex last consolidated them all, in
+// seconds, 0 where the row does not say.
 type codexRememberedThread struct {
-	id   string
-	last time.Time
+	id           string
+	last         time.Time
+	consolidated int64
 }
 
 // codexRememberedThreads is rows as threads, one whose id or time is none left
@@ -32,7 +34,7 @@ type codexRememberedThread struct {
 func codexRememberedThreads(rows [][]string) []codexRememberedThread {
 	threads := make([]codexRememberedThread, 0, len(rows))
 	for _, row := range rows {
-		if len(row) != 2 {
+		if len(row) < 2 {
 			continue
 		}
 		id, err := uuid.Parse(row[0])
@@ -40,7 +42,11 @@ func codexRememberedThreads(rows [][]string) []codexRememberedThread {
 		if err != nil || id.String() != row[0] || terr != nil || last <= 0 || last > codexLastSecond {
 			continue
 		}
-		threads = append(threads, codexRememberedThread{id: row[0], last: time.Unix(last, 0).UTC()})
+		t := codexRememberedThread{id: row[0], last: time.Unix(last, 0).UTC()}
+		if len(row) > 2 {
+			t.consolidated, _ = strconv.ParseInt(row[2], 10, 64) // one that is none is no time
+		}
+		threads = append(threads, t)
 	}
 	return threads
 }
@@ -162,12 +168,14 @@ func codexRemembered(paths Paths, threads []codexRememberedThread, summaries []s
 
 // codexForget is the shell that removes what an earlier launch placed in this
 // home ([codexRemember]), but a file that has more than its one line, since a
-// person's session went on in it. One Codex has compressed since stays too:
-// the shell cannot tell what it holds, and it makes its thread's row as well.
+// person's session went on in it. One Codex has compressed since is written
+// plain first, to tell which it is ([codexMaterialize]).
 func codexForget(paths Paths) string {
 	return `( cd ` + shellword.Quote(paths.CodexSessions()) + ` 2> /dev/null && [ -f ` + codexRememberedPlaced + ` ] || exit 0
 while IFS= read -r p; do
   case "$p" in /* | ../* | */../* | '') continue ;; esac
+  if [ -f "$p.zst" ]; then id=${p##*/}; id=${id#rollout-????-??-??T??-??-??-}; id=${id%.jsonl}; { ` +
+		codexMaterialize(paths, `"$id"`) + `; } 2> /dev/null || :; fi
   [ -L "$p" ] || [ ! -f "$p" ] || sed -n '2{p;q;}' < "$p" | grep -q '' || rm -f -- "$p"
 done < ` + codexRememberedPlaced + `
 rm -f ` + codexRememberedPlaced + ` )
@@ -179,12 +187,17 @@ rm -f ` + codexRememberedPlaced + ` )
 // this run's sessions, which look past the run's start, takes it for one, and
 // Codex does not take the thread for changed. A THREAD WHOSE SESSION THE HOME
 // HOLDS KEEPS IT, the one the run continues among them, restored before this:
-// that file makes the row as well.
+// that file makes the row as well. So does one that stands where the file would
+// go, which the search misses behind a linked directory. It leaves each
+// thread's id in [Paths.codexRememberIDs], placed or held.
 func codexRemember(paths Paths) string {
 	return `( cd ` + shellword.Quote(paths.CodexSessions()) + ` || exit 1
+ids=` + shellword.Quote(paths.codexRememberIDs()) + `; : > "$ids" || exit 1
 have=$(find . -name 'rollout-*' 2> /dev/null); tab=$(printf '\t')
 while IFS="$tab" read -r id at p line; do
-  case "$have" in *"-$id.jsonl"*) continue ;; esac
+  as=placed; case "$have" in *"-$id.jsonl"*) as=held ;; esac
+  if [ -e "$p" ] || [ -L "$p" ]; then as=held; fi
+  printf '%s\t%s\n' "$id" "$as" >> "$ids" || exit 1; [ "$as" = placed ] || continue
   printf '%s\n' "$p" >> ` + codexRememberedPlaced + ` && mkdir -p -- "${p%/*}" && printf '%s\n' "$line" > "$p" && TZ=UTC0 touch -t "$at" -- "$p" || exit 1
 done < ` + shellword.Quote(paths.CodexRemembered()) + ` )
 `

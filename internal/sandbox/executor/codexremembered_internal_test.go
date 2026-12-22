@@ -103,6 +103,70 @@ func TestEachThreadOfACodexMemoryHasASessionFileInTheBox(t *testing.T) {
 	}
 }
 
+// A PLACED FILE CODEX COMPRESSED SINCE IS TOLD AS A PLAIN ONE IS: written plain
+// first, it goes where it still has its one line, and stays where a person's
+// session went on in it.
+//
+// Mutation, red: leave every compressed one, or remove it unread.
+func TestAPlacedFileCodexCompressedIsToldByWhatItHolds(t *testing.T) {
+	t.Parallel()
+	for name, went := range map[string]string{"one line": "", "a session": "a person's turn\n"} {
+		_, box, _ := memoryBox(t)
+		paths := PathsFor(box)
+		put(t, paths.CodexSessions(), "keep", "")
+		put(t, paths.WorkDir(), "keep", "")
+		remember(t, paths, [][]string{{rememberedD, "1796112000"}}, nil)
+		own := filepath.Join(paths.CodexSessions(), "remembered/rollout-2020-01-01T00-00-00-"+rememberedD+".jsonl")
+		raw, err := os.ReadFile(own)
+		if err == nil {
+			err = os.WriteFile(own+".zst", append(raw, went...), 0o600) // the stand-in's compression keeps the words
+		}
+		if err == nil {
+			err = os.Remove(own)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		put(t, filepath.Dir(paths.CodexNoteHelper()), filepath.Base(paths.CodexNoteHelper()),
+			"#!/bin/sh\nfor f in "+paths.CodexSessions()+"/*/*-"+rememberedD+".jsonl.zst; do mv \"$f\" \"${f%.zst}\"; done\n"+
+				"case \"$*\" in *' -thread "+rememberedD+"') ;; *) exit 1 ;; esac\n")
+		remember(t, paths, nil, nil)
+		if held := sessionsIn(t, paths); (len(held) == 2) != (went != "") {
+			t.Errorf("%s: the home holds %q", name, held)
+		}
+	}
+}
+
+// A LAUNCH WRITES OVER NOTHING THAT STANDS WHERE A THREAD'S FILE WOULD GO: a
+// session behind a linked directory is held as any other is, and the next
+// launch leaves it.
+//
+// Mutation, red: go by the search alone, which does not follow the link.
+func TestASessionBehindALinkedDirectoryIsHeld(t *testing.T) {
+	t.Parallel()
+	_, box, _ := memoryBox(t)
+	paths := PathsFor(box)
+	elsewhere := t.TempDir()
+	const session = "a session\nof two lines\n"
+	name := "rollout-2026-12-02T09-10-11-" + rememberedA + ".jsonl"
+	put(t, elsewhere, "12/02/"+name, session)
+	put(t, paths.CodexSessions(), "keep", "")
+	put(t, paths.WorkDir(), "keep", "")
+	if err := os.Symlink(elsewhere, filepath.Join(paths.CodexSessions(), "2026")); err != nil {
+		t.Fatal(err)
+	}
+	summary := "thread_id: " + rememberedA + "\nrollout_path: " + paths.CodexSessions() + "/2026/12/02/" + name + "\n"
+	for range 2 {
+		remember(t, paths, [][]string{{rememberedA, "1796112000"}}, []string{summary})
+		if raw, err := os.ReadFile(filepath.Join(elsewhere, "12/02", name)); err != nil || string(raw) != session {
+			t.Fatalf("the session behind the link holds %q (%v), want it untouched", raw, err)
+		}
+		if ids, err := os.ReadFile(paths.codexRememberIDs()); err != nil || string(ids) != rememberedA+"\theld\n" {
+			t.Errorf("the run asks for %q (%v), want the thread held", ids, err)
+		}
+	}
+}
+
 // NO WORD OF A BOX'S DATABASE OR SUMMARY LEADS A FILE OUT OF THE SESSIONS
 // DIRECTORY: an id that is none, or a time that is none, is no thread; and a
 // path elsewhere, of another thread, or of characters Codex names no session

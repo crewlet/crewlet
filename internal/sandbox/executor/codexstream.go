@@ -160,6 +160,8 @@ type codexEvents struct {
 	// asked is the requests the app-server logged that no rollout line fed
 	// records ([codexAsked]): its memory's.
 	asked codexAsked
+	// memory is that the run keeps a memory of Codex's own.
+	memory bool
 	// lost is the rollout lines that state a response's usage and were not
 	// kept, past the bound, and lostSkipped those past the line bound that
 	// state or may state one ([codexEvents.spendGap]).
@@ -505,7 +507,7 @@ func (d *codexEvents) runSpend() (runSpend, bool) {
 // spendGap implements [spendGapper]: unknown where the rollout lines did not
 // read, or a turn completed with none appended; where lines that may state a
 // response's usage were not kept, or came torn, cut, or unknown with no turn
-// read at all; and cut where a request of its memory's was left unanswered.
+// read at all; and cut where a request of its memory's may be uncounted.
 func (d *codexEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	read, ok := d.figures()
 	switch {
@@ -527,7 +529,7 @@ func (d *codexEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 		return types.SpendCut, types.SpendWhyDeliveryFailed
 	case d.noteFailed:
 		return types.SpendCut, types.SpendWhyNoteTurnFailed
-	case d.asked.unanswered(d.threadID, read.Model()):
+	case d.asked.uncounted(d.threadID, read.Model(), d.memory):
 		return types.SpendCut, types.SpendWhyMemoryUncounted
 	}
 	return "", ""

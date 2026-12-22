@@ -272,6 +272,7 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 // [executorkeep.LeftNoRoom]: a store left without its object would read as
 // one the run removed. Beside is c's for the changes still carried, a dropped
 // one's base among it: the box was given that copy, so it is no other's change.
+// Where c's Together cannot be sealed nothing is kept.
 func (w harnessMemoryWrites) fit(ctx context.Context, c sandbox.MemoryCapture) (
 	kept []executorkeep.FileChange, beside map[string]string, left executorkeep.LeftOuts, err error) {
 	changes := slices.Clone(c.Changes)
@@ -338,6 +339,16 @@ func (w harnessMemoryWrites) fit(ctx context.Context, c sandbox.MemoryCapture) (
 			continue
 		}
 		changes[i].Captured, changes[i].Object = nil, &obj
+	}
+	// WHAT MEANS NOTHING WITHOUT ITS STORE goes with it ([sandbox.MemoryTake]'s Together).
+	if i := slices.IndexFunc(changes, func(f executorkeep.FileChange) bool { return f.Path == c.Together }); c.Together != "" &&
+		i >= 0 && dropped[i] {
+		for i, f := range changes {
+			if !dropped[i] {
+				sandbox.LeaveOut(&left, f, executorkeep.LeftNoRoom)
+				dropped[i] = true
+			}
+		}
 	}
 	given := maps.Clone(c.Beside)
 	for i, f := range changes {

@@ -100,7 +100,7 @@ func TestACodexRunIsChargedWhatItsMemorySpent(t *testing.T) {
 				t.Fatalf("the read ended %d, saying %q, and wrote %q", code, said, out)
 			}
 			for order, stream := range map[string]string{"after": records + out, "before": out + records} {
-				d := &codexEvents{}
+				d := &codexEvents{memory: true}
 				if err := eachLine(strings.NewReader(stream), d, maxLineBytes); err != nil {
 					t.Fatal(err)
 				}
@@ -114,6 +114,58 @@ func TestACodexRunIsChargedWhatItsMemorySpent(t *testing.T) {
 					t.Errorf("its log read %s the rollouts: %d in, %d out, gap %q (%s); want %d, %d, %q", order,
 						res.InputTokens, res.OutputTokens, gap, why, c.in, c.out, c.gap)
 				}
+			}
+		})
+	}
+}
+
+// WHERE THE LOG AND THE ROLLOUTS DO NOT STATE REPLIES ALIKE THE RUN IS CHARGED
+// ITS ROLLOUTS ALONE, never a reply twice, and its figure is marked cut: a
+// reply both hold in two forms, whether or not the run keeps a memory; and,
+// where it does, one the log has none of, or a log nothing reads.
+//
+// Mutations, each red: charge a logged reply beside a recorded one it does not
+// match, or mark none.
+func TestALogThatStatesRepliesInAnotherFormChargesNoneTwice(t *testing.T) {
+	t.Parallel()
+	const safe = "codex_otel.trace_safe"
+	memory := codexAnsweredAt(safe, askedMemory, "gpt-large", 2000, 200)
+	for name, c := range map[string]struct {
+		log    string
+		memory bool
+		gap    types.SpendGap
+	}{
+		"another figure": {log: codexAnsweredAt(safe, askedRoot, "gpt-run", 101, 10), gap: types.SpendCut},
+		"another figure, a memory": {log: codexAnsweredAt(safe, askedRoot, "gpt-run", 101, 10) + "\n" + memory, memory: true,
+			gap: types.SpendCut},
+		"no line reads, a memory":      {log: "words", memory: true, gap: types.SpendCut},
+		"no line reads":                {log: "words"},
+		"the memory's alone, a memory": {log: memory, memory: true, gap: types.SpendCut},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, box, _ := memoryBox(t)
+			paths := PathsFor(box)
+			put(t, filepath.Dir(paths.CodexServerLog()), filepath.Base(paths.CodexServerLog()), c.log+"\n")
+			out, said, code := codexShell(t, paths.Home, unreadRecordShell+codexAskedRead(paths))
+			if code != 0 || said != "" {
+				t.Fatalf("the read ended %d, saying %q", code, said)
+			}
+			d := &codexEvents{memory: c.memory}
+			if err := eachLine(strings.NewReader(`{"type":"thread.started","thread_id":"`+askedRoot+`"}`+"\n"+
+				`{"type":"`+codexRolloutEvent+`","line":{"timestamp":"t","ordinal":1,"type":"turn_context","payload":{"model":"gpt-run"}}}`+"\n"+
+				recordedReply(2, askedRoot, "t1", "t1", 100, 10)+"\n"+`{"type":"turn.completed"}`+"\n"+out), d,
+				maxLineBytes); err != nil {
+				t.Fatal(err)
+			}
+			res := d.Result()
+			if spent, ok := d.runSpend(); ok {
+				res = spent.on(res)
+			}
+			if gap, why := d.spendGap(); res.InputTokens != 100 || res.OutputTokens != 10 || gap != c.gap ||
+				(gap != "") != (why == types.SpendWhyMemoryUncounted) {
+				t.Errorf("the run is charged %d in, %d out, gap %q (%s); want its one reply's 100 and 10, %q",
+					res.InputTokens, res.OutputTokens, gap, why, c.gap)
 			}
 		})
 	}
@@ -143,7 +195,7 @@ func TestCodexsOwnLogOfItsMemorysRequestsIsRead(t *testing.T) {
 	}
 	stream := `{"type":"thread.started","thread_id":"01a29d77-a5c4-7fb1-a141-172d37204993"}` + "\n" + `{"type":"` +
 		codexRolloutEvent + `","line":` + strings.TrimSpace(read("rollout.jsonl")) + "}\n" + `{"type":"turn.completed"}` + "\n"
-	d := &codexEvents{}
+	d := &codexEvents{memory: true}
 	if err := eachLine(strings.NewReader(stream+out), d, maxLineBytes); err != nil {
 		t.Fatal(err)
 	}

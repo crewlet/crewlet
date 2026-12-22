@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"slices"
@@ -20,6 +21,24 @@ const codexOutputsTable = `CREATE TABLE stage1_outputs (thread_id TEXT PRIMARY K
 	usage_count INTEGER, last_usage INTEGER, selected_for_phase2 INTEGER NOT NULL DEFAULT 0,
 	selected_for_phase2_source_updated_at INTEGER)`
 
+// codexJobsTable is its table of the memory's pieces of work, there too.
+const codexJobsTable = `CREATE TABLE jobs (kind TEXT NOT NULL, job_key TEXT NOT NULL, status TEXT NOT NULL,
+	worker_id TEXT, ownership_token TEXT, started_at INTEGER, finished_at INTEGER, lease_until INTEGER,
+	retry_at INTEGER, retry_remaining INTEGER NOT NULL DEFAULT 3, last_error TEXT, input_watermark INTEGER,
+	last_success_watermark INTEGER, PRIMARY KEY (kind, job_key))`
+
+// codexConsolidated is the row of a consolidation that ended at at, failing
+// with failed where that is not empty.
+func codexConsolidated(at int, failed string) string {
+	if failed != "" {
+		failed = "'" + failed + "'"
+	} else {
+		failed = "NULL"
+	}
+	return fmt.Sprintf(`INSERT INTO jobs (kind, job_key, status, finished_at, last_error) VALUES
+		('memory_consolidate_global', 'global', 'done', %d, %s)`, at, failed)
+}
+
 // storedStore is body as a launch is handed a stored store.
 func storedStore(body string) sandbox.HarnessMemoryFile {
 	return sandbox.HarnessMemoryFile{Path: codexMemoryDatabase, Store: &sandbox.HarnessStore{Size: int64(len(body)),
@@ -36,7 +55,7 @@ func storedStore(body string) sandbox.HarnessMemoryFile {
 // leave the store on the disk or its room held.
 func TestTheThreadsOfCodexsMemoryAreReadInItsOwnOrder(t *testing.T) {
 	t.Parallel()
-	body := madeStore(t, codexOutputsTable, `INSERT INTO stage1_outputs
+	body := madeStore(t, codexOutputsTable, codexJobsTable, codexConsolidated(700, ""), `INSERT INTO stage1_outputs
 		(thread_id, source_updated_at, raw_memory, rollout_summary, generated_at, usage_count, last_usage) VALUES
 		('newest', 900, 'words', '', 1, NULL, NULL), ('used-late', 100, 'words', '', 1, NULL, 950),
 		('used-often', 50, '', 'words', 1, 7, 60), ('blank', 990, ' ', '', 1, 9, 990),
@@ -46,7 +65,8 @@ func TestTheThreadsOfCodexsMemoryAreReadInItsOwnOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := [][]string{{"used-often", "50"}, {"used-late", "100"}, {"newest", "900"}, {"older", "300"}}
+	want := [][]string{{"used-often", "50", "700"}, {"used-late", "100", "700"}, {"newest", "900", "700"},
+		{"older", "300", "700"}}
 	if !slices.EqualFunc(rows, want, slices.Equal[[]string]) {
 		t.Errorf("the memory is of %v, want %v", rows, want)
 	}
@@ -65,7 +85,7 @@ func TestTheThreadsOfCodexsMemoryAreReadInItsOwnOrder(t *testing.T) {
 // Mutation, red: answer nothing in place of any one of them.
 func TestAStoreThatCannotBeReadIsNoEmptyAnswer(t *testing.T) {
 	t.Parallel()
-	whole := madeStore(t, codexOutputsTable)
+	whole := madeStore(t, codexOutputsTable, codexJobsTable)
 	short := storedStore(whole)
 	short.Store.Size++
 	full := errors.New("no room")

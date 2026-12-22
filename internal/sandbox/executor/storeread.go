@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -141,8 +142,27 @@ const codexMemoryDatabase = "memories_v2_1.sqlite"
 // what its consolidation keeps (get_phase2_input_selection), as many as a
 // seat's set may hold files: each one chosen has a summary file of its own, so
 // the memory of more could not be carried. Codex drops the rest by age itself.
-var codexRememberedQuery = fmt.Sprintf(`SELECT thread_id, source_updated_at FROM stage1_outputs
+// Beside each is when Codex last consolidated them ([codexConsolidatedAt]).
+var codexRememberedQuery = fmt.Sprintf(`SELECT thread_id, source_updated_at, `+codexConsolidatedAt+` FROM stage1_outputs
 WHERE length(trim(raw_memory)) > 0 OR length(trim(rollout_summary)) > 0
 ORDER BY COALESCE(usage_count, 0) DESC, COALESCE(last_usage, source_updated_at) DESC, source_updated_at DESC,
 	thread_id DESC
 LIMIT %d`, executorkeep.HarnessSetMaxFiles)
+
+// codexConsolidatedAt is when the last consolidation that succeeded ended, in
+// seconds, 0 for none: the one a later claim of the work, or its failure, has
+// not replaced, by the marks Codex holds its next one off by itself
+// (try_claim_global_phase2_job).
+const codexConsolidatedAt = `(SELECT COALESCE(MAX(finished_at), 0) FROM jobs
+	WHERE kind = 'memory_consolidate_global' AND last_error IS NULL)`
+
+// codexChosenQuery is one row: when Codex last consolidated, how many of
+// threads that consolidation could choose, by the condition Codex holds them to
+// with days its age limit, and how many of those it chose. Each of threads is a
+// uuid ([codexRememberedThreads]).
+func codexChosenQuery(threads []string, days int64) string {
+	return fmt.Sprintf(`SELECT %[1]s, COUNT(*), COALESCE(SUM(selected_for_phase2 <> 0), 0) FROM stage1_outputs
+WHERE thread_id IN ('%[2]s') AND (length(trim(raw_memory)) > 0 OR length(trim(rollout_summary)) > 0)
+	AND COALESCE(last_usage, source_updated_at) >= %[1]s - %[3]d`,
+		codexConsolidatedAt, strings.Join(threads, "', '"), days*24*60*60)
+}

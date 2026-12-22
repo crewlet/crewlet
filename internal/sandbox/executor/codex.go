@@ -729,10 +729,12 @@ func (Codex) Pins(_ context.Context, _ sandbox.RunRequest, paths Paths) []Pinned
 }
 
 // Events is a new decoder for one stream, read whole or followed ([Decoder]).
-func (Codex) Events() Decoder { return &codexEvents{} }
+func (Codex) Events() Decoder { return &codexEvents{memory: codexKeepsMemory()} }
 
 // Parse decodes a whole stream already in hand ([codexEvents]).
-func (Codex) Parse(stdout []byte) sandbox.Result { return decodeAll(&codexEvents{}, stdout) }
+func (Codex) Parse(stdout []byte) sandbox.Result {
+	return decodeAll(&codexEvents{memory: codexKeepsMemory()}, stdout)
+}
 
 // artifactFiles is what a Codex run leaves in its box beside the session it
 // continues: its staged configurations with their tokens (config.toml is the

@@ -113,9 +113,30 @@ func (a *codexAsked) count(thread string, tokens codexTokens, n int) {
 		CacheWriteInput: tokens.CacheWriteInput, Output: tokens.Output}}] += n
 }
 
-// unrecorded is what the replies no rollout records spent, and false for none.
+// doubted reports whether a rollout records a reply the server's log has none
+// of, so that the two do not state replies alike, and whether the log holds one
+// on such a reply's own thread that no rollout has: then a reply may be there
+// twice, in two forms.
+func (a *codexAsked) doubted() (unlogged, twice bool) {
+	of := map[string]bool{}
+	for reply, n := range a.replies {
+		of[reply.thread] = of[reply.thread] || n < 0
+		unlogged = unlogged || n < 0
+	}
+	for reply, n := range a.replies {
+		twice = twice || n > 0 && of[reply.thread]
+	}
+	return unlogged, twice
+}
+
+// unrecorded is what the replies no rollout records spent, and false for none,
+// or where one may be the run's own, recorded in another form: IN DOUBT THE
+// ROLLOUTS ALONE ARE CHARGED, never a reply twice.
 func (a *codexAsked) unrecorded() (codexTokens, bool) {
 	var sum codexTokens
+	if unlogged, _ := a.doubted(); unlogged {
+		return sum, false
+	}
 	any := false
 	for reply, n := range a.replies {
 		for ; n > 0; n-- {
@@ -139,3 +160,16 @@ func (a *codexAsked) unanswered(thread, model string) bool {
 	}
 	return false
 }
+
+// uncounted reports whether something the memory asked for may be charged to
+// nobody, memory whether the run kept one: a request left unanswered, or a log
+// that does not state replies as the rollouts do. THE RUN'S OWN REPLIES TELL
+// THAT, being in both wherever Codex's log still reads. A run without a memory
+// is marked only where its log holds a reply it may owe.
+func (a *codexAsked) uncounted(thread, model string, memory bool) bool {
+	unlogged, twice := a.doubted()
+	return twice || memory && (unlogged || a.unanswered(thread, model))
+}
+
+// codexKeepsMemory reports whether this build has Codex keep its own memory.
+func codexKeepsMemory() bool { return harnessMemory[CodexName].State == memoryOn }
