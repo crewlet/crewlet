@@ -17,11 +17,12 @@ import (
 
 // A KEPT HOME LOSES THE SAME FILES WHEREVER ITS BOX RAN: the host's scan
 // ([homecache.Scrub]) and the pod's ([kubeKeepScan], with each kind of tool a box
-// has) each remove every file holding a value as any JSON encoder writes it, one
-// naming it, and one holding an indented key, and leave a value cut short and another key's file.
+// has) each remove every file holding a value as any JSON encoder writes it, in a
+// text or after a NUL byte, one naming it, and one holding an indented key, and
+// leave a value cut short and another key's file.
 //
 // Mutations, each red: look for the values as they are in either scan; for a key's
-// armour.
+// armour; look first without the NULs' ends.
 func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
 	t.Parallel()
 	const begin, end = "-----BEGIN " + "EC PRIVATE KEY-----\n", "-----END " + "EC PRIVATE KEY-----\n"
@@ -35,12 +36,15 @@ func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
 			name := fmt.Sprintf("value-%d-%d", i, len(files))
 			files[name], want = `{"at":"`+text+`"}`+"\n", append(want, name)
 		}
+		files[fmt.Sprintf("after-nul-%d", i)] = "SQLite format 3\x00\x01row" + value + "\x00tail"
+		want = append(want, fmt.Sprintf("after-nul-%d", i))
 		files[fmt.Sprintf("clean-%d", i)] = value[:len(value)-1] + "\n"
 	}
 	files["deploy.yaml"] = "key: |\n  headline0000\n  keyline00001\n  keyline2==\n"
 	files["plain-value-0123"] = "x"
 	want = append(want, "deploy.yaml", "(a name in it)")
 	files["clean-key"] = begin + "anotherline0\nanotherline1\n" + end
+	files["clean-nul"] = "\x00plain-value-012\x003\x00\x00"
 	files["clean-words"] = "the box runs a tool\n"
 	home := func(t *testing.T) string {
 		t.Helper()
@@ -123,6 +127,48 @@ func TestAPodsScanTakesMoreValuesThanAnArgumentHolds(t *testing.T) {
 		}
 		if removed := podRemoves(t, search, dir, secrets); !slices.Equal(removed, []string{"held"}) {
 			t.Errorf("with %s it removed %v, want the one file holding the last value", tools, removed)
+		}
+	}
+}
+
+// A POD'S SCAN CALLS A FILE CLEAN ONLY WHERE IT READ IT WHOLE, alone and among
+// others, with each kind of tool a box has.
+//
+// Mutations, each red: go by grep's status alone; read a NUL as any other byte.
+func TestAPodsScanCallsAFileCleanOnlyWhereItReadItWhole(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	at := func(name, body string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	list := at("list", "thevalue0123\n")
+	clean, held := at("clean", "some text\n"), at("held", "text\n\x00\x00 thevalue0123\x00")
+	const has, hasNot, unsaid = "0", "1", "2"
+	for tools, search := range scanTools(t) {
+		for _, by := range []string{"-F", "-E"} {
+			for name, tc := range map[string]struct {
+				files []string
+				want  string
+			}{
+				"a value after a NUL": {[]string{clean, held}, has},
+				"none":                {[]string{clean, clean}, hasNot},
+				"an empty file":       {[]string{at("empty", "")}, hasNot},
+				"a directory":         {[]string{dir}, unsaid},
+				"no such file":        {[]string{filepath.Join(dir, "missing"), clean}, unsaid},
+				// Linux opens it and fails the read; elsewhere there is none.
+				"a read that fails": {[]string{clean, "/proc/self/mem"}, unsaid},
+			} {
+				cmd := exec.CommandContext(t.Context(), "/bin/sh", append([]string{"-c", //nolint:gosec // the scan's own script
+					kubeScanHeld + "\nheld \"$@\"; echo $?", "sh", by, list}, tc.files...)...)
+				cmd.Env = append(os.Environ(), "PATH="+search)
+				if out, err := cmd.Output(); err != nil || strings.TrimSpace(string(out)) != tc.want {
+					t.Errorf("%s, by %s with %s: it answers %q (%v), want %s", name, by, tools, out, err, tc.want)
+				}
+			}
 		}
 	}
 }

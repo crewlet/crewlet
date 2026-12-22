@@ -38,10 +38,11 @@ func scanTools(t *testing.T) map[string]string {
 
 // THE KEEP SCAN COVERS EVERY FILE OF THE HOME WHATEVER THEIR NUMBER, AND FAILS
 // WHERE IT CANNOT, with each kind of tool a box has: more files than one command
-// may name are all read and counted, and a batch that does not run, of either of
-// its passes, fails it.
+// may name are all read and counted, and a batch that does not run, of any of its
+// passes, fails it.
 //
-// Mutations, each red: go on past the first pass's failure, or the second's.
+// Mutations, each red: go on past the failure of the names' pass, the contents' or
+// the count's.
 func TestTheKeepScanCoversEveryFileOfTheHomeOrFails(t *testing.T) {
 	t.Parallel()
 	const word, every = "a-word-of-its-own", 10
@@ -57,9 +58,10 @@ func TestTheKeepScanCoversEveryFileOfTheHomeOrFails(t *testing.T) {
 			files   int
 			refused string // the words of the batches that do not run
 		}{
-			"more files than a command names":  {files: 1500},
-			"a first batch that does not run":  {files: every, refused: "sh -c"},
-			"a second batch that does not run": {files: every, refused: "ls -ln"},
+			"more files than a command names":        {files: 1500},
+			"a batch of names that does not run":     {files: every, refused: "-L"},
+			"a batch of contents that does not run":  {files: every, refused: "held -F"},
+			"a batch of the count that does not run": {files: every, refused: "ls -ln"},
 		} {
 			t.Run(tools+"/"+name, func(t *testing.T) {
 				t.Parallel()

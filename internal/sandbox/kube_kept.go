@@ -1078,29 +1078,32 @@ END { exit (NR != 2 * n) }' > "$C" && [ -s "$P" ] || exit 1` + "\n" +
 			// A pattern grep refuses would read as every file holding it; busybox's
 			// reads its patterns only once it has a line.
 			`echo | grep -qE -f "$P"; [ $? -le 1 ] || exit 1` + "\n")
-		// Names first, deepest first, so a directory's own name is judged
-		// after what it holds; then links by their target, files by their
-		// contents, for the patterns only where a value's core is: busybox's
-		// grep reads a hundred times slower by -E than by -F. A file grep cannot
-		// read (status 2) goes too; a name or a link the scan cannot read fails
-		// it, and it says where.
-		b.WriteString(shellword.OverFound(`find "$H" -depth ! -path "$H" -print0`, `sh -c '
-P=$1; C=$2; H=$3; shift 3
-fail() { printf "%s\n" "$1" >&2; exit 1; }
-gone() { rm -rf "$1" 2> /dev/null || fail "$2 could not be removed"; printf "removed %s\n" "$2" || exit 1; }
+		// Names first, deepest first, so a directory's own name is judged after
+		// what it holds, and links by their target: one the scan cannot read
+		// fails it, and it says where.
+		b.WriteString(shellword.OverFound(`find "$H" -depth ! -path "$H" -print0`, `sh -c '`+kubeScanGone+`
+P=$1; H=$2; shift 2
 for f; do
   n=${f##*/}; d=${f%/*}; r=${d#"$H"}; r=${r#/}
   if ! [ -e "$f" ] && ! [ -L "$f" ]; then [ -x "$d" ] || fail "$d cannot be entered"; continue; fi
   printf "%s\n" "$n" | grep -qE -f "$P"
   case $? in 0) gone "$f" "${r:+$r/}(a name in it)"; continue ;; 1) ;; *) fail "a name in $d could not be judged" ;; esac
-  if [ -L "$f" ]; then
-    l=$(ls -ld "$f" 2> /dev/null) || fail "a link in $d could not be read"
-    printf "%s\n" "$l" | grep -qE -f "$P"
-    case $? in 0) gone "$f" "${f#"$H"/}" ;; 1) ;; *) fail "a link in $d could not be judged" ;; esac; continue
-  fi
-  [ -f "$f" ] || continue
-  grep -qF -f "$C" "$f" 2> /dev/null; s=$?
-  if [ "$s" -eq 0 ]; then grep -qE -f "$P" "$f" 2> /dev/null; s=$?; fi
+  [ -L "$f" ] || continue
+  l=$(ls -ld "$f" 2> /dev/null) || fail "a link in $d could not be read"
+  printf "%s\n" "$l" | grep -qE -f "$P"
+  case $? in 0) gone "$f" "${f#"$H"/}" ;; 1) ;; *) fail "a link in $d could not be judged" ;; esac
+done' sh "$P" "$H"`) + " || exit 1\n")
+		// Then files by their contents: a batch at once, since most hold nothing
+		// and each program started costs more than a small file's bytes; then each
+		// of a batch that is not clean, for the patterns only where a value's core
+		// is: busybox's grep reads a hundred times slower by -E than by -F. A file
+		// that cannot be read whole goes too.
+		b.WriteString(shellword.OverFound(`find "$H" -type f -print0`, `sh -c '`+kubeScanGone+kubeScanHeld+`
+P=$1; C=$2; H=$3; shift 3
+held -F "$C" "$@"; [ $? -eq 1 ] && exit 0
+for f; do
+  held -F "$C" "$f"; s=$?
+  if [ "$s" -eq 0 ]; then held -E "$P" "$f"; s=$?; fi
   if [ "$s" -ne 1 ]; then gone "$f" "${f#"$H"/}"; fi
 done' sh "$P" "$C" "$H"`) + " || exit 1\n")
 	}
@@ -1109,6 +1112,25 @@ done' sh "$P" "$C" "$H"`) + " || exit 1\n")
 		`awk '/^-/ { t += $5 } END { printf "bytes %.0f\n", t }'`) + " || exit 1\n")
 	return b.String(), values
 }
+
+// kubeScanGone is what [kubeKeepScan]'s passes remove a path by, and fail by.
+const kubeScanGone = `
+fail() { printf "%s\n" "$1" >&2; exit 1; }
+gone() { rm -rf "$1" 2> /dev/null || fail "$2 could not be removed"; printf "removed %s\n" "$2" || exit 1; }`
+
+// kubeScanHeld is [kubeKeepScan]'s look at files: held BY LIST FILE... answers 0
+// where a line of them holds one of LIST's by grep's option BY, 1 where they were
+// read to their end and none does, and 2 where that cannot be said. A RUN OF NULS
+// IS READ AS A LINE'S END, so every grep takes a file with one alike; and each
+// program of the pipeline answers for itself, so a file is clean only where it was
+// read whole.
+const kubeScanHeld = `
+held() {
+  by=$1; list=$2; shift 2
+  r=$({ { cat "$@"; printf "%s " "$?" >&3; } | { tr -s "\000" "\n"; printf "%s " "$?" >&3; } |
+    grep -q "$by" -f "$list"; printf "%s " "$?" >&3; } 3>&1 2> /dev/null)
+  case $r in "0 0 1 ") return 1 ;; *" 0 ") return 0 ;; *) return 2 ;; esac
+}`
 
 // kubeScanSaid is what [kubeKeepScan] said: the paths it removed, sorted, and
 // the bytes that stay.
