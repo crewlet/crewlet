@@ -93,7 +93,8 @@ mkdir -p ` + filepath.Dir(transcript) + `; echo '{"type":"assistant","message":{
 	for _, err = os.Stat(filepath.Join(held, "first")); err != nil; _, err = os.Stat(filepath.Join(held, "first")) {
 		select {
 		case <-giveUp:
-			t.Fatal("the watcher's naming never ended")
+			said, _ := os.ReadFile(out.Name())
+			t.Fatalf("the watcher's naming never ended; the script: %v:\n%s", runErr, said)
 		case <-time.After(20 * time.Millisecond): //fixedwait:liveness
 		}
 	}
