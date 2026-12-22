@@ -112,7 +112,8 @@ func TestATurnsMemoryLandsWithItsStoreOrNotAtAll(t *testing.T) {
 				turn.Together = []executorkeep.Together{{Path: store, Digest: f.Digest, With: []string{"of"}}}
 				return turn
 			},
-			want: first, why: executorkeep.LeftOverSet, named: 5},
+			want: map[string]string{store: digest(d0), a: first[a], b: first[b], "other.sqlite": digest(d1)},
+			why:  executorkeep.LeftOverSet, named: 4},
 		"no room in the record": {
 			turn: func(t *testing.T, o *executordomain.SessionStore) executordomain.HarnessTurn {
 				at := wide + "<<.sqlite"
