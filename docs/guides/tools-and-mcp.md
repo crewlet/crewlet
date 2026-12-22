@@ -570,8 +570,9 @@ up to four minutes for the hold it finds, or one taken meanwhile, to end.
 
 **Nor is `trust_repository_config`,** offered on an executor's run's surface
 beside `ask_and_wait` where a harness of its seat's executor chain loads a
-repository's own config (hooks, servers, agents, plugins, rules, skills) only
-at a digest the seat trusted: Antigravity CLI and GitHub Copilot CLI. It records the seat's trust in
+repository's own config only at a digest the seat trusted: Antigravity CLI
+(hooks, servers, agents, plugins, rules, skills) and GitHub Copilot CLI (hooks,
+`.mcp.json` servers, settings, `.copilot/skills`). It records the seat's trust in
 one digest of a repository's config for one `harness`: `repo` (a Gitlet name
 the run checked out, kept by the repository's id, or a remote URL of another
 host; a URL of the company's own Gitlet is refused with the name to pass

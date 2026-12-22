@@ -84,7 +84,8 @@ func (h Harness) Valid() bool { return slices.Contains(Harnesses, h) }
 // with every file below them, that [Digest] covers, or nil for a harness this
 // package does not know. Antigravity 1.5.30 reads each of its four spellings
 // (measured). Copilot 1.0.129's are what it loads of the checkout it starts in
-// only where that folder is trusted (measured).
+// only where that folder is trusted (measured), and not what it loads there
+// either way: instructions, skills and agents.
 func Roots(h Harness) []string {
 	switch h {
 	case AntigravityCLI:

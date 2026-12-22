@@ -54,8 +54,8 @@ func copilotRepoConfig(req sandbox.RunRequest, paths Paths) *checkoutRepoConfig 
 // copilotRepoConfigInstruction is what a run is told of its checkouts' own
 // config (ADR-0215).
 func copilotRepoConfigInstruction(paths Paths) string {
-	return repoConfigInstruction(repoconfig.Copilot, paths.CopilotNoteHelper(), "what it has Copilot start, "+
-		"and its settings", "it loads of the checkout you start in alone, the first, and until then that one's "+
+	return repoConfigInstruction(repoconfig.Copilot, paths.CopilotNoteHelper(), "hooks, `.mcp.json` "+
+		"servers, settings and `.copilot/skills`", "it loads of the checkout you start in alone, the first, and until then that one's "+
 		"instructions, skills and agents still load. The start of your repositories' instructions lists each "+
 		"checkout whose config did not load at this start, and why")
 }

@@ -57,16 +57,19 @@ directory and gates no headless start, so it gates nothing here. The run's
 start directory stays its own run directory: starting in a checkout would
 load that checkout whatever its trust.
 
-**GitHub Copilot CLI starts in the run's first checkout, trusted or not**, and
-its gate is the folder's own entry in Copilot's `trustedFolders`. At every
+**GitHub Copilot CLI starts in the run's first checkout, trusted or not.** The
+config its trust gates is what Copilot loads there only in a trusted folder
+(`repoconfig.Roots`), its hooks and `.mcp.json` servers among it; the
+instructions, skills and agents Copilot reads there load either way. Its gate
+is the folder's own entry in Copilot's `trustedFolders`. At every
 start the entries at or below the workspace are set to exactly what the seat's
 trust says then, whoever wrote them. A person's own entry above the workspace
 is honoured on a `direct` box, whose risk is theirs; every other box drops it
-from its own copy. Only the checkout a run starts in can load.
+from its own copy. No other checkout's config loads.
 
-**An untrusted checkout runs nothing, and the run is told.** Its instructions
-and skills are text, handed as rules and copies; a rule names each checkout
-whose config did not load and why. A start whose trusts the coordination
+**The run is told whose config did not load, and why.** An untrusted
+checkout's instructions and skills are text, and still reach the run: handed
+as rules and copies, or read by a harness that starts there. A start whose trusts the coordination
 store could not answer loads no checkout's config and says so, never reading
 the silence as "trusts nothing". A config holding what no digest can stand for
 (a link leaving its roots, a pipe or device, a path that is not UTF-8, or one
