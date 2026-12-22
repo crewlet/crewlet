@@ -69,7 +69,7 @@ func packageDocs(root string) (map[string]int, error) {
 		if err != nil {
 			return err
 		}
-		if generatedRE.Match(raw) {
+		if generated(raw) {
 			return nil
 		}
 		rel, err := filepath.Rel(root, path)
