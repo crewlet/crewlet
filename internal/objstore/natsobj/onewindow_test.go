@@ -254,6 +254,18 @@ func TestADownloadAcrossALinkHoldsOnePieceAtATime(t *testing.T) {
 		"$JS."+jsapi.Domain+".API.CONSUMER.MSG.NEXT."+natsobj.Stream+".>")
 	readBack(t, b, "pieces", data)
 
+	// THE WATCHER IS ANOTHER CONNECTION, so the get may end before its last
+	// piece is in the record: count once all six are.
+	isPiece := func(m *nats.Msg) bool { return strings.HasPrefix(m.Subject, "$O."+natsobj.Bucket+".C.") }
+	seen.until(t, "the get's six pieces were never all seen", func(seen []*nats.Msg) bool {
+		n := 0
+		for _, m := range seen {
+			if isPiece(m) {
+				n++
+			}
+		}
+		return n >= 6
+	})
 	pulls, pieces, between := 0, 0, 0
 	for _, m := range seen.all() {
 		switch {
@@ -268,7 +280,7 @@ func TestADownloadAcrossALinkHoldsOnePieceAtATime(t *testing.T) {
 			}
 			pulls++
 			between = 0
-		case strings.HasPrefix(m.Subject, "$O."+natsobj.Bucket+".C."):
+		case isPiece(m):
 			pieces++
 			if between++; between > 1 {
 				t.Fatalf("two pieces crossed the link toward the leaf on one pull")
