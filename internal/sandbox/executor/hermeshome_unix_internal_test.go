@@ -807,6 +807,8 @@ type askedBox struct {
 	home, asked string
 }
 
+func (b *askedBox) ID() string { return "asked" }
+
 func (b *askedBox) Home() string { return b.home }
 
 func (b *askedBox) ReadFile(context.Context, string) ([]byte, error) {
