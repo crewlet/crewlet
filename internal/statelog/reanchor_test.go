@@ -301,7 +301,7 @@ func TestAReanchorThatWouldSplitTheFleetIsRefused(t *testing.T) {
 		}
 	}
 	within := says(restored(statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2"}))
-	if !strings.Contains(within, "nothing to re-anchor there") || !strings.Contains(within, "move its replicated database aside") ||
+	if !strings.Contains(within, "nothing to re-anchor there") || !strings.Contains(within, statelog.MoveAside) ||
 		strings.Contains(within, "-force") {
 		t.Errorf("where the peer's rows end within the log the refusal says %q, want this node's rows given up", within)
 	}

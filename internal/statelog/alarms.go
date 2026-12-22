@@ -1215,12 +1215,12 @@ var table = []rule{
 			"from neither. `crewlet retention status` shows which node is ahead on which " +
 			"log. Where a line names another node, the chosen one has nothing to re-anchor " +
 			"if its own rows end within that log and `log_stopped` does not name that log " +
-			"there: stop the other node, move its replicated database aside and start it " +
+			"there: stop the other node, " + MoveAside + " and start it " +
 			"again. Otherwise the command refuses there, and `-force` gives up what only " +
 			"the other node holds. Only the vectors and the usage days are re-anchored on " +
 			"each data node, as their lines say. To give up a node's newer rows, while " +
-			"another data node still serves the log, move its replicated database aside " +
-			"and start it again, or evict it with `crewlet retention evict`. Where none " +
+			"another data node still serves the log, stop it, " + MoveAside +
+			" and start it again, or evict it with `crewlet retention evict`. Where none " +
 			"does, bring the rows and the broker back from one backup with `crewlet " +
 			"restore`. See docs/guides/retention.md, \"Re-anchoring a recreated or " +
 			"restored log\".",

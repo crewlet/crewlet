@@ -284,7 +284,7 @@ func (in ReanchorInputs) Splitting() error {
 	if !first.Needs {
 		instead = fmt.Sprintf("%s's rows end within %s, so there's nothing to re-anchor there: that log "+
 			"goes on from its own records. To give up what only this node holds past them, stop this node, "+
-			"move its replicated database aside and start it, and it adopts %s's snapshot", first.Peer, stream, first.Peer)
+			MoveAside+" and start it, and it adopts %s's snapshot", first.Peer, stream, first.Peer)
 	}
 	gone := fmt.Sprintf("If %s is gone for good, evict it (`crewlet retention evict %s -confirm %s`) before you "+
 		"re-run", first.Peer, first.Peer, first.Peer)
@@ -471,7 +471,7 @@ func (in ReanchorInputs) Discarding() error {
 		"be applied on no node: every other node adopts this node's snapshot, and "+
 		"what they wrote is lost to whoever it was acknowledged to. Keep them "+
 		"instead by not re-anchoring this node: replace its rows with a peer's "+
-		"that followed the log (stop it, move its replicated database aside and "+
+		"that followed the log (stop it, "+MoveAside+" and "+
 		"start it again: it replays the log or adopts a snapshot), which gives "+
 		"up what only this node's rows hold. Or discard them: re-run with the "+
 		"discard flag. %s", in.Stream, *in.Unheld,
