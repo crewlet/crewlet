@@ -646,14 +646,16 @@ func sharedRelease(restore bool, reap, look string) string {
 // dropDeadHold is the shell giving the file the shell word live names back
 // from a shared hold whose every lease has lapsed ([heldLeaseReapKept]), as the
 // next hold of it would ([holdHomeWith]), and removing the hold's records. It
-// waits for no lock ([heldLockNow]). One a live run is in is left as it is, and
+// waits for no lock ([heldLockNow]). A lock, or what a take of it left, that a
+// killed launch left with no hold beside it goes too. One a live run is in is left as it is, and
 // so is one whose person's own could not go back, for the next look or hold.
 func dropDeadHold(live string) string {
 	return strings.NewReplacer("RESTORE", sharedRestore(`"$l"`, "exit 0"),
 		"KLOST", lostFile(`"$k"`)+" || "+lostFile(`"$k`+heldNone+`"`), "GONE", removeAny(`"$f"`), "LOCK", heldLockNow(),
 		"OURS", heldOurs("$l was not put back"), "REAP", heldLeaseReapKept(), "STANDS", sharedStands(`"$t"`), "NONE", heldNone,
 		"SHARED", heldShared, "TARGET", homeTarget(`"$l"`, "t"), "LIVE", live).Replace(
-		`( ` + heldMode + heldBack + `l=LIVE; TARGET; [ -n "$t" ] && STANDS || exit 0; k=$tSHARED o=; LOCK; REAP; ` +
+		`( ` + heldMode + heldBack + `l=LIVE; TARGET; [ -n "$t" ] || exit 0; k=$tSHARED o=; ` +
+			`set -- "$k.lock"*; [ -e "$1" ] || STANDS || exit 0; LOCK; REAP; ` +
 			`[ -z "$b" ] || exit 0; OURS; ` +
 			`if [ -n "$r" ] && ! { KLOST; } && { [ -e "$k" ] || [ -e "$kNONE" ]; }; then RESTORE; fi; ` + heldDeadGone + `; ` +
 			`for f in "$k" "$kNONE"; do GONE; done; rmdir "$k.d" 2> /dev/null || : )`)

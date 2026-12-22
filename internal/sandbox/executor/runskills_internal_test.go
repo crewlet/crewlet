@@ -395,10 +395,12 @@ func TestAPersonsSkillThatCouldNotGoBackStaysHeld(t *testing.T) {
 // directory too.
 //
 // Mutations, each red: make the skill's directory in its place, marked after;
-// leave a launch's mark, or its directory not yet moved; take either at once.
+// leave a launch's mark, its directory not yet moved or its lock; take any at once.
 func TestALaunchKilledTakingAHoldLeavesNothingForGood(t *testing.T) {
 	t.Parallel()
 	const name = "crewlet:deploy"
+	// A kill, so the lock's own trap doesn't run: at the first command past the take.
+	const cutLock = `rm() { command rm "$@"; case $2 in *crewlet-shared.lock.*) trap - EXIT; exit 9;; esac; }; `
 	const cutMark = `rm() { case $#$2 in 2*crewlet-shared.in.*) exit 9;; esac; command rm "$@"; }; `
 	for title, tc := range map[string]struct {
 		cut     string // a shell function ending the launch where a kill would
@@ -406,6 +408,8 @@ func TestALaunchKilledTakingAHoldLeavesNothingForGood(t *testing.T) {
 	}{
 		"as it made a directory":            {cut: `mkdir() { command mkdir "$@"; [ "$1" = -p ] || exit 9; }; `},
 		"as it moved it into place":         {cut: `mv() { command mv "$@"; exit 9; }; `},
+		"as it took the lock":               {cut: cutLock, persons: "/SKILL.md"},
+		"as it took the lock, alone there":  {cut: cutLock},
 		"once it held":                      {cut: cutMark},
 		"once it held, in an empty one":     {cut: cutMark, persons: "/"},
 		"once it held a person's own there": {cut: cutMark, persons: "/SKILL.md"},
