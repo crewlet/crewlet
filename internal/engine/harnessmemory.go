@@ -210,7 +210,7 @@ func harnessMemoryOf(e *Engine) sandbox.MemoryWrites {
 		writes.pending = &harnessPending{store: e.backends.Fleet, cipher: e.Cipher, writes: writes,
 			runs:  sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime),
 			seats: func() int { return seatCount(e.Company()) }, room: e.harnessPendingRoom,
-			filing: &e.harnessFiling}
+			filing: &e.harnessFiling, swept: &e.harnessSwept}
 	}
 	return writes
 }
@@ -233,7 +233,8 @@ func (w harnessMemoryWrites) OpID(c sandbox.MemoryCapture) string {
 // and state derive, so a box read again applies once, and answers what was not
 // kept. A final take's changes that no node applied WAIT ([harnessPending.file]),
 // each named [executorkeep.LeftPending], and are taken all the same; so do those
-// of a take whose seat has an earlier one still waiting. One that may not wait,
+// of a take whose seat has an earlier one still waiting, and a take that changed
+// nothing, whose word clears an earlier read's on the log. One that may not wait,
 // or that no later try would land, is named [executorkeep.LeftUnapplied].
 //
 // THE STORES ARE SEALED FIRST: the disk copy a take reads them from goes as it
@@ -248,10 +249,10 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 			"files", len(c.Changes), "detail", err.Error())
 		return leftAs(c, executorkeep.LeftUnapplied), ""
 	}
-	waits := w.pending != nil && c.State == executorkeep.TakeFinal && len(c.Changes) > 0
+	waits := w.pending != nil && c.State == executorkeep.TakeFinal
 	applying, cancel := ctx, context.CancelFunc(func() {})
 	if waits {
-		applying, cancel = withoutLast(ctx, harnessPendingFile)
+		applying, cancel = withoutLast(ctx, harnessPendingFiling(c))
 	}
 	defer cancel()
 	var ahead []coord.HarnessPendingHead
@@ -271,10 +272,6 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 			return unapplied(err)
 		}
 		behind = err
-	}
-	if len(c.Changes) == 0 {
-		// EVERY CHANGE WAS A STORE LEFT OUT, so nothing is left to wait.
-		return c.LeftOut, c.State
 	}
 	if err := w.pending.file(ctx, w.OpID(c), c); err != nil {
 		return unapplied(fmt.Errorf("%w; it does not wait either: %w", behind, err))

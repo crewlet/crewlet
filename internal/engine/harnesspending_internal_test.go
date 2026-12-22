@@ -15,6 +15,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -46,7 +47,8 @@ func newPendingRig(t *testing.T) *pendingRig {
 	writes.rebases = func() rebaseStore { return fleet }
 	r.harnessPending = &harnessPending{store: fleet, runs: sandbox.NewCoordStore(fleet, unmeasuredFleet),
 		cipher: func() secrets.Cipher { return valueRing(t, "k1") }, writes: writes, seats: func() int { return 1 },
-		room: func(context.Context, int64) error { return nil }, filing: &sync.Mutex{}}
+		room: func(context.Context, int64) error { return nil }, filing: &ctxGate{},
+		swept: &harnessSweepTurn{}}
 	return r
 }
 
@@ -182,30 +184,43 @@ func TestATakeAppliesWhatWaitsBeforeItsOwn(t *testing.T) {
 
 // ONE THE LOG REFUSES FOR GOOD NEVER HOLDS UP THE NEXT: it is dropped by a
 // record of its own that names its files and yields to the take's operation, its
-// run says so, and the next is applied. So is one the keyring no longer opens,
-// and one past the operation ledger's horizon.
+// run says so, and the next is applied. So is one past the operation ledger's
+// horizon, and one that does not open, whose files are counted; one under a key
+// this node lacks only once it is past the horizon.
 //
 // Mutations, each red: keep a refused one waiting, or one no message carries;
 // drop it under the take's own operation; name no operation to yield to; keep
-// one that does not open.
+// one that does not open; count the files of one that opens.
 func TestOneNeverAppliedIsDroppedByName(t *testing.T) {
 	t.Parallel()
-	for name, spoil := range map[string]func(*pendingRig){
-		"refused": func(r *pendingRig) { r.log.refuse = executordomain.ErrInvalid },
-		"too large": func(r *pendingRig) {
+	late := func(r *pendingRig) { r.now = r.now.Add(statelog.MintHorizon + time.Hour) }
+	named := executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "t1.md", Why: executorkeep.LeftUnapplied}}}
+	counted := executorkeep.LeftOuts{More: 1}
+	for name, c := range map[string]struct {
+		spoil func(*pendingRig)
+		told  executorkeep.LeftOuts
+	}{
+		"refused": {func(r *pendingRig) { r.log.refuse = executordomain.ErrInvalid }, named},
+		"too large": {func(r *pendingRig) {
 			r.log.refuse = &statelog.Unavailable{Reason: statelog.ReasonRecordTooLarge, Cause: queue.ErrTooLarge}
-		},
-		"key dropped":     func(r *pendingRig) { r.cipher = func() secrets.Cipher { return valueRing(r.t, "k2") } },
-		"past its ledger": func(r *pendingRig) { r.now = r.now.Add(statelog.MintHorizon + time.Hour) },
+		}, named},
+		"past its ledger": {late, named},
+		"damaged": {func(r *pendingRig) {
+			r.cipher = func() secrets.Cipher { return damagedRing{valueRing(r.t, "k1")} }
+		}, counted},
+		"key gone, past its ledger": {func(r *pendingRig) {
+			late(r)
+			r.cipher = func() secrets.Cipher { return valueRing(r.t, "k2") }
+		}, counted},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := newPendingRig(t)
-			c := r.run("t1")
+			take := r.run("t1")
 			r.log.err = errNoNodeServes
-			r.take(c)
+			r.take(take)
 			r.log.err, r.log.ops, r.log.turns = nil, nil, nil
-			spoil(r)
+			c.spoil(r)
 			if err := r.drains(); err != nil {
 				t.Fatal(err)
 			}
@@ -214,10 +229,12 @@ func TestOneNeverAppliedIsDroppedByName(t *testing.T) {
 				t.Fatal("the log was told nothing")
 			}
 			told := r.log.turns[last]
-			if r.log.ops[last] == r.writes.OpID(c) || told.Unless != r.writes.OpID(c) || len(told.Files) != 0 ||
-				told.LeftOut.Empty() || told.Provenance.Turn != "t1" {
-				t.Errorf("the log was told %+v under %s, want no file, what is lost, and to yield to the take",
-					told, r.log.ops[last])
+			if op := r.writes.OpID(take); r.log.ops[last] == op || told.Unless != op || len(told.Files) != 0 ||
+				told.Provenance.Turn != "t1" {
+				t.Errorf("the log was told %+v under %s, want no file and to yield to the take", told, r.log.ops[last])
+			}
+			if !slices.Equal(told.LeftOut.Files, c.told.Files) || told.LeftOut.More != c.told.More {
+				t.Errorf("the log was told %+v is lost, want %+v", told.LeftOut, c.told)
 			}
 			if said := r.says("t1"); said["t1.md"] != executorkeep.LeftUnapplied || len(r.heads()) != 0 {
 				t.Errorf("its run says %v with %d waiting, want t1.md unapplied and none", said, len(r.heads()))
@@ -226,24 +243,230 @@ func TestOneNeverAppliedIsDroppedByName(t *testing.T) {
 	}
 }
 
+// damagedRing is a ring that holds its key and opens nothing under it.
+type damagedRing struct{ secrets.Cipher }
+
+func (damagedRing) Decrypt(string, string) (string, error) { return "", secrets.ErrDecrypt }
+
+// WHAT THE LOG REFUSES OF A CAPTURE'S OWN WORDS NEVER HOLDS THE NEXT: its drop
+// is told again with the turn and a count alone, its run names the file, and the
+// one behind it is applied. Mutation: leave the drop refused.
+func TestADropTheLogRefusesIsToldInItsTurnAlone(t *testing.T) {
+	t.Parallel()
+	r := newPendingRig(t)
+	first, second := r.run("t1"), r.run("t2")
+	first.Provenance.Outside = true // what this writer refuses
+	r.log.err = errNoNodeServes
+	r.take(first)
+	r.take(second)
+	r.log.err, r.log.ops, r.log.turns = nil, nil, nil
+	r.log.judge = func(turn executordomain.HarnessTurn) error {
+		if turn.Provenance.Outside {
+			return executordomain.ErrInvalid
+		}
+		return nil
+	}
+	if err := r.drains(); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.log.turns) != 4 || r.log.turns[2].LeftOut.More != 1 || r.log.ops[3] != r.writes.OpID(second) {
+		t.Errorf("the log was told %+v under %v, want the refused, its drop twice and the second", r.log.turns, r.log.ops)
+	}
+	if one, two := r.says("t1"), r.says("t2"); one["t1.md"] != executorkeep.LeftUnapplied || len(two) != 0 ||
+		len(r.heads()) != 0 {
+		t.Errorf("the runs say %v and %v with %d waiting, want t1.md unapplied and nothing else", one, two, len(r.heads()))
+	}
+}
+
+// AN APPLY WHOSE ANSWER WAS LOST WAITS AND IS ASKED AGAIN UNDER THE SAME
+// OPERATION, which the log then answers for the one that landed. Mutation: file
+// it under an operation of its own.
+func TestAnApplyWithNoAnswerIsAskedAgainAsItself(t *testing.T) {
+	t.Parallel()
+	r := newPendingRig(t)
+	c := r.run("t1")
+	r.log.outcome = statelog.OutcomeUnknown
+	if left := r.take(c); len(left.Files) != 1 || left.Files[0].Why != executorkeep.LeftPending {
+		t.Fatalf("a take the log did not answer for left %+v out, want it to wait", left)
+	}
+	if err := r.drains(); err == nil || len(r.heads()) != 1 {
+		t.Fatalf("still unanswered, the drain said %v and %d wait, want why and one", err, len(r.heads()))
+	}
+	r.log.outcome = ""
+	if err := r.drains(); err != nil {
+		t.Fatal(err)
+	}
+	if op := r.writes.OpID(c); !slices.Equal(r.log.ops, []string{op, op, op}) || len(r.says("t1")) != 0 {
+		t.Errorf("the log was asked as %v and the run says %v, want one operation and nothing", r.log.ops, r.says("t1"))
+	}
+}
+
+// A DROP YIELDS TO THE TAKE THAT LANDED UNSEEN: the run is told that take's
+// word, not that its files are lost. Mutation: tell the drop's.
+func TestADropSaysWhatTheTakeThatLandedSaid(t *testing.T) {
+	t.Parallel()
+	r := newPendingRig(t)
+	r.log.err = errNoNodeServes
+	r.take(r.run("t1"))
+	r.log.err, r.log.yielded = nil, true
+	r.log.landed = &executorkeep.LeftOuts{}
+	r.now = r.now.Add(statelog.MintHorizon + time.Hour)
+	if err := r.drains(); err != nil {
+		t.Fatal(err)
+	}
+	if said := r.says("t1"); len(said) != 0 || len(r.heads()) != 0 {
+		t.Errorf("its run says %v with %d waiting, want nothing and none", said, len(r.heads()))
+	}
+}
+
+// A SEAT REMOVED SINCE ENDS ITS CAPTURE, its run told and nothing dropped on the
+// log. Mutation: leave it waiting.
+func TestACaptureOfASeatRemovedSinceEnds(t *testing.T) {
+	t.Parallel()
+	r := newPendingRig(t)
+	r.log.err = errNoNodeServes
+	r.take(r.run("t1"))
+	r.log.err, r.log.ops, r.log.refuse = nil, nil, executordomain.ErrSeatRemoved
+	if err := r.drains(); err != nil {
+		t.Fatal(err)
+	}
+	if said := r.says("t1"); said["t1.md"] != executorkeep.LeftUnapplied || len(r.heads()) != 0 || len(r.log.ops) != 1 {
+		t.Errorf("its run says %v, %d wait and the log was asked %v, want unapplied, none and once", said,
+			len(r.heads()), r.log.ops)
+	}
+}
+
+// A FINAL READ THAT FOUND NOTHING CHANGED WAITS TOO: it is what clears an
+// earlier read's word on the log. Mutation: file only what changes a file.
+func TestATakeOfNoChangeWaitsToClearTheLogsWord(t *testing.T) {
+	t.Parallel()
+	r := newPendingRig(t)
+	c := r.run("t1")
+	c.Changes = nil
+	r.log.err = errNoNodeServes
+	if left := r.take(c); !left.Empty() || len(r.heads()) != 1 {
+		t.Fatalf("it left %+v out with %d waiting, want nothing and one", left, len(r.heads()))
+	}
+	r.log.err, r.log.ops = nil, nil
+	if err := r.drains(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.log.ops, []string{r.writes.OpID(c)}) || len(r.heads()) != 0 {
+		t.Errorf("the log was told %v with %d waiting, want the take and none", r.log.ops, len(r.heads()))
+	}
+}
+
+// A BOX READ AGAIN IS NOT BEHIND ITSELF: the capture its first read filed is its
+// own, so its database still waits. Mutation: count it among those ahead.
+func TestABoxReadAgainIsNotBehindItsOwnCapture(t *testing.T) {
+	t.Parallel()
+	r := newPendingRig(t)
+	r.log.err = errNoNodeServes
+	c := r.run("t1")
+	c.Changes = append(c.Changes, executorkeep.FileChange{Path: "db.sqlite", Binary: true,
+		Digest: executorkeep.FileDigest("copy"), Size: 4})
+	c.Stores = map[string]*sandbox.HarnessStore{"db.sqlite": {Size: 4, Digest: executorkeep.FileDigest("copy"),
+		Open: func(context.Context) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("copy")), nil }}}
+	for range 2 {
+		r.take(c)
+		if said := r.says("t1"); said["db.sqlite"] != executorkeep.LeftPending || len(r.heads()) != 1 {
+			t.Fatalf("its run says %v with %d waiting, want the database to wait and one", said, len(r.heads()))
+		}
+	}
+}
+
+// AN ENTRY THE STORE KEPT AND DID NOT ANSWER FOR STILL ENDS: its run says the
+// take was not made, under the entry's own operation, so the apply settles it.
+// Mutation: ask only whether the take was made.
+func TestAnEntryFiledUnseenSettlesItsRun(t *testing.T) {
+	t.Parallel()
+	r := newPendingRig(t)
+	c := r.run("t1")
+	if err := r.file(t.Context(), r.writes.OpID(c), c); err != nil {
+		t.Fatal(err)
+	}
+	r.record(c, leftAs(c, executorkeep.LeftUnapplied), "")
+	if err := r.drains(); err != nil {
+		t.Fatal(err)
+	}
+	if said := r.says("t1"); len(said) != 0 || len(r.heads()) != 0 {
+		t.Errorf("its run says %v with %d waiting, want nothing and none", said, len(r.heads()))
+	}
+}
+
+// A TAKE STOPS WAITING FOR ANOTHER'S FILING WITH ITS OWN TIME. Mutation: wait
+// for the lock alone.
+func TestAFilingWaitsNoLongerThanItsTake(t *testing.T) {
+	t.Parallel()
+	r := newPendingRig(t)
+	leave, err := r.filing.enter(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer leave()
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+	c := r.run("t1")
+	if err := r.file(over, r.writes.OpID(c), c); !errors.Is(err, errPendingRefused) || !errors.Is(err, context.Canceled) {
+		t.Errorf("filing behind another past its own time answered %v, want that it may not wait", err)
+	}
+}
+
 // newerPendings is a store whose every head states the version after this
 // build's.
 type newerPendings struct{ coord.HarnessPendings }
 
-func (s newerPendings) SeatHarnessPendingHeads(ctx context.Context, handle string) ([]coord.HarnessPendingHead, error) {
-	heads, err := s.HarnessPendings.SeatHarnessPendingHeads(ctx, handle)
-	for i := range heads {
-		heads[i].V = coord.HarnessPendingVersion + 1
+func (s newerPendings) ListHarnessPending(ctx context.Context, handle string) (coord.HarnessPendingListing, error) {
+	listing, err := s.HarnessPendings.ListHarnessPending(ctx, handle)
+	for i := range listing.Heads {
+		listing.Heads[i].V = coord.HarnessPendingVersion + 1
 	}
-	return heads, err
+	return listing, err
+}
+
+// unreadPendings is a store one of whose records, ana's, does not read.
+type unreadPendings struct{ coord.HarnessPendings }
+
+func (s unreadPendings) ListHarnessPending(ctx context.Context, handle string) (coord.HarnessPendingListing, error) {
+	listing, err := s.HarnessPendings.ListHarnessPending(ctx, handle)
+	if handle == "" || handle == "ana" {
+		listing.Unread = append(listing.Unread, coord.UnreadHarnessPending{Key: "k", Version: 1,
+			ID: coord.HarnessPendingID{Handle: "ana", Harness: "claude-code"}, Err: errors.New("no head")})
+	}
+	return listing, err
+}
+
+// ONE RECORD THAT DOES NOT READ STOPS NOBODY, its own seat's later captures
+// included, and the sample names whose it is. Mutations: fail the sweep on it;
+// hold ana's others behind it; leave it out of the sample.
+func TestARecordThatDoesNotReadStopsNobody(t *testing.T) {
+	t.Parallel()
+	r := newPendingRig(t)
+	r.store = unreadPendings{r.fleet}
+	for _, handle := range []string{"ana", "ben"} {
+		c := capturedOf(1, 10)
+		c.Handle, c.Provenance.Turn, c.Launch, c.MintedAt = handle, "t-"+handle, "l", r.now
+		if err := r.file(t.Context(), r.writes.OpID(c), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if gone, err := r.sweep(t.Context()); gone != 2 || err != nil || len(r.heads()) != 0 {
+		t.Errorf("the sweep ended %d, %v, with %d waiting, want both and none", gone, err, len(r.heads()))
+	}
+	listing, err := r.store.ListHarnessPending(t.Context(), "")
+	if s := sampleOf(listing); err != nil || s.unread != 1 || s.unreadSeat != "ana" {
+		t.Errorf("the sample is %+v, %v, want one unread of ana's", s, err)
+	}
 }
 
 // A NEWER BUILD'S IS LEFT FOR IT, everything behind it waiting too, and so is
-// one a node's readers cannot read once applied. Mutation: drop either.
+// one sealed under a key this node has not been given, which another may hold,
+// and one a node's readers cannot read once applied. Mutation: drop any.
 func TestWhatThisNodeCannotEndIsLeftWaiting(t *testing.T) {
 	t.Parallel()
 	for name, hold := range map[string]func(*pendingRig){
 		"newer record": func(r *pendingRig) { r.store = newerPendings{r.fleet} },
+		"key not here": func(r *pendingRig) { r.cipher = func() secrets.Cipher { return valueRing(r.t, "k2") } },
 		"older reader": func(r *pendingRig) {
 			r.writes.readers = func(context.Context) harnessReaders { return harnessReaders{below: "node n2"} }
 		},
@@ -336,6 +559,30 @@ func TestPastABoundTheNewestIsRefusedByName(t *testing.T) {
 				t.Errorf("%d waited before and %d after, want the same", len(before), len(after))
 			}
 		})
+	}
+}
+
+// A SEAT'S BYTES ARE BOUNDED WHATEVER THEIR NUMBER: the second capture whose
+// body passes them is refused, a small one after it still fits, and another
+// seat's is not counted. Mutation: bound the number alone.
+func TestASeatsWaitingBytesAreBounded(t *testing.T) {
+	t.Parallel()
+	r := newPendingRig(t)
+	// 3.2 MiB of text, 4.3 sealed: one record holds it and a seat's 8 MiB not two.
+	const wide = 32 << 20 / 10
+	file := func(handle, turn string, size int) error {
+		c := capturedOf(1, size)
+		c.Handle, c.Provenance.Turn, c.Launch, c.MintedAt = handle, turn, "l", r.now
+		return r.file(t.Context(), r.writes.OpID(c), c)
+	}
+	if err := file("swe", "t1", wide); err != nil {
+		t.Fatal(err)
+	}
+	if err := file("swe", "t2", wide); !errors.Is(err, errPendingRefused) {
+		t.Errorf("a second wide capture answered %v, want that it may not wait", err)
+	}
+	if small, other := file("swe", "t3", 10), file("ben", "t4", wide); small != nil || other != nil {
+		t.Errorf("a small one after it answered %v and another seat's %v, want both filed", small, other)
 	}
 }
 
@@ -457,6 +704,112 @@ func TestAnOldDatabaseIsCopiedToAFreshKeyFirst(t *testing.T) {
 	}
 }
 
+// A COPY MADE IS WRITTEN BEFORE THE NEXT IS TRIED, so one that fails costs none
+// before it: the next drain copies the second alone. Mutation: write the record
+// once every database is copied.
+func TestACopyMadeOutlivesTheNextOnesFailure(t *testing.T) {
+	t.Parallel()
+	r := newPendingRig(t)
+	c := r.run("t1")
+	old := objstore.KeyAt(r.now)
+	c.Changes = nil
+	for _, path := range []string{"a.sqlite", "b.sqlite"} {
+		c.Changes = append(c.Changes, executorkeep.FileChange{Path: path, Binary: true, Digest: strings.Repeat("a", 64),
+			Size: 4, Object: &executorkeep.SealedObject{Object: objstore.Object{Key: old}, ContentKey: "k1"}})
+	}
+	if err := r.file(t.Context(), r.writes.OpID(c), c); err != nil {
+		t.Fatal(err)
+	}
+	r.record(c, leftAs(c, executorkeep.LeftPending), executorkeep.TakeFinal)
+	r.now = r.now.Add(harnessPendingRekey + time.Minute)
+	r.seals.now = func() time.Time { return r.now }
+	r.seals.silent = "b.sqlite"
+	if err := r.drains(); err == nil || len(r.log.turns) != 0 {
+		t.Fatalf("with one uncopied the drain answered %v and told the log %d times, want why and nothing", err,
+			len(r.log.turns))
+	}
+	dbs := r.heads()[0].Databases
+	if len(dbs) != 2 || dbs[0].Object == old || dbs[1].Object != old {
+		t.Fatalf("the record names %+v, want the first's copy and the second as it was", dbs)
+	}
+	r.seals.silent = ""
+	if err := r.drains(); err != nil {
+		t.Fatal(err)
+	}
+	if files := r.log.turns[0].Files; len(files) != 2 || files[0].Object.Object.Key != dbs[0].Object {
+		t.Errorf("%+v was applied, want the copy made before under %s", files, dbs[0].Object)
+	}
+}
+
+// WHAT A TAKE KEEPS TO FILE ITS CAPTURE GROWS WITH THE CAPTURE, up to the widest
+// record's crossing of the slowest link, and leaves more than half of the six
+// minutes a take has. Mutation: keep one figure for every capture.
+func TestAFilingsTimeCoversItsBytes(t *testing.T) {
+	t.Parallel()
+	small, wide := harnessPendingFiling(capturedOf(1, 10)), harnessPendingFiling(capturedOf(4, 2<<20))
+	if most := harnessPendingAsk + 5*objstore.MiBPace; small < harnessPendingAsk || small > 20*time.Second ||
+		wide != most || most > 3*time.Minute {
+		t.Errorf("filing keeps %s for ten bytes and %s for eight MiB, want little and %s", small, wide, most)
+	}
+}
+
+// A BOOTED NODE'S LAUNCH IS GIVEN WHAT WAITED, applied over its own log before
+// the set is read, and starts from the stored set where one behind it cannot be;
+// the maintenance job then ends another seat's. Mutations, each red: read the
+// set first; hand the launch nothing where the drain fails; gate the job shut.
+func TestALaunchIsGivenWhatWaitedAndTheJobEndsTheRest(t *testing.T) {
+	t.Parallel()
+	e := bootDirectoryNode(t, nil)
+	eventually(t, "every node to say it reads a seat's harness files", func() bool {
+		return e.executorMediaRead(t.Context()).harness.reads
+	})
+	pending := harnessMemoryOf(e).(harnessMemoryWrites).pending
+	file := func(p harnessPending, handle, turn string) {
+		t.Helper()
+		c := capturedOf(1, 10)
+		c.Handle, c.Provenance.Turn, c.Launch, c.MintedAt = handle, turn, "l-"+turn, time.Now().UTC()
+		c.Changes[0].Path = ".claude/projects/crewlet/memory/" + turn + ".md"
+		if err := p.file(t.Context(), p.writes.OpID(c), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	elsewhere := *pending
+	elsewhere.cipher = func() secrets.Cipher { return valueRing(t, "a-key-this-node-lacks") }
+	file(*pending, "swe", "t1")
+	file(elsewhere, "swe", "t2")
+	file(*pending, "ben", "t3")
+	waits := func() []string {
+		t.Helper()
+		heads, err := e.backends.Fleet.HarnessPendingHeads(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var turns []string
+		for _, h := range heads {
+			turns = append(turns, h.Turn)
+		}
+		slices.Sort(turns)
+		return turns
+	}
+	mem := e.launchMemory(t.Context(), "swe", "claude-code")
+	if mem == nil || len(mem.Files) != 1 || mem.Files[0].Path != ".claude/projects/crewlet/memory/t1.md" {
+		t.Fatalf("the launch is given %+v, want what waited", mem)
+	}
+	if got := waits(); !slices.Equal(got, []string{"t2", "t3"}) {
+		t.Fatalf("%v wait after the launch, want the one it cannot read and the other seat's", got)
+	}
+	job := e.harnessPendingJobs()[0]
+	if open, err := job.Gate(t.Context()); job.Scope != maintenance.Fleet || !open || err != nil {
+		t.Fatalf("with two waiting the %s job's gate says %v, %v", job.Scope, open, err)
+	}
+	if gone, err := job.Run(t.Context(), time.Time{}, time.Time{}); gone != 1 || err == nil {
+		t.Errorf("the job ended %d, %v, want ben's and why the other stays", gone, err)
+	}
+	if got := waits(); !slices.Equal(got, []string{"t2"}) {
+		t.Errorf("%v wait after the job, want the one no key here opens", got)
+	}
+}
+
 // A DATABASE'S SECOND CHANGE BEHIND A WAITING FIRST IS NAMED, NEVER KEPT: it was
 // made on a copy the first replaces. The take's text still waits. Mutation:
 // seal and file it.
@@ -560,6 +913,35 @@ func TestTheSweepDrainsEverySeats(t *testing.T) {
 	}
 }
 
+// TWO SETS THAT USE UP A SWEEP NEVER KEEP IT FROM THE REST: the next starts with
+// those none has come to. Mutation: start each with the oldest.
+func TestTheNextSweepStartsWhereTheLastStopped(t *testing.T) {
+	t.Parallel()
+	r := newPendingRig(t)
+	for i, handle := range []string{"ana", "ben", "cy"} {
+		c := capturedOf(1, 10)
+		c.Handle, c.Provenance.Turn, c.Launch, c.MintedAt = handle, "t-"+handle, "l", r.now.Add(time.Duration(i)*time.Second)
+		if err := r.file(t.Context(), r.writes.OpID(c), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.log.err = errNoNodeServes
+	for _, want := range [][]string{{"ana", "ben"}, {"cy", "ana", "ben"}, {"ana", "ben"}} {
+		var tried []string
+		ctx, spent := context.WithCancel(t.Context())
+		r.log.before = func(turn executordomain.HarnessTurn) {
+			if tried = append(tried, turn.Handle); len(tried) == 2 && len(want) == 2 {
+				spent()
+			}
+		}
+		_, _ = r.sweep(ctx)
+		spent()
+		if !slices.Equal(tried, want) {
+			t.Fatalf("a sweep came to %v, want %v", tried, want)
+		}
+	}
+}
+
 // THE ALARM READS THE FULLEST SEAT AND THE OLDEST, and nothing once the sample
 // is older than two sweeps: the node that took it holds the duty no longer.
 // Mutations: read the first seat's; keep an old sample.
@@ -570,8 +952,8 @@ func TestTheSampleSaysTheFullestSeatAndTheOldest(t *testing.T) {
 		return coord.HarnessPendingHead{ID: coord.HarnessPendingID{Handle: handle, Harness: "codex",
 			TakenAt: at.Add(time.Duration(n) * time.Minute)}, Bytes: bytes}
 	}
-	s := sampleOf([]coord.HarnessPendingHead{head("ana", 3, 10), head("ben", 1, coord.MaxHarnessPendingSeatBytes/2),
-		head("ana", 2, 10)})
+	s := sampleOf(coord.HarnessPendingListing{Heads: []coord.HarnessPendingHead{head("ana", 3, 10),
+		head("ben", 1, coord.MaxHarnessPendingSeatBytes/2), head("ana", 2, 10)}})
 	if s.waits != 3 || s.seat != "ben" || s.used != 0.5 || !s.oldest.Equal(at.Add(time.Minute)) {
 		t.Errorf("the sample is %+v, want three, ben at half its bytes and the oldest a minute in", s)
 	}

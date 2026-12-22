@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
@@ -458,6 +460,7 @@ func TestAFinalPassThatCannotReadWhatWaitsMovesNothing(t *testing.T) {
 // process's taker lease; drop the question from the fence that seals.
 func TestAFinalPassWaitsForEveryProcessThatMayStillFile(t *testing.T) {
 	t.Parallel()
+	seat := uuid.New()
 	for _, tc := range []struct {
 		name      string
 		resources []string
@@ -465,10 +468,10 @@ func TestAFinalPassWaitsForEveryProcessThatMayStillFile(t *testing.T) {
 		refused   bool
 	}{
 		{name: "a node running seats", refused: true,
-			resources: []string{coord.NodeResource("leaf-a"), coord.SeatResource("ada")}},
+			resources: []string{coord.NodeResource("leaf-a"), coord.SeatResource(seat)}},
 		{name: "a process that is stopping", refused: true, resources: []string{coord.TakerResource("leaf-a:1")}},
 		{name: "a node running seats that began while the pass copied", late: true, refused: true,
-			resources: []string{coord.NodeResource("leaf-a"), coord.SeatResource("ada")}},
+			resources: []string{coord.NodeResource("leaf-a"), coord.SeatResource(seat)}},
 		{name: "a maintenance node", resources: []string{coord.NodeResource("leaf-a"), coord.TakerResource("leaf-a:1")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

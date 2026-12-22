@@ -260,7 +260,7 @@ type Engine struct {
 	// keyMint keeps two goroutines from minting one company key at once, and
 	// personBlinds is the identity estate's blinder once resolved. See
 	// companykeys.go.
-	keyMint      mintGate
+	keyMint      ctxGate
 	personBlinds personBlinds
 
 	// startedAt is when THIS engine was built, i.e. the node started; the API
@@ -1076,7 +1076,11 @@ type Engine struct {
 
 	// harnessFiling is held while a take files harness memory to wait
 	// ([harnessPending.file]).
-	harnessFiling sync.Mutex
+	harnessFiling ctxGate
+
+	// harnessSwept is where the sweep of what waits last stopped
+	// ([harnessPending.sweep]).
+	harnessSwept harnessSweepTurn
 
 	// harnessWaiting is this node's last sample of the harness memory that
 	// waits, nil where it takes none ([Engine.harnessPendingWaits]).
