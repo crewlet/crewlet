@@ -3544,6 +3544,11 @@ when the work came has stopped, it starts unasked. A writer's newer message in a
 conversation is weighed together with their waiting one, never ahead of it. A
 revision that sets the seat back to `fixed` starts what waits at once.
 
+Work the seat let start is not weighed again if it comes back, as when its
+launch is refused. A pause or a hold on the company that comes while the seat
+decides holds the work like any other. A node that restarts, or takes the seat
+over, weighs what waited as new work.
+
 A decision nobody made (no chain, a refusal, ninety seconds, an invalid answer)
 starts the work, as `fixed` does. A seat is asked at most sixteen times while
 the same runs work; past that, new work waits unasked until one of them stops.

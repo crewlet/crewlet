@@ -329,8 +329,9 @@ func TestAWakeAboutWhatARunWroteWaitsAsideOnIt(t *testing.T) {
 }
 
 // subscribeBeside subscribes to swe's inbox a dispatcher screening with r's
-// engine's own routing, answering the wakes of each turn it started.
-func subscribeBeside(t *testing.T, r *routerRig) func() [][]string {
+// engine's own routing, once each of with has set what its case needs,
+// answering the wakes of each turn it started.
+func subscribeBeside(t *testing.T, r *routerRig, with ...func(*routerRig, *Dispatcher)) func() [][]string {
 	t.Helper()
 	var mu sync.Mutex
 	var ran [][]string
@@ -342,8 +343,12 @@ func subscribeBeside(t *testing.T, r *routerRig) func() [][]string {
 			ran = append(ran, wakeIDsOf(req.Events))
 			return turn.Result{Decision: phase.Done}, nil
 		},
-		Beside: r.e.beside, Intake: r.e.intake, SetAside: r.e.setAside, HoldAside: r.e.holdAside,
-		HoldSandbox: r.e.holdSandboxSeat,
+		Beside: r.e.beside, Intake: r.e.intake, Started: r.e.noteStarted, SetAside: r.e.setAside,
+		HoldAside: r.e.holdAside, HoldSandbox: r.e.holdSandboxSeat, Settled: r.e.settleWaiting,
+		Gone: r.e.deliveryGone,
+	}
+	for _, set := range with {
+		set(r, d)
 	}
 	if err := r.q.SubscribeBatch(t.Context(), r.subject, r.group,
 		func(ctx context.Context, evs []*events.Event) queue.Result { return d.Dispatch(ctx, "swe", evs) },

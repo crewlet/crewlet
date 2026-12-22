@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/auxspend"
+	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -31,10 +32,18 @@ import (
 // what it takes on and its model deciding what runs says, one a decision.
 func intakeRig(t *testing.T, runs ...llmtest.Run) (*routerRig, *sandbox.Coordinator, func() [][]string) {
 	t.Helper()
+	return intakeRigWith(t, func(*routerRig, *Dispatcher) {}, runs...)
+}
+
+// intakeRigWith is [intakeRig] whose dispatcher with has set first.
+func intakeRigWith(t *testing.T, with func(*routerRig, *Dispatcher),
+	runs ...llmtest.Run) (*routerRig, *sandbox.Coordinator, func() [][]string) {
+
+	t.Helper()
 	r, coordinator := besideRigCapped(t, 3)
 	newTriageRigFor(t, r, runs...)
 	setConcurrency(r, org.ConcurrencyAuto)
-	return r, coordinator, subscribeBeside(t, r)
+	return r, coordinator, subscribeBeside(t, r, with)
 }
 
 // setConcurrency sets swe's sandbox.concurrency.
@@ -298,7 +307,7 @@ func TestAMeetsWakeIsNeverPutToTheSeat(t *testing.T) {
 		events.New(types.MeetMessage{MeetID: uuid.New(), Seq: 1, From: "lead", Text: "join"}, events.TraceContext{}),
 	} {
 		r, _, _ := intakeRig(t, intakeRun(intakeFinishFirst))
-		if at := r.e.intake(t.Context(), "swe", []*events.Event{ev}); at != (besideAnswer{}) {
+		if at := r.e.intake(t.Context(), "swe", []*events.Event{ev}); at.Key != "" {
 			t.Errorf("%s waits as %+v, want started", ev.Type, at)
 		}
 		if asked := len(r.model.Seen()); asked != 0 {
@@ -362,7 +371,11 @@ func TestANodePutsNewWorkToItsSeatAndAPublishedCompanyEndsTheWait(t *testing.T) 
 		Description: "tidy the backlog", Schedule: "tidy"}, events.TraceContext{})); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the seat to put the task off", func() bool { return len(e.intakes.waiting()) == 1 })
+	// Until the delivery has ended: a company published as the seat decides is
+	// seen by the decision itself.
+	eventually(t, "the seat to put the task off", func() bool {
+		return len(e.intakes.waiting()) == 1 && !e.dispatch.Running("swe")
+	})
 	select {
 	case start := <-started:
 		t.Fatalf("turn %s started beside the run the seat finishes first", start.TurnID)
@@ -418,8 +431,10 @@ func TestASeatsIntakeIsSpentByTheSeatOnNoTurn(t *testing.T) {
 // who leads the seat is said to, one who does not is a colleague; a budget the
 // seat or the company caps is read from the fleet's counters.
 //
-// Mutation: read the writer's standing off the message, or leave a scope's
-// caps out, and this goes red.
+// It is the seat the question was put to, though a revision removed it since.
+//
+// Mutation: read the writer's standing off the message, leave a scope's caps out,
+// or read the seat again from the company, and this goes red.
 func TestAnIntakeIsToldWhoWroteTheWorkAndWhatIsLeftOfEachBudget(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -437,7 +452,7 @@ func TestAnIntakeIsToldWhoWroteTheWorkAndWhatIsLeftOfEachBudget(t *testing.T) {
 			Sender: who, Body: "please look", Addressed: true,
 			Writer: &types.NotificationWriter{Kind: iam.ActorHuman, Seat: who}}, events.TraceContext{})
 	}
-	in := r.e.intakeOf(ctx, "swe", []*events.Event{from("boss"), from("ceo"),
+	in := r.e.intakeOf(ctx, company, "swe", []*events.Event{from("boss"), from("ceo"),
 		events.New(types.TaskAssigned{Description: "post the standup", Schedule: "standup"}, events.TraceContext{})}, runs, 3)
 	if len(in.New) != 3 || in.New[0].Message == nil || in.New[1].Message == nil {
 		t.Fatalf("the intake was handed %+v, want two messages and a task", in.New)
@@ -464,9 +479,15 @@ func TestAnIntakeIsToldWhoWroteTheWorkAndWhatIsLeftOfEachBudget(t *testing.T) {
 	for i := range burst {
 		burst[i] = from("ceo")
 	}
-	if in := r.e.intakeOf(ctx, "swe", burst, runs, 3); len(in.New) != maxIntakeWork || in.Earlier != 3 {
+	if in := r.e.intakeOf(ctx, company, "swe", burst, runs, 3); len(in.New) != maxIntakeWork || in.Earlier != 3 {
 		t.Errorf("a burst is shown as %d messages with %d before them, want the newest %d and 3", len(in.New),
 			in.Earlier, maxIntakeWork)
+	}
+
+	_, company.catalogue = artifactBoxManager(t)
+	r.e.epoch.current.Store(&Company{Org: &org.Organization{Name: "Acme"}})
+	if in := r.e.intakeOf(ctx, company, "swe", burst[:1], runs, 3); len(in.Budgets) != 2 {
+		t.Errorf("a seat a revision removed as it was asked is told of the budgets %+v, want those it had", in.Budgets)
 	}
 }
 
@@ -555,17 +576,18 @@ func TestASeatIsAskedABoundedNumberOfTimesBesideTheSameRuns(t *testing.T) {
 	}
 }
 
-// WHAT A SEAT DECIDED IS FORGOTTEN AS THE MAIL IS SETTLED AND AS THE SEAT IS LET
-// GO, so a message that comes back is weighed anew and no settled one keeps a
-// conversation's next message back; and a waiting message is held behind an
-// older one of its writer's alone, never behind a newer, or the two would hold
-// each other.
+// WHAT A SEAT DECIDED IS FORGOTTEN AS THE MAIL IS GONE, AS A RUN TAKES IT AND AS
+// THE SEAT IS LET GO, so a message that comes back to another node is weighed
+// anew and none that is dealt with keeps a conversation's next message back; and a
+// waiting message is held behind an older one of its writer's alone, never behind
+// a newer, or the two would hold each other. One let start waits no more, though
+// its turn may yet be refused: it holds nothing back, and is not weighed again.
 //
-// Mutation: keep a settled message, and the conversation's next one is regrouped
-// with it; keep a released seat's, and its mail is not weighed anew; hold a
-// message behind any other of its conversation, and the older is never asked
-// about.
-func TestWhatASeatDecidedIsForgottenAsItsMailIsSettled(t *testing.T) {
+// Mutation: keep a message that is gone or that a run took, or hold the next one
+// behind one let start, and the conversation's next one is regrouped with it; keep
+// a released seat's, and its mail is not weighed anew; hold a message behind any
+// other of its conversation, and the older is never asked about.
+func TestWhatASeatDecidedIsForgottenAsItsMailIsGone(t *testing.T) {
 	t.Parallel()
 	var m intakeMemo
 	working := []string{"run-1"}
@@ -595,26 +617,40 @@ func TestWhatASeatDecidedIsForgottenAsItsMailIsSettled(t *testing.T) {
 		t.Errorf("the conversation's next message met step %d, want asked alone", step)
 	}
 	m.wait("swe", []string{"w3"}, "chat:C1", working)
+	m.start("swe", []string{"w3"})
+	if got := m.waiting(); len(got) != 0 {
+		t.Errorf("the seats with waiting mail are %v once it was let start, want none", got)
+	}
+	if step := m.next("swe", []string{"w4"}, "chat:C1", working); step != intakeAsk {
+		t.Errorf("behind a message let start the next one met step %d, want asked", step)
+	}
+	if step := m.next("swe", []string{"w3"}, "chat:C1", working); step != intakeDue {
+		t.Errorf("a message let start that came back met step %d, want started unasked", step)
+	}
 	m.forgetSeat("swe")
 	if step := m.next("swe", []string{"w3"}, "chat:C1", working); step != intakeAsk {
 		t.Errorf("a seat taken again met step %d, want its mail weighed anew", step)
 	}
 
-	r, _, _ := intakeRig(t, intakeRun(intakeFinishFirst), intakeRun(intakeFinishFirst))
-	ev := r.post(t, "ceo", "chat:C2", "what is the build status", 7)
-	if got := r.e.intakes.waiting(); !slices.Equal(got, []string{"swe"}) {
-		t.Fatalf("the seats with waiting mail are %v, want swe", got)
-	}
-	r.e.settleWaiting(t.Context(), "swe", []string{ev.ID.String()})
-	if got := r.e.intakes.waiting(); len(got) != 0 {
-		t.Errorf("the seats with waiting mail are %v once the engine settled it, want none", got)
-	}
-	r.post(t, "ceo", "chat:C3", "review the roadmap", 8)
-	if got := r.e.intakes.waiting(); !slices.Equal(got, []string{"swe"}) {
-		t.Fatalf("the seats with waiting mail are %v, want swe", got)
-	}
-	r.e.releaseSeat(t.Context(), placement.Seat{Handle: "swe"})
-	if got := r.e.intakes.waiting(); len(got) != 0 {
-		t.Errorf("the seats with waiting mail are %v once the node let swe go, want none", got)
+	r, _, _ := intakeRig(t, intakeRun(intakeFinishFirst), intakeRun(intakeFinishFirst), intakeRun(intakeFinishFirst))
+	for i, end := range []struct {
+		how string
+		of  func(ev *events.Event)
+	}{
+		{"it is gone", func(ev *events.Event) { r.e.deliveryGone(t.Context(), "swe", []*events.Event{ev}) }},
+		{"a run took it", func(ev *events.Event) {
+			r.e.tookOver(t.Context(), "swe", tookWakes{turn: "run-1", as: chatlet.TakenJoined,
+				wakes: []steer.Wake{{ID: ev.ID.String(), Triggers: []string{ev.ID.String()}}}})
+		}},
+		{"the node let swe go", func(*events.Event) { r.e.releaseSeat(t.Context(), placement.Seat{Handle: "swe"}) }},
+	} {
+		ev := r.post(t, "ceo", "chat:C"+strconv.Itoa(i+2), "what is the build status", uint64(i+7))
+		if got := r.e.intakes.waiting(); !slices.Equal(got, []string{"swe"}) {
+			t.Fatalf("the seats with waiting mail are %v, want swe", got)
+		}
+		end.of(ev)
+		if got := r.e.intakes.waiting(); len(got) != 0 {
+			t.Errorf("the seats with waiting mail are %v once %s, want none", got, end.how)
+		}
 	}
 }

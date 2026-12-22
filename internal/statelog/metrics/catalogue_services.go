@@ -203,7 +203,8 @@ func serviceInstruments() []Instrument {
 				"auto`, its decision on new work, `intake_now`, " +
 				"`intake_finish_first` or `intake_save_usage`, `intake_failed` for " +
 				"one it could not make, whose work starts, `intake_due` for work " +
-				"started because every run it waited on has stopped, and " +
+				"started because every run it waited on has stopped, or that " +
+				"came back once let start, and " +
 				"`intake_spent` for work left waiting unasked past sixteen " +
 				"decisions beside the same runs; or `none`. `triage_failed` or " +
 				"`intake_failed` climbing is a " +

@@ -18,7 +18,6 @@ import (
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
-	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -83,23 +82,21 @@ const (
 	savesUsageLine    = "is keeping what is left of its usage for its current work; this runs after it"
 )
 
-// waitIntake is the dispatcher's last step before a turn starts: what
-// [Dispatcher.Intake] answers of evs, carried out.
-func (d *Dispatcher) waitIntake(ctx context.Context, handle string, evs []*events.Event) (queue.Result, bool) {
-	if d.Intake == nil {
-		return queue.Result{}, false
-	}
-	at := d.Intake(ctx, handle, evs)
+// intake is [Dispatcher.Intake]: whether handle's seat takes evs on now, an
+// answer naming no key, or lets them wait for its runs. What it lets start is
+// not weighed again, whatever hands it back ([intakeMemo]).
+func (e *Engine) intake(ctx context.Context, handle string, evs []*events.Event) besideAnswer {
+	at := e.takesOn(ctx, handle, evs)
 	if at.Key == "" {
-		return queue.Result{}, false
+		e.intakes.start(handle, wakeIDsOf(evs))
 	}
-	return d.waitAside(ctx, handle, evs, at, "the seat finishes what it is working on first"), true
+	return at
 }
 
-// intake is [Dispatcher.Intake]: whether handle's seat takes evs on now, the
-// zero answer, or lets them wait for its runs. A delivery starting beside a
-// run of the seat is counted here, whatever let it start.
-func (e *Engine) intake(ctx context.Context, handle string, evs []*events.Event) besideAnswer {
+// takesOn is what handle's seat does with evs as it stands. A RUN THAT STOPS
+// WHILE THE SEAT DECIDES hands back what this then sets aside (internal/queue),
+// so nothing waits on a run that has gone.
+func (e *Engine) takesOn(ctx context.Context, handle string, evs []*events.Event) besideAnswer {
 	rt := e.sandbox.Load()
 	if rt == nil {
 		return besideAnswer{}
@@ -108,23 +105,18 @@ func (e *Engine) intake(ctx context.Context, handle string, evs []*events.Event)
 	if count.Holding == 0 && count.Waiting == 0 {
 		return besideAnswer{}
 	}
-	at, rule := besideAnswer{}, ruleNone
-	// A RUN THAT STOPS WHILE THE SEAT DECIDES hands back what this call then
-	// sets aside (internal/queue), so nothing waits on a run that has gone.
-	if count.Holding > 0 && e.decidesIntake(handle) && !calledIntoMeet(evs) {
-		at, rule = e.weighIntake(ctx, handle, evs, count.Cap)
+	// PINNED, so the seat that decides is the one the question is about: a
+	// revision may remove it between two reads.
+	company := e.Company()
+	if count.Holding == 0 || !decidesIntake(company, handle) || calledIntoMeet(evs) {
+		return besideAnswer{Rule: ruleNone}
 	}
-	if at.Key == "" {
-		e.intakes.forget(handle, wakeIDsOf(evs))
-		e.noteStarted(ctx, handle, evs, rule)
-	}
-	return at
+	return e.weighIntake(ctx, company, handle, evs, count.Cap)
 }
 
-// decidesIntake reports whether handle's seat decides for itself what it takes
-// on while it works ([org.RoleSandbox.DecidesIntake]), as the company stands.
-func (e *Engine) decidesIntake(handle string) bool {
-	company := e.Company()
+// decidesIntake reports whether handle's seat of company decides for itself
+// what it takes on while it works ([org.RoleSandbox.DecidesIntake]).
+func decidesIntake(company *Company, handle string) bool {
 	if company == nil || company.Org == nil {
 		return false
 	}
@@ -140,43 +132,52 @@ func calledIntoMeet(evs []*events.Event) bool {
 	})
 }
 
-// weighIntake is what handle's working seat does with evs, and the rule that
-// decided it: asked only where nothing it decided before settles it.
-func (e *Engine) weighIntake(ctx context.Context, handle string, evs []*events.Event,
-	room int) (besideAnswer, routeRule) {
+// weighIntake is what handle's working seat, of company, does with evs: asked
+// only where nothing it decided before settles it.
+func (e *Engine) weighIntake(ctx context.Context, company *Company, handle string, evs []*events.Event,
+	room int) besideAnswer {
 
 	runs, err := e.workingRuns(ctx, handle)
 	ids, partition, working := wakeIDsOf(evs), notify.KeyOf(evs[0]), turnsOf(runs)
 	if err != nil {
 		e.noteIntake(ctx, handle, ids, working, "", "", err)
-		return besideAnswer{}, ruleIntakeFailed
+		return besideAnswer{Rule: ruleIntakeFailed}
 	}
 	if len(working) == 0 {
-		return besideAnswer{}, ruleNone
+		return besideAnswer{Rule: ruleNone}
 	}
-	waits := besideAnswer{Key: sandbox.AnyRunKey}
 	switch e.intakes.next(handle, ids, partition, working) {
 	case intakeDue:
-		return besideAnswer{}, ruleIntakeDue
+		return besideAnswer{Rule: ruleIntakeDue}
 	case intakeUnchanged:
-		waits.Again = true
-		return waits, ruleNone
+		return besideAnswer{Key: sandbox.AnyRunKey, Again: true}
 	case intakeRegroup:
-		waits.Again = true
 		e.handBackIntakes(ctx, handle, "a newer message came behind a waiting one, so both are weighed as one")
-		return waits, ruleNone
+		return besideAnswer{Key: sandbox.AnyRunKey, Again: true}
 	case intakeSpent:
-		waits.Rule = ruleIntakeSpent
-		return waits, waits.Rule
+		return e.putOff(handle, ruleIntakeSpent)
 	}
-	decision, reason, err := e.askIntake(ctx, handle, evs, runs, room)
+	decision, reason, err := e.askIntake(ctx, company, handle, evs, runs, room)
 	e.noteIntake(ctx, handle, ids, working, decision, reason, err)
-	if err != nil || decision == intakeNow {
-		return besideAnswer{}, decision.rule()
+	at := besideAnswer{Rule: decision.rule()}
+	if err == nil && decision != intakeNow {
+		e.intakes.wait(handle, ids, partition, working)
+		at = e.putOff(handle, decision.rule())
 	}
-	e.intakes.wait(handle, ids, partition, working)
-	waits.Rule = decision.rule()
-	return waits, waits.Rule
+	at.Asked = true
+	return at
+}
+
+// putOff is the answer for work just recorded as waiting by the choice of
+// handle's seat, by rule. THE SETTING IS READ AFTER THE RECORD: a revision that
+// ends the choice hands back the work it finds recorded ([Engine.releaseIntakes]),
+// so one published while the seat decided either finds this or is seen here, and
+// the work starts.
+func (e *Engine) putOff(handle string, rule routeRule) besideAnswer {
+	if !decidesIntake(e.Company(), handle) {
+		return besideAnswer{Rule: ruleNone}
+	}
+	return besideAnswer{Key: sandbox.AnyRunKey, Rule: rule}
 }
 
 // workingRuns is every run of handle's seat in [sandbox.Holding], in the order
@@ -211,8 +212,8 @@ func turnsOf(runs []sandbox.PendingRun) []string {
 // askIntake asks handle's seat what it does with evs while runs work, in the
 // seat's own harness home. Its spend is recorded as [types.AuxIntake], of no
 // turn: the work has none yet, and may wait hours for one.
-func (e *Engine) askIntake(ctx context.Context, handle string, evs []*events.Event, runs []sandbox.PendingRun,
-	room int) (intakeDecision, string, error) {
+func (e *Engine) askIntake(ctx context.Context, company *Company, handle string, evs []*events.Event,
+	runs []sandbox.PendingRun, room int) (intakeDecision, string, error) {
 
 	deps, err := e.decisionDepsFor(ctx, handle, auxspend.Use{Stage: types.AuxStageBackground,
 		Purpose: types.AuxIntake})
@@ -222,7 +223,7 @@ func (e *Engine) askIntake(ctx context.Context, handle string, evs []*events.Eve
 	decision, reason, err := decide(llm.WithSeat(ctx, handle), deps, closedDecision[intakeDecision]{
 		seat: handle, tool: prompts.IntakeTool, says: "Submit whether the seat takes the new work on now.",
 		answers: intakeDecisions, system: prompts.IntakeSystem,
-		user: prompts.BuildIntake(provenance.NewBoundary(), e.intakeOf(ctx, handle, evs, runs, room)),
+		user: prompts.BuildIntake(provenance.NewBoundary(), e.intakeOf(ctx, company, handle, evs, runs, room)),
 	})
 	if err != nil {
 		return "", "", fmt.Errorf("engine: the seat's intake: %w", err)
@@ -230,13 +231,14 @@ func (e *Engine) askIntake(ctx context.Context, handle string, evs []*events.Eve
 	return decision, reason, nil
 }
 
-// intakeOf is what the decision is made from. EVERY RUNNING TASK'S WORDS are in
-// it, whoever they are from: they reach one call whose only answer is a closed
-// decision, so none of one requester's words can reach another (ADR-0109).
-func (e *Engine) intakeOf(ctx context.Context, handle string, evs []*events.Event, runs []sandbox.PendingRun,
-	room int) prompts.Intake {
+// intakeOf is what the decision is made from, handle's a seat of company. EVERY
+// RUNNING TASK'S WORDS are in it, whoever they are from: they reach one call
+// whose only answer is a closed decision, so none of one requester's words can
+// reach another (ADR-0109).
+func (e *Engine) intakeOf(ctx context.Context, company *Company, handle string, evs []*events.Event,
+	runs []sandbox.PendingRun, room int) prompts.Intake {
 
-	now, company := e.now(), e.Company()
+	now := e.now()
 	in := prompts.Intake{Seat: handle, Room: room, Earlier: max(len(evs)-maxIntakeWork, 0)}
 	for _, ev := range evs[in.Earlier:] {
 		in.New = append(in.New, e.intakeWork(ctx, handle, ev, now))
@@ -411,7 +413,7 @@ func (e *Engine) handBackIntakes(ctx context.Context, handle, why string) {
 // of the seat's runs stops working.
 func (e *Engine) releaseIntakes(ctx context.Context) {
 	for _, handle := range e.intakes.waiting() {
-		if !e.decidesIntake(handle) {
+		if !decidesIntake(e.Company(), handle) {
 			e.handBackIntakes(ctx, handle, "the seat's sandbox.concurrency is no longer auto")
 		}
 	}

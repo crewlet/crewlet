@@ -65,6 +65,7 @@ func (e *Engine) tookOver(ctx context.Context, handle string, took tookWakes) {
 	}
 	if len(triggers) > 0 {
 		e.settleWaiting(ctx, handle, triggers)
+		e.intakes.forget(handle, triggers)
 	}
 	if took.as != chatlet.TakenJoined || len(people) == 0 {
 		return
