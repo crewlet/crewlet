@@ -143,6 +143,7 @@ var contract = []Entry{
 	{"BackupRunRow", ReadInterface, "internal/api/queries.TestTheBackupsScreenReadsWhatTheAnswerSends"},
 	{"BackupNodeRow", ReadInterface, "internal/api/queries.TestTheBackupsScreenReadsWhatTheAnswerSends"},
 	{"BackupScheduleRow", ReadInterface, "internal/api/queries.TestTheBackupsScreenReadsWhatTheAnswerSends"},
+	{"BackupTestRow", ReadInterface, "internal/api/queries.TestTheBackupsScreenReadsWhatTheAnswerSends"},
 	{"BackupOwnerKind", ReadUnion, "internal/api/queries.TestTheBackupsScreenReadsWhatTheAnswerSends"},
 	{"BackupOutcome", ReadUnion, "internal/api/queries.TestTheBackupsScreenReadsWhatTheAnswerSends"},
 	{"BackupPolicy", ReadUnion, "internal/api/queries.TestTheBackupsScreenReadsWhatTheAnswerSends"},

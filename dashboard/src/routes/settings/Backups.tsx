@@ -14,11 +14,12 @@
  * newest acknowledgement of each log — each log's trim reads the newest of them
  * that covers it, marked here by the policy the trim takes. It cannot say
  * that last night's copy failed or that three were taken this week, so the
- * history is the second record: what every backup, a schedule's or a person's,
- * leaves on the node that took it, failures included, for as far back as the
- * event log reads — the span the engine reports as `event_history_seconds`, never
- * a number written here. And neither says when the next is due, or why the one
- * that was due is not there: each node's own schedule does.
+ * history is the second record: what every backup, a schedule's or a person's, and
+ * every test restore leaves on the node that ran it, failures included, for as far
+ * back as the event log reads — the span the engine reports as
+ * `event_history_seconds`, never a number written here. And neither says when the
+ * next is due, why the one that was due is not there, or when one was last shown to
+ * restore: each node's own schedule does.
  * `backups` answers all three; none is derived from another here.
  */
 
@@ -34,6 +35,7 @@ import {
   InlineCode,
   SettingsTable,
   Skeleton,
+  Stack,
   StatCard,
   StatGroup,
   Tag,
@@ -75,10 +77,11 @@ import {
   backupTrouble,
   coverWords,
   oldestRead,
-  OUTCOME_WORDS,
   OWNER_KIND_WORDS,
   POLICY_LABELS,
+  runOutcome,
   suggestDir,
+  testTrouble,
 } from "~/lib/backups.ts";
 
 import type {
@@ -211,8 +214,12 @@ export function BackupRecord({
   const span = eventHistorySpan(historySeconds);
 
   const read = oldestRead(answer.points);
-  const failed = answer.history.filter((r) => r.outcome === "failed").length;
-  const runs = `${answer.history.length}${answer.more ? "+" : ""}`;
+  // THE BACKUPS ALONE, as the figure's label says: a test restore is of one of them,
+  // and is counted beside them only where it found one no restore would take.
+  const taken = answer.history.filter((r) => r.kind !== "test");
+  const failed = taken.filter((r) => r.outcome === "failed").length;
+  const refused = answer.history.filter((r) => r.refused).length;
+  const runs = `${taken.length}${answer.more ? "+" : ""}`;
   const unread = missingFrom([answer.coverage]);
   const nothingYet =
     answer.points.length === 0 &&
@@ -247,9 +254,11 @@ export function BackupRecord({
             // THE SPAN THE COUNT ACTUALLY COVERS. A history that filled its
             // page stops short of the event window, so its failures are the
             // newest page's rather than the whole window's.
-            sub={`${failed ? `${failed} failed` : "none failed"} · ${
-              answer.more ? `in the newest ${answer.history.length}` : `in ${span}`
-            }`}
+            sub={[
+              failed ? `${failed} failed` : "none failed",
+              ...(refused ? [`${refused} failed ${refused === 1 ? "its" : "their"} test`] : []),
+              answer.more ? `in the newest ${plural(answer.history.length, "entry", "entries")}` : `in ${span}`,
+            ].join(" · ")}
           />
         </StatGroup>
       </Card>
@@ -389,12 +398,13 @@ export function BackupRecord({
               rows={answer.history}
               rowKey={(r) => r.id}
               defaultSort="-at"
-              isFailed={(r) => r.outcome === "failed"}
-              // WHY A SCHEDULE'S OWN CAME TO NOTHING, which nobody was there to be
-              // told; whoever asked for one was, as it was refused.
+              // A TEST NOBODY COULD RUN is no failure of the backup it was to read.
+              isFailed={(r) => runOutcome(r).tone === "critical"}
+              // WHY A NODE'S OWN CAME TO NOTHING, which nobody was there to be told;
+              // whoever asked for a backup was, as it was refused.
               rowAccessory={(r) =>
-                r.kind === "scheduled" && r.outcome === "failed" ? (
-                  <Callout variant="danger">
+                r.kind !== "asked" && r.outcome === "failed" ? (
+                  <Callout variant={runOutcome(r).tone === "critical" ? "danger" : "warning"}>
                     <span>{r.summary}</span>
                   </Callout>
                 ) : null
@@ -439,12 +449,12 @@ export function BackupRecord({
                   // names something else.
                   sortValue: (r) => r.actor,
                   cell: (r) =>
-                    r.kind === "scheduled" ? (
-                      <TableTextCell>On schedule</TableTextCell>
-                    ) : (
+                    r.kind === "asked" ? (
                       <WriterCell
                         writer={writerOf({ actor: r.actor, actorKind: r.actor_kind ?? "" }, seatOf)}
                       />
+                    ) : (
+                      <TableTextCell>On schedule</TableTextCell>
                     ),
                 },
                 {
@@ -458,9 +468,7 @@ export function BackupRecord({
                     return through ? (
                       <Credential through={through} />
                     ) : (
-                      <EmptyValue
-                        label={r.kind === "scheduled" ? "Nobody asked for it" : "Their own"}
-                      />
+                      <EmptyValue label={r.kind === "asked" ? "Their own" : "Nobody asked for it"} />
                     );
                   },
                 },
@@ -479,19 +487,18 @@ export function BackupRecord({
                   header: "Outcome",
                   shrink: true,
                   phoneLead: true,
-                  sortValue: (r) => r.outcome,
-                  cell: (r) => (
-                    <TableStatusCell
-                      glyph={r.outcome === "applied" ? "●" : "✕"}
-                      label={OUTCOME_WORDS[r.outcome]}
-                      title={
-                        r.outcome === "applied"
-                          ? `Manifest written ${fmtDateTime(r.at)}`
-                          : "Incomplete, not a usable backup"
-                      }
-                      tone={uiletTone(r.outcome === "applied" ? "positive" : "critical")}
-                    />
-                  ),
+                  sortValue: (r) => runOutcome(r).label,
+                  cell: (r) => {
+                    const { label, title, tone } = runOutcome(r);
+                    return (
+                      <TableStatusCell
+                        glyph={r.outcome === "applied" ? "●" : "✕"}
+                        label={label}
+                        title={title}
+                        tone={uiletTone(tone)}
+                      />
+                    );
+                  },
                 },
               ]}
             />
@@ -503,10 +510,10 @@ export function BackupRecord({
 }
 
 /**
- * Each node's own schedule: how it stands, when it next takes one and what it
- * holds. A node that owes one it could not take says why under its row, with what
- * to do, since nothing else on the page says it until the newest is old enough for
- * the alarm.
+ * Each node's own schedule: how it stands, when it next takes one, what it holds and
+ * when one of them was last shown to restore. A node that owes one it could not take,
+ * or whose newest failed its test, says why under its row with what to do, since
+ * nothing else on the page does until the alarm or the Advisor has waited its time.
  */
 function BackupSchedules({ nodes }: { nodes: BackupNodeRow[] }) {
   const now = useNow();
@@ -519,13 +526,26 @@ function BackupSchedules({ nodes }: { nodes: BackupNodeRow[] }) {
         name="schedule"
         rows={nodes}
         rowKey={(n) => n.node}
-        rowTone={(n) => (backupStanding(n).warns ? "warning" : undefined)}
+        rowTone={(n) =>
+          backupStanding(n).warns || (n.schedule && testTrouble(n.schedule, now))
+            ? "warning"
+            : undefined
+        }
         rowAccessory={(n) => {
-          const trouble = n.schedule && backupTrouble(n.schedule, now);
-          return trouble ? (
-            <Callout variant="warning" role="alert">
-              <span>{marked(trouble, "inherit")}</span>
-            </Callout>
+          const troubles = n.schedule
+            ? [backupTrouble(n.schedule, now), testTrouble(n.schedule, now)?.says].filter(
+                (says) => says !== undefined,
+              )
+            : [];
+          // NOTHING TO SAY IS NO ROW: an empty stack would draw one.
+          return troubles.length > 0 ? (
+            <Stack gap={2}>
+              {troubles.map((says) => (
+                <Callout key={says} variant="warning" role="alert">
+                  <span>{marked(says, "inherit")}</span>
+                </Callout>
+              ))}
+            </Stack>
           ) : null;
         }}
         columns={[
@@ -567,6 +587,23 @@ function BackupSchedules({ nodes }: { nodes: BackupNodeRow[] }) {
               ) : (
                 <EmptyValue label={n.schedule ? "One is being taken" : "None is scheduled"} />
               ),
+          },
+          {
+            key: "tested",
+            align: "right",
+            header: "Tested",
+            shrink: true,
+            sortValue: (n) => n.schedule?.test.passed ?? null,
+            cell: (n) => {
+              if (!n.schedule) return <EmptyValue label="None is scheduled" />;
+              const trouble = testTrouble(n.schedule, now);
+              if (trouble) return <Tag variant="warning">{trouble.label}</Tag>;
+              return n.schedule.test.passed ? (
+                <TableDateCell value={n.schedule.test.passed} now={now} />
+              ) : (
+                <TableTextCell>Not yet</TableTextCell>
+              );
+            },
           },
           {
             key: "every",

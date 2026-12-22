@@ -121,9 +121,9 @@ The manifest records the position **read from the copy itself**, not the live da
 
 The same screen shows what the fleet has backed up ([`GET /backups`](../reference/api-endpoints.md#get-backups)):
 
-- **Backup schedule**: for each data node, when it next takes one, how often, how many it keeps, their size and where. A node that owes one it could not take says why, and what to do about it.
+- **Backup schedule**: for each data node, when it next takes one, when one last passed its test restore, how often, how many it keeps, their size and where. A node that owes one it could not take, or whose newest failed its test, says why, and what to do about it.
 - **Newest per node and log**: each node's newest copy and the operator's newest acknowledgement of each log (directory, size, reach, whether the trim counts it, with every point some log's trim reads marked **newest**).
-- **Backup history**: every backup over the event log's 30 days, a schedule's or a person's, each with the host that holds it.
+- **Backup history**: every backup over the event log's 30 days, a schedule's or a person's, and every test restore, each with the host that holds it.
 
 The register keeps only each node's newest point and each log's newest acknowledgement, so the history is where a failed night shows. A node you [evict](retention.md#eviction) loses its point once the eviction has taken effect on every log, so no log is trimmed against it and the screen stops listing it. The directory itself is untouched: keep or delete it.
 

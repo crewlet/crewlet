@@ -5040,17 +5040,23 @@ not stop the copy, and the outcome arrives as a notice either way. Figures:
 - **Oldest backup in use**: the oldest any log's trim reads (each log reads the
   newest counted backup covering it, so under `operator` there is one per log
   acknowledged; the stalest is the one the backup-age alarm leads with).
-- **Backup runs**: how many ran and failed, over the span the event log reads
-  (named from the `event_history_seconds` the engine reports, not written into the
-  screen, or "in the newest N" when the history filled its page).
+- **Backup runs**: how many ran and failed, and how many failed their test
+  restore where any did, over the span the event log reads (named from the
+  `event_history_seconds` the engine reports, not written into the screen, or "in
+  the newest N entries" when the history filled its page).
 
 **Backup schedule** is a row per data node, drawn even where nothing is backed up
-yet: where it stands in words, when it next takes one, how often, how many it
-keeps, their size and the directory. "Off" (a schedule somebody switched off) and
-"Not reported yet" are two rows, never one. A backup that was due and is not there
-is a warning only for what does not pass by itself, no room and a copy that
-failed, and its row then says since when, why, and what to do; a node waiting for
-another backup, catching up or stopping says so and asks for nobody.
+yet: where it stands in words, when it next takes one, when one last passed its
+test restore, how often, how many it keeps, their size and the directory. "Off" (a
+schedule somebody switched off) and "Not reported yet" are two rows, never one. A
+backup that was due and is not there is a warning only for what does not pass by
+itself, no room and a copy that failed, and its row then says since when, why, and
+what to do; a node waiting for another backup, catching up or stopping says so and
+asks for nobody. **Tested** is a time, "Not yet", or a warning with its reason under
+the row: "Failed", "No room", "Not run", or "Overdue" once the node calls its
+backups unproven, which is what the Advisor sends a person here for. One backup that
+failed says that another is taken and tested by itself; what keeps that from
+happening is said instead of it.
 
 **Backup policy** has **Backups that count**, the `backup_floor` policy in words
 ("Any node's verified copy" or "Copies an operator confirmed"), and **Backup
@@ -5074,9 +5080,11 @@ and the two lists are not drawn. Otherwise:
   the latest date), so a newer copy nobody verified reads **not verified**.
 - **Backup history**: every backup over the event log's 30 days, with the node
   that holds it, the person who asked or "On schedule", the directory and whether
-  its manifest was written. A failure is drawn as one, and a schedule's says why
-  under its row: whoever asks for a backup is told as it fails, and nobody was
-  there for that one.
+  its manifest was written; and every test restore, naming itself in its outcome
+  ("Test passed", "Test failed") beside the backup it read. A failure is drawn as
+  one, and what nobody asked for says why under its row: whoever asks for a backup
+  is told as it fails, and nobody was there for that one. "Test not run" is a
+  warning: it says nothing about the backup.
 
 Neither table is derived from the other: the register keeps only each node's
 newest point and each log's newest acknowledgement, so a failed night shows in

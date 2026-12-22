@@ -18,16 +18,16 @@
 import type {
   BackupCover,
   BackupNodeRow,
-  BackupOutcome,
   BackupOwed,
   BackupOwnerKind,
   BackupPointRow,
   BackupPolicy,
+  BackupRunRow,
   BackupScheduleRow,
 } from "~/contract/backups.ts";
 import { RestError } from "~/protocol/rest.ts";
 import { ago } from "./ago.ts";
-import { fmtBytes, sentence } from "./format.ts";
+import { fmtBytes, fmtDateTime, sentence } from "./format.ts";
 import { authorityWords, refusalText } from "./refusal.ts";
 
 /**
@@ -48,11 +48,29 @@ export const OWNER_KIND_WORDS: Record<BackupOwnerKind, string> = {
   operator: "Operator acknowledgement",
 };
 
-/** What a backup came to. */
-export const OUTCOME_WORDS: Record<BackupOutcome, string> = {
-  applied: "Written",
-  failed: "Failed",
-};
+/**
+ * What a row of the history came to: the word its outcome says, and the sentence
+ * behind it. A test names itself, so a list holding both kinds reads as one, and a
+ * test nobody could run is no word against its backup.
+ */
+export function runOutcome(run: BackupRunRow): {
+  label: string;
+  title: string;
+  tone: "positive" | "critical" | "caution";
+} {
+  const at = fmtDateTime(run.at);
+  if (run.kind !== "test") {
+    return run.outcome === "applied"
+      ? { label: "Written", title: `Manifest written ${at}`, tone: "positive" }
+      : { label: "Failed", title: "Incomplete, not a usable backup", tone: "critical" };
+  }
+  if (run.outcome === "applied") {
+    return { label: "Test passed", title: `Read back and opened ${at}`, tone: "positive" };
+  }
+  return run.refused
+    ? { label: "Test failed", title: "No restore would take this backup", tone: "critical" }
+    : { label: "Test not run", title: "This says nothing about the backup", tone: "caution" };
+}
 
 /** The value of `take` that opens the Take a backup dialog on arrival: what a
  *  notice that a backup is missing links to (`lib/attention.ts`), and the
@@ -103,16 +121,73 @@ export function backupTrouble(schedule: BackupScheduleRow, now: number): string 
   const due = `Due ${ago(schedule.since, now, { clock: true })} and not taken`;
   switch (schedule.owed) {
     case "no_room":
-      return `${due}: ${
-        schedule.needs > 0
-          ? `it needs ${fmtBytes(schedule.needs)} and the disk has ${fmtBytes(schedule.free)} free`
-          : `the disk filled up as it was copied, with ${fmtBytes(schedule.free)} free now`
-      }. Free some, or name a larger disk as \`backup.dir\` in the node configuration file.`;
+      return `${due}: ${noRoom(schedule)}`;
     case "failed":
       return `${due}: the copy failed. The backup history says why.`;
     default:
       return undefined;
   }
+}
+
+/** What a disk without the room wanted, and what to do about it. */
+function noRoom({ needs, free }: { needs: number; free: number }): string {
+  const short =
+    needs > 0
+      ? `it needs ${fmtBytes(needs)} and the disk has ${fmtBytes(free)} free`
+      : `the disk filled up as it was copied, with ${fmtBytes(free)} free now`;
+  return `${short}. Free some, or name a larger disk as \`backup.dir\` in the node configuration file.`;
+}
+
+/** Why a test restore that is due waits for something that passes by itself. */
+const HELD_UP_WORDS: Partial<Record<BackupOwed, string>> = {
+  busy: "a backup keeps running there",
+  behind: "the node is still catching up with the company's logs",
+  stopping: "the node is on its way down",
+};
+
+/**
+ * What is wrong with a node's test restores, and what to do about it: the word its
+ * row says, and the sentence under it. Undefined where the last one passed, or one
+ * waits for what passes by itself.
+ *
+ * WHAT NEEDS SOMEBODY LEADS. One backup that failed is replaced and tested with
+ * nobody's help, so that is said only where nothing keeps it from happening. What the
+ * node calls unproven is always said, since the Advisor sends a person to this page
+ * for it.
+ */
+export function testTrouble(
+  schedule: BackupScheduleRow,
+  now: number,
+): { label: string; says: string } | undefined {
+  const test = schedule.test;
+  if (test.in_a_row > 1) {
+    return {
+      label: "Failed",
+      says:
+        `The last ${test.in_a_row} backups failed their test restore, so nothing shows that this ` +
+        "node's would restore. The backup history says what was wrong. Check the disk they are on, " +
+        "or name another as `backup.dir` in the node configuration file.",
+    };
+  }
+  const due = `A test restore was due ${ago(test.since, now, { clock: true })} and has not passed`;
+  if (test.owed === "no_room") return { label: "No room", says: `${due}: ${noRoom(test)}` };
+  if (test.owed === "failed") {
+    return { label: "Not run", says: `${due}: it could not be run. The backup history says why.` };
+  }
+  if (test.unproven) {
+    const why = HELD_UP_WORDS[test.owed];
+    return { label: "Overdue", says: why ? `${due}: ${why}.` : `${due}.` };
+  }
+  if (test.refused) {
+    return {
+      label: "Failed",
+      says:
+        `The backup it took ${ago(test.refused, now, { clock: true })} failed its test restore, so ` +
+        "the fleet no longer counts it. Another is taken at once and tested as soon as it is there. " +
+        "The backup history says what was wrong.",
+    };
+  }
+  return undefined;
 }
 
 /**

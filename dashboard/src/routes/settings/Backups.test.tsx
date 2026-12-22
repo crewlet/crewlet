@@ -4,9 +4,10 @@
  *
  * The invariants: the point marked newest is the ENGINE's — the one the trim
  * reads — and a point the policy does not count says so; each node's own schedule
- * says when it next takes one, and why the one it owed is not there; the history
- * is every backup, a schedule's or a person's, with the host that holds it, a
- * failure drawn as one; and a backup taken here goes to the directory typed, or
+ * says when it next takes one, why the one it owed is not there and when one was last
+ * shown to restore; the history is every backup, a schedule's or a person's, and every
+ * test restore, with the host that holds it, a failure drawn as one; and a backup
+ * taken here goes to the directory typed, or
  * with the node's scheduled ones where none is, on the node serving the page, with
  * the engine's own outcome said in a toast whether or not the dialog is still
  * open, and a refusal about the directory said on the field.
@@ -22,7 +23,12 @@ import { FrameReadings } from "~/app/Shell.tsx";
 import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
-import type { BackupNodeRow, BackupPointRow, BackupsAnswer } from "~/contract/backups.ts";
+import type {
+  BackupNodeRow,
+  BackupPointRow,
+  BackupRunRow,
+  BackupsAnswer,
+} from "~/contract/backups.ts";
 import type { RetentionReport } from "~/protocol/index.ts";
 import { healthFrame } from "~/test/health.ts";
 import { withDerived } from "~/test/org.ts";
@@ -32,11 +38,23 @@ import { engineJson } from "~/test/engineAnswer.ts";
 
 const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
 
+type Schedule = NonNullable<BackupNodeRow["schedule"]>;
+
+/** A node's test restores, the last of which passed five hours ago. */
+const tests = (over: Partial<Schedule["test"]> = {}): Schedule["test"] => ({
+  passed: hoursAgo(5),
+  refused: null,
+  in_a_row: 0,
+  since: null,
+  owed: "",
+  needs: 0,
+  free: 0,
+  unproven: false,
+  ...over,
+});
+
 /** A node backing itself up every six hours, its newest two hours old. */
-const backingUp = (
-  node: string,
-  over: Partial<NonNullable<BackupNodeRow["schedule"]>> = {},
-): BackupNodeRow => ({
+const backingUp = (node: string, over: Partial<Schedule> = {}): BackupNodeRow => ({
   node,
   reported: true,
   schedule: {
@@ -51,6 +69,7 @@ const backingUp = (
     since: null,
     needs: 0,
     free: 0,
+    test: tests(),
     ...over,
   },
 });
@@ -108,6 +127,7 @@ const answer = (): BackupsAnswer => ({
       actor_kind: "operator",
       dir: "/full/disk",
       outcome: "failed",
+      refused: false,
       summary: "ops-cron: backup to /full/disk failed",
     },
     {
@@ -122,6 +142,7 @@ const answer = (): BackupsAnswer => ({
       operator_id: "session:s-1",
       dir: "/var/backups/crewlet-20260929-0200",
       outcome: "applied",
+      refused: false,
       summary: "jane backed up",
     },
   ],
@@ -342,6 +363,69 @@ test("a backup a node could not take says why, and what passes by itself does no
   expect(rowOf("Backup schedule", "node-c").textContent).toMatch(/Catching up first/);
 });
 
+// WHEN ONE WAS LAST SHOWN TO RESTORE, per node, and what is wrong where none was: the
+// page is where the Advisor sends a person whose node nothing proves, so whatever the
+// node calls unproven is said here. A backup being replaced and a test waiting for
+// what passes by itself are told apart from what needs somebody.
+// Mutations: draw a refused newest as the last pass; leave out a node the finding
+// names; say a test that waits its turn needs somebody.
+test("each node says when a backup was last shown to restore, and what is wrong", async () => {
+  mount({
+    nodes: [
+      backingUp("node-a"),
+      backingUp("node-b", { test: tests({ passed: null, since: hoursAgo(1), owed: "busy" }) }),
+      backingUp("node-c", {
+        test: tests({ refused: hoursAgo(2), in_a_row: 1, since: hoursAgo(1) }),
+      }),
+      backingUp("node-d", {
+        test: tests({ refused: hoursAgo(2), in_a_row: 3, since: hoursAgo(9), unproven: true }),
+      }),
+      backingUp("node-e", {
+        test: tests({
+          since: hoursAgo(3),
+          owed: "no_room",
+          needs: 5 * 1024 * 1024 * 1024,
+          free: 3 * 1024 * 1024 * 1024,
+        }),
+      }),
+      backingUp("node-f", { test: tests({ since: hoursAgo(3), owed: "failed" }) }),
+      backingUp("node-g", {
+        test: tests({ passed: null, since: hoursAgo(30), owed: "behind", unproven: true }),
+      }),
+      backingUp("node-h", { test: tests({ passed: null }) }),
+      off,
+    ].map((n, i) => (n === off ? { ...n, node: `node-off-${i}` } : n)),
+  });
+  await settle();
+  const said = (node: string) => rowOf("Backup schedule", node).textContent ?? "";
+  expect(said("node-a")).toMatch(/5h ago/);
+  expect(said("node-b")).toMatch(/Not yet/);
+  expect(said("node-c")).toMatch(/Failed/);
+  expect(said("node-d")).toMatch(/Failed/);
+  expect(said("node-e")).toMatch(/No room/);
+  expect(said("node-f")).toMatch(/Not run/);
+  expect(said("node-g")).toMatch(/Overdue/);
+  expect(said("node-h")).toMatch(/Not yet/);
+  const card = screen.getByText("Backup schedule").closest(".crewlet-card") as HTMLElement;
+  const alerts = within(card)
+    .getAllByRole("alert")
+    .map((a) => a.textContent ?? "");
+  expect(alerts).toHaveLength(5);
+  expect(alerts[0]).toMatch(
+    /^The backup it took .* failed its test restore, so the fleet no longer counts it\. Another is taken at once and tested as soon as it is there\./,
+  );
+  expect(alerts[1]).toMatch(
+    /^The last 3 backups failed their test restore, .* Check the disk they are on, or name another as backup\.dir/,
+  );
+  expect(alerts[2]).toMatch(
+    /^A test restore was due .* and has not passed: it needs 5\.0 GiB and the disk has 3\.0 GiB free\. Free some, or name a larger disk as backup\.dir/,
+  );
+  expect(alerts[3]).toMatch(/has not passed: it could not be run\. The backup history says why\.$/);
+  expect(alerts[4]).toMatch(
+    /has not passed: the node is still catching up with the company's logs\.$/,
+  );
+});
+
 // EVERY BACKUP, WITH THE HOST THAT HOLDS IT, a failure drawn as one and a person
 // drawn as the seat they asked as, with the credential beside.
 test("the history lists each backup with its node, its person and its outcome", async () => {
@@ -385,6 +469,7 @@ test("a scheduled backup says so in the history, and why it failed", async () =>
         actor: "",
         dir: "/var/lib/crewlet/backups/node-b/two",
         outcome: "failed",
+        refused: false,
         summary: "Scheduled backup failed: the disk is full",
       },
       {
@@ -395,6 +480,7 @@ test("a scheduled backup says so in the history, and why it failed", async () =>
         actor: "",
         dir: "/var/lib/crewlet/backups/node-b/one",
         outcome: "applied",
+        refused: false,
         summary: "Scheduled backup to /var/lib/crewlet/backups/node-b/one (12 streams)",
       },
     ],
@@ -408,6 +494,46 @@ test("a scheduled backup says so in the history, and why it failed", async () =>
   // ONCE, under the one that failed.
   expect(screen.getAllByText("Scheduled backup failed: the disk is full")).toHaveLength(1);
   expect(screen.queryByText(/12 streams/)).toBeNull();
+});
+
+// A TEST RESTORE IS A ROW OF ITS OWN: it names the backup it read back, says why it
+// did not pass, and one that nobody could run is no word against that backup. The
+// figure counts backups, so a test is in it only where one was found wanting.
+// Mutations: count the tests as backups taken; draw a test that could not run as a
+// backup that failed.
+test("a test restore is told apart from the backup it reads", async () => {
+  const run = (id: string, over: Partial<BackupRunRow>): BackupRunRow => ({
+    id,
+    at: hoursAgo(1),
+    node: "node-b",
+    kind: "test",
+    actor: "",
+    dir: `/var/lib/crewlet/backups/node-b/${id}`,
+    outcome: "failed",
+    refused: false,
+    summary: "",
+    ...over,
+  });
+  mount({
+    history: [
+      run("bad", { refused: true, summary: "Test restore failed: a file changed" }),
+      run("unread", { summary: "Test restore could not run: no room" }),
+      run("good", { outcome: "applied", summary: "Test restore passed" }),
+      run("taken", { kind: "scheduled", outcome: "applied", summary: "Scheduled backup" }),
+    ],
+  });
+  await settle();
+  const of = (id: string) => rowOf("Backup history", `/var/lib/crewlet/backups/node-b/${id}`);
+  expect(within(of("bad")).getByText("Test failed")).toBeTruthy();
+  expect(within(of("unread")).getByText("Test not run")).toBeTruthy();
+  expect(within(of("good")).getByText("Test passed")).toBeTruthy();
+  expect(within(of("taken")).getByText("Written")).toBeTruthy();
+  expect(of("good").textContent).toMatch(/On schedule/);
+  expect(screen.getAllByText("Test restore failed: a file changed")).toHaveLength(1);
+  expect(screen.getAllByText("Test restore could not run: no room")).toHaveLength(1);
+  expect(screen.queryByText("Test restore passed")).toBeNull();
+  const tile = screen.getByText("Backup runs").closest(".crewlet-statcard")?.textContent ?? "";
+  expect(tile).toMatch(/1none failed · 1 failed its test · in/);
 });
 
 // THE COUNT SAYS THE SPAN IT COVERS. A history that filled its page stops

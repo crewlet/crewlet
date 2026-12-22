@@ -2,8 +2,9 @@
  * `backups`: what this fleet has backed up — each node's newest point and the
  * operator's newest acknowledgement of each log, as the fleet's register holds
  * them and marked by the policy the trim takes; where each node's own schedule
- * stands, from its status record; and every backup a schedule or a person had a
- * node take, from the event log each node keeps, failures included.
+ * and its test restores stand, from its status record; and every backup a schedule
+ * or a person had a node take and every test restore of one, from the event log
+ * each node keeps, failures included.
  *
  * EXACTLY WHAT `internal/api/queries` SENDS — held there by
  * `TestTheBackupsScreenReadsWhatTheAnswerSends` in both directions, the unions
@@ -21,8 +22,8 @@ import type { Coverage } from "./coverage.ts";
 export type BackupOwnerKind = "node" | "operator";
 
 /**
- * What a backup came to. `applied`: its manifest was written. `failed`: it was
- * not, and there is no backup.
+ * What a history row came to. `applied`: the backup's manifest was written, or the
+ * test restore passed. `failed`: there is no backup, or its test did not pass.
  */
 export type BackupOutcome = "applied" | "failed";
 
@@ -34,10 +35,11 @@ export type BackupOutcome = "applied" | "failed";
 export type BackupPolicy = "engine" | "operator";
 
 /**
- * Why the backup a node's schedule owes was not taken, empty where it owes none.
- * `busy`: somebody's own is running there. `behind`: the node is catching up with
- * the company's logs. `stopping`: it is on its way down. `no_room`: its disk has
- * no room for one, older ones counted. `failed`: the last one ended in an error.
+ * Why the backup a node's schedule owes was not taken, or the test restore not run,
+ * empty where it owes none. `busy`: a backup is running there. `behind`: the node is
+ * catching up with the company's logs. `stopping`: it is on its way down. `no_room`:
+ * its disk has no room for one, older backups counted. `failed`: the last one ended
+ * in an error.
  */
 export type BackupOwed = "" | "busy" | "behind" | "stopping" | "no_room" | "failed";
 
@@ -63,6 +65,28 @@ export interface BackupScheduleRow {
    *  could say. */
   needs: number;
   free: number;
+  test: BackupTestRow;
+}
+
+/** Where one node's test restores of its backups stand: the newest is read back
+ *  once a day, as a restore would. */
+export interface BackupTestRow {
+  /** When the last one that passed ended, null where none has. */
+  passed: string | null;
+  /** When the backup began that the last one found no restore would take, null
+   *  where it passed, and how many in a row have come to that. */
+  refused: string | null;
+  in_a_row: number;
+  /** When one was first due that has not passed, null where none is. */
+  since: string | null;
+  /** Why it could not be run, with the bytes its disk wanted and had. */
+  owed: BackupOwed;
+  needs: number;
+  free: number;
+  /** The node's word that nothing shows its backups would restore: two in a row
+   *  failed, or none has passed for a day since one was due. The Advisor's finding
+   *  goes by it, and sends a person to this page. */
+  unproven: boolean;
 }
 
 /** One live node that holds the company's data. */
@@ -109,13 +133,14 @@ export interface BackupPointRow {
 }
 
 /**
- * Whose backup a history row is. `asked`: one somebody asked a node for, whom
- * the row names. `scheduled`: a node's own, which nobody asked for; of a row of
- * failures a schedule records the first.
+ * What a history row is of. `asked`: a backup somebody asked a node for, whom the
+ * row names. `scheduled`: a node's own, which nobody asked for. `test`: a node's test
+ * restore of its newest. Of a row of failures a schedule records the first.
  */
-type BackupRunKind = "asked" | "scheduled";
+type BackupRunKind = "asked" | "scheduled" | "test";
 
-/** One backup a node's schedule took, or a person asked a node for. */
+/** One backup a node's schedule took or a person asked a node for, or one test
+ *  restore. */
 export interface BackupRunRow {
   id: string;
   at: string;
@@ -125,7 +150,7 @@ export interface BackupRunRow {
   /**
    * Who asked, as every record names its author (`iam.ActorFor`): the seat a
    * person bound to one asks as (kind `human`), or the whole login of a
-   * credential bound to none (kind `operator`). Empty on a `scheduled` one.
+   * credential bound to none (kind `operator`). Empty on what nobody asked for.
    */
   actor: string;
   /** Which of the engine's author kinds `actor` is — `human` or `operator`. */
@@ -135,8 +160,12 @@ export interface BackupRunRow {
    * actor does not — a person's machine token or browser session.
    */
   operator_id?: string;
+  /** Where the backup went, or was to go; a test's is the backup it read back. */
   dir: string;
   outcome: BackupOutcome;
+  /** A test restore that found no restore would take the backup. False on one that
+   *  could not be run. */
+  refused: boolean;
   summary: string;
 }
 
@@ -148,7 +177,7 @@ export interface BackupsAnswer {
   nodes: BackupNodeRow[];
   /** Newest first, over the event-retention window. */
   history: BackupRunRow[];
-  /** The history filled its page, so older backups exist than those listed. */
+  /** The history filled its page, so older rows exist than those listed. */
   more: boolean;
   /** Which nodes the history was read from. */
   coverage: Coverage;
