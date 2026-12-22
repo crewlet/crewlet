@@ -2,6 +2,7 @@ package executor_test
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,5 +43,45 @@ func TestAHermesRunKeepsTheSeatsSkillItsLaunchRestored(t *testing.T) {
 			t.Errorf("the take holds a change of the seat's skill the run never touched (its text there: %v)",
 				c.Captured != nil)
 		}
+	}
+}
+
+// A HERMES RUN REFUSED FOR ITS RELEASE LEAVES NO SKILL OF ITS OWN: the launch
+// has written the run's skills by the time its script reads the release, so the
+// script that ends there gives them up. A skill the person keeps under that
+// name is back with the file beside it, and no hold is left.
+//
+// Mutation, red: set the script's give-up on exit only once the release passed.
+func TestAHermesRunRefusedForItsReleaseLeavesNoSkillOfItsOwn(t *testing.T) {
+	t.Parallel()
+	const tooOld = "#!/bin/sh\n[ \"$1\" != chat ] || echo chat >> \"$HOME/observed.chat\"\n" +
+		"cat \"$HOME/.hermes/skills/crewlet:deploy/SKILL.md\" >> \"$HOME/observed.skill\" 2> /dev/null\n" +
+		"echo 'Hermes Agent v0.1.0 (2025.1.1)'\n"
+	for name, own := range map[string]map[string]string{
+		"the person keeps one of that name": {"crewlet:deploy/SKILL.md": "the person's own way\n",
+			"crewlet:deploy/notes.md": "the person's notes\n", "kept/SKILL.md": "another\n"},
+		"the person keeps none of that name": {"kept/SKILL.md": "another\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box := standInBox(t, executor.NewHermes(), map[string]string{"hermes": tooOld})
+			skills := executor.PathsFor(box).HermesSkills()
+			for rel, text := range own {
+				plantFile(t, filepath.Join(skills, rel), text)
+			}
+			before := treeOf(t, skills)
+			runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge, Skills: loadsSkills,
+				SkillLoads: loadsSkillLoads})
+			if said := boxFile(t, box, executor.PathsFor(box).Err()); !strings.Contains(said, "the hermes runner drives") {
+				t.Fatalf("the run was not refused for its release:\n%s", said)
+			}
+			if seen := hostFile(t, filepath.Join(box.Home(), "observed.skill")); !strings.Contains(seen, "Run make deploy.") {
+				t.Fatalf("the premise: as the release was read the run's skill was %q, want it written", seen)
+			}
+			if chat := hostFile(t, filepath.Join(box.Home(), "observed.chat")); chat != "" {
+				t.Errorf("the refused run asked Hermes for a turn: %q", chat)
+			}
+			asItWas(t, "after the refused run", skills, before)
+		})
 	}
 }

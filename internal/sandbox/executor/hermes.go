@@ -146,10 +146,11 @@ func (Hermes) Script(req sandbox.RunRequest, session Session, paths Paths, _ str
 // Agent v0.23.3 (2026.9.24) · upstream …` and lines about the install.
 const hermesReleaseRead = "v=$(hermes --version < /dev/null 2> /dev/null)\n"
 
-// hermesReleaseRefusal ends the run before anything is written into the Hermes
-// home on a box whose Hermes names no release ([bareReleaseShell]) or one below
-// [hermesFloor], saying which it printed and which it needs. A newer release
-// runs, in a session of its own ([hermesSessionGate]).
+// hermesReleaseRefusal ends the run before its script writes anything into the
+// Hermes home, the launch's skills given up as it ends, on a box whose Hermes
+// names no release ([bareReleaseShell]) or one below [hermesFloor], saying
+// which it printed and which it needs. A newer release runs, in a session of
+// its own ([hermesSessionGate]).
 func hermesReleaseRefusal() string {
 	floor := hermesFloor()
 	return bareReleaseShell("n") + `a=${n%%.*}; r=${n#*.}; b=${r%%.*}; c=${r##*.}
