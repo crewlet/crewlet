@@ -558,14 +558,18 @@ func piPack(paths Paths, at packAt) string { return piPackAt(paths, at, trimAt()
 // piPackAt packs the session s names into at.staged and moves it over at.dest,
 // its digest kept ([packDigest]) and its trim past trim said beside it
 // ([trimTar], [trimMarked]): its file alone. A pack beside a working harness
-// is held to [claudeHeldTar]'s rule; the file is append-only.
+// is held to [claudeHeldTar]'s rule; the file is append-only. A FILE READ TO BE
+// DAMAGED IS NOT PACKED ([piWholeProgram]), as a write a full disk cut short
+// leaves it: its archive would be the newest, and the last good one stands.
 func piPackAt(paths Paths, at packAt, trim trimPoints) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	q := shellword.Quote
 	home := paths.Home
 	line(`if [ -s %s/.pi/sessions/"$s".jsonl ]; then`, q(home))
-	line(`  if command -v tar > /dev/null 2>&1 && command -v gzip > /dev/null 2>&1; then`)
+	line(`  if %s; [ $? -eq %d ]; then`, piWhole("piw", q(home)+`/.pi/sessions/"$s".jsonl`), piDamaged)
+	line(`    echo "crewlet: the session $s was not packed to be continued in another box: its file is damaged" >&2`)
+	line(`  elif command -v tar > /dev/null 2>&1 && command -v gzip > /dev/null 2>&1; then`)
 	line(`    set -- .pi/sessions/"$s".jsonl`)
 	tar := fmt.Sprintf(`{ tar -czf %s -C %s "$@" < /dev/null > /dev/null 2> %s; t=$?; [ "$t" = 0 ] || { [ "$t" = 1 ] && grep -q 'changed as we read it' %s; }; }`,
 		q(at.staged+"/capture"), q(home), q(at.staged+"/error"), q(at.staged+"/error"))

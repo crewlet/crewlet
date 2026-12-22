@@ -15,12 +15,8 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// piTrimSession is the session [piPackRun] packs, and piTrimMember its file's
-// member in the archive.
-const (
-	piTrimSession = "66666666-6666-4666-8666-666666666666"
-	piTrimMember  = ".pi/sessions/" + piTrimSession + ".jsonl"
-)
+// piTrimSession is the session every pack of Pi's is compared for.
+const piTrimSession = "66666666-6666-4666-8666-666666666666"
 
 // piTrimEntry is what [piResumeLoads] reads of a session line: its own
 // members, decoded.
@@ -219,21 +215,26 @@ func piInserted(t *testing.T, record []byte, after string, line []byte) []byte {
 	return slices.Concat(record[:at], line, record[at:])
 }
 
-// piPackRun packs record as session piTrimSession's file in a box of its own
-// at at, the session written by release, and returns the file's member, the
-// archive's size and the word left beside it ("" for none).
+// piPackRun packs record as the file of the session its header names in a box of
+// its own at at, the session written by release, and returns the file's member,
+// the archive's size and the word left beside it ("" for none).
 func piPackRun(t *testing.T, record []byte, release string, at trimPoints) (member []byte, size int64,
 	mark string) {
 	t.Helper()
+	piGateTools(t)
 	p := Paths{Home: t.TempDir()}
 	if err := os.MkdirAll(p.PiSessions(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p.PiSessionFile(piTrimSession), record, 0o600); err != nil {
+	var header piTrimEntry
+	if err := json.Unmarshal(bytes.SplitN(record, []byte("\n"), 2)[0], &header); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.PiSessionFile(header.ID), record, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	staged, dest := p.SessionPackStaging("trim"), p.SessionPackHeld("trim")
-	script := "s=" + piTrimSession + " " + trimRelVar + "=" + shellword.Quote(release) + " packed=\n" +
+	script := "s=" + header.ID + " " + trimRelVar + "=" + shellword.Quote(release) + " packed=\n" +
 		piPackAt(p, packAt{staged: staged, dest: dest}, at) + `[ -n "$packed" ] || exit 9`
 	if _, errText, code := codexShell(t, p.Home, script); code != 0 {
 		t.Fatalf("the pack exited %d: %s", code, errText)
@@ -247,7 +248,7 @@ func piPackRun(t *testing.T, record []byte, release string, at trimPoints) (memb
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
-	return []byte(members[piTrimMember]), int64(len(archive)), string(word)
+	return []byte(members[".pi/sessions/"+header.ID+".jsonl"]), int64(len(archive)), string(word)
 }
 
 // piMeasuredCuts are the bytes the measured cuts of the recorded sessions
@@ -351,10 +352,14 @@ func TestAPiPackWithNothingToTrimAtIsPackedWhole(t *testing.T) {
 	twice := piFixture(t, "compacted-twice.session.jsonl")
 	newest := `{"type":"compaction","id":"c6ea41c9"`
 	var nested []byte
-	for i, line := range bytes.SplitAfter(twice, []byte("\n")) {
+	for line := range bytes.SplitAfterSeq(twice, []byte("\n")) {
 		if bytes.HasPrefix(line, []byte(`{"type":"compaction",`)) {
-			line = fmt.Appendf(nil, `{"type":"message","id":"%08x","parentId":null,"timestamp":"t",`+
-				`"message":{"role":"toolResult","details":%s}}`+"\n", i, bytes.TrimSuffix(line, []byte("\n")))
+			var own piTrimEntry
+			if err := json.Unmarshal(line, &own); err != nil {
+				t.Fatal(err)
+			}
+			line = fmt.Appendf(nil, `{"type":"message","id":%q,"parentId":%q,"timestamp":"t",`+
+				`"message":{"role":"toolResult","details":%s}}`+"\n", own.ID, own.ParentID, bytes.TrimSuffix(line, []byte("\n")))
 		}
 		nested = append(nested, line...)
 	}
@@ -381,8 +386,6 @@ func TestAPiPackWithNothingToTrimAtIsPackedWhole(t *testing.T) {
 		"a firstKept on a branch left behind": piFixtureEdit(t, piInserted(t, twice, `{"type":"message","id":"d46b8b61"`,
 			piTreeLine("message", "bbbb0001", "12eacbf3", `"message":{"role":"user","content":"left"}`)), newest,
 			`"firstKeptEntryId":"59dd48fa"`, `"firstKeptEntryId":"bbbb0001"`),
-		"a parent missing after the compaction": append(piFixtureLines(t, "compacted-twice.session.jsonl", through(22)...),
-			piFixtureLines(t, "compacted-twice.session.jsonl", 24)...),
 		"a parent missing before the firstKept": append(piFixtureLines(t, "compacted-twice.session.jsonl", through(6)...),
 			piFixtureLines(t, "compacted-twice.session.jsonl", through(24)[7:]...)...),
 		"a parent written after its child": append(piFixtureLines(t, "compacted-twice.session.jsonl", 1, 3, 2),
@@ -398,6 +401,72 @@ func TestAPiPackWithNothingToTrimAtIsPackedWhole(t *testing.T) {
 					len(record), mark)
 			}
 		})
+	}
+}
+
+// A PI SESSION READ TO BE DAMAGED IS NOT PACKED, at the run's end, on demand or
+// as a save: the last archive stands, and the pack fails saying why. One the
+// check could not read, or that lost no message, is packed.
+//
+// Mutation: pack a damaged file, refuse one that was not checked, or move the
+// archive before the check, and a case goes red.
+func TestADamagedPiSessionIsNotPacked(t *testing.T) {
+	t.Parallel()
+	piGateTools(t)
+	const id = "3f1c2a4e-5b00-4c00-8000-000000000001"
+	lines := func(gone int) []byte {
+		return piFixtureLines(t, "compacted-twice.session.jsonl", slices.Delete(through(24), gone-1, gone)...)
+	}
+	for name, c := range map[string]struct {
+		record []byte
+		node   string // the box's node, "" for this machine's
+		packs  bool
+	}{
+		"damaged":                         {record: lines(23)},
+		"no message lost":                 {record: lines(7), packs: true},
+		"damaged, by a node that says no": {record: lines(23), node: "#!/bin/sh\nexit 1\n", packs: true},
+	} {
+		for pack, script := range map[string]func(p Paths, dest string) string{
+			"end": func(p Paths, dest string) string {
+				return "s=" + id + " packed=\n" + piPack(p, packAt{staged: p.SessionStaging(), dest: dest}) +
+					fmt.Sprintf(`[ -n "$packed" ] || exit %d`, packFailed)
+			},
+			"on demand": func(p Paths, dest string) string {
+				return Pi{}.Pack(p, id, p.SessionPackStaging("1"), dest, false)
+			},
+			"save": func(p Paths, dest string) string {
+				save, err := Pi{}.PackSave(p, sessionRecord{id: id}, p.SessionSaveStaging("t", "1"), dest)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return save
+			},
+		} {
+			t.Run(name+"/"+pack, func(t *testing.T) {
+				t.Parallel()
+				p, bin := Paths{Home: t.TempDir()}, t.TempDir()
+				dest := p.WorkDir() + "/kept.tar.gz"
+				if err := errors.Join(os.MkdirAll(p.PiSessions(), 0o700), os.MkdirAll(p.WorkDir(), 0o700),
+					os.WriteFile(p.PiSessionFile(id), c.record, 0o600), os.WriteFile(dest, []byte("earlier"), 0o600)); err != nil {
+					t.Fatal(err)
+				}
+				if c.node != "" {
+					writeHostProgram(t, bin+"/node", []byte(c.node), 0o700)
+				}
+				_, errText, code := codexShell(t, p.Home, "PATH="+shellword.Quote(bin)+`:"$PATH"`+"\n"+script(p, dest))
+				kept := codexFile(t, dest)
+				if c.packs {
+					if code != 0 || codexMembers(t, kept)[".pi/sessions/"+id+".jsonl"] != string(c.record) {
+						t.Fatalf("the pack exited %d and kept %d bytes: %s", code, len(kept), errText)
+					}
+					return
+				}
+				if code != packFailed || string(kept) != "earlier" || !strings.Contains(errText, "its file is damaged") {
+					t.Fatalf("the pack exited %d, keeps %.20q and says %q; want it refused and the last archive kept", code,
+						kept, errText)
+				}
+			})
+		}
 	}
 }
 
