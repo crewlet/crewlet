@@ -13,17 +13,20 @@ import (
 // removed and said without the value; what holds none stays and is counted; a
 // value too short to tell from ordinary text removes nothing. A value in a
 // document a tool wrote is found as its encoder escaped it. Mutation: skip the
-// name check, the link check or the chunk overlap, or look for a value as it is
-// alone, and a path holding the value stays.
+// name check, the link check or the chunk overlap, count the overlap by a value's
+// own length, or look for a value as it is alone, and a path holding the value
+// stays.
 func TestAScrubRemovesEveryPathHoldingAValue(t *testing.T) {
 	t.Parallel()
-	const secret, escaped = "ghs_0123456789abcdefSECRET", "pass&word/0123"
+	const secret = "ghs_0123456789abcdefSECRET"
+	// Spelled far longer than any of the values is.
+	escaped := "pass" + strings.Repeat("&", 40) + "word/0123"
 	home := t.TempDir()
 	files := map[string]string{
 		".npmrc":                   "//registry/:_authToken=" + secret + "\n",
 		"bin/tool":                 strings.Repeat("a", scanChunk-5) + secret + "b",
 		".config/" + secret + "/x": "x",
-		"cache/answer.json":        strings.Repeat("a", scanChunk-8) + `pass\u0026word\/0123`,
+		"cache/answer.json":        strings.Repeat("a", scanChunk-200) + `pass` + strings.Repeat(`\u0026`, 40) + `word\/0123`,
 		"repo/main.go":             "package main // listens on 5432\n",
 	}
 	for rel, body := range files {
@@ -59,8 +62,8 @@ func TestAScrubRemovesEveryPathHoldingAValue(t *testing.T) {
 			t.Errorf("%s is still in the home: %v", rel, err)
 		}
 	}
-	if kept != int64(len(files["repo/main.go"])) {
-		t.Errorf("kept %d bytes, want the clean file's %d", kept, len(files["repo/main.go"]))
+	if clean := len(files["repo/main.go"]); kept != int64(clean) {
+		t.Errorf("kept %d bytes, want the clean file's %d", kept, clean)
 	}
 	if info, err := os.Stat(filepath.Join(home, "bin")); err != nil || info.Mode().Perm() != 0o500 {
 		t.Errorf("the unwritable directory's mode after the scrub: %v, %v", info, err)

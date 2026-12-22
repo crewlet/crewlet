@@ -209,8 +209,9 @@ func (e *secretAt) Error() string {
 }
 
 // spelledMost bounds the text read for one value, and so what a scan holds of a
-// file beside its chunk ([digest]): several times a credential's own length,
-// which a launch bounds (sandbox.MaxHandedBytes).
+// file beside its chunk ([digest]). No value a launch hands is spelled longer
+// (sandbox.MaxHandedBytes) but one of 87 KiB nearly all escapes, which is still
+// found as it is.
 const spelledMost = scanChunk
 
 // knownOf finds every value of secrets at least [minSecretBytes] long, as it is
