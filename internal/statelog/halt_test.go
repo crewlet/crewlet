@@ -152,7 +152,8 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			// the advice to re-anchor says to do every log on one node.
 			whole := tc.cause == statelog.StopRecreated || tc.cause == statelog.StopDiverged
 			if says := strings.Contains(fired[0].Detail, "choose ONE") &&
-				strings.Contains(fired[0].Detail, "Start every data node first"); says != whole {
+				strings.Contains(fired[0].Detail, "Start every data node first") &&
+				strings.Contains(fired[0].Detail, "`log_truncated` names over the same restore too"); says != whole {
 				t.Errorf("the alarm over %s says %q: one node for every log is %v", tc.cause, fired[0].Detail, whole)
 			}
 			// WHERE THE EVICTION IS REFUSED, the line may not send anybody to it.

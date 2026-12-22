@@ -245,8 +245,12 @@ func TestTwoLogsThatNameTwoNodesAreAnsweredOnOne(t *testing.T) {
 		if len(a.Domains) != 2 {
 			t.Errorf("the alarm is about %+v, want both logs", a.Domains)
 		}
-		for _, want := range []string{"start every data node", "choose ONE node for the whole restore",
-			"crewlet retention status", "adopt from neither"} {
+		for _, want := range []string{"start every data node", "evict one that is gone for good",
+			"choose ONE node for the whole restore", "crewlet retention status", "adopt from neither",
+			// The same restore can stop this node on another log, under an alarm of its
+			// own: two alarms, each saying to choose, must not send anybody to two nodes.
+			"`log_stopped` names over the same restore counts too: re-anchor it on the same node",
+			"and `log_stopped` does not name that log there"} {
 			if !strings.Contains(a.Remedy, want) {
 				t.Errorf("the advice says %q, want it to say %q", a.Remedy, want)
 			}

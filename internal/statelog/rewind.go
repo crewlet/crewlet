@@ -19,8 +19,8 @@ type Rewind struct {
 	At   Position
 	Last uint64
 
-	// Diverged is Node reporting that the log holds another record at At, which
-	// it does once something wrote past the restore.
+	// Diverged is the log holding another record at At, as it does once something
+	// wrote past the restore: Node said so, or this node found it.
 	Diverged bool
 
 	// Ahead is this node's own rows being past the end, so it refuses reads and
