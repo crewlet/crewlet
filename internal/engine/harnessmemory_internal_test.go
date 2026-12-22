@@ -44,7 +44,7 @@ func (l *harnessLog) ApplyHarnessTurn(_ context.Context, _ executordomain.Call,
 }
 
 // harnessSeals seals every file it is handed, by path, a store by what it
-// read of it, or refuses each store with refuse.
+// read of it, or refuses each with refuse.
 type harnessSeals struct {
 	sealed []string
 	stores map[string]string
@@ -70,6 +70,9 @@ func (s *harnessSeals) OpenHarnessStore(_ context.Context, f executordomain.Harn
 }
 
 func (s *harnessSeals) PutHarnessFile(_ context.Context, _, _, path, content string) (executorkeep.SealedObject, error) {
+	if s.refuse != nil {
+		return executorkeep.SealedObject{}, s.refuse
+	}
 	s.sealed = append(s.sealed, path)
 	return executorkeep.SealedObject{Object: objstore.Object{Key: objstore.Key(uuid.New()),
 		Size: int64(len(content))}, ContentKey: "k1"}, nil
