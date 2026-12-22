@@ -236,12 +236,10 @@ func (w harnessMemoryWrites) OpID(c sandbox.MemoryCapture) string {
 // of a take whose seat has an earlier one still waiting. One that may not wait,
 // or that no later try would land, is named [executorkeep.LeftUnapplied].
 //
-// THE STORES ARE SEALED BEFORE ANYTHING ELSE: the disk copy a take reads them
-// from goes as it ends, and an entry names them by their objects.
-//
-// A take that is not the job's final one never waits, and yields to it: where
-// the final take's operation is on the log, nothing of c is applied and c reads
-// as that take.
+// THE STORES ARE SEALED FIRST: the disk copy a take reads them from goes as it
+// ends, and an entry names them by their objects. A take that is not the job's
+// final one never waits, and yields to it: where the final take's operation is
+// on the log, nothing of c is applied and c reads as that take.
 func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCapture) (executorkeep.LeftOuts,
 	executorkeep.TakeState) {
 
