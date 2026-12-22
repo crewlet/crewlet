@@ -1,6 +1,8 @@
 package executor_test
 
 import (
+	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"errors"
 	"io"
@@ -672,11 +674,12 @@ func offTheRecord(session, release string) sandbox.MainThreadAsk {
 // AN ENGINE'S READ OF A RECORD BEHIND A LINK IS THE BOX'S, NEVER THIS HOST'S: a
 // container's or a pod's records directory linked to an absolute path that
 // holds one record here and another in the box is read as the box holds it, by
-// each runner whose summary and receipts the engine reads off the record.
-// Which file a script's own `find` enters is the kernel's, one here for both
+// each runner whose summary and receipts the engine reads off the record. This
+// proves the engine's reads alone: which file a script's own `find` enters is
+// the kernel's, one here for both, and a real container's to prove
 // ([TestARecordsDirectoryIsReadAsARealContainerHoldsIt]).
 //
-// Mutation: open the record a runner found on this host, and its rows go red.
+// Mutation: open the record one runner found on this host, and its rows go red.
 func TestALinkedRecordIsReadAsItsBoxHoldsIt(t *testing.T) {
 	backends := homeBackends(t)
 	t.Parallel()
@@ -703,27 +706,129 @@ func TestALinkedRecordIsReadAsItsBoxHoldsIt(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Collect: %v", err)
 				}
+				ask := offTheRecord(res.SessionID, res.HarnessVersion)
+				want := c.run.ReadMainThread(t.Context(), c.box, ask).Summary
+				if !strings.Contains(want.Text, c.summary) {
+					t.Fatalf("the record's summary reads %+v before the two differ, want its %q", want, c.summary)
+				}
 				if err := errors.Join(os.Remove(inBox), os.CopyFS(inBox, os.DirFS(here))); err != nil {
 					t.Fatal(err)
 				}
-				changed := 0
 				if err := filepath.WalkDir(here, func(path string, d fs.DirEntry, err error) error {
 					if err != nil || !d.Type().IsRegular() {
 						return err
 					}
-					body := hostFile(t, path)
-					changed += strings.Count(body, c.summary)
-					return os.WriteFile(path, []byte(strings.ReplaceAll(body, c.summary, hostsOwn)), 0o600) //nolint:gosec // the case's own files
-				}); err != nil || changed == 0 {
-					t.Fatalf("the record holds its summary %d times on this host (%v)", changed, err)
+					return os.WriteFile(path, []byte(strings.ReplaceAll(hostFile(t, path), c.summary, hostsOwn)), 0o600) //nolint:gosec // the case's own files
+				}); err != nil {
+					t.Fatal(err)
 				}
-				got := c.run.ReadMainThread(t.Context(), c.box, offTheRecord(res.SessionID, res.HarnessVersion))
-				if !strings.Contains(got.Summary.Text, c.summary) || strings.Contains(got.Summary.Text, hostsOwn) {
-					t.Errorf("the record's summary reads %+v, want the box's own %q", got.Summary, c.summary)
+				// A READ MADE HERE FINDS A FILE, and the wrong one: at the very
+				// path the link names, this process reads other bytes.
+				if own := textUnder(t, filepath.Join(c.box.Home(), entry)+"/"); !strings.Contains(own, hostsOwn) ||
+					strings.Contains(own, c.summary) {
+					t.Fatalf("this host's own record holds %d bytes and not its own summary alone, so the case shows nothing", len(own))
+				}
+				if got := c.run.ReadMainThread(t.Context(), c.box, ask).Summary; got != want {
+					t.Errorf("the record's summary reads %+v, want the box's own %+v", got, want)
 				}
 			})
 		}
 	}
+}
+
+// A TAKE'S SECOND READ OF ITS ARCHIVE IS THE BOX'S, NEVER THIS HOST'S: a scrub
+// that meets a line of no JSON opens the archive again, by the path the box
+// spells, and on a container's or a pod's that path may hold a file here too.
+// The archive read again has the size the take was sized at on both sides, so
+// nothing but its bytes tells them apart.
+//
+// Mutation: open the archive again on this host, and a row goes red.
+func TestATakesSecondReadIsTheBoxsArchive(t *testing.T) {
+	backends := homeBackends(t)
+	t.Parallel()
+	for _, b := range backends {
+		if b.name == "direct" { // its box is this host
+			continue
+		}
+		t.Run(b.name, func(t *testing.T) {
+			t.Parallel()
+			box := b.box(t).(hostHomed)
+			c := newLinkedCase(t, executor.CodexName, box)
+			c.link(t, nil, "", false)
+			res, err := c.run.Collect(t.Context(), box, c.ended(t, "the launch", c.run, c.req), queue.NewAnswerBudget(nil))
+			if err != nil {
+				t.Fatalf("Collect: %v", err)
+			}
+
+			// THE SCRIPT'S OWN ARCHIVE, a line of no JSON and a note added, once
+			// as the box holds it and once, as long, as this host does.
+			capture := executor.PathsFor(box).SessionCapture()
+			const boxs, hosts = `{"note":"the box's own"}`, `{"note":"this host's "}`
+			packed := hostFile(t, capture)
+			boxOnly, hostOnly := noted(t, packed, boxs), noted(t, packed, hosts)
+			plantFile(t, capture, boxOnly)
+			taken := func(from sandbox.Sandbox) string {
+				t.Helper()
+				got, err := c.run.TakeSession(t.Context(), from, sandbox.SessionTake{Session: res.SessionID,
+					Spool: testSpool(t), MaxBytes: takeBound})
+				if err != nil || got.Body == nil {
+					t.Fatalf("TakeSession = %+v, %v", got, err)
+				}
+				kept, err := io.ReadAll(got.Body)
+				if err := errors.Join(err, got.Body.Close()); err != nil {
+					t.Fatalf("reading the take: %v", err)
+				}
+				var all strings.Builder
+				eachPacked(t, bytes.NewReader(kept), func(_ *tar.Header, text string) { all.WriteString(text) })
+				return all.String()
+			}
+			want := taken(box)
+			if !strings.Contains(want, boxs) {
+				t.Fatalf("the take of the box's archive holds no %s, so this case shows nothing", boxs)
+			}
+
+			apart := box.apart(shortDir(t))
+			here := executor.PathsFor(apart).SessionCapture()
+			plantFile(t, here, hostOnly)
+			if own := hostFile(t, here); own == boxOnly || len(own) != len(boxOnly) {
+				t.Fatalf("this host's archive is %d bytes, the box's %d; want as many and others", len(own), len(boxOnly))
+			}
+			if got := taken(apart); got != want {
+				t.Errorf("the take holds this host's note %v and the box's %v; want what the box's archive gives, byte for byte",
+					strings.Contains(got, hosts), strings.Contains(got, boxs))
+			}
+		})
+	}
+}
+
+// noted is packed, a gzipped tar, with a line of no JSON and then note added to
+// its first file, stored and not compressed: two notes as long make two
+// archives as long.
+func noted(t *testing.T, packed, note string) string {
+	t.Helper()
+	var out strings.Builder
+	zw, err := gzip.NewWriterLevel(&out, gzip.NoCompression)
+	if err != nil {
+		t.Fatal(err)
+	}
+	to, added := tar.NewWriter(zw), false
+	eachPacked(t, strings.NewReader(packed), func(h *tar.Header, text string) {
+		if h.Typeflag == tar.TypeReg && !added {
+			added = true
+			text += "no JSON at all\n" + note + "\n"
+			h.Size = int64(len(text))
+		}
+		if err := to.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(to, text); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := errors.Join(to.Close(), zw.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return out.String()
 }
 
 // linkKept holds l's entry to the link it was after step.

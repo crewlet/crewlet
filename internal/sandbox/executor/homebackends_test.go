@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"cmp"
 	"context"
 	"io"
 	"os"
@@ -164,7 +165,7 @@ func containerBackend(t *testing.T) func(t *testing.T) sandbox.Sandbox {
 		if err != nil {
 			t.Fatalf("the stand-in runtime recorded no home: %v", err)
 		}
-		return hostHomed{asHomeBox(box), strings.TrimSpace(string(home)), shortDir(t)}
+		return hostHomed{homeBox: asHomeBox(box), home: strings.TrimSpace(string(home)), tmp: shortDir(t)}
 	}
 }
 
@@ -194,7 +195,7 @@ func kubeHomeBox(t *testing.T) sandbox.Sandbox {
 		t.Fatalf("Create: %v", err)
 	}
 	closedWith(t, box)
-	return hostHomed{asHomeBox(box), cluster.Home(box.ID()), shortDir(t)}
+	return hostHomed{homeBox: asHomeBox(box), home: cluster.Home(box.ID()), tmp: shortDir(t)}
 }
 
 // hostHomed is a container's or a pod's box whose stand-in runs its commands
@@ -202,17 +203,26 @@ func kubeHomeBox(t *testing.T) sandbox.Sandbox {
 // moves the box's home in a command, never in a file the engine writes, so a
 // launch's script would name a home that is not there; here every path a
 // runner spells is the host's, and each handed to the box is its own again.
-// Its commands get tmp for /tmp, which every box here would share.
+// Its commands get tmp for /tmp, which every box here would share. Where spelled
+// is set, a runner spells the home as that other host directory, whose files
+// are this host's own and never the box's ([hostHomed.apart]).
 type hostHomed struct {
 	homeBox
-	home, tmp string
+	home, tmp, spelled string
 }
 
-func (b hostHomed) Home() string { return b.home }
+func (b hostHomed) Home() string { return cmp.Or(b.spelled, b.home) }
+
+// apart is b with its home spelled as decoy, so a read made on this host in
+// place of the box's finds decoy's file, not the box's.
+func (b hostHomed) apart(decoy string) hostHomed {
+	b.spelled = decoy
+	return b
+}
 
 // in is p as the box spells it.
 func (b hostHomed) in(p string) string {
-	if rest, ok := strings.CutPrefix(p, b.home); ok && (rest == "" || rest[0] == '/') {
+	if rest, ok := strings.CutPrefix(p, b.Home()); ok && (rest == "" || rest[0] == '/') {
 		return sandbox.DefaultHome + rest
 	}
 	return p
@@ -220,6 +230,14 @@ func (b hostHomed) in(p string) string {
 
 func (b hostHomed) at(cmd string, opts sandbox.ExecOptions) (string, sandbox.ExecOptions) {
 	opts.Cwd = b.in(opts.Cwd)
+	if b.spelled != "" {
+		cmd = strings.ReplaceAll(cmd, b.spelled, b.home)
+		env := make(map[string]string, len(opts.Env))
+		for k, v := range opts.Env {
+			env[k] = strings.ReplaceAll(v, b.spelled, b.home)
+		}
+		opts.Env = env
+	}
 	return "export TMPDIR=" + shellword.Quote(b.tmp) + "\n" + cmd, opts
 }
 
