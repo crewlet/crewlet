@@ -152,7 +152,7 @@ func newWaiterRigIn(t *testing.T, cell Placement) *waiterRig {
 	rigNow := func() time.Time { return rig.now }
 	runs := memory.NewFleet()
 	runs.Clock = func() time.Time { return rig.now.Add(rig.runsOff) }
-	rig.pending = NewCoordStore(runs, fleetOf(rigNow)).WithClock(rigNow)
+	rig.pending = NewCoordStore(runs, fleetOf(rigNow)).WithClock(rigNow).OnIncarnation(rigClock)
 	manager, err := NewManager(ManagerOptions{
 		Providers: map[Placement]Provider{cell: rig.provider},
 		Runners:   map[string]Runner{"claude-code": rig.runner},
@@ -709,7 +709,7 @@ func TestEveryRoadsAnnouncementSaysWhenItsStoreWasAsked(t *testing.T) {
 		clock := &stepClock{at: rig.now}
 		waiter := waiterOn(t, rig, clock)
 		asked := clock.now()
-		waiter.endGone(t.Context(), run, rig.now.Add(-time.Hour), rig.now.Add(-time.Minute))
+		waiter.endGone(t.Context(), run, rig.now, rig.now.Add(-time.Hour), rig.now.Add(-time.Minute))
 		rowAskedOfEvery(t, rig, asked, "when the waiter asked the store to record the job's loss, a second "+
 			"before it answered")
 	})

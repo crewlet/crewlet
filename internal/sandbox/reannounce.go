@@ -25,9 +25,12 @@ import "time"
 // See the package doc, "Collection failures".
 const reannounceCeilingPolls = 20
 
-// announced is one turn's last announced job and its schedule.
+// announced is one turn's last announced job and its schedule: its turn's
+// answer, or, with over, its passes' end ([PendingRun.announcesOver]), each a
+// fact of its own, so the end's first announcement is never taken for a repeat.
 type announced struct {
 	launch string
+	over   bool
 	at     time.Time
 	times  int
 }
@@ -42,8 +45,9 @@ func (w *Waiter) announcing(run PendingRun) (first, due bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	last, seen := w.announced[run.TurnID]
-	if !seen || last.launch != run.LaunchID {
-		w.announced[run.TurnID] = announced{launch: run.LaunchID, at: now, times: 1}
+	over := run.announcesOver()
+	if !seen || last.launch != run.LaunchID || last.over != over {
+		w.announced[run.TurnID] = announced{launch: run.LaunchID, over: over, at: now, times: 1}
 		return true, true
 	}
 	ceiling := w.interval * reannounceCeilingPolls
@@ -54,7 +58,7 @@ func (w *Waiter) announcing(run PendingRun) (first, due bool) {
 	if now.Sub(last.at) < wait {
 		return false, false
 	}
-	w.announced[run.TurnID] = announced{launch: run.LaunchID, at: now, times: last.times + 1}
+	w.announced[run.TurnID] = announced{launch: run.LaunchID, over: over, at: now, times: last.times + 1}
 	return false, true
 }
 

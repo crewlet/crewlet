@@ -330,9 +330,15 @@ func hermesInstall(req sandbox.RunRequest, paths Paths) string {
 	// run is refused. Then the carry script writes the plugin's name into the run
 	// home's config.yaml itself: NEVER `hermes plugins enable`, which settles the
 	// whole install's Python environment too, through a linked `installs` the
-	// person's own (read in 0.23.3's code).
-	line(`[ -e %s ] || { po=$(hcarry plugoff %s); case "$po" in 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent would not load the run'"'"'s own plugin: %%s, which the run never switches back on (remove it). The run was refused before Hermes Agent started.\n' "${po#crewlet-carry refused }" >&2; exit 1;; esac; }`,
-		q(paths.HermesEnabled()), hermesPluginName)
+	// person's own (read in 0.23.3's code). WHERE THAT CANNOT BE ASKED, a
+	// config.yaml that names the plugin at all is refused, and one that does not
+	// holds no disable. In a home of the run's own that is its copy
+	// ([hermesOwnConfig]).
+	line(`pc=%s; [ -z "$hhown" ] || pc=%s`, q(paths.HermesHome()+"/config.yaml"), q(paths.HermesRunHome()+"/config.yaml"))
+	line(`[ -e %s ] || { po=$(hcarry plugoff %s); case "$po" in 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent would not load the run'"'"'s own plugin: %%s, which the run never switches back on (remove it). The run was refused before Hermes Agent started.\n' "${po#crewlet-carry refused }" >&2; exit 1;; %[3]s esac
+case "$po" in 'crewlet-carry ok') ;; *) if grep -qsF %[2]s "$pc"; then echo "crewlet: $pc${hhown:+ (a copy of $hhown/config.yaml)} names the run's own plugin, %[2]s, and whether it switches it off could not be read, so the run does not switch it on over that (remove the name). The run was refused before Hermes Agent started." >&2; exit 1; fi;; esac; }`,
+		q(paths.HermesEnabled()), hermesPluginName,
+		hermesUnchecked("po", "whether the box switches the run's own plugin off was not checked"))
 	line(`[ -e %[1]s ] || { po=$(hcarry plugon %[2]s); case "$po" in 'crewlet-carry ok') : > %[1]s;; 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent'"'"'s configuration does not take the run'"'"'s own plugin: %%s. The run was refused before Hermes Agent started.\n' "${po#crewlet-carry refused }" >&2; false;; *) echo 'crewlet: %[2]s could not be added to the plugins Hermes Agent loads (plugins.enabled in its config.yaml), so the run does not start' >&2; false;; esac; } || exit 1`,
 		q(paths.HermesEnabled()), hermesPluginName)
 	line(`if [ -s %[1]s ]; then while IFS= read -r s; do case "$s" in ''|*/*|.*) ;; *) rm -rf %[2]s/"$s";; esac; done < %[1]s; fi`,

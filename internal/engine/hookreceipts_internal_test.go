@@ -20,7 +20,7 @@ import (
 func servedByAHook(t *testing.T, pending sandbox.PendingStore, run sandbox.PendingRun, id string) {
 	t.Helper()
 	served, err := pending.ServeHook(t.Context(), run.TurnID, sandbox.HookServe{IDs: []string{id},
-		Launch: run.LaunchID, Statuses: steerTakeStatuses, Serve: sandbox.HookServed{Take: "take-1",
+		Launch: run.LaunchID, Statuses: sandbox.ItemStatuses, Serve: sandbox.HookServed{Take: "take-1",
 			Boundary: string(types.SteerBoundaryToolBatch), Iteration: run.Launch.Iteration}})
 	if err != nil || len(served) != 1 {
 		t.Fatalf("ServeHook = %+v, %v; want the note served", served, err)

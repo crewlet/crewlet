@@ -149,12 +149,13 @@ async function arm(ctx, url, session) {
   // held is every note admitted and not yet settled, by its id: {id, text,
   // inbox, again, delivered, readmitted, plain}. admitted maps each inbox id a
   // note was handed to the session under — its first and its `again` — to its
-  // id. owed holds the notes seen plain and not yet confirmed, asking the notes
+  // id. owed holds the notes seen plain and not yet confirmed, by when each was
+  // (its request about to go out, on this process's own clock), asking the notes
   // folded whose second id is not answered yet, folded the notes given up and
   // not yet posted.
   const held = new Map()
   const admitted = new Map()
-  const owed = new Set()
+  const owed = new Map()
   const asking = new Set()
   const folded = new Set()
   // confirming, askingAgain and folding are the loops in flight, null when
@@ -185,7 +186,7 @@ async function arm(ctx, url, session) {
       if (note === undefined || note.plain || plainText(message) !== note.text) continue
       note.plain = true
       note.text = null
-      owed.add(note.id)
+      owed.set(note.id, performance.now())
     }
     if (owed.size > 0) confirm()
   }
@@ -408,11 +409,17 @@ async function arm(ctx, url, session) {
   // id posted is one this job's poll returned: at most a turn's ten notes and
   // the job's own items, ten late calls and four wakes, which is what one
   // request may name (internal/api/mcpbridge's steerReadIDs).
+  // A read says how long ago each was seen, afresh on every try, so the node
+  // dates it by its own clock.
   const post = async (verb, ids) => {
     let wait = 0
     while (ids.size > 0 && !life.signal.aborted) {
-      const named = [...ids]
-      const answer = await call(life.signal, "POST", url + "/" + verb, JSON.stringify({ ids: named }), readAbortMs)
+      const named = [...ids.keys()]
+      const body = { ids: named }
+      if (ids === owed) {
+        body.seen_ago_ms = Object.fromEntries(named.map((id) => [id, Math.max(0, Math.floor(performance.now() - owed.get(id)))]))
+      }
+      const answer = await call(life.signal, "POST", url + "/" + verb, JSON.stringify(body), readAbortMs)
       if (answer.refused) {
         life.abort()
         return

@@ -818,7 +818,7 @@ func secondsPtr(v *float64) *time.Duration {
 // the seat's window as turning a round away for a charge nobody was deciding.
 //
 // The run is counted in the windows of COLLECTION on the company's clock. Once
-// per launch ([sandbox.PendingRun.Charged]) and a charge that reached the
+// per launch ([sandbox.PendingRun.Charge]) and a charge that reached the
 // company but not the seat ([coord.SeatUncountedError]) are the coordinator's.
 type sandboxAccountant struct {
 	budgets postCharger
@@ -841,41 +841,44 @@ type postCharger interface {
 	PostChargeSeat(ctx context.Context, seat string, tokens int, windows coord.Windows) (coord.Usage, error)
 }
 
-// Charge post-charges a collected run, and reports whether it took a counter
-// past a ceiling. The error is the counter's own, a [coord.SeatUncountedError]
-// included, for the coordinator to record.
+// Charge post-charges a collected run's share, and reports whether it took a
+// counter past a ceiling. The error is the counter's own, a
+// [coord.SeatUncountedError] included, for the coordinator to record.
 //
-// A run whose company share an earlier attempt already recorded is charged to
-// the seat alone, IN THE WINDOWS THE COMPANY WAS CHARGED IN (companyIn), so a
-// retry past midnight counts in yesterday on both counters, never in today's
-// seat; and only the seat's ceilings can then say it went over: the company's
-// counter was not read, and reading it to answer a log line would be a second
-// round trip for a figure nothing acts on.
+// A later share of a launch counts IN THE WINDOWS ITS FIRST CHARGE COUNTED IN
+// (in), so a share charged past midnight counts in yesterday on both counters.
+// A share the company already holds is charged to the seat alone (seatOnly), and
+// only the seat's ceilings can then say it went over: the company's counter was
+// not read, and reading it to answer a log line would be a second round trip for
+// a figure nothing acts on.
 func (a sandboxAccountant) Charge(ctx context.Context, agentID, _ string, tokens int,
-	companyIn []sandbox.BudgetWindow) ([]sandbox.BudgetWindow, bool, error) {
+	in []sandbox.BudgetWindow, seatOnly bool) ([]sandbox.BudgetWindow, bool, error) {
 	if a.budgets == nil || tokens <= 0 {
-		return nil, false, nil
+		return in, false, nil
 	}
 	basis := a.basis(agentID)
 	scope := coord.AgentScope(agentID)
-	if len(companyIn) > 0 {
-		windows, err := windowsNamed(companyIn, basis.zone)
+	windows := coord.WindowsAt(a.clock(), basis.zone)
+	if len(in) > 0 {
+		named, err := windowsNamed(in, basis.zone)
 		if err != nil {
-			return companyIn, false, err
+			return in, false, err
 		}
+		windows = named
+	}
+	counted := budgetWindows(windows)
+	if seatOnly {
 		seat, err := a.budgets.PostChargeSeat(ctx, scope, tokens, windows)
 		if err != nil {
-			return companyIn, false, err
+			return counted, false, err
 		}
-		return companyIn, overAnyCap(seat, basis.seat), nil
+		return counted, overAnyCap(seat, basis.seat), nil
 	}
-	windows := coord.WindowsAt(a.clock(), basis.zone)
-	in := budgetWindows(windows)
 	spend, err := a.budgets.PostCharge(ctx, scope, tokens, windows)
 	if err != nil {
-		return in, false, err
+		return counted, false, err
 	}
-	return in, overAnyCap(spend.Org, basis.org) || overAnyCap(spend.Agent, basis.seat), nil
+	return counted, overAnyCap(spend.Org, basis.org) || overAnyCap(spend.Agent, basis.seat), nil
 }
 
 // Day is the label of the day agentID's charge made now counts in, by the cut
@@ -967,7 +970,7 @@ func (e *Engine) resumeGuarded(ctx context.Context, req sandbox.ResumeRequest,
 	err := e.guardResume(ctx, req.Run, func() error { return run(ctx, req) })
 	var panicked *turn.PanicError
 	if began.Load() && errors.As(err, &panicked) {
-		e.oweExecutorEnd(ctx, req.Run, panickedEnding(panicked))
+		e.oweExecutorEnd(ctx, req.Run, panickedEnding(panicked), sandbox.EndFacts{})
 	}
 	return err
 }
@@ -1544,7 +1547,7 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 		e.observe(ctx, turnStoppedEvent(in.Turn.Handle(), role, agentID,
 			in.Run.TurnID, in.Run.WorkKey, pause, tracing.TraceOf(ctx)))
 		if !stoppedByRun(stop) {
-			e.oweExecutorEnd(ctx, in.Run, stoppedEnding(res, resumedReply, stop))
+			e.oweExecutorEnd(ctx, in.Run, stoppedEnding(res, resumedReply, stop), stopFacts(stop))
 		}
 		return fmt.Errorf("%w (%s): %w", sandbox.ErrResumeAbandoned, why, stop)
 	}
@@ -1578,7 +1581,8 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 			// the box reclaimed and the record deleted, so nothing is
 			// coming back for this turn — and the executor log is told
 			// how it ended.
-			e.oweExecutorEnd(ctx, in.Run, abandonedEnding(res, resumedReply, fate.abandon, err))
+			e.oweExecutorEnd(ctx, in.Run, abandonedEnding(res, resumedReply, fate.abandon, err),
+				sandbox.EndFacts{})
 			return fmt.Errorf("%w (%s): %w", sandbox.ErrResumeAbandoned, fate.abandon, err)
 		}
 		// A RUN WHOSE ENDING IS DECIDED, or whose record is gone, ends the
@@ -1586,7 +1590,7 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 		// ([Engine.judgeResumeFailure]).
 		if fate.runEnded {
 			e.oweExecutorEnd(ctx, in.Run, abandonedEnding(res, resumedReply,
-				"its relaunch failed, and its run was ended with it", err))
+				"its relaunch failed, and its run was ended with it", err), sandbox.EndFacts{})
 			return fmt.Errorf("%w (the resumed turn's relaunch failed and its run was ended with it): %w",
 				sandbox.ErrResumeAbandoned, err)
 		}
@@ -2207,7 +2211,8 @@ func limitedBeforeWork(ctx context.Context, in resumeInput, spent bool) *runner.
 // unknown, never that the turn did not reply.
 func (e *Engine) recordResume(ctx context.Context, in resumeInput, res turn.Result, reply turn.Reply) {
 	if !res.Suspended {
-		e.oweExecutorEnd(ctx, in.Run, resumedEnding(in, res, reply))
+		e.oweExecutorEnd(ctx, in.Run, resumedEnding(in, res, reply),
+			sandbox.EndFacts{Answered: e.runSteers.answeredWakes(in.Run, res.Answered)})
 	}
 }
 
@@ -2959,7 +2964,13 @@ func (e *Engine) buildSandboxRuntime(manager *sandbox.Manager) (*sandboxRuntime,
 		return nil, fmt.Errorf("providers.sandbox needs a coordination store: a detached " +
 			"run's state is a fleet record, and without one a seat handoff orphans every box")
 	}
-	return e.sandboxRuntimeOn(sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime), manager)
+	return e.sandboxRuntimeOn(e.noteRuns(e.backends.Fleet), manager)
+}
+
+// noteRuns is the fleet's run records as this process serves notes off them and
+// records them read, its clock named ([sandbox.CoordStore.OnIncarnation]).
+func (e *Engine) noteRuns(runs coord.SandboxRuns) *sandbox.CoordStore {
+	return sandbox.NewCoordStore(runs, e.FleetTime).OnIncarnation(e.incarnation)
 }
 
 // sandboxRuntimeOn is the machinery [Engine.buildSandboxRuntime] builds, over
@@ -3043,6 +3054,9 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// turn's end, so its next turn continues the session the turn kept.
 		// See wakeitem.go.
 		Served: e.runSteers.served,
+		// AND A MESSAGE THE ENDING GIVES BACK is not kept waiting on the
+		// harness's own passes to their bound (wakegiveback.go).
+		GivesBack: e.runSteers.givesBack,
 		// AND A SEAT HOLDS UP TO ITS CAP OF RUNS, one per conversation
 		// (ADR-0169).
 		SeatCap: e.seatRunCap,

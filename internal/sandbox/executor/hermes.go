@@ -208,8 +208,8 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	b.WriteString(hermesSessionGate(req, session, paths, req.FreshWiring != nil))
 	b.WriteString(hermesSearched(paths, req.Searched))
 	b.WriteString(hermesGuard(req) + hermesQuiet)
-	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrefused %%s\nsearched %%s\nunremoved %%s\nrelease %%s\n' "$sid" "$k" "$w" "$refused" "$srch" "$srchun" "$v" > %s`,
-		q(paths.SessionRecord()))
+	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrefused %%s\nsearched %%s\nunremoved %%s\nunchecked %%s\nrelease %%s\n' "$sid" "$k" "$w" "$refused" "$srch" "$srchun" "$(printf '%%s' "$unc" | tr '\n' ' ' | head -c %d)" "$v" > %s`,
+		hermesUncheckedMax, q(paths.SessionRecord()))
 	line(`endbefore() { endedas=before; %s; exit 143; }`, strings.TrimSuffix(recordEnded(paths), "\n"))
 	line(`[ -z "$endasked" ] || endbefore`)
 	// THE BRIEF KEPT, so the relaunch after a discard hands the same words.

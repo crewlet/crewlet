@@ -185,14 +185,15 @@ func testALateCallAskedAgainAfterItsAnswerWasLostIsHandedOnce(t *testing.T, s sa
 }
 
 // NO ITEM IS FILED FOR A JOB THAT CANNOT TAKE IT. A job takes its notes while
-// it is launching or running ([sandbox.ItemStatuses]) and its run's ending
-// is undecided: a job parked on a question, or whose run's ending is decided,
-// is handed nothing more, its harness reading nothing until a later launch,
-// whose continuation tells the call. The call is listed late all the same.
+// it is launching or running, its harness not yet in its own passes after the
+// turn ([sandbox.PendingRun.TakesItems]), and its run's ending is undecided: a
+// job parked on a question, in its passes, or whose run's ending is decided, is
+// handed nothing more, its harness reading nothing until a later launch, whose
+// continuation tells the call. The call is listed late all the same.
 //
 // Mutation: file in a status the harness takes no notes in
-// (item-files-while-awaiting), or past a decided ending (item-files-past-the-ending),
-// and an item lands.
+// (item-files-while-awaiting), in the passes, or past a decided ending
+// (item-files-past-the-ending), and an item lands.
 func testNoItemIsFiledForAJobThatCannotTakeIt(t *testing.T, s sandbox.PendingStore) {
 	ctx := t.Context()
 	for _, tc := range []struct {
@@ -203,6 +204,9 @@ func testNoItemIsFiledForAJobThatCannotTakeIt(t *testing.T, s sandbox.PendingSto
 			if err := s.MarkAwaiting(ctx, turn, sandbox.Clarification{AskedAt: time.Now().UTC()}); err != nil {
 				t.Fatalf("MarkAwaiting: %v", err)
 			}
+		}},
+		{"in its passes after the turn", "t-item-passes", func(t *testing.T, turn string) {
+			mustFinishing(t, s, turn, mustGet(t, s, turn).LaunchID)
 		}},
 		{"its ending decided", "t-item-ended", func(t *testing.T, turn string) {
 			if _, ok, err := s.DecideEnding(ctx, turn,

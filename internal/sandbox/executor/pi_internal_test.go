@@ -447,7 +447,7 @@ func TestAPiNoteIsHeldOnlyByAnAnswerOnItsBranch(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if held := slices.Equal(got, []string{tc.inbox}); held != tc.held || (!tc.held && len(got) != 0) {
+			if held := slices.Equal(inboxesOf(got), []string{tc.inbox}); held != tc.held || (!tc.held && len(got) != 0) {
 				t.Fatalf("held = %v, want %v held", got, tc.held)
 			}
 		})
@@ -785,5 +785,84 @@ func TestAPiRequestsFailedAttemptsCountOnce(t *testing.T) {
 		if dec.Requests() != c.want {
 			t.Errorf("%s: %d requests, want %d", name, dec.Requests(), c.want)
 		}
+	}
+}
+
+// A REQUEST NO REPLY OF THE AGENT'S CARRIES IS CHARGED: pi sends its last
+// prompt again to keep the provider's cache warm, and an extension may make
+// requests of its own, each written as a usage entry; a tool that asked a model
+// itself states it on its result; a compaction an extension appends states it on
+// its entry; and Crewlet's extension records a branch summary's. Those tokens
+// are the run's spend, a usage entry's of whatever kind it is, and neither a
+// turn of the agent's nor the prompt the context meter reads.
+//
+// Mutations, each red: drop the usage case, the tool result's, the appended
+// compaction's or the branch summary's; take `cache_warm` alone; count one as a
+// request; measure the newest prompt off one.
+func TestAPiRunIsChargedTheRequestsNoReplyCarries(t *testing.T) {
+	t.Parallel()
+	usage := func(kind, tokens string) string {
+		return `{"type":"entry_appended","entry":{"type":"usage","id":"f6a7b8c9","parentId":"e5f6a7b8",` +
+			`"timestamp":"2026-12-22T09:00:00.000Z","kind":"` + kind + `","provider":"anthropic",` +
+			`"model":"claude-sonnet-5-6","usage":` + tokens + `}}`
+	}
+	lines := []string{
+		`{"type":"session","version":3,"id":"33333333-3333-4333-8333-333333333333"}`,
+		`{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"stop",` +
+			`"usage":{"input":100,"output":20,"cacheRead":3000,"cacheWrite":400}}}`,
+		`{"type":"message_end","message":{"role":"toolResult","toolCallId":"t1","toolName":"codemode",` +
+			`"content":[{"type":"text","text":"ok"}],` +
+			`"usage":{"input":200,"output":30,"cacheRead":0,"cacheWrite":0},"isError":false}}`,
+		`{"type":"message_end","message":{"role":"toolResult","toolCallId":"t2","toolName":"bash",` +
+			`"content":[{"type":"text","text":"ok"}],"isError":false}}`,
+		usage("cache_warm", `{"input":3,"output":1,"cacheRead":50000,"cacheWrite":7}`),
+		usage("review", `{"input":40,"output":5,"cacheRead":600,"cacheWrite":0}`),
+		`{"type":"entry_appended","entry":{"type":"usage","id":"a7b8c9d0","kind":"unstated"}}`,
+		`{"type":"entry_appended","entry":{"type":"compaction","id":"c9d0e1f2","summary":"s","fromHook":true,` +
+			`"usage":{"input":10000,"output":1000,"cacheRead":0,"cacheWrite":0}}}`,
+		`{"type":"entry_appended","entry":{"type":"custom","id":"b8c9d0e1","customType":"` + piBranchType + `",` +
+			`"data":{"usage":{"input":1000,"output":100,"cacheRead":0,"cacheWrite":0}}}}`,
+	}
+	dec := &piEvents{}
+	if err := eachLine(strings.NewReader(strings.Join(lines, "\n")), dec, maxLineBytes); err != nil {
+		t.Fatal(err)
+	}
+	want := runSpend{input: 11343, output: 1156, cacheRead: 53600, cacheWrite: 407}
+	if got, stated := dec.runSpend(); !stated || got != want {
+		t.Errorf("the run is charged %+v (stated %v), want %+v", got, stated, want)
+	}
+	if dec.Requests() != 1 {
+		t.Errorf("%d requests counted, want the agent's one", dec.Requests())
+	}
+	if got := dec.request().measure.Tokens; got != 3500 {
+		t.Errorf("the newest prompt measures %d tokens, want the message's 3500", got)
+	}
+}
+
+// A RECORDED PI RUN IS CHARGED EVERY REQUEST IT MADE, ONCE: a run on 1.11.0 that
+// made each kind (six answers, pi's own compaction and an extension's, two warmed
+// caches, a tool's own request and a branch summary) is charged what the model
+// was asked for in all and what pi's session sums to, and has six turns.
+//
+// Mutation: drop any kind, or count one twice, and the sum is another.
+func TestARecordedPiRunIsChargedEveryRequestOnce(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("testdata", "pi", "1.11.0", "spend.stream.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := &piEvents{}
+	if err := eachLine(bytes.NewReader(raw), dec, maxLineBytes); err != nil {
+		t.Fatal(err)
+	}
+	want := runSpend{input: 113152, output: 222354, cacheRead: 521456, cacheWrite: 444908}
+	if got, stated := dec.runSpend(); !stated || got != want {
+		t.Errorf("the run is charged %+v (stated %v), want %+v", got, stated, want)
+	}
+	if dec.Requests() != 6 {
+		t.Errorf("%d requests counted, want the agent's six", dec.Requests())
+	}
+	if got := dec.request().measure.Tokens; got != 80 {
+		t.Errorf("the newest prompt measures %d tokens, want the last answer's 80", got)
 	}
 }

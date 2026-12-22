@@ -128,7 +128,7 @@ func codexFixture(t *testing.T, name string) []byte {
 func personsWords(t *testing.T, raw []byte) ([]string, bool) {
 	t.Helper()
 	var words []string
-	torn, err := codexConversation(t.Context(), bytes.NewReader(raw), 0, nil, func(kind codexTurnKind, digest string) {
+	torn, err := codexConversation(t.Context(), bytes.NewReader(raw), 0, nil, func(kind codexTurnKind, digest, _ string) {
 		if kind == codexPersonsWords {
 			words = append(words, digest)
 		}

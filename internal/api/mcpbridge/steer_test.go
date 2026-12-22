@@ -43,6 +43,7 @@ type fakeInbox struct {
 	calls   []*sandbox.NoteCall
 	cancels []sandbox.NoteCall
 	reads   [][]string
+	seen    []map[string]time.Time
 	folds   [][]string
 	asks    [][]string
 	// spentIDs are the notes an ask for a second admission finds at their
@@ -82,13 +83,14 @@ func (i *fakeInbox) Wait(_ context.Context, after int) ([]mcpbridge.SteerNote, <
 
 // Read records the read, or, AS THE CONTRACT SAYS, takes none once the inbox is
 // closed and says so.
-func (i *fakeInbox) Read(_ context.Context, ids []string) error {
+func (i *fakeInbox) Read(_ context.Context, ids []string, seen map[string]time.Time) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if i.closed {
 		return mcpbridge.ErrNoteUntaken
 	}
 	i.reads = append(i.reads, ids)
+	i.seen = append(i.seen, seen)
 	return i.readErr
 }
 
@@ -769,6 +771,31 @@ func TestAReadBodyIsCapped(t *testing.T) {
 			t.Errorf("a GET of read answered %d, want 405", res.StatusCode)
 		}
 		_ = res.Body.Close()
+	}
+}
+
+// A READ TELLS THE INBOX WHEN EACH OF ITS NOTES WAS SEEN, counted back from its
+// arrival, and nothing of one it does not date.
+//
+// Mutation: ask the inbox without them, and no note a plugin confirms has an answer in
+// its own round.
+func TestAReadTellsTheInboxWhenItsNotesWereSeen(t *testing.T) {
+	t.Parallel()
+	f := newSteerFixture(t, time.Minute)
+	res, err := f.server.Client().Post(mcpbridge.SteerURL(f.url)+"/read", "application/json", strings.NewReader(
+		`{"ids":["later","earlier","undated"],"seen_ago_ms":{"later":60000,"earlier":180000}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	f.inbox.mu.Lock()
+	seen := slices.Clone(f.inbox.seen)
+	f.inbox.mu.Unlock()
+	if res.StatusCode != http.StatusNoContent || len(seen) != 1 || len(seen[0]) != 2 {
+		t.Fatalf("the read answered %d and dated %v, want its two notes dated", res.StatusCode, seen)
+	}
+	if later, earlier := seen[0]["later"], seen[0]["earlier"]; earlier.IsZero() || !later.Equal(earlier.Add(2*time.Minute)) {
+		t.Errorf("the notes were seen at %s and %s, want two minutes apart", later, earlier)
 	}
 }
 

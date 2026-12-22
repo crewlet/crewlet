@@ -47,7 +47,8 @@ func (r PendingRun) StepsOfRound() (steps []runstep.Step, dropped int) {
 }
 
 // withSteps is the round's steps with those of the run's job among them, as its
-// collection read them: result's ([Result.Steps]), added once a job.
+// collection read them: result's ([Result.Steps]), added once a job, each saying
+// what ran it, since a round's jobs may run as two harnesses.
 func (r PendingRun) withSteps(result Result) *RoundSteps {
 	held := r.RoundSteps
 	if held != nil && held.Round != r.Round {
@@ -62,6 +63,7 @@ func (r PendingRun) withSteps(result Result) *RoundSteps {
 	}
 	steps := slices.Clone(next.Steps)
 	for _, s := range result.Steps {
+		s.Harness, s.Release, s.RunIn = r.Harness, result.HarnessVersion, r.Placement
 		steps = append(steps, KeptStep{Step: s})
 	}
 	kept, over := runstep.Keep(steps)

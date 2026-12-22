@@ -20,6 +20,7 @@ func TestAClosedChatRecordVersionGainsNoField(t *testing.T) {
 		4: {"RecordEnvelope.Op take"},
 		5: {"WorkingFor.Grants"},
 		6: {"ReceiptTake.As handed_back"},
+		7: {"ReceiptTake.As stopped"},
 	}
 	got := map[int][]string{}
 	for _, field := range (chatlet.Domain{}).RecordFields() {

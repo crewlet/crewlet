@@ -157,6 +157,15 @@ func TestTheReportRaisesApplyLagOverAStuckLog(t *testing.T) {
 		t.Errorf("a log stuck for %s raised %+v, want apply_lag and no log_stopped",
 			2*statelog.StallGrace, rep.Alarms)
 	}
+	// A PEER'S ROWS PAST THE LOG'S END EXPLAIN NOTHING HERE: they refuse this node's
+	// writes, never its applier.
+	at := running.runner.Committed()
+	running.runner.ObserveTruncation(running.runner.Stance(),
+		&statelog.Truncation{Peer: "node-newer", Seq: at.Seq + 9, Last: at.Seq})
+	if rep = r.Report(t.Context()); !alarmed(rep, statelog.KindApplyLag) {
+		t.Errorf("a stuck log beside a peer whose rows it lacks raised %+v, want apply_lag", rep.Alarms)
+	}
+	running.runner.ObserveTruncation(running.runner.Stance(), nil)
 	// ITS CHECKPOINT STANDS STILL FOR AS LONG AS A PEER'S SNAPSHOT TAKES once that
 	// peer re-anchored it, and neither alarm asks anybody to look at the applier.
 	if !running.runner.ObserveFleetGeneration(running.runner.Committed().Generation + 1) {

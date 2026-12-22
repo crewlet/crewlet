@@ -445,7 +445,7 @@ func TestATurnsEndNamesTheSessionsItSpentAndHow(t *testing.T) {
 
 				ctx := t.Context()
 				if _, err := rig.coordinator.OweEnd(ctx, "t1",
-					executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}); err != nil {
+					executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil {
 					t.Fatalf("OweEnd: %v", err)
 				}
 				if _, err := rig.coordinator.publishEnd(ctx, rig.get("t1")); err != nil {

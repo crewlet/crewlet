@@ -3,11 +3,13 @@ package engine
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
@@ -16,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 	"github.com/crewlet/crewlet/internal/runtoken"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // A CHECK DIAGNOSES THE ENTRY AS IT RUNS, OR THE DRAFT AS IT WOULD: the active
@@ -44,7 +47,11 @@ func TestACheckDiagnosesTheEntryOrItsDraft(t *testing.T) {
 }
 
 // THE RUNS STILL OUT ON AN ENTRY ARE COUNTED from the runs' own rows, by launch
-// entry: a credential write tells the person they keep the old credential.
+// entry: a credential write tells the person they keep the old credential. One
+// whose turn resumed while its harness runs its passes keeps it too, until they
+// are collected.
+//
+// Mutation: count only the runs a stop ends, and the resumed one is missed.
 func TestTheRunsOutOnAnEntryAreCounted(t *testing.T) {
 	t.Parallel()
 	c, seat := chainCompany(t, chainMember{key: "plan", agent: "claude-code", model: "opus"})
@@ -61,6 +68,37 @@ func TestTheRunsOutOnAnEntryAreCounted(t *testing.T) {
 	}
 	if n, err := e.RunningRunsOn(t.Context(), []string{"other"}); err != nil || n != 0 {
 		t.Errorf("RunningRunsOn(other) = %d, %v; want none", n, err)
+	}
+
+	ctx, pending := t.Context(), e.sandbox.Load().pending
+	row, _, err := pending.Get(ctx, "t1")
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if ok, err := pending.MarkSuspended(ctx, "t1", sandbox.Suspension{State: json.RawMessage(`{}`)}); err != nil || !ok {
+		t.Fatalf("MarkSuspended = %v, %v", ok, err)
+	}
+	if _, won, err := pending.MarkFinishing(ctx, "t1", row.LaunchID, []sandbox.HarnessPass{sandbox.PassMemory},
+		time.Hour); err != nil || !won {
+		t.Fatalf("MarkFinishing = %v, %v", won, err)
+	}
+	fence := sandbox.Fence{Owner: row.Owner, Epoch: row.OwnerEpoch}
+	if _, won, err := pending.ClaimForResume(ctx, "t1", sandbox.CompletionTail(row.LaunchID), fence); err != nil || !won {
+		t.Fatalf("ClaimForResume = %v, %v", won, err)
+	}
+	if n, err := e.RunningRunsOn(ctx, []string{"plan"}); err != nil || n != 1 {
+		t.Errorf("RunningRunsOn(plan) = %d, %v while the run's passes work; want it counted", n, err)
+	}
+	if _, won, err := pending.ClaimPasses(ctx, "t1", row.LaunchID, sandbox.PassCollector{ID: "c", Owner: row.Owner,
+		Epoch: row.OwnerEpoch}); err != nil || !won {
+		t.Fatalf("ClaimPasses = %v, %v", won, err)
+	}
+	if _, won, err := pending.CollectPasses(ctx, "t1", sandbox.PassCollection{Launch: row.LaunchID,
+		Over: sandbox.PassDone, Collector: "c"}); err != nil || !won {
+		t.Fatalf("CollectPasses = %v, %v", won, err)
+	}
+	if n, err := e.RunningRunsOn(ctx, []string{"plan"}); err != nil || n != 0 {
+		t.Errorf("RunningRunsOn(plan) = %d, %v once its passes are collected; want none", n, err)
 	}
 }
 

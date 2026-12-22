@@ -82,7 +82,7 @@ func TestARoundsStepsKeepALaterBuildsKeysThroughThisBuildsWrites(t *testing.T) {
 	t.Parallel()
 	run := PendingRun{TurnID: "t1", LaunchID: "job-2", Round: "r-1"}
 	raw := `{"round":"r-1","job":"job-1","steps":[{"tool":"Bash","call":"make","made":2,"failed":1,"worked":true,` +
-		`"at":3,"of":9,"first":"exit 1","release":"9.9"}],"dropped":1,"read":"whole"}`
+		`"at":3,"of":9,"first":"exit 1","later":"9.9"}],"dropped":1,"read":"whole"}`
 	if err := json.Unmarshal([]byte(raw), &run.RoundSteps); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestARoundsStepsKeepALaterBuildsKeysThroughThisBuildsWrites(t *testing.T) {
 	if steps, dropped := run.StepsOfRound(); !slices.Equal(steps, []runstep.Step{want}) || dropped != 1 {
 		t.Fatalf("the round decodes as %+v and %d dropped, want %+v and 1", steps, dropped, want)
 	}
-	carried := func(held *RoundSteps) (read, release string) {
+	carried := func(held *RoundSteps) (read, later string) {
 		t.Helper()
 		written, err := json.Marshal(held)
 		if err != nil {
@@ -99,25 +99,49 @@ func TestARoundsStepsKeepALaterBuildsKeysThroughThisBuildsWrites(t *testing.T) {
 		var back struct {
 			Read  string `json:"read"`
 			Steps []struct {
-				Release string `json:"release"`
+				Later string `json:"later"`
 			} `json:"steps"`
 		}
 		if err := json.Unmarshal(written, &back); err != nil {
 			t.Fatal(err)
 		}
-		return back.Read, back.Steps[0].Release
+		return back.Read, back.Steps[0].Later
 	}
-	if read, release := carried(run.RoundSteps); read != "whole" || release != "9.9" {
-		t.Errorf("this build writes the section's key as %q and its step's as %q, want both as they were", read, release)
+	if read, later := carried(run.RoundSteps); read != "whole" || later != "9.9" {
+		t.Errorf("this build writes the section's key as %q and its step's as %q, want both as they were", read, later)
 	}
 	joined := run.withSteps(Result{Steps: []runstep.Step{failedStep("a")}})
-	if read, release := carried(joined); read != "whole" || release != "9.9" || len(joined.Steps) != 2 {
+	if read, later := carried(joined); read != "whole" || later != "9.9" || len(joined.Steps) != 2 {
 		t.Errorf("another job's step makes %+v, want it beside the step and the keys that were there", joined)
 	}
-	run.RoundSteps.Steps[0].Extra["release"], _ = json.Marshal(strings.Repeat("9", runstep.MaxListBytes))
+	run.RoundSteps.Steps[0].Extra["later"], _ = json.Marshal(strings.Repeat("9", runstep.MaxListBytes))
 	if joined = run.withSteps(Result{Steps: []runstep.Step{failedStep("a")}}); len(joined.Steps) != 1 || joined.Dropped != 2 {
 		t.Errorf("a step past the list's bound with its keys leaves %d steps and %d dropped, want the newer alone and 2",
 			len(joined.Steps), joined.Dropped)
+	}
+}
+
+// A STEP SAYS WHAT RAN IT, each job's its own: a round carried on may run as
+// another harness, in another kind of box, and a tool's name and its failure's
+// words mean what that harness makes of them.
+//
+// Mutations, each red: leave out what ran a step; say the round's first job's of
+// every job; say the newest job's of them all.
+func TestAStepSaysWhatRanItEachJobItsOwn(t *testing.T) {
+	t.Parallel()
+	run := PendingRun{TurnID: "t1", LaunchID: "job-1", Round: "job-1", Harness: "claude-code", Placement: "container"}
+	run.RoundSteps = run.withSteps(Result{Steps: []runstep.Step{failedStep("a")}, HarnessVersion: "2.1.310"})
+	run.LaunchID, run.Harness, run.Placement = "job-2", "codex", "direct"
+	own := Result{Steps: []runstep.Step{failedStep("b")}}
+	run.RoundSteps = run.withSteps(own)
+	first, second := failedStep("a"), failedStep("b")
+	first.Harness, first.Release, first.RunIn = "claude-code", "2.1.310", "container"
+	second.Harness, second.RunIn = "codex", "direct"
+	if got, _ := run.StepsOfRound(); !slices.Equal(got, []runstep.Step{first, second}) {
+		t.Errorf("the round's steps are %+v\nwant %+v", got, []runstep.Step{first, second})
+	}
+	if own.Steps[0] != failedStep("b") {
+		t.Errorf("the job's own result reads %+v after the record took its step in", own.Steps[0])
 	}
 }
 
