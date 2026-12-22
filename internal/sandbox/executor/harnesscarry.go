@@ -337,7 +337,18 @@ type memoryListScope struct {
 	// itself: a clear removes what it lists and no owner names, which behind a
 	// link is a person's own files.
 	enter bool
+
+	// above is a restore's and a take's listing, which has no end mark for a
+	// scope that a dangling link, or a directory the box cannot enter, above it
+	// hides: it is not known to be missing ([memoryReached]).
+	above bool
 }
+
+// memoryReached is a shell function that fails where what stands nearest
+// above a path nothing is found at, its argument, is a link leading nowhere or
+// a directory the box cannot enter: what lies at the path is then not known.
+const memoryReached = `reached() { a=$1; while [ ! -e "$a" ] && [ ! -L "$a" ]; do case $a in */*) a=${a%/*} ;; *) a=. ;; esac; done; ` +
+	`if [ -d "$a" ]; then [ -x "$a" ]; else [ ! -L "$a" ] || [ -e "$a" ]; fi; }; `
 
 // memoryListCommand writes into out a record of every file in scopes under
 // root, each as [memoryListEach] names it: only the scopes, since a root may
@@ -346,18 +357,22 @@ type memoryListScope struct {
 // its stored path end a scope's records, so a reader of a cut listing knows
 // which scopes it has whole; a scope find could not walk whole has none.
 // Paths are NUL-ended; a missing scope is an empty one, and so is every scope
-// of a missing root. A link at a scope is named itself, one leading nowhere
-// too, or entered where the scope says so ([memoryListScope]), and has no end
-// mark where it leads to no directory. No link below a scope is followed.
+// of a missing root, unless what is above hides it ([memoryReached]). A link at
+// a scope is named itself, one leading nowhere too, or entered where the scope
+// says so ([memoryListScope]), with no end mark where it leads to no directory;
+// none below a scope is followed.
 // Whatever a run left at out, in within, is removed first.
 func memoryListCommand(root, within, out string, scopes []memoryListScope, each string) string {
 	q := shellword.Quote
-	ends := ""
+	ends, reached := "", ""
 	for _, s := range scopes {
 		ends += ` ` + q(s.stored)
+		if s.above {
+			reached = `reached ` + q(root) + ` || exit 0; `
+		}
 	}
-	cmd := `LC_ALL=C; export LC_ALL; ` + clearLaunchFiles(within, out) + `; mkdir -p -- ` + q(path.Dir(out)) + ` && : > ` + q(out) + ` || exit 1; cd -- ` +
-		q(root) + ` 2>/dev/null || { printf 'E%s\0'` + ends + ` >> ` + q(out) + `; exit; }`
+	cmd := `LC_ALL=C; export LC_ALL; ` + memoryReached + clearLaunchFiles(within, out) + `; mkdir -p -- ` + q(path.Dir(out)) + ` && : > ` + q(out) + ` || exit 1; cd -- ` +
+		q(root) + ` 2>/dev/null || { ` + reached + `printf 'E%s\0'` + ends + ` >> ` + q(out) + `; exit; }`
 	for _, s := range scopes {
 		// A SCOPE A FIND CANNOT WALK (a directory the run left unenterable) gets
 		// no end mark: it reads as unlisted, never failing the listing.
@@ -365,13 +380,17 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 		if s.enter {
 			find, linked = `find -H `, `ok=`
 		}
+		missing := ``
+		if s.above {
+			missing = `; else reached ` + q(s.dir) + ` || ok=`
+		}
 		list := `ok=1; if [ -d ` + q(s.dir) + ` ]; then ` + find + q(s.dir) + ` ! -type d -exec sh -c ` +
-			q(each) + ` _ {} + >> ` + q(out) + ` || ok=; elif [ -L ` + q(s.dir) + ` ]; then ` + linked + `; fi`
+			q(each) + ` _ {} + >> ` + q(out) + ` || ok=; elif [ -L ` + q(s.dir) + ` ]; then ` + linked + missing + `; fi`
 		if s.file {
 			// A FILE SCOPE IS ITS ONE PATH, never walked: each reads what stands
 			// there, a directory or a link as no file.
 			list = `ok=1; if [ -e ` + q(s.dir) + ` ] || [ -L ` + q(s.dir) + ` ]; then sh -c ` + q(each) + ` _ ` +
-				q(s.dir) + ` >> ` + q(out) + ` || ok=; fi`
+				q(s.dir) + ` >> ` + q(out) + ` || ok=` + missing + `; fi`
 		}
 		if s.key != "" {
 			parent := path.Dir(s.dir)
@@ -478,11 +497,16 @@ func listTaken(ctx context.Context, box sandbox.Sandbox, paths Paths, row memory
 	return listScopes(ctx, box, paths, row, places, scopes, memoryListEach())
 }
 
-// scopesNotPassed is [memoryListScopes] less the scopes passed names.
+// scopesNotPassed is [memoryListScopes] less the scopes passed names, each
+// one hidden from above unlisted rather than missing.
 func scopesNotPassed(paths Paths, row memoryStore, places map[string]string,
 	passed map[string]bool) []memoryListScope {
-	return slices.DeleteFunc(memoryListScopes(paths, row, places),
+	scopes := slices.DeleteFunc(memoryListScopes(paths, row, places),
 		func(s memoryListScope) bool { return passed[s.stored] })
+	for i := range scopes {
+		scopes[i].above = true
+	}
+	return scopes
 }
 
 // listScopes lists scopes of row in box with each ([memoryListCommand]),

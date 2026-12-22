@@ -506,3 +506,55 @@ func TestEveryBoxShellReadsALinkedMemoryDirectoryAlike(t *testing.T) {
 		})
 	}
 }
+
+// WHAT HIDES A MEMORY DIRECTORY FROM ABOVE DELETES NOTHING IN IT: over every
+// store, where the directory it lies in is made a link leading nowhere, or one
+// the box cannot enter, a take changes nothing and names the scope unlisted,
+// and the box's next launch goes on without it. A directory above that is
+// plainly gone took the memory with it, and the take says so.
+//
+// Mutations, each red: end a scope hidden from above; end every scope of a root
+// so hidden; restore into a hidden scope.
+func TestATakeDeletesNothingItsDirectorysParentHides(t *testing.T) {
+	t.Parallel()
+	const gone = "gone"
+	for name, s := range linkedStores(t) {
+		for _, lead := range []string{leadsNowhere, leadsClosed, gone} {
+			t.Run(name+"/"+lead, func(t *testing.T) {
+				t.Parallel()
+				_, box, _ := memoryBox(t)
+				first := launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
+				above := path.Dir(s.dir(t, box))
+				if lead == leadsClosed {
+					closeDir(t, above)
+				} else if err := os.RemoveAll(above); err != nil {
+					t.Fatal(err)
+				}
+				if lead == leadsNowhere {
+					link(t, leadTarget(t, box, lead), above)
+				}
+				take, err := s.runner.TakeMemory(t.Context(), box, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				why := leftByPath(take)[s.scope.stored()]
+				if lead == gone {
+					if len(take.Changes) != 2 || !take.Changes[0].Removed() || !take.Changes[1].Removed() || why != "" {
+						t.Errorf("the take changes %v and names the scope %q, want both files removed",
+							keysOf(changesByPath(take)), why)
+					}
+					return
+				}
+				if len(take.Changes) != 0 || why != executorkeep.LeftUnlisted {
+					t.Errorf("the take changes %v and names the scope %q, want none and %q",
+						keysOf(changesByPath(take)), why, executorkeep.LeftUnlisted)
+				}
+				launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{From: first})
+				if take, err = s.runner.TakeMemory(t.Context(), box, nil); err != nil || len(take.Changes) != 0 {
+					t.Errorf("the take after the next launch changes %v (%v), want nothing",
+						keysOf(changesByPath(take)), err)
+				}
+			})
+		}
+	}
+}
