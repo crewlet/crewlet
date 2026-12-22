@@ -1,19 +1,20 @@
 name: dependabot-dashboard
 
 # Dependabot edits `dashboard/package.json` and the lockfile and cannot run a
-# bundler, but the build's output is COMMITTED, in every tree the Makefile's
-# UI_OUT names, and ci.yml's `dashboard gates` job rebuilds those trees and diffs
-# them, so a bump that changes the emitted bytes (react, vite, the design
-# system) sat red on that gate until a person ran `make dashboard`. This
+# bundler, but the page runtime and the artifact kit its build writes are
+# COMMITTED, in every tree the Makefile's UI_OUT names, and ci.yml's `dashboard
+# gates` job rebuilds those trees and diffs them, so a bump that changes them
+# (vite, the design system) sat red on that gate until a person ran `make
+# dashboard`. The dashboard's own build is not committed, so most bumps change
+# nothing here. This
 # workflow is that person: it rebuilds on Dependabot's pull request and, if a
 # tree changed, commits the output onto Dependabot's branch. It does what
 # ci.yml prints as the remedy and nothing more. It approves nothing and queues
 # no merge; dependabot-merge.yml does, and `main`'s ruleset decides.
 #
-# EVERY TREE, from the Makefile's list rather than one kept here. A bump moves
-# more than the dashboard (vite 8.3.5 rewrote the page runtime under
-# static/artifacts too), and a commit carrying one tree of several leaves the
-# gate red and the bump unmerged. `build` asks make for UI_OUT; `push` reads
+# EVERY TREE, from the Makefile's list rather than one kept here: a commit
+# carrying one tree of several leaves the gate red and the bump unmerged.
+# `build` asks make for UI_OUT; `push` reads
 # the same line as text from its own checkout, and that reading alone decides
 # where anything is written.
 #
@@ -107,12 +108,12 @@ jobs:
         with:
           persist-credentials: false
 
-      # Every tree the build writes: the Makefile's UI_OUT, the list
+      # Every tree the build writes and commits carry: the Makefile's UI_OUT, the list
       # `make dashboard-check` and ci.yml's `dashboard gates` job judge. Asked of
       # make itself, so it is the list the gate reads however the Makefile
       # spells it, and asked BEFORE `npm ci` has run anything a dependency
       # brought. Nothing `push` writes is decided here: it reads its own.
-      - name: the trees the dashboard build writes
+      - name: the committed trees the dashboard build writes
         id: trees
         run: |
           set -euo pipefail

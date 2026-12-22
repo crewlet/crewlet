@@ -26,6 +26,7 @@
   },
   "include": [
     "src",
+    "ignored.ts",
     "notices.ts",
     "vite.config.ts",
     "vite.protocol.config.ts",

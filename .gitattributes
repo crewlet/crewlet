@@ -1,60 +1,21 @@
-# static/dashboard is BUILD OUTPUT, and git must never try to merge it.
+# static/artifacts is BUILD OUTPUT, and git must never try to merge it: the page
+# runtime and the artifact kit, under directories named by their versions
+# (dashboard/vite.runtime.config.ts). A text merge writes conflict markers into
+# minified JavaScript, and staging that instead of rebuilding ships a file that
+# does not parse.
 #
-# Vite content-hashes the emitted names, so two branches that both rebuild the
-# dashboard write DIFFERENT paths for the same chunk. Git pairs those as two
-# renames of one base blob and three-way merges them — 979 KB of minified
-# JavaScript, on a line-based algorithm. Measured on this tree, one such merge
-# splices nine conflict-marker lines into the committed artefacts: three into
-# each side's entry bundle and three into index.html. Both bundles then fail
-# `node --check`. Anyone who resolves by staging rather than rebuilding
-# commits a dashboard that does not parse.
+# `-merge` is git's binary-merge behaviour: the conflict still happens, and git
+# leaves OURS in the working tree instead of writing markers into it. The only
+# correct resolution is to rebuild:
 #
-# `-merge` is git's binary-merge behaviour: the conflict still happens — the
-# same four paths come back unmerged either way — and git leaves OURS in the
-# working tree instead of writing markers into it. THE RESOLUTION IS THE ONLY
-# ONE THAT IS EVER CORRECT for generated files: rebuild, do not merge.
+#     make dashboard && git add -A -- static/artifacts
 #
-#     make dashboard && git add -A -- static/dashboard static/artifacts static/protocol
+# NOT `binary` and NOT `-diff`: `make dashboard-check` prints the diff of a
+# drifted tree, which either would reduce to "Binary files … differ". Not a
+# merge DRIVER, which is git config, cannot be committed, and degrades silently
+# to the marker-writing text merge in every clone where nobody configured it.
 #
-# (`make dashboard` writes all three trees, the Makefile's UI_OUT, so the
-# resolution stages all three.)
-#
-# NOT `binary` and NOT `-diff`, which would also be tempting: `make
-# dashboard-check` is `npm run build` followed by `git diff --exit-code` over
-# those trees (and a check for files the index does not carry at all), and
-# that diff is the patch both it and ci.yml print when the committed tree
-# drifted. Under `binary` it becomes "Binary files … differ", and
-# `git log -G` over the tree drops from 66 matching commits to none. `-merge`
-# costs neither: the diff is byte-identical to having no attribute at all.
-#
-# `merge=binary` is an exact synonym and says less. A merge DRIVER is the wrong
-# mechanism entirely — `merge.<name>.driver` is git config, cannot be committed,
-# and degrades silently to the marker-writing text merge in every clone where
-# nobody ran `git config`.
-#
-# The whole emitted tree, not just assets/: index.html is generated too and
-# took the third marker injection. Not `static/**` — static/static.go (the embed directive) and
-# static/merge_test.go sit beside the generated tree, are hand-written, and
-# must merge as ordinary source; the merge test's "other side" case holds that.
-#
-# static/merge_test.go asserts the EFFECT of this line, via `git check-attr`,
-# because a rule held by prose alone decays (adr/README) — and because this
-# file is one directive needing a paragraph beside it, so the likeliest way to
-# lose it is a `#` in front of it, which no substring check over these bytes
-# would notice.
-static/dashboard/** -merge
-#
-# THE ARTIFACT TREE IS BUILD OUTPUT TOO, from the same source by the third
-# build target (dashboard/vite.runtime.config.ts): the page runtime and the
-# artifact kit, under directories named by their versions. The same rule and
-# the same resolution: rebuild, never merge.
-#
-#     make dashboard && git add -A -- static/dashboard static/artifacts static/protocol
+# Not `static/**`: static/static.go and the tests beside it are hand-written and
+# must merge as ordinary source. static/merge_test.go asserts the EFFECT of this
+# line, through `git check-attr`, both ways.
 static/artifacts/** -merge
-#
-# AND THE PROTOCOL MODULE, the second build target
-# (dashboard/vite.protocol.config.ts): the wire protocol alone, which
-# internal/e2e replays a real company's frames through. Beside the embedded
-# trees rather than in them, since no page loads it, and generated all the
-# same.
-static/protocol/** -merge

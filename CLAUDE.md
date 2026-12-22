@@ -81,7 +81,7 @@ A `v*` tag is the only compatibility boundary; a surface no tag has shipped has 
 ## Package Layout
 - `cmd/crewlet/` — the one binary. Every command its switch dispatches must appear in `usage()`; a test asserts it (`.claude/rules/cli.md`).
 - `internal/` — everything else (`internal/README.md`). Nothing is importable from outside the module: the engine has no stable Go API, only a CLI, a config format and a wire protocol.
-- `dashboard/` — the dashboard's SOURCE (React 19, TypeScript, Vite). `make dashboard` builds it into `static/dashboard/`, `static/artifacts/` and `static/protocol/`, which are committed and NEVER hand-edited (`.claude/rules/dashboard.md`).
+- `dashboard/` — the dashboard's SOURCE (React 19, TypeScript, Vite). `make dashboard` builds it into `static/dashboard/` and `static/protocol/`, which are never committed, and `static/artifacts/`, which is; none is ever hand-edited (`.claude/rules/dashboard.md`).
 - `examples/`: the Nimbus example company, a working two-tier config. `docs/`: product documentation (docs.crewlet.com). `skills/`: FOUNDER-facing authoring skills for an AI assistant (not `.claude/skills/`).
 - `schema/` — GENERATED JSON Schema for both config tiers (`crewlet schema <tier>`; a test regenerates and compares): change the Go models, never the files.
 - `scripts/`: the GitLab dev-loop bootstrap, the DCO gate, the git, Chromium and floor Node pins, and the Playwright tree's install (`.claude/rules/dependencies.md`).
@@ -118,7 +118,7 @@ A rule loads when you read or edit a file its `paths:` names; a skill loads when
 | `.claude/rules/harnesses.md` | how a phase's tools reach a harness, and where each phase runs |
 | `.claude/rules/gitlet.md` | the git Gitlet runs and the pin the suite runs |
 | `.claude/rules/cli.md` | the binary's commands, and how a command authenticates to a node |
-| `.claude/rules/dashboard.md` | the dashboard's source, its committed build and the wire protocol bundle |
+| `.claude/rules/dashboard.md` | the dashboard's source, what its build writes and which of it is committed |
 | `.claude/rules/docs.md` | how `docs/` and `adr/` pages are written and held together |
 | `.claude/skills/pr-series/` | planning and running a large change as a series of pull requests |
 | `.claude/skills/file-issue/` | opening an issue: searching first, the template, `Priority` and `Effort` |
