@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -481,16 +482,12 @@ func (r *Remote) pin() string {
 	return r.host + ":" + strconv.Itoa(r.port) + ":" + strings.Join(addrs, ",")
 }
 
-// known is the replacer that takes r's secrets out of a line, or nil for none.
-func (r *Remote) known() *strings.Replacer {
+// known finds r's secrets in a line, or is nil for none.
+func (r *Remote) known() *redact.Known {
 	if len(r.secrets) == 0 {
 		return nil
 	}
-	pairs := make([]string, 0, 2*len(r.secrets))
-	for _, s := range r.secrets {
-		pairs = append(pairs, s, remoteMarker)
-	}
-	return strings.NewReplacer(pairs...)
+	return redact.NewKnown(r.secrets, math.MaxInt)
 }
 
 // lineRedactor hands w a remote run's stdout a line at a time, Remote.known's
@@ -499,7 +496,7 @@ func (r *Remote) known() *strings.Replacer {
 // flush hands on the last once the stream has ended.
 type lineRedactor struct {
 	w       io.Writer
-	known   *strings.Replacer
+	known   *redact.Known
 	pending []byte
 }
 
@@ -532,7 +529,7 @@ func (l *lineRedactor) flush() error {
 	if len(l.pending) == 0 {
 		return nil
 	}
-	line := l.known.Replace(string(l.pending))
+	line := l.known.Replace(string(l.pending), remoteMarker)
 	l.pending = l.pending[:0]
 	_, err := io.WriteString(l.w, line)
 	return err
@@ -541,14 +538,14 @@ func (l *lineRedactor) flush() error {
 // redactDamage is the *Damage in damage's chain, its message redacted as a
 // remote run's lines are (known's secrets, nil for none, then internal/redact),
 // answered alone, since a wrap around it would carry its text unredacted.
-func redactDamage(damage error, known *strings.Replacer) error {
+func redactDamage(damage error, known *redact.Known) error {
 	var d *Damage
 	if !errors.As(damage, &d) {
 		return damage
 	}
 	redacted := *d
 	if known != nil {
-		redacted.Message = known.Replace(redacted.Message)
+		redacted.Message = known.Replace(redacted.Message, remoteMarker)
 	}
 	redacted.Message = redact.Secrets(redacted.Message)
 	return &redacted
