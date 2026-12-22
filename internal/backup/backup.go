@@ -90,8 +90,11 @@
 //
 // A node whose disk fills stops committing, and its broker with it, so a backup
 // going to a disk the node writes to itself (a database's, or its own broker's)
-// never takes the last gibibyte of it ([nodeReserve]). On any other disk running
-// out costs the backup alone.
+// never takes the last gibibyte of it ([nodeReserve]). One the node's own
+// schedule takes leaves what `volume_low` asks for there besides, or the room a
+// new box fills: nobody chose its moment, so it neither raises that alarm nor
+// stops an agent's build ([share.leaves]). On any other disk running out costs
+// the backup alone.
 //
 // What a backup will write is KNOWN IN PART before it starts ([Service.measure]):
 // each database at its file's size, each object it cannot link from the last
@@ -470,6 +473,11 @@ type Options struct {
 	// database's is.
 	StreamDir string
 
+	// Boxes says where this node's own boxes run now, and how much a new one
+	// wants free there, which a scheduled backup leaves it. Nil, or nothing
+	// wanted, is a node whose boxes run elsewhere.
+	Boxes func() (dir string, wants int64)
+
 	// Closing says why no further database may be copied, nil while one may:
 	// the engine's teardown, whose store close waits for a copy that runs.
 	// A nil Closing is a service whose store outlives it.
@@ -558,8 +566,9 @@ type Service struct {
 	// ([ErrBackupRunning]).
 	running atomic.Bool
 	// streamDir is where this node's own broker keeps its streams
-	// ([Options.StreamDir]).
+	// ([Options.StreamDir]), and boxes where its boxes run ([Options.Boxes]).
 	streamDir string
+	boxes     func() (dir string, wants int64)
 	// volumeFree measures what a volume has free ([store.VolumeFree]), and
 	// sameVolume whether two directories share one ([store.SameVolume]). Only
 	// a case replaces them (export_test.go), since the disks of the machine
@@ -640,7 +649,7 @@ func New(opts Options) (*Service, error) {
 	return &Service{store: opts.Store, holding: opts.Estate, conn: opts.Conn, api: opts.API, timing: opts.Timing, holds: opts.Holds,
 		backups: opts.Backups, nodeID: opts.NodeID, objects: opts.Objects,
 		tables: references.All, ring: opts.Keyring, logs: slices.Clone(opts.Logs), closing: opts.Closing,
-		metrics: opts.Metrics, now: now, clock: opts.Clock, streamDir: opts.StreamDir,
+		metrics: opts.Metrics, now: now, clock: opts.Clock, streamDir: opts.StreamDir, boxes: opts.Boxes,
 		volumeFree: store.VolumeFree, sameVolume: store.SameVolume}, nil
 }
 
@@ -693,7 +702,8 @@ func (s *Service) placed(rows map[string]statelog.Position, where string) (
 	return out, nil
 }
 
-// Take writes a complete backup into dir and returns its manifest.
+// Take writes a complete backup somebody asked for into dir and returns its
+// manifest.
 //
 // dir must not exist, or must be empty: a backup is a SET of files whose meaning
 // depends on being one set, so it is never merged into another.
@@ -702,7 +712,17 @@ func (s *Service) placed(rows map[string]statelog.Position, where string) (
 // an unrestorable one, so a failure anywhere leaves the directory WITHOUT a
 // manifest, which is how a reader tells debris from a backup. One a disk had no
 // room for leaves nothing at all ([NoRoomError]).
-func (s *Service) Take(ctx context.Context, dir string) (_ Manifest, failed error) {
+func (s *Service) Take(ctx context.Context, dir string) (Manifest, error) {
+	return s.take(ctx, dir, false)
+}
+
+// TakeScheduled is [Service.Take] for the node's own schedule, which leaves a
+// disk the node writes to more of its room ([share.leaves]).
+func (s *Service) TakeScheduled(ctx context.Context, dir string) (Manifest, error) {
+	return s.take(ctx, dir, true)
+}
+
+func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manifest, failed error) {
 	if dir == "" {
 		return Manifest{}, errors.New("backup: no destination directory")
 	}
@@ -763,7 +783,7 @@ func (s *Service) Take(ctx context.Context, dir string) (_ Manifest, failed erro
 		return Manifest{}, err
 	}
 	last := s.lastBackup(ctx, dir)
-	dest, err := s.measure(ctx, dir, files, last)
+	dest, err := s.measure(ctx, dir, files, last, scheduled)
 	if err != nil {
 		return Manifest{}, err
 	}
