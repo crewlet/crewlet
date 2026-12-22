@@ -47,6 +47,7 @@ var oneShots = map[string]oneShot{
 	"codex-resume":      {run: runCodexResume, config: true},
 	"codex-materialize": {run: runCodexMaterialize},
 	"codex-settle":      {run: runCodexSettle},
+	"codex-sign-in":     {run: runCodexSignIn, config: true},
 	"codex-hold":        {run: runCodexHold},
 	"codex-alive":       {run: runCodexAlive},
 	"hold-stdio":        {run: runHoldStdio},
