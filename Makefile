@@ -484,9 +484,10 @@ dashboard-lint: $(UI)/node_modules ## check the dashboard's formatting (ci: dash
 #
 # AN UNTRACKED OLDER CONTRACT IS NAMED APART from drift to add: no build writes
 # it any more, so it may hold what this branch changed before it moved the
-# contract. ci.yml's fresh checkout has none. A committed one that main lacks is
-# held to main's build of it, the only case scripts/check-kept-runtime.sh builds
-# for; ADR_BASE is the main a pull request targets.
+# contract. ci.yml's fresh checkout has none. A committed one is
+# scripts/check-kept-runtime.sh's: held to main's build where main lacks it, the
+# only case it builds for, and to main's bytes where main has it. ADR_BASE is the
+# main a pull request targets.
 dashboard-check: $(UI)/node_modules $(UI_LIST) ## fail if static/artifacts is not what dashboard/ builds, or the dashboard's build is committed (ci: dashboard)
 	@runtime="$$(scripts/page-runtime.sh)" || exit 1; \
 	committed="$$(git ls-files -- $(UI_LOCAL) "$$runtime" ':(exclude)*/.gitignore')" || exit 1; \

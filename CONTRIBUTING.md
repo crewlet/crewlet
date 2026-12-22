@@ -454,7 +454,10 @@ contract and the old one's directory is in the tree, and says how. Move
 `artifacts.RuntimeContract` with it. Take the old directory from a build of
 `main`, never of your branch, whose build may already hold the new behaviour
 under the old name: `scripts/check-kept-runtime.sh`, which the gate runs, builds
-`main` and compares.
+`main` and compares. Once `main` holds a contract, the same script refuses any
+edit or removal of it: pages published on it keep running those bytes. Where
+`main` holds the wrong ones, revert the pull request that committed them and land
+it again.
 
 Judging that takes TWO questions, because `git diff` sees only paths the index
 already has, and a new kit version is a new directory that `git commit -a` never

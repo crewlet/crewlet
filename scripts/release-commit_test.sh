@@ -296,7 +296,9 @@ run "a commit's own page runtime is read from it" pass "static/artifacts/runtime
 # A branch that moves the contract from 1.0.0 commits main's build of it. The
 # stand-in build copies the source it finds at its root, so building the branch
 # rather than main shows. Mutations, red: compare nothing; build the branch;
-# build whether or not a contract is added; leave the copy no .git.
+# build whether or not a contract is added; leave the copy no .git; refuse no
+# edit; compare edits with main's tip; build a remote's main unfetched; read a
+# listing git refuses as empty.
 moved() { # <name> <the kept runtime.js> [<another file to commit>]
 	r="$(newrepo "$1")"
 	printf '/build/\n' >"$r/.gitignore"
@@ -315,8 +317,17 @@ moved() { # <name> <the kept runtime.js> [<another file to commit>]
 	git -C "$r" commit -qm "feat: move the contract"
 }
 standin='mkdir -p static/artifacts/runtime/1.0.0 && cp main.go static/artifacts/runtime/1.0.0/runtime.js'
-kept() { # <name> <want> <says> <the build>
-	run "$1" "$2" "$3" bash -c "cd '$r' && '$KEPT' main sh -c '$4'"
+kept() { # <name> <want> <says> <the build> [<main>]
+	run "$1" "$2" "$3" bash -c "cd '$r' && '$KEPT' '${5:-main}' sh -c '$4'"
+}
+commit() { # <subject>: everything in the case's repository
+	git -C "$r" add -A
+	git -C "$r" commit -qm "$1"
+}
+bump() { # what main builds for 1.0.0 changes on main, as a dependency bump does
+	git -C "$r" checkout -q main
+	echo bumped >"$r/main.go"
+	commit "build(deps): bump"
 }
 moved kept-main source
 kept "a build of main that fails is refused" fail "failed" false
@@ -338,6 +349,85 @@ run "a base this checkout lacks is refused" fail "does not name a commit" \
 git -C "$r" rm -rq -- static/artifacts/runtime/0.9.0
 run "a checkout with no contract committed needs no base" pass "no page runtime contract is committed" \
 	bash -c "cd '$r' && '$KEPT' nowhere false"
+
+# HEAD^1, which ci.yml names, is the main a run merges with or the one before
+# the merge. The event's base may be older, and builds other bytes.
+moved kept-older bumped
+git -C "$r" branch before main
+git -C "$r" branch docs main
+bump
+git -C "$r" checkout -q --detach main
+git -C "$r" merge -q --no-ff --no-edit -X theirs move >/dev/null
+kept "the pull request that moves the contract is held to the main it merges with" pass "1.0.0 is what main's" "$standin" HEAD^1
+kept "an older main would refuse the right bytes" fail "they differ in static/artifacts/runtime/1.0.0/runtime.js" "$standin" before
+run "a checkout two commits deep has all of that" pass "1.0.0 is what main's" bash -c \
+	"git clone -q --depth 2 'file://$r' '$r-shallow' && cd '$r-shallow' && '$KEPT' HEAD^1 sh -c '$standin'"
+git -C "$r" checkout -q -B main
+git -C "$r" checkout -q docs
+echo page >"$r/page.md"
+commit "docs: write a page"
+git -C "$r" checkout -q --detach main
+git -C "$r" merge -q --no-ff --no-edit docs
+kept "a pull request older than the move builds nothing" pass "no page runtime contract is newly committed" false HEAD^1
+
+# On main, after the merge.
+moved kept-late source
+bump
+git -C "$r" merge -q --no-ff --no-edit -X theirs move >/dev/null
+kept "a merge after main's own build moved is refused on main" fail "revert the pull request that moved the contract" "$standin" HEAD^1
+moved kept-squash source
+git -C "$r" checkout -q main
+git -C "$r" merge -q --squash move >/dev/null
+commit "feat: move the contract"
+kept "a commit with one parent is held to that parent" pass "1.0.0 is what main's" "$standin" HEAD^1
+git -C "$r" checkout -q -b revert
+git -C "$r" revert --no-edit HEAD >/dev/null
+kept "a revert of the move may drop the contract it kept" pass "no page runtime contract is newly committed" false
+
+# A contract main holds, which the build of a branch never writes.
+r="$(newrepo kept-edited)"
+git -C "$r" checkout -q -b edit
+echo renamed >"$r/static/artifacts/runtime/0.9.0/runtime.js"
+commit "refactor: rename across the tree"
+kept "an edit of a contract main holds is refused" fail "static/artifacts/runtime/0.9.0/runtime.js" false
+git -C "$r" rm -rq -- static/artifacts/runtime/0.9.0
+commit "chore: drop a contract"
+kept "dropping a contract main holds is refused, with none left" fail "static/artifacts/runtime/0.9.0/runtime.js" false
+moved kept-both source
+echo renamed >"$r/static/artifacts/runtime/0.9.0/runtime.js"
+commit "refactor: rename across the tree"
+kept "a move that edits another contract is refused" fail "static/artifacts/runtime/0.9.0/runtime.js" "$standin"
+r="$(newrepo kept-own)"
+build "$r"
+git -C "$r" add -f static/artifacts/runtime/1.0.0
+commit "build: commit the page runtime"
+git -C "$r" checkout -q -b untrack
+git -C "$r" rm -rq --cached static/artifacts/runtime/1.0.0
+git -C "$r" commit -qm "build: stop committing it"
+kept "the contract this source builds is no kept one" pass "no page runtime contract is newly committed" false
+r="$(newrepo kept-behind)"
+git -C "$r" branch behind
+mkdir -p "$r/static/artifacts/runtime/0.9.5"
+echo old >"$r/static/artifacts/runtime/0.9.5/runtime.js"
+commit "feat: keep another contract"
+git -C "$r" checkout -q behind
+kept "a branch behind main dropped nothing main has added since" pass "no page runtime contract is newly committed" false
+
+# A remote's main this checkout last fetched before a bump.
+moved kept-stale bumped
+git clone -q "$r" "$r-clone"
+bump
+r="$r-clone"
+git -C "$r" checkout -q move
+kept "a remote's main is fetched before it is built" pass "1.0.0 is what main's" "$standin" origin/main
+
+# A git that refuses the listing alone, where every other call answers.
+moved kept-refused changed
+mkdir "$TMPROOT/nolist"
+printf '#!/bin/sh\n[ "$1" != ls-files ] || exit 128\nexec "%s" "$@"\n' "$(command -v git)" >"$TMPROOT/nolist/git"
+chmod 755 "$TMPROOT/nolist/git"
+run "a listing git refuses is no empty one" fail "" \
+	bash -c "cd '$r' && PATH='$TMPROOT/nolist':\"\$PATH\" '$KEPT' nowhere false"
 
 # Mutation, red: drop the tree comparison.
 r="$(newrepo partial)"

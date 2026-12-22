@@ -309,6 +309,10 @@ jobs:
     timeout-minutes: 15 # APT_UPDATE 9.5 + slowest green 4.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The commit and its parents: the first is the main that "a kept
+          # contract is what main builds" compares with.
+          fetch-depth: 2
       # Node as every job runs it (`&setup-node`, in `build + vet`, says why
       # `latest`).
       - *setup-node
@@ -442,16 +446,13 @@ jobs:
             echo "  make dashboard && git add -A -- static/artifacts static/dashboard static/protocol"
             exit 1
           fi
-      # A pull request that moves the page runtime's contract commits the old
-      # one, which nothing builds again, so it is held here to a build of
-      # main's. Any other pull request builds nothing in this step.
-      - name: a contract newly committed is what main builds
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"
-          scripts/check-kept-runtime.sh "$BASE_SHA" sh -c 'cd dashboard && npm ci && npm run build'
+      # HEAD^1 IS MAIN: on a pull request the one this run merges with, on a
+      # push the one before the merge. Never the event's `base.sha`, which can
+      # be older and build other bytes. A push runs it too, because main can
+      # move between a pull request's green run and its merge. It builds only
+      # where the commit moves the contract.
+      - name: a kept contract is what main builds
+        run: scripts/check-kept-runtime.sh HEAD^1 sh -c 'cd dashboard && npm ci && npm run build'
 
   # THE DASHBOARD BUILD THE SUITE READS, made once and handed to every test
   # leg: internal/api serves and crawls the real shell, internal/e2e replays
