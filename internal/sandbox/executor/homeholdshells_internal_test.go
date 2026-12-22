@@ -30,14 +30,11 @@ func underEveryShell(t *testing.T, row func(t *testing.T, argv []string)) {
 	}
 }
 
-// saidUnder runs cmd under the shell argv names, bin's programs first on its
-// PATH, answering its exit status, its output and its error stream.
+// saidUnder runs cmd under the shell argv names, bin's programs standing in
+// ([standIns]), answering its exit status, its output and its error stream.
 func saidUnder(t *testing.T, argv []string, bin, cmd string) (code int, out, stderr string) {
 	t.Helper()
-	if bin != "" {
-		cmd = "PATH=" + shellword.Quote(bin) + `:"$PATH"; ` + cmd
-	}
-	c := exec.CommandContext(t.Context(), argv[0], append(argv[1:len(argv):len(argv)], "-c", cmd)...) //nolint:gosec // the case's own shell
+	c := exec.CommandContext(t.Context(), argv[0], append(argv[1:len(argv):len(argv)], "-c", standIns(t, bin)+cmd)...) //nolint:gosec // the case's own shell
 	c.Dir = t.TempDir()
 	var o, e strings.Builder
 	c.Stdout, c.Stderr = &o, &e
@@ -97,7 +94,8 @@ func TestATakeWhoseTokenIsNotWrittenFailsAtOnce(t *testing.T) {
 		for _, stands := range []bool{false, true} {
 			r := newLockRig(t, map[bool]string{true: "another-take"}[stands])
 			q := shellword.Quote
-			bin := r.stand(map[string]string{"od": "echo ' c0 ff ee 00 c0 ff ee 00'", "sleep": "rm -f " + q(r.k+".lock")})
+			bin := r.stand(map[string]string{"od": "echo ' c0 ff ee 00 c0 ff ee 00'", "sleep": "rm -f " + q(r.k+".lock")},
+				map[bool][]string{false: {"sleep"}}[stands]...)
 			token := r.k + ".lockn.c0ffee00c0ffee00"
 			if err := os.Symlink("/dev/full", token); err != nil {
 				t.Fatal(err)
@@ -108,7 +106,7 @@ func TestATakeWhoseTokenIsNotWrittenFailsAtOnce(t *testing.T) {
 				t.Errorf("beside another take's lock it exited %d after %d polls (%q), want it waited on and taken",
 					code, polls, stderr)
 			}
-			if !stands && (code == 0 || polls != 0 || !strings.Contains(stderr, token+" could not be written")) {
+			if !stands && (code == 0 || !strings.Contains(stderr, token+" could not be written")) {
 				t.Errorf("with no lock standing it exited %d after %d polls saying %q, want it failed at once naming %s",
 					code, polls, stderr, token)
 			}

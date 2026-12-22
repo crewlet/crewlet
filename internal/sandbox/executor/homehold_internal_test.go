@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1101,9 +1102,18 @@ func (r *lockRig) fifo(name string) string {
 }
 
 // stand is a bin of programs, each counting its own calls into $n before its
-// body runs.
-func (r *lockRig) stand(programs map[string]string) string {
+// body runs, for a script [standIns] begins. The test fails as it ends for one
+// never called, since a row whose stand-in the shell passed over says nothing,
+// and for a call of one idle names, which the row says never runs.
+func (r *lockRig) stand(programs map[string]string, idle ...string) string {
 	bin := r.t.TempDir()
+	r.t.Cleanup(func() {
+		for name := range programs {
+			if calls := strings.Count(readAt(bin+"/calls-"+name), "\n"); (calls == 0) != slices.Contains(idle, name) {
+				r.t.Errorf("the stand-in %s was called %d times; want none: %v", name, calls, slices.Contains(idle, name))
+			}
+		}
+	})
 	for name, body := range programs {
 		calls := shellword.Quote(bin + "/calls-" + name)
 		putAt(r.t, bin+"/"+name, "#!/bin/sh\necho >> "+calls+"\nn=$(wc -l < "+calls+")\n"+body+"\n")
@@ -1114,14 +1124,33 @@ func (r *lockRig) stand(programs map[string]string) string {
 	return bin
 }
 
-// take starts a take of the lock with bin's programs first on its PATH,
+// standIns begins a script that runs each of bin's programs by its name: a
+// FUNCTION running the file, which every shell takes ahead of its applets and
+// PATH alike (a busybox that prefers its own applets, as Ubuntu's, passes over
+// a PATH stand-in), and bin on PATH for what the script starts. Empty where
+// bin is.
+func standIns(t *testing.T, bin string) string {
+	t.Helper()
+	if bin == "" {
+		return ""
+	}
+	files, err := os.ReadDir(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := "PATH=" + shellword.Quote(bin) + `:"$PATH"; `
+	for _, f := range files {
+		if name := f.Name(); !strings.HasPrefix(name, "calls-") {
+			script += name + "() { " + shellword.Quote(bin+"/"+name) + ` "$@"; }; `
+		}
+	}
+	return script
+}
+
+// take starts a take of the lock, bin's programs standing in ([standIns]),
 // running body while it holds the lock.
 func (r *lockRig) take(bin, body string) (*exec.Cmd, *strings.Builder, <-chan error) {
-	path := `"$PATH"`
-	if bin != "" {
-		path = shellword.Quote(bin) + `:"$PATH"`
-	}
-	cmd := exec.CommandContext(r.t.Context(), "sh", "-c", "PATH="+path+"; k="+shellword.Quote(r.k)+"; ( "+
+	cmd := exec.CommandContext(r.t.Context(), "sh", "-c", standIns(r.t, bin)+"k="+shellword.Quote(r.k)+"; ( "+
 		heldLock("the test's hold")+"; "+body+" )")
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -1606,13 +1635,10 @@ func TestALinkToldTwiceIsTheTakes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin := r.stand(map[string]string{"sleep": "", "ln": shellword.Quote(ln) + ` "$@"; echo "ln: $2: File exists" >&2; exit 1`})
+	bin := r.stand(map[string]string{"sleep": "", "ln": shellword.Quote(ln) + ` "$@"; echo "ln: $2: File exists" >&2; exit 1`}, "sleep")
 	_, out, done := r.take(bin, ":")
 	if err := <-done; err != nil {
 		t.Fatalf("the take: %v (%q)", err, out.String())
-	}
-	if polls := readAt(bin + "/calls-sleep"); polls != "" {
-		t.Errorf("the take waited %d polls on a lock its own link made", strings.Count(polls, "\n"))
 	}
 	r.left()
 }
