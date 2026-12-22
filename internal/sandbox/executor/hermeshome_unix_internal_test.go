@@ -476,7 +476,7 @@ func TestARunWhoseOwnGatewaysPlatformsCannotBeReadIsRefused(t *testing.T) {
 			for _, own := range []bool{true, false} {
 				out, err := ownGatewayAsked(t, own, map[string]string{"config.yaml": `{}`}, map[string]string{tc.moved: "raise RuntimeError('moved')\n"}, nil,
 					func(p Paths) string {
-						putAt(t, p.HermesOverlay(), `{"plugins": {"enabled": ["`+hermesPluginName+`"]}}`)
+						putAt(t, p.HermesOverlay(), `{}`)
 						return tc.script(p)
 					})
 				if refused := err != nil && strings.Contains(out, tc.says); refused != own || (!own && err != nil) {

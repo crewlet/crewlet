@@ -1369,8 +1369,8 @@ def connects():
 def overlay(staged_path, managed_dir, hosts):
     """The run's HERMES_MANAGED_DIR hides the box's own managed scope (Hermes's default, /etc/hermes: an
     administrator's config.yaml and .env), so MANAGED holds that scope, read through Hermes's loader as
-    Hermes reads it, with STAGED's keys over its config.yaml. A list is one leaf, so the toolsets disabled and
-    the plugins enabled are the box's effective list (its config.yaml under that scope) and then the run's. Hermes loads
+    Hermes reads it, with STAGED's keys over its config.yaml. A list is one leaf, so a run that disables
+    toolsets disables the box's effective list (its config.yaml under that scope) and its own. Hermes loads
     the managed .env last, over the home's .env and the process's environment (0.23.3's load_hermes_dotenv,
     measured: a home .env's NO_PROXY replaced the run's), so where hosts (comma-separated) names the run's own
     routes the managed .env states NO_PROXY and no_proxy, both the merged list ([no_proxy])."""
@@ -1382,13 +1382,12 @@ def overlay(staged_path, managed_dir, hosts):
         run = json.load(f)
     config = merged(managed_scope.load_managed_config(), run)
     effective = load_config()
-    for part, key in (("agent", "disabled_toolsets"), ("plugins", "enabled")):
-        own = (run.get(part) or {}).get(key)
-        if own is not None:
-            box = effective.get(part)
-            box = box.get(key) if isinstance(box, dict) else None
-            box = box if isinstance(box, list) else []
-            config[part][key] = box + [v for v in own if v not in box]
+    deny = (run.get("agent") or {}).get("disabled_toolsets")
+    if deny is not None:
+        box = effective.get("agent")
+        box = box.get("disabled_toolsets") if isinstance(box, dict) else None
+        box = box if isinstance(box, list) else []
+        config["agent"]["disabled_toolsets"] = box + [t for t in deny if t not in box]
     if os.environ.get(OWN_HOME):
         config = platforms_off(config, effective)
     box_dir = managed_scope.get_managed_dir()
@@ -1500,6 +1499,18 @@ def box_layers():
         layers.append((str(box_dir / "config.yaml"), managed_scope.load_managed_config()))
     os.environ["HERMES_MANAGED_DIR"] = run_scope
     return layers, box_dir
+
+
+def plugoff(plugin):
+    """Whether a file of the box's own disables plugin before the run first enables it, which Hermes's
+    `plugins enable` would undo (measured on 0.23.3): each such file and key, or ok. A `plugins.enabled` list
+    without it is no switch-off: it is Hermes's opt-in list, which every plugin joins as it is enabled."""
+    held = []
+    for file, doc in box_layers()[0]:
+        disabled = (doc.get("plugins") or {}).get("disabled") if isinstance(doc.get("plugins"), dict) else None
+        if isinstance(disabled, list) and plugin in disabled:
+            held.append("%s: its plugins.disabled names %s" % (file, plugin))
+    return "ok" if not held else "refused " + " and ".join(held)
 
 
 # WHAT CHECKOUT HANDING ALONE READS OF HERMES'S OWN CODE, each by module, name (dotted for a class's method) and the
@@ -1996,7 +2007,7 @@ def guard(plugin, servers, skills):
 COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "reseat": (reseat, 5),
             "search": (search, 5), "overlay": (overlay, 3),
             "top": (top, 1), "requests": (requests, 3), "route": (route, 3), "live": (live, 3), "servers": (servers, 2),
-            "guard": (guard, 3), "connects": (connects, 0), "gate": (gate, 4)}
+            "guard": (guard, 3), "plugoff": (plugoff, 1), "connects": (connects, 0), "gate": (gate, 4)}
 
 if __name__ == "__main__":
     command = COMMANDS.get(sys.argv[1] if len(sys.argv) > 1 else "")
@@ -2004,7 +2015,7 @@ if __name__ == "__main__":
         sys.stderr.write("usage: hermes_carry.py dump DB TITLE POLICY OUT | trim SRC DST | renew DB TITLE SYSTEM | "
                          "restore MEMBER DB POLICY TITLE | reseat MEMBER DB POLICY TITLE HELD | search DB TITLE ARCHIVES HELD OUT | overlay STAGED MANAGED HOSTS | top DB | requests DB TITLE AFTER | "
                          "route DB TITLE MODEL | live DB TITLE LIMIT | "
-                         "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | connects | "
+                         "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugoff PLUGIN | connects | "
                          "gate PEEK OUT MODEL BOUND\n")
         sys.exit(2)
     sys.stdout.write("crewlet-carry %s\n" % command[0](*sys.argv[2:]))
