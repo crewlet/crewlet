@@ -16,6 +16,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 
+	"github.com/crewlet/crewlet/internal/advisor/duty"
+	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
@@ -35,10 +37,16 @@ import (
 // B on the knowledge base's. A re-anchors the tracker, so B's tracker rows are
 // passed and it needs a snapshot; but a snapshot is adopted whole, and nobody has
 // decided yet about the pages only B holds.
+//
+// NOR ABOUT THE ALARMS IT KEPT: a node writes each one it raises to the advisor's log
+// by itself, so B is ahead there as well, at an alarm the case raises on purpose. Every
+// log that keeps B out is named, and it adopts once each is decided. A writes alarms too:
+// where it was ahead on that log and re-anchored it, that one is decided already.
 func TestAPeersReanchorOfOneLogKeepsWhatOnlyThisNodeHoldsOfAnother(t *testing.T) {
 	t.Parallel()
 	d := stageRestoredBroker(t)
 	pages, tracker := doclet.Domain{}.Name(), worklet.Domain{}.Name()
+	pagesLog, advisorLog := doclet.Domain{}.Stream().Name, advisordomain.Domain{}.Stream().Name
 	const onlyOnB = "written before the restore, on B alone"
 	held := func(e *Engine) int {
 		return countRows(t, e, `SELECT COUNT(*) FROM pages_containers WHERE purpose = ?`, onlyOnB)
@@ -58,6 +66,15 @@ func TestAPeersReanchorOfOneLogKeepsWhatOnlyThisNodeHoldsOfAnother(t *testing.T)
 		}
 	}
 	waitUntil(t, 10*time.Second, "node B to hold its pages", func() bool { return held(eb) == written })
+	alarms, ok := eb.AdvisorWrites()
+	if !ok {
+		t.Fatal("B reaches no advisor log")
+	}
+	if res, err := alarms.RaiseAlarm(t.Context(), advisordomain.Call{By: duty.Engine, OpID: statelog.NewOpID(time.Now(), "alarm-on-b")},
+		advisordomain.AlarmRaise{Node: d.b.Node.ID, Kind: string(statelog.KindPoolStarved), Instance: "raised-on-b-alone",
+			RaisedAt: time.Now().UTC()}); err != nil || res.Outcome != statelog.OutcomeApplied {
+		t.Fatalf("an alarm kept on B: %+v, %v", res, err)
+	}
 	eb.Stop(context.Background())
 	backB.Close(context.Background())
 
@@ -92,18 +109,26 @@ func TestAPeersReanchorOfOneLogKeepsWhatOnlyThisNodeHoldsOfAnother(t *testing.T)
 	}
 
 	// SOMEBODY IS TOLD, on the log the peer re-anchored, and which records keep it out.
+	alarmKept := !slices.Contains(reanchored, advisordomain.Domain{}.Name())
 	b.publishPositions(t.Context())
 	on := b.Domain(tracker).runner
-	waitUntil(t, 20*time.Second, "B to say why it adopts nothing", func() bool {
-		halt, stands := on.Halted(time.Now())
-		return stands && halt.Cause == statelog.StopUndecided &&
-			strings.Contains(halt.Kept, doclet.Domain{}.Stream().Name)
-	})
+	var halt statelog.Halt
+	for deadline, said := time.Now().Add(20*time.Second), false; !said; time.Sleep(20 * time.Millisecond) {
+		var stands bool
+		halt, stands = on.Halted(time.Now())
+		said = stands && halt.Cause == statelog.StopUndecided &&
+			strings.Contains(halt.Kept, pagesLog) && strings.Contains(halt.Kept, advisorLog) == alarmKept
+		if !said && time.Now().After(deadline) {
+			t.Fatalf("B says %+v (%v) of why it adopts nothing, want its rows of %s, and of %s %v; A re-anchored %v",
+				halt, stands, pagesLog, advisorLog, alarmKept, reanchored)
+		}
+	}
 	if n := held(eb); n != written {
 		t.Fatalf("B holds %d of its %d pages once its heartbeat asked", n, written)
 	}
 
-	// A REANCHOR OF THAT LOG TOO IS THE DECISION: nothing keeps B out any more.
+	// A REANCHOR OF EACH SUCH LOG IS THE DECISION: one lifts that log alone, and after
+	// the last nothing keeps B out.
 	rows, err := back.Fleet.Positions(t.Context())
 	if err != nil {
 		t.Fatalf("read the register: %v", err)
@@ -114,18 +139,26 @@ func TestAPeersReanchorOfOneLogKeepsWhatOnlyThisNodeHoldsOfAnother(t *testing.T)
 	}
 	quietHeartbeat(b)
 	need, err := b.replayable(t.Context(), b.openLogs())
-	if err != nil || len(need.kept) != 1 || need.kept[0].Stream != (doclet.Domain{}).Stream().Name || need.kept[0].From == 0 {
-		t.Fatalf("replayable keeps %+v, %v, want B's tail of the knowledge base alone", need.kept, err)
+	names := func(stream string) func(statelog.LostRows) bool {
+		return func(l statelog.LostRows) bool { return l.Stream == stream }
 	}
-	pos := rows[i].Domains[pages]
-	pos.Generation++
-	rows[i].Domains[pages] = pos
-	if err := back.Fleet.PutPositions(t.Context(), rows[i]); err != nil {
-		t.Fatalf("publish A's row: %v", err)
+	tail := slices.IndexFunc(need.kept, names(pagesLog))
+	if err != nil || tail < 0 || need.kept[tail].From == 0 || slices.ContainsFunc(need.kept, names(advisorLog)) != alarmKept {
+		t.Fatalf("replayable keeps %+v, %v, want B's tail of the knowledge base, and its alarm %v", need.kept, err, alarmKept)
 	}
-	if need, err = b.replayable(t.Context(), b.openLogs()); err != nil || len(need.kept) != 0 ||
-		!slices.Contains(need.passed, pages) {
-		t.Fatalf("replayable = %+v, %v once A re-anchored the knowledge base too, want nothing kept", need, err)
+	for len(need.kept) > 0 {
+		was, stream := len(need.kept), need.kept[0].Stream
+		domain := b.running()[slices.IndexFunc(b.running(), func(r *runningLog) bool { return r.spec.Name == stream })].domain.Name()
+		pos := rows[i].Domains[domain]
+		pos.Generation++
+		rows[i].Domains[domain] = pos
+		if err := back.Fleet.PutPositions(t.Context(), rows[i]); err != nil {
+			t.Fatalf("publish A's row: %v", err)
+		}
+		if need, err = b.replayable(t.Context(), b.openLogs()); err != nil || len(need.kept) != was-1 ||
+			slices.ContainsFunc(need.kept, names(stream)) || !slices.Contains(need.passed, domain) {
+			t.Fatalf("replayable = %+v, %v once A re-anchored %s too, want that log no longer kept", need, err, stream)
+		}
 	}
 }
 
