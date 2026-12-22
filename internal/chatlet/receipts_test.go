@@ -390,11 +390,12 @@ func TestAHandedBackMessagesReceiptSaysItWaitsForItsOwnTurn(t *testing.T) {
 }
 
 // A MESSAGE ITS SENDER STOPPED IS WAITED ON NO LONGER. The running turn that
-// joined it was stopped by its own sender, so the stop replaces the join, no
-// later take replaces the stop, and the message reads as owed no answer.
+// joined it was stopped by its own sender, so the stop replaces the join, or the
+// hand-back of a run that read it before; no later take replaces the stop, and
+// the message reads as owed no answer.
 //
-// Mutation: count only an absorbed take settled in deliveryOf, and it waits for
-// ever.
+// Mutations: count only an absorbed take settled in deliveryOf, and it waits for
+// ever; replace a join alone, and it still promises a turn of its own.
 func TestAMessageItsSenderStoppedIsWaitedOnNoLonger(t *testing.T) {
 	t.Parallel()
 	r := newWriteRound(t, agents().withPeople("jane").withRank("dev"))
@@ -406,7 +407,8 @@ func TestAMessageItsSenderStoppedIsWaitedOnNoLonger(t *testing.T) {
 	}
 	r.drain()
 	engine := chatlet.Actor{Handle: "sessions", Kind: chatlet.AuthorSystem, TurnID: "turn-1"}
-	for _, as := range []chatlet.Taken{chatlet.TakenJoined, chatlet.TakenStopped, chatlet.TakenHandedBack} {
+	for _, as := range []chatlet.Taken{chatlet.TakenJoined, chatlet.TakenHandedBack, chatlet.TakenStopped,
+		chatlet.TakenHandedBack} {
 		if _, err := r.store.TakeReceipt(t.Context(), engine, room, asked.Message.ID, "dev", as); err != nil {
 			t.Fatalf("take dev's receipt as %s: %v", as, err)
 		}
