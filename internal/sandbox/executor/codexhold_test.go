@@ -248,7 +248,8 @@ func TestAHeldCodexRunWhoseServerDiesInItsNoteTurnFailsSayingItsWorkWasLost(t *t
 // DELIVERY THAT FAILED, held or not, its note helper beside it or not: a held
 // run's engine said nothing ran, so that turn held no work to lose, and a
 // helper that ended with its server is no helper lost, however fast the guard
-// looked. The stand-in fails the turn once the guard has marked the helper.
+// looked. The stand-in kills the server once the helper has joined the thread,
+// and fails the turn once the guard has marked the helper.
 //
 // The guard's ask of the dead server says nothing on the job's error stream:
 // its exit status is the answer.
@@ -277,6 +278,7 @@ func TestACodexRunWhoseServerDiesInItsDeliveryKeepsItsAnswer(t *testing.T) {
 			_, res := runToEnd(t, runner, box, req)
 			for file, why := range map[string]string{
 				"server-outlived-kill": "the stand-in's server outlived its kill -9, so its turn failed with the server still there",
+				"helper-unjoined":      "the helper never joined the thread, so it was not there to end with its server",
 				"guard-unseen":         "the run's guard marked nothing after the helper's server went",
 			} {
 				if _, err := os.Stat(filepath.Join(record, file)); err == nil {
