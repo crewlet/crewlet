@@ -315,6 +315,7 @@
 | `e2e/standintest` | Test support: `e2e`'s stand-in for Claude Code in a box, one harness run by the e2e test binary in a `direct` box and as `./standin`, built static and small, in a container box |
 | `docsgate` | Test-only gates holding the tree's markdown links, anchors, docs index, coordination-bucket inventories and the always-loaded agent instructions to the files and code they name |
 | `commentgate` | Test-only: holds every comment block outside a package doc to 12 lines and every row of this file to one line, each against an inventory of older code that only shrinks (#1474) |
+| `publishgate` | Test-only: holds the workflows that publish the engine's image, and the scripts they ask the registry with, to a signature, a provenance and tags the registry really shows |
 | `wiregate` | Test-only: every flag and number a client receives is sent at zero or its field says why it may be left out, and the dashboard's wire types declare each as it is sent, each against an inventory of older code that only shrinks |
 | `docslinks` | Test-only guard that every docs-site link this repository carries names a page the site builds under its product and version segment. |
 | `clientsource` | Finds a declaration the dashboard makes, by name and syntax rather than path or layout, so a gate can hold it against the engine's own copy |
