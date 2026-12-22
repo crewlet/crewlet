@@ -60,6 +60,7 @@ import (
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 
+	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
@@ -68,6 +69,7 @@ import (
 // its file's under docs/reference/, in lowercase letters and hyphens.
 var generators = map[string]func() string{
 	"alarms":  statelog.AlarmReference,
+	"memory":  nodeshape.MemoryReference,
 	"metrics": metrics.Reference,
 }
 

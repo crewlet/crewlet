@@ -5,10 +5,25 @@
 //
 // # Why it is apart from the engine
 //
-// The answer is a function of a node's configuration and cores alone, which
-// anything that states what a node keeps needs as much as the engine sizing the
-// one it boots. The engine adds what only a running process knows: its
-// company's runs, its cores and how its memory is read.
+// Two callers need the same answer. The engine sizes the node it boots by it,
+// and [MemoryReference] prints what nodes of ordinary shapes keep, for
+// docs/reference/memory.md. A second copy of the rules would let the page state
+// a node nobody runs, and the page's generator cannot import the engine: the
+// engine imports the assistant, whose docs search imports internal/reference.
+// So the pure part lives here and the engine adds what only a running process
+// knows: its company's runs, its cores and how its memory is read.
+//
+// # What the reference page is for
+//
+// A figure a page states in prose is rewritten by every change that moves a
+// memory line, in each page that states it, so two such changes conflict. The
+// pages therefore name each line by its term and link the reference, and the
+// figures are printed from the functions the node itself calls. The tests here
+// hold both halves: a term a page links is one the reference prints, and a
+// figure it prints does not come back to a page that gave it up.
+//
+// The generator reads no machine: every shape states its cores, so the page is
+// the same wherever it is built.
 package nodeshape
 
 import (

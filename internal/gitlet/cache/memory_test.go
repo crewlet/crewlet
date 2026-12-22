@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,18 +19,15 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
-	enginenode "github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodebudget"
+	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/nodememory"
-	"github.com/crewlet/crewlet/internal/objstore/natsobj"
-	"github.com/crewlet/crewlet/internal/objstore/s3obj"
-	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
-	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // A BITMAP THE NODE'S MEMORY CANNOT HOLD IS REPLACED BY AN INDEX WITHOUT ONE.
@@ -734,7 +732,7 @@ func TestOpenHoldsTheBackgroundWorkToTheNodesMemory(t *testing.T) {
 // 256 transfers it cannot hold. Counting only the cores its memory backs, it
 // runs as an eight-core node: 32 transfers, 2 GiB for maintenance.
 //
-// Mutation: keep ServingMemoryPerCore for every core in memoryReserve, and the
+// Mutation: keep ServingMemoryPerCore for every core in MemoryReserve, and the
 // budget is zero.
 func TestANodeOfManyCoresAndModestMemoryStillMaintains(t *testing.T) {
 	t.Parallel()
@@ -843,12 +841,12 @@ func TestEveryNodesBackgroundHoldsOneCompactionOfTheRepositoryItsTransfersServe(
 // would, so the two worst cases fit the node together, and the budget holds
 // the pools out beside them. Without a reserve the node is sized as before.
 //
-// Mutations, each red: drop the pools from memoryReserve; size the serving
+// Mutations, each red: drop the pools from MemoryReserve; size the serving
 // share or the maintenance share by the whole memory.
 func TestTheEnginesPoolsAreKeptBeforeGitletsShares(t *testing.T) {
 	t.Parallel()
 	// Not 2 GiB on one core, which running seats is refused at boot (the
-	// concept page's table).
+	// reference page's table).
 	for _, node := range []struct {
 		cores  int
 		memory int64
@@ -934,7 +932,7 @@ func TestANodeWhoseMemoryIsLoweredPastItsFloorSaysSoOnce(t *testing.T) {
 	// OPENED SHORT, as only a case opens a cache: the line is for a memory
 	// lowered in place, which a node opened short has not been.
 	opened := newWorld(t)
-	opened.processes, opened.memory, opened.reserve = 2, 1<<30, gitletKeeps(t, true, 2)
+	opened.processes, opened.memory, opened.reserve = 2, 1<<30, gitletKeeps(true, 2)
 	if c := opened.open(t); c.BackgroundBudget() >= floor {
 		t.Fatalf("the premise: 1 GiB beside seats opened with a budget of %d, the floor's %d or more",
 			c.BackgroundBudget(), floor)
@@ -954,7 +952,7 @@ func TestANodeWhoseMemoryIsLoweredPastItsFloorSaysSoOnce(t *testing.T) {
 	} {
 		const cores, memory = 2, int64(4 << 30)
 		w := newWorld(t)
-		w.processes, w.memory, w.reserve = cores, memory, gitletKeeps(t, node.seats, cores)
+		w.processes, w.memory, w.reserve = cores, memory, gitletKeeps(node.seats, cores)
 		c := w.open(t)
 		pass := func(m int64) []map[string]any {
 			cache.SetNodeMemory(c, m)
@@ -1011,7 +1009,7 @@ func TestTheMemoryAShortNodeIsToldToHaveHoldsWhatItKeeps(t *testing.T) {
 	t.Parallel()
 	for _, cores := range []int{1, 2, 4, 8} {
 		for _, engine := range []func(int64) int64{fixed(0), fixed(runtimeShare(false, 0)),
-			fixed(runtimeShare(true, 0)), gitletKeeps(t, false, cores), gitletKeeps(t, true, cores)} {
+			fixed(runtimeShare(true, 0)), gitletKeeps(false, cores), gitletKeeps(true, cores)} {
 			for transfers := 1; transfers <= 48; transfers++ {
 				holdsFrom(t, cache.MemoryNeeded(transfers, engine), transfers, cores, engine)
 			}
@@ -1054,56 +1052,26 @@ func holdsFrom(t *testing.T, needed int64, transfers, cores int, engine func(int
 // fixed is a reserve of n bytes whatever the memory.
 func fixed(n int64) func(int64) int64 { return func(int64) int64 { return n } }
 
+// gitletNode is what the memory lines of a Gitlet node of cores are computed
+// from as the engine computes them (nodeshape.Node): every role with seats,
+// every one but seats without, its objects on backend.
+func gitletNode(seats bool, cores int, backend config.ObjectBackend) nodebudget.Node {
+	boot := &config.Bootstrap{}
+	if boot.Store.Objects.Backend = backend; !seats {
+		boot.Node.Roles = []string{"data", "ingress", "workers", "gitlet"}
+	}
+	return nodeshape.Node(boot.Profile(""), boot, cores)
+}
+
 // gitletKeeps is what a Gitlet node of cores keeps beside Gitlet of a node of
-// memory bytes, as the engine passes it: nodebudget's lines for its work.
-func gitletKeeps(t *testing.T, seats bool, cores int) func(int64) int64 {
-	return keepsOf(t, nodeWork(seats), cores)
+// memory bytes, as the engine passes it: its lines, its read lane cores wide.
+func gitletKeeps(seats bool, cores int) func(int64) int64 {
+	return keepsOf(gitletNode(seats, cores, config.ObjectBackendNATS), cores)
 }
 
-// keepsOf is what a Gitlet node of cores running work keeps beside Gitlet:
-// nodebudget's lines, its store at the default readers with a writer for each
-// of the state logs the concept page names (internal/engine holds the page to
-// its register), its page cache sized by its memory, its read lane cores wide.
-func keepsOf(t *testing.T, work executor.NodeWork, cores int) func(int64) int64 {
-	t.Helper()
-	n := budgetNode(t, work, cores)
+// keepsOf is what n, a Gitlet node of cores, keeps beside Gitlet.
+func keepsOf(n nodebudget.Node, cores int) func(int64) int64 {
 	return func(memory int64) int64 { return n.Of(memory, cores).Kept() }
-}
-
-// budgetNode is the nodebudget.Node of a Gitlet node of cores running work, its
-// live readings and its restores at once each at most its default turns or
-// its cores if fewer (executor.LiveAdvancesAtMost, sandbox.RestoresAtMost on
-// a node of cores).
-func budgetNode(t *testing.T, work executor.NodeWork, cores int) nodebudget.Node {
-	t.Helper()
-	conns := store.Options{MaxOpenConns: max(store.MinReaderConns, cores)}.NodeConnections(stateLogs(t))
-	most, by := cores, "cores"
-	if enginenode.DefaultMaxConcurrent <= cores {
-		most, by = enginenode.DefaultMaxConcurrent, "turns"
-	}
-	return nodebudget.Node{Work: work, Conns: conns, PageCacheSized: true, LiveAdvancesAtMost: most,
-		LiveAdvancesAtMostBy: by, RestoresAtMost: most, RestoresAtMostBy: by}
-}
-
-// stateLogs is how many state logs docs/concepts/gitlet.md says a Gitlet node's
-// replicated estate pins a writer for.
-func stateLogs(t *testing.T) int {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "docs", "concepts", "gitlet.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	const says = "one pinned writer for each of its "
-	text := strings.Join(strings.Fields(string(raw)), " ")
-	i := strings.Index(text, says)
-	if i < 0 {
-		t.Fatalf("docs/concepts/gitlet.md no longer says %q, which sizes a Gitlet node's page cache", says)
-	}
-	n, err := strconv.Atoi(strings.Fields(text[i+len(says):])[0])
-	if err != nil {
-		t.Fatalf("docs/concepts/gitlet.md says %q and no number of state logs: %v", says, err)
-	}
-	return n
 }
 
 // A BUDGET SHORT OF ITS FLOOR IS A MEMORY LOWERED IN PLACE, STATED AS THE
@@ -1189,7 +1157,7 @@ func TestTheBitmapAlarmSaysWhatLeavesItsBudgetShort(t *testing.T) {
 			t.Errorf("the %s remedy does not say %q: %s", statelog.KindCodeMaintenanceRefused, want, remedy)
 		}
 	}
-	keeps := gitletKeeps(t, false, cores)
+	keeps := gitletKeeps(false, cores)
 	for _, page := range []struct {
 		path  string
 		wants []string
@@ -1213,7 +1181,7 @@ func TestTheBitmapAlarmSaysWhatLeavesItsBudgetShort(t *testing.T) {
 		{filepath.Join("docs", "concepts", "gitlet.md"), []string{
 			"refuses to boot on a figure past the most transfers that leave the background work its floor, " +
 				"naming that most",
-			"takes the serving share first: the budget falls short of the floor " + fmt.Sprintf(lowered, transfer+" each"),
+			"takes the serving share first: the budget falls short of the floor " + fmt.Sprintf(lowered, "memory"),
 			"Memory given back in place restores it; " + fmt.Sprintf(restart, "`gitlet.max_transfers`"),
 		}},
 		{filepath.Join("docs", "guides", "deployment.md"), []string{
@@ -1307,15 +1275,14 @@ func TestTheProseNamesTheCachesOwnFigures(t *testing.T) {
 }
 
 // THE CONCEPT PAGE SIZES A GITLET NODE BY THE CACHE'S OWN FIGURES: operators
-// size a node from docs/concepts/gitlet.md's bytes an object, reserve, budget
-// on its worked shapes and indexing cadence. Each is a constant here or in
-// gitproc, or arithmetic over them, so this holds every figure to its
-// constant and computes each example through MemoryReserve at the default
-// lanes: a stale page would have somebody buy a node too small.
+// size a node from docs/concepts/gitlet.md's bytes an object and indexing
+// cadence. Each is a constant here or in gitproc, or arithmetic over them, so
+// this holds every figure to its constant: a stale page would have somebody buy
+// a node too small. What a node keeps in all is the memory reference's
+// (TestTheReferenceDividesAGitletNodesMemoryAsItsPoolAndCacheDo).
 //
 // Mutation: change any constant the page names — BitmapBytesPerObject,
-// FsckBytesPerObject, gitproc.TransferMemory, MaintenanceMemoryPerCore,
-// MidxPacks, TipGraphBytesPerObject, GraphBaseBytes, GraphLayerBytesPerObject,
+// FsckBytesPerObject, MaintenanceMemoryPerCore, MidxPacks, TipGraphBytesPerObject, GraphBaseBytes, GraphLayerBytesPerObject,
 // CompactBytesPerObject, CompactWindowBytes' multiple — and the page no
 // longer says what the cache does.
 func TestTheConceptPageSizesAGitletNodeByTheCachesOwnFigures(t *testing.T) {
@@ -1327,30 +1294,10 @@ func TestTheConceptPageSizesAGitletNodeByTheCachesOwnFigures(t *testing.T) {
 	}
 	page := strings.Join(strings.Fields(string(raw)), " ")
 	bitmap := int64(cache.BitmapBytesPerObject + gitproc.TransferBytesPerObject)
-	index := int64(cache.IndexBytesPerObject + gitproc.TransferBytesPerObject)
-	// left is what a node of cores and memory leaves its background work at
-	// the pool's default lanes, and how many transfers those lanes admit.
-	left := func(cores int, memory int64) (budget int64, transfers int) {
-		transfers = lanesOf(t, cores, memory, nil)
-		return memory - cache.MemoryReserve(transfers, cores, memory, 0), transfers
-	}
-	// A SEATS NODE WITH BOX RUNS, Claude Code's, keeps Gitlet two cores' shape
-	// of 12 GiB on four and its boxes the rest (nodebudget's order of keeping).
-	claude, _ := executor.ResidentPeakOn("claude-code", sandbox.Direct)
-	boxNode := budgetNode(t, nodeWork(true), 4)
-	boxNode.Runs = []config.HostRun{{Harness: "claude-code", Cell: config.PlacementDirect}}
-	boxLines := boxNode.WithSets(12<<30, 4, 0) // its sets come from the box line, whatever Gitlet's lanes
-	if kept := int64(12<<30) - boxLines.Kept(); kept != 2*gitproc.CoreMemory {
-		t.Errorf("a seats node of 12 GiB on four cores with box runs keeps Gitlet %d, want two cores' shape", kept)
-	}
-	shape, _ := left(4, 4*gitproc.CoreMemory)
-	large, _ := left(4, 16<<30)
-	_, wide := left(64, 16<<30)
 	if cache.MaintenanceMemoryPerCore != 1<<30/4 {
 		t.Fatalf("the concept page calls MaintenanceMemoryPerCore (%d) a quarter of a gibibyte a core: say "+
 			"there what it is, and here", cache.MaintenanceMemoryPerCore)
 	}
-	const share = "a quarter of a gibibyte"
 	for _, want := range []string{
 		fmt.Sprintf("needs about %s bytes of memory for every object of a repository to write its bitmap",
 			spaced(cache.BitmapBytesPerObject)),
@@ -1358,29 +1305,13 @@ func TestTheConceptPageSizesAGitletNodeByTheCachesOwnFigures(t *testing.T) {
 		fmt.Sprintf("%d for the index without one and %s beside it whatever the repository's size, %d for the "+
 			"commit-graph and %s beside it whatever the repository's size,", cache.IndexBytesPerObject,
 			amount(t, cache.IndexBaseBytes), cache.GraphBytesPerObject, amount(t, cache.GraphBaseBytes)),
-		fmt.Sprintf("%d for `crewlet gitlet verify`'s connectivity check, and a clone about %d more than the %s its "+
-			"git transfer slot keeps for it", cache.FsckBytesPerObject, gitproc.TransferBytesPerObject,
-			amount(t, gitproc.TransferMemory)),
-		fmt.Sprintf("keeps %s of it for every git transfer it admits at once and %s for each core its git runs on",
-			amount(t, gitproc.TransferMemory), amount(t, cache.ServingMemoryPerCore)),
-		fmt.Sprintf("the cores the memory backs at %s a core", amount(t, gitproc.CoreMemory)),
-		fmt.Sprintf("with Claude Code's %s MiB runs in `direct` boxes, a seats node of 12 GiB on four cores keeps "+
-			"Gitlet %s, two cores' shape, and its boxes %s MiB.", mib(claude.Base()), amount(t, 2*gitproc.CoreMemory),
-			mib(boxLines.Boxes)),
-		fmt.Sprintf("a node of 64 cores and 16 GiB admits %d transfers rather than %d, and runs as the %s-core node "+
-			"its memory makes it", wide, gitproc.TransfersPerProcess*64, word(t, int((16<<30)/gitproc.CoreMemory))),
+		fmt.Sprintf("%d for `crewlet gitlet verify`'s connectivity check, and a clone about %d more than its git "+
+			"transfer slot keeps for it", cache.FsckBytesPerObject, gitproc.TransferBytesPerObject),
 		fmt.Sprintf("about %s bytes an object, with the clone beside it", spaced(bitmap)),
-		fmt.Sprintf("A node of %s a core leaves %s a core (%s on four cores: bitmaps of repositories of up to "+
-			"about %s objects, indexes of up to about %s); 16 GiB on four cores leaves %s: bitmaps of up to about "+
-			"%s objects, indexes of up to about %s.", amount(t, gitproc.CoreMemory), share, amount(t, shape),
-			atMost(shape/bitmap), atMost((shape-cache.IndexBaseBytes)/index), amount(t, large), atMost(large/bitmap),
-			atMost((large-cache.IndexBaseBytes)/index)),
-		fmt.Sprintf("as many run at once as %s a core holds beside the largest", share),
-		fmt.Sprintf("%s a core and no more than one for each %s of the memory the executor's pools leave, "+
-			"each kept %s",
-			word(t, gitproc.TransfersPerProcess), amount(t, gitproc.TransferShare), amount(t, gitproc.TransferMemory)),
-		fmt.Sprintf("about %d bytes an object of the repository, past the %s",
-			gitproc.TransferBytesPerObject, amount(t, gitproc.TransferMemory)),
+		"as many run at once as a quarter of a gibibyte a core holds beside the largest",
+		fmt.Sprintf("%s a core and no more than the memory its lines leave backs", word(t, gitproc.TransfersPerProcess)),
+		fmt.Sprintf("about %d bytes an object of the repository, past what its slot keeps",
+			gitproc.TransferBytesPerObject),
 		fmt.Sprintf("it reads it again every %s", spell(t, cache.MidxDebounce)),
 		fmt.Sprintf("packs have stood still for %s — or the oldest has waited %s,",
 			spell(t, cache.MidxDebounce), spell(t, cache.MidxMaxWait)),
@@ -1409,43 +1340,46 @@ func TestTheConceptPageSizesAGitletNodeByTheCachesOwnFigures(t *testing.T) {
 			t.Errorf("%s does not say %q", path, want)
 		}
 	}
-	for _, want := range seatsBesideGitlet(t) {
-		if !strings.Contains(page, want) {
-			t.Errorf("%s does not say %q", path, want)
-		}
-	}
 }
 
-// seatsBesideGitlet is what the concept page says of the executor's pools
-// beside Gitlet, from the pools a node keeps (runtimeShare) and the cache's
-// reserve: each pool, what a turn adds, a row of its table for each shape
-// with and without seats, and what 2 GiB running seats keeps past its memory
-// and its Go memory limit below its pools.
-func seatsBesideGitlet(t *testing.T) []string {
-	t.Helper()
-	turn := executor.NodeWork{Boxes: true, Turns: 1}.MemoryPools(0) - executor.NodeWork{Boxes: true}.MemoryPools(0)
-	want := []string{
-		fmt.Sprintf("%s MiB for the [transcript reads](code-sandbox.md#reading-a-seats-sessions) its API answers "+
-			"and its [object store](object-store.md)'s buffers, "+
-			"and on a node running seats too %s MiB at the default `node.max_concurrent`",
-			mib(runtimeShare(false, 0)), mib(runtimeShare(true, 0))),
-		fmt.Sprintf("reads of its boxes for its peers, %.1f MiB a turn,", float64(turn)/(1<<20)),
-		fmt.Sprintf("a budget of the bytes they hold at its floor of one reading at its bound and one typical, "+
-			"%s MiB of the line, its seats' reads, and one set of the stage buffers its "+
-			"[live readings](code-sandbox.md#watching-a-run-live) redact through). Of what its memory leaves "+
-			"past these lines, its boxes' floor, and Gitlet's transfers and its background's floor, it keeps "+
-			"%s MiB more for each further reading, one a run it holds, up to its turns, and %s MiB more for "+
-			"each set past the first, up to its cores and turns, one of each in turn, sized once its lanes "+
-			"are, so they never change them", mib(nodebudget.ReadingsFloorLine()),
-			mib(executor.ReadingPoolBytes(executor.ReadingTypicalBytes)*10/9),
-			mib(executor.LiveAdvancePoolBytes()*10/9)),
-		fmt.Sprintf("one compaction of a repository of %s objects at the default limits, %s MiB",
-			spaced(cache.FloorObjects), mib(cache.MaintenanceFloor())),
-		fmt.Sprintf("and its read lane, %s for each read slot (a core)", amount(t, gitproc.ReadMemory)),
-		fmt.Sprintf("the node's [answer budget](../guides/deployment.md#the-engines-memory-limit) over the "+
-			"limit's nine tenths, %s MiB", mib(nodebudget.AnswersLine)),
+// THE REFERENCE DIVIDES A GITLET NODE'S MEMORY AS ITS POOL AND ITS CACHE DO:
+// docs/reference/memory.md's generated tables are what an operator sizes a node
+// by, and nodeshape computes them without a pool. Each row is computed here
+// from a real pool's lanes (lanesOf), the engine's lines and the cache's
+// reserve; the lanes on s3, the largest repository each budget maintains and
+// writes a bitmap of, the least a node running seats needs and what the
+// transcript reads cost it likewise.
+//
+// Mutations, each red: size the lanes at other lines than the floors'; leave the
+// serving share in the background budget; print the most transfers past the
+// floor; leave the seal out of a node on s3.
+func TestTheReferenceDividesAGitletNodesMemoryAsItsPoolAndCacheDo(t *testing.T) {
+	t.Parallel()
+	page := nodeshape.MemoryReference()
+	says := func(want string) {
+		t.Helper()
+		if !strings.Contains(page, want) {
+			t.Errorf("crewlet reference memory does not say %q", want)
+		}
 	}
-	type shape struct {
+	for term, figure := range map[string]string{
+		"Transfer's memory":  mib(gitproc.TransferMemory) + " MiB",
+		"Core's memory":      amount(t, gitproc.CoreMemory),
+		"Background's floor": mib(cache.MaintenanceFloor()) + " MiB",
+		"Default transfers": fmt.Sprintf("%d a core, no more than one for each %s the lines leave, and at least one",
+			gitproc.TransfersPerProcess, amount(t, gitproc.TransferShare)),
+	} {
+		row := regexp.MustCompile(`(?m)^\| \*\*` + regexp.QuoteMeta(term) + `\*\* \| .* \| ` + regexp.QuoteMeta(figure) + ` \|$`)
+		if !row.MatchString(page) {
+			t.Errorf("crewlet reference memory gives %q no figure of %q", term, figure)
+		}
+	}
+	says(fmt.Sprintf("%s MiB for each core the memory left by the lines above backs at %s",
+		mib(cache.ServingMemoryPerCore), amount(t, gitproc.CoreMemory)))
+	says(fmt.Sprintf("One compaction of a repository of %s objects at the default limits", spaced(cache.FloorObjects)))
+	says(fmt.Sprintf("| %s MiB a read slot |", mib(gitproc.ReadMemory)))
+
+	type node struct {
 		cores  int
 		memory int64
 		seats  bool
@@ -1455,98 +1389,116 @@ func seatsBesideGitlet(t *testing.T) []string {
 	// running seats keeps its stores' rebuilds too (nodebudget's Rebuild),
 	// and the page cache its share of what they add: its rows add both, to
 	// the GiB, so each holds its cores' shape.
-	shapes := []shape{{1, 1 << 30, false}}
+	nodes := []node{{1, 1 << 30, false}}
 	rebuilds := (executorkeep.StoreRoomMemoryBytes*16/15 + 1<<30 - 1) / (1 << 30) << 30
-	var onS3 []string
 	for _, cores := range []int{1, 2, 4, 8} {
 		for _, seats := range []bool{false, true} {
 			memory := int64(cores) * gitproc.CoreMemory
 			if seats && cores > 1 {
 				memory += rebuilds
 			}
-			shapes = append(shapes, shape{cores, memory, seats})
+			nodes = append(nodes, node{cores, memory, seats})
 		}
 	}
-	for _, sh := range shapes {
-		cores, memory, seats := sh.cores, sh.memory, sh.seats
+	for _, n := range nodes {
+		cores, memory, seats := n.cores, n.memory, n.seats
 		// The lanes are sized against the lines at the first set (reserve),
 		// the sets past it once they are, of what the lanes and the floor
 		// leave (lines), which the cache keeps with the rest beside Gitlet.
-		keeps := gitletKeeps(t, seats, cores)
-		reserve := keeps(memory)
+		keeps := gitletKeeps(seats, cores)
 		transfers := lanesOf(t, cores, memory, keeps)
-		lines := budgetNode(t, nodeWork(seats), cores).WithSets(memory, cores,
+		lines := gitletNode(seats, cores, config.ObjectBackendNATS).WithSets(memory, cores,
 			int64(transfers)*gitproc.TransferMemory+cache.MaintenanceFloor())
 		kept := cache.MemoryReserve(transfers, cores, memory, lines.Kept())
 		serving := kept - lines.Kept() - int64(transfers)*gitproc.TransferMemory
-		yes, plural := "no", "s"
-		if seats {
-			yes = "yes"
-		}
-		if cores == 1 {
-			plural = ""
-		}
 		background := max(0, memory-kept)
-		largest, ceiling := maintains(t, background), fmt.Sprint(cache.TransfersHeld(memory, reserve))
-		if background < cache.MaintenanceFloor() {
-			largest, ceiling = "refused at boot", "none"
+		row := nodeRow(t, cores, memory, seats)
+		boots := background >= cache.MaintenanceFloor()
+		largest, ceiling := maintains(t, background), fmt.Sprint(cache.TransfersHeld(memory, keeps(memory)))
+		if !boots {
+			largest = fmt.Sprintf("refused at boot, %s MiB short", mib(kept+cache.MaintenanceFloor()-memory))
+			ceiling = "none"
 		}
-		want = append(want, fmt.Sprintf("| %s, %s core%s | %s | %s | %s | %s | %s | %d | %s | %s | %s | %s |",
-			amount(t, memory), word(t, cores), plural, yes, mib(lines.Runtime), mib(lines.Answers),
-			mib(lines.PageCache), mib(lines.ReadLane), transfers, ceiling, mib(serving), mib(background),
-			largest))
-		if seats && cores == 1 {
-			want = append(want, fmt.Sprintf("so %s running seats beside Gitlet is refused at boot, %s MiB "+
-				"short of its lines, its one transfer and its background budget's floor", amount(t, memory),
-				mib(kept+cache.MaintenanceFloor()-memory)))
-		}
-		if !seats && memory < gitproc.CoreMemory {
-			want = append(want, fmt.Sprintf("and %s without seats, %s MiB short", amount(t, memory),
-				mib(kept+cache.MaintenanceFloor()-memory)))
-		}
+		says(fmt.Sprintf("%s %s | %s | %s | %s | %s | %d | %s | %s | %s | %s |\n", row, mib(lines.Runtime),
+			mib(lines.Answers), mib(lines.PageCache), mib(lines.Rebuild), mib(lines.ReadLane), transfers, ceiling,
+			mib(serving), mib(background), largest))
 		// THE ROW'S LANES ARE THE DEFAULT'S: an unset gitlet.max_processes
 		// runs every core the row names where its memory holds them.
 		if got := defaultReads(t, seats, cores, memory); got != cores {
 			t.Errorf("a node of %d cores and %d MiB (seats %v) defaults to %d read slots, not the %d its "+
 				"row is sized at", cores, memory>>20, seats, got, cores)
 		}
-		// THE TABLE IS nats'S: s3's larger buffers, and with seats the seal
-		// and restores a node keeps there, can leave a row fewer transfers,
-		// or a lower most, which the page's s3 table lists.
-		if background >= cache.MaintenanceFloor() {
-			s3keeps := keepsOf(t, nodeWorkOn(seats, config.ObjectBackendS3), cores)
-			if unsealed := nodeWorkOn(seats, config.ObjectBackendS3); seats {
-				unsealed.Archives = false
-				if got := s3keeps(memory) - keepsOf(t, unsealed, cores)(memory); got != nodebudget.ArchivesFloorLine() {
-					t.Errorf("a node of %d cores and %d MiB with seats on s3 keeps %d bytes for its seal and "+
-						"restores, not the %d of nodebudget.ArchivesFloorLine", cores, memory>>20, got,
-						nodebudget.ArchivesFloorLine())
-				}
-			}
-			got, most := lanesOf(t, cores, memory, s3keeps), cache.TransfersHeld(memory, s3keeps(memory))
-			if got != transfers || fmt.Sprint(most) != ceiling {
-				onS3 = append(onS3, fmt.Sprintf("| %s, %s core%s | %s | %d | %d |", amount(t, memory),
-					word(t, cores), plural, yes, got, most))
+		if !boots {
+			continue
+		}
+		says(fmt.Sprintf("%s %s MiB | %s | %s |\n", row, mib(background),
+			holds(background/(cache.BitmapBytesPerObject+gitproc.TransferBytesPerObject)),
+			holds((background-cache.IndexBaseBytes)/(cache.IndexBytesPerObject+gitproc.TransferBytesPerObject))))
+		// ON s3, larger buffers and, with seats, the seal and restores a node
+		// keeps there.
+		on := gitletNode(seats, cores, config.ObjectBackendS3)
+		if seats {
+			unsealed := on
+			unsealed.Work.Archives = false
+			if got := keepsOf(on, cores)(memory) - keepsOf(unsealed, cores)(memory); got != nodebudget.ArchivesFloorLine() {
+				t.Errorf("a node of %d cores and %d MiB with seats on s3 keeps %d bytes for its seal and "+
+					"restores, not the %d of nodebudget.ArchivesFloorLine", cores, memory>>20, got,
+					nodebudget.ArchivesFloorLine())
 			}
 		}
+		says(fmt.Sprintf("%s %d | %d |\n", row, lanesOf(t, cores, memory, keepsOf(on, cores)),
+			cache.TransfersHeld(memory, keepsOf(on, cores)(memory))))
 	}
-	s3 := "every row's lanes are the same."
-	if len(onS3) > 0 {
-		s3 = "a node's lanes differ on these rows, derived as the table's are, at its shapes and " +
-			"defaults: | Node | Seats | Transfers | Most `gitlet.max_transfers` | " +
-			"|---|---|---|---| " + strings.Join(onS3, " ")
+	says(fmt.Sprintf("a node running seats beside Gitlet boots from %s.", amount(t, seatsFloor(t))))
+	if cost := max(readsCost(t, false), readsCost(t, true)); cost != 0 {
+		t.Errorf("the transcript reads cost a Gitlet node %d transfers, not none: expect here what the reference "+
+			"says of it", cost)
 	}
-	return append(want,
-		fmt.Sprintf("The table is sized on the default object store, `nats`. On `s3`, whose buffers are "+
-			"larger, %s", s3),
-		fmt.Sprintf("so every Gitlet node keeps the transcript reads' pool, with seats or without; on a node of "+
-			"%s of memory a core in all, that costs it %s without seats and %s with them",
-			amount(t, gitproc.CoreMemory), transfersCost(t, readsCost(t, false)), transfersCost(t, readsCost(t, true))),
-		fmt.Sprintf("at the default `node.max_concurrent`, a node running seats beside Gitlet needs %s of "+
-			"memory or more in all", amount(t, seatsFloor(t))),
-		fmt.Sprintf("what the engine `kept` beside Gitlet (the Go runtime's share for the executor's pools and "+
-			"the answers in flight, the store's page cache and its read lane), %s for each of its "+
-			"`transfer_slots`, and the serving share", amount(t, gitproc.TransferMemory)))
+	says("The transcript reads every Gitlet node keeps cost a node of that memory a core no transfer.")
+
+	// MORE CORES THAN THE MEMORY BACKS: as many read slots as it holds beside
+	// their transfers and the floor, and their transfers.
+	slots := defaultReads(t, false, 64, 8<<30)
+	says(fmt.Sprintf("with 64 cores and 8 GiB, without seats, it runs %d read slots and %s, not 64 and %d.",
+		slots, words.Count(lanesOf(t, slots, 8<<30, gitletKeeps(false, slots)), "transfer", "transfers"), gitproc.TransfersPerProcess*64))
+
+	// A SEATS NODE WITH BOX RUNS, Claude Code's, keeps Gitlet two cores' shape
+	// of 12 GiB on four and its boxes the rest (nodebudget's order of keeping).
+	claude, _ := executor.ResidentPeakOn("claude-code", sandbox.Direct)
+	boxNode := gitletNode(true, 4, config.ObjectBackendNATS)
+	boxNode.Runs = []config.HostRun{{Harness: "claude-code", Cell: config.PlacementDirect}}
+	boxLines := boxNode.WithSets(12<<30, 4, 0) // its sets come from the box line, whatever Gitlet's lanes
+	if kept := int64(12<<30) - boxLines.Kept(); kept != 2*gitproc.CoreMemory {
+		t.Errorf("a seats node of 12 GiB on four cores with box runs keeps Gitlet %d, want two cores' shape", kept)
+	}
+	says(fmt.Sprintf("With Claude Code's runs in `direct` boxes, %s MiB each", mib(claude.Base())))
+	says(fmt.Sprintf("%s %s MiB | %s MiB |", nodeRow(t, 4, 12<<30, true), mib(boxLines.Boxes), mib(2*gitproc.CoreMemory)))
+}
+
+// nodeRow is the first two cells of a reference table's row: the node's memory,
+// its cores and whether it runs seats.
+func nodeRow(t *testing.T, cores int, memory int64, seats bool) string {
+	t.Helper()
+	yes, plural := "no", "s"
+	if seats {
+		yes = "yes"
+	}
+	if cores == 1 {
+		plural = ""
+	}
+	return fmt.Sprintf("| %s, %d core%s | %s |", amount(t, memory), cores, plural, yes)
+}
+
+// holds is a count of objects a memory holds as the reference writes it: cut
+// DOWN to two significant figures, because "up to" a count must be one the
+// memory holds (7 793 287 is 7 700 000, never 7 800 000).
+func holds(n int64) string {
+	digits := strconv.FormatInt(n, 10)
+	if len(digits) > 2 {
+		digits = digits[:2] + strings.Repeat("0", len(digits)-2)
+	}
+	cut, _ := strconv.ParseInt(digits, 10, 64)
+	return "up to " + spaced(cut)
 }
 
 // maintains is the largest repository, in objects, whose maintenance budget
@@ -1575,19 +1527,6 @@ func maintains(t *testing.T, budget int64) string {
 	return "about " + spaced(lo/1000*1000)
 }
 
-// transfersCost is n transfers as the page says what a pool costs: "no
-// transfer", "at most one transfer", "at most two transfers".
-func transfersCost(t *testing.T, n int) string {
-	t.Helper()
-	switch n {
-	case 0:
-		return "no transfer"
-	case 1:
-		return "at most one transfer"
-	}
-	return "at most " + word(t, n) + " transfers"
-}
-
 // readsCost is the most transfers the transcript reads' pool, which every
 // Gitlet node keeps as every one serves ingress, costs a node of
 // gitproc.CoreMemory a core with seats or without, beside its other lines, at
@@ -1597,10 +1536,10 @@ func readsCost(t *testing.T, seats bool) int {
 	cost := 0
 	for _, cores := range []int{1, 2, 4, 8} {
 		memory := int64(cores) * gitproc.CoreMemory
-		without := nodeWork(seats)
-		without.PersonReads = false
-		cost = max(cost, lanesOf(t, cores, memory, keepsOf(t, without, cores))-
-			lanesOf(t, cores, memory, gitletKeeps(t, seats, cores)))
+		without := gitletNode(seats, cores, config.ObjectBackendNATS)
+		without.Work.PersonReads = false
+		cost = max(cost, lanesOf(t, cores, memory, keepsOf(without, cores))-
+			lanesOf(t, cores, memory, gitletKeeps(seats, cores)))
 	}
 	return cost
 }
@@ -1613,7 +1552,7 @@ func seatsFloor(t *testing.T) int64 {
 	t.Helper()
 	for cores := 1; cores <= 64; cores++ {
 		memory := int64(cores) * gitproc.CoreMemory
-		keeps := gitletKeeps(t, true, cores)
+		keeps := gitletKeeps(true, cores)
 		reserve := cache.MemoryReserve(lanesOf(t, cores, memory, keeps), cores, memory, keeps(memory))
 		if reserve+cache.MaintenanceFloor() <= memory {
 			return memory
@@ -1634,7 +1573,7 @@ func defaultReads(t *testing.T, seats bool, cores int, memory int64) int {
 	}
 	t.Cleanup(layout.Release)
 	gittest.RequireNode(t)
-	n := budgetNode(t, nodeWork(seats), cores)
+	n := gitletNode(seats, cores, config.ObjectBackendNATS)
 	pool, err := gitproc.New(t.Context(), gitproc.Options{Home: layout.Home, Cores: cores,
 		ReadMemory: nodememory.Fixed(memory), Background: cache.MaintenanceFloor(),
 		Reserve: func(memory int64, reads int) int64 { return n.Of(memory, reads).Kept() }})
@@ -1659,31 +1598,10 @@ func lanesOf(t *testing.T, cores int, memory int64, reserve func(int64) int64) i
 }
 
 // runtimeShare is what a Gitlet node of memory bytes keeps for the executor's
-// pools, the Go runtime's line (nodebudget.Lines.Runtime): the transcript
-// reads its API answers, as every Gitlet node serves ingress, and with seats
-// its boxes' pools at the default node.max_concurrent and the box host's
-// reads for its peers (queue.ConcurrentAnswers, the engine's boxReadsHeld).
+// pools, the Go runtime's line (nodebudget.Lines.Runtime), with seats or
+// without.
 func runtimeShare(seats bool, memory int64) int64 {
-	return nodebudget.Node{Work: nodeWork(seats)}.Of(memory, 0).Runtime
-}
-
-// nodeWork is the executor's work a Gitlet node runs, as runtimeShare sizes it,
-// on the default object store's buffers (the engine's objectBuffers).
-func nodeWork(seats bool) executor.NodeWork { return nodeWorkOn(seats, config.ObjectBackendNATS) }
-
-// nodeWorkOn is [nodeWork] on the object store backend, as the engine's
-// gitWork says it: the backend's buffers (the engine's objectBuffers) and,
-// with seats on s3, the seal and restores of the boxes it seals.
-func nodeWorkOn(seats bool, backend config.ObjectBackend) executor.NodeWork {
-	w := executor.NodeWork{PersonReads: true, ObjectBuffers: natsobj.BufferBytes}
-	if backend == config.ObjectBackendS3 {
-		w.ObjectBuffers = s3obj.BufferBytes
-	}
-	if seats {
-		w.Boxes, w.Turns, w.PeerReads = true, enginenode.DefaultMaxConcurrent, queue.ConcurrentAnswers
-		w.Archives = backend == config.ObjectBackendS3
-	}
-	return w
+	return gitletNode(seats, 0, config.ObjectBackendNATS).Of(memory, 0).Runtime
 }
 
 // mib is n bytes in whole mebibytes, rounded, as the docs write them.
@@ -1758,26 +1676,6 @@ func spaced(n int64) string {
 		s = s[:i] + " " + s[i:]
 	}
 	return s
-}
-
-// atMost is a count of objects a memory holds as the docs write it: cut DOWN
-// to two significant figures, because "up to" a count must be one the memory
-// holds (7 793 287 is 7.7 million, never 7.8), in millions from a million
-// (3.3 million, 30 million) and spaced below one (860 000).
-func atMost(n int64) string {
-	unit := int64(1)
-	for n/unit >= 100 {
-		unit *= 10
-	}
-	n = n / unit * unit
-	switch whole, tenths := n/1_000_000, n%1_000_000/100_000; {
-	case whole == 0:
-		return spaced(n)
-	case tenths == 0:
-		return fmt.Sprintf("%d million", whole)
-	default:
-		return fmt.Sprintf("%d.%d million", whole, tenths)
-	}
 }
 
 // amount is a number of bytes as the docs write it: in gibibytes where it is
