@@ -360,11 +360,16 @@ func mergedAlready(ctx context.Context, run sandbox.PendingRun,
 
 // readDelegatedRequests reads every delegated review among a seat's delivery
 // where its request waits, so the turn's brief shows it whole, and drops a
-// review whose request no longer waits on this seat: it starts no turn.
+// review whose request no longer waits on this seat: it starts no turn. One
+// read before is read again: a review set aside for the seat's runs comes back
+// long after its request may have been answered.
 func (e *Engine) readDelegatedRequests(ctx context.Context, handle string, evs []*events.Event) []*events.Event {
 	out := evs[:0:0]
 	for _, ev := range evs {
 		r, ok := events.DataAs[*types.DelegatedReview](ev)
+		if read, before := events.DataAs[*types.DelegatedReviewRead](ev); before && read != nil {
+			r, ok = &read.DelegatedReview, true
+		}
 		if !ok || r == nil {
 			out = append(out, ev)
 			continue
