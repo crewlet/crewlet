@@ -410,10 +410,14 @@ func TestACompletedTurnGivesBackOnlyWhatItDidNotAnswer(t *testing.T) {
 			}
 			row := r.owedRow(t, `{"outcome":"completed","delivered":true}`,
 				sandbox.EndFacts{Answered: r.runs.answeredWakes(run, tc.answered)})
-			// WHAT ITS ENDING WAITS ON IS TOLD THE SAME: the harness's own passes
-			// are cut short for a message given back, and for no other.
-			if got := r.runs.givesBack(row); got != tc.back {
-				t.Errorf("the run says its ending gives a message back: %v, want %v", got, tc.back)
+			// THE COORDINATOR IS TOLD THE SAME, by the option the engine hands it: it
+			// cuts the harness's own passes short for a message given back alone.
+			//
+			// Mutation: leave GivesBack out of the options, or answer it for a
+			// message answered.
+			if ask := r.e.coordinatorOptions(r.store, nil).GivesBack; ask == nil || ask(row) != tc.back {
+				t.Errorf("the engine does not tell the coordinator whether the ending gives a message back, "+
+					"want %v", tc.back)
 			}
 			if err := r.runs.ended(ctx, row); err != nil {
 				t.Fatalf("ended: %v", err)
