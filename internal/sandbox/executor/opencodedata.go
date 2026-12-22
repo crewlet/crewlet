@@ -15,9 +15,9 @@ const (
 )
 
 // openCodeDataWas is the variable that holds, for a run with data of its own, the
-// XDG_DATA_HOME its box had, empty for none, and openCodeDBWas the OPENCODE_DB a run
-// does not get. opencode_toolenv.js gives the commands the model runs each back
-// ([openCodeRestores]).
+// XDG_DATA_HOME its box had, and openCodeDBWas the OPENCODE_DB a run does not get:
+// after an `=`, or nothing where the box had none. opencode_toolenv.js gives the
+// commands the model runs each back ([openCodeRestores]).
 const (
 	openCodeDataWas = "CREWLET_XDG_DATA_HOME"
 	openCodeDBWas   = "CREWLET_OPENCODE_DB"
@@ -40,10 +40,10 @@ var openCodeRestores = map[string]string{"XDG_DATA_HOME": openCodeDataWas, "OPEN
 // SQLite keeps what it has not written back yet.
 func openCodeOwnData(paths Paths) string {
 	return homeInsideShell(paths.Home) + homeFileShell + `croleft=; if crinhome "` + openCodeDataDir + `" && crocin "` + openCodeDataDir + `/opencode.db"; then crodb=$crof
-else export ` + openCodeDataWas + `="${XDG_DATA_HOME-}" XDG_DATA_HOME=` + shellword.Quote(paths.OpenCodeData()) + `; crodb="` + openCodeDataDir + `/opencode.db"; fi
-[ -n "${OPENCODE_DB-}" ] || unset OPENCODE_DB
+else export ` + openCodeDataWas + `="${XDG_DATA_HOME+=$XDG_DATA_HOME}" XDG_DATA_HOME=` + shellword.Quote(paths.OpenCodeData()) + `; crodb="` + openCodeDataDir + `/opencode.db"; fi
+[ -n "${OPENCODE_DB-none}" ] || { export ` + openCodeDBWas + `="="; unset OPENCODE_DB; }
 case ${OPENCODE_DB-} in '' | :memory:) cronamed= ;; /*) cronamed=$OPENCODE_DB ;; *) cronamed="` + openCodeDataDir + `/$OPENCODE_DB" ;; esac
-if [ -n "$cronamed" ]; then if crocin "$cronamed"; then crodb=$crof; else croleft=$OPENCODE_DB; export ` + openCodeDBWas + `="$OPENCODE_DB"; unset OPENCODE_DB; fi; fi
+if [ -n "$cronamed" ]; then if crocin "$cronamed"; then crodb=$crof; else croleft=$OPENCODE_DB; export ` + openCodeDBWas + `="=$OPENCODE_DB"; unset OPENCODE_DB; fi; fi
 `
 }
 

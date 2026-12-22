@@ -153,9 +153,10 @@ func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 				if dataWas = env["XDG_DATA_HOME"]; dataWas == "" {
 					dataWas = b.Home() + "/.local/share" // the box's own
 				}
+				dataWas = "=" + dataWas
 			}
-			if env["OPENCODE_DB"] != "" && c.at == "" {
-				dbWas = env["OPENCODE_DB"]
+			if was, set := env["OPENCODE_DB"]; set && c.at == "" {
+				dbWas = "=" + was
 			}
 			if got, was := boxFile(t, b, b.Home()+"/moved"), dataWas+"|"+dbWas; got != was {
 				t.Errorf("the server holds %q for the commands, want what the box had where the run moved it, %q", got, was)
