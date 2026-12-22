@@ -2692,7 +2692,7 @@ type PendingStore interface {
 	// files once), and that the job read the web on [PendingRun.MemoryAuthors],
 	// for the turn's later jobs. A taken one marks the job's memory taken in the
 	// same write ([LaunchRecord.MemoryTaken]), after which only a take that is
-	// itself taken, and names nothing [executorkeep.LeftPending], is written: the
+	// itself taken, and does not wait ([MemoryOutcome.Waits]), is written: the
 	// row's own word is that take's or a later one. FALSE AND NO ERROR where the
 	// row is gone, runs another launch, refuses the take so, or already says it.
 	// replaced is the operation of the take whose word this one took the place

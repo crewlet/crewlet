@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -195,7 +196,8 @@ func harnessPendingHeadOf(kve jetstream.KeyValueEntry) (coord.HarnessPendingHead
 		return coord.HarnessPendingHead{}, fmt.Errorf("coord/kv: %s holds %q, which names no waiting capture, "+
 			"so what it keeps cannot be told", kve.Bucket(), kve.Key())
 	}
-	return coord.DecodeHarnessPendingHead(id, headersOf(kve).Get(harnessPendingHeader), kve.Revision())
+	return coord.DecodeHarnessPendingHead(id, headersOf(kve).Get(harnessPendingHeader), kve.Revision(),
+		kve.Created())
 }
 
 // HarnessPending reads one capture whole from the stream leader.
@@ -226,6 +228,7 @@ func (f *FleetStore) HarnessPending(ctx context.Context, id coord.HarnessPending
 
 // CreateHarnessPending files p where nothing waits under its id.
 func (f *FleetStore) CreateHarnessPending(ctx context.Context, p coord.HarnessPending) (bool, error) {
+	p.FiledAt = time.Time{} // the broker's to say
 	head, err := coord.EncodeHarnessPending(p)
 	if err != nil {
 		return false, err
@@ -264,6 +267,9 @@ func (f *FleetStore) UpdateHarnessPending(ctx context.Context, p coord.HarnessPe
 		// THE BROKER READS ZERO AS "no message yet": a create.
 		return coord.HarnessPendingHead{}, false, nil
 	}
+	if err = p.WrittenAgain(); err != nil {
+		return coord.HarnessPendingHead{}, false, err
+	}
 	bucket, err := openPending(ctx, f.harnessPending)
 	switch {
 	case errors.Is(err, coord.ErrNoHarnessPendingRoom):
@@ -284,7 +290,7 @@ func (f *FleetStore) UpdateHarnessPending(ctx context.Context, p coord.HarnessPe
 	default:
 		return coord.HarnessPendingHead{}, false, pendingUnwritten("change harness memory that waits", err)
 	}
-	written, err := coord.DecodeHarnessPendingHead(p.ID, head, revision)
+	written, err := coord.DecodeHarnessPendingHead(p.ID, head, revision, p.FiledAt)
 	return written, err == nil, err
 }
 

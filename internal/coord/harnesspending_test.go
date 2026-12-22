@@ -77,7 +77,10 @@ func TestTheWidestCaptureFitsOneRecord(t *testing.T) {
 			widest)
 	}
 	// The broker keeps every header of a message in 16 bits.
-	if head, err := coord.EncodeHarnessPending(coordtest.WidestHarnessPending()); err != nil ||
+	// Written again, it states when it was filed too.
+	p := coordtest.WidestHarnessPending()
+	p.Body, p.FiledAt = []byte{0}, time.Unix(1797935400, 123456789).UTC()
+	if head, err := coord.EncodeHarnessPending(p); err != nil ||
 		len(head) > coord.MaxHarnessPendingHeadBytes || coord.MaxHarnessPendingHeadBytes > 64<<10-4<<10 {
 		t.Errorf("the widest head is %d bytes (%v), want at most %d, 4 KiB under a message's 64", len(head), err,
 			coord.MaxHarnessPendingHeadBytes)
@@ -107,7 +110,7 @@ func TestANewerBuildsHeadStillNamesItsDatabases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head, err := coord.DecodeHarnessPendingHead(p.ID, string(newer), 7)
+	head, err := coord.DecodeHarnessPendingHead(p.ID, string(newer), 7, time.Time{})
 	if err != nil || head.Readable() || len(head.Databases) != len(p.Databases) || head.Turn != p.Turn ||
 		head.Changes != p.Changes || head.Version != 7 {
 		t.Errorf("a newer build's head reads as %d databases of turn %q (readable %v, %v)", len(head.Databases),
@@ -142,6 +145,7 @@ func TestAWaitingRecordKeepsTheShapeAnOlderNodeReads(t *testing.T) {
 	want := coord.HarnessPendingHead{ID: coord.HarnessPendingID{Handle: "ada", Harness: "claude-code",
 		TakenAt: time.UnixMilli(1797935400000).UTC(), OpID: "op.1"}, V: 1, Turn: "t1", Launch: "l1", Changes: 3,
 		Bytes: 4, Objects: []objstore.Key{object}, Keys: []string{"k1"}, Version: 7,
+		FiledAt: time.UnixMilli(1797935401000).UTC(),
 		Databases: []coord.HarnessPendingDatabase{{Path: "db.sqlite", Digest: digest, Size: 9, Object: object},
 			{Path: "old.sqlite", Removed: true}}}
 	stored := fmt.Sprintf(head, digest)
@@ -149,7 +153,7 @@ func TestAWaitingRecordKeepsTheShapeAnOlderNodeReads(t *testing.T) {
 	if !ok || id != want.ID {
 		t.Fatalf("the stored key reads as (%+v, %v), want %+v: %s", id, ok, want.ID, instead)
 	}
-	got, err := coord.DecodeHarnessPendingHead(id, stored, 7)
+	got, err := coord.DecodeHarnessPendingHead(id, stored, 7, want.FiledAt)
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("the stored head reads as (%+v, %v), want %+v: %s", got, err, want, instead)
 	}
@@ -312,7 +316,7 @@ func TestEveryObjectANewerBuildsRecordNamesIsKept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head, err := coord.DecodeHarnessPendingHead(p.ID, string(newer), 1)
+	head, err := coord.DecodeHarnessPendingHead(p.ID, string(newer), 1, time.Time{})
 	if err != nil || head.Readable() {
 		t.Fatalf("a newer build's head = (readable %v, %v), want it read and its body left alone", head.Readable(), err)
 	}

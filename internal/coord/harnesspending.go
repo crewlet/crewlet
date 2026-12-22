@@ -66,7 +66,8 @@ type HarnessPendings interface {
 	CreateHarnessPending(ctx context.Context, p HarnessPending) (bool, error)
 	// UpdateHarnessPending writes p over its record at p.Version, answering
 	// the record's head as written and whether that version still held. A
-	// version of zero never holds. [ErrNoHarnessPendingRoom] leaves the record
+	// version of zero never holds, and a p that states no FiledAt is refused:
+	// the store's stamp of this write is not when the capture was filed. [ErrNoHarnessPendingRoom] leaves the record
 	// as it was: a store near its ceiling may refuse a change it would take in
 	// place of the old record, so a caller keeps one record's room spare.
 	UpdateHarnessPending(ctx context.Context, p HarnessPending) (HarnessPendingHead, bool, error)
@@ -181,6 +182,11 @@ type HarnessPendingHead struct {
 	// once and in order: what a rotation waits out before it drops one. None
 	// where the capture only removes files.
 	Keys []string `json:"keys,omitempty"`
+	// FiledAt is when the store first held the record, BY ITS OWN CLOCK, which
+	// is what the records its capture is applied beside are timed by; the ID's
+	// instant is a node's, and orders the queue alone. The store stamps a
+	// record filed, so only one written again states it.
+	FiledAt time.Time `json:"filed_at,omitzero"`
 	// Version is the store's version of the record as it was read. Not on the
 	// wire.
 	Version uint64 `json:"-"`
@@ -395,12 +401,25 @@ func (d HarnessPendingDatabase) read() error {
 	return nil
 }
 
-// DecodeHarnessPendingHead reads the head stored under id at version. A NEWER
+// WrittenAgain refuses p where it does not say when it was first filed, which
+// its record would then lose.
+func (p HarnessPending) WrittenAgain() error {
+	if p.FiledAt.IsZero() {
+		return fmt.Errorf("coord: the capture %s is written again and does not say when it was filed",
+			HarnessPendingKey(p.ID))
+	}
+	return nil
+}
+
+// DecodeHarnessPendingHead reads the head stored under id at version, by a write
+// the store stamped at stored: when it was filed, where it states no other. A NEWER
 // build's reads too, by the fields this one knows; one that states no list of
 // its objects or its databases, a database whose object its list lacks, or a
 // change of a database that is neither an object nor a removal, is
 // an error, since what it names cannot be told from nothing.
-func DecodeHarnessPendingHead(id HarnessPendingID, raw string, version uint64) (HarnessPendingHead, error) {
+func DecodeHarnessPendingHead(id HarnessPendingID, raw string, version uint64, stored time.Time) (
+	HarnessPendingHead, error) {
+
 	unread := func(err error) error {
 		return fmt.Errorf("coord: the head of the harness memory waiting under %s does not read: %w",
 			HarnessPendingKey(id), err)
@@ -436,6 +455,10 @@ func DecodeHarnessPendingHead(id HarnessPendingID, raw string, version uint64) (
 	// TO THE MILLISECOND ITS KEY KEEPS, whatever instant the caller named it by.
 	id.TakenAt = time.UnixMilli(id.TakenAt.UnixMilli()).UTC()
 	head.ID, head.Version = id, version
+	if head.FiledAt.IsZero() {
+		head.FiledAt = stored
+	}
+	head.FiledAt = head.FiledAt.UTC()
 	return head, nil
 }
 

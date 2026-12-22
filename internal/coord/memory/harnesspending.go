@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 )
@@ -17,10 +18,11 @@ type pendingCapture struct {
 	head    string
 	body    []byte
 	version uint64
+	stored  time.Time
 }
 
 func (p pendingCapture) read() (coord.HarnessPendingHead, error) {
-	return coord.DecodeHarnessPendingHead(p.id, p.head, p.version)
+	return coord.DecodeHarnessPendingHead(p.id, p.head, p.version, p.stored)
 }
 
 func (p pendingCapture) bytes() int64 {
@@ -41,7 +43,8 @@ func (f *Fleet) HoldHarnessPending(most int64) {
 // writePending stores p under key in place of what it holds, refused past the
 // queue's ceiling. Under the lock.
 func (f *Fleet) writePending(key string, p coord.HarnessPending, head string) (pendingCapture, error) {
-	next := pendingCapture{id: p.ID, head: head, body: bytes.Clone(p.Body), version: f.version + 1}
+	next := pendingCapture{id: p.ID, head: head, body: bytes.Clone(p.Body), version: f.version + 1,
+		stored: f.storedNow()}
 	held := next.bytes()
 	for other, waits := range f.harnessPending {
 		if other != key {
@@ -106,6 +109,7 @@ func (f *Fleet) HarnessPending(_ context.Context, id coord.HarnessPendingID) (co
 
 // CreateHarnessPending files p where nothing waits under its id.
 func (f *Fleet) CreateHarnessPending(_ context.Context, p coord.HarnessPending) (bool, error) {
+	p.FiledAt = time.Time{} // the store's to say
 	head, err := coord.EncodeHarnessPending(p)
 	if err != nil {
 		return false, err
@@ -131,6 +135,9 @@ func (f *Fleet) UpdateHarnessPending(_ context.Context, p coord.HarnessPending) 
 	defer f.mu.Unlock()
 	if held, ok := f.harnessPending[key]; !ok || held.version != p.Version {
 		return coord.HarnessPendingHead{}, false, nil
+	}
+	if err = p.WrittenAgain(); err != nil {
+		return coord.HarnessPendingHead{}, false, err
 	}
 	next, err := f.writePending(key, p, head)
 	if err != nil {

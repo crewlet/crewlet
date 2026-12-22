@@ -67,6 +67,14 @@ func TestTheTwinRefusesHarnessMemoryPastItsCeiling(t *testing.T) {
 	if created, err := f.CreateHarnessPending(ctx, first); err != nil || !created {
 		t.Fatalf("file the first = (%t, %v), want filed", created, err)
 	}
+	// WRITTEN AGAIN ONCE, so it states when it was filed as every later change does.
+	read, _, err := f.HarnessPending(ctx, first.ID)
+	if err != nil {
+		t.Fatalf("read it back: %v", err)
+	}
+	if _, updated, err := f.UpdateHarnessPending(ctx, read); err != nil || !updated {
+		t.Fatalf("write it again = (%t, %v), want written", updated, err)
+	}
 	held, err := f.HarnessPendingBytes(ctx)
 	if err != nil {
 		t.Fatalf("size the queue: %v", err)
@@ -81,7 +89,7 @@ func TestTheTwinRefusesHarnessMemoryPastItsCeiling(t *testing.T) {
 	if err != nil || len(heads) != 1 {
 		t.Fatalf("after the refusal %d wait (%v), want the first alone", len(heads), err)
 	}
-	first.Version, first.Body = heads[0].Version, make([]byte, 101)
+	first.Version, first.FiledAt, first.Body = heads[0].Version, heads[0].FiledAt, make([]byte, 101)
 	if _, updated, err := f.UpdateHarnessPending(ctx, first); updated || !errors.Is(err, coord.ErrNoHarnessPendingRoom) {
 		t.Errorf("a change a byte past the ceiling = (%t, %v), want it refused for room", updated, err)
 	}

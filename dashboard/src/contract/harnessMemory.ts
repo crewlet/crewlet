@@ -121,7 +121,7 @@ export interface HarnessMemoryLeftOut {
   files: number;
   /** How many of the set's listed takes left it out. */
   takes: number;
-  /** The last such take's turn, and when the log applied that take, which may
+  /** The last such take's turn, and when the log recorded that take, which may
    *  be long after its run. */
   turn_id: string;
   at: string;

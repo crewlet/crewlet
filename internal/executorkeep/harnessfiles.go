@@ -165,7 +165,8 @@ const (
 
 	// HarnessPendingMax bounds the captures of one seat and harness that wait
 	// for a node to apply them ([LeftPending]), one a job: a day of a seat that
-	// runs some thirty, each writing memory. A turn of several files several.
+	// runs some thirty, each writing memory. A turn of several jobs files one for
+	// each.
 	HarnessPendingMax = 32
 
 	// HarnessLeftOutTakes bounds the takes of one set that keep what they left

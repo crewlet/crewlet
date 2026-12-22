@@ -16,12 +16,15 @@ const KEPT = "GitHub Copilot CLI keeps its memory on GitHub, not here.";
 const answer = vi.hoisted(() => ({
   kept: [] as string[],
   waiting: { runs: 0, since: null as string | null, unread: 0 },
+  /** How often the panel last asked for its listing to be read again. */
+  pollMs: undefined as number | undefined,
 }));
 
 vi.mock("~/lib/useQuery.ts", () => ({
-  useQuery: (what: string) => {
+  useQuery: (what: string, _params: unknown, options?: { pollMs?: number }) => {
     const ok = (data: unknown) => ({ data, loading: false, error: null, refusal: null });
     if (what === "seat_harness_memory") {
+      answer.pollMs = options?.pollMs;
       return ok({
         handle: "ana",
         harnesses: [],
@@ -45,6 +48,7 @@ afterEach(() => {
   cleanup();
   answer.kept = [];
   answer.waiting = { runs: 0, since: null, unread: 0 };
+  answer.pollMs = undefined;
 });
 
 /** A seat as a reader without admin is sent it: no model entries in its raw document. */
@@ -92,4 +96,27 @@ test("a seat with no set yet is still told that memory waits", () => {
   expect(screen.getByText("Memory not applied yet")).toBeTruthy();
   expect(screen.getByText(/What 1 run saved waits for a data node/)).toBeTruthy();
   expect(screen.getByText("No harness has kept memory yet")).toBeTruthy();
+});
+
+// WHAT WAITS IS READ AGAIN UNTIL NOTHING DOES: no push says a node applied it, so
+// an open page would warn of it until its reader came back. A record that never
+// reads is no reason to: nothing will apply it.
+//
+// Mutations, each red: never poll; poll where nothing waits, or for ever once
+// something did; poll for what cannot be read.
+test("the panel reads again every minute while memory waits, and stops after", () => {
+  const panel = () => (
+    <Router>
+      <HarnessMemory seat={seat} now={0} />
+    </Router>
+  );
+  answer.waiting = { runs: 0, since: null, unread: 2 };
+  const { rerender } = render(panel());
+  expect(answer.pollMs).toBeUndefined();
+  answer.waiting = { runs: 1, since: new Date(0).toISOString(), unread: 0 };
+  rerender(panel());
+  expect(answer.pollMs).toBe(60_000);
+  answer.waiting = { runs: 0, since: null, unread: 0 };
+  rerender(panel());
+  expect(answer.pollMs).toBeUndefined();
 });

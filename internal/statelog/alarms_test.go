@@ -322,7 +322,7 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.KindHarnessMemoryHeldUp,
 			statelog.Reading{HarnessMemoryWaits: 27, HarnessMemoryBytes: 2 << 20, HarnessMemoryMaxBytes: 64 << 20,
 				HarnessMemoryOldest: 3 * time.Hour, HarnessMemorySeat: "swe", HarnessMemorySeatUsed: 27.0 / 32},
-			"27 run(s)' harness memory waits to be applied, the oldest for 3h",
+			"27 job(s)' harness memory waits to be applied, the oldest for 3h",
 		},
 		"harness memory that waits and does not read": {
 			statelog.KindHarnessMemoryHeldUp,

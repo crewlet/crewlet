@@ -93,6 +93,10 @@ type MemoryOutcome struct {
 	// beside it so a take that waited settles its own.
 	OpID string
 
+	// Waits is that LeftOut is said of a take still to be applied: where the row
+	// is taken it comes late, whatever it names ([PendingStore.RecordMemoryTake]).
+	Waits bool
+
 	// Web is that the job read the web ([MemoryTake.Web]), kept for the turn's
 	// later jobs: the seat's set holds nothing of a job that changed no file.
 	Web bool
@@ -156,15 +160,16 @@ type MemoryWrites interface {
 	// take and of nothing it holds ([MemoryCapture]).
 	OpID(c MemoryCapture) string
 
-	// ApplyMemory answers what c's apply left out, and what the job is taken as:
-	// c's State where its apply is on the log, by this call or an earlier one of
-	// the same operation; where c waits for a node, its files named
-	// [executorkeep.LeftPending]; and where every change was a store left out, so
-	// nothing goes on it. [executorkeep.TakeFinal] where c is none and the job's
-	// final take is on the log, which nothing of c then replaces. "" where c is
-	// applied nowhere and does not wait, each file named
+	// ApplyMemory answers what c's apply left out, what the job is taken as, and
+	// whether c waits. It is taken as c's State where its apply is on the log, by
+	// this call or an earlier one of the same operation; where c waits for a node,
+	// its files named [executorkeep.LeftPending]; and where every change was a
+	// store left out, so nothing goes on it. [executorkeep.TakeFinal] where c is
+	// none and the job's final take is on the log, which nothing of c then
+	// replaces. "" where c is applied nowhere and does not wait, each file named
 	// [executorkeep.LeftUnapplied].
-	ApplyMemory(ctx context.Context, c MemoryCapture) (left executorkeep.LeftOuts, as executorkeep.TakeState)
+	ApplyMemory(ctx context.Context, c MemoryCapture) (left executorkeep.LeftOuts, as executorkeep.TakeState,
+		waits bool)
 }
 
 // memoryDue is a take of a run's harness memory that is due, with what the
@@ -337,7 +342,7 @@ func (c *Coordinator) takeMemory(ctx context.Context, due *memoryDue, box Sandbo
 		untaken := due.capture(take, executorkeep.TakeUntaken)
 		_, wrote := c.recordMemoryTake(ctx, due, MemoryOutcome{LeftOut: take.LeftOut, OpID: c.memory.OpID(untaken)})
 		if wrote && taking.Err() == nil {
-			left, as := c.memory.ApplyMemory(taking, untaken)
+			left, as, _ := c.memory.ApplyMemory(taking, untaken)
 			if as == executorkeep.TakeFinal {
 				c.recordMemoryTake(ctx, due, MemoryOutcome{LeftOut: left, Taken: true, OpID: c.appliedAs(untaken, as)})
 			}
@@ -353,9 +358,9 @@ func (c *Coordinator) takeMemory(ctx context.Context, due *memoryDue, box Sandbo
 		}
 	default:
 		taken := due.capture(take, state)
-		left, as := c.memory.ApplyMemory(taking, taken)
+		left, as, waits := c.memory.ApplyMemory(taking, taken)
 		c.recordMemoryTake(ctx, due, MemoryOutcome{LeftOut: left, Taken: as == executorkeep.TakeFinal, Web: take.Web,
-			OpID: c.appliedAs(taken, as)})
+			Waits: waits, OpID: c.appliedAs(taken, as)})
 	}
 }
 

@@ -31,6 +31,7 @@ type memoryApplies struct {
 	mu        sync.Mutex
 	got       []MemoryCapture
 	left      func(MemoryCapture) executorkeep.LeftOuts
+	waits     bool // what left answers is of a take that waits
 	unapplied bool
 	landed    *executorkeep.LeftOuts
 	unminted  error // fails every MintedAt
@@ -54,24 +55,24 @@ func (m *memoryApplies) OpID(c MemoryCapture) string {
 }
 
 func (m *memoryApplies) ApplyMemory(_ context.Context, c MemoryCapture) (executorkeep.LeftOuts,
-	executorkeep.TakeState) {
+	executorkeep.TakeState, bool) {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.got = append(m.got, c)
 	switch {
 	case m.landed != nil && c.State != executorkeep.TakeFinal:
-		return *m.landed, executorkeep.TakeFinal
+		return *m.landed, executorkeep.TakeFinal, false
 	case m.unapplied:
 		left := c.LeftOut
 		for _, f := range c.Changes {
 			left.Add(f.Path, executorkeep.LeftUnapplied)
 		}
-		return left, ""
+		return left, "", false
 	case m.left == nil:
-		return c.LeftOut, c.State
+		return c.LeftOut, c.State, false
 	}
-	return m.left(c), c.State
+	return m.left(c), c.State, m.waits
 }
 
 // takeOf has c make one read's take of run's memory that finds take in the
@@ -586,7 +587,7 @@ type memoryApplied struct {
 }
 
 func (m memoryApplied) ApplyMemory(ctx context.Context, c MemoryCapture) (executorkeep.LeftOuts,
-	executorkeep.TakeState) {
+	executorkeep.TakeState, bool) {
 
 	m.before(c)
 	return m.MemoryWrites.ApplyMemory(ctx, c)
@@ -1009,10 +1010,12 @@ func TestAWaitingTakeSettlesItsOwnWordAlone(t *testing.T) {
 
 // A WORD THAT WAITS NEVER TAKES A TAKEN ROW BACK: one read of a box is told its
 // take waits, another lands the same take and its entry is settled, and the
-// first's word, written last, would say for good that something waits.
+// first's word, written last, would say for good that something waits. A take of
+// state files alone waits too, and names none of them pending.
 //
-// Mutations, each red: let the row take a waiting word over a taken one; refuse
-// it on a row nothing took yet; refuse every word over a taken one.
+// Mutations, each red: let the row take a waiting word over a taken one; tell
+// waiting by the files named pending; refuse it on a row nothing took yet; refuse
+// every word over a taken one.
 func TestAWaitingWordNeverTakesATakenRowBack(t *testing.T) {
 	t.Parallel()
 	word := func(why executorkeep.LeftOutReason) executorkeep.LeftOuts {
@@ -1023,17 +1026,19 @@ func TestAWaitingWordNeverTakesATakenRowBack(t *testing.T) {
 	for _, step := range []struct {
 		name  string
 		came  executorkeep.LeftOuts
+		waits bool
 		wrote bool
 		want  []executorkeep.LeftOut
 	}{
-		{"a waiting word on a row nothing took", word(executorkeep.LeftPending), true, word(executorkeep.LeftPending).Files},
-		{"the word of the take that landed", word(executorkeep.LeftDelivered), true, word(executorkeep.LeftDelivered).Files},
-		{"a waiting word over that one", word(executorkeep.LeftPending), false, word(executorkeep.LeftDelivered).Files},
-		{"a landed take that left nothing out", executorkeep.LeftOuts{}, true, nil},
-		{"a waiting word over nothing left out", word(executorkeep.LeftPending), false, nil},
+		{"a waiting word on a row nothing took", word(executorkeep.LeftPending), true, true, word(executorkeep.LeftPending).Files},
+		{"the word of the take that landed", word(executorkeep.LeftDelivered), false, true, word(executorkeep.LeftDelivered).Files},
+		{"a waiting word over that one", word(executorkeep.LeftPending), true, false, word(executorkeep.LeftDelivered).Files},
+		{"a landed take that left nothing out", executorkeep.LeftOuts{}, false, true, nil},
+		{"a waiting word over nothing left out", word(executorkeep.LeftPending), true, false, nil},
+		{"one of state files alone", word(executorkeep.LeftStateFile), true, false, nil},
 	} {
 		_, wrote, err := store.RecordMemoryTake(t.Context(), "t1", run.LaunchID,
-			MemoryOutcome{LeftOut: step.came, Taken: true, OpID: "op-1"})
+			MemoryOutcome{LeftOut: step.came, Taken: true, Waits: step.waits, OpID: "op-1"})
 		if err != nil || wrote != step.wrote {
 			t.Errorf("%s came to %v, %v, want %v", step.name, wrote, err, step.wrote)
 		}
@@ -1046,6 +1051,37 @@ func TestAWaitingWordNeverTakesATakenRowBack(t *testing.T) {
 				row.Launch.MemoryTaken, step.want)
 		}
 	}
+}
+
+// A TAKE THAT WAITS SAYS SO TO THE ROW, whatever its files are named: one of state
+// files alone, told late that it waits, leaves the word of the read that landed the
+// same take.
+//
+// Mutation: hand the row the take without saying that it waits.
+func TestAWaitingTakeOfStateFilesAloneComesLate(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, writes, box := memoryRig(t)
+		rig.handOver(t, "t1", HandedSecrets{Values: []string{handedToken}})
+		run := rig.get("t1")
+		writes.waits, writes.left = true, func(MemoryCapture) executorkeep.LeftOuts {
+			return executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "a.json", Why: executorkeep.LeftStateFile}}}
+		}
+		box.during = func() {
+			if _, wrote, err := rig.pending.RecordMemoryTake(t.Context(), "t1", run.LaunchID,
+				MemoryOutcome{Taken: true, OpID: "op-1"}); !wrote || err != nil {
+				t.Errorf("the other read's word on the row came to %v, %v, want it written", wrote, err)
+			}
+		}
+		if _, _, err := rig.coordinator.readBox(t.Context(), run, BoxReadCollect); err != nil {
+			t.Fatalf("readBox: %v", err)
+		}
+		rig.awaitKeeps()
+		if row := rig.get("t1"); len(writes.applied()) != 1 || row.MemoryLeftOut != nil || !row.Launch.MemoryTaken {
+			t.Errorf("after %d applies the run names %v left out, taken %v, want one, nothing and taken",
+				len(writes.applied()), leftOnRow(row), row.Launch.MemoryTaken)
+		}
+	})
 }
 
 // A READ THAT TOOK NOTHING LOSES TO ONE THAT DID, whichever's write lands last:

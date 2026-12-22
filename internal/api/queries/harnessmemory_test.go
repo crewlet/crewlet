@@ -478,7 +478,7 @@ func (w waits) ListHarnessPending(_ context.Context, handle string) (coord.Harne
 func waitsOf(unread int, turns ...string) waits {
 	w := waits{of: "ana"}
 	for i, turn := range turns {
-		w.listing.Heads = append(w.listing.Heads, coord.HarnessPendingHead{Turn: turn,
+		w.listing.Heads = append(w.listing.Heads, coord.HarnessPendingHead{Turn: turn, Changes: 1,
 			ID: coord.HarnessPendingID{Handle: "ana", Harness: "claude-code",
 				TakenAt: time.Date(2031, 4, 7, 9+i, 0, 0, 0, time.UTC)}})
 	}
@@ -486,22 +486,31 @@ func waitsOf(unread int, turns ...string) waits {
 	return w
 }
 
+// changing sets how many files the nth of what waits changes.
+func (w waits) changing(n, files int) waits {
+	w.listing.Heads[n].Changes = files
+	return w
+}
+
 // MEMORY THAT WAITS IS SAID ON THE SEAT'S PAGE, by its runs and its oldest's
-// instant, a turn's two jobs being one run, and the records that do not read
-// apart. A store that does not say is not known, never none, and costs the page
+// instant, a turn's two jobs being one run, one of no change none, and the records
+// that do not read apart. A store that does not say is not known, never none, and costs the page
 // nothing else.
 //
-// Mutations, each red: count records; say the newest's instant; drop the unread;
+// Mutations, each red: count records, or one that changes nothing; say the newest's instant; drop the unread;
 // answer none, or fail the page, where the store does not say; ask for every seat.
 func TestMemoryThatWaitsIsSaidOnItsSeatsPage(t *testing.T) {
 	t.Parallel()
 	oldest := time.Date(2031, 4, 7, 9, 0, 0, 0, time.UTC)
+	second := oldest.Add(time.Hour)
 	silent := waits{of: "ana", err: errors.New("no answer")}
 	for name, c := range map[string]struct {
 		store queries.HarnessWaiting
 		want  *queries.HarnessMemoryWaiting
 	}{
-		"two runs, one of two jobs":   {waitsOf(2, "t1", "t1", "t2"), &queries.HarnessMemoryWaiting{Runs: 2, Since: &oldest, Unread: 2}},
+		"two runs, one of two jobs": {waitsOf(2, "t1", "t1", "t2"), &queries.HarnessMemoryWaiting{Runs: 2, Since: &oldest, Unread: 2}},
+		"one of no change, the oldest": {waitsOf(0, "t0", "t1").changing(0, 0),
+			&queries.HarnessMemoryWaiting{Runs: 1, Since: &second}},
 		"nothing waits":               {waitsOf(0), &queries.HarnessMemoryWaiting{}},
 		"the store does not answer":   {silent, nil},
 		"no store was given the page": {nil, nil},

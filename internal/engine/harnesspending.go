@@ -501,7 +501,7 @@ func (p harnessPending) rewrite(ctx context.Context, entry *coord.HarnessPending
 	if err != nil {
 		return err
 	}
-	copied.Version = entry.Version
+	copied.Version, copied.FiledAt = entry.Version, entry.FiledAt
 	head, held, err := p.store.UpdateHarnessPending(ctx, copied)
 	switch {
 	case err != nil:

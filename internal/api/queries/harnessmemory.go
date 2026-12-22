@@ -134,7 +134,7 @@ type HarnessMemorySet struct {
 
 // HarnessMemoryLeftOut is one file a set's takes left out, by why
 // (executorkeep.LeftOutReason, a newer build's said as it came), with the last
-// such take's size of it, its turn and when the log APPLIED it, which may be
+// such take's size of it, its turn and when the log RECORDED it, which may be
 // long after the run. With no path it is the files no take could name, as many
 // as the last such take counted.
 type HarnessMemoryLeftOut struct {
@@ -567,7 +567,8 @@ func leftOutLines(takes []executordomain.HarnessLeftOut) []HarnessMemoryLeftOut 
 }
 
 // harnessWaiting is what waits of handle's harness memory, nil where the store
-// did not say. RUNS, NOT RECORDS: a turn's jobs file one each.
+// did not say. RUNS, NOT RECORDS: a turn's jobs file one each, and a capture of no
+// change, which waits to clear its run's row alone, is no memory of anybody's.
 func (s Sources) harnessWaiting(ctx context.Context, handle string) *HarnessMemoryWaiting {
 	if s.HarnessWaiting == nil {
 		return nil
@@ -584,6 +585,9 @@ func (s Sources) harnessWaiting(ctx context.Context, handle string) *HarnessMemo
 	out := &HarnessMemoryWaiting{Unread: len(listing.Unread)}
 	turns := map[string]bool{}
 	for _, h := range listing.Heads {
+		if h.Changes == 0 {
+			continue
+		}
 		turns[h.Turn] = true
 		if out.Since == nil || h.ID.TakenAt.Before(*out.Since) {
 			since := h.ID.TakenAt.UTC()

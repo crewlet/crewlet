@@ -1825,7 +1825,7 @@ var table = []rule{
 				return fmt.Sprintf("%d record(s) of harness memory waiting to be applied cannot be read, the "+
 					"first of seat %s", r.HarnessMemoryUnread, r.HarnessMemoryUnreadSeat), true
 			}
-			return fmt.Sprintf("%d run(s)' harness memory waits to be applied, the oldest for %s: %s of the "+
+			return fmt.Sprintf("%d job(s)' harness memory waits to be applied, the oldest for %s: %s of the "+
 					"company's %s, and seat %s uses %.0f%% of its own bound",
 					r.HarnessMemoryWaits, spoken(r.HarnessMemoryOldest), bytesHuman(r.HarnessMemoryBytes),
 					bytesHuman(r.HarnessMemoryMaxBytes), r.HarnessMemorySeat, 100*r.HarnessMemorySeatUsed),
