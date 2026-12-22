@@ -218,12 +218,13 @@ func skillDirGone() string {
 }
 
 // skillJudge is the shell a skill's hold runs under its lock where live holders
-// may remain ([holdTerms]), none past its lease ([heldLeaseReap]). An entry of
-// this box's own is an earlier run's, its records lost, and goes. Where another
-// remains, the launch joins only a text that is its own: every entry's, and the
-// file's too unless that was never written (absent, or the home's own as held:
-// a run killed between its entry and its text, [heldWrite]).
-var skillJudge = `hjo= hjx=; for f in "$k.d"/*; do [ -f "$f" ] && [ ! -L "$f" ] || continue; eh= ep= eb= ew=; ` +
+// may remain ([holdTerms]). A dead run's entry, left until the person's own is
+// back ("$r", [heldDeadGone]), judges nothing. An entry of this box's own is an
+// earlier run's, its records lost, and goes. Where another remains, the launch
+// joins only a text that is its own: every entry's, and the file's too unless
+// that was never written (absent, or the home's own as held: a run killed
+// between its entry and its text, [heldWrite]).
+var skillJudge = `hjo= hjx=; for f in "$k.d"/*; do [ "$f" != "$r" ] && [ -f "$f" ] && [ ! -L "$f" ] || continue; eh= ep= eb= ew=; ` +
 	`{ IFS= read -r eh; IFS= read -r ep; IFS= read -r eb; IFS= read -r ew; } < "$f" || :; ` +
 	`if [ "$ep" = "$h" ] && [ "$eb" = BOXID ]; then rm -f "$f"; continue; fi; hjo=1; [ "$ew" = "$skw" ] || hjx=1; done; ` +
 	`[ -z "$hjo" ] || [ ! -e "$t" ] || hsame "$t" "$sks/$skn" || hsame "$t" "$k" || hjx=1; ` +

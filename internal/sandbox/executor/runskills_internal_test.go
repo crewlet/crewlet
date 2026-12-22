@@ -347,26 +347,37 @@ func TestASkillsPutBackSaysOnlyAnEditSomebodyMade(t *testing.T) {
 }
 
 // A HOLD DROPS A RUN WHOSE LEASE LAPSED SINCE THE LAUNCH'S LOOK, its box and records
-// still kept: the launch is not refused for its text, holds the person's own and
-// gives it back.
+// still kept: the launch is refused neither for its text nor for an edit made since,
+// holds the person's own and gives it back.
 //
-// Mutation: take a kept box's records for a live run's at the hold.
+// Mutations, each red: take a kept box's records for a live run's at the hold;
+// judge the launch by the dead run's entry too.
 func TestASkillsHoldDropsARunThatLapsedSinceTheLook(t *testing.T) {
 	t.Parallel()
-	const name, own = "crewlet:deploy", "a person's own\n"
-	shared, boxes, paths := skillBoxes(t)
-	file := filepath.Join(shared, name, "SKILL.md")
-	putAt(t, file, own)
-	writeMuseSkill(t, boxes[0], paths[0], name, "deploy\n")
-	lapse(t, file+heldShared+".d/*")
-	if refused := holdSkill(t, boxes[1], paths[1], name, "release\n"); refused != "" || readAt(file) != "release\n" {
-		t.Errorf("the launch was refused %q, the skill reading %q, want its own text written", refused, readAt(file))
-	}
-	if err := execOK(t.Context(), boxes[1], releaseRunSkills(paths[1].MuseSkills(), paths[1].MuseSkillHeld, paths[1]), "ending"); err != nil {
-		t.Fatal(err)
-	}
-	if got := readAt(file); got != own {
-		t.Errorf("past the run the skill reads %q, want the person's own", got)
+	const name, own, text = "crewlet:deploy", "a person's own\n", "release\n"
+	for title, tc := range map[string]struct{ dead, now string }{
+		"another text":           {dead: "deploy\n", now: "deploy\n"},
+		"its text, edited since": {dead: text, now: "since\n"},
+		"its text, as it was":    {dead: text, now: text},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+			shared, boxes, paths := skillBoxes(t)
+			file := filepath.Join(shared, name, "SKILL.md")
+			putAt(t, file, own)
+			writeMuseSkill(t, boxes[0], paths[0], name, tc.dead)
+			putAt(t, file, tc.now)
+			lapse(t, file+heldShared+".d/*")
+			if refused := holdSkill(t, boxes[1], paths[1], name, text); refused != "" || readAt(file) != text {
+				t.Errorf("the launch was refused %q, the skill reading %q, want its own text written", refused, readAt(file))
+			}
+			if err := execOK(t.Context(), boxes[1], releaseRunSkills(paths[1].MuseSkills(), paths[1].MuseSkillHeld, paths[1]), "ending"); err != nil {
+				t.Fatal(err)
+			}
+			if got := readAt(file); got != own {
+				t.Errorf("past the run the skill reads %q, want the person's own", got)
+			}
+		})
 	}
 }
 
