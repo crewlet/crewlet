@@ -484,10 +484,9 @@ func TestAFirstTakeTellsTheRunsFilesByStatusChangeUnderEveryStat(t *testing.T) {
 	}
 	t.Run("no stat", func(t *testing.T) {
 		t.Parallel()
-		bin := statlessPath(t)
 		dir := t.TempDir()
 		put(t, dir, "record", "{}")
-		if got := run(t, bin, firstTakeCommand(filepath.Join(dir, "record"), dir)); got != firstTakeUntimed {
+		if got := run(t, os.Getenv("PATH"), withoutStat+firstTakeCommand(filepath.Join(dir, "record"), dir)); got != firstTakeUntimed {
 			t.Errorf("a box with no stat answered %q, want %q", got, firstTakeUntimed)
 		}
 	})
@@ -565,9 +564,9 @@ func TestAFirstTakeReadsAnyNumberOfTheRunsFiles(t *testing.T) {
 // stat will not time as no record.
 func TestAFirstTakeInABoxWithNoStatNamesItsScope(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct{ name, stat string }{
-		{"no stat", ""},
-		{"a stat with no -c", "echo 'stat: unknown option -- c' >&2; exit 1"},
+	for _, c := range []struct{ name, prelude string }{
+		{"no stat", withoutStat},
+		{"a stat with no -c", "stat() { echo 'stat: unknown option -- c' >&2; return 1; }\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -576,14 +575,7 @@ func TestAFirstTakeInABoxWithNoStatNamesItsScope(t *testing.T) {
 			launchClaudeMemory(t, r, box, memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a\n"}))
 			saidAt(t, box, home+"/moved/")
 			put(t, home, "moved/n.md", "new\n")
-			bin := statlessPath(t)
-			sh := prereqtest.OnPath(t, "sh", "every box runs it", "install sh")
-			if c.stat != "" {
-				if err := os.WriteFile(filepath.Join(bin, "stat"), []byte("#!"+sh+"\n"+c.stat+"\n"), 0o700); err != nil {
-					t.Fatal(err)
-				}
-			}
-			take, err := r.TakeMemory(t.Context(), noStat{Sandbox: box, path: bin}, nil)
+			take, err := r.TakeMemory(t.Context(), noStat{Sandbox: box, prelude: c.prelude}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -595,27 +587,21 @@ func TestAFirstTakeInABoxWithNoStatNamesItsScope(t *testing.T) {
 	}
 }
 
-// statlessPath is a PATH holding a shell and find, and no stat.
-func statlessPath(t *testing.T) string {
-	t.Helper()
-	bin := t.TempDir()
-	for _, p := range []string{"sh", "find"} {
-		if err := os.Symlink(prereqtest.OnPath(t, p, "every box runs it", "install "+p), filepath.Join(bin, p)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return bin
-}
+// withoutStat is a prelude under which a [statusCommand] finds no stat: a
+// FUNCTION, which a shell runs ahead of its applets, since a busybox that
+// prefers its own finds its stat whatever PATH holds. That lookup is the
+// command's only use of `command`; any other fails the test.
+const withoutStat = `command() { [ "$*" = '-v stat' ] || echo "unexpected: command $*"; return 1; }` + "\n"
 
-// noStat is a box whose first-take command runs with only path on its PATH.
+// noStat is a box whose first-take command runs behind prelude.
 type noStat struct {
 	sandbox.Sandbox
-	path string
+	prelude string
 }
 
 func (b noStat) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
 	if strings.HasPrefix(cmd, "command -v stat") {
-		cmd = "PATH=" + b.path + "; " + cmd
+		cmd = b.prelude + cmd
 	}
 	return b.Sandbox.Exec(ctx, cmd, opts)
 }

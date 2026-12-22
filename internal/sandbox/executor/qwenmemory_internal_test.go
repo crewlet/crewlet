@@ -754,16 +754,15 @@ func qwenWorkspaceKeys(t *testing.T, paths Paths) (realpath, sanitized, hashed s
 
 // ANOTHER DIRECTORY IS THE RUN'S ONLY WHERE ITS QWEN MAY HAVE KEYED OTHERWISE
 // THAN THE LAUNCH, which wrote nothing at the launch's place: the launch's
-// release unread or past those read, or another at the take. Under one release
-// whose rule was read it is a Qwen started elsewhere in the box, as it is where
-// the take reads no release, which shows no update, and where the update's own
-// rule names another. It is then named `other_key` and never kept for the next
-// launch, which an update since the take does not change; and a launch on a
-// release whose rule was read places by it, whatever a run once showed.
+// release unread or past those read, or another at the take, whose own rule, if
+// read, names it. Else it is a Qwen started elsewhere, named `other_key`, never
+// kept for the next launch. A launch on a release read places by its rule. The
+// dream's state goes as the notes do: what the seat held stands.
 //
 // Mutations, each red: drop the release comparison; adopt where the take reads
 // none; adopt any name after an update to a release read; adopt at a launch;
-// let what a run showed outrank a measured rule; record no release.
+// let what a run showed outrank a measured rule; record no release; take the
+// run's version of a held file.
 func TestAQwenRunsOtherDirectoryIsItsOwnOnlyWhereItsKeyMayHaveChanged(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -771,7 +770,8 @@ func TestAQwenRunsOtherDirectoryIsItsOwnOnlyWhereItsKeyMayHaveChanged(t *testing
 	r, paths := NewQwenCode(), PathsFor(box)
 	token := qwenProjects + "/" + memoryKeyToken
 	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
-		{Path: token + "/memory/deploys.md", Content: "Fridays\n"}}}}
+		{Path: token + "/memory/deploys.md", Content: "Fridays\n"},
+		{Path: token + "/meta.json", Content: "{\n  \"lastDreamAt\": \"2026-12-20T09:00:00.000Z\"\n}\n"}}}}
 	const elsewhere, unread = "-elsewhere", "qwen code"
 	hashed := "" // the workspace's, had once a launch made it
 	launch := func(printed string) memoryLaunch {
@@ -814,6 +814,9 @@ func TestAQwenRunsOtherDirectoryIsItsOwnOnlyWhereItsKeyMayHaveChanged(t *testing
 			dir = hashed
 		}
 		put(t, paths.Home, qwenProjects+"/"+dir+"/memory/first.md", "first\n")
+		put(t, paths.Home, qwenProjects+"/"+dir+"/meta.json", "{\n  \"lastDreamAt\": \"2026-12-21T09:00:00.000Z\",\n"+
+			"  \"lastExtractionAt\": \"2026-12-21T09:00:00.000Z\"\n}\n")
+		put(t, paths.Home, qwenProjects+"/"+dir+"/dream-baseline.json", "{}")
 		take, err := r.TakeMemory(ctx, box, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -821,7 +824,11 @@ func TestAQwenRunsOtherDirectoryIsItsOwnOnlyWhereItsKeyMayHaveChanged(t *testing
 		changed, left := []string{}, map[string]executorkeep.LeftOutReason{qwenProjects + "/" + dir: executorkeep.LeftOtherKey}
 		kept := ""
 		if tc.adopted {
-			changed, left = []string{token + "/memory/first.md"}, map[string]executorkeep.LeftOutReason{}
+			changed = []string{token + "/dream-baseline.json", token + "/memory/first.md", token + "/meta.json"}
+			left = map[string]executorkeep.LeftOutReason{}
+			if rec.Places[qwenProjects] != "" { // else the launch restored nothing the run could change
+				left[token+"/meta.json"] = executorkeep.LeftHeldBySeat
+			}
 			kept = filepath.Join(paths.Home, qwenProjects, dir)
 		}
 		if got := takenPaths(take); !slices.Equal(got, changed) || !maps.Equal(leftByPath(take), left) {
@@ -865,7 +872,7 @@ func TestAQwenRunThatWroteAtTheLaunchsPlaceKeepsItsNotesThere(t *testing.T) {
 	token := qwenProjects + "/" + memoryKeyToken
 	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
 		{Path: token + note, Content: "Fridays\n"}}}}
-	stateless := noStat{Sandbox: box, path: statlessPath(t)}
+	stateless := noStat{Sandbox: box, prelude: withoutStat}
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
