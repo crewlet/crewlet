@@ -11,7 +11,6 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/checkrun"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // queueReads is a data node's code domain, counting the reads of the queue a
@@ -165,7 +164,6 @@ func TestTheClaimWalksReadIsTheQueueOldestFirst(t *testing.T) {
 	}
 	held := f.queue(oidOf("4"), def("lint", time.Minute))
 	f.claim(held, "git-a", gitlet.PlacementContainer, "", time.Now().UTC())
-	fresh := statelog.Freshness{Level: statelog.ReadLinearizable}
 	var (
 		got    []gitlet.CheckKey
 		cursor string
@@ -174,8 +172,8 @@ func TestTheClaimWalksReadIsTheQueueOldestFirst(t *testing.T) {
 		if page > len(want) {
 			t.Fatalf("a page of one attempt each read %d pages of a queue of %d: %v", page, len(want), got)
 		}
-		a, err := f.d.Served().Read(t.Context(), gitlet.ReadQuery{Kind: gitlet.ReadChecksQueued, Cursor: cursor,
-			Limit: 1, Fresh: fresh})
+		a, err := estate{f.d}.Read(t.Context(), gitlet.ReadQuery{Kind: gitlet.ReadChecksQueued, Cursor: cursor,
+			Limit: 1, Fresh: gitlettest.Linearizable})
 		if err != nil {
 			t.Fatalf("read the queue after %q: %v", cursor, err)
 		}
@@ -189,7 +187,7 @@ func TestTheClaimWalksReadIsTheQueueOldestFirst(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("the queue read as %v, want the three waiting in the order they were queued, %v", got, want)
 	}
-	_, err := f.d.Served().Read(t.Context(), gitlet.ReadQuery{Kind: gitlet.ReadChecksQueued, Fresh: fresh,
+	_, err := estate{f.d}.Read(t.Context(), gitlet.ReadQuery{Kind: gitlet.ReadChecksQueued, Fresh: gitlettest.Linearizable,
 		Asker: gitlet.Principal{Kind: gitlet.PrincipalOperator, OperatorID: "op-pat", Seat: gitlettest.FixturePat}})
 	if !errors.Is(err, gitlet.ErrInvalid) {
 		t.Errorf("a queue read a principal asks = %v, want ErrInvalid", err)
