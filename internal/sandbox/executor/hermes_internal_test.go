@@ -42,8 +42,8 @@ func hermesStream(t *testing.T, stream, requests string, extra ...string) []byte
 }
 
 // A HERMES RUN IS REFUSED BY ITS RELEASE BEFORE ANYTHING IS WRITTEN INTO THE
-// HERMES HOME: the release gate comes before the plugin, the skills and the
-// plugin's enabling, so a box on a release the runner does not drive keeps its
+// HERMES HOME: the release gate comes before the plugin and the skills, so
+// a box on a release the runner does not drive keeps its
 // home as it was. And WriteConfig itself writes only under the work directory.
 //
 // Mutation: install before the refusal, or have WriteConfig write the plugin
@@ -64,7 +64,7 @@ func TestAHermesRunIsRefusedBeforeItWritesTheHermesHome(t *testing.T) {
 	}
 	script := hermesScript(req, Session{ID: "s"}, p, hermesRunTimes())
 	refusal := strings.Index(script, "the hermes runner drives")
-	for _, step := range []string{"cp -R", "hermes plugins enable", "hermes chat"} {
+	for _, step := range []string{"cp -R", "hermes chat"} {
 		if at := strings.Index(script, step); at < 0 || at < refusal {
 			t.Errorf("%q comes before the release refusal (at %d, refusal at %d)", step, at, refusal)
 		}
@@ -1022,11 +1022,7 @@ func hermesGateWith(t *testing.T, home, release, config string, req sandbox.RunR
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	bin := hermesLauncherStandIn(t)
 	paths := Paths{Home: home}
-	for _, dir := range []string{paths.WorkDir(), paths.HermesHome()} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
+	HermesHomeInBox(t, paths)
 	if err := os.WriteFile(paths.HermesCarry(), hermesCarryScript, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1510,11 +1506,7 @@ func TestAHermesSessionCutOffInItsFirstLaunchStillContinues(t *testing.T) {
 	home := t.TempDir()
 	paths := Paths{Home: home}
 	bin := hermesLauncherStandIn(t)
-	for _, dir := range []string{paths.WorkDir(), paths.HermesHome()} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
+	HermesHomeInBox(t, paths)
 	for path, body := range map[string][]byte{paths.HermesCarry(): hermesCarryScript, paths.HermesOverlayStaged(): []byte("{}")} {
 		if err := os.WriteFile(path, body, 0o600); err != nil {
 			t.Fatal(err)

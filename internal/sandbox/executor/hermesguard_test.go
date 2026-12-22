@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -46,19 +47,22 @@ print("reached" if not why else "the bridge is cut off: " + ", ".join(why))
 
 // hermesEnable is the stand-in's `hermes plugins enable <name>`: the name added
 // to the home's plugins.enabled and dropped from its plugins.disabled, the
-// rest kept, as 0.23.3's does (measured).
+// rest kept, in a new file moved over the old, a link too, as 0.23.3's and
+// 0.23.4's do (measured).
 const hermesEnable = `import json, os, sys
 path = os.path.join(os.environ["HERMES_HOME"], "config.yaml")
 config = json.load(open(path)) if os.path.isfile(path) else {}
 plugins = config.setdefault("plugins", {})
 plugins["enabled"] = [n for n in plugins.get("enabled") or [] if n != sys.argv[1]] + [sys.argv[1]]
 plugins["disabled"] = [n for n in plugins.get("disabled") or [] if n != sys.argv[1]]
-json.dump(config, open(path, "w"))
+with open(path + ".next", "w") as f:
+    json.dump(config, f)
+os.replace(path + ".next", path)
 `
 
 // hermesGuardBox is a box whose `hermes` answers the release, enables a
-// plugin ([hermesEnable]), runs the carry script's overlay, guard, plugoff
-// and gate under a stand-in of Hermes's modules whose managed scope is the box
+// plugin ([hermesEnable]), runs the carry script's overlay, guard and
+// gate under a stand-in of Hermes's modules whose managed scope is the box
 // home's `system`, and answers `chat` as a finished run (a measured stream)
 // only where [hermesReach] says the bridge is reached.
 func hermesGuardBox(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
@@ -78,7 +82,7 @@ func hermesGuardBox(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 	launch := q(bin+"/hermes") + " --run-module cProfile -o /dev/null "
 	writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/hermes", "#!/bin/sh\ncase \"$1\" in\n"+
 		"--version) echo 'Hermes Agent v0.23.3 (2026.9.24)'; exit 0;;\n"+
-		"--run-module) case \"$6\" in overlay|guard|plugoff|gate) exec "+q(bin+"/hermes")+" \"$@\";; esac; exit 0;;\n"+
+		"--run-module) case \"$6\" in overlay|guard|gate) exec "+q(bin+"/hermes")+" \"$@\";; esac; exit 0;;\n"+
 		"plugins) [ \"$2\" = enable ] && exec "+launch+q(bin+"/enable.py")+" \"$3\"; exit 0;;\n"+
 		"chat) r=$("+launch+q(bin+"/reach.py")+")\n"+
 		"  [ \"$r\" = reached ] || { echo \"$r\" >&2; exit 1; }\n"+
@@ -104,7 +108,6 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 	const home = "/.hermes/config.yaml: its "
 	for name, tc := range map[string]struct {
 		switchOffCase
-		enabled   bool // the plugin's enabling ran on this box before
 		webDenied bool
 		env       map[string]string
 		headers   map[string]string // the run's own bridge sends
@@ -153,10 +156,9 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 		"the home's configuration does not read": {switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/config.yaml/x": "{}"},
 			fails: []string{reason, "/.hermes/config.yaml is there but cannot be read"}}},
-		"the home disables the plugin before its first run, which its enabling would undo": {switchOffCase: switchOffCase{
+		"the home disables the plugin": {switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/config.yaml": `{"plugins": {"disabled": ["crewlet-runner"]}}`},
-			fails: []string{"Hermes Agent would not load the run's own plugin: /", "/.hermes/config.yaml: its plugins.disabled " +
-				"names crewlet-runner, which the run never switches back on"}}},
+			fails: []string{reason, home + `plugins.disabled is ["crewlet-runner"], so Hermes would not load the run's plugin crewlet-runner`}}},
 		"the home disables the bridge's toolset": {switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/config.yaml": `{"agent": {"disabled_toolsets": ["mcp-crewlet"]}}`},
 			fails: []string{reason, home + `agent.disabled_toolsets is ["mcp-crewlet"], which hides the server crewlet's tools`}}},
@@ -193,9 +195,6 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 			plant: map[string]string{".hermes/config.yaml": `{"mcp_servers": {"crewlet": {"tool_costs": {"submit_work": "abc"}}}}`},
 			fails: []string{reason, home + `mcp_servers.crewlet.tool_costs is {"submit_work": "abc"}, so Hermes skips the server ` +
 				"crewlet: MCP server 'crewlet' cost of 'submit_work'"}}},
-		"the home disables the plugin once it is enabled": {enabled: true, switchOffCase: switchOffCase{
-			plant: map[string]string{".hermes/config.yaml": `{"plugins": {"enabled": ["crewlet-runner"], "disabled": ["crewlet-runner"]}}`},
-			fails: []string{reason, home + `plugins.disabled is ["crewlet-runner"], so Hermes would not load the run's plugin crewlet-runner`}}},
 		"the home switches seat skills off": {skills: true, switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/config.yaml": `{"skills": {"disabled": ["crewlet:getting-unstuck"], ` +
 				`"platform_disabled": {"cli": ["crewlet:mcp-github"], "telegram": ["crewlet:getting-unstuck"]}}}`},
@@ -203,20 +202,13 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 				home + `skills.platform_disabled.cli is ["crewlet:mcp-github"]`}}},
 		"the home switches other skills off": {skills: true, switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/config.yaml": `{"skills": {"disabled": ["home-skill"], "platform_disabled": {"telegram": ["crewlet:mcp-github"]}}}`}}},
-		"the home enables another plugin alone once the run's is enabled": {enabled: true, switchOffCase: switchOffCase{
-			plant: map[string]string{".hermes/config.yaml": `{"plugins": {"enabled": ["other-plugin"]}}`},
-			fails: []string{reason, home + `plugins.enabled is ["other-plugin"], so Hermes would not load the run's plugin crewlet-runner`}}},
+		"the home enables another plugin alone": {switchOffCase: switchOffCase{
+			plant: map[string]string{".hermes/config.yaml": `{"plugins": {"enabled": ["other-plugin"]}}`}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			runner, box := hermesGuardBox(t)
 			plant(t, box, tc.plant)
-			if tc.enabled {
-				plant(t, box, map[string]string{".crewlet/hermes-plugin-enabled": ""})
-				if marker := executor.PathsFor(box).HermesEnabled(); marker != box.Home()+"/.crewlet/hermes-plugin-enabled" {
-					t.Fatalf("the plugin's enabled marker moved to %s", marker)
-				}
-			}
 			bridge := map[string]sandbox.MCPServer{
 				"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, Headers: tc.headers, AlwaysLoaded: true,
 					Tools: []string{"submit_work", "ask_and_wait"}},
@@ -236,6 +228,44 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 				t.Errorf("the run's failure shows a value of a home's headers or env:\n%s", res.Error)
 			}
 		})
+	}
+}
+
+// ENABLING THE RUN'S PLUGIN LEAVES THE BOX'S config.yaml AS IT WAS, a link to a
+// person's file still a link: the run's overlay enables it, beside every plugin
+// the box enables, since Hermes reads the overlay's list in place of the box's.
+//
+// Mutations, each red: enable it with `hermes plugins enable`; write the run's
+// plugin over the box's list.
+func TestEnablingTheRunsHermesPluginLeavesTheBoxsConfigurationAlone(t *testing.T) {
+	t.Parallel()
+	const config = `{"plugins": {"enabled": ["home-plugin"]}}`
+	runner, box := hermesGuardBox(t)
+	plant(t, box, map[string]string{"dotfiles/hermes.yaml": config, ".hermes/.env": ""})
+	at, kept := box.Home()+"/.hermes/config.yaml", box.Home()+"/dotfiles/hermes.yaml"
+	if err := os.Symlink(kept, at); err != nil {
+		t.Fatal(err)
+	}
+	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}
+	if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge}); !res.Success {
+		t.Fatalf("the run failed: %s", res.Error)
+	}
+	if to, err := os.Readlink(at); err != nil || to != kept {
+		t.Errorf("the box's config.yaml leads to %q after the run (%v), want its link to %s", to, err, kept)
+	}
+	if got := boxFile(t, box, kept); got != config {
+		t.Errorf("the box's configuration reads %s after the run, want it as it was", got)
+	}
+	var overlay struct {
+		Plugins struct {
+			Enabled []string `json:"enabled"`
+		} `json:"plugins"`
+	}
+	if err := json.Unmarshal([]byte(boxFile(t, box, executor.PathsFor(box).HermesOverlay())), &overlay); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"home-plugin", "crewlet-runner"}; !slices.Equal(overlay.Plugins.Enabled, want) {
+		t.Errorf("the run enables the plugins %v, want the box's and then its own: %v", overlay.Plugins.Enabled, want)
 	}
 }
 

@@ -490,11 +490,7 @@ func hermesTitleOf(t *testing.T, dump []byte) string {
 func hermesTrimBox(t *testing.T, dump []byte) (Paths, string) {
 	t.Helper()
 	p := Paths{Home: t.TempDir()}
-	for _, dir := range []string{p.WorkDir(), p.HermesHome()} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
+	HermesHomeInBox(t, p)
 	src := filepath.Join(t.TempDir(), hermesArchiveMember)
 	for path, body := range map[string][]byte{p.HermesCarry(): hermesCarryScript, src: dump} {
 		if err := os.WriteFile(path, body, 0o600); err != nil {

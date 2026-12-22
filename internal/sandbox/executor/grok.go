@@ -17,6 +17,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -916,12 +917,12 @@ func grokLeftOut(kept, live []byte, names, rules []string, helper string, keptKn
 	}
 	settings, own := map[string]any{}, map[string]any{}
 	if _, err := toml.Decode(string(live), &settings); err != nil {
-		return nil, fmt.Errorf("executor: the box's Grok Build settings (~/.grok/config.toml) do not read as TOML, "+
-			"so a cut-off run's servers cannot be taken out of them: %w; fix the file in the box", err)
+		return nil, fmt.Errorf("executor: the box's Grok Build settings (~/.grok/config.toml) do not read as TOML%s, "+
+			"so a cut-off run's servers cannot be taken out of them; fix the file in the box", harnessprofile.TOMLFault(err))
 	}
 	if _, err := toml.Decode(string(kept), &own); err != nil {
 		return nil, fmt.Errorf("executor: the box's own Grok Build settings kept by a cut-off run do not read as "+
-			"TOML: %w; remove that run's work directory's grok-config-box.toml", err)
+			"TOML%s; remove that run's work directory's grok-config-box.toml", harnessprofile.TOMLFault(err))
 	}
 	if servers, ok := settings["mcp_servers"].(map[string]any); ok {
 		theirs, _ := own["mcp_servers"].(map[string]any)
@@ -999,8 +1000,8 @@ func grokMergeConfig(boxOwn []byte, own string) ([]byte, []string, error) {
 	var ids []string
 	merged := map[string]any{}
 	if _, err := toml.Decode(string(boxOwn), &merged); err != nil {
-		return nil, nil, fmt.Errorf("executor: the box's Grok Build settings (~/.grok/config.toml) do not read as TOML, "+
-			"so the run's cannot be added to them: %w; fix the file in the box's image", err)
+		return nil, nil, fmt.Errorf("executor: the box's Grok Build settings (~/.grok/config.toml) do not read as TOML%s, "+
+			"so the run's cannot be added to them; fix the file in the box's image", harnessprofile.TOMLFault(err))
 	}
 	ours := map[string]any{}
 	if _, err := toml.Decode(own, &ours); err != nil {
@@ -1111,9 +1112,9 @@ func grokMemoryUnset(ctx context.Context, box sandbox.Sandbox, paths Paths, boxO
 	for _, f := range append(files, managedFiles...) {
 		settings := map[string]any{}
 		if _, err := toml.Decode(string(f.raw), &settings); err != nil {
-			return false, fmt.Errorf("executor: the box's Grok Build settings %s do not read as TOML, so "+
-				"whether they turn its memory on or off is not known: %w; fix the file in the box's image",
-				f.path, err)
+			return false, fmt.Errorf("executor: the box's Grok Build settings %s do not read as TOML%s, so "+
+				"whether they turn its memory on or off is not known; fix the file in the box's image",
+				f.path, harnessprofile.TOMLFault(err))
 		}
 		if grokMemorySet(settings) {
 			return false, nil

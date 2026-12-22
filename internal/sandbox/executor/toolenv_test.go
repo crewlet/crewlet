@@ -115,11 +115,11 @@ func fromCredit(name string) func(t *testing.T) (*executor.Runner, sandbox.Sandb
 var shellRows = map[string]shellRow{
 	executor.ClaudeCodeName: {signIn: "ANTHROPIC_API_KEY", box: fromCredit(executor.ClaudeCodeName),
 		scenario: "env\n"},
-	// Codex starts each command with its environment less the server's
-	// shell_environment_policy.exclude, patterns matched case-blind.
+	// Codex starts each command with its environment less what its
+	// configuration's shell policy excludes, patterns matched case-blind.
 	executor.CodexName: {signIn: "CODEX_API_KEY", box: shellCodexBox, scenario: "env\n",
 		shell: func(t *testing.T, _ sandbox.Sandbox, record string, printed map[string]string) map[string]string {
-			excluded := codexShellExcluded(t, recorded(t, record, "server-argv"))
+			excluded := codexShellExcluded(t, codexConfigSeen(t, record))
 			return maps.Collect(func(yield func(string, string) bool) {
 				for name, value := range printed {
 					if !slices.ContainsFunc(excluded, func(p string) bool {

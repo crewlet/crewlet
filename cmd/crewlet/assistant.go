@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/reference"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tabular"
 )
@@ -28,6 +29,10 @@ import (
 func assistantOwnURLs(a config.API) []string {
 	return []string{a.ExternalBase(), a.WebhookBase(), a.Artifacts.ExternalBase()}
 }
+
+// assistantDocs is the documentation the assistant searches, each generated page
+// holding this build's own tables (internal/reference).
+func assistantDocs() *catalog.EngineDocs { return catalog.NewEngineDocs(reference.Expand) }
 
 // mountAssistant builds the Dashboard Assistant over this node's engine and
 // hands its routes, its grants and their dispatcher to opts. It runs after
@@ -67,9 +72,9 @@ func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engin
 	if fleet != nil {
 		remote = assistant.FleetRemote(fleet)
 	}
-	// THE CATALOGUE: the curated tools now, and the generic API tools once
+	// THE CATALOGUE: the curated and docs tools now, and the generic API tools once
 	// the API this node builds next binds its route table ([bindRoutes]).
-	tools := &catalog.API{}
+	tools := &catalog.API{Docs: assistantDocs()}
 	logClock := engine.AssistantLogClock(e)
 	svc, err := assistant.New(assistant.Deps{
 		Node:         e.Node().ID(),

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,6 +26,21 @@ func HermesStandIn(t *testing.T, system string) string {
 	bin := t.TempDir()
 	hermesLauncherIn(t, bin, system)
 	return bin
+}
+
+// HermesHomeInBox makes a Hermes home in the box at p as a run's script leaves
+// it: `.hermes` in the home, the run's own path a link to it ([hermesOwnHome]),
+// which a box's later launch finds there.
+func HermesHomeInBox(t *testing.T, p Paths) {
+	t.Helper()
+	for _, dir := range []string{p.WorkDir(), p.HermesHome()} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(p.HermesHome(), p.HermesRunHome()); err != nil && !errors.Is(err, fs.ErrExist) {
+		t.Fatal(err)
+	}
 }
 
 // hermesFixture is one of the captures measured on Hermes Agent release.

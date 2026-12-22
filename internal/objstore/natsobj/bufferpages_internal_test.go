@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -15,7 +14,7 @@ import (
 // THE PAGES STATE THE BUFFERS THE BACKEND COUNTS, each term of BufferBytes as
 // its constant holds it: the concept page's budget of messages and what the
 // uploads hold, and the deployment guide's account of what the node's memory
-// limit keeps for them.
+// limit keeps for them. The total is the memory reference's.
 //
 // Mutation: change a term of BufferBytes, and a page goes stale.
 func TestThePagesStateTheBuffersTheBackendCounts(t *testing.T) {
@@ -28,10 +27,10 @@ func TestThePagesStateTheBuffersTheBackendCounts(t *testing.T) {
 				"acknowledgement included", pagesWord(t, memberWindow), (uploads+objstore.MiB/2)/objstore.MiB),
 		},
 		filepath.Join("docs", "guides", "deployment.md"): {
-			fmt.Sprintf("On `nats` it is %s MiB: %s %d KiB messages being filled, each with what its put "+
+			fmt.Sprintf("On `nats` they are %s %d KiB messages being filled, each with what its put "+
 				"holds, and %s awaiting the broker, %d KiB for each of the %d downloads (its hand of %s "+
 				"messages and the API's own buffers) and the same %s compressors",
-				strconv.FormatFloat(float64(BufferBytes)/objstore.MiB, 'f', 1, 64), pagesWord(t, memberWindow),
+				pagesWord(t, memberWindow),
 				MessageBytes>>10, pagesWord(t, memberWindow), servedGetHeldBytes>>10, objstore.ServedReads,
 				pagesWord(t, readAhead), pagesWord(t, objstore.StreamedGzips)),
 		},
