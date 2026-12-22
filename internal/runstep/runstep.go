@@ -19,6 +19,11 @@
 // own each time, since no two of them are known to be the same. Steps of two
 // jobs are never merged: each says what one run did.
 //
+// A result counts WHERE ITS CALL WAS MADE. A command left running in the
+// background has none until it ends, by when the run may have made the call
+// again, and never one where nothing says how it ended: such a call is neither
+// one that failed nor one that worked.
+//
 // A step is TOLD where it failed, or where it was made [Repeated] times or
 // more. Of a failure, the first line and the last that says something: most are
 // commands (192 of the 219 failures in the 212 Claude Code sessions measured),
@@ -104,12 +109,12 @@ type Step struct {
 	Call string `json:"call,omitempty" untrusted:"fence"`
 
 	// Made is how often the run made the call, Failed how many of those
-	// failed, and Worked whether it went well after it last failed.
+	// failed, and Worked whether one made after the last to fail went well.
 	Made   int  `json:"made"`
 	Failed int  `json:"failed"`
 	Worked bool `json:"worked"`
 
-	// At is the call that last failed, or was last made where none did, by its
+	// At is the last of them to fail, or the last made where none did, by its
 	// number in its run as the run's transcript numbers it, and Of how many
 	// calls the run made.
 	At int `json:"at"`
@@ -152,8 +157,9 @@ type Tally struct {
 // identity is a call's digest: long enough that no two of a run share one.
 type identity [16]byte
 
-// count is how often a call was made, and the number of the last.
-type count struct{ made, last int }
+// count is how often a call was made, the number of the last, and of the last
+// that went well.
+type count struct{ made, last, worked int }
 
 // call is one call, its tool and what it was given as a step says them.
 type call struct {
@@ -164,8 +170,10 @@ type call struct {
 	said bool
 }
 
+// told is a step, and the number of the last of its calls that went well.
 type told struct {
-	id identity
+	id     identity
+	worked int
 	Step
 }
 
@@ -216,13 +224,20 @@ func (t *Tally) count(c call) {
 // OK counts the call numbered seq as one that went well.
 func (t *Tally) OK(seq int) {
 	c, _ := t.answered(seq)
-	if s := t.step(c.id); s != nil && s.Failed > 0 {
-		s.Worked = true
+	if s := t.step(c.id); s != nil {
+		s.worked = max(s.worked, seq)
+		s.Worked = s.Failed > 0 && s.worked > s.At
+	} else if n, counted := t.calls[c.id]; counted {
+		n.worked = max(n.worked, seq)
+		t.calls[c.id] = n
 	}
 }
 
 // Failed counts the call numbered seq as one that failed, and keeps why. A
 // result whose call was never read names no step.
+//
+// THE LAST TO FAIL IS THE LAST MADE, however late its result comes: a command
+// left in the background may be told as failed only once a later try has worked.
 func (t *Tally) Failed(seq int, why activityline.Redacted) {
 	c, ok := t.answered(seq)
 	if !ok {
@@ -235,8 +250,11 @@ func (t *Tally) Failed(seq int, why activityline.Redacted) {
 	s.Failed++
 	// At least as often as it failed, where its count was forgotten meanwhile.
 	s.Made = max(s.Made, s.Failed)
-	s.At, s.Worked = seq, false
-	s.First, s.Last = line(why.First(LineLimit)), line(lastTelling(string(why)))
+	if s.Failed == 1 || seq > s.At {
+		s.At = seq
+		s.First, s.Last = line(why.First(LineLimit)), line(lastTelling(string(why)))
+	}
+	s.Worked = s.worked > s.At
 }
 
 // Steps is the steps to tell, oldest first, and how many are left out.
@@ -251,10 +269,10 @@ func (t *Tally) Steps() (steps []Step, dropped int) {
 }
 
 // step is the step told of the call id, nil where none is.
-func (t *Tally) step(id identity) *Step {
+func (t *Tally) step(id identity) *told {
 	for i := range t.told {
 		if t.told[i].id == id {
-			return &t.told[i].Step
+			return &t.told[i]
 		}
 	}
 	return nil
@@ -262,7 +280,7 @@ func (t *Tally) step(id identity) *Step {
 
 // tell adds the step c is one of, in the place of the oldest where the tally
 // holds as many as it may.
-func (t *Tally) tell(c call) *Step {
+func (t *Tally) tell(c call) *told {
 	if len(t.told) == maxTold {
 		oldest := 0
 		for i, s := range t.told {
@@ -273,8 +291,9 @@ func (t *Tally) tell(c call) *Step {
 		t.told = slices.Delete(t.told, oldest, oldest+1)
 		t.dropped++
 	}
-	t.told = append(t.told, told{id: c.id, Step: Step{Tool: c.tool, Call: c.given, Made: t.calls[c.id].made}})
-	return &t.told[len(t.told)-1].Step
+	n := t.calls[c.id]
+	t.told = append(t.told, told{id: c.id, worked: n.worked, Step: Step{Tool: c.tool, Call: c.given, Made: n.made}})
+	return &t.told[len(t.told)-1]
 }
 
 // running is where the call numbered seq is among those still to answer, -1

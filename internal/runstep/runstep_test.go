@@ -137,6 +137,50 @@ func TestACallToldAgainIsThatCall(t *testing.T) {
 	}
 }
 
+// A RESULT COUNTS WHERE ITS CALL WAS MADE, however late it comes: a command left
+// running is told as failed or gone well only as it ends, by when the run may
+// have made the same call again. The step says the last of them to fail, and
+// worked only where a later one went well.
+//
+// Mutations, each red: take the last told for the last to fail; take any that
+// went well for one that did so later, or only those told after the failure;
+// forget those told before the step was.
+func TestAResultCountsWhereItsCallWasMade(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		// results is the calls' in the order they came: 2 is the second's, gone
+		// well, and -2 the second's, failed.
+		results []int
+		want    runstep.Step
+	}{
+		{[]int{2, -1}, runstep.Step{Failed: 1, Worked: true, At: 1}},
+		{[]int{-2, -1}, runstep.Step{Failed: 2, At: 2}},
+		{[]int{-2, 3, -1}, runstep.Step{Failed: 2, Worked: true, At: 2}},
+		{[]int{-3, 2, 1}, runstep.Step{Failed: 1, At: 3}},
+		{[]int{-1, 2, -3}, runstep.Step{Failed: 2, At: 3}},
+		{[]int{1, 2, 3, 5, 6, 7, 8, 9, 10, -4}, runstep.Step{Failed: 1, Worked: true, At: 4}},
+	} {
+		var tally runstep.Tally
+		calls := max(3, len(tc.results))
+		for seq := 1; seq <= calls; seq++ {
+			tally.Call(seq, "Bash", "make test", []byte("make test"))
+		}
+		for _, r := range tc.results {
+			if r > 0 {
+				tally.OK(r)
+			} else {
+				tally.Failed(-r, activityline.Redact(fmt.Sprintf("reason %d", -r)))
+			}
+		}
+		want := tc.want
+		want.Tool, want.Call, want.Made, want.Of = "Bash", "make test", calls, calls
+		want.First = fmt.Sprintf("reason %d", want.At)
+		if steps, _ := tally.Steps(); !slices.Equal(steps, []runstep.Step{want}) {
+			t.Errorf("results %v: steps = %+v\nwant %+v", tc.results, steps, want)
+		}
+	}
+}
+
 // THE LAST LINE IS THE LAST THAT SAYS SOMETHING: past a bare word or a closing
 // brace an error ends on, to one of several words; the last word where no line
 // has more; and nothing where the first line is all there is.

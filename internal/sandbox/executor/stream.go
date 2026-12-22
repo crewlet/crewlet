@@ -384,6 +384,9 @@ type transcriptLines struct {
 	// steps counts the calls the lines tell ([transcriptLines.call]), every one
 	// of them whatever the record's bound leaves out of the text.
 	steps runstep.Tally
+	// behind is the commands calls left running, each by the id its harness
+	// gives it, with its call's number ([transcriptLines.left]).
+	behind peakMap[string, int]
 }
 
 // call adds the lines of the call numbered seq, of tool with subject, and counts
@@ -438,6 +441,35 @@ func (t *transcriptLines) exited(seq, code int, printed string, took activitylin
 	}
 	t.ok(seq, took)
 }
+
+// left notes that the call numbered seq returned with its command still
+// running, which its harness calls id. THE CALL HAS NO RESULT YET, whatever the
+// harness calls what it returned: that says the command started, and a reader
+// would take one that fails a minute later for one that worked. Its result is
+// written once the stream says how the command ended ([transcriptLines.ended]),
+// and never where the stream does not say.
+func (t *transcriptLines) left(seq int, id string) {
+	if id != "" && t.behind.len() < maxPendingCalls {
+		t.behind.put(id, seq)
+	}
+}
+
+// ended adds the result of the call that left the command id running, once:
+// failed where why says so, gone well where it is blank. A command no call left
+// running, or already told ended, has none.
+func (t *transcriptLines) ended(id, why string) {
+	switch seq, ok := t.behind.take(id); {
+	case !ok:
+	case why != "":
+		t.failed(seq, why, activityline.Took{})
+	default:
+		t.ok(seq, activityline.Took{})
+	}
+}
+
+// cut forgets the command id, stopped before it could end by the model or with
+// its run: how it would have ended nobody knows, so its call has no result.
+func (t *transcriptLines) cut(id string) { t.behind.take(id) }
 
 // exitFailure is why a shell command that exited code failed, "" for one that
 // did not: the code and, on the same line, the first of what it printed, since

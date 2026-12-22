@@ -58,11 +58,16 @@ type claudeEventWire struct {
 	TaskID   json.RawMessage `json:"task_id"`
 	TaskType json.RawMessage `json:"task_type"`
 	// ToolUseID and Description are a `task_started` line's: the call that
-	// started the task, and its words for it.
+	// started the task, and its words for it. Summary is how a task ended, in
+	// words ([claudeTaskFailure]).
 	ToolUseID   json.RawMessage `json:"tool_use_id"`
 	Description json.RawMessage `json:"description"`
 	Status      json.RawMessage `json:"status"`
 	Patch       json.RawMessage `json:"patch"`
+	Summary     json.RawMessage `json:"summary"`
+	// ToolUseResult is what a user line's call returned, as Claude Code itself
+	// holds it ([claudeLeft]).
+	ToolUseResult json.RawMessage `json:"tool_use_result"`
 }
 
 // claudeMessageWire is one line's message, each key raw: its content (blocks,
@@ -572,9 +577,16 @@ func (d *claudeEvents) Line(line []byte) {
 			}
 			call, _ := d.calls.take(block.ToolUseID)
 			took := call.took(claudeStamp(ev.Timestamp))
-			if block.IsError {
+			task := claudeLeft(call, ev.ToolUseResult)
+			switch {
+			case block.IsError:
 				d.transcript.failed(call.seq, claudeFailure(claudeResultText(block.Content)), took)
-			} else {
+			case task != "":
+				d.transcript.left(call.seq, task)
+				if call.over {
+					d.transcript.ended(task, call.why)
+				}
+			default:
 				d.transcript.ok(call.seq, took)
 			}
 			return nil
@@ -768,6 +780,7 @@ func (d *claudeEvents) task(ev claudeEventWire) {
 		}
 		status = looseString(patch.Status)
 	case "task_notification":
+		d.commandEnds(id, status, ev)
 	default:
 		return
 	}
@@ -788,6 +801,46 @@ func (d *claudeEvents) task(ev claudeEventWire) {
 		}
 	}
 }
+
+// commandEnds reads a `task_notification` as the end of a command a call left
+// running. ONE THAT FAILS AT ONCE IS TOLD ENDED BEFORE THE CALL THAT STARTED IT
+// RETURNS, so a call still in flight keeps it: its own result says whether the
+// command was left running, and answers for one that was not (measured on
+// 2.1.330, where every command past about two seconds is a task).
+func (d *claudeEvents) commandEnds(id, status string, ev claudeEventWire) {
+	why := ""
+	switch status {
+	case "completed":
+	case "failed":
+		why = claudeTaskFailure(looseString(ev.Summary))
+	default:
+		d.transcript.cut(id)
+		return
+	}
+	started := looseString(ev.ToolUseID)
+	if call, inFlight := d.calls.get(started); inFlight {
+		call.over, call.why = true, why
+		d.calls.put(started, call)
+		return
+	}
+	d.transcript.ended(id, why)
+}
+
+// claudeTaskFailure is why a command left running failed, of the words Claude
+// Code tells its end in, whose end is its code: `Background command "…" failed
+// with exit code 3`, `Monitor "…" script failed (exit 3)` (measured on 2.1.330).
+func claudeTaskFailure(summary string) string {
+	said := ""
+	if m := claudeTaskExit().FindStringSubmatch(summary); m != nil {
+		code, _ := strconv.Atoi(m[1])
+		said = exitFailure(code, "")
+	}
+	return firstNonBlank(said, summary, "failed")
+}
+
+var claudeTaskExit = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`exit (?:code )?(\d+)\)?$`)
+})
 
 func (d *claudeEvents) Result() sandbox.Result {
 	var r sandbox.Result
@@ -895,6 +948,26 @@ type claudeCall struct {
 	// command is a shell call's, which the task it starts names by the call, and
 	// stops the task a TaskStop call names.
 	command, stops string
+	// over is whether that task was told ended while the call was in flight, and
+	// why how it failed ([claudeEvents.commandEnds]).
+	over bool
+	why  string
+}
+
+// claudeLeft is the task a shell call's result says its command was left running
+// as, "" where the command ended with the call: `backgroundTaskId` of a Bash
+// call and `taskId` of a Monitor one (measured on 2.1.330). Read of a call with
+// a command alone, since other tools' results have a `taskId` that is no
+// command's.
+func claudeLeft(call claudeCall, result json.RawMessage) string {
+	var made struct {
+		Background json.RawMessage `json:"backgroundTaskId"`
+		Monitor    json.RawMessage `json:"taskId"`
+	}
+	if call.command == "" || !wireObject(result) || wireAlias(result, &made) != nil {
+		return ""
+	}
+	return firstNonBlank(looseString(made.Background), looseString(made.Monitor))
 }
 
 // claudeStops is the background task a call stops, "" for any other call.

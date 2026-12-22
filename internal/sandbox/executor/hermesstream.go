@@ -64,9 +64,9 @@ type hermesEvents struct {
 	subagentLedger
 
 	transcript transcriptLines
-	// seq numbers the run's tool calls, and calls each started call's number.
+	// seq numbers the run's tool calls, and calls is each started one.
 	seq   int
-	calls peakMap[string, int]
+	calls peakMap[string, hermesCall]
 	// words is the model's text since its last call or answer, said as one
 	// entry when the next call starts or the run ends.
 	words strings.Builder
@@ -179,7 +179,9 @@ func (d *hermesEvents) Line(line []byte) {
 		}
 		d.sayWords()
 		d.seq++
-		d.calls.put(ev.CallID, d.seq)
+		var asks hermesRan
+		_ = json.Unmarshal(ev.Input, &asks)
+		d.calls.put(ev.CallID, hermesCall{seq: d.seq, process: asks.ID})
 		d.transcript.call(d.seq, ev.Name, kimiSubject(ev.Input), ev.Input)
 	case "tool_result":
 		if d.subagentAtWork(ev.CallID) {
@@ -187,20 +189,27 @@ func (d *hermesEvents) Line(line []byte) {
 			d.subagentEnds(ev.CallID, interrupted)
 			d.limited = d.limited || limited
 		}
-		seq, known := d.calls.take(ev.CallID)
+		call, known := d.calls.take(ev.CallID)
 		if !known {
 			d.seq++
-			seq = d.seq
-			d.transcript.call(seq, ev.Name, "", nil)
+			call.seq = d.seq
+			d.transcript.call(call.seq, ev.Name, "", nil)
+		}
+		if ev.Name == hermesProcesses {
+			d.asked(call.process, ev.Output)
 		}
 		var said hermesAnswer
 		_ = json.Unmarshal([]byte(ev.Output), &said)
-		if !ev.IsError && (ev.Name != hermesTerminal || said.Code == 0) {
-			d.transcript.ok(seq, activityline.Took{})
-			return
+		switch {
+		case ev.IsError || ev.Name == hermesTerminal && said.Code != 0:
+			d.transcript.failed(call.seq, firstNonBlank(exitFailure(said.Code, firstNonBlank(said.Output, said.Error)),
+				said.Error, ev.Output, "failed"), activityline.Took{})
+		case ev.Name == hermesTerminal && said.Process != "":
+			// ITS CODE IS THE START'S, 0 while the command runs on.
+			d.transcript.left(call.seq, said.Process)
+		default:
+			d.transcript.ok(call.seq, activityline.Took{})
 		}
-		d.transcript.failed(seq, firstNonBlank(exitFailure(said.Code, firstNonBlank(said.Output, said.Error)),
-			said.Error, ev.Output, "failed"), activityline.Took{})
 	case "result":
 		if strings.TrimSpace(ev.Text) != "" {
 			d.mainAnswered()
@@ -280,13 +289,58 @@ func hermesEnded(output string) (interrupted, limited bool) {
 
 // hermesTerminal is the tool that runs a command, and hermesAnswer the one line
 // of JSON Hermes answers every tool's call with (measured on 0.23.3): what it
-// printed, a command's exit code, and the error it names.
+// printed, a command's exit code, the error it names, and the process a command
+// was left running as.
 const hermesTerminal = "terminal"
 
 type hermesAnswer struct {
-	Output string `json:"output"`
-	Code   int    `json:"exit_code"`
-	Error  string `json:"error"`
+	Output  string `json:"output"`
+	Code    int    `json:"exit_code"`
+	Error   string `json:"error"`
+	Process string `json:"session_id"`
+}
+
+// hermesProcesses is the tool that asks after, waits for or stops the commands
+// left running, and hermesRan what its answers say of one: how it ended, `exited`
+// or `killed`, with its code (-15 for a killed one, which chose none) and what
+// it printed. A `list` answers with every one of them, and a `log` with no code.
+const hermesProcesses = "process_manage"
+
+type hermesRan struct {
+	ID      string `json:"session_id"`
+	Ended   string `json:"completion_reason"`
+	Code    *int   `json:"exit_code"`
+	Output  string `json:"output"`
+	Preview string `json:"output_preview"`
+}
+
+// hermesCall is a call in flight: its number in the run, and the process it asks
+// after, which a `wait`'s answer leaves out.
+type hermesCall struct {
+	seq     int
+	process string
+}
+
+// asked reads what the main agent was told of the commands it left running. The
+// stream says nowhere else how one ended (measured on 0.23.3), so the call of one
+// it never asks after has no result.
+func (d *hermesEvents) asked(process, output string) {
+	var said struct {
+		hermesRan
+		Processes []hermesRan `json:"processes"`
+	}
+	if json.Unmarshal([]byte(output), &said) != nil {
+		return
+	}
+	said.ID = firstNonBlank(said.ID, process)
+	for _, p := range append(said.Processes, said.hermesRan) {
+		switch {
+		case p.Ended == "killed":
+			d.transcript.cut(p.ID)
+		case p.Ended != "" && p.Code != nil:
+			d.transcript.ended(p.ID, exitFailure(*p.Code, firstNonBlank(p.Output, p.Preview)))
+		}
+	}
 }
 
 // sayWords adds the model's words since its last call as one entry.

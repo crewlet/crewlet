@@ -1835,8 +1835,11 @@ type openCodeEvent struct {
 			Metadata struct {
 				Metadata struct {
 					SessionID string `json:"sessionID"`
-					// Exit is what a shell's command exited with.
-					Exit int `json:"exit"`
+					// Exit is what a shell's command exited with, and Status
+					// `running` where the call left it so, as ShellID.
+					Exit    int    `json:"exit"`
+					Status  string `json:"status"`
+					ShellID string `json:"shellID"`
 				} `json:"metadata"`
 			} `json:"metadata"`
 			// Time is when the call started and ended, in Unix ms.
@@ -2199,6 +2202,8 @@ func (d *openCodeEvents) Line(line []byte) {
 		d.errText = errorText(ev.Error)
 		d.overflowed = openCodeContextOverflow(ev.Error)
 		d.transcript.add(activityline.Words(activityline.TagError, d.errText))
+	case openCodeShellEvent:
+		d.shellEnded(line)
 	case openCodeJobsEvent:
 		// A SUBAGENT AMONG THEM is said by its session's outcome
 		// ([openCodeEvents.settled]).
@@ -2630,12 +2635,37 @@ func (d *openCodeEvents) tool(seq int, ev openCodeEvent) {
 	switch {
 	case failure != "":
 		d.transcript.failed(seq, failure, took)
+	case state.Metadata.Metadata.Status == "running" && state.Metadata.Metadata.ShellID != "":
+		// Asked for in the background, or past its time there (2.3.2).
+		d.transcript.left(seq, state.Metadata.Metadata.ShellID)
 	case state.Status == "completed":
 		printed := state.Output
 		if printed == openCodeNoOutput {
 			printed = ""
 		}
 		d.transcript.exited(seq, state.Metadata.Metadata.Exit, printed, took)
+	}
+}
+
+// shellEnded reads how a shell ended ([openCodeShellEvent]): one a call left
+// running has its call's result.
+func (d *openCodeEvents) shellEnded(line []byte) {
+	var end struct {
+		Shell  string `json:"shell"`
+		Status string `json:"status"`
+		Exit   *int   `json:"exit"`
+	}
+	if json.Unmarshal(line, &end) != nil {
+		return
+	}
+	switch {
+	case end.Status == "timeout":
+		d.transcript.ended(end.Shell, "timed out")
+	case end.Exit != nil:
+		d.transcript.ended(end.Shell, exitFailure(*end.Exit, ""))
+	default:
+		// ENDED BY A SIGNAL, as the model ends its own.
+		d.transcript.cut(end.Shell)
 	}
 }
 
@@ -2724,7 +2754,7 @@ func (OpenCode) notesOffWhy() string {
 func (OpenCode) artifactFiles(p Paths) []string {
 	return []string{p.OpenCodeConfig(), p.OpenCodeRenewExport(), p.OpenCodeCount(), p.OpenCodeCount() + ".next",
 		p.OpenCodeCountLost(), p.OpenCodeRequestLost(), p.OpenCodeOver(), p.OpenCodeOver() + ".next", p.OpenCodeOver() + ".ended",
-		p.OpenCodeOver() + ".jobs", p.OpenCodeServer(), p.OpenCodeVersionRead(), p.OpenCodeAnswer(),
+		p.OpenCodeOver() + ".jobs", p.OpenCodeOver() + ".shells", p.OpenCodeServer(), p.OpenCodeVersionRead(), p.OpenCodeAnswer(),
 		p.OpenCodeContext(), p.CredentialDocument() + ".next", p.CredentialDocument() + ".sync"}
 }
 

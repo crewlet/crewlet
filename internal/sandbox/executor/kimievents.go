@@ -71,8 +71,10 @@ type kimiFrame struct {
 		AgentID    string `json:"agentId"`
 		Status     string `json:"status"`
 		StopReason string `json:"stopReason"`
-		// Description is a sub-agent's, as its caller gave it.
+		// Description is a sub-agent's, as its caller gave it, and ExitCode a
+		// shell command's.
 		Description string `json:"description"`
+		ExitCode    int    `json:"exitCode"`
 	} `json:"info"`
 }
 
@@ -111,6 +113,8 @@ type kimiItem struct {
 	Outcome   string          `json:"outcome"`
 	Output    json.RawMessage `json:"output"`
 	Error     json.RawMessage `json:"error"`
+	// TaskID is what a call left at work: a shell command, or a sub-agent.
+	TaskID string `json:"task_id"`
 }
 
 // kimiRecord is one request's usage in the wire log: the prompt not served
@@ -484,6 +488,9 @@ func (d *kimiEvents) subagent(f kimiFrame) {
 		d.subagentEnds(f.SubagentID, true)
 	case "task.terminated":
 		t := f.Info
+		if t.Kind == "process" {
+			d.commandEnded(t.TaskID, t.Status, t.ExitCode)
+		}
 		switch {
 		case t.Status != kimiTimedOut:
 		case len(d.timedOut) < sandbox.MaxShellsNamed:
@@ -510,6 +517,22 @@ func (d *kimiEvents) subagent(f kimiFrame) {
 		case t.Kind == "process" && !asked:
 			d.shellStopped(t.TaskID, t.Command)
 		}
+	}
+}
+
+// commandEnded writes how a shell command left running ended, which the record
+// alone says, with its code and none of what it printed: the notice Kimi opens a
+// turn with has neither (measured on 2.7.2).
+func (d *kimiEvents) commandEnded(id, status string, code int) {
+	switch status {
+	case "completed":
+		d.transcript.ended(id, "")
+	case "failed":
+		d.transcript.ended(id, firstNonBlank(exitFailure(code, ""), status))
+	case kimiTimedOut:
+		d.transcript.ended(id, "timed out")
+	default:
+		d.transcript.cut(id)
 	}
 }
 
@@ -689,12 +712,19 @@ func (d *kimiEvents) completed(it kimiItem) {
 	seq := d.given(it.ItemID, it.Name, it.Input)
 	d.calls.take(it.ItemID)
 	if it.Outcome != "failed" {
+		if it.Name == kimiBash && it.TaskID != "" {
+			d.transcript.left(seq, it.TaskID)
+			return
+		}
 		d.transcript.ok(seq, activityline.Took{})
 		return
 	}
 	why := firstNonBlank(errorText(it.Error), looseString(it.Output))
 	d.transcript.failed(seq, firstNonBlank(exitFailure(kimiExit(it.Name, why)), why, "failed"), activityline.Took{})
 }
+
+// kimiBash is the tool that runs a command.
+const kimiBash = "Bash"
 
 // kimiExit is what the command of a Bash call Kimi Code says failed exited with
 // and printed, 0 for a call of any other tool: it says the code on the last line
@@ -706,7 +736,7 @@ func kimiExit(tool, said string) (code int, printed string) {
 	last := strings.LastIndexByte(said, '\n') + 1
 	stated, ok := strings.CutPrefix(said[last:], "Command failed with exit code: ")
 	n, err := strconv.Atoi(strings.TrimSuffix(stated, "."))
-	if tool != "Bash" || !ok || err != nil {
+	if tool != kimiBash || !ok || err != nil {
 		return 0, ""
 	}
 	if printed = strings.TrimSpace(said[:last]); printed == "Process exited with code "+strconv.Itoa(n) {

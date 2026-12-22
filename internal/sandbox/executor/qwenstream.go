@@ -137,10 +137,12 @@ type qwenLifecycleWire struct {
 }
 
 // qwenTaskWire is the background task a notice of Qwen Code's own is about: what
-// it is, and the call that started it.
+// it is, the call that started it, its id, and how it ended.
 type qwenTaskWire struct {
 	Kind      json.RawMessage `json:"kind"`
 	ToolUseID json.RawMessage `json:"toolUseId"`
+	TaskID    json.RawMessage `json:"taskId"`
+	Status    json.RawMessage `json:"status"`
 }
 
 // qwenAgentTool starts a sub-agent; qwenStopTool stops a background one and
@@ -467,9 +469,13 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 		case "completed":
 			d.flushSaid()
 			d.opened(call, nil)
+			d.calls.take(looseString(u.ToolCallID))
+			if task := qwenLeft(call.tool, u.RawOutput); task != "" {
+				d.transcript.left(call.seq, task)
+				return
+			}
 			code, printed := qwenExit(u.RawOutput)
 			d.transcript.exited(call.seq, code, printed, qwenTook(meta.DurationMs))
-			d.calls.take(looseString(u.ToolCallID))
 		case "failed":
 			d.flushSaid()
 			d.opened(call, nil)
@@ -564,7 +570,18 @@ func (d *qwenEvents) spawns(id string, call *qwenCall, status string) {
 func (d *qwenEvents) noticed(source string, task json.RawMessage) {
 	d.fresh = d.fresh || source == qwenNotified
 	var t qwenTaskWire
-	if source != qwenNotified || wireAlias(task, &t) != nil || looseString(t.Kind) != qwenAgentTool {
+	if wireAlias(task, &t) != nil {
+		return
+	}
+	switch looseString(t.Kind) {
+	case "shell", "monitor":
+		d.commandEnded(looseString(t.TaskID), looseString(t.Status))
+		return
+	case qwenAgentTool:
+	default:
+		return
+	}
+	if source != qwenNotified {
 		return
 	}
 	for agent := range d.open.m {
@@ -573,6 +590,22 @@ func (d *qwenEvents) noticed(source string, task json.RawMessage) {
 		}
 	}
 	d.mainAsks()
+}
+
+// commandEnded reads how a command a call left running ended, which two notices
+// say and neither with its code: the first may come BEFORE THE CALL RETURNS, for
+// a command that fails at once, and then the second settles it (measured on
+// 0.28.4). What the model said before it stands before it.
+func (d *qwenEvents) commandEnded(id, status string) {
+	d.flushSaid()
+	switch status {
+	case "completed":
+		d.transcript.ended(id, "")
+	case "failed":
+		d.transcript.ended(id, status)
+	case "cancelled":
+		d.transcript.cut(id)
+	}
 }
 
 // countRequest adds one request's counts to the run's spend. INPUT HOLDS THE
@@ -796,6 +829,22 @@ func qwenTook(raw json.RawMessage) activityline.Took {
 		return activityline.Took{D: time.Duration(ms) * time.Millisecond, Known: true}
 	}
 	return activityline.Took{}
+}
+
+// qwenLeft is the task a finished call left its command running as, "" for one
+// that left none: a background command's result says `Background shell bg_…
+// started (pid 720).`, and a monitor's `Monitor started: … (mon_…)`, its own
+// words for it before the id (measured on 0.28.4).
+func qwenLeft(tool string, result json.RawMessage) string {
+	said := looseString(result)
+	if started, left := strings.CutPrefix(said, "Background shell "); left && tool == "run_shell_command" {
+		id, _, _ := strings.Cut(started, " ")
+		return id
+	}
+	if strings.HasPrefix(said, "Monitor started: ") && tool == "monitor" {
+		return strings.TrimSuffix(said[strings.LastIndexByte(said, '(')+1:], ")")
+	}
+	return ""
 }
 
 // qwenExit is what the command of a shell's finished call exited with and

@@ -321,10 +321,12 @@ type museEvents struct {
 	following  bool
 }
 
-// museCall is one call the stream started: its place and its tool.
+// museCall is one call the stream started: its place, its tool, and for a call of
+// Muse Code's the task it runs as.
 type museCall struct {
 	seq  int
 	tool string
+	task string
 }
 
 var (
@@ -416,6 +418,8 @@ func (d *museEvents) Line(line []byte) {
 		}
 	case museChildMark:
 		d.marked = true
+	case museShellEndedEvent:
+		d.commandEnded(env.Line)
 	case museShellsEvent:
 		d.shells.line(line)
 	case "runtime.session":
@@ -508,7 +512,7 @@ func (d *museEvents) flush() {
 func (d *museEvents) started(task, tool string) {
 	d.seq++
 	if d.tasks.len() < maxPendingCalls {
-		d.tasks.put(task, museCall{seq: d.seq, tool: tool})
+		d.tasks.put(task, museCall{seq: d.seq, tool: tool, task: task})
 	}
 	d.transcript.call(d.seq, tool, "", nil)
 }
@@ -522,26 +526,73 @@ func (d *museEvents) result(p musePayload) {
 		call = museCall{seq: d.seq, tool: firstNonBlank(p.Facts.ToolName, "tool")}
 	}
 	var ran museCommand
-	if call.tool == museShell && json.Unmarshal([]byte(p.Text), &ran) == nil && ran.Command != "" {
+	isCommand := (call.tool == museShell || call.tool == museShellInput) &&
+		json.Unmarshal([]byte(p.Text), &ran) == nil && ran.Command != ""
+	if call.tool == museShell && isCommand {
 		d.transcript.given(call.seq, call.tool, ran.Command, []byte(ran.Command))
 	}
-	if p.Facts.Outcome == "" || p.Facts.Outcome == "success" {
+	switch {
+	case call.tool == museShellInput && isCommand:
+		// IT WROTE TO THE COMMAND OR STOPPED IT, whose own call tells how that
+		// ended: Muse calls one it stopped cancelled.
+		d.transcript.ok(call.seq, activityline.Took{})
+	case ran.State == "background_running":
+		d.transcript.left(call.seq, call.task)
+	case p.Facts.Outcome == "" || p.Facts.Outcome == "success":
 		d.transcript.exited(call.seq, ran.ExitCode, ran.Output, activityline.Took{})
-		return
+	default:
+		d.transcript.failed(call.seq, firstNonBlank(ran.failure(), p.Text, p.Facts.Outcome), activityline.Took{})
 	}
-	d.transcript.failed(call.seq, firstNonBlank(exitFailure(ran.ExitCode, ran.Output), p.Text, p.Facts.Outcome),
-		activityline.Took{})
 }
 
-// museShell is the tool that runs a command, and museCommand its result's text:
-// the command, its exit code once it is over, and what it printed (measured on
-// 1.4.25).
-const museShell = "bash"
+// commandEnded reads the session's record of how a command left running ended
+// ([museShellEndedEvent]), under the task of the call that left it so.
+func (d *museEvents) commandEnded(record json.RawMessage) {
+	var r struct {
+		Payload struct {
+			Event struct {
+				TaskID string `json:"task_id"`
+				Chunk  string `json:"chunk"`
+			} `json:"event"`
+		} `json:"payload"`
+	}
+	var ran museCommand
+	if json.Unmarshal(record, &r) != nil || json.Unmarshal([]byte(r.Payload.Event.Chunk), &ran) != nil {
+		return
+	}
+	switch task := r.Payload.Event.TaskID; ran.Status {
+	case "completed":
+		d.transcript.ended(task, exitFailure(ran.ExitCode, ran.Output))
+	case "cancelled":
+		d.transcript.cut(task)
+	default:
+		d.transcript.ended(task, firstNonBlank(ran.failure(), "failed"))
+	}
+}
+
+// museShell is the tool that runs a command and museShellInput the one that
+// writes to a command left running, or stops it. museCommand is the text of
+// either's result, and of the session's record of a command: that it still runs,
+// or its exit code, none where a signal ended it, with how it ended and what it
+// printed (measured on 1.4.25).
+const (
+	museShell      = "bash"
+	museShellInput = "bash_input"
+)
 
 type museCommand struct {
 	Command  string `json:"command"`
+	State    string `json:"execution_state"`
 	ExitCode int    `json:"exit_code"`
+	Status   string `json:"terminal_status"`
+	Reason   string `json:"terminal_reason"`
 	Output   string `json:"output"`
+}
+
+// failure is why a command failed: its code and what it first printed, or how
+// Muse says it ended where it has no code.
+func (c museCommand) failure() string {
+	return firstNonBlank(exitFailure(c.ExitCode, c.Output), c.Reason)
 }
 
 // spend adds u to the run's spend.

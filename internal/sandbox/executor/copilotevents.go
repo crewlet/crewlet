@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
@@ -67,12 +68,13 @@ type copilotData struct {
 	ShellExecution *struct {
 		ExitCode int `json:"exitCode"`
 	} `json:"shellExecution"`
-	// Kind is what a `system.notification` tells of.
+	// Kind is what a `system.notification` tells of, ExitCode a shell's.
 	Kind struct {
-		Type    string `json:"type"`
-		ShellID string `json:"shellId"`
-		AgentID string `json:"agentId"`
-		RunID   string `json:"runId"`
+		Type     string `json:"type"`
+		ShellID  string `json:"shellId"`
+		ExitCode *int   `json:"exitCode"`
+		AgentID  string `json:"agentId"`
+		RunID    string `json:"runId"`
 	} `json:"kind"`
 	// ParentID is a `subagent.started`'s sub-agent that started it, and
 	// WorkflowRunID its workflow's run, each none for one of the main agent's.
@@ -479,7 +481,9 @@ func (d *copilotEvents) Line(line []byte) {
 		d.shellsLeft()
 	case "system.notification":
 		if data.Kind.Type == "shell_completed" {
-			d.shellEnded(data.Kind.ShellID)
+			// ITS CODE, AND NOT WHAT IT PRINTED: Copilot reads the shell next, and
+			// that answer names no code past 20 KB of output (measured on 1.0.129).
+			d.commandEnded(data.Kind.ShellID, data.Kind.ExitCode, "")
 		}
 		d.handed(func(id string, by copilotStart) bool {
 			return id == data.Kind.AgentID || by.workflow != "" && by.workflow == data.Kind.RunID
@@ -651,8 +655,8 @@ func (d *copilotEvents) completed(data copilotData, root bool) {
 		d.seq++
 		call = copilotCall{seq: d.seq, tool: firstNonBlank(data.ToolName, "tool")}
 	}
-	if id := data.Result.Structured.ShellID; id != "" {
-		d.shell(id, call, data)
+	if id := data.Result.Structured.ShellID; id != "" && d.shell(id, call, data) {
+		return
 	}
 	if looseTrue(data.Success) {
 		for _, id := range call.given {
@@ -687,17 +691,43 @@ func (d *copilotEvents) completed(data copilotData, root bool) {
 	}
 }
 
-// shell follows the shell id a call's result names: left running by the call
-// that began it, or found ended, or stopped, by one that asked after it
-// (measured on 1.0.129), whose last line says so: those before are the shell's
-// own output, whatever they say.
-func (d *copilotEvents) shell(id string, call copilotCall, data copilotData) {
+// shell follows the shell id a call's result names, and reports whether the call
+// left its command running there, so has no result yet: by the call that began it,
+// or found ended, or stopped, by one that asked after it (measured on 1.0.129),
+// whose last line says so: those before are the shell's own output, whatever they
+// say.
+func (d *copilotEvents) shell(id string, call copilotCall, data copilotData) (left bool) {
+	said := data.Result.Content
+	last := strings.LastIndexByte(said, '\n') + 1
+	stated, over := strings.CutPrefix(said[last:], "<shellId: "+id+" completed")
 	switch {
-	case call.command != "" && data.ShellExecution == nil:
-		d.shellStarted(id, call.command)
-	case call.tool == "stop_bash" && looseTrue(data.Success), bytes.HasPrefix(lastLine([]byte(data.Result.Content)), []byte("<shellId: "+id+" completed")):
-		d.shellEnded(id)
+	case call.tool == copilotShell && data.ShellExecution == nil && looseTrue(data.Success):
+		if call.command != "" {
+			d.shellStarted(id, call.command)
+		}
+		d.transcript.left(call.seq, id)
+		return true
+	case call.tool == "stop_bash" && looseTrue(data.Success):
+		d.commandEnded(id, nil, "")
+	case over:
+		var code *int
+		if n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(stated, " with exit code "), ">")); err == nil {
+			code = &n
+		}
+		d.commandEnded(id, code, said[:last])
 	}
+	return false
+}
+
+// commandEnded says the shell id is over, its command having exited code after
+// printing printed; stopped where there is no code.
+func (d *copilotEvents) commandEnded(id string, code *int, printed string) {
+	d.shellEnded(id)
+	if code == nil {
+		d.transcript.cut(id)
+		return
+	}
+	d.transcript.ended(id, exitFailure(*code, printed))
 }
 
 // copilotExit is what the command of a shell's finished call exited with and
@@ -730,6 +760,9 @@ func copilotCallAgents(data copilotData, tool string) []string {
 	return input.Agents
 }
 
+// copilotShell is the tool that runs a command.
+const copilotShell = "bash"
+
 // copilotShellCommand is the command a `bash` call runs, "" for another tool's
 // and for one the model detached, which Copilot's end does not stop.
 func copilotShellCommand(data copilotData) string {
@@ -737,7 +770,7 @@ func copilotShellCommand(data copilotData) string {
 		Command string `json:"command"`
 		Detach  bool   `json:"detach"`
 	}
-	if data.ToolName != "bash" || json.Unmarshal(data.Arguments, &input) != nil || input.Detach {
+	if data.ToolName != copilotShell || json.Unmarshal(data.Arguments, &input) != nil || input.Detach {
 		return ""
 	}
 	return input.Command

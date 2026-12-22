@@ -34,8 +34,10 @@ type grokEvent struct {
 	StopReason string          `json:"stopReason"`
 	SessionID  string          `json:"sessionId"`
 	Message    string          `json:"message"`
-	// TaskID is a [grokShellMark] line's, whose Status says how its shell ended.
-	TaskID string `json:"task_id"`
+	// TaskID and ExitCode are a [grokShellMark] line's, whose Status says how its
+	// command ended.
+	TaskID   string          `json:"task_id"`
+	ExitCode json.RawMessage `json:"exit_code"`
 	// Agent is a [grokAgentMark] line's, whose Status says how it ended.
 	Agent      string `json:"agent"`
 	ModelUsage map[string]struct {
@@ -272,9 +274,7 @@ func (d *grokEvents) Line(line []byte) {
 	case "tool_call_update":
 		d.updated(e)
 	case grokShellMark:
-		if e.Status != nil && *e.Status == "aborted" && d.shellRuns(e.TaskID) {
-			d.shellStopped(e.TaskID, "")
-		}
+		d.commandEnded(e)
 	case grokAgentMark:
 		if e.Status != nil {
 			d.agentEnds.put(e.Agent, *e.Status)
@@ -527,15 +527,38 @@ func (d *grokEvents) started(e grokEvent) {
 	d.transcript.call(d.seq, tool, subject, given)
 }
 
-// shell notes the background shell a call's update says it started.
-func (d *grokEvents) shell(e grokEvent) {
+// shell notes the command a call's update says it left running in the
+// background, and is its task, "" where it left none.
+func (d *grokEvents) shell(e grokEvent) string {
 	var out struct {
 		Type    string `json:"type"`
 		TaskID  string `json:"task_id"`
 		Command string `json:"command"`
 	}
-	if json.Unmarshal(e.RawOutput, &out) == nil && out.Type == "BackgroundTaskStarted" {
-		d.shellStarted(out.TaskID, out.Command)
+	if json.Unmarshal(e.RawOutput, &out) != nil || out.Type != "BackgroundTaskStarted" {
+		return ""
+	}
+	d.shellStarted(out.TaskID, out.Command)
+	return out.TaskID
+}
+
+// commandEnded reads a [grokShellMark] line: how a command left running ended,
+// where its file says.
+func (d *grokEvents) commandEnded(e grokEvent) {
+	if e.Status == nil {
+		return
+	}
+	d.flush()
+	switch *e.Status {
+	case "succeeded":
+		d.transcript.ended(e.TaskID, "")
+	case "failed":
+		d.transcript.ended(e.TaskID, firstNonBlank(exitFailure(int(looseInt(e.ExitCode)), ""), *e.Status))
+	case "aborted":
+		d.transcript.cut(e.TaskID)
+		if d.shellRuns(e.TaskID) {
+			d.shellStopped(e.TaskID, "")
+		}
 	}
 }
 
@@ -587,10 +610,14 @@ func (d *grokEvents) updated(e grokEvent) {
 	if !ok {
 		return
 	}
-	d.shell(e)
+	task := d.shell(e)
 	switch *e.Status {
 	case "completed":
 		d.calls.take(e.ToolCallID)
+		if task != "" {
+			d.transcript.left(call.seq, task)
+			return
+		}
 		code, printed := grokExit(e.RawOutput)
 		d.transcript.exited(call.seq, code, printed, activityline.Took{})
 	case "failed":
