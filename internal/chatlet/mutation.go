@@ -864,8 +864,6 @@ type Taken string
 const (
 	// TakenJoined is a message the running work took in, to answer there.
 	TakenJoined Taken = "joined"
-	// TakenAbsorbed is a message the running work read, asking nothing.
-	TakenAbsorbed Taken = "absorbed"
 	// TakenHandedBack is a message the running work read and handed back to
 	// its writer: it waits for a turn of its own, which answers it. It
 	// replaces a take of [TakenJoined], and only [TakenStopped] replaces it
@@ -880,7 +878,7 @@ const (
 )
 
 // takens is every take a receipt may record.
-var takens = []Taken{TakenJoined, TakenAbsorbed, TakenHandedBack, TakenStopped}
+var takens = []Taken{TakenJoined, TakenHandedBack, TakenStopped}
 
 // Valid reports whether t is one this build records.
 func (t Taken) Valid() bool { return slices.Contains(takens, t) }

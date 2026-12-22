@@ -104,7 +104,7 @@ type Record struct {
 	// for the same reason.
 	Phase string `json:"phase"`
 	// Worker names what an auxiliary record's calls were FOR — its
-	// purpose, `wake_triage` or `provider_probe` — and is set only when
+	// purpose, `intake` or `provider_probe` — and is set only when
 	// Phase is "auxiliary", which is why the worker rollup keys on the
 	// pair.
 	Worker string `json:"worker"`
@@ -171,18 +171,12 @@ type Record struct {
 	CostUSD float64 `json:"cost_usd"`
 }
 
-// StageTurn is the auxiliary stage spent inside a turn, for its work —
-// types.AuxStageTurn, named here rather than imported so this package stays a
-// leaf. A test holds the two equal.
-const StageTurn = "turn"
-
-// InTurn reports whether a record is part of its turn's cost: every phase's,
-// every launch of its executor's run, and an auxiliary record of the
-// [StageTurn] stage. A TURN'S COST IS DEFINED
-// HERE, ONCE — the turn list, the live window's per-turn rows and the Turn
-// screen all count what this admits. A record of another stage that names a
-// turn (a newer peer's) is that stage's cost, not the turn's.
-func (r Record) InTurn() bool { return r.Stage == "" || r.Stage == StageTurn }
+// InTurn reports whether a record is part of its turn's cost: every phase's and
+// every launch's of its executor's run, which carry no stage. A TURN'S COST IS
+// DEFINED HERE, ONCE — the turn list, the live window's per-turn rows and the
+// Turn screen all count what this admits. An auxiliary record that names a turn
+// is its stage's cost, not the turn's, whatever stage a newer build gives it.
+func (r Record) InTurn() bool { return r.Stage == "" }
 
 // PhaseCounts is what a phase record says about the provider calls it covers,
 // as [PhaseCalls] reads it off the record's own fields.
@@ -372,7 +366,7 @@ type ProviderRow struct {
 const TopProviderSeats = 3
 
 // WorkerRow is the per-purpose breakdown of AUXILIARY spend: what the model
-// calls outside a phase were for — a busy seat's wake triage, a parked model's
+// calls outside a phase were for — a busy seat's intake, a parked model's
 // probe, Ask Crewlet, the Advisor. Its rows sum to the records of the `auxiliary` phase
 // ([PhaseAuxiliary]), which is PART of the Auxiliary band and not the whole of
 // it: [PhaseBand] also files any phase this build does not know there, which

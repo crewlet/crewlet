@@ -13,9 +13,8 @@ import (
 )
 
 // Below a seat's cap its inbox flows while its runs work (ADR-0169). A delivery
-// of a conversation one of them works, or related to one by the router's rule
-// or as a triage candidate (wakerouter.go, waketriage.go), is routed to that
-// run as the held inbox's router routes it, under the same memo and lock
+// of a conversation one of them works, or one the router's rule gives a run
+// ([routeOf]), is routed to that run as the held inbox's router routes it, under the same memo and lock
 // ([seatRoute]), and then WAITS ASIDE on the inbox (queue.OutcomeAside) under
 // the conversation or the run's key ([sandbox.RunKey]), until the run leaves
 // and the coordinator readmits the key: a joined wake the run read is then
@@ -29,10 +28,10 @@ import (
 // whose run the listing did not name, and for the seat's own choice), the rule
 // its count names, whether that conversation's run is parked waiting on another
 // run (ADR-0176), which its writer is told, whether it only goes on waiting as
-// it did, with nothing to count or tell, and whether a model was asked, by it or
-// by the router it waited for, which takes long enough for what was read before
-// it to have changed. An answer naming no key starts a turn beside the seat's
-// runs.
+// it did, with nothing to count or tell, and whether what was read before it may
+// have changed: a model was asked, which takes long enough, or the seat's mail
+// was held as it was read. An answer naming no key starts a turn beside the
+// seat's runs.
 type besideAnswer struct {
 	Key, Run string
 	Rule     routeRule
@@ -48,8 +47,8 @@ type besideAnswer struct {
 
 // waitBeside is the dispatcher's step past the answer offer: what [Dispatcher.Beside]
 // answers of evs, carried out, and of one that waits on nothing, whether a model
-// was asked first. A delivery waiting aside whose every wake the routing settled
-// (a lead's steer filed, noise absorbed) is acknowledged as the ledger says; one
+// was asked first. A delivery waiting aside whose every wake a run read as it was
+// routed is acknowledged as the ledger says; one
 // past what the inbox keeps aside holds the inbox and defers.
 func (d *Dispatcher) waitBeside(ctx context.Context, handle string, evs []*events.Event,
 	held *holding) (result queue.Result, waits, asked bool) {
@@ -144,32 +143,30 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 			at.TurnOver = run.Status == sandbox.StatusFinishing
 		}
 	}
-	asked := false
 	if len(runs) > 0 {
-		// THE ROUTER'S QUESTIONS COUNT AS ITS OWN: the router reads the inbox as
-		// a message lands on it, so a delivery often waits here while it asks.
 		route := e.seatRoute(handle)
-		before := route.memo.asked.Load()
 		wrote, ok := e.writtenOf(ctx, handle, runs)
 		if !ok {
 			return besideAnswer{}, fmt.Errorf("engine: reading what %s's runs wrote", handle)
 		}
 		route.mu.Lock()
 		route.memo.prune(runs)
-		read := &routeRead{wrote: wrote}
 		for _, ev := range evs {
 			run, related := e.relatedRun(ctx, handle, runs, ev, wrote)
 			if !related {
 				continue
 			}
-			e.routeWake(ctx, handle, runs, ev, nil, route.memo, read)
+			e.routeWake(ctx, handle, runs, ev, nil, route.memo, wrote)
 			if at.Key == "" {
 				at = besideAnswer{Key: sandbox.RunKey(run.TurnID), Run: run.TurnID, Rule: ruleRun}
 			}
 		}
-		e.fileSteers(ctx, handle, read, route.memo)
 		route.mu.Unlock()
-		asked = route.memo.asked.Load() != before
+		// HELD AS IT WAS READ: nothing was filed, so it is screened again, and
+		// deferred, rather than set aside where the lift's read cannot find it.
+		if e.mailHeld(handle) {
+			return besideAnswer{Asked: true}, nil
+		}
 	}
 	// MAIL ENDS A WAIT IN A MEET, and waits aside for the job it carries on.
 	if run, carried := e.mailCarriesOn(ctx, handle, listed, conversation, evs); carried && at.Key == "" {
@@ -184,25 +181,22 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 			at = besideAnswer{}
 		}
 	}
-	at.Asked = asked
 	return at, nil
 }
 
-// relatedRun is the first of runs ev relates to: the run its requester's rule
-// joins it to ([routeOf]), or one it is a triage candidate of ([candidate]),
-// wrote being what each run created or wrote, by turn ([Engine.writtenOf]).
+// relatedRun is the first of runs ev is for by the router's rule ([routeOf]),
+// worked or not; wrote is what each run created or wrote, by turn
+// ([Engine.writtenOf]).
 func (e *Engine) relatedRun(ctx context.Context, handle string, runs []sandbox.PendingRun,
 	ev *events.Event, wrote map[string][]types.WrittenRecord) (sandbox.PendingRun, bool) {
 
 	o := e.originOf(handle, ev)
-	for _, run := range runs {
-		about := wroteAbout(wrote[run.TurnID], o)
-		rule, stay := routeOf(run, ev, o, false, about)
-		if rule != ruleNone || candidate(stay, e.relationsOf(ctx, handle, run, o, about)) {
-			return run, true
-		}
+	to, _ := routeOf(runs, ev, o, false, wrote,
+		func(run sandbox.PendingRun) bool { return e.writesAsLead(ctx, handle, run, o) })
+	if len(to) == 0 {
+		return sandbox.PendingRun{}, false
 	}
-	return sandbox.PendingRun{}, false
+	return to[0].run, true
 }
 
 // waitingIn reports whether a run of runs parked on what the engine answers (a
@@ -301,8 +295,8 @@ const asideFinishingLine = "has finished its turn here and its harness is still 
 // tellAside tells the person who wrote ev, waiting aside on handle's inbox, why
 // it waits, on the conversation's queued line, where news of
 // [Engine.tellWaiting]'s memory says it is news: once, and for a wake waiting on
-// the run it relates to never over a reason the routing told first (another
-// writer's, a refusal), which says more of the same wait.
+// the run it relates to never over a reason the routing told first, which says
+// more of the same wait.
 func (e *Engine) tellAside(ctx context.Context, handle string, ev *events.Event, why string,
 	news func(handle, wake, why string) bool) {
 	if ev == nil {

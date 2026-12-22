@@ -14,12 +14,14 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
+	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
@@ -28,93 +30,154 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/toolsession"
 )
 
-// THE RULE: A WAKE JOINS A RUNNING RUN ONLY FROM THE RUN'S OWN REQUESTER, AND
-// ONLY ABOUT ITS WORK. Its conversation or its work item, and nothing another
-// writer wrote, nothing the ledger worked, no type whose claim is never read,
-// no review's own channel and no schedule's next fire. An empty item never
-// matches an empty item. A write for the run's requester joins only under the
-// run's pin (ADR-0109); the person's own message joins as they are.
+// THE RULE: EVERY WAKE ABOUT A RUN'S WORK IS FOR IT, WHOEVER WROTE IT (ADR-JOIN):
+// in its conversation, about its work item or about a record it wrote, by exact
+// identity, from its requester, a colleague, a credential, an outside account
+// or the seat's own outcome, to a run somebody woke or nobody did. Nothing the
+// ledger worked, no type whose claim is never read, no channel of its own and
+// no schedule's next fire; an empty item never matches an empty item.
 //
-// Mutation: compare the requester alone without the login, whom it works for
-// or its pin, or match a nil item to a nil item, and a case goes red.
-func TestOnlyTheRunsRequesterJoinsItAndOnlyAboutItsWork(t *testing.T) {
+// Mutation: ask who wrote it, or match a nil item to a nil item, and a case goes
+// red.
+func TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt(t *testing.T) {
 	t.Parallel()
 	item := &types.WorkItem{Backend: types.WorkBackend("worklet"), ID: "task-1"}
-	run := sandbox.PendingRun{Requester: "lead", ConversationKey: "chat:C1", WorkItem: item}
-	lead := wakeOrigin{requester: "lead", conversation: "chat:C1"}
+	change := gitlet.ChangeConversation("c-1")
+	woken := sandbox.PendingRun{TurnID: "run-1", Requester: "lead", ConversationKey: "chat:C1", WorkItem: item}
+	unwoken := woken
+	unwoken.Requester = ""
+	written := map[string][]types.WrittenRecord{"run-1": {types.ConversationWritten(change)}}
 	wake := &events.Event{Type: types.ExternalNotification{}.EventType()}
-	with := func(o wakeOrigin, edit func(*wakeOrigin)) wakeOrigin { edit(&o); return o }
-	// A RUN WORKING FOR ADA under a pin, and writes for her under each pin.
-	none, p1, p2 := []iam.Grant{}, &[]iam.Grant{iam.GrantWorklet}, &[]iam.Grant{iam.GrantDoclet}
-	adaUnder := func(pin *[]iam.Grant) *types.WorkingFor {
-		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", Grants: pin}
+	for writer, o := range map[string]wakeOrigin{
+		"the requester":        {requester: "lead"},
+		"a colleague":          {requester: "ceo"},
+		"a seat for another":   {requester: "ops", workingFor: forSeat("ceo")},
+		"a seat, another pin":  {requester: "ops", workingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "lead", Grants: &[]iam.Grant{}}},
+		"a credential":         {login: "ops-token"},
+		"an outside account":   {sender: types.CanonicalIdentity{ExternalID: "U0STRANGER", Platform: "slack"}},
+		"the seat's own check": {requester: "swe", self: true},
+		"the engine's record":  {engine: true},
+	} {
+		for about, tc := range map[string]struct {
+			conversation string
+			item         *types.WorkItem
+			rule         routeRule
+		}{
+			"its conversation":              {"chat:C1", nil, ruleConversation},
+			"its item":                      {"chat:C2", &types.WorkItem{Backend: item.Backend, ID: item.ID}, ruleWorkItem},
+			"a record it wrote":             {change, nil, ruleWrote},
+			"its conversation and its item": {"chat:C1", item, ruleConversation},
+			"another item":                  {"chat:C2", &types.WorkItem{Backend: item.Backend, ID: "task-2"}, ruleNone},
+			"another change":                {gitlet.ChangeConversation("c-2"), nil, ruleNone},
+		} {
+			for _, run := range []sandbox.PendingRun{woken, unwoken} {
+				o := o
+				o.conversation, o.item = tc.conversation, tc.item
+				to, why := routeOf([]sandbox.PendingRun{run}, wake, o, false, written, noLead)
+				switch {
+				case tc.rule == ruleNone && (len(to) != 0 || why != stayOtherWork):
+					t.Errorf("%s about %s is for %+v (%q), want none, %q", writer, about, to, why, stayOtherWork)
+				case tc.rule != ruleNone && (len(to) != 1 || to[0].rule != tc.rule || why != ""):
+					t.Errorf("%s about %s (requester %q) is for %+v (%q), want the run by %q", writer, about,
+						run.Requester, to, why, tc.rule)
+				}
+			}
+		}
 	}
-	pinnedRun := func(pin *[]iam.Grant) sandbox.PendingRun {
-		return sandbox.PendingRun{Requester: "lead", ConversationKey: "chat:C1", WorkingFor: adaUnder(pin)}
-	}
-	pinned := func(pin *[]iam.Grant) wakeOrigin {
-		return wakeOrigin{requester: "lead", conversation: "chat:C1", workingFor: adaUnder(pin)}
-	}
+
+	here := wakeOrigin{requester: "lead", conversation: "chat:C1"}
+	bare := sandbox.PendingRun{TurnID: "run-1", ConversationKey: "chat:C1"}
 	for _, tc := range []struct {
 		name   string
 		run    sandbox.PendingRun
 		ev     *events.Event
 		o      wakeOrigin
 		worked bool
-		rule   routeRule
 		why    string
 	}{
-		{"the requester in the run's conversation", run, wake, lead, false, ruleConversation, ""},
-		{"the requester about the run's item", run, wake, with(lead, func(o *wakeOrigin) {
-			o.conversation, o.item = "chat:C2", &types.WorkItem{Backend: item.Backend, ID: item.ID}
-		}), false, ruleWorkItem, ""},
-		{"the requester about other work", run, wake, with(lead, func(o *wakeOrigin) {
-			o.conversation, o.item = "chat:C2", &types.WorkItem{Backend: item.Backend, ID: "task-2"}
-		}), false, ruleNone, stayOtherWork},
-		{"another writer in the run's conversation", run, wake, with(lead, func(o *wakeOrigin) {
-			o.requester = "ceo"
-		}), false, ruleNone, stayWriter},
-		{"the requester's credential for another", run, wake, with(lead, func(o *wakeOrigin) {
-			o.login = "ops-token"
-		}), false, ruleNone, stayWriter},
-		{"the requester working for another", run, wake, with(lead, func(o *wakeOrigin) {
-			o.workingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ceo"}
-		}), false, ruleNone, stayWriter},
-		{"a write for the run's requester under the run's pin", pinnedRun(p1), wake, pinned(p1), false,
-			ruleConversation, ""},
-		{"a write for the run's requester under another pin", pinnedRun(p1), wake, pinned(p2), false,
-			ruleNone, stayWriter},
-		{"a write for the run's requester pinned to none", pinnedRun(p1), wake, pinned(&none), false,
-			ruleNone, stayWriter},
-		{"an unpinned write for the run's requester", pinnedRun(p1), wake, pinned(nil), false,
-			ruleNone, stayWriter},
-		{"a pinned write for an unpinned run's requester", pinnedRun(nil), wake, pinned(p1), false,
-			ruleNone, stayWriter},
-		{"a write pinned to none for an unpinned run's requester", pinnedRun(nil), wake, pinned(&none), false,
-			ruleNone, stayWriter},
-		{"the person's own message to a run pinned for them", pinnedRun(p1), wake,
-			wakeOrigin{requester: "ada", conversation: "chat:C1"}, false, ruleConversation, ""},
-		{"a type the ledger does not key", run, &events.Event{Type: "agent_phase_started"}, lead, false,
-			ruleNone, stayKind},
-		{"a delegated review", run, &events.Event{Type: types.DelegatedReviewType}, lead, false, ruleNone,
-			stayKind},
-		{"a schedule's fire", sandbox.PendingRun{Requester: "lead", ConversationKey: "schedule/nightly"},
-			&events.Event{Type: types.TaskAssigned{}.EventType()},
-			with(lead, func(o *wakeOrigin) { o.conversation = "schedule/nightly" }), false, ruleNone, stayScheduled},
-		{"a wake the ledger worked", run, wake, lead, true, ruleNone, stayWorked},
-		{"a run nobody asked for", sandbox.PendingRun{ConversationKey: "chat:C1"}, wake,
-			with(lead, func(o *wakeOrigin) { o.requester = "" }), false, ruleNone, stayNoRequester},
-		{"no item on either side", sandbox.PendingRun{Requester: "lead", ConversationKey: "chat:C1"}, wake,
-			with(lead, func(o *wakeOrigin) { o.conversation = "chat:C2" }), false, ruleNone, stayOtherWork},
-		{"an empty item on either side", sandbox.PendingRun{Requester: "lead", WorkItem: &types.WorkItem{}}, wake,
-			with(lead, func(o *wakeOrigin) { o.conversation, o.item = "chat:C2", &types.WorkItem{} }), false,
-			ruleNone, stayOtherWork},
+		{"a type the ledger does not key", woken, &events.Event{Type: "agent_phase_started"}, here, false, stayKind},
+		{"a delegated review", woken, &events.Event{Type: types.DelegatedReviewType}, here, false, stayKind},
+		{"a meet's start", woken, &events.Event{Type: types.MeetStartType}, here, false, stayKind},
+		{"a schedule's fire", sandbox.PendingRun{TurnID: "run-1", ConversationKey: "schedule/nightly"},
+			&events.Event{Type: types.TaskAssigned{}.EventType()}, wakeOrigin{conversation: "schedule/nightly"},
+			false, stayScheduled},
+		{"a wake the ledger worked", woken, wake, here, true, stayWorked},
+		{"no item on either side", bare, wake, wakeOrigin{conversation: "chat:C2"}, false, stayOtherWork},
+		{"an empty item on either side", sandbox.PendingRun{TurnID: "run-1", WorkItem: &types.WorkItem{}}, wake,
+			wakeOrigin{conversation: "chat:C2", item: &types.WorkItem{}}, false, stayOtherWork},
+		{"no conversation on either side", sandbox.PendingRun{TurnID: "run-1"}, wake, wakeOrigin{}, false, stayOtherWork},
 	} {
-		rule, why := routeOf(tc.run, tc.ev, tc.o, tc.worked, false)
-		if rule != tc.rule || why != tc.why {
-			t.Errorf("%s: routed (%q, %q), want (%q, %q)", tc.name, rule, why, tc.rule, tc.why)
+		if to, why := routeOf([]sandbox.PendingRun{tc.run}, tc.ev, tc.o, tc.worked, nil, noLead); len(to) != 0 ||
+			why != tc.why {
+			t.Errorf("%s is for %+v (%q), want none, %q", tc.name, to, why, tc.why)
+		}
+	}
+}
+
+// noLead is a chart by which nobody leads the seat, and aLead one by which every
+// writer does.
+func noLead(sandbox.PendingRun) bool { return false }
+func aLead(sandbox.PendingRun) bool  { return true }
+
+// A LEAD'S MESSAGE TO THE SEAT JOINS WHEREVER IT WAS WRITTEN, THE RUN IT CAN ONLY
+// MEAN: the one whose chat room it is in, else the only one there is. With
+// several and none, or several, in its room, it is for none and runs as a turn
+// of its own, never the first run listed. Only a message put to the seat, and
+// only a lead's; and one about a run's work is that run's by the first rule,
+// whichever room it is in.
+//
+// Mutation: take the first run listed, read a room off a prefix of its name, or
+// join a remark or an assignment, and a case goes red.
+func TestALeadsMessageJoinsTheRunItWasMeantForOrNone(t *testing.T) {
+	t.Parallel()
+	inRoom := func(turn, conversation string) sandbox.PendingRun {
+		return sandbox.PendingRun{TurnID: turn, ConversationKey: conversation}
+	}
+	one, two, three := inRoom("run-1", "slack:C1:171"), inRoom("run-2", "slack:C2:172"), inRoom("run-3", "slack:C1:173")
+	said := func(addressed bool) *events.Event {
+		return events.New(types.ExternalNotification{NotificationSource: "slack", SourceEventType: "message",
+			Sender: "boss", Body: "stop, roll it back", Addressed: addressed}, events.TraceContext{})
+	}
+	assigned := events.New(types.TaskAssigned{TaskID: "t-9", Description: "the next task"}, events.TraceContext{})
+	for _, tc := range []struct {
+		name string
+		runs []sandbox.PendingRun
+		ev   *events.Event
+		o    wakeOrigin
+		lead func(sandbox.PendingRun) bool
+		want string
+		rule routeRule
+	}{
+		{"the only run, from elsewhere", []sandbox.PendingRun{one}, said(true),
+			wakeOrigin{conversation: "slack:C9:1", room: "slack:C9"}, aLead, "run-1", ruleLead},
+		{"the only run, from no room", []sandbox.PendingRun{one}, said(true),
+			wakeOrigin{conversation: "gitlet:c-9"}, aLead, "run-1", ruleLead},
+		{"several, one in its room", []sandbox.PendingRun{one, two}, said(true),
+			wakeOrigin{conversation: "slack:C2:9", room: "slack:C2"}, aLead, "run-2", ruleLead},
+		{"several, none in its room", []sandbox.PendingRun{one, two}, said(true),
+			wakeOrigin{conversation: "slack:C9:1", room: "slack:C9"}, aLead, "", ruleNone},
+		{"several, two in its room", []sandbox.PendingRun{one, two, three}, said(true),
+			wakeOrigin{conversation: "slack:C1:9", room: "slack:C1"}, aLead, "", ruleNone},
+		{"several, a room whose name one's begins with", []sandbox.PendingRun{one, two}, said(true),
+			wakeOrigin{conversation: "slack:C:9", room: "slack:C"}, aLead, "", ruleNone},
+		{"about one run's work, in another's room", []sandbox.PendingRun{one, two}, said(true),
+			wakeOrigin{conversation: "slack:C1:171", room: "slack:C2"}, aLead, "run-1", ruleConversation},
+		{"a remark to the room", []sandbox.PendingRun{one}, said(false),
+			wakeOrigin{conversation: "slack:C9:1", room: "slack:C9"}, aLead, "", ruleNone},
+		{"other work assigned", []sandbox.PendingRun{one}, assigned, wakeOrigin{conversation: "worklet:t-9"}, aLead,
+			"", ruleNone},
+		{"a colleague's message from elsewhere", []sandbox.PendingRun{one}, said(true),
+			wakeOrigin{conversation: "slack:C9:1", room: "slack:C9"}, noLead, "", ruleNone},
+	} {
+		to, why := routeOf(tc.runs, tc.ev, tc.o, false, nil, tc.lead)
+		switch {
+		case tc.want == "" && (len(to) != 0 || why != stayOtherWork):
+			t.Errorf("%s: for %+v (%q), want none", tc.name, to, why)
+		case tc.want != "" && (len(to) != 1 || to[0].run.TurnID != tc.want || to[0].rule != tc.rule):
+			t.Errorf("%s: for %+v (%q), want %s by %q", tc.name, to, why, tc.want, tc.rule)
 		}
 	}
 }
@@ -249,6 +312,8 @@ func newRouterRigFor(t *testing.T, requester, conversation string) *routerRig {
 	chart := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "SWE"}, {Name: "Lead", Kind: org.KindHuman}}}
 	e.epoch.current.Store(&Company{Org: chart})
 	e.notify.registry = notify.NewRegistry(chart, nil)
+	// READ, AND NEITHER STANDS: until a node has read both, a seat's mail is held.
+	e.pauses.known, e.hold.known = true, true
 	subject, group, err := seatHold{engine: e}.inboxOf("swe")
 	if err != nil {
 		t.Fatal(err)
@@ -270,6 +335,37 @@ func newRouterRigFor(t *testing.T, requester, conversation string) *routerRig {
 	}
 	return &routerRig{e: e, q: q, store: store, runs: runs, ledger: ledger, seen: seen, job: opened.LaunchID,
 		subject: subject, group: group, handed: handed}
+}
+
+// newChartRig is [newRouterRig] whose chart adds boss, a person who manages swe,
+// and ceo, a person who does not, and whose every seat's model is r.model, which
+// plays no run: a case holds that it was never asked.
+func newChartRig(t *testing.T) *routerRig {
+	t.Helper()
+	return chartRigFor(t, newRouterRig(t))
+}
+
+// chartRigFor is [newChartRig] over r, whose model plays runs in order, over
+// this process's tool host.
+func chartRigFor(t *testing.T, r *routerRig, runs ...llmtest.Run) *routerRig {
+	t.Helper()
+	host, err := toolsession.NewHost()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = host.Close() })
+	r.model = &llmtest.Script{Runs: runs}
+	models, err := phase.NewRegistry([]phase.Entry{{Key: "cheap", Provider: r.model}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chart := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "SWE"},
+		{Name: "Lead", Kind: org.KindHuman}, {Name: "Boss", Kind: org.KindHuman, Manages: []string{"swe"}},
+		{Name: "CEO", Kind: org.KindHuman}}}
+	r.e.epoch.current.Store(&Company{Org: chart, Models: models})
+	r.e.notify.registry = notify.NewRegistry(chart, nil)
+	r.e.sessions = host
+	return r
 }
 
 // post publishes to swe's inbox a Chatlet message seat wrote as a person in
@@ -311,9 +407,9 @@ func (r *routerRig) filed(t *testing.T) []string {
 // AS JOINED, NAMING THE TURN. Read off the held inbox, filed once however often
 // it is read again (a nudge, a backstop, a new router after a restart), read by
 // a hook, claimed: its delivery is then dropped `joined` naming the run's turn,
-// and a person's queued line for it is taken down. Another writer's message in
-// the same conversation stays, and so does a filed wake the run never read: both
-// run as turns of their own.
+// and a person's queued line for it is taken down. A message about other work
+// stays, and so does a filed wake the run never read: both run as turns of their
+// own.
 //
 // Mutation: file without the store's dedupe and a fresh router's read (decided
 // lost) files it twice; drop the claim, and the delivery runs again.
@@ -322,7 +418,7 @@ func TestARequestersFollowUpJoinsTheRunOnceAndItsDeliveryIsSkippedNamingTheTurn(
 	ctx := t.Context()
 	r := newRouterRig(t)
 	followUp := r.post(t, "lead", "chat:C1", "use staging, not production", 7)
-	other := r.post(t, "ceo", "chat:C1", "and fix the logo", 8)
+	other := r.post(t, "ceo", "chat:C2", "and fix the logo", 8)
 	memo := newRouteMemo()
 	r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
 	r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
@@ -361,7 +457,7 @@ func TestARequestersFollowUpJoinsTheRunOnceAndItsDeliveryIsSkippedNamingTheTurn(
 	all := []*events.Event{followUp, other}
 	surviving, skipped := d.dropWorked(ctx, "swe", all)
 	if len(surviving) != 1 || surviving[0].ID != other.ID {
-		t.Fatalf("after the run, %d deliveries run, want the other writer's alone", len(surviving))
+		t.Fatalf("after the run, %d deliveries run, want the message about other work alone", len(surviving))
 	}
 	d.noteSkipped(ctx, "swe", all, surviving, skipped)
 	if len(observed) != 1 {
@@ -438,7 +534,7 @@ func TestAnUnreadOrRefusedWakeRunsAsATurnOfItsOwn(t *testing.T) {
 	gone := mustRow(t, r.store, "run-1")
 	gone.LaunchID = "job-replaced"
 	memo := newRouteMemo()
-	r.e.routeWake(ctx, "swe", []sandbox.PendingRun{gone}, refused, nil, memo, &routeRead{})
+	r.e.routeWake(ctx, "swe", []sandbox.PendingRun{gone}, refused, nil, memo, nil)
 	if !memo.done("job-replaced", refused.ID.String()) {
 		t.Error("a refused filing is not decided for its job, so every read files it again")
 	}
@@ -518,7 +614,7 @@ func parkedReply(t *testing.T, runs *runSteers, run sandbox.PendingRun) turn.Rep
 // read off the busy seat's held inbox, it is recorded on the running job and its
 // delivery recorded worked under the run's turn, so it neither joins the run as
 // a message, leaving the question open, nor runs as a turn of its own once the
-// seat is free. Another writer's message in the conversation routes as before
+// seat is free. Another writer's message in the conversation joins as a message
 // (ADR-0213).
 //
 // Mutation: route before offering the held answer, or record the answer without
@@ -565,13 +661,13 @@ func TestAReplyToAHeldRunsPutQuestionIsItsAnswerNotAWake(t *testing.T) {
 		t.Fatalf("the run is %q, answered %v with %+v; want it running with the lead's reply its answer",
 			row.Status, row.JobHold().Answered, row.Answer)
 	}
-	if got := r.filed(t); len(got) != 0 {
-		t.Errorf("the run's record holds wakes %v, want none: the answer is no message", got)
+	if got := r.filed(t); !slices.Equal(got, []string{other.ID.String()}) {
+		t.Errorf("the run's record holds wakes %v, want the other writer's alone: the answer is no message", got)
 	}
 	d := &Dispatcher{Completions: r.ledger, Ledgered: inbox.Ledgered}
 	if surviving, _ := d.dropWorked(ctx, "swe", []*events.Event{answer, other}); len(surviving) != 1 ||
 		surviving[0].ID != other.ID {
-		t.Errorf("after the run, %d deliveries run, want the other writer's alone", len(surviving))
+		t.Errorf("after the run, %d deliveries run, want the other writer's, which it never read, alone", len(surviving))
 	}
 }
 

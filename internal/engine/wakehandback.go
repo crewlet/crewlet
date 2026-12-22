@@ -183,8 +183,8 @@ func (s *runSteers) deliveryGone(ctx context.Context, ident runIdentity,
 		past[w.ID] = seen
 		keys = append(keys, w.Keys...)
 		for _, t := range w.Triggers {
-			keys = append(keys, workkey.Derive([]string{t}), joinedKey(t), steeredKey(t), absorbedKey(t),
-				handedBackKey(t), handedBackWorkedKey(t))
+			keys = append(keys, workkey.Derive([]string{t}), joinedKey(t), handedBackKey(t),
+				handedBackWorkedKey(t))
 		}
 	}
 	by, err := s.completions.WorkedBy(ctx, handle, keys)
@@ -218,7 +218,7 @@ func dropped(by map[string]string, past bool, w steer.Wake) bool {
 		worked, ranOwn := by[handedBackWorkedKey(t)]
 		switch {
 		case by[handedBackKey(t)] == droppedAsJoined, ranOwn && worked == "", past && !joined,
-			another(workkey.Derive([]string{t})), another(steeredKey(t)), another(absorbedKey(t)),
+			another(workkey.Derive([]string{t})),
 			slices.ContainsFunc(w.Keys, another):
 			return true
 		}

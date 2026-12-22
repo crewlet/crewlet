@@ -20,8 +20,8 @@ func TestThePhaseTokenReadCarriesAuxiliarySpend(t *testing.T) {
 	log := open(t).Events()
 	at := time.Now().UTC().Add(-time.Hour)
 	for i, rec := range []types.AuxiliarySpend{
-		{Agent: "seat-1", RoleName: "Dev", Stage: types.AuxStageTurn,
-			Purpose: types.AuxWakeTriage, TurnID: "t-1", Model: "haiku", Calls: 2, TotalTokens: 40},
+		{Agent: "seat-1", RoleName: "Dev", Stage: types.AuxStageBackground,
+			Purpose: types.AuxIntake, TurnID: "t-1", Model: "haiku", Calls: 2, TotalTokens: 40},
 		{ActorSeat: "maya", ActorRole: "Founder", Stage: types.AuxStageOperator,
 			Purpose: types.AuxAssistantTitle, Model: "haiku", Calls: 1, TotalTokens: 70},
 	} {
@@ -49,8 +49,8 @@ func TestThePhaseTokenReadCarriesAuxiliarySpend(t *testing.T) {
 	for _, r := range got {
 		byID[r.EventID] = r
 	}
-	if r := byID["seat-1"]; r.Phase != tokens.PhaseAuxiliary || r.Worker != "wake_triage" ||
-		r.Stage != tokens.StageTurn || r.Calls != 2 || r.AgentRole != "Dev" || r.TurnID != "t-1" {
+	if r := byID["seat-1"]; r.Phase != tokens.PhaseAuxiliary || r.Worker != "intake" ||
+		r.Stage != "background" || r.Calls != 2 || r.AgentRole != "Dev" || r.TurnID != "t-1" {
 		t.Errorf("the seat's record = %+v", r)
 	}
 	if r := byID["maya"]; r.AgentRole != "Founder" || r.Stage != "operator" || r.Calls != 1 ||

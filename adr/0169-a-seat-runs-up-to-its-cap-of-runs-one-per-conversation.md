@@ -29,8 +29,6 @@
   - `internal/engine.TestANodePutsNewWorkToItsSeatAndAPublishedCompanyEndsTheWait`
   - `internal/engine.TestWorkASeatTakesOnMeetsWhatCameWhileItDecided`
   - `internal/engine.TestWorkASeatLetStartIsNotWeighedAgain`
-  - `internal/engine.TestAWakeRoutedAsItsSeatIsPausedStartsNoTurn`
-  - `internal/engine.TestAWakeItsRunReadWhileAnotherWasRoutedIsNotRunAgain`
   - `internal/engine.TestARevisionPublishedAsASeatIsAskedEndsItsChoice`
   - `internal/sandbox.TestAFullListHoldsTheInboxOnlyWhileItIsFull`
   - `internal/agent/prompts.TestAnIntakeReasonsFromWhatEachWayCostsNeverFromARule`
@@ -48,12 +46,14 @@
   - `internal/engine.TestAMessageARunHandsBackWaitsNoLongerThanTheRunsItCameTo`
   - `internal/engine.TestASeatSlowToStopCostsNoOtherItsWord`
   - `internal/engine.TestAMessageARunHandedBackKeepsItsPlaceAheadOfTheNextOne`
+  - `internal/engine.TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt`
+  - `internal/engine.TestAWakeScreenedAsItsSeatIsPausedReachesItsRunAtTheResume`
 - **Cost-when-tried:** before this record a seat whose executor run held it took no other work for the run's hours, an unrelated person's ask included, and the rule lived in several places (node admission, the coordinator's hold, the owed resume's wait), each assuming one; nothing let an operator give a seat room for two.
 - **Tag-status:** unreleased
 
 ## The decision
 
-**A seat holds up to its cap of executor runs at once, at most one per conversation.** The cap is the role's `sandbox.max_concurrent_runs`, one where unset, so a company that names none runs as before. A conversation is the run's conversation identity, its own and each one a wake its steps read came from (ADR-0167's served conversations).
+**A seat holds up to its cap of executor runs at once, at most one per conversation.** The cap is the role's `sandbox.max_concurrent_runs`, one where unset, so a company that names none runs as before. A conversation is the run's conversation identity, its own and each one a wake its steps read came from (ADR-JOIN's joined wakes).
 
 **One reservation is the gate.** Each road into the holding set that starts a run (a launch's row, an answer's claim) reserves a slot in the same step, under the coordinator's lock, as it records the write; it is refused at the cap or on a conversation another of the seat's runs works, and an answer waits for the slot. A takeover counts what the store holds and is never refused. Node admission holds the engine-host turns to the same cap, one per conversation.
 
@@ -71,7 +71,7 @@ This amends ADR-0065's statement, carried in `.claude/rules/architecture.md`, th
 
 ## Amendment: mail waiting on a run waits aside, and the cap is two by default
 
-**A delivery that waits on one of the seat's runs is set aside in flight, not held at the inbox's head.** Below the cap, one of a conversation a run works, or one the router relates to a run (its requester's about the run's work, or a triage candidate: about its item, a record it wrote, or a lead's), is routed to that run as at the cap (ADR-0167, ADR-0168) and then answered `queue.OutcomeAside` under a key: the conversation, or the run's own key. The delivery stays unacknowledged, its ack window restarted while it waits and its delivery count untouched, and the consumer goes on past it, so one busy conversation no longer holds every unrelated wake. A delivery related to no run starts a turn beside them with no model call; a request related to a run waits, since related work must not run beside the run doing it, and two unrelated turns judge any collision themselves.
+**A delivery that waits on one of the seat's runs is set aside in flight, not held at the inbox's head.** Below the cap, one of a conversation a run works, or one the router gives a run (about the run's work, whoever wrote it, or a lead's to the seat), is routed to that run as at the cap (ADR-JOIN) and then answered `queue.OutcomeAside` under a key: the conversation, or the run's own key. The delivery stays unacknowledged, its ack window restarted while it waits and its delivery count untouched, and the consumer goes on past it, so one busy conversation no longer holds every unrelated wake. A delivery related to no run starts a turn beside them with no model call; a request related to a run waits, since related work must not run beside the run doing it, and two unrelated turns judge any collision themselves.
 
 **The run leaving readmits exactly what waited on it.** Each transition that takes a run out of `Holding` (settling, parking on a person, failing, being collected, a recovery finding it gone) frees its keys, and the coordinator readmits each no other run of the seat still holds, at the head of the inbox's next drain, partitioned there as any drain's mail so one writer's waiting wakes are one turn (ADR-0109). A joined wake the run read is skipped as worked; an unread one runs on its own. A readmit landing while the handler that sets a delivery aside still runs readmits that delivery, so the race between a run leaving and its mail being set aside loses nothing. A release or a stop hands aside mail back at one delivery, a crash after the ack window. An inbox holds at most 64 aside (`queue.MaxAside`: a slice of its consumer's 1000 unacknowledged slots, and what the router reads at once); past that it is held, as at the cap, until a readmit hands some back.
 
@@ -101,7 +101,7 @@ A run whose turn ended while its harness runs its own passes after it waits in `
 
 **The engine keeps the promises the answer cannot.** Work that waits is set aside under one key of the seat (`sandbox.AnyRunKey`), handed back each time a run of the seat leaves `Holding`, whatever its others do, and weighed again. It starts unasked once every run that was working when it was first weighed has left, so a seat can put work off and never for good. A writer's newer message in a conversation is regrouped with their waiting one, or it would run ahead of it; another writer's is a turn of its own (ADR-0109), so it is weighed by itself. A decision stands while the same runs work, a seat is asked at most sixteen times between two changes of them, and a decision nobody made starts the work, as `fixed` does. The writer is told in the engine's words which way it went. Work let start is not weighed again, whatever hands it back (its launch refused, a pause), so it cannot be put off beside one run after another. Nor can a message the seat put off that a run then takes and hands back, itself or as the copy its ending publishes: from the hand-back on it holds its writer's newer ones back again, and weighed again it still waits no longer than the runs it was first weighed beside. What was decided is kept by the node that asked, until the message is gone: a node that takes the seat over, or restarts, weighs what waited as new work.
 
-**A decision takes up to ninety seconds, and what changes meanwhile counts.** Every gate that can keep a turn from starting is passed again once a model was asked about a delivery: whether the seat takes it on, or what it is to a run ([ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)), by the delivery or by the seat's router it waited for. So a pause or a hold on the company that came meanwhile keeps the work from starting as it keeps any other, and a message a run read meanwhile is not run again. A wait is recorded before the setting is read again, so a revision that ends the choice either finds the wait or is seen by it. And an inbox that keeps no more aside is held only while that is so: a hand-back that makes room lifts the hold, and so does the end of a seat's choice, since what found no room may have waited by it.
+**A decision takes up to ninety seconds, and what changes meanwhile counts.** Every gate that can keep a turn from starting is passed again once a model was asked whether the seat takes a delivery on, or once the seat's mail was held as the delivery was read. So a pause or a hold on the company that came meanwhile keeps the work from starting as it keeps any other, and a message a run read meanwhile is not run again. A wait is recorded before the setting is read again, so a revision that ends the choice either finds the wait or is seen by it. And an inbox that keeps no more aside is held only while that is so: a hand-back that makes room lifts the hold, and so does the end of a seat's choice, since what found no room may have waited by it.
 
 **The question holds every running task's words, whoever they are from.** One requester's words never reach another's run (ADR-0109). These reach one call that starts nothing and holds no tool but its answer, one of three words; its reason goes to the node's log alone, so none of them reaches another requester.
 
@@ -120,3 +120,7 @@ A run whose turn ended while its harness runs its own passes after it waits in `
 **A seat that joined is not asked again.** Its start, and a later message no run of it was there to take, go by its room alone: its caller was told it joins.
 
 **Why not the obvious ways.** Showing the caller the seat's load to decide by hands it another requester's words, and has it weigh work it does not know. Starting the seat's turn and letting it leave spends the launch the decision was to save, on a meet the others already count it in.
+
+## Amendment: every message about a run's work joins it
+
+A message about the work of one of the seat's runs joins that run whoever wrote it ([ADR-JOIN](JOIN-every-message-about-a-running-runs-work-joins-it.md)). This supersedes "A request another writer left is a turn of its own" above: set aside under the run, such a message is skipped as worked once the run has read it, and runs as a turn of its own where the run never read it, handed it back or ended without answering it. While the seat's mail is held it is deferred rather than set aside, so the lift finds it on the inbox.

@@ -1,0 +1,150 @@
+# ADR-JOIN: Every message about a running run's work joins it, and the engine says who wrote it
+
+- **Status:** accepted
+- **Authority:** `internal/engine`
+- **Enforced-by:**
+  - `internal/engine.TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt`
+  - `internal/engine.TestALeadsMessageJoinsTheRunItWasMeantForOrNone`
+  - `internal/engine.TestABusySeatsWakesAskNoModel`
+  - `internal/engine.TestAHeldSeatsRunIsHandedNothingUntilTheLift`
+  - `internal/engine.TestOnlyACapOrAHoldKeepsAWakeAboutItsWorkFromARun`
+  - `internal/engine.TestAnOutsidersWordsNeverChangeWhoTheEngineSaysWroteThem`
+  - `internal/engine.TestARequestersFollowUpJoinsTheRunOnceAndItsDeliveryIsSkippedNamingTheTurn`
+  - `internal/engine.TestAWakeTheRunReadBindsItsTurnAndReadsItsConversationThrough`
+  - `internal/engine.TestAnUnreadOrRefusedWakeRunsAsATurnOfItsOwn`
+  - `internal/engine.TestAWakeIsClaimedByTheKeysItsDeliveryIsDroppedBy`
+  - `internal/engine.TestARouterLivesWhileItsSeatIsBusyAndEndsWithTheEngine`
+  - `internal/engine.TestTheRoutersOutcomesAndRulesAreClosed`
+  - `internal/sandbox.TestTheSeatsRouterIsToldWhenItsRunsHoldItAndWhenTheSeatGoes`
+  - `internal/queue/memory.TestConformance`
+  - `internal/queue/jetstream.TestConformance`
+  - `internal/coord/kv.TestFleetContract`
+  - `internal/usage.TestASeatsCodeDayIsStampedByWhatItCounts`
+  - `internal/store.TestTheTurnLedgerIsReadOffTheRecordsThatEndTurns`
+  - `internal/engine.TestAWakeIsAboutWhatARunWroteByExactIdentity`
+  - `internal/engine.TestAWakeAboutARecordTheRunWroteReachesTheRunningRun`
+  - `internal/sandbox.TestPendingStoreContract`
+  - `internal/events/types.TestAWrittenSetHoldsEachRecordOnceAndDropsNothingAtItsBound`
+  - `internal/agent/builtin.TestAWriteRecordsWhatItWroteOnceItLanded`
+  - `internal/api/mcpbridge.TestABridgedCallRecordsWhatItCommitted`
+  - `internal/chatlet.TestAReplyIsStampedWithTheConversationThePostRecords`
+  - `internal/engine.TestAMessageHandedBackRunsAsItsWritersOwnTurn`
+  - `internal/engine.TestAMessageReadAndKeptBindsTheTurnsDeliveryCheck`
+  - `internal/engine.TestEveryWriterAReadWakeOwesAnAnswerHoldsTheTurn`
+  - `internal/engine.TestAHandedBackMessageIsWorkedOnce`
+  - `internal/engine.TestAClaimAfterAHandBackDropsNothing`
+  - `internal/engine.TestNoDropFollowsAHandBackWhicheverKeyWouldDropIt`
+  - `internal/engine.TestNoHandBackFollowsADropWhicheverKeyDroppedIt`
+  - `internal/engine.TestAHandBackMarkedAsDispatchDecidesKeepsTheDelivery`
+  - `internal/engine.TestAClaimAfterADropDoesNotLetTheMessageBeHandedBack`
+  - `internal/engine.TestADeliveryWhoseMarksCannotBeReadIsKept`
+  - `internal/engine.TestAHandedBackMessageOwesTheRunNothing`
+  - `internal/engine.TestHandBackRefusesAMessageTheJobWasNeverHanded`
+  - `internal/engine.TestAMessageAlreadyDroppedAsJoinedIsNotHandedBack`
+  - `internal/engine.TestAHandBackAndADropAtOnceNeverBothStand`
+  - `internal/engine.TestAMessageWhoseOwnTurnRanIsNotHandedBack`
+  - `internal/engine.TestAMessageTakenOverIsWorkedOnlyOnceAnswered`
+  - `internal/engine.TestAMessageHandedBackMayBeHandedBackByAnotherRun`
+  - `internal/sandbox.TestAnEndingSettlesARecordHoldingWakesAlone`
+  - `internal/chatlet.TestAHandedBackMessagesReceiptSaysItWaitsForItsOwnTurn`
+  - `internal/engine.TestARunThatEndsWithoutAnsweringAMessageGivesItBackOnce`
+  - `internal/engine.TestAnAnsweredMessageIsNotGivenBack`
+  - `internal/engine.TestAStoppersOwnMessageEndsWithTheStop`
+  - `internal/engine.TestACompletedTurnGivesBackOnlyWhatItDidNotAnswer`
+  - `internal/engine.TestARunIsToldOfTheRunThatReadItsMessageBefore`
+  - `internal/agent/turn.TestEachRoundsAnswersAreKeptByRound`
+  - `internal/engine.TestAnEndingAfterTheDropsMarkExpiredGivesBackTheCopy`
+  - `internal/engine.TestADropAsItsRunEndsNeverLosesTheMessage`
+  - `internal/engine.TestAForgedCopyIsNeverPublished`
+  - `internal/engine.TestAnEndingThatCannotGiveAMessageBackFails`
+  - `internal/engine.TestAJoinedDeliveryWithNoCopyKeptIsNotDropped`
+  - `internal/sandbox.TestACopyOfADroppedDeliveryLastsAsLongAsItsRun`
+  - `internal/engine.TestADropAcrossItsRunsEndingRunsTheMessageOnce`
+  - `internal/engine.TestANodeThatDiesBeforeItsDropsMarkRunsTheMessageOnce`
+  - `internal/engine.TestAStopEndsAMessageAnotherRunHandedBack`
+  - `internal/engine.TestAnEndingWaitsForAMessagesKeyAndNotForEver`
+  - `internal/engine.TestAMessageWhoseKeyComesBackIsGivenBack`
+  - `internal/engine.TestACopyTakenAndNotPublishedYetHoldsItsDelivery`
+  - `internal/engine.TestADropWhoseMarkMayStandKeepsItsCopy`
+  - `internal/engine.TestTwoRunsThatEndAcrossEachOtherAreBothTold`
+  - `internal/engine.TestAnAnswerCountsFromTheFirstReplyThatSawTheMessage`
+  - `internal/sandbox.TestANoteIsSeenWhenItsRecordSaysAndNeverBeforeItsServe`
+  - `internal/sandbox/executor.TestANoteIsSeenOnTheNodesClockWhereverItsBoxsStands`
+  - `internal/sandbox/executor.TestAGrokTakeCountsTheCallsTheBridgeSurelyLoggedSinceIt`
+  - `internal/api/mcpbridge.TestEveryUnloggedAnswerSaysTheCallWasNotRun`
+  - `internal/incarnation.TestInstantsAreOrderedOnOneClockAlone`
+  - `internal/engine.TestTheEnginesRunStoreNamesItsClock`
+  - `internal/sandbox.TestATakeIsSeenJustBeforeTheCallsMadeSinceIt`
+  - `internal/sandbox/executor.TestARecordDatesANoteBetweenItsStepAndTheReplyThatReadIt`
+  - `internal/sandbox/executor.TestANoteItsRecordDoesNotDateIsHeldAtNoTime`
+  - `internal/api/mcpbridge.TestAReadsElapsedTimesDateItsNotesByTheNodesClock`
+  - `internal/engine.TestAWaitingPersonIsToldWhyOncePerWake`
+  - `internal/notify.TestAWaitingMessageIsToldWhyItWaits`
+  - `internal/agent/prompts.TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds`
+  - `internal/engine.TestAPersonsMessageTakenByARunningTurnSaysSoOnItsReceipt`
+  - `internal/engine.TestASameThreadDuplicateStillJoinsTheRunningRun`
+  - `internal/chatlet.TestAReceiptSaysARunningTurnTookItsMessage`
+  - `internal/engine.TestAMessageAboutTwoRunsWorkJoinsOneOfThem`
+  - `internal/engine.TestAMessageHeldPastItsRunsEndRunsAfterTheResume`
+  - `internal/engine.TestAWakeScreenedAsItsSeatIsPausedReachesItsRunAtTheResume`
+  - `internal/engine.TestASeatsOwnFailedCheckJoinsTheRunThatPushed`
+  - `internal/engine.TestAnotherWritersCommentReachesTheRunWithItsWriterStated`
+  - `internal/chatlet.TestATakeThisBuildDoesNotKnowStaysAValue`
+- **Cost-when-tried:** two narrower rules ran before this one. With the requester's messages alone joining, a colleague's fact about the running work ("the customer is on the EU region"), a lead's "stop, roll back" and an outsider's correction all waited for the run to end: it worked on without them, and each then started a turn over a finished result. With a small model weighing the rest, every such message cost a model call, a wrong label dropped it or left it waiting, and anybody who was neither the requester nor a lead still waited.
+- **Tag-status:** unreleased
+
+## The decision
+
+**While one of a seat's executor runs works, every wake about that run's work joins the run, whoever wrote it, and the run's agent decides what to do with it.** The agent holds the task, the files and the conversation, so it is the one reader that can tell a fact from a request; the engine's part is to hand the words over and say whose they are.
+
+**About the run's work is an identity, never a likeness.** A wake is about a run when it was written in the run's conversation (`conversation`), about the work item the run is charged to (`work_item`), or about a record the run's calls created or wrote (`wrote`). A likeness, a model's or a matcher's, would let a wake's own words claim a run's work. A run nobody woke is joined as any other.
+
+**A lead's message to the seat joins wherever it was written** (`lead`). A lead is whoever the chart says leads the seat, a person or a seat; a seat writing for somebody counts as that person, and a credential leads nobody. A mention, a direct message, a question or anything else owed an answer, about none of the seat's runs' work, joins the run whose chat room it was written in, else the only run working, else none: with several runs and nothing to say which was meant, it is a turn of its own, never the first run listed.
+
+**The engine says who wrote it, beside the words and outside their fence** ([ADR-0040](0040-content-a-model-reads-carries-its-provenance.md)): the writer, their relation to the run (`requester`, `lead`, `colleague`, `outside`, `engine`, `self`), whom they wrote for, and whose permissions the run holds. Each is read from identity, so nothing in the words changes it. A message carries one writer: a merged burst never joins.
+
+**The run keeps its own requester's permissions** ([ADR-0109](0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)). A message is information that may also be a request; one that needs its writer's own authority is handed back and runs as their turn.
+
+**Only two things keep a wake about its work from a run.** The run's record takes no more: the job has ended (`record_closed`), the job's or the turn's wakes are spent (`wakes_spent`), or the wake is too large (`wake_too_large`); it then runs as a turn of its own. Or the seat's mail is held (`paused`): a person paused the seat, the whole company is held, or this node has not read which yet. The running work goes on and is handed nothing new, the mail keeps its order, and the lift has it read at once; if the run ends first, the mail runs as turns after the lift. `crewlet.seat.wakes.routed` names each.
+
+**What is no message about the work stays out**: a type the completion ledger does not key, a delegated review and a meet's wakes (each answered on a channel of its own), a schedule's fire (an instance of its own), a wake already worked, and one with no words. The seat's own comments wake nobody; the engine's report of a failed check of the run's own push joins it as `self`.
+
+**No model is asked.** Below its cap a message about none of the seat's runs' work starts beside them, or is put to the seat's intake decision ([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)), the only use of the `llm_triage` chain.
+
+## How a wake is handed over
+
+**One router per busy seat**, on the node holding it, from the moment a run holds the seat until none does. It reads the inbox without consuming it (`EventQueue.Backlog`), at once, on a nudge (a publish, the seat's dispatch going idle, a lifted pause or hold) and at least every two minutes; never while a dispatch of the seat runs, whose own triggers may not be recorded worked yet. Below the cap the dispatcher's screen decides by the same rule, memo and lock. Each wake is decided once per job. About two runs' work, it is the first's, and the second's only where the first's record refused it or its job is over: two runs would each act on it and answer it.
+
+**A wake is filed as an item on the run's record**, sealed, keyed by exactly the keys its delivery is dropped by. The store dedupes by wake id, so a read made again files nothing twice.
+
+**The claim is the read.** Once a step of the run is shown to have read the wake, its keys are recorded worked by the run's turn, its delivery is skipped `joined`, naming that turn, and the seat's seen-through mark for its thread moves to it ([ADR-0120](0120-a-wake-a-completed-turn-already-read-past-starts-no-turn.md)). A wake filed and never read runs as a turn of its own.
+
+**A read wake binds the turn as its own trigger would**: every answer it owes, one per surface or item, is held by the delivery check and the review.
+
+**A waiting person is told why, once per message**, on the conversation's queued line. A person's message a run took says so on its Chatlet receipt (`joined`, `handed_back`, `stopped`).
+
+**The written set is the run's call log's**: each bridged call whose write landed adds the record it wrote, named as a wake about it is. It holds 128 records of at most 256 bytes; past that one is refused and none dropped. A push over git, a change the collection opens and a held call a person approved pass no bridge, so none is in it.
+
+## Handing back, and an ending that did not answer
+
+**A run may hand back any message its current job was handed** (`hand_back_message`), its requester's included; the message runs once as its writer's own turn. Refused are one the job was never served, one an earlier job read, a meet's message, one with no turn of its own left to run, and any once the run's ending is decided. The hand-back is recorded in the ledger before the record marks it, so a write lost between them runs the message twice at worst; it and the drop as `joined` take one create-only key, so only the first stands. A delivery whose marks cannot be read is kept.
+
+**A run that ends without answering gives back what it read**: every message when it is lost, stopped or abandoned, and each whose owed answer was not delivered when it completes. The next reader is told which run read it and how that ended. A stopper's own messages end with the stop, since given back they would restart the work just stopped.
+
+**Whether a message was answered is judged one by one** (`turn.AnswersOf`): by a delivery on the backend its writer waits on, in a later round than the read's, or in that round by a call the model wrote with the message in front of it. When that was is the session record's to say; two processes' clocks are never compared, and where nothing says, no call of that round counts, so the message runs twice at worst and is never lost.
+
+**A drop as `joined` keeps a sealed copy beside the run's record first**, since a parked run lets the inbox go and the drop would otherwise be the last anybody has of the message. The ending marks each unanswered message, then takes the copies in one compare-and-swap that closes them to any later drop: a copy taken is published and its delivery runs nothing, and while either is undecided the delivery goes back to be judged again. An ending waits fifteen minutes for a key its node does not hold, since the seat's whole inbox waits behind it, then gives that one message up.
+
+## Why the obvious alternatives are wrong
+
+**Joining the requester's messages alone.** Whose permissions a run holds and whose facts it may read are two questions. Handing a colleague's words over gives them no reach: the run acts under its requester's ceiling, and says so on each message.
+
+**A model deciding what reaches the run.** A small side model reads the message without the work, so its mistakes drop or delay what the agent would have understood, at a call per message.
+
+**Joining a lead's message to the first run listed.** It would redirect work the lead may not have meant.
+
+**Giving a paused seat's run its mail anyway.** A person who pauses a seat stops what reaches it; a running turn that kept taking new asks would be a seat that never paused.
+
+**Deciding at the producer, or claiming at the filing.** Producers are on other nodes and see no mail already waiting; and a wake claimed as it is filed is lost if the run never reads it.
+
+**Giving back at a park, or telling the writer the run was lost.** The first starts a second turn on words the parked one still works with; the second leaves an agent writer with nobody to ask again.

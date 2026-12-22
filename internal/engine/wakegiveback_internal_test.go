@@ -1265,9 +1265,9 @@ func TestAnEarlierRunIsToldAllTheWayToTheReader(t *testing.T) {
 			t.Errorf("the turn is told of %+v, want run-9, which the last pass read", told)
 		}
 	})
-	t.Run("a triaged wake", func(t *testing.T) {
+	t.Run("a lead's wake", func(t *testing.T) {
 		t.Parallel()
-		r := newTriageRig(t, decisionRun("input", "a fact the release needs"))
+		r := newChartRig(t)
 		asked := r.publish(t, "boss", "chat:C1", "the freeze moved to Friday", 7, false)
 		if err := r.ledger.Record(t.Context(), "swe", givenBackKey(asked.ID.String(), ""), fact,
 			time.Now().UTC()); err != nil {
@@ -1279,7 +1279,7 @@ func TestAnEarlierRunIsToldAllTheWayToTheReader(t *testing.T) {
 			filed = append(filed, r.runs.openWakes("run-1", n)...)
 		}
 		if len(filed) != 1 || lastTurn(filed[0].Earlier) != "run-0" {
-			t.Errorf("the triage filed %+v, want the message told of run-0", filed)
+			t.Errorf("the router filed %+v, want the message told of run-0", filed)
 		}
 	})
 }

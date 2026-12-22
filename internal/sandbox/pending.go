@@ -2026,7 +2026,7 @@ type BridgeLog struct {
 	// Wrote is every record the TURN'S calls created or wrote, each once, in
 	// the order the logs took them, named as a wake about it is
 	// ([types.WrittenRecord]): what a busy seat's router hands a wake about to
-	// the running run (internal/engine, ADR-0167). Folded in by the append
+	// the running run (internal/engine, ADR-JOIN). Folded in by the append
 	// taking a call's record ([BridgeAppend.Wrote]; late, abandoned and an
 	// earlier round's alike, as each ran), and KEPT BY EVERY OPENING as
 	// [BridgeLog.Committed] is, so it lives as long as the log through a park,

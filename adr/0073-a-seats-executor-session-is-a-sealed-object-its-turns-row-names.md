@@ -6091,8 +6091,8 @@ spools in the node's directory are not swept by this one.
 
 ## Amendment: a turn serves every conversation its run read
 
-A run reads a wake of another conversation when it matched by work item
-(ADR-0167), so its session holds that conversation's context; that
+A run reads a wake of another conversation when it is about the run's work, or
+a lead's (ADR-JOIN), so its session holds that conversation's context; that
 conversation's next turn read its own older head and started without it.
 
 **A turn's `end` names every other conversation whose wake a step of its run

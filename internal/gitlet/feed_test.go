@@ -530,7 +530,7 @@ func TestAMergedWakeWhoseCloseWasNotMadeSaysWhy(t *testing.T) {
 
 // THE PROMPT IS THE CHANGE'S: a code wake keys its conversation on the
 // change's id, never its name, which a repository's rename moves, stamped as
-// the identity a write to the change records (ChangeConversation, ADR-0167); it
+// the identity a write to the change records (ChangeConversation, ADR-JOIN); it
 // is always a pointer at the change; it asks for an answer exactly under the
 // reasons that ask something; and it wakes the record's actor only for a
 // check's ending (Reason.WakesActor).

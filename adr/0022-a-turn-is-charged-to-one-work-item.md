@@ -53,13 +53,9 @@ keeps in custody for nodes without `data` (ADR-0025).
 A segment's tokens include **no auxiliary call**. Every one is filed in the
 auxiliary ledger (`internal/auxspend`) under its stage, as an `auxiliary_spend`
 record, and that record is its only account; no segment carries a tally of
-them. The one call of the `turn` stage, a busy seat's triage of a wake, runs
-while the turn's run is parked, when no segment is open to pay it. It is filed
-under the run and its unit of work, so the turn's cost as the history reads it
-includes it and the item's does not: the item can fall short of the turn's cost
-and never exceed it. Charging it to the segment that resumes would mean reading
-the ledger's records back in the process deciding the charge, and they are the
-fleet's, flushed after the call and read at query time.
+them. A stage is `background` or `operator`, and neither is a turn's: a turn's
+cost as the history reads it is its phases and its executor's launches, which
+is what its segments charge.
 
 The executor's run spends while **no segment is running**, and the segment
 that resumes from it (the resume a person's answer drives for a run that

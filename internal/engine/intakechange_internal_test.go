@@ -304,8 +304,8 @@ func TestACopyARunsEndingPublishesWaitsAsItsMessageDid(t *testing.T) {
 }
 
 // WHAT A SEAT WEIGHED OF A MESSAGE ITS RUN TOOK IS FORGOTTEN AS THAT RUN ENDS,
-// whatever else the run's record holds: an absorbed message is on none, and a
-// lead's filed as a steer note that was read leaves nothing to report.
+// whatever else the run's record holds: one it joined and one it handed back,
+// beside a person's steer note that was read, which leaves nothing to report.
 //
 // Mutation: have the ending told only of a run with a note to report, or a wake,
 // and each such message is kept until the seat is let go.
@@ -315,8 +315,9 @@ func TestARunsEndingForgetsEveryMessageItTook(t *testing.T) {
 		as   chatlet.Taken
 		note bool
 	}{
-		"absorbed":             {as: chatlet.TakenAbsorbed},
-		"read as a steer note": {as: chatlet.TakenJoined, note: true},
+		"joined":                      {as: chatlet.TakenJoined},
+		"handed back":                 {as: chatlet.TakenHandedBack},
+		"joined, a steer note beside": {as: chatlet.TakenJoined, note: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

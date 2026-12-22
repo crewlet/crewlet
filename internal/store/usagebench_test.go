@@ -122,7 +122,7 @@ func seedUsageDay(b *testing.B, db *store.DB, day time.Time, fetches int) {
 	}
 	for a := range auxiliary {
 		aux := encode(types.AuxiliarySpend{Agent: fmt.Sprintf("seat-%02d", a%seats), RoleName: "Dev",
-			Stage: types.AuxStageTurn, Purpose: types.AuxWakeTriage, Model: "haiku",
+			Stage: types.AuxStageBackground, Purpose: types.AuxIntake, Model: "haiku",
 			ProviderKey: "cheap", Calls: 2, InputTokens: 900, OutputTokens: 30, TotalTokens: 930})
 		aux = chargedIn(b, dayLabel(day), aux)
 		recs = append(recs, store.EventRecord{ID: fmt.Sprintf("a-%d", a), Type: "auxiliary_spend",

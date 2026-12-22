@@ -41,7 +41,7 @@ func intakeRigWith(t *testing.T, with func(*routerRig, *Dispatcher),
 
 	t.Helper()
 	r, coordinator := besideRigCapped(t, 3)
-	newTriageRigFor(t, r, runs...)
+	chartRigFor(t, r, runs...)
 	setConcurrency(r, org.ConcurrencyAuto)
 	return r, coordinator, subscribeBeside(t, r, with)
 }

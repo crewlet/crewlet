@@ -243,8 +243,8 @@ func besideRigCapped(t *testing.T, limit int) (*routerRig, *sandbox.Coordinator)
 // A BUSY SEAT'S WAKE IS ROUTED TO THE RUN IT RELATES TO AND WAITS ASIDE UNTIL THE
 // RUN LEAVES; AN UNRELATED ONE STARTS BESIDE IT. The requester's follow-ups in
 // the run's conversation are filed for its job and set aside under the
-// conversation; another writer's there, a triage candidate, waits with them; a
-// stranger's in another conversation starts at once, with no model asked. As
+// conversation, and another writer's there with them; one in another
+// conversation starts at once. As
 // the run leaves, the coordinator readmits the conversation: the follow-up the
 // run read is dropped as joined, the unread one runs as a turn of its own, and
 // so does the other writer's.
@@ -267,8 +267,9 @@ func TestABusySeatsWakeIsRoutedSetAsideAndReadmittedAsTheRunLeaves(t *testing.T)
 	if got := ran(); len(got) != 1 || !slices.Equal(got[0], []string{stranger.ID.String()}) {
 		t.Fatalf("turns ran on %v, want the stranger's message alone, beside the run", got)
 	}
-	if got := r.filed(t); !slices.Contains(got, read.ID.String()) || !slices.Contains(got, unread.ID.String()) {
-		t.Fatalf("the run's record holds wakes %v, want both follow-ups", got)
+	if got := r.filed(t); !slices.Contains(got, read.ID.String()) || !slices.Contains(got, unread.ID.String()) ||
+		!slices.Contains(got, other.ID.String()) {
+		t.Fatalf("the run's record holds wakes %v, want both follow-ups and the other writer's message", got)
 	}
 
 	runLeaves(t, r, coordinator)
@@ -329,89 +330,34 @@ func TestAWakeAboutWhatARunWroteWaitsAsideOnIt(t *testing.T) {
 	}
 }
 
-// A WAKE ROUTED AS ITS SEAT IS PAUSED STARTS NO TURN, WHOEVER ASKED. A model is
-// asked about it, for up to [decisionTimeout]; the run it relates to stops
-// meanwhile, and a person's pause keeps the wake from starting as it does any
-// other. The seat's router asks as often as the delivery does, since it reads the
-// inbox as a message lands, and the delivery waits for it. Once the seat is
-// resumed the wake runs, once, and no model is asked of it again.
+// A WAKE SCREENED AS ITS SEAT IS PAUSED WAITS ON THE INBOX, NOT ON THE RUN. A
+// person pauses the seat between the dispatcher's gates and the routing: the
+// message about the run's work is handed to no run, is not set aside where the
+// lift's read would not find it, and starts no turn. Once the seat is resumed
+// it reaches the run it is about.
 //
-// Mutation: start it on what the gates answered before the model was asked, or
-// count only what the delivery asked itself, and a turn runs on a paused seat.
-func TestAWakeRoutedAsItsSeatIsPausedStartsNoTurn(t *testing.T) {
+// Mutation: route on what the gates answered, or set the message aside behind the
+// run it was not handed to, and this goes red.
+func TestAWakeScreenedAsItsSeatIsPausedReachesItsRunAtTheResume(t *testing.T) {
 	t.Parallel()
-	for name, byRouter := range map[string]bool{
-		"asked by the delivery":                   false,
-		"asked by the router the delivery awaits": true,
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			r, coordinator := besideRig(t)
-			asking, awaited := make(chan struct{}), make(chan struct{})
-			asked := decisionRun("request", "it asks for work of its own")
-			asked.Responses[0].Writing = func() {
-				if byRouter {
-					close(asking)
-					<-awaited
-				}
-				foldPause(t.Context(), r.e, false)
-				runLeaves(t, r, coordinator)
-			}
-			newTriageRigFor(t, r, asked)
-			ev := r.post(t, "boss", "chat:C2", "and add a down step", 7)
-
-			var router sync.WaitGroup
-			if byRouter {
-				router.Go(func() {
-					route := r.e.seatRoute("swe")
-					route.mu.Lock()
-					defer route.mu.Unlock()
-					r.e.routeSeat(t.Context(), "swe", r.subject, r.group, route.memo)
-				})
-				<-asking
-				// The delivery reads each run's log, then waits for the router.
-				r.e.runSteers.store = runLogRead{PendingStore: r.store,
-					meanwhile: sync.OnceFunc(func() { close(awaited) })}
-			}
-			ran := subscribeBeside(t, r, screensHolds(t))
-			router.Wait()
-			if got := ran(); len(got) != 0 {
-				t.Fatalf("turns ran on %v, want none on a paused seat", got)
-			}
-			foldResume(t.Context(), r.e)
-			if got := ran(); len(got) != 1 || !slices.Equal(got[0], []string{ev.ID.String()}) {
-				t.Fatalf("once the seat was resumed turns ran on %v, want the message, once", got)
-			}
-			if asked := len(r.model.Seen()); asked != 1 {
-				t.Errorf("a model was asked %d times of one message, want once", asked)
-			}
-		})
+	r, _ := besideRig(t)
+	chartRigFor(t, r)
+	r.e.runSteers.store = runLogRead{PendingStore: r.store,
+		meanwhile: sync.OnceFunc(func() { foldPause(t.Context(), r.e, false) })}
+	ev := r.post(t, "ceo", "chat:C1", "and add a down step", 7)
+	ran := subscribeBeside(t, r, screensHolds(t))
+	if got := ran(); len(got) != 0 {
+		t.Fatalf("turns ran on %v, want none on a paused seat", got)
 	}
-}
-
-// A WAKE ITS RUN READ WHILE ANOTHER WAS ROUTED IS NOT RUN AGAIN. A lead's two
-// messages come as one delivery: the first is input and joins the run, which reads
-// it and stops while a model is asked about the second. The second alone starts a
-// turn.
-//
-// Mutation: start the delivery on what the ledger said before the model was asked,
-// and the message the run read is worked twice.
-func TestAWakeItsRunReadWhileAnotherWasRoutedIsNotRunAgain(t *testing.T) {
-	t.Parallel()
-	r, coordinator := besideRig(t)
-	second := decisionRun("request", "it asks for work of its own")
-	second.Responses[0].Writing = func() {
-		if taken := readByRun(t, r); !strings.Contains(taken, "the EU region") {
-			t.Errorf("the run was not handed the message that joined it: %s", taken)
-		}
-		runLeaves(t, r, coordinator)
+	if got := r.filed(t); len(got) != 0 {
+		t.Fatalf("a paused seat's run was handed %v, want nothing until the resume", got)
 	}
-	newTriageRigFor(t, r, decisionRun("input", "a fact the work needs"), second)
-	r.post(t, "boss", "chat:C2", "the customer is on the EU region", 7)
-	unread := r.post(t, "boss", "chat:C2", "and add a down step", 8)
-	ran := subscribeBeside(t, r)
-	if got := ran(); len(got) != 1 || !slices.Equal(got[0], []string{unread.ID.String()}) {
-		t.Fatalf("turns ran on %v, want the message the run never read, alone", got)
+	foldResume(t.Context(), r.e)
+	if got := r.filed(t); !slices.Equal(got, []string{ev.ID.String()}) {
+		t.Fatalf("once the seat was resumed the run's record holds %v, want the message", got)
+	}
+	if got := ran(); len(got) != 0 {
+		t.Errorf("turns ran on %v beside the run the message is about", got)
 	}
 }
 

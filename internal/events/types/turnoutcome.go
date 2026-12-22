@@ -88,7 +88,7 @@ const (
 	// DispositionBreakerHeld is a wake settled unrun because its conversation is held (ADR-0117).
 	DispositionBreakerHeld WakeDisposition = "breaker_held"
 	// DispositionJoined is a wake a running turn's run read as a message about
-	// its work, so it started no turn of its own (ADR-0167).
+	// its work, so it started no turn of its own (ADR-JOIN).
 	DispositionJoined WakeDisposition = "joined"
 )
 
@@ -100,8 +100,8 @@ var WakeDispositions = []WakeDisposition{DispositionStarted, DispositionHeld,
 func (d WakeDisposition) Valid() bool { return slices.Contains(WakeDispositions, d) }
 
 // TurnTokens is a turn's model spend: its own and delegated calls (Input,
-// Output and the cached share). No auxiliary call is in it: a wake triage's
-// spend is its `auxiliary_spend` record's alone (ADR-0022).
+// Output and the cached share). No auxiliary call is in it: its spend is
+// its `auxiliary_spend` record's alone (ADR-0022).
 type TurnTokens struct {
 	Input      int `json:"input,omitempty"`
 	Output     int `json:"output,omitempty"`

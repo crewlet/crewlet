@@ -648,7 +648,7 @@ func TestAWakeTakesItsDeliverysInstant(t *testing.T) {
 // A SEAT'S POST AND EVERY REPLY IN ITS THREAD ARE ONE CONVERSATION: the
 // identity the post records (MessageConversation) is the one a wake about a
 // reply there is stamped with, exactly, so a running run's router finds the
-// reply (ADR-0167). In a room it is the thread, its root's own post included;
+// reply (ADR-JOIN). In a room it is the thread, its root's own post included;
 // in a direct conversation the line, whatever thread; another thread of the
 // room is another conversation.
 //

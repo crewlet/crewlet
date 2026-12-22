@@ -1801,7 +1801,7 @@ What a fleet gets right, each of which was a real defect before:
 - *Duplicate Slack posts, duplicate Jira comments, two contradictory plans for one webhook.* A seat's inbox is attached only by the node holding its lease, admission is gated on a renew fresh enough to prove exclusivity, and the turn's tool loop re-checks the seat fence as each harness run opens and again before and after each of its tool calls, as the tool bridge does around each call of the seat's executor run — so a node that loses the seat mid-turn stops before its next call rather than running out the turn beside the seat's new owner. A turn that finished but whose delivery was never acked is not re-run, because the [completion ledger](../concepts/seat-ownership.md#the-completion-ledger) records what shipped.
 - *Live coding sandboxes torn down mid-run.* Recovery is a per-seat step inside the acquire hook, fenced on the claiming node's epoch, instead of a fleet-wide scan that treated every in-flight run as abandoned.
 - *Config activation.* Delivered by the [control plane](../concepts/control-plane.md) — a shared activation pointer whose own revision is the epoch, polled by every node — rather than the competing-consumer subscription that used to let exactly one replica apply a revision while the rest ran the previous company.
-- *Token budgets.* Shared counters in the coordination slot, one slot per calendar window, so an org cap of 500 k a day is 500 k a day across the fleet — and they cover **every** completion the engine makes on a seat's behalf, the turn loop, the coding sandbox and the wake triage alike.
+- *Token budgets.* Shared counters in the coordination slot, one slot per calendar window, so an org cap of 500 k a day is 500 k a day across the fleet — and they cover **every** completion the engine makes on a seat's behalf, the turn loop, the coding sandbox and a seat's intake alike.
 - *Company-wide work done N times over.* Work that belongs to the company rather than a seat runs as [singleton duties](../concepts/seat-ownership.md#singleton-duties), each under its own `worker:` lease, so a fleet runs each of them on exactly one node: the scheduler tick, the launch-node watch, the integration reconcile, the atlas collect duty, the atlas wake duty, the maintenance sweep, the state logs' trim, the embedding duty, the object store's collector, the storage count, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter and the delegated decisions sweep. Each lease is claimed per tick: a node that stops gracefully gives its duties back as it exits, and one that dies mid-duty hands them back by lapsing, which for the longer duties takes up to their TTL (45 minutes for the maintenance sweep and the trim, three hours for the chat prune).
 - *Unbounded table growth.* `scheduled_runs` answers a short-horizon question and is written on every event that asks it. The migrations always said they were swept on a TTL; the sweep exists, behind the `maintenance` duty. Most fleet-shared records — the delivery dedupe, the rate valve, the completion ledger and each node's apply status — are not swept here at all: each lives in a [coordination](../concepts/coordination.md) bucket whose own age is its retention, so the broker expires them. The chat read state of a human seat the company no longer has is the exception and *is* swept by the duty, because no age could tell it from a person who simply has not opened chat for a while: it is forgotten 24 hours after a sweep first finds the seat gone. So are the removal markers every bucket with no age keeps, which the duty sweeps after three hours so a listing never re-reads every record the company has ever removed. The apply status is the one that hides: it is keyed by *node* rather than by event, so it does not look short-horizon — but a node that is scaled in, redeployed or crashed would leave its last report behind, which under generated pod names is one per pod that ever ran, and the bucket's one-minute age is what makes that node *vanish* instead.
 
@@ -2481,7 +2481,7 @@ category.
 
 | Stored, not in the activity feed | Why |
 |---|---|
-| `auxiliary_spend` | **Accounting, not activity**: what an auxiliary call cost for one key, coalesced per flush ([Budgets and spend § Auxiliary spend](budgets-and-spend.md#auxiliary-spend)). A busy seat's triage and a parked model's probes write them beside the turns' own phases, so in the feed they would push the turns, failures and deliveries a reader is watching out of the ring. |
+| `auxiliary_spend` | **Accounting, not activity**: what an auxiliary call cost for one key, coalesced per flush ([Budgets and spend § Auxiliary spend](budgets-and-spend.md#auxiliary-spend)). A busy seat's intake and a parked model's probes write them beside the turns' own phases, so in the feed they would push the turns, failures and deliveries a reader is watching out of the ring. |
 | `code_check_finished` | **Counted, not watched**: one attempt of a check of a commit that ended, as its row on the code log keeps the ending, published once by the data node that wrote it ([Gitlet § Who records a check](../concepts/gitlet.md#who-records-a-check)). Every push of every change ends each check its repository defines, faster than anybody reads a feed. How a change's checks ended is read where it is asked — the change's checks, the repository's. |
 | `code_expunged` | **An audit, not activity**: what an expunge's commit took out of a repository — its objects and bytes, and until when the object store still holds them — published once a commit, by the maintainer that proposed it ([Gitlet § Expunge](../concepts/gitlet.md#expunge)). Most are the maintainer's weekly housekeeping, and a person's purge is already in the feed as that person's `operator_acted`. The repository's detail keeps only its latest expunge, so the event log is where every one is kept. |
 | `code_fetched` | **An audit, not activity**: one reader's reads of a `visibility: unit` repository's contents — fetches whose answers carried a pack, a code tool's answers, or a download of a file or a commit's ZIP (`kind` `raw` or `archive`), its bytes sent — coalesced per fifteen-second flush, with how many and their bytes ([Gitlet § Who read it](../concepts/gitlet.md#who-read-it)). A busy company's readers — a CI token fetching on every build, seats reading files a line range at a time — write a record each every flush, faster than anybody reads a feed. Who read a repository is answered by `GET /gitlet/repos/{name}/readers` and by the operator catalogue's readers tool, summed across the fleet. |
@@ -2964,7 +2964,7 @@ scope) carries no `refused_at` until something is, though its `state` is already
 
 A model call cannot be checked by its own size first. A turn's round is judged
 when charged because a verdict still has something to stop: its tools and every
-later model call of the turn, each refused before being sent. Three other spends
+later model call of the turn, each refused before being sent. Two other spends
 have nothing left to stop once their size is known, so each is **post-charged**
 (added to the counters in the windows it is recorded in, without a verdict)
 behind a gate that reads the room left *before* it starts:
@@ -2987,17 +2987,9 @@ behind a gate that reads the room left *before* it starts:
   one per seat parked on it, charged to that seat. It is how the entry is found
   usable again, so no ceiling holds it; each completion is recorded in full on
   the seat's counter and the company's.
-- **A turn's own auxiliary call**: the triage of a wake that reaches the seat
-  while its run works. The gate is the turn's own: a delivery to
-  a seat whose window has no room is
-  [parked](../concepts/agent-runtime.md#the-budget-park) before it runs, so no
-  prefetch starts. Each completion is recorded on the seat's counter and the
-  company's through the seat's meter, asked before the call, which then holds
-  any window the completion filled; no further call through it is made while
-  that window is full.
 
 In each case the next round the seat or company attempts is refused against the
-recorded figure; for a turn's own auxiliary calls and for a launch its resumed
+recorded figure; for a launch its resumed
 turn collects, that round is refused before it is sent: the turn's meter holds
 what the post-charge answered, or reads it once before the resumed turn's first
 call.
@@ -3010,13 +3002,13 @@ Every significant operation emits structured log entries:
 {
   "time": "2026-03-12T10:30:00.412Z",
   "level": "INFO",
-  "msg": "seat_wake_triaged",
+  "msg": "seat_wake_joined",
   "component": "engine",
   "seat": "sarah-chen",
   "turn_id": "9f3c1e70-…",
+  "job": "…",
   "wake_id": "…",
-  "decision": "steer",
-  "reason": "…",
+  "rule": "conversation",
   "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
   "span_id": "00f067aa0ba902b7"
 }
