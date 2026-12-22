@@ -33,6 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/auxspend"
 	awsint "github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/backup"
+	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/codesearch"
@@ -724,9 +725,11 @@ type Engine struct {
 	// the core, so a boot that failed before publishing its core joins them too.
 	storeCopies sync.WaitGroup
 
-	// backups is this node's backup service ([Engine.Backups]), and backupLoop its
-	// schedule's, nil on a node that runs none.
+	// backups is this node's backup service, ownBackups the schedule it backs
+	// itself up on and backupLoop that schedule's, both nil on a node that runs
+	// none ([Engine.Backups]).
 	backups    *backup.Service
+	ownBackups atomic.Pointer[backupschedule.Schedule]
 	backupLoop *loop
 
 	// native is the half of this node's durable state only a company can say
@@ -2847,10 +2850,11 @@ func (e *Engine) Start(ctx context.Context) error {
 	return nil
 }
 
-// publishLifecycle puts one node's start or stop into the audit event log, best
-// effort and unattributed to any seat: the envelope's source is this node,
-// which tells one member's pair from another's. On a bound of its own
-// ([lifecycleContext]), never a step of the stop's allowance.
+// publishLifecycle puts what this node did into the audit event log (its start,
+// its stop, a backup of its own schedule's), best effort and unattributed to any
+// seat: the envelope's source is this node, which tells one member's from
+// another's. On a bound of its own ([lifecycleContext]), never a step of the
+// stop's allowance.
 func (e *Engine) publishLifecycle(ctx context.Context, ev *events.Event) {
 	if e.backends == nil || e.backends.Queue == nil {
 		return
@@ -2863,8 +2867,7 @@ func (e *Engine) publishLifecycle(ctx context.Context, ev *events.Event) {
 	if err := e.backends.Queue.Publish(publishCtx, topics.Event(ev.Type), ev); err != nil {
 		log.WarnContext(ctx, "lifecycle_event_not_published", "type", ev.Type,
 			"error", err.Error(),
-			"detail", "the audit log has no line for this node's start or stop; "+
-				"the engine log does")
+			"detail", "the audit log has no line for it; the engine log does")
 	}
 }
 
