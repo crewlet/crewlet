@@ -50,14 +50,14 @@ func writtenQwen(t *testing.T, req sandbox.RunRequest) (settings, helper map[str
 // A QWEN RUN'S SETTINGS ARE THE MEASURED SHAPES, AND ITS HOOK AND SKILLS
 // FOLLOW ITS WIRING: the key in the settings and the shell's environment; the
 // bridge as `httpUrl` held to the question hold, its tools always offered;
-// managed memory on, structured recall and team memory off; co-author trailer,
+// managed memory on and nothing else of it stated; co-author trailer,
 // statistics and updates off, the chat file kept; ask and plan tools denied,
 // agent offered; the run's skills named, a hook reporting a load; the note
 // instruction last; the helper told the routes and the bridge, nothing secret.
 // A run wired to nothing has no hook, skills or instruction; one handed no key
 // signs in with the paid login. Mutations, each red: key to OPENAI_API_KEY (or
 // unset for the shell); drop alwaysLoadTools; gitCoAuthor on; drop a denied
-// tool or a memory switch, or deny agent; an unwired instruction or hook; the
+// tool, state another memory switch, or deny agent; an unwired instruction or hook; the
 // helper handed the key; keyless as openai.
 func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 	t.Parallel()
@@ -66,8 +66,8 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 	for _, want := range []string{
 		`"apiKey":"key-placeholder"`,
 		`"httpUrl":"http://127.0.0.1:7/mcp/run-token-placeholder"`, `"timeout":300000`, `"alwaysLoadTools":true`,
-		`"gitCoAuthor":{"commit":false,"pr":false}`, `"enableManagedAutoMemory":true`,
-		`"enableStructuredRecall":false`, `"enableTeamMemory":false`, `"usageStatisticsEnabled":false`,
+		`"gitCoAuthor":{"commit":false,"pr":false}`, `"memory":{"enableManagedAutoMemory":true}`,
+		`"usageStatisticsEnabled":false`,
 		`"enableAutoUpdate":false`,
 		`"chatRecording":true`, `"enableFollowupSuggestions":false`,
 		`"directories":["` + p.QwenSkills() + `"]`, `"matcher":"skill"`, `"timeout":10,"type":"command"`,
@@ -93,10 +93,12 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 	if out := (executor.QwenCode{}).Output(p); slices.Contains(out.Unset, "OPENAI_API_KEY") {
 		t.Errorf("the wrapper keeps OPENAI_API_KEY from the run's shell: %v", out.Unset)
 	}
-	want := map[string]any{"authType": "openai", "qwenHome": p.QwenDir(), "servers": []any{"crewlet"},
+	want := map[string]any{"authType": "openai", "model": "qwen3-coder-plus", "qwenHome": p.QwenDir(), "servers": []any{"crewlet"},
 		"bridge": "crewlet", "mcpWaitMs": float64(60000), "notes": qwenWired().Steer.URL,
 		"skills": qwenWired().SkillLoads.URL, "namespace": "crewlet", "kept": p.QwenRunStart(),
-		"defaults": p.QwenSystemDefaults(), "memoryChainMs": float64(420000), "memoryAnswerMs": float64(30000)}
+		"defaults": p.QwenSystemDefaults(), "memoryChainMs": float64(420000), "memoryAnswerMs": float64(30000),
+		"noteRewriteMs": float64(60000), "passIdleMs": float64(5000), "passRetryMs": float64(90000), "passBoundMs": float64(3600000), "passExitMs": float64(30000),
+		"finishing": p.Finishing(), "passesEnded": p.PassesEnded()}
 	for key, value := range want {
 		got, _ := json.Marshal(helper[key])
 		if exp, _ := json.Marshal(value); string(got) != string(exp) {
@@ -129,18 +131,47 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 	}
 }
 
-// A QWEN RUN IS ITS HELPER UNDER THE END PROTOCOL, ITS TEXT ADDED TO QWEN
-// CODE'S PROMPT. The script publishes its pid and traps an end before it
-// starts `node <helper> run <config> <session> <new|load>`, its session the
-// one the gate named, so an end request reaches the helper as SIGTERM, which
-// it answers with session/cancel; the run's text names QWEN_SYSTEM_IDENTITY_MD,
-// the channel that keeps Qwen Code's own prompt; models.dev is off; the
-// model is OPENAI_MODEL; memory has its own directory, keyed by the workspace.
+// A QWEN CODE RUN COMPACTS WHERE THE HARNESS AND THE BOX SAY: nothing the
+// engine starts it with, its settings, its defaults, its helper's configuration
+// or a pin, says a word of a window, a threshold or the catalogue Qwen Code
+// reads a model's window from, so a model this build has never heard of runs in
+// its whole window, and a box's own setting of any holds.
 //
-// Mutations, each red: start the helper outside launchHarness (no end
-// protocol); leave the session or its mode off its command line; name a
-// session the gate did not; pin QWEN_SYSTEM_MD to a file, which replaces the
-// prompt the identity file keeps; drop either memory variable.
+// Mutation: state one of them in any of the four, and it goes red.
+func TestAQwenRunCompactsWhereItsHarnessSays(t *testing.T) {
+	t.Parallel()
+	req := qwenWired()
+	req.Model = "qwen-of-next-year"
+	_, _, b, p := writtenQwen(t, req)
+	said := map[string]string{"its settings": boxFile(t, b, p.QwenSettings()), "its defaults": boxFile(t, b, p.QwenSystemDefaults()),
+		"its helper's configuration": boxFile(t, b, p.QwenHelperConfig())}
+	for _, pin := range (executor.QwenCode{}).Pins(t.Context(), req, p) {
+		said["a pin"] += pin.Name + "=" + pin.Value + "\n"
+	}
+	if !strings.Contains(said["a pin"], req.Model) || !strings.Contains(said["its helper's configuration"], req.Model) {
+		t.Fatalf("the run's model reached neither its pins nor its helper: %v", said)
+	}
+	for where, text := range said {
+		for _, word := range []string{"contextWindowSize", "autoCompactThreshold", "chatCompression", "sessionTokenLimit",
+			"modelProviders", "QWEN_CODE_MODELS_DEV", "QWEN_COMPACT", "QWEN_IMAGE"} {
+			if strings.Contains(text, word) {
+				t.Errorf("the engine starts Qwen Code with a %s of its own, in %s:\n%s", word, where, text)
+			}
+		}
+	}
+}
+
+// A QWEN RUN IS ITS HELPER UNDER THE END PROTOCOL, ITS TEXT ADDED TO QWEN CODE'S
+// PROMPT. The script traps an end before it starts `node <helper> run <config>
+// <session> <new|load>` on the session the gate named, so an end request reaches
+// the helper as SIGTERM, which it answers with session/cancel. The run's text
+// names QWEN_SYSTEM_IDENTITY_MD, which keeps Qwen Code's own prompt; its list of
+// models is left to it; memory has its own directory, keyed by the workspace.
+//
+// Mutations, each red: start the helper outside launchHarness; leave the session
+// or its mode off its command line; name a session the gate did not; pin
+// QWEN_SYSTEM_MD to a file, which replaces the prompt; pin QWEN_CODE_MODELS_DEV,
+// which takes Qwen Code off its own list; drop either memory variable.
 func TestAQwenRunIsItsHelperUnderTheEndProtocol(t *testing.T) {
 	t.Parallel()
 	q := executor.QwenCode{}
@@ -159,7 +190,8 @@ func TestAQwenRunIsItsHelperUnderTheEndProtocol(t *testing.T) {
 	for _, pin := range q.Pins(t.Context(), req, p) {
 		pins[pin.Name] = pin.Value
 	}
-	if pins["QWEN_SYSTEM_IDENTITY_MD"] != p.System() || pins["QWEN_CODE_MODELS_DEV"] != "off" ||
+	_, off := pins["QWEN_CODE_MODELS_DEV"]
+	if pins["QWEN_SYSTEM_IDENTITY_MD"] != p.System() || off ||
 		pins["OPENAI_MODEL"] != "qwen3-coder-plus" || pins["QWEN_SYSTEM_MD"] != "false" ||
 		pins["QWEN_CODE_MEMORY_BASE_DIR"] != p.QwenMemoryDir() || pins["QWEN_CODE_MEMORY_PROJECT_SCOPE"] != "workspace" {
 		t.Errorf("the run pins %v", pins)
@@ -216,9 +248,8 @@ func TestQwensDreamAndSkillReviewAreDefaultsEveryTierOutranks(t *testing.T) {
 			t.Fatalf("no dream was measured on %s: the releases measured are %v", release, slices.Sorted(maps.Keys(measured)))
 		}
 	}
-	const offs = `,"enableStructuredRecall":false,"enableTeamMemory":false}`
-	for workspace, want := range map[string]string{"/home/user/workspace": `{"enableManagedAutoMemory":true` + offs,
-		"/" + strings.Repeat("w", 255): `{"enableManagedAutoMemory":false` + offs} {
+	for workspace, want := range map[string]string{"/home/user/workspace": `{"enableManagedAutoMemory":true}`,
+		"/" + strings.Repeat("w", 255): `{"enableManagedAutoMemory":false}`} {
 		b := sandbox.NewFakeSandbox("box-1")
 		b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 			if strings.HasSuffix(cmd, "pwd -P") {

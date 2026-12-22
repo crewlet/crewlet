@@ -11,6 +11,7 @@ import (
 	"io"
 	"math"
 	"net/url"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -652,12 +653,21 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) ([]san
 	// What the clear keeps is left as its readers take it ([keptInShape]).
 	// Each listed file goes whatever a run left at it or above it
 	// ([clearLaunchFiles]); one that stays is Start's to name at its write.
-	// Saves ([Paths.SessionSave]), pack staging ([Paths.SessionPackStaging])
-	// and an end mark's leftovers ([holdEndedTemps]) are named per taker, pack
+	// Saves ([Paths.SessionSave]), pack staging ([Paths.SessionPackStaging]), an
+	// end mark's leftovers ([holdEndedTemps]) and a killed write's
+	// ([sandbox.StagedWrites]) are named per taker, pack
 	// or write, so are matched by a glob outside the quotes, else one whose
 	// writer stopped part way would stay for the box's life.
+	// What a run staged in the home goes first, by its record ([homeStager]).
 	work := shellword.Quote(p.WorkDir())
-	cmd := "(" + keptInShape(keptRecords(p)) + "); (" + clearLaunchFiles(p.WorkDir(), r.launchClears(p)...) + ")"
+	cmd := "(" + keptInShape(keptRecords(p)) + "); "
+	for _, h := range Registered() {
+		if s, ok := h.(homeStager); ok {
+			cmd += "(" + s.stagedGone(p) + "); "
+		}
+	}
+	cmd += "(" + clearLaunchFiles(p.WorkDir(), r.launchClears(p)...) + "); {\n" +
+		clearHomeDirs(p) + "}"
 	for _, glob := range clearGlobs {
 		cmd += "; rm -rf " + work + "/" + glob
 	}
@@ -665,6 +675,24 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) ([]san
 		return nil, fmt.Errorf("executor: clearing the prior run's artefacts: %w", err)
 	}
 	return left, nil
+}
+
+// clearHomeDirs is the shell removing every harness's [homeArtifactDirHolder]
+// directories, each judged by where the directory it stands in really lies
+// ([homeInsideShell]), so a link a run left in its place goes as one. NOT KNOWN TO
+// BE INSIDE COUNTS AS OUTSIDE: what stands there may be a person's.
+// One that stays fails no clear, as no listed file does.
+func clearHomeDirs(p Paths) string {
+	var b strings.Builder
+	b.WriteString(homeInsideShell(p.Home))
+	for _, h := range Registered() {
+		if a, ok := h.(homeArtifactDirHolder); ok {
+			for _, dir := range a.homeArtifactDirs(p) {
+				b.WriteString("if crinhome " + shellword.Quote(path.Dir(dir)) + "; then (" + clearLaunchFiles(p.WorkDir(), dir) + "); fi\n")
+			}
+		}
+	}
+	return b.String()
 }
 
 // sourced runs script by the box's shell sourcing it from [Paths.ClearScript],
@@ -684,7 +712,7 @@ func sourced(ctx context.Context, box sandbox.Sandbox, p Paths, script string) (
 
 // clearGlobs is what the clear removes by a glob in the work directory, each
 // named per taker, pack or write ([Runner.ClearArtifacts]).
-var clearGlobs = []string{saveFiles, packStagingFiles, holdEndedTemps, openCodeCallFiles}
+var clearGlobs = append([]string{saveFiles, packStagingFiles, holdEndedTemps, openCodeCallFiles}, sandbox.StagedWrites...)
 
 // launchClears is every file and directory the clear before a launch removes
 // by name ([Runner.ClearArtifacts]): a job's own, and each harness's, whichever
@@ -705,6 +733,7 @@ func (r *Runner) launchClears(p Paths) []string {
 		p.Err()}
 	files = append(files, packFiles(p.SessionCapture())...)
 	files = append(files, p.holdFiles()...)
+	files = append(files, p.passFiles()...)
 	for i := range executorkeep.SearchedMaxSessions {
 		files = append(files, p.SessionSearched(i))
 	}
@@ -821,6 +850,11 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if f := req.FreshWiring; f != nil && f.Browser.Set() != req.Browser.Set() {
 		return sandbox.RunHandle{}, fmt.Errorf("executor: this run was handed a browser relay's wiring under " +
 			"one of its two bridge tokens alone, and is handed one under both or neither")
+	}
+	// A HOME THE HARNESS DOES NOT RUN OVER REFUSED FIRST, before the clear
+	// writes in it.
+	if err = r.refuseHome(ctx, box); err != nil {
+		return sandbox.RunHandle{}, err
 	}
 	paths := PathsFor(box)
 	// What the session had spent ([sessionTotals]), read before the clear
@@ -1229,9 +1263,9 @@ func (r *Runner) refuseSearched(req sandbox.RunRequest) error {
 	if len(req.Searched) == 0 {
 		return nil
 	}
-	carries, ok := r.harness.(carrier)
+	carries, ok := r.harness.(sessionSearcher)
 	switch {
-	case !r.SearchesSessions() || !ok:
+	case !ok:
 		return fmt.Errorf("executor: %s searches no other session, and this run was handed some", r.harness.Name())
 	case len(req.Searched) > executorkeep.SearchedMaxSessions:
 		return fmt.Errorf("executor: this run was handed %d other sessions to search, past the %d one is handed",
@@ -1456,12 +1490,15 @@ func harnessSwitches(out Output, pins []Pinned) (string, error) {
 // releaseAsk is h's version command (version) run in a box as h's launch runs
 // h, under [unrequestedSwitches]: a read of the release precedes any run and
 // no pin a request moves picks the release (package doc, "A box's release is
-// pinned"). A subshell, so the switches end with the read and a script that
+// pinned"), then what h's every start follows ([startsFrom]). A subshell, so the switches end with the read and a script that
 // goes on sees its own environment.
 func releaseAsk(ctx context.Context, h Harness, paths Paths, version string) (string, error) {
 	switches, err := unrequestedSwitches(ctx, h, paths)
 	if err != nil {
 		return "", fmt.Errorf("executor: asking the box's %s for its release: %w", h.Name(), err)
+	}
+	if s, ok := h.(startsFrom); ok {
+		switches += s.startsFrom(paths)
 	}
 	return "(" + switches + "exec " + version + " < /dev/null)", nil
 }
@@ -1510,15 +1547,15 @@ func withBoxBin(cmd string, paths Paths) string {
 // Poll reports what is known of the detached job ([sandbox.JobState]) from two
 // signals, since there is no run-time TTL and a finished or dead job must never
 // wedge the run: the done marker, which the wrapper writes however the harness
-// exits (ENDED); and, with no marker, the box's account of the wrapper
-// ([sandbox.Sandbox.Job]), which only the backend can give — whether its handle
-// is a pid in the box's namespace or a reusable host pid, and whether the job
-// went while an engine watched it (ENDED) or with the engine that last saw it
-// (LOST). The marker is read again before a job is answered lost, in case the
-// wrapper wrote it meanwhile. A failed read never skips the liveness probe, or
-// a dead job would poll as running for good; its error is reported beside
-// "running". A live wrapper is RUNNING, or CLOSING once its harness is over
-// ([harnessOver]): the engine times a script, never a harness.
+// exits (ENDED); and, with none, the backend's account of the wrapper
+// ([sandbox.Sandbox.Job]): a pid in the box's namespace or a reusable host pid,
+// gone while an engine watched it (ENDED) or with the engine that last saw it
+// (LOST), the marker read again before a job is answered lost. A failed read
+// never skips the liveness probe, or a dead job would poll as running for good;
+// its error is reported beside "running". A live wrapper is RUNNING, FINISHING
+// once its harness says only its own passes run ([finisher]), or CLOSING once
+// its harness is over ([harnessOver]): the engine times a script, never a
+// harness.
 func (r *Runner) Poll(ctx context.Context, box sandbox.Sandbox, handle sandbox.RunHandle) (sandbox.JobState, error) {
 	paths := PathsFor(box)
 	marker, readErr := box.ReadFile(ctx, paths.Done())
@@ -1526,8 +1563,16 @@ func (r *Runner) Poll(ctx context.Context, box sandbox.Sandbox, handle sandbox.R
 		return sandbox.JobEnded, nil
 	}
 	working := sandbox.JobRunning
-	if readErr == nil && len(marker) > 0 {
+	switch {
+	case readErr != nil:
+	case len(marker) > 0:
 		working = sandbox.JobClosing
+	default:
+		// ITS AGENT DONE, its harness's own passes left ([finisher]): a marker
+		// that cannot be read leaves it working, as one with no passes is.
+		if _, finishing, err := r.PassMark(ctx, box, handle); err == nil && finishing {
+			working = sandbox.JobFinishing
+		}
 	}
 	if handle.CommandID == "" {
 		return working, readErr
@@ -1635,6 +1680,10 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			}
 		}
 	}
+	// A JOB IN ITS PASSES IS JUDGED BY ITS STREAM, which its harness closed before
+	// they began ([sandbox.RunHandle.InPasses]): what is read past here counts
+	// the passes' requests too, and may be written as it is read.
+	turn, turnUnheld := sandbox.RequestCount{Requests: requests, InFlight: inFlight, Undecided: undecided}, unheld
 	// A HARNESS COUNTED OFF SEVERAL RECORDS OR COUNTERS ([countedBeside]) is held
 	// to its cap by the largest, its stream's count of the records it carries
 	// among them; a record that changed while it was read, or that the box
@@ -1658,8 +1707,9 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		if unheld == "" {
 			unheld = got.unheld
 		}
-		// AND ITS HARNESS'S OWN TOTAL, where it keeps one ([chargedTotal]).
-		if t, ok := r.harness.(usageTotalled); ok {
+		// AND ITS HARNESS'S OWN TOTAL, where it keeps one ([chargedTotal]): none
+		// yet of a harness still in its passes, which writes it as it exits.
+		if t, ok := r.harness.(usageTotalled); ok && !handle.Finishing {
 			total, err := t.usageTotal(ctx, box, paths, got.before)
 			if err != nil {
 				return sandbox.Result{}, err
@@ -1862,6 +1912,11 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		result.JobEnd = ended
 	}
 
+	// A REQUEST OUT AS ITS ANSWER IS READ IN FINISHING is one the harness is still
+	// making, its passes' own: the collection at OVER says whether it was answered.
+	if handle.Finishing {
+		lost.unanswered, lost.subagentCut = false, false
+	}
 	result = neverAnswered(result, noneAnswered, lost)
 	result = silentZero(result, spent, charged)
 	// A REQUEST LOST AND SENT AGAIN, judged last and of what the run is charged:
@@ -1891,15 +1946,17 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		result.Transcript = strings.TrimSpace(homeLeftNotes(paths, handle.HomeLeft) + result.Transcript)
 	}
 
-	codeText, refusal, err := pieces.exitCode.text()
+	code, wrapped, refusal, err := r.exitStatus(ctx, box, pieces, handle)
 	if err != nil {
 		return sandbox.Result{}, err
 	}
 	if refusal != "" {
 		refused = append(refused, refusal)
 	}
-	code := strings.TrimSpace(codeText)
 	crashed := code != "" && code != "0"
+	// WHETHER A REQUEST CUT THE RUN OFF: one that ended only its harness's passes
+	// came after its answer.
+	cutOff := result.JobEnd != "" && !handle.InPasses
 
 	// A KILL FOR MEMORY DURING THE JOB, as the kernel counted it in the job's
 	// memory domain; the run ended at its ceiling where its harness was the
@@ -1920,8 +1977,27 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// packed after it whatever its status: one killed while the wrapper lived
 	// on — a signal, its memory limit — may end mid-record, and so may one
 	// whose status the box never recorded ([sandbox.Result.HarnessCutOff]).
-	result.HarnessCutOff = code != "0"
-	result.ScriptFinished = code != ""
+	// A request that ended only its passes explains the wrapper's status, so
+	// the turn's own is judged.
+	result.HarnessCutOff = wrapped != "0"
+	if handle.InPasses && result.JobEnd != "" {
+		result.HarnessCutOff = code != "0"
+	}
+	result.ScriptFinished = wrapped != ""
+	if handle.Finishing {
+		// ITS ANSWER ALONE: the harness runs on, and its script packs the
+		// session once it ends, which the collection at OVER reads.
+		result.HarnessCutOff, result.ScriptFinished = false, false
+	} else {
+		// UNREAD IS NO FAILURE of the run, whose answer went out before it.
+		passRaw, passErr := readMarker(ctx, box, paths.PassesEnded())
+		if passErr == nil {
+			result.Passes, passErr = parsePassesEnded(passRaw)
+		}
+		if passErr != nil {
+			result.Passes = &sandbox.PassReport{Unread: passErr.Error()}
+		}
+	}
 
 	// The findings file is the result carrier of record: the agent is asked to
 	// write its report there, and it survives a process group that died before
@@ -1973,7 +2049,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		// a real failure, not a silent stall, and a stray stderr warning never
 		// displaces the harness's error. A run ended on request says its status
 		// in saying so (below).
-		if crashed && result.JobEnd == "" {
+		if crashed && !cutOff {
 			said = append(said, "the harness exited with status "+code)
 		}
 		tail, tailErr := stderrTail()
@@ -1986,11 +2062,20 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		said = append(said, result.Error)
 	}
 
+	// WHAT ITS LAUNCH COULD NOT CHECK OF ITS BOX, logged for whoever runs the
+	// node: the run started all the same, and one that succeeds shows its error
+	// stream to nobody. After the last read a collection can fail in: one that
+	// fails is made again, and would say it twice.
+	if rec.unchecked != "" {
+		log.WarnContext(ctx, "harness_launch_unchecked", "harness", r.harness.Name(), "release", result.HarnessVersion,
+			"detail", sandbox.BoundFellBack(rec.unchecked))
+	}
+
 	// A RUN ITS HARNESS ENDED WITHOUT CONNECTING ITS BRIDGE had none of its
 	// seat's tools, so what it reported is no result ([bridgeUnconnected]); its
 	// failure says so first. Not for a run ended on request or never ended,
 	// whose own sentence says more of why nothing was listed.
-	unbridged := handle.BridgeUnconnected && ended && result.JobEnd == ""
+	unbridged := handle.BridgeUnconnected && ended && !cutOff
 	if unbridged {
 		result.Success = false
 	}
@@ -2004,7 +2089,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// A RUN ENDED ON REQUEST says so before anything else, for the same
 	// reason: nothing it wrote says it was stopped.
 	var sentences []string
-	if result.JobEnd != "" {
+	if cutOff {
 		result.Success = false
 		sentences = append(sentences, endedSentence(result.JobEnd, code))
 	}
@@ -2019,6 +2104,9 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// STOPPED ends on its round cap unless the count says it went past it; the
 	// stop itself is kept either way ([sandbox.Result.StoppedAtCap]).
 	count := sandbox.RequestCount{Requests: requests, InFlight: inFlight, Undecided: undecided}
+	if handle.InPasses {
+		count, unheld, doubted = turn, turnUnheld, 0
+	}
 	result.RoundCapped = result.StoppedAtCap
 	// A COUNT THAT COULD NOT TELL THE STEPS judges nothing: the run's cap was
 	// not held (unheld, above), and the transcript says the count is unknown.
@@ -2045,12 +2133,12 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		result.Success = false
 		sentences = append(sentences, fmt.Sprintf("the run's turn cap of %d could not be judged: its count of %d "+
 			"agent step(s) leaves out up to %d more its counter was sent but could not count", handle.TurnCap,
-			requests, doubted))
+			count.Requests, doubted))
 	case count.Unjudged(judged):
 		result.Success = false
 		sentences = append(sentences, fmt.Sprintf("the run's turn cap of %d could not be judged: %d line(s) of what "+
 			"it was counted off, past the %s a line is read within, may hold an agent's step whose marker neither "+
-			"end of the line showed", handle.TurnCap, undecided, humanSize(int64(r.lineBound))))
+			"end of the line showed", handle.TurnCap, count.Undecided, humanSize(int64(r.lineBound))))
 	}
 	// AND A RUN WHOSE CAP'S ENFORCER NEVER RAN, which a report made a success
 	// above: a failure its decoder said is already among its sentences.

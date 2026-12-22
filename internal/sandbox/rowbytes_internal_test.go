@@ -1149,10 +1149,25 @@ func worstRow(t *testing.T) PendingRun {
 		AudienceHandles: handles(MaxAudienceHandles), AudienceFallback: true, Requester: plain(64),
 		RequesterLogin: plain(iam.MaxLogin), RequesterApps: slices.Clone(iam.Apps), WorkingFor: workingFor(),
 		TraceID: plain(32), SpanID: plain(16), DelegationDepth: math.MaxInt, DelegationChain: handles(32),
-		ExecuteState: json.RawMessage(state), Charged: true, CompanyCharged: true,
-		// The widest labels each period spells.
-		ChargedIn: []BudgetWindow{{Period: period.Day, Label: "2026-09-23"},
-			{Period: period.Week, Label: "2026-W39"}, {Period: period.Month, Label: "2026-09"}},
+		ExecuteState: json.RawMessage(state),
+		// THE JOB'S PASSES AFTER ITS TURN at their bound: every pass listed by
+		// the longest name, the engine's sentence at its bound in the bytes
+		// that escape the most, a collection's claim at the widest incarnation
+		// and lease, the answer's spend at the widest counts, and its verdict's
+		// failure at its bound.
+		Passes: &RunPasses{Launch: uuid.NewString(), Passes: worstPasses(),
+			Since: coord.StoredOn[coord.InRuns](worstAt), Until: coord.StoredOn[coord.InRuns](worstAt),
+			ForMail: true, Over: PassStopped, Why: markup(PassWhyMax), Collected: true, CollectedAt: worstAt,
+			Collector: &PassCollector{ID: plain(maxIncarnationBytes), Owner: plain(maxIncarnationBytes),
+				Epoch: math.MaxInt64},
+			Answer: &ReadSpend{InputTokens: math.MaxInt, OutputTokens: math.MaxInt,
+				CacheReadTokens: math.MaxInt, CacheWriteTokens: math.MaxInt, Turns: math.MaxInt},
+			Verdict: &AnswerVerdict{Success: true, Error: markup(AnswerErrorMax), ErrorKind: plain(32),
+				Report: plain(64)}},
+		// The widest labels each period spells, and the most tokens either counter holds.
+		Charge: ChargedMark{Seat: math.MaxInt64, Company: math.MaxInt64, In: []BudgetWindow{
+			{Period: period.Day, Label: "2026-09-23"}, {Period: period.Week, Label: "2026-W39"},
+			{Period: period.Month, Label: "2026-09"}}},
 		MemoryAuthors: worstMemoryAuthors(), MemoryLeftOut: worstMemoryLeftOut(),
 		CodeHolds: holds, Repos: repos, CodeFloor: floor, CodeLaunch: floor, CodeCeiling: plain(64),
 		CodeWorkingFor: workingFor(), PauseTTLSeconds: math.MaxFloat64,
@@ -1401,6 +1416,11 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	if media := whole - encoded(t, withoutMedia); media == 0 || media > mediaRowBytes {
 		t.Errorf("the captures' media weigh %d, past their figure %d or none", media, mediaRowBytes)
 	}
+	withoutPasses := run
+	withoutPasses.Passes = nil
+	if passes := whole - encoded(t, withoutPasses); passes == 0 || passes > passesRowBytes {
+		t.Errorf("the job's passes weigh %d, past their figure %d or none", passes, passesRowBytes)
+	}
 
 	// THE HANDED SET, the third value: the most secrets a launch keeps
 	// ([MaxHandedBytes]), sealed and written as one string — a third more,
@@ -1499,6 +1519,12 @@ var zeroInTheWorstRow = func() map[string]string {
 	}
 	return zero
 }()
+
+// worstPasses is [PassesMax] passes, each by the longest name this build has.
+func worstPasses() []HarnessPass {
+	longest := slices.MaxFunc(HarnessPasses, func(a, b HarnessPass) int { return len(a) - len(b) })
+	return slices.Repeat([]HarnessPass{longest}, PassesMax)
+}
 
 // THE WORST ROW SETS EVERY FIELD THE ROW CARRIES. TestTheWholeRowFitsItsBudget
 // fails only on a row past its shares; a field [worstRow] leaves out only
@@ -1894,7 +1920,8 @@ func worstMemoryAuthors() executorkeep.AuthorLedger {
 
 // worstMemoryLeftOut is a take's left-out files at their widest: as many as
 // are named, each path at its bound in the byte that escapes the most, the
-// longest reason, a store's size, and the count past them at its widest.
+// longest reason, a store's size, and the count past them at its widest, under an
+// operation's id at the most bytes one takes (statelog.MaxCallerOpIDBytes).
 func worstMemoryLeftOut() *RunLeftOut {
 	left := executorkeep.LeftOuts{More: math.MaxInt}
 	longest := slices.MaxFunc(executorkeep.LeftOutReasons, func(a, b executorkeep.LeftOutReason) int {
@@ -1904,7 +1931,7 @@ func worstMemoryLeftOut() *RunLeftOut {
 		left.Files = append(left.Files, executorkeep.LeftOut{Path: strings.Repeat("<", executorkeep.HarnessPathMaxBytes),
 			Why: longest, Size: math.MaxInt64})
 	}
-	return NewRunLeftOut(left)
+	return NewRunLeftOut(strings.Repeat("o", 128), left)
 }
 
 // A TAKE'S MEMORY FIELDS FIT THE FIGURE MOVED OUT FOR THEM: the run's memory

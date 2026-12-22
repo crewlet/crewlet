@@ -71,7 +71,7 @@ const (
 	// The conversation's read ([PendingRun.Base]) is at [ConversationBaseMaxBytes].
 	ExtraRowBytes = 256<<10 - wakeRowBytes - wroteRowBytes - parkedRowBytes - mediaRowBytes -
 		browserHoldRowBytes - memoryRowBytes - holdRowBytes - homeLeftRowBytes - meetsRowBytes - frameStopRowBytes -
-		stepsRowBytes
+		stepsRowBytes - passesRowBytes
 
 	// stepsRowBytes is the figure of the round's failed and repeated steps
 	// ([PendingRun.RoundSteps]), moved out of the room a later build adds keys
@@ -95,6 +95,15 @@ const (
 	// weighs them).
 	meetsRowBytes = 512
 
+	// passesRowBytes is the figure of the job's passes after its turn
+	// ([PendingRun.Passes]), moved out of the room a later build adds keys in:
+	// [PassesMax] passes, the engine's sentence at [PassWhyMax] in the bytes that
+	// escape the most, two store stamps and the collection's own, its claim at
+	// the widest incarnation and lease, the answer's spend at the widest counts,
+	// and its verdict, the failure at [AnswerErrorMax] in the bytes that escape the
+	// most. 5.5 KiB for the worst, about 5,350 bytes (TestTheWholeRowFitsItsBudget).
+	passesRowBytes = 5<<10 + 512
+
 	// frameStopRowBytes is the figure of who stopped the turn in its frame
 	// ([PendingRun.FrameStop]), moved out of the room a later build adds keys
 	// in: a name at the 128 bytes a stop's is, in markup, and its kind, 850
@@ -116,8 +125,9 @@ const (
 	// room a later build adds keys in: executorkeep.TurnAuthorsMax authors at a seat handle's bound
 	// and executorkeep.TurnMoreAuthorsMax hashes past them,
 	// executorkeep.LeftOutNamedMax paths at their bound in the byte that
-	// escapes the most, and a digest, which TestARunsMemoryFieldsFitTheirFigure
-	// weighs; 28 KiB leaves a little over.
+	// escapes the most with the operation whose take named them, and a digest,
+	// which TestARunsMemoryFieldsFitTheirFigure weighs; 28 KiB leaves a little
+	// over.
 	memoryRowBytes = 28 << 10
 
 	// wakeRowBytes is the turn's wake items' figure, moved out of the room a

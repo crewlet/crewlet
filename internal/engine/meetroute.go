@@ -511,7 +511,7 @@ func (e *Engine) meetRunMoved(ctx context.Context, run sandbox.PendingRun, err e
 	}
 	fresh, found, gerr := e.runSteers.store.Get(ctx, run.TurnID)
 	if gerr != nil || !found || fresh.LaunchID == run.LaunchID || fresh.Ending != nil ||
-		!slices.Contains(sandbox.ItemStatuses, fresh.Status) {
+		!fresh.TakesItems() {
 		return run, false
 	}
 	return fresh, true

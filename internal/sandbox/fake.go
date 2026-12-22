@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -1001,6 +1002,8 @@ type FakeRunner struct {
 	name      string
 	installed map[string]bool
 	started   []RunRequest
+	// searchedOn is the memory each launch asked [FakeRunner.SessionSearch] of.
+	searchedOn []*HarnessMemory
 	// collected is each handle a collection read a job's box with.
 	collected []RunHandle
 
@@ -1056,10 +1059,14 @@ type FakeRunner struct {
 	// them before the first launch.
 	Refuses, RefusedSaid executorkeep.Loss
 
-	// Searches is what [FakeRunner.SearchesSessions] answers: the harness this
-	// fake stands in for searches its own store. Set it before the first
-	// launch.
+	// Searches is whether the harness this fake stands in for searches its own
+	// store, and Search which sessions there ([FakeRunner.SessionSearch]). Set
+	// them before the first launch.
 	Searches bool
+	Search   SessionSearch
+
+	// Learned is what [FakeRunner.LearnedSessions] answers.
+	Learned map[string]time.Time
 
 	// Exports is what [FakeRunner.ExportsTelemetry] answers: the harness this
 	// fake stands in for exports its run's OTLP to the engine's receiver.
@@ -1101,6 +1108,11 @@ type FakeRunner struct {
 	// harness this fake stands in for waits for one bridged call, zero for no
 	// such ceiling. Set it before the launch that should read it.
 	Ceiling time.Duration
+
+	// PassCeiling is what [FakeRunner.PassBound] answers. finishes is what
+	// [FakeRunner.PassMark] answers ([FakeRunner.Finishes]), nil for no marker.
+	PassCeiling time.Duration
+	finishes    *PassMark
 
 	// StartErr, when set, fails every Start.
 	StartErr error
@@ -1317,11 +1329,28 @@ func (r *FakeRunner) AskEnd(ctx context.Context, box Sandbox, handle RunHandle) 
 	return EndAsked, nil
 }
 
-// EndsAs makes a job asked to end report result once it has.
+// EndsAs makes a job asked to end report result once it has, with the request
+// itself where its script finished ([Result.askedToEnd]).
 func (r *FakeRunner) EndsAs(result Result) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.endsAs = &result
+}
+
+// askedToEnd is r as a job a request ended reports it: ended on request, as a
+// real script that went on to its end records ([Result.ScriptFinished]), and so
+// no success, but for a job in its passes, answered before the request
+// ([RunHandle.InPasses]). A script killed before its end left no record of the
+// request, so nothing is said of it.
+func (r Result) askedToEnd(inPasses bool) Result {
+	if !r.ScriptFinished {
+		return r
+	}
+	r.JobEnd = cmp.Or(r.JobEnd, JobEndAsked)
+	if r.Success && !inPasses {
+		r.Success, r.Error = false, "the run was ended on request before it finished"
+	}
+	return r
 }
 
 // EndJobIn ends the job in box as a request would: over at its next poll,
@@ -1486,6 +1515,27 @@ func (r *FakeRunner) TakeMemory(ctx context.Context, box Sandbox, _ []string, ro
 	return r.Memory(ctx, box, room), nil
 }
 
+// Finishes has every box say its job is FINISHING with mark ([PassRunner]).
+func (r *FakeRunner) Finishes(mark PassMark) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.finishes = &mark
+}
+
+// PassBound is [PassRunner.PassBound]: PassCeiling.
+func (r *FakeRunner) PassBound() time.Duration { return r.PassCeiling }
+
+// PassMark is [PassRunner.PassMark]: what [FakeRunner.Finishes] set, no marker
+// before it.
+func (r *FakeRunner) PassMark(context.Context, Sandbox, RunHandle) (PassMark, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.finishes == nil {
+		return PassMark{}, false, nil
+	}
+	return *r.finishes, true, nil
+}
+
 // FakeMemoryPlace is the one directory a [FakeRunner] with Memory keeps the
 // seat's memory in.
 const FakeMemoryPlace = "memory"
@@ -1565,7 +1615,7 @@ func (r *FakeRunner) Collect(ctx context.Context, box Sandbox, handle RunHandle,
 		return partial, nil
 	}
 	if ended && endsAs != nil {
-		return *endsAs, nil
+		return endsAs.askedToEnd(handle.InPasses), nil
 	}
 	if result, played := r.play(ctx, handle); played {
 		return result, nil
@@ -1833,6 +1883,14 @@ func (r *FakeRunner) Finish(result Result) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.done = true
+	r.result = result
+}
+
+// Answers makes the next Collect return result while the job runs on, as a
+// harness in its passes after the turn ([JobFinishing]) has its answer read.
+func (r *FakeRunner) Answers(result Result) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.result = result
 }
 
@@ -2490,12 +2548,32 @@ func (r *FakeRunner) ResumeRefusal() executorkeep.Loss {
 	return r.Refuses
 }
 
-// SearchesSessions implements [SessionSearcher].
-func (r *FakeRunner) SearchesSessions() bool {
+// SessionSearch implements [SessionSearcher].
+func (r *FakeRunner) SessionSearch(memory *HarnessMemory, _ map[string]string, _ string, _ time.Time) (SessionSearch, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.Searches
+	r.searchedOn = append(r.searchedOn, memory)
+	return r.Search, r.Searches
 }
+
+// LearnedSessions implements [SessionSearcher].
+func (r *FakeRunner) LearnedSessions(context.Context, *HarnessMemory, MemoryRoom, time.Time) (map[string]time.Time,
+	error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.Learned, nil
+}
+
+// SearchedOn is the memory each launch asked [FakeRunner.SessionSearch] of, in
+// order.
+func (r *FakeRunner) SearchedOn() []*HarnessMemory {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.searchedOn)
+}
+
+// TakesSearched implements [SessionSearcher]: any session of its harness.
+func (r *FakeRunner) TakesSearched(archive SessionArchive) bool { return archive.Harness == r.Name() }
 
 var _ SessionSearcher = (*FakeRunner)(nil)
 

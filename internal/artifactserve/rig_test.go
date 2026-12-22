@@ -436,7 +436,7 @@ func (r *rig) build() {
 	if err != nil {
 		r.t.Fatalf("NewOrigins: %v", err)
 	}
-	r.frames, err = artifactserve.NewFrames(r.tickets, r.origins)
+	r.frames, err = artifactserve.NewFrames(r.tickets, r.origins, r.embedded)
 	if err != nil {
 		r.t.Fatalf("NewFrames: %v", err)
 	}

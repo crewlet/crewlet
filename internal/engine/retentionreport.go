@@ -118,7 +118,8 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		if floorErr != nil {
 			d.FloorState = statelog.TrimFloorUnreadable
 		}
-		if published && floor.Generation == d.Generation {
+		if published && (floor.Generation == d.Generation ||
+			!running.domain.ClaimsIdentity() && floor.Generation > d.Generation) {
 			// THE FLOOR AND THE CONCLUSION ARE TWO FIELDS OF THE ROW, and
 			// the report carries both: filled from one they were always equal
 			// and a blocked domain reported a floor of zero over an emptied log.
@@ -129,8 +130,8 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			// published row is the OLD stream's, and printing its floor, terms
 			// and `blocked_since` beside the adopted stream's sequences would
 			// present them as bounds; the empty row says the trim has concluded
-			// nothing yet. A row ABOVE this node's generation compares with
-			// nothing this node holds; a node on the new generation reports it.
+			// nothing yet. A row ABOVE it is for a node on that generation to
+			// report, except on a log each node re-anchors for itself.
 			d.TrimFloor = floor.Floor
 			d.BlockedSince = floor.BlockedSince
 			d.Decision = decisionOf(floor)
@@ -171,15 +172,21 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			d.EvictionsUnreadable = !read
 			d.Tombstones = tombs
 			d.Clock, _ = readLog(ctx, r.logClockOf(running))
+		} else {
+			d.CarriesNone = true
 		}
 		d.SnapshotSkip = r.skipFor(in.Register, running)
-		// ONE STOP, ONE ALARM: `log_stopped` names a halted log, and why, and a log
-		// it holds off over (a peer's snapshot is coming) needs nobody. The worst
-		// of the others, because the reading describes one NODE: averaging would
-		// hide the one log that is behind.
+		// ONE CAUSE, ONE ALARM: a log another alarm names is left out of `apply_lag`,
+		// a halted one, raised or held off, and one that ends below this node's rows,
+		// from its first reading. The worst of the rest, because the reading describes
+		// one NODE: averaging would hide the one log that is behind.
+		_, judged := running.runner.Judged()
 		if halt, halted := running.runner.Halted(now); halted {
 			d.Stopped = &halt
-		} else if _, judged := running.runner.Judged(); !judged {
+		} else if rewind, rewound := running.runner.Rewound(now); rewound {
+			d.Rewound, judged = &rewind, rewind.Ahead
+		}
+		if !judged {
 			applyLag = max(applyLag, applyLagOf(health,
 				running.runner.Drain(), running.progress.frozenFor(now)))
 		}
@@ -492,6 +499,9 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 	}
 	if r.objects != nil {
 		r.objects(now, &out)
+	}
+	if r.waiting != nil {
+		r.waiting(now, &out)
 	}
 	if r.code != nil {
 		r.code(ctx, now, &out)

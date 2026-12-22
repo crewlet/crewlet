@@ -709,7 +709,7 @@ func TestEveryRoadsAnnouncementSaysWhenItsStoreWasAsked(t *testing.T) {
 		clock := &stepClock{at: rig.now}
 		waiter := waiterOn(t, rig, clock)
 		asked := clock.now()
-		waiter.endGone(t.Context(), run, rig.now.Add(-time.Hour), rig.now.Add(-time.Minute))
+		waiter.endGone(t.Context(), run, rig.now, rig.now.Add(-time.Hour), rig.now.Add(-time.Minute))
 		rowAskedOfEvery(t, rig, asked, "when the waiter asked the store to record the job's loss, a second "+
 			"before it answered")
 	})

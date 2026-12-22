@@ -75,7 +75,7 @@ export interface HarnessMemoryFile extends HarnessFileRow {
   entries: HarnessMemoryEntry[];
 }
 
-/** Why an apply left a file out, in the engine's words
+/** Why a take left a file out, in the engine's words
  *  (`executorkeep.LeftOutReasons`). A newer build's reason is sent as it came,
  *  so a file's `why` is read as text. */
 export type HarnessLeftOutWhy =
@@ -87,7 +87,7 @@ export type HarnessLeftOutWhy =
   | "delivered"
   | "unbased"
   | "unapplied"
-  | "readers_unknown"
+  | "pending"
   | "still_running"
   | "unkeyed"
   | "other_key"
@@ -109,31 +109,42 @@ export type HarnessLeftOutWhy =
   | "state_file"
   | "untaken";
 
-/** One file an apply left out, and why; `size` is a store's bytes, those of
- *  any file `changed_meanwhile`, or the disk space of an `other_key`
- *  directory, null for one nobody sized or the run emptied. */
-interface HarnessLeftOutFile {
+/** One file a set's takes left out, by why, however many of them did: `size` is
+ *  a store's bytes, those of any file `changed_meanwhile`, or the disk space of
+ *  an `other_key` directory, null for one nobody sized or the run emptied. With
+ *  no `path` it is the files no take could name, `files` of them as the last
+ *  such take counted. */
+export interface HarnessMemoryLeftOut {
   path: string;
   why: string;
   size: number | null;
-}
-
-/** What a set's newest apply left out, kept on the executor log beside the
- *  set: the turn whose take it was, when it was applied, the files named and
- *  how many more. */
-export interface HarnessMemoryLeftOut {
+  files: number;
+  /** How many of the set's listed takes left it out. */
+  takes: number;
+  /** The last such take's turn, and when the log recorded that take, which may
+   *  be long after its run. */
   turn_id: string;
   at: string;
-  files: HarnessLeftOutFile[];
-  more: number;
+  /** The set's newest take left it out: every other line is past. */
+  newest: boolean;
 }
 
-/** One harness's files of a seat, in path order, and what its newest apply
- *  left out (null where it left nothing out). */
+/** One harness's files of a seat, in path order, and what its takes left out,
+ *  the newest first: empty where none left anything out, null where the data
+ *  node that answered runs a build that does not say. */
 export interface HarnessMemorySet {
   harness: string;
   files: HarnessMemoryFile[];
-  left_out: HarnessMemoryLeftOut | null;
+  left_outs: HarnessMemoryLeftOut[] | null;
+}
+
+/** What waits of a seat's harness memory for a node that can apply it. */
+export interface HarnessMemoryWaiting {
+  runs: number;
+  /** When the oldest was taken, null for none. */
+  since: string | null;
+  /** How many more waiting records cannot be read, so are never applied. */
+  unread: number;
 }
 
 /** A page of a seat's harness memory, a harness at a time in name order. */
@@ -143,6 +154,9 @@ export interface HarnessMemoryAnswer {
   /** Where a vendor keeps the memory of a harness of the seat's chain, which no set lists, in the
    *  engine's words: one sentence each, empty for none. */
   vendor_kept: string[];
+  /** What waits to be applied, so is in no set yet; null where the store it
+   *  waits in did not say. */
+  waiting: HarnessMemoryWaiting | null;
   next_cursor?: string;
   read_level: string;
 }

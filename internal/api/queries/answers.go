@@ -231,9 +231,10 @@ type Sources struct {
 	Coord coord.Backend
 
 	// NodeStatuses is the fleet's node status records: each node's MCP,
-	// model and runner rows, counted against the lease table's presence
-	// ([coord.LiveNodeStatuses]). Nil, or a nil Coord, leaves the questions
-	// that draw those rows unregistered.
+	// model and runner rows and what its machine is doing, counted against the
+	// lease table's presence ([coord.LiveNodeStatuses]). Nil, or a nil Coord,
+	// leaves the questions that draw those rows unregistered, and `fleet`
+	// without the machines.
 	NodeStatuses NodeStatusReader
 
 	// Builtins is the engine's own tools as this node's revision offers its
@@ -398,6 +399,11 @@ type Sources struct {
 	// on this node (harnessmemory.go). Nil leaves `seat_harness_memory` and
 	// `seat_harness_file` unregistered.
 	HarnessMemory SeatHarnessMemory
+
+	// HarnessWaiting is the harness memory taken from a seat's runs that waits
+	// in the coordination store for a node to apply it. Nil, or one that does
+	// not answer, leaves a seat's `waiting` null: not known.
+	HarnessWaiting HarnessWaiting
 
 	// HarnessFormats splits a harness file into entries by the format its
 	// row names, as the executor log's writer does (executordomain.WriterDeps):

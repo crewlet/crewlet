@@ -50,6 +50,7 @@ func RunFleet(t *testing.T, newFleet func(t *testing.T) (node func() coord.Fleet
 		{"sandbox_runs", runCases},
 		{"sandbox_run_parts", runPartCases},
 		{"session_claims", sessionClaimCases},
+		{"harness_pending", harnessPendingCases},
 		{"secrets", secretCases},
 		{"integrations", integrationCases},
 		{"atlas_sources", atlasSourceCases},

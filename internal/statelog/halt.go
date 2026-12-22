@@ -60,12 +60,22 @@ const (
 	// keeps failing to find out whether a snapshot is coming
 	// ([Runner.SnapshotUnasked], [Runner.PassedUnread]).
 	StopNotAsked StopCause = "not_asked"
+
+	// StopUndecided is a log a peer re-anchored past the rows, while the rows hold
+	// what another log lost and nobody has given that up: the snapshot this node
+	// would adopt replaces both ([Runner.SnapshotKeptOut]).
+	StopUndecided StopCause = "undecided"
+
+	// StopUndecidedRebuilt is [StopUndecided] on a log that was rebuilt under the
+	// rows too, for [StopNoDonorRebuilt]'s reason: here this node can't choose its
+	// own rows.
+	StopUndecidedRebuilt StopCause = "undecided_rebuilt"
 )
 
 // StopCauses is every cause, in the order declared.
 var StopCauses = []StopCause{StopNewerBuild, StopUnknownKey, StopForged, StopUnreadable,
 	StopHole, StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNoDonorRebuilt,
-	StopNotInstalled, StopNotAsked}
+	StopNotInstalled, StopNotAsked, StopUndecided, StopUndecidedRebuilt}
 
 // Valid reports whether this build defines the cause.
 func (c StopCause) Valid() bool { _, ok := stopWords[c]; return ok }
@@ -76,7 +86,7 @@ func (c StopCause) Valid() bool { _, ok := stopWords[c]; return ok }
 func (c StopCause) anotherHistory() bool {
 	switch c {
 	case StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNoDonorRebuilt, StopNotInstalled,
-		StopNotAsked:
+		StopNotAsked, StopUndecided, StopUndecidedRebuilt:
 		return true
 	}
 	return false
@@ -89,12 +99,34 @@ func (c StopCause) anotherHistory() bool {
 const unrepaired = ". While that record is what is wrong, no crewlet command ends this stop yet, and " +
 	"deleting the log loses everything written after it"
 
+// reanchorOnOne opens the advice of a stop that whatever happened to the broker
+// can have left on every log at once. A snapshot is adopted whole, so two nodes
+// that each re-anchored a log can adopt from neither, and a node that is down is
+// not in the count of whose rows reach furthest. The same restore can leave other
+// logs under `log_truncated`, whose advice is the same one node.
+const reanchorOnOne = "Start every data node first, since what only a stopped one holds would be lost, and " +
+	"evict one that is gone for good. Then choose ONE and re-anchor every such log on it, and every log " +
+	"`log_truncated` names over the same restore too: every other data node then replaces its whole database " +
+	"with that one's, and two that each re-anchor one can adopt from neither. Run there "
+
+// reanchorOwn stands for it on a log that claims no identity
+// ([Domain.ClaimsIdentity]), whose copy every data node keeps and re-anchors.
+const reanchorOwn = "Each data node re-anchors its own copy of this log. Run here "
+
 // rebuiltRemedy ends a log that was rebuilt under the rows AND re-anchored by a
 // peer, once no live node holds that peer's generation. It names no command: the
 // eviction and the reanchor that release any other such log are both refused here
 // ([Publisher.checkIdentity], [PermitReanchor]).
 const rebuiltRemedy = "bring back one that does, with its database: this node cannot evict it, since its rows " +
 	"are keyed to a stream that was deleted, and no command run here releases the log without it yet"
+
+// undecidedWhat and keepPeers open the two undecided stops: what happened, and how
+// to choose the peer's rows, which is the same over a rebuilt log.
+const undecidedWhat = "a peer re-anchored the log past this node's rows, and this node does not adopt that " +
+	"peer's snapshot by itself: it would replace the whole database, with the {kept}, which that log lost"
+const keepPeers = "Decide whose rows go on. To keep the peer's, re-anchor there every other log this node " +
+	"names, or, where the peer has nothing to re-anchor, stop this node, move its replicated database aside " +
+	"and start it: it adopts the peer's. "
 
 // stopWords is what each cause says happened, then what somebody does about it.
 // `%s` in the second is the log's stream.
@@ -115,9 +147,9 @@ var stopWords = map[StopCause][2]string{
 		"Check first whether the broker's stream %s still holds that record: if it does, restart this " +
 			"node, which reads on" + unrepaired},
 	StopRecreated: {"the log was deleted and built again under this node's rows",
-		"Re-anchor it: `crewlet retention reanchor -stream %s`"},
+		reanchorOnOne + "`crewlet retention reanchor -stream %s`"},
 	StopDiverged: {"the broker was restored from a copy older than this node's rows and written to since",
-		"Re-anchor it with `crewlet retention reanchor -stream %s`, or replace this node's rows with a peer's"},
+		reanchorOnOne + "`crewlet retention reanchor -stream %s`. Or replace this node's rows with a peer's"},
 	StopPassed: {"the log was re-anchored past this node's rows, by a node since evicted or by a reanchor " +
 		"of this node's own that did not finish, so there is no snapshot to adopt",
 		"Re-anchor it: `crewlet retention reanchor -stream %s`, which also finishes one that stopped part-way"},
@@ -125,7 +157,8 @@ var stopWords = map[StopCause][2]string{
 		"continues from that this one can use", "This node goes on asking and adopts one by itself. " +
 		"`statelog_no_snapshot_offered` in its log says why it could not use what it was offered, " +
 		"`statelog_rejoin_deferred` why a later ask failed, and `crewlet retention status` on the peer why " +
-		"that takes none. If the peer is gone for good, evict " +
+		"that takes none. Where two nodes each re-anchored a log, neither can adopt from the other: evict " +
+		"the one whose newer rows you give up. If the peer is gone for good, evict " +
 		"it (`crewlet retention evict <node> -confirm <node>`), then re-anchor the log here: " +
 		"`crewlet retention reanchor -stream %s`"},
 	StopNoDonorRebuilt: {"the log was deleted and built again, a peer re-anchored it past this node's rows, " +
@@ -143,7 +176,16 @@ var stopWords = map[StopCause][2]string{
 		"`statelog_rejoin_deferred` (it could not ask the fleet), or on `statelog_generations_unread` or " +
 		"`statelog_generation_holder_unread` (it could not read who holds one): it goes on trying and adopts " +
 		"the snapshot by itself"},
+	StopUndecided: {undecidedWhat, keepPeers + "To keep this node's, stop the peer, evict it here " +
+		"(`crewlet retention evict <node> -confirm <node>`) and re-anchor here this log and every other one " +
+		"this node names: `crewlet retention reanchor -stream %s`"},
+	StopUndecidedRebuilt: {undecidedWhat + ". The log was also deleted and built again", keepPeers +
+		"This node's can't go on while a node holds the generation the peer opened. If no live node does, " +
+		rebuiltRemedy},
 }
+
+// overRebuilt is the cause a passed log's becomes where the log was rebuilt too.
+var overRebuilt = map[StopCause]StopCause{StopNoDonor: StopNoDonorRebuilt, StopUndecided: StopUndecidedRebuilt}
 
 // stopError is a stop that says its cause. Its text is the error's own.
 type stopError struct {
@@ -178,6 +220,13 @@ func stopCauseOf(err error) StopCause {
 type Halt struct {
 	Cause StopCause
 	At    Position
+
+	// Kept is what [StopUndecided] and [StopUndecidedRebuilt] wait over.
+	Kept string
+
+	// EachOwn is a log every data node keeps its own copy of, so each
+	// re-anchors it ([Domain.ClaimsIdentity] false).
+	EachOwn bool
 }
 
 // said is the halt as the alarm says it on its log's line: where the rows stay,
@@ -187,8 +236,13 @@ func (h Halt) said() string {
 	if !known {
 		words = [2]string{"its applier stopped", "Read why in this node's `statelog_applier_stopped` line"}
 	}
-	return fmt.Sprintf("this node applies nothing past %s: %s. %s", h.At, words[0],
-		strings.ReplaceAll(words[1], "%s", h.At.Stream))
+	remedy := words[1]
+	if h.EachOwn {
+		remedy = strings.Replace(remedy, reanchorOnOne, reanchorOwn, 1)
+	}
+	return fmt.Sprintf("this node applies nothing past %s: %s. %s", h.At,
+		strings.ReplaceAll(words[0], "{kept}", h.Kept),
+		strings.ReplaceAll(remedy, "%s", h.At.Stream))
 }
 
 // Halted is the stop this applier stays at, at now, until somebody acts, and false for
@@ -205,7 +259,9 @@ func (r *Runner) Halted(now time.Time) (Halt, bool) {
 	defer r.mu.Unlock()
 	at := r.cursor
 	at.Stream = r.spec.Name // a verdict can come before the checkpoint is read
-	halt := func(cause StopCause) Halt { return Halt{Cause: cause, At: at} }
+	halt := func(cause StopCause) Halt {
+		return Halt{Cause: cause, At: at, EachOwn: !r.domain.ClaimsIdentity()}
+	}
 	switch findingOf(r.foreign, r.passed, r.diverged) {
 	case foundRecreated:
 		return halt(StopRecreated), r.foreign.confirmed
@@ -214,10 +270,12 @@ func (r *Runner) Halted(now time.Time) (Halt, bool) {
 			return halt(StopPassed), true
 		}
 		cause := r.passed.waitsOver(now)
-		if cause == StopNoDonor && r.foreign != nil {
-			cause = StopNoDonorRebuilt
+		if rebuilt, differs := overRebuilt[cause]; differs && r.foreign != nil {
+			cause = rebuilt
 		}
-		return halt(cause), cause != ""
+		waiting := halt(cause)
+		waiting.Kept = r.passed.kept
+		return waiting, cause != ""
 	case foundDiverged:
 		return halt(StopDiverged), true
 	}
@@ -228,20 +286,29 @@ func (r *Runner) Halted(now time.Time) (Halt, bool) {
 }
 
 // NamedBy is the alarm that judges what this log refuses a read with code over,
-// and false where none does. Asked as the read is refused, since what it judges
-// may have ended by the time anybody counts the refusal.
+// and false where none does; h is the health it was refused on. Asked as the read
+// is refused, since what it judges may have ended by the time anybody counts the
+// refusal.
 //
 // WHETHER THAT ALARM IS RAISED OR HOLDS OFF: a log a live peer re-anchored needs
 // nobody, and the reads refused until its snapshot lands need nobody either.
 //
 // BY THE CODE EACH REFUSES WITH, never any refusal of a stopped log: another
 // code is another fault, a stopped loop's `wrong_stream` too.
-func (r *Runner) NamedBy(code ReadRefusal) (Kind, bool) {
-	refuses, judged := r.Judged()
-	if !judged || code != refuses {
-		return "", false
+func (r *Runner) NamedBy(h Health, code ReadRefusal) (Kind, bool) {
+	if refuses, judged := r.Judged(); judged {
+		if code != refuses {
+			return "", false
+		}
+		return KindLogStopped, true
 	}
-	return KindLogStopped, true
+	// BY THE READ'S OWN HEALTH, never the runner's finding, which a heartbeat
+	// brings seconds after the first read is refused: one counted under no alarm
+	// raises `read_refusals` for a day.
+	if code == RefuseWrongStream && h.AheadOfLog() {
+		return KindLogTruncated, true
+	}
+	return "", false
 }
 
 // Judged is what this log refuses reads with over a finding `log_stopped`

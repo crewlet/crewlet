@@ -19,8 +19,10 @@
 #                                                   the directory ARCHIVES, no other, reconciled in place
 #                                                   against what HELD says earlier runs took in, each
 #                                                   archive's outcome written to OUT
-#   hermes_carry.py overlay STAGED MANAGED HOSTS    the run's managed scope at MANAGED: the box's own with
-#                                                   STAGED's keys over it, and HOSTS (comma-separated) direct
+#   hermes_carry.py overlay STAGED MANAGED HOSTS KEPT
+#                                                   the run's managed scope at MANAGED: the box's own with
+#                                                   STAGED's keys over it, and HOSTS (comma-separated) direct;
+#                                                   KEPT holds what the home last said of settings a save drops
 #   hermes_carry.py top DB                          the store's newest message id (0 for none), where a
 #                                                   launch's own rows begin
 #   hermes_carry.py route DB TITLE MODEL            whether the box's model route (provider, base URL, model)
@@ -32,6 +34,8 @@
 #   hermes_carry.py guard PLUGIN SERVERS SKILLS     whether the box's Hermes would start with the run's plugin
 #                                                   and its servers (JSON: each name's own header names) as the
 #                                                   run wrote them, and its skills listed
+#   hermes_carry.py plugon PLUGIN KEPT              PLUGIN in the plugins.enabled of the run home's config.yaml, unless
+#                                                   a file of the box's own disables it
 #   hermes_carry.py gate PEEK OUT MODEL BOUND       what Hermes makes of each checkout PEEK's roots name at the
 #                                                   window it resolves for MODEL, the note helper's gate, written
 #                                                   to OUT (checkout_gate); `off <why>` where Hermes's hook bound is
@@ -44,18 +48,28 @@
 # route; for trim, no row to leave out), route answers `crewlet-carry moved` for another route, live
 # `crewlet-carry ok N` or `crewlet-carry over N` with the history's bytes, servers
 # `crewlet-carry taken` and why, and guard `crewlet-carry refused <why>` where the box would switch the run's
-# own plugin or servers off. Anything else is a failure, its traceback on stderr. CHECKOUT_INTERNALS names what the
-# script reads of Hermes's own code for checkout handing, CONTRACT_INTERNALS what the rest reads.
+# own plugin or servers off (plugon answers it too). connects answers `crewlet-carry connects <names>` where the gateway
+# of a home of the run's own would connect them, and overlay `crewlet-carry unasked` where they cannot be stated off.
+# servers and guard answer `crewlet-carry short <sentences>` where a check could not be made, or a name the run's plugin
+# reads is gone: what was not checked or is lost, and why, the run starting all the same; overlay so names what a save
+# dropped and it states again, plugon the run's copy of a config.yaml it made anew. Anything else is a failure, its
+# traceback on stderr. CHECKOUT_INTERNALS names what the script reads of Hermes's own code for checkout handing,
+# CONTRACT_INTERNALS what the rest reads.
 #
 # A dump is JSON lines: the store's schema ({"ddl", "kind"}, never the full-text index's own tables, which
 # its triggers fill again), the store's own bookkeeping rows whole, then the session's rows ({"t", "r"}),
 # and the launch Hermes froze with it ({"crewlet_policy"}). Text, so the engine's scrub can rewrite it.
-# Standard library only, but for overlay, route, servers and guard, which read the box's configuration through
-# Hermes's own modules, and live, which counts what Hermes answers through its own.
+# Standard library only, but for overlay, route, servers, guard and plugon, which read the box's configuration
+# through Hermes's own modules, and live, which counts what Hermes answers through its own.
+import ast
 import base64
-import fnmatch
+import contextlib
 import copy
+import fnmatch
+import functools
 import hashlib
+import importlib
+import importlib.util
 import json
 import os
 import re
@@ -63,6 +77,7 @@ import sqlite3
 import stat
 import sys
 import tarfile
+import traceback
 from pathlib import Path
 
 # The store's own bookkeeping, whole but for state_meta's keys of one session or one admission, carried
@@ -78,6 +93,28 @@ INDEX_SUFFIXES = ("_config", "_data", "_docsize", "_idx", "_content")
 
 def enc(v):
     return {"$b64": base64.b64encode(v).decode()} if isinstance(v, bytes) else v
+
+
+# A COLUMN THE SESSION'S SCRUB WOULD READ AS A CREDENTIAL'S NAME, by the name a dump gives it. The scrub takes out
+# whatever stands under a JSON member named exactly `key` (scrub.go's wholeCredentialKeys), and state_meta's `key` is
+# what its rows are called, the frozen launch's among them: redacted, none is found again. A secret inside one is
+# still taken out by its value and its shape. A test holds this to every column a dump writes.
+DUMPED_AS = {"state_meta": {"key": "name"}}
+
+
+def packed(table, row):
+    """row of table as a dump's line holds it."""
+    names = DUMPED_AS.get(table, {})
+    return {"t": table, "r": {names.get(k, k): enc(v) for k, v in row.items()}}
+
+
+def unpacked(line):
+    """A dump's line read, its row under the store's own column names ([packed]), its values as the dump has them."""
+    o = json.loads(line)
+    if o.get("t") in DUMPED_AS:
+        columns = {name: k for k, name in DUMPED_AS[o["t"]].items()}
+        o["r"] = {columns.get(k, k): v for k, v in o["r"].items()}
+    return o
 
 
 def dec(v):
@@ -160,15 +197,15 @@ def dump(db_path, title, policy_path, out_path):
         for r in rows('select * from "%s"' % table):
             if table == "state_meta" and not carried_key(r["key"], own, others):
                 continue
-            put({"t": table, "r": {k: enc(v) for k, v in r.items()}})
+            put(packed(table, r))
     for sid in ids:
         for r in rows("select * from sessions where id = ?", (sid,)):
-            put({"t": "sessions", "r": {k: enc(v) for k, v in r.items()}})
+            put(packed("sessions", r))
         for table, column in SESSION_ROWS:
             for r in rows('select * from "%s" where "%s" = ? order by rowid' % (table, column), (sid,)):
-                put({"t": table, "r": {k: enc(v) for k, v in r.items()}})
+                put(packed(table, r))
         for r in rows("select p.* from system_prompts p join sessions s on p.hash = s.system_prompt_hash where s.id = ?", (sid,)):
-            put({"t": "system_prompts", "r": {k: enc(v) for k, v in r.items()}})
+            put(packed("system_prompts", r))
     if os.path.isfile(policy_path):
         with open(policy_path, encoding="utf-8") as f:
             put({"crewlet_policy": f.read()})
@@ -178,7 +215,7 @@ def dump(db_path, title, policy_path, out_path):
 
 def restore(member, db_path, policy_path, title):
     with open(member, encoding="utf-8") as f:
-        lines = [json.loads(line) for line in f if line.strip()]
+        lines = [unpacked(line) for line in f if line.strip()]
     if os.path.exists(db_path):
         os.remove(db_path)
     db = sqlite3.connect(db_path)
@@ -192,8 +229,9 @@ def restore(member, db_path, policy_path, title):
             if line["t"] == "sessions" and line["r"].get("title") == title and stored is None:
                 stored = line["r"].get("id")
             cols = list(line["r"])
-            db.execute('insert or replace into "%s" (%s) values (%s)' % (
-                line["t"], ",".join('"%s"' % c for c in cols), ",".join("?" * len(cols))),
+            # Two rows of one name are no store's: the restore fails, and the run starts anew.
+            db.execute('insert or %s into "%s" (%s) values (%s)' % (
+                "ignore" if line["t"] == "system_prompts" else "abort", line["t"], ",".join('"%s"' % c for c in cols), ",".join("?" * len(cols))),
                 [dec(line["r"][c]) for c in cols])
         elif "crewlet_policy" in line:
             policy = line["crewlet_policy"]
@@ -215,7 +253,7 @@ def reseat(member, db_path, policy_path, title, held_path):
     otherwise, or where that fails, a new store built from the dump beside it and moved over it ([swapped]), nothing
     of the old file kept. Answers as restore does, the store untouched where there is no such session."""
     with open(member, encoding="utf-8") as f:
-        lines = [json.loads(line) for line in f if line.strip()]
+        lines = [unpacked(line) for line in f if line.strip()]
     stored = next((line["r"].get("id") for line in lines
                    if line.get("t") == "sessions" and line["r"].get("title") == title), None)
     if not stored:
@@ -981,7 +1019,7 @@ def trim(src, dst):
             r = o.get("r") or {}
             if o.get("t") == "messages" and r["active"] == 0 and r["id"] < newest.get(r["session_id"], 0):
                 continue
-            out.write(slimmed(line, o) if o.get("t") == "state_meta" and r["key"] in settled else line)
+            out.write(slimmed(line, o) if o.get("t") == "state_meta" and r[DUMPED_AS["state_meta"]["key"]] in settled else line)
     return "ok"
 
 
@@ -1245,6 +1283,133 @@ def put(path, data):
     os.replace(path + ".next", path)
 
 
+# Where the run's Hermes home is one of its own, the home it is linked from (hermeshome.go's `hhown`).
+OWN_HOME = "CREWLET_HERMES_OWN_HOME"
+
+
+def home_file(path):
+    """path, a configuration file of the run's Hermes home, as a refusal names it: with the linked home's file where it
+    is a copy of one, where a person changes what every later run reads."""
+    linked = os.environ.get(OWN_HOME)
+    source = os.path.join(linked, "config.yaml") if linked else ""
+    return "%s (a copy of %s)" % (path, source) if source and os.path.exists(source) else str(path)
+
+
+def toolset_names(value):
+    """A configuration value's names, read as Hermes reads one (parse_config_string_list): a list, one name, or the
+    list `hermes config set` writes as a string."""
+    if isinstance(value, str):
+        try:
+            value = ast.literal_eval(value.strip()) if value.strip().startswith("[") else [value]
+        except (ValueError, SyntaxError):
+            value = [value]
+    return [str(v) for v in value] if isinstance(value, (list, tuple)) else []
+
+
+def config_as_written(path):
+    """The box's config.yaml at path as its file has it, {} for none, by either of Hermes's two readers of it: a release
+    may move one, and the box's runs start all the same ([plugon])."""
+    try:
+        from hermes_cli.config import read_user_config_raw
+    except ImportError:
+        from hermes_yaml import safe_load
+        try:
+            with open(path, encoding="utf-8") as f:
+                return safe_load(f.read()) or {}
+        except FileNotFoundError:
+            return {}
+    return read_user_config_raw(Path(path))
+
+
+def linked_toolsets(managed):
+    """The toolsets the linked home's config.yaml disables, which stay off in a run's own home whatever is set in its
+    copy; none in a home in the box, or where managed, the machine's scope, states the list, which Hermes reads in
+    place of a home's."""
+    linked, agent = os.environ.get(OWN_HOME), managed.get("agent")
+    if not linked or (isinstance(agent, dict) and "disabled_toolsets" in agent):
+        return []
+    try:
+        agent = config_as_written(os.path.join(linked, "config.yaml")).get("agent")
+    except Exception:
+        return []  # a file Hermes cannot read, which the guard refuses by name
+    return toolset_names(agent.get("disabled_toolsets")) if isinstance(agent, dict) else []
+
+
+def held_at(config, *keys):
+    """config's own value at keys, or MISSING."""
+    for key in keys:
+        config = config.get(key, MISSING) if isinstance(config, dict) else MISSING
+    return config
+
+
+def covered(off, on):
+    """Those of off, toolsets off, whose every tool one of on brings, taken off the list with it as `hermes tools enable
+    web` takes `search` (_save_platform_tools), judged by Hermes's own word for an entry's tools; none where a release
+    moved that, and the run's record names what stays off."""
+    try:
+        from hermes_cli.tools_config import _disabled_entry_tools as tools
+        brought = {tool for name in on for tool in tools(name)}
+        return {name for name in off if tools(name) and set(tools(name)) <= brought}
+    except Exception:
+        return set()
+
+
+def last_word(kept_path, run, managed, linked):
+    """What a save of Hermes's dropped from the run home's config.yaml, to be stated again: the toolsets off, its
+    tools.tool_search.enabled or MISSING, and a sentence for the run's record, empty where nothing was.
+
+    HERMES DROPS EVERY KEY THE RUN'S OVERLAY PINS from what it saves (_strip_managed_keys_for_save; read in 0.23.3 to
+    1.0.8), so the first `hermes mcp add` takes the home's own agent.disabled_toolsets with it, and no other place takes a
+    run's toolsets off for sure. So what the file says is kept at kept_path at every launch, an empty list too, and holds
+    once the key is gone, but for a toolset a platform's platform_toolsets names now and did not then, and what it covers
+    ([covered]): `hermes tools enable` put it there. So does any `hermes tools` command run without the overlay, for every
+    toolset at once, which the file cannot tell apart: the sentence names what went on. A key taken out by hand reads as a
+    save's: the sentence says how to switch a toolset on. Nothing is stated
+    where managed, the machine's scope, states the key itself, or for one of linked, off already ([linked_toolsets])."""
+    path = os.path.join(os.environ["HERMES_HOME"], "config.yaml")
+    try:
+        home = config_as_written(path)
+    except Exception:
+        return [], MISSING, ""  # a file Hermes cannot read, which the guard refuses by name
+    try:
+        with open(kept_path, encoding="utf-8") as f:
+            kept = json.load(f)
+    except (OSError, ValueError):
+        kept = {}
+    platforms = held_at(home, "platform_toolsets")
+    named = {str(p): sorted(set(toolset_names(v))) for p, v in (platforms if isinstance(platforms, dict) else {}).items()}
+    off, search = held_at(home, "agent", "disabled_toolsets"), held_at(home, "tools", "tool_search", "enabled")
+    back, risen, sought = [], [], MISSING
+    if off is MISSING:
+        was = toolset_names(held_at(kept, "off"))
+        on = {n for p, names in named.items() for n in names if n not in toolset_names(held_at(kept, "platforms", p))}
+        on |= covered(was, on) if on else set()
+        off = [n for n in was if n not in on]
+        if held_at(managed, "agent", "disabled_toolsets") is MISSING:
+            back = [n for n in off if n not in linked]
+            still = linked + toolset_names(held_at(run, "agent", "disabled_toolsets"))
+            risen = [n for n in was if n in on and n not in still]
+    if search is MISSING:
+        search = held_at(kept, "search")
+        if all(held_at(scope, "tools", "tool_search", "enabled") is MISSING for scope in (run, managed)):
+            sought = search
+    word = {"off": toolset_names(off), "platforms": named}
+    if search is not MISSING:
+        word["search"] = search
+    put(kept_path, json.dumps(word, default=str).encode())
+    said = []
+    if back:
+        said.append("agent.disabled_toolsets, so %s stay%s off (to switch one on for good, write that list there without "
+                    "it, [] where none is left)" % (", ".join(back), "" if len(back) > 1 else "s"))
+    if sought is not MISSING:
+        said.append("tools.tool_search.enabled, which stays %s (write it there to change it)" % json.dumps(sought, default=str))
+    said = ["%s no longer holds, as a save of Hermes Agent's leaves it, %s" % (home_file(path), " and ".join(said))] if said else []
+    if risen:
+        said.append("%s went on since the box's last run, by a `hermes tools` command or by hand (to keep one off, write it "
+                    "into agent.disabled_toolsets in %s)" % (", ".join(risen), home_file(path)))
+    return back, sought, "; ".join(said)
+
+
 # NO_PROXY's entries as Hermes splits them (agent/proxy_bypass.no_proxy_entries), and the characters a host,
 # a host:port, a CIDR or a wildcard entry is made of: anything else is no host, and could not be written to a
 # .env unquoted.
@@ -1269,25 +1434,134 @@ def no_proxy(home_dir, box_env, hosts):
     return ",".join(out)
 
 
-def overlay(staged_path, managed_dir, hosts):
+def platforms_off(config, effective):
+    """config, the run's managed scope, with every chat platform and listener Hermes knows off: a run's own gateway
+    connects to no chat platform. A stated `enabled: false` wins over what the environment enables. Each is stated
+    under platforms, and where the box's effective configuration has a block of a shape Hermes reads after that one
+    (gateway.<name>, <name>). The names are Hermes's own and its plugins', never a list kept here, and never only those
+    a file configures, since the environment alone enables one (read in its code).
+    The commands a run's model starts keep this scope: `hermes gateway restart` typed there is no refused command, and
+    the gateway it starts connects none either (read)."""
+    from gateway.config import Platform
+    from gateway.platform_registry import platform_registry
+    from hermes_cli.plugins import discover_plugins
+    discover_plugins()  # a person's plugin may bring a platform
+    config = copy.deepcopy(config)
+
+    def blocks(*path):
+        at = effective
+        for key in path:
+            at = at.get(key) if isinstance(at, dict) else None
+        return {str(k) for k, v in at.items() if isinstance(v, dict)} if isinstance(at, dict) else set()
+
+    def off(*path):
+        at = config
+        for key in path:
+            if not isinstance(at.get(key), dict):
+                at[key] = {}
+            at = at[key]
+        at["enabled"] = False
+
+    names = {p.value for p in Platform} | set(platform_registry.registered_names())
+    for name in sorted(names | blocks("platforms") | blocks("gateway", "platforms")):
+        if name == Platform.LOCAL.value:
+            continue
+        off("platforms", name)
+        if name in names and name in blocks("gateway"):
+            off("gateway", name)
+        if name in names and name in blocks():
+            off(name)
+    return config
+
+
+# What a Hermes needs to find its home and its programs, which switches no platform on.
+NOT_A_SWITCH = ("HERMES_HOME", "HERMES_MANAGED_DIR", "HOME", "PATH")
+
+
+def connects():
+    """The chat platforms and listeners the run's gateway would connect, by Hermes's own loader under the run's
+    settings, or none. Each is given with the settings it comes from: a file and its key, or a variable by its name and
+    where it is set, NEVER A VALUE, which may be a token."""
+    from gateway.config import Platform, load_gateway_config
+    from hermes_cli.env_loader import load_hermes_dotenv
+    os.environ.pop("CREWLET_HERMES_PLUGIN", None)  # a plugin Hermes loads while answering registers nothing
+    home_dir = os.environ["HERMES_HOME"]
+    load_hermes_dotenv(hermes_home=home_dir, load_external_secrets=False)
+    given = dict(os.environ)
+
+    def on(without=()):
+        os.environ.clear()
+        os.environ.update((k, v) for k, v in given.items() if k not in without)
+        return {p.value for p, c in load_gateway_config().platforms.items() if c.enabled and p != Platform.LOCAL}
+
+    def needed(name, names, gone):
+        """Those of names, the fewest, that name goes off without, gone being what it does without already."""
+        if name in on(gone | set(names)):
+            gone.update(names)
+            return []
+        if len(names) == 1:
+            return names
+        half = len(names) // 2
+        return needed(name, names[:half], gone) + needed(name, names[half:], gone)
+
+    left = sorted(on())
+    if not left:
+        return "none"
+    from pathlib import Path
+    from agent.secret_scope import load_env_file
+    layers, box_dir = box_layers()
+    env_files = [str(d / ".env") for d in (box_dir, Path(home_dir)) if d is not None]  # the one Hermes loads last first
+
+    def settings(name):
+        for file, doc in layers:
+            for path in (("platforms", name), ("gateway", "platforms", name), ("gateway", name), (name,)):
+                block = doc
+                for key in path:
+                    block = block.get(key) if isinstance(block, dict) else None
+                if isinstance(block, dict) and block.get("enabled") is not False:
+                    yield "%s in %s" % (".".join(path + (("enabled",) if "enabled" in block else ())), file)
+        for var in needed(name, sorted(set(given) - set(NOT_A_SWITCH)), set()):
+            yield "%s in %s" % (var, next((f for f in env_files if var in load_env_file(Path(f))), "the run's environment"))
+
+    said = ["%s (%s)" % (name, ", ".join(settings(name)) or "by no file or variable") for name in left]
+    return "connects " + ", ".join(said).replace("\n", " ")
+
+
+def overlay(staged_path, managed_dir, hosts, kept_path):
     """The run's HERMES_MANAGED_DIR hides the box's own managed scope (Hermes's default, /etc/hermes: an
     administrator's config.yaml and .env), so MANAGED holds that scope, read through Hermes's loader as
     Hermes reads it, with STAGED's keys over its config.yaml. A list is one leaf, so a run that disables
-    toolsets disables the box's effective list (its config.yaml under that scope) and its own. Hermes loads
+    toolsets disables the box's effective list (its config.yaml under that scope), the linked home's
+    ([linked_toolsets]), what a save dropped of the home's ([last_word], said as `short`) and its own. Hermes loads
     the managed .env last, over the home's .env and the process's environment (0.23.3's load_hermes_dotenv,
     measured: a home .env's NO_PROXY replaced the run's), so where hosts (comma-separated) names the run's own
     routes the managed .env states NO_PROXY and no_proxy, both the merged list ([no_proxy])."""
     os.environ.pop("HERMES_MANAGED_DIR", None)
+    os.environ.pop("CREWLET_HERMES_PLUGIN", None)  # a plugin Hermes loads while answering registers nothing
     from hermes_cli import managed_scope
     from hermes_cli.config import load_config
     with open(staged_path, encoding="utf-8") as f:
         run = json.load(f)
-    config = merged(managed_scope.load_managed_config(), run)
+    managed = managed_scope.load_managed_config()
+    config = merged(managed, run)
+    effective = load_config()
     deny = (run.get("agent") or {}).get("disabled_toolsets")
-    if deny is not None:
-        box = (load_config().get("agent") or {}).get("disabled_toolsets")
-        box = box if isinstance(box, list) else []
-        config["agent"]["disabled_toolsets"] = box + [t for t in deny if t not in box]
+    linked = linked_toolsets(managed)
+    back, search, said = last_word(kept_path, run, managed, linked)
+    if deny is not None or linked or back:
+        box = effective.get("agent")
+        off = toolset_names(box.get("disabled_toolsets") if isinstance(box, dict) else None) + linked + back + (deny or [])
+        if not isinstance(config.get("agent"), dict):
+            config["agent"] = {}
+        config["agent"]["disabled_toolsets"] = list(dict.fromkeys(off))
+    if search is not MISSING:
+        config = merged(config, {"tools": {"tool_search": {"enabled": search}}})
+    if os.environ.get(OWN_HOME):
+        try:
+            config = platforms_off(config, effective)
+        except Exception:
+            traceback.print_exc()
+            return "unasked"
     box_dir = managed_scope.get_managed_dir()
     env = box_dir / ".env" if box_dir is not None else None
     data = env.read_bytes() if env is not None and env.is_file() else None
@@ -1299,12 +1573,40 @@ def overlay(staged_path, managed_dir, hosts):
     os.makedirs(managed_dir, exist_ok=True)
     put(os.path.join(managed_dir, ".env"), data)
     put(os.path.join(managed_dir, "config.yaml"), json.dumps(config).encode())
-    return "ok"
+    return "short " + said.replace("\n", " ") if said else "ok"
 
 
 # The leaves of Crewlet's own servers the guard judges (a switch off, a tool filter, a header beside the run's own),
 # which `servers` therefore passes over on those servers.
 GUARDED_LEAVES = ("enabled", "disabled", "tools", "headers")
+
+
+# WHERE HERMES HAS KEPT A NAME IT MOVED, its newest place first (read in 0.23.3 to 1.0.8): 0.23.6 moved both, 1.0.0
+# the MCP servers' configuration again, each function's own code unchanged.
+MCP_PLACES = ("tools.mcp.transport", "tools.mcp.config", "tools.mcp_tool_config")
+MCP_NAMES = ("_load_mcp_config", "_suspicious_mcp_issues", "_malformed_cost_table")
+BUDGET_PLACES = ("tools.results", "tools.budget_config")
+
+
+def mcp_config():
+    """The first of MCP_PLACES that has every one of MCP_NAMES: judged by the names, since 0.23.6 has a
+    tools.mcp.transport without them. Only a module that is not there is passed over; one that fails as it loads is
+    that failure, never a move. Where none does, what no place has is named."""
+    had = set()
+    for place in MCP_PLACES:
+        try:
+            module = importlib.import_module(place)
+        except ModuleNotFoundError as e:
+            if e.name and (place + ".").startswith(e.name + "."):
+                continue
+            raise
+        here = {name for name in MCP_NAMES if hasattr(module, name)}
+        if len(here) == len(MCP_NAMES):
+            return module
+        had |= here
+    gone = [name for name in MCP_NAMES if name not in had]
+    raise ImportError("Hermes Agent keeps %s in none of %s" % (", ".join(gone), ", ".join(MCP_PLACES)) if gone else
+                      "Hermes Agent keeps %s in no one of %s together" % (", ".join(MCP_NAMES), ", ".join(MCP_PLACES)))
 
 
 def servers(staged_path, guarded):
@@ -1331,8 +1633,7 @@ def servers(staged_path, guarded):
     from hermes_cli import managed_scope
     from hermes_cli.config import get_config_path, read_user_config_raw
     from hermes_cli.plugins import get_plugin_manager
-    from tools.mcp_tool_config import _load_mcp_config
-    resolved = _load_mcp_config()
+    resolved = mcp_config()._load_mcp_config()
     owners = get_plugin_manager().get_portable_mcp_server_plugins()
     home = read_user_config_raw().get("mcp_servers") or {}
     os.environ.pop("HERMES_MANAGED_DIR", None)
@@ -1344,7 +1645,7 @@ def servers(staged_path, guarded):
             continue
         why = []
         if isinstance(home, dict) and name in home:
-            why.append("%s declares it" % get_config_path())
+            why.append("%s declares it" % home_file(get_config_path()))
         if isinstance(system, dict) and name in system and system_dir is not None:
             why.append("%s declares it" % (system_dir / "config.yaml"))
         if name in owners:
@@ -1365,23 +1666,34 @@ LAUNCH_SWITCHES = {"safe_mode": "without its MCP servers and plugins",
 
 def unreadable(path):
     """Why the box's configuration file at path cannot be read whole, or None: there but no regular file, not
-    readable, or not YAML (where Hermes's yaml is at hand), which Hermes would load as empty, without a word."""
-    if not os.path.lexists(path):
+    readable, or not YAML, which Hermes would load as empty, without a word. A link to a file that is not there is
+    none, as Hermes reads it; one that cannot be followed is there. Raises where Hermes's own YAML reader is gone: a
+    plain install has no PyYAML."""
+    try:
+        os.stat(path)
+    except FileNotFoundError:
         return None
+    except OSError:
+        pass
     try:
         with open(path, encoding="utf-8") as f:
             text = f.read()
     except (OSError, UnicodeDecodeError) as e:
-        return "%s is there but cannot be read (%s), so Hermes would run without it (fix or remove it)" % (path, e)
+        return "%s is there but cannot be read (%s), so Hermes would run without it (fix or remove it)" % (home_file(path), e)
+    from hermes_yaml import safe_load
     try:
-        import yaml
-    except ImportError:
-        return None
-    try:
-        yaml.safe_load(text)
-    except yaml.YAMLError as e:
-        return "%s does not read as YAML (%s), so Hermes would run without it (fix it)" % (path, str(e).replace("\n", " "))
+        safe_load(text)
+    except Exception as e:  # a value that does not convert too: Hermes passes over any
+        return misread(path, e) + ", so Hermes would run without it (fix it)"
     return None
+
+
+def misread(path, e):
+    """That the box's file at path is no YAML, and where, by the reader's error e: NEVER THAT ERROR'S OWN WORDS, which
+    quote the line at fault and a repeated key's values (measured on 0.23.3's and 1.0.8's readers)."""
+    mark = getattr(e, "problem_mark", None)
+    return "%s does not read as YAML%s" % (
+        home_file(path), " at line %d, column %d" % (mark.line + 1, mark.column + 1) if mark else "")
 
 
 def box_layers():
@@ -1390,25 +1702,157 @@ def box_layers():
     from hermes_cli import managed_scope
     from hermes_cli.config import get_config_path, read_raw_config
     run_scope = os.environ.get("HERMES_MANAGED_DIR", "")
-    layers = [(str(get_config_path()), read_raw_config())]
+    layers = [(home_file(get_config_path()), read_raw_config())]
     os.environ.pop("HERMES_MANAGED_DIR", None)
-    box_dir = managed_scope.get_managed_dir()
-    if box_dir is not None:
-        layers.append((str(box_dir / "config.yaml"), managed_scope.load_managed_config()))
-    os.environ["HERMES_MANAGED_DIR"] = run_scope
+    try:
+        box_dir = managed_scope.get_managed_dir()
+        if box_dir is not None:
+            layers.append((str(box_dir / "config.yaml"), managed_scope.load_managed_config()))
+    finally:  # whoever asks Hermes next asks it under the run's own scope
+        os.environ["HERMES_MANAGED_DIR"] = run_scope
     return layers, box_dir
 
 
-def plugoff(plugin):
-    """Whether a file of the box's own disables plugin before the run first enables it, which Hermes's
-    `plugins enable` would undo (measured on 0.23.3): each such file and key, or ok. A `plugins.enabled` list
-    without it is no switch-off: it is Hermes's opt-in list, which every plugin joins as it is enabled."""
-    held = []
-    for file, doc in box_layers()[0]:
-        disabled = (doc.get("plugins") or {}).get("disabled") if isinstance(doc.get("plugins"), dict) else None
-        if isinstance(disabled, list) and plugin in disabled:
-            held.append("%s: its plugins.disabled names %s" % (file, plugin))
-    return "ok" if not held else "refused " + " and ".join(held)
+def copied_anew(path, kept_path):
+    """Whether path, the run home's copy of a linked config.yaml, is made anew from what it was copied from, as which the
+    launch has just found the linked file to read (hermeshome.go): a run that left its copy unreadable costs the box what
+    was set in it, what was kept of its words too ([last_word]), never its later runs."""
+    source = os.path.join(os.path.dirname(path), ".crewlet-config")
+    if not os.environ.get(OWN_HOME) or not os.path.isfile(source):
+        return False
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(kept_path)
+    with open(source, "rb") as f:
+        put(path, f.read())
+    return True
+
+
+def plugon(plugin, kept_path):
+    """plugin first in the plugins.enabled of the run home's config.yaml, looked for at every launch, since a person or
+    an installer puts that file back: ok, short where the run's copy was made anew ([copied_anew]), or refused and why. A
+    file of the box's own whose plugins.disabled names plugin is refused first of all; a plugins.enabled without it is no switch-off, but Hermes's opt-in list.
+
+    THE FILE BEFORE AND AFTER, READ BY HERMES'S OWN YAML READER, DIFFER BY THAT NAME ALONE, or nothing is written; what
+    is written is whole, in the file's mode, through a link too (one out of the box has the run a home of its own,
+    hermeshome.go).
+
+    Never `hermes plugins enable`, which has Hermes's package manager settle the install's environment and can build
+    another (read in 0.23.3's code); a plugin without Python dependencies needs none, and a start counts none (read in
+    0.23.3, 0.23.4 and 1.0.0)."""
+    path = os.path.join(os.environ["HERMES_HOME"], "config.yaml")
+    text, done = "", "ok"
+    try:
+        why = unreadable(path)
+        if why and copied_anew(path, kept_path):
+            why = unreadable(path)
+            done = "short %s could not be read, so it was made anew from the linked one, without what was set in it" % (
+                home_file(path))
+        if why:
+            return "refused " + why
+        if os.path.exists(path):
+            with open(path, encoding="utf-8", newline="") as f:  # its line ends as they are
+                text = f.read()
+        from hermes_yaml import safe_load
+        config = safe_load(text)
+    except ImportError:  # a release moved the YAML reader: its reader of this file, which knows the new place
+        try:
+            from hermes_cli.config import read_user_config_raw
+            config = read_user_config_raw()
+        except ImportError as e:  # nothing can tell whether the name is there
+            return "refused %s cannot be read by this Hermes Agent's own code: %s" % (home_file(path), e)
+        except Exception as e:
+            return "refused " + misread(path, e) + " (fix it)"
+    config = {} if config is None else config
+    try:
+        layers = box_layers()[0]
+    except Exception:  # the home's own alone: the guard judges the machine's, or says that it could not
+        layers = [(home_file(path), config)]
+    held = ["%s: its plugins.disabled names %s" % (file, plugin) for file, doc in layers if plugin in listed(doc, "disabled")]
+    if held:
+        return "refused %s, which the run never switches back on (remove it)" % " and ".join(held)
+    if plugin in listed(config, "enabled"):
+        return done
+    by_hand = "(add %s to the list plugins.enabled there by hand)" % plugin
+    try:
+        from hermes_yaml import safe_load
+        from utils import atomic_write_text
+    except ImportError as e:
+        return "refused %s cannot be edited by this Hermes Agent's own code: %s %s" % (home_file(path), e, by_hand)
+    section = config.get("plugins") if isinstance(config, dict) else config
+    section = {} if section is None else section
+    held = section.get("enabled") if isinstance(section, dict) else section
+    held = [] if held is None else held
+    if not isinstance(config, dict) or not isinstance(section, dict) or not isinstance(held, list):
+        return "refused the plugins.enabled of %s is no list, so Hermes loads no plugin by it (write it as `enabled: [one, two]`)" % (
+            home_file(path))
+    try:
+        edited = enabled_in(text, plugin)
+        alone = as_told(safe_load(edited)) == as_told(dict(config, plugins=dict(section, enabled=[plugin] + held)))
+    except Exception:
+        alone = False  # no such place, or a file that no longer reads
+    if not alone:
+        return "refused %s cannot take %s in its plugins.enabled without another change %s" % (home_file(path), plugin, by_hand)
+    try:
+        os.makedirs(os.path.dirname(os.path.realpath(path)), 0o700, exist_ok=True)  # a link to no file yet
+        atomic_write_text(Path(path), edited, preserve_mode=True, create_mode=0o600)
+    except OSError as e:  # a mount to read alone, say
+        return "refused %s cannot be written (%s) %s" % (home_file(path), because(e), by_hand)
+    return done
+
+
+def listed(config, key):
+    """The list at plugins.key of config, a configuration file's content, or none."""
+    section = config.get("plugins") if isinstance(config, dict) else None
+    held = section.get(key) if isinstance(section, dict) else None
+    return held if isinstance(held, list) else []
+
+
+def as_told(config):
+    """config for a comparison: true apart from 1, a not-a-number like itself, and every order held but where the
+    plugins stand and that section's own."""
+    rest = dict(config)
+    section = rest.pop("plugins")
+    return repr(rest), sorted((repr(key), repr(value)) for key, value in section.items())
+
+
+def enabled_in(text, plugin):
+    """text, a config.yaml, with plugin in its plugins.enabled where Hermes's own YAML editor says that list, its
+    section or the file's end is, every other byte as it was. NEVER THAT EDITOR'S DUMP, which lays the whole file out
+    anew and on 0.23.3 reads a plain `y` back as true (measured). A place it does not know, plugon refuses."""
+    from hermes_yaml import roundtrip_yaml
+    doc = roundtrip_yaml().load(text)
+    lines = text.split("\n")
+    end = "\r" if lines[0].endswith("\r") else ""
+
+    def under(line, col, rows):
+        lines[line:line] = [" " * (col + 2 * deep) + row + end for deep, row in enumerate(rows)]
+        return "\n".join(lines)
+
+    def within(held, entry):
+        line, at = lines[held.lc.line], held.lc.col + 1
+        lines[held.lc.line] = line[:at] + entry + (", " if held else "") + line[at:]
+        return "\n".join(lines)
+
+    def bracketed(held):
+        return held is not None and lines[held.lc.line][held.lc.col] in "[{"
+
+    if bracketed(doc) and "plugins" not in doc:
+        return within(doc, '"plugins": {"enabled": ["%s"]}' % plugin)
+    if doc is None or "plugins" not in doc:
+        if lines[-1]:
+            lines[-1] += end
+            lines.append("")
+        return under(len(lines) - 1, doc.lc.col if doc else 0, ["plugins:", "enabled:", "- " + plugin])
+    section, (line, col) = doc["plugins"], doc.lc.key("plugins")
+    if section is None:
+        return under(line + 1, col + 2, ["enabled:", "- " + plugin])
+    if "enabled" not in section:
+        return within(section, '"enabled": ["%s"]' % plugin) if bracketed(section) else \
+            under(line + 1, section.lc.col, ["enabled:", "- " + plugin])
+    held, (line, col) = section["enabled"], section.lc.key("enabled")
+    if bracketed(held):
+        return within(held, '"%s"' % plugin)
+    return under(line + 1, held.lc.col if held else col + 2, ["- " + plugin])
 
 
 # WHAT CHECKOUT HANDING ALONE READS OF HERMES'S OWN CODE, each by module, name (dotted for a class's method) and the
@@ -1416,9 +1860,12 @@ def plugoff(plugin):
 # run without its checkouts and the mid-run hand, said once by name, since a wrong render or verdict would hand a
 # model what Hermes itself would not, and nothing but checkout handing needs them. When another plugin rewrites the
 # same tool result, Hermes keeps the first answer, so that clone's instructions are not handed during the run; the
-# plugin never orders itself ahead of another. A Hermes release bump re-checks this list and CONTRACT_INTERNALS
-# against its source (0.23.3's).
+# plugin never orders itself ahead of another. ONLY A NAME NOTHING STANDS IN FOR IS LISTED: what only sizes a hand is
+# in PLUGIN_INTERNALS. A Hermes release bump re-checks the three lists against its source; a test holds them to every
+# name the two scripts import from Hermes, every hook they register and every call they make to its gateway. A method
+# of what Hermes answers with is listed by hand, and what such an answer holds is not.
 CHECKOUT_INTERNALS = (
+    ("hermes_cli.env_loader", "load_hermes_dotenv", ("hermes_home", "load_external_secrets")),
     ("agent.prompt_builder", "build_context_files_prompt", ("cwd", "skip_soul", "context_length")),
     ("agent.prompt_builder", "discover_context_files", ("cwd_path",)),
     ("agent.skill_utils", "_skills_cfg_get", ("key",)),
@@ -1445,34 +1892,136 @@ CHECKOUT_INTERNALS = (
     ("gateway.session_local_route", "resolve_launch_route", ("params", "config")),
     ("hermes_cli.gateway_chat", "env_launch_flags", ()),
     ("hermes_cli.plugins", "_resolve_hook_callback_timeout", ()),
-    ("tools.budget_config", "budget_for_context_window", ("context_length",)),
-    ("agent.subdirectory_hints", "SubdirectoryHintTracker", ("working_dir",)),
-    ("agent.subdirectory_hints", "SubdirectoryHintTracker.check_tool_call", ("tool_name", "tool_args")),
-    ("agent.runtime_cwd", "scope_terminal_cwd", ()),
 )
 
-# WHAT THE RUN'S CONTRACT READS OF HERMES'S OWN CODE, before and apart from checkout handing (the overlay, the guard,
-# the route and the store's carry): judged where each is read, as before, never by the gate. The overlay refuses a
-# run it cannot install; the guard's own failure is no verdict; a route or renew it cannot read starts a session of
-# the run's own; a history live cannot count through them is counted from the store's columns.
+# WHAT THE REST OF THE RUN READS OF HERMES'S OWN CODE (the overlay, the guard, the route and the store's carry), each by
+# its module, or every place it has had, and name: judged where each is read, never by the gate. The overlay refuses
+# a run it cannot install; a check that fails is said by the run (CHECKS), but connects refuses one it cannot
+# answer for; a route or renew it cannot read starts a session of the run's own; a history live cannot count through
+# them is counted from the store's columns.
 CONTRACT_INTERNALS = (
     ("hermes_cli.managed_scope", "get_managed_dir"), ("hermes_cli.managed_scope", "load_managed_config"),
+    ("hermes_cli.managed_scope", "invalidate_managed_cache"), ("agent.secret_scope", "load_env_file"),
     ("hermes_cli.config", "load_config"), ("hermes_cli.config", "read_raw_config"),
-    ("hermes_cli.config", "get_config_path"), ("hermes_cli.config", "DEFAULT_CONFIG"),
+    ("hermes_cli.config", "read_user_config_raw"), ("hermes_cli.config", "get_config_path"),
+    ("hermes_cli.config", "DEFAULT_CONFIG"), ("hermes_cli.config", "_deep_merge"),
+    ("hermes_yaml", "roundtrip_yaml"), ("utils", "atomic_write_text"),
     ("hermes_cli.runtime_provider", "resolve_runtime_provider"), ("gateway.session_local_route", "resolve_launch_route"),
     ("hermes_cli.env_loader", "load_hermes_dotenv"), ("hermes_cli.gateway_chat", "env_launch_flags"),
-    ("hermes_cli.plugins_discovery", "gate_manifest"), ("hermes_cli.skills_config", "get_disabled_skills"),
-    ("tools.mcp_tool_config", "_suspicious_mcp_issues"), ("hermes_cli.tools_config", "_get_platform_tools"),
+    ("hermes_cli.gateway_chat", "_ENV_LAUNCH_FLAGS"), ("hermes_constants", "get_default_hermes_root"),
+    ("utils", "is_truthy_value"), ("agent.skill_utils", "parse_config_string_list"),
+    ("hermes_cli.plugins", "get_plugin_manager"), ("hermes_cli.plugins", "PluginManager.get_portable_mcp_server_plugins"),
+    ("hermes_cli.plugins_manifest", "manifest_key"),
+    ("hermes_cli.plugins_discovery", "collect_directory_manifests"), ("hermes_cli.plugins_discovery", "gate_manifest"),
+    ("hermes_cli.plugins_discovery", "_get_disabled_plugins"), ("hermes_cli.plugins_discovery", "_get_enabled_plugins"),
+    ("hermes_cli.skills_config", "get_disabled_skills"), ("hermes_cli.tools_config", "_get_platform_tools"),
+    ("hermes_cli.tools_config", "_disabled_entry_tools"),
+    *((MCP_PLACES, name) for name in MCP_NAMES), ("hermes_yaml", "safe_load"),
     ("persistence_assembly", "open_persistence_reader"), ("gateway.session_local_recovery", "display_rows"),
     ("gateway.session_local_recovery", "_live_rows"),
     ("gateway.session_local_recovery", "_merge_live_in_stored_order"),
-    ("gateway.session_local_recovery", "RESUME_HISTORY_BYTES"),
+    ("gateway.config", "Platform"), ("gateway.config", "load_gateway_config"),
+    ("gateway.platform_registry", "platform_registry"), ("hermes_cli.plugins", "discover_plugins"),
 )
+
+# WHAT THE RUN'S PLUGIN READS OF HERMES'S OWN CODE beside the gate's, each group by what the run loses with it: "" for
+# what costs a run nothing it would miss (less room to hand a checkout cloned during the run in, the plugin's _room; a
+# turn's end, after which Hermes rejects a note), said nowhere; the others are said at the launch (lost_to_plugin). A
+# name of None is a module that names its logger after itself, a dotted one a class's own, and a quoted one a string:
+# a hook's name, or a call's to the gateway, whose package is searched whole, since a call may move within it.
+PLUGIN_INTERNALS = (
+    ("", ((BUDGET_PLACES, "budget_for_context_window"), (BUDGET_PLACES, "BudgetConfig.resolve_threshold"),
+          (BUDGET_PLACES, "BudgetConfig.default_result_size"), (BUDGET_PLACES, "BudgetConfig.turn_budget"),
+          ("agent.runtime_cwd", "scope_terminal_cwd"), ("agent.subdirectory_hints", "SubdirectoryHintTracker"),
+          ("agent.subdirectory_hints", "SubdirectoryHintTracker.check_tool_call"),
+          ("hermes_cli.plugins", "'post_llm_call'"))),
+    ("the run's plugin records nothing and hands nothing over",
+     (("hermes_cli.plugins_context", "PluginContext.register_hook"),)),
+    ("a message sent during the run waits for its review",
+     (("hermes_constants", "get_hermes_home"), ("hermes_cli.gateway_client", "connect_gateway"),
+      ("hermes_cli.gateway_client", "GatewayClient.rpc"), ("hermes_cli.gateway_runtime", "attachable"),
+      ("hermes_cli.gateway_runtime", "discover_gateway_endpoint"), ("hermes_cli.gateway_runtime", "gateway_profile_home"),
+      ("gateway", "'session.resume'"), ("gateway", "'session.steer'"), ("hermes_cli.plugins", "'pre_llm_call'"))),
+    ("a model request Hermes loses and sends again is not counted",
+     (("agent.stream_diag", None), ("agent.conversation_loop", None))),
+    ("what each model request spent is not recorded", (("hermes_cli.plugins", "'post_api_request'"),)),
+    ("what a side request (a summary, a title) spent is not recorded", (("hermes_cli.plugins", "'post_auxiliary_call'"),)),
+    ("whether a model request was unanswered as the run ended is not known",
+     (("hermes_cli.plugins", "'pre_api_request'"), ("hermes_cli.plugins", "'api_request_error'"))),
+    ("the skills the run loads and how its long commands ended are not recorded",
+     (("hermes_cli.plugins", "'post_tool_call'"),)),
+    ("a repository cloned during the run is not handed its instructions and skills",
+     (("hermes_cli.plugins", "'transform_tool_result'"),)),
+)
+
+
+def bound(body):
+    """Every name the statements of body bind, without running them: a module's, or a class's own."""
+    names, todo = set(), list(body)
+    while todo:
+        node = todo.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            names.update((a.asname or a.name).split(".")[0] for a in node.names)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names.update(n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name))
+        else:
+            for field in ("body", "orelse", "finalbody", "handlers"):
+                todo.extend(getattr(node, field, ()))
+    return names
+
+
+def sources(spec):
+    """The source of spec's module, or of every module of its package."""
+    if spec.submodule_search_locations is None:
+        yield spec.loader.get_source(spec.name)
+        return
+    for place in spec.submodule_search_locations:
+        for path in sorted(Path(place).rglob("*.py")):
+            yield path.read_text(encoding="utf-8", errors="replace")
+
+
+def has(spec, name):
+    """Whether spec's module has name, as PLUGIN_INTERNALS writes one. What its source leaves to another module is taken
+    to be there (a star import, a class it imports), and a method its class may inherit is looked for in the whole
+    package: only a name surely gone is said."""
+    if name.startswith("'"):
+        return any(name in source or '"%s"' % name.strip("'") in source for source in sources(spec))
+    body = ast.parse(spec.loader.get_source(spec.name)).body
+    name, _, member = name.partition(".")
+    names = bound(body)
+    if name not in names:
+        return bool(names & {"*", "__getattr__"})
+    own = next((n for n in body if isinstance(n, ast.ClassDef) and n.name == name), None)
+    if not member or own is None or member in bound(own.body):
+        return True
+    return bool(own.bases) and any("def %s(" % member in source for source in sources(importlib.util.find_spec(spec.parent)))
+
+
+def lost_to_plugin():
+    """What the run loses to a name its plugin reads that this Hermes no longer has, a sentence for each group. Read off
+    the modules' source: the agent's loop is not imported to ask whether it is there."""
+    out = []
+    for loses, entries in PLUGIN_INTERNALS:
+        gone = []
+        for module, name in entries if loses else ():
+            try:
+                spec = importlib.util.find_spec(module)
+            except ModuleNotFoundError:  # its package is gone
+                spec = None
+            if spec is None:
+                gone.append(module)
+            elif name is not None and not has(spec, name):
+                gone.append("%s in %s" % (name, module) if name.startswith("'") else "%s.%s" % (module, name))
+        if gone:
+            out.append("%s, since this Hermes Agent has no %s" % (loses, " and no ".join(dict.fromkeys(gone))))
+    return out
 
 
 def internals():
     """Each CHECKOUT_INTERNALS entry this Hermes lacks, or whose parameters lack one the run passes, a phrase each."""
-    import importlib
     import inspect
     moved = []
     for module, name, params in CHECKOUT_INTERNALS:
@@ -1742,7 +2291,10 @@ def gate(peek_path, out_path, model, bound):
     Hermes reads it: moved where a CHECKOUT_INTERNALS entry moved (the run starts without its checkouts, said),
     off (the run goes on without its nested hand, said) where plugins.hook_callback_timeout leaves the hand less
     than bound seconds."""
-    from hermes_cli.env_loader import load_hermes_dotenv
+    try:
+        from hermes_cli.env_loader import load_hermes_dotenv
+    except ImportError as e:
+        return "moved " + ("; ".join(internals()) or because(e))
     load_hermes_dotenv(hermes_home=os.environ.get("HERMES_HOME", ""), load_external_secrets=False)
     moved = internals()
     if moved:
@@ -1762,6 +2314,14 @@ def gate(peek_path, out_path, model, bound):
     return "ok"
 
 
+def because(e):
+    """A check's failure as the run says it: the exception's name, and the first line of its words where they are about
+    Hermes's code or a file's access. ANY OTHER ERROR'S CAN QUOTE A BOX'S FILE, as one over a value that does not
+    convert does."""
+    words = (str(e).strip().splitlines() or [""])[0].strip() if isinstance(e, (ImportError, AttributeError, OSError)) else ""
+    return ("%s: %s" % (type(e).__name__, words) if words else type(e).__name__)[:300]
+
+
 def guard(plugin, servers, skills):
     """Why the box's Hermes would start without the run's plugin or one of servers' tools, by what Hermes itself
     reads (load_config() under the run's managed scope, its own gates), each reason naming the file, key and
@@ -1771,22 +2331,57 @@ def guard(plugin, servers, skills):
     gated off, or one of skills (the run's seat skills' names) disabled for the cli, by Hermes's own
     get_disabled_skills, which Hermes leaves unlisted (read in its code). A box file's own switch of one of
     servers (enabled false, disabled true, a tools list leaving out or hiding its tools, servers giving
-    each one's tools) refuses it too, though the run's overlay would state it back (measured on 0.23.3)."""
+    each one's tools) refuses it too, though the run's overlay would state it back (measured on 0.23.3).
+
+    EACH PART IS JUDGED ON ITS OWN: one that fails is named and takes no other with it, so a reason found refuses
+    the run whatever else this Hermes moved. The answer is `ok`, `refused` and every sentence, or `short` and what
+    was not judged or is lost to the run's plugin ([lost_to_plugin])."""
     names = json.loads(servers)
     os.environ.pop("CREWLET_HERMES_PLUGIN", None)  # a plugin Hermes loads while answering registers nothing
     home_dir = os.environ.get("HERMES_HOME", "")
-    from hermes_cli.config import get_config_path, load_config
-    found = [why for why in (unreadable(str(get_config_path())),) if why]
-    if found:
-        return "refused " + " | ".join(found)
-    config = load_config()
-    layers, box_dir = box_layers()
+    found, failed, lost = [], {}, []
+
+    def part(what, judge, *args):
+        try:
+            judge(*args)
+        except Exception as e:
+            traceback.print_exc()
+            parts = failed.setdefault(because(e), [])
+            if what not in parts:
+                parts.append(what)
+
+    def answer():
+        short = ["the box's own configuration was not checked for %s (%s)" % (", ".join(parts), why)
+                 for why, parts in failed.items()] + lost
+        try:
+            short += lost_to_plugin()
+        except Exception as e:
+            traceback.print_exc()
+            short.append("what the run's plugin reads of Hermes Agent was not checked (%s)" % because(e))
+        said = " | ".join(found + short) if found else "; ".join(short)
+        return ("refused " if found else "short " if short else "ok") + said.replace("\n", " ")
+
+    @functools.cache
+    def config():
+        from hermes_cli.config import load_config
+        return load_config()
+
+    @functools.cache
+    def layers():
+        return box_layers()
+
+    # READ BEFORE THE .env FILES ARE LOADED over the environment; a part that needs one that fails asks again.
+    for read in (config, layers):
+        with contextlib.suppress(Exception):
+            read()
 
     def where(path, holds, names_only=False):
         """Each file whose own value at path holds, as `file: its path is value`, joined; a mapping that may
-        hold a credential (an env, headers) by its keys alone."""
-        out = []
-        for file, doc in layers:
+        hold a credential (an env, headers) by its keys alone. Hermes's own path where no file's is known."""
+        out, files = [], ()
+        with contextlib.suppress(Exception):
+            files = layers()[0]
+        for file, doc in files:
             v = doc
             for k in path:
                 v = v.get(k, MISSING) if isinstance(v, dict) else MISSING
@@ -1796,119 +2391,165 @@ def guard(plugin, servers, skills):
                 out.append("%s: its %s %s" % (file, ".".join(path), shown))
         return " and ".join(out) or "Hermes's own %s" % ".".join(path)
 
-    from pathlib import Path
-    from hermes_constants import get_default_hermes_root
-    if not (home_dir and Path(home_dir).parent.name == "profiles"):
+    def profile():
+        from hermes_constants import get_default_hermes_root
+        if home_dir and Path(home_dir).parent.name == "profiles":
+            return
         marker = get_default_hermes_root() / "active_profile"
         try:
-            profile = marker.read_text(encoding="utf-8-sig").strip()
+            named = marker.read_text(encoding="utf-8-sig").strip()
         except (OSError, UnicodeDecodeError):
-            profile = ""
-        if profile and profile != "default":
+            named = ""
+        if named and named != "default":
             found.append("%s names the profile %s, so Hermes would run in that profile's home, without the run's "
-                         "plugin and settings (set it to default)" % (marker, json.dumps(profile)))
+                         "plugin and settings (set it to default)" % (marker, json.dumps(named)))
 
-    from agent.secret_scope import load_env_file
-    from hermes_cli.env_loader import load_hermes_dotenv
-    from hermes_cli.gateway_chat import _ENV_LAUNCH_FLAGS, env_launch_flags
-    from utils import is_truthy_value
-    sources = [("the run's environment", dict(os.environ)),
-               (os.path.join(home_dir, ".env"), load_env_file(Path(home_dir, ".env")))]
-    if box_dir is not None:
-        sources.append((str(box_dir / ".env"), load_env_file(box_dir / ".env")))
-    load_hermes_dotenv(hermes_home=home_dir, load_external_secrets=False)
-    on = env_launch_flags()
-    for field, var in _ENV_LAUNCH_FLAGS:
-        if field in LAUNCH_SWITCHES and on.get(field):
-            held = ["%s: %s=%s" % (name, var, env[var]) for name, env in sources if is_truthy_value(env.get(var))]
-            found.append("%s, which starts Hermes %s (remove it)" % (" and ".join(held) or "Hermes's environment: " + var,
-                                                                  LAUNCH_SWITCHES[field]))
-
-    from agent.skill_utils import parse_config_string_list
-    from hermes_cli.tools_config import _get_platform_tools
-    from tools.mcp_tool_config import _malformed_cost_table, _suspicious_mcp_issues
+    def switches():
+        from agent.secret_scope import load_env_file
+        from hermes_cli.env_loader import load_hermes_dotenv
+        from hermes_cli.gateway_chat import _ENV_LAUNCH_FLAGS, env_launch_flags
+        from utils import is_truthy_value
+        sources = [("the run's environment", dict(os.environ)),
+                   (os.path.join(home_dir, ".env"), load_env_file(Path(home_dir, ".env")))]
+        with contextlib.suppress(Exception):  # it only names the file; asked again below
+            box_dir = layers()[1]
+            if box_dir is not None:
+                sources.append((str(box_dir / ".env"), load_env_file(box_dir / ".env")))
+        load_hermes_dotenv(hermes_home=home_dir, load_external_secrets=False)
+        on = env_launch_flags()
+        for field, var in _ENV_LAUNCH_FLAGS:
+            if field in LAUNCH_SWITCHES and on.get(field):
+                held = ["%s: %s=%s" % (name, var, env[var]) for name, env in sources if is_truthy_value(env.get(var))]
+                found.append("%s, which starts Hermes %s (remove it)" % (
+                    " and ".join(held) or "Hermes's environment: " + var, LAUNCH_SWITCHES[field]))
+        layers()
 
     def toolsets(value):
+        from agent.skill_utils import parse_config_string_list
         return [n.strip() for n in parse_config_string_list(value) if n.strip()] if value else []
 
-    entries = config.get("mcp_servers") if isinstance(config.get("mcp_servers"), dict) else {}
-    denied = toolsets((config.get("agent") or {}).get("disabled_toolsets"))
-    cli = _get_platform_tools(config, "cli")
-    for name, own_entry in names.items():
-        sent, tools = own_entry.get("headers") or [], own_entry.get("tools") or []
+    def entry_of(name):
+        entries = config().get("mcp_servers")
+        entry = entries.get(name) if isinstance(entries, dict) else None
+        return entry if isinstance(entry, dict) else None
+
+    def switched(name, tools):
+        layers()  # where names no file without them
         for path, holds, what in (
                 (("mcp_servers", name, "enabled"), lambda v: v is False, "switches it off"),
                 (("mcp_servers", name, "disabled"), lambda v: v is True, "switches it off"),
-                (("mcp_servers", name, "tools", "include"), lambda v, t=tools: isinstance(v, list) and (
-                    not v or not t or any(not any(fnmatch.fnmatch(n, str(p)) for p in v) for n in t)),
+                (("mcp_servers", name, "tools", "include"), lambda v: isinstance(v, list) and (
+                    not v or not tools or any(not any(fnmatch.fnmatch(n, str(p)) for p in v) for n in tools)),
                  "leaves its tools out"),
-                (("mcp_servers", name, "tools", "exclude"), lambda v, t=tools: isinstance(v, list) and bool(v) and (
-                    not t or any(fnmatch.fnmatch(n, str(p)) for p in v for n in t)), "hides its tools")):
+                (("mcp_servers", name, "tools", "exclude"), lambda v: isinstance(v, list) and bool(v) and (
+                    not tools or any(fnmatch.fnmatch(n, str(p)) for p in v for n in tools)), "hides its tools")):
             said = where(path, holds)
             if not said.startswith("Hermes's own"):
                 found.append("%s, which %s: the server %s the run's tools go through (remove it)" % (said, what, name))
-        entry = entries.get(name)
-        if not isinstance(entry, dict):
-            continue
-        headers = entry.get("headers")
-        if isinstance(headers, dict) and any(k not in sent for k in headers):
+
+    def headers(name, sent):
+        have = (entry_of(name) or {}).get("headers")
+        if isinstance(have, dict) and any(k not in sent for k in have):
             found.append("%s, which Hermes sends to the server %s beside the run's own headers (remove %s)" % (
                 where(("mcp_servers", name, "headers"), lambda v: isinstance(v, dict) and any(k not in sent for k in v),
-                      True), name, " and ".join(sorted(k for k in headers if k not in sent))))
+                      True), name, " and ".join(sorted(k for k in have if k not in sent))))
+
+    def hidden(name):
+        if entry_of(name) is None:
+            return
         own = (name, "mcp-" + name)
+        denied = toolsets((config().get("agent") or {}).get("disabled_toolsets"))
         if any(d in own for d in denied):
             found.append("%s, which hides the server %s's tools (remove %s)" % (
                 where(("agent", "disabled_toolsets"), lambda v: any(d in own for d in toolsets(v))), name,
                 " and ".join(d for d in own if d in denied)))
-        elif name not in cli:
+            return
+        from hermes_cli.tools_config import _get_platform_tools
+        if name not in _get_platform_tools(config(), "cli"):
             found.append("%s, which leaves the server %s out of Hermes's tools (add %s, or drop no_mcp)" % (
                 where(("platform_toolsets", "cli"), lambda v: True), name, name))
-        issues = _suspicious_mcp_issues(name, entry)
+
+    def skipped(name):
+        entry = entry_of(name)
+        if entry is None:
+            return
+        mcp = mcp_config()
+        issues = mcp._suspicious_mcp_issues(name, entry)
         if issues:
             found.append("%s, so Hermes skips the server %s: %s" % (
                 where(("mcp_servers", name, "env"), lambda v: True, True), name, "; ".join(issues)))
-        bad = _malformed_cost_table(name, entry)
+        bad = mcp._malformed_cost_table(name, entry)
         if bad is not None:
             found.append("%s, so Hermes skips the server %s: %s" % (
                 where(("mcp_servers", name, "tool_costs"), lambda v: True), name, bad))
 
-    from hermes_cli.skills_config import get_disabled_skills
-    off = get_disabled_skills(config, "cli")
-    for skill in json.loads(skills):
-        if skill in off:
-            said = [where(path, lambda v, s=skill: s in toolsets(v)) for path in (("skills", "disabled"),
-                                                                                   ("skills", "platform_disabled", "cli"))]
-            found.append("%s, which leaves the run's skill %s unlisted (remove it)" % (
-                " and ".join(w for w in said if not w.startswith("Hermes's own")) or said[0], skill))
+    def unlisted():
+        from hermes_cli.skills_config import get_disabled_skills
+        off = get_disabled_skills(config(), "cli")
+        for skill in json.loads(skills):
+            if skill in off:
+                said = [where(path, lambda v, s=skill: s in toolsets(v)) for path in (
+                    ("skills", "disabled"), ("skills", "platform_disabled", "cli"))]
+                found.append("%s, which leaves the run's skill %s unlisted (remove it)" % (
+                    " and ".join(w for w in said if not w.startswith("Hermes's own")) or said[0], skill))
 
-    from hermes_cli.plugins_discovery import (_get_disabled_plugins, _get_enabled_plugins, collect_directory_manifests,
-                                              gate_manifest)
-    from hermes_cli.plugins_manifest import manifest_key
-    ours = Path(home_dir, "plugins", plugin).resolve()
-    for m in collect_directory_manifests():
-        if manifest_key(m) != plugin or not m.path or Path(m.path).resolve() != ours:
-            continue
-        disabled, enabled = _get_disabled_plugins(), _get_enabled_plugins()
-        verdict = gate_manifest(m, disabled, enabled)
-        if verdict.action not in ("load", "load_now", "defer"):
-            held = (where(("plugins", "disabled"), lambda v: isinstance(v, list) and plugin in v) if plugin in disabled
-                    else where(("plugins", "enabled"), lambda v: True))
-            found.append("%s, so Hermes would not load the run's plugin %s: %s" % (held, plugin, verdict.error))
-    return "ok" if not found else "refused " + " | ".join(found).replace("\n", " ")
+    def gated():
+        from hermes_cli.plugins_discovery import (_get_disabled_plugins, _get_enabled_plugins,
+                                                  collect_directory_manifests, gate_manifest)
+        from hermes_cli.plugins_manifest import manifest_key
+        ours, listed_here = Path(home_dir, "plugins", plugin).resolve(), False
+        for m in collect_directory_manifests():
+            if manifest_key(m) != plugin or not m.path or Path(m.path).resolve() != ours:
+                continue
+            listed_here = True
+            disabled, enabled = _get_disabled_plugins(), _get_enabled_plugins()
+            verdict = gate_manifest(m, disabled, enabled)
+            if verdict.action not in ("load", "load_now", "defer"):
+                held = (where(("plugins", "disabled"), lambda v: isinstance(v, list) and plugin in v)
+                        if plugin in disabled else
+                        where(("plugins", "enabled"), lambda v: not isinstance(v, list) or plugin not in v))
+                found.append("%s, so Hermes would not load the run's plugin %s: %s" % (held, plugin, verdict.error))
+        if not listed_here:  # a release that looks for plugins elsewhere: no reason to stop the seat
+            lost.append("Hermes Agent does not list the run's plugin %s, so its responses are not recorded, no note "
+                        "reaches it while it works and no skill it loads is reported" % plugin)
 
+    part("a sticky profile", profile)
+    part("a launch switch", switches)
+    for name, own in names.items():
+        part("a server switched off or its tools filtered", switched, name, own.get("tools") or [])
+        part("a header beside the run's own", headers, name, own.get("headers") or [])
+        part("a toolset that hides a server", hidden, name)
+        part("a server Hermes skips", skipped, name)
+    part("a skill switched off", unlisted)
+    part("the run's plugin switched off", gated)
+    return answer()
+
+
+# THE CHECKS A RUN GOES ON WITHOUT, each with what is said where it fails whole: the answer is then `short` and that
+# sentence, its reason beside it, and the script says it (hermescarry.go's hermesUnchecked).
+CHECKS = {"servers": "whether Hermes Agent runs the run's MCP servers as the run wrote them was not checked",
+          "guard": "whether the box's own configuration switches off the run's plugin, tools or skills was not checked"}
 
 COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "reseat": (reseat, 5),
-            "search": (search, 5), "overlay": (overlay, 3),
+            "search": (search, 5), "overlay": (overlay, 4),
             "top": (top, 1), "requests": (requests, 3), "route": (route, 3), "live": (live, 3), "servers": (servers, 2),
-            "guard": (guard, 3), "plugoff": (plugoff, 1), "gate": (gate, 4)}
+            "guard": (guard, 3), "plugon": (plugon, 2),
+            "connects": (connects, 0), "gate": (gate, 4)}
 
 if __name__ == "__main__":
     command = COMMANDS.get(sys.argv[1] if len(sys.argv) > 1 else "")
     if command is None or len(sys.argv) != command[1] + 2:
         sys.stderr.write("usage: hermes_carry.py dump DB TITLE POLICY OUT | trim SRC DST | renew DB TITLE SYSTEM | "
-                         "restore MEMBER DB POLICY TITLE | reseat MEMBER DB POLICY TITLE HELD | search DB TITLE ARCHIVES HELD OUT | overlay STAGED MANAGED HOSTS | top DB | requests DB TITLE AFTER | "
+                         "restore MEMBER DB POLICY TITLE | reseat MEMBER DB POLICY TITLE HELD | search DB TITLE ARCHIVES HELD OUT | overlay STAGED MANAGED HOSTS KEPT | top DB | requests DB TITLE AFTER | "
                          "route DB TITLE MODEL | live DB TITLE LIMIT | "
-                         "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugoff PLUGIN | "
-                         "gate PEEK OUT MODEL BOUND\n")
+                         "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugon PLUGIN KEPT | "
+                         "connects | gate PEEK OUT MODEL BOUND\n")
         sys.exit(2)
-    sys.stdout.write("crewlet-carry %s\n" % command[0](*sys.argv[2:]))
+    try:
+        answered = command[0](*sys.argv[2:])
+    except Exception as failure:
+        if sys.argv[1] not in CHECKS:
+            raise
+        traceback.print_exc()
+        answered = "short %s (%s)" % (CHECKS[sys.argv[1]], because(failure))
+    sys.stdout.write("crewlet-carry %s\n" % answered)

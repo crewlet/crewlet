@@ -146,6 +146,9 @@ type asideStore struct {
 	storeZ, logZ    int64
 	mode            int64
 	modTime         time.Time
+	// releases are the holds its rebuild ends ([storeRelease]): none for a
+	// session's store, whose run goes on from it.
+	releases []storeRelease
 }
 
 // setAside gzips a store's or its log's member, member's place among the
@@ -606,11 +609,18 @@ func (r *rebuild) run(ctx context.Context, pageSize int) error {
 			}
 		}
 	}
+	var tables []string
 	for _, o := range objects {
 		if o.kind == "table" {
 			if err = r.copyTable(ctx, o.name); err != nil {
 				return err
 			}
+			tables = append(tables, o.name)
+		}
+	}
+	for _, rl := range r.e.releases {
+		if err = r.release(ctx, rl, tables); err != nil {
+			return err
 		}
 	}
 	if err = r.carrySequences(ctx); err != nil {

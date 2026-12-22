@@ -1093,12 +1093,12 @@ type EventQueue interface {
 	// EPHEMERAL, hence a verb of its own: nothing is retained, redelivered or
 	// recorded (durable verbs would make the audit log a function of typing).
 	// FEWER REPLIES THAN want IS NOT AN ERROR: a slow or absent peer is
-	// ordinary. An error means the ask could not be made, never an unconfirmed
-	// delivery ("nobody received it"). A BROKER THIS NODE CANNOT REACH IS
-	// REFUSED BEFORE ANYTHING IS SENT (ErrUnavailable), never buffered for
-	// reconnect, which would deliver it after its asker was told it failed.
-	// REPLIES ARE UNORDERED and carry no sender: only the payload can say who
-	// did not answer.
+	// ordinary. EVERY REPLY HERE WHEN ctx ENDS IS COLLECTED, however late its
+	// asker looks. An error means the ask could not be made, never "nobody
+	// received it". A BROKER THIS NODE CANNOT REACH IS REFUSED BEFORE ANYTHING
+	// IS SENT (ErrUnavailable), never buffered to go out after its asker was
+	// told it failed. REPLIES ARE UNORDERED and carry no sender: only the
+	// payload can say who did not answer.
 	Ask(ctx context.Context, subject string, request []byte, want int) ([][]byte, error)
 
 	// AskEach is [EventQueue.Ask] with each reply handed to each AS IT

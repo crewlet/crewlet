@@ -337,6 +337,24 @@ refuses it past the bound. Its widest, every set at its cap, every position at
 watch every node serving sockets keeps waits its raw crossing, 9.3 s at the
 floor. No boot, probe or tick reads the bucket, so no boot window moves.
 
+**The harness pending bucket declares its class**, a capture of a seat's
+harness memory that waits for a node able to apply it. A drain a launch waits
+on reads it whole before it applies it, so it is deciding:
+
+| Class | Bound | Reads |
+|---|---|---|
+| a waiting capture, `harness_pending.<handle>.<harness>.<taken at>.<op id>` | `coord.MaxHarnessPendingBytes`, 5 MiB | deciding (205 s) |
+
+Its writer states its head (the run, the changes it counts, each database's
+change, every object the record names) as one header,
+`Crewlet-Harness-Pending`, in the same conditional message as the body, and a listing reads heads alone, as the
+runs' standing is read. Unlike a standing a head has no one width, so the bound
+counts it beside the body rather than in the header a write carries at most,
+and it is held to 48 KiB, under the 64 KiB the broker keeps of a message's
+headers. One missing or unreadable fails the listing: the object collector
+keeps what heads name, and would delete what an unread one does. Nothing
+at boot reads the bucket, so no boot window moves.
+
 **The secrets bucket declares its class**, a credential's record, one key
 per name. Its reads decide writes a caller waits on (a put keeping a
 write-only mark, a create's lost round, a rekey's re-read, a grant's
@@ -459,36 +477,39 @@ is rows now, each a key of its own and each held to
 
 | Class | Key | Widest |
 |---|---|---|
-| the node's own row: epoch, instant, runner cells, infra, runs waiting for an operator | `node_status.<node>` | 7,882 bytes |
+| the node's own row: epoch, instant, runner cells, infra, runs waiting for an operator | `node_status.<node>` | 7,346 bytes |
 | one configured MCP server | `mcp_status.<node>.<server>` | 6,105 bytes, and its unlisted keys |
-| one model entry | `model_status.<node>.<entry>` | 16,308 bytes, its work in flight and homes as many as fit, each list counted where cut |
+| one model entry | `model_status.<node>.<entry>` | 16,342 bytes, its work in flight and homes as many as fit, each list counted where cut |
 | the node's growth signals | `growth_status.<node>` | 15,230 bytes |
+| what the node's machine is doing | `machine_status.<node>` | 10,212 bytes |
 
 Growth is a row of its own: two lists of 32 signals take most of the bound
-alone (35 of each would not fit). Each width is every text at exactly its
-bound as stored, which plain text past it reaches and escaped text never
-passes. Every text is held to its bound as stored, so a byte JSON writes as
-six cannot pass it sixfold, and the harness's words a row names (a route, a
-window, a kind, a state) are held to `coord.MaxModelWordBytes`. An MCP row's
-unlisted tool_annotations keys are kept whole, sorted, as many as the row
-holds beside its other parts, and counted where not all fit: a reader
-intersecting them across nodes under-reports, never names a key a node
-listed, and the answer says how many the list may stand for
-(`unlisted_annotations_count`), so a cut list never reads as whole. Every row carries the epoch it was written under, and a reader counts
-a node's rows only at the epoch of its own row and of its live presence, so a
-row an earlier incarnation left, or one whose own row is gone, is never read.
-A reader lists the own rows and the classes it needs, never the bucket: the
-retry, the credential page and the Models page the model rows; the MCP pages
-the MCP rows; the atlas both, and the alarm beat both where each is
-configured; the Advisor's notices the growth rows; the runners page and the
-resume alarm the own rows alone. It reads them in ONE pass, one key index
-read and one consumer filtered to those classes, never a pass per class, and
-counts a node whole or not at all: one with a row at a later epoch than its
-own is not counted on that read. The writer writes each row that moved or whose
-reconcile is due, the own row last, a write never landing over a later
-epoch's row; it removes the rows of a server or entry no longer configured
-up to its epoch, a row whose write's answer was lost among them, and a clean
-stop removes every row up to it, its own first.
+alone (35 of each would not fit). So is the machine's: it moves with every
+reading, every 15 seconds, and the node's own row hardly ever does. Each width
+is every text at exactly its bound as stored, which plain text past it reaches
+and escaped text never passes. Every text is held to its bound as stored, so a
+byte JSON writes as six cannot pass it sixfold, and the harness's words a row
+names (a route, a window, a kind, a state) are held to
+`coord.MaxModelWordBytes`. An MCP row's unlisted tool_annotations keys are kept
+whole, sorted, as many as the row holds beside its other parts, and counted
+where not all fit: a reader intersecting them across nodes under-reports, never
+names a key a node listed, and the answer says how many the list may stand for
+(`unlisted_annotations_count`), so a cut list never reads as whole. Every row
+carries the epoch it was written under, and a reader counts a node's rows only
+at the epoch of its own row and of its live presence, so a row an earlier
+incarnation left, or one whose own row is gone, is never read. A reader lists
+the own rows and the classes it needs, never the bucket: the retry, the
+credential page and the Models page the model rows; the MCP pages the MCP rows;
+the atlas both, and the alarm beat both where each is configured; the Advisor's
+notices the growth rows; the fleet's page and the health tool the machine rows;
+the runners page and the resume alarm the own rows alone. It reads them in ONE
+pass, one key index read and one consumer filtered to those classes, never a
+pass per class, and counts a node whole or not at all: one with a row at a
+later epoch than its own is not counted on that read. The writer writes each
+row that moved or whose reconcile is due, the own row last, a write never
+landing over a later epoch's row; it removes the rows of a server or entry no
+longer configured up to its epoch, a row whose write's answer was lost among
+them, and a clean stop removes every row up to it, its own first.
 
 **Every other bucket holds small values, and no key falls to a rest.** A
 bucket of one class states it as its rest (a credential's record, a small

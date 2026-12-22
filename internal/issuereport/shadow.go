@@ -16,6 +16,7 @@ var ShadowAlarms = []statelog.Kind{
 	statelog.KindVolumeLow, statelog.KindWALLarge, statelog.KindPoolStarved,
 	statelog.KindClockSkew, statelog.KindFeedStopped, statelog.KindFloorUnknown,
 	statelog.KindMaintenanceOpen, statelog.KindApplyLag, statelog.KindLogStopped,
+	statelog.KindLogTruncated,
 }
 
 // shadowInterval is how often the fleet is read: the alarm

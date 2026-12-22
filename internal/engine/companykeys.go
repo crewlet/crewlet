@@ -40,15 +40,17 @@ const companyKeyHoldTTL = seat.SeatLeaseTTL / seat.HeartbeatRatio
 // is a request somebody waits on; faster buys only reads of a mid-write store.
 const companyKeyPoll = 250 * time.Millisecond
 
-// mintGate is the in-process half of the mint's exclusion. Its zero value is
-// ready, so an engine a test built by hand holds one too.
-type mintGate struct {
+// ctxGate is held by one at a time, and waited for no longer than its caller's
+// context: the in-process half of a mint's exclusion, and of a filing's
+// ([harnessPending.file]). Its zero value is ready, so an engine a test built by
+// hand holds one too.
+type ctxGate struct {
 	once sync.Once
 	ch   chan struct{}
 }
 
 // enter waits for the gate, or for the caller to give up.
-func (g *mintGate) enter(ctx context.Context) (func(), error) {
+func (g *ctxGate) enter(ctx context.Context) (func(), error) {
 	g.once.Do(func() { g.ch = make(chan struct{}, 1) })
 	select {
 	case g.ch <- struct{}{}:

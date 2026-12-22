@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -600,7 +602,7 @@ func openObjects(ctx context.Context, b *config.Bootstrap, out *Backends, js nat
 		// request sent behind the node's transfers waits for them, so they
 		// take the link's ONE window, the queue's, and are judged by the
 		// link's meter.
-		reservation, explicit := objectsReservation(ctx, b, out.Queue, volumeFree)
+		reservation, explicit := objectsReservation(ctx, b, out.Queue, machine.FreeBytes)
 		cfg := natsobj.Config{
 			Replicas: b.Stream.Replicas, Clustered: clusteredStream(b),
 			MaxBytes: reservation, Explicit: explicit,
@@ -626,7 +628,7 @@ func openObjects(ctx context.Context, b *config.Bootstrap, out *Backends, js nat
 // The broker grants a stream its whole ceiling at creation, against one limit
 // (stream.store_max_bytes, or the share of its volume the embedded broker
 // takes). The state logs reserve [StreamBudgetShare] of it; mailboxes and
-// coordination buckets reserve nothing. The bucket's own reservation
+// the coordination buckets but one ([Engine.keepHarnessPending]) reserve nothing. The bucket's own reservation
 // (internal/objstore/natsobj says why) is sized here.
 //
 // IT IS SPENT BEFORE THE LOGS ARE SIZED: the object store opens first and the
@@ -642,7 +644,8 @@ func openObjects(ctx context.Context, b *config.Bootstrap, out *Backends, js nat
 // smallest corpus-sized log ([MinDomainCeiling]): the leases, ledgers and
 // counters are kilobytes each, and the mailboxes are bounded by the event
 // retention, so a gibibyte is months of a reference company's coordination
-// traffic even with nothing trimmed.
+// traffic even with nothing trimmed. A quarter of it is the queue for harness
+// memory's where the company keeps one ([Engine.keepHarnessPending]).
 const objectsCoordinationFloor int64 = 1 << 30
 
 // objectsBucketShare is the most of the broker's limit the derived reservation
@@ -666,7 +669,7 @@ type budgetReader interface {
 // the broker states none this node can read, from [unstatedLimit] of the
 // stream volume's free space, which is the one figure it has, exactly as the
 // logs' sizing stands it in ([logsGrantable]). freeOf measures that space
-// ([volumeFree] in production), handed in as the logs' sizing is handed its
+// ([machine.FreeBytes] in production), handed in as the logs' sizing is handed its
 // figure, so the stand-in is a table row rather than whatever the machine
 // running the case has free.
 func objectsReservation(ctx context.Context, b *config.Bootstrap, q any,
@@ -920,6 +923,105 @@ func attachCoordination(ctx context.Context, b *config.Bootstrap, out *Backends,
 		out.Coord, epochs = held, held.Epochs()
 	}
 	return floorSeatEpochs(ctx, epochs, shared, runsBucketHome(b))
+}
+
+// harnessPendingKeeper is a fleet store that makes the queue for harness memory
+// apart from its other buckets ([kv.FleetStore.KeepHarnessPending]).
+type harnessPendingKeeper interface {
+	KeepHarnessPending(ctx context.Context, room func(context.Context) error) error
+}
+
+// coordinationRoomReader is a broker in this process as the queue is held to its
+// room ([jetstream.Queue.CoordinationRoom]).
+type coordinationRoomReader interface {
+	CoordinationRoom() (int64, bool, error)
+}
+
+// keepHarnessPending has the company keep its queue for harness memory where
+// the broker has room for the ceiling: called on a data node once every log has
+// its reservation, since the queue takes what they leave. A company short of
+// room keeps none, which is said and never a failed boot; its next boot asks
+// again. In a maintenance mode it does nothing: a capacity operation counted the
+// room this would reserve.
+func (e *Engine) keepHarnessPending(ctx context.Context) error {
+	fleet, ok := e.backends.Fleet.(harnessPendingKeeper)
+	if !ok || !e.Mode().Publishes() {
+		return nil
+	}
+	err := fleet.KeepHarnessPending(ctx, func(ctx context.Context) error {
+		return roomForHarnessPending(ctx, e.backends.Queue)
+	})
+	switch {
+	case errors.Is(err, coord.ErrNoHarnessPendingRoom):
+		log.WarnContext(ctx, "harness_memory_keeps_no_queue", "why", err.Error(),
+			"detail", "what a run changed in its harness's own memory while no data node can store it is lost, "+
+				"and its run names it",
+			"remedy", "give the volume holding stream.store_dir more room, or raise stream.store_max_bytes, "+
+				"and restart a data node")
+		return nil
+	case err != nil:
+		return fmt.Errorf("engine: coordination: keep the queue for harness memory: %w", err)
+	}
+	return nil
+}
+
+// roomForHarnessPending refuses the queue where its ceiling, reserved whole,
+// would leave the other coordination records less than their part of
+// [objectsCoordinationFloor]: by what the broker in this process has beside
+// every stream's ceiling, and by an account's own limit elsewhere. A broker that
+// states no limit decides for itself.
+//
+// ONE NARROW CASE IS LEFT (ADR-0206): a host with 1 to 1.25 GiB to spare keeps
+// the queue, and a build that adds a 1 GiB log then finds no room for it. The
+// log's refusal says how much is missing.
+func roomForHarnessPending(ctx context.Context, q any) error {
+	if broker, ok := q.(coordinationRoomReader); ok {
+		switch room, holds, err := broker.CoordinationRoom(); {
+		case err != nil:
+			return fmt.Errorf("read the broker's room: %w", err)
+		case holds:
+			return harnessPendingFits(room)
+		}
+	}
+	broker, ok := q.(budgetReader)
+	if !ok {
+		return nil
+	}
+	readCtx, cancel := context.WithTimeout(ctx, jsprovision.LookupBudget)
+	defer cancel()
+	budget, err := broker.StreamBudget(readCtx)
+	if err != nil {
+		return fmt.Errorf("read the broker's room: %w", err)
+	}
+	if room := budget.Available(); room >= 0 {
+		return harnessPendingFits(room)
+	}
+	return nil
+}
+
+// harnessPendingFits is [roomForHarnessPending] of a figure.
+func harnessPendingFits(room int64) error {
+	const others = objectsCoordinationFloor - coord.HarnessPendingMaxBytes
+	if room-coord.HarnessPendingMaxBytes >= others {
+		return nil
+	}
+	return fmt.Errorf("%w: the broker has %s beside its logs and files, and needs %s: %s for the queue and %s for "+
+		"the other coordination records", coord.ErrNoHarnessPendingRoom, objstore.SizeWords(max(room, 0)),
+		objstore.SizeWords(objectsCoordinationFloor), objstore.SizeWords(coord.HarnessPendingMaxBytes),
+		objstore.SizeWords(others))
+}
+
+// harnessPendingReserved is what the queue reserves of the broker, zero where
+// the company keeps none. The logs' sizing counts it as theirs: it was made of
+// what they left, so a boot after it divides the pool the one before it did.
+func harnessPendingReserved(ctx context.Context, host domainHost) int64 {
+	holds, _, err := host.DomainStreamCeiling(ctx, kv.HarnessPendingStream)
+	if err != nil {
+		log.WarnContext(ctx, "harness_memory_queue_unread", "stream", kv.HarnessPendingStream, "error", err.Error(),
+			"detail", "the broker did not say what the queue for harness memory reserves, so the state logs "+
+				"this boot creates share up to 160 MiB less")
+	}
+	return holds
 }
 
 // floorSeatEpochs raises each seat's fencing counter above every epoch its

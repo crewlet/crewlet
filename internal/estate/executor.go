@@ -34,7 +34,7 @@ type ExecutorReader interface {
 	Head(ctx context.Context, handle, conversationKey string,
 		fresh statelog.Freshness) (executordomain.Head, error)
 	Searched(ctx context.Context, handle, conversationKey, harness string,
-		fresh statelog.Freshness) (executordomain.SearchedHeads, error)
+		kept executorkeep.SearchedKept, fresh statelog.Freshness) (executordomain.SearchedHeads, error)
 	Session(ctx context.Context, handle, turn string,
 		fresh statelog.Freshness) (executordomain.SessionRead, error)
 	Sessions(ctx context.Context, handle, cursor string, limit int,
@@ -81,7 +81,7 @@ type ExecutorWriter interface {
 	ApplyHarnessTurn(ctx context.Context, c executordomain.Call,
 		t executordomain.HarnessTurn) (executordomain.HarnessResult, error)
 	RemoveHarnessFile(ctx context.Context, c executordomain.Call,
-		handle, harness, path string) (executordomain.HarnessResult, error)
+		handle, harness, path, with string) (executordomain.HarnessResult, error)
 	RemoveHarnessEntry(ctx context.Context, c executordomain.Call,
 		handle, harness, path, key string) (executordomain.HarnessResult, error)
 	NameBoxArchive(ctx context.Context, c executordomain.Call,
@@ -153,11 +153,12 @@ type executorSearchedArgs struct {
 	Handle          string
 	ConversationKey string
 	Harness         string
+	Kept            executorkeep.SearchedKept
 	Fresh           statelog.Freshness
 }
 
 // The seat's other sessions a harness searching its own store is handed beside
-// the one a launch of a conversation continues, read in one transaction at the
+// the one a launch of a conversation continues, kept after an instant, read in one transaction at the
 // caller's level: a launch asks `consistent_prefix`
 // (executordomain.SearchedRead). Capped at the read's own bound of heads, each
 // a row within executordomain.SessionRowMaxBytes. An older data node answers it
@@ -168,7 +169,7 @@ var opExecutorSearched = define("executor.searched", opRead, executorDomain, fal
 		if err != nil {
 			return executordomain.SearchedHeads{}, err
 		}
-		return r.Searched(ctx, a.Handle, a.ConversationKey, a.Harness, a.Fresh)
+		return r.Searched(ctx, a.Handle, a.ConversationKey, a.Harness, a.Kept, a.Fresh)
 	}).cappedAt(executorkeep.SearchedMaxSessions, executordomain.SessionRowMaxBytes)
 
 type executorSessionArgs struct {
@@ -498,12 +499,14 @@ var opExecutorApplyHarnessTurn = define("executor.apply_harness_turn", opIdempot
 		return w.ApplyHarnessTurn(ctx, a.Call, a.Turn)
 	}).byEngine()
 
-// executorHarnessRemoveArgs names a file, or one entry of it where Key is set.
+// executorHarnessRemoveArgs names a file, with the directory whose files go with
+// it, or one entry of it where Key is set.
 type executorHarnessRemoveArgs struct {
 	Call    executordomain.Call
 	Handle  string
 	Harness string
 	Path    string
+	With    string
 	Key     string
 }
 
@@ -513,7 +516,7 @@ var opExecutorRemoveHarnessFile = define("executor.remove_harness_file", opIdemp
 		if err != nil {
 			return executordomain.HarnessResult{}, err
 		}
-		return w.RemoveHarnessFile(ctx, a.Call, a.Handle, a.Harness, a.Path)
+		return w.RemoveHarnessFile(ctx, a.Call, a.Handle, a.Harness, a.Path, a.With)
 	}).byEngine()
 
 var opExecutorRemoveHarnessEntry = define("executor.remove_harness_entry", opIdempotentWrite, executorDomain,
@@ -720,11 +723,12 @@ func (x ExecutorReads) Head(ctx context.Context, handle, conversationKey string,
 }
 
 // Searched answers the seat's other sessions a harness searching its own
-// store is handed beside conversationKey's, at the level fresh asks for.
+// store is handed beside conversationKey's, those kept within kept, at the level
+// fresh asks for.
 func (x ExecutorReads) Searched(ctx context.Context, handle, conversationKey, harness string,
-	fresh statelog.Freshness) (executordomain.SearchedHeads, error) {
+	kept executorkeep.SearchedKept, fresh statelog.Freshness) (executordomain.SearchedHeads, error) {
 	return call(ctx, x.r, opExecutorSearched, nil, executorSearchedArgs{Handle: handle,
-		ConversationKey: conversationKey, Harness: harness, Fresh: fresh})
+		ConversationKey: conversationKey, Harness: harness, Kept: kept, Fresh: fresh})
 }
 
 // Session answers one turn's row, at the level fresh asks for, and where it
@@ -932,11 +936,12 @@ func (x ExecutorWrites) ApplyHarnessTurn(ctx context.Context, c executordomain.C
 	return x.harness(call(ctx, x.r, opExecutorApplyHarnessTurn, nil, executorHarnessTurnArgs{Call: c, Turn: t}))
 }
 
-// RemoveHarnessFile removes one of a seat's harness files.
+// RemoveHarnessFile removes one of a seat's harness files, and with it every
+// file of the directory with, "" for none.
 func (x ExecutorWrites) RemoveHarnessFile(ctx context.Context, c executordomain.Call,
-	handle, harness, path string) (executordomain.HarnessResult, error) {
+	handle, harness, path, with string) (executordomain.HarnessResult, error) {
 	return x.harness(call(ctx, x.r, opExecutorRemoveHarnessFile, nil,
-		executorHarnessRemoveArgs{Call: c, Handle: handle, Harness: harness, Path: path}))
+		executorHarnessRemoveArgs{Call: c, Handle: handle, Harness: harness, Path: path, With: with}))
 }
 
 // RemoveHarnessEntry removes one entry of a seat's harness file.

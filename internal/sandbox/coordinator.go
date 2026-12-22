@@ -129,6 +129,12 @@ var ErrAnswerOwed = errors.New("sandbox: the run still holds a person's reply th
 // ([Coordinator.publishEnd]), clear it ([PendingStore.ClearEnd]) and ask again.
 var ErrEndOwed = errors.New("sandbox: the run still owes the executor log its turn's end")
 
+// ErrPassesRunning is a store's refusal to delete, or launch again in, a run whose
+// job's box still runs its harness's own passes after the turn ([RunPasses]):
+// the collection at OVER is still to read what they wrote and spent. The answer
+// is to wait for it ([Coordinator.collectPasses]).
+var ErrPassesRunning = errors.New("sandbox: the run's harness still runs its own passes after the turn")
+
 // ErrAnswerTaken is a store's refusal to let go of a recorded answer a resumed
 // turn already took ([PendingStore.OweHandBack]): the reply has been used, and
 // a copy handed back now would answer the person twice.
@@ -322,15 +328,16 @@ type RunEnding struct {
 // The charge comes AFTER the spend, so it stops nothing, and is RECORDED
 // whatever the caps say: a dropped spend would under-state the company when its
 // cap bound. The boolean says the run took a counter PAST its cap; both counters
-// hold it either way. companyIn names the windows an earlier attempt charged the
-// COMPANY's counter in before failing on the seat's, so this records the seat's
-// share alone, in them; none for a first charge. A [coord.SeatUncountedError] is
-// that partial, reached now. Any other error records nothing the caller can
-// count on. The windows answered are the ones the charge counted in, an
-// error's included ([PendingRun.ChargedIn]).
+// hold it either way. in names the windows the launch's first charge counted in
+// ([ChargedMark.In]), so a later share of the same launch counts there too; none
+// for a first charge, which counts in the windows of now. seatOnly charges the
+// SEAT's counter alone, in them: the share a charge that reached the company
+// failed to put on the seat. A [coord.SeatUncountedError] is that partial,
+// reached now. Any other error records nothing the caller can count on. The
+// windows answered are the ones the charge counted in, an error's included.
 type Accountant interface {
-	Charge(ctx context.Context, agentID, handle string, tokens int,
-		companyIn []BudgetWindow) (in []BudgetWindow, refused bool, err error)
+	Charge(ctx context.Context, agentID, handle string, tokens int, in []BudgetWindow,
+		seatOnly bool) (counted []BudgetWindow, refused bool, err error)
 
 	// Day is the label of the day a charge of agentID's made now would count
 	// in, asking the counter nothing: the day a launch no charge carried
@@ -554,6 +561,12 @@ type CoordinatorOptions struct {
 	// ([TurnEnd.Served]): the engine's to say, since only it opens a wake's
 	// seal. Nil names none.
 	Served func(ctx context.Context, run PendingRun) []string
+
+	// GivesBack reports whether run's ending gives back a message a step of it
+	// read and its turn never answered, which then waits on the passes the ending
+	// waits on ([Coordinator.passesStep]): the engine's to say, as Served is.
+	// Nil says never.
+	GivesBack func(run PendingRun) bool
 
 	// SeatCap is the most runs a seat holds at once, at most one per
 	// conversation (seatcap.go): the engine's, from the seat's
@@ -866,8 +879,10 @@ type Coordinator struct {
 	meetsLeft func(ctx context.Context, run PendingRun)
 	// onFreshSession is [CoordinatorOptions.FreshSession].
 	onFreshSession func(ctx context.Context, turnID, launch string)
-	// served is [CoordinatorOptions.Served].
-	served func(ctx context.Context, run PendingRun) []string
+	// served and givesBack are [CoordinatorOptions.Served] and
+	// [CoordinatorOptions.GivesBack].
+	served    func(ctx context.Context, run PendingRun) []string
+	givesBack func(run PendingRun) bool
 	// seatCap is [CoordinatorOptions.SeatCap].
 	seatCap func(handle string) int
 	// readings is [CoordinatorOptions.Readings].
@@ -1089,6 +1104,16 @@ type Coordinator struct {
 	finishing map[string]bool
 	frames    map[string]int
 
+	// passesCollecting are the turns an attempt here is collecting the passes
+	// of ([Coordinator.collectPasses]), and unreadPasses how long each turn's
+	// passes' box has gone unread here ([Coordinator.passesGivenUp]). Under mu.
+	passesCollecting map[string]bool
+	unreadPasses     map[string]*passesUnread
+
+	// passesAwaited is the job whose passes each turn's relaunch waits on here,
+	// by turn id ([Coordinator.awaitPasses]). Under mu.
+	passesAwaited map[string]string
+
 	// recovering are the seats a recovery pass is under way for, by handle, with
 	// the claims of their runs the pass carries once done; live the claims of
 	// runs this node's attempts hold, by turn id, counted from the gate that let
@@ -1222,6 +1247,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		meetsLeft:          opts.MeetsLeft,
 		onFreshSession:     opts.FreshSession,
 		served:             opts.Served,
+		givesBack:          opts.GivesBack,
 		seatCap:            opts.SeatCap,
 		readings:           opts.Readings,
 		busy:               opts.Busy,
@@ -1667,6 +1693,8 @@ func (c *Coordinator) OnEvent(ctx context.Context, ev *events.Event) error {
 		return c.lost(payload.AgentHandle, c.OnAnswerGiven(ctx, *payload, ev))
 	case *types.ExecutorWaitOver:
 		return c.lost(payload.AgentHandle, c.OnWaitOver(ctx, *payload, ev))
+	case *types.ExecutorPassesOver:
+		return c.lost(payload.AgentHandle, c.OnPassesOver(ctx, *payload, ev))
 	}
 	return nil
 }
@@ -1986,7 +2014,7 @@ func (c *Coordinator) completeAdmitted(adm admitted, ev types.ExecutorFinished,
 // the write's) fails the read, which is retried: never a run read as one
 // that did not connect because a write had not landed.
 func (c *Coordinator) settledConnect(ctx context.Context, run PendingRun, read BoxRead) (PendingRun, error) {
-	if read != BoxReadCollect || run.Launch.BridgeConnected || c.connectSettled == nil {
+	if !read.readsResult() || run.Launch.BridgeConnected || c.connectSettled == nil {
 		return run, nil
 	}
 	unrecorded, err := c.connectSettled(ctx, run.TurnID)
@@ -2090,7 +2118,22 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	run.Launch.ResumedCount, run.Launch.CountAnchor, run.Launch.CountRelease = run.Launch.counted(
 		result.ResumedCount, result.CountAnchor, result.HarnessVersion)
 	run.Launch.setNextRequest(run.Launch.nextRequested(result.NextRequest))
-	run.Charged, run.CompanyCharged, run.ChargedIn = c.charge(ctx, run, result)
+	run.Charge = c.charge(ctx, run, result)
+	if run.passesRunning() {
+		// THE ANSWER READ WHILE THE PASSES RUN: no release follows a resume
+		// that succeeds, so the charge is recorded in a write of its own, landed
+		// before the turn resumes, or the passes' collection charges it again.
+		// The launch's record waits for that collection, which reads the
+		// whole job ([Coordinator.collectPasses]). A FALSE NEEDS NOTHING: the write
+		// is fenced by the claim's lease (a newer one is the error), and a row of
+		// another job, or one already charged as high, has nothing to take.
+		// How it ended is settled here too ([AnswerVerdict]).
+		read := AnswerRead{Charge: run.Charge, Spend: spendOf(result), Verdict: verdictOf(run, result)}
+		if _, err := c.pending.RecordAnswerRead(ctx, run.TurnID, run.LaunchID, fenceOf(run), read); err != nil {
+			return run, Result{}, false, c.collectFailed(ctx, run, storeSilent(ctx, err))
+		}
+		return run, result, true, nil
+	}
 	run.Launch = c.publishCollected(ctx, run, result)
 	return run, result, true, nil
 }
@@ -2266,8 +2309,13 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 		c.ended(run.TurnID)
 	}
 	// THE BOX IS READ WHERE IT IS ([Coordinator.boxResult]); the rest is this
-	// node's work under the turn the result is fitted for.
-	result, ended, err := c.boxResult(ctx, run, BoxReadCollect)
+	// node's work under the turn the result is fitted for. The answer alone
+	// while the job's harness runs its passes after the turn ([BoxReadAnswer]).
+	read := BoxReadCollect
+	if run.passesRunning() {
+		read = BoxReadAnswer
+	}
+	result, ended, err := c.boxResult(ctx, run, read)
 	if err != nil {
 		return run, Result{}, endNone, err
 	}
@@ -2399,6 +2447,15 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	switch {
 	case read == BoxReadStop:
 		over = c.endJob(ctx, run, box, runner, func() { working = true })
+	case read == BoxReadAnswer:
+		// THE JOB RUNS ON in its harness's passes after the turn: nothing of
+		// it is ended, and its session is not final ([BoxReadAnswer]).
+		over = false
+	case read == BoxReadPasses, read == BoxReadCollect && run.JobPasses() != nil:
+		// ITS PASSES CUT OR OVER, or read with the turn's answer
+		// ([PendingRun.collectsWhole]): ASKED to end, never killed outright, so
+		// its script packs the session and memory the passes wrote.
+		over = c.endJob(ctx, run, box, runner, nil)
 	case capped:
 		state, pollErr := runner.Poll(ctx, box, run.Handle())
 		if pollErr == nil && !state.Over() {
@@ -2418,6 +2475,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 		}
 	}
 	handle := run.Handle()
+	handle.Finishing = read == BoxReadAnswer
 	handle.BridgeHolderChanged = away
 	handle.FailureReadBy = failureReadBy(ctx, run, read, ThreadTraitsOf(runner))
 	handle.Reading = c.takeReading(run)
@@ -2450,7 +2508,10 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// covers a request whose answer was lost and a repeat after a record that did
 	// not land; otherwise the run would be parked on a question asked on its way
 	// out ([Coordinator.collectClaimed]).
-	if read == BoxReadCollect && result.JobEnd != "" {
+	// NEVER OF A JOB IN ITS PASSES ([PendingRun.JobPasses]): this very read asks
+	// it to end, and it had answered before, so the request cut nothing of the
+	// run's off. An end recorded before its passes stands (recorded, above).
+	if read == BoxReadCollect && result.JobEnd != "" && run.JobPasses() == nil {
 		ended, result.AskedPastHarness = true, !capped
 	}
 	if run.Launch.finishedItself(result, working) {
@@ -2469,6 +2530,11 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 				"is read as nothing spent rather than subtracted from the seat's budget")
 	}
 	result = boundBox(result)
+	if read == BoxReadAnswer {
+		// THE ANSWER ALONE: the session, the memory and how the harness ended
+		// are the passes' collection's, at OVER ([BoxReadPasses]).
+		return result, false, nil
+	}
 	// THE JOB'S SESSION, TAKEN HERE on the box's host before the box is paused or
 	// reclaimed (a paused box cannot be read), whichever node asked, spooled
 	// sealed on this node and KEPT off the read from the moment its take is
@@ -2479,7 +2545,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// a turn's end could read a capture still to be kept as abandoned. The keep
 	// reads the spool and the claim's copy of the run only. A stop's read is the
 	// last anything makes of the box.
-	at := readCapture(read, result, over)
+	at := readCapture(read, result.ofItsTurn(run), over)
 	// WHETHER IT SPENT ITS SESSION is judged on the run as its collection
 	// records it ([asCollected]): a run its cap ended drops its parting
 	// question, so judged on the claimed row its session would be kept and then
@@ -2518,7 +2584,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// take so a slow store costs neither the take nor the pause their time. A
 	// stop's and a loss's read record nothing: nothing carries the round on.
 	result.HarnessEnd = at.harnessEnd()
-	if read != BoxReadCollect {
+	if read != BoxReadCollect && read != BoxReadPasses {
 		return result, ended, nil
 	}
 	// AND the copy's newest request size, the harness's count with its provider
@@ -2527,6 +2593,11 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	c.markHarnessEnd(ctx, run, EndRead{End: result.HarnessEnd, Request: result.LastRequest,
 		Count: result.ResumedCount, CountAnchor: result.CountAnchor, CountRelease: result.HarnessVersion,
 		Next: result.NextRequest, FellBackRefusal: result.FellBackRefusal})
+	if read == BoxReadPasses {
+		// NOTHING PAUSED: the ending keeps or reclaims the box, or the turn's
+		// next launch continues in it.
+		return result, ended, nil
+	}
 	if err := box.Pause(ctx); err != nil {
 		log.WarnContext(ctx, "sandbox_pause_failed", "turn_id", run.TurnID, "error", err.Error())
 	} else if err := c.markBoxPaused(ctx, run); err != nil {
@@ -2762,6 +2833,14 @@ func endedAtTurnCap(result Result, turnCap int, asked string) Result {
 // run is carried on by another job (ADR-0068), a failed one the seat decides
 // (code_open_change). A failed read says each ask was not opened, and why.
 func (c *Coordinator) readPushes(ctx context.Context, run PendingRun, result Result) (Result, error) {
+	return c.readPushesOf(ctx, run, result, result.Success && !run.asked())
+}
+
+// readPushesOf is [Coordinator.readPushes] of a run told whether it finished:
+// true opens the changes it asked to open, which the collection of a job's
+// passes never does, since the read of its turn's answer decided them.
+func (c *Coordinator) readPushesOf(ctx context.Context, run PendingRun, result Result,
+	finished bool) (Result, error) {
 	result.Pushed, result.PushedElided, result.PushedUnread, result.Opened = nil, 0, "", nil
 	if len(Pushable(run.Repos)) == 0 {
 		return result, nil
@@ -2781,7 +2860,6 @@ func (c *Coordinator) readPushes(ctx context.Context, run PendingRun, result Res
 		return result, nil
 	}
 	result.Pushed, result.PushedElided = record.Refs, record.More
-	finished := result.Success && !run.asked()
 	if len(record.Refs) == 0 && (!finished || len(asked(run, "")) == 0) {
 		// NOTHING TO NAME AND NOTHING TO OPEN: no read.
 		return withUnopened(run, result, finished), nil
@@ -2822,63 +2900,103 @@ func withUnopened(run PendingRun, result Result, finished bool) Result {
 	return result
 }
 
-// charge post-accounts a collected run's tokens, ONCE per launch, and reports
-// whether the run's spend is on the counter.
+// charge post-accounts a collected run's tokens PAST WHAT THE LAUNCH'S CHARGES
+// HAVE COUNTED ([PendingRun.Charge]), and answers the mark they leave.
 //
-// The charge sits in the retried tail (a failed resume hands the claim back and the
-// retry collects the same job again), so the run's row records it and a retry finding
-// it charges nothing (memory would be lost to a retry elsewhere or after a restart).
-// THE RECORD RIDES ON THE RELEASE, the only write letting a retry reach this charge
-// ([PendingRun.Charged]). A CHARGE THE COUNTER NEVER ANSWERED IS NOT
-// RECORDED (re-offering can only trip a cap early). One that reached the COMPANY and
-// failed on the seat is recorded as that ([PendingRun.CompanyCharged]), the retry
-// finishing the seat's alone. One OVER A CAP is recorded like any other
-// ([Accountant]): "unrecorded" would charge an over-cap run once per retry.
-func (c *Coordinator) charge(ctx context.Context, run PendingRun, result Result) (charged, companyCharged bool,
-	in []BudgetWindow) {
-	tokens := result.InputTokens + result.OutputTokens
-	if run.Charged {
+// A retry and every later collection of the launch (its passes at OVER, a stop's or
+// a loss's read after a resume) charge again, so the row records what is counted
+// and each charge adds only the rest; THE MARK RIDES ON THE WRITE that lets the
+// next one reach this charge ([ChargedMark]). A CHARGE THE COUNTER NEVER ANSWERED
+// IS NOT RECORDED (re-offering can only trip a cap early). One that reached the
+// COMPANY and failed on the seat is recorded as that, the next settling the seat's
+// share first. One OVER A CAP is recorded like any other ([Accountant]): unrecorded,
+// an over-cap run would be charged once per retry. A read that found less than is
+// counted charges nothing, logged.
+func (c *Coordinator) charge(ctx context.Context, run PendingRun, result Result) ChargedMark {
+	mark := run.Charge
+	total := int64(result.InputTokens + result.OutputTokens)
+	switch {
+	case total < mark.Company:
+		log.WarnContext(ctx, "sandbox_charge_below_mark", "agent_id", run.AgentID, "turn_id", run.TurnID,
+			"tokens", total, "charged", mark.Company,
+			"detail", "the run's read found fewer tokens than its launch's charges counted; nothing more is charged")
+	case total == mark.Seat && mark.Seat > 0:
 		log.InfoContext(ctx, "sandbox_charge_already_recorded",
-			"agent_id", run.AgentID, "turn_id", run.TurnID, "tokens", tokens)
-		return true, run.CompanyCharged, run.ChargedIn
+			"agent_id", run.AgentID, "turn_id", run.TurnID, "tokens", total)
+		return mark
 	}
-	if c.account == nil || tokens == 0 {
-		return false, run.CompanyCharged, run.ChargedIn
+	if c.account == nil {
+		return mark
 	}
-	var companyIn []BudgetWindow
-	if run.CompanyCharged {
-		companyIn = run.ChargedIn
+	// THE SEAT'S SHARE A PARTIAL LEFT OWED, first and in the partial's windows.
+	if owed := mark.Company - mark.Seat; owed > 0 {
+		var ok bool
+		if mark, ok = c.chargeShare(ctx, run, mark, owed, true); !ok {
+			return mark
+		}
 	}
-	in, over, err := c.account.Charge(ctx, run.AgentID, run.AgentHandle, tokens, companyIn)
+	if more := total - mark.Company; more > 0 {
+		mark, _ = c.chargeShare(ctx, run, mark, more, false)
+	}
+	return mark
+}
+
+// chargeShare charges tokens of run's launch, to the seat alone or to both
+// counters, and answers the mark it leaves and whether the seat's counter took
+// it.
+func (c *Coordinator) chargeShare(ctx context.Context, run PendingRun, mark ChargedMark, tokens int64,
+	seatOnly bool) (ChargedMark, bool) {
+	counted, over, err := c.account.Charge(ctx, run.AgentID, run.AgentHandle, int(tokens), mark.In, seatOnly)
 	var partial *coord.SeatUncountedError
 	switch {
-	case errors.As(err, &partial):
+	case errors.As(err, &partial) && !seatOnly:
 		log.WarnContext(ctx, "sandbox_accounting_partial", "turn_id", run.TurnID,
 			"agent_id", run.AgentID, "tokens", tokens, "error", err.Error(),
-			"detail", "the company's counter holds this run and the seat's does not; a "+
-				"retry of the completion records the seat's share alone, in the same windows")
-		return false, true, in
+			"detail", "the company's counter holds this run and the seat's does not; the "+
+				"launch's next charge records the seat's share alone, in the same windows")
+		mark.Company += tokens
+		if len(mark.In) == 0 {
+			mark.In = counted
+		}
+		return mark, false
 	case err != nil:
 		log.WarnContext(ctx, "sandbox_accounting_failed", "turn_id", run.TurnID, "error", err.Error())
-		return false, run.CompanyCharged, run.ChargedIn
+		return mark, false
 	}
 	if over {
+		// THE WINDOW NAMED: a later share counts in the launch's first windows,
+		// which may be a day past.
 		log.WarnContext(ctx, "sandbox_spend_over_budget",
-			"agent_id", run.AgentID, "turn_id", run.TurnID, "tokens", tokens)
+			"agent_id", run.AgentID, "turn_id", run.TurnID, "tokens", tokens, "day", dayOf(counted))
 	}
 	// RECORDED EITHER WAY, because the counters moved either way.
-	return true, true, in
+	mark.Seat += tokens
+	if !seatOnly {
+		mark.Company += tokens
+	}
+	if len(mark.In) == 0 {
+		mark.In = counted
+	}
+	return mark, true
+}
+
+// dayOf is the label of the day period among in, "" where none.
+func dayOf(in []BudgetWindow) string {
+	for _, w := range in {
+		if w.Period == period.Day {
+			return w.Label
+		}
+	}
+	return ""
 }
 
 // spendDay is the day a launch's record counts its spend in: the day its
 // charge counted in, off the row, so a publish retried a day later or on
-// another node names the counters' day ([PendingRun.ChargedIn]); for a launch
+// another node names the counters' day ([ChargedMark.In]); for a launch
 // no charge carried, the day the accountant would charge now.
 func (c *Coordinator) spendDay(run PendingRun) string {
-	for _, w := range run.ChargedIn {
-		if w.Period == period.Day {
-			return w.Label
-		}
+	if day := dayOf(run.Charge.In); day != "" {
+		return day
 	}
 	if c.account == nil {
 		return ""
@@ -3076,6 +3194,13 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, collecte
 		// reason: the box's word, which its agent can write.
 		SessionsSearchUnremoved: unkeptReason(result.SearchUnremoved),
 	}
+	if p := result.Passes; p != nil {
+		for _, end := range p.Passes {
+			rec.Passes = append(rec.Passes, types.ExecutorPass{Pass: string(end.Pass), Outcome: string(end.Outcome)})
+		}
+		// AT THE BOUND OF A LINE ABOUT THEM: it can quote their box's file.
+		rec.PassesUnread = boundReason(p.Unread, PassWhyMax)
+	}
 	// The window its harness said it held the run to, none where it said none.
 	rec.ContextWindowTokens = int(result.ReportedWindow)
 	if kept := result.Kept; kept != nil {
@@ -3102,35 +3227,45 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, collecte
 		// STOPPED, NOT FAILED: parked, to be resumed by its answer. The question
 		// is the note, redacted where the ask was recorded.
 		rec.Notes = "stopped to ask: " + run.Question
+	case run.answerVerdict() != nil:
+		// ANSWERED BEFORE ITS HARNESS'S PASSES ([AnswerVerdict]): their end, or
+		// what they left in the box, says nothing of how the run ended.
+		run.answerVerdict().record(&rec)
 	case !result.Success:
 		rec.Failed = true
-		rec.Error = redact.Secrets(result.Error)
-		if rec.Error == "" {
-			rec.Error = "the executor's launch did not succeed and gave no reason"
-		}
-		rec.ErrorKind = types.ExecutorErrorLaunchFailed
-		switch {
-		case result.TurnCapExceeded:
-			// FIRST: whatever else ended the run, nothing held it to its cap.
-			rec.ErrorKind = types.ExecutorErrorTurnCapExceeded
-		case ranOutOfContext(run, result):
-			rec.ErrorKind = types.ExecutorErrorContextExhausted
-		case requestRefused(run, result):
-			rec.ErrorKind = types.ExecutorErrorRequestRefused
-		case resumeRefused(run, result):
-			rec.ErrorKind = types.ExecutorErrorResumeRefused
-		case result.OutOfMemory && Placement(run.Placement).OwnsMemory():
-			// A direct box's kills are the engine host's domain's, recorded
-			// below and never the run's ending.
-			rec.ErrorKind = types.ExecutorErrorOutOfMemory
-		case result.RoundCapped:
-			rec.ErrorKind = types.ExecutorErrorMaxTurns
-		}
+		rec.Error, rec.ErrorKind = launchFailure(run, result)
 	}
 	// THE KERNEL'S KILLS FOR MEMORY, on any ending, so a run that survived a
 	// killed command is evidence of its box's size too.
 	rec.MemoryKills, rec.MemoryBytes = result.MemoryKills, result.MemoryBytes
 	return rec
+}
+
+// launchFailure is why a launch that did not succeed failed, redacted, and the
+// kind of that failure, as its record states both ([types.ExecutorCollected]).
+func launchFailure(run PendingRun, result Result) (why, kind string) {
+	why, kind = redact.Secrets(result.Error), types.ExecutorErrorLaunchFailed
+	if why == "" {
+		why = "the executor's launch did not succeed and gave no reason"
+	}
+	switch {
+	case result.TurnCapExceeded:
+		// FIRST: whatever else ended the run, nothing held it to its cap.
+		kind = types.ExecutorErrorTurnCapExceeded
+	case ranOutOfContext(run, result):
+		kind = types.ExecutorErrorContextExhausted
+	case requestRefused(run, result):
+		kind = types.ExecutorErrorRequestRefused
+	case resumeRefused(run, result):
+		kind = types.ExecutorErrorResumeRefused
+	case result.OutOfMemory && Placement(run.Placement).OwnsMemory():
+		// A direct box's kills are the engine host's domain's, on the record
+		// beside this and never the run's ending.
+		kind = types.ExecutorErrorOutOfMemory
+	case result.RoundCapped:
+		kind = types.ExecutorErrorMaxTurns
+	}
+	return why, kind
 }
 
 // park announces the question, records it, and settles the box per the pause policy.
@@ -4914,7 +5049,7 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 	c.clearAnswerAttempts(decided.AgentHandle, decided.TurnID)
 	c.noteLaunchStop(decided)
 	ending := *decided.Ending
-	finished, err := c.finishOnce(ctx, decided, mayAsk, e.counted)
+	finished, err := c.finishOnce(ctx, decided, e.fence, mayAsk, e.counted)
 	switch {
 	case !finished && !mayAsk:
 		// ANOTHER ATTEMPT ON THIS NODE IS FINISHING IT, and this node's retry keeps
@@ -4936,6 +5071,11 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 		// DECIDED, its session closed, FINISHED BY THIS NODE'S OWN RETRY now: not a
 		// failure.
 		c.oweEndingAfter(ctx, decided, e, 0)
+		return &ending, nil
+	case errors.Is(err, errPassesRunning):
+		// THE ENDING WAITS IN FINISHING for its job's passes, holding no slot
+		// and no inbox: their end's announcement finishes it
+		// ([Coordinator.OnPassesOver]), never a retry kept here.
 		return &ending, nil
 	case errors.Is(err, errAwaitsFrame) && !mayAsk:
 		// THE TURN'S FRAME IS STILL RUNNING HERE (this frame's own, a relaunch it
@@ -4967,7 +5107,8 @@ var errAwaitsFrame = errors.New("sandbox: the run's turn is still running on thi
 // launched was finished there and by the launch, the asker waking to two answers).
 // The other attempt keeps the ending for the retry ([Coordinator.endRun]), asked
 // again the moment the first returns, not on the hand-back's spacing.
-func (c *Coordinator) finishOnce(ctx context.Context, run PendingRun, mayAsk, counted bool) (bool, error) {
+func (c *Coordinator) finishOnce(ctx context.Context, run PendingRun, fence Fence, mayAsk, counted bool,
+) (bool, error) {
 	c.mu.Lock()
 	if c.finishing[run.TurnID] {
 		c.mu.Unlock()
@@ -4986,7 +5127,7 @@ func (c *Coordinator) finishOnce(ctx context.Context, run PendingRun, mayAsk, co
 			c.scheduleOwedLocked(run.TurnID, 0)
 		}
 	}()
-	return true, c.finishEnding(ctx, run, mayAsk, counted)
+	return true, c.finishEnding(ctx, run, fence, mayAsk, counted)
 }
 
 // frameBegins and frameEnds bracket a resumed turn's frame on this node
@@ -5044,7 +5185,7 @@ var errAskAway = errors.New("sandbox: the ending's next step is made off this fr
 // Every step is harmless repeated, so a crash resumes where it stopped; a refused
 // delete ([ErrHandBackOwed], [ErrAnswerOwed], [ErrEndOwed]) reruns the steps. See
 // the package doc, "Finishing an ending".
-func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, counted bool) error {
+func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fence, mayAsk, counted bool) error {
 	// THE ROW AS IT STANDS, not as the caller's decision read it: an earlier
 	// attempt may have owed or recorded the turn's end, and a step off a stale copy
 	// is made twice. A gone row or another ending was finished by whoever got
@@ -5139,6 +5280,15 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 				}
 				run, rowRead = current, true
 			}
+		}
+		if run.passesRunning() {
+			// THE JOB'S HARNESS STILL RUNS ITS PASSES after the turn, in the
+			// box this ending would keep or reclaim ([Coordinator.passesStep]).
+			next, err := c.passesStep(ctx, run, fence, mayAsk)
+			if err != nil {
+				return err
+			}
+			run = next
 		}
 		if run.Ending.Reclaim && !reclaimed && !run.BoxDone {
 			// THE BOX THE ROW NAMES, on a context of its own (often dead on failure
@@ -5727,19 +5877,20 @@ func (c *Coordinator) RecoverSeat(ctx context.Context, handle, owner string, epo
 	log.InfoContext(ctx, "sandbox_seat_recovered",
 		"seat", handle, "epoch", epoch, "running", tally.running,
 		"parked", tally.parked, "abandoned", tally.abandoned, "finished", tally.finished,
-		"revived", tally.revived, "owed", len(tally.owed), "held", len(tally.held), "active", len(active))
+		"finishing", tally.finishing, "revived", tally.revived, "owed", len(tally.owed), "held", len(tally.held), "active", len(active))
 	return nil
 }
 
 // recovery counts what a seat's recovery pass found, for its one log line:
-// finished is the endings the last holder decided and this one finished, revived
+// finished is the endings the last holder decided and this one finished,
+// finishing the endings waiting on their job's passes ([StatusFinishing]), revived
 // the dead claims whose answer went back to its run, owed the running jobs whose
 // record owes a refused completion its re-fire ([LaunchRecord.RefusalOwed]), and
 // held the running jobs whose resume their row holds ([PendingRun.HeldFor]); the
 // pass re-arms and keeps those once done.
 type recovery struct {
-	running, parked, abandoned, finished, revived int
-	owed, held                                    []PendingRun
+	running, parked, abandoned, finished, revived, finishing int
+	owed, held                                               []PendingRun
 }
 
 // rearmOwed owes again here the completion of each of runs' jobs whose record
@@ -5845,6 +5996,13 @@ var errReapLive = errors.New("sandbox: invariant broken: a reap reached a claim 
 func (c *Coordinator) recoverRun(ctx context.Context, run PendingRun, owner string, epoch int64,
 	tally *recovery, again bool,
 ) (counted string) {
+	if p := run.JobPasses(); run.Status == StatusFinishing && p != nil && !p.Collected && p.Over == "" {
+		// AN ENDING WAITING ON ITS JOB'S PASSES: the end's announcement goes on
+		// with it on whichever node then holds the seat ([Coordinator.OnPassesOver]);
+		// it keeps its keys meanwhile ([keepsKeys]).
+		tally.finishing++
+		return run.Status
+	}
 	if run.Ending != nil {
 		// AN ENDING THE LAST HOLDER DECIDED AND DID NOT FINISH is this holder's to
 		// finish on the recorded terms (reply, box, one announcement under its own
@@ -6350,6 +6508,17 @@ func (c *Coordinator) RetireSeat(ctx context.Context, seat uuid.UUID, handle, ow
 			wait.add(run, waiting)
 			continue
 		}
+		if p := run.JobPasses(); run.passesRunning() && p.Over == "" {
+			// ITS HARNESS'S PASSES ARE CUT FIRST, whatever its status: an ending
+			// already waiting for them in [StatusFinishing] would wait on, for an
+			// announcement on a topic the retirement deletes.
+			if _, err := c.pending.EndPasses(ctx, run.TurnID, run.LaunchID, PassCut,
+				"its seat left the company"); err != nil {
+				errs = append(errs, fmt.Errorf("sandbox: run %s of retired seat %s was not ended: its "+
+					"harness's passes could not be recorded cut: %w", run.TurnID, label, err))
+				continue
+			}
+		}
 		// A box that could not be reclaimed keeps its run's record, and the
 		// seat its mailbox: the next tick retries, each within the
 		// retirement's budget, until the box is gone. Nothing else waits on
@@ -6430,6 +6599,7 @@ func (c *Coordinator) ReleaseSeat(handle string) {
 	c.dropMeetClaimsLocked(handle)
 	delete(c.freed, handle)
 	delete(c.asideFull, handle)
+	c.releaseUnreadPassesLocked(handle)
 	maps.DeleteFunc(c.heldRuns, func(_ string, r heldRun) bool { return r.handle == handle })
 	maps.DeleteFunc(c.waitingRuns, func(_ string, r heldRun) bool { return r.handle == handle })
 	// AND A STOP OF ONE OF ITS LAUNCHES NO FRAME TOOK: its turns run on the next

@@ -104,6 +104,34 @@ type fixture struct {
 	from   *memobj.Backend
 	store  *objstore.Store
 	target *target
+
+	// waits is what each listing of the waiting harness memory answers, the
+	// last one again once they run out: no list is a listing that fails.
+	waits [][]objstore.Key
+	lists int
+}
+
+// waiting is the pass's listing of what waits ([migrate.Options.Waiting]).
+func (f *fixture) waiting(context.Context) ([]objstore.Key, error) {
+	f.lists++
+	if len(f.waits) == 0 {
+		return nil, nil
+	}
+	at := f.waits[min(f.lists, len(f.waits))-1]
+	if at == nil {
+		return nil, errors.New("the coordination store does not answer")
+	}
+	return at, nil
+}
+
+// put stores body in the source, named by no row.
+func (f *fixture) put(body string) objstore.Object {
+	f.t.Helper()
+	o, err := f.store.Put(f.t.Context(), strings.NewReader(body), 1<<20, objstore.PutMeta{})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return o
 }
 
 func newFixture(t *testing.T, files int) *fixture {
@@ -125,17 +153,20 @@ func newFixture(t *testing.T, files int) *fixture {
 // owned by namedBy.
 func (f *fixture) name(s objstore.Standing, namedBy, body string) objstore.Object {
 	f.t.Helper()
-	o, err := f.store.Put(f.t.Context(), strings.NewReader(body), 1<<20, objstore.PutMeta{})
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	o := f.put(body)
 	f.src.named[o.Key] = objstore.Reference{Object: o, NamedBy: namedBy, Standing: s}
 	return o
 }
 
 func (f *fixture) run(pin bool) (migrate.Report, error) {
 	return migrate.Run(f.t.Context(), migrate.Options{Source: f.store, Target: f.target,
-		References: collect.References{f.src}, Pin: pin})
+		References: collect.References{f.src}, Waiting: f.waiting, Pin: pin})
+}
+
+// final is a final pass: one with a fence.
+func (f *fixture) final(fence func(context.Context) error) (migrate.Report, error) {
+	return migrate.Run(f.t.Context(), migrate.Options{Source: f.store, Target: f.target,
+		References: collect.References{f.src}, Waiting: f.waiting, Fence: fence})
 }
 
 // EVERY REFERENCED OBJECT IS COPIED, VERIFIED, AND A SECOND PASS COPIES
@@ -305,13 +336,118 @@ func TestAReportIsDoneOnlyOnceEveryObjectSettled(t *testing.T) {
 		r    migrate.Report
 		done bool
 	}{
-		"everything settled":      {migrate.Report{Counts: settled, Derived: settled, Complete: true}, true},
-		"a file unsettled":        {migrate.Report{Counts: migrate.Counts{Referenced: 1}, Derived: settled, Complete: true}, false},
+		"everything settled": {migrate.Report{Counts: settled, Derived: settled, Complete: true}, true},
+		"a file unsettled":   {migrate.Report{Counts: migrate.Counts{Referenced: 1}, Derived: settled, Complete: true}, false},
+		"a waiting one unsettled": {migrate.Report{Counts: settled, Derived: settled,
+			Waiting: migrate.Counts{Referenced: 1}, Complete: true}, false},
 		"a derived one unsettled": {migrate.Report{Counts: settled, Derived: migrate.Counts{Referenced: 1}, Complete: true}, false},
 		"an estate read in part":  {migrate.Report{Counts: settled, Derived: settled}, false},
 	} {
 		if got := c.r.Done(); got != c.done {
 			t.Errorf("%s: Done() = %v, want %v", name, got, c.done)
 		}
+	}
+}
+
+// digestless is a store that keeps no digest of what it holds, as a bucket
+// does of an object uploaded in parts.
+type digestless struct{ *memobj.Backend }
+
+func (d digestless) Stat(ctx context.Context, name string) (objstore.Info, error) {
+	info, err := d.Backend.Stat(ctx, name)
+	info.Digest = ""
+	return info, err
+}
+
+// WHAT A WAITING HARNESS MEMORY NAMES IS COPIED, BY ITS KEY ALONE, whether or
+// not the source keeps a digest to check the copy by, and is counted apart.
+// One the source has lost, or cannot read, holds nothing up and is no file.
+//
+// Mutations, each red: leave the listing out of the pass; copy one with no
+// digest unchecked, at the empty one its source states.
+func TestAStoreMoveCopiesWhatWaitsByItsKey(t *testing.T) {
+	t.Parallel()
+	for _, keeps := range []bool{true, false} {
+		f := newFixture(t, 2)
+		first, second, lost := f.put("a sealed database"), f.put("another one"), f.put("one the store lost")
+		if err := f.store.Delete(t.Context(), lost.Key); err != nil {
+			t.Fatal(err)
+		}
+		if !keeps {
+			store, err := objstore.NewStore(digestless{f.from})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.store = store
+		}
+		f.waits = [][]objstore.Key{{first.Key, second.Key, lost.Key}}
+		r, err := f.run(true)
+		want := migrate.Counts{Referenced: 3, Copied: 2, CopiedBytes: first.Size + second.Size, Unreadable: 1}
+		if err != nil || r.Copied != 2 || r.Unreadable != 0 || len(r.Files) != 0 || r.Waiting != want || !r.Done() {
+			t.Fatalf("a source keeping digests (%v): the pass = %+v, %v; want both files and %+v waiting, done",
+				keeps, r, err, want)
+		}
+		for _, o := range []objstore.Object{first, second} {
+			if info, err := f.target.Stat(t.Context(), o.Key.Name()); err != nil || info.Digest != o.Hash {
+				t.Errorf("a source keeping digests (%v): the target holds %s as %+v, %v; want its bytes",
+					keeps, o.Key, info, err)
+			}
+		}
+	}
+}
+
+// WHAT IS FILED BEFORE THE FENCE CLOSES IS COPIED BEHIND IT, and what was
+// copied before it is neither copied nor counted again.
+//
+// Mutations, each red: do not list what waits again behind the fence; list it
+// again before the fence; hand on one listed before.
+func TestAFinalPassCopiesWhatWasFiledBeforeItsFenceClosed(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, 2)
+	before, after := f.put("a sealed database"), f.put("one filed while the pass copied")
+	f.waits = [][]objstore.Key{{before.Key}}
+	r, err := f.final(func(ctx context.Context) error {
+		if _, err := f.target.Stat(ctx, before.Key.Name()); err != nil {
+			t.Errorf("the fence closed before the pass copied what waited: %v", err)
+		}
+		f.waits = [][]objstore.Key{{before.Key, after.Key}}
+		return nil
+	})
+	want := migrate.Counts{Referenced: 2, Copied: 2, CopiedBytes: before.Size + after.Size}
+	if err != nil || r.Waiting != want || !r.Done() || f.lists != 2 {
+		t.Fatalf("the final pass = %+v, %v over %d listings; want %+v waiting over two", r, err, f.lists, want)
+	}
+	if _, err := f.target.Stat(t.Context(), after.Key.Name()); err != nil {
+		t.Errorf("the target lacks what was filed before the fence closed: %v", err)
+	}
+}
+
+// AN UNREAD LIST FAILS THE PASS, before its fence and behind it: what it does
+// not name may be the only copy, in a store the operator then deletes. A fence
+// that does not close fails it too, and an estate read in part never reaches it.
+//
+// Mutations, each red: take a failed listing as an empty one, at either read;
+// drop the fence's error; close the fence whatever the pass found.
+func TestAnUnreadListOfWhatWaitsFailsThePass(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, 1)
+	f.waits = [][]objstore.Key{nil}
+	fences := 0
+	fence := func(context.Context) error { fences++; return nil }
+	if r, err := f.final(fence); err == nil || fences != 0 {
+		t.Errorf("a pass over an unread list = %+v, %v after %d fences; want it failed before any", r, err, fences)
+	}
+	f.waits, f.lists = [][]objstore.Key{{}, nil}, 0
+	if r, err := f.final(fence); err == nil || fences != 1 {
+		t.Errorf("a list unread behind the fence = %+v, %v after %d fences; want it failed after one", r, err, fences)
+	}
+	f.waits, f.lists = nil, 0
+	open := errors.New("a node still takes")
+	if _, err := f.final(func(context.Context) error { return open }); !errors.Is(err, open) || f.lists != 1 {
+		t.Errorf("a fence that did not close answered %v over %d listings, want its own error and one", err, f.lists)
+	}
+	f.src.incomplete = true
+	if r, err := f.final(fence); err != nil || r.Done() || fences != 1 {
+		t.Errorf("an estate read in part = %+v, %v after %d fences; want it not done and no fence closed", r, err, fences)
 	}
 }

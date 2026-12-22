@@ -113,6 +113,10 @@ func (s *Service) ticket(w http.ResponseWriter, r *http.Request) {
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeArtifactNotFramed,
 			map[string]string{"detail": say(err)})
 		return
+	case errors.Is(err, artifactserve.ErrRuntimeMissing):
+		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeArtifactRuntimeMissing,
+			map[string]string{"detail": say(err)})
+		return
 	case err != nil:
 		log.ErrorContext(r.Context(), "artifacts_frame_unminted", "artifact", a.Head.ID.String(),
 			"version", number, "error", err.Error())

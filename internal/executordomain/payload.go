@@ -261,6 +261,11 @@ type HarnessFiles struct {
 	// LeftOut is what an apply did not keep, named ([executorkeep.LeftOuts]).
 	LeftOut executorkeep.LeftOuts `json:"left_out,omitzero"`
 
+	// AsOf is the instant a late apply's change is of, its capture's filing
+	// ([HarnessTurn.FiledAt]); zero on every other record, whose change is of
+	// the instant it lands at. Stamped [harnessAsOfVersion].
+	AsOf time.Time `json:"as_of,omitzero"`
+
 	// SeenRemoval is [Capture.SeenRemoval] for the set: a record decided
 	// before a removal of its seat it did not see writes nothing landing
 	// after it.

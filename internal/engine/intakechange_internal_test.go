@@ -332,7 +332,7 @@ func TestARunsEndingForgetsEveryMessageItTook(t *testing.T) {
 				store := c.e.sandbox.Load().pending
 				row := mustRow(t, store, "run-1")
 				if took, err := store.TakeNotes(ctx, "run-1", sandbox.NoteTake{IDs: []string{"w1"}, Launch: row.LaunchID,
-					Statuses: steerTakeStatuses, Read: sandbox.NoteRead{Phase: "execute", Boundary: "tool_batch",
+					Statuses: sandbox.ItemStatuses, Read: sandbox.NoteRead{Phase: "execute", Boundary: "tool_batch",
 						Launch: row.LaunchID}}); err != nil || len(took) != 1 {
 					t.Fatalf("the run read %d notes (%v), want the one filed", len(took), err)
 				}

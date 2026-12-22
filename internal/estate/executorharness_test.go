@@ -69,12 +69,13 @@ func crossesTheRouter(t *testing.T, spec *opSpec, result any) int {
 // builds after the hop (queries.SeatHarnessFileViewMaxBytes). One file, its
 // content inline at a record's cap and a set's every entry on it at theirs
 // (`executor.harness_file`), and a page of one set of every file a set holds,
-// its entries spread over them (`executor.harness_sets`), each within
+// its entries spread over them and every take's left-outs it keeps at their
+// widest (`executor.harness_sets`), each within
 // statelog.AnswerBytes sealed, half the reply a message carries. A file kept
 // in an object is opened on the API node and crosses no router.
 //
-// Mutation: raise a file's inline cap, a set's entries or files, or a turn's
-// authors past what the answer holds, and a check goes red.
+// Mutation: raise a file's inline cap, a set's entries, files or takes, or a
+// turn's authors past what the answer holds, and a check goes red.
 func TestASeatsHarnessFilesAtTheirCapsCrossTheEstateRouter(t *testing.T) {
 	t.Parallel()
 	maxPath := strings.Repeat("<", executorkeep.HarnessPathMaxBytes)
@@ -89,6 +90,14 @@ func TestASeatsHarnessFilesAtTheirCapsCrossTheEstateRouter(t *testing.T) {
 		f := harnessFileAtCaps(path, perFile)
 		f.Inline, f.Content = false, "" // a listing leaves contents out
 		set.Files = append(set.Files, f)
+	}
+	left := executordomain.HarnessLeftOut{Turn: strings.Repeat("t", executorkeep.TurnIDMaxBytes),
+		At: time.Date(2026, 12, 14, 23, 59, 59, 999_999_999, time.UTC)}
+	for range executorkeep.LeftOutNamedMax + 1 {
+		left.AddSized(maxPath, executorkeep.LeftChangedMeanwhile, 1<<62)
+	}
+	for range executorkeep.HarnessLeftOutTakes {
+		set.LeftOuts = append(set.LeftOuts, left)
 	}
 	page := crossesTheRouter(t, opExecutorHarnessSets.spec,
 		executordomain.HarnessPage{Sets: []executordomain.HarnessSet{set}, Next: set.Harness})

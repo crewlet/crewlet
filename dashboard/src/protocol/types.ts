@@ -55,7 +55,7 @@ import type { LogPosition } from "./session.ts";
 import type { BUDGET_WINDOWS } from "../contract/config.ts";
 import type { SettingRange } from "../contract/limits.ts";
 import type { GrowthChangesAnswer } from "../contract/growth.ts";
-import type { OBJECT_FINDINGS, OBJECTS_STATES } from "../contract/fleet.ts";
+import type { MACHINE_HOLDINGS, OBJECT_FINDINGS, OBJECTS_STATES } from "../contract/fleet.ts";
 import type { BudgetState, GROUPS } from "../contract/spend.ts";
 import type { EXECUTOR_TAIL_OUTCOMES } from "../contract/executor.ts";
 import type {
@@ -192,6 +192,7 @@ import type { AssistantInstructions } from "../contract/instructions.ts";
 import type {
   RetentionGenerationState,
   RetentionIdentityCause,
+  RetentionRowsStanding,
   RetentionTermName,
   RetentionTrimFloorState,
 } from "../contract/retention.ts";
@@ -938,7 +939,7 @@ export interface ExecutorEntry {
    */
   task?: string;
   /** The run record's own word: `launching`, `running`,
-   *  `awaiting_clarification`, `reseed` or `answered`. */
+   *  `awaiting_clarification`, `reseed`, `answered` or `finishing`. */
   status: string;
   started_at: string;
   /**
@@ -976,7 +977,7 @@ export interface ExecutorEntry {
 }
 
 /**
- * The six statuses a run record can hold.
+ * The seven statuses a run record can hold.
  *
  * THERE IS NO `done` OR `failed` HERE, and that is the engine's shape rather
  * than an omission: a run's record is DELETED once the run settles and its box
@@ -986,7 +987,13 @@ export interface ExecutorEntry {
  * reason, or an `executor_stopped` naming who stopped it — never on this row.
  */
 export type ExecutorStatus =
-  "launching" | "running" | "awaiting_clarification" | "reseed" | "answered" | "resumed";
+  | "launching"
+  | "running"
+  | "awaiting_clarification"
+  | "reseed"
+  | "answered"
+  | "resumed"
+  | "finishing";
 
 /** One executor's durable row, as the `executors` query answers it. */
 /** A file a take of a run's harness memory left out, and why (the engine's
@@ -2414,6 +2421,94 @@ export interface FleetNode {
    * empty list is a node that looked and found nothing.
    */
   alarms?: FleetNodeAlarm[];
+  /**
+   * What the machine under this node is doing, as the node measured it within
+   * the last minute. ABSENT from a node that is not saying: one that has just
+   * started, or whose record could not be read.
+   */
+  machine?: MachineReading;
+}
+
+/**
+ * What a node's machine is doing: `machine.Reading`. A figure the machine does
+ * not give is ABSENT, never zero.
+ */
+export interface MachineReading {
+  /** When the node measured it, by the node's own clock. */
+  at: string;
+  cpu?: MachineCPU;
+  memory?: MachineMemory;
+  volumes?: MachineVolume[];
+  network?: MachineNetwork;
+  pressure?: MachinePressure;
+  system?: MachineSystem;
+}
+
+/** The processors the node may use, and how many of them were busy. */
+export interface MachineCPU {
+  /** A fraction where a quota on the node makes it one. */
+  cores: number;
+  /** Whether that is less than what the machine has. */
+  limited: boolean;
+  used?: number;
+  /** Shares of their time, 0 to 1: idle for a disk, and taken by their host. None under a quota. */
+  iowait?: number;
+  steal?: number;
+  /** Over 1, 5 and 15 minutes. The machine's alone. */
+  load_average?: [number, number, number];
+}
+
+/** The memory the node may use, in bytes. */
+export interface MachineMemory {
+  total_bytes: number;
+  /** A file cache the kernel can drop is not in it. */
+  used_bytes: number;
+  /** What the node may still take: less than the rest where others have taken some of its limit. */
+  available_bytes: number;
+  /** Whether the total is a limit rather than what the machine has. */
+  limited: boolean;
+  /** 0 on a machine with no swap. */
+  swap_total_bytes?: number;
+  swap_used_bytes?: number;
+}
+
+/** What a node keeps on a volume. */
+export type MachineHolding = (typeof MACHINE_HOLDINGS)[number];
+
+/** One filesystem the node writes to. */
+export interface MachineVolume {
+  /** Where it is mounted, or the directory on it held to a quota of its own. */
+  mount: string;
+  /** What the node keeps on it; a newer build's may name one this build does not. */
+  holds: (MachineHolding | string)[];
+  total_bytes: number;
+  used_bytes: number;
+  /** What the node may still write: less than the rest where some is kept for root. */
+  free_bytes: number;
+  /** By everything on its disk. */
+  read_bytes_per_second?: number;
+  written_bytes_per_second?: number;
+}
+
+/** What crossed the machine's network, loopback left out. */
+export interface MachineNetwork {
+  in_bytes_per_second: number;
+  out_bytes_per_second: number;
+}
+
+/** The share of the time, 0 to 1, some work stood waiting for each. */
+export interface MachinePressure {
+  cpu?: number;
+  memory?: number;
+  io?: number;
+}
+
+/** What the machine runs, and since when it has been up. */
+export interface MachineSystem {
+  os?: string;
+  kernel?: string;
+  arch?: string;
+  booted_at?: string;
 }
 
 /** One alarm firing on a node, as the fleet's node row carries it. */
@@ -2673,6 +2768,9 @@ export interface RetentionDomain {
   /** Why it refuses this domain's WRITES while serving its reads — a peer's
    *  rows hold records the log lost (`log_truncated`). */
   writes_refused?: RetentionRefusal;
+  /** While the answering node finds that the log lost records some node's rows
+   *  hold: how far each node's rows reach on it. ABSENT otherwise. */
+  lost_records?: RetentionRowsReach[];
   /** The sentence a blocked trim leads with. */
   prose?: string;
   /** The snapshot loop's OWN skip reason — a different problem from a blocked
@@ -2694,6 +2792,16 @@ export interface RetentionDomain {
    * `backup_age` names, per log.
    */
   backup_at?: string;
+}
+
+/** How far one node's rows reach on a log that lost records. */
+export interface RetentionRowsReach {
+  node_id: string;
+  seq: number;
+  /** Kept open, so a standing a newer node names is shown rather than dropped. */
+  rows: RetentionRowsStanding | (string & {});
+  /** The one that reaches furthest of those holding what the log lost. */
+  furthest: boolean;
 }
 
 /** Why the answering node refuses a domain. */

@@ -99,6 +99,18 @@ const (
 	// inside a maintenance window. A full bucket refuses only uploads.
 	ObjectsHeadroomAlarmFraction = 2 * HeadroomAlarmFraction
 
+	// HarnessMemoryAlarmFraction is how much of either bound on the harness
+	// memory that waits may be used before an operator is told. Past the bound a
+	// run's memory is dropped, and a seat uses up the fifth left over in about
+	// six turns that each write some.
+	HarnessMemoryAlarmFraction = 0.8
+
+	// HarnessMemoryAlarmAge is how long harness memory may wait before an
+	// operator is told, however little of it there is. A DAY: the sweep has then
+	// tried it some ninety-five times, longer than a restart or an upgrade
+	// takes, and four weeks are left before it is dropped.
+	HarnessMemoryAlarmAge = 24 * time.Hour
+
 	// WALAlarmBytes is a write-ahead log large enough to say a checkpoint is not
 	// happening: a gibibyte, where the driver's 1 000-frame autocheckpoint keeps
 	// it at megabytes. A copy holds it too, for its whole run (store.DB.Copies):
@@ -273,6 +285,7 @@ type Kind string
 const (
 	KindApplyLag            Kind = "apply_lag"
 	KindLogStopped          Kind = "log_stopped"
+	KindLogTruncated        Kind = "log_truncated"
 	KindReadRefusals        Kind = "read_refusals"
 	KindBarrierSlow         Kind = "barrier_slow"
 	KindLogHeadroom         Kind = "log_headroom"
@@ -301,6 +314,7 @@ const (
 
 	KindObjectsBucketNearCeiling  Kind = "objects_bucket_near_ceiling"
 	KindObjectsBucketRaiseRefused Kind = "objects_bucket_raise_refused"
+	KindHarnessMemoryHeldUp       Kind = "harness_memory_held_up"
 	KindObjectiveBurn             Kind = "objective_burn"
 	KindClockSkew                 Kind = "clock_skew"
 
@@ -373,6 +387,10 @@ type Reading struct {
 	// ([Runner.Halted]), nil while it runs or its stop needs nobody. Per DOMAIN:
 	// every log's copy is judged on its own (ADR-0079).
 	Stopped *Halt
+
+	// Rewound is one log ending below rows the fleet holds ([Runner.Rewound]),
+	// nil while it does not or Stopped names it. Per DOMAIN, as Stopped is.
+	Rewound *Rewind
 
 	// RefusalsSince is how long reads have been refused for a reason other
 	// than ordinary lag. Zero when nothing is being refused.
@@ -585,6 +603,21 @@ type Reading struct {
 	// fleet on S3, which reserves nothing. A zero MaxBytes is "not measured",
 	// never "full".
 	ObjectsBucketBytes, ObjectsBucketMaxBytes int64
+
+	// HarnessMemoryWaits is how many captures of harness memory wait for a node
+	// to apply them, HarnessMemoryBytes what they store, HarnessMemoryMaxBytes
+	// the bound on that, and HarnessMemoryOldest how long the oldest has waited.
+	// ...Seat is the seat using the most of its own bound and ...SeatUsed how
+	// much of it, 1 being all. ...Unread is how many of their records do not read
+	// and ...UnreadSeat the seat of the first. As the maintenance duty's holder
+	// last read them: zero on every other node.
+	HarnessMemoryWaits                        int
+	HarnessMemoryBytes, HarnessMemoryMaxBytes int64
+	HarnessMemoryOldest                       time.Duration
+	HarnessMemorySeat                         string
+	HarnessMemorySeatUsed                     float64
+	HarnessMemoryUnread                       int
+	HarnessMemoryUnreadSeat                   string
 
 	// ObjectsBucketWanted is the store.objects.nats_max_bytes this node's boot
 	// did not raise the nats bucket to, ObjectsBucketKept what it kept, and
@@ -1151,6 +1184,42 @@ var table = []rule{
 			"other data nodes, or are refused where there is none, while every other " +
 			"log's copy keeps serving and the node keeps its seats. `crewlet retention " +
 			"status` on this node gives the applier's own words for it.",
+	},
+	{
+		// Per log, on every node that refuses over it: the one whose rows the log
+		// lost may be the only data node there is. After the stall's grace, since a
+		// stream member that has not caught up reads the same after an election.
+		kind:  KindLogTruncated,
+		title: "The message broker is missing recent changes",
+		person: "No data was deleted, but the message broker is missing changes a server still has. " +
+			"Some changes are refused until somebody picks which to keep.",
+		perLog: true,
+		fires: func(r Reading) (string, bool) {
+			if r.Rewound == nil {
+				return "", false
+			}
+			return r.Rewound.said(), r.Rewound.For > StallGrace
+		},
+		remedy: "First start every data node, and evict one that is gone for good: one " +
+			"that has not reported since the restore is not counted, and what only it " +
+			"holds is lost. Then choose ONE node for the whole restore and run every " +
+			"line's command on it before anything else writes to the logs. A log that " +
+			"`log_stopped` names over the same restore counts too: re-anchor it on the " +
+			"same node. Every other data node then replaces its whole database with that " +
+			"node's, but waits while its rows hold what another log lost, until the chosen " +
+			"node re-anchors that log too. Two nodes that each re-anchor a log can adopt " +
+			"from neither. `crewlet retention status` shows which node is ahead on which " +
+			"log. Where a line names another node, the chosen one has nothing to re-anchor " +
+			"if its own rows end within that log and `log_stopped` does not name that log " +
+			"there: stop the other node, move its replicated database aside and start it " +
+			"again. Otherwise the command refuses there, and `-force` gives up what only " +
+			"the other node holds. Only the vectors and the usage days are re-anchored on " +
+			"each data node, as their lines say. To give up a node's newer rows, while " +
+			"another data node still serves the log, move its replicated database aside " +
+			"and start it again, or evict it with `crewlet retention evict`. Where none " +
+			"does, bring the rows and the broker back from one backup with `crewlet " +
+			"restore`. See docs/guides/retention.md, \"Re-anchoring a recreated or " +
+			"restored log\".",
 	},
 	{
 		kind:  KindReadRefusals,
@@ -1783,6 +1852,39 @@ var table = []rule{
 			"where it cannot. Or move the files to an S3-compatible bucket with `crewlet " +
 			"objects migrate -to s3` (see docs/concepts/object-store.md), or let the collector " +
 			"remove the files nothing names any more (Settings, File storage, shows what it holds).",
+	},
+	{
+		// A day old, either bound at four fifths (a seat's own is what one seat
+		// whose memory is not applied meets, the company's what many do), or a
+		// record nobody reads, which no drain ends.
+		kind:  KindHarnessMemoryHeldUp,
+		title: "Saved agent memory is waiting",
+		person: "Memory your agents saved has not been stored yet, and some may be lost. Check that every " +
+			"server runs the same version.",
+		fires: func(r Reading) (string, bool) {
+			if r.HarnessMemoryUnread > 0 {
+				return fmt.Sprintf("%d record(s) of harness memory waiting to be applied cannot be read, the "+
+					"first of seat %s", r.HarnessMemoryUnread, r.HarnessMemoryUnreadSeat), true
+			}
+			return fmt.Sprintf("%d job(s)' harness memory waits to be applied, the oldest for %s: %s of the "+
+					"company's %s, and seat %s uses %.0f%% of its own bound",
+					r.HarnessMemoryWaits, spoken(r.HarnessMemoryOldest), bytesHuman(r.HarnessMemoryBytes),
+					bytesHuman(r.HarnessMemoryMaxBytes), r.HarnessMemorySeat, 100*r.HarnessMemorySeatUsed),
+				r.HarnessMemoryOldest >= HarnessMemoryAlarmAge ||
+					r.HarnessMemorySeatUsed >= HarnessMemoryAlarmFraction || r.HarnessMemoryMaxBytes > 0 &&
+					float64(r.HarnessMemoryBytes) >= HarnessMemoryAlarmFraction*float64(r.HarnessMemoryMaxBytes)
+		},
+		remedy: "The `harness_memory_still_waits` lines name each seat and why. An upgrade left " +
+			"unfinished: finish it, since nothing is applied while a node reads records older than " +
+			"these. A key it is sealed under that is on some nodes only, or on none: give every node the " +
+			"same `secrets.keys`, that key among them. An executor log that refuses writes has an alarm of " +
+			"its own. What waits is applied within a quarter of an hour once it can be. Until then what its " +
+			"seat learns next waits behind it: past the seat's or the company's bound a newer run's memory " +
+			"is refused and named on that run. What still waits after 29 days is dropped, and the seat's Memory " +
+			"page names its files, or only counts them where no node could open it. A record that cannot be " +
+			"read is removed by itself a day after it was taken, and until then no unused file is deleted from " +
+			"the object store. " +
+			"With no data node running nothing raises this alarm, since a data node's reading does.",
 	},
 	{
 		kind:  KindObjectsBucketRaiseRefused,
