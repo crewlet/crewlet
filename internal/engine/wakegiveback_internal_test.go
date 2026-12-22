@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -80,7 +81,8 @@ func stopBy(seat string) *sandbox.RunStop {
 // nothing; and once that turn worked it, nothing runs it again.
 //
 // Mutations: skip giveBack in ended, and nothing runs; publish the copy under
-// the delivery's own id, or unmarked, and dispatch drops it.
+// the delivery's own id, or unmarked, and dispatch drops it; read the marks only
+// of what a key would drop, and a copy's turn is not told of the run.
 func TestARunThatEndsWithoutAnsweringAMessageGivesItBackOnce(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -416,14 +418,16 @@ func TestADropAsItsRunEndsNeverLosesTheMessage(t *testing.T) {
 			ctx := t.Context()
 			r := newRouterRig(t)
 			asked := r.postChatlet(t, "lead", "chat:C1", "and also bump the version", 7)
-			r.readWakes(t, 1)
 			d := r.dispatcher()
 			var kept []*events.Event
 			drop := func() { kept, _ = r.keeps(ctx, d, asked) }
+			if tc.key == nil {
+				// BEFORE ANYTHING READS IT: a read's own write goes on behind it.
+				r.runs.store = listedThen{PendingStore: r.store, before: drop}
+			}
+			r.readWakes(t, 1)
 			if tc.key != nil {
 				r.runs.claimingIn(&ledgerBetween{Completions: r.ledger, key: tc.key(asked.ID.String()), first: drop})
-			} else {
-				r.runs.store = listedThen{PendingStore: r.store, before: drop}
 			}
 			if err := r.runs.ended(ctx, r.endingRow(t, `{"outcome":"lost"}`, nil)); err != nil {
 				t.Fatalf("ended: %v", err)
@@ -505,34 +509,36 @@ func (r *routerRig) sealedCopy(t *testing.T, turnID, wake string) []byte {
 func TestAnEndingThatCannotGiveAMessageBackFails(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		breaks func(*routerRig, string)
+		breaks func(r *routerRig, copies *copiesFailing, id string)
 		says   string
 	}{
-		"the mark is not taken": {func(r *routerRig, id string) {
+		"the mark is not taken": {func(r *routerRig, _ *copiesFailing, id string) {
 			l, key := &ledgerRefusing{Completions: r.ledger}, handedBackKey(id)
 			l.refused.Store(&key)
 			r.runs.claimingIn(l)
 		}, "waits to record unanswered message"},
-		"the marks are not read": {func(r *routerRig, _ string) {
+		"the marks are not read": {func(r *routerRig, _ *copiesFailing, _ string) {
 			r.runs.claimingIn(marksFailing{r.ledger})
 		}, "waits to read which unanswered messages"},
-		"the copies are not read": {func(r *routerRig, _ string) {
-			r.runs.store = copiesFailing{r.store}
+		"the copies are not read": {func(_ *routerRig, copies *copiesFailing, _ string) {
+			copies.on.Store(true)
 		}, "waits to read the deliveries dropped"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			r := newRouterRig(t)
+			copies := &copiesFailing{PendingStore: r.store}
+			r.runs.store = copies
 			asked := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
 			r.readWakes(t, 1)
-			tc.breaks(r, asked.ID.String())
+			tc.breaks(r, copies, asked.ID.String())
 			row := r.endingRow(t, `{"outcome":"lost"}`, nil)
 			if err := r.runs.ended(ctx, row); err == nil || !strings.Contains(err.Error(), tc.says) {
 				t.Fatalf("ended = %v, want it to fail saying it %s", err, tc.says)
 			}
 			r.runs.claimingIn(r.ledger)
-			r.runs.store = r.store
+			copies.on.Store(false)
 			if err := r.runs.ended(ctx, row); err != nil {
 				t.Fatalf("the retry: %v", err)
 			}
@@ -543,15 +549,26 @@ func TestAnEndingThatCannotGiveAMessageBackFails(t *testing.T) {
 	}
 }
 
-// copiesFailing is a run store that keeps and lists no dropped delivery.
-type copiesFailing struct{ sandbox.PendingStore }
-
-func (copiesFailing) KeepDropped(context.Context, string, sandbox.DroppedCopy) (bool, error) {
-	return false, errStoreDown
+// copiesFailing is a run store that keeps and lists no dropped delivery while on.
+// Installed before the run reads anything, as a read's own write goes on behind
+// it.
+type copiesFailing struct {
+	sandbox.PendingStore
+	on atomic.Bool
 }
 
-func (copiesFailing) Dropped(context.Context, string) ([]sandbox.DroppedCopy, error) {
-	return nil, errStoreDown
+func (c *copiesFailing) KeepDropped(ctx context.Context, turnID string, d sandbox.DroppedCopy) (bool, error) {
+	if c.on.Load() {
+		return false, errStoreDown
+	}
+	return c.PendingStore.KeepDropped(ctx, turnID, d)
+}
+
+func (c *copiesFailing) Dropped(ctx context.Context, turnID string) ([]sandbox.DroppedCopy, error) {
+	if c.on.Load() {
+		return nil, errStoreDown
+	}
+	return c.PendingStore.Dropped(ctx, turnID)
 }
 
 // A DELIVERY WHOSE COPY CANNOT BE KEPT IS NOT DROPPED: with the run still to end,
@@ -562,9 +579,11 @@ func TestAJoinedDeliveryWithNoCopyKeptIsNotDropped(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r := newRouterRig(t)
+	copies := &copiesFailing{PendingStore: r.store}
+	copies.on.Store(true)
+	r.runs.store = copies
 	asked := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
 	r.readWakes(t, 1)
-	r.runs.store = copiesFailing{r.store}
 	if kept, _ := r.keeps(ctx, r.dispatcher(), asked); len(kept) != 1 {
 		t.Error("a joined delivery was dropped with no copy of it kept")
 	}

@@ -1493,7 +1493,7 @@ func (d *Dispatcher) dropWorked(ctx context.Context, handle string, evs []*event
 }
 
 // dropWorkedTelling is [Dispatcher.dropWorked], and the run that read each event
-// it keeps and ended without answering it ([earlierRun]), for the turn it runs.
+// it keeps and ended without answering it ([steer.EarlierRun]), for the turn it runs.
 func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 	evs []*events.Event) ([]*events.Event, map[uuid.UUID]skipCause, map[uuid.UUID]steer.EarlierRun) {
 
@@ -1502,7 +1502,7 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 		keys := make([]string, 0, len(evs))
 		for _, ev := range evs {
 			if d.ledgered(ev.Type) {
-				keys = append(keys, deliveryKeys(ev)...)
+				keys = append(append(keys, deliveryKeys(ev)...), givenBackKey(ev.ID.String()))
 			}
 		}
 		if len(keys) > 0 {
@@ -1515,9 +1515,15 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 	// WHY EACH WOULD BE DROPPED, before the marks that may keep it: a dispatch
 	// that drops nothing reads no mark.
 	drops, marks := map[uuid.UUID]skipCause{}, map[string]statelog.Position{}
+	var given []uuid.UUID
 	for _, ev := range evs {
 		if !d.ledgered(ev.Type) {
 			continue
+		}
+		// GIVEN BACK BY A RUN THAT ENDED, whether a key would drop it or not:
+		// none drops its copy, whose turn is told of that run all the same.
+		if worked[givenBackKey(ev.ID.String())] {
+			given = append(given, ev.ID)
 		}
 		chat, edit, isChat := chatKeyOf(ev)
 		switch {
@@ -1531,15 +1537,17 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 			drops[ev.ID] = skipAbsorbed
 		}
 	}
-	if len(drops) == 0 {
+	if len(drops) == 0 && len(given) == 0 {
 		return evs, nil, nil
 	}
-	marked, err := d.markedOf(ctx, handle, drops)
+	marked, err := d.markedOf(ctx, handle, drops, given)
 	if err != nil {
 		// NONE IS DROPPED ON AN UNREAD MARK: one a run handed back, or may yet,
 		// has no other turn to answer it.
-		log.WarnContext(ctx, "delivery_marks_unreadable", "seat", handle, "deliveries", len(drops), "error", err,
-			"detail", "whether a running run handed them back is not known, so each runs, a second time at worst")
+		log.WarnContext(ctx, "delivery_marks_unreadable", "seat", handle, "deliveries", len(drops),
+			"given_back", len(given), "error", err,
+			"detail", "whether a running run handed them back is not known, so each runs, a second time at worst, "+
+				"and none is told of a run that read it before")
 		return evs, nil, nil
 	}
 	isMarked := func(key string) bool { _, ok := marked[key]; return ok }
@@ -1551,6 +1559,9 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 		switch {
 		case !dropped:
 			out = append(out, ev)
+			if run, ok := earlierRunOf(marked[givenBackKey(id)]); ok {
+				earlier[ev.ID] = run
+			}
 		// HANDED BACK BY THE RUN THAT WAS HANDED IT, FIRST: whichever key would
 		// drop it, the delivery is its own turn's until that turn records it.
 		case wasHandedBack(marked, id) && !isMarked(handedBackWorkedKey(id)):
@@ -1643,16 +1654,20 @@ func deliveryKeys(ev *events.Event) []string {
 // worked it since ([handedBackKey], [handedBackWorkedKey]). Each with its
 // detail. OF EVERY DELIVERY ABOUT TO BE DROPPED, whichever key drops it: one
 // handed back before its read was confirmed has no key of its own recorded.
-func (d *Dispatcher) markedOf(ctx context.Context, handle string,
-	drops map[uuid.UUID]skipCause) (map[string]string, error) {
+// Of given, those a run gave back as it ended, that run alone ([givenBackKey]).
+func (d *Dispatcher) markedOf(ctx context.Context, handle string, drops map[uuid.UUID]skipCause,
+	given []uuid.UUID) (map[string]string, error) {
 	if d.Completions == nil {
 		return nil, nil
 	}
-	keys := make([]string, 0, 6*len(drops))
+	keys := make([]string, 0, 6*len(drops)+len(given))
 	for ev := range drops {
 		id := ev.String()
 		keys = append(keys, joinedKey(id), steeredKey(id), absorbedKey(id), handedBackKey(id),
-			handedBackWorkedKey(id), givenBackKey(id))
+			handedBackWorkedKey(id))
+	}
+	for _, ev := range given {
+		keys = append(keys, givenBackKey(ev.String()))
 	}
 	return d.Completions.WorkedBy(ctx, handle, keys)
 }
