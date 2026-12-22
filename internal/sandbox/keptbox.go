@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -641,9 +642,14 @@ func withoutValues(text string, values []string) string {
 }
 
 // valueLines is what a pod's kept home is searched for, since its grep reads a
-// line at a time: the lines of values ([redact.Lines]).
+// line at a time: the lines of values ([redact.Lines]), one ending at a NUL too,
+// as the scan reads a file's ([kubeScanHeld]).
 func valueLines(values []string) []string {
-	return redact.Lines(values)
+	apart := make([]string, len(values))
+	for i, v := range values {
+		apart[i] = strings.ReplaceAll(v, "\x00", "\n")
+	}
+	return redact.Lines(apart)
 }
 
 // notKept says why a box that could be kept is reclaimed instead.

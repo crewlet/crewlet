@@ -24,17 +24,20 @@ import (
 // LINE WITH A DOCUMENT it was handed: its grep reads a line at a time.
 //
 // Mutations, each red: look for the values as they are in either scan; for a key's
-// armour or its first line; go by the cores in a name; look first without
-// the NULs' ends; read a link by ls.
+// armour or its first line; for a value by the key in it alone, or one with a
+// NUL as one line; go by the cores in a name; look first without the NULs' ends;
+// read a link by ls.
 func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
 	t.Parallel()
 	const begin, end = "-----BEGIN " + "EC PRIVATE KEY-----\n", "-----END " + "EC PRIVATE KEY-----\n"
 	values := []string{"plain-value-0123", `p&ss<w>"rd\é/+x`, `/begins&with/one`, `"quoted"'value'`, `ends-in-one\`,
-		"caf\u00e9-\U0001f511-\u2028-key", "tab\tand\x01control", "^[anchor].b*c$(d)|{2}?", "not\xffutf8\xfe8"}
+		"caf\u00e9-\U0001f511-\u2028-key", "tab\tand\x01control", "^[anchor].b*c$(d)|{2}?", "not\xffutf8\xfe8",
+		"ks\x00\x01part-9876543210"}
 	const document = "{\n  \"type\": \"service_account\",\n  \"client_id\": \"id-0123456789\"\n}\n"
 	const certBegin, certEnd = "-----BEGIN CERTIFICATE-----\n", "-----END CERTIFICATE-----\n"
 	secrets := slices.Concat(values, []string{document, certBegin + "certline0001\ncertline0002\n" + certEnd,
-		begin + "headline0000\nkeyline00001\nkeyline2==\n" + end})
+		begin + "headline0000\nkeyline00001\nkeyline2==\n" + end,
+		begin + "headline0001\nkeyline00002\n" + end + "beside: a-key-0123\n"})
 	files, links := map[string]string{}, map[string]string{}
 	var want []string
 	for i, value := range values {
@@ -45,7 +48,7 @@ func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
 		files[fmt.Sprintf("after-nul-%d", i)] = "SQLite format 3\x00\x01row" + value + "\x00tail"
 		want = append(want, fmt.Sprintf("after-nul-%d", i))
 		files[fmt.Sprintf("clean-%d", i)] = value[:len(value)-1] + "\n"
-		if utf8.ValidString(value) { // not every file system takes another
+		if utf8.ValidString(value) && !strings.Contains(value, "\x00") { // not every file system takes another
 			links[fmt.Sprintf("link-%d", i)] = "to/" + value
 			want = append(want, fmt.Sprintf("link-%d", i))
 		}
@@ -54,6 +57,7 @@ func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
 	files["document"] = document
 	files["plain-value-0123"] = "x"
 	files["clean-plain-value-012"] = "x"
+	files["beside-a-key"] = "beside: a-key-0123\n"
 	want = append(want, "deploy.yaml", "document", "(a name in it)")
 	files["clean-key"] = begin + "headline0000\nanotherline1\n" + end
 	files["clean-certificate"] = certBegin + "certline0003\ncertline0004\n" + certEnd
@@ -99,7 +103,7 @@ func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
 	for tools, search := range scanTools(t) {
 		t.Run("the pod's with "+tools, func(t *testing.T) {
 			t.Parallel()
-			held(t, podRemoves(t, search, home(t), secrets), append(slices.Clone(want), "another-document"))
+			held(t, podRemoves(t, search, home(t), secrets), append(slices.Clone(want), "another-document", "beside-a-key"))
 		})
 	}
 }
