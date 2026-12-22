@@ -64,6 +64,11 @@ type checkoutSpec struct {
 	gate    *checkoutGate
 	room    claimRoom
 	unnamed bool
+	// native is the checkout the harness starts in, "" for none, and
+	// nativeSkills the skill directories of it that are copied all the same
+	// ([checkoutStart.native]). Neither is on the wire.
+	native       string
+	nativeSkills []skillDirSlot
 }
 
 // skillSep is what joins a copy's tag and skill: `:` (the zero value), or `-`
@@ -229,7 +234,15 @@ func checkoutLaunch(config, cwd string, stdin io.Reader, stderr io.Writer, geten
 	}
 	keepSkipped(c.State, c.Skipped, stderr)
 	launchSpec, roots := c.checkoutSpec, []string(nil)
-	if c.RepoConfig != nil {
+	var start *checkoutStart
+	starts := c.RepoConfig != nil && handedForms[c.RepoConfig.Harness].starts
+	switch {
+	case starts:
+		if start, err = c.RepoConfig.startIn(c.State, work, c.First, getenv(gitURLVar), stderr); err != nil {
+			return err
+		}
+		launchSpec = start.native(c.RepoConfig.Harness, launchSpec)
+	case c.RepoConfig != nil:
 		if roots, err = c.RepoConfig.start(c.State, work, c.First, getenv(gitURLVar), stderr); err != nil {
 			return err
 		}
@@ -240,7 +253,7 @@ func checkoutLaunch(config, cwd string, stdin io.Reader, stderr io.Writer, geten
 	if err != nil {
 		return err
 	}
-	if c.RepoConfig != nil {
+	if c.RepoConfig != nil && !starts {
 		// HANDED AS RULE FILES, never as one section file: the harness keeps
 		// only part of a rule past its bound, so each file is one rule.
 		if err = c.RepoConfig.handRules(c.State, roots, handed, c.Reserved, &skips{stderr: stderr}); err != nil {
@@ -258,7 +271,11 @@ func checkoutLaunch(config, cwd string, stdin io.Reader, stderr io.Writer, geten
 	}
 	kept := make([]launched, 0, len(handed))
 	for _, h := range handed {
-		kept = append(kept, launched{Name: h.name, Root: h.root, Text: h.text})
+		l := launched{Name: h.name, Root: h.root, Text: h.text}
+		if start != nil && start.name == h.name {
+			l.Start, l.Trusted = true, start.trusted
+		}
+		kept = append(kept, l)
 		if c.Budget == nil && c.RepoConfig == nil && h.text != "" {
 			sections = append(sections, checkoutSection(h))
 		}
@@ -300,11 +317,14 @@ func checkoutSection(h handedCheckout) string {
 const launchedFile = "launched.json"
 
 // launched is one checkout checkout-launch handed: its name, root and
-// instructions ("" for none).
+// instructions ("" for none), and whether it is the one the harness starts in
+// ([checkoutStart]) and trusts.
 type launched struct {
-	Name string `json:"name"`
-	Root string `json:"root"`
-	Text string `json:"text"`
+	Name    string `json:"name"`
+	Root    string `json:"root"`
+	Text    string `json:"text"`
+	Start   bool   `json:"start,omitempty"`
+	Trusted bool   `json:"trusted,omitempty"`
 }
 
 // writeLaunched writes kept to state's [launchedFile].
@@ -768,7 +788,7 @@ func handCheckouts(state, work string, first []string, spec checkoutSpec, firing
 				fmt.Fprintln(said.stderr, "notehelper: this firing's copy bound is spent; the checkouts with skills left wait for the next")
 				spent = true
 			}
-			if dirs, over := checkoutSkillDirs(filepath.Join(work, name), spec); len(dirs) > 0 || len(over) > 0 ||
+			if dirs, over := checkoutSkillDirs(filepath.Join(work, name), spec.handedTo(name)); len(dirs) > 0 || len(over) > 0 ||
 				!answers(name) {
 				continue
 			}
@@ -780,7 +800,7 @@ func handCheckouts(state, work string, first []string, spec checkoutSpec, firing
 		// planned again at every firing until one has room, and said nothing
 		// before it is handed.
 		planSaid := &skips{stderr: io.Discard}
-		planned, past := planCheckoutSkills(filepath.Join(work, name), tags.peek(name), spec, planSaid)
+		planned, past := planCheckoutSkills(filepath.Join(work, name), tags.peek(name), spec.handedTo(name), planSaid)
 		if (past || !room.fits(planned)) && room.used || !answers(name) {
 			continue
 		}
@@ -828,7 +848,7 @@ func handCheckouts(state, work string, first []string, spec checkoutSpec, firing
 			h.text, h.parts = joinParts(parts[name]), parts[name]
 		}
 		for _, p := range plans[name] {
-			skill, err := copyPlanned(p, spec, staging, said)
+			skill, err := copyPlanned(p, spec.handedTo(name), staging, said)
 			if err != nil {
 				said.say("the skill %s is left out: %v", p.src, err)
 				continue

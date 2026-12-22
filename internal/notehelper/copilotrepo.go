@@ -30,18 +30,29 @@ const copilotPointer = ": its instructions arrive when you first view a file in 
 // Files under a run's checkout state copilot-launch writes for the run's
 // script: the directories it hands Copilot, joined by `,`, the names of the
 // checkouts whose launch sets it kept, and of every checkout with one, a name
-// a line.
+// a line; the checkout the attempt starts in, empty for the run's working
+// directory; and the mark, there only where that one's config loads, which the
+// run's script reads.
 const (
-	copilotDirsFile = "dirs"
-	copilotKeptFile = "kept"
-	copilotSetsFile = "sets"
+	copilotDirsFile    = "dirs"
+	copilotKeptFile    = "kept"
+	copilotSetsFile    = "sets"
+	copilotStartFile   = "start"
+	copilotTrustedFile = "trusted"
 )
+
+// copilotNotStarted opens the line of the kept names that says a session was
+// not started in the checkout it goes on to name, whose instructions Copilot's
+// static budget had no room for. No checkout's name holds it.
+const copilotNotStarted = "/"
 
 // copilotSet is one checkout's launch set: its section of the home
 // instruction file and the instruction directory Copilot is pointed at, either
-// "" where it has none.
+// "" where it has none; start where Copilot reads both itself, as the checkout
+// it starts in, so a launch that keeps the set hands neither.
 type copilotSet struct {
 	name, root, section, dir string
+	start                    bool
 }
 
 // runCopilotLaunch composes a Copilot run's launch from what checkout-launch
@@ -86,9 +97,25 @@ func copilotLaunch(config string, keep int, keptFrom string, stderr io.Writer) (
 	if err != nil {
 		return 0, err
 	}
+	started, err := copilotStart(c.State, handed, sets, kept)
+	if err != nil {
+		return 0, err
+	}
 	var sections, dirs, names, all []string
+	if list, rerr := os.ReadFile(filepath.Join(c.State, repoConfigList)); rerr == nil {
+		sections = append(sections, strings.TrimSuffix(string(list), "\n"))
+	} else if !errors.Is(rerr, fs.ErrNotExist) {
+		return 0, rerr
+	}
 	for _, s := range sets {
 		all = append(all, s.name)
+		if s.start {
+			if started {
+				names = append(names, s.name)
+				continue
+			}
+			names = append(names, copilotNotStarted+s.name)
+		}
 		switch {
 		case !kept[s.name]:
 			sections = append(sections, checkoutHeader(s.name, s.root)+copilotPointer)
@@ -128,11 +155,11 @@ func copilotLaunch(config string, keep int, keptFrom string, stderr io.Writer) (
 func copilotSets(handed []launched, say bool, stderr io.Writer) []copilotSet {
 	var sets []copilotSet
 	for _, h := range handed {
-		s := copilotSet{name: h.Name, root: h.Root, section: h.Text}
+		s := copilotSet{name: h.Name, root: h.Root, section: h.Text, start: h.Start}
 		if dir, ok := checkoutDir(h.Root, copilotInstructionsDir); ok {
 			if !strings.ContainsRune(dir, ',') {
 				s.dir = dir
-			} else if say {
+			} else if say && !h.Start {
 				fmt.Fprintf(stderr, "notehelper: %s is not handed at launch, since its path holds a comma, which "+
 					"Copilot's list of instruction directories cannot carry; Copilot loads it on the first view of a file in %s\n",
 					dir, h.Root)
@@ -143,6 +170,45 @@ func copilotSets(handed []launched, say bool, stderr io.Writer) []copilotSet {
 		}
 	}
 	return sets
+}
+
+// copilotStart writes under state where a launch keeping kept starts: the
+// checkout checkout-launch chose, unless its set was dropped, which leaves the
+// run's working directory; and reports whether it is that checkout. One not
+// started in is no longer handed, so the first firing after a tool hands its
+// skills, which Copilot would have listed itself.
+func copilotStart(state string, handed []launched, sets []copilotSet, kept map[string]bool) (bool, error) {
+	dir, trusted := "", false
+	at := slices.IndexFunc(handed, func(h launched) bool { return h.Start })
+	if at >= 0 {
+		h := handed[at]
+		if held := slices.ContainsFunc(sets, func(s copilotSet) bool { return s.start }); !held || kept[h.Name] {
+			dir, trusted = h.Root, h.Trusted
+		} else if err := unclaim(state, h.Name); err != nil {
+			return false, err
+		}
+	}
+	mark := filepath.Join(state, copilotTrustedFile)
+	if err := os.Remove(mark); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	if trusted {
+		if err := os.WriteFile(mark, nil, 0o600); err != nil {
+			return false, err
+		}
+	}
+	return dir != "", os.WriteFile(filepath.Join(state, copilotStartFile), []byte(dir), 0o600)
+}
+
+// unclaim takes name off state's handed checkouts, before the harness starts
+// and so before any firing reads them.
+func unclaim(state, name string) error {
+	file := filepath.Join(state, "handed")
+	names, err := readHanded(file)
+	if err != nil {
+		return err
+	}
+	return writeNames(file, slices.DeleteFunc(names, func(n string) bool { return n == name }))
 }
 
 // checkoutDir is rel below root as its real path, true where that is a
@@ -175,7 +241,9 @@ func copilotKept(sets []copilotSet, keep int, keptFrom string) (map[string]bool,
 			return nil, err
 		}
 		for _, s := range sets {
-			kept[s.name] = slices.Contains(named, s.name)
+			// A CHECKOUT TO START IN THAT THE SESSION NEVER SAW, cloned since, is
+			// started in; one it had no room for is not tried again.
+			kept[s.name] = slices.Contains(named, s.name) || s.start && !slices.Contains(named, copilotNotStarted+s.name)
 		}
 		return kept, nil
 	}

@@ -70,19 +70,28 @@ type Harness string
 // AntigravityCLI is Antigravity's agy.
 const AntigravityCLI Harness = "antigravity-cli"
 
+// Copilot is GitHub Copilot CLI.
+const Copilot Harness = "copilot"
+
 // Harnesses is the closed set: those whose roots this package knows. A
 // runner joins it with the measurement of what its harness loads.
-var Harnesses = []Harness{AntigravityCLI}
+var Harnesses = []Harness{AntigravityCLI, Copilot}
 
 // Valid reports whether h is one of [Harnesses].
 func (h Harness) Valid() bool { return slices.Contains(Harnesses, h) }
 
-// Roots is h's config roots, the checkout-relative directories whose every
-// file [Digest] covers, or nil for a harness this package does not know.
-// Antigravity 1.5.30 reads each of the four spellings (measured).
+// Roots is h's config roots, the checkout-relative files, and directories
+// with every file below them, that [Digest] covers, or nil for a harness this
+// package does not know. Antigravity 1.5.30 reads each of its four spellings
+// (measured). Copilot 1.0.129's are what it loads of the checkout it starts in
+// only where that folder is trusted (measured).
 func Roots(h Harness) []string {
-	if h == AntigravityCLI {
+	switch h {
+	case AntigravityCLI:
 		return []string{".agents", ".agent", "_agents", "_agent"}
+	case Copilot:
+		return []string{".claude/settings.json", ".claude/settings.local.json", ".copilot/skills",
+			".github/copilot", ".github/extensions", ".github/hooks", ".github/mcp.json", ".mcp.json"}
 	}
 	return nil
 }

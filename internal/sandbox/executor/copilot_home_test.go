@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
@@ -33,22 +34,22 @@ for a; do [ "$a" != --experimental ] || printf '{\n  "experimental": true\n}\n' 
 `
 
 // copilotLoads is the Copilot row of TestEveryRunLoadsWhatAPersonsSessionLoads.
-// The start directory (the box's workspace) holds a repository's instructions,
+// The checkout it starts in, which its seat trusts, holds a repository's instructions,
 // settings, hooks, extension, skills and MCP servers, and the Copilot home a
 // person's own of each and more: as `copilot` starts every one is there, the
 // home's settings as it has them under --experimental, its MCP file keeping its
 // entries beside the run's, the notes extension beside the home's, the
-// prompt-mode switches on, the added instruction and skill directories reaching
-// it, the start directory trusted. A later run without notes or a cap gets its
+// switch the run's script sets on, the added instruction and skill
+// directories reaching it, the checkout trusted. A later run without notes or a cap gets its
 // own extension for its checkouts, the earlier run's instructions gone.
 // Mutations, each red: clear any of the home's places again; unset
-// COPILOT_SKILLS_DIRS; drop a prompt-mode pin; write the settings again;
+// COPILOT_SKILLS_DIRS; leave that switch off; write the settings again;
 // trust a directory other than the one copilot starts in.
 func copilotLoads(t *testing.T) {
 	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotLoadsStandIn})
 	p := executor.PathsFor(box)
 	home, h := box.Home(), p.CopilotHome()
-	start := home + "/workspace"
+	start := home + "/workspace/app"
 
 	planted := map[string]string{
 		"the repository's AGENTS.md":               start + "/AGENTS.md",
@@ -77,6 +78,14 @@ func copilotLoads(t *testing.T) {
 	for _, file := range planted {
 		plantFile(t, file, "planted\n")
 	}
+	for rel, body := range map[string]string{"HEAD": "ref: refs/heads/main\n", "index": "DIRC",
+		"refs/heads/main": strings.Repeat("0", 40) + "\n",
+		"config":          "[remote \"origin\"]\n\turl = https://github.com/acme/app.git\n"} {
+		plantFile(t, start+"/.git/"+rel, body)
+	}
+	trusts := &sandbox.RepoConfigLaunch{RepoConfigTrusts: sandbox.RepoConfigTrusts{Harness: repoconfig.Copilot,
+		Trusted: []sandbox.RepoConfigTrusted{{RepoKey: "git:github.com/acme/app",
+			Digest: configDigest(t, repoconfig.Copilot, start)}}}}
 	plantFile(t, h+"/config.json", `{"copilotTokens":{"https://github.com:u":"gho_placeholder"}}`)
 	plantFile(t, h+"/settings.json", `{"model":"home-model"}`)
 	plantFile(t, h+"/mcp-config.json", `{"mcpServers":{"home-mcp":{"type":"local","command":"home-mcp"}}}`)
@@ -108,7 +117,7 @@ func copilotLoads(t *testing.T) {
 
 	added := map[string]string{"COPILOT_CUSTOM_INSTRUCTIONS_DIRS": home + "/more/instructions",
 		"COPILOT_SKILLS_DIRS": home + "/more/skills"}
-	files, env := run(sandbox.RunRequest{Brief: "work", System: "Work well.", Env: added,
+	files, env := run(sandbox.RunRequest{Brief: "work", System: "Work well.", Env: added, RepoConfig: trusts,
 		Limits: sandbox.Limits{MaxTurns: 3}, MCPServers: map[string]sandbox.MCPServer{
 			"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://engine.example.com/mcp/t"}}})
 	for place, file := range planted {
@@ -148,11 +157,8 @@ func copilotLoads(t *testing.T) {
 		}
 	})
 	t.Run("the switches a person's session loads by", func(t *testing.T) {
-		for _, name := range []string{"GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS",
-			"GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP", "GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS"} {
-			if env[name] != "true" {
-				t.Errorf("%s = %q, want true", name, env[name])
-			}
+		if got := env["GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS"]; got != "true" {
+			t.Errorf("GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS = %q, want the script's true", got)
 		}
 		for name, want := range added {
 			if env[name] != want {
@@ -161,7 +167,7 @@ func copilotLoads(t *testing.T) {
 		}
 	})
 
-	files, _ = run(sandbox.RunRequest{Brief: "work"})
+	files, _ = run(sandbox.RunRequest{Brief: "work", RepoConfig: trusts})
 	t.Run("a later run in the same box", func(t *testing.T) {
 		// ITS OWN EXTENSION, which hands its checkouts: wired to no notes and no cap.
 		if ext := boxFile(t, box, p.CopilotExtension()+"/extension.mjs"); !strings.Contains(ext, `"url":"","cap":0,`) {

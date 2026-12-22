@@ -1583,6 +1583,11 @@ type RunRequest struct {
 	// runner whose harness does then loads no checkout's config.
 	RepoConfig *RepoConfigLaunch
 
+	// Placement is the cell the run's box is in ([BoxSpec.Placement]). In a
+	// [Direct] one the person's own answers in their harness are honoured,
+	// where elsewhere the same file can only hold a run's.
+	Placement Placement
+
 	// Skills are skills the run's harness is handed as its OWN — see [Skill]:
 	// written where the harness reads skills of its own, listed to its model
 	// beside the ones the box and the checkout hold, and loaded with the

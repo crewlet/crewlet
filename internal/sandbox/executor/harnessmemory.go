@@ -478,11 +478,10 @@ func copilotProvidersFileModel(model string, env map[string]string) bool {
 }
 
 // copilotMemoryTold is who reads and deletes what a Copilot run stores and
-// who wrote what it recalls, so the seat can judge exposure. "user" is what a
-// run started above its checkouts is offered; "repository" only one whose
-// workspace itself lies in a github.com checkout (a direct box's under one),
-// which the prompt, written before the box exists, cannot know, so it says
-// both. Written before a launch picks the chain's member too, it says what
+// who wrote what it recalls, so the seat can judge exposure. "user" is what
+// every run is offered; "repository" only one whose first checkout, where it
+// starts, is a github.com one, which the prompt, written before the box
+// exists, cannot know, so it says both. Written before a launch picks the chain's member too, it says what
 // becomes of what Copilot saves, true for a run of any member and for a
 // Copilot run offered no memory tool, and names no tool (ADR-0214). The
 // account is the run's sign-in, its entry's unless the seat's env signs in
@@ -613,8 +612,8 @@ var harnessMemory = map[string]memoryStore{
 		Why: "--enable-memory offers store_memory and vote_memory, which call GitHub's Copilot API " +
 			"(api.githubcopilot.com/agents/swe/internal/memory/v0) with the run's GitHub token itself; the model " +
 			"picks each memory's scope, and \"repository\" is offered only in a session started inside a " +
-			"github.com checkout (its origin's, else its only remote's), never above one as a run starts, its " +
-			"shell in a clone or not; a later session's prompt carries what GitHub served; no model call of its " +
+			"github.com checkout (its origin's, else its only remote's), as a run does whose first checkout is " +
+			"one, never above one, its shell in a clone or not; a later session's prompt carries what GitHub served; no model call of its " +
 			"own; `memory` is a user setting alone, refused at `config --repo` and `--local` and ignored there; " +
 			"an entry setting COPILOT_PROVIDER_BASE_URL is offered no memory tool, signed in to GitHub or not, " +
 			"nor is a run naming no model beside COPILOT_PROVIDERS_CONFIG; a model named, a providers file's " +

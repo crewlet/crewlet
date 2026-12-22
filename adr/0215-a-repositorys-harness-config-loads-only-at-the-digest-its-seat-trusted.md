@@ -10,6 +10,9 @@
   - `internal/sandbox/executor.TestARunsTrustsReachTheHelperInTheShapeItReads`
   - `internal/notehelper.TestALaunchAddsOnlyTheCheckoutsItsSeatTrustsAtTheirDigest`
   - `internal/notehelper.TestALaunchWhoseTrustsWereNotReadAddsNoCheckout`
+  - `internal/notehelper.TestACopilotRunStartsInItsFirstCheckoutTrustedAsItsSeatSaysNow`
+  - `internal/copilottrust.TestAStartKeepsOnlyTheEntriesItsSeatTrustsNow`
+  - `internal/sandbox/executor.TestACopilotRunIsPinnedToItsHomeAndTrustsByNoSwitch`
   - `internal/engine.TestATrustLoadsUnderTheKeyItWasFiledUnder`
   - `internal/engine.TestEverySpellingOfThisCompanysGitletIsRedirectedToItsName`
   - `internal/engine.TestALaunchWhoseTrustsCannotBeReadCarriesThemUnread`
@@ -53,6 +56,13 @@ thing that loads a directory's config, so the run adds a checkout with
 directory and gates no headless start, so it gates nothing here. The run's
 start directory stays its own run directory: starting in a checkout would
 load that checkout whatever its trust.
+
+**GitHub Copilot CLI starts in the run's first checkout, trusted or not**, and
+its gate is the folder's own entry in Copilot's `trustedFolders`. At every
+start the entries at or below the workspace are set to exactly what the seat's
+trust says then, whoever wrote them. A person's own entry above the workspace
+is honoured on a `direct` box, whose risk is theirs; every other box drops it
+from its own copy. Only the checkout a run starts in can load.
 
 **An untrusted checkout runs nothing, and the run is told.** Its instructions
 and skills are text, handed as rules and copies; a rule names each checkout

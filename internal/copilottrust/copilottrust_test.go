@@ -1,0 +1,150 @@
+package copilottrust
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// EVERY START SETS THE ENTRIES IT DECIDES TO WHAT THE SEAT TRUSTS NOW: one an
+// earlier start or a run left goes, whichever checkout it names and however it
+// spells it; the person's own stay, one above the workspace only on a box that
+// is theirs.
+//
+// Mutations, each red: only ever add the start's entry; compare an entry as
+// written alone; keep one that is no absolute path; drop the person's.
+func TestAStartKeepsOnlyTheEntriesItsSeatTrustsNow(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, away := filepath.Join(root, "home"), filepath.Join(root, "away")
+	work := filepath.Join(home, "workspace")
+	app, lib, linked := filepath.Join(work, "app"), filepath.Join(work, "lib"), filepath.Join(work, "linked")
+	for _, dir := range []string{app, lib, filepath.Join(away, "repo")} {
+		if err = os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(to, at string) string {
+		if err := os.Symlink(to, at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	toApp, toHome := link(app, filepath.Join(away, "to-app")), link(home, filepath.Join(away, "to-home"))
+	link(filepath.Join(away, "repo"), linked)
+	other := filepath.Join(away, "other")
+	for _, tc := range []struct {
+		name   string
+		listed []string
+		run    Run
+		want   []string
+	}{
+		{"a trusted start", nil, Run{Start: app, Trusted: true}, []string{app}},
+		{"a trusted start already listed", []string{app}, Run{Start: app, Trusted: true}, []string{app}},
+		{"a trust withdrawn", []string{app}, Run{Start: app}, nil},
+		{"another first checkout", []string{app}, Run{Start: lib, Trusted: true}, []string{lib}},
+		{"no checkout", []string{app, work}, Run{}, nil},
+		{"the workspace whole", []string{work}, Run{Start: app}, nil},
+		{"below the start", []string{app + "/sub"}, Run{Start: app}, nil},
+		{"a link to the start", []string{toApp}, Run{Start: app}, nil},
+		{"a trailing slash and a step up", []string{app + "/", work + "/../workspace/app"}, Run{Start: app}, nil},
+		{"no absolute path", []string{".", "app", "~", ""}, Run{Start: app, Person: true}, nil},
+		{"the home, left by a run", []string{home, "/", toHome}, Run{Start: app}, nil},
+		{"the home, the person's", []string{home, toHome}, Run{Start: app, Person: true}, []string{home, toHome}},
+		{"an unrelated folder", []string{other, app}, Run{Start: app}, []string{other}},
+		{"a name the start's opens", []string{filepath.Join(away, "repo-old")}, Run{Start: linked},
+			[]string{filepath.Join(away, "repo-old")}},
+		{"a start that is a link, its trust withdrawn", []string{filepath.Join(away, "repo")},
+			Run{Start: linked, Person: true}, nil},
+		{"a start that is a link, trusted", nil, Run{Start: linked, Trusted: true}, []string{filepath.Join(away, "repo")}},
+		{"above a start that is a link", []string{away}, Run{Start: linked}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.run.Workspace = work
+			if got := Kept(tc.listed, tc.run); !slices.Equal(got, tc.want) {
+				t.Errorf("a start keeps %q of %q, want %q", got, tc.listed, tc.want)
+			}
+		})
+	}
+}
+
+// THE LIST ALONE CHANGES: the login, Copilot's own comment lines and every key
+// nothing here knows stay byte for byte, whatever the file's layout, and a
+// list already right is not written.
+//
+// Mutations, each red: re-encode the file; set the first of a key written
+// twice; report a change where there is none.
+func TestSettingTheTrustedFoldersKeepsEveryOtherByte(t *testing.T) {
+	const comments = "// User settings belong in settings.json.\n// This file is managed automatically.\n"
+	for _, tc := range []struct {
+		name, raw string
+		set       []string
+		want      string
+	}{
+		{"no file", "", []string{"/w/app"}, `{"trustedFolders":["/w/app"]}` + "\n"},
+		{"comments alone", comments, []string{"/w/app"}, comments + `{"trustedFolders":["/w/app"]}` + "\n"},
+		{"no key", comments + "{\n  \"copilotTokens\": {\"h\": \"t<&>\"}\n}\n", []string{"/w/app"},
+			comments + "{\"trustedFolders\":[\"/w/app\"],\n  \"copilotTokens\": {\"h\": \"t<&>\"}\n}\n"},
+		{"an empty object", "{ }", []string{"/w/app"}, `{"trustedFolders":["/w/app"] }`},
+		{"another list", "{\"a\": 1.0, \"trustedFolders\": [\n \"/w/app\",\n \"/x\"\n], \"b\": 1e3}", []string{"/x"},
+			`{"a": 1.0, "trustedFolders": ["/x"], "b": 1e3}`},
+		{"none left", `{"trustedFolders":["/w/app"]}`, nil, `{"trustedFolders":[]}`},
+		{"a null", `{"trustedFolders":null}`, []string{"/x"}, `{"trustedFolders":["/x"]}`},
+		{"the key twice", `{"trustedFolders":[],"trustedFolders":["/w/app"]}`, nil,
+			`{"trustedFolders":[],"trustedFolders":[]}`},
+		{"already so", `{"trustedFolders" : [ "/x" ]}`, []string{"/x"}, ""},
+		{"none, and none asked", `{"a":1}`, nil, ""},
+		{"no file, and none asked", "", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, changed, err := Set([]byte(tc.raw), tc.set)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := tc.want
+			if want == "" {
+				want = tc.raw
+			}
+			if string(got) != want || changed != (tc.want != "") {
+				t.Errorf("setting %q answers %q, changed %t; want %q", tc.set, got, changed, want)
+			}
+			if listed, err := Folders(got); err != nil || !slices.Equal(listed, tc.set) {
+				t.Errorf("what was written lists %q (%v), want %q", listed, err, tc.set)
+			}
+		})
+	}
+}
+
+// A FILE COPILOT COULD NOT READ WHOLE IS REFUSED, saying what to fix and never
+// a byte of the login it holds.
+//
+// Mutations, each red: replace a file that does not parse; read a list holding
+// something else as the folders it does hold; quote the file.
+func TestAConfigCopilotCouldNotReadIsRefused(t *testing.T) {
+	for name, raw := range map[string]string{
+		"cut short":          `{"copilotTokens":{"h":"sk-secret"},"trusted`,
+		"no object":          `["sk-secret"]`,
+		"null":               `null`,
+		"a string":           `{"copilotTokens":"sk-secret","trustedFolders":"/w/app"}`,
+		"a list with others": `{"copilotTokens":"sk-secret","trustedFolders":[1,"/w/app"]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, _, err := Set([]byte(raw), nil)
+			if err == nil {
+				t.Fatalf("a config Copilot could not read is written as %q", got)
+			}
+			if !strings.Contains(err.Error(), "fix the") || strings.Contains(err.Error(), "sk-secret") {
+				t.Errorf("the refusal %q names no fix, or quotes the login", err)
+			}
+		})
+	}
+	long, _ := json.Marshal(map[string]string{Key: strings.Repeat("é", 4000)})
+	if _, err := Folders(long); err == nil || len(err.Error()) > 1000 {
+		t.Errorf("a long value is refused in %d bytes", len(err.Error()))
+	}
+}

@@ -223,10 +223,15 @@ func copilotGuardCommand(paths Paths, policy string) string {
 	line(`  echo %s; echo "$f"`, q(copilotGuardMark+"file"))
 	line(`  echo %s`, q(copilotGuardMark+"settings"))
 	line(`  ask`)
+	// WHERE THE RUN STARTS, as the helper names it (checkout-start): the
+	// repository's tiers are read of the directory Copilot is asked in.
+	line(`  gs=; [ ! -f %[1]s ] || { chmod 700 %[1]s && gs=$(%[1]s -adapter checkout-start -config %[2]s < /dev/null); } || exit 1`,
+		q(paths.CopilotNoteHelper()), q(paths.CopilotCheckoutLaunch()))
+	line(`  [ -z "$gs" ] || cd "$gs" || exit 1`)
 	// A REPOSITORY'S TIERS ONLY UNDER A `.git` (measured on 1.0.129: a
 	// worktree's file, a directory with git off PATH; one naming no repository
-	// holds none, and asking costs a start); the workspace a run starts in has
-	// none, which saves two starts.
+	// holds none, and asking costs a start), so a run with no checkout saves
+	// two starts.
 	line(`  d=$PWD; while [ -n "$d" ] && [ ! -e "$d/.git" ]; do d=${d%%/*}; done`)
 	line(`  if [ -e "$d/.git" ]; then`)
 	line(`    echo %s`, q(copilotGuardMark+"repo"))

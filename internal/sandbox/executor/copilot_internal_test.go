@@ -3,8 +3,8 @@ package executor
 import (
 	"archive/tar"
 	"bytes"
-	"cmp"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -21,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/copilottrust"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -1308,34 +1309,34 @@ func TestACopilotRunHasNoWorkflowToolNorADeniedWeb(t *testing.T) {
 	}
 }
 
-// The run is pinned to its own home and trusted by COPILOT_ALLOW_ALL=true
-// (route (a), measured to widen nothing beyond --yolo), with the prompt-mode
-// switches on, as in an interactive session. The variables that add
-// instruction and skill directories are left as set; the ones that change how
-// the run reaches its model or waits, or keep it from starting a process, are
-// unset.
+// The run is pinned to its own home, and NO SWITCH TRUSTS A REPOSITORY past
+// its seat: each variable that does is unset, whatever the box, the seat or a
+// profile set (ADR-0215). The variables that add instruction and skill
+// directories are left as set; the ones that change how the run reaches its
+// model or waits, or keep it from starting a process, are unset.
 //
-// Mutations, each red: leave COPILOT_ALLOW_ALL or a prompt-mode switch out of
-// the pins; unset COPILOT_SKILLS_DIRS again; keep COPILOT_ALLOW_PROCESS_SPAWN.
-func TestACopilotRunIsPinnedToItsHomeAndTrust(t *testing.T) {
+// Mutations, each red: pin COPILOT_ALLOW_ALL or a prompt-mode switch, or leave
+// one as set; unset COPILOT_SKILLS_DIRS again; keep
+// COPILOT_ALLOW_PROCESS_SPAWN.
+func TestACopilotRunIsPinnedToItsHomeAndTrustsByNoSwitch(t *testing.T) {
 	paths := Paths{Home: "/box"}
 	pins := map[string]string{}
 	for _, p := range (Copilot{}).Pins(t.Context(), sandbox.RunRequest{}, paths) {
 		pins[p.Name] = p.Value
 	}
 	want := map[string]string{"COPILOT_HOME": "/box/.copilot", "COPILOT_AUTO_UPDATE": "false",
-		"COPILOT_TELEMETRY_DISABLED": "true", "COPILOT_MCP_TOOL_CACHE": "false", "COPILOT_ALLOW_ALL": "true",
-		"GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS": "true", "GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP": "true",
-		"GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS": "true", "COPILOT_TASK_WAIT_TIMEOUT_SECONDS": "1000000000000"}
+		"COPILOT_TELEMETRY_DISABLED": "true", "COPILOT_MCP_TOOL_CACHE": "false", "COPILOT_TASK_WAIT_TIMEOUT_SECONDS": "1000000000000"}
 	for k, v := range want {
 		if pins[k] != v {
 			t.Errorf("%s = %q, want %q", k, pins[k], v)
 		}
 	}
 	unset := (Copilot{}).Output(paths).Unset
-	for _, name := range []string{"COPILOT_CLI_DIST_DIR", "COPILOT_OFFLINE", "COPILOT_ALLOW_PROCESS_SPAWN"} {
-		if !slices.Contains(unset, name) {
-			t.Errorf("%s is not unset", name)
+	for _, name := range []string{"COPILOT_CLI_DIST_DIR", "COPILOT_OFFLINE", "COPILOT_ALLOW_PROCESS_SPAWN",
+		"COPILOT_ALLOW_ALL", "GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS", "GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP",
+		"GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS"} {
+		if _, pinned := pins[name]; pinned || !slices.Contains(unset, name) {
+			t.Errorf("%s is pinned %t, or not unset", name, pinned)
 		}
 	}
 	for _, name := range []string{"COPILOT_CUSTOM_INSTRUCTIONS_DIRS", "COPILOT_SKILLS_DIRS"} {
@@ -1382,69 +1383,30 @@ func TestACopilotRunNeverWritesTheHomesSettings(t *testing.T) {
 	}
 }
 
-// A RUN TRUSTS ITS START DIRECTORY WHERE COPILOT READS TRUST, config.json's
-// trustedFolders, adding its entry and leaving every other byte as written,
-// through a link into the file it leads to, the link kept. A directory already
-// trusted, by its own entry (a second run's included) or a folder above it,
-// leaves the file as it was. A file Copilot could not read, a trustedFolders
-// that is no list, or a link leading nowhere refuses the run naming the file
-// (and the key) before anything is written.
-//
-// Mutation: skip the write, drop the comment lines, append the start directory
-// again or below a trusted folder, take a name's start for a folder above it,
-// re-encode the file, replace an unreadable file, put a file in a link's
-// place, or create a file through a link leading nowhere; a case fails.
-func TestACopilotRunTrustsItsStartDirectoryInItsConfig(t *testing.T) {
-	box := sandbox.NewFakeSandbox("b")
-	start := copilotStartDir(PathsFor(box))
-	s := `"` + start + `"`
-	header := "// User settings belong in settings.json.\n// This file is managed automatically.\n"
-	pretty := "{\n  \"trustedFolders\": [\n    " + s + "\n  ]\n}"
-	for name, tc := range map[string]struct{ home, want string }{
-		"no config":       {want: pretty + "\n"},
-		"an empty file":   {home: "\n", want: pretty + "\n"},
-		"an empty object": {home: header + "{}\n", want: header + pretty + "\n"},
-		"a person's own folders": {
-			home: header + "{\n  \"copilotTokens\": {\n    \"https://github.com:u\": \"gho_placeholder\"\n  },\n" +
-				"  \"trustedFolders\": [\n    \"/srv/mine\"\n  ],\n  \"firstLaunchAt\": \"2026-01-01T00:00:00Z\"\n}\n",
-			want: header + "{\n  \"copilotTokens\": {\n    \"https://github.com:u\": \"gho_placeholder\"\n  },\n" +
-				"  \"trustedFolders\": [\n    \"/srv/mine\",\n    " + s + "\n  ],\n  \"firstLaunchAt\": \"2026-01-01T00:00:00Z\"\n}\n"},
-		"unknown keys kept byte for byte": {
-			home: header + "{\n  \"copilotTokens\": {\"u\":  \"gho_placeholder\"},\n  \"zz\": [1, {\"b\" :2.50}]\n}\n",
-			want: header + "{\n  \"copilotTokens\": {\"u\":  \"gho_placeholder\"},\n  \"zz\": [1, {\"b\" :2.50}],\n" +
-				"  \"trustedFolders\": [\n    " + s + "\n  ]\n}\n"},
-		"a compact file":                    {home: `{"a":{"b":1}}`, want: `{"a":{"b":1},"trustedFolders":[` + s + `]}`},
-		"a compact list":                    {home: `{"trustedFolders":["/a"]}`, want: `{"trustedFolders":["/a",` + s + `]}`},
-		"an empty list":                     {home: "{\n  \"trustedFolders\": []\n}\n", want: "{\n  \"trustedFolders\": [" + s + "]\n}\n"},
-		"a null list":                       {home: `{"trustedFolders":null,"x":1}`, want: `{"trustedFolders":[` + s + `],"x":1}`},
-		"already trusted":                   {home: header + `{"trustedFolders":["` + start + `"]}`},
-		"already trusted, a trailing slash": {home: header + `{"trustedFolders":["` + start + `/"]}`},
-		"a folder above it trusted":         {home: `{"trustedFolders":["` + path.Dir(start) + `"]}`},
-		"the root trusted":                  {home: `{"trustedFolders":["/"]}`},
-		// /work is no folder above /workspace, only the start of its name.
-		"a sibling sharing its name's start": {home: `{"trustedFolders":["` + path.Dir(start) + `/work"]}`,
-			want: `{"trustedFolders":["` + path.Dir(start) + `/work",` + s + `]}`},
-	} {
-		t.Run(name, func(t *testing.T) {
-			box := sandbox.NewFakeSandbox("b")
-			paths := PathsFor(box)
-			if tc.home != "" {
-				box.Put(paths.CopilotConfig(), tc.home)
-			}
-			want := cmp.Or(tc.want, tc.home)
-			for run := 1; run <= 2; run++ {
-				if _, err := (Copilot{}).WriteConfig(t.Context(), box, sandbox.RunRequest{}, Session{}, paths); err != nil {
-					t.Fatalf("run %d: WriteConfig: %v", run, err)
-				}
-				if raw, _ := box.ReadFile(t.Context(), paths.CopilotConfig()); string(raw) != want {
-					t.Errorf("run %d: config.json =\n%s\nwant\n%s", run, raw, want)
-				}
-			}
-		})
+// noHelperBox is a box no note helper is built for.
+type noHelperBox struct{ sandbox.Sandbox }
+
+func (b noHelperBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	if cmd == noteHelperUname {
+		return sandbox.ExecResult{Stdout: "Plan9 mips\n"}, nil
 	}
+	return b.Sandbox.Exec(ctx, cmd, opts)
+}
+
+// A CONFIG COPILOT COULD NOT READ REFUSES THE RUN BEFORE ANYTHING IS WRITTEN:
+// no JSON object, a trustedFolders that is no list, or a link leading nowhere,
+// each naming the file (and the key). A BOX WITH NO NOTE HELPER starts in no
+// checkout, so its engine leaves the folders Copilot trusts without the ones
+// an earlier start or a run left, through a link into the file it leads to.
+//
+// Mutations, each red: replace an unreadable file; leave the entries where no
+// helper sets them; put a file in a link's place; create a file through a link
+// leading nowhere.
+func TestACopilotRunRefusesAConfigItCouldNotRead(t *testing.T) {
+	header := "// User settings belong in settings.json.\n// This file is managed automatically.\n"
 	for _, bad := range []struct{ home, key string }{{home: "not json"}, {home: "[1]"}, {home: "null"},
-		{home: `{"trustedFolders":"/srv"}`, key: copilotTrustedFolders},
-		{home: `{"trustedFolders":[1]}`, key: copilotTrustedFolders},
+		{home: `{"trustedFolders":"/srv"}`, key: copilottrust.Key},
+		{home: `{"trustedFolders":[1]}`, key: copilottrust.Key},
 		{home: header + `{"a":1}` + "\n// a comment Copilot did not write\n"}} {
 		box := sandbox.NewFakeSandbox("b")
 		paths := PathsFor(box)
@@ -1495,14 +1457,18 @@ func TestACopilotRunTrustsItsStartDirectoryInItsConfig(t *testing.T) {
 		_, err := runner.WriteConfig(t.Context(), box, sandbox.RunRequest{}, Session{}, paths)
 		return err
 	}
-	t.Run("a linked config", func(t *testing.T) {
-		box, paths, target := linked(t, `{"a":1}`)
-		if err := write(t, box, paths); err != nil {
+	t.Run("no helper, a linked config", func(t *testing.T) {
+		box, paths, target := linked(t, "")
+		content := `{"a":1,"trustedFolders":["/srv/mine","` + box.Home() + "/" + sandbox.WorkspaceSubdir + `/app","` +
+			box.Home() + `"]}`
+		if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := write(t, noHelperBox{box}, paths); err != nil {
 			t.Fatalf("WriteConfig through a linked config.json: %v", err)
 		}
-		start := `"` + copilotStartDir(paths) + `"`
-		if raw, _ := os.ReadFile(target); string(raw) != `{"a":1,"trustedFolders":[`+start+`]}` {
-			t.Errorf("the linked file = %s, want it trusting the start directory", raw)
+		if raw, _ := os.ReadFile(target); string(raw) != `{"a":1,"trustedFolders":["/srv/mine"]}` {
+			t.Errorf("the linked file = %s, want it without the folders a run left", raw)
 		}
 		if fi, err := os.Lstat(paths.CopilotConfig()); err != nil || fi.Mode()&os.ModeSymlink == 0 {
 			t.Errorf("config.json is no longer a link (%v)", err)
@@ -1531,8 +1497,7 @@ func TestACopilotRunTrustsItsStartDirectoryInItsConfig(t *testing.T) {
 // WriteConfig writes the run's instructions told of notes, its
 // extension wired to its route, its cap and its state under a key minted for
 // this launch, and its MCP servers; the login's config.json keeps its tokens
-// as the box's seeded login has them, gaining only the start directory among
-// its trusted folders. Two launches of one session get two keys, so the
+// as the box's seeded login has them. Two launches of one session get two keys, so the
 // second counts nothing the first left.
 //
 // Mutation: rewrite config.json's tokens, wire the extension to no state, or
@@ -1560,10 +1525,10 @@ func TestCopilotWriteConfigWritesItsHomeAndKeepsTheLogin(t *testing.T) {
 	}
 	var config map[string]any
 	want := map[string]any{"copilotTokens": map[string]any{"https://github.com:u": "gho_placeholder"},
-		"trustedFolders": []any{copilotStartDir(paths)}}
+		"trustedFolders": []any{}}
 	if err := json.Unmarshal([]byte(read(paths.CopilotConfig())), &config); err != nil ||
 		!reflect.DeepEqual(config, want) {
-		t.Errorf("config.json = %s (%v), want the login as seeded, trusting the start directory",
+		t.Errorf("config.json = %s (%v), want the login as seeded",
 			read(paths.CopilotConfig()), err)
 	}
 	if got := read(paths.CopilotRunInstructions()); !strings.HasPrefix(got, "Work well.\n\n") ||

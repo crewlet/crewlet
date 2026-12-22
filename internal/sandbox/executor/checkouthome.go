@@ -8,6 +8,8 @@ import (
 	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
+	"github.com/crewlet/crewlet/internal/toolname"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // checkoutHome is where a runner handing the checkouts below its working
@@ -134,6 +136,53 @@ type checkoutRepoConfig struct {
 	Hooks   []string           `json:"hooks"`
 	Agent   string             `json:"agent"`
 	Home    *checkoutRepoHome  `json:"home"`
+	// Trusts is, for a harness that starts in a checkout, the folders it
+	// trusts, in place of Servers, Hooks, Agent and Home.
+	Trusts *checkoutRepoTrusts `json:"trusts,omitempty"`
+}
+
+// repoConfigInstruction is what a run of h is told of its checkouts' own
+// config, what it holds (kinds) and what an untrusted one still brings and
+// where this start's list of them is (until): how to trust one with the note
+// helper at helper, and what no trust can cover and why ([repoconfig.Walk]).
+func repoConfigInstruction(h repoconfig.Harness, helper, kinds, until string) string {
+	var dirs []words.Said
+	for _, d := range repoconfig.Roots(h) {
+		dirs = append(dirs, words.Said("`"+d+"`"))
+	}
+	return "## Your repositories' own config\n\nA checkout's own config (every file under its " + words.And(dirs) +
+		": " + kinds + ") loads only at a digest your seat trusts, from the start after you trust it; " + until +
+		". To trust one, read its files first, then run `" + helper + " -adapter repo-config -harness " + string(h) +
+		" -dir <checkout>` in the shell and pass what it prints, with why you trust it, to `" +
+		toolname.TrustRepositoryConfig + "`. The digest covers every file as you read it, so a file changed since " +
+		"loads nothing until you trust it again. No trust can cover a config holding a link that is absolute, " +
+		"leaves those directories or follows more than 40 links, a pipe, device or socket, or a path that is not " +
+		"UTF-8, which its digest could not stand for as you read it, nor one past " +
+		fmt.Sprintf("%d files or %d MiB", repoconfig.MaxFiles, repoconfig.MaxBytes>>20) + ", which every start " +
+		"would pay to check. A Gitlet repository you cloned in the shell, under any URL, cannot be trusted until " +
+		"you check it out with `" + toolname.CodeCheckout + "`."
+}
+
+// checkoutRepoTrusts is the helper's launchTrusts: File, where the harness
+// keeps the folders it trusts; Person, whether one above the workspace is the
+// person's own answer ([sandbox.RunRequest.Placement]).
+type checkoutRepoTrusts struct {
+	File   string `json:"file"`
+	Person bool   `json:"person,omitempty"`
+}
+
+// read fills rc's trusts from the launch's, unread where it handed none or
+// handed a read for another harness, so no checkout loads on a read that is
+// not this harness's.
+func (rc *checkoutRepoConfig) read(in *sandbox.RepoConfigLaunch) *checkoutRepoConfig {
+	if rc.Unread = in == nil || in.Harness != rc.Harness || in.Unread; rc.Unread {
+		return rc
+	}
+	rc.Gitlet = in.Gitlet
+	for _, t := range in.Trusted {
+		rc.Trusted = append(rc.Trusted, checkoutTrust{RepoKey: t.RepoKey, Digest: t.Digest})
+	}
+	return rc
 }
 
 // checkoutRepoHome is the helper's launchHome: Dir, the box home; Roots, the

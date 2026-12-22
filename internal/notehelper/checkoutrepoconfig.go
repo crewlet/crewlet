@@ -43,6 +43,7 @@ type launchRepoConfig struct {
 	Hooks   []string           `json:"hooks"`
 	Agent   string             `json:"agent"`
 	Home    *launchHome        `json:"home"`
+	Trusts  *launchTrusts      `json:"trusts,omitempty"`
 }
 
 // launchHome is the box home whose config the harness loads at every start:
@@ -101,6 +102,11 @@ type handedForm struct {
 	hooks   []string
 	agents  []string
 	jsonAs  func(pattern string, raw []byte) []byte
+	// starts is a harness that starts in a checkout and gates it by a trust of
+	// its own ([launchRepoConfig.startIn]) rather than by a root its run adds;
+	// trustedSkills, the skill directories it reads there only once trusted.
+	starts        bool
+	trustedSkills []string
 }
 
 // handedForms is each harness whose repository config a launch gates.
@@ -109,11 +115,13 @@ var handedForms = map[repoconfig.Harness]handedForm{
 		servers: []string{"mcp_config.json", "plugins/*/mcp_config.json"},
 		hooks:   []string{"hooks.json", "plugins/*/hooks.json", "plugins/*/hooks/hooks.json"},
 		agents:  []string{"agents/*", "plugins/*/agents/*"}, jsonAs: agyJSON},
+	repoconfig.Copilot: {starts: true, trustedSkills: []string{".copilot/skills"}},
 }
 
 // check refuses a repoConfig the launch cannot follow.
 func (rc *launchRepoConfig) check() error {
-	if _, ok := handedForms[rc.Harness]; !ok {
+	form, ok := handedForms[rc.Harness]
+	if !ok {
 		return fmt.Errorf("the launch config's repoConfig names the harness %q, none whose repository config "+
 			"the helper gates", rc.Harness)
 	}
@@ -123,6 +131,13 @@ func (rc *launchRepoConfig) check() error {
 	}
 	if rc.Unread && len(rc.Trusted) > 0 {
 		return errors.New("the launch config's repoConfig is unread yet names trusts")
+	}
+	if form.starts {
+		if rc.Trusts == nil || !filepath.IsAbs(rc.Trusts.File) || rc.Home != nil {
+			return errors.New("the launch config's repoConfig names no file of the folders its harness trusts, as an " +
+				"absolute path, or names a home its harness does not hold to the run's own")
+		}
+		return nil
 	}
 	if len(rc.Servers) == 0 || len(rc.Hooks) == 0 || rc.Agent == "" {
 		return errors.New("the launch config's repoConfig names no servers, hooks or agent, the names no " +
@@ -157,6 +172,9 @@ func (r *homeRefusal) Error() string {
 // process in a reused box swapped in.
 func (rc *launchRepoConfig) checkHome() error {
 	h := rc.Home
+	if h == nil {
+		return nil
+	}
 	file, what := rc.ownNamesIn(checkoutFiles(h.Dir), h.Roots, h.Plugins, h.Agents, h.Servers)
 	if file == "" {
 		return nil
@@ -849,9 +867,14 @@ func (rc *launchRepoConfig) handRules(state string, roots []string, handed []han
 	return nil
 }
 
-// front is the frontmatter a rule file of the harness's loads under.
+// front is the frontmatter a rule file of the harness's loads under, "" for
+// a harness that needs none.
 func (rc *launchRepoConfig) front() string {
-	return "---\n" + handedForms[rc.Harness].front + "\n---\n"
+	front := handedForms[rc.Harness].front
+	if front == "" {
+		return ""
+	}
+	return "---\n" + front + "\n---\n"
 }
 
 // writeRule writes text as the rule file name under state's [repoConfigRules].

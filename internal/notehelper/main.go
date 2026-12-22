@@ -187,7 +187,8 @@
 // spec names none). Its `budget` (Hermes's, hermesrepo.go, needing `gated`;
 // Muse's, checkoutmuse.go) bounds the sections with what loads beside them;
 // `skipped` lines go to the skip log; `repoConfig` gates roots
-// (checkoutrepoconfig.go). It keeps what it handed in state/launched.json, for
+// (checkoutrepoconfig.go), or sets the folders a harness that starts in a
+// checkout trusts (copilotstart.go; checkout-start prints that checkout). It keeps what it handed in state/launched.json, for
 // copilot-launch (copilotrepo.go). It writes state/nested.json, the -config of
 // the harness's nested adapter, which the run's post-tool hook runs after each
 // of the main loop's tool calls: it claims each checkout that appeared since,
