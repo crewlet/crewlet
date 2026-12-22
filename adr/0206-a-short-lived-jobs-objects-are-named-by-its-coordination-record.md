@@ -11,6 +11,8 @@
   - `internal/coord.TestEveryObjectANewerBuildsRecordNamesIsKept`
   - `internal/coord/kv.TestAWaitingCaptureWhoseHeadDoesNotReadFailsTheListing`
   - `internal/engine.TestTheCollectorKeepsAWaitingDatabaseWhileItsRecordWaits`
+  - `internal/engine.TestAFinalPassMovesTheDatabasesThatWait`
+  - `internal/engine.TestAFinalPassWaitsForEveryProcessThatMayStillFile`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -30,17 +32,23 @@ coordination store, not by a replicated row. Two are:
 The object collector reads those records beside the declared reference tables
 (`collect.Records`): an object a record names is kept from collection, and goes
 at the first pass after no record names it. It is nothing else's: never
-audited, carried by a backup, counted against the company's storage limit or
-copied by a store move: an export is the company's to ask for again, and a
-waiting database is its row's once applied. Records that cannot be read fail
-the pass, which deletes nothing, and so does one waiting memory whose head does
-not read. ADR-0027's rule holds as for a row: a record names only a key minted
-within `objstore.RecordWithin` of its write, so no record comes to name a key
-the collector judges.
+audited, carried by a backup or counted against the company's storage limit.
+Records that cannot be read fail the pass, which deletes nothing, and so does one
+waiting memory whose head does not read. ADR-0027's rule holds as for a row: a
+record names only a key minted within `objstore.RecordWithin` of its write, so no
+record comes to name a key the collector judges.
 
 A pass reads the records once, before it pins the tables. A waiting memory's
 record goes only after its row is committed, so a record already gone when the
 pass read them has its row in every table read after.
+
+A move to another object store leaves an export behind, which the company can ask
+for again, and copies what a waiting memory names. That memory is applied after
+the move as before it, so the row it becomes names the object in the store the
+fleet moved to, and by then the one it left may be gone. The final pass reads the
+records twice, the second time once the store it leaves is sealed and no process
+holds a seat or still keeps what a run left, since filing needs none of the
+admissions a move waits out. An unread list fails it.
 
 ## Why the obvious alternative is wrong
 

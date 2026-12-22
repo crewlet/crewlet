@@ -10091,7 +10091,7 @@ The engine sets no deadline; a client should give a long one. `crewlet backup` a
 
 ### `POST /objects/migrate`
 
-Copies every object the company's files name from the fleet's object store into an S3-compatible bucket, plus every object a derived row names (which the engine could rebuild, but would on every node), and on the final pass moves the fleet's record of where its files are. `crewlet objects migrate
+Copies every object the company's files name from the fleet's object store into an S3-compatible bucket, plus every object a derived row names (which the engine could rebuild, but would on every node) or a [waiting harness memory](../concepts/object-store.md#named-by-a-jobs-record) does, and on the final pass moves the fleet's record of where its files are. `crewlet objects migrate
 --to s3` is a client of this route; the procedure is in [Moving the files to a
 bucket](../concepts/object-store.md#moving-the-files-to-a-bucket).
 
@@ -10111,19 +10111,21 @@ bucket](../concepts/object-store.md#moving-the-files-to-a-bucket).
   "pass": {"referenced": 18211, "present": 18190, "copied": 21,
            "copied_bytes": 4194304, "unreadable": 0, "complete": true,
            "derived": {"referenced": 64, "present": 61, "copied": 3,
-                       "copied_bytes": 12582912, "unreadable": 0}},
+                       "copied_bytes": 12582912, "unreadable": 0},
+           "waiting": {"referenced": 2, "present": 1, "copied": 1,
+                       "copied_bytes": 40960, "unreadable": 0}},
   "next": "The fleet's files are in …"
 }
 ```
 
 `pass.present` counts objects the bucket already held at their size (and digest, where the provider keeps one), so a stopped pass resumes by running again. `pass.unreadable` counts objects the fleet's store could not give back whole (missing or damaged), named in `pass.unreadable_files`; no copy can bring them back, and `objects_missing` already counts them. `pass.derived` holds the same counts for the objects derived rows name ([live, retired and derived
-references](../concepts/object-store.md#live-retired-derived-and-expendable-references)), copied like a file's. An unreadable derived object is counted in `pass.derived.unreadable`, named nowhere, and never holds the final pass up: nothing is lost, the engine builds it again.
+references](../concepts/object-store.md#live-retired-derived-and-expendable-references)), copied like a file's. An unreadable derived object is counted in `pass.derived.unreadable`, named nowhere, and never holds the final pass up: nothing is lost, the engine builds it again. `pass.waiting` holds them for what waiting harness memory names, each object once; an unreadable one is likewise only counted, though no store has it.
 
 It is **synchronous** and runs to its end even if the client gives up, for the backup's reason. It needs `admin` and a recent proof of identity, like every deployment control. Refusals:
 
-- **409 `objects_migration_refused`**, reason in `detail`: a target that is not an absolute path, does not load, names no bucket, names the store the fleet already uses, or fails the bucket's probe; a node whose memory could not keep its floors with the bucket's buffers (the shortfall and what to raise in `detail`); a node holding no copy of the company's records (run it against a data node); and for the final pass, a node not in `maintenance` mode, any node still admitted to publish, an estate this node has not applied to the end or holds incomplete, or rows it cannot read that may name a file (a data node the fleet counts running a state log this build does not, or this node's copy of the estate migrated by a newer build; [What a build cannot
+- **409 `objects_migration_refused`**, reason in `detail`: a target that is not an absolute path, does not load, names no bucket, names the store the fleet already uses, or fails the bucket's probe; a node whose memory could not keep its floors with the bucket's buffers (the shortfall and what to raise in `detail`); a node holding no copy of the company's records (run it against a data node); and for the final pass, a node not in `maintenance` mode, any node still admitted to publish, one still running seats or stopping with a run's results left to keep, an estate this node has not applied to the end or holds incomplete, or rows it cannot read that may name a file (a data node the fleet counts running a state log this build does not, or this node's copy of the estate migrated by a newer build; [What a build cannot
   see](../concepts/object-store.md#what-a-build-cannot-see)). A final pass copies only what this build's tables name, and the store it leaves behind is deleted after it.
-- **503 `objects_migration_failed`**, with a `Retry-After`: the fleet's store or the bucket stopped answering. The body's `report` counts what was copied; the stores' own words are in this node's log. Run it again.
+- **503 `objects_migration_failed`**, with a `Retry-After`: the fleet's store, the bucket or the coordination store stopped answering. The body's `report` counts what was copied; the stores' own words are in this node's log. Run it again; after a final pass whose `report` says `sealed`, before any node leaves maintenance mode.
 
 ### `GET /backups`
 
