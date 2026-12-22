@@ -18,6 +18,9 @@ import (
 // HermesArchiveFormat is the layout a Hermes run packs its session in.
 const HermesArchiveFormat = hermesArchiveFormat
 
+// HermesFixtureTitle is the title of the captured fixtures' session.
+const HermesFixtureTitle = hermesFixtureTitle
+
 // HermesStandIn is a new directory holding a stand-in of Hermes 0.23.3's
 // launcher and of the modules the run's carry script reads, the box's managed
 // scope at system ([hermesLauncherStandIn]).

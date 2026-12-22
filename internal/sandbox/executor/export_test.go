@@ -213,7 +213,11 @@ const (
 	ClaudeArchiveFormat   = claudeArchiveFormat
 	OpenCodeArchiveFormat = openCodeArchiveFormat
 	QwenArchiveFormat     = qwenArchiveFormat
+	CodexArchiveFormat    = codexArchiveFormat
 )
+
+// CodexArchiveMember is the one member of a Codex session's archive.
+func CodexArchiveMember(thread string) string { return codexArchiveMember(thread) }
 
 // HeldPlainMax is the most plaintext a pack beside a working harness packs
 // ([heldPlainMax]): what a case sizes a session past it by.
