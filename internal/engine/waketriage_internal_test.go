@@ -166,7 +166,7 @@ func TestATriagePlaysOverTheRealToolSessionAndFencesTheWake(t *testing.T) {
 		{Calls: []llmtest.Call{{Name: prompts.TriageTool,
 			Args: `{"decision":"input","reason":"a fact the release needs"}`}}},
 	}}}}
-	v, err := runTriage(t.Context(), triageDeps{provider: decides, key: "cheap", host: host}, in)
+	v, err := runTriage(t.Context(), decisionDeps{provider: decides, key: "cheap", host: host}, in)
 	if err != nil || v.decision != triageInput || v.reason != "a fact the release needs" {
 		t.Fatalf("the triage decided %+v, %v; want input after its invalid call was refused", v, err)
 	}
@@ -184,7 +184,7 @@ func TestATriagePlaysOverTheRealToolSessionAndFencesTheWake(t *testing.T) {
 	}
 
 	silent := &llmtest.Script{Runs: []llmtest.Run{{Responses: []llmtest.Response{{Text: "it is input"}}}}}
-	if _, err := runTriage(t.Context(), triageDeps{provider: silent, key: "cheap", host: host}, in); err == nil {
+	if _, err := runTriage(t.Context(), decisionDeps{provider: silent, key: "cheap", host: host}, in); err == nil {
 		t.Error("a triage whose model called nothing decided something")
 	}
 }

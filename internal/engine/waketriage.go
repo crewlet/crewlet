@@ -8,30 +8,21 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/steer"
-	"github.com/crewlet/crewlet/internal/agent/structured"
-	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
-	"github.com/crewlet/crewlet/internal/providers/llm"
-	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 	"github.com/crewlet/crewlet/internal/sandbox"
-	"github.com/crewlet/crewlet/internal/toolsession"
 	"github.com/crewlet/crewlet/internal/workkey"
 )
 
@@ -89,163 +80,39 @@ func (v triageVerdict) rule() routeRule {
 	return ruleTriageFailed
 }
 
-// triageRounds bounds one triage's model requests: the decision, and one more
-// after the engine refused an invalid one. A model that twice ignores a closed
-// four-value enum will not take a third telling, and the wake stays.
-const triageRounds = 2
-
-// triageTimeout bounds one triage: a harness's cold start and one short
-// completion are seconds, so ninety leaves room for a slow vendor and still
-// ends inside the router's two-minute backstop ([routeBackstop]).
-const triageTimeout = 90 * time.Second
-
 // maxJobTriages is the most wakes one job's triage weighs. Past sixteen other
 // messages about one run's work in one job, the work is a conversation that
 // belongs in a turn of its own, and every further call would be spent on it.
 const maxJobTriages = 16
 
 // triagesPerRead is the most triages one read of the held inbox makes, so a
-// read lasts at most four [triageTimeout]s; the rest are weighed next read.
+// read lasts at most four [decisionTimeout]s; the rest are weighed next read.
 // Four is [sandbox.MaxJobWakes]: a burst no job could hold more of.
 const triagesPerRead = sandbox.MaxJobWakes
 
-// maxTriageReasonRunes bounds the reason a triage gives, which only a log
-// line carries: a sentence.
-const maxTriageReasonRunes = 300
-
-// errTriageUndecided is a triage whose model submitted no decision.
-var errTriageUndecided = errors.New("engine: the triage submitted no decision")
-
-// triageDeps is what one triage runs on.
-type triageDeps struct {
-	provider llm.Provider
-	key      string
-	host     *toolsession.Host
-	fence    func() error
-	now      func() time.Time
-}
-
-// runTriage is one triage of in on d: one tool, [prompts.TriageTool], under a
-// fence minted for the call, within [triageRounds] and [triageTimeout].
-func runTriage(ctx context.Context, d triageDeps, in prompts.WakeTriage) (triageVerdict, error) {
-	ctx, cancel := context.WithTimeout(ctx, triageTimeout)
-	defer cancel()
+// runTriage is one triage of in on d, under a fence minted for the call.
+func runTriage(ctx context.Context, d decisionDeps, in prompts.WakeTriage) (triageVerdict, error) {
 	if runes := []rune(in.Wake.Text); len(runes) > steer.MaxWakeRunes {
 		in.Wake.Cut, in.Wake.Text = in.Wake.Cut+len(runes)-steer.MaxWakeRunes, string(runes[:steer.MaxWakeRunes])
 	}
-	surf := &triageSurface{}
-	_, err := toolloop.Run(ctx, toolloop.Config{
-		Provider: d.provider, ProviderKey: d.key, Surface: surf, Host: d.host,
-		ServerTitle: in.Seat, MaxRounds: triageRounds, OwnPrompt: true,
-		Messages: []llm.Message{{Role: llm.RoleSystem, Content: prompts.WakeTriageSystem},
-			{Role: llm.RoleUser, Content: prompts.BuildWakeTriage(provenance.NewBoundary(), in)}},
-		TerminateAfter: []string{prompts.TriageTool}, Fence: d.fence, Now: d.now,
+	decision, reason, err := decide(ctx, d, closedDecision[triageDecision]{
+		seat: in.Seat, tool: prompts.TriageTool, says: "Submit what kind of message this is.",
+		answers: triageDecisions, system: prompts.WakeTriageSystem,
+		user: prompts.BuildWakeTriage(provenance.NewBoundary(), in),
 	})
 	if err != nil {
 		return triageVerdict{}, fmt.Errorf("engine: the wake's triage: %w", err)
 	}
-	v, ok := surf.result()
-	if !ok {
-		return triageVerdict{}, errTriageUndecided
-	}
-	return v, nil
+	return triageVerdict{decision: decision, reason: reason}, nil
 }
 
-// triageSurface takes the decision and offers nothing to read.
-type triageSurface struct {
-	mu      sync.Mutex
-	verdict triageVerdict
-	got     bool
-}
-
-var _ toolloop.Surface = (*triageSurface)(nil)
-
-func (*triageSurface) ToolDefs() []llm.ToolDef {
-	enum := make([]string, 0, len(triageDecisions))
-	for _, d := range triageDecisions {
-		enum = append(enum, string(d))
-	}
-	return []llm.ToolDef{{Name: prompts.TriageTool, Description: "Submit what kind of message this is.",
-		Parameters: map[string]any{"type": "object", "additionalProperties": false,
-			"required": []string{"decision", "reason"},
-			"properties": map[string]any{
-				"decision": map[string]any{"type": "string", "enum": enum},
-				"reason":   map[string]any{"type": "string", "maxLength": maxTriageReasonRunes},
-			}}}}
-}
-
-func (*triageSurface) AnnotationsOf(string) mcp.Annotations { return mcp.Annotations{} }
-func (*triageSurface) Phase() string                        { return string(phase.Triage) }
-
-func (s *triageSurface) Admit(name string, _ map[string]any) toolloop.Admitted {
-	return func(_ context.Context, call llm.ToolCall) (toolloop.ToolResult, error) {
-		var got struct {
-			Decision triageDecision `json:"decision"`
-			Reason   string         `json:"reason"`
-		}
-		err := structured.Remarshal(call.Arguments, &got)
-		if name != prompts.TriageTool || err != nil || !got.Decision.Valid() {
-			return toolloop.ToolResult{Failed: true, Cause: mcp.RefusalInvalid,
-				Output: "call " + prompts.TriageTool + " with {\"decision\": one of input, steer, request, " +
-					"noise, \"reason\": \"one sentence\"}"}, nil
-		}
-		reason := strings.TrimSpace(got.Reason)
-		if runes := []rune(reason); len(runes) > maxTriageReasonRunes {
-			reason = string(runes[:maxTriageReasonRunes])
-		}
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.verdict, s.got = triageVerdict{decision: got.Decision, reason: reason}, true
-		return toolloop.ToolResult{Output: "received"}, nil
-	}
-}
-
-func (s *triageSurface) result() (triageVerdict, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.verdict, s.got
-}
-
-// triageDepsFor is what handle's triage for run runs on: the role's `triage`
-// chain ([phase.Triage]), each member recorded in the auxiliary ledger as the
-// running turn's [types.AuxWakeTriage] and charged to the seat's meter, asked
-// before each call; this process's tool host; the seat's lease fence.
-func (e *Engine) triageDepsFor(ctx context.Context, handle string, run sandbox.PendingRun) (triageDeps, error) {
-	company := e.Company()
-	if company == nil || company.Org == nil || company.Models == nil || e.sessions == nil {
-		return triageDeps{}, errors.New("engine: this node runs no company with models and a tool host")
-	}
-	role := company.Org.Role(handle)
-	if role == nil {
-		return triageDeps{}, fmt.Errorf("engine: the chart holds no seat %q", handle)
-	}
-	walk, err := company.Models.Walk(role, phase.Triage)
-	if err != nil {
-		return triageDeps{}, err
-	}
-	members := walk.Members
-	seam, _ := e.seamFor(company)
-	// ITS SPEND IS THE LEDGER'S ALONE, filed under the parked run's turn and
-	// unit of work: it runs while no segment of the turn is open, so no
-	// segment's charge to its work item holds it (ADR-0022).
-	use := auxspend.Use{Stage: types.AuxStageTurn, Purpose: types.AuxWakeTriage, TurnID: run.TurnID,
-		WorkKey: run.WorkKey}
-	// THE SEAT'S METER ON THE WRAPPER ALONE: the loop is handed no Budget, or
-	// every call would be charged twice.
-	if m := e.meterFor(company, handle); m != nil {
-		m.observe(ctx)
-		use.Budget = m
-	}
-	if members, err = seam.recordedMembers(role, members, use); err != nil {
-		return triageDeps{}, err
-	}
-	provider, err := chain.New(members, chain.Options{Fleet: walk.Picks,
-		Begin: func(key string) func() { return company.Models.Begin(role, phase.Triage, key) }})
-	if err != nil {
-		return triageDeps{}, err
-	}
-	return triageDeps{provider: provider, key: members[0].Key, host: e.sessions, fence: e.seatFence(handle),
-		now: e.now}, nil
+// triageDepsFor is what handle's triage for run runs on, spent as the running
+// turn's [types.AuxWakeTriage]. ITS SPEND IS THE LEDGER'S ALONE, filed under
+// the parked run's turn and unit of work: it runs while no segment of the turn
+// is open, so no segment's charge to its work item holds it (ADR-0022).
+func (e *Engine) triageDepsFor(ctx context.Context, handle string, run sandbox.PendingRun) (decisionDeps, error) {
+	return e.decisionDepsFor(ctx, handle, auxspend.Use{Stage: types.AuxStageTurn, Purpose: types.AuxWakeTriage,
+		TurnID: run.TurnID, WorkKey: run.WorkKey})
 }
 
 // triage is handle's triage of w for run, weighed for rel: a failure is a
