@@ -256,8 +256,10 @@ func opensDirective(line string) bool {
 	return strings.HasPrefix(strings.TrimLeft(line, " \t"), "::")
 }
 
-var footnoteRE = regexp.MustCompile(`^ {0,3}\[\^[^\]\s]+\]:`)
+var footnote = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^ {0,3}\[\^[^\]\s]+\]:`)
+})
 
 // opensFootnote reports whether line opens a footnote's definition, `[^1]: …`,
 // which the site's parser knows and [markdown]'s does not.
-func opensFootnote(line string) bool { return footnoteRE.MatchString(line) }
+func opensFootnote(line string) bool { return footnote().MatchString(line) }
