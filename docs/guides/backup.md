@@ -117,9 +117,15 @@ The manifest records the position **read from the copy itself**, not the live da
 
 ### From the dashboard
 
-**Settings › Backups & retention** takes one too: **Take a backup** asks the node serving the page (`POST /backup`) for a directory on **that node's host** (nothing is downloaded), offering a fresh directory beside that node's last copy when it has one. The copy can take minutes on a large store; closing the dialog does not stop it, and the outcome arrives as a notice either way.
+**Settings › Backups & retention** takes one too: **Take a backup** asks the node serving the page (`POST /backup`), and the copy stays on **that node's host** (nothing is downloaded). Leave the directory blank to put it with the node's scheduled backups, or name one; a node with no schedule needs one named, and is offered a fresh directory beside its last copy. The copy can take minutes on a large store; closing the dialog does not stop it, and the outcome arrives as a notice either way.
 
-The same screen shows what the fleet has backed up ([`GET /backups`](../reference/api-endpoints.md#get-backups)): each node's newest copy and the operator's newest acknowledgement of each log (directory, size, reach, whether the trim counts it, with every point some log's trim reads marked **newest**), and the **backup history**: every backup a person asked any node for over the event log's 30 days, failures included, each with the host that holds it. The register keeps only each node's newest point and each log's newest acknowledgement, so the history is where a failed night shows. A node you [evict](retention.md#eviction) loses its point once the eviction has taken effect on every log, so no log is trimmed against it and the screen stops listing it. The directory itself is untouched: keep or delete it.
+The same screen shows what the fleet has backed up ([`GET /backups`](../reference/api-endpoints.md#get-backups)):
+
+- **Backup schedule**: for each data node, when it next takes one, how often, how many it keeps, their size and where. A node that owes one it could not take says why, and what to do about it.
+- **Newest per node and log**: each node's newest copy and the operator's newest acknowledgement of each log (directory, size, reach, whether the trim counts it, with every point some log's trim reads marked **newest**).
+- **Backup history**: every backup over the event log's 30 days, a schedule's or a person's, each with the host that holds it.
+
+The register keeps only each node's newest point and each log's newest acknowledgement, so the history is where a failed night shows. A node you [evict](retention.md#eviction) loses its point once the eviction has taken effect on every log, so no log is trimmed against it and the screen stops listing it. The directory itself is untouched: keep or delete it.
 
 ### One node, or every node?
 
@@ -158,7 +164,7 @@ A node with `data` takes a backup whenever its newest is older than `backup.inte
 
 **It removes only its own**: directories under its node id that are named for a time, one you asked for without a directory among them. A backup you put in a directory you named is yours to delete.
 
-**The node's log says why one was not taken.** `backup_schedule_skipped` names the reason once, until it changes: `no_room` (with what it needs and what is free), `busy` (another backup is running), `behind` (the node is catching up with its logs) or `stopping`. `backup_schedule_failed` is every backup that ended in an error, tried again after 5 minutes, then after twice as long each time, up to an hour. The fleet says it with [`backup_age`](retention.md#a-company-that-never-backs-up-never-trims) once no backup is within `backup_max_age`.
+**A backup that was due and is not there says why**, on [the dashboard](#from-the-dashboard) and in the node's log. `backup_schedule_skipped` names the reason once, until it changes: `no_room` (with what it needs and what is free), `busy` (another backup is running), `behind` (the node is catching up with its logs) or `stopping`. `backup_schedule_failed` is every backup that ended in an error, tried again after 5 minutes, then after twice as long each time, up to an hour. The history holds each backup taken and the first of a row that failed or had no room. The fleet says it with [`backup_age`](retention.md#a-company-that-never-backs-up-never-trims) once no backup is within `backup_max_age`.
 
 ### Where to put it, and how often
 

@@ -3,11 +3,13 @@
  * answers it, and takes a backup through `POST /backup`.
  *
  * The invariants: the point marked newest is the ENGINE's — the one the trim
- * reads — and a point the policy does not count says so; the history is every
- * requested backup with the host that holds it, a failure drawn as one; and a
- * backup taken here goes to the directory typed, on the node serving the page,
- * with the engine's own outcome said in a toast whether or not the dialog is
- * still open, and a refusal about the directory said on the field.
+ * reads — and a point the policy does not count says so; each node's own schedule
+ * says when it next takes one, and why the one it owed is not there; the history
+ * is every backup, a schedule's or a person's, with the host that holds it, a
+ * failure drawn as one; and a backup taken here goes to the directory typed, or
+ * with the node's scheduled ones where none is, on the node serving the page, with
+ * the engine's own outcome said in a toast whether or not the dialog is still
+ * open, and a refusal about the directory said on the field.
  */
 
 import { StrictMode } from "react";
@@ -20,7 +22,7 @@ import { FrameReadings } from "~/app/Shell.tsx";
 import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
-import type { BackupPointRow, BackupsAnswer } from "~/contract/backups.ts";
+import type { BackupNodeRow, BackupPointRow, BackupsAnswer } from "~/contract/backups.ts";
 import type { RetentionReport } from "~/protocol/index.ts";
 import { healthFrame } from "~/test/health.ts";
 import { withDerived } from "~/test/org.ts";
@@ -30,8 +32,35 @@ import { engineJson } from "~/test/engineAnswer.ts";
 
 const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
 
+/** A node backing itself up every six hours, its newest two hours old. */
+const backingUp = (
+  node: string,
+  over: Partial<NonNullable<BackupNodeRow["schedule"]>> = {},
+): BackupNodeRow => ({
+  node,
+  reported: true,
+  schedule: {
+    dir: `/var/lib/crewlet/backups/${node}`,
+    interval_seconds: 21_600,
+    kept: 4,
+    bytes: 8 * 1024 * 1024 * 1024,
+    newest: hoursAgo(2),
+    next: hoursAgo(-4),
+    taking: null,
+    owed: "",
+    since: null,
+    needs: 0,
+    free: 0,
+    ...over,
+  },
+});
+
+/** The node serving the page, told not to back itself up. */
+const off: BackupNodeRow = { node: "node-a", reported: true, schedule: null };
+
 const answer = (): BackupsAnswer => ({
   policy: "engine",
+  nodes: [off, backingUp("node-b")],
   points: [
     {
       owner: "node-c",
@@ -74,6 +103,7 @@ const answer = (): BackupsAnswer => ({
       id: "b-failed",
       at: hoursAgo(1),
       node: "node-b",
+      kind: "asked",
       actor: "ops-cron",
       actor_kind: "operator",
       dir: "/full/disk",
@@ -86,6 +116,7 @@ const answer = (): BackupsAnswer => ({
       id: "b-landed",
       at: hoursAgo(2),
       node: "node-a",
+      kind: "asked",
       actor: "jane",
       actor_kind: "human",
       operator_id: "session:s-1",
@@ -244,8 +275,75 @@ test("two logs acknowledged in turn are two rows, both read, the older on the ti
   expect(tile).toMatch(/oldest of 2/);
 });
 
-// EVERY REQUESTED BACKUP, WITH THE HOST THAT HOLDS IT, a failure drawn as one
-// and a person drawn as the seat they asked as, with the credential beside.
+const rowOf = (card: string, text: string) =>
+  within(screen.getByText(card).closest(".crewlet-card") as HTMLElement)
+    .getByText(text)
+    .closest(".crewlet-data-grid__row") as HTMLElement;
+
+// EACH NODE'S OWN SCHEDULE: when it next takes one, how often, what it holds and
+// where. A schedule somebody switched off and a node that has said nothing yet are
+// two different facts, and neither asks for anybody.
+// Mutations: draw an unreported node as one with no schedule; read `next` as a
+// time that has passed.
+test("each node says when it next backs itself up and what it holds", async () => {
+  mount({
+    nodes: [
+      off,
+      backingUp("node-b"),
+      { node: "node-c", reported: false, schedule: null },
+      backingUp("node-d", { kept: 0, bytes: 0, newest: null, next: hoursAgo(-0.2) }),
+      backingUp("node-e", { taking: hoursAgo(0), next: hoursAgo(0.01) }),
+    ],
+  });
+  await settle();
+  const said = (node: string) => rowOf("Backup schedule", node).textContent ?? "";
+  expect(said("node-a")).toMatch(/Off/);
+  expect(said("node-b")).toMatch(/Up to date/);
+  expect(said("node-b")).toMatch(/in 4h/);
+  expect(said("node-b")).toMatch(/6 hours/);
+  expect(said("node-b")).toMatch(/8\.0 GiB/);
+  expect(said("node-b")).toMatch(/\/var\/lib\/crewlet\/backups\/node-b/);
+  expect(said("node-c")).toMatch(/Not reported yet/);
+  expect(said("node-d")).toMatch(/Waiting for its first/);
+  expect(said("node-e")).toMatch(/Backing up now/);
+  const card = screen.getByText("Backup schedule").closest(".crewlet-card") as HTMLElement;
+  expect(within(card).queryByRole("alert")).toBeNull();
+});
+
+// A BACKUP THAT WAS DUE AND IS NOT THERE says why under its node, with what to do:
+// nothing else on the page says it until the newest is old enough for the alarm.
+// What passes by itself is said in the row and asks for nobody.
+// Mutations: leave the reason to a hover; warn of a node that is catching up.
+test("a backup a node could not take says why, and what passes by itself does not warn", async () => {
+  mount({
+    nodes: [
+      backingUp("node-a", {
+        owed: "no_room",
+        since: hoursAgo(3),
+        needs: 5 * 1024 * 1024 * 1024,
+        free: 3 * 1024 * 1024 * 1024,
+      }),
+      backingUp("node-b", { owed: "failed", since: hoursAgo(1) }),
+      backingUp("node-c", { owed: "behind", since: hoursAgo(1) }),
+      backingUp("node-d", { owed: "no_room", since: hoursAgo(1), needs: 0, free: 1024 }),
+    ],
+  });
+  await settle();
+  const card = screen.getByText("Backup schedule").closest(".crewlet-card") as HTMLElement;
+  const alerts = within(card)
+    .getAllByRole("alert")
+    .map((a) => a.textContent ?? "");
+  expect(alerts).toHaveLength(3);
+  expect(alerts[0]).toMatch(
+    /Due .* and not taken: it needs 5\.0 GiB and the disk has 3\.0 GiB free\. Free some, or name a larger disk as backup\.dir/,
+  );
+  expect(alerts[1]).toMatch(/the copy failed\. The backup history says why\./);
+  expect(alerts[2]).toMatch(/the disk filled up as it was copied, with 1\.0 KiB free now/);
+  expect(rowOf("Backup schedule", "node-c").textContent).toMatch(/Catching up first/);
+});
+
+// EVERY BACKUP, WITH THE HOST THAT HOLDS IT, a failure drawn as one and a person
+// drawn as the seat they asked as, with the credential beside.
 test("the history lists each backup with its node, its person and its outcome", async () => {
   mount();
   await settle();
@@ -268,9 +366,48 @@ test("the history lists each backup with its node, its person and its outcome", 
     within(landed).getByRole("button", { name: "Copy the signed-in session's id, s-1" }),
   ).toBeTruthy();
   expect(within(landed).queryByText("session:s-1")).toBeNull();
-  expect(screen.getByText("Requested").closest(".crewlet-statcard")?.textContent).toMatch(
+  expect(screen.getByText("Backup runs").closest(".crewlet-statcard")?.textContent).toMatch(
     /1 failed/,
   );
+});
+
+// A SCHEDULE'S OWN BACKUP HAS NOBODY WHO ASKED, and one that failed says why under
+// its row: nobody was there to be told, where whoever asks for one is.
+// Mutation: draw it as a person's, and it names nobody at all.
+test("a scheduled backup says so in the history, and why it failed", async () => {
+  mount({
+    history: [
+      {
+        id: "s-failed",
+        at: hoursAgo(1),
+        node: "node-b",
+        kind: "scheduled",
+        actor: "",
+        dir: "/var/lib/crewlet/backups/node-b/two",
+        outcome: "failed",
+        summary: "Scheduled backup failed: the disk is full",
+      },
+      {
+        id: "s-landed",
+        at: hoursAgo(7),
+        node: "node-b",
+        kind: "scheduled",
+        actor: "",
+        dir: "/var/lib/crewlet/backups/node-b/one",
+        outcome: "applied",
+        summary: "Scheduled backup to /var/lib/crewlet/backups/node-b/one (12 streams)",
+      },
+    ],
+  });
+  await settle();
+  const failed = rowOf("Backup history", "/var/lib/crewlet/backups/node-b/two");
+  expect(failed.textContent).toMatch(/On schedule/);
+  expect(failed.textContent).toMatch(/Nobody asked for it/);
+  const landed = rowOf("Backup history", "/var/lib/crewlet/backups/node-b/one");
+  expect(landed.textContent).toMatch(/On schedule/);
+  // ONCE, under the one that failed.
+  expect(screen.getAllByText("Scheduled backup failed: the disk is full")).toHaveLength(1);
+  expect(screen.queryByText(/12 streams/)).toBeNull();
 });
 
 // THE COUNT SAYS THE SPAN IT COVERS. A history that filled its page stops
@@ -278,7 +415,7 @@ test("the history lists each backup with its node, its person and its outcome", 
 test("a history that filled its page counts failures in that page, not thirty days", async () => {
   mount({ more: true });
   await settle();
-  const tile = screen.getByText("Requested").closest(".crewlet-statcard")?.textContent ?? "";
+  const tile = screen.getByText("Backup runs").closest(".crewlet-statcard")?.textContent ?? "";
   expect(tile).toMatch(/2\+/);
   expect(tile).toMatch(/1 failed · in the newest 2/);
   expect(tile).not.toMatch(/30 days/);
@@ -291,20 +428,20 @@ test("a history that filled its page counts failures in that page, not thirty da
 test("the history's span is the one the engine reports", async () => {
   mount({}, { historySeconds: 7 * 86_400 });
   await settle();
-  expect(screen.getByText("Requested").closest(".crewlet-statcard")?.textContent).toMatch(
+  expect(screen.getByText("Backup runs").closest(".crewlet-statcard")?.textContent).toMatch(
     /1 failed · in the last 7 days/,
   );
   cleanup();
 
   mount({ history: [] }, { historySeconds: 7 * 86_400 });
   await settle();
-  expect(screen.getByText("No backup was asked for in the last 7 days")).toBeTruthy();
+  expect(screen.getByText("No backup was taken in the last 7 days")).toBeTruthy();
   expect(screen.getByText("Older backups still count above.")).toBeTruthy();
   cleanup();
 
   mount({ history: [] }, { historySeconds: null });
   await settle();
-  expect(screen.getByText("No backup was asked for in the event log's window")).toBeTruthy();
+  expect(screen.getByText("No backup was taken in the event log's window")).toBeTruthy();
   expect(document.body.textContent).not.toMatch(/30 days/);
 });
 
@@ -312,6 +449,7 @@ test("the history's span is the one the engine reports", async () => {
 // own last copy — and the engine's outcome is said once it lands.
 test("taking a backup posts the directory and says what was written", async () => {
   const calls = backupRoute(200, {
+    dir: "/var/backups/tonight",
     taken_at: "2026-09-30T12:00:00Z",
     finished_at: "2026-09-30T12:00:04Z",
     node_id: "node-a",
@@ -332,6 +470,54 @@ test("taking a backup posts the directory and says what was written", async () =
   expect(screen.getAllByText(/\/var\/backups\/tonight: 2\.0 KiB in 4s/).length).toBeGreaterThan(0);
   // AND THE HISTORY IS READ AGAIN, so the row it just made appears.
   expect(query.mock.calls.filter(([what]) => what === "backups").length).toBeGreaterThan(1);
+});
+
+// ON A NODE WITH A SCHEDULE THE DIRECTORY MAY BE LEFT OUT, and the request then
+// carries none: an empty one is refused. The notice says where the node put it, and
+// nothing is offered, since a directory beside a scheduled one is one the schedule
+// neither counts nor removes.
+// Mutations: send the empty field; keep the button held until something is typed;
+// offer a directory beside the node's last copy, which is the schedule's.
+test("a node with a schedule takes one with no directory named", async () => {
+  const own = "/var/lib/crewlet/backups/node-a/20260930T120000.000000000Z";
+  const calls = backupRoute(200, {
+    dir: own,
+    taken_at: "2026-09-30T12:00:00Z",
+    finished_at: "2026-09-30T12:00:04Z",
+    node_id: "node-a",
+    stores: [{ bytes: 2048 }],
+    streams: [],
+  });
+  mount({ nodes: [backingUp("node-a")] });
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Take a backup" }));
+  const field = screen.getByLabelText(/Directory/) as HTMLInputElement;
+  expect(field.value).toBe("");
+  expect(screen.getByText(/goes with this node’s scheduled backups/)).toBeTruthy();
+  // A RELATIVE ONE IS STILL REFUSED HERE, before the round trip.
+  fireEvent.change(field, { target: { value: "tonight" } });
+  expect((screen.getByRole("button", { name: "Take backup" }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
+  fireEvent.change(field, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Take backup" }));
+  await settle();
+  expect(calls).toEqual(["POST /backup"]);
+  expect((await screen.findAllByText(new RegExp(`${own}: 2\\.0 KiB in 4s`))).length).toBeGreaterThan(
+    0,
+  );
+});
+
+// WITH NO SCHEDULE SOMEBODY HAS TO SAY WHERE, as before: the engine has nowhere of
+// its own to put it.
+test("a node with no schedule is asked where the backup goes", async () => {
+  mount({ points: [] });
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Take a backup" }));
+  expect((screen.getByLabelText(/Directory/) as HTMLInputElement).value).toBe("");
+  expect((screen.getByRole("button", { name: "Take backup" }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
 });
 
 // A RELATIVE PATH IS REFUSED BEFORE THE ROUND TRIP, and the engine's own
@@ -459,6 +645,7 @@ test("an answer after the dialog closed that nobody can vouch for is said unconf
 // field.
 test("under StrictMode a taken backup closes the dialog", async () => {
   backupRoute(200, {
+    dir: "/var/backups/tonight",
     taken_at: "2026-09-30T12:00:00Z",
     finished_at: "2026-09-30T12:00:04Z",
     node_id: "node-a",
@@ -503,7 +690,7 @@ test("with nothing backed up, the command that takes one is code", async () => {
   mount({ points: [] });
   await settle();
   expect(screen.getByText("Nothing has been backed up")).toBeTruthy();
-  expect(screen.getByText("crewlet backup -dir").tagName).toBe("CODE");
+  expect(screen.getByText("crewlet backup").tagName).toBe("CODE");
 });
 
 // NOTHING BACKED UP IS SAID ONCE, BY THE FIGURE. The two lists each drew an
@@ -533,30 +720,33 @@ test("an empty history some node could not answer still draws its lists", async 
   });
   await settle();
   expect(screen.getByText("Backup history")).toBeTruthy();
-  expect(screen.getByText(/node-b/)).toBeTruthy();
+  const note = screen.getByText("This history is missing 1 node").closest(".coverage-note");
+  expect(note?.textContent).toMatch(/node-b/);
 });
+
+/** THE ENGINE'S OWN RENDERING of a fleet with no backup yet: one alarm, every log
+ *  named beside its one sentence. */
+const report = {
+  v: 1,
+  node_id: "node-a",
+  at: hoursAgo(0),
+  domains: [],
+  nodes: [],
+  register_readable: true,
+  snapshots: [],
+  replica: { store_bytes: 0, projected_join_seconds: 0, rejoin_window_seconds: 0 },
+  alarms: engineAlarms("never_backed_up"),
+} as unknown as RetentionReport;
 
 // WHAT IS WRONG LEADS THE PAGE: the alarms come before the record of backups
 // and the panels, and the backup alarm offers the backup it asks for.
 test("the alarms lead the page, and the backup they ask for is the page bar's one", async () => {
-  const report = {
-    v: 1,
-    node_id: "node-a",
-    at: hoursAgo(0),
-    domains: [],
-    nodes: [],
-    register_readable: true,
-    snapshots: [],
-    replica: { store_bytes: 0, projected_join_seconds: 0, rejoin_window_seconds: 0 },
-    backup_owner: "platform-oncall",
-    alarms: engineAlarms("never_backed_up"),
-  } as RetentionReport;
-  mount({}, { retention: report });
+  mount({}, { retention: { ...report, backup_owner: "platform-oncall" } });
   await settle();
   const alarms = document.getElementById("retention-alarms") as HTMLElement;
   const record = screen.getByText("Oldest backup in use");
   expect(alarms.compareDocumentPosition(record) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  // THE OWNER IS A FIGURE OF THE RECORD, named once.
+  // THE OWNER IS A ROW OF THE POLICY, named once, where somebody is.
   expect(screen.getByText("platform-oncall")).toBeTruthy();
   // ONE TAKE A BACKUP ON THE SCREEN: the bar's, never a second beside the alarm.
   expect(within(alarms).queryByRole("button", { name: "Take a backup" })).toBeNull();
@@ -573,6 +763,15 @@ test("the alarms lead the page, and the backup they ask for is the page bar's on
   expect(take).toHaveLength(1);
   fireEvent.click(take[0]!);
   expect(await screen.findByRole("dialog")).toBeTruthy();
+});
+
+// NOBODY NAMED IS NO ROW: nodes that back themselves up need no one to, and where
+// somebody does owe the backups the alarm asks who.
+test("the policy names an owner only where there is one", async () => {
+  mount({}, { retention: { ...report, backup_owner: "" } });
+  await settle();
+  expect(screen.getByText("Backups that count")).toBeTruthy();
+  expect(screen.queryByText("Backup owner")).toBeNull();
 });
 
 // "OPEN ALARMS" LANDS ON THE ALARMS. The engine panel's way to them is
@@ -602,19 +801,6 @@ describe("arriving for the alarms", () => {
     delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   });
 
-  const report = {
-    v: 1,
-    node_id: "node-a",
-    at: hoursAgo(0),
-    domains: [],
-    nodes: [],
-    register_readable: true,
-    snapshots: [],
-    replica: { store_bytes: 0, projected_join_seconds: 0, rejoin_window_seconds: 0 },
-    // THE ENGINE'S OWN RENDERING of a fleet with no backup yet: one alarm,
-    // every log named beside its one sentence.
-    alarms: engineAlarms("never_backed_up"),
-  } as RetentionReport;
   /**
    * The alarm's headline: the measurement every log was taken alike on, as a
    * sentence, after the logs it names.
