@@ -1,0 +1,181 @@
+package executor_test
+
+import (
+	"errors"
+	"io"
+	"log/slog"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
+)
+
+// openCodeInItsData is [fakeOpenCode] keeping its sessions and logins in the
+// directory its database lies in, as XDG_DATA_HOME, OPENCODE_DB and the
+// database's own link move it; asked its release, it answers and keeps nothing.
+var openCodeInItsData = strings.Replace(fakeOpenCode, `d="$FAKE_DIR"`,
+	`[ "$1" != --version ] || { echo "opencode v2.3.2"; exit 0; }
+db=${OPENCODE_DB:-opencode.db}; case $db in /*) ;; *) db="${XDG_DATA_HOME:-$HOME/.local/share}/opencode/$db";; esac
+mkdir -p "${db%/*}"; [ -e "$db" ] || : > "$db"; d=$(dirname "$(readlink -f "$db")")`, 1)
+
+// AN OPENCODE RUN OUTSIDE THE HOME WORKS IN A DATABASE OF THE BOX'S OWN: where the
+// data directory lies outside the box's home, or behind a link that leads
+// nowhere, or its database is a link out, no login a person keeps there is
+// removed and no session is written there, and the next launch, past the clear,
+// continues the first's session. In the home its own directory is used as ever, an
+// earlier login removed. An OPENCODE_DB leading out of the home, spelled absolute
+// or relative, is not the run's; one inside it is.
+//
+// Mutations, each red: give OpenCode no directory of its own, or one in the home
+// too; have the clear remove it; leave it out of a pack, or of the read of the
+// box's point; judge the directory and not the database; leave OPENCODE_DB set; look
+// for the database at its default place alone.
+func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
+	t.Parallel()
+	const handed, theirLogins = `[{"id":"handed"}]`, "a-persons-login\nanother-login\n"
+	for name, c := range map[string]struct {
+		lay func(t *testing.T, data, theirs string) error
+		own bool
+		// db is the seat's OPENCODE_DB, HOME and THEIRS in it the box's home and the
+		// person's directory; at, where the run then keeps its sessions in the home.
+		db, at string
+	}{
+		"a database linked out": {own: true, lay: func(_ *testing.T, data, theirs string) error {
+			return errors.Join(os.MkdirAll(data, 0o700), os.Symlink(theirs+"/opencode.db", data+"/opencode.db"))
+		}},
+		"OPENCODE_DB leading out": {db: "THEIRS/opencode.db", lay: plainData},
+		"a relative OPENCODE_DB leading out": {db: "out/opencode.db", lay: func(_ *testing.T, data, theirs string) error {
+			return errors.Join(os.MkdirAll(data, 0o700), os.Symlink(theirs, data+"/out"))
+		}},
+		"OPENCODE_DB in the home": {db: "HOME/mine/opencode.db", at: "mine", lay: plainData},
+		"outside the home":        {own: true, lay: func(_ *testing.T, data, theirs string) error { return os.Symlink(theirs, data) }},
+		"behind a link that leads nowhere": {own: true, lay: func(_ *testing.T, data, theirs string) error {
+			return os.Symlink(filepath.Join(theirs, "none"), data)
+		}},
+		"in the home": {lay: plainData},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, b := openCodeBox(t, t.TempDir())
+			p, theirs := executor.PathsFor(b), t.TempDir()
+			writeBoxStandIn(t, b, p.BinDir()+"/opencode", openCodeInItsData)
+
+			data := filepath.Join(b.Home(), ".local", "share", "opencode")
+			if err := os.MkdirAll(filepath.Dir(data), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.lay(t, data, theirs); err != nil {
+				t.Fatal(err)
+			}
+			kept := data
+			if c.own {
+				kept = p.OpenCodeData() + "/opencode"
+			} else if c.at != "" {
+				kept = filepath.Join(b.Home(), c.at)
+			}
+			logins := []string{theirs}
+			if !c.own {
+				logins = append(logins, kept)
+			}
+			for _, at := range logins {
+				if err := errors.Join(os.MkdirAll(at, 0o700),
+					os.WriteFile(filepath.Join(at, "creds"), []byte(theirLogins), 0o600)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var env map[string]string
+			if c.db != "" {
+				env = map[string]string{"OPENCODE_DB": strings.NewReplacer("HOME", b.Home(), "THEIRS", theirs).Replace(c.db)}
+			}
+			if err := b.WriteFile(t.Context(), p.CredentialDocument(), []byte(handed)); err != nil {
+				t.Fatal(err)
+			}
+			before := filesBelow(t, theirs)
+			if _, err := runner.ReadBoxPoint(t.Context(), b, sandbox.PointAsk{Release: "2.3.2", Env: env}); err != nil {
+				t.Fatal(err)
+			}
+			_, first := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "go", Env: env})
+			if _, err := runner.ClearArtifacts(t.Context(), b); err != nil {
+				t.Fatal(err)
+			}
+			_, second := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "go on", Resume: first.SessionID, Env: env})
+			if said := boxFile(t, b, p.Err()); second.SessionID != first.SessionID || strings.Contains(said, "starts a new session") {
+				t.Errorf("the second launch works in %q, want the first's %q continued:\n%s", second.SessionID, first.SessionID, said)
+			}
+			// A save is handed no environment of the seat's, so none finds a database that names.
+			if saved, err := runner.PackSave(t.Context(), b, takerA, ""); c.at == "" && (err != nil || saved.SessionID != first.SessionID) {
+				t.Errorf("a save packed %+v (%v), want the run's session %q", saved, err, first.SessionID)
+			}
+			if after := filesBelow(t, theirs); !maps.Equal(after, before) {
+				t.Errorf("the person's directory holds %v, want it as it stood, %v", slices.Sorted(maps.Keys(after)), slices.Sorted(maps.Keys(before)))
+			}
+			if _, err := os.Stat(filepath.Join(kept, "sessions", first.SessionID)); err != nil {
+				t.Errorf("the run's session is not in %s: %v", kept, err)
+			}
+			if raw, _ := os.ReadFile(filepath.Join(kept, "creds")); len(raw) != 0 { //nolint:gosec // the test's own file
+				t.Errorf("the run's database still holds the login %q beside its own", raw)
+			}
+			if _, err := os.Stat(p.OpenCodeData()); os.IsNotExist(err) == c.own {
+				t.Errorf("the box's own data directory: %v, want it there: %v", err, c.own)
+			}
+		})
+	}
+}
+
+// THE LAUNCH SAYS WHICH OPENCODE_DB ITS RUN DOES NOT USE, and nothing of one in the
+// home, which the run does. Alone, since the log is the process's.
+//
+// Mutations, each red: say nothing; name one in the home.
+func TestALaunchNamesTheOpenCodeDatabaseItLeavesAlone(t *testing.T) {
+	logs := &lockedBuffer{}
+	logging.Configure(slog.LevelInfo, logging.FormatJSON, logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
+	theirs := t.TempDir()
+	for _, c := range []struct {
+		at   string
+		said bool
+	}{{theirs + "/opencode.db", true}, {"", false}} {
+		runner, b := openCodeBox(t, t.TempDir())
+		writeBoxStandIn(t, b, executor.PathsFor(b).BinDir()+"/opencode", openCodeInItsData)
+		db := c.at
+		if db == "" {
+			db = b.Home() + "/mine/opencode.db"
+		}
+		before := len(logs.String())
+		runToEnd(t, runner, b, sandbox.RunRequest{Brief: "go", Env: map[string]string{"OPENCODE_DB": db}})
+		if said := logs.String()[before:]; strings.Contains(said, "opencode_database_left_alone") != c.said || strings.Contains(said, db) != c.said {
+			t.Errorf("with OPENCODE_DB=%s the launch logged, want it named %v:\n%s", db, c.said, said)
+		}
+	}
+}
+
+// plainData makes a data directory of the home's own.
+func plainData(_ *testing.T, data, _ string) error { return os.MkdirAll(data, 0o700) }
+
+// filesBelow is every regular file under dir, its text by its path there.
+func filesBelow(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(dir, func(at string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		raw, err := os.ReadFile(at) //nolint:gosec // the test's own file
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, at)
+		out[rel] = string(raw)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}

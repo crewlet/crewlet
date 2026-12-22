@@ -368,14 +368,14 @@ func openCodePackNow(paths Paths, session, staged, dest string, room bool) strin
 	// and the turn's end named an older capture as its last.
 	q := shellword.Quote
 	var b strings.Builder
-	b.WriteString("sid=" + q(session) + " packed=\n" + openCodeStandalonePins)
+	b.WriteString("sid=" + q(session) + " packed=\n" + openCodeStandalonePins + openCodeOwnData(paths))
 	if room {
 		// THE ROOM BEFORE ANY OPENCODE PROCESS, the probe's included: the
 		// probe is a standalone OpenCode too. No database yet is no session
 		// yet, which the probe says; one it holds all the same is in a
 		// database the room never read, which the export is not run on.
 		b.WriteString(sandbox.MemoryDomainScript + "\n" + openCodeSaveRoom + "\n")
-		fmt.Fprintf(&b, `db="${XDG_DATA_HOME:-$HOME/.local/share}/opencode/opencode.db" bounded=`+"\n"+
+		fmt.Fprintf(&b, `db="`+openCodeDB+`" bounded=`+"\n"+
 			`if [ -f "$db" ]; then crewlet_memory 2> /dev/null | crewlet_save_fits "$(crewlet_size "$db")" "$(crewlet_size "$db-wal")" || exit %d; bounded=1; fi`+"\n",
 			packNoRoom)
 	}
@@ -549,6 +549,8 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	b.WriteString(endPrologue(paths, times.stop))
 	b.WriteString(endHarness(fmt.Sprintf(`[ -z "$url" ] || bounded interrupt %d - opencode api --server "$url" session.interrupt --param sessionID="$sid" > /dev/null 2>&1`,
 		secs(times.call))))
+
+	b.WriteString(openCodeOwnData(paths))
 
 	// ABSENT AND FAILING ARE TWO ANSWERS: an opencode that is installed but
 	// cannot start is not told to install, and the words it failed with are
@@ -916,7 +918,7 @@ func openCodeSessionGate(session Session, paths Paths, rewired bool) string {
 func openCodeRenew(session Session, paths Paths) string {
 	q := shellword.Quote
 	return sandbox.MemoryDomainScript + "\n" + openCodeSaveRoom + "\n" + fmt.Sprintf(`if [ -n "$h" ] && [ -z "$w" ]; then
-  rx=%[1]s re=%[2]s kept= db="${XDG_DATA_HOME:-$HOME/.local/share}/opencode/opencode.db"; rm -f "$rx"; mkdir -p %[3]s
+  rx=%[1]s re=%[2]s kept= db="`+openCodeDB+`"; rm -f "$rx"; mkdir -p %[3]s
   if [ ! -f "$db" ]; then w="its database is not at $db, so the memory re-importing it takes cannot be bounded"
   elif ! crewlet_memory 2> /dev/null | crewlet_save_fits "$(crewlet_size "$db")" "$(crewlet_size "$db-wal")" 2> "$re"; then w="its box lacks the room to re-import it: $(cat "$re" 2> /dev/null)"
   elif ! opencode session export --standalone "$sid" < /dev/null > "$rx" 2> "$re"; then w="OpenCode did not export it to renew its instructions: $(tr '\n' ' ' < "$re" 2> /dev/null)"
@@ -1555,7 +1557,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	}
 	cfg["plugins"] = append(plugins, map[string]any{
 		"package": paths.OpenCodeToolEnvPlugin(),
-		"options": map[string]any{"names": openCodeHarnessEnv},
+		"options": map[string]any{"names": openCodeHarnessEnv, "restores": map[string]string{"XDG_DATA_HOME": openCodeDataWas}},
 	})
 	for _, v := range values.files {
 		if err := box.WriteFile(ctx, v.path, []byte(v.value)); err != nil {
