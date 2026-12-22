@@ -194,6 +194,66 @@ func TestARestoredFileAmongHermessOwnIsNamedOnlyOnceChanged(t *testing.T) {
 	}
 }
 
+// A RESTORED SKILL UNDER THE NAME OF ONE THE LAUNCH LEFT HOLDS NOTHING UNTIL
+// CHANGED: a person's setup may add a skill of a stored one's name in another
+// directory. No take carries the stored one's changes then, so a changed file
+// is named; an untouched one, named, would hold every removal in every box.
+//
+// Mutations, each red: name an untouched file; name no restored one.
+func TestARestoredSkillUnderASetupsNameIsNamedOnlyOnceChanged(t *testing.T) {
+	t.Parallel()
+	const mine, old = "skills/deploy/SKILL.md", "skills/old/SKILL.md"
+	for name, c := range map[string]struct {
+		run     map[string]string
+		gone    string
+		removed []string
+		want    []string
+	}{
+		"untouched": {removed: []string{old}},
+		"edited": {run: map[string]string{mine: hermesSkill("deploy") + "a note\n"}, removed: []string{old},
+			want: []string{mine}},
+		"a file added": {run: map[string]string{"skills/deploy/notes.md": "a note\n"}, removed: []string{old},
+			want: []string{"skills/deploy/notes.md"}},
+		"deleted": {gone: mine, removed: []string{mine, old}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, box, home := hermesMemoryBox(t)
+			put(t, home, "skills/ops/deploy/SKILL.md", hermesSkill("deploy")+"the setup's\n")
+			launchMemory(t, r, box, &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+				{Path: mine, Content: hermesSkill("deploy")}, {Path: old, Content: hermesSkill("old")}}},
+				sandbox.MemorySetup{Made: true})
+			for p, content := range c.run {
+				put(t, home, p, content)
+			}
+			for _, p := range []string{old, c.gone} {
+				if p == "" {
+					continue
+				}
+				if err := os.Remove(filepath.Join(home, p)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			take, err := r.TakeMemory(t.Context(), box, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := keysOf(leftByPath(take)); !slices.Equal(got, c.want) || take.LeftOut.HoldRemovals() != (len(c.want) > 0) {
+				t.Errorf("the take names %+v, want %v", take.LeftOut.Files, c.want)
+			}
+			changes := changesByPath(take)
+			if got := keysOf(changes); !slices.Equal(got, c.removed) {
+				t.Errorf("the take changes %v, want %v removed", got, c.removed)
+			}
+			for p, change := range changes {
+				if !change.Removed() {
+					t.Errorf("%s came back as %+v, want a removal", p, change)
+				}
+			}
+		})
+	}
+}
+
 // A HASH NO SKILL ANSWERS IS WARNED OF, NEVER SILENT: under a rule this build
 // does not know, an edited skill of Hermes's own is not told, so nothing is
 // left out for it and no removal is held, and the log names the release whose

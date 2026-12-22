@@ -302,7 +302,12 @@ those are judged together:
   hashed otherwise would hold every removal for good. A file its launch left or
   restored there is told by the copy the launch knew instead, and named itself
   where it differs. So one Hermes updates after the launch is named too, and
-  holds that one turn's removals: the next launch knows the new copy.
+  holds that one turn's removals: the next launch knows the new copy. One the
+  launch restored is not named for that: Hermes writes over no skill it did not
+  write itself (tools/skills_sync.py at v0.23.3, read).
+
+  A seat's skill under the name of one the launch left is not kept either
+  (`delivered`), and one restored so holds nothing until a run changes it.
 
   These ways to lose text stay, each named by the take but the last four:
 
