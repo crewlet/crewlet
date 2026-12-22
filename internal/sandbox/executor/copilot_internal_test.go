@@ -234,6 +234,16 @@ func TestARotatedCopilotRunIsChargedEveryRequestItMade(t *testing.T) {
 	// the 180 lines the head held at launch open events.1.jsonl, and the new
 	// head holds all 6 within its first 180 lines.
 	compacted, compactedHead := fx("compacted-resume-rotated.events.1.jsonl"), fx("compacted-resume-rotated.events.jsonl")
+	// A first run's 120 lines, its 9 requests in them, and the head a rotation
+	// after its last request would write: the journal link, then a copy of
+	// every line but the usage records.
+	whole := first(fx("resumed-rotated.events.1.jsonl"), 120)
+	bare := first(fx("resumed-rotated.events.jsonl"), 1)
+	for line := range bytes.Lines(whole) {
+		if !bytes.HasPrefix(line, []byte(`{"type":"session.usage_record"`)) {
+			bare = append(bare, line...)
+		}
+	}
 	for _, tc := range []struct {
 		name                string
 		launch, after       map[string][]byte
@@ -260,6 +270,10 @@ func TestARotatedCopilotRunIsChargedEveryRequestItMade(t *testing.T) {
 		// Its 6 records and its compaction's (1017 in, 500 and 7 cached, 27 out).
 		{"a resume rotated, then compacted", map[string][]byte{"events.jsonl": first(compacted, 180)},
 			map[string][]byte{"events.1.jsonl": compacted, "events.jsonl": compactedHead}, 6, 7126, 3500, 49, 196},
+		// BUILT, as no 1.0.129 recording rotates there: a rotation after the
+		// run's last request, all 9 in events.1.jsonl and none in the new head.
+		{"rotated after its last request", nil, map[string][]byte{"events.1.jsonl": whole, "events.jsonl": bare},
+			9, 9045, 4500, 63, 135},
 		// BUILT: the archive of the launch's head empty, the head read whole.
 		{"an empty archive", map[string][]byte{"events.jsonl": first(compacted, 180)},
 			map[string][]byte{"events.1.jsonl": nil, "events.jsonl": compactedHead}, 6, 7126, 3500, 49, 196},
