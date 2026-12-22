@@ -1612,6 +1612,7 @@ CHECKOUT_INTERNALS = (
 CONTRACT_INTERNALS = (
     ("hermes_cli.managed_scope", "get_managed_dir"), ("hermes_cli.managed_scope", "load_managed_config"),
     ("hermes_cli.config", "load_config"), ("hermes_cli.config", "read_raw_config"),
+    ("hermes_cli.config", "read_user_config_raw"),
     ("hermes_cli.config", "get_config_path"), ("hermes_cli.config", "DEFAULT_CONFIG"),
     ("hermes_cli.runtime_provider", "resolve_runtime_provider"), ("gateway.session_local_route", "resolve_launch_route"),
     ("hermes_cli.env_loader", "load_hermes_dotenv"), ("hermes_cli.gateway_chat", "env_launch_flags"),
@@ -1621,8 +1622,9 @@ CONTRACT_INTERNALS = (
     ("gateway.session_local_recovery", "_live_rows"),
     ("gateway.session_local_recovery", "_merge_live_in_stored_order"),
     ("gateway.session_local_recovery", "RESUME_HISTORY_BYTES"),
-    ("gateway.config", "Platform"), ("gateway.config", "load_gateway_config"),
-    ("gateway.platform_registry", "platform_registry"), ("hermes_cli.plugins", "discover_plugins"),
+    ("gateway.config", "Platform"), ("gateway.config", "Platform.LOCAL"), ("gateway.config", "load_gateway_config"),
+    ("gateway.platform_registry", "platform_registry"),
+    ("gateway.platform_registry", "PlatformRegistry.registered_names"), ("hermes_cli.plugins", "discover_plugins"),
 )
 
 
