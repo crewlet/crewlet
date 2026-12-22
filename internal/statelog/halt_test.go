@@ -141,6 +141,13 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			if !strings.Contains(fired[0].Detail, tc.says) || !strings.Contains(fired[0].Detail, halt.At.String()) {
 				t.Errorf("the alarm says %q, want it to name %s and say %q", fired[0].Detail, halt.At, tc.says)
 			}
+			// A BROKER THAT LOST ONE LOG LOST THEM ALL, and a snapshot is adopted whole:
+			// the advice to re-anchor says to do every log on one node.
+			whole := tc.cause == statelog.StopRecreated || tc.cause == statelog.StopDiverged
+			if says := strings.Contains(fired[0].Detail, "choose ONE") &&
+				strings.Contains(fired[0].Detail, "Start every data node first"); says != whole {
+				t.Errorf("the alarm over %s says %q: one node for every log is %v", tc.cause, fired[0].Detail, whole)
+			}
 			// WHERE THE EVICTION IS REFUSED, the line may not send anybody to it.
 			if evicts := strings.Contains(fired[0].Detail, "retention evict"); evicts != (tc.cause == statelog.StopNoDonor) {
 				t.Errorf("the alarm over %s says %q: an eviction answers a peer gone for good alone",

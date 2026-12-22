@@ -11,7 +11,8 @@ import (
 // which history the fleet keeps.
 type Rewind struct {
 	// Self is this node, and Node the one whose rows reach furthest of those it
-	// knows: itself or a peer.
+	// knows: itself or a peer, and of two as far the lower id, so every node
+	// names the same one.
 	Self, Node string
 
 	// At is Node's checkpoint, Last the log's end when it was last read.
@@ -25,6 +26,9 @@ type Rewind struct {
 	// Ahead is this node's own rows being past the end, so it refuses reads and
 	// writes alike; false is a peer's alone, over which it refuses writes.
 	Ahead bool
+
+	// EachOwn is [Halt.EachOwn], where Node is always this one.
+	EachOwn bool
 
 	// For is how long this node has refused over it.
 	For time.Duration
@@ -46,14 +50,14 @@ func (r *Runner) Rewound(now time.Time) (Rewind, bool) {
 	}
 	at := r.cursor
 	at.Stream = r.spec.Name
-	out := Rewind{Self: r.nodeID, Node: r.nodeID}
+	out := Rewind{Self: r.nodeID, Node: r.nodeID, EachOwn: !r.domain.ClaimsIdentity()}
 	since := now
 	if r.ahead != nil {
 		out.Ahead, out.Last, since = true, r.ahead.last, r.ahead.since
 		at.Seq = r.ahead.at.Seq
 	}
 	if t := r.truncated; t != nil {
-		if !out.Ahead || t.Seq > at.Seq {
+		if !out.Ahead || t.Seq > at.Seq || t.Seq == at.Seq && t.Peer < r.nodeID {
 			out.Node, out.Last, out.Diverged = t.Peer, t.Last, t.Diverged
 			at.Seq = t.Seq
 		}
@@ -84,7 +88,11 @@ func (w Rewind) said() string {
 	if w.Ahead {
 		refuses = "This node answers nothing from its copy of it"
 	}
+	where := "on the node you choose for every such log"
+	if w.EachOwn {
+		where = "here, since each data node re-anchors its own copy of this log"
+	}
 	return fmt.Sprintf("no node's rows were deleted, but %s, as after a broker restored from an older copy. "+
-		"%s. To keep those rows, run `crewlet retention reanchor -stream %s` on the node that has them, "+
-		"before anything else writes to the log", lacks, refuses, w.At.Stream)
+		"%s. To keep those rows, run `crewlet retention reanchor -stream %s` %s, before anything else writes "+
+		"to it", lacks, refuses, w.At.Stream, where)
 }

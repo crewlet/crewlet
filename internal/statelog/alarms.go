@@ -1172,12 +1172,19 @@ var table = []rule{
 			}
 			return r.Rewound.said(), r.Rewound.For > StallGrace
 		},
-		remedy: "Choose which history the fleet keeps, starting with the node each " +
-			"log's line names, whose rows reach furthest. To keep its rows, run the " +
-			"line's command there before anything else writes to the log: the other data " +
-			"nodes adopt from it. To give them up, replace that node's rows (move its " +
-			"replicated database aside and start it again) or evict it with `crewlet " +
-			"retention evict`. See docs/guides/retention.md, \"Re-anchoring a " +
+		remedy: "First start every data node: one that has not reported since the " +
+			"restore is not counted, and what only it holds is lost. Then choose ONE " +
+			"node for the whole restore and run every line's command on it before " +
+			"anything else writes to the logs: the other data nodes adopt its whole " +
+			"database, and two nodes that each re-anchor a log can adopt from neither. " +
+			"`crewlet retention status` shows which node is ahead on which log. Where a " +
+			"line names another node, the command refuses on the chosen one, and " +
+			"`-force` gives up what only that other node holds. Only the vectors and the " +
+			"usage days are re-anchored on each data node, as their lines say. To give up " +
+			"a node's newer rows, while another data node still serves the log, move its " +
+			"replicated database aside and start it again, or evict it with `crewlet " +
+			"retention evict`. Where none does, bring the rows and the broker back from " +
+			"one backup with `crewlet restore`. See docs/guides/retention.md, \"Re-anchoring a " +
 			"recreated or restored log\".",
 	},
 	{

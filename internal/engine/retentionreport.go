@@ -173,12 +173,10 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			d.Clock, _ = readLog(ctx, r.logClockOf(running))
 		}
 		d.SnapshotSkip = r.skipFor(in.Register, running)
-		// ONE CAUSE, ONE ALARM: another names a halted log, and one that ends below
-		// this node's rows, and why, and a log the first holds off over (a peer's
-		// snapshot is coming) needs nobody. The second FROM ITS FIRST READING, before
-		// its grace is out: a member that has not caught up is no fault to raise
-		// another over. The worst of the rest, because the reading describes one
-		// NODE: averaging would hide the one log that is behind.
+		// ONE CAUSE, ONE ALARM: a log another alarm names is left out of `apply_lag`,
+		// a halted one, raised or held off, and one that ends below this node's rows,
+		// from its first reading. The worst of the rest, because the reading describes
+		// one NODE: averaging would hide the one log that is behind.
 		_, judged := running.runner.Judged()
 		if halt, halted := running.runner.Halted(now); halted {
 			d.Stopped = &halt

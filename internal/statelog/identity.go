@@ -294,9 +294,9 @@ func (t Truncation) err(stream string) error {
 		"than that node's rows, which hold records the log lost; a write from here "+
 		"would be applied nowhere if the operator keeps those rows (a restored "+
 		"reanchor of that node), so this node refuses its writes of the log until "+
-		"the operator decides — `crewlet retention reanchor -stream %s` on that "+
-		"node, its rows replaced with a peer's, or its eviction (`crewlet "+
-		"retention evict`) — and serves its reads, which are the log's own history",
+		"the operator decides — `crewlet retention reanchor -stream %s` on the "+
+		"one node chosen for every such log, that peer's rows replaced with "+
+		"another's, or its eviction (`crewlet retention evict`) — and serves its reads, which are the log's own history",
 		ErrLogTruncated, t.Peer, what, stream)
 }
 

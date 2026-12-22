@@ -126,15 +126,27 @@ func TestANodeWhosePeerSaysTheLogDivergedRefusesItsWrites(t *testing.T) {
 // only the record the log now holds there tells B that nothing was decided. Let
 // through, B's writes would be the ones A's reanchor discards.
 //
-// Mutation: ask only whether a record is there, and B's writes and its alarm come
-// back once enough was read.
+// ONE CAUSE, ONE ALARM ON EACH NODE meanwhile: B's stays `log_truncated`, and A,
+// started again, raises `log_stopped` alone.
+//
+// Mutation: ask only whether a record is there, and B's writes come back and its
+// alarm goes once enough was read.
 func TestReadsDoNotLiftTheRefusalOverAPeerThatIsDown(t *testing.T) {
 	t.Parallel()
 	d := stageRestoredBroker(t)
 	publishLoaded(t, d, d.checkpoint.at)
 
-	eb, _ := bootNode(t, &d.b, d.cfg)
+	eb, backB := bootNode(t, &d.b, d.cfg)
 	waitUntil(t, 20*time.Second, "node B to admit seats", hydrated(t, eb))
+	raised := func(e *Engine, want, not statelog.Kind) {
+		t.Helper()
+		r := quietRetention(t, e)
+		later := time.Now().Add(statelog.StallGrace + statelog.AlarmInterval)
+		r.now = func() time.Time { return later }
+		if rep := r.Report(t.Context()); !alarmed(rep, want) || alarmed(rep, not) {
+			t.Errorf("%s raised %+v, want %s and no %s", r.nodeID, rep.Alarms, want, not)
+		}
+	}
 	s := eb.core.Load().log
 	running := s.Domain(worklet.Domain{}.Name())
 	s.publishPositions(t.Context())
@@ -162,6 +174,14 @@ func TestReadsDoNotLiftTheRefusalOverAPeerThatIsDown(t *testing.T) {
 	_, err := eb.native.Load().writer.UpdateTask(t.Context(), "op-b-refused", "t-1", "ENG",
 		worklet.NoIfMatch, worklet.TaskPatch{Title: &title}, worklet.ChangeFields, nil)
 	requireTruncatedRefusal(t, err, d.a.Node.ID)
+	raised(eb, statelog.KindLogTruncated, statelog.KindLogStopped)
+	eb.Stop(context.Background())
+	backB.Close(context.Background())
+
+	ea, _ := bootNode(t, &d.a, d.cfg)
+	diverged := ea.core.Load().log.Domain(worklet.Domain{}.Name()).runner
+	waitUntil(t, 20*time.Second, "node A to find the log diverged", diverged.Diverged)
+	raised(ea, statelog.KindLogStopped, statelog.KindLogTruncated)
 }
 
 // WHICH PEERS COUNT, ASKED OF THE REGISTER ROWS DIRECTLY.

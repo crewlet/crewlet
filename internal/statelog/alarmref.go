@@ -71,9 +71,11 @@ var alarmMeaning = map[Kind]string{
 		"more than a minute to find out whether one is coming.",
 	KindLogTruncated: "A log has ended below rows a data node holds for more than " +
 		"a minute, as after a broker restored from an older copy. No rows were " +
-		"deleted. The node with those rows refuses the log's reads and writes, every " +
-		"other data node its writes, and each of them raises this, naming that node, " +
-		"until somebody chooses which history to keep. A node that also stopped " +
+		"deleted. A node with such rows refuses the log's reads and writes, every " +
+		"other data node its writes, and each raises this, naming the node whose rows " +
+		"reach furthest, until somebody chooses which history to keep. On the vectors' " +
+		"and the usage days' logs, where each node keeps its own copy, only a node with " +
+		"such rows does. A node that also stopped " +
 		"applying the log raises `log_stopped` instead.",
 	KindReadRefusals: "Reads are being refused for something other than " +
 		"ordinary lag, and have been for longer than a heartbeat. A read refused " +

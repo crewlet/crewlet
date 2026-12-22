@@ -122,9 +122,9 @@ func (s *stateLog) observeTruncation(ctx context.Context, name string,
 			"detail", "a peer's rows hold records this log lost — the broker was "+
 				"restored from a copy older than them — so this node refuses its "+
 				"writes of the domain (`log_truncated`) and serves its reads until "+
-				"an operator decides which history the fleet keeps: re-anchor that "+
-				"peer (crewlet retention reanchor), replace its rows with a peer's, "+
-				"or evict it (crewlet retention evict)")
+				"an operator decides which history the fleet keeps: re-anchor every "+
+				"such log on one node (crewlet retention reanchor), replace that "+
+				"peer's rows with another's, or evict it (crewlet retention evict)")
 	case cleared:
 		log.WarnContext(ctx, "statelog_log_truncated_cleared",
 			"node", s.nodeID, "domain", name,

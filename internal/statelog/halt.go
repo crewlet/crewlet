@@ -89,6 +89,17 @@ func (c StopCause) anotherHistory() bool {
 const unrepaired = ". While that record is what is wrong, no crewlet command ends this stop yet, and " +
 	"deleting the log loses everything written after it"
 
+// reanchorOnOne opens the advice of a stop that whatever happened to the broker
+// can have left on every log at once. A snapshot is adopted whole, so two nodes
+// that each re-anchored a log can adopt from neither, and a node that is down is
+// not in the count of whose rows reach furthest.
+const reanchorOnOne = "Start every data node first, since what only a stopped one holds would be lost, then " +
+	"choose ONE and re-anchor every such log on it: two that each re-anchor one can adopt from neither. Run there "
+
+// reanchorOwn stands for it on a log that claims no identity
+// ([Domain.ClaimsIdentity]), whose copy every data node keeps and re-anchors.
+const reanchorOwn = "Each data node re-anchors its own copy of this log. Run here "
+
 // rebuiltRemedy ends a log that was rebuilt under the rows AND re-anchored by a
 // peer, once no live node holds that peer's generation. It names no command: the
 // eviction and the reanchor that release any other such log are both refused here
@@ -115,9 +126,9 @@ var stopWords = map[StopCause][2]string{
 		"Check first whether the broker's stream %s still holds that record: if it does, restart this " +
 			"node, which reads on" + unrepaired},
 	StopRecreated: {"the log was deleted and built again under this node's rows",
-		"Re-anchor it: `crewlet retention reanchor -stream %s`"},
+		reanchorOnOne + "`crewlet retention reanchor -stream %s`"},
 	StopDiverged: {"the broker was restored from a copy older than this node's rows and written to since",
-		"Re-anchor it with `crewlet retention reanchor -stream %s`, or replace this node's rows with a peer's"},
+		reanchorOnOne + "`crewlet retention reanchor -stream %s`. Or replace this node's rows with a peer's"},
 	StopPassed: {"the log was re-anchored past this node's rows, by a node since evicted or by a reanchor " +
 		"of this node's own that did not finish, so there is no snapshot to adopt",
 		"Re-anchor it: `crewlet retention reanchor -stream %s`, which also finishes one that stopped part-way"},
@@ -178,6 +189,10 @@ func stopCauseOf(err error) StopCause {
 type Halt struct {
 	Cause StopCause
 	At    Position
+
+	// EachOwn is a log every data node keeps its own copy of, so each
+	// re-anchors it ([Domain.ClaimsIdentity] false).
+	EachOwn bool
 }
 
 // said is the halt as the alarm says it on its log's line: where the rows stay,
@@ -187,8 +202,12 @@ func (h Halt) said() string {
 	if !known {
 		words = [2]string{"its applier stopped", "Read why in this node's `statelog_applier_stopped` line"}
 	}
+	remedy := words[1]
+	if h.EachOwn {
+		remedy = strings.Replace(remedy, reanchorOnOne, reanchorOwn, 1)
+	}
 	return fmt.Sprintf("this node applies nothing past %s: %s. %s", h.At, words[0],
-		strings.ReplaceAll(words[1], "%s", h.At.Stream))
+		strings.ReplaceAll(remedy, "%s", h.At.Stream))
 }
 
 // Halted is the stop this applier stays at, at now, until somebody acts, and false for
@@ -205,7 +224,9 @@ func (r *Runner) Halted(now time.Time) (Halt, bool) {
 	defer r.mu.Unlock()
 	at := r.cursor
 	at.Stream = r.spec.Name // a verdict can come before the checkpoint is read
-	halt := func(cause StopCause) Halt { return Halt{Cause: cause, At: at} }
+	halt := func(cause StopCause) Halt {
+		return Halt{Cause: cause, At: at, EachOwn: !r.domain.ClaimsIdentity()}
+	}
 	switch findingOf(r.foreign, r.passed, r.diverged) {
 	case foundRecreated:
 		return halt(StopRecreated), r.foreign.confirmed
