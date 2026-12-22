@@ -1,0 +1,61 @@
+{
+ "measured": "Qwen Code 0.31.0 under ACP, started by the run's own helper (qwen_helper.mjs run) against a stand-in model, one turn, Crewlet's defaults tier as qwenDefaults writes it. The project's chats directory holds whole sessions the same release wrote before under other working directories, each file's mtime set to kept_hours_ago before the run; dreamed_hours_ago is the project meta.json's lastDreamAt before the run, absent for no meta.json. dream is whether the stand-in was sent the dream's request; searched is how many chat files the dream's own grep for the sessions' brief listed, the run's own among them, the stand-in answering its prompt with that grep.",
+ "read": "0.31.0's bundle (chunks/chunk-HP4PSIAC.js): scheduleDream takes minHoursBetweenDreams and minSessionsBetweenDreams, defaulting to DEFAULT_AUTO_DREAM_MIN_HOURS 24 and DEFAULT_AUTO_DREAM_MIN_SESSIONS 5, and its one caller passes neither; projectDreamCooldown holds both lastDreamAt and lastCapacityDream.completedAt to the hours; the sessions counted are the files of the working directory's chats directory whose name SESSION_FILE_PATTERN matches (/^[0-9a-fA-F-]{32,36}\\.jsonl$/) and whose mtime is past lastDreamAt, the running session's left out.",
+ "cases": [
+  {
+   "name": "five sessions, never dreamed",
+   "kept_hours_ago": [3, 5, 7, 9, 11],
+   "dream": true,
+   "searched": 6
+  },
+  {
+   "name": "four sessions, never dreamed",
+   "kept_hours_ago": [3, 5, 7, 9],
+   "dream": false
+  },
+  {
+   "name": "five sessions since the last dream",
+   "dreamed_hours_ago": 30,
+   "kept_hours_ago": [3, 5, 7, 9, 11],
+   "dream": true,
+   "searched": 6
+  },
+  {
+   "name": "five sessions, each older than the last dream",
+   "dreamed_hours_ago": 30,
+   "kept_hours_ago": [33, 35, 37, 39, 41],
+   "dream": false
+  },
+  {
+   "name": "four sessions since the last dream and one older",
+   "dreamed_hours_ago": 30,
+   "kept_hours_ago": [8, 15, 22, 29, 36],
+   "dream": false
+  },
+  {
+   "name": "five sessions since the last dream, its baseline kept",
+   "dreamed_hours_ago": 30,
+   "kept_hours_ago": [3, 5, 7, 9, 11],
+   "dream": true,
+   "searched": 6
+  },
+  {
+   "name": "five sessions since a dream three hours ago",
+   "dreamed_hours_ago": 3,
+   "kept_hours_ago": [0, 0, 0, 0, 0],
+   "dream": false
+  },
+  {
+   "name": "five sessions, the home's enableManagedAutoDream false",
+   "kept_hours_ago": [3, 5, 7, 9, 11],
+   "home_switches_it_off": true,
+   "dream": false
+  },
+  {
+   "name": "five sessions a month old, never dreamed",
+   "kept_hours_ago": [802, 804, 806, 808, 810],
+   "dream": true,
+   "searched": 6
+  }
+ ]
+}

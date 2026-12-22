@@ -111,11 +111,14 @@ func qwenChatMember(name string) bool {
 // qwenLocate is shell that sets cf to the chat file of the session "$s" names,
 // and cm to its member's name in an archive, "" for none: the file under any
 // key, since a pack made outside the run's script knows no working directory,
-// and a session's id is a uuid no other session takes.
+// and a session's id is a uuid no other session takes. Of several the newest:
+// where `~/.qwen` is a link boxes share, another's run may have placed this
+// session for its dream, under its own key, at the time it was kept
+// ([qwenSearched]).
 func qwenLocate(paths Paths) string {
 	dir := shellword.Quote(paths.QwenDir())
-	return `cf= cm=; for f in ` + dir + `/projects/*/chats/"$s".jsonl; do if [ -s "$f" ] && [ ! -L "$f" ]; ` +
-		`then cf=$f cm=${f#` + dir + `/}; fi; done`
+	return `cf= cm=; for f in ` + dir + `/projects/*/chats/"$s".jsonl; do if [ -s "$f" ] && [ ! -L "$f" ] && ` +
+		`{ [ -z "$cf" ] || [ "$f" -nt "$cf" ]; }; then cf=$f cm=${f#` + dir + `/}; fi; done`
 }
 
 // qwenHeld is shell that sets cf to the box's copy of the session "$s" names

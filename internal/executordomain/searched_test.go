@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -52,7 +53,7 @@ func (n *writeNode) ran(handle, conversation, harness string, absorbs, running b
 // conversation: the turns it hands, in its order, and what it cut.
 func (n *writeNode) searched(handle, conversation, harness string) ([]string, executordomain.SearchedHeads) {
 	n.t.Helper()
-	got, err := n.reader().Searched(n.t.Context(), handle, conversation, harness, executordomain.SearchedRead())
+	got, err := n.reader().Searched(n.t.Context(), handle, conversation, harness, time.Time{}, executordomain.SearchedRead())
 	if err != nil {
 		n.t.Fatalf("searched: %v", err)
 	}
@@ -122,5 +123,44 @@ func TestAHarnessSearchesTheSeatsOtherSessions(t *testing.T) {
 	// chat:served: the seat's ended hermes conversations past the named ones.
 	if heads.CutUnread != 7 {
 		t.Errorf("the read counts %d conversations past the cut, want 7", heads.CutUnread)
+	}
+}
+
+// A HARNESS THAT SEARCHES ONLY WHAT IS NEW IS HANDED ONLY THAT: a read after an
+// instant answers, names cut and counts the conversations kept after it alone,
+// one kept at that instant left out.
+//
+// Mutation: drop the statement's instant (the counts move), or the head's.
+func TestAHarnessSearchesOnlyTheSessionsKeptAfterAnInstant(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	for i := range 3 {
+		n.ranOn("ana", "chat:old-"+strconv.Itoa(i), "qwen-code", false)
+	}
+	_, heads := n.searched("ana", "chat:launching", "qwen-code")
+	if len(heads.Sessions) != 3 {
+		t.Fatalf("the seat has %d sessions, want 3", len(heads.Sessions))
+	}
+	after := heads.Sessions[0].CapturedAt
+	var kept []string
+	for i := range 2*executorkeep.SearchedMaxSessions + 1 {
+		kept = append([]string{n.ranOn("ana", "chat:new-"+strconv.Itoa(i), "qwen-code", false)}, kept...)
+	}
+	got, err := n.reader().Searched(t.Context(), "ana", "chat:launching", "qwen-code", after, executordomain.SearchedRead())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var turns []string
+	for _, s := range got.Sessions {
+		turns = append(turns, s.Turn)
+	}
+	if !slices.Equal(append(turns, got.Cut...), kept[:2*executorkeep.SearchedMaxSessions]) || got.CutUnread != 1 {
+		t.Errorf("after %v the read answers %v, cuts %v and %d more; want the newer %v, newest first, and 1",
+			after, turns, got.Cut, got.CutUnread, kept)
+	}
+	late := got.Sessions[0].CapturedAt
+	if got, err = n.reader().Searched(t.Context(), "ana", "chat:launching", "qwen-code", late,
+		executordomain.SearchedRead()); err != nil || len(got.Sessions) != 0 || got.CutUnread != 0 {
+		t.Errorf("after the newest session the read answers %+v (%v), want none", got, err)
 	}
 }

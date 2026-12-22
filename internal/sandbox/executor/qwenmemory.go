@@ -65,8 +65,8 @@ const qwenMemoryDir = ".qwen-memory"
 // notes on its dirtyMutations and lastDreamAt (read, its bundle). Each
 // project's gate is its projects/<key>/meta.json, which extraction writes and
 // the dream stamps (testdata/qwen/<release>/dream/measured.json), 24 hours after
-// lastDreamAt beside five sessions since in the box's own chats, which only a
-// kept box holds, or on 0.30.9 notes that need compacting, its capacity dream
+// lastDreamAt beside five sessions since in the box's chats, which the launch
+// hands it (qwendream.go), or on 0.30.9 notes that need compacting, its capacity dream
 // (read, each bundle's scheduleDream).
 const qwenUserMeta = qwenMemoryDir + "/user-memory-meta.json"
 

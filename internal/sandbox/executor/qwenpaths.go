@@ -74,6 +74,11 @@ func (p Paths) QwenHomeInstructions() string { return p.WorkDir() + "/qwen-home-
 // the home's, or the next run's gate where the run was killed first.
 func (p Paths) QwenCheckoutSkills() string { return p.WorkDir() + "/qwen-checkout-skills" }
 
+// QwenPlaced names, `<key>/<id>` a line, the chats a run placed for its dream
+// ([qwenSearched]), which its end and the next run's clear remove
+// ([qwenUnplace]).
+func (p Paths) QwenPlaced() string { return p.WorkDir() + "/qwen-placed" }
+
 // QwenContextHomes lists the home's own context files Qwen Code reads, a path
 // a line, as the run's helper resolves context.fileName before the checkout
 // gate ([qwenCheckoutsGate]), the first that is there taking the checkouts'

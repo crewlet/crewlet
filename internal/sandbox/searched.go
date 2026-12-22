@@ -3,26 +3,29 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
-// A HARNESS THAT SEARCHES ITS OWN STORE (Hermes Agent's session_search) finds
-// there the seat's other sessions beside the one its run continues, whoever
-// each turn worked for: internal/executorkeep's "A harness searches the
-// seat's other sessions" has why.
+// A HARNESS THAT SEARCHES ITS OWN STORE (Hermes Agent's session_search, Qwen
+// Code's dream) finds there the seat's other sessions beside the one its run
+// continues, whoever each turn worked for: internal/executorkeep's "A harness
+// searches the seat's other sessions" has why.
 
 // SessionSearches answers the seat's other sessions a harness searching its
 // own store is handed beside the one a launch of conversationKey continues:
-// the heads of its other conversations harness kept
+// the heads of its other conversations harness kept after after, zero for any
 // (executordomain.Reader.Searched, through the estate router's reads, at
 // executordomain.SearchedRead's level), newest end first, each the sandbox's
 // view of its row, with the turns its bound cut.
 type SessionSearches interface {
-	Searched(ctx context.Context, handle, conversationKey, harness string) (SearchedRows, error)
+	Searched(ctx context.Context, handle, conversationKey, harness string, after time.Time) (SearchedRows, error)
 }
 
 // SearchedRows is [SessionSearches]' answer: the rows, the turns of the heads
@@ -35,11 +38,13 @@ type SearchedRows struct {
 
 // SearchedSession is one of the seat's other sessions a launch hands its run
 // ([RunRequest.Searched]): its archive as its row names it, the turn that kept
-// it, and Open, which streams it held to the read the launch made of it whole,
-// called once, as the runner writes it into the box; the runner closes it.
+// it, when it was kept, and Open, which streams it held to the read the launch
+// made of it whole, called once, as the runner writes it into the box; the
+// runner closes it.
 type SearchedSession struct {
 	Archive SessionArchive
 	Turn    string
+	Kept    time.Time
 	Open    func(ctx context.Context) (io.ReadCloser, error)
 }
 
@@ -60,37 +65,50 @@ type searchedSet struct {
 }
 
 // searchedSessions is the seat's other sessions a launch on runner hands its
-// run ([RunRequest.Searched]): none where runner's harness searches no store
-// or the turn has no conversation, and none, said, where the company keeps no
-// session ([Coordinator.continuesNoKept]) or the log cannot be read. Each row
-// is taken newest first while its plaintext fits what
-// [executorkeep.SearchedPlainMaxBytes] leaves (one stating none counted at
-// [executorkeep.SessionPlainMaxBytes]), its archive one runner restores (its
-// entry aside, [searchable]), never the session continuing names; each read
-// whole once, within [searchedReadWait] for them all, and opened again as the
-// runner writes it, held to that read ([Coordinator.fetchSession]). One left
-// out, the read's cut included, is named with why; the launch never fails on
-// one.
+// run: those its harness searches now ([SessionSearcher]), and none, said, where
+// the company keeps no session ([Coordinator.continuesNoKept]), it searches none
+// or too few, or the log cannot be read. Each row is taken newest first while
+// its plaintext fits [executorkeep.SearchedPlainMaxBytes] (one stating none
+// counted at [executorkeep.SessionPlainMaxBytes]), never the session continuing
+// names; each read whole once, within [searchedReadWait] for them all, and
+// opened again as the runner writes it, held to that read
+// ([Coordinator.fetchSession]). One left out, the read's cut included, is named
+// with why; the launch never fails on one.
 func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, runner Runner,
 	continuing string) searchedSet {
 
 	var set searchedSet
-	if c.searches == nil || !searchesSessions(runner) || req.Turn.ConversationKey == "" {
+	searcher, ok := runner.(SessionSearcher)
+	if c.searches == nil || !ok || req.Turn.ConversationKey == "" {
+		return set
+	}
+	search, searches := searcher.SessionSearch(req.Memory, c.now())
+	if !searches {
 		return set
 	}
 	set.record = &executorkeep.SessionsSearched{}
-	restorer, ok := runner.(SessionRestorer)
-	if why := c.continuesNoKept(); why != "" || !ok {
-		if !ok {
-			why = "this node's " + runner.Name() + " runner restores no session"
-		}
+	why := c.continuesNoKept()
+	if why == "" {
+		why = search.None
+	}
+	if why != "" {
 		set.record.Unsearched = why
 		return set
 	}
-	read, err := c.searches.Searched(ctx, req.Turn.AgentHandle, req.Turn.ConversationKey, runner.Name())
+	read, err := c.searches.Searched(ctx, req.Turn.AgentHandle, req.Turn.ConversationKey, runner.Name(), search.After)
 	if err != nil {
 		set.record.Unsearched = unkeptReason("the executor log could not be read: " +
 			redact.Secrets(err.Error()))
+		return set
+	}
+	// JUDGED HERE TOO: a data node of an older build answers whenever kept.
+	rows := slices.DeleteFunc(slices.Clone(read.Rows), func(row executorkeep.TurnRow) bool {
+		return row.Object.Key.IsZero() || row.SessionID == continuing ||
+			(!search.After.IsZero() && !row.CapturedAt.After(search.After))
+	})
+	if len(rows) < search.Fewest {
+		set.record.Unsearched = fmt.Sprintf("%s searches the seat's earlier sessions once there are %d, and "+
+			"there are %d", runner.Name(), search.Fewest, len(rows))
 		return set
 	}
 	for _, turn := range read.Cut {
@@ -100,10 +118,7 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 	waiting, stop := context.WithTimeout(ctx, searchedReadWait)
 	defer stop()
 	left := int64(executorkeep.SearchedPlainMaxBytes)
-	for _, row := range read.Rows {
-		if row.Object.Key.IsZero() || row.SessionID == continuing {
-			continue
-		}
+	for _, row := range rows {
 		out := executorkeep.SearchedLeftOut{Turn: row.Turn, Session: row.SessionID}
 		plain := row.PlainBytes
 		if plain <= 0 {
@@ -113,7 +128,7 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 		switch {
 		case plain > left:
 			out.Why = executorkeep.SearchedPastBudget
-		case !searchable(restorer.RestoresUnder(archive, req.Entry)):
+		case !searcher.TakesSearched(archive):
 			out.Why = executorkeep.SearchedNotRestored
 		case waiting.Err() != nil:
 			out.Why = executorkeep.SearchedPastWait
@@ -135,7 +150,7 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 			set.leaveOut(out)
 			continue
 		}
-		set.sessions = append(set.sessions, SearchedSession{Archive: archive, Turn: row.Turn,
+		set.sessions = append(set.sessions, SearchedSession{Archive: archive, Turn: row.Turn, Kept: row.CapturedAt,
 			Open: func(ctx context.Context) (io.ReadCloser, error) { return fetched.open(ctx, c.restore) }})
 		left -= plain
 	}
@@ -173,13 +188,4 @@ func searchedLine(out []executorkeep.SearchedLeftOut) string {
 		parts = append(parts, name+": "+string(o.Why))
 	}
 	return strings.Join(parts, "; ")
-}
-
-// searchable reports whether a session whose continuity under the launch's
-// entry is c can be searched: a searched session is read, never resumed, so it
-// sends no call on any route, and the rule that a carried session continues
-// only under the entry it ran under ([EntryContinues]) binds it to nothing.
-// Its harness, archive format and release bind it as they bind a continued one.
-func searchable(c SessionContinuity) bool {
-	return c.Continues || c.Loss == executorkeep.LossEntryChanged
 }

@@ -21,7 +21,7 @@ const (
 	SearchedPastWait SearchedWhy = "past_wait"
 
 	// SearchedNotRestored is a session of a harness release or archive format
-	// the launch's runner does not restore.
+	// the launch's runner does not take in.
 	SearchedNotRestored SearchedWhy = "not_restored"
 
 	// SearchedUnreadable is a session the object store could not hand whole.
@@ -70,7 +70,8 @@ type SearchedLeftOut struct {
 // handed its run of the seat's other sessions: how many, each it left out and
 // why, and how many conversations past those the read's bound left unread.
 // Unsearched is why it handed none at all, where nothing was searched: the
-// company keeps no session, or the log could not be read.
+// company keeps no session, the harness searches none now (Qwen Code's dream
+// not due), there are fewer than it searches, or the log could not be read.
 type SessionsSearched struct {
 	Handed  int               `json:"handed"`
 	LeftOut []SearchedLeftOut `json:"left_out,omitempty"`

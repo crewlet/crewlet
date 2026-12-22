@@ -30,6 +30,10 @@
 //     directory's realpath, the one field a resume checks (measured on
 //     0.28.4), and removes every other key's copy of it.
 //
+//   node qwen-helper.mjs place <config> <record> <from> <id>:<ms>...
+//     Files the seat's earlier sessions where this working directory's dream
+//     searches them, each at the time it was kept (qwendream.go).
+//
 //   node qwen-helper.mjs guard [--server <name>]... [--hook <name>] [--checkouts <name> --skipped <file>]
 //     Exits 3, naming the file, the key and the entry, where a settings file
 //     the run's system tier cannot overrule takes one of Crewlet's own servers
@@ -1731,6 +1735,54 @@ function restore() {
   }
 }
 
+// dreamedSession is a session id whose chat file the dream reads:
+// SESSION_FILE_PATTERN, read in 0.31.0's bundle.
+const dreamedSession = /^[0-9a-fA-F-]{32,36}$/
+
+// place files the seat's earlier sessions where this directory's dream searches
+// them (qwendream.go's qwenSearched): `place <config> <record> <from> <id>:<ms>...`,
+// each session's archive unpacked in <from>/<id>, its chat moved under this
+// directory's key with ms as its file time, which the dream picks by. Each is
+// named in <record> before it is there, so what a killed run left is known. One
+// the key holds already stands as it is, and one whose name the dream would not
+// read is not filed. Prints `<id>:<why> ` for each not filed.
+function place() {
+  const [record, from, ...sessions] = process.argv.slice(4)
+  const { qwenHome } = JSON.parse(fs.readFileSync(configPath, "utf8"))
+  for (const word of sessions) {
+    const at = word.lastIndexOf(":")
+    const id = word.slice(0, at)
+    let why = "not_taken"
+    try {
+      if (!dreamedSession.test(id)) throw new Error("the dream reads no session of such an id")
+      const target = chatPath(qwenHome, id)
+      if (fs.lstatSync(target, { throwIfNoEntry: false })) why = "in_store"
+      else {
+        const projects = path.join(from, id, "projects")
+        const chat = fs.readdirSync(projects).map((key) => path.join(projects, key, "chats", id + ".jsonl"))
+          .find((file) => fs.lstatSync(file, { throwIfNoEntry: false })?.isFile())
+        if (!chat) throw new Error("its archive holds no chat file of it")
+        fs.mkdirSync(path.dirname(target), { recursive: true })
+        fs.appendFileSync(record, path.basename(path.dirname(path.dirname(target))) + "/" + id + "\n")
+        // By way of a name the dream does not count: the home may be on another
+        // filesystem, where a move is a copy.
+        const placing = target + ".placing"
+        fs.copyFileSync(chat, placing)
+        fs.chmodSync(placing, 0o600)
+        fs.utimesSync(placing, Number(word.slice(at + 1)) / 1000, Number(word.slice(at + 1)) / 1000)
+        fs.renameSync(placing, target)
+        fs.rmSync(path.join(from, id), { recursive: true, force: true })
+        why = ""
+      }
+    } catch (err) {
+      process.stderr.write(`crewlet: the seat's earlier session ${id} was not handed to Qwen Code's dream: ` +
+        String(err?.message ?? err) + "\n")
+    }
+    if (why) process.stdout.write(`${id}:${why} `)
+  }
+  return 0
+}
+
 // preserved counts, by text, what a chat_compression record keeps plain: each
 // text part of a user entry of its history past the prefix, the framing cut.
 // The prefix is the larger of summaryPrefixLength and contextPrefixLength,
@@ -2252,6 +2304,8 @@ if (mode === "skill") {
   process.exit(await run())
 } else if (mode === "restore") {
   process.exitCode = restore()
+} else if (mode === "place") {
+  process.exitCode = place()
 } else if (mode === "guard") {
   process.exitCode = guard(process.argv.slice(3))
 } else if (mode === "checkouts") {

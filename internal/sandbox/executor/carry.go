@@ -67,7 +67,7 @@ type sessionRecord struct {
 	release string
 	// searched is the record's `searched` line, raw: each of the seat's other
 	// sessions the script did not take into its store, `id:why` apart by
-	// spaces ([searchSkipped]); Hermes's alone writes one.
+	// spaces ([searchSkipped]); Hermes's and Qwen Code's write one.
 	searched string
 	// unremoved is the record's `unremoved` line: why the script could not
 	// delete from its store the sessions earlier runs took in that this run

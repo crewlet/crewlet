@@ -115,6 +115,9 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	line("node " + q(paths.QwenHelper()) + " guard" + qwenGuard(req) +
 		` ${hk:+--checkouts "$qk" --skipped "$qs"} < /dev/null || exit 1`)
 	b.WriteString(chatSessionGate(session, paths, qwenGate(paths, fresh)))
+	// AND THE SEAT'S EARLIER SESSIONS, for its dream, after the gate, which
+	// would take one for the box's own copy ([qwenSearched]).
+	b.WriteString(qwenSearched(paths, req.Searched))
 	// WHERE THE RUN BEGINS IN ITS SESSION, its lines and their digest
 	// ([chatRunStartFrom]), which its notes are confirmed past too: a continued
 	// session holds an earlier job's records of notes, which a note of the
@@ -124,7 +127,7 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	line(qwenUsageBefore(paths))
 	// THE RECORD, before the harness starts ([parseSessionRecord]).
 	line(`{ printf 'id %s\ncontinued %s\nwhy %s\n' "$s" "$k" "$w"; ` + chatRecordFrom +
-		`; printf 'release %s\n' "$v"; } > ` + q(paths.SessionRecord()))
+		`; printf 'searched %s\nrelease %s\n' "$srch" "$v"; } > ` + q(paths.SessionRecord()))
 	line(`printf '%s %s\n' "$s" "$n" > ` + q(paths.QwenRunStart()))
 	line(`if [ "$k" = yes ]; then m=load; else m=new; fi`)
 	// ITS DEBUG LOG KEPT, for its memory recall ([qwenRecallStart]).
@@ -148,9 +151,9 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 func qwenPointer(paths Paths) string {
 	q := shellword.Quote
 	pointer := q(paths.CountRecord())
-	return `( while kill -0 $$ 2> /dev/null; do for f in ` + q(paths.QwenDir()) + `/projects/*/chats/"$s".jsonl; do ` +
-		`if [ -s "$f" ] && [ ! -L "$f" ]; then printf '%s\n%s\n' "$f" "$n" > ` + pointer + `.next && mv -f ` +
-		pointer + `.next ` + pointer + `; exit 0; fi; done; sleep 0.1; done ) & qwp=$!`
+	return `( while kill -0 $$ 2> /dev/null; do ` + qwenLocate(paths) +
+		`; if [ -n "$cf" ]; then printf '%s\n%s\n' "$cf" "$n" > ` + pointer + `.next && mv -f ` +
+		pointer + `.next ` + pointer + `; exit 0; fi; sleep 0.1; done ) & qwp=$!`
 }
 
 // qwenLost is the part of a run's script that reads, once its harness is over,
