@@ -254,7 +254,7 @@ var (
 // box's own into them from that box's file, not from an earlier merge.
 func (QwenCode) artifactFiles(p Paths) []string {
 	return []string{p.QwenSettings(), p.QwenSettings() + ".fresh", p.QwenSystemDefaults(), p.QwenHelper(),
-		p.HoldClient(), p.QwenHelperConfig(), p.QwenHelperConfig() + ".fresh", p.QwenRunStart(), p.QwenUsageBefore(), p.QwenDebugged(),
+		p.HoldClient(), p.QwenHelperConfig(), p.QwenHelperConfig() + ".fresh", p.QwenRunStart(), p.QwenUsageBefore(),
 		p.QwenNoteHelper(), p.QwenCheckoutLaunch(), p.QwenCheckoutSections(), p.QwenContextHomes()}
 }
 

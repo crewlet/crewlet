@@ -368,7 +368,7 @@ func openCodePackNow(paths Paths, session, staged, dest string, room bool) strin
 	// and the turn's end named an older capture as its last.
 	q := shellword.Quote
 	var b strings.Builder
-	b.WriteString("sid=" + q(session) + " packed=\n" + openCodeStandalonePins + openCodeOwnData(paths))
+	b.WriteString("sid=" + q(session) + " packed=\n" + openCodeStandalonePins + openCodeRunData(paths))
 	if room {
 		// THE ROOM BEFORE ANY OPENCODE PROCESS, the probe's included: the
 		// probe is a standalone OpenCode too. No database yet is no session
@@ -550,7 +550,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	b.WriteString(endHarness(fmt.Sprintf(`[ -z "$url" ] || bounded interrupt %d - opencode api --server "$url" session.interrupt --param sessionID="$sid" > /dev/null 2>&1`,
 		secs(times.call))))
 
-	b.WriteString(openCodeOwnData(paths))
+	b.WriteString(openCodeSettleData(paths))
 
 	// ABSENT AND FAILING ARE TWO ANSWERS: an opencode that is installed but
 	// cannot start is not told to install, and the words it failed with are
@@ -1557,7 +1557,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	}
 	cfg["plugins"] = append(plugins, map[string]any{
 		"package": paths.OpenCodeToolEnvPlugin(),
-		"options": map[string]any{"names": openCodeHarnessEnv, "restores": map[string]string{"XDG_DATA_HOME": openCodeDataWas}},
+		"options": map[string]any{"names": openCodeHarnessEnv, "restores": openCodeRestores},
 	})
 	for _, v := range values.files {
 		if err := box.WriteFile(ctx, v.path, []byte(v.value)); err != nil {
@@ -2761,7 +2761,7 @@ func (OpenCode) notesOffWhy() string {
 
 // artifactFiles is the files an OpenCode run leaves in its box of its own.
 func (OpenCode) artifactFiles(p Paths) []string {
-	return []string{p.OpenCodeConfig(), p.OpenCodeRenewExport(), p.OpenCodeCount(), p.OpenCodeCount() + ".next",
+	return []string{p.OpenCodeConfig(), p.OpenCodeDatabase() + ".next", p.OpenCodeRenewExport(), p.OpenCodeCount(), p.OpenCodeCount() + ".next",
 		p.OpenCodeCountLost(), p.OpenCodeRequestLost(), p.OpenCodeOver(), p.OpenCodeOver() + ".next", p.OpenCodeOver() + ".ended",
 		p.OpenCodeOver() + ".jobs", p.OpenCodeOver() + ".shells", p.OpenCodeServer(), p.OpenCodeVersionRead(), p.OpenCodeAnswer(),
 		p.OpenCodeContext(), p.CredentialDocument() + ".next", p.CredentialDocument() + ".sync"}

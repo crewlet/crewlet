@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"maps"
 	"os"
 	"os/exec"
@@ -31,10 +32,17 @@ const (
 type linkedHome struct {
 	// box replaces [creditBoxes]' where its stand-in cannot restore a session.
 	box func(t *testing.T) (*executor.Runner, sandbox.Sandbox)
-	// dirs is directories of the harness's in the home, each a link out: none
-	// the engine reads or writes a file in itself, which its box refuses
-	// through such a link, so no launch would start.
+	// dirs is directories of the harness's in the home, each a link out: none a
+	// launch reads or writes a file in itself, which its box refuses through such a
+	// link. What a take or a thread's read opens there is not this test's.
 	dirs []string
+	// refused is the harness's directories no launch starts with linked out.
+	refused []refusedLink
+	// noSkills says the harness takes no skills of its own.
+	noSkills bool
+	// own is where in the box a run keeps its sessions with dirs linked out; nil
+	// where it keeps them in dirs.
+	own func(executor.Paths) string
 	// session is the files a session of that id has there, below the home, as
 	// the harness lays them out; state is one more file, no session's.
 	session func(id string) map[string]string
@@ -55,10 +63,21 @@ type linkedHome struct {
 	fallsBack string
 }
 
+// refusedLink is a directory of a harness's in the home that no launch starts
+// with linked out: the engine reads or writes at in it itself, which its box
+// refuses through the link.
+type refusedLink struct {
+	dir, at string
+	// skill says only a launch handed a skill does.
+	skill bool
+}
+
 // linkedHomes is, for every registered runner by name, its [linkedHome].
 var linkedHomes = map[string]linkedHome{
 	executor.ClaudeCodeName: {
 		dirs: []string{".claude/projects", ".claude/file-history"},
+		// The proxy its settings name, read for the run's own.
+		refused: []refusedLink{{dir: ".claude", at: ".claude/settings.json"}},
 		session: func(id string) map[string]string {
 			project := executor.ClaudeProjectDir
 			if id == plantedPerson {
@@ -74,10 +93,13 @@ var linkedHomes = map[string]linkedHome{
 	},
 	executor.CodexName: {
 		dirs: []string{".codex"},
+		// The run's skills, beside the home's.
+		refused: []refusedLink{{dir: ".codex", at: ".codex/skills/", skill: true}},
 		session: func(id string) map[string]string {
 			return map[string]string{".codex/sessions/2026/11/20/rollout-2026-11-20T10-00-00-" + id + ".jsonl": plantedLine(id)}
 		},
 		state: ".codex/history.jsonl",
+		also:  []string{".codex/skills/notes/SKILL.md"},
 		archive: func(t *testing.T, id string) []byte {
 			// A run renews its client's instructions in the rollout, or starts anew.
 			return plantedTar(t, map[string]string{executor.CodexArchiveMember(id): `{"type":"session_meta","payload":{"id":"` + id +
@@ -98,6 +120,7 @@ var linkedHomes = map[string]linkedHome{
 				".qwen/debug/" + id + ".txt": plantedLine(id)}
 		},
 		state: ".qwen/usage_record.jsonl",
+		also:  []string{".qwen/skills/notes/SKILL.md"},
 		archive: func(t *testing.T, id string) []byte {
 			return plantedTar(t, map[string]string{"projects/-work/chats/" + id + ".jsonl": plantedLine(id)})
 		},
@@ -112,6 +135,7 @@ var linkedHomes = map[string]linkedHome{
 			return runner, b
 		},
 		dirs: []string{".local/share/opencode"},
+		own:  executor.Paths.OpenCodeData,
 		session: func(id string) map[string]string {
 			return map[string]string{".local/share/opencode/sessions/" + id: plantedLine(id)}
 		},
@@ -133,6 +157,9 @@ var linkedHomes = map[string]linkedHome{
 	},
 	executor.CopilotName: {
 		dirs: []string{".copilot/session-state", ".copilot/logs"},
+		// The folders it trusts, read for the run's; its extension would be next.
+		refused:  []refusedLink{{dir: ".copilot", at: ".copilot/config.json"}},
+		noSkills: true,
 		session: func(id string) map[string]string {
 			return map[string]string{".copilot/session-state/" + id + "/events.jsonl": plantedLine(id)}
 		},
@@ -144,6 +171,8 @@ var linkedHomes = map[string]linkedHome{
 	},
 	executor.GrokName: {
 		dirs: []string{".grok/agent-host", ".grok/logs"},
+		// The settings the run writes its own over.
+		refused: []refusedLink{{dir: ".grok", at: ".grok/config.toml"}},
 		session: func(id string) map[string]string {
 			return map[string]string{".grok/agent-host/sessions/" + id + "/session.sqlite": plantedLine(id),
 				".grok/agent-host/sessions/" + id + "/meta.json":                                plantedLine(id),
@@ -157,10 +186,13 @@ var linkedHomes = map[string]linkedHome{
 	},
 	executor.MuseName: {
 		dirs: []string{".local/share/muse", ".agents"},
+		// The run's skills, beside the home's.
+		refused: []refusedLink{{dir: ".agents", at: ".agents/skills/", skill: true}},
 		session: func(id string) map[string]string {
 			return map[string]string{".local/share/muse/sessions/2026/11/20/" + id + "/session.jsonl": plantedLine(id)}
 		},
 		state: ".local/share/muse/history.jsonl",
+		also:  []string{".agents/skills/notes/SKILL.md"},
 		archive: func(t *testing.T, id string) []byte {
 			return plantedTar(t, map[string]string{"2026/11/22/" + id + "/session.jsonl": plantedLine(id)})
 		},
@@ -175,6 +207,9 @@ var linkedHomes = map[string]linkedHome{
 			return runner, b
 		},
 		dirs: []string{".kimi-code/sessions", ".kimi-code/logs"},
+		// The run's agent profile.
+		refused:  []refusedLink{{dir: ".kimi-code", at: ".kimi-code/agents/"}},
+		noSkills: true,
 		session: func(id string) map[string]string {
 			dir := ".kimi-code/sessions/wd_" + id[len(id)-4:] + "_000000000000/" + id
 			return map[string]string{dir + "/state.json": plantedLine(id), dir + "/agents/main/wire.jsonl": plantedLine(id)}
@@ -200,7 +235,9 @@ var linkedHomes = map[string]linkedHome{
 			return runner, b
 		},
 		dirs:  []string{".hermes"},
+		own:   executor.Paths.HermesRunHome,
 		state: ".hermes/history.jsonl",
+		also:  []string{".hermes/skills/notes/SKILL.md"},
 		plant: plantHermesStore,
 		archive: func(t *testing.T, id string) []byte {
 			return plantedTar(t, map[string]string{"session.jsonl": hermesSessionTitled(t, id)})
@@ -210,11 +247,13 @@ var linkedHomes = map[string]linkedHome{
 	},
 	executor.PiName: {
 		dirs: []string{".pi/agent", ".pi/sessions"},
+		// The run's own directory, its extension and skills in it.
+		refused: []refusedLink{{dir: ".pi", at: ".pi/crewlet/"}},
 		session: func(id string) map[string]string {
 			return map[string]string{".pi/sessions/" + id + ".jsonl": plantedLine(id)}
 		},
 		state: ".pi/agent/settings.json",
-		also:  []string{".pi/agent/bin/rg"},
+		also:  []string{".pi/agent/bin/rg", ".pi/agent/skills/notes/SKILL.md"},
 		archive: func(t *testing.T, id string) []byte {
 			return plantedTar(t, map[string]string{".pi/sessions/" + id + ".jsonl": `{"type":"session","version":3,"id":"` + id +
 				`","timestamp":"2026-11-22T09:00:00.000Z","cwd":"/elsewhere"}` + "\n" + `{"type":"message","id":"m1"}` + "\n"})
@@ -222,12 +261,14 @@ var linkedHomes = map[string]linkedHome{
 		format: executor.PiArchiveFormat, release: "1.6.0",
 	},
 	executor.AntigravityCLIName: {
-		dirs: []string{".gemini"},
+		dirs:     []string{".gemini"},
+		noSkills: true,
 		session: func(id string) map[string]string {
 			return map[string]string{".gemini/antigravity-cli/conversations/" + id + ".db": plantedLine(id),
 				".gemini/antigravity-cli/brain/" + id + "/.system_generated/logs/transcript.jsonl": plantedLine(id)}
 		},
 		state: ".gemini/antigravity-cli/history.jsonl",
+		also:  []string{".gemini/antigravity-cli/skills/notes/SKILL.md"},
 		archive: func(t *testing.T, id string) []byte {
 			return plantedTar(t, map[string]string{"conversations/" + id + ".db": plantedLine(id),
 				"crewlet-roots/" + id: ""}) // no repository was given to it
@@ -241,10 +282,12 @@ var linkedHomes = map[string]linkedHome{
 // directory to one that other boxes, and the person's own harness, use too. In
 // each runner's, a person's session, another run's and a state file stand byte
 // for byte after a fresh launch, one restoring a carried session, one restoring
-// it over the copy it left, each run's end, and the clear.
+// it over the copy it left, one handed a skill, each run's end, and the clear;
+// and the carried session is restored where the harness keeps its own.
 //
 // Mutations, each red: a restore that removes more than its own session's
-// files, for each runner; a clear that empties the directory.
+// files, for each runner; a clear that empties the directory, or a launch the
+// person's skills.
 func TestALinkedDirectorysOtherFilesOutliveARun(t *testing.T) {
 	t.Parallel()
 	for name := range linkedHomes {
@@ -265,44 +308,113 @@ func TestALinkedDirectorysOtherFilesOutliveARun(t *testing.T) {
 	}
 }
 
+// A LAUNCH THAT A LINKED DIRECTORY REFUSES CHANGES NOTHING THERE, and says the file:
+// each [refusedLink], what a person keeps there standing after the launch and the
+// clear. A harness whose launch comes to start through it leaves the list.
+//
+// Mutation: name another file, or have the launch write past its box: red.
+func TestALaunchALinkedDirectoryRefusesLeavesItAsItStands(t *testing.T) {
+	t.Parallel()
+	for name, home := range linkedHomes {
+		for _, link := range home.refused {
+			t.Run(name+" at "+link.dir, func(t *testing.T) {
+				t.Parallel()
+				runner, b := linkedBox(t, name, home)
+				notes := linkedHome{dirs: []string{link.dir}, state: link.dir + "/skills/notes/SKILL.md"}
+				stood := plantLinked(t, b.Home(), nil, notes)
+				req := sandbox.RunRequest{Brief: "go"}
+				if link.skill {
+					req = handedASkill()
+				}
+				_, err := runner.Start(t.Context(), b, req)
+				var refused *sandbox.PathRefusedError
+				if !errors.As(err, &refused) || !strings.HasPrefix(refused.Path, b.Home()+"/"+link.at) {
+					t.Errorf("Start = %v, want the box refusing %s", err, link.at)
+				}
+				stillStands(t, stood, "the refused launch")
+				if _, err = runner.ClearArtifacts(t.Context(), b); err != nil {
+					t.Fatalf("ClearArtifacts: %v", err)
+				}
+				stillStands(t, stood, "the clear")
+			})
+		}
+	}
+}
+
+// handedASkill is a run handed one skill, no tool held to it.
+func handedASkill() sandbox.RunRequest {
+	return sandbox.RunRequest{Brief: "go", MCPServers: bridgeOnly, Skills: handedSkills()[1:], SkillLoads: skillWiring()}
+}
+
+// linkedBox is a box of name's runner, as home has it.
+func linkedBox(t *testing.T, name string, home linkedHome) (*executor.Runner, sandbox.Sandbox) {
+	t.Helper()
+	if home.box != nil {
+		return home.box(t)
+	}
+	return creditBoxes[name](t)
+}
+
+// stillStands holds each file of stood to its bytes, named once, at the step after.
+func stillStands(t *testing.T, stood map[string][]byte, after string) {
+	t.Helper()
+	for _, file := range slices.Sorted(maps.Keys(stood)) {
+		got, err := os.ReadFile(file) //nolint:gosec // the test's own file
+		switch {
+		case err != nil:
+			t.Errorf("after %s, %s is gone: %v", after, file, err)
+		case !bytes.Equal(got, stood[file]):
+			t.Errorf("after %s, %s is changed:\n%.200q\nwant\n%.200q", after, file, got, stood[file])
+		default:
+			continue
+		}
+		delete(stood, file)
+	}
+}
+
+// holdsSession reports whether dir holds a session of id: a file of its name, or,
+// with text, one that has it in its text, as a store does.
+func holdsSession(t *testing.T, dir, id string, text bool) bool {
+	t.Helper()
+	held := false
+	err := filepath.WalkDir(dir, func(at string, d os.DirEntry, err error) error {
+		if err != nil || held || !d.Type().IsRegular() {
+			return err
+		}
+		var body []byte
+		if text {
+			body, err = os.ReadFile(at) //nolint:gosec // the test's own file
+		}
+		held = strings.Contains(at, id) || bytes.Contains(body, []byte(id))
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return held
+}
+
 // linkedHomeOutlivesARun is one runner's row of the test above.
 func linkedHomeOutlivesARun(t *testing.T, name string, home linkedHome) {
 	t.Helper()
-	boxed, id := home.box, home.id
-	if boxed == nil {
-		boxed = creditBoxes[name]
-	}
+	id := home.id
 	if id == nil {
 		id = func(id string) string { return id }
 	}
-	runner, b := boxed(t)
+	runner, b := linkedBox(t, name, home)
 	if err := b.WriteFile(t.Context(), b.Home()+"/scenario.sh", []byte(":\n")); err != nil {
 		t.Fatal(err)
 	}
 	stood := plantLinked(t, b.Home(), id, home)
-	stands := func(after string) {
-		t.Helper()
-		for _, file := range slices.Sorted(maps.Keys(stood)) {
-			got, err := os.ReadFile(file) //nolint:gosec // the test's own file
-			switch {
-			case err != nil:
-				t.Errorf("after %s, %s is gone: %v", after, file, err)
-			case !bytes.Equal(got, stood[file]):
-				t.Errorf("after %s, %s is changed:\n%.200q\nwant\n%.200q", after, file, got, stood[file])
-			default:
-				continue
-			}
-			delete(stood, file) // said once, at the step that did it
-		}
-	}
+	outside, carried := linkedOutside(b.Home()), id(plantedCarried)
 	launches := []string{"a fresh run", "a run restoring its session", "a run restoring its session over the copy held"}
 	for i, launch := range launches {
 		req := sandbox.RunRequest{Brief: "go"}
 		if i > 0 {
-			raw := home.archive(t, id(plantedCarried))
-			req.Resume = id(plantedCarried)
+			raw := home.archive(t, carried)
+			req.Resume = carried
 			req.Carried = &sandbox.CarriedSession{Replace: i == 2, Body: bytes.NewReader(raw), Archive: sandbox.SessionArchive{
-				Harness: name, SessionID: id(plantedCarried), Format: home.format, Version: home.release, Size: int64(len(raw))}}
+				Harness: name, SessionID: carried, Format: home.format, Version: home.release, Size: int64(len(raw))}}
 		}
 		runToEnd(t, runner, b, req)
 		said := boxFile(t, b, executor.PathsFor(b).Err())
@@ -310,12 +422,33 @@ func linkedHomeOutlivesARun(t *testing.T, name string, home linkedHome) {
 		if i > 0 && (fell != (home.fallsBack != "") || !strings.Contains(own, home.fallsBack)) {
 			t.Errorf("%s did not restore it, so it shows nothing of a restore:\n%s", launch, said)
 		}
-		stands(launch)
+		stillStands(t, stood, launch)
+		if i == 0 {
+			continue
+		}
+		if home.own == nil {
+			if !holdsSession(t, outside, carried, false) {
+				t.Errorf("%s left no file of the session in the linked directory, where its harness keeps it", launch)
+			}
+			continue
+		}
+		if holdsSession(t, outside, carried, true) {
+			t.Errorf("%s left its session in the linked directory", launch)
+		}
+		// One that fell back has dropped what it restored as it started its own.
+		if own := home.own(executor.PathsFor(b)); home.fallsBack == "" && !holdsSession(t, own, carried, true) {
+			t.Errorf("%s left no session in %s, where its harness keeps it", launch, own)
+		}
+	}
+	// A skill goes through a link the box refuses in the other test.
+	if through := slices.ContainsFunc(home.refused, func(l refusedLink) bool { return l.skill }); !through && !home.noSkills {
+		runToEnd(t, runner, b, handedASkill())
+		stillStands(t, stood, "a run handed a skill")
 	}
 	if _, err := runner.ClearArtifacts(t.Context(), b); err != nil {
 		t.Fatalf("ClearArtifacts: %v", err)
 	}
-	stands("the clear")
+	stillStands(t, stood, "the clear")
 }
 
 // plantLinked moves the home's directories home names out of the box, leaves a
@@ -323,8 +456,7 @@ func linkedHomeOutlivesARun(t *testing.T, name string, home linkedHome) {
 // bytes by path.
 func plantLinked(t *testing.T, boxHome string, id func(string) string, home linkedHome) map[string][]byte {
 	t.Helper()
-	// Beside the boxes, so a directory is moved there within one file system.
-	outside := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(boxHome))), "outside")
+	outside := linkedOutside(boxHome)
 	for _, dir := range home.dirs {
 		in, out := filepath.Join(boxHome, dir), filepath.Join(outside, dir)
 		for _, parent := range []string{filepath.Dir(in), filepath.Dir(out)} {
@@ -374,6 +506,12 @@ func plantLinked(t *testing.T, boxHome string, id func(string) string, home link
 		stood[at] = raw
 	}
 	return stood
+}
+
+// linkedOutside is where [plantLinked] keeps what a box's home links to: beside the
+// boxes, so a directory is moved there within one file system.
+func linkedOutside(boxHome string) string {
+	return filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(boxHome))), "outside")
 }
 
 // plantedLine is a session's one line, in no harness's own words: nothing here
