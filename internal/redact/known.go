@@ -184,6 +184,31 @@ func KeyLines(value string) []string {
 	return out
 }
 
+// KeysApart is value a line at a time, a private key's block that runs over
+// several lines kept as one piece, from its BEGIN line to its END line or
+// value's end: for a reader that looks for a value by its lines, and for a key
+// by its own ([KeyLines]).
+func KeysApart(value string) []string {
+	var out []string
+	from, at, inKey := 0, 0, false
+	for line := range strings.Lines(value) {
+		at += len(line)
+		switch begins := keyBegin().FindAllStringIndex(line, -1); {
+		case inKey:
+			inKey = !keyEnd().MatchString(line)
+		case len(begins) > 0:
+			inKey = !keyEnd().MatchString(line[begins[len(begins)-1][1]:])
+		}
+		if !inKey {
+			out, from = append(out, value[from:at]), at
+		}
+	}
+	if inKey {
+		out = append(out, value[from:])
+	}
+	return out
+}
+
 // Longest is the most bytes of text [Known.Match] reads.
 func (k *Known) Longest() int { return k.longest }
 

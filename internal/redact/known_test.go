@@ -124,6 +124,25 @@ func TestAPrivateKeysLinesAreItsOwn(t *testing.T) {
 	}
 }
 
+// A KEY'S BLOCK STAYS IN ONE PIECE, whatever stands around it, and every other
+// line stands alone, a key written on one among them: nothing of the value is lost.
+//
+// Mutation: end a block at the first line's end.
+func TestAKeysBlockIsOnePieceOfItsValue(t *testing.T) {
+	t.Parallel()
+	const begin, end = "-----BEGIN " + "OPENSSH PRIVATE KEY-----", "-----END " + "OPENSSH PRIVATE KEY-----"
+	for _, want := range [][]string{
+		{"a value\n", "of two lines"},
+		{"before\n", begin + "\nfirst\nsecond\n" + end + "\n", "after\n", begin + "\nfirst\n" + end},
+		{`{"key": "` + begin + `\nfirst\n` + end + `\n",` + "\n", `"id": 1}` + "\n"},
+		{"before\n", begin + "\nfirst\nnever ended\n"},
+	} {
+		if got := redact.KeysApart(strings.Join(want, "")); !slices.Equal(got, want) {
+			t.Errorf("%q is read as %q", want, got)
+		}
+	}
+}
+
 // NOTHING ELSE IS TAKEN: a value cut short, one with another character, an
 // escape no encoder writes, a letter's among them, and an ordinary text stay as they are; the longest
 // of two values that begin alike goes; and a value that is not UTF-8 goes as

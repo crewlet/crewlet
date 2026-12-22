@@ -20,16 +20,23 @@ import (
 // ([homecache.Scrub]) and the pod's ([kubeKeepScan], with each kind of tool a box
 // has) each remove every file holding a value as any JSON encoder writes it, in a
 // text or after a NUL byte, every link leading to one, one naming it, and one
-// holding an indented key, and leave a value cut short and another key's file.
+// holding an indented key, and leave a value cut short, another key's file and another
+// certificate's.
+//
+// THE POD ALONE REMOVES A FILE THAT SHARES A LINE WITH A DOCUMENT it was handed: its
+// grep reads a line at a time, so it looks for each, and the host for the whole.
 //
 // Mutations, each red: look for the values as they are in either scan; for a key's
-// armour; look first without the NULs' ends; read a link by ls.
+// armour or its first line; look first without the NULs' ends; read a link by ls.
 func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
 	t.Parallel()
 	const begin, end = "-----BEGIN " + "EC PRIVATE KEY-----\n", "-----END " + "EC PRIVATE KEY-----\n"
 	values := []string{"plain-value-0123", `p&ss<w>"rd\é/+x`, `/begins&with/one`, `"quoted"'value'`, `ends-in-one\`,
 		"caf\u00e9-\U0001f511-\u2028-key", "tab\tand\x01control", "^[anchor].b*c$(d)|{2}?", "not\xffutf8\xfe8"}
-	secrets := append(slices.Clone(values), begin+"headline0000\nkeyline00001\nkeyline2==\n"+end)
+	const document = "{\n  \"type\": \"service_account\",\n  \"client_id\": \"id-0123456789\"\n}\n"
+	const certBegin, certEnd = "-----BEGIN CERTIFICATE-----\n", "-----END CERTIFICATE-----\n"
+	secrets := slices.Concat(values, []string{document, certBegin + "certline0001\ncertline0002\n" + certEnd,
+		begin + "headline0000\nkeyline00001\nkeyline2==\n" + end})
 	files, links := map[string]string{}, map[string]string{}
 	var want []string
 	for i, value := range values {
@@ -46,12 +53,15 @@ func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
 		}
 	}
 	files["deploy.yaml"] = "key: |\n  headline0000\n  keyline00001\n  keyline2==\n"
+	files["document"] = document
 	files["plain-value-0123"] = "x"
-	want = append(want, "deploy.yaml", "(a name in it)")
-	files["clean-key"] = begin + "anotherline0\nanotherline1\n" + end
+	want = append(want, "deploy.yaml", "document", "(a name in it)")
+	files["clean-key"] = begin + "headline0000\nanotherline1\n" + end
+	files["clean-certificate"] = certBegin + "certline0003\ncertline0004\n" + certEnd
 	files["clean-nul"] = "\x00plain-value-012\x003\x00\x00"
 	files["clean-words"] = "the box runs a tool\n"
 	links["clean-link"] = "to/plain-value-012"
+	files["another-document"] = "{\n  \"type\": \"service_account\",\n  \"client_id\": \"id-of-another\"\n}\n"
 	home := func(t *testing.T) string {
 		t.Helper()
 		dir := filepath.Join(t.TempDir(), "home")
@@ -70,7 +80,7 @@ func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
 		}
 		return dir
 	}
-	held := func(t *testing.T, removed []string) {
+	held := func(t *testing.T, removed, want []string) {
 		t.Helper()
 		for _, name := range slices.Concat(want, removed) {
 			if in, out := slices.Contains(want, name), slices.Contains(removed, name); in != out {
@@ -85,12 +95,12 @@ func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		held(t, removed)
+		held(t, removed, want)
 	})
 	for tools, search := range scanTools(t) {
 		t.Run("the pod's with "+tools, func(t *testing.T) {
 			t.Parallel()
-			held(t, podRemoves(t, search, home(t), secrets))
+			held(t, podRemoves(t, search, home(t), secrets), append(slices.Clone(want), "another-document"))
 		})
 	}
 }

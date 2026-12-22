@@ -643,22 +643,29 @@ func withoutValues(text string, values []string) string {
 
 // valueLines is what a pod's kept home is searched for, since its grep reads a
 // line at a time: each line of values at least eight bytes long, once, trimmed.
-// NEVER A KEY'S ARMOUR LINE, which every key of its kind holds; a key written on
-// one line is there by the lines of its body too ([redact.KeyLines]).
+// A PRIVATE KEY IS LOOKED FOR BY ITS OWN LINES ([redact.KeyLines]), as the
+// host's scan looks for one: never its armour, a header or a first line that
+// another key may share.
 func valueLines(values []string) []string {
 	var lines []string
-	add := func(l string) {
-		if len(l) >= 8 && !slices.Contains(lines, l) {
-			lines = append(lines, l)
+	add := func(from []string) (any bool) {
+		for _, l := range from {
+			if l = strings.TrimSpace(l); len(l) < 8 || len(redact.Unarmoured(l)) == 0 {
+				continue
+			}
+			any = true
+			if !slices.Contains(lines, l) {
+				lines = append(lines, l)
+			}
 		}
+		return any
 	}
 	for _, v := range values {
-		for l := range strings.Lines(v) {
-			if len(redact.Unarmoured(l)) > 0 {
-				add(strings.TrimSpace(l))
-			}
-			for _, body := range redact.KeyLines(l) {
-				add(body)
+		for _, piece := range redact.KeysApart(v) {
+			own := add(redact.KeyLines(piece))
+			// A key on one line is a line of its value, looked for as it is too.
+			if !own || !strings.Contains(strings.TrimSpace(piece), "\n") {
+				add(slices.Collect(strings.Lines(piece)))
 			}
 		}
 	}
