@@ -99,12 +99,12 @@ import (
 // ([PublisherDeps.FireHistory]), so a day older than IT is derived without its
 // schedules, since a kept settle moves no schedule-day.
 
-// After a reanchor anywhere in the fleet, a node that re-anchors a restored
-// copy follows the log from its end and never applies what the others
-// published after the restore. So a rise in any data node's generation of the
-// log (the positions register) makes this node publish every day its event log
-// holds again, under operation ids that cannot collapse onto a copy from before
-// the move. See republish.go.
+// A log that lost records lost days this node published into them, which its peers
+// may never have applied. So a rise in this node's generation of the log, or in the
+// fleet's highest (the positions register), or its own newest record gone from the
+// log (ownlost.go), makes it publish every day its event log holds again, under
+// operation ids that cannot collapse onto a copy from before the move. See
+// republish.go.
 
 // A refusal no retry changes is said once: a record larger than the log takes
 // (`record_too_large`) or a log at its byte ceiling (`log_full`). Retried every
@@ -193,6 +193,10 @@ type PublisherDeps struct {
 	Store Store
 	Log   Log
 
+	// Records is the same log read by position, which says at a start whether it
+	// still holds this node's newest record ([Publisher.ownLost]). Required.
+	Records Records
+
 	// Estate is the replicated estate this node's applier writes the
 	// domain's rows into, which the publisher reads what the fleet holds of
 	// an object from before every publish ([Applied]) — the record it joins
@@ -220,9 +224,9 @@ type PublisherDeps struct {
 	// its runner, so its own reanchor is seen at once — and false before
 	// any reading. Read on every tick: a rise past the generations this
 	// publisher last answered makes it publish every day again
-	// (republish.go). Required: without it a peer's reanchor of a restored
-	// log leaves every day this node published after the restore stale on
-	// that peer for the life of the history.
+	// (republish.go). Required: without it every day this node published
+	// into a tail the log lost stays stale on its peers for the life of the
+	// history.
 	Generations func() (Generations, bool)
 
 	// Handle names a seat by its id from the organisation this node is
@@ -327,6 +331,11 @@ type Publisher struct {
 	// it too.
 	since time.Time
 
+	// ownChecked is whether this process looked for this node's newest record on the
+	// log ([Publisher.checkOwn]), and ownGone that it was lost and the pass it owes
+	// has not settled.
+	ownChecked, ownGone bool
+
 	// caughtUp is whether the boot's read of the store's watermark has been
 	// answered. Until it has, nothing writes the watermark either: written
 	// over unread, the day it named would be gone.
@@ -418,6 +427,9 @@ func NewPublisher(d PublisherDeps) (*Publisher, error) {
 		return nil, fmt.Errorf("usage: a publisher needs this node's store")
 	case d.Log == nil:
 		return nil, fmt.Errorf("usage: a publisher needs the domain's write authority")
+	case d.Records == nil:
+		return nil, fmt.Errorf("usage: a publisher needs its log read by position, " +
+			"which says whether a restore took what this node published")
 	case d.Estate == nil:
 		return nil, fmt.Errorf("usage: a publisher needs the replicated estate its " +
 			"records are applied into — it is what says a subject is new to the log, " +
@@ -437,9 +449,8 @@ func NewPublisher(d PublisherDeps) (*Publisher, error) {
 			"which today is cut at, as every budget window is")
 	case d.Generations == nil:
 		return nil, fmt.Errorf("usage: a publisher needs the usage log's generation " +
-			"on every data node — a rise is a peer's reanchor, which skipped what " +
-			"this node published after a restore, and only publishing every day " +
-			"again reaches it")
+			"on every data node — a rise is a log restored from an older copy, " +
+			"which lost what this node had published since")
 	case d.Every < 0:
 		return nil, fmt.Errorf("usage: a publisher's cadence of %v is negative; "+
 			"leave it zero for %v", d.Every, FlushInterval)
@@ -561,11 +572,15 @@ func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 		}
 	}
 
-	// A REANCHOR ANYWHERE IN THE FLEET, seen as a rise in some data node's
-	// generation of this log, before the bound below is read: the pass it
+	// Read ONCE a tick, before the check below: a day is published only on a tick
+	// that made it.
+	caught := p.deps.Caught()
+
+	// A LOG THAT LOST RECORDS, seen as a rise in its generation or as this node's
+	// own newest record gone, before the bound below is read: the pass it
 	// starts lowers that bound to the floor. See republish.go.
 	if !final {
-		if err := p.observeGenerations(ctx, floor, loc); err != nil {
+		if err := p.observeGenerations(ctx, caught, floor, loc); err != nil {
 			failed = append(failed, err)
 		}
 	}
@@ -620,19 +635,15 @@ func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 	}
 	p.forget(floor, window, loc)
 
-	// NOT BEFORE THE APPLIER HAS CAUGHT UP — no day, today and yesterday
-	// included. What a day is published as is joined with the rows the
-	// applier wrote ([Join]), and until it has replayed the log those can be
-	// a restore's: older than what this node published after the copy was
-	// taken, so a derivation from a restored event log that stops at the
-	// copy, joined with them, would still be short of the fleet's record and
-	// replace it. Every day stays owed — an older one by the bound, the
-	// marks and the watermark, a window day as one this tick could not
-	// settle, which lowers the bound below — for a tick after it has. A
-	// window day skipped without that would be lost to a node still
-	// catching up across a midnight: the next tick's window no longer holds
-	// it, and nothing else names it.
-	caught := p.deps.Caught()
+	// NOT BEFORE THE APPLIER HAS CAUGHT UP, today and yesterday included. A day is
+	// joined with the rows the applier wrote ([Join]), and until it has replayed the
+	// log those can be a restore's, older than what this node published since: joined
+	// with them, a derivation from a restored event log would fall short of the
+	// fleet's record and replace it. Every day stays owed: an older one by the bound,
+	// the marks and the watermark, a window day as one this tick could not settle,
+	// which lowers the bound below, or a node catching up across a midnight loses it.
+	// NOR BEFORE THIS NODE'S OWN NEWEST RECORD WAS LOOKED FOR ([Publisher.checkOwn]).
+	caught = caught && p.ownChecked
 	if len(older) > 0 && !caught {
 		older, olderSettled = nil, false
 	}

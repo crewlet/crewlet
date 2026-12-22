@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -35,6 +36,37 @@ type fleetLog struct {
 	unresolved int
 	// onSend runs once, as the next record is sent.
 	onSend func()
+
+	// at is the subject the log holds at each sequence, and first where it starts.
+	at    map[uint64]string
+	first uint64
+}
+
+func (l *fleetLog) At(_ context.Context, seq uint64) (string, []byte, time.Time, bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	subject, held := l.at[seq]
+	return subject, nil, time.Time{}, held, nil
+}
+
+func (l *fleetLog) Bounds(context.Context) (uint64, uint64, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return max(l.first, 1), l.seq, nil
+}
+
+// restore takes every record past through away, with the operation each was sent
+// under, and has another node write the log past where it ended.
+func (l *fleetLog) restore(through uint64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for seq := range l.at {
+		if seq > through {
+			delete(l.at, seq)
+		}
+	}
+	l.held = map[string]bool{}
+	l.seq += 10
 }
 
 func (l *fleetLog) Publish(ctx context.Context, req statelog.Request) (statelog.Result, error) {
@@ -63,6 +95,10 @@ func (l *fleetLog) Publish(ctx context.Context, req statelog.Request) (statelog.
 	}
 	l.held[req.OpID] = true
 	l.seq++
+	if l.at == nil {
+		l.at = map[uint64]string{}
+	}
+	l.at[l.seq] = topics.LogSubject(topics.UsageLogPrefix, env.Subject.Kind, env.Subject.ID)
 	rec := statelog.Record{Envelope: env, Payload: decision.Payload,
 		Position: statelog.Position{Stream: usage.Domain{}.Stream().Name, Generation: 1, Seq: l.seq}}
 	if err := applyRecord(ctx, l.own, rec); err != nil {
@@ -136,9 +172,25 @@ func fleetPublisherLogging(t *testing.T, own *store.DB, l *fleetLog, c *clock,
 	seen *seenGenerations, lines *refusalLines) *usage.Publisher {
 
 	t.Helper()
+	return buildFleetPublisher(t, own, l, l, c, seen, lines)
+}
+
+// fleetPublisherReading is [fleetPublisher] reading the log's records off records.
+func fleetPublisherReading(t *testing.T, own *store.DB, l *fleetLog, records usage.Records,
+	c *clock, seen *seenGenerations) *usage.Publisher {
+
+	t.Helper()
+	return buildFleetPublisher(t, own, l, records, c, seen, &refusalLines{})
+}
+
+func buildFleetPublisher(t *testing.T, own *store.DB, l *fleetLog, records usage.Records,
+	c *clock, seen *seenGenerations, lines *refusalLines) *usage.Publisher {
+
+	t.Helper()
 	p, err := usage.NewPublisher(usage.PublisherDeps{
 		Fleet: fleettime.New(c.now, nil),
-		Store: own, Log: l, Estate: own.Replicated(), NodeID: "node-a", Caught: caught,
+		Store: own, Log: l, Records: records, Estate: own.Replicated(), NodeID: "node-a",
+		Caught:      caught,
 		Generations: seen.get,
 		Zone:        func() *time.Location { return santiago },
 		Now:         c.now,
@@ -154,12 +206,11 @@ func fleetPublisherLogging(t *testing.T, own *store.DB, l *fleetLog, c *clock,
 // A RESTORED USAGE LOG WHOSE DAYS MOVED AFTER THE RESTORE CONVERGES AFTER THE
 // REANCHOR.
 //
-// Days moved while the peer waits for its reanchor are never applied (it
-// follows the log from its END) and node-a sends them no more: both would stay
-// stale 181 days. What reaches the peer is the rise in its generation: node-a
-// republishes every day its event log holds, under operation ids no earlier
-// copy carries (the broker would collapse an unchanged day onto the skipped
-// copy), and records the generations answered so a restart does not repeat.
+// Days node-a published into the tail the log lost are in its own rows alone, and it
+// sends them no more: on the peer both would stay stale 181 days. What reaches the
+// peer is the rise in its generation: node-a republishes every day its event log
+// holds, under operation ids no earlier copy carries (the broker would collapse an
+// unchanged day onto a copy the log lost), and records the generations answered so a restart does not repeat.
 // Mutations, each checked red: no pass on a rise; ids that do not cover the
 // generations; the pass recorded as answered before it settles; a restart
 // that does not read what was answered.
@@ -187,12 +238,12 @@ func TestARestoredUsageLogConvergesAfterTheReanchor(t *testing.T) {
 		t.Fatalf("before the restore the peer holds %v five days back, want seat-2's 7", got)
 	}
 
-	// THE RESTORE: the peer's applier stops on a log that ends below its rows.
-	l.follow(false)
-	// AND NODE-A'S DAYS MOVE: yesterday's last turn written after midnight,
+	// THE TAIL THE RESTORE TAKES AWAY: the peer never applies what node-a publishes
+	// from here on. NODE-A'S DAYS MOVE IN IT: yesterday's last turn written after midnight,
 	// and a custody batch of five days back settled as kept.
 	ev.phase(yesterday.Add(13*time.Hour), "seat-1", "t1b", "execute", "", 50, 1)
 	keep(t.Context(), t, own, "late-batch", custodyPhase(t, "late", older.Add(time.Hour), santiago, "seat-2", 70))
+	l.follow(false)
 	c.set(noon.Add(time.Minute))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatalf("the flush while the peer waits: %v", err)
@@ -201,7 +252,7 @@ func TestARestoredUsageLogConvergesAfterTheReanchor(t *testing.T) {
 		t.Fatalf("node-a holds %v yesterday, want 55 — the late turn was not published", got)
 	}
 
-	// THE REANCHOR: the peer follows the log from its end, and its row names
+	// THE REANCHOR: the peer reads what is written from here on, and its row names
 	// its next generation.
 	l.follow(true)
 	c.set(noon.Add(2 * time.Minute))
@@ -472,9 +523,9 @@ func TestANodeJoiningIsNotAReanchor(t *testing.T) {
 		t.Fatalf("the first flush: %v", err)
 	}
 	if first := lines.text(); !strings.Contains(first, "msg=usage_republish_started") ||
-		strings.Contains(first, "re-anchored") {
+		strings.Contains(first, "lost records") {
 		t.Errorf("a first start's pass logged %q, want usage_republish_started "+
-			"claiming no reanchor — none was run", first)
+			"claiming no loss — the log lost nothing", first)
 	}
 
 	l.reset()
@@ -499,8 +550,8 @@ func TestANodeJoiningIsNotAReanchor(t *testing.T) {
 		t.Error("a node first seen above generation zero re-anchored its copy, and " +
 			"nothing five days back was sent again")
 	}
-	if got := lines.text(); !strings.Contains(got, "re-anchored") {
-		t.Errorf("the pass a rise started logged %q, want it to name the reanchor", got)
+	if got := lines.text(); !strings.Contains(got, "lost records") {
+		t.Errorf("the pass a rise started logged %q, want it to name the loss", got)
 	}
 }
 
@@ -531,8 +582,12 @@ func TestGenerationsRoundTripAndRise(t *testing.T) {
 		{"a node joined at zero", usage.Generations{"a": 1, "b": 0}, usage.Generations{"a": 1}, false},
 		{"a node first seen above zero", usage.Generations{"b": 1}, usage.Generations{}, true},
 		{"a node gone from the register", usage.Generations{}, usage.Generations{"a": 4}, false},
+		{"another node follows the first to a generation", usage.Generations{"a": 1, "b": 1},
+			usage.Generations{"a": 1, "b": 0}, false},
+		{"self opens one below another node's", usage.Generations{"a": 3, "self": 1},
+			usage.Generations{"a": 3, "self": 0}, true},
 	} {
-		if got := tc.seen.Rises(tc.was); got != tc.rises {
+		if got := tc.seen.Rises(tc.was, "self"); got != tc.rises {
 			t.Errorf("%s: %v rises above %v = %v, want %v", tc.name, tc.seen, tc.was, got, tc.rises)
 		}
 	}
