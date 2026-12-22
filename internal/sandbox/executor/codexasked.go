@@ -36,7 +36,8 @@ const codexRequestsEvent = "crewlet.codex_requests"
 func codexRequestsOpen() string { return `printf '\n{"type":"` + codexRequestsEvent + `"}\n'` + "\n" }
 
 // codexLoggedEvent opens what it reads of the log, which is read whole each time:
-// the new reading takes the place of the last one, the rollouts' standing.
+// the new reading takes the place of the last one, the rollouts' standing. A log
+// that is not there to read again leaves the last one.
 const codexLoggedEvent = "crewlet.codex_logged"
 
 // codexRequestLines prints a [codexRequestEvent] for each line of the server's
@@ -61,8 +62,8 @@ func codexRequestLines() string {
 // codexAskedRead is the part of `finish` that writes them.
 func codexAskedRead(paths Paths) string {
 	log := shellword.Quote(paths.CodexServerLog())
-	return `printf '\n{"type":"` + codexLoggedEvent + `"}\n'` + "\n" +
-		`! crplain ` + log + ` || sed -n ` + shellword.Quote(codexRequestLines()) + ` ` + log + " 2> /dev/null\n"
+	return `! crplain ` + log + ` || { printf '\n{"type":"` + codexLoggedEvent + `"}\n'; sed -n ` +
+		shellword.Quote(codexRequestLines()) + ` ` + log + " 2> /dev/null; }\n"
 }
 
 // codexLoggedReply is a reply by its thread and what it spent, all that the server's
@@ -155,9 +156,9 @@ func countReply(replies *map[codexLoggedReply]int, thread string, tokens codexTo
 }
 
 // doubted reports whether a rollout records a reply the server's log has none
-// of, nor says ended incomplete, so that the two do not state replies alike, and whether the log holds one
-// on such a reply's own thread that no rollout has: then a reply may be there
-// twice, in two forms.
+// of, nor says ended incomplete, so that the two do not state replies alike, and
+// whether the log holds one on such a reply's own thread that no rollout has:
+// then a reply may be there twice, in two forms.
 func (a *codexAsked) doubted() (unlogged, twice bool) {
 	missing, replies := map[string]int{}, a.replies()
 	for reply, n := range replies {

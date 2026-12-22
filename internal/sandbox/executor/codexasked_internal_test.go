@@ -227,10 +227,11 @@ func TestAReplyThatEndedIncompleteIsChargedByItsRollout(t *testing.T) {
 // marks a figure all of which was read: the reading made again takes the first's
 // place, whether that had read the rollouts alone or all there is, or for a run
 // held for its memory, whose rollouts were read before, the log alone. A request
-// the first found open and the second answered is answered.
+// the first found open and the second answered is answered; and a log gone by the
+// second stands as the first read it.
 //
 // Mutations, each red: count the second reading beside the first; or the log's; or
-// the requests the first found open.
+// the requests the first found open; or forget the first for a log not read again.
 func TestAnEndWhileARunReadsItsRecordsChargesNothingTwice(t *testing.T) {
 	t.Parallel()
 	const safe = "codex_otel.trace_safe"
@@ -239,8 +240,9 @@ func TestAnEndWhileARunReadsItsRecordsChargesNothingTwice(t *testing.T) {
 		"after both":                       "finish\nkill -TERM $$\n",
 		"none":                             "finish\n",
 		"after the log, of a run held":     "answered; echo > \"$finishing\"; finish\nkill -TERM $$\n",
-		"before the log's last answer": "whole=$(cat \"$log\"); printf '%s\\n' \"$whole\" | sed '$d' > \"$log\"; finish\n" +
-			"printf '%s\\n' \"$whole\" > \"$log\"; kill -TERM $$\n",
+		"before the log's last answer, of a run held": "answered; echo > \"$finishing\"; whole=$(cat \"$log\")\n" +
+			"printf '%s\\n' \"$whole\" | sed '$d' > \"$log\"; finish\nprintf '%s\\n' \"$whole\" > \"$log\"; kill -TERM $$\n",
+		"as the log goes, of a run held": "answered; echo > \"$finishing\"; finish\nrm \"$log\"; kill -TERM $$\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
