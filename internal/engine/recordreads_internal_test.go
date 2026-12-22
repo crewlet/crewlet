@@ -193,7 +193,7 @@ func (f *silentStore) RecordReadsOf(ctx context.Context, log, node string) (coor
 	return f.stampedStore.RecordReadsOf(ctx, log, node)
 }
 
-func (f *silentStore) Positions(ctx context.Context) ([]coord.NodePosition, error) {
+func (f *silentStore) Positions(ctx context.Context) ([]coord.NodePositions, error) {
 	if f.step == "join" {
 		return nil, fmt.Errorf("%w: %w", coord.ErrUnavailable, errNoAnswer)
 	}
