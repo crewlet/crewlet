@@ -44,7 +44,7 @@ type piLine struct {
 // role (`user`, `assistant`, `toolResult`, `system`, `custom`), its content (a
 // string, or an array of text, thinking and toolCall blocks), and on an
 // assistant message why it stopped (`stop`, `toolUse`, `length`, `error`,
-// `aborted`), its error and its usage.
+// `aborted`), its error and its usage, which a tool's result may carry too.
 type piMessage struct {
 	Role         string          `json:"role"`
 	Content      json.RawMessage `json:"content"`
@@ -190,8 +190,8 @@ func piAnswered(stop string) bool { return stop == "stop" || stop == "toolUse" |
 // piEvents decodes a Pi run's stream ([Decoder]): its answer, the last
 // assistant message's text; how it ended, off the last assistant message, the
 // extension's entries and agent_settled; the calls for its transcript; and its
-// own spend, every assistant message's usage, every compaction's and every usage
-// entry's (the stream carries this process's messages alone, a resumed run's included).
+// own spend, the usage of every assistant message, compaction, tool result and
+// usage entry (the stream carries this process's messages alone, a resumed run's included).
 type piEvents struct {
 	// lost is whether pi sent again a request no status refused ([requestLoser]).
 	lost bool
@@ -255,7 +255,8 @@ func (d *piEvents) Entries(end bool) []string {
 // Skipped implements [Decoder].
 func (d *piEvents) Skipped(line LongLine) {
 	d.transcript.skip(line.Size, line.Bound)
-	// AN ASSISTANT MESSAGE'S STOP FOLLOWS ITS CONTENT, so the tail reads it.
+	// AN ASSISTANT MESSAGE'S STOP FOLLOWS ITS CONTENT, so the tail reads it, and
+	// so does a tool result's usage.
 	switch lineType(line) {
 	case "message_end":
 		d.asking = false
@@ -270,6 +271,8 @@ func (d *piEvents) Skipped(line LongLine) {
 			if role == "assistant" {
 				d.skips.skip()
 			}
+		case role == "toolResult" && bytes.Contains(line.Tail, []byte(`"usage":{`)):
+			d.skips.skip()
 		}
 	case "compaction_end":
 		d.asking = false
@@ -298,9 +301,16 @@ func (d *piEvents) Line(line []byte) {
 	case "turn_start", "compaction_start":
 		d.asking = true
 	case "message_end":
-		if ev.Message != nil && ev.Message.Role == "assistant" {
+		switch m := ev.Message; {
+		case m == nil:
+		case m.Role == "assistant":
 			d.asking = false
-			d.assistant(*ev.Message)
+			d.assistant(*m)
+		case m.Role == "toolResult" && m.Usage != nil:
+			// A TOOL THAT ASKED A MODEL ITSELF (codemode's classifier and image
+			// calls, an extension's) states what that spent on its result, and
+			// nowhere else.
+			d.spent.add(*m.Usage)
 		}
 	case "tool_execution_start":
 		d.started(ev)
@@ -442,8 +452,9 @@ func piSubject(raw json.RawMessage) string {
 }
 
 // runSpend is the run's own spend ([runSpender]): every request the stream
-// shows this process making, each assistant message's usage, each compaction's
-// and each usage entry's, stated wherever a request was read.
+// shows this process making, the usage of each assistant message, compaction,
+// tool result and usage entry, stated wherever a request was read. They are the
+// four pi's own session totals add up, each request on one of them.
 func (d *piEvents) runSpend() (runSpend, bool) {
 	if !d.sawEvent {
 		return runSpend{}, false
