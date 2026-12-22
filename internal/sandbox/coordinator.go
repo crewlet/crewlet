@@ -304,6 +304,10 @@ type RunEnding struct {
 	// continued ([resumeRefused]): the resume carries its round on once in a
 	// fresh session, as a refused request's.
 	ResumeRefused bool
+	// ContextExhausted says the session the run continued no longer fits its
+	// model's context ([outgrewItsModel]): where the run ended on it before any
+	// work, the resume carries its round on once in a fresh session too.
+	ContextExhausted bool
 	// At is when the ending was FIRST read back from its box
 	// ([LaunchRecord.CollectedAt]): the instant a vendor reset named as a time of
 	// day ("resets 4:30pm") is the next occurrence after. The first, because a
@@ -1968,7 +1972,8 @@ func (c *Coordinator) completeAdmitted(adm admitted, ev types.ExecutorFinished,
 		SpendGap: result.SpendGap,
 		Ended: RunEnding{Text: result.Text, Error: result.Error, Event: result.Event,
 			Limits: result.Limits, NoLimitExit: result.NoLimitExit, Success: result.Success, At: run.Launch.CollectedAt,
-			Refused: requestRefused(run, result), ResumeRefused: resumeRefused(run, result)},
+			Refused: requestRefused(run, result), ResumeRefused: resumeRefused(run, result),
+			ContextExhausted: outgrewItsModel(run, result)},
 	}, seen)
 	return err
 }
@@ -2899,7 +2904,7 @@ func (c *Coordinator) publishLaunch(ctx context.Context, run PendingRun, result 
 			"turn_id", run.TurnID, "launch_id", run.LaunchID)
 		return run.Launch
 	}
-	rec := collectedRecord(run, facts, result, c.pinnedWindow(run.Harness, facts.Model), c.now())
+	rec := collectedRecord(run, facts, result, c.now())
 	rec.SpendDays = launchDays(c.spendDay(run), result)
 	ev := events.New(rec, events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID})
 	ev.Source = run.Role
@@ -2960,8 +2965,7 @@ func (c *Coordinator) meterGap(ctx context.Context, run PendingRun, result Resul
 // which is on the resumed phase record, so the two never sum past the turn's
 // spend. Its clock is the store's instant for the launch and this node's for the
 // collection, so DURATION includes the waiter's poll interval.
-func collectedRecord(run PendingRun, facts LaunchRecord, result Result, pinned int,
-	collected time.Time) types.ExecutorCollected {
+func collectedRecord(run PendingRun, facts LaunchRecord, result Result, collected time.Time) types.ExecutorCollected {
 	// THE SESSION AND RELEASE THE BOX NAMED are held to the shapes a harness gives
 	// them, whatever the runner or host made of them: each is the box's word, and
 	// one of any other shape is none, never cut (a shortened id names another).
@@ -3037,9 +3041,8 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, pinned i
 		// reason: the box's word, which its agent can write.
 		SessionsSearchUnremoved: unkeptReason(result.SearchUnremoved),
 	}
-	// The window the run was pinned to, as its runner pins the model its launch
-	// recorded ([windowPinner]), none for a runner that pins none.
-	rec.ContextWindowTokens = pinned
+	// The window its harness said it held the run to, none where it said none.
+	rec.ContextWindowTokens = int(result.ReportedWindow)
 	if kept := result.Kept; kept != nil {
 		rec.SessionTakenBytes = kept.Bytes
 		// AND WHY IT WAS NOT KEPT, at the executor log's bound for the reason: it

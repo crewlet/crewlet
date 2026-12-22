@@ -3,13 +3,16 @@ package executor_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // copilotGuardStandIn is a `copilot` that answers the guard as Copilot 1.0.129
@@ -631,27 +634,32 @@ func (b failsToStart) StartBackground(context.Context, string, sandbox.ExecOptio
 }
 
 // beganThenFailed is a box whose start fails after its job began: the job's
-// wrapper has taken its claim, as its first line does, and the run has saved
-// its own settings over the person's.
+// wrapper took its claim and its harness wrote the home's settings.json, then
+// the box lost the job's exec. script, where set, is what the job's script
+// recorded of its end protocol, over a harness of it over and marked so, and
+// end answers an end request.
 type beganThenFailed struct {
 	homeBox
 
-	t *testing.T
+	t      *testing.T
+	script string
+	over   bool
+	end    func(script int) error
+	ended  *[]string
 }
 
 func (b beganThenFailed) StartBackground(ctx context.Context, _ string, _ sandbox.ExecOptions) (string, error) {
 	p := executor.PathsFor(b.homeBox)
-	launch, err := os.ReadFile(p.Launch())
-	if err != nil {
-		b.t.Fatal(err)
+	takeJobClaim(ctx, b.t, b.homeBox)
+	if b.over {
+		if err := os.WriteFile(p.Done(), []byte("harness-over\n"), 0o600); err != nil {
+			b.t.Fatal(err)
+		}
 	}
-	// THE WRAPPER'S FIRST STATEMENT, run as the job would run it.
-	first, _, cut := strings.Cut(string(launch), " || exit 1; ")
-	if !cut || !strings.Contains(first, "set -C") {
-		b.t.Fatalf("the wrapper takes no claim first: %.200s", launch)
-	}
-	if res, err := b.Exec(ctx, first, sandbox.ExecOptions{}); err != nil || res.ExitCode != 0 {
-		b.t.Fatalf("the wrapper's first statement took no claim: %v, exit %d", err, res.ExitCode)
+	if b.script != "" {
+		if err := os.WriteFile(p.JobScript(), []byte(b.script), 0o600); err != nil {
+			b.t.Fatal(err)
+		}
 	}
 	if err := os.WriteFile(p.CopilotSettings(), []byte(`{"experimental":true}`), 0o600); err != nil {
 		b.t.Fatal(err)
@@ -659,33 +667,92 @@ func (b beganThenFailed) StartBackground(ctx context.Context, _ string, _ sandbo
 	return "", errors.New("the box lost the job's exec once it began")
 }
 
-// A START THAT FAILS AFTER ITS JOB BEGAN PUTS NOTHING BACK UNDER IT: where the
-// job's wrapper took its claim before the start failed, the failed start
-// leaves the run's hold standing for the job's own end, saying so, and the
-// box's next clear puts the person's own back.
+func (b beganThenFailed) EndJob(_ context.Context, commandID string, script int) error {
+	*b.ended = append(*b.ended, fmt.Sprintf("end %q %d", commandID, script))
+	return b.end(script)
+}
+
+// A START THAT FAILS AFTER ITS JOB BEGAN ENDS THE JOB, THEN PUTS BACK: its
+// caller abandons the box, killing it with no trap run and no clear to follow,
+// so the start asks the job's script to end by the box's last job (no handle)
+// and puts the person's own back once it ended: once it marks its end, once
+// it is no process of the job (its box killed it, as a direct box does), or
+// at once where it never published its script, which a late one then finds
+// itself refused by ([executor.Paths.JobRefused]). A job that does not end
+// within [sandbox.JobKillWait] keeps the hold, saying so, for the next clear.
 //
-// Mutation: put back whatever the job took, and this goes red.
-func TestAStartThatFailsAfterItsJobBeganPutsNothingBackUnderIt(t *testing.T) {
-	const person = "{\n  \"theme\": \"dark\"\n}\n"
-	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotGuardStandIn})
-	paths := executor.PathsFor(box)
-	plant(t, box, map[string]string{".copilot/settings.json": person})
-	_, err := runner.Start(t.Context(), beganThenFailed{homeBox: asHomeBox(box), t: t}, sandbox.RunRequest{Brief: "go",
-		MCPServers: loadsBridge, Steer: loadsSteer})
-	if err == nil || !strings.Contains(err.Error(), "the job had begun as its start failed") {
-		t.Fatalf("the start answered %v, want its failure saying the job began", err)
-	}
-	if raw, _ := os.ReadFile(paths.CopilotSettings()); string(raw) != `{"experimental":true}` {
-		t.Errorf("under a job that began the home's settings.json holds %q, want the run's own", raw)
-	}
-	if held, _ := filepath.Glob(paths.CopilotHeldSettings() + "*"); len(held) == 0 {
-		t.Error("under a job that began its run's hold is gone")
-	}
-	if _, err := runner.ClearArtifacts(t.Context(), box); err != nil {
-		t.Fatal(err)
-	}
-	if raw, _ := os.ReadFile(paths.CopilotSettings()); string(raw) != person {
-		t.Errorf("after the next clear the home's settings.json holds %q, want the person's own %q", raw, person)
+// Mutations, each red: put nothing back under a begun job; put back without
+// asking it to end; wait for no end; let a script that begins late go on; take
+// a harness over, with another to follow, for the job's end.
+func TestAStartThatFailsAfterItsJobBeganEndsTheJobThenPutsBack(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, script string
+		end          func(done string) error
+		putBack      bool
+		asked        bool
+		over         bool
+	}{
+		{"a job its box killed", "1 4242", func(string) error { return sandbox.ErrNotJobProcess }, true, true, false},
+		{"a job that ends when asked", "1 4242", func(done string) error { return os.WriteFile(done, []byte("0\n"), 0o600) },
+			true, true, false},
+		{"a job between two harnesses", "1 4242", func(done string) error { return os.WriteFile(done, []byte("0\n"), 0o600) },
+			true, true, true},
+		{"a job that never reached its script", "", nil, true, false, false},
+		{"a job that never ends", "1 4242", func(string) error { return nil }, false, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			const person = "{\n  \"theme\": \"dark\"\n}\n"
+			runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotGuardStandIn})
+			paths := executor.PathsFor(box)
+			plant(t, box, map[string]string{".copilot/settings.json": person})
+			var ended []string
+			failing := beganThenFailed{homeBox: asHomeBox(box), t: t, script: c.script, over: c.over, ended: &ended,
+				end: func(int) error { return c.end(paths.Done()) }}
+			_, err := runner.Start(t.Context(), failing, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge,
+				Steer: loadsSteer})
+			if err == nil || !strings.Contains(err.Error(), "the box lost the job's exec") {
+				t.Fatalf("the start answered %v, want its failure", err)
+			}
+			if want := map[bool][]string{true: {`end "" 4242`}}[c.asked]; !slices.Equal(ended, want) {
+				t.Errorf("the start asked %q to end, want %q", ended, want)
+			}
+			raw, _ := os.ReadFile(paths.CopilotSettings())
+			held, _ := filepath.Glob(paths.CopilotHeldSettings() + "*")
+			if c.putBack {
+				if string(raw) != person || len(held) != 0 {
+					t.Errorf("once the job ended the home's settings.json holds %q, the hold %q, want the person's "+
+						"own %q put back", raw, held, person)
+				}
+				if c.script != "" {
+					return
+				}
+				// THE SCRIPT BEGINS AFTER ALL: refused before its harness, over a
+				// home put back with nothing held.
+				late, err := box.Exec(t.Context(), "sh "+shellword.Quote(paths.HarnessScript()), sandbox.ExecOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if raw, _ := os.ReadFile(paths.CopilotSettings()); late.ExitCode == 0 || string(raw) != person ||
+					!strings.Contains(late.Stderr, "this run's start failed before its script began") {
+					t.Errorf("a script that began after the put-back exited %d (%q), settings.json %q; want it refused "+
+						"and the person's own kept", late.ExitCode, late.Stderr, raw)
+				}
+				return
+			}
+			if !strings.Contains(err.Error(), "did not end within") || string(raw) != `{"experimental":true}` ||
+				len(held) == 0 {
+				t.Errorf("under a job that never ended: %v, settings.json %q, hold %q; want the hold kept, saying so",
+					err, raw, held)
+			}
+			if _, err := runner.ClearArtifacts(t.Context(), box); err != nil {
+				t.Fatal(err)
+			}
+			if raw, _ := os.ReadFile(paths.CopilotSettings()); string(raw) != person {
+				t.Errorf("after the next clear the home's settings.json holds %q, want the person's own %q", raw, person)
+			}
+		})
 	}
 }
 

@@ -84,3 +84,55 @@ func TestAHookNoteIsToldAgainInABoxWhoseReleaseTheResumeWasNotReadIn(t *testing.
 		})
 	}
 }
+
+// AN UNHELD TELLING IS JUDGED IN ITS BOX, AS THE HELD ONE IS. A box whose
+// release the resume was not read in is handed the unheld brief only where its
+// point proves that brief sends the session whole, else the summarized one,
+// which tells those notes again too: a session its harness compacts first holds
+// what the unheld telling counts as held only in a summary's words. The told set
+// and the decision are the handed telling's.
+//
+// Mutation: hand the unheld brief unasked, judge the shorter held brief in its
+// place, or record one telling where the other was handed, and a case goes red.
+func TestAnUnheldTellingIsJudgedInItsBox(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		reused      bool
+		unheld      string
+		past        int64
+		brief       string
+		told        BriefTold
+		summarizing bool
+	}{
+		{name: "a new box whose point the brief reaches", unheld: unheldNewBox, brief: summarizedNewBox,
+			told: toldAsSummary, summarizing: true},
+		{name: "a new box whose point it is a token under", unheld: unheldNewBox, past: 1, brief: unheldNewBox,
+			told: toldUnheld},
+		{name: "its own box whose point the brief reaches", reused: true, unheld: unheldSameBox,
+			brief: summarizedSameBox, told: toldAsSummary, summarizing: true},
+		{name: "its own box whose point it is a token under", reused: true, unheld: unheldSameBox, past: 1,
+			brief: unheldSameBox, told: toldUnheld},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rig, opened, req := opencodeKept(t, true, "2.1.999")
+			rig.runner.CarryResumeUnread = true
+			point := pointAt(0)
+			point.Tokens = req.Session.Count.Tokens + point.Charge.Tokens(int64(len(tc.unheld))) + tc.past
+			rig.runner.Point = func(PointAsk) (BoxPoint, error) { return point, nil }
+			req.Session.Unheld = &UnheldTelling{Brief: unheldSameBox, Replaced: unheldNewBox, Told: toldUnheld}
+			got := rig.coordinator.continueSession(t.Context(), req, opened, NewFakeSandbox("box-1"),
+				rig.runner, tc.reused, false)
+			t.Cleanup(got.release)
+			if got.brief != tc.brief || got.session != "s-1" || !sameTold(got.told, tc.told) {
+				t.Fatalf("the launch hands %q telling %+v on session %q, want %q telling %+v on the kept session",
+					got.brief, got.told, got.session, tc.brief, tc.told)
+			}
+			if d := got.decision(); d.Summarized != tc.summarizing || d.Unheld == tc.summarizing {
+				t.Errorf("the launch's decision is %+v, want the summarized telling: %v, else the unheld one", d,
+					tc.summarizing)
+			}
+		})
+	}
+}

@@ -1,0 +1,36 @@
+# ADR-2950: A harness owns its model's context window
+
+- **Status:** accepted
+- **Authority:** `internal/sandbox/executor`
+- **Enforced-by:**
+  - `internal/sandbox/executor.TestAClaudeRunCompactsWhereItsHarnessSays`
+  - `internal/sandbox/executor.TestEverySettingsFileHasAPinnedCopyHoldingTheRunsSwitches`
+  - `internal/sandbox/executor.TestAClaudeCodePointIsTheBoxsOwnWord`
+  - `internal/sandbox/executor.TestTheClaudeCodePointIsAskedAsTheRunStarts`
+  - `internal/sandbox/executor.TestAClaudeCodeThatNeverSaysWhereItCompactsEndsInTheBox`
+  - `internal/sandbox.TestAnUnheldTellingIsJudgedInItsBox`
+  - `internal/sandbox.TestACollectedRecordStatesTheWindowItsHarnessReported`
+  - `internal/engine.TestNoSessionIsRefusedForAWindowItsHarnessKeeps`
+  - `internal/sandbox.TestAResumeHearsThatAContinuedSessionNoLongerFitsItsModel`
+  - `internal/engine.TestARunWhoseContinuedSessionNoLongerFitsIsRelaunchedFreshOnce`
+- **Measured:** against a stand-in for the vendor's API, Claude Code 2.1.330 and 2.1.354 compact `claude-opus-5-6` at 967,000 tokens with nothing pinned and at 167,000 pinned to 200,000, and hold a model they do not recognise to 1,000,000 tokens, where 2.1.310 and 2.1.322 assume 200,000; a pin of 1,000,000 leaves Haiku 4.5 at its own 200,000. Asked in its box where it compacts, each of the four answers in 0.28 to 0.6 s with no message sent to a model and no session written. A session of about 567,000 tokens continued on Haiku 4.5, the model that wrote it unavailable, ends in about half a second with `prompt_too_long` and no usage; one of 208,000 compacts and goes on by itself.
+- **Cost-when-tried:** the engine kept a table of Claude models' windows and pinned every run to it, and to 200,000 tokens for a model it did not hold. A 1,000,000-token model released after the build then ran on a fifth of its window, and no session of its past 180,000 tokens was continued (crewlet/crewlet#2946). The flat pin of 100,000 before the table starved runs until their harness stopped them as thrashing (crewlet/crewlet#713).
+- **Tag-status:** unreleased
+
+## The decision
+
+**The engine keeps no fact about a model's context window, and moves nothing that depends on one.** How large a model's window is, where a run compacts in it, and what becomes of a session too large for it belong to the harness, which the vendor releases with its models. So a run starts with nothing pinned, and a setting a person gives the harness for it holds as in a session of theirs.
+
+**What the engine needs to know, it asks the harness in the box the run gets**: where it compacts, on the launch's model and under the run's own environment and settings, before the run starts. It decides one thing by the answer, whether a continued session reaches its model whole or may arrive as a summary. No answer is read as the second, which tells the run more than it may lack and never less.
+
+**No session is refused for a window the engine supposes.** A launch is held to its seat's budget alone. A session its model cannot hold is the harness's to compact; one it ends as out of context, before any work, is retired, and its round is started over once in a session of its own.
+
+**Codex is the exception that still stands**: its runs' compaction limit is pinned from a table of the engine's own, so its sessions are still judged by that table.
+
+## Why the obvious alternatives are wrong
+
+**Add each new model to the table.** It is wrong from a model's release until the engine's next one, and silently: a pin only lowers a window, so the run works, worse. A model a gateway or an account serves under a name of its own is never in it.
+
+**Read the window from the vendor's API.** A harness holds a run to less than its model's window by its release, its account, its plan and a person's settings, so that figure is not where a run compacts.
+
+**Refuse a session larger than the last run's reported window.** The report is of the model that run used, and a launch may take another. And the refusal loses the conversation's session to save a request the harness answers in half a second.

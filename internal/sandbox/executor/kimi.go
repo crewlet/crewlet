@@ -577,7 +577,7 @@ var _ homeLeaver = Kimi{}
 // run's once Kimi has stopped, by its script or the next run's clear
 // ([putBackHome]).
 func kimiPutBackMCP(p Paths) string {
-	return putBackHome(p.KimiMCPConfig(), p.KimiHomeMCPConfig(), sandbox.HomeLeftSettings)
+	return putBackHome(p.KimiMCPConfig(), p.KimiHomeMCPConfig(), p.Box, sandbox.HomeLeftSettings)
 }
 
 // homeLeft places what a Kimi Code clear can leave: the home's `mcp.json`.

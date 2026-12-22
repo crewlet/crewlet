@@ -351,8 +351,8 @@ func TestTheAlarmOutboxHoldsSixFlapsOfTheWholeTable(t *testing.T) {
 // the figure an operator reads a drop against, and nothing else ties them to
 // the constant, so a figure left behind would claim a bound the outbox lacks.
 //
-// Mutation: move alarmOutboxCap, or the figure in any of the three texts, and
-// the case is red.
+// Mutation: move alarmOutboxCap, or the figure in either text, and the case is
+// red.
 func TestEveryTextNamingTheAlarmOutboxBoundNamesTheConstant(t *testing.T) {
 	t.Parallel()
 	want := "holds " + strconv.Itoa(alarmOutboxCap) + " "
@@ -366,17 +366,9 @@ func TestEveryTextNamingTheAlarmOutboxBoundNamesTheConstant(t *testing.T) {
 		t.Errorf("the catalogue's %s says %q, which does not name the outbox's bound as %q",
 			metrics.AlarmTransitionsDropped, shows, want)
 	}
-	for _, doc := range []struct {
-		path   string
-		marker string // what begins the line that states the bound
-	}{
-		{"docs/reference/metrics.md", "| `" + metrics.AlarmTransitionsDropped + "` |"},
-		{"docs/concepts/event-system.md", "- **The outbox is bounded.**"},
-	} {
-		line := theLineBeginning(t, doc.path, doc.marker)
-		if !strings.Contains(line, want) {
-			t.Errorf("%s states the outbox's bound as %q, which does not name it as %q", doc.path, line, want)
-		}
+	const page = "docs/concepts/event-system.md"
+	if line := theLineBeginning(t, page, "- **The outbox is bounded.**"); !strings.Contains(line, want) {
+		t.Errorf("%s states the outbox's bound as %q, which does not name it as %q", page, line, want)
 	}
 }
 

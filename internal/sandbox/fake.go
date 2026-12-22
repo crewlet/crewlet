@@ -1059,10 +1059,6 @@ type FakeRunner struct {
 	// none. Set it before the first collection.
 	Thread ThreadTraits
 
-	// Pin is what [FakeRunner.PinnedWindow] answers of a model, 0 where it
-	// is unset: the window the harness this fake stands in for pins a run to.
-	Pin func(model string) int
-
 	// Memory, when set, is the harness memory a read takes of a job's box
 	// ([FakeRunner.TakeMemory]); unset, a take finds nothing.
 	Memory func(ctx context.Context, box Sandbox) MemoryTake
@@ -2485,8 +2481,6 @@ func (r *FakeRunner) ThreadTraits() ThreadTraits {
 	return r.Thread
 }
 
-var _ windowPinner = (*FakeRunner)(nil)
-
 // StartsFresh is [FakeRunner.Fresh] ([freshStarter]).
 func (r *FakeRunner) StartsFresh() bool {
 	r.mu.Lock()
@@ -2524,17 +2518,6 @@ func (r *FakeRunner) ExportsTelemetry() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.Exports
-}
-
-// PinnedWindow answers [FakeRunner.Pin] of model, 0 where it is unset.
-func (r *FakeRunner) PinnedWindow(model string) int {
-	r.mu.Lock()
-	pin := r.Pin
-	r.mu.Unlock()
-	if pin == nil {
-		return 0
-	}
-	return pin(model)
 }
 
 var _ summaryKeeper = (*FakeRunner)(nil)

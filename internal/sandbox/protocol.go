@@ -689,14 +689,15 @@ type Result struct {
 	// the copy's lineage.
 	LastRequest RequestMeasure
 
-	// ReportedWindow is the least context window the run's harness reported
-	// holding a model to, over every model the process used (Claude Code's
-	// result lines, `contextWindow` of each model they name), 0 where it
-	// reported none: a run that printed no result, a release that writes no
-	// per-run figures, another harness. It only ever lowers the window a
+	// ReportedWindow is the context window the run's harness reported holding
+	// its model to: Claude Code's main thread's model's, any other's least. 0
+	// where it reported none: a run that printed no result, a release that
+	// writes no per-run figures, a harness that states none. The collected
+	// record states it (types.ExecutorCollected's ContextWindowTokens). Where
+	// the engine pins the run's window, it only ever lowers the one a
 	// continuation of the copy is judged under ([ExecutorWindow.SendsWhole]),
-	// so a figure a box forged adds telling and removes none. Set by a
-	// runner's collection, beside its result.
+	// so a figure a box forged adds telling and removes none. Set by a runner's
+	// collection, beside its result.
 	ReportedWindow int64
 
 	// ResumedCount is what its harness counts the copy of the session the
@@ -946,17 +947,17 @@ type Sandbox interface {
 	Job(ctx context.Context, commandID string) (JobState, error)
 
 	// EndJob asks the job commandID names to END: SIGUSR1 to script, ONE
-	// process of it, the run's script by the pid it recorded in the box
-	// (internal/sandbox/executor's Paths.JobScript). The script ends its
-	// harness and packs its session as its own exit does ([JobEnder],
-	// endjob.go). Not SIGTERM, which a teardown sends to every process of the
-	// job, and an end needs them alive to pack through.
-	//
-	// [ErrNotJobProcess] where script is no living process of the job: on the
-	// engine host, no member of its recorded group, checked engine-side
-	// ([procgroup.Leader.SignalMember]) since the pid is the job's word and it
-	// runs as the engine's user; in a box, no such pid in its namespace. A pid
-	// below 2 is refused unsent (1 is init). Other errors: box not askable.
+	// process of it, the pid the run's script recorded (executor's
+	// Paths.JobScript), which ends its harness and packs its session as its
+	// own exit does ([JobEnder]); not SIGTERM, which a teardown sends every
+	// process, and an end needs them alive to pack through. An empty
+	// commandID is the box's last job, for a start that failed once its job
+	// began. [ErrNotJobProcess] where script is no living process of the job:
+	// on the engine host, no member of the group recorded now, checked
+	// engine-side ([procgroup.Leader.SignalMember]) since the pid is the job's
+	// word and it runs as the engine's user; in a box, no such pid in its
+	// namespace. A pid below 2 is refused unsent (1 is init). Other errors:
+	// box not askable.
 	EndJob(ctx context.Context, commandID string, script int) error
 
 	// KillJob ends every process of the job commandID names and KEEPS the box

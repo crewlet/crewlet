@@ -3,9 +3,12 @@ package executor
 import (
 	"context"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -106,7 +110,7 @@ func TestTwoRunsHoldingOneFileKeepThePersonsOwn(t *testing.T) {
 			hold := func(i int) {
 				t.Helper()
 				live, held := paths[i].CopilotSettings(), paths[i].CopilotHeldSettings()
-				if err := execOK(t.Context(), boxes[i], holdHomeShell(live, held), "holding"); err != nil {
+				if err := execOK(t.Context(), boxes[i], holdHomeShell(live, held, PathsFor(boxes[i]).Box), "holding"); err != nil {
 					t.Fatalf("run %d's hold: %v", i+1, err)
 				}
 				raw, err := os.ReadFile(held)
@@ -120,7 +124,7 @@ func TestTwoRunsHoldingOneFileKeepThePersonsOwn(t *testing.T) {
 			}
 			end := func(i int) {
 				t.Helper()
-				err := execOK(t.Context(), boxes[i], putBackHome(paths[i].CopilotSettings(), paths[i].CopilotHeldSettings(),
+				err := execOK(t.Context(), boxes[i], putBackHome(paths[i].CopilotSettings(), paths[i].CopilotHeldSettings(), paths[i].Box,
 					sandbox.HomeLeftSettings), "putting back")
 				if err != nil {
 					t.Fatalf("run %d's put-back: %v", i+1, err)
@@ -206,7 +210,7 @@ func TestManyRunsHoldingOneFileAtOnceLeaveThePersonsOwn(t *testing.T) {
 	for i := range runs {
 		wg.Go(func() {
 			live, h := paths[i].CopilotSettings(), paths[i].CopilotHeldSettings()
-			if errs[i] = execOK(t.Context(), boxes[i], holdHomeShell(live, h), "holding"); errs[i] != nil {
+			if errs[i] = execOK(t.Context(), boxes[i], holdHomeShell(live, h, PathsFor(boxes[i]).Box), "holding"); errs[i] != nil {
 				return
 			}
 			raw, _ := os.ReadFile(h)
@@ -214,7 +218,7 @@ func TestManyRunsHoldingOneFileAtOnceLeaveThePersonsOwn(t *testing.T) {
 			if errs[i] = homeFiles(boxes[i]).WriteFile(t.Context(), live, fmt.Appendf(nil, `{"run":%d}`, i)); errs[i] != nil {
 				return
 			}
-			errs[i] = execOK(t.Context(), boxes[i], putBackHome(live, h, sandbox.HomeLeftSettings), "putting back")
+			errs[i] = execOK(t.Context(), boxes[i], putBackHome(live, h, PathsFor(boxes[i]).Box, sandbox.HomeLeftSettings), "putting back")
 		})
 	}
 	wg.Wait()
@@ -247,7 +251,7 @@ func TestASharedCopyNoHolderStandsBesideIsNeverThePersons(t *testing.T) {
 	putAt(t, target+heldShared, `{"theme":"dark"}`)
 	boxes, paths := linkedBoxes(t, 1, target, false)
 	live, held := paths[0].CopilotSettings(), paths[0].CopilotHeldSettings()
-	if err := execOK(t.Context(), boxes[0], holdHomeShell(live, held), "holding"); err != nil {
+	if err := execOK(t.Context(), boxes[0], holdHomeShell(live, held, PathsFor(boxes[0]).Box), "holding"); err != nil {
 		t.Fatal(err)
 	}
 	if got := readAt(held); got != edited {
@@ -256,7 +260,7 @@ func TestASharedCopyNoHolderStandsBesideIsNeverThePersons(t *testing.T) {
 	if err := homeFiles(boxes[0]).WriteFile(t.Context(), live, []byte(`{"run":1}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := execOK(t.Context(), boxes[0], putBackHome(live, held, sandbox.HomeLeftSettings), "putting back"); err != nil {
+	if err := execOK(t.Context(), boxes[0], putBackHome(live, held, PathsFor(boxes[0]).Box, sandbox.HomeLeftSettings), "putting back"); err != nil {
 		t.Fatal(err)
 	}
 	if got := readAt(target); got != edited {
@@ -299,13 +303,13 @@ func TestALostRecordOfTheRunsKeepsNoClaimOnASharedHold(t *testing.T) {
 				hold := func(i int) {
 					t.Helper()
 					if err := execOK(t.Context(), boxes[i], holdHomeShell(paths[i].CopilotSettings(),
-						paths[i].CopilotHeldSettings()), "holding"); err != nil {
+						paths[i].CopilotHeldSettings(), paths[i].Box), "holding"); err != nil {
 						t.Fatal(err)
 					}
 				}
 				back := func(i int) error {
 					return execOK(t.Context(), boxes[i], putBackHome(paths[i].CopilotSettings(),
-						paths[i].CopilotHeldSettings(), sandbox.HomeLeftSettings), "putting back")
+						paths[i].CopilotHeldSettings(), paths[i].Box, sandbox.HomeLeftSettings), "putting back")
 				}
 				hold(0)
 				if other {
@@ -371,12 +375,12 @@ func TestALostSharedCopyGivesUpTheRunsHold(t *testing.T) {
 			hold := func(i int) {
 				t.Helper()
 				if err := execOK(t.Context(), boxes[i], holdHomeShell(paths[i].CopilotSettings(),
-					paths[i].CopilotHeldSettings()), "holding"); err != nil {
+					paths[i].CopilotHeldSettings(), paths[i].Box), "holding"); err != nil {
 					t.Fatal(err)
 				}
 			}
 			back := func(i int) string {
-				return putBackHome(paths[i].CopilotSettings(), paths[i].CopilotHeldSettings(), sandbox.HomeLeftSettings)
+				return putBackHome(paths[i].CopilotSettings(), paths[i].CopilotHeldSettings(), paths[i].Box, sandbox.HomeLeftSettings)
 			}
 			cleared := func(i int) {
 				t.Helper()
@@ -457,14 +461,14 @@ func (s *sharedBoxes) run(i int, cmd, what string) error {
 
 func (s *sharedBoxes) hold(i int) {
 	s.t.Helper()
-	if err := s.run(i, holdHomeShell(s.paths[i].CopilotSettings(), s.paths[i].CopilotHeldSettings()), "holding"); err != nil {
+	if err := s.run(i, holdHomeShell(s.paths[i].CopilotSettings(), s.paths[i].CopilotHeldSettings(), s.paths[i].Box), "holding"); err != nil {
 		s.t.Fatalf("run %d's hold: %v", i+1, err)
 	}
 }
 
 func (s *sharedBoxes) back(i int, cleared bool) {
 	s.t.Helper()
-	cmd := putBackHome(s.paths[i].CopilotSettings(), s.paths[i].CopilotHeldSettings(), sandbox.HomeLeftSettings)
+	cmd := putBackHome(s.paths[i].CopilotSettings(), s.paths[i].CopilotHeldSettings(), s.paths[i].Box, sandbox.HomeLeftSettings)
 	if cleared {
 		cmd = "chl=1; " + cmd
 	}
@@ -572,7 +576,7 @@ func TestADeadHolderNeverKeepsThePersonsOwnFromGoingBack(t *testing.T) {
 			}
 			putAt(t, s.target, run)
 			cmd := "PATH=" + shellword.Quote(s.bin[1]) + `:"$PATH"; ` +
-				holdHomeShell(s.paths[1].CopilotSettings(), s.paths[1].CopilotHeldSettings())
+				holdHomeShell(s.paths[1].CopilotSettings(), s.paths[1].CopilotHeldSettings(), s.paths[1].Box)
 			res, err := s.boxes[1].Exec(t.Context(), cmd, sandbox.ExecOptions{})
 			if err != nil || res.ExitCode != 0 {
 				t.Fatalf("the run's hold: %v, exit %d: %s", err, res.ExitCode, res.Stderr)
@@ -804,7 +808,7 @@ func TestAHolderWhoseEntryLapsedWritesNothingBack(t *testing.T) {
 			boxes, paths := linkedBoxes(t, 2, target, false)
 			for i := range boxes {
 				if err := execOK(t.Context(), boxes[i], holdHomeShell(paths[i].CopilotSettings(),
-					paths[i].CopilotHeldSettings()), "holding"); err != nil {
+					paths[i].CopilotHeldSettings(), paths[i].Box), "holding"); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -830,7 +834,7 @@ func TestAHolderWhoseEntryLapsedWritesNothingBack(t *testing.T) {
 				}
 			}
 			putAt(t, target, run)
-			cmd := putBackHome(paths[0].CopilotSettings(), paths[0].CopilotHeldSettings(), sandbox.HomeLeftSettings)
+			cmd := putBackHome(paths[0].CopilotSettings(), paths[0].CopilotHeldSettings(), paths[0].Box, sandbox.HomeLeftSettings)
 			if tc.clear {
 				cmd = "chl=1; " + cmd
 			}
@@ -872,7 +876,7 @@ func TestAHoldRefresherLivesNoLongerThanItsRun(t *testing.T) {
 	putAt(t, target, `{"theme":"dark"}`)
 	boxes, paths := linkedBoxes(t, 1, target, false)
 	box, p := boxes[0], paths[0]
-	if err := execOK(t.Context(), box, holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings()), "holding"); err != nil {
+	if err := execOK(t.Context(), box, holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box), "holding"); err != nil {
 		t.Fatal(err)
 	}
 	mark := shellword.Quote(p.HeldRefresh())
@@ -919,21 +923,29 @@ func TestAHoldRefresherLivesNoLongerThanItsRun(t *testing.T) {
 // A RUN WHOSE HOLD LAPSED BEFORE ITS SCRIPT IS REFUSED: where the entry its
 // records name is gone by the time its script starts (another hold dropped it
 // past the lease), the script stops before its harness, saying so and naming
-// the file; where it stands the script goes on. Every runner's script checks
-// in its prologue, before anything of its harness's.
+// the file; where it stands the script touches it, then goes on. It looks
+// under the hold's lock, waiting while another take holds it. Every runner's
+// script checks in its prologue, before anything of its harness's.
 //
-// Mutations, each red: check nothing; refuse whatever stands; leave the check
-// out of the prologue.
+// Mutations, each red: check nothing; refuse whatever stands; look without
+// touching; look without the lock; leave the check out of the prologue.
 func TestARunWhoseHoldLapsedBeforeItsScriptIsRefused(t *testing.T) {
 	t.Parallel()
-	for _, dropped := range []bool{false, true} {
-		t.Run(map[bool]string{false: "its entry standing", true: "its entry dropped"}[dropped], func(t *testing.T) {
+	for _, c := range []struct {
+		name           string
+		dropped, taken bool
+	}{
+		{"its entry standing", false, false},
+		{"its entry dropped", true, false},
+		{"its lock taken by another", false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			target := filepath.Join(t.TempDir(), "settings.json")
 			putAt(t, target, `{"theme":"dark"}`)
 			boxes, paths := linkedBoxes(t, 1, target, false)
 			box, p := boxes[0], paths[0]
-			if err := execOK(t.Context(), box, holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings()),
+			if err := execOK(t.Context(), box, holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box),
 				"holding"); err != nil {
 				t.Fatal(err)
 			}
@@ -941,22 +953,41 @@ func TestARunWhoseHoldLapsedBeforeItsScriptIsRefused(t *testing.T) {
 			if len(entries) != 1 {
 				t.Fatalf("the hold's entries are %q, want the run's alone", entries)
 			}
-			if dropped {
+			then := time.Now().Add(-time.Minute)
+			if err := os.Chtimes(entries[0], then, then); err != nil {
+				t.Fatal(err)
+			}
+			if c.dropped {
 				if err := os.Remove(entries[0]); err != nil {
 					t.Fatal(err)
 				}
 			}
-			res, err := box.Exec(t.Context(), heldStands(p)+"echo harness\n", sandbox.ExecOptions{})
+			// ANOTHER TAKE HOLDS THE LOCK, let go at the third poll.
+			lock := target + heldShared + ".lock"
+			bin, calls := countingSleep(t, lock, false)
+			if c.taken {
+				putAt(t, lock, "another-take")
+				putAt(t, bin+"/sleep", "#!/bin/sh\necho >> "+shellword.Quote(calls)+"\n[ \"$(wc -l < "+
+					shellword.Quote(calls)+")\" -lt 3 ] || rm -f "+shellword.Quote(lock)+"\n")
+			}
+			res, err := box.Exec(t.Context(), "PATH="+shellword.Quote(bin)+`:"$PATH"; `+heldStands(p)+"echo harness\n",
+				sandbox.ExecOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
 			ran := strings.Contains(res.Stdout, "harness")
-			if ran == dropped || (res.ExitCode == 0) == dropped {
-				t.Errorf("the script went on to its harness %v, exit %d, want %v (%q)", ran, res.ExitCode, !dropped,
+			if ran == c.dropped || (res.ExitCode == 0) == c.dropped {
+				t.Errorf("the script went on to its harness %v, exit %d, want %v (%q)", ran, res.ExitCode, !c.dropped,
 					res.Stderr)
 			}
-			if said := strings.Contains(res.Stderr, target+" was no longer held for the run as it started"); said != dropped {
-				t.Errorf("the script said its hold lapsed naming the file: %v, want %v (%q)", said, dropped, res.Stderr)
+			if said := strings.Contains(res.Stderr, target+" was no longer held for the run as it started"); said != c.dropped {
+				t.Errorf("the script said its hold lapsed naming the file: %v, want %v (%q)", said, c.dropped, res.Stderr)
+			}
+			if polls := strings.Count(readAt(calls), "\n"); (polls >= 3) != c.taken {
+				t.Errorf("the look polled the lock %d times, want it to wait on a taken lock alone", polls)
+			}
+			if info, err := os.Stat(entries[0]); !c.dropped && (err != nil || info.ModTime().Equal(then)) {
+				t.Errorf("the entry the script went on with was not touched: %v", err)
 			}
 		})
 	}
@@ -987,22 +1018,31 @@ func countingSleep(t *testing.T, lock string, change bool) (bin, calls string) {
 // changes is broken after [heldLockBreak] polls, 30 s, and the hold goes on;
 // one whose holder keeps changing (takes of it coming and going) is never
 // broken, and the hold fails after [heldLockGiveUp] polls, 60 s, naming the
-// lock. The polls are counted by a stand-in `sleep`, with no real wait.
+// lock. A lock left empty is broken as one that stood still. The polls are
+// counted by a stand-in `sleep`, with no real wait.
 //
 // Mutations, each red: break the lock whatever holds it; break it a poll
-// early; give up a poll late.
+// early; give up a poll late; never break an empty lock.
 func TestALockIsBrokenOnlyOnceItsHolderStoodStill(t *testing.T) {
 	t.Parallel()
-	for _, change := range []bool{false, true} {
-		t.Run(map[bool]string{false: "a holder that stood still", true: "holders coming and going"}[change], func(t *testing.T) {
+	for _, c := range []struct {
+		name, holder string
+		change       bool
+	}{
+		{"a holder that stood still", "a-killed-hold", false},
+		{"a lock left empty", "", false},
+		{"holders coming and going", "a-killed-hold", true},
+	} {
+		change := c.change
+		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			const person = `{"theme":"dark"}`
 			s := newSharedBoxes(t, 1, person)
 			lock := s.target + heldShared + ".lock"
-			putAt(t, lock, "a-killed-hold")
+			putAt(t, lock, c.holder)
 			bin, calls := countingSleep(t, lock, change)
 			res, err := s.boxes[0].Exec(t.Context(), "PATH="+shellword.Quote(bin)+`:"$PATH"; `+
-				holdHomeShell(s.paths[0].CopilotSettings(), s.paths[0].CopilotHeldSettings()), sandbox.ExecOptions{})
+				holdHomeShell(s.paths[0].CopilotSettings(), s.paths[0].CopilotHeldSettings(), s.paths[0].Box), sandbox.ExecOptions{})
 			if err == nil && res.ExitCode != 0 {
 				err = fmt.Errorf("exit %d: %s", res.ExitCode, res.Stderr)
 			}
@@ -1062,9 +1102,18 @@ func (r *lockRig) fifo(name string) string {
 }
 
 // stand is a bin of programs, each counting its own calls into $n before its
-// body runs.
-func (r *lockRig) stand(programs map[string]string) string {
+// body runs, for a script [standIns] begins. The test fails as it ends for one
+// never called, since a row whose stand-in the shell passed over says nothing,
+// and for a call of one idle names, which the row says never runs.
+func (r *lockRig) stand(programs map[string]string, idle ...string) string {
 	bin := r.t.TempDir()
+	r.t.Cleanup(func() {
+		for name := range programs {
+			if calls := strings.Count(readAt(bin+"/calls-"+name), "\n"); (calls == 0) != slices.Contains(idle, name) {
+				r.t.Errorf("the stand-in %s was called %d times; want none: %v", name, calls, slices.Contains(idle, name))
+			}
+		}
+	})
 	for name, body := range programs {
 		calls := shellword.Quote(bin + "/calls-" + name)
 		putAt(r.t, bin+"/"+name, "#!/bin/sh\necho >> "+calls+"\nn=$(wc -l < "+calls+")\n"+body+"\n")
@@ -1075,14 +1124,33 @@ func (r *lockRig) stand(programs map[string]string) string {
 	return bin
 }
 
-// take starts a take of the lock with bin's programs first on its PATH,
+// standIns begins a script that runs each of bin's programs by its name: a
+// FUNCTION running the file, which every shell takes ahead of its applets and
+// PATH alike (a busybox that prefers its own applets, as Ubuntu's, passes over
+// a PATH stand-in), and bin on PATH for what the script starts. Empty where
+// bin is.
+func standIns(t *testing.T, bin string) string {
+	t.Helper()
+	if bin == "" {
+		return ""
+	}
+	files, err := os.ReadDir(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := "PATH=" + shellword.Quote(bin) + `:"$PATH"; `
+	for _, f := range files {
+		if name := f.Name(); !strings.HasPrefix(name, "calls-") {
+			script += name + "() { " + shellword.Quote(bin+"/"+name) + ` "$@"; }; `
+		}
+	}
+	return script
+}
+
+// take starts a take of the lock, bin's programs standing in ([standIns]),
 // running body while it holds the lock.
 func (r *lockRig) take(bin, body string) (*exec.Cmd, *strings.Builder, <-chan error) {
-	path := `"$PATH"`
-	if bin != "" {
-		path = shellword.Quote(bin) + `:"$PATH"`
-	}
-	cmd := exec.CommandContext(r.t.Context(), "sh", "-c", "PATH="+path+"; k="+shellword.Quote(r.k)+"; ( "+
+	cmd := exec.CommandContext(r.t.Context(), "sh", "-c", standIns(r.t, bin)+"k="+shellword.Quote(r.k)+"; ( "+
 		heldLock("the test's hold")+"; "+body+" )")
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -1116,10 +1184,8 @@ func standInMv(t *testing.T) string {
 
 // left fails t for any lock, claim or take file beside the rig's file.
 func (r *lockRig) left() {
-	locks, _ := filepath.Glob(r.k + ".lock*")
-	takes, _ := filepath.Glob(r.k + ".take*")
-	if len(locks)+len(takes) != 0 {
-		r.t.Errorf("left beside the file once the lock went: %q %q", locks, takes)
+	if locks, _ := filepath.Glob(r.k + ".lock*"); len(locks) != 0 {
+		r.t.Errorf("left beside the file once the lock went: %q", locks)
 	}
 }
 
@@ -1139,12 +1205,7 @@ func TestTwoBreakersOfOneDeadLockNeverBothHoldIt(t *testing.T) {
 			t.Parallel()
 			r := newLockRig(t, "a-killed-hold")
 			if killedClaimer {
-				claim := r.k + ".lock.a-killed-hold"
-				putAt(t, claim, "a-killed-breaker")
-				then := time.Now().Add(-time.Hour)
-				if err := os.Chtimes(claim, then, then); err != nil {
-					t.Fatal(err)
-				}
+				putAt(t, r.k+".lock.a-killed-hold", fmt.Sprintf("a-killed-breaker %d", time.Now().Add(-time.Hour).Unix()))
 			}
 			claimed, gaveUp, aIn, bWaits := r.fifo("claimed"), r.fifo("gave-up"), r.fifo("a-in"), r.fifo("b-waits")
 			releaseA, releaseB := r.fifo("release-a"), r.fifo("release-b")
@@ -1252,6 +1313,94 @@ func TestABreakerWhoseViewWentStaleTakesNothing(t *testing.T) {
 	r.left()
 }
 
+// A BREAKER WHOSE TOKEN FILE WAS SWEPT TAKES NOTHING: where breaker B wrote
+// its token beside the dead lock X and, before its rename, X's holder let the
+// lock go and A took it, sweeping B's file with the claims, B's rename finds
+// no file: it takes nothing and waits on, taking the lock once A lets it go.
+// B's rename waits for the test, which lets X go and starts A; B's next poll
+// says so and waits for the test.
+//
+// Mutation: count a breaker as holding whether its rename took or not, and B
+// enters beside A.
+func TestABreakerWhoseTokenFileWasSweptTakesNothing(t *testing.T) {
+	t.Parallel()
+	r := newLockRig(t, "a-killed-hold")
+	wrote, renames, aIn, bWaits := r.fifo("wrote"), r.fifo("renames"), r.fifo("a-in"), r.fifo("b-waits")
+	releaseA, releaseB := r.fifo("release-a"), r.fifo("release-b")
+	q := shellword.Quote
+	binB := r.stand(map[string]string{
+		"mv":    "echo > " + q(wrote) + "; read -r x < " + q(renames) + "; exec " + standInMv(t) + ` "$@"`,
+		"sleep": `[ "$n" != ` + strconv.Itoa(heldLockBreak+1) + ` ] || { echo > ` + q(bWaits) + `; read -r x < ` + q(releaseB) + `; }`})
+	_, bOut, bDone := r.take(binB, `: > `+q(r.dir+"/B-in"))
+	select {
+	case err := <-bDone:
+		t.Fatalf("the breaker ended (%v, %q) before its rename", err, bOut.String())
+	case <-said(wrote):
+	}
+	// X'S HOLDER LETS THE LOCK GO, and A takes it, sweeping as every take does.
+	if err := os.Remove(r.k + ".lock"); err != nil {
+		t.Fatal(err)
+	}
+	_, aOut, aDone := r.take("", `echo > `+q(aIn)+`; read -r x < `+q(releaseA))
+	select {
+	case err := <-aDone:
+		t.Fatalf("the take ended (%v, %q) before it was let go", err, aOut.String())
+	case <-said(aIn):
+	}
+	a := readAt(r.k + ".lock")
+	if err := os.WriteFile(renames, []byte("\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-bDone:
+		t.Fatalf("the breaker ended (%v, %q) while A held the lock: it entered beside it", err, bOut.String())
+	case <-said(bWaits):
+	}
+	if _, err := os.Stat(r.dir + "/B-in"); err == nil {
+		t.Error("the breaker whose file was swept entered beside the take that holds the lock")
+	}
+	if got := readAt(r.k + ".lock"); got != a || a == "" {
+		t.Errorf("the lock holds %q, want A's %q still", got, a)
+	}
+	for _, release := range []string{releaseA, releaseB} {
+		if err := os.WriteFile(release, []byte("\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if release == releaseA {
+			if err := <-aDone; err != nil {
+				t.Fatalf("the take: %v (%q)", err, aOut.String())
+			}
+		}
+	}
+	if err := <-bDone; err != nil {
+		t.Fatalf("the breaker, once the lock was let go: %v (%q)", err, bOut.String())
+	}
+	if _, err := os.Stat(r.dir + "/B-in"); err != nil {
+		t.Errorf("the breaker never took the lock once it was let go: %v", err)
+	}
+	r.left()
+}
+
+// A KILLED WAITER'S TOKEN FILES GO WITH THE NEXT TAKE: a breaker killed between
+// writing its token beside the lock and renaming it, or a waiter killed as it
+// asked for a hard link, leaves "$k.lockn.<token>" and its ".l" beside the
+// person's file. No run knows that token, so the next take removes both, before
+// its own steps run.
+//
+// Mutation: sweep the claims alone, and both stay for good.
+func TestAKilledWaitersTokenFilesGoWithTheNextTake(t *testing.T) {
+	t.Parallel()
+	r := newLockRig(t, "")
+	for _, end := range []string{"", ".l"} {
+		putAt(t, r.k+".lockn.a-killed-waiter"+end, "a-killed-waiter")
+	}
+	_, out, done := r.take("", `for f in "$k.lockn".?*; do [ ! -e "$f" ] || echo "kept $f" >&2; done`)
+	if err := <-done; err != nil || out.String() != "" {
+		t.Errorf("the take ended (%v, %q), want it held with no token file left beside it", err, out.String())
+	}
+	r.left()
+}
+
 // A STALLED HOLDER'S RELEASE NEVER REMOVES ITS BREAKER'S LOCK: holder X stalls
 // past [heldLockBreak] polls, B breaks the lock and takes it, and X, resumed,
 // releases: its check finds B's token, so B's lock stands. X's body waits for
@@ -1299,47 +1448,55 @@ func TestAStalledHoldersReleaseNeverRemovesItsBreakersLock(t *testing.T) {
 }
 
 // A KILLED BREAKER'S CLAIM IS PASSED ONCE IT STOOD: a dead lock whose break a
-// claim names, that claim [heldLockBreak] tenths of a second old (its claimer
-// killed claiming), is broken past it, and the claims go with the take, never
-// another breaker's take file; one a claimer just made is a live breaker's,
-// so the hold waits on and gives up.
+// claim names, that claim dated [heldLockBreak] tenths of a second ago (its
+// claimer killed claiming), is broken past it, and the claims go with the
+// take; one a claimer just made is a live breaker's, so the hold waits on and
+// gives up. A claim left empty is passed when found so a second time, a break
+// apart. The date is the claim's own: no stat here reads any time.
 //
-// Mutations, each red: pass every claim; pass none; sweep take files too.
+// Mutations, each red: pass every claim; pass none; date a claim by stat;
+// pass an empty claim at once; never pass one.
 func TestAKilledBreakersClaimIsPassedOnceItStood(t *testing.T) {
 	t.Parallel()
-	for _, aged := range []bool{false, true} {
-		t.Run(map[bool]string{false: "a claim just made", true: "a claim that stood"}[aged], func(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		age   time.Duration // the claim's; -1: left empty
+		polls int           // where held; 0: it gives up
+	}{
+		{"a claim just made", 0, 0},
+		{"a claim that stood", time.Hour, heldLockBreak},
+		{"a claim left empty", -1, 2 * heldLockBreak},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			const person = `{"theme":"dark"}`
 			s := newSharedBoxes(t, 1, person)
 			lock := s.target + heldShared + ".lock"
 			putAt(t, lock, "a-killed-hold")
-			claim := lock + ".a-killed-hold"
-			putAt(t, claim, "a-killed-breaker")
-			take := s.target + heldShared + ".take.another-breaker"
-			putAt(t, take, "another-breaker")
-			if aged {
-				then := time.Now().Add(-time.Hour)
-				if err := os.Chtimes(claim, then, then); err != nil {
-					t.Fatal(err)
-				}
+			claim := ""
+			if c.age >= 0 {
+				// DATED AS THE ROW RUNS, never as the table is built: a parallel
+				// row may start long after.
+				claim = fmt.Sprintf("a-killed-breaker %d", time.Now().Add(-c.age).Unix())
 			}
+			putAt(t, lock+".a-killed-hold", claim)
 			bin, calls := countingSleep(t, lock, false)
+			putAt(t, bin+"/stat", "#!/bin/sh\nexit 1\n")
+			if err := os.Chmod(bin+"/stat", 0o700); err != nil {
+				t.Fatal(err)
+			}
 			res, err := s.boxes[0].Exec(t.Context(), "PATH="+shellword.Quote(bin)+`:"$PATH"; `+
-				holdHomeShell(s.paths[0].CopilotSettings(), s.paths[0].CopilotHeldSettings()), sandbox.ExecOptions{})
+				holdHomeShell(s.paths[0].CopilotSettings(), s.paths[0].CopilotHeldSettings(), s.paths[0].Box), sandbox.ExecOptions{})
 			if err == nil && res.ExitCode != 0 {
 				err = fmt.Errorf("exit %d: %s", res.ExitCode, res.Stderr)
 			}
 			polls := strings.Count(readAt(calls), "\n")
-			if aged {
-				if err != nil || polls != heldLockBreak {
-					t.Errorf("the hold answered %v after %d polls, want it held after %d", err, polls, heldLockBreak)
+			if c.polls != 0 {
+				if err != nil || polls != c.polls {
+					t.Errorf("the hold answered %v after %d polls, want it held after %d", err, polls, c.polls)
 				}
 				if left, _ := filepath.Glob(lock + ".*"); len(left) != 0 {
 					t.Errorf("claims left beside the lock after its take: %q", left)
-				}
-				if readAt(take) != "another-breaker" {
-					t.Error("the take swept another breaker's take file")
 				}
 				return
 			}
@@ -1348,6 +1505,475 @@ func TestAKilledBreakersClaimIsPassedOnceItStood(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A TAKER KILLED AS ITS LOCK APPEARS LEAVES ITS TOKEN THERE: the lock comes
+// into being holding the taker's token, never empty first, so a lock its
+// taker was killed making names that take, and is broken as any dead one.
+// The stand-in `ln` kills the take the moment its link is made.
+//
+// Mutation: make the lock by an exclusive create, then write the token.
+func TestATakerKilledAsItsLockAppearsLeavesItsToken(t *testing.T) {
+	t.Parallel()
+	r := newLockRig(t, "")
+	ln, err := exec.LookPath("ln")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, out, done := r.take(r.stand(map[string]string{"ln": shellword.Quote(ln) + ` "$@"; kill -9 "$PPID"`}), "echo entered >&2")
+	if err := <-done; err == nil || strings.Contains(out.String(), "entered") {
+		t.Fatalf("the take went on (%v, %q), want it killed as its lock appeared", err, out.String())
+	}
+	if got := readAt(r.k + ".lock"); len(got) != 16 || strings.Trim(got, "0123456789abcdef") != "" {
+		t.Errorf("the lock its taker was killed making holds %q, want the taker's token", got)
+	}
+}
+
+// noLinks is a bin whose `ln` makes no hard link, as a FAT, an SMB share or a
+// VM's shared folder makes none.
+func noLinks(t *testing.T) string {
+	t.Helper()
+	bin := t.TempDir()
+	putAt(t, bin+"/ln", "#!/bin/sh\necho 'ln: hard link not allowed' >&2\nexit 1\n")
+	if err := os.Chmod(bin+"/ln", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
+// RUNS SHARE A FILE WHOSE DIRECTORY TAKES NO HARD LINK: the lock is made there
+// by an exclusive create ([heldPut]) and the shared copy renamed into place,
+// so the second run holds the person's own, never the first run's, and the
+// last to end writes it back; and the lock holds its take's token, one take
+// at a time.
+//
+// Mutations, each red: hold the file per run there; fail the take there.
+func TestRunsShareAFileWhoseDirectoryTakesNoHardLink(t *testing.T) {
+	t.Parallel()
+	const person, runs = `{"theme":"dark"}`, `{"theme":"run"}`
+	bin := noLinks(t)
+	for _, own := range []string{person, ""} {
+		t.Run(map[bool]string{true: "a file of the person's", false: "no file"}[own != ""], func(t *testing.T) {
+			t.Parallel()
+			s := newSharedBoxes(t, 2, person)
+			s.bin = []string{bin, bin}
+			if own == "" {
+				// A LINKED DIRECTORY, not a link leading nowhere: the home has no file.
+				s.target = filepath.Join(t.TempDir(), "settings.json")
+				s.boxes, s.paths = linkedBoxes(t, 2, s.target, true)
+			}
+			s.hold(0)
+			putAt(t, s.target, runs)
+			s.hold(1)
+			if got := readAt(s.paths[1].CopilotHeldSettings()); got != own {
+				t.Errorf("the second run holds %q, want the person's own %q", got, own)
+			}
+			if got := s.entries(); len(got) != 2 {
+				t.Errorf("the hold's entries are %q, want both runs'", got)
+			}
+			s.back(0, false)
+			if got := readAt(s.target); got != runs {
+				t.Errorf("the first to end left %q, want the other run's %q", got, runs)
+			}
+			s.back(1, false)
+			if got := readAt(s.target); got != own {
+				t.Errorf("the last to end left %q, want the person's own %q", got, own)
+			}
+			if left := sharedLeft(t, s.target); len(left) != 0 {
+				t.Errorf("left beside the file: %q", left)
+			}
+		})
+	}
+	r := newLockRig(t, "")
+	at := r.dir + "/token"
+	_, out, done := r.take(bin, `cp "$k.lock" `+shellword.Quote(at)+`; hlput "$k.lock" another && echo "taken twice" >&2; :`)
+	if err := <-done; err != nil || out.String() != "" {
+		t.Errorf("a take where no hard link is made answered %v (%q), want it held alone", err, out.String())
+	}
+	if got := readAt(at); len(got) != 16 {
+		t.Errorf("the lock held %q, want its take's token", got)
+	}
+	r.left()
+}
+
+// A SWEPT TOKEN FILE IS NO SIGN THAT A DIRECTORY TAKES NO HARD LINK: another
+// take's sweep between a take's writing its token and linking it fails the
+// link, and the take tries again at its next poll, its lock still a link. The
+// stand-in `ln` sweeps the file its first call names.
+//
+// Mutation: take a failed link for one the directory does not take, whatever
+// became of its file, and the lock is made by the exclusive create.
+func TestASweptTokenFileIsNoSignThatNoHardLinkIsTaken(t *testing.T) {
+	t.Parallel()
+	r := newLockRig(t, "")
+	ln, err := exec.LookPath("ln")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := r.stand(map[string]string{"sleep": "", "ln": `[ "$n" != 1 ] || rm -f "$1"
+exec ` + shellword.Quote(ln) + ` "$@"`})
+	_, out, done := r.take(bin, ":")
+	if err := <-done; err != nil {
+		t.Fatalf("the take: %v (%q)", err, out.String())
+	}
+	if polls := strings.Count(readAt(bin+"/calls-sleep"), "\n"); polls != 1 {
+		t.Errorf("the take whose token file was swept polled %d times, want it tried again at its next poll", polls)
+	}
+	r.left()
+}
+
+// A LOCK A TAKE'S LINK MADE IS THE TAKE'S THOUGH THE LINK SAYS IT EXISTS: an
+// NFS client that sends a link twice is told the second time that the name
+// exists. The stand-in `ln` makes the link, then says so.
+//
+// Mutation: take a failed link for another take's, and the take waits out its
+// own lock.
+func TestALinkToldTwiceIsTheTakes(t *testing.T) {
+	t.Parallel()
+	r := newLockRig(t, "")
+	ln, err := exec.LookPath("ln")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := r.stand(map[string]string{"sleep": "", "ln": shellword.Quote(ln) + ` "$@"; echo "ln: $2: File exists" >&2; exit 1`}, "sleep")
+	_, out, done := r.take(bin, ":")
+	if err := <-done; err != nil {
+		t.Fatalf("the take: %v (%q)", err, out.String())
+	}
+	r.left()
+}
+
+// A HOLD WHOSE LOCK WAS BROKEN FROM UNDER IT STOPS BEFORE IT WRITES: a take
+// that stalled past [heldLockBreak] polls may find its lock broken and taken,
+// and then neither writes the person's own back nor removes the shared copy,
+// failing, saying so; the take holding the lock does those. The stand-in
+// `uname`, run as the hold reaps, writes another take's token into the lock.
+//
+// Mutation: write back or remove under the lock without reading it again.
+func TestAHoldWhoseLockWasBrokenFromUnderItStopsBeforeItWrites(t *testing.T) {
+	t.Parallel()
+	for _, release := range []bool{false, true} {
+		t.Run(map[bool]string{false: "a hold", true: "a release"}[release], func(t *testing.T) {
+			t.Parallel()
+			const person, runs = `{"theme":"dark"}`, `{"theme":"run"}`
+			s := newSharedBoxes(t, 1, person)
+			k := s.target + heldShared
+			if release {
+				s.hold(0)
+			} else {
+				// A KILLED HOLDER'S, lapsed: the hold writes the person's own back.
+				putAt(t, k, person)
+				putAt(t, k+".d/a-killed-run", "another-host\n/nowhere/held\n")
+				then := time.Now().Add(-time.Hour)
+				if err := os.Chtimes(k+".d/a-killed-run", then, then); err != nil {
+					t.Fatal(err)
+				}
+			}
+			putAt(t, s.target, runs)
+			s.bin[0] = t.TempDir()
+			putAt(t, s.bin[0]+"/uname", "#!/bin/sh\nprintf another-take > "+shellword.Quote(k+".lock")+"\necho a-host\n")
+			if err := os.Chmod(s.bin[0]+"/uname", 0o700); err != nil {
+				t.Fatal(err)
+			}
+			cmd := holdHomeShell(s.paths[0].CopilotSettings(), s.paths[0].CopilotHeldSettings(), s.paths[0].Box)
+			if release {
+				cmd = putBackHome(s.paths[0].CopilotSettings(), s.paths[0].CopilotHeldSettings(), s.paths[0].Box, sandbox.HomeLeftSettings)
+			}
+			err := s.run(0, cmd, "taking the file")
+			if err == nil || !strings.Contains(err.Error(), "the lock was broken from under the hold") {
+				t.Errorf("the take whose lock was broken answered %v, want it stopped saying so", err)
+			}
+			if got := readAt(s.target); got != runs {
+				t.Errorf("the file holds %q, want it as it stood, %q: a take whose lock was broken wrote it", got, runs)
+			}
+			if got := readAt(k); got != person {
+				t.Errorf("the shared copy holds %q, want the person's own %q kept", got, person)
+			}
+		})
+	}
+}
+
+// A FIRST HOLD WHOSE LOCK WAS BROKEN MAKES NO SHARED COPY: it never replaces
+// the copy, or the mark that there is none, a breaker made meanwhile, since the
+// file may by then hold the breaker's run's; it stops, saying so. The stand-in
+// `rm` breaks the lock before the hold looks at it for the last time, or the
+// stand-in `cat` does just after that look, making the breaker's.
+//
+// Mutations, each red: copy without looking at the lock again; rename the copy
+// over whatever stands; mark none over whatever stands.
+func TestAFirstHoldWhoseLockWasBrokenMakesNoSharedCopy(t *testing.T) {
+	t.Parallel()
+	real := map[string]string{}
+	for _, name := range []string{"cat", "rm"} {
+		at, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		real[name] = shellword.Quote(at) + " \"$@\"; s=$?\n"
+	}
+	const runs, breakers = `{"theme":"run"}`, `{"theme":"dark"}`
+	for _, c := range []struct {
+		name        string
+		file, early bool
+	}{
+		{"broken before it copies", true, true},
+		{"broken as it copies", true, false},
+		{"broken before it marks none", false, true},
+		{"broken as it marks none", false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			target := filepath.Join(t.TempDir(), "settings.json")
+			boxes, paths := linkedBoxes(t, 1, target, true)
+			k, made := target+heldShared, target+heldShared+heldNone
+			if c.file {
+				putAt(t, target, runs)
+				made = k
+			}
+			q := shellword.Quote
+			bin := t.TempDir()
+			broke := "printf another-take > " + q(k+".lock") + "; "
+			reaped := q(bin + "/reaped")
+			// THE HOLD LOOKS TWICE once it reaped: before it drops what no entry
+			// stood beside, the none mark last, and before it makes its own.
+			dropped, look := "", ""
+			if c.early {
+				dropped = "case \"$*\" in *" + q(k+heldNone) + ") " + broke + ";; esac\n"
+			} else {
+				look = "if [ -e " + reaped + " ] && [ \"$1\" = " + q(k+".lock") + " ]; then echo >> " + reaped +
+					"; if [ \"$(wc -l < " + reaped + ")\" = 2 ]; then " + broke + "printf %s " + q(breakers) + " > " + q(made) + "; fi; fi\n"
+			}
+			for name, body := range map[string]string{"uname": ": > " + reaped + "; echo a-host\n",
+				"rm": real["rm"] + dropped + "exit $s\n", "cat": real["cat"] + look + "exit $s\n"} {
+				putAt(t, bin+"/"+name, "#!/bin/sh\n"+body)
+				if err := os.Chmod(bin+"/"+name, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := execOK(t.Context(), pathBox{Sandbox: boxes[0], bin: bin},
+				holdHomeShell(paths[0].CopilotSettings(), paths[0].CopilotHeldSettings(), paths[0].Box), "holding")
+			if err == nil || !strings.Contains(err.Error(), "the lock was broken from under the hold") {
+				t.Errorf("the hold whose lock was broken answered %v, want it stopped saying so", err)
+			}
+			want := breakers
+			if c.early {
+				want = ""
+			}
+			if got := readAt(made); got != want {
+				t.Errorf("%s holds %q, want %q: the hold made it over the breaker's", filepath.Base(made), got, want)
+			}
+			if left, _ := filepath.Glob(k + ".d/*"); len(left) != 0 {
+				t.Errorf("the stopped hold left its entry: %q", left)
+			}
+		})
+	}
+}
+
+// A RUN WHOSE TOKEN RECORD WAS LOST RELEASES ITS BOX'S ENTRY ALONE: the
+// entry is found by the box's id and its held path, never by a host name
+// beside a path, which two machines (a default name, containers given their
+// host's) and two containers (one home path) share. The other machine's
+// entry, sorted first, stands live, and the person's own stays held for it.
+//
+// Mutation: find the entry by the host's name and the held path.
+func TestARunWhoseTokenWasLostReleasesItsBoxsEntryAlone(t *testing.T) {
+	t.Parallel()
+	const person = `{"theme":"dark"}`
+	s := newSharedBoxes(t, 1, person)
+	s.hold(0)
+	own := s.entries()
+	if len(own) != 1 {
+		t.Fatalf("the hold's entries are %q, want the run's alone", own)
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := s.target + heldShared + ".d/0-another-machine"
+	putAt(t, other, host+"\n"+s.paths[0].CopilotHeldSettings()+"\nanother-box\n")
+	if err := os.Remove(s.paths[0].CopilotHeldSettings() + heldToken); err != nil {
+		t.Fatal(err)
+	}
+	putAt(t, s.target, `{"theme":"run"}`)
+	s.back(0, false)
+	if left := s.entries(); len(left) != 1 || left[0] != other {
+		t.Errorf("after the release the entries are %q, want the other machine's %s alone", left, other)
+	}
+	if got := readAt(s.target + heldShared); got != person {
+		t.Errorf("the shared copy holds %q, want the person's own kept for the other machine", got)
+	}
+}
+
+// pathBox is a box whose commands run with bin first on their PATH.
+type pathBox struct {
+	sandbox.Sandbox
+
+	bin string
+}
+
+func (b pathBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	return b.Sandbox.Exec(ctx, "PATH="+shellword.Quote(b.bin)+`:"$PATH"; `+cmd, opts)
+}
+
+// A HOLD THAT HELD LOGS WHAT IT KEPT AS LIVE: an entry whose time no stat
+// here reads is kept as live, and the hold says so on its error stream, which
+// nobody reads where it held, so the engine logs it, naming the entry.
+//
+// Mutation: read the hold's error stream only where it failed.
+func TestAHoldThatHeldLogsWhatItKeptAsLive(t *testing.T) {
+	var logs logBuffer
+	logging.Configure(slog.LevelInfo, logging.FormatText, &logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
+	const person = `{"theme":"dark"}`
+	s := newSharedBoxes(t, 1, person)
+	other := s.target + heldShared + ".d/another-run"
+	putAt(t, other, "another-host\n/elsewhere/held\n")
+	bin := t.TempDir()
+	putAt(t, bin+"/stat", "#!/bin/sh\nexit 1\n")
+	if err := os.Chmod(bin+"/stat", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	live := s.paths[0].CopilotSettings()
+	if err := holdHome(t.Context(), pathBox{Sandbox: s.boxes[0], bin: bin}, live, s.paths[0].CopilotHeldSettings()); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(logs.lines("executor_home_hold_said"), "")
+	if !strings.Contains(got, other) || !strings.Contains(got, "kept as live") {
+		t.Errorf("the hold that kept %s as live logged %q, want it said naming the entry", other, got)
+	}
+}
+
+// A PUT-BACK THE ENGINE RUNS LOGS WHAT IT SAID: one whose run's entry was
+// dropped as lapsed writes nothing back and says so on its error stream, which
+// nobody reads where it did not fail, so the engine logs it, for the clear and
+// for a start that failed.
+//
+// Mutation, for each: read the put-back's error stream only where it failed.
+func TestAPutBackTheEngineRunsLogsWhatItSaid(t *testing.T) {
+	var logs logBuffer
+	logging.Configure(slog.LevelInfo, logging.FormatText, &logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
+	for name, back := range map[string]func(box sandbox.Sandbox, p Paths) error{
+		"the clear": func(box sandbox.Sandbox, p Paths) error {
+			_, err := homeRestored(t.Context(), box, CopilotName, Copilot{}.homeRestore(p))
+			return err
+		},
+		"a start that failed": func(box sandbox.Sandbox, p Paths) error {
+			return (&Runner{harness: Copilot{}}).putBackUnstarted(t.Context(), box, p, nil)
+		},
+	} {
+		s := newSharedBoxes(t, 1, `{"theme":"dark"}`)
+		s.hold(0)
+		if err := os.RemoveAll(s.target + heldShared + ".d"); err != nil {
+			t.Fatal(err)
+		}
+		before := len(logs.lines("executor_home_hold_said"))
+		if err := back(s.boxes[0], s.paths[0]); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got := strings.Join(logs.lines("executor_home_hold_said")[before:], "")
+		if !strings.Contains(got, "nothing was written back") || !strings.Contains(got, "harness="+CopilotName) {
+			t.Errorf("%s logged %q, want what its put-back said, naming the harness", name, got)
+		}
+	}
+}
+
+// EVERY HARNESS THAT HANDS CHECKOUTS NAMES ITS BOX IN ITS HOLD: a shared
+// hold's entry is found again by its box's id ([sharedRelease]), and one with
+// none would be any box's.
+//
+// Mutation: leave the box out of one harness's checkoutHome.
+func TestEveryCheckoutHomeNamesItsBox(t *testing.T) {
+	t.Parallel()
+	const id = "box-of-the-run"
+	p, seen := PathsFor(sandbox.NewFakeSandbox(id)), 0
+	for _, h := range Registered() {
+		c, ok := h.(interface {
+			checkoutHome(paths Paths) checkoutHome
+		})
+		if !ok {
+			continue
+		}
+		seen++
+		if got := c.checkoutHome(p).box; got != id {
+			t.Errorf("%s's hold names the box %q, want %q", h.Name(), got, id)
+		}
+	}
+	if seen < 2 {
+		t.Errorf("%d registered harnesses hand checkouts, want every one that does", seen)
+	}
+}
+
+// publishingBox is a box whose script publishes itself ([Paths.JobScript]) the
+// moment its start refuses it ([Paths.JobRefused]), and whose job is then gone.
+type publishingBox struct {
+	pathBox
+
+	ended *[]int
+}
+
+func (b publishingBox) EndJob(_ context.Context, _ string, script int) error {
+	*b.ended = append(*b.ended, script)
+	return sandbox.ErrNotJobProcess
+}
+
+// A SCRIPT THAT BEGINS LATE IS ENDED OR REFUSED, NEVER MISSED: a start that
+// failed refuses its job before it reads the script the job published, and the
+// script publishes itself before it reads whether it was refused, so one of
+// the two always sees the other. The stand-in `cat` publishes the script once
+// the refusal stands; the stand-in `mv`, which publishes it, refuses the job.
+//
+// Mutations, each red: read the script before refusing the job; refuse
+// nothing; read the refusal before publishing, or never.
+func TestAScriptThatBeginsLateIsEndedOrRefused(t *testing.T) {
+	t.Parallel()
+	q := shellword.Quote
+	stand := func(t *testing.T, name, body string) string {
+		real, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bin := t.TempDir()
+		putAt(t, bin+"/"+name, "#!/bin/sh\n"+strings.ReplaceAll(body, "REAL", q(real))+"\n")
+		if err := os.Chmod(bin+"/"+name, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return bin
+	}
+	t.Run("published as it is refused", func(t *testing.T) {
+		t.Parallel()
+		boxes, paths := linkedBoxes(t, 1, filepath.Join(t.TempDir(), "settings.json"), false)
+		p := paths[0]
+		putAt(t, p.JobClaim(), "")
+		bin := stand(t, "cat", "[ ! -e "+q(p.JobRefused())+" ] || echo '1 4242' > "+q(p.JobScript())+"\nexec REAL \"$@\"")
+		var ended []int
+		if err := (&Runner{harness: Copilot{}}).endBegun(t.Context(),
+			publishingBox{pathBox{boxes[0], bin}, &ended}, p); err != nil {
+			t.Fatal(err)
+		}
+		if len(ended) != 1 || ended[0] != 4242 {
+			t.Errorf("the start asked %v to end, want the script that published itself as it was refused", ended)
+		}
+	})
+	t.Run("refused as it publishes", func(t *testing.T) {
+		t.Parallel()
+		boxes, paths := linkedBoxes(t, 1, filepath.Join(t.TempDir(), "settings.json"), false)
+		p := paths[0]
+		putAt(t, p.WorkDir()+"/any", "")
+		bin := stand(t, "mv", "REAL \"$@\" && : > "+q(p.JobRefused()))
+		res, err := pathBox{boxes[0], bin}.Exec(t.Context(), "trap 'echo put-back' EXIT\n"+
+			endPrologue(p, sandbox.JobStopGrace)+"echo harness\n", sandbox.ExecOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.ExitCode == 0 || res.Stdout != "" || !strings.Contains(res.Stderr, "this run's start failed before its script began") {
+			t.Errorf("the refused script exited %d saying %q and %q, want it ended before its harness and its own put-back",
+				res.ExitCode, res.Stdout, res.Stderr)
+		}
+		if got := readAt(p.JobScript()); !strings.HasPrefix(got, "1 ") {
+			t.Errorf("the refused script published %q, want its pid", got)
+		}
+	})
 }
 
 // A RUN'S SCRIPT KEEPS ITS SHARED HOLDS LIVE: as it starts ([endPrologue]),
@@ -1365,7 +1991,7 @@ func TestARunsScriptKeepsItsSharedHoldsLive(t *testing.T) {
 	putAt(t, paths[0].CodexLiveConfig(), "model = \"gpt-5.2\"\n")
 	for live, held := range map[string]string{paths[0].CopilotSettings(): paths[0].CopilotHeldSettings(),
 		paths[0].CodexLiveConfig(): paths[0].CodexHomeConfig()} {
-		if err := execOK(t.Context(), boxes[0], holdHomeShell(live, held), "holding"); err != nil {
+		if err := execOK(t.Context(), boxes[0], holdHomeShell(live, held, PathsFor(boxes[0]).Box), "holding"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1447,7 +2073,7 @@ func TestAHoldWaitsOutAnotherHoldsLock(t *testing.T) {
 	live, held := paths[0].CopilotSettings(), paths[0].CopilotHeldSettings()
 	done := make(chan error, 1)
 	go func() {
-		done <- execOK(t.Context(), boxes[0], "PATH="+q(bin)+":$PATH; "+holdHomeShell(live, held), "holding")
+		done <- execOK(t.Context(), boxes[0], "PATH="+q(bin)+":$PATH; "+holdHomeShell(live, held, PathsFor(boxes[0]).Box), "holding")
 	}()
 	select {
 	case <-waited:
@@ -1512,7 +2138,7 @@ func TestACodexRunReadsThePersonsOwnConfigurationWhileAnotherRunHoldsIt(t *testi
 				}
 			}
 			if err := execOK(t.Context(), boxes[1], holdHomeShell(paths[1].CodexLiveConfig(),
-				paths[1].CodexHomeConfig()), "holding"); err != nil {
+				paths[1].CodexHomeConfig(), paths[1].Box), "holding"); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(target, []byte(written), 0o600); err != nil {
@@ -1533,12 +2159,12 @@ func TestACodexRunReadsThePersonsOwnConfigurationWhileAnotherRunHoldsIt(t *testi
 					t.Errorf("the launch read %q (%v), want the person's own %q", home, err, tc.person)
 				}
 				if err = execOK(t.Context(), boxes[0], putBackHome(paths[0].CodexLiveConfig(),
-					paths[0].CodexHomeConfig(), sandbox.HomeLeftSettings), "putting back"); err != nil {
+					paths[0].CodexHomeConfig(), paths[0].Box, sandbox.HomeLeftSettings), "putting back"); err != nil {
 					t.Fatal(err)
 				}
 			}
 			if err := execOK(t.Context(), boxes[1], putBackHome(paths[1].CodexLiveConfig(),
-				paths[1].CodexHomeConfig(), sandbox.HomeLeftSettings), "putting back"); err != nil {
+				paths[1].CodexHomeConfig(), paths[1].Box, sandbox.HomeLeftSettings), "putting back"); err != nil {
 				t.Fatal(err)
 			}
 			if raw, err := os.ReadFile(target); err != nil || string(raw) != tc.person {

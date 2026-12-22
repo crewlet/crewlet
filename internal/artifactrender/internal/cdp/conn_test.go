@@ -1359,9 +1359,12 @@ func TestAClosedListenerAnswersErrListenerClosed(t *testing.T) {
 // call fails with it at once, never at its deadline. On a transport of the
 // case's own, whose writes fail and whose reads wait for its close: a socket
 // that fails a write fails its reads too, and either could end the connection.
+// It is over by the time the call is told: the many sessions make an end that
+// told them first show.
 //
 // Mutation: let a failed write leave the connection open (drop writeLoop's
-// end), and the call waits to the case's bound — red.
+// end), and the call waits to the case's bound — red. Close done after
+// endLocked's sessions, and the connection is open — red.
 func TestAFailedWriteEndsTheConnection(t *testing.T) {
 	t.Parallel()
 	ctx := bounded(t)
@@ -1369,6 +1372,12 @@ func TestAFailedWriteEndsTheConnection(t *testing.T) {
 	tr := &writesFail{err: refused, closed: make(chan struct{})}
 	c := newConn(ctx, tr, nil)
 	t.Cleanup(func() { _ = c.Close() })
+	c.mu.Lock()
+	for i := range 20_000 {
+		id := SessionID(fmt.Sprintf("session-%d", i))
+		c.sessions[id] = newSession(c, id, TargetInfo{})
+	}
+	c.mu.Unlock()
 	if _, err := Call(ctx, c.Browser(), testCall, testParams{}); !errors.Is(err, ErrClosed) {
 		t.Fatalf("the call whose write failed answered %v, want ErrClosed", err)
 	}

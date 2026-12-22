@@ -26,7 +26,7 @@
   - `internal/engine.TestASessionNoWindowCanCarryIsNotContinued`
   - `internal/engine.TestAContinuedLaunchIsHeldToItsSessionsFloor`
   - `internal/engine.TestASessionNoWindowCanCarryStartsFresh`
-  - `internal/sandbox/executor.TestAContinuedClaudeSessionRunsUnderTheEnginesWindow`
+  - `internal/sandbox/executor.TestAClaudeRunCompactsWhereItsHarnessSays`
   - `internal/agent/prompts.TestEveryReviewIsToldTheRunsLocalWorkIsInNoLog`
   - `internal/sandbox/executor.TestTheClaudeInvocationIsHeadlessAndMachineReadable`
   - `internal/sandbox/executor.TestTheOpenCodeConfigLeavesNoPermissionGateForNobodyToAnswer`
@@ -56,16 +56,14 @@
   - `internal/engine.TestAnInBoxContinuationIsHeldToItsCopysMeasure`
   - `internal/engine.TestAResumeReadsWhatTheJobsCopyCarried`
   - `internal/agent/runner.TestAnInPlaceContinuationIsHeldToTheLargerOfItsCopysAndItsCapturesMeasure`
-  - `internal/engine.TestTheFloorJudgesAMemberUnderTheWindowClaudeCodeHoldsItTo`
   - `internal/engine.TestTheFloorReadsTheNextRequestWhereTheRecordHoldsOne`
-  - `internal/engine.TestTheFloorReadsTheMembersRate`
   - `internal/sandbox/executor.TestTheNextRequestCountsTheReplysOutputAndTail`
   - `internal/sandbox/executor.TestTheNextRequestRestartsAtACompaction`
   - `internal/agent/runner.TestAnInPlaceCopyBesideAnOlderKeptCaptureIsHeldToTheCopysMeasure`
   - `internal/engine.TestAProbeThatContinuesNoKeptCaptureAnswersItsJobsCopysMeasure`
   - `internal/engine.TestARelaunchIsHeldToTheContextOfTheCaptureItContinues`
   - `internal/engine.TestAMinimalSeatsBridgedToolsStayUnderBudget`
-- **Measured:** a run's first request before its brief, for a minimal seat (76 bridged tools and its standing instructions), measured with each runner against a stub in o200k tokens, is 48.0k on Claude Code 2.1.310 (its own prompt and tools 15.6k, the bridged tools 30.2k) and 59.2k there with tool search off, 34-46k on the other runners that send the bridge up front, Hermes Agent 0.23.3 among them, at most 64.1k on Muse Code 1.4.25, and 11-16k where a harness defers every server's tools (Grok Build, Copilot on newer models, and Antigravity CLI 1.5.30 at 12.0k: its own prompt and tools 9.7k, the bridged tools named alone 0.3k; it is listed no `_meta`, since `antigravity/alwaysLoad` drops its largest tools unseen past an eager budget), and with a seat's browser (ADR-0181) at most 51k on the runners that send the bridge up front, 12.5k on Antigravity CLI and 63.3k on Claude Code with tool search off, Muse Code withholding it, which set the launch floor's fixed part at 65000 tokens, 66300 since a seat with a colleague is offered the meet tools (the amendment below); a launch's brief is counted beside it, an estimate of a token for every four bytes, since its length is the launch's alone. A continued session's next request exceeds its last request's input by p50 1,371, p99 15,899 and at most 107,203 tokens of Claude Code's own estimate (subagent cut points of real sessions, every reply on a model it counts at three characters a token), so the floor reads that estimate: with an 8,000-token brief, at a 200,000-token window it newly drops 1.9% of subagent and 2.9% of main-thread continuations, and 5 and 2 of them at 1,000,000
+- **Measured:** a run's first request before its brief, for a minimal seat (76 bridged tools and its standing instructions), measured with each runner against a stub in o200k tokens, is 48.0k on Claude Code 2.1.310 (its own prompt and tools 15.6k, the bridged tools 30.2k) and 59.2k there with tool search off, 34-46k on the other runners that send the bridge up front, Hermes Agent 0.23.3 among them, at most 64.1k on Muse Code 1.4.25, and 11-16k where a harness defers every server's tools (Grok Build, Copilot on newer models, and Antigravity CLI 1.5.30 at 12.0k: its own prompt and tools 9.7k, the bridged tools named alone 0.3k; it is listed no `_meta`, since `antigravity/alwaysLoad` drops its largest tools unseen past an eager budget), and with a seat's browser (ADR-0181) at most 51k on the runners that send the bridge up front, 12.5k on Antigravity CLI and 63.3k on Claude Code with tool search off, Muse Code withholding it, which set the launch floor's fixed part at 65000 tokens, 66300 since a seat with a colleague is offered the meet tools (the amendment below); a launch's brief is counted beside it, an estimate of a token for every four bytes, since its length is the launch's alone. A continued session's next request exceeds its last request's input by p50 1,371, p99 15,899 and at most 107,203 tokens of Claude Code's own estimate (subagent cut points of real sessions), so the floor reads that estimate: with an 8,000-token brief, at a 200,000-token window it newly drops 1.9% of subagent and 2.9% of main-thread continuations, and 5 and 2 of them at 1,000,000
 - **Cost-when-tried:** the executor ran on the engine host as a text phase, its CLI's own shell and editor denied, and code work went through a `run_sandbox` tool that started a second coding agent in a box: two agents and two prompts for one task, a brief the first wrote for the second, the first's whole conversation serialized onto the run's row and re-entered with the second's findings spliced in as a tool reply, and three round caps between them (`max_tool_rounds`, `execute_max_tool_rounds_ceiling` and the box's `max_turns`)
 - **Tag-status:** unreleased
 
@@ -138,6 +136,9 @@ The engine's own OpenCode document sets no `compaction` key: an operator's own
 setting in the box is what that read finds, and the engine's document does not
 outrank a box's managed settings, so a key there would move nothing it could
 rely on.
+
+**Amended by ADR-2950.** A Claude Code run is pinned to no window: where it
+compacts is its harness's own word, as OpenCode's is.
 
 **A model's limit reads the same on this road**
 ([ADR-0064](0064-a-model-at-its-limit-parks-the-seats-it-holds-and-a-seat-says-one-steady-thing.md)).
@@ -342,6 +343,11 @@ its brief; a launch continuing a session whose context a capture measured is
 held to that context with its brief, as before.
 
 ## Amendment: a member is judged under the window Claude Code holds its model to
+
+**Amended by ADR-2950.** No Claude Code member is judged under a window any
+more, and neither is any other whose harness keeps its model's window: only a
+Codex member is, under the one its run is pinned to. The passages above that name
+a window Claude Code holds a model to read so too.
 
 The floor judged a continued Claude Code session under the window the engine pins
 a run of the picked member's model to, 1,000,000 tokens for claude-opus-4-6 and

@@ -240,12 +240,11 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	// After every gate that starts one; the launch found nothing where the run
 	// can start none, and the gate then says nothing.
 	b.WriteString(claudeHooksOffGate(paths))
-	// THE COMPACTION POINT AND A RESUME'S LOAD PINNED IN THE SETTINGS AS WELL,
-	// on a release whose settings take the pin ([claudeSettingsPinFloor]): the
-	// pinned copy of whichever file the gates above chose ([claudePinGate]), so
-	// a repository's own settings can neither move the point the wrapper pinned
-	// nor switch on again what the script unsets for a resume. After every gate
-	// that chooses cs.
+	// WHAT A RESUME LOADS PINNED IN THE SETTINGS AS WELL, on a release whose
+	// settings take the pin ([claudeSettingsPinFloor]): the pinned copy of
+	// whichever file the gates above chose ([claudePinGate]), so a repository's
+	// own settings cannot switch on again what the script unsets for a resume.
+	// After every gate that chooses cs.
 	b.WriteString(claudePinGate(paths, req.Steer.Set(), guarded))
 	b.WriteString(claudeNoProxyMerge(paths, directHosts(req)))
 	b.WriteString(claudeManagedNoProxy(paths, directHosts(req), claudeManagedSettings))
@@ -437,15 +436,14 @@ const claudeCarryFloor = "2.1.310"
 const claudeCarriedWriterFloor = "2.1.300"
 
 // claudeSettingsPinFloor is the oldest Claude Code release a run is started
-// with its compaction point and what a resume of its session loads pinned in
-// its settings as well as in its environment ([claudeSettingsPin],
-// [claudePinGate]): 2.1.310, the oldest release read whose settings schema
-// declares `env` ("Environment variables to set for Claude Code sessions",
-// 2.1.310 and 2.1.322 alike). A settings file a release cannot validate is
-// ignored whole in print mode, the retention with it ([claudeSettings]), so the
-// pinned copy is handed only where the key was read. It is also the oldest
-// release a box continues a session carried from another box on
-// ([claudeCarryFloor]), so every carried session's run has the pin.
+// with what a resume of its session loads pinned in its settings as well as in
+// its environment ([claudeSettingsPin], [claudePinGate]): 2.1.310, the oldest
+// release read whose settings schema declares `env` ("Environment variables to
+// set for Claude Code sessions", 2.1.310 and 2.1.322 alike). A settings file a
+// release cannot validate is ignored whole in print mode, the retention with it
+// ([claudeSettings]), so the pinned copy is handed only where the key was read.
+// It is also the oldest release a box continues a session carried from another
+// box on ([claudeCarryFloor]), so every carried session's run has the pin.
 const claudeSettingsPinFloor = "2.1.310"
 
 // claudePinGate is the part of a Claude Code run's script that hands its
@@ -927,7 +925,7 @@ func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sa
 	if err = box.WriteFile(ctx, paths.ClaudeNoProxy(), []byte(list)); err != nil {
 		return "", fmt.Errorf("executor: writing the Claude Code settings' NO_PROXY entries: %w", err)
 	}
-	pin := claudeSettingsPin(claudeCodeWindow(req.Model), req.WorkflowsOn())
+	pin := claudeSettingsPin(req.WorkflowsOn())
 	maps.Copy(pin, bypass)
 	if err = writeClaudeSettingsPair(ctx, box, paths.ClaudeSettings(), paths.ClaudeSettingsPinned(),
 		newClaudeSettings(bypass), newClaudeSettings(pin)); err != nil {
@@ -999,9 +997,9 @@ func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sa
 
 // writeClaudeSettingsPair writes one of a run's settings files twice: settings
 // to file, which a release before [claudeSettingsPinFloor] is handed, and
-// pinned, the same settings with the compaction point and a resume's load
-// pinned ([claudeSettingsPin]), to pinnedFile, which a release at or after it
-// is handed in file's place ([claudePinGate]).
+// pinned, the same settings with the run's pins as their `env`
+// ([claudeSettingsPin]), to pinnedFile, which a release at or after it is
+// handed in file's place ([claudePinGate]).
 func writeClaudeSettingsPair(ctx context.Context, box sandbox.Sandbox, file, pinnedFile string, settings, pinned any) error {
 	if err := writeClaudeSettings(ctx, box, file, settings); err != nil {
 		return err
@@ -1080,13 +1078,12 @@ func claudeCodeMCP(s sandbox.MCPServer) map[string]any {
 // done marker is the only completion signal.
 //
 // THE BRIEF ON STDIN, for the reasons [ClaudeCode.Script] gives. The variables
-// that switch hooks and the bridge off, start the hosted mode, or switch
-// compaction off or move its point are UNSET before the harness starts
-// ([claudeSwitchesOff], [claudeHostedOff], [claudeCompactionOff]), for
+// that switch hooks and the bridge off or start the hosted mode are UNSET before
+// the harness starts ([claudeSwitchesOff], [claudeHostedOff]), for
 // [ClaudeCode.Pins] to pin the session's layout over.
 func (ClaudeCode) Output(paths Paths) Output {
 	return Output{Stdout: paths.Stream(), Events: true, Result: paths.Result(), Marks: paths.ClaudeMarks(),
-		BriefOnStdin: true, Unset: slices.Concat(claudeSwitchesOff, claudeHostedOff, claudeCompactionOff)}
+		BriefOnStdin: true, Unset: slices.Concat(claudeSwitchesOff, claudeHostedOff)}
 }
 
 // claudeVertexRegions is the per-model Vertex region variables 2.1.330 reads
@@ -1122,17 +1119,9 @@ func (ClaudeCode) routing() []routeVar {
 			"CLAUDE_CODE_SKIP_VERTEX_AUTH"))
 }
 
-// Pins is the session's layout ([claudeSessionLayout]) under the window of the
-// model req's run works under, logging a model whose window this build does not know.
-func (ClaudeCode) Pins(ctx context.Context, req sandbox.RunRequest, paths Paths) []Pinned {
-	window := claudeCodeWindow(req.Model)
-	if !window.Known {
-		log.WarnContext(ctx, "executor_context_window_unknown", "model", req.Model,
-			"window_tokens", window.Tokens, "detail", "this build does not know the model's context "+
-				"window, so the run compacts at the fallback window; the harness lowers it to the "+
-				"model's own window where that is smaller")
-	}
-	return claudeSessionLayout(paths, window, req.WorkflowsOn())
+// Pins is the session's layout ([claudeSessionLayout]).
+func (ClaudeCode) Pins(_ context.Context, req sandbox.RunRequest, paths Paths) []Pinned {
+	return claudeSessionLayout(paths, req.WorkflowsOn())
 }
 
 // claudeProjectDir is the name every Claude Code run in a box files its
@@ -1156,19 +1145,14 @@ const claudeProjectDir = "crewlet"
 // home's own, [claudeStateLink]; the login stays at `.claude/.credentials.json`,
 // where a local box is seeded); CLAUDE_CODE_PROJECT_DIR_NAME, [claudeProjectDir],
 // so a transcript is `<config>/projects/crewlet/<session>.jsonl` whatever the
-// working directory (2.1.234+); the compaction window; no self-update (the
-// package doc's "A box's release is pinned"); [claudeWorkflowsOff] as
-// [sandbox.RunRequest.WorkflowsOn] says; and [claudeWaitCeiling]. The
-// transcript's trim is the script's ([claudeLocalGCFloor]).
-func claudeSessionLayout(paths Paths, window sandbox.ExecutorWindow, workflows bool) []Pinned {
+// working directory (2.1.234+); no self-update (the package doc's "A box's
+// release is pinned"); [claudeWorkflowsOff] as [sandbox.RunRequest.WorkflowsOn]
+// says; and [claudeWaitCeiling]. NO CONTEXT WINDOW, which is the harness's own to
+// know (ADR-2950). The transcript's trim is the script's ([claudeLocalGCFloor]).
+func claudeSessionLayout(paths Paths, workflows bool) []Pinned {
 	pins := []Pinned{
 		{Name: "CLAUDE_CONFIG_DIR", Value: paths.ClaudeConfigDir()},
 		{Name: "CLAUDE_CODE_PROJECT_DIR_NAME", Value: claudeProjectDir},
-		// The model's window ([claudeCodeWindow]), compacted at less the
-		// harness's headroom; a subagent's `autoCompactWindow` can only LOWER it
-		// (2.1.312+), so no request carries more. The switches that move it are
-		// unset ([claudeCompactionOff]) and pinned in the settings.
-		{Name: "CLAUDE_CODE_AUTO_COMPACT_WINDOW", Value: strconv.Itoa(window.Tokens)},
 		{Name: "DISABLE_AUTOUPDATER", Value: "1"},
 		{Name: claudeWaitCeiling, Value: "0"},
 	}
@@ -1220,25 +1204,19 @@ func newClaudeSettings(env map[string]string) claudeSettings {
 }
 
 // claudeSettingsPin is the `env` block of every pinned settings file
-// ([claudeSettingsPinFloor]): CLAUDE_CODE_AUTO_COMPACT_WINDOW at the window
-// [claudeSessionLayout] pins, the two compaction overrides and every resume
-// switch ([claudeResumeSwitches]) blank, DISABLE_AUTOUPDATER and
-// [claudeWorkflowsOff] as [claudeSessionLayout] pins it, and [claudeWaitCeiling] 0.
+// ([claudeSettingsPinFloor]): every resume switch ([claudeResumeSwitches]) blank,
+// DISABLE_AUTOUPDATER and [claudeWorkflowsOff] as [claudeSessionLayout] pins it,
+// and [claudeWaitCeiling] 0.
 //
 // THE WRAPPER'S AND SCRIPT'S PINS AGAIN: the harness assigns every settings
 // source's `env` after it starts, a later source winning (2.1.310, 2.1.322), so a
 // repository's `.claude/settings.json` would set them again; the run's
 // `--settings` comes after it. BLANK, NOT LEFT OUT: a missing key leaves the
 // repository's value, and a blank reads as unset. NOT pinned: a managed settings
-// file, and DISABLE_AUTO_COMPACT and DISABLE_COMPACT, left to the repository.
-func claudeSettingsPin(window sandbox.ExecutorWindow, workflows bool) map[string]string {
-	pin := map[string]string{
-		"CLAUDE_CODE_AUTO_COMPACT_WINDOW":     strconv.Itoa(window.Tokens),
-		"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":     "",
-		"CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE": "",
-		"DISABLE_AUTOUPDATER":                 "1",
-		claudeWaitCeiling:                     "0",
-	}
+// file, and whatever says where the harness compacts, which is the person's or
+// the repository's to set.
+func claudeSettingsPin(workflows bool) map[string]string {
+	pin := map[string]string{"DISABLE_AUTOUPDATER": "1", claudeWaitCeiling: "0"}
 	if !workflows {
 		pin[claudeWorkflowsOff] = "1"
 	}
@@ -1387,20 +1365,6 @@ var claudeSwitchesOff = []string{"CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"}
 // only a resume: a relaunch continues the session its job ran, and a job
 // started in the hosted mode would otherwise be continued outside it.
 var claudeHostedOff = []string{"CLAUDE_CODE_REMOTE"}
-
-// claudeCompactionOff is every variable that, set in a run's environment,
-// switches its harness's compaction off or moves the point it compacts at:
-//   - DISABLE_AUTO_COMPACT and DISABLE_COMPACT let the context grow past the
-//     model's window;
-//   - CLAUDE_AUTOCOMPACT_PCT_OVERRIDE and CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE move
-//     the point away from the window [claudeSessionLayout] pins less the headroom.
-//
-// Unset rather than refused, as [claudeSwitchesOff] is. A repository's settings
-// `env` can set them again, so the pin blanks the two that move the point
-// ([claudeSettingsPin]) and leaves the other two to its `autoCompactEnabled: false`.
-// CLAUDE_CODE_MAX_CONTEXT_TOKENS is not among them: it is a real window.
-var claudeCompactionOff = []string{"DISABLE_AUTO_COMPACT", "DISABLE_COMPACT", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE",
-	"CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE"}
 
 // claudeResumeSwitches is every variable that, set when a run resumes, changes
 // the session its harness hands its model; the script unsets them on every
@@ -1717,14 +1681,11 @@ type claudeModelUsage struct {
 	CacheReadInputTokens     int
 	CacheCreationInputTokens int
 	CostUSD                  float64
-	// ContextWindow is the window the process computed for the model, the
-	// one it compacts under (`contextWindow`, 2.1.310 and 2.1.322 alike): the
-	// model's own as the release's catalog, an alias's retarget, an account's
-	// default model and a switch that holds every model to 200,000 tokens
-	// made it in that box. 0 where it is absent or no number. What a
-	// continuation of the copy is judged under, where it is less than the
-	// engine's own reading of the model's window
-	// ([claudeEvents.reportedWindow], internal/sandbox's SendsWhole).
+	// ContextWindow is the window the process computed for the model
+	// (`contextWindow`): the model's own as the release's catalog, an alias's
+	// retarget, an account's default model and a switch that holds every model
+	// to 200,000 tokens made it in that box. 0 where it is absent or no number.
+	// What the run's record states ([claudeEvents.reportedWindow]).
 	ContextWindow int64
 }
 
@@ -1994,9 +1955,9 @@ func (ClaudeCode) threadTraits() sandbox.ThreadTraits {
 		Summaries: true}
 }
 
-// sessionTraits is how a relaunch judges a Claude Code session: by the run's
-// window (its profile's first_request), its calls keyed by their own ids, a
-// brief at [claudeChargeBytes].
+// sessionTraits is how a relaunch judges a Claude Code session: by the point
+// its box's harness states (its profile's first_request; claudepoint.go), its
+// calls keyed by their own ids, a brief at [claudeChargeBytes].
 func (ClaudeCode) sessionTraits() sandbox.SessionTraits {
 	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingByCallID, Charge: claudeChargeBytes}
 }

@@ -1,7 +1,7 @@
 # How a Crewlet release is built.
 #
-# A release is one command, `git tag v0.2.0 && git push origin v0.2.0`, and
-# release.yml does the rest. See RELEASING.md for the runbook.
+# A release is a tag on the commit release-commit.yml makes, and release.yml
+# does the rest once it is pushed. See RELEASING.md for the runbook.
 #
 # THE TAG IS THE VERSION. Nothing in the tree records it: the tag is stamped
 # into `internal/version.value` at link time, so there is no second place for
@@ -143,8 +143,8 @@ archives:
     # Both notices files, beside LICENSE and NOTICE: the Go modules and
     # toolchain the binary links at the archive root, and the dashboard's
     # bundled packages, fonts and icon paths under dashboard/. The second is
-    # the file the binary also serves; it is taken from the committed bundle,
-    # which CI keeps equal to what the dashboard source builds.
+    # the file the binary also serves, from the build the tag's commit carries,
+    # which release.yml holds to what the dashboard source builds.
     files:
       - LICENSE
       - NOTICE

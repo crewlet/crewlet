@@ -10,6 +10,8 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
 // The docs tools are offered with no app; a search answers sections by path, a
@@ -50,5 +52,24 @@ func TestCrewletsOwnDocumentationIsEverybodysToRead(t *testing.T) {
 	if err != nil || len(whole) > 15<<10 || !strings.Contains(whole, "Sections of this page") {
 		t.Errorf("the reference's top reads %d bytes (%v), want its top and its sections "+
 			"within what a docs answer holds", len(whole), err)
+	}
+}
+
+// THE GENERATED PAGES ARE SEARCHED WHOLE: a metric's name and an alarm's kind
+// each find a section of the page that explains it which that page, as committed,
+// holds only a marker for.
+//
+// Mutation: index the pages as committed, and both go red.
+func TestAMetricAndAnAlarmAreFoundInTheDocumentation(t *testing.T) {
+	t.Parallel()
+	search := mustTool(t, catalog.SearchEngineDocsTool)
+	for query, page := range map[string]string{
+		metrics.AlarmTransitionsDropped:         "docs/reference/metrics.md#counters",
+		string(statelog.KindMCPApprovalWaiting): "docs/reference/alarms.md#alarms-about-a-log-a-model-or-a-server",
+	} {
+		found, err := search.Docs(catalog.Args{"query": query})
+		if err != nil || !strings.Contains(found, ". "+page+"\n") {
+			t.Errorf("searching %q does not find %s (%v):\n%s", query, page, err, found)
+		}
 	}
 }

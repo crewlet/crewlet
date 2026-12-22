@@ -22,10 +22,11 @@ import (
 // The runtime (`runtime/<contract>/`) is what installs `window.crewlet` in a
 // page and speaks to its host over the message port; the kit (`kit/<version>/`)
 // is the design system's artifact build. Both are build output committed under
-// static/artifacts and embedded, so `go build` needs no Node, exactly as the
-// dashboard is. A contract or kit version this binary does not hold is a 404:
-// nothing is resolved to a nearby version, because a page pinned to one
-// contract must run the contract it was written against.
+// static/artifacts and embedded: a build writes only the newest of each, and a
+// published page is served the version it was made with. A contract or kit
+// version this binary does not hold is a 404: nothing is resolved to a nearby
+// version, because a page pinned to one contract must run the contract it was
+// written against.
 
 // RuntimeScript is the runtime's entry file within its contract's directory.
 const RuntimeScript = "runtime.js"

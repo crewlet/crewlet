@@ -48,7 +48,8 @@ func homeLeftNotes(p Paths, left []sandbox.HomeLeft) string {
 	return b.String()
 }
 
-// homeRestored runs a [homeKeeper]'s put-back for the clear, `chl` set, so a
+// homeRestored runs a [homeKeeper]'s put-back for the clear, or for a start
+// that failed ([Runner.putBackRun]), `chl` set, so a
 // record a run left lost is said and removed ([homeLost]): what of harness's
 // home it leaves, from the lines its put-back printed. One that fails for any
 // other reason fails the clear, as the home file would keep the killed run's
@@ -59,8 +60,9 @@ func homeRestored(ctx context.Context, box sandbox.Sandbox, harness, restore str
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
 	if err != nil {
-		return nil, fmt.Errorf("executor: putting back the box home's own files a killed %s run held: %w", harness, err)
+		return nil, fmt.Errorf("executor: putting back the box home's own files a %s run held: %w", harness, err)
 	}
+	logHoldSaid(ctx, "harness", harness, res.Stderr)
 	var left []sandbox.HomeLeft
 	for _, line := range strings.Split(res.Stdout, "\n") {
 		if k, ok := strings.CutPrefix(strings.TrimSpace(line), homeLeftMark); ok &&

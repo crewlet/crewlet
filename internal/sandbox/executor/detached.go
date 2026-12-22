@@ -377,8 +377,8 @@ type limitGate interface {
 	limitExit(code int) bool
 }
 
-// windowReporter is a decoder that reads off its run's stream the least context
-// window the run's harness reported holding a model to
+// windowReporter is a decoder that reads off its run's stream the context
+// window the run's harness reported holding its model to
 // ([sandbox.Result.ReportedWindow]): Claude Code's off its result lines
 // ([claudeEvents.reportedWindow]).
 type windowReporter interface {
@@ -703,7 +703,7 @@ func (r *Runner) launchClears(p Paths) []string {
 		p.Launch(), p.HarnessScript(), p.ClearScript(), p.SessionRecord(), p.SessionRecord() + ".next", p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
 		p.MCPConfig(), p.MCPConfigFresh(),
 		p.BrowserRelay(), p.BrowserRelayContinued(), p.BrowserRelayFresh(), p.BrowserRelayLog(),
-		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next", p.HeldRefresh(), p.HeldRefresh() + ".next", p.JobClaim(),
+		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next", p.HeldRefresh(), p.HeldRefresh() + ".next", p.JobClaim(), p.JobRefused(),
 		p.CountRecord(), p.CountRecord() + ".next", p.Over(),
 		// THE ERROR STREAM TOO, and the event stream below, so each job
 		// writes them as new files: a `>` into the last job's would cut it
@@ -927,19 +927,19 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if err != nil {
 		return sandbox.RunHandle{}, err
 	}
-	configPath, err := r.harness.WriteConfig(ctx, box, req, session, paths)
-	if err != nil {
-		return sandbox.RunHandle{}, err
-	}
 	// A START THAT FAILS FROM HERE ON PUTS BACK what WriteConfig held of the
-	// box home, as WriteConfig's own failure does: a run that never started
-	// has no script to, and a shared hold it kept would keep the person's own
-	// from going back for every other run holding the file.
+	// box home and wrote there, WriteConfig's own failure included: a run that
+	// never started has no script to, and a shared hold it kept would keep the
+	// person's own from going back for every other run holding the file.
 	defer func() {
 		if err != nil {
 			err = r.putBackUnstarted(context.WithoutCancel(ctx), box, paths, err)
 		}
 	}()
+	configPath, err := r.harness.WriteConfig(ctx, box, req, session, paths)
+	if err != nil {
+		return sandbox.RunHandle{}, err
+	}
 	// AND WHAT ITS SCRIPT WILL HOLD OF THE HOME JUDGED NOW, WriteConfig having
 	// written what names it, while a refusal still fails the launch.
 	if err = r.homeHoldable(ctx, box, req, paths); err != nil {
@@ -1017,37 +1017,115 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 		MemoryLaunch: memoryLaunch, SearchedNotWritten: notWritten, HomeLeft: homeLeft}, nil
 }
 
-// putBackUnstarted puts back what the harness's run held of the box home
-// ([homeKeeper]) where the run failed to start after [Harness.WriteConfig],
-// answering err with what would not go back joined to it. Only once its job
-// is known never to run: a box's start can fail after the job began (an exec
-// cut off once the job was backgrounded, an unrecorded group the box then
-// kills), and a put-back under a running harness would give the person's own
-// back for the harness to write over. So it takes the job's claim
-// ([Paths.JobClaim]) first: where the job took it, the job's own end puts the
-// home back, or, killed, the next clear does.
+// putBackUnstarted puts back what the harness's run held of the box home and
+// wrote there ([Runner.putBackRun]) where the run failed to start from
+// [Harness.WriteConfig] on, answering err with what would not go back joined
+// to it. Only once its job is known not to run: a box's start can fail after
+// the job began (an exec cut off once the job was backgrounded, an unrecorded
+// group the box then kills), and a put-back under a running harness would give
+// the person's own back for the harness to write over. So it takes the job's
+// claim ([Paths.JobClaim]) first; where the job took it, the job is ended first
+// ([Runner.endBegun]): its caller abandons the box, killing it with no trap
+// run and no clear to follow.
 func (r *Runner) putBackUnstarted(ctx context.Context, box sandbox.Sandbox, paths Paths, err error) error {
-	k, ok := r.harness.(homeKeeper)
-	if !ok {
+	if _, keeps := r.harness.(homeKeeper); !keeps {
 		return err
 	}
 	claim, claimErr := box.Exec(ctx, jobClaim(paths), sandbox.ExecOptions{})
-	if claimErr == nil && claim.ExitCode != 0 {
-		return errors.Join(err, errors.New("executor: the job had begun as its start failed, so its own end, "+
-			"or the box's next clear, puts the box home's own files back"))
-	}
 	if claimErr != nil {
 		return errors.Join(err, fmt.Errorf("executor: the box home's own files the run held were not put back, "+
 			"as whether its job began could not be read; the box's next clear puts them back: %w", claimErr))
 	}
-	res, putErr := sourced(ctx, box, paths, k.homeRestore(paths))
-	if putErr == nil && res.ExitCode != 0 {
-		putErr = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	if claim.ExitCode != 0 {
+		if endErr := r.endBegun(ctx, box, paths); endErr != nil {
+			return errors.Join(err, fmt.Errorf("executor: the job had begun as its start failed, and %w, so the "+
+				"box home's own files it held were not put back: the box's next clear puts them back, or, the box "+
+				"gone, the next hold of a shared file once the run's lapsed", endErr))
+		}
 	}
-	if putErr != nil {
-		return errors.Join(err, fmt.Errorf("executor: putting back the box home's own files the run held: %w", putErr))
+	return errors.Join(err, r.putBackRun(ctx, box, paths))
+}
+
+// putBackRun puts back the files of the box home the harness's run held
+// ([homeKeeper]), as the clear does for every harness
+// ([Runner.ClearArtifacts]). What a lost record leaves of the run's is logged:
+// the launch that failed has no transcript to say it.
+func (r *Runner) putBackRun(ctx context.Context, box sandbox.Sandbox, paths Paths) error {
+	k, ok := r.harness.(homeKeeper)
+	if !ok {
+		return nil
+	}
+	left, err := homeRestored(ctx, box, r.harness.Name(), k.homeRestore(paths))
+	for _, l := range left {
+		log.WarnContext(ctx, "executor_home_left", "harness", l.Harness, "what", l.What)
 	}
 	return err
+}
+
+// endBegunPoll is how often [Runner.endBegun] reads a begun job's end: each
+// read is one exec in the box (tens of milliseconds in a container, a hundred
+// or more in a pod), at most fifty over the [sandbox.JobKillWait] it waits.
+const endBegunPoll = 200 * time.Millisecond
+
+// endBegun ends a job that began though its start failed, which answered no
+// handle, through its end protocol ([Runner.AskEnd]). It refuses the job
+// ([Paths.JobRefused]) and only then reads the script it published: with none,
+// a script that begins later finds itself refused before its harness, so there
+// is nothing to wait for. One published is asked to end by the box's last job
+// ([sandbox.Sandbox.EndJob]), and is ended once its wrapper marks its end
+// ([Paths.Done]: a [harnessOver] may be followed by the script's next harness)
+// within [sandbox.JobKillWait], its harness's stop and the kernel's. One no
+// process of the job any more (its box killed it) is ended.
+func (r *Runner) endBegun(ctx context.Context, box sandbox.Sandbox, paths Paths) error {
+	var asked time.Time
+	tick := time.NewTicker(endBegunPoll)
+	defer tick.Stop()
+	for {
+		res, err := box.Exec(ctx, refuseJob(paths), sandbox.ExecOptions{})
+		if err == nil && res.ExitCode != 0 {
+			err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+		}
+		if err != nil {
+			return fmt.Errorf("it could not be refused, nor its end read: %w", err)
+		}
+		if strings.TrimSpace(res.Stdout) == "done" {
+			return nil
+		}
+		if asked.IsZero() {
+			if strings.TrimSpace(res.Stdout) == "" {
+				return nil
+			}
+			script, ok := parseJobScript(res.Stdout)
+			if !ok {
+				return fmt.Errorf("its script's record %q names no script to end", firstLine(res.Stdout, transcriptDetailLimit))
+			}
+			switch err := box.EndJob(ctx, "", script); {
+			case errors.Is(err, sandbox.ErrNotJobProcess):
+				return nil
+			case err != nil:
+				return fmt.Errorf("its script could not be asked to end: %w", err)
+			}
+			asked = time.Now()
+		}
+		if time.Since(asked) >= sandbox.JobKillWait {
+			return fmt.Errorf("it did not end within %s of being asked", sandbox.JobKillWait)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("its end was not waited for: %w", context.Cause(ctx))
+		case <-tick.C:
+		}
+	}
+}
+
+// refuseJob is the shell refusing the job ([Paths.JobRefused]), then printing
+// `done` where its wrapper marked its end ([isDone]), else the script it
+// published ([Paths.JobScript]), else what the marker holds, nothing for a job
+// that published neither.
+func refuseJob(paths Paths) string {
+	q := shellword.Quote
+	return ": > " + q(paths.JobRefused()) + " || exit 1; ebm=$(cat " + q(paths.Done()) + " 2> /dev/null); case $ebm in ''|" +
+		harnessOver + ") cat " + q(paths.JobScript()) + ` 2> /dev/null || printf %s "$ebm";; *) echo done;; esac`
 }
 
 // writeSearched writes each of searched into box, the i-th written at
@@ -1699,9 +1777,9 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// replaces the stream's result, as Claude Code's does.
 	if out.Events {
 		result.LastRequest = r.lastRequest(ctx, request)
-		// And the least window the run reported, here for the same reason: a
-		// continuation of the copy is judged under it where it is less than the
-		// engine's own reading of the model's window.
+		// And the window the run reported, here for the same reason: the
+		// collected record states it, and a continuation of the copy is judged
+		// under it where it is less than the window the engine pins.
 		result.ReportedWindow = window
 		result.Limits = limits
 		result.SubagentGap = subagents
@@ -2408,7 +2486,7 @@ type decodedStream struct {
 	last    streamLast
 	spent   *runSpend
 	request contextRead
-	// window is the least context window the run reported ([windowReporter]).
+	// window is the context window the run reported ([windowReporter]).
 	window int64
 	// limits is the run's last limit report line ([limitReporter]).
 	limits string

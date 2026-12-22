@@ -268,13 +268,14 @@ func TestTheRunsOpeningFrameIsTheUnheldBriefWhereItWasHanded(t *testing.T) {
 	}
 }
 
-// A HOOK'S UNHELD TELLING IS JUDGED ON ITS OWN BRIEF. It tells again every note
-// from the first read at a hook's step, so it is longer than the default: at
-// the compaction point's edge the default's brief for a new box sends the
-// session whole and its own does not. There a box whose release the resume was
-// not read in is handed the briefs told as a session that may be a summary, the
-// note among them, and its guard arms no skill where the launch says it handed
-// them; the default's guard still arms its own.
+// A HOOK'S UNHELD TELLING IS JUDGED ON ITS OWN BRIEF, by the runner under a
+// pinned window (in its box, by the launch: internal/sandbox). It tells again
+// every note from the first read at a hook's step, so it is longer than the
+// default: at the compaction point's edge the default's brief for a new box
+// sends the session whole and its own does not. There a box whose release the
+// resume was not read in is handed the briefs told as a session that may be a
+// summary, the note among them, and its guard arms no skill where the launch
+// says it handed them; the default's guard still arms its own.
 //
 // Mutation: judge the unheld telling by the default's verdict, or arm the guard
 // by the default's value where the launch handed the unheld one, and a case
@@ -287,11 +288,11 @@ func TestAHooksUnheldTellingIsJudgedOnItsOwnBrief(t *testing.T) {
 	// CONTINUED: the job's box said it took up the session its launch armed
 	// the skill for, so a guard that holds the session's skills arms it.
 	at := func(tokens int64, decides func(runner.AgentRunRequest) runner.SessionDecision) guarded {
-		return guarded{basis: keptClaude(countOf(tokens), false), decides: decides, continued: true,
+		return guarded{basis: keptCodex(countOf(tokens), false), decides: decides, continued: true,
 			state: execstate.State{ActiveTools: active, LoadedSkills: []string{"chat-conventions"}},
 			carry: func(r *runner.Resume) {
 				answered("use main")(r)
-				copyOf(sandbox.HarnessEndOwnRun, countOf(tokens))(r)
+				codexCopy(countOf(tokens))(r)
 				r.Steered = []steer.Read{long}
 			}}
 	}
@@ -299,15 +300,15 @@ func TestAHooksUnheldTellingIsJudgedOnItsOwnBrief(t *testing.T) {
 	if first.Session == nil || first.Session.Unheld == nil {
 		t.Fatalf("the continuation carries no unheld telling, so the case tests nothing: %+v", first.Session)
 	}
-	edge, hi := int64(1), int64(200_000)
+	edge, hi := int64(1), int64(pinned272k.Tokens)
 	for edge < hi {
-		if mid := (edge + hi + 1) / 2; standard200k.SendsWhole(countOf(mid), first.Session.Replaced) {
+		if mid := (edge + hi + 1) / 2; pinned272k.SendsWhole(countOf(mid), first.Session.Replaced) {
 			edge = mid
 		} else {
 			hi = mid - 1
 		}
 	}
-	if standard200k.SendsWhole(countOf(edge), first.Session.Unheld.Replaced) {
+	if pinned272k.SendsWhole(countOf(edge), first.Session.Unheld.Replaced) {
 		t.Fatalf("at %d tokens the unheld brief sends whole too, so the case tests nothing", edge)
 	}
 	unheld := func(runner.AgentRunRequest) runner.SessionDecision {

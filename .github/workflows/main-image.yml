@@ -27,7 +27,8 @@ name: main image
 # image of main and the releases rather than one image per push.
 #
 # ITS OWN WORKFLOW rather than a job in release.yml: docs-publish.yml reads
-# every completed push run of `release` as a new v* tag.
+# every push run of `release` that succeeds as a new v* tag, and a completed run of
+# this one, by its `name:`, as a new image the docs site's /engine/next/ may change with.
 
 on:
   push:
@@ -71,6 +72,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+
+      # THE DASHBOARD BUILD the engine embeds and the image's notices copy,
+      # made from this commit's source: a tag's commit carries its own. Node as
+      # ci.yml runs it (`&setup-node` there says why `latest`); npm ci from the
+      # lockfile, with no cache for this file's reason above.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: latest
+      - run: npm ci && npm run build
+        working-directory: dashboard
 
       # goreleaser floats within its major, as in release-check.yml.
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0

@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 )
 
@@ -31,14 +32,23 @@ import (
 // It is installed BELOW Options.WrapDriver ([openPool] does it first), so
 // storetest's commit faults wrap the real driver.Tx; the other way round their
 // BeginTx hands back a transaction this file never sees and they stop firing.
-type beginModeDriver struct{ inner driver.Driver }
+//
+// So conns counts a connection until the driver itself has closed it.
+type beginModeDriver struct {
+	inner driver.Driver
+	conns *openConns
+}
 
 func (d *beginModeDriver) Open(name string) (driver.Conn, error) {
-	conn, err := d.inner.Open(name)
-	if err != nil {
+	if err := d.conns.enter(name); err != nil {
 		return nil, err
 	}
-	return &beginModeConn{Conn: conn}, nil
+	conn, err := d.inner.Open(name)
+	if err != nil {
+		d.conns.leave()
+		return nil, err
+	}
+	return &beginModeConn{Conn: conn, left: sync.OnceFunc(d.conns.leave)}, nil
 }
 
 // beginModeConn exists for BeginTx alone. Everything else is FORWARDED
@@ -50,6 +60,9 @@ func (d *beginModeDriver) Open(name string) (driver.Conn, error) {
 // words, for the same reason.
 type beginModeConn struct {
 	driver.Conn
+
+	// left takes this connection off its handle's count ([openConns]), once.
+	left func()
 
 	// unfit is set when a statement that ENDS a transaction on this
 	// connection failed, which is the state database/sql cannot see: the
@@ -106,6 +119,12 @@ func (c *beginModeConn) queryOnlyFor(ctx context.Context, on bool) error {
 	}
 	c.queryOnly = on
 	return nil
+}
+
+// Close closes the driver's connection, then takes it off its handle's count.
+func (c *beginModeConn) Close() error {
+	defer c.left()
+	return c.Conn.Close()
 }
 
 // RetireSwitch hands out the function that says this connection's

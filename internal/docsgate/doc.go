@@ -27,13 +27,21 @@
 // dead on the renderer everybody reads this tree on, so the rule is written
 // out once (internal/enginedocs' Anchor) and pinned by a table of headings.
 //
+// # A generated part is not a reader's on GitHub
+//
+// Two reference pages commit their prose and a marker where a generated table
+// goes (internal/reference). TestEveryGeneratedPageIsPlacedOnce holds each
+// marker to one the docs site's build takes. The links the generated part renders
+// are checked as the page's own, but an anchor to one of its headings is
+// refused: the heading exists on the docs site and nowhere on github.com.
+//
 // # What it reads, and what it deliberately does not
 //
 // Every markdown page on disk in THIS tree, as [internal/sourcetree] defines
 // it — so never VCS metadata, a `node_modules` or a nested checkout under
 // `.claude/worktrees/`, whose copies of these pages are at another commit and
 // would report its dead links as this tree's — outside build output (`dist/`),
-// the committed dashboard bundle and the dashboard's own markdown RENDERING
+// the built dashboard and the dashboard's own markdown RENDERING
 // FIXTURES (dashboard/src/test/markdown), which are hostile input on purpose.
 // On disk rather than tracked, for sourcetree's reason: a page nobody has
 // added yet is still the page the commit that adds it publishes. A link
@@ -59,6 +67,14 @@
 // constant, the fleet store's being the ones OpenFleet names) and holds each
 // inventory to them both ways, because the atlas's buckets and the uploads
 // bucket each shipped missing from one of them with nothing to notice.
+//
+// # What publishes the pages is held to what it waits for
+//
+// docs-publish.yml asks the docs site to rebuild after other workflows, which
+// GitHub matches by name and reports nothing when none matches.
+// TestEveryWorkflowTheDocsWaitForExists holds each name to one file's `name:`, and
+// TestADocsRunThatDoesNothingCancelsNothing holds the two places that say which of
+// their runs count to one condition.
 //
 // # The instructions every agent loads stay small
 //

@@ -38,7 +38,7 @@ func copilotCheckouts() checkoutSpec {
 // `<repository>:<skill>` within the 64 characters past which 1.0.129 drops a
 // skill without a word (measured, row k2).
 func (Copilot) checkoutHome(paths Paths) checkoutHome {
-	return checkoutHome{state: paths.CopilotRepo(), helper: paths.CopilotNoteHelper(),
+	return checkoutHome{box: paths.Box, state: paths.CopilotRepo(), helper: paths.CopilotNoteHelper(),
 		launch: paths.CopilotCheckoutLaunch(), agents: []string{paths.CopilotInstructions()},
 		held: paths.CopilotHeldInstructions(), sections: paths.CopilotRepoInstructions(),
 		skills: paths.CopilotSkills(), copied: paths.CopilotRepoSkills(), own: paths.CopilotRunInstructions()}

@@ -65,7 +65,7 @@ const museBudget = "muse"
 // would have loaded in its absence ([Paths.MuseForeignRules]); and
 // ~/.agents/skills, each copied as `<repository>:<skill>`.
 func (Muse) checkoutHome(paths Paths) checkoutHome {
-	return checkoutHome{state: paths.MuseCheckouts(), helper: paths.MuseNoteHelper(), launch: paths.MuseCheckoutLaunch(),
+	return checkoutHome{box: paths.Box, state: paths.MuseCheckouts(), helper: paths.MuseNoteHelper(), launch: paths.MuseCheckoutLaunch(),
 		agents: []string{paths.MuseConfig() + "/AGENTS.md", paths.MuseConfig() + "/CLAUDE.md"},
 		held:   paths.MuseHomeRules(), sections: paths.MuseCheckoutSections(), skills: paths.MuseSkills(),
 		copied: paths.MuseCheckoutCopied(), fallback: paths.MuseForeignRules(),

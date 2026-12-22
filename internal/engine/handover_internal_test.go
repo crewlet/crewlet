@@ -8,37 +8,32 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/runner"
-	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/executorkeep"
-	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
 
-// A HAND-OVER IS HELD TO HALF THE ROOM BELOW THE CHAIN'S LEAST WINDOW: half of
-// what its compaction point leaves beside the executor floor, at four bytes a
-// token; the fallback window where no member states one; nothing where the
-// floor leaves no room; and never past what a summary is kept at.
+// A HAND-OVER IS HELD TO HALF THE ROOM BESIDE THE EXECUTOR FLOOR, one bound on
+// every harness and model: half of what the hand-over's window leaves beside
+// the floor, at four bytes a token; nothing where the floor leaves no room; and
+// never past what a summary is kept at, whatever the floor.
 //
-// Mutation: hand the whole room, read an unknown window as none, or let the
-// bound pass the kept one, and a case goes red.
-func TestAHandOverIsHeldToHalfTheRoomBelowTheWindow(t *testing.T) {
+// Mutation: hand the whole room, hand a floor past it a negative bound, or
+// raise the window until its half passes the kept bound, and a case goes red.
+func TestAHandOverIsHeldToHalfTheRoomBesideTheFloor(t *testing.T) {
 	t.Parallel()
-	for name, c := range map[string]struct {
-		window sandbox.ExecutorWindow
-		floor  int
-		want   int
-	}{
-		"a stated window": {window: sandbox.ExecutorWindow{Standard: 200_000, Reserve: 20_000, Buffer: 13_000,
-			Known: true}, floor: 25_000, want: (200_000 - 20_000 - 13_000 - 25_000) / 2 * 4},
-		"no member states one":  {floor: 25_000, want: (handOverFallbackWindow - 25_000) / 2 * 4},
-		"a floor past the room": {window: sandbox.ExecutorWindow{Standard: 20_000, Known: true}, floor: 25_000},
-		"a window past the kept bound": {window: sandbox.ExecutorWindow{Standard: 10_000_000, Known: true},
-			floor: 25_000, want: executorkeep.SummaryMaxBytes},
+	for name, c := range map[string]struct{ floor, want int }{
+		"the default floor":     {floor: 25_000, want: 350_000},
+		"a floor at the window": {floor: handOverWindow},
+		"a floor past it":       {floor: handOverWindow + 25_000},
 	} {
-		if got := handOverBytes(c.window, c.floor); got != c.want {
+		if got := handOverBytes(c.floor); got != c.want {
 			t.Errorf("%s: the hand-over holds %d bytes, want %d", name, got, c.want)
 		}
+	}
+	if most := handOverBytes(0); most > executorkeep.SummaryMaxBytes {
+		t.Errorf("a hand-over beside no floor holds %d bytes, more than the %d a summary is kept at", most,
+			executorkeep.SummaryMaxBytes)
 	}
 }
 
@@ -74,8 +69,7 @@ func (s *summaries) readSummary(_ context.Context, turn string, _ executorkeep.S
 // case goes red.
 func TestARunIsHandedTheLostSessionsSummaryByItsEnd(t *testing.T) {
 	t.Parallel()
-	window := sandbox.ExecutorWindow{Standard: 1_000, Known: true}
-	const floor = 200 // (1,000 - 200) / 2 tokens: 1,600 bytes
+	const floor = handOverWindow - 800 // 800 / 2 tokens: 1,600 bytes
 	at := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
 	summary := func(launch, capture int64, cut bool) *executorkeep.Summary {
 		return &executorkeep.Summary{At: at, Bytes: 9_000, Cut: cut,
@@ -123,7 +117,7 @@ func TestARunIsHandedTheLostSessionsSummaryByItsEnd(t *testing.T) {
 		"none kept":  {verdict: lost(executorkeep.LossBoxLost, "t-lost")},
 		"no verdict": {own: summary(1, 3, false)},
 	} {
-		basis := runner.SessionBasis{NotContinued: c.verdict, Window: window}
+		basis := runner.SessionBasis{NotContinued: c.verdict}
 		src := c.src
 		got, err := handedSummary(t.Context(), &src, basis, c.own, "t-run", floor)
 		if got.SummaryUnread != c.unread || (err != nil) != c.unread {
@@ -160,9 +154,8 @@ func TestARunIsHandedTheLostSessionsSummaryByItsEnd(t *testing.T) {
 // copy is still offered, and a case goes red.
 func TestAFloorDropTellsTheFreshBriefAgain(t *testing.T) {
 	t.Parallel()
-	seat := &org.Role{Name: "Engineer", DeclaredHandle: "swe"}
-	l := &agentLauncher{engine: &Engine{}, seat: seat, turn: &turnctx.Turn{RunID: "run-1", Seat: seat}}
-	member := harnessProvider(t, chainMember{key: "head", agent: executor.ClaudeCodeName, model: "claude-haiku-4-5"})
+	_, l, _ := floorRig(t, 300_000, 0, nil)
+	member := harnessProvider(t, chainMember{key: "head", agent: executor.ClaudeCodeName, model: "claude-golden"})
 	tell := func(v *executorkeep.NotContinued) sandbox.FreshBrief {
 		return sandbox.FreshBrief{Text: "told under " + string(v.Loss), Handover: sandbox.HandoverHanded}
 	}

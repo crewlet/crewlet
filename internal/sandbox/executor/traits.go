@@ -2,7 +2,6 @@ package executor
 
 import (
 	"context"
-	"slices"
 
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -64,64 +63,20 @@ func (r *Runner) ExportsTelemetry() bool {
 	return ok && h.exportsTelemetry()
 }
 
-// SignIn is how a member signs its harness in, as far as the route it reaches
-// its model by differs: harness-neutral, so the executor reads no config. The
-// zero value is a mode this build does not know, judged as the least window.
-type SignIn string
-
-const (
-	// SignInFirstParty means the entry hands the harness first-party credentials
-	// alone (a login, a key, or the host's own environment).
-	SignInFirstParty SignIn = "first-party"
-	// SignInOwnEnv means the entry signs the harness in by its own env.
-	SignInOwnEnv SignIn = "own-env"
-)
-
-// SignIns is every [SignIn] this build knows.
-var SignIns = []SignIn{SignInFirstParty, SignInOwnEnv}
-
-// Valid reports whether this build knows s.
-func (s SignIn) Valid() bool { return slices.Contains(SignIns, s) }
-
-// WindowAsk is what a launch knows of the member a window is asked for
-// ([Window]).
-type WindowAsk struct {
-	// Model is the model argument the member hands its harness.
-	Model string
-	// SignIn is how the member signs its harness in.
-	SignIn SignIn
-	// Env is the member's own env, read only where Exact is set.
-	Env map[string]string
-	// Exact reads the member's platform off its env, as the launch floor
-	// does; unset, a mode signing in by env is held to the least window, as a
-	// relaunch's telling is.
-	Exact bool
-}
-
-// windowHarness is a harness that compacts by its run's window
-// ([harnessprofile.FirstRequestWindow]).
+// windowHarness is a harness whose run the engine tells where to compact
+// ([harnessprofile.FirstRequestWindow]): Codex.
 type windowHarness interface {
-	Window(ask WindowAsk) sandbox.ExecutorWindow
-	PinnedWindow(model string) int
+	Window(model string) sandbox.ExecutorWindow
 }
 
-// Window is the window a run of ask's member on harness is pinned to and held
-// to, and false for a harness that compacts by no window or one this build
-// does not drive.
-func Window(harness string, ask WindowAsk) (sandbox.ExecutorWindow, bool) {
+// Window is the window a run on harness is pinned to for model, the model
+// argument its member hands it, and false for a harness that keeps its own or
+// one this build does not drive.
+func Window(harness, model string) (sandbox.ExecutorWindow, bool) {
 	if h, ok := harnessNamed(harness).(windowHarness); ok {
-		return h.Window(ask), true
+		return h.Window(model), true
 	}
 	return sandbox.ExecutorWindow{}, false
-}
-
-// PinnedWindow is the window the runner's harness pins a run on model to, 0
-// for a harness that pins none.
-func (r *Runner) PinnedWindow(model string) int {
-	if h, ok := r.harness.(windowHarness); ok {
-		return h.PinnedWindow(model)
-	}
-	return 0
 }
 
 // sessionJudge is a harness whose continued sessions a relaunch judges. Its

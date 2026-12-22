@@ -1,8 +1,10 @@
 # Releasing
 
-Maintainer runbook for publishing Crewlet. A release is one command, pushing a
-`v*` tag; [`.github/workflows/release.yml`](.github/workflows/release.yml) does
-the rest, driving [goreleaser](https://goreleaser.com) from
+Maintainer runbook for publishing Crewlet. A release is a pull request that
+[`.github/workflows/release-commit.yml`](.github/workflows/release-commit.yml)
+prepares and a `v*` tag on its first commit;
+[`.github/workflows/release.yml`](.github/workflows/release.yml) does the rest
+once the tag is pushed, driving [goreleaser](https://goreleaser.com) from
 [`.goreleaser.yaml`](.goreleaser.yaml). The image of `main`, rebuilt on every
 push to `main` by
 [`.github/workflows/main-image.yml`](.github/workflows/main-image.yml), is not
@@ -17,8 +19,11 @@ so it lives beside [CONTRIBUTING.md](CONTRIBUTING.md) rather than in `docs/`.
 
 ```mermaid
 flowchart TD
-    T["<b>git push origin v0.2.0</b>"] --> H
-    H["<b>hold the tag</b><br/>on main, its issue report catalogue frozen"] --> G
+    C["<b>release-commit.yml</b><br/>B: the dashboard build on a main commit<br/>R: B's build removed again"] --> M
+    M["<b>merge the release pull request</b><br/>as a merge commit"] --> T
+    T["<b>git push origin v0.2.0</b><br/>the tag on B"] --> D
+    D["<b>hold the tag to its dashboard build</b><br/>B and R as release-commit.yml makes them<br/>on main, the build what B's parent builds"] --> H
+    H["<b>hold the tag to its issue report catalogue</b><br/>frozen in the tree"] --> G
     G["<b>goreleaser release</b><br/>4 targets, CGO_ENABLED=0, the tag stamped in<br/>archives, checksums, keyless cosign signature<br/>the GitHub Release, as a draft"] --> V
     V["<b>run the binary</b><br/>it must report the tag"] --> I
     I["<b>image</b><br/>the Dockerfile over goreleaser's dist/<br/>linux/amd64 + linux/arm64, pushed by digest, no tag"] --> Q
@@ -28,7 +33,7 @@ flowchart TD
     R["<b>publish the Release</b><br/>the draft goes public"]
 ```
 
-Pushing the tag is the whole release. The **GitHub Release is created
+Pushing the tag publishes the release. The **GitHub Release is created
 automatically**; never open the *Draft a new release* form. goreleaser titles
 it from the version, has GitHub generate the body from the pull requests merged
 since the previous tag, and attaches every archive, the checksum file and its
@@ -45,7 +50,8 @@ the same string. A binary built any other way (`go install`, a local
 
 A well-formed but wrong number (one that skips a version, say) is caught by
 nothing but you: read the tag before pushing it, and if it is wrong, delete it
-and re-tag ([If a release goes wrong](#if-a-release-goes-wrong)).
+and re-tag, which takes an admin ([If a release goes
+wrong](#if-a-release-goes-wrong)).
 
 ---
 
@@ -173,16 +179,49 @@ provenance the OIDC identity carries and produces binaries nobody checksummed.
    a tag whose export differs from it. Nothing changed since an earlier tag at the
    same schema leaves the file as it is.
 
-6. **Merge to `main`, then tag it.** The build job refuses a tag on a
-   commit `main` has not merged, so a tag pushed from a branch publishes
-   nothing:
+6. **Merge to `main`, then cut the release commit.** A tag's commit carries
+   the dashboard build that `go install …@v0.2.0` embeds, in a commit of its
+   own, since `main` commits none. Run **Actions → release-commit** on
+   `main` with the version. It releases the `main` commit it runs at, builds
+   the dashboard and pushes the branch `release/v0.2.0` with two commits on
+   that commit: B adds the build and names the Node that made it, R removes it
+   again (`scripts/release-commit.sh` says why both).
+
+   To cut the same version again, delete the branch an earlier cut left first
+   (`git push --delete origin release/v0.2.0`): the run overwrites none.
+
+7. **Open the branch's pull request and merge it as a merge commit.** Open it
+   yourself, with the `gh pr create` line the run's summary prints: a push by
+   the workflow's own token starts no run, and your pull request runs
+   `ci.yml`. It carries the `release` label, which keeps it out of the release
+   notes (`.github/release.yml`). Its diff is empty; its commits are B and R.
+   A merge commit keeps B in `main`'s history and `main`'s tree as it was; a
+   squash or a rebase would not.
+
+8. **Tag B and push the tag.** B is reached from the pull request's merge
+   commit, whose second parent is R, so it is there whether or not the merge
+   deleted the branch:
 
    ```bash
-   git tag v0.2.0
+   git fetch origin main
+   git tag v0.2.0 '<merge commit>^2^'
    git push origin v0.2.0
    ```
 
-7. **Watch the run.** When green, the Release is public with the archives,
+   A tag ruleset on `v*` lets only an organization or repository admin create,
+   move or delete a release tag.
+
+   Delete `release/v0.2.0` if the merge did not.
+
+   The run refuses a tag on any other commit
+   (`scripts/check-release-tag.sh`): one `main` has not merged, one built on a
+   commit `main` never stood at (inside a pull request), and one whose R is
+   missing or does not restore its parent's tree. It then rebuilds B's parent
+   on the Node B names and refuses a build that differs by a byte
+   (`scripts/check-release-build.sh`). So a tag on a plain `main` commit
+   publishes nothing.
+
+9. **Watch the run.** When green, the Release is public with the archives,
    checksums and signature, `ghcr.io/crewlet/crewlet:v0.2.0` is pullable, and
    both carry build provenance the run has already verified; nothing is
    published by hand.
@@ -218,8 +257,13 @@ leg fails inside `apt-get` with an exit code and no explanation.
 CI runs the snapshot, `release-check.yml`, on demand (**Actions → release check → Run workflow**) and
 on any pull request touching `.goreleaser.yaml`, `Dockerfile`, `.dockerignore`,
 `go.mod`, `internal/version/**`, `scripts/notices/**`, `scripts/notehelper/**`,
-the git pin or its recipe (`scripts/git-pin.env`, `scripts/git.sh`) or the
-workflow, so the build never first runs on the tag that publishes. Beyond
+the git pin or its recipe (`scripts/git-pin.env`, `scripts/git.sh`), the scripts
+that make and check a release's commit (`scripts/release-commit.sh`,
+`scripts/check-release-tag.sh`, `scripts/check-release-build.sh`) or the
+workflow, so the build never first runs on the tag that publishes. A second job
+rehearses the release commit: it cuts one on the commit it runs at, lands and
+tags it in its own checkout, and holds the tag to it and to a rebuild, as
+`release.yml` does. Beyond
 `make snapshot`, it runs the built binary, which must report the snapshot's
 version, finds the note helpers' source digest in every engine and helper it
 built, and holds both platforms' images to [the image scan](#the-image-scan).
@@ -250,6 +294,11 @@ It is ONE tag, and it moves:
   `latest`, never a release's tag.
 - **A newer push cancels the run before it.** All runs share one concurrency
   group with `cancel-in-progress`, so only the newest of close pushes is built.
+- **The docs site follows it.** `docs-publish.yml` runs after each image and asks
+  the site to rebuild when `/engine/next/` would change, so a docs change is live
+  after its image, not after its merge. While the image is red (a scan finding,
+  say), docs changes wait, and running `docs-publish.yml` by hand republishes the
+  old image.
 - **A commit that starts no run is never built.** Dependabot's bumps merge with
   `GITHUB_TOKEN`, and GitHub starts no workflow for a push that token made, so
   `main` keeps the last pushed commit's image until the next push.
@@ -345,9 +394,11 @@ when it runs:
   release` refuses an invalid config before it builds.
 - **The build job holds a tag to its frozen issue report catalogue**: it
   refuses a tag whose export differs from `schema/issue-report-history/<schema>.json`.
-- **A tag is semver and on `main`**: goreleaser refuses a tag that is not
-  semver, and the build job a tag on a commit `main` has not merged, before
-  anything is built.
+- **A tag is semver and names a release commit on `main`**: goreleaser refuses
+  a tag that is not semver, and the first job a tag on any commit but one
+  release-commit.yml makes, or whose dashboard build its source does not
+  reproduce, before anything is built. `scripts/release-commit_test.sh` holds
+  the scripts that make the commit and check it.
 - **The release verifies the provenance it wrote**, with the
   `gh attestation verify` commands [Verifying a download](#verifying-a-download)
   gives: the build job for every archive, the publish job for the image.
@@ -457,11 +508,6 @@ doing the thing, or does more), so read the file when you touch it:
   (`actions/delete-package-versions` with `delete-only-untagged-versions`)
   removes them from under `main` and every release, and the next pull
   fails with *manifest unknown*. Its `older-than` keeps an image mid-push. The run stays green.
-- **`docs-publish.yml` watches the release workflow by its exact `name:`.**
-  GitHub reports nothing when that string matches no workflow, so a rename on
-  either side stops the trigger: the site has no
-  schedule, so a release is not published until something else
-  rebuilds it.
 - **Every dependency surface has a `.github/dependabot.yml` entry.** An
   unlisted manifest produces no pull requests, like one with
   nothing to update. Ecosystem names must match whole: as a
@@ -539,7 +585,7 @@ doing the thing, or does more), so read the file when you touch it:
 
 | | Contents |
 |---|---|
-| **archives** (`crewlet_X.Y.Z_<os>_<arch>.tar.gz`) | one `crewlet` binary, `LICENSE`, `NOTICE`, `README.md`, `THIRD_PARTY_NOTICES.txt` (the license and notice files of the Go toolchain and every Go module the binary and the note helper link, written by `scripts/notices` in goreleaser's before hook) and `dashboard/THIRD_PARTY_NOTICES.txt` (the embedded dashboard's bundled packages, fonts and icon paths, from the committed bundle), and the note helper a box runs, `notehelper-linux-amd64` and `notehelper-linux-arm64` (`scripts/notehelper` in the before hook), in every archive whatever its platform, since a container's or a pod's box is Linux and its arch is its own, and in a darwin archive `notehelper-darwin-<arch>` of its own arch too, since a `direct` box is the engine's host (about 12 MB, 6.4 to 6.9 MB compressed; a linux archive's own build is one of the two). Four of them: linux and darwin × amd64 and arm64. **No Windows**, and **no musl**; see below |
+| **archives** (`crewlet_X.Y.Z_<os>_<arch>.tar.gz`) | one `crewlet` binary, `LICENSE`, `NOTICE`, `README.md`, `THIRD_PARTY_NOTICES.txt` (the license and notice files of the Go toolchain and every Go module the binary and the note helper link, written by `scripts/notices` in goreleaser's before hook) and `dashboard/THIRD_PARTY_NOTICES.txt` (the embedded dashboard's bundled packages, fonts and icon paths, from the tag's own build), and the note helper a box runs, `notehelper-linux-amd64` and `notehelper-linux-arm64` (`scripts/notehelper` in the before hook), in every archive whatever its platform, since a container's or a pod's box is Linux and its arch is its own, and in a darwin archive `notehelper-darwin-<arch>` of its own arch too, since a `direct` box is the engine's host (about 12 MB, 6.4 to 6.9 MB compressed; a linux archive's own build is one of the two). Four of them: linux and darwin × amd64 and arm64. **No Windows**, and **no musl**; see below |
 | **`checksums.txt`** | SHA-256 over every archive |
 | **`checksums.txt.sigstore.json`** | the keyless cosign signature, its certificate and its Rekor entry, as one Sigstore bundle |
 | **build provenance** | a [SLSA](https://slsa.dev/) build provenance attestation for every archive and for the image's digest, signed with the release workflow's keyless identity and stored with the repository's attestations (the image's also in GHCR beside it). It names the workflow, the commit and the run that built each artifact |
@@ -657,7 +703,7 @@ GitHub](https://docs.github.com/en/repositories/releasing-projects-on-github/aut
 
 **They are the whole record of a release** (there is no `CHANGELOG.md`), so pull request titles carry the weight: a title is what a reader deciding whether to upgrade sees, and it is fixed once merged. `CONTRIBUTING.md` asks for titles written as release notes for that reason.
 
-[`.github/release.yml`](.github/release.yml) groups the list into two categories: everything substantive first, then Dependabot's bumps (matched on the `dependencies` label it applies) at the bottom. The last category carries the catch-all `*`, so an unlabelled pull request still appears.
+[`.github/release.yml`](.github/release.yml) groups the list into two categories: everything substantive first, then Dependabot's bumps (matched on the `dependencies` label it applies) at the bottom. The last category carries the catch-all `*`, so an unlabelled pull request still appears. Only a release's own pull request, labelled `release`, is left out (step 7).
 
 **A release that changes what the fleet keyring signs needs a paragraph**, the one operator consequence a title cannot reliably carry. The keyring signs every state-log record, the two per-run sandbox tokens and every session cookie, and the rotation runbook's last step, dropping the old key, now also ends every session still signed under it. An operator reading only titles would do that step at the old cadence and sign the whole company out.
 
@@ -667,15 +713,15 @@ For other prose titles cannot carry (a migration note, a breaking change), put i
 
 ## If a release goes wrong
 
-**Before the Release was published** (any failure up to the publish job's last step): nothing is public but, at most, an image no tag names. Delete the draft Release on GitHub and the tag (`git push --delete origin v0.2.0 && git tag -d v0.2.0`), fix the problem, merge, re-tag. The untagged image is deleted by `main`'s next cleanup. Before deleting anything, a publish job that failed on something transient (a registry or attestation blip) can instead be re-run within the hour; after that the cleanup may have deleted the untagged image, and its steps fail with *manifest unknown*.
+**Before the Release was published** (any failure up to the publish job's last step): nothing is public but, at most, an image no tag names. Delete the draft Release on GitHub and the tag (`git push --delete origin v0.2.0 && git tag -d v0.2.0`; only an admin can, by the tag ruleset), fix the problem, merge, re-tag. The untagged image is deleted by `main`'s next cleanup. Before deleting anything, a publish job that failed on something transient (a registry or attestation blip) can instead be re-run within the hour; after that the cleanup may have deleted the untagged image, and its steps fail with *manifest unknown*.
 
 **After the Release was published**: the artifacts and image tag are public, so treat the version as spent and fix forward with a new patch release. Deleting a Release and re-pushing the tag is the wrong instinct: anyone who pulled the image by digest or scripted the download URL is left with something that no longer matches what the tag means.
 
 If the bad release is actively harmful (broken binary, wrong contents, a leaked credential), mark the Release as a pre-release so it stops being "Latest", cut the fix immediately, and say so in the fixing release's notes. Container tags are mutable and binaries are not, so re-point `latest` by releasing the fix, not by retagging the image by hand.
 
-Failures that name their cause:
+Failures that name their cause (deleting a tag and re-tagging take an admin, as step 8 says):
 
-- **The tag was refused**, as not semver or not on `main`: nothing was built. Delete the tag and push a semver tag on a commit `main` has merged.
+- **The tag was refused**, as not semver, not on `main`, or not a release commit: nothing was built. Delete the tag, cut the release commit again (steps 6 to 8) and tag its B.
 - **The binary reports another version**: the stamp did not land. Fix `.goreleaser.yaml`'s `-X` flag or `internal/version`, then re-tag.
 - **The scan failed**: fix the finding (a toolchain or module to bump, or a rebuild that takes a Debian fix), then re-tag.
 - **The image push was rejected**: the build job's token could not write packages. Check **Settings → Actions → General** (workflow permissions) and that the package at `ghcr.io/crewlet/crewlet`, if it exists, lists this repository under its *Manage Actions access*.

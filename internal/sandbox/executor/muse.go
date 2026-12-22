@@ -888,7 +888,7 @@ func museMarkPluginOff(ctx context.Context, box sandbox.Sandbox, paths Paths, of
 // plugin's approval go with it, and a later run's install and approval of the
 // plugin take as well (measured on 1.4.25).
 func musePutBack(paths Paths) string {
-	return putBackHome(paths.MuseSettings(), paths.MuseHeldSettings(), sandbox.HomeLeftSettings)
+	return putBackHome(paths.MuseSettings(), paths.MuseHeldSettings(), paths.Box, sandbox.HomeLeftSettings)
 }
 
 // museMCPServer is one server as Muse's settings read it (1.4.25): an HTTP

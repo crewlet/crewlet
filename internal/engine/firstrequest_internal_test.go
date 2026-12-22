@@ -2,10 +2,8 @@ package engine
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/execstate"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
@@ -13,10 +11,8 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -24,33 +20,34 @@ import (
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// THE PROBE JUDGES UNDER THE CHAIN'S SMALLEST STANDARD WINDOW: the launch picks its
-// member only as it launches, so a continuation's telling is judged under the
-// least window Claude Code holds any Claude Code member's model to, on the route
-// each reaches it by: a login, a key and the host's own environment Anthropic's
-// own API, an entry signed in by its env a route this build reads as the least.
-// Known only where every member's model is; an OpenCode member is no part of it.
+// THE PROBE JUDGES UNDER THE LEAST WINDOW THE CHAIN IS PINNED TO: the launch picks
+// its member only as it launches, so a continuation's telling is judged under the
+// least window the engine pins any of the chain's members to, Known only where
+// every one's model is. A harness that keeps its model's own window is no part of
+// it, and a chain of no other has none.
 //
-// Mutation: take the first member's window, or read an inherit-env entry as a
-// route of its own, and a case goes red.
-func TestTheProbeJudgesUnderTheChainsSmallestStandardWindow(t *testing.T) {
+// Mutation: take the first member's window, or count a harness that keeps its
+// own in, and a case goes red.
+func TestTheProbeJudgesUnderTheLeastWindowTheChainIsPinnedTo(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		members []chainMember
 		want    sandbox.ExecutorWindow
 	}{
-		"a first-party sonnet, then claude-sonnet-4-6": {members: []chainMember{
-			{key: "a", agent: "claude-code", model: "sonnet"},
-			{key: "b", agent: "claude-code", model: "claude-sonnet-4-6"}},
-			want: sandbox.ExecutorWindow{Tokens: 1_000_000, Standard: 200_000, Known: true}},
-		"an OpenCode member beside a first-party opus": {members: []chainMember{
+		"gpt-6.2-sol, then gpt-6-sol": {members: []chainMember{
+			{key: "a", agent: "codex", model: "gpt-6.2-sol"},
+			{key: "b", agent: "codex", model: "gpt-6-sol"}},
+			want: sandbox.ExecutorWindow{Tokens: 272_000, Known: true}},
+		"harnesses that keep their own, then gpt-6.2-sol": {members: []chainMember{
+			{key: "cc", agent: "claude-code", model: "claude-haiku-4-5"},
 			{key: "oc", agent: "opencode", model: "anthropic/claude-sonnet-5"},
-			{key: "a", agent: "claude-code", model: "opus"}},
-			want: sandbox.ExecutorWindow{Tokens: 1_000_000, Standard: 1_000_000, Known: true}},
+			{key: "a", agent: "codex", model: "gpt-6.2-sol"}},
+			want: sandbox.ExecutorWindow{Tokens: 500_000, Known: true}},
 		"a model this build does not know": {members: []chainMember{
-			{key: "a", agent: "claude-code", model: "opus"},
-			{key: "b", agent: "claude-code", model: "claude-golden"}},
-			want: sandbox.ExecutorWindow{Tokens: 1_000_000, Standard: 1_000_000}},
+			{key: "a", agent: "codex", model: "gpt-6.2-sol"},
+			{key: "b", agent: "codex", model: "gpt-golden"}},
+			want: sandbox.ExecutorWindow{Tokens: 500_000}},
+		"none pinned": {members: []chainMember{{key: "a", agent: "claude-code", model: "opus"}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -74,21 +71,22 @@ func TestTheProbeJudgesUnderTheChainsSmallestStandardWindow(t *testing.T) {
 // manager, and a case goes red.
 func TestEveryBasisTheProbeAnswersCarriesTheWindow(t *testing.T) {
 	t.Parallel()
-	c, seat := executorCompany(t)
-	unknown := sandbox.ExecutorWindow{Tokens: 200_000, Standard: 200_000}
+	c, seat := chainCompany(t, chainMember{key: "api", agent: "claude-code", model: "claude-golden"},
+		chainMember{key: "cx", agent: "codex", model: "gpt-6-sol"})
+	pinned := sandbox.ExecutorWindow{Tokens: 272_000, Known: true}
 	noRuntime := launcherOn(&Engine{}, c, seat, "t1").ProbeSession(t.Context())
 	if noRuntime.Window != (sandbox.ExecutorWindow{}) || noRuntime.NotContinued != nil {
 		t.Errorf("a node with no sandbox runtime answers %+v, want an unknown window and no verdict: "+
 			"nothing there could be continued", noRuntime)
 	}
-	k := newKeptLaunch(t, 40000, 0, 0)
-	if got := k.l.ProbeSession(k.ctx); !got.Continues() || !sameWindow(got.Window, unknown) ||
-		got.Traits[executor.ClaudeCodeName].FirstRequest != harnessprofile.FirstRequestWindow {
+	k := newKeptLaunchOn(t, c, seat, 40000, 0, 0, nil, keptCutOff)
+	if got := k.l.ProbeSession(k.ctx); !got.Continues() || !sameWindow(got.Window, pinned) ||
+		got.Traits[executor.ClaudeCodeName].FirstRequest != harnessprofile.FirstRequestBox {
 		t.Errorf("the kept branch answers %+v, want the chain's window", got)
 	}
 	nothingKept := launcherOn(k.e, k.l.company, k.l.seat, "t-nothing-kept")
-	if got := nothingKept.ProbeSession(k.ctx); got.Continues() || !sameWindow(got.Window, unknown) ||
-		got.Traits[executor.OpenCodeName].FirstRequest != harnessprofile.FirstRequestBox {
+	if got := nothingKept.ProbeSession(k.ctx); got.Continues() || !sameWindow(got.Window, pinned) ||
+		got.Traits[executor.CodexName].FirstRequest != harnessprofile.FirstRequestWindow {
 		t.Errorf("a turn that kept nothing answers %+v, want the chain's window beside why", got)
 	}
 }
@@ -146,35 +144,40 @@ func (p *probingRecorder) ProbeSession(context.Context) runner.SessionBasis {
 	return basis
 }
 
+// firstRequestCounts are the counts a job's end or a capture's take reads, and
+// whether the session each was read of is told as one that may compact with no
+// telling beside it: only one no box's point can prove whole, a count with no
+// bound.
+var firstRequestCounts = map[string]struct {
+	count    *sandbox.ResumedCount
+	compacts bool
+}{
+	"counted whole": {count: &sandbox.ResumedCount{Tokens: 160_000, Restart: new("")}},
+	"no bound read": {count: &sandbox.ResumedCount{Mark: sandbox.CountMedia, Restart: new("")}, compacts: true},
+}
+
 // AN IN-BOX CONTINUATION IS JUDGED BY ITS COLLECTION'S COUNT, end to end from the
-// job's record: a copy whose harness ended its own run, counted near its
-// threshold under a claude-sonnet-4-5 member's window, is told its round again
-// as one that may compact; its twin counted far below is told as held, which
-// only a recorded bound reaching the runner produces.
+// job's record: a copy whose harness ended its own run, counted whole, is handed
+// its launch with that count and the telling of a session that may be a summary
+// beside the held one, for the launch's box to judge; its twin whose collection
+// read no bound is told as one that may compact alone, which only the record's
+// count reaching the runner tells apart.
 //
-// Mutation: drop the record's count on its way to the runner, and the twin far
-// below is told as one that may compact.
+// Mutation: drop the record's count on its way to the runner, and the copy
+// counted whole is told as one that may compact.
 func TestAnInBoxContinuationIsJudgedByItsCollectionsCount(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct {
-		tokens   int64
-		compacts bool
-	}{
-		"near its threshold":      {tokens: 160_000, compacts: true},
-		"far below its threshold": {tokens: 10_000},
-	} {
+	for name, tc := range firstRequestCounts {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c, seat := executorCompany(t)
-			recorder := &probingRecorder{basis: runner.SessionBasis{
-				Window: claudeWindowOf("claude-sonnet-4-5")}}
+			recorder := &probingRecorder{}
 			r, err := c.RunnerFor(t.Context(), seat.Handle(), tools.NewRegistry(), RunnerInput{Fleet: fleettime.New(nil, nil),
 				Task: "fix the failing test", Reply: turn.ToolReply(""), Launcher: recorder,
 				Sessions: testSessions(t),
 				Resume: runnerResume(resumeInput{
 					Run: sandbox.PendingRun{Harness: executor.ClaudeCodeName, Launch: sandbox.LaunchRecord{
-						HarnessEnd: sandbox.HarnessEndOwnRun, BasisRestart: new(""),
-						ResumedCount: &sandbox.ResumedCount{Tokens: tc.tokens, Restart: new("")}}},
+						HarnessEnd: sandbox.HarnessEndOwnRun, BasisRestart: new(""), ResumedCount: tc.count}},
 					State: execstate.State{Version: execstate.Version, Round: 1},
 					Asked: &sandbox.AskedRun{Question: "which branch?", Answer: "use main", By: "founder",
 						SessionID: "sess-ask", BoxKept: true}}, nil, nil, nil),
@@ -188,38 +191,37 @@ func TestAnInBoxContinuationIsJudgedByItsCollectionsCount(t *testing.T) {
 			if handed == nil || handed.Continue == nil {
 				t.Fatalf("the relaunch continues no copy in its job's box: %+v", handed)
 			}
-			if got := strings.Contains(handed.Continue.Brief, prompts.MayCompactSession); got != tc.compacts {
-				t.Errorf("the copy is told it may compact %v, want %v:\n%s", got, tc.compacts, handed.Continue.Brief)
+			copied := handed.Continue
+			if got := strings.Contains(copied.Brief, prompts.MayCompactSession); got != tc.compacts {
+				t.Errorf("the copy is told it may compact %v, want %v:\n%s", got, tc.compacts, copied.Brief)
+			}
+			if !tc.compacts && (copied.Summarized == "" || copied.Count == nil || copied.Count.Tokens != tc.count.Tokens) {
+				t.Errorf("the launch is handed the count %+v with %q beside, want the record's %+v and a telling of a "+
+					"session that may be a summary", copied.Count, copied.Summarized, tc.count)
 			}
 		})
 	}
 }
 
 // A CAPTURED SESSION IS JUDGED BY ITS CAPTURE'S COUNT, end to end from the
-// capture's stamp through the probe: a kept capture its harness took whole,
-// counted near its threshold under a claude-sonnet-4-5 member's window, is told
-// its round again as one that may compact; its twin counted far below is told
-// as held, which only the stamp's bound reaching the runner through the probe
-// produces. The copy in the job's box is counted far below in both, as the
+// capture's stamp through the probe: a kept capture its harness took whole and
+// its take counted is handed its launch with that count and the telling of a
+// session that may be a summary beside the held one, for the launch's box to
+// judge; its twin whose take read no bound is told as one that may compact
+// alone, which only the stamp's count reaching the runner through the probe
+// tells apart. The copy in the job's box is counted far below in both, as the
 // read that collected the job recorded it on the job's record, since a capture
 // taken whole is judged by the worse of the two.
 //
-// Mutation: leave the stamp's count off the probe's basis, and the twin far
-// below is told as one that may compact.
+// Mutation: leave the stamp's count off the probe's basis, or hand the launch
+// the copy's in place of the worse, and the capture counted whole goes red.
 func TestACapturedSessionIsJudgedByItsCapturesCount(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct {
-		tokens   int64
-		compacts bool
-	}{
-		"near its threshold":      {tokens: 160_000, compacts: true},
-		"far below its threshold": {tokens: 10_000},
-	} {
+	for name, tc := range firstRequestCounts {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			c, seat := chainCompany(t, chainMember{key: "api", agent: "claude-code", model: "claude-sonnet-4-5"})
-			k := newKeptLaunchOn(t, c, seat, 40000, 0, 0, &sandbox.ResumedCount{Tokens: tc.tokens, Restart: new("")},
-				keptEnded)
+			c, seat := executorCompany(t)
+			k := newKeptLaunchOn(t, c, seat, 40000, 0, 0, tc.count, keptEnded)
 			pending := k.e.sandbox.Load().pending
 			row, _, err := pending.Get(k.ctx, "t1")
 			if err != nil {
@@ -250,110 +252,18 @@ func TestACapturedSessionIsJudgedByItsCapturesCount(t *testing.T) {
 			if handed == nil || handed.Session == nil {
 				t.Fatalf("the relaunch continues no kept session: %+v", handed)
 			}
-			if got := strings.Contains(handed.Session.Replaced, prompts.MayCompactSession); got != tc.compacts {
-				t.Errorf("the capture is told it may compact %v, want %v:\n%s", got, tc.compacts,
-					handed.Session.Replaced)
+			kept := handed.Session
+			if got := strings.Contains(kept.Replaced, prompts.MayCompactSession); got != tc.compacts {
+				t.Errorf("the capture is told it may compact %v, want %v:\n%s", got, tc.compacts, kept.Replaced)
+			}
+			if !tc.compacts && (kept.Summarized == nil || kept.Count == nil || kept.Count.Tokens != tc.count.Tokens) {
+				t.Errorf("the launch is handed the count %+v with %+v beside, want the capture's %+v and a telling of "+
+					"a session that may be a summary", kept.Count, kept.Summarized, tc.count)
 			}
 		})
 	}
 }
 
-// envSigned is a real Claude Code provider of model, signed in by its entry's own
-// env, env.
-func envSigned(t *testing.T, model string, env map[string]string) *harness.Provider {
-	t.Helper()
-	provider, err := harness.New(harness.Config{Key: "env", Harness: "claude-code", Model: model,
-		StateDir: t.TempDir(), Overrides: map[string]any{"binary": filepath.Join(t.TempDir(), "no-cli-here")},
-		Timeout: time.Minute, Auth: harness.Auth{Mode: harness.AuthEnv}, Env: env})
-	if err != nil {
-		t.Fatalf("harness.New: %v", err)
-	}
-	return provider
-}
-
-// THE FLOOR JUDGES A MEMBER UNDER THE WINDOW CLAUDE CODE HOLDS IT TO: the pin, held
-// to the least window Claude Code holds the member's model to on the member's own
-// platform, read exactly off its entry: claude-opus-4-6 and claude-sonnet-4-6 at
-// 200,000 by default and at 1,000,000 where the entry opts in with `[1m]`, no
-// model at 200,000, an alias at the window of the model it names on the entry's
-// cloud platform (`opus` claude-opus-5-5 on Bedrock, claude-opus-4-6 on Foundry),
-// and a switch whose value Claude Code does not read as true or false judged as
-// the least. A session kept under a larger window is not continued on a member
-// one request of whose model cannot carry it.
-//
-// Mutation: judge under the pin, or read every env entry's platform as the
-// least, and a case goes red.
-func TestTheFloorJudgesAMemberUnderTheWindowClaudeCodeHoldsItTo(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		member *harness.Provider
-		want   int
-	}{
-		"claude-opus-4-6 on a key": {member: harnessProvider(t, chainMember{key: "a", agent: "claude-code",
-			model: "claude-opus-4-6"}), want: 200_000},
-		"claude-opus-4-6, opted in": {member: harnessProvider(t, chainMember{key: "a", agent: "claude-code",
-			model: "claude-opus-4-6[1m]"}), want: 1_000_000},
-		"no model": {member: harnessProvider(t, chainMember{key: "a", agent: "claude-code"}), want: 200_000},
-		"opus on a key": {member: harnessProvider(t, chainMember{key: "a", agent: "claude-code", model: "opus"}),
-			want: 1_000_000},
-		"opus on Bedrock": {member: envSigned(t, "opus", map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1",
-			"AWS_REGION": "us-east-1"}), want: 1_000_000},
-		"opus on Foundry": {member: envSigned(t, "opus", map[string]string{"CLAUDE_CODE_USE_FOUNDRY": "true"}),
-			want: 200_000},
-		"sonnet on Vertex": {member: envSigned(t, "sonnet", map[string]string{"CLAUDE_CODE_USE_VERTEX": "1"}),
-			want: 200_000},
-		"opus behind a switch read as neither": {member: envSigned(t, "opus", map[string]string{
-			"CLAUDE_CODE_USE_BEDROCK": "perhaps"}), want: 200_000},
-	} {
-		if got, _ := floorWindow(tc.member); got.Tokens != tc.want {
-			t.Errorf("%s: the floor judges the member under %d, want %d", name, got.Tokens, tc.want)
-		}
-	}
-	kept := launchFloor{context: 300_000}
-	if why := uncarried(harnessProvider(t, chainMember{key: "a", agent: "claude-code", model: "claude-opus-4-6"}),
-		windowRoom{}, kept); why == "" {
-		t.Error("a session of 300,000 tokens is continued on a claude-opus-4-6 member")
-	}
-	if why := uncarried(harnessProvider(t, chainMember{key: "a", agent: "claude-code", model: "opus"}),
-		windowRoom{}, kept); why != "" {
-		t.Errorf("a session of 300,000 tokens is not continued on an opus member: %s", why)
-	}
-}
-
-// claudeWindowOf is the window Claude Code holds a run of model, signed in by its
-// plan, to, as its runner states it.
-func claudeWindowOf(model string) sandbox.ExecutorWindow {
-	w, _ := executor.Window(executor.ClaudeCodeName, executor.WindowAsk{Model: model, SignIn: executor.SignInFirstParty})
-	return w
-}
-
-// sameWindow reports whether a and b are the same window and standard window,
-// equally known: what a case states of a window, not its runner's headroom.
-func sameWindow(a, b sandbox.ExecutorWindow) bool {
-	return a.Tokens == b.Tokens && a.Standard == b.Standard && a.Known == b.Known
-}
-
-// AN ENTRY'S AUTH MODE IS READ AS THE SIGN-IN A WINDOW'S ROUTE IS JUDGED BY: a
-// login, a key and the host's own environment hand the harness first-party
-// credentials alone, an env-signed entry its own env, and a mode this build
-// does not know none, which the executor holds to the least window.
-//
-// Mutation: map inherit-env to the entry's own env, or an unknown mode to
-// first-party, and a case goes red.
-func TestAnEntrysAuthModeIsReadAsItsSignIn(t *testing.T) {
-	t.Parallel()
-	for mode, want := range map[config.HarnessAuthMode]executor.SignIn{
-		config.AuthSubscription: executor.SignInFirstParty, config.AuthAPIKey: executor.SignInFirstParty,
-		config.AuthInheritEnv: executor.SignInFirstParty, config.AuthEnv: executor.SignInOwnEnv,
-		config.HarnessAuthMode("a-later-builds-mode"): "",
-	} {
-		if got := signInOf(mode); got != want {
-			t.Errorf("an entry signed in by %q is read as %q, want %q", mode, got, want)
-		}
-	}
-	for _, mode := range config.HarnessAuthModes {
-		if !signInOf(mode).Valid() {
-			t.Errorf("config's auth mode %q has no sign-in the executor knows", mode)
-		}
-	}
-}
+// sameWindow reports whether a and b are the same window, equally known: what a
+// case states of a window, not its runner's headroom.
+func sameWindow(a, b sandbox.ExecutorWindow) bool { return a.Tokens == b.Tokens && a.Known == b.Known }

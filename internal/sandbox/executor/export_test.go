@@ -411,6 +411,10 @@ func MeterCount(h Harness, release string, archive io.Reader) *sandbox.ResumedCo
 
 func QwenPoint(model string) int64 { return qwenPoint(model) }
 
+// ClaudeBoxBytes is the most a resumed Claude Code run adds to its session
+// beside its brief before its first request ([claudeBoxBytes]).
+const ClaudeBoxBytes = claudeBoxBytes
+
 // QwenReminderBytes is the bytes a Qwen Code box point hands over beside the
 // brief at least: its dated reminder ([qwenReminderBytes]).
 const QwenReminderBytes = qwenReminderBytes
@@ -836,11 +840,11 @@ func HoldHeard(t *testing.T, log string) (started map[string]any, lines []map[st
 
 // HoldHome holds live at held in box as a run's launch does ([holdHomeShell]).
 func HoldHome(ctx context.Context, box sandbox.Sandbox, live, held string) error {
-	return execOK(ctx, box, holdHomeShell(live, held), "holding "+live)
+	return execOK(ctx, box, holdHomeShell(live, held, PathsFor(box).Box), "holding "+live)
 }
 
 // PutBackHome puts live back from held in box as a run's end does
 // ([putBackHome]).
 func PutBackHome(ctx context.Context, box sandbox.Sandbox, live, held string) error {
-	return execOK(ctx, box, putBackHome(live, held, sandbox.HomeLeftSettings), "putting back "+live)
+	return execOK(ctx, box, putBackHome(live, held, PathsFor(box).Box, sandbox.HomeLeftSettings), "putting back "+live)
 }

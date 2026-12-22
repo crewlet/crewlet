@@ -773,7 +773,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 			return
 		}
 		err = errors.Join(err, execOK(context.WithoutCancel(ctx), box, putBackHome(paths.CopilotSettings(),
-			paths.CopilotHeldSettings(), sandbox.HomeLeftSettings), "putting back "+paths.CopilotSettings()+" for a run that did not start"))
+			paths.CopilotHeldSettings(), paths.Box, sandbox.HomeLeftSettings), "putting back "+paths.CopilotSettings()+" for a run that did not start"))
 	}()
 	guarded, err := copilotGuard(ctx, box, req, paths, c.policy)
 	if err != nil {
@@ -983,7 +983,7 @@ var _ homeKeeper = Copilot{}
 // log, and by the clear before every run whichever harness it runs.
 func (c Copilot) homeRestore(p Paths) string {
 	h := c.checkoutHome(p)
-	return everyStep(putBackHome(p.CopilotSettings(), p.CopilotHeldSettings(), sandbox.HomeLeftSettings), h.restore(), h.dropSkipped())
+	return everyStep(putBackHome(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box, sandbox.HomeLeftSettings), h.restore(), h.dropSkipped())
 }
 
 // artifactDirs is the run's own notes extension ([Paths.CopilotExtension]),

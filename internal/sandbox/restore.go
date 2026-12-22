@@ -1731,9 +1731,9 @@ func (c *Coordinator) continueSession(ctx context.Context, req LaunchRequest, op
 			launch = continuedLaunch{brief: continued.Brief, fresh: req.Brief, session: continued.SessionID,
 				kind: BriefContinued, told: continued.Told, measure: opened.Prior.Context,
 				restart: opened.Prior.Restart, plansReset: c.ownPlansReset(ctx, req), release: func() {}}
-			// AN OPENCODE COPY'S FIRST REQUEST, judged in this box where the
-			// caller handed the summarized telling beside the held one (the
-			// package doc's "first request is judged in its box"): the point is
+			// THE COPY'S FIRST REQUEST, judged in this box where the caller
+			// handed the summarized telling beside the held one (the package
+			// doc's "first request is judged in its box"): the point is
 			// paired with the release the job before's record names as the
 			// copy's writer, whether or not the company keeps captures
 			// ([PriorBox.Writer]).
@@ -1927,10 +1927,11 @@ func (c *Coordinator) continueKept(ctx context.Context, req LaunchRequest, opene
 		}
 	}
 	archive := ArchiveOf(row)
-	// WHERE ITS FIRST REQUEST IS THIS LAUNCH'S TO JUDGE (an OpenCode session
-	// handed with its summarized telling), the box's point, read once on every
-	// branch, after CheckCarry where that runs: the reading-told brief where it
-	// sends whole, else the held brief where it does, else the summarized one.
+	// WHERE ITS FIRST REQUEST IS THIS LAUNCH'S TO JUDGE (a session handed with
+	// its summarized telling), the box's point, read once on every branch, after
+	// CheckCarry where that runs: the reading-told brief where it sends whole,
+	// else the held or the unheld one where it does, else the summarized one,
+	// which tells all that either does.
 	var judge *boxJudge
 	if want.Summarized != nil {
 		judge = &boxJudge{path: "kept", count: want.Count, provider: want.CountProvider,
@@ -1983,6 +1984,11 @@ func (c *Coordinator) continueKept(ctx context.Context, req LaunchRequest, opene
 		if reused {
 			brief = want.Unheld.Brief
 		}
+		var why string
+		if brief, summarized, why = held(brief); why != "" {
+			return continuedLaunch{}, executorkeep.LossBudgetFloor, why
+		}
+		unheld = !summarized
 	case want.UnheldDropped && !check.ResumeRead:
 		return continuedLaunch{}, executorkeep.LossBudgetFloor, fmt.Sprintf("the seat's budget could not carry the briefs for a box whose "+
 			"release the resume was not read in, and this box's harness answers %s", answeredRelease(check))
@@ -2084,9 +2090,9 @@ func (c *Coordinator) exactUnused(ctx context.Context, req LaunchRequest, why st
 // instead.
 const exactUnusedOutcome = "the relaunch is handed the telling without the reading"
 
-// exactMayCompact is why a launch does not hand an OpenCode session the
-// reading-told brief where the box's point does not prove it sends the session
-// whole ([Coordinator.exactUnused]).
+// exactMayCompact is why a launch does not hand a session the reading-told
+// brief where the box's point does not prove it sends the session whole
+// ([Coordinator.exactUnused]).
 const exactMayCompact = "its harness may compact the session in this box before it reads the brief told by the " +
 	"reading"
 

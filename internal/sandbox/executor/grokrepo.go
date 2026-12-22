@@ -61,7 +61,7 @@ func grokCheckouts(paths Paths) checkoutSpec {
 // the run; and ~/.grok/skills, each copied as `<repository>:<skill>`, listed
 // as Grok rewrites that name.
 func (Grok) checkoutHome(paths Paths) checkoutHome {
-	return checkoutHome{state: paths.GrokCheckouts(), helper: paths.GrokNoteHelper(), launch: paths.GrokCheckoutLaunch(),
+	return checkoutHome{box: paths.Box, state: paths.GrokCheckouts(), helper: paths.GrokNoteHelper(), launch: paths.GrokCheckoutLaunch(),
 		agents: []string{paths.GrokHome() + "/AGENTS.md"}, held: paths.GrokHomeInstructions(),
 		sections: paths.GrokCheckoutSections(), skills: paths.GrokSkills(), copied: paths.GrokCheckoutCopied()}
 }

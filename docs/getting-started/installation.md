@@ -120,6 +120,17 @@ is set, the engine looks nowhere else). It takes only that release's helpers, so
 a binary installed at a commit (`@main`, `@<sha>`) launches no executor: build
 from source or run the image.
 
+The dashboard is part of the binary, but not of every build:
+
+| Build | Serves the dashboard |
+|---|---|
+| `go install …@latest` or `@vX.Y.Z`, a release archive, the image of a release or of `main` | yes |
+| `make crewlet` in a checkout | yes; it builds the dashboard first, with Node.js and npm |
+| `go install …@main` or `@<sha>`, `go build` in a checkout | no, unless `make dashboard` ran in that checkout |
+
+A binary without it serves, at the dashboard's address, a page saying how to get
+one that has it. Its API and everything else work the same.
+
 Or take a signed release binary: every tag publishes archives for linux and
 macOS on amd64 and arm64, plus a `checksums.txt` with a keyless
 [Sigstore](https://www.sigstore.dev/) signature beside it

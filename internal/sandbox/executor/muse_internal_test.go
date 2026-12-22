@@ -991,7 +991,7 @@ func TestAMuseRunLeavesOutTheNestedHookTheHomeRejects(t *testing.T) {
 			switch p := PathsFor(box); cmd {
 			case noteHelperUname:
 				return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
-			case holdHomeShell(p.MuseSettings(), p.MuseHeldSettings()):
+			case holdHomeShell(p.MuseSettings(), p.MuseHeldSettings(), p.Box):
 				return sandbox.ExecResult{Stdout: "h" + settings}, nil
 			}
 			return sandbox.ExecResult{}, nil

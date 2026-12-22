@@ -19,7 +19,7 @@ import (
 // box is told it once, under the late calls' words: alone where its harness
 // ended its own run (which holds every other call), apart from the round's
 // other calls where cut off. Both arms' records carry a collection far below
-// threshold ([collectedFarBelow]), so the harness's end alone decides.
+// threshold ([collectedWhole]), so the harness's end alone decides.
 //
 // Mutation: drop the mark in the ledger or in the resume's hand-over, and a copy
 // whose harness ended its own run is told nothing of a call it holds as timed out.
@@ -63,7 +63,7 @@ func TestACallNobodyWaitedForIsToldToTheCopyInItsBox(t *testing.T) {
 			}
 			resumed := asking.row(t, turnID)
 			resumed.Launch.HarnessEnd = end
-			collectedFarBelow(&resumed.Launch)
+			collectedWhole(&resumed.Launch)
 			brief := relaunchedInPlace(t, asking, runnerResume(resumeInput{Run: resumed, Bridged: logged,
 				BridgedRead: logged.Read(), State: execstate.State{Version: execstate.Version, Round: 1},
 				Asked: &sandbox.AskedRun{Question: "which branch?", Answer: "use main", By: "founder",

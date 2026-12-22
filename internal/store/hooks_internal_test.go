@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql/driver"
+	"io"
 )
 
 // driverHooks wraps a driver so a case can act on what a pool sends it before
@@ -14,6 +15,8 @@ type driverHooks struct {
 	begin func(ctx context.Context) error
 	// query runs before every query; an error is the query's answer.
 	query func(q string) error
+	// answer runs before every query; rows it gives are the query's answer.
+	answer func(q string) driver.Rows
 }
 
 // wrap is the [Options.WrapDriver] function for these hooks.
@@ -57,6 +60,11 @@ func (c *hookedConn) QueryContext(ctx context.Context, q string, args []driver.N
 			return nil, err
 		}
 	}
+	if c.hooks.answer != nil {
+		if rows := c.hooks.answer(q); rows != nil {
+			return rows, nil
+		}
+	}
 	qr, ok := c.Conn.(driver.QueryerContext)
 	if !ok {
 		return nil, driver.ErrSkip
@@ -97,4 +105,23 @@ func (c *hookedConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver
 		return c.Conn.Begin()
 	}
 	return bt.BeginTx(ctx, opts)
+}
+
+// answerRows is a query's answer in the driver's place: its columns and its
+// rows, a nil value a NULL.
+type answerRows struct {
+	cols []string
+	rows [][]driver.Value
+}
+
+func (r *answerRows) Columns() []string { return r.cols }
+func (r *answerRows) Close() error      { return nil }
+
+func (r *answerRows) Next(dest []driver.Value) error {
+	if len(r.rows) == 0 {
+		return io.EOF
+	}
+	copy(dest, r.rows[0])
+	r.rows = r.rows[1:]
+	return nil
 }

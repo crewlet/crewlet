@@ -243,7 +243,7 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 // back over the run's once grok has exited, by its script or the next run's
 // clear ([putBackHome]).
 func grokPutBackConfig(paths Paths) string {
-	return putBackHome(paths.GrokConfig(), paths.GrokConfigBox(), sandbox.HomeLeftSettings)
+	return putBackHome(paths.GrokConfig(), paths.GrokConfigBox(), paths.Box, sandbox.HomeLeftSettings)
 }
 
 // grokNode is the part of a run's script, and of a pack made on demand, that

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -122,11 +123,104 @@ type storeRebuildRequest struct {
 }
 
 // storeRebuildAnswer is the child's answer: why the store is refused, as the
-// child's refusal says it ([storeRefusal]'s why), or why its rebuild failed
-// otherwise, or neither, for a copy written.
+// child's refusal says it ([storeRefusal]'s why); or that the volume under its
+// copy refused it, as its failure said it and by which errno, which is the
+// node's condition and no refusal of the store's ([storeRebuildAnswer.err]);
+// or why its rebuild failed otherwise; or that the copy is written. Exactly
+// one of them, and success said like the rest: the child can be another build
+// ([readStoreRebuildAnswer]).
 type storeRebuildAnswer struct {
-	Refused string `json:"refused,omitempty"`
-	Failed  string `json:"failed,omitempty"`
+	Rebuilt     bool          `json:"rebuilt,omitempty"`
+	Refused     string        `json:"refused,omitempty"`
+	Volume      string        `json:"volume,omitempty"`
+	VolumeErrno syscall.Errno `json:"volume_errno,omitempty"`
+	Failed      string        `json:"failed,omitempty"`
+}
+
+// storeRebuildAnswerOf is the child's answer to its rebuild's err. A volume's
+// refusal is told by its errno ([copyVolumeErrno]), which the process boundary
+// would otherwise flatten into a failure's words.
+func storeRebuildAnswerOf(err error) storeRebuildAnswer {
+	if err == nil {
+		return storeRebuildAnswer{Rebuilt: true}
+	}
+	if errno := copyVolumeErrno(err); errno != 0 {
+		return storeRebuildAnswer{Volume: err.Error(), VolumeErrno: errno}
+	}
+	if refused := (*storeRefusal)(nil); errors.As(err, &refused) {
+		return storeRebuildAnswer{Refused: refused.why}
+	}
+	return storeRebuildAnswer{Failed: err.Error()}
+}
+
+// readStoreRebuildAnswer is the child's answer in raw, false for a form this
+// build does not read: a member it does not know, no outcome or two, more
+// than one value, or a volume's refusal by no errno it knows. THE CHILD CAN
+// BE A NEWER BUILD on macOS, where an upgrade in place moves the binary under
+// the running engine ([sandbox.SelfExe]), and an answer read short would pass
+// a copy half written as rebuilt.
+func readStoreRebuildAnswer(raw []byte) (storeRebuildAnswer, bool) {
+	var a storeRebuildAnswer
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&a) != nil {
+		return storeRebuildAnswer{}, false
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return storeRebuildAnswer{}, false // more was said after it
+	}
+	outcomes := 0
+	for _, said := range []bool{a.Rebuilt, a.Refused != "", a.Volume != "", a.Failed != ""} {
+		if said {
+			outcomes++
+		}
+	}
+	known := a.VolumeErrno == 0
+	if a.Volume != "" {
+		known = slices.Contains(volumeErrnos, a.VolumeErrno)
+	}
+	return a, outcomes == 1 && known
+}
+
+// volumeErrnos are the errnos a volume refuses a store's copy with, as the
+// store marks them: full, at its quota, read-only.
+var volumeErrnos = []syscall.Errno{syscall.ENOSPC, syscall.EDQUOT, syscall.EROFS}
+
+// copyVolumeErrno is the errno the volume under a rebuild's copy refused it
+// with ([volumeErrnos]), or 0 for a failure that is not the volume's. A
+// CHECKPOINT THAT LEFT THE COPY'S LOG UNFOLDED IS A FULL VOLUME'S: the row
+// alone cannot tell one from a reader holding the log, but the copy has one
+// connection, in the take's own directory, so nothing reads its log, and the
+// busy row left is the one a full ext4 volume was measured to answer
+// (internal/store's package doc).
+func copyVolumeErrno(err error) syscall.Errno {
+	for _, errno := range volumeErrnos {
+		if errors.Is(err, errno) {
+			return errno
+		}
+	}
+	if errors.Is(err, store.ErrCheckpointIncomplete) {
+		return syscall.ENOSPC
+	}
+	return 0
+}
+
+// err is what an answer read whole ([readStoreRebuildAnswer]) says of the
+// store named name, nil for a copy written, the child's words scrubbed and
+// redacted ([keptString]). A volume's refusal is its errno, as the take's
+// other writes to that volume meet it (the unpack beside the copy, the
+// spool), which the take's caller reads alike; never the store's refusal.
+func (a storeRebuildAnswer) err(name string, s scrubber) error {
+	switch {
+	case a.Volume != "":
+		return fmt.Errorf("executor: the session store %s was not rebuilt, since the volume under its copy "+
+			"refused it: %s: %w", memberNamed(name), keptString(s, a.Volume), a.VolumeErrno)
+	case a.Refused != "":
+		return errStoreRefused(name, "%s", keptString(s, a.Refused))
+	case a.Failed != "":
+		return errStoreRefused(name, "its rebuild failed: %s", keptString(s, a.Failed))
+	}
+	return nil
 }
 
 // storeRebuildCmd is the child's command for the store in dir: this binary,
@@ -163,15 +257,13 @@ func rebuildInChild(ctx context.Context, e *asideStore, l storeRebuildLimits, s 
 	if ctx.Err() != nil {
 		return readEnded(ctx.Err)
 	}
-	var answer storeRebuildAnswer
-	answered := runErr == nil && json.Unmarshal(out.Bytes(), &answer) == nil
 	switch {
-	case answered && answer.Refused != "":
-		return errStoreRefused(e.name, "%s", keptString(s, answer.Refused))
-	case answered && answer.Failed != "":
-		return errStoreRefused(e.name, "its rebuild failed: %s", keptString(s, answer.Failed))
-	case answered:
-		return nil
+	case runErr == nil && out.Len() > 0:
+		answer, read := readStoreRebuildAnswer(out.Bytes())
+		if !read {
+			return errStoreRefused(e.name, "its rebuild answered in a form this build does not read")
+		}
+		return answer.err(e.name, s)
 	case errors.Is(child.Err(), context.DeadlineExceeded):
 		return errStoreRefused(e.name, "its rebuild ran past the %s it is held to", l.life)
 	case cmd.ProcessState != nil && cmd.ProcessState.UserTime()+cmd.ProcessState.SystemTime() >= l.cpu:
@@ -225,20 +317,16 @@ func runStoreRebuild(args []string, stdin io.Reader, stdout io.Writer) error {
 		return fmt.Errorf("%s takes no argument: it reads its request on stdin, from the engine", storeRebuildCommand)
 	}
 	var req storeRebuildRequest
-	if err := json.NewDecoder(stdin).Decode(&req); err != nil {
+	dec := json.NewDecoder(stdin)
+	dec.DisallowUnknownFields() // a limit a newer engine asks for is refused, never dropped
+	if err := dec.Decode(&req); err != nil {
 		return fmt.Errorf("%s: reading the request: %w", storeRebuildCommand, err)
 	}
 	if err := limitStoreRebuild(req); err != nil {
 		return fmt.Errorf("%s: %w", storeRebuildCommand, err)
 	}
 	e := &asideStore{name: req.Name, dir: filepath.Clean(req.Dir)}
-	var answer storeRebuildAnswer
-	if err := rebuildCopy(context.Background(), e, req.Room, scrubberOf(req.Values)); err != nil {
-		answer.Failed = err.Error()
-		if refused := (*storeRefusal)(nil); errors.As(err, &refused) {
-			answer.Refused, answer.Failed = refused.why, ""
-		}
-	}
+	answer := storeRebuildAnswerOf(rebuildCopy(context.Background(), e, req.Room, scrubberOf(req.Values)))
 	return json.NewEncoder(stdout).Encode(answer)
 }
 

@@ -448,6 +448,11 @@ type Options struct {
 	// something, and the rest were covered by no backup at all.
 	Logs []string
 
+	// Closing says why no further database may be copied, nil while one may:
+	// the engine's teardown, whose store close waits for a copy that runs.
+	// A nil Closing is a service whose store outlives it.
+	Closing func() error
+
 	// Metrics is where the copy's duration is recorded. Nil records
 	// nothing, which is a legal deployment and leaves the `backup_taken`
 	// log line as the only account of how long it took.
@@ -516,6 +521,9 @@ type Service struct {
 	// clock is the fleet's time the announced point is stamped on
 	// ([Options.Clock]).
 	clock fleettime.Clock
+	// closing says why no further database may be copied
+	// ([Options.Closing]).
+	closing func() error
 	// pageRead is called after each read of the copy's references — nil but
 	// in a test (export_test.go), which counts the reads to see that the
 	// copy is walked a page at a time rather than gathered first.
@@ -604,7 +612,7 @@ func New(opts Options) (*Service, error) {
 	}
 	return &Service{store: opts.Store, holding: opts.Estate, conn: opts.Conn, api: opts.API, timing: opts.Timing, holds: opts.Holds,
 		backups: opts.Backups, nodeID: opts.NodeID, objects: opts.Objects,
-		tables: references.All, ring: opts.Keyring, logs: slices.Clone(opts.Logs),
+		tables: references.All, ring: opts.Keyring, logs: slices.Clone(opts.Logs), closing: opts.Closing,
 		metrics: opts.Metrics, now: now, clock: opts.Clock, volumeFree: store.VolumeFree}, nil
 }
 
@@ -742,6 +750,15 @@ func (s *Service) Take(ctx context.Context, dir string) (Manifest, error) {
 	// stream estate makes a restore repeat work; the other way round makes
 	// it lose work.
 	for _, db := range files.all() {
+		// ASKED BEFORE EACH: a backup outlives its request, so a node that is
+		// stopping would otherwise begin the next copy, and its store's close
+		// would wait for a copy the broker's close has already failed.
+		if s.closing != nil {
+			if err := s.closing(); err != nil {
+				return Manifest{}, fmt.Errorf("backup: this node is stopping, so no further "+
+					"database is copied; take the backup again once it is back: %w", err)
+			}
+		}
 		name := storeFileNames[db.Estate()]
 		info, err := db.Backup(ctx, filepath.Join(dir, name))
 		if err != nil {

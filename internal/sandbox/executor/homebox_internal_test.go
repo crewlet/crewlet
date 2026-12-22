@@ -27,7 +27,7 @@ func answersHolds(box *sandbox.FakeSandbox, pairs ...[2]string) {
 	next := box.ExecFunc
 	box.ExecFunc = func(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
 		for _, pair := range pairs {
-			if cmd != holdHomeShell(pair[0], pair[1]) {
+			if cmd != holdHomeShell(pair[0], pair[1], box.ID()) {
 				continue
 			}
 			live, ok := box.PeekInPlace(pair[0])

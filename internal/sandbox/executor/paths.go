@@ -915,6 +915,11 @@
 // of the line; the second's ([cutFilter]) copies the line less the elements
 // cut and their commas.
 //
+// # Where a run compacts is its harness's to say
+//
+// No run but Codex's is pinned to a window; where one compacts is asked of its
+// harness, in its box (ADR-2950; claudepoint.go, opencodepoint.go).
+//
 // # An OpenCode continuation's first request, judged in its box
 //
 // OpenCode compacts a session before a request where its count of it reaches
@@ -1028,10 +1033,9 @@
 // half up, before the elements are summed, so a list of short texts charges
 // less than their summed length would ([estimateUnits]).
 //
-// AT BOTH RATES ([threadEstimate]): the harness reads four characters a token
-// for exactly fourteen older models and three for every other (2.1.322's F_
-// @286842850, 2.1.310's ry @240809635), and which model counts is the reader's
-// to say, so the facts hold the two sums.
+// AT THREE CHARACTERS A TOKEN WHATEVER THE MODEL ([threadEstimate]): the harness
+// reads some older models at four (2.1.322's F_ @286842850, 2.1.310's ry
+// @240809635), whose estimate here is then the larger, the floor's safe side.
 //
 // IN THE LINE'S ONE PASS, HOLDING NO TEXT (claudelineestimatescan.go): each
 // length is the scanner's count as the value passes ([jsonscan.Scanner.Units]
@@ -1079,10 +1083,6 @@
 //     anchors after the boundary the figure holds no system prompt and no
 //     tool definitions, which only a reply's input counts, so it is short of
 //     the request by those: a residual the floor carries.
-//
-// AT BOTH RATES the harness counts text at ([threadEstimate]), since which
-// model the next request goes to is the launch's to pick
-// ([sandbox.NextRequest.At]); the anchor's counts are the same at both.
 //
 // NO FIGURE, where the thread was not read whole (a line the layer refused, a
 // walk ended on an error, no chained line), where a reply's usage does not read
@@ -1249,12 +1249,17 @@ import (
 // relocated result file paired with a default-home done marker polls forever,
 // and a local backend runs many boxes on one filesystem — a shared
 // /home/user/.crewlet would have every run reading its neighbour's marker.
-type Paths struct{ Home string }
+// Box is the box's id ([sandbox.Sandbox.ID]), naming its entry in a shared
+// hold ([holdHomeAt]), since its home's path is every container's alike.
+type Paths struct{ Home, Box string }
 
 // PathsFor returns the artefact paths for a box.
 func PathsFor(box sandbox.Sandbox) Paths {
-	home := sandbox.BoxHome(box)
-	return Paths{Home: home}
+	id := ""
+	if box != nil {
+		id = box.ID()
+	}
+	return Paths{Home: sandbox.BoxHome(box), Box: id}
 }
 
 // WorkDir is the side directory for the detached artefacts.
@@ -1473,6 +1478,14 @@ func (p Paths) SessionDigests() string { return p.WorkDir() + "/session-digests"
 // the other then stops, so a home is never put back under a running harness.
 // Removed by the clear before every run.
 func (p Paths) JobClaim() string { return p.WorkDir() + "/job-claim" }
+
+// JobRefused is made by a launch's put-back, before it reads [Paths.JobScript],
+// where its job took the claim though the start failed ([Runner.endBegun]). A
+// run's script reads it once it has published itself there ([endPrologue]) and
+// ends where it stands: so either the put-back finds the script and ends it, or
+// the script finds it was refused, however late it began. Removed by the clear
+// before every run.
+func (p Paths) JobRefused() string { return p.WorkDir() + "/job-refused" }
 
 // Launch is where the run's wrapper is written for the box's login shell to
 // source ([Runner.Start]): handed as an argument it would be held to the one

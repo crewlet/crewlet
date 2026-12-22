@@ -705,3 +705,119 @@ func TestAScopeTheTakeCannotListIsUnlisted(t *testing.T) {
 		t.Errorf("the other scope was not taken: %v", taken)
 	}
 }
+
+// A FILE SCOPE IS ONE FILE AT EVERY SITE, never a directory ([memoryScope.File]):
+// a listing reads its path alone, never a sibling, and reads a directory or a
+// link there as no file, never walking or following it; a clear removes a
+// link there and leaves its target, and leaves a directory standing whole, the
+// scope then neither restored nor taken; a restore writes the file in place of
+// a link the clear removed; a take names a link the run left there, never
+// reading its target or taking the file as removed.
+//
+// Mutations, each red: list a file scope as a directory; clear it with
+// `rm -rf`; mkdir its path at the restore; let it hold the paths under it.
+func TestAFileScopeIsOneFileAtEverySite(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	// THE LISTING: the file read, its sibling not; a directory or a link unread.
+	_, box, _ := memoryBox(t)
+	paths := PathsFor(box)
+	row := memoryStore{State: memoryOn, Root: func(p Paths) string { return p.Home },
+		Scopes: []memoryScope{{Dir: "state/meta.json", Kind: executorkeep.FileMemory, File: true},
+			{Dir: "state/dir.json", Kind: executorkeep.FileMemory, File: true},
+			{Dir: "state/link.json", Kind: executorkeep.FileMemory, File: true}}}
+	put(t, paths.Home, "state/meta.json", "{}\n")
+	put(t, paths.Home, "state/meta.json.lock", "SIBLING\n")
+	put(t, paths.Home, "state/dir.json/inner", "INSIDE-A-DIRECTORY\n")
+	put(t, paths.Home, "outside.json", "THE-LINKS-TARGET\n")
+	if err := os.Symlink(filepath.Join(paths.Home, "outside.json"), filepath.Join(paths.Home, "state/link.json")); err != nil {
+		t.Fatal(err)
+	}
+	read, err := listMemory(ctx, box, paths, row, nil, nil)
+	if err != nil || len(read.unlisted) != 0 {
+		t.Fatalf("listMemory: %v, unlisted %v", err, read.unlisted)
+	}
+	if len(read.files) != 1 || read.files["state/meta.json"] != "{}\n" {
+		t.Errorf("the listing read %v, want the file scope's one file", keysOf(read.files))
+	}
+	if !slices.Contains(read.unread, "state/dir.json") || !slices.Contains(read.unread, "state/link.json") {
+		t.Errorf("the listing left unread %v, want the directory and the link at their scopes' paths", read.unread)
+	}
+	listing, err := os.ReadFile(paths.memoryListing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"SIBLING", "INSIDE-A-DIRECTORY", "THE-LINKS-TARGET"} {
+		if strings.Contains(string(listing), s) {
+			t.Errorf("the listing read %s: a file scope is its one path, never walked or followed", s)
+		}
+	}
+	if sc, in := row.scopeOf(paths, "state/dir.json/inner"); in {
+		t.Errorf("a path under a file scope lies in scope %q: a file scope holds its one path", sc.Dir)
+	}
+
+	// THE CLEAR, THE RESTORE AND THE TAKE, on Qwen Code's user-memory-meta.json.
+	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{{Path: qwenUserMeta, Content: `{"seat":1}`}}}
+	req := sandbox.RunRequest{Memory: mem}
+	r := NewQwenCode()
+	_, dirBox, _ := memoryBox(t)
+	dirPaths := PathsFor(dirBox)
+	put(t, dirPaths.Home, qwenUserMeta+"/kept", "A-RUNS-DIRECTORY\n")
+	setup, err := r.clearMemory(ctx, dirBox, dirPaths, req, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.restoreMemory(ctx, dirBox, dirPaths, req, setup); err != nil {
+		t.Fatalf("restoreMemory over a directory at a file scope: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dirPaths.Home, qwenUserMeta, "kept")); err != nil ||
+		string(got) != "A-RUNS-DIRECTORY\n" {
+		t.Errorf("the directory at the file scope's path holds %q (%v): the clear emptied it", got, err)
+	}
+	take, err := r.TakeMemory(ctx, dirBox, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if why := leftByPath(take)[qwenUserMeta]; why != executorkeep.LeftPlaceUnusable || len(take.Changes) != 0 {
+		t.Errorf("a take after a directory stood at the file scope names it %q and changes %v, want %q and none",
+			why, keysOf(changesByPath(take)), executorkeep.LeftPlaceUnusable)
+	}
+
+	_, linkBox, _ := memoryBox(t)
+	linkPaths := PathsFor(linkBox)
+	target := filepath.Join(linkPaths.Home, "target.json")
+	put(t, linkPaths.Home, "target.json", "THE-TARGET\n")
+	at := filepath.Join(linkPaths.Home, qwenUserMeta)
+	if err = os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(target, at); err != nil {
+		t.Fatal(err)
+	}
+	if setup, err = r.clearMemory(ctx, linkBox, linkPaths, req, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.restoreMemory(ctx, linkBox, linkPaths, req, setup); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(at); err != nil || !fi.Mode().IsRegular() {
+		t.Errorf("the file scope's path after the restore is %v (%v), want the seat's regular file", fi, err)
+	}
+	if got, _ := os.ReadFile(target); string(got) != "THE-TARGET\n" {
+		t.Errorf("the link's target reads %q: the clear or the restore went through the link", got)
+	}
+	if err = os.Remove(at); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(target, at); err != nil {
+		t.Fatal(err)
+	}
+	if take, err = r.TakeMemory(ctx, linkBox, nil); err != nil {
+		t.Fatal(err)
+	}
+	if why := leftByPath(take)[qwenUserMeta]; why != executorkeep.LeftBadPath || len(take.Changes) != 0 {
+		t.Errorf("a take of a link the run left at the file scope names it %q and changes %v, want %q and none",
+			why, keysOf(changesByPath(take)), executorkeep.LeftBadPath)
+	}
+}
