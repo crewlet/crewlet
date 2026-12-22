@@ -776,8 +776,8 @@ func TestAnEarlierAntigravityRunsLogMarksNoLaterRun(t *testing.T) {
 
 // A BOX'S OWN RUST_LOG REACHES THE MODEL'S COMMANDS as it set it, beside the
 // filter the run's server logs its retries by, which reaches none of them.
-// Whatever the box sets, trace included, the server's WebSocket library logs its
-// errors alone: at trace it writes the key the run is signed in with.
+// At any level the box sets, trace included, the server's WebSocket library logs
+// its errors alone: at trace it writes the key the run is signed in with.
 //
 // Mutation: drop the hand-back, the exclusion, or the library's level, and it
 // goes red.

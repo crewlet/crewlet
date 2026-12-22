@@ -434,7 +434,7 @@ func codexBridgeCheck(req sandbox.RunRequest, paths Paths) string {
 const codexKeyEnv = "CODEX_API_KEY"
 
 // codexMemoryStore keeps the app-server's sign-in in its own memory: a key it
-// is signed in with is written to no file, and a login the home holds is
+// is signed in with is saved as no login, and a login the home holds is
 // neither read nor changed. The question of where the box compacts sets it too
 // ([codexPointScript]): it would otherwise answer under the configuration that
 // login's organization manages, which a run on the key is not under (measured
@@ -549,10 +549,11 @@ if [ -n "$r" ]; then if crrecord "$r"; then rr=$r; crpast "$before" "$r" | grep 
 	return b.String()
 }
 
-// codexFrameLog holds the server's WebSocket library to its errors whatever
-// filter the box sets, since at trace it writes each frame and a handshake's
-// headers: the key [codexSignIn] hands over, and the one each request is signed
-// with (measured on 0.171.0 and 0.179.0).
+// codexFrameLog holds the server's WebSocket library to its errors at any level
+// the box sets, since at trace it writes each frame and a handshake's headers:
+// the key [codexSignIn] hands over, and the one each request is signed with
+// (measured on 0.171.0 and 0.179.0). A filter of the box's that names one of the
+// library's own modules outranks it.
 const codexFrameLog = "tungstenite=error"
 
 // codexRetryLog is the server's log filter that writes each model request Codex
