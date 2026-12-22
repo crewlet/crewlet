@@ -541,11 +541,43 @@ func TestAStoreIsRestoredBehindAnAbsoluteLinkInTheHome(t *testing.T) {
 //
 // NOT PARALLEL: it reads the process's log, which parallel cases write to.
 //
-// Mutations, each red: log nothing; name every scope as outside the home.
+// Mutations, each red: log nothing; name every scope as outside the home; log no
+// link a launch found at a shared scope.
 func TestALaunchLogsWhyItLeftAScopeAlone(t *testing.T) {
 	var logs bytes.Buffer
 	logging.Configure(slog.LevelInfo, logging.FormatJSON, &logs)
 	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
+	leftAlone := func(t *testing.T) (scopes, said []string) {
+		t.Helper()
+		for line := range strings.Lines(logs.String()) {
+			var l struct {
+				Detail string
+				Scopes []string
+			}
+			if err := json.Unmarshal([]byte(line), &l); err != nil {
+				t.Fatal(err)
+			}
+			if len(l.Scopes) > 0 {
+				scopes, said = append(scopes, l.Scopes...), append(said, l.Detail)
+			}
+		}
+		return scopes, said
+	}
+	for name, s := range linkedStores(t) {
+		if !s.stands {
+			continue
+		}
+		t.Run("a link at "+name, func(t *testing.T) {
+			box := storesBox(t)
+			link(t, leadTarget(t, box, leadsHome), path.Join(s.row.Root(PathsFor(box)), s.scope.Dir))
+			logs.Reset()
+			launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
+			if scopes, said := leftAlone(t); len(said) != 1 || !strings.Contains(said[0], "a link stands") ||
+				!slices.Equal(scopes, []string{s.scope.stored()}) {
+				t.Errorf("the launch says %q of %v, want the link once", said, scopes)
+			}
+		})
+	}
 	const memories = "memories"
 	for name, tc := range map[string]struct {
 		at     func(t *testing.T, home string)
@@ -572,19 +604,7 @@ func TestALaunchLogsWhyItLeftAScopeAlone(t *testing.T) {
 			tc.at(t, home)
 			logs.Reset()
 			launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
-			var scopes, said []string
-			for line := range strings.Lines(logs.String()) {
-				var l struct {
-					Detail string
-					Scopes []string
-				}
-				if err := json.Unmarshal([]byte(line), &l); err != nil {
-					t.Fatal(err)
-				}
-				if len(l.Scopes) > 0 {
-					scopes, said = append(scopes, l.Scopes...), append(said, l.Detail)
-				}
-			}
+			scopes, said := leftAlone(t)
 			if tc.says == "" {
 				if len(said) != 0 {
 					t.Errorf("the launch says %q of %v, want nothing", said, scopes)

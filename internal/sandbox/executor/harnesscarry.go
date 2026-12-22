@@ -1120,19 +1120,26 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 
 // logLeftAlone logs the scopes a launch neither emptied nor restores, left, by
 // why: the take's one reason ([executorkeep.LeftPlaceUnusable]) reads alike for
-// a person's directory elsewhere and for one the box failed at.
+// a person's directory elsewhere and for one the box failed at. IT ADVISES
+// NOTHING: a person who moved their directory into the home would have the next
+// launch empty it.
 func logLeftAlone(ctx context.Context, box sandbox.Sandbox, harness string, left map[homeSide][]string) {
 	for side, why := range map[homeSide]string{
-		homeInside: "the box could not empty the directory: look at the modes and mounts of what is in it",
+		homeInside: "the box could not empty the directory, so the seat's memory is neither restored nor taken there",
 		homeOutside: "the directory really lies outside the box's home, so it may be a person's and another box's: " +
-			"move it into the home for the seat's memory to be kept there",
+			"the launch empties and restores nothing there, and nothing is taken from it",
 		homeUnknown: "the directory is behind a link that leads nowhere the box can enter, or the box cannot enter its home: " +
-			"point the link at a directory in the home, or remove it",
+			"the launch empties and restores nothing there, and nothing is taken from it",
 	} {
-		if scopes := left[side]; len(scopes) > 0 {
-			log.WarnContext(ctx, "harness_memory_left_alone", "harness", harness, "scopes", scopes, "sandbox_id", box.ID(),
-				"detail", why)
-		}
+		logLeft(ctx, box, harness, left[side], why)
+	}
+}
+
+// logLeft logs scopes, where there are any, as left alone, and why.
+func logLeft(ctx context.Context, box sandbox.Sandbox, harness string, scopes []string, why string) {
+	if len(scopes) > 0 {
+		log.WarnContext(ctx, "harness_memory_left_alone", "harness", harness, "scopes", scopes, "sandbox_id", box.ID(),
+			"detail", why)
 	}
 }
 
@@ -1572,11 +1579,15 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 	// A LINK STILL AT A SCOPE, one no clear empties (a shared scope in the
 	// workspace), leads to files that are not the launch's: a restore would
 	// write over them, and a take call them the seat's.
+	var links []string
 	for _, s := range row.Scopes {
 		if p := s.stored(); !s.File && slices.Contains(delivered.unread, p) {
-			passed[p], setup.uncleared = true, append(setup.uncleared, p)
+			passed[p], links = true, append(links, p)
 		}
 	}
+	setup.uncleared = append(setup.uncleared, links...)
+	logLeft(ctx, box, r.harness.Name(), links, "a link stands at the directory, and what it leads to is not the launch's: "+
+		"nothing is restored behind it, and nothing is taken from it")
 	rec := memoryLaunch{Harness: r.harness.Name(), Delivered: map[string]string{},
 		Base: map[string]executorkeep.FileBase{}, Places: placing.places, Left: placing.left, Dirs: placing.dirs,
 		Home: placing.home, Release: placing.release, Moved: placing.moved, Setup: setup.Files,
