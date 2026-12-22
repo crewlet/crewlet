@@ -53,7 +53,7 @@ func byPath(files []executorkeep.LeftOut) []executorkeep.LeftOut {
 // file's line; write the turn's line over it; judge a skill's files alone; read
 // no file beside the turn's; pass a file another added; split a skill an older
 // build does not say the rest of; hold for a state file; record a skill whose
-// removal is held as archived.
+// removal is held as archived; hold nothing for a merge past its bound.
 func TestATurnsChangeIsJudgedAsOneWhereItsFilesHangTogether(t *testing.T) {
 	t.Parallel()
 	const (
@@ -84,6 +84,8 @@ func TestATurnsChangeIsJudgedAsOneWhereItsFilesHangTogether(t *testing.T) {
 		t.Beside = executorkeep.SkillFilesBeside(nil, files)
 		return t
 	}
+	// At a file's bound alone, and past it with any entry another added.
+	full := "one\n§\n" + strings.Repeat("m", executorkeep.HarnessFileMaxBytes-len("one\n§\n"))
 	two := turn(memory(x, nil, some("x")), memory(y, nil, some("y")), index(nil, some(xLine+yLine)))
 	deploy := turn(skillFile(page, nil, some("page")), skillFile(script, nil, some("script")))
 	met := func(path string, size int) executorkeep.LeftOut {
@@ -148,6 +150,12 @@ func TestATurnsChangeIsJudgedAsOneWhereItsFilesHangTogether(t *testing.T) {
 				memory(y, some("y"), nil)),
 			want: map[string]string{x: "x", y: "y", idx: xLine + yLine},
 			left: []executorkeep.LeftOut{held(y), {Path: "memory/z.md", Why: executorkeep.LeftTooLarge}}},
+		{name: "text moved into a file merged past its bound",
+			stored: []executordomain.HarnessTurn{two, turn(entries(nil, some("one"))),
+				turn(entries(some("one"), some("one\n§\ntheirs")))},
+			last: turn(entries(some("one"), some(full)), memory(y, some("y"), nil)),
+			want: map[string]string{x: "x", y: "y", idx: xLine + yLine, notes: "one\n§\ntheirs"},
+			left: []executorkeep.LeftOut{{Path: notes, Why: executorkeep.LeftTooLarge}, held(y)}},
 		{name: "a note removed beside a state file another changed",
 			stored: []executordomain.HarnessTurn{turn(state(nil, some("1")), memory(y, nil, some("y"))),
 				turn(state(some("1"), some("2")))},
@@ -339,7 +347,8 @@ func TestAStoresRemovalIsHeldToo(t *testing.T) {
 }
 
 // A STANDING SKILL WHOSE NAME CANNOT BE READ MAY BE ANY RECORD'S, so no record
-// the turn removed goes: the record's skill may be the one that stands.
+// the turn removed goes: the record's skill may be the one that stands. The page
+// is left out for a reason that holds no removal, so nothing else keeps them.
 //
 // Mutation: read an unknown name as another skill's.
 func TestAStandingSkillOfNoReadableNameKeepsEveryRecord(t *testing.T) {
@@ -366,7 +375,7 @@ func TestAStandingSkillOfNoReadableNameKeepsEveryRecord(t *testing.T) {
 	if err := backend.DeleteBatch(t.Context(), names); err != nil {
 		t.Fatal(err)
 	}
-	last := leaving(turnOf(newTurnID(), usage(both, some(usageOf(1, "review")))), page, executorkeep.LeftNoRoom)
+	last := leaving(turnOf(newTurnID(), usage(both, some(usageOf(1, "review")))), page, executorkeep.LeftNeverCarried)
 	last.Beside = executorkeep.SkillFilesBeside(nil, last.Files)
 	applyTurn(t, w, last)
 	for _, f := range harnessSet(t, n).Files {
