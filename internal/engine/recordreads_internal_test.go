@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -174,6 +175,73 @@ func TestAnUnreachableStoreStopsTheBootInOneWordingAtEitherRead(t *testing.T) {
 					"unavailable and why", err, words)
 			}
 		})
+	}
+}
+
+// A STORE THAT NEVER ANSWERS ENDS THE BOOT WITH ITS BRING-UP WINDOW, in the same
+// one line, the deadline its cause: the step takes no time of its own, so whoever
+// allows a boot its longest time allows for this one too.
+//
+// The store is the real one, asked under a window that has just ended: the boot's
+// context expires when the test says so, never by time passing.
+//
+// Mutation: record the fields outside the window, under a context that does not
+// end or a term of the step's own, and this is red.
+func TestAStoreThatHangsEndsTheBootWithItsWindow(t *testing.T) {
+	t.Parallel()
+	boot := &expiringContext{Context: t.Context(), ended: make(chan struct{})}
+	hung := &hungStore{expire: sync.OnceFunc(func() { close(boot.ended) })}
+	_, err := aNodeBootedUnder(boot, t, nativeCleanupCompany, Options{}, nil, func(b *Backends) {
+		hung.stampedStore = b.Fleet
+		b.Fleet = hung
+	})
+	if err == nil {
+		t.Fatal("a node whose coordination store never answered started")
+	}
+	if hung.outside.Load() {
+		t.Error("the read of what the node records was given no deadline: it is outside the window")
+	}
+	said := regexp.MustCompile(`^engine: [^\n]*which fields this node's build reads[^\n]+: ` +
+		regexp.QuoteMeta(coord.ErrUnavailable.Error()) + `: [^\n]*` +
+		regexp.QuoteMeta(context.DeadlineExceeded.Error()) + `$`)
+	if !errors.Is(err, coord.ErrUnavailable) || !errors.Is(err, context.DeadlineExceeded) ||
+		!said.MatchString(err.Error()) {
+		t.Errorf("the start answers %q, want one line: the engine, what it was recording, the "+
+			"store unavailable and the deadline", err)
+	}
+}
+
+// hungStore is a fleet store whose read of what a node records waits until the
+// caller's context ends, which it brings about.
+type hungStore struct {
+	stampedStore
+	expire  func()
+	outside atomic.Bool
+}
+
+func (f *hungStore) RecordReadsOf(ctx context.Context, log, node string) (coord.RecordReads, bool, error) {
+	if _, set := ctx.Deadline(); !set {
+		f.outside.Store(true)
+	}
+	f.expire()
+	<-ctx.Done()
+	return f.stampedStore.RecordReadsOf(ctx, log, node)
+}
+
+// expiringContext is a context whose deadline passes when ended closes.
+type expiringContext struct {
+	context.Context
+	ended chan struct{}
+}
+
+func (c *expiringContext) Done() <-chan struct{} { return c.ended }
+
+func (c *expiringContext) Err() error {
+	select {
+	case <-c.ended:
+		return context.DeadlineExceeded
+	default:
+		return nil
 	}
 }
 
