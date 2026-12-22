@@ -557,6 +557,7 @@ describe("a seat's advanced settings", () => {
       maxTurns: "30",
       holdCheck: "3600",
       maxRuns: "2",
+      concurrency: "auto",
     };
     const [part] = seatParts("seat:dev", data, initial, form, { editableHandle: false });
     expect(part).toEqual({
@@ -570,6 +571,7 @@ describe("a seat's advanced settings", () => {
         { path: ["sandbox", "max_turns"], value: 30 },
         { path: ["sandbox", "hold_check_seconds"], value: 3600 },
         { path: ["sandbox", "max_concurrent_runs"], value: 2 },
+        { path: ["sandbox", "concurrency"], value: "auto" },
       ],
     });
   });
