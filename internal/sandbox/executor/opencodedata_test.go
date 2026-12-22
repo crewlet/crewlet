@@ -19,10 +19,11 @@ import (
 
 // openCodeInItsData is [fakeOpenCode] keeping its sessions and logins in the
 // directory its database lies in, as XDG_DATA_HOME, OPENCODE_DB and the
-// database's own link move it; asked its release, it answers and keeps nothing.
-// Its server says in the home what it holds for the commands it runs.
+// database's own link move it; asked its release, it answers, saying in the home
+// where it was sent for its data. Its server says there what it holds for the
+// commands it runs.
 var openCodeInItsData = strings.Replace(fakeOpenCode, `d="$FAKE_DIR"`,
-	`[ "$1" != --version ] || { echo "opencode v2.3.2"; exit 0; }
+	`[ "$1" != --version ] || { printf %s "${XDG_DATA_HOME-}" > "$HOME/versioned"; echo "opencode v2.3.2"; exit 0; }
 [ "$1" != serve ] || printf '%s|%s' "${CREWLET_XDG_DATA_HOME-kept}" "${CREWLET_OPENCODE_DB-kept}" > "$HOME/moved"
 db=${OPENCODE_DB:-opencode.db}; case $db in /*) ;; *) db="${XDG_DATA_HOME:-$HOME/.local/share}/opencode/$db";; esac
 mkdir -p "${db%/*}"; [ -e "$db" ] || : > "$db"; d=$(dirname "$(readlink -f "$db")")`, 1)
@@ -41,7 +42,8 @@ mkdir -p "${db%/*}"; [ -e "$db" ] || : > "$db"; d=$(dirname "$(readlink -f "$db"
 // too; have the clear remove it; leave it out of a pack, or of the read of the
 // box's point; judge the directory and not the database; leave OPENCODE_DB set; look
 // for the database at its default place alone, or by the link that names it; have a
-// save judge again, or the run record nothing; drop OPENCODE_DB with no word of it.
+// save judge again, or the run record nothing; drop OPENCODE_DB with no word of it;
+// ask the release with the box's data.
 func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 	t.Parallel()
 	const handed, theirLogins = `[{"id":"handed"}]`, "a-persons-login\nanother-login\n"
@@ -117,6 +119,17 @@ func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 			before := filesBelow(t, theirs)
 			if _, err := runner.ReadBoxPoint(t.Context(), b, sandbox.PointAsk{Release: "2.3.2", Env: env}); err != nil {
 				t.Fatal(err)
+			}
+			if check, err := runner.CheckCarry(t.Context(), b, sandbox.SessionArchive{Harness: executor.OpenCodeName,
+				SessionID: carriedOpenCode, Format: executor.OpenCodeArchiveFormat, Version: "2.3.2"}); err != nil || !check.Continues {
+				t.Fatalf("CheckCarry = %+v, %v", check, err)
+			}
+			sent := b.Home() + "/.local/share" // the box's own
+			if c.own && c.xdg == "" {          // which the check is not handed
+				sent = p.OpenCodeData()
+			}
+			if got := boxFile(t, b, b.Home()+"/versioned"); got != sent {
+				t.Errorf("the check of its release had OpenCode keep its data in %q, want %q", got, sent)
 			}
 			_, first := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "go", Env: env})
 			if _, err := runner.ClearArtifacts(t.Context(), b); err != nil {

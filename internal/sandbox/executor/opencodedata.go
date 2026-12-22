@@ -51,6 +51,9 @@ if [ -n "$cronamed" ]; then if crocin "$cronamed"; then crodb=$crof; else crolef
 `
 }
 
+// startsFrom is [openCodeOwnData] ([startsFrom]).
+func (OpenCode) startsFrom(paths Paths) string { return openCodeOwnData(paths) }
+
 // openCodeSettleData is [openCodeOwnData] for a run's script, which then records
 // what it settled on ([Paths.OpenCodeDatabase]) before the first OpenCode starts:
 // XDG_DATA_HOME, OPENCODE_DB and the database, a line each, the first two after
