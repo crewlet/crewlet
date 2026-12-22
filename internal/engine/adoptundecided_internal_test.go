@@ -231,6 +231,25 @@ func usageCheckpoint(t *testing.T, e *Engine, past uint64) {
 	s.resumeApplier(t.Context(), running.domain.Name())
 }
 
+// trimPublishes ticks e's trim until node has published the usage floor at generation
+// 1. One tick may publish nothing: it declines while a log whose evictions it counts
+// is out of service, as one can be right after its reanchor.
+func trimPublishes(t *testing.T, e *Engine, back *Backends, node string) {
+	t.Helper()
+	var floor coord.TrimFloor
+	defer func() {
+		if t.Failed() {
+			t.Logf("%s's trim left the usage floor at %+v", node, floor)
+		}
+	}()
+	waitUntil(t, 20*time.Second, node+"'s trim to publish its usage floor at generation 1", func() bool {
+		e.retention.Load().tick(t.Context())
+		var err error
+		floor, _, err = back.Fleet.Floor(t.Context(), usage.Domain{}.Name())
+		return err == nil && floor.Generation == 1 && floor.By == node
+	})
+}
+
 // A NODE ADOPTS WHICHEVER OF THE TWO RE-ANCHORED ITS USAGE DAYS.
 //
 // After a restore each data node re-anchors its own copy of them where its rows are
@@ -252,10 +271,7 @@ func TestANodeAdoptsWhicheverOfTheTwoReanchoredItsUsageDays(t *testing.T) {
 				if did := reanchorWhatItIsAheadOn(t, eb); !slices.Equal(did, []string{days}) {
 					t.Fatalf("B re-anchored %v, want its usage days alone", did)
 				}
-				eb.retention.Load().tick(t.Context())
-				if floor, found, err := backB.Fleet.Floor(t.Context(), days); err != nil || !found || floor.Generation != 1 {
-					t.Fatalf("B's trim published %+v (%v, %v), want its usage floor at generation 1", floor, found, err)
-				}
+				trimPublishes(t, eb, backB, d.b.Node.ID)
 				eb.Stop(context.Background())
 				backB.Close(context.Background())
 			}
@@ -282,10 +298,7 @@ func TestANodeAdoptsWhicheverOfTheTwoReanchoredItsUsageDays(t *testing.T) {
 			a.publishPositions(t.Context())
 			offered := snapshotOf(t, ea, d.a.Node.ID)
 			// A TRIM ON EITHER SIDE keeps the floor both read, at the newer generation.
-			ea.retention.Load().tick(t.Context())
-			if floor, _, err := backA.Fleet.Floor(t.Context(), days); err != nil || floor.Generation != 1 || floor.By != d.a.Node.ID {
-				t.Errorf("A's trim left the usage floor at %+v (%v), want its own at generation 1", floor, err)
-			}
+			trimPublishes(t, ea, backA, d.a.Node.ID)
 			ea.Stop(context.Background())
 			backA.Close(context.Background())
 
