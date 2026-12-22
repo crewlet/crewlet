@@ -1183,10 +1183,13 @@ codex:
   limit_windows:
     - {contains: "usage limit for ", window: model}
   # A refused key reports "unexpected status 401 Unauthorized"; a ChatGPT
-  # login that cannot be refreshed asks to "log out and sign in again".
+  # login that cannot be refreshed asks to "log out and sign in again"; a home
+  # that allows a ChatGPT login alone (forced_login_method) has a box's Codex
+  # refuse the key before the run starts (0.171.0 and 0.179.0).
   auth_markers:
     - sentinel: "401 Unauthorized"
     - sentinel: "Please log out and sign in again"
+    - sentinel: "API key login is disabled"
     - sentinel: "Not logged in"
     - sentinel: "run `codex login`"
   # AN EXECUTOR RUN'S PLAN LIMITS, which its runner composes from the

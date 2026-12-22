@@ -312,7 +312,8 @@ func TestTheHarnessIsToldItsTaskAndItsEnvironment(t *testing.T) {
 			t.Errorf("the system text repeats the task's %q:\n%s", want, system)
 		}
 	}
-	for _, want := range []string{"## Your environment", "git is already authenticated.", "linear"} {
+	for _, want := range []string{"## Your environment", "git is already authenticated.", "linear",
+		"Your workspace is `" + DefaultHome + "/workspace` (`$CREWLET_WORKSPACE`), whatever directory you start in"} {
 		if !strings.Contains(system, want) {
 			t.Errorf("the system text does not mention %q:\n%s", want, system)
 		}

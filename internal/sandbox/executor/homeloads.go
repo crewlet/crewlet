@@ -98,7 +98,7 @@ func (Codex) homeLoads(paths Paths) homeLoads {
 }
 
 func (Copilot) homeLoads(paths Paths) homeLoads {
-	return loadsOf(paths, copilotCheckouts(), paths.CopilotHome())
+	return loadsOf(paths, copilotCheckouts(nil), paths.CopilotHome())
 }
 
 func (Grok) homeLoads(paths Paths) homeLoads {

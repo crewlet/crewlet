@@ -104,10 +104,11 @@ type copilotData struct {
 	WarningType string `json:"warningType"`
 
 	// A launch attempt's lines ([copilotAttempts]): a relaunch's sets Kept of
-	// Sets, and a refusal's Reason, with the Session, the Node or the Message
+	// Sets, or that it Resumed its session out of a checkout, and a refusal's Reason, with the Session, the Node or the Message
 	// it names.
 	Kept    int    `json:"kept"`
 	Sets    int    `json:"sets"`
+	Resumed bool   `json:"resumed"`
 	Reason  string `json:"reason"`
 	Session string `json:"session"`
 	Node    string `json:"node"`
@@ -502,9 +503,15 @@ func (d *copilotEvents) Line(line []byte) {
 		d.capTurns = data.Turns
 	case copilotRelaunchMark:
 		d.nextAttempt()
-		d.transcript.add(activityline.Words(activityline.TagNote, fmt.Sprintf("Copilot refused the launch: its "+
-			"static context passed the model's budget, so the run started again with the launch instructions of %d of "+
-			"its %d repositories; the rest arrive when a file in them is first viewed", data.Kept, data.Sets)))
+		how := fmt.Sprintf("Copilot refused the launch: its static context passed the model's budget, so the run "+
+			"started again with the launch instructions of %d of its %d repositories; the rest arrive when a file in "+
+			"them is first viewed", data.Kept, data.Sets)
+		if data.Resumed {
+			how = "Copilot refused to resume the session in the repository it starts in: its static context passed the " +
+				"model's budget, so the run started again in its workspace; that repository's instructions arrive when a " +
+				"file in it is first viewed"
+		}
+		d.transcript.add(activityline.Words(activityline.TagNote, how))
 	case copilotRefusedMark:
 		d.refused = copilotRefusal(data)
 	case copilotBridgeGuardMark:

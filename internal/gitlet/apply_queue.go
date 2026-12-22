@@ -23,7 +23,7 @@ import (
 
 // applyEnqueue puts the change e names in its target's queue: its entry's row,
 // waiting, its place the record's position, keeping whom the enqueue was made
-// for ([keptCarrier]), which its landing's push rows read off the row
+// for (types.WorkingFor.Kept), which its landing's push rows read off the row
 // ([Land.pushes]).
 func (a *Applier) applyEnqueue(ctx context.Context, tx *sql.Tx, at applyContext, e Enqueue) (int, error) {
 	row, found, err := changeRowIn(ctx, tx, e.ChangeID)
@@ -55,7 +55,7 @@ func (a *Applier) applyEnqueue(ctx context.Context, tx *sql.Tx, at applyContext,
 	if kind == PartyPerson {
 		operator = e.Principal.OperatorID
 	}
-	madeFor, err := carrierColumn(keptCarrier(at, e.WorkingFor))
+	madeFor, err := carrierColumn(e.WorkingFor.Kept())
 	if err != nil {
 		return 0, err
 	}

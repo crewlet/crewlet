@@ -796,11 +796,11 @@ func dropMedia(ctx context.Context, tx *sql.Tx, c applyContext, handle, turn str
 // releaseSessionObjects takes off what goes with one turn's session, or with
 // every session of handle's seat where turn is "": its media and the sealed
 // box the turn left (ADR-0204). THE ONE RELEASE every site taking a session off
-// a row, or deleting the row, calls (the seat's budget, a stale end, a
-// retirement, an absorption or a dedupe, the retention and the seat's removal),
-// so no site can take the session and leave what was kept for it: a box
-// archive outliving its session is one no next turn continues, kept for its
-// seven days. A capture replacing its row's media is no release ([nameMedia]).
+// a row, or deleting the row, calls (the seat's budget, a retirement, an
+// absorption or a dedupe, the retention and the seat's removal), so no site can
+// take the session and leave what was kept for it: a box archive outliving its
+// session is one no next turn continues, kept for its seven days. A capture
+// replacing its row's media is no release ([nameMedia]).
 func releaseSessionObjects(ctx context.Context, tx *sql.Tx, c applyContext, handle, turn string) (int, error) {
 	statements, args := []string{turnMediaStatement, turnArchiveStatement}, []any{handle, turn}
 	if turn == "" {
@@ -1180,16 +1180,10 @@ type endBody struct {
 // the next attempt at the work finds this one to dedupe; an end naming another
 // key than the row's writes nothing, as the decide refuses it.
 //
-// AN END'S RULE IS ITS STAMP'S, never whether its ending carries went_on, so a
-// record means one thing on every node. Where the row names an older capture
-// than the turn's unkept newest, an end stamped [wentOnVersion] or above keeps
-// that session and absorbs and dedupes; one below releases it, absorbing nothing.
+// THE ROW KEEPS THE SESSION IT NAMES, whatever unkept attempt the end names: it
+// holds the turn up to it, and reads as one the turn went on past
+// ([Session.WentOn]).
 func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, error) {
-	// SERVED BY THE STAMP, as [wentOnVersion] is: below [servedVersion] the end
-	// is applied as the build before applies it, naming nothing served.
-	if c.record.V < servedVersion {
-		p.Served = nil
-	}
 	if !present(p.Handle) || !present(p.Turn) || !p.Ending.Within() ||
 		len(p.AskExcerpt) > AskExcerptMaxBytes || !servedValid(p.Served, p.ConversationKey) {
 		return 0, nil
@@ -1228,18 +1222,9 @@ func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, erro
 	}
 	delivered := p.Ending.Delivered
 	written := 0
-	// BY THE END'S OWN STAMP ([applyEnd]). Below [wentOnVersion], the older
-	// capture the row names is released below, judged on the row's place in log
-	// order, so a capture of the unkept attempt that landed after all is kept.
-	// At or above, the session stays: it holds the turn up to it, and the
-	// ending says the turn went on past it ([executorkeep.Ending.WentOn]).
-	stale := false
-	if u := p.Ending.Unkept; found && row.hasObject && u != nil && c.record.V < wentOnVersion {
-		stale = unkeptSupersedes(*u, row.launchSeq, row.captureSeq)
-	}
 	// ONLY A TURN WHOSE ROW KEEPS A SESSION ABSORBS AND DEDUPES: no other holds what
 	// its read handed out, so those turns are told again rather than lost with it.
-	keepsSession := found && row.hasObject && !stale &&
+	keepsSession := found && row.hasObject &&
 		!slices.ContainsFunc(p.Ending.SpentSessions, func(s executorkeep.SpentSession) bool {
 			return s.Session == row.sessionID
 		})
@@ -1288,27 +1273,13 @@ func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, erro
 		}
 		written += affected(res)
 	}
-	// AFTER THE RETIREMENT, so a row that ran out says that rather than this.
-	if stale {
-		res, err = tx.ExecContext(ctx, releaseStatement, c.packed, p.Handle, p.Turn)
-		if err != nil {
-			return written, fmt.Errorf("executordomain: release %s's stale session of turn %s at %s: %w",
-				p.Handle, p.Turn, c.position, err)
-		}
-		written += affected(res)
-		n, releaseErr := releaseSessionObjects(ctx, tx, c, p.Handle, p.Turn)
-		if releaseErr != nil {
-			return written, releaseErr
-		}
-		written += n
-	}
 	n, err := tomb(ctx, tx, c, p.Handle, p.Turn, p.ConversationKey, tombEnded)
 	return written + n, err
 }
 
 // nameSummary names on the ending turn's row the newest summary its end names
 // ([executorkeep.Ending.Summary]), where it names one every reader can parse.
-// A SPENT, STALE OR BUDGET-RELEASED SESSION KEEPS IT: a summary is what a run
+// A SPENT OR BUDGET-RELEASED SESSION KEEPS IT: a summary is what a run
 // that cannot continue the session starts from, and the seat's budget counts
 // none, so only what deletes the row releases it ([releaseSummary]).
 func nameSummary(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, error) {

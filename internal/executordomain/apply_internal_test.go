@@ -328,61 +328,6 @@ func TestAnEndWithNothingCapturedKeepsTheEndingAlone(t *testing.T) {
 	}
 }
 
-// AN END WHOSE TURN'S NEWEST CAPTURE WAS NOT KEPT TAKES THE OLDER ONE OFF THE
-// ROW, by the rule of an end stamped below [wentOnVersion], silent on the turn
-// going on past its row's session (an end applies by its own stamp's rule;
-// TestAnEndStampedBelowFourIsAppliedByTheRuleItWasWrittenUnder holds that
-// branch, TestAnEndWhoseTurnWentOnPastItsSessionKeepsIt the newer one). Launch
-// 2's capture was refused, so launch 1's session, which the row names, lacks
-// what launch 2 did: the end releases it, keeping the ending (which says why),
-// unless the unkept capture landed after all (the row's place is its).
-//
-// Mutation: drop the release from applyEnd's below-4 rule, or decide it on
-// anything but the row's own place, and the stale session stays or the landed
-// one goes.
-func TestAnEndWhoseNewestCaptureWasNotKeptReleasesTheOlderOne(t *testing.T) {
-	t.Parallel()
-	e := newEstate(t)
-	stale, landed, base, holder := newTurn(), newTurn(), newTurn(), newTurn()
-	unkept := &executorkeep.Unkept{LaunchSeq: 2, CaptureSeq: 1, Reason: "the object store's reservation is spent"}
-	// A LIVE TURN OF THE SAME CONVERSATION HOLDS AN ENDED BASE: the release
-	// takes the ending turn's own object and touches neither.
-	e.capture(capturing("ana", "chat:room", base, 1, 1, 100, budget))
-	e.end(ending("ana", "chat:room", base, "", executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}))
-	e.begin(beginning(e.head("ana", "chat:room"), "ana", "chat:room", holder, ""))
-
-	e.capture(capturing("ana", "chat:room", stale, 1, 1, 100, budget))
-	staleEnd := ending("ana", "chat:room", stale, "", executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
-		Unkept: unkept})
-	if env, err := DecodeEnvelope(e.encode(ConversationSubject("ana", "chat:room", stale), OpEnd,
-		ScopeSet{Subject: true}, staleEnd)); err != nil || env.V >= wentOnVersion {
-		t.Fatalf("the premise: an end that says nothing of its turn going on is stamped %d (%v), want "+
-			"below %d", env.V, err, wentOnVersion)
-	}
-	e.end(staleEnd)
-	s, found := e.session("ana", stale)
-	if !found || !s.Ended() || s.HasObject() {
-		t.Fatalf("the turn whose newest capture was refused is (%+v, %v), want it ended "+
-			"naming no session", s, found)
-	}
-	if s.Ending.Unkept == nil || s.Ending.Unkept.LaunchSeq != 2 || !strings.Contains(s.Ending.Unkept.Reason, "reservation") {
-		t.Errorf("the ending says %+v of the capture not kept, want launch 2's and why", s.Ending.Unkept)
-	}
-	if b, _ := e.session("ana", base); !b.HasObject() || !e.holds("ana", base) {
-		t.Errorf("the unkept release reached the base a live turn holds: %+v", b)
-	}
-	if h, _ := e.session("ana", holder); h.Ended() || h.BaseTurn != base {
-		t.Errorf("the unkept release reached the live turn's begun row: %+v", h)
-	}
-
-	e.capture(capturing("ana", "chat:other", landed, 2, 1, 100, budget))
-	e.end(ending("ana", "chat:other", landed, "", executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, Unkept: unkept}))
-	if s, _ := e.session("ana", landed); !s.HasObject() || s.LaunchSeq != 2 {
-		t.Errorf("the capture the end named unkept landed first and is (%+v): its session "+
-			"must stay", s)
-	}
-}
-
 // THE SEAT'S BUDGET RELEASES THE OLDEST ENDED SESSIONS FIRST, keeping their
 // endings, and never a live turn's; a capture that cannot fit even with every
 // ended session released writes nothing and releases nothing. A begun row needs

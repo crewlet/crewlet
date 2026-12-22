@@ -77,8 +77,8 @@
 // definition names (code.checks.env, each ${VAR} resolved when the box is
 // made), what the check is (config.ReservedCheckEnv: CREWLET_CHECK_REPO, _SHA,
 // _BASE, _NAME, _ATTEMPT and _API), and Gitlet's base and the path of the
-// file holding its check's token (CREWLET_GIT_URL, CREWLET_GIT_ACCESS_FILE),
-// with git configured to present it under the user `check` for that base
+// file holding its check's token (CREWLET_GIT_URL, CREWLET_GIT_ACCESS_FILE)
+// and its workspace's (CREWLET_WORKSPACE), with git configured to present it under the user `check` for that base
 // alone — and no user.name or user.email, since a check acts as nobody. Both
 // bases, Gitlet's and _API's, are written as the box dials them: in a
 // container one naming the engine host's loopback is under the runtime's name

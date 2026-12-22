@@ -55,7 +55,7 @@ func webCheckout(outcome sandbox.GrantOutcome) builtin.Checkout {
 }
 
 // webCheckoutBrief is what webCheckout's clone step says it made true.
-const webCheckoutBrief = "Repository `web` is checked out at `./web` on branch `seats/swe/ENG-7`."
+const webCheckoutBrief = "Repository `web` is checked out at `$CREWLET_WORKSPACE/web` on branch `seats/swe/ENG-7`."
 
 // A CHECKOUT'S ANSWER SAYS WHAT ITS COMMANDS MAKE TRUE: each step's brief,
 // after the commands. A run launches with no repository, so its environment
