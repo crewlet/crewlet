@@ -313,7 +313,6 @@ func TestAStopWrittenAsARunIsAboutToWaitReachesTheRunItWaitsFor(t *testing.T) {
 		for _, state := range []string{runAskedForRun, collectedToRun} {
 			t.Run(state+", at the cap "+strconv.FormatBool(capped), func(t *testing.T) {
 				t.Parallel()
-				ctx := t.Context()
 				r := newRouterRigFor(t, "lead", "chat:C1")
 				besideRigOf(t, r, 3)
 				pairChart(r)
@@ -329,7 +328,7 @@ func TestAStopWrittenAsARunIsAboutToWaitReachesTheRunItWaitsFor(t *testing.T) {
 				ev := r.writes(t, "lead", 7)
 				look := func(when string) {
 					if capped {
-						r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
+						r.e.routeSeat(t.Context(), "swe", r.subject, r.group, memo)
 					}
 					if on1, on2 := r.idsOn(t, "run-1"), r.idsOn(t, "run-2"); len(on1) != 0 ||
 						!slices.Equal(on2, []string{ev.ID.String()}) || len(ran()) != 0 {
