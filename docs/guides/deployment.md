@@ -1840,8 +1840,9 @@ a ~20 MB native library embedded in the driver, extracted on first use into
 neither `XDG_CACHE_HOME` nor `HOME` is set) and loaded from there. The cache is
 shared by every process on the host and written without a rename, so two
 engines starting at once could leave a half-written file that fails
-verification for good. Crewlet therefore extracts under a lock in
-`<cache>/turso-go/`, and clears and re-extracts an entry that will not verify.
+verification for good. Crewlet therefore extracts under a lock on
+`<cache>/turso-go/.crewlet-prepare.lock`, which the kernel frees however its
+holder ends, and clears and re-extracts an entry that will not verify.
 
 - **The same cache holds dictation's recognizer library**, downloaded on the
   first dictation into `<cache>/sherpa-onnx/` beside `turso-go/` (31 to
