@@ -173,11 +173,11 @@ func (p *Publisher) republishAll(ctx context.Context, seen Generations, floor ti
 		// NO REANCHOR IS CLAIMED where this node's store records no pass at
 		// all: that is every data node's first start — whose event log holds
 		// nothing yet, so the pass costs nothing — one that stopped before its
-		// first pass settled, or one that adopted a snapshot. Told a reanchor,
-		// an operator looking at a fresh fleet would go looking for one that
-		// never happened.
+		// first pass settled, or one that adopted a snapshot or whose replicated
+		// file was moved aside. Told a reanchor, an operator looking at a fresh
+		// fleet would go looking for one that never happened.
 		detail = "this node has not published every day since it started for the " +
-			"first time, or since a peer's snapshot last replaced its rows, so " +
+			"first time, or since its rows were last replaced or started anew, so " +
 			"every day its event log holds is published"
 	}
 	p.deps.Logger.InfoContext(ctx, "usage_republish_started",

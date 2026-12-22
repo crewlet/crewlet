@@ -6,8 +6,9 @@
 -- can lack a day this node published into records the log has since lost. The day
 -- does not move, so no ordinary tick sends it again. The adoption names its copy
 -- anew before it installs it, so a name other than the one here owes every day,
--- however the node stopped in between.
+-- however the node stopped in between. The same holds for a file that replaced one
+-- an operator moved aside: the engine names each file the first time it opens it.
 --
--- An existing row answers for the copy the migrations made (''). A node that has
--- adopted since then publishes every day once more, which is what it owes.
+-- An existing row answers for a file nothing has named (''), so every node publishes
+-- every day once more.
 ALTER TABLE usage_republished ADD COLUMN estate_instance TEXT NOT NULL DEFAULT '';

@@ -3,9 +3,11 @@ package engine
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,9 +16,12 @@ import (
 
 	"github.com/nats-io/nats.go"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -302,7 +307,7 @@ func TestANodeAdoptsWhicheverOfTheTwoReanchoredItsUsageDays(t *testing.T) {
 			// THE ADOPTED COPY OWES EVERY DAY, and a restart leaves it that copy.
 			adopted := copyAnswered(t, eb)
 			if adopted == "" {
-				t.Error("B's usage publisher answered for the copy its migrations made, not the adopted one")
+				t.Error("B's usage publisher answered for a file nothing has named, not the adopted one")
 			}
 			eb.Stop(context.Background())
 			backB.Close(context.Background())
@@ -313,6 +318,75 @@ func TestANodeAdoptsWhicheverOfTheTwoReanchoredItsUsageDays(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A NODE WHOSE REPLICATED DATABASE WAS MOVED ASIDE OWES EVERY USAGE DAY.
+//
+// It replays the log, and one that came back from a copy lacks the days this node
+// published after the copy, which its event log still holds. The migrations name
+// every file they make alike, so unless the engine names each one the new file reads
+// as the old, whose days were all answered for. A restart opens a named file.
+//
+// Mutation: open the estate without naming it.
+func TestADatabaseMovedAsideOwesEveryUsageDay(t *testing.T) {
+	t.Parallel()
+	b := testBootstrap(t)
+	base := brokertest.TempDir(t)
+	b.Store.Path = filepath.Join(base, "node", "crewlet.db")
+	brokertest.StoreIn(&b.Stream, filepath.Join(base, "stream"))
+	SeedStore(t, &b)
+	cfg, err := config.ParseCompany([]byte(nativeCleanupCompany))
+	if err != nil {
+		t.Fatalf("parse the company: %v", err)
+	}
+	stop := func(e *Engine, back *Backends) {
+		e.Stop(context.Background())
+		back.Close(context.Background())
+	}
+	e, back := bootNode(t, &b, cfg)
+	first := copyAnswered(t, e)
+	stop(e, back)
+	copied := filepath.Join(base, "copy")
+	copyStoppedBroker(t, copied, b.Stream.StoreDir)
+
+	// A DAY FIVE DAYS BACK that no ordinary tick sends and the restored log lacks.
+	e, back = bootNode(t, &b, cfg)
+	at := time.Now().UTC().Add(-5 * 24 * time.Hour)
+	day := period.At(period.Day, at, e.Zone()).Label
+	payload, err := json.Marshal(map[string]any{
+		"agent_id": "seat-1", "turn_id": "turn-1", "phase": "execute", "model": "m-1", "provider_key": "primary",
+		"input_tokens": 321, "output_tokens": 12, "total_tokens": 333,
+		"spend_days": []any{map[string]any{"day": day, "input_tokens": 321, "output_tokens": 12, "total_tokens": 333}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.backends.Store.Events().Append(t.Context(), store.EventRecord{
+		ID: "phase-1", Type: "agent_phase_completed", Category: "agent", Time: at,
+		Tags: map[string]string{"agent_id": "seat-1", "turn_id": "turn-1"}, Payload: payload,
+	}); err != nil {
+		t.Fatalf("append a phase: %v", err)
+	}
+	if again := copyAnswered(t, e); again != first {
+		t.Fatalf("a restart took the file from %q to %q, want its name kept: every start would publish every day",
+			first, again)
+	}
+	stop(e, back)
+
+	restoreBroker(t, copied, &b)
+	for _, file := range []string{"", "-wal", "-shm"} {
+		if err := os.Remove(store.ReplicatedPath(b.Store.Path, "") + file); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("move the database aside: %v", err)
+		}
+	}
+	e, _ = bootNode(t, &b, cfg)
+	if anew := copyAnswered(t, e); anew == "" || anew == first {
+		t.Errorf("the new file is named %q and the old one was %q, want a name of its own", anew, first)
+	}
+	waitUntil(t, 30*time.Second, "the day five days back to be published again", func() bool {
+		rows, err := usage.Spend(t.Context(), e.backends.Store.Replicated(), usage.SpendQuery{From: day, To: day})
+		return err == nil && len(rows) == 1 && rows[0].Input == 321
+	})
 }
 
 // copyAnswered waits until e's usage publisher has published every day for the copy

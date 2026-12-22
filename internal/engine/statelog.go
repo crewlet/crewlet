@@ -543,10 +543,20 @@ func holdEstate(ctx context.Context, db *store.DB, b *config.Bootstrap) error {
 	if !HoldsEstate(b) {
 		return nil
 	}
-	if _, err := db.OpenReplicated(ctx, estateLogs()); err != nil {
+	if err := openEstate(ctx, db); err != nil {
 		return fmt.Errorf("engine: open the replicated estate this node holds: %w", err)
 	}
 	return nil
+}
+
+// openEstate opens the replicated estate and names a file the migrations just made
+// ([statelog.NameEstate]), before an applier writes to it or an index reads it. The
+// one way the engine opens it.
+func openEstate(ctx context.Context, db *store.DB) error {
+	if _, err := db.OpenReplicated(ctx, estateLogs()); err != nil {
+		return err
+	}
+	return statelog.NameEstate(ctx, db.Replicated(), time.Now())
 }
 
 // domainEstate is the replicated estate as domain-level consumers read it; a
@@ -572,7 +582,7 @@ func (s *stateLog) reopenEstate(ctx context.Context) error {
 	if s.estateOpen() {
 		return nil
 	}
-	if _, err := s.db.OpenReplicated(ctx, estateLogs()); err != nil {
+	if err := openEstate(ctx, s.db); err != nil {
 		return fmt.Errorf("engine: open the replicated estate: %w", err)
 	}
 	return nil
@@ -2048,10 +2058,7 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 		Hold:  s.holdTail,
 		Close: func(context.Context) error { return e.backends.Store.CloseReplicated() },
 		Reopen: func(ctx context.Context) error {
-			if _, reopenErr := e.backends.Store.OpenReplicated(ctx, estateLogs()); reopenErr != nil {
-				return reopenErr
-			}
-			return nil
+			return openEstate(ctx, e.backends.Store)
 		},
 		Record: func(ctx context.Context, began time.Time, donor string,
 			m statelog.Manifest, phase statelog.AdoptionPhase) error {

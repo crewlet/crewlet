@@ -708,9 +708,9 @@ func (d *DB) UsageRepublished(ctx context.Context) (UsageAnswered, bool, error) 
 }
 
 // SetUsageRepublished records the usage log's generation on every data node,
-// and the copy of the estate, that the usage publisher has answered: every day its event log holds is
-// published again under them — or, where they moved without any node
-// re-anchoring, nothing needed publishing. See the migration that made the
+// and the copy of the estate, that the usage publisher has answered: every day its
+// event log holds is published again under them — or, where they moved without any
+// node re-anchoring, nothing needed publishing. See the migration that made the
 // table for why it is kept across a restart.
 func (d *DB) SetUsageRepublished(ctx context.Context, answered UsageAnswered) error {
 	if d == nil || d.sql == nil {
