@@ -887,7 +887,10 @@ func TestAHoldRefresherLivesNoLongerThanItsRun(t *testing.T) {
 	streams := `for fd in 0 1 2; do [ "$(readlink "/proc/$rp/fd/$fd")" = /dev/null ] || ` +
 		`{ echo "the refresher holds stream $fd: $(readlink "/proc/$rp/fd/$fd")" >&2; exit 1; }; done; `
 	pidAt := filepath.Join(t.TempDir(), "refresher")
-	script := heldRefresh(p) + marked + running + `holds || { echo "no refresher runs" >&2; exit 1; }; ` + streams +
+	// The mark may come before the refresher is more than the script's fork.
+	runs := marked + running + `i=0; until holds || [ "$i" -ge 600 ]; do sleep 0.1; i=$((i+1)); done; ` +
+		`holds || { echo "no refresher runs" >&2; exit 1; }; `
+	script := heldRefresh(p) + runs + streams +
 		`printf '%s %s' "$rp" "$rx" > ` + shellword.Quote(pidAt)
 	if err := execOK(t.Context(), box, script, "running a run's script"); err != nil {
 		t.Fatal(err)
@@ -901,7 +904,7 @@ func TestAHoldRefresherLivesNoLongerThanItsRun(t *testing.T) {
 	// A SCRIPT WHOSE ID STILL ANSWERS: its shell becomes a long sleep.
 	stuck := filepath.Join(t.TempDir(), "stuck")
 	if err := execOK(t.Context(), box, `sh -c '`+strings.ReplaceAll(heldRefresh(p), `'`, `'\''`)+
-		`exec sleep 3600' > /dev/null 2>&1 < /dev/null & echo $! > `+shellword.Quote(stuck)+`; `+marked+
+		`exec sleep 3600' > /dev/null 2>&1 < /dev/null & echo $! > `+shellword.Quote(stuck)+`; `+runs+
 		`printf '%s %s' "$rp" "$rx" > `+shellword.Quote(pidAt), "starting a stuck script"); err != nil {
 		t.Fatal(err)
 	}
