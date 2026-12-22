@@ -323,25 +323,6 @@ func untar(t *testing.T, archive []byte, dir string) {
 	}
 }
 
-// grokHelperRun runs a command of the helper as a box does, answering its exit
-// status and output.
-func grokHelperRun(t *testing.T) func(args ...string) (int, string) {
-	t.Helper()
-	node := filepath.Join(grokNodeRuntime(t), "build", "node", "bin", "node")
-	return func(args ...string) (int, string) {
-		t.Helper()
-		cmd := exec.Command(node, append([]string{"--no-warnings", "grok_helper.mjs"}, args...)...) //nolint:gosec // the suite's own helper
-		out, err := cmd.CombinedOutput()
-		if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
-			return exit.ExitCode(), string(out)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		return 0, string(out)
-	}
-}
-
 // A CALL GROK STORED AS FAILED IS EXPORTED AS FAILED, its hooks' answers beside it:
 // the export of a real 2.0.15 session whose call timed out is the record the notes
 // cases read and the one its archive carries.
@@ -349,10 +330,10 @@ func grokHelperRun(t *testing.T) func(args ...string) (int, string) {
 // Mutation: read the failure off the result's part alone, where Grok writes none.
 func TestTheGrokHelperExportsAFailedCallAsFailed(t *testing.T) {
 	t.Parallel()
-	run, dir := grokHelperRun(t), t.TempDir()
+	node, dir := filepath.Join(grokNodeRuntime(t), "build", "node", "bin", "node"), t.TempDir()
 	untar(t, grokFixture(t, "notes.session.tgz"), dir)
 	const session = "11111111-2222-4333-8444-00000000a003"
-	if code, out := run("export", filepath.Join(dir, session, "session.sqlite"), dir+"/out.jsonl"); code != 0 {
+	if code, out := grokHelperRun(t, node, "export", filepath.Join(dir, session, "session.sqlite"), dir+"/out.jsonl"); code != 0 {
 		t.Fatalf("export exit %d: %s", code, out)
 	}
 	want := grokFixture(t, "notes.record.jsonl")
@@ -374,9 +355,13 @@ func TestTheGrokHelperExportsAFailedCallAsFailed(t *testing.T) {
 // prompt; copy the store with cp; answer an unforeseen error with exit 1.
 func TestTheGrokHelperExportsAStoreAsItsRecord(t *testing.T) {
 	t.Parallel()
-	run, dir := grokHelperRun(t), t.TempDir()
+	node, dir := filepath.Join(grokNodeRuntime(t), "build", "node", "bin", "node"), t.TempDir()
 	untar(t, grokFixture(t, "plain.session.tgz"), dir)
 	const session = "11111111-2222-4333-8444-00000000a001"
+	run := func(args ...string) (int, string) {
+		t.Helper()
+		return grokHelperRun(t, node, args...)
+	}
 	store := filepath.Join(dir, session, "session.sqlite")
 	want, _ := os.ReadFile(filepath.Join(dir, session+".jsonl"))
 	if code, out := run("export", store, dir+"/out.jsonl"); code != 0 {
