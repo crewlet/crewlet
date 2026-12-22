@@ -1421,7 +1421,7 @@ func TestAnApplierRunAgainLeavesNoRecordOfAGappedLogBehind(t *testing.T) {
 					for i := 0; writing.Err() == nil; i++ {
 						node := fmt.Sprintf("node-%02d-%05d", w, i)
 						// ON THE LOG IS ENOUGH: a halted applier leaves its row pending.
-						if res, err := askTurns(t.Context(), running, node, day, 1); err == nil && res.Position.Seq > 0 {
+						if res, err := askTurns(writing, running, node, day, 1); err == nil && res.Position.Seq > 0 {
 							mu.Lock()
 							written[node] = res.Position.Seq
 							mu.Unlock()
