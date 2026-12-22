@@ -233,9 +233,8 @@ func seenArchives(m Model) map[*ModelArchive]bool {
 // dir until release.
 func locked(ctx context.Context, dir string) (context.Context, func()) {
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
-	deadline, _ := ctx.Deadline()
 	unlock := func() {}
-	if release, held := nativelib.Lock(dir, deadline); held {
+	if release, held := nativelib.Lock(ctx, dir); held {
 		unlock = release
 	}
 	return ctx, func() {
