@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
@@ -220,6 +221,18 @@ func (s searchedSet) started(handle RunHandle) *executorkeep.SessionsSearched {
 	record.LeftOut = append(record.LeftOut[:len(record.LeftOut):len(record.LeftOut)], handle.SearchedNotWritten...)
 	record.Handed -= len(handle.SearchedNotWritten)
 	return &record
+}
+
+// sessionsRead is who req's run reads the words of from its start, for its
+// memory's provenance: the senders that woke its turn, and, where it was handed
+// any session, the seat, as read_session names what one holds
+// ([provenance.ExecutorSession]). Its harness's search answers inside the
+// harness, so no bridge sees what the run read of one.
+func sessionsRead(req LaunchRequest, searched *executorkeep.SessionsSearched) []provenance.Author {
+	if searched == nil || searched.Handed == 0 {
+		return req.MemoryAuthors
+	}
+	return slices.Concat(req.MemoryAuthors, provenance.ExecutorSession(req.Turn.AgentHandle).Authors)
 }
 
 // searchedLine names each session left out, its turn or session and why, for

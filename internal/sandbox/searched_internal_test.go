@@ -6,13 +6,16 @@ import (
 	"io"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/provenance"
 )
 
 // searchedLog is the executor log as a search reads it, its archives streamed
@@ -325,6 +328,59 @@ func TestALaunchSaysWhichSearchedSessionsItsRunnerCouldNotWrite(t *testing.T) {
 	}
 	if (searchedSet{}).started(RunHandle{}) != nil {
 		t.Error("a runner that searches no store says something of it")
+	}
+}
+
+// A MEMORY A RUN HANDED THE SEAT'S SESSIONS LEAVES NAMES THE SEAT AMONG WHOSE
+// WORDS IT READ, beside the senders that woke its turn: its harness reads them
+// inside itself, where no bridge counts them. A run handed none names no more
+// than its senders, whichever harness it runs.
+//
+// Mutation: attach the senders alone, or the seat whatever was handed.
+func TestARunHandedTheSeatsSessionsCountsTheSeatAmongItsMemorysAuthors(t *testing.T) {
+	t.Parallel()
+	person := provenance.Author{Kind: iam.ActorHuman, Seat: "founder"}
+	sender := executorkeep.EntryAuthor{Kind: person.Kind, Seat: person.Seat}
+	for _, handed := range []bool{true, false} {
+		t.Run(strconv.FormatBool(handed), func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, restore, kept := keptTurn(t)
+				rig.runner.Searches = true
+				log := &searchedLog{keptRestore: restore}
+				if handed {
+					row := restore.rows["t1"]
+					row.Turn, row.ConversationKey, row.SessionID, row.CapturedAt = "t-before", "chat:before", "s-before", time.Now()
+					restore.rows["t-before"], log.order = row, []string{"t-before"}
+				}
+				req := continuingKept(kept)
+				req.MemoryAuthors = []provenance.Author{person}
+				c, err := NewCoordinator(CoordinatorOptions{
+					Fleet:   fleetOf(nil),
+					Answers: rigAnswers(), Leads: rigLeads(),
+					Queue: rig.queue, Pending: rig.pending, Manager: rig.manager,
+					Resume: &resumeSpy{}, Audience: &audienceSpy{}, Pushes: &pushSpy{},
+					Lease:    leased(rigLease),
+					Restore:  restore,
+					Searches: log,
+					SpoolDir: rig.coordinator.spoolDirectory(),
+				})
+				if err != nil {
+					t.Fatalf("NewCoordinator: %v", err)
+				}
+				t.Cleanup(c.Stop)
+				if _, err := c.Launch(t.Context(), rig.manager, req); err != nil {
+					t.Fatalf("relaunch: %v", err)
+				}
+				want := []executorkeep.EntryAuthor{sender}
+				if handed {
+					want = append(want, executorkeep.EntryAuthor{Kind: iam.ActorAgent, Seat: "swe"})
+				}
+				if got := rig.get("t1").MemoryAuthors; !slices.Equal(got.Authors, want) {
+					t.Errorf("the run's memory names %+v, want %+v", got.Authors, want)
+				}
+			})
+		})
 	}
 }
 
