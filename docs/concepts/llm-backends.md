@@ -145,7 +145,8 @@ environment holds, so a stray `ANTHROPIC_API_KEY` cannot bill the metered accoun
 under a flat-rate plan.
 
 `model` is what Claude Code's `--model` accepts: an alias following the vendor's
-current model (`sonnet`, `opus`, `haiku`) or an exact id (`claude-opus-5-5`).
+current model (`opus`, `sonnet` and the others Claude Code itself lists) or an
+exact id (`claude-opus-5-5`).
 Thinking, effort and output limits are Claude Code's to decide; see
 [What an entry does not set](#what-an-entry-does-not-set).
 
@@ -545,11 +546,13 @@ Levels are each harness's own, not one vocabulary: Claude Code has no `none` or
 each model. A level is checked on every write against the entry's harness, and a
 harness with no setting the engine can pass refuses the field rather than dropping
 it. It is an admission rule like the model grammar: a write is refused, a revision
-being applied is warned about.
+being applied is warned about. It is never checked against the entry's model: which
+levels a model takes changes with the vendor's releases, so what one does on it is
+the harness's to decide.
 
-| Harness | Levels | Passed as | Where the model decides |
+| Harness | Levels | Passed as | On a model that lacks the level |
 |---|---|---|---|
-| `claude-code` | `low` `medium` `high` `xhigh` `max` | `--effort` | Refused on the models Claude Code runs without effort (Claude 3, Opus 4 and 4.1, Sonnet 4 and 4.5, Haiku 4.5); Opus 4.5 takes up to `high`, Opus and Sonnet 4.6 skip `xhigh`. An alias takes every level, though on a cloud provider or gateway `haiku` can name Haiku 4.5, which runs without effort. |
+| `claude-code` | `low` `medium` `high` `xhigh` `max` | `--effort` | Claude Code lowers it to the highest the model takes, and sends none to a model that takes none. A model it does not know is sent the level as given (measured on 2.1.355). |
 | `codex` | `none` `minimal` `low` `medium` `high` `xhigh` `max` `ultra` `persistent` | `-c model_reasoning_effort` | The model's API refuses a level it lacks. |
 | `opencode` | `none` `minimal` `low` `medium` `high` `xhigh` `max` | the model's variant, `provider/model#level` | Variants are each model's, from models.dev; a run on one the model lacks fails with OpenCode's "Variant unavailable". |
 | `copilot` | `none` `minimal` `low` `medium` `high` `xhigh` `max` | `--reasoning-effort` | A model that refuses the effort fails the call, with the provider's message on stderr. |
@@ -3057,7 +3060,7 @@ removes a field.
 | `api_key_model_env` | Where the harness reads its model when the key in `api_key_env` signs it in, for a harness whose key is part of a model of its own (`kimi-code`'s `KIMI_MODEL_NAME`). Under `auth.mode: api-key` the entry's `model` goes there and `model_args` is not passed; under any other mode it is removed. An entry's `env` may not set it, and `inherit-env`, which forwards only the key, is refused. Needs `api_key_env`. |
 | `api_key_env_shared` | `api_key_env` is a generic name other vendors' keys are kept under too (`qwen-code`'s `OPENAI_API_KEY`): an `api-key` entry must name its key as `auth.api_key`, the variable is never read in its place from the secret store or the engine's environment, and `inherit-env`, which forwards the engine's own, is refused. |
 | `model_names_provider` | The harness reads its model as `<provider>/<model>`, split at the first slash, so a `model` with nothing before or after that slash (as the harness is handed it, through `model_args`) is refused on a write. Declared by `opencode` only — measured from its source; `hermes` and `pi` document a `provider/id` model but are not known to refuse a bare one. |
-| `effort` | How the harness takes an entry's reasoning `effort`, and which levels it takes: `args` (after the model's), `model_suffix` (added to the model, as OpenCode's `#variant`) or `env`, each carrying `{effort}`; `levels`, every level the harness accepts in its own spelling; and `models`, rules (`match`, a regular expression over the model argument, and the `levels` it narrows to; none means that model runs with no effort) for the models the harness restricts. See [Reasoning effort](#reasoning-effort). |
+| `effort` | How the harness takes an entry's reasoning `effort`, and which levels it takes: `args` (after the model's), `model_suffix` (added to the model, as OpenCode's `#variant`) or `env`, each carrying `{effort}`; and `levels`, every level the harness accepts in its own spelling. No rule here names a model. See [Reasoning effort](#reasoning-effort). |
 | `effort_note` | On a profile with no `effort`, why the harness has none the engine passes, said in the refusal of an entry's `effort`. |
 | `env_sign_in` | The harness reads its model provider's key from its own environment, so a [credential-named](#6-a-provider-key-in-env-opencode-hermes-pi) variable in the entry's `env` signs it in. |
 | `credential_paths` | The login files, relative to the seat home: each must name a file inside it (not the home itself, not a path ending in a separator), no two may share a file name, and none may be named `crewlet-bundle.json` (a bundle's manifest, naming the harness it was exported from) or, beside a `credential_store`, `exported-credentials` (the store's document): the shared directory and a bundle keep each file under its name. |
@@ -3079,7 +3082,7 @@ removes a field.
 | `limit_windows` | `{contains, window}`: the window a vendor's sentence names (`weekly limit` is `weekly`), for a limit no `limit_reports` entry named one for. Compared case-sensitively against the sentence already taken as the vendor's report; the first that matches decides. `{model}` in `contains` stands for the models the sentence names: `hit your {model} limit` is a `model` window, whichever model that is. |
 | `plan_read` | The harness's own read of its plan's windows, made with no model call ([The engine reads each plan's status](#the-engine-reads-each-plans-status)): `args`, `fence` (variables set for the read only so that any model request it makes fails on the host; never a credential), `text` (where its JSON carries the screen) and `turns` (its turn count: a read reporting any is refused), `windows` (`{opens, window, hours, model}`: the line opening with `opens` reports that window), `used_suffix` (what follows the whole percent used) and `reset_separator`/`reset_unit` as a limit marker's. Run in the entry's login home, for an entry signed in with a login kept in files; needs a profile that keeps one. |
 | `sign_in_env` | The variables that sign the harness in when an entry's `env` sets one: a cloud provider's switch or a gateway's or account's token (Claude Code's `ANTHROPIC_AUTH_TOKEN` and its seven platform switches, `CLAUDE_CODE_USE_BEDROCK`, `_VERTEX`, `_FOUNDRY`, `_ANTHROPIC_AWS`, `_ANTHROPIC_GOOGLE_CLOUD`, `_MANTLE` and `_GATEWAY`; Copilot's `GH_TOKEN` and `GITHUB_TOKEN`). An agent's integration credential under one is withheld from its executor's box. [`auth.mode: env`](#7-a-cloud-provider-or-gateway-authmode-env) requires one. Never `token_env`, `api_key_env` or an isolation variable, and never beside `env_sign_in`. |
-| `identity_env` | Variables, none of them a credential, whose values say which account or endpoint a call reaches (Claude Code's `AWS_REGION`, `AWS_PROFILE`, `ANTHROPIC_VERTEX_PROJECT_ID`, `CLOUD_ML_REGION`, `ANTHROPIC_FOUNDRY_RESOURCE` and the Bedrock, Vertex, Foundry and gateway base URLs). Folded into the entry's sign-in identity, so two entries in different regions, projects or gateways sit out their limits apart, and with `sign_in_env`'s switches the only variables of an entry's `env` its identity as a session's entry is built from ([Code sandbox](code-sandbox.md#a-relaunch-continues-the-turns-session)). An entry's value for one is the entry's route, which that identity takes cleaned: an address keeps its scheme, host, port and path (a gateway routed by its path stays apart), loses its userinfo, query, fragment, default port and one trailing slash, and has its dot segments resolved; a schemeless `host:port` (`OLLAMA_HOST`'s `127.0.0.1:11434`) keeps both, its host lower-cased; a plain name (letters, digits, `.`, `_`, `-`, `~`, `+`) and a file's path (beginning with `/` or `~`) are kept as they are, case included. A variable holding a name somebody chose (`AWS_PROFILE`; a Google project's `ANTHROPIC_VERTEX_PROJECT_ID`, `VERTEX_PROJECT_ID`, `GOOGLE_CLOUD_PROJECT` and `GCLOUD_PROJECT`; `HERMES_INFERENCE_PROVIDER`) takes it however it is spelled (`Prod Team`, `example.com:my-project`, `custom:local`), one that is no plain name as a digest. Any other value, or a value or path segment shaped like a key (beginning `sk-`, `xai-`, `ghp_`, `AIza` and the like, then 32 or more key characters), is refused naming the variable and never its value: a literal when the config is validated, a `${VAR}` when the entry is built. A box's own routing is outside the identity. Never a credential the profile signs in by (`token_env`, `api_key_env`, a credential of `sign_in_env`, or under `env_sign_in` any credential-named variable), nor an isolation variable. |
+| `identity_env` | Variables, none of them a credential, whose values say which account or endpoint a call reaches (Claude Code's `AWS_REGION`, `AWS_PROFILE`, `ANTHROPIC_VERTEX_PROJECT_ID`, `CLOUD_ML_REGION`, `ANTHROPIC_FOUNDRY_RESOURCE`, the Bedrock, Vertex, Foundry and gateway base URLs, and each model's own Vertex region). A name ending in `*` stands for every variable that begins with what is before it and is no credential (`VERTEX_REGION_CLAUDE_*`), for a harness that reads one per model. Folded into the entry's sign-in identity, so two entries in different regions, projects or gateways sit out their limits apart, and with `sign_in_env`'s switches the only variables of an entry's `env` its identity as a session's entry is built from ([Code sandbox](code-sandbox.md#a-relaunch-continues-the-turns-session)). An entry's value for one is the entry's route, which that identity takes cleaned: an address keeps its scheme, host, port and path (a gateway routed by its path stays apart), loses its userinfo, query, fragment, default port and one trailing slash, and has its dot segments resolved; a schemeless `host:port` (`OLLAMA_HOST`'s `127.0.0.1:11434`) keeps both, its host lower-cased; a plain name (letters, digits, `.`, `_`, `-`, `~`, `+`) and a file's path (beginning with `/` or `~`) are kept as they are, case included. A variable holding a name somebody chose (`AWS_PROFILE`; a Google project's `ANTHROPIC_VERTEX_PROJECT_ID`, `VERTEX_PROJECT_ID`, `GOOGLE_CLOUD_PROJECT` and `GCLOUD_PROJECT`; `HERMES_INFERENCE_PROVIDER`) takes it however it is spelled (`Prod Team`, `example.com:my-project`, `custom:local`), one that is no plain name as a digest. Any other value, or a value or path segment shaped like a key (beginning `sk-`, `xai-`, `ghp_`, `AIza` and the like, then 32 or more key characters), is refused naming the variable and never its value: a literal when the config is validated, a `${VAR}` when the entry is built. A box's own routing is outside the identity. Never a credential the profile signs in by (`token_env`, `api_key_env`, a credential of `sign_in_env`, or under `env_sign_in` any credential-named variable), nor an isolation variable. |
 | `token_prefix` | How the vendor's headless token begins (`sk-ant-oat01-`): what a stored token's hint shows, what tells a key pasted where a token belongs from the token, and how `-capture-token` finds the token in what `capture_token_args` prints. Requires `token_env`. |
 | `api_key_prefix` | How the vendor's API key begins (`sk-ant-api03-`, `sk-`), for the same two readings. Requires `api_key_env`, and may not overlap `token_prefix`. |
 | `token_lifetime_days` | How long a headless token the harness mints lasts, as the vendor documents it (Claude Code: 365). A stored token's expiry is computed as when it was stored plus this, never read from the token, which is opaque. Zero is unknown. Requires `token_env`. |
@@ -3087,7 +3090,7 @@ removes a field.
 | `device_code_patterns` | `{url, code, lifetime}`: regular expressions, each with a capture group, that read the address, the code and the code's lifetime in minutes out of what `device_login_args` prints, with colour stripped. `url` and `code` are required. |
 | `status_text_args` | The `status_args` command in words, for `crewlet llm status`, where `status_args` prints JSON for the engine to read. Absent, `crewlet llm status` shows what `status_args` prints. |
 | `status_fields` | `{signed_in, method, account, detail}`: where in the JSON `status_args` prints whether it holds a login (a boolean, which then answers whatever the exit; a document without it is unknown), the sign-in method, the account and why an answer is unknown (`detail`, read only beside `signed_in`, which it requires), each a list of paths of which the first holding a value wins. Absent, a status reads the exit code alone (0 signed in, 1 signed out). |
-| `model_aliases` | `{id, name, detail, model, version}`: model names the harness resolves itself (`opus`, `sonnet`, `haiku`), which no catalogue lists. `model` and `version` are what the alias resolves to on the vendor's own service for the builds `written_for` names (`claude-opus-5-5`, `5.5`), set together or not at all; the version must be the model id's own. When the vendor ships a model an alias moves to, re-read `models_docs` and update both. |
+| `model_read` | How the harness is asked which models its own names run (`opus` is Claude Code's latest Opus), which no catalogue lists, signed in to nothing and with no model call: `args`, `stdin` (the one line it is handed) and `fence` (as `plan_read`'s); `models` (where one line of its JSON carries its list) and, in an entry of it, `id` (the name the harness takes), `name` (how it writes it) and `model` (the model it runs); and `except`, ids that name no one model (`default`, which runs whatever the account is recommended). The names move with every release, so a profile says how to ask for them and never lists them. Absent, the harness is offered no names of its own. |
 | `models_docs` | The vendor's own page of the models the harness takes; an `https` address. |
 | `marker_scope` | Where markers match: `answer-and-stderr` (default), `stderr`, or `events` (the class in the harness's own failure events, compared by equality; `jsonl` only, and stderr is not searched). |
 | `marker_events` | Under `marker_scope: events`, the event kinds (read through `event_type_path`) the harness reports a failure in. Refused beside any other scope. |
@@ -3163,8 +3166,7 @@ harness's own variable (`api-key`), or for OpenCode, Hermes and Pi a provider's 
 login made on the engine host with `crewlet llm login`, or for Qwen Code and Antigravity CLI one
 made with the harness and adopted with `-from-host`; Claude Code's headless token and cloud
 providers; Codex's device code. Qwen Code takes its key and its OpenAI-compatible endpoint. The
-effort control offers
-only the levels the harness takes on the chosen model, or says why it has none
+effort control offers the harness's own levels, or says why it has none
 ([Reasoning effort](#reasoning-effort)). A harness with no box runner says it runs a seat's turns on
 the host; the web tools switch and Ask Crewlet are offered only where the engine allows them. A
 `custom` harness is written in Configuration, since it needs its own profile. The wizard's knowledge
@@ -3173,8 +3175,8 @@ of each harness is held to its profile by
 
 A seat's field is written as one model or one fleet, never a chain: a fallback it named is dropped,
 and the confirm names each one dropped. The job with a fixed deadline (the wake
-triage, [Auxiliary work and latency](#auxiliary-work-and-latency)) marks a fast
-model in its picker and never refuses another. A helper's model takes effect when a
+triage, [Auxiliary work and latency](#auxiliary-work-and-latency)) says so on its
+row, and its picker takes any model. A helper's model takes effect when a
 node applies the revision, with no restart: Ask Crewlet and the Advisor read it from the revision the
 node runs on every call, and the dashboard asks again when the node applies one.
 
@@ -3251,12 +3253,16 @@ takes `secrets.write`, so a caller without it removes the model and leaves its v
 Settings › Secrets. A device sign-in still running for the model ends, and stores no login.
 
 **Suggestions without a credential.** The model step lists each vendor's models from the public
-[models.dev](https://models.dev) catalogue, the harness's aliases and the vendor's model page;
+[models.dev](https://models.dev) catalogue, the harness's own names and the vendor's model page;
 nothing typed on the page is sent anywhere to list them, and any model name is still accepted as
-text. A node that cannot reach the catalogue offers the aliases, the page and free text. An alias
-shows the version it resolves to today (Opus 5.5) where its harness profile records one and the
-model signs in to the vendor's own service; on a cloud account, a gateway or an unchanged sign-in it
-shows none.
+text. A node that cannot reach the catalogue offers the harness's names, the page and free text.
+The names, and the model each runs today ("Runs Claude Opus 5.5 today"), are what the harness
+installed on the node that answers says: it is asked signed in to nothing and with no model call
+([`model_read`](#profile-fields)), and asked again once it is updated or a day has passed, so a
+new model needs no Crewlet release. On a cloud account, a gateway or an unchanged sign-in a name can
+run another model, and the page says only that the harness picks it. Where the harness cannot be
+asked (not installed on that node, a build that answers otherwise), the step says why and takes any
+name as text.
 
 **The model alarms** (`llm_credential_expiring` at 30 days, `llm_credential_expires_soon` at 7,
 `llm_sign_in_refused`, `llm_limit`, and `llm_limit_waiting` once a seat has waited 15 minutes) are

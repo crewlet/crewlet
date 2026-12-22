@@ -135,7 +135,9 @@ func (r routeRole) Valid() bool {
 	return false
 }
 
-// routeVar is one variable a [router] declares, and its role.
+// routeVar is one variable a [router] declares, and its role: by name, or, as
+// a profile's identity_env writes one, by how a harness's variable per model
+// begins and a "*".
 type routeVar struct {
 	Name string
 	Role routeRole

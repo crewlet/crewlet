@@ -448,6 +448,10 @@ type Engine struct {
 	// (modelcheckrun.go).
 	modelChecks modelChecks
 
+	// harnessNames is what each harness installed on this node calls its
+	// models ([Engine.HarnessNames]).
+	harnessNames harnessNames
+
 	// testNode is the node id an engine built with no node answers for
 	// itself, for a case standing up several engines on one coordination store.
 	testNode string
