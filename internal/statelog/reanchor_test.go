@@ -301,7 +301,7 @@ func TestAReanchorThatWouldSplitTheFleetIsRefused(t *testing.T) {
 		}
 	}
 	within := says(restored(statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2"}))
-	if !strings.Contains(within, "nothing to re-anchor there") || !strings.Contains(within, "move its database aside") ||
+	if !strings.Contains(within, "nothing to re-anchor there") || !strings.Contains(within, "move its replicated database aside") ||
 		strings.Contains(within, "-force") {
 		t.Errorf("where the peer's rows end within the log the refusal says %q, want this node's rows given up", within)
 	}
@@ -310,6 +310,18 @@ func TestAReanchorThatWouldSplitTheFleetIsRefused(t *testing.T) {
 	rebuilt.Elsewhere = []statelog.ReanchoredElsewhere{{Stream: "OTHER", Peer: "node-2", Needs: true}}
 	if said := says(rebuilt); strings.Contains(said, "retention evict") || !strings.Contains(said, "bring back one that does") {
 		t.Errorf("over a rebuilt log the refusal says %q, want no eviction", said)
+	}
+	// WHERE THIS NODE RE-ANCHORED ONE PAST THE PEER TOO, sending it to the peer would
+	// send it round: the peer refuses in the same words, and neither can adopt.
+	both := statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2", Needs: true, Behind: true}
+	if said := says(restored(both)); !strings.Contains(said, "neither can adopt from the other any more") ||
+		!strings.Contains(said, "stop node-2, evict it here (`crewlet retention evict node-2 -confirm node-2`)") ||
+		strings.Contains(said, "by itself") {
+		t.Errorf("where each re-anchored a log the refusal says %q, want one of the two evicted", said)
+	}
+	rebuilt.Elsewhere = []statelog.ReanchoredElsewhere{both}
+	if said := says(rebuilt); strings.Contains(said, "retention evict") || !strings.Contains(said, "evict it there") {
+		t.Errorf("and over a rebuilt log %q, want the eviction on the peer alone", said)
 	}
 	// EACH NODE'S OWN COPY splits nothing, and nor does a fleet where nobody did.
 	own := restored(statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2"})

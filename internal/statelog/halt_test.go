@@ -133,6 +133,16 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 				{Stream: "CREWLET_THIRD", To: 2}})
 			return halted(t, h, statelog.ErrGenerationPassed)
 		}, "with the records 4 to 9 of CREWLET_OTHER and records of CREWLET_THIRD up to 2, which"},
+		{statelog.StopUndecidedRebuilt, func(t *testing.T) *applyHarness {
+			h := newApplyHarness(t, probeDomain{})
+			h.rebuild(probeDomain{}, born)
+			if h.runner.ObserveStream(born.Add(time.Hour)) == nil {
+				t.Fatal("a stream created an hour later established no rebuild")
+			}
+			passByPeer(t, h)
+			h.runner.SnapshotKeptOut([]statelog.LostRows{{Stream: "CREWLET_OTHER", From: 4, To: 9}})
+			return h
+		}, "with the records 4 to 9 of CREWLET_OTHER, which"},
 	} {
 		t.Run(string(tc.cause), func(t *testing.T) {
 			t.Parallel()
@@ -172,7 +182,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			switch tc.cause {
 			case statelog.StopRecreated, statelog.StopDiverged, statelog.StopPassed, statelog.StopNoDonor,
 				statelog.StopNoDonorRebuilt, statelog.StopNotInstalled, statelog.StopNotAsked,
-				statelog.StopUndecided:
+				statelog.StopUndecided, statelog.StopUndecidedRebuilt:
 				explained = statelog.RefuseWrongStream
 			}
 			for _, code := range []statelog.ReadRefusal{statelog.RefuseStalled, statelog.RefuseWrongStream,

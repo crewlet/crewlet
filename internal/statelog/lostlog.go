@@ -91,7 +91,8 @@ func (in ReportInputs) lostRecords(d DomainInputs) []RowsReach {
 		node := RowsReach{NodeID: row.NodeID, Seq: at.Seq, Rows: RowsWithin}
 		switch found := d.Rewound != nil && d.Rewound.Node == row.NodeID; {
 		case rebuilt:
-			if at.StreamCreatedAt.Equal(own.StreamCreatedAt) {
+			// A row keeps the instant to the microsecond, a running node the broker's own.
+			if IdentityOf(at.StreamCreatedAt, own.StreamCreatedAt, true) == StreamSame {
 				node.Rows = RowsOtherStream
 			}
 		case at.LogDiverged || found && d.Rewound.Diverged || diverged && row.NodeID == in.NodeID:

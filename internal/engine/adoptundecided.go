@@ -25,7 +25,8 @@ import (
 //
 // The other two logs keep nothing waiting, since what is lost of them comes back:
 // a missing vector is computed again, and a usage day is published again after an
-// adoption (internal/usage, republish.go).
+// adoption (internal/usage, republish.go), while the node that counted it is up and
+// its event log still holds it.
 //
 // Every log at once, from the ends the join has just read: a boot waits for this.
 func (s *stateLog) undecided(ctx context.Context, logs map[string]*jetstream.DomainLog,

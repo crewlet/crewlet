@@ -2034,7 +2034,7 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 			"detail", "this node needs a peer's snapshot, which replaces its whole "+
 				"database, and its rows hold these records that their logs lost, so it "+
 				"asks for none until they are given up: re-anchor those logs on the "+
-				"node whose rows go on, or move this node's database aside")
+				"node whose rows go on, or move this node's replicated database aside")
 		return joinKeptOut, need, nil
 	}
 

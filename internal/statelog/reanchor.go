@@ -216,6 +216,10 @@ type ReanchoredElsewhere struct {
 	// that it has to be re-anchored there as well. Where they don't, the verb
 	// refuses on Peer too: that log goes on from its own records.
 	Needs bool
+
+	// Behind is whether this node re-anchored a log past Peer's rows as well, so
+	// that neither can adopt from the other any more.
+	Behind bool
 }
 
 // Splitting is the refusal of a reanchor while a peer already re-anchored another
@@ -238,13 +242,24 @@ func (in ReanchorInputs) Splitting() error {
 	if !first.Needs {
 		instead = fmt.Sprintf("%s's rows end within %s, so there's nothing to re-anchor there: that log "+
 			"goes on from its own records. To give up what only this node holds past them, stop this node, "+
-			"move its database aside and start it, and it adopts %s's snapshot", first.Peer, stream, first.Peer)
+			"move its replicated database aside and start it, and it adopts %s's snapshot", first.Peer, stream, first.Peer)
 	}
 	gone := fmt.Sprintf("If %s is gone for good, evict it (`crewlet retention evict %s -confirm %s`) before you "+
 		"re-run", first.Peer, first.Peer, first.Peer)
-	if IdentityOf(in.KeyedTo, in.StreamCreatedAt, !in.KeyedTo.IsZero()) == StreamRecreated {
+	keyed := IdentityOf(in.KeyedTo, in.StreamCreatedAt, !in.KeyedTo.IsZero())
+	if keyed == StreamRecreated {
 		// The eviction would be refused too ([Publisher.checkIdentity]).
 		gone = "If no live node holds that generation, " + rebuiltRemedy
+	}
+	if first.Behind {
+		// Each was told to go on at the other, and neither could adopt.
+		instead = fmt.Sprintf("This node re-anchored one past %s's rows as well, so neither can adopt from the "+
+			"other any more, and one of the two has to be evicted. To go on with %s's rows, stop this node, evict "+
+			"it there and, if they reach past %s, re-anchor that log there", first.Peer, first.Peer, stream)
+		if keyed != StreamRecreated {
+			gone = fmt.Sprintf("To go on with this node's, stop %s, evict it here (`crewlet retention evict %s "+
+				"-confirm %s`) and re-run", first.Peer, first.Peer, first.Peer)
+		}
 	}
 	return refuseReanchor("%s already re-anchored %s past this node's rows. A snapshot is adopted whole, so "+
 		"once each of two nodes has re-anchored a log, neither can adopt from the other. %s. %s", first.Peer,

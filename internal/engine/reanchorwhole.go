@@ -44,10 +44,22 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 				return nil, reanchorUnread(err, "whether %s holds records %s lost couldn't be read. "+
 					"Check the broker and re-run", peer, on.spec.Name)
 			}
-			out = append(out, statelog.ReanchoredElsewhere{Stream: other.spec.Name, Peer: peer, Needs: holds})
+			out = append(out, statelog.ReanchoredElsewhere{Stream: other.spec.Name, Peer: peer, Needs: holds,
+				Behind: c.log.aheadOf(rows, peer)})
 		}
 	}
 	return out, nil
+}
+
+// aheadOf is whether this node stands past peer's generation of a log that claims
+// identity, by peer's row: peer can then adopt from nobody who isn't. False for a
+// peer with no row.
+func (s *stateLog) aheadOf(rows []coord.NodePositions, peer string) bool {
+	i := slices.IndexFunc(rows, func(row coord.NodePositions) bool { return row.NodeID == peer })
+	return i >= 0 && slices.ContainsFunc(s.running(), func(running *runningLog) bool {
+		at, runs := rows[i].Domains[running.domain.Name()]
+		return runs && running.domain.ClaimsIdentity() && running.runner.Committed().Generation > at.Generation
+	})
 }
 
 // reanchorersOf is every live peer that opened, or stands in, a generation of

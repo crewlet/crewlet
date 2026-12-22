@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -16,6 +17,7 @@ func TestTheReportSaysHowFarEachNodeReachesOnALogThatLostRecords(t *testing.T) {
 	t.Parallel()
 	const last = uint64(100)
 	born, before := reportAt, reportAt.Add(-1000)
+	finer := reportAt.Add(-time.Hour).Truncate(time.Second).Add(123_456_789)
 	rewound := func(node string, seq uint64, diverged bool) *statelog.Rewind {
 		return &statelog.Rewind{Self: "node-1", Node: node, Last: last, Diverged: diverged,
 			Ahead: node == "node-1", At: statelog.Position{Stream: "S", Generation: 1, Seq: seq}}
@@ -55,6 +57,12 @@ func TestTheReportSaysHowFarEachNodeReachesOnALogThatLostRecords(t *testing.T) {
 				"node-2": otherwise(at(950), func(p *coord.DomainPosition) { p.StreamCreatedAt = before }),
 				"node-3": at(4)},
 			[]string{"node-1 900 other_stream", "node-2 950 other_stream furthest", "node-3 4 within"}},
+		"a log built again, one row keeping the instant to the microsecond": {
+			func(d *statelog.DomainInputs) { d.Stopped = stopped(statelog.StopRecreated) },
+			map[string]coord.DomainPosition{
+				"node-1": otherwise(at(900), func(p *coord.DomainPosition) { p.StreamCreatedAt = finer.Truncate(time.Microsecond) }),
+				"node-2": otherwise(at(950), func(p *coord.DomainPosition) { p.StreamCreatedAt = finer })},
+			[]string{"node-1 900 other_stream", "node-2 950 other_stream furthest"}},
 		"another stop says nothing of the log": {
 			func(d *statelog.DomainInputs) { d.Stopped = stopped(statelog.StopHole) },
 			map[string]coord.DomainPosition{"node-1": at(107)}, nil},
