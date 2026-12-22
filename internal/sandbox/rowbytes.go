@@ -130,9 +130,9 @@ const (
 
 	// wakeRowBytes is the turn's wake items' figure, moved out of the room a
 	// later build adds keys in: [MaxTurnWakes] items at their bound, each wake
-	// handed back ([SealedWake.HandedBack]), 104 KiB, which the 103,248 bytes
+	// handed back ([SealedWake.HandedBack]), 105 KiB, which the 106,800 bytes
 	// TestTheWholeRowFitsItsBudget weighs them at leave a little over.
-	wakeRowBytes = 104 << 10
+	wakeRowBytes = 105 << 10
 
 	// wroteRowBytes is the figure of the keys of what the turn's calls wrote
 	// ([PendingRun.WroteKeys]), moved out of the room a later build adds keys
@@ -284,12 +284,20 @@ const (
 
 	// KeptJobWakes and KeptTurnWakes are the part of [MaxJobWakes] and of
 	// [MaxTurnWakes] only the run's requester and the seat's leads may fill
-	// ([WakeFiling.Kept]): a thread's other writers share the rest, so a busy
+	// ([RoomKept]): a thread's other writers share the rest, so a busy
 	// thread leaves room for the word that redirects the run. ONE of a job's
 	// four, since wakes between two steps join one item, and two of a turn's
 	// eight, a job's one for each of its two jobs' worth.
 	KeptJobWakes  = 1
 	KeptTurnWakes = 2 * KeptJobWakes
+
+	// MeetJobWakes and MeetTurnWakes are what of the rest is a meet's while
+	// the run is in one ([RoomMeet]): ONE of a job's, so a busy thread leaves
+	// the meet room, and never the last kept one, which a meet of up to
+	// sixteen messages would otherwise fill. A meet's message past it is told
+	// to its writer as not delivered.
+	MeetJobWakes  = 1
+	MeetTurnWakes = 2 * MeetJobWakes
 
 	// MaxWakeServes bounds the serves of one wake item to one job's hooks: ONE.
 	// A serve its harness lost leaves the wake unread, and an unread wake runs
@@ -298,10 +306,19 @@ const (
 	MaxWakeServes = 1
 
 	// MaxItemWakes bounds the wakes one item carries ([WakeItem.Wakes]): FOUR,
-	// a burst between two steps, which one hook answer can show beside a
-	// person's widest note only as the newest few anyway (internal/engine's
-	// wakeItemMessage names how many it leaves out).
+	// a burst of short ones between two steps; long ones fill fewer
+	// ([MaxWakeItemUnits]).
 	MaxItemWakes = 4
+
+	// MaxWakeItemUnits bounds what one item's wakes take together as the run's
+	// model is shown them ([SealedWake.Units]), in UTF-16 units: 4,505, WHAT ONE
+	// HOOK ANSWER LEAVES beside a person's widest note (internal/engine's
+	// maxLateItemUnits, which a compile-time check there holds it to). A wake
+	// that would pass it opens the next item, or is left to a turn of its own.
+	MaxWakeItemUnits = 4505
+
+	// wakeSeparatorUnits is the blank line between two wakes of one item.
+	wakeSeparatorUnits = 2
 
 	// MaxOwedAnswers bounds the answers a turn owes ([PendingRun.ReplyAlso]
 	// beside its head), DERIVED from every source the turn's obligation merges:

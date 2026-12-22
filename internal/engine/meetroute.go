@@ -499,7 +499,7 @@ func (e *Engine) fileMeetNote(ctx context.Context, msg *types.MeetMessage,
 		return err
 	}
 	_, err = e.runSteers.store.FileWake(ctx, v.run.TurnID, sandbox.WakeFiling{Launch: v.run.LaunchID,
-		Wake: sealed, Kept: true,
+		Wake: sealed, Room: sandbox.RoomMeet,
 		Meet: sandbox.MeetMove{ID: msg.MeetID, Join: v.joins, Leave: msg.Closing}})
 	return err
 }
@@ -775,7 +775,7 @@ var meetWakeNamespace = uuid.NewSHA1(uuid.NameSpaceOID, []byte("crewlet.meet.mes
 // get it: the engine's word through the meet, to them alone. The engine's own
 // word tells nobody.
 func (e *Engine) tellNotDelivered(ctx context.Context, msg *types.MeetMessage, key string) {
-	if msg.From == "" {
+	if msg.From == "" || e.meets == nil {
 		return
 	}
 	m, err := e.meets.Get(ctx, msg.MeetID)

@@ -68,6 +68,9 @@ func TestAWikiWakeFencesWhatSomebodyWrote(t *testing.T) {
 			if (n.Comment != nil) != c.comment {
 				t.Errorf("it is declared a comment %v, want %v", n.Comment != nil, c.comment)
 			}
+			if n.Comment != nil && !n.Comment.Unplaced {
+				t.Error("nothing says Confluence does not name the passage a comment may be on")
+			}
 			n.Fence = b
 			n.Metadata[notify.RecipientField] = "swe"
 			got := notify.Render(confluence.Prompt{}, *n, registry(t))

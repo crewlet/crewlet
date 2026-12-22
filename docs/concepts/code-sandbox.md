@@ -3467,26 +3467,26 @@ record the run created or wrote (below), and [a lead's message to the
 seat](#who-reaches-a-running-run) wherever it was written ([ADR-3065](https://github.com/crewlet/crewlet/blob/main/adr/3065-every-message-about-a-running-runs-work-joins-it.md)). A message about other work, a schedule's
 fire, a delegated review (answered on a channel of its own) and
 one the completion ledger has worked stay queued. Each wake is decided once per job (`crewlet.seat.wakes.routed`,
-rule `conversation`, `work_item`, `wrote` or `lead`). Only the engine files a wake,
+rule `conversation`, `work_item`, `read`, `wrote` or `lead`). Only the engine files a wake,
 while the record names the job launching or running with its ending undecided,
 signed under the fleet keyring in a key domain of its own (`seat.wake.item`)
 bound to the turn, the job and the wake, so no writer of the coordination store
 can rewrite whose words it carries or whether it asks for an answer. Wakes filed between two of
 the job's steps join its newest item while nothing has served it, at most four
-an item and 8 KiB of seals; a job holds at most four items and a turn eight,
-and a wake past either is left to a turn of its own. A Claude Code hook serves
+an item, 8 KiB of seals and what one answer shows whole beside a person's widest
+note, since a read claims every wake of its item; a job holds at most four items
+and a turn eight, and a wake past either is left to a turn of its own. A Claude Code hook serves
 an item **once**, after a batch or at the finish, where it may change the run's
 report, and OpenCode at its next poll; one answer carries a person's notes
-first, then wakes, then late calls. Each message opens with
+first, then wakes, those of the run's requester and the seat's leads before
+others', then late calls. Each message opens with
 `## A message from <writer> about this work, sent while this turn was running`,
 then the engine's line saying who the writer is to the turn, whom they wrote
 for and whose permissions the run holds ([the wake's
 header](agent-runtime.md#a-message-about-a-running-runs-work)), then a line
-saying where it was written, whether it asks for an answer and its id, then the
-writer's words, at most a thousand characters, inside their
-[fence](agent-runtime.md#text-somebody-else-wrote); an item past what one
-answer carries beside a person's widest note keeps its newest messages whole
-and says how many earlier ones it leaves out. **Once a read is confirmed**, by
+saying where it was written, what it is on, whether it asks for an answer and its
+id, then the writer's words, at most a thousand characters, inside their
+[fence](agent-runtime.md#text-somebody-else-wrote). **Once a read is confirmed**, by
 the job's session showing its hook took the item or by OpenCode's plugin, the
 engine records every delivery the wake stands for as worked by the turn in the
 completion ledger, so it starts no turn of its own when the seat's inbox is let
@@ -3639,12 +3639,16 @@ credential and somebody outside the company all reach the run the same way,
 whoever the run works for and a run nobody woke included. Which comments are
 about its work is decided by identity (a conversation it works, the work item, a
 record the run wrote), never by how alike the words are, and no model is asked.
-A comment on a part of its item, a line of a diff or a slide, says which.
+The run is told what the comment is on, its item and the line of a diff or the
+slide, quoted apart from the comment's words. GitLab
+names the line of a comment on a diff in most events and Confluence in none; where
+the source does not, the run is told so.
 
-**An answer goes to the run that asked.** While a run waits on a person's
-answer, that person's reply in its conversation is handed to no other of the
-seat's runs, though another works there too: the run that asked takes it once
-the seat is free.
+**Of several runs, the closest takes it**: the run an answer is for, then the run
+whose own conversation it was written in, then one working on the item, then one
+that read or wrote where it was written. A run's own conversation is asked of no
+other run: while that run is being collected or waits for an answer, a comment
+there waits for it. Elsewhere a run that takes messages now may have it.
 
 **Only a comment does**: a message, or a comment as it is made. An assignment, a
 closed issue, a review, a failed check, an answered decision and an edited
@@ -3655,7 +3659,7 @@ whose work it is about has ended or waits on a person.
 who [leads the seat](organization-model.md#management-hierarchy), a person or a
 seat, who mentions it, writes to it directly or asks it something about none of
 its runs' work joins the run whose chat room they wrote in, else the only run
-the seat has. With several runs and nothing to say which was meant, the message is a
+the seat has, one waiting on a person counted. With several runs and nothing to say which was meant, the message is a
 turn of its own.
 
 **The agent decides what to do with each.** The engine writes, outside the
@@ -3672,7 +3676,7 @@ authority of their own then runs as their turn.
 | `rule` | Why | What becomes of the message |
 |---|---|---|
 | `record_closed` | The job had ended, or the turn's ending was decided | A turn of its own |
-| `wakes_spent` | The job or the turn holds as many wakes as it takes; part of that room is kept for the run's requester and the seat's leads | A turn of its own |
+| `wakes_spent` | The job or the turn holds as many wakes as it takes; part of that room is kept for the run's requester and the seat's leads, and, while the run is in a [meet](meets.md), part for the meet's messages | A turn of its own; a meet's message is said not delivered, to its writer |
 | `wake_too_large` | The wake is past what the run's record takes | A turn of its own |
 | `paused` | The seat is [paused](agent-runtime.md#pausing-a-seat), the [company is held](../guides/operate.md#holding-the-company), or the node has not read which yet (`reason` `mail_held`) | It waits on the inbox, in order, and is read again at the lift: by the run where it still works, else as a turn |
 
@@ -4432,7 +4436,7 @@ A run's record and its tool log are each **one value** in the coordination store
 | The tool log | Its calls in flight: `in_flight` | 1,048,576 (1 MiB) | 256 entries, each its call's identity and the id its harness gave it, at most 4 KiB |
 | The tool log | Everything else: the tool names of the turn's earlier rounds, the records the run wrote (128 at most), the log's own fields, and room for what a later version adds | 1,833,898 (1.75 MiB) | each field's own bound |
 | The record | The parked turn's state (`execute_state`) | 2,097,152 (2 MiB) | the park, which condenses it to fit and refuses it past that |
-| The record | Everything else, the turn's wake items within 104 KiB, and 19,968 bytes for fields a later version adds | 4,193,194 (4 MiB less 1,110 bytes) | each field's own bound, held by the write that puts it on the record |
+| The record | Everything else, the turn's wake items within 105 KiB, and 4,608 bytes for fields a later version adds | 4,193,194 (4 MiB less 1,110 bytes) | each field's own bound, held by the write that puts it on the record |
 
 The sealed set of secrets beside them is the third value, a fraction of the same budget: at most 80 KiB before sealing. The turn's leads beside them are the fourth: at most 512 KiB of them and at most 2,048, the oldest dropped first and counted, beside a few fields of their own, within the same budget.
 

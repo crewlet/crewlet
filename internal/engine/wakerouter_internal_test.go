@@ -69,7 +69,7 @@ func TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt(t *testing.T) {
 			rule         routeRule
 		}{
 			"its conversation":              {"chat:C1", nil, ruleConversation},
-			"one it read a message of":      {"chat:C7", nil, ruleConversation},
+			"one it read a message of":      {"chat:C7", nil, ruleRead},
 			"its item":                      {"chat:C2", &types.WorkItem{Backend: item.Backend, ID: item.ID}, ruleWorkItem},
 			"a record it wrote":             {change, nil, ruleWrote},
 			"its conversation and its item": {"chat:C1", item, ruleConversation},

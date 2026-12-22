@@ -392,7 +392,10 @@ func inbound(h hook, reason string) notify.Inbound {
 	if h.Kind == "note" {
 		// A NOTE JUST MADE, as [bodyProvenance] names an author for that
 		// alone: an edit is whoever edited it.
-		in.Comment = notify.Commented(meta, body, "")
+		on, unplaced := h.Attrs.place()
+		if in.Comment = notify.Commented(meta, body, on); in.Comment != nil {
+			in.Comment.Unplaced = unplaced
+		}
 	}
 	return in
 }

@@ -523,7 +523,12 @@ func (p *Parser) base(body, page, comment map[string]any, event, space, pageID s
 	}
 	var declared *types.NotificationComment
 	if event == "comment_created" && storageOf(comment) != "" {
-		declared = notify.Commented(meta, text, "")
+		if declared = notify.Commented(meta, text, ""); declared != nil {
+			// CONFLUENCE NEVER SAYS WHETHER A COMMENT IS ON A PASSAGE, nor on
+			// which: its event has no field for it (developer.atlassian.com,
+			// "Webhook module", comment_created).
+			declared.Unplaced = true
+		}
 	}
 	return notify.Inbound{
 		Source:    Backend,

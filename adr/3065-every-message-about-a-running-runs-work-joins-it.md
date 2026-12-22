@@ -97,10 +97,19 @@
   - `internal/engine.TestAnEventAboutARunsWorkThatIsNoCommentWaitsOnIt`
   - `internal/engine.TestACommentInAConversationARunAlreadyReadJoinsIt`
   - `internal/engine.TestAPersonWhoseCommentDoesNotReachItsRunIsToldWhyOnce`
-  - `internal/engine.TestACommentOnAPartOfItsItemNamesThePart`
+  - `internal/engine.TestWhatACommentIsOnIsShownApartFromItsWords`
   - `internal/engine.TestAMessagePastARunsCapIsLeftToATurnOfItsOwn`
   - `internal/sandbox.TestARunsNextJobHandsBackWhatWaitedOnTheLast`
   - `internal/engine.TestWhatAParkedRunWaitsForIsHandedToNoOther`
+  - `internal/engine.TestACommentIsForTheRunWhoseConversationItIsIn`
+  - `internal/engine.TestAStopBehindLongCommentsIsShownWholeAndFirst`
+  - `internal/engine.TestAWakeItemShowsEveryMessageItsReadClaims`
+  - `internal/engine.TestAWriterIsToldNoRunTakesTheirMessageOnlyOnceNoneCan`
+  - `internal/engine.TestAMessageStartsBesideARunThatNoLongerHoldsItsWork`
+  - `internal/engine.TestAMessageACutWaitHasNoRoomForIsToldToItsWriter`
+  - `internal/notify.TestAParsersDeclarationOfACommentReachesTheInbox`
+  - `internal/github.TestACommentOnALineSaysWhichLine`
+  - `internal/gitlab.TestANoteOnALineSaysWhichLine`
 - **Cost-when-tried:** two narrower rules ran before this one. With the requester's messages alone joining, a colleague's fact about the running work ("the customer is on the EU region"), a lead's "stop, roll back" and an outsider's correction all waited for the run to end: it worked on without them, and each then started a turn over a finished result. With a small model weighing the rest, every such message cost a model call, a wrong label dropped it or left it waiting, and anybody who was neither the requester nor a lead still waited.
 - **Tag-status:** unreleased
 
@@ -108,17 +117,17 @@
 
 **While one of a seat's executor runs works, every comment on that run's work joins the run, whoever wrote it, and the run's agent decides what to do with it.** The agent holds the task, the files and the conversation, so it is the one reader that can tell a fact from a request; the engine's part is to hand the words over and say whose they are.
 
-**A comment is what its source declares one** (`ExternalNotification.Comment`): words just written by the actor who sent them, and nothing more that happened. An assignment, a closed issue, a review's verdict, a failed check, an answered decision, a deletion, or an edit, which may be somebody else's, says more than its words, and a run is handed words alone: each runs as a turn of its own, whose prompt says what happened. The router never guesses: a wake its source declares nothing about is no comment. The declaration also names the part of the item a comment is on, a line of a diff or a slide, and the run is told it.
+**A comment is what its source declares one** (`ExternalNotification.Comment`): words just written by the actor who sent them, and nothing more that happened. An assignment, a closed issue, a review's verdict, a failed check, an answered decision, a deletion, or an edit, which may be somebody else's, says more than its words, and a run is handed words alone: each runs as a turn of its own, whose prompt says what happened. The router never guesses: a wake its source declares nothing about is no comment. Gitlet declares a change's comments, not its reviews, whose verdict "comment" is still a verdict. The declaration also names the part of the item a comment is on, a line of a diff or a slide, or says its source does not name it.
 
-**About the run's work is an identity, never a likeness.** A wake is about a run when it was written in the run's conversation or one it read a message of (`conversation`), about the work item the run is charged to (`work_item`), or about a record the run's calls created or wrote (`wrote`). A likeness, a model's or a matcher's, would let a wake's own words claim a run's work. A run nobody woke is joined as any other.
+**About the run's work is an identity, never a likeness.** A wake is about a run when it was written in the run's own conversation (`conversation`), about the work item the run is charged to (`work_item`), in another conversation it read a message of (`read`), or about a record its calls created or wrote (`wrote`). A likeness, a model's or a matcher's, would let a wake's own words claim a run's work. A run nobody woke is joined as any other.
 
-**A lead's message to the seat joins wherever it was written** (`lead`). A lead is whoever the chart says leads the seat, a person or a seat; a seat writing for somebody counts as that person, and a credential leads nobody. A mention, a direct message, a question or anything else owed an answer, about none of the seat's runs' work, joins the run whose chat room it was written in, else the only run the seat has, else none: with several runs and nothing to say which was meant, it is a turn of its own, never the first run listed.
+**A lead's message to the seat joins wherever it was written** (`lead`). A lead is whoever the chart says leads the seat, a person or a seat; a seat writing for somebody counts as that person, and a credential leads nobody. A mention, a direct message, a question or anything else owed an answer, about none of the seat's runs' work, joins the run whose chat room it was written in, else the only run the seat has, a waiting one counted, else none: with several runs and nothing to say which was meant, it is a turn of its own, never the first run listed.
 
-**The engine says who wrote it, beside the words and outside their fence** ([ADR-0040](0040-content-a-model-reads-carries-its-provenance.md)): the writer, their relation to the run (`requester`, `lead`, `colleague`, `outside`, `engine`, `self`), whom they wrote for, and whose permissions the run holds. Each is read from identity, so nothing in the words changes it. A message carries one writer: a merged burst never joins.
+**The engine says who wrote it, beside the words and outside their fence** ([ADR-0040](0040-content-a-model-reads-carries-its-provenance.md)): the writer, their relation to the run (`requester`, `lead`, `colleague`, `outside`, `engine`, `self`), whom they wrote for, and whose permissions the run holds. Each is read from identity, so nothing in the words changes it. What the message is on, its item's title and the part of it, is said there too, quoted, bounded and on one line, and named as no part of the message: the fence holds its words alone. A message carries one writer: a merged burst never joins.
 
 **The run keeps its own requester's permissions** ([ADR-0109](0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)). A message is information that may also be a request; one that needs its writer's own authority is handed back and runs as their turn.
 
-**Only two things keep a wake about its work from a run.** The run's record takes no more: the job has ended (`record_closed`), the job's or the turn's wakes are spent (`wakes_spent`), part of that room being kept for the run's requester and the seat's leads, or the wake is too large (`wake_too_large`); it then runs as a turn of its own. Or the seat's mail is held (`paused`): a person paused the seat, the whole company is held, or this node has not read which yet. The running work goes on and is handed nothing new, the mail keeps its order, and the lift has it read at once; if the run ends first, the mail runs as turns after the lift. `crewlet.seat.wakes.routed` names each.
+**Only two things keep a wake about its work from a run.** The run's record takes no more: the job has ended (`record_closed`), the job's or the turn's wakes are spent (`wakes_spent`), part of that room being kept for the run's requester and the seat's leads and, while the run is in a meet, one item more for the meet's messages, which never take the last kept one, or the wake is too large (`wake_too_large`); it then runs as a turn of its own. Or the seat's mail is held (`paused`): a person paused the seat, the whole company is held, or this node has not read which yet. The running work goes on and is handed nothing new, the mail keeps its order, and the lift has it read at once; if the run ends first, the mail runs as turns after the lift. `crewlet.seat.wakes.routed` names each.
 
 **What is no comment on the work stays out**: a type the completion ledger does not key, a delegated review and a meet's wakes (each answered on a channel of its own), a schedule's fire (an instance of its own), a wake already worked, and one with no words. The seat's own comments wake nobody.
 
@@ -128,9 +137,16 @@
 
 **One router per busy seat**, on the node holding it, from the moment a run holds the seat until none does. It reads the inbox without consuming it (`EventQueue.Backlog`), at once, on a nudge (a publish, the seat's dispatch going idle, a lifted pause or hold) and at least every two minutes; never while a dispatch of the seat runs, whose own triggers may not be recorded worked yet. Below the cap the dispatcher's screen decides by the same rule, memo and lock. Each wake is decided once per job.
 
-**Whose work a wake is about is asked of every run the seat has**, one being collected, waiting on a person or finishing among them. A run that takes nothing now leaves its comments undecided: its next job takes them, or they run as turns once it ends. About two runs' work, a comment is the first's, and the second's only where the first's record refused it: two runs would each act on it and answer it, so one any run's record holds is handed to no other. **What a parked run waits for is offered to none of them**, listed before it or after it: a reply that answers its question, by the rule that matches one ([ADR-0109](0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)), or a message in the conversation of a run waiting on another. Somebody else's word beside the question answers nothing and joins a run still working. Below the cap, what is about a run's work waits aside, joined or not, until the run's next job opens or the run leaves, and a comment the record did not answer for is offered again.
+**Whose work a wake is about is asked of every run the seat has**, one being collected, waiting on a person or finishing among them. A run that takes nothing now leaves its comments undecided: its next job takes them, or they run as turns once it ends. **How a message relates to a run comes before how old the run is**, in this order:
 
-**A wake is filed as an item on the run's record**, sealed, keyed by exactly the keys its delivery is dropped by. The store dedupes by wake id, so a read made again files nothing twice.
+1. An answer a parked run waits for, by the rule that matches one ([ADR-0109](0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)), is that run's and offered to no other.
+2. A message in a run's own conversation is asked of the runs whose conversation it is, and stays undecided while one of them takes nothing: a colleague's word beside a parked run's question waits for that run.
+3. The runs charged to its work item.
+4. The runs that read or wrote where it was written. Here and in 3, a run that works takes what one that waits does not.
+
+Of several equally close, the first listed takes it, and the next only where the first's record refused it: two runs would each act on it and answer it, so one any run's record holds is handed to no other. Below the cap, what is about a run's work waits aside, joined or not, until the run's next job opens or the run leaves, and a comment the record did not answer for is offered again.
+
+**A wake is filed as an item on the run's record**, sealed, keyed by exactly the keys its delivery is dropped by. The store dedupes by wake id, so a read made again files nothing twice. A read claims every wake of its item, so wakes share one only while all of them can be shown together, and an item with the requester's or a lead's word is handed over before the others.
 
 **The claim is the read.** Once a step of the run is shown to have read the wake, its keys are recorded worked by the run's turn, its delivery is skipped `joined`, naming that turn, and the seat's seen-through mark for its thread moves to it ([ADR-0120](0120-a-wake-a-completed-turn-already-read-past-starts-no-turn.md)). A wake filed and never read runs as a turn of its own.
 

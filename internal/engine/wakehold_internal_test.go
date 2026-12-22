@@ -223,8 +223,8 @@ func TestOnlyACapOrAHoldKeepsAWakeAboutItsWorkFromARun(t *testing.T) {
 // counted as the cap's; the requester's and a lead's after it still join.
 //
 // Mutation: drop the newest item for the next message, count the one left as
-// matching no rule, or file every writer's into the kept room or none, or
-// a meet's as its writer's, and this goes red.
+// matching no rule, or file every writer's into the kept room or none, a
+// meet's among them, and this goes red.
 func TestAMessagePastARunsCapIsLeftToATurnOfItsOwn(t *testing.T) {
 	t.Parallel()
 	r := newChartRig(t)
@@ -252,16 +252,15 @@ func TestAMessagePastARunsCapIsLeftToATurnOfItsOwn(t *testing.T) {
 			t.Errorf("%s's message found no room on the run's record behind the colleague's %d", writer, holds)
 		}
 	}
-	// A MEET'S MESSAGE, cut from a wait its delivery was acknowledged for: its
-	// writer is a colleague too, and no turn of its own would follow a refusal.
+	// NOR DOES A MEET'S MESSAGE TAKE THE KEPT ROOM, however many it sends.
 	run := mustRow(t, r.store, "run-1")
 	spoken := steer.Wake{ID: "mw-1", By: "ceo", Relation: steer.RelationColleague, Text: "ready"}
 	if err := r.runs.fileWake(t.Context(), "run-1", run.LaunchID, spoken); !errors.Is(err, sandbox.ErrWakesSpent) {
 		t.Fatalf("a colleague's message past their room = %v, want ErrWakesSpent", err)
 	}
 	spoken.Meet = "meet-1"
-	if err := r.runs.fileWake(t.Context(), "run-1", run.LaunchID, spoken); err != nil {
-		t.Errorf("a meet's message past the colleagues' room = %v, want it filed", err)
+	if err := r.runs.fileWake(t.Context(), "run-1", run.LaunchID, spoken); !errors.Is(err, sandbox.ErrWakesSpent) {
+		t.Errorf("a meet's message past its room = %v, want ErrWakesSpent", err)
 	}
 }
 

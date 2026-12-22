@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -88,6 +89,8 @@ const (
 	ruleConversation routeRule = "conversation"
 	// ruleWorkItem: about the work item the run was charged to.
 	ruleWorkItem routeRule = "work_item"
+	// ruleRead: written in another conversation, which the run read a message of.
+	ruleRead routeRule = "read"
 	// ruleWrote: about a record the run's calls created or wrote ([wroteAbout]).
 	ruleWrote routeRule = "wrote"
 	// ruleLead: put to the seat by a lead of it, about none of its runs' work
@@ -118,7 +121,7 @@ const (
 )
 
 // routeRules is the closed set.
-var routeRules = []routeRule{ruleConversation, ruleWorkItem, ruleWrote, ruleLead, ruleNone, ruleRun,
+var routeRules = []routeRule{ruleConversation, ruleWorkItem, ruleRead, ruleWrote, ruleLead, ruleNone, ruleRun,
 	rulePaused, ruleClosed, ruleSpent, ruleTooLarge,
 	ruleIntakeNow, ruleIntakeFinishFirst, ruleIntakeSaveUsage, ruleIntakeFailed, ruleIntakeDue, ruleIntakeSpent}
 
@@ -291,17 +294,25 @@ func comments(ev *events.Event) bool {
 	return ok && n != nil && n.Comment != nil
 }
 
-// aboutRuns is the runs of runs whose work ev, from o, is about ([aboutRun]), in
-// their order, or, for a comment about none, the one a lead's message to the
-// seat is for ([addressesSeat], [leadRun], lead asked of that run).
+// aboutRuns is the runs of runs whose work ev, from o, is about ([aboutRun]) by the
+// closest relation any has to it ([routeRule.farther]), in their order: WHOSE
+// CONVERSATION IT IS COMES BEFORE WHICH RUN IS OLDER, or a reply written to one
+// run would go to another that once wrote there. For a comment about none, it is
+// the one a lead's message to the seat is for ([addressesSeat], [leadRun], lead
+// asked of that run).
 func aboutRuns(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, work map[string]runWork,
 	lead func(sandbox.PendingRun) bool) []routed {
 
 	var out []routed
 	for _, run := range runs {
-		if rule := aboutRun(run, o, work[run.TurnID]); rule != ruleNone {
-			out = append(out, routed{run, rule})
+		rule := aboutRun(run, o, work[run.TurnID])
+		switch {
+		case rule == ruleNone || len(out) > 0 && rule.farther() > out[0].rule.farther():
+			continue
+		case len(out) > 0 && rule.farther() < out[0].rule.farther():
+			out = nil
 		}
+		out = append(out, routed{run, rule})
 	}
 	if len(out) > 0 || !comments(ev) || !addressesSeat(ev) {
 		return out
@@ -312,16 +323,29 @@ func aboutRuns(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, work m
 	return nil
 }
 
-// aboutRun is the part of the rule by which o is about run's work, or
-// [ruleNone]: a conversation the run works, its own or one it read a message of,
-// its item, or a record it wrote.
+// farther is how far a run is from what r relates it to: its own conversation,
+// then its item, then what it only read or wrote in.
+func (r routeRule) farther() int {
+	switch r {
+	case ruleConversation:
+		return 0
+	case ruleWorkItem:
+		return 1
+	}
+	return 2
+}
+
+// aboutRun is the closest part of the rule by which o is about run's work, or
+// [ruleNone]: its own conversation, its item, or one it read a message of or a
+// record it wrote.
 func aboutRun(run sandbox.PendingRun, o wakeOrigin, work runWork) routeRule {
 	switch {
-	case o.conversation != "" && (o.conversation == run.ConversationKey ||
-		slices.Contains(work.served, o.conversation)):
+	case o.conversation != "" && o.conversation == run.ConversationKey:
 		return ruleConversation
 	case sameItem(run.WorkItem, o.item):
 		return ruleWorkItem
+	case o.conversation != "" && slices.Contains(work.served, o.conversation):
+		return ruleRead
 	case wroteAbout(work.wrote, o):
 		return ruleWrote
 	}
@@ -495,8 +519,8 @@ func principalOf(parties notify.Parties, as types.ActsAs) steer.Principal {
 // thread's stamped key and its record's position, which the claim reads its
 // conversation through), the obligation a turn of its own would carry
 // ([ReplyFor]), and its words and label as the turn's own ask would read them
-// ([turnAskFor]), under the part of the item they were written on where the
-// source names one. False for a wake carrying none of its writer's words. By
+// ([turnAskFor]), beside its item's title and the part of it the words were
+// written on. False for a wake carrying none of its writer's words. By
 // names who wrote the words, with whom they carried beside it: provenance,
 // which decides nothing; every authority fact reads whom it writes as
 // ([wakeOrigin.as]). What it is to one run is [Engine.stamped]'s.
@@ -533,9 +557,14 @@ func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.W
 	if reply := ReplyFor([]*events.Event{ev}); reply.Awaited() {
 		owes = reply.String()
 	}
-	if n, ok := events.DataAs[*types.ExternalNotification](ev); ok && n != nil && n.Comment != nil &&
-		n.Comment.On != "" {
-		ask[0].Text = "On " + n.Comment.On + ":\n\n" + ask[0].Text
+	// WHAT IT WAS WRITTEN ON IS NOT ITS WRITER'S WORDS, so neither the item's title
+	// nor the place joins the text its fence holds.
+	title, on, unplaced, text := "", "", false, ask.Text()
+	if n, ok := events.DataAs[*types.ExternalNotification](ev); ok && n != nil {
+		title, text = ask[0].Lead, ask[0].Text
+		if n.Comment != nil {
+			on, unplaced = n.Comment.On, n.Comment.Unplaced
+		}
 	}
 	message := ""
 	if r, ok := receiptOf(ev); ok {
@@ -546,8 +575,9 @@ func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.W
 		By: by, ByKind: kind, WorkingFor: notify.WorkingForKey(o.workingFor), Name: nameCut(name),
 		Platform: platform, Account: nameCut(account), WritesFor: writesFor,
 		Conversation: o.conversation, Partition: notify.KeyOfAll([]*events.Event{ev}), Label: *label,
-		OwesAnswer: obliges(ev), At: ev.Timestamp, Owes: owes, Seen: notify.TriggerOf(ev), Text: ask.Text(),
-		Message: message,
+		OwesAnswer: obliges(ev), At: ev.Timestamp, Owes: owes, Seen: notify.TriggerOf(ev),
+		Title: nameCut(title), On: provenance.Shortened(on, provenance.MaxPlaceRunes), Unplaced: unplaced,
+		Text: text, Message: message,
 	}, true
 }
 
@@ -926,12 +956,9 @@ func (e *Engine) answeredHeld(ctx context.Context, handle string, runs []sandbox
 	return true
 }
 
-// forParked reports whether ev is what one of runs is parked for, which no other
-// run is handed however it relates to it, and which the parked run gets once the
-// seat is free: the answer to its question, by the rule that matches one
-// ([sandbox.Reply.Best]), or a message in the conversation of a run waiting on
-// what the engine answers. Anything else in a parked run's conversation, a
-// colleague's word beside the question, joins the runs still working.
+// forParked reports whether ev is the answer to the question one of runs is parked
+// on, by the rule that matches one ([sandbox.Reply.Best]): no other run is handed
+// it, however it relates to it, and the parked run gets it once the seat is free.
 func (e *Engine) forParked(handle string, runs []sandbox.PendingRun, ev *events.Event) bool {
 	parked := slices.DeleteFunc(slices.Clone(runs), func(run sandbox.PendingRun) bool {
 		return !run.WaitsOn(run.LaunchID)
@@ -941,11 +968,6 @@ func (e *Engine) forParked(handle string, runs []sandbox.PendingRun, ev *events.
 	if len(parked) == 0 || !notify.Derived(conv.Identity) {
 		return false
 	}
-	if slices.ContainsFunc(parked, func(run sandbox.PendingRun) bool {
-		return run.EngineAnswers() && run.ConversationKey == conv.Identity
-	}) {
-		return true
-	}
 	_, answers := replyOf(e.notifyPrompts(), e.liveParties(), handle, conv, evs).Best(parked)
 	return answers
 }
@@ -954,7 +976,8 @@ func (e *Engine) forParked(handle string, runs []sandbox.PendingRun, ev *events.
 // takes it, or leaves it on the inbox, and records each decision for its job in
 // memo; runs is every run the seat has listed, and work what each worked on, by
 // turn. A run it is for that takes no message now decides nothing: its next job
-// is asked again. While the seat's mail is held nothing is filed or decided: the
+// is asked again, and where the conversation is that run's own, no other is
+// asked meanwhile. While the seat's mail is held nothing is filed or decided: the
 // next read after the lift is. False where the ledger or the run's record did
 // not answer, so the caller must see ev read again.
 func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.PendingRun, ev *events.Event,
@@ -998,11 +1021,14 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 	if e.forParked(handle, runs, ev) {
 		return true
 	}
+	if to[0].rule == ruleConversation && slices.ContainsFunc(to, func(at routed) bool { return !takesNow(at.run) }) {
+		return true
+	}
 	refused, waits := false, false
 	for _, at := range to {
 		run := at.run
 		switch {
-		case run.LaunchID == "" || !run.TakesItems():
+		case !takesNow(run):
 			waits = true
 			continue
 		case memo.done(run.LaunchID, id):
@@ -1019,6 +1045,9 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 	}
 	return true
 }
+
+// takesNow reports whether run's record takes a message for its job now.
+func takesNow(run sandbox.PendingRun) bool { return run.LaunchID != "" && run.TakesItems() }
 
 // joinRun files wake id, from o, on at's run for its job, marked in memo where the
 // record took or refused it: joined says it took it, and answered is false where

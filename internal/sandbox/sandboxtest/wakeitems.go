@@ -25,6 +25,8 @@ var wakeItemCases = []struct {
 	{"AWakeIsFiledOnceHoweverOftenItIsAsked", testAWakeIsFiledOnceHoweverOftenItIsAsked},
 	{"AJobsAndATurnsWakeItemsStopAtTheirBounds", testAJobsAndATurnsWakeItemsStopAtTheirBounds},
 	{"PartOfTheRoomIsKeptFromEverybodyElse", testPartOfTheRoomIsKeptFromEverybodyElse},
+	{"AMeetHasAnItemOfItsOwnAndNeverTheLastKeptOne", testAMeetHasAnItemOfItsOwnAndNeverTheLastKeptOne},
+	{"AWakeJoinsAnItemOnlyWhileAllOfItCanBeShown", testAWakeJoinsAnItemOnlyWhileAllOfItCanBeShown},
 	{"AWakeItemIsServedToAHookOnce", testAWakeItemIsServedToAHookOnce},
 	{"AWakeItemIsReadOnlyOnceItsSessionShowsIt", testAWakeItemIsReadOnlyOnceItsSessionShowsIt},
 	{"ARelaunchKeepsTheWakesItsJobReadAndHandsBackTheRest", testARelaunchKeepsTheWakesItsJobReadAndHandsBackTheRest},
@@ -39,15 +41,15 @@ var wakeItemCases = []struct {
 // sealedWake is a wake as the engine hands the store one: its id and size
 // bytes standing for its seal.
 func sealedWake(id string, size int) sandbox.SealedWake {
-	return sandbox.SealedWake{ID: id, Sealed: []byte(strings.Repeat("s", size))}
+	return sandbox.SealedWake{ID: id, Sealed: []byte(strings.Repeat("s", size)), Units: 1}
 }
 
 // fileWake files w for job on turnID's record as one its kept room is for
-// ([sandbox.WakeFiling.Kept]), failing the case where the store refuses it, and
+// ([sandbox.RoomKept]), failing the case where the store refuses it, and
 // answers the item that holds it.
 func fileWake(t *testing.T, s sandbox.PendingStore, turnID, job string, w sandbox.SealedWake) sandbox.RunNote {
 	t.Helper()
-	item, err := s.FileWake(t.Context(), turnID, sandbox.WakeFiling{Launch: job, Wake: w, Kept: true})
+	item, err := s.FileWake(t.Context(), turnID, sandbox.WakeFiling{Launch: job, Wake: w, Room: sandbox.RoomKept})
 	if err != nil {
 		t.Fatalf("FileWake %s for job %s: %v", w.ID, job, err)
 	}
@@ -116,6 +118,8 @@ func testAWakeIsFiledOnlyForItsJobWhileItWorks(t *testing.T, s sandbox.PendingSt
 		"one sealed past an item": {Launch: job, Wake: sealedWake("w-2", sandbox.MaxWakeItemBytes+1)},
 		"one with no id":          {Launch: job, Wake: sealedWake("", 64)},
 		"one with a spaced id":    {Launch: job, Wake: sealedWake("w 3", 64)},
+		"one with no length":      {Launch: job, Wake: sandbox.SealedWake{ID: "w-3", Sealed: []byte("s")}},
+		"one for no room":         {Launch: job, Wake: sealedWake("w-3", 64), Room: "everybody's"},
 	} {
 		if _, err := s.FileWake(ctx, turn, filing); err == nil {
 			t.Errorf("%s wake was filed", name)
@@ -128,6 +132,10 @@ func testAWakeIsFiledOnlyForItsJobWhileItWorks(t *testing.T, s sandbox.PendingSt
 	if _, err := s.FileWake(ctx, turn, sandbox.WakeFiling{Launch: job,
 		Wake: sealedWake("w-5", sandbox.MaxWakeItemBytes+1)}); !errors.Is(err, sandbox.ErrWakeTooLarge) {
 		t.Errorf("a wake sealed past an item answered %v, want ErrWakeTooLarge", err)
+	}
+	if _, err := s.FileWake(ctx, turn, sandbox.WakeFiling{Launch: job, Wake: sandbox.SealedWake{ID: "w-6",
+		Sealed: []byte("s"), Units: sandbox.MaxWakeItemUnits + 1}}); !errors.Is(err, sandbox.ErrWakeTooLarge) {
+		t.Errorf("a wake longer than one answer shows answered %v, want ErrWakeTooLarge", err)
 	}
 	item := fileWake(t, s, turn, job, sealedWake("w-6", 64))
 	if item.For != job || !item.IsWake() || !item.Waiting() || item.Served != "" || len(item.Sealed) != 0 ||
@@ -263,7 +271,11 @@ func testPartOfTheRoomIsKeptFromEverybodyElse(t *testing.T, s sandbox.PendingSto
 	const turn = "t-wake-kept"
 	ctx := t.Context()
 	files := func(job, id string, size int, kept bool) error {
-		_, err := s.FileWake(ctx, turn, sandbox.WakeFiling{Launch: job, Wake: sealedWake(id, size), Kept: kept})
+		room := sandbox.RoomShared
+		if kept {
+			room = sandbox.RoomKept
+		}
+		_, err := s.FileWake(ctx, turn, sandbox.WakeFiling{Launch: job, Wake: sealedWake(id, size), Room: room})
 		return err
 	}
 	fills := func(job, prefix string, others int) {
@@ -303,6 +315,90 @@ func testPartOfTheRoomIsKeptFromEverybodyElse(t *testing.T, s sandbox.PendingSto
 	}
 	if err := files(second, "k-past", 64, true); !errors.Is(err, sandbox.ErrWakesSpent) {
 		t.Errorf("a wake past the turn's whole room answered %v, want ErrWakesSpent", err)
+	}
+}
+
+// A MEET'S MESSAGES HAVE AN ITEM OF THEIR OWN AND NEVER THE LAST KEPT ONE: while a run
+// is in a meet, everybody else's wakes leave its messages an item, and however
+// many it sends, the requester's word still finds room behind them. A run in no
+// meet leaves that item to everybody.
+//
+// Mutation: let a meet fill the kept item, leave it no item behind a busy thread,
+// or keep one for a meet the run is not in, and this goes red.
+func testAMeetHasAnItemOfItsOwnAndNeverTheLastKeptOne(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	for name, c := range map[string]struct{ others, meets int }{
+		"a meet alone":         {0, sandbox.MaxJobWakes - sandbox.KeptJobWakes},
+		"behind a busy thread": {sandbox.MaxJobWakes - sandbox.KeptJobWakes - sandbox.MeetJobWakes, sandbox.MeetJobWakes},
+	} {
+		turn := "t-wake-meet-" + strings.ReplaceAll(name, " ", "-")
+		job := mustLaunched(t, s, run(turn))
+		files := func(id string, room sandbox.WakeRoom, move sandbox.MeetMove) error {
+			_, err := s.FileWake(ctx, turn, sandbox.WakeFiling{Launch: job, Room: room, Meet: move,
+				Wake: sealedWake(id, sandbox.MaxWakeItemBytes)})
+			return err
+		}
+		meet := uuid.New()
+		for i := range c.others {
+			if err := files("o-"+strings.Repeat("x", i), sandbox.RoomShared, sandbox.MeetMove{}); err != nil {
+				t.Fatalf("%s: another's wake %d: %v", name, i+1, err)
+			}
+		}
+		for i := range c.meets {
+			if err := files("m-"+strings.Repeat("x", i), sandbox.RoomMeet,
+				sandbox.MeetMove{ID: meet, Join: i == 0}); err != nil {
+				t.Fatalf("%s: the meet's message %d: %v", name, i+1, err)
+			}
+		}
+		for _, room := range []sandbox.WakeRoom{sandbox.RoomShared, sandbox.RoomMeet} {
+			if err := files("past-"+string(room), room, sandbox.MeetMove{}); !errors.Is(err, sandbox.ErrWakesSpent) {
+				t.Errorf("%s: a wake of room %q into the last kept item = %v, want ErrWakesSpent", name, room, err)
+			}
+		}
+		if err := files("stop", sandbox.RoomKept, sandbox.MeetMove{}); err != nil {
+			t.Errorf("%s: the requester's word behind the meet's = %v, want it filed", name, err)
+		}
+	}
+	const busy = "t-wake-in-a-meet"
+	job := mustLaunched(t, s, run(busy))
+	fileMeet := sandbox.WakeFiling{Launch: job, Wake: sealedWake("m-1", sandbox.MaxWakeItemBytes),
+		Room: sandbox.RoomMeet, Meet: sandbox.MeetMove{ID: uuid.New(), Join: true}}
+	if _, err := s.FileWake(ctx, busy, fileMeet); err != nil {
+		t.Fatal(err)
+	}
+	shared := func(id string) error {
+		_, err := s.FileWake(ctx, busy, sandbox.WakeFiling{Launch: job, Wake: sealedWake(id, sandbox.MaxWakeItemBytes)})
+		return err
+	}
+	if err := shared("o-1"); err != nil {
+		t.Fatalf("another's wake beside the meet's = %v, want it filed", err)
+	}
+	if err := shared("o-2"); !errors.Is(err, sandbox.ErrWakesSpent) {
+		t.Errorf("another's wake into the item kept for the meet = %v, want ErrWakesSpent", err)
+	}
+}
+
+// A WAKE JOINS AN ITEM ONLY WHILE EVERY WAKE OF IT CAN BE SHOWN TOGETHER, since a read
+// of the item claims them all: one that would pass what one answer shows opens
+// the next item, or is refused where there is none, and is never on an item
+// that could not show it.
+//
+// Mutation: hold an item to its bytes and its count alone, or forget what
+// parts two messages, and this goes red.
+func testAWakeJoinsAnItemOnlyWhileAllOfItCanBeShown(t *testing.T, s sandbox.PendingStore) {
+	const turn, half = "t-wake-shown", sandbox.MaxWakeItemUnits / 2
+	job := mustLaunched(t, s, run(turn))
+	long := func(id string, units int) sandbox.SealedWake {
+		w := sealedWake(id, 64)
+		w.Units = units
+		return w
+	}
+	fileWake(t, s, turn, job, long("w-1", half))
+	fileWake(t, s, turn, job, long("w-2", sandbox.MaxWakeItemUnits-half))
+	fileWake(t, s, turn, job, long("w-3", half-2))
+	fileWake(t, s, turn, job, long("w-4", 1))
+	if got := wakesIn(t, s, turn); !slices.Equal(got, []string{"w-1", "w-2,w-3", "w-4"}) {
+		t.Errorf("the items hold %v, want none past what one answer shows", got)
 	}
 }
 

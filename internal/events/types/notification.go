@@ -246,8 +246,13 @@ type ExternalNotification struct {
 type NotificationComment struct {
 	// On is the part of its item the comment was written on, as the source
 	// names it: a file and line, a passage it quotes. Empty for a comment on
-	// the item as a whole.
-	On string `json:"on,omitempty" untrusted:"fence"`
+	// the item as a whole. NOT ITS WRITER'S WORDS: whoever named the file chose
+	// them, so a reader is shown it apart from the comment.
+	On string `json:"on,omitempty" untrusted:"name"`
+
+	// Unplaced says the comment is, or may be, on one part of its item and the
+	// source does not name it, so its reader is told to look.
+	Unplaced bool `json:"unplaced,omitempty"`
 }
 
 // EventType is the "external_notification" wire type.
