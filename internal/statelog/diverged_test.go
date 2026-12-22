@@ -914,6 +914,8 @@ func TestACheckpointWhoseRecordIsGoneIsJudgedByTheNewestInstantConsumed(t *testi
 		"the log goes on": {third: probeStoredAt(3), since: func(*probeFetch) {}},
 		"another leader stamped the record before it later": {
 			third: probeStoredAt(4).Add(500 * time.Millisecond), since: func(*probeFetch) {}},
+		"the search answers a record these rows consumed": {
+			third: probeStoredAt(3), since: func(f *probeFetch) { f.answer = 3 }},
 		"the log was restored and written since": {
 			third: probeStoredAt(3), since: func(f *probeFetch) { f.rewrite(3, otherHistory) }, diverged: true},
 	} {
