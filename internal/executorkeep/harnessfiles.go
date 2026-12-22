@@ -164,8 +164,8 @@ const (
 	LeftOutNamedMax = 16
 
 	// HarnessPendingMax bounds the captures of one seat and harness that wait
-	// for a node to apply them ([LeftPending]): a day of a seat whose every
-	// turn writes memory, some thirty turns.
+	// for a node to apply them ([LeftPending]), one a job: a day of a seat that
+	// runs some thirty, each writing memory. A turn of several files several.
 	HarnessPendingMax = 32
 
 	// HarnessLeftOutTakes bounds the takes of one set that keep what they left
@@ -436,10 +436,11 @@ const (
 	// from a base the run itself may have rewritten.
 	LeftUnbased LeftOutReason = "unbased"
 
-	// LeftUnapplied is a file of a capture no node applied: a node applying
-	// the executor log reads below the record of harness files, or the data
-	// node the request reached refused its shape, an older build during a
-	// rolling upgrade. The stored copy stands.
+	// LeftUnapplied is a file of a capture no node applied and none will: the
+	// queue it would have waited in refused it, or there is none; the log refused
+	// it for good; it waited too long and was dropped ([TakeDropped]); or its
+	// seat was removed. The stored copy stands. One a later node may still apply
+	// is [LeftPending].
 	LeftUnapplied LeftOutReason = "unapplied"
 
 	// LeftPending is a file of a capture that waits, sealed, for a node that
@@ -541,8 +542,11 @@ const (
 
 	// LeftChangedMeanwhile is a file kept whole, a store or a text file, that
 	// the turn changed or removed and another turn or a person had changed or
-	// deleted since its box was given it: what was applied first stands, a
-	// delete too, and this change is named ([ChangedMeanwhile]).
+	// deleted since its box was given it, while the turn ran or, for a capture
+	// that waited, after: what was applied first stands, a delete too, and this
+	// change is named ([ChangedMeanwhile]). So is a file such a capture lost an
+	// entry of, and a store's second change while its first still waits, whose
+	// stored copy is neither's yet.
 	LeftChangedMeanwhile LeftOutReason = "changed_meanwhile"
 
 	// LeftRemovalHeld is a file the turn removed, or one it took entries out

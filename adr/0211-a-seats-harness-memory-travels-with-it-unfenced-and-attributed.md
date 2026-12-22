@@ -102,17 +102,25 @@
   - `internal/sandbox.TestALostBoxNobodyReadNamesItsMemoryUntaken`
   - `internal/sandbox.TestAFinalTakeOfNothingReplacesItsJobsEarlierWord`
   - `internal/sandbox.TestAWaitingTakeSettlesItsOwnWordAlone`
-  - `internal/executorkeep.TestALateCaptureBringsBackNoEntryDeletedSince`
+  - `internal/sandbox.TestAWaitingWordNeverTakesATakenRowBack`
+  - `internal/executorkeep.TestALateChangeNeverUndoesWhatWasDoneSince`
+  - `internal/executorkeep.TestALateRewriteOfAnEntryKeyedByItsTextIsKnownByItsPlace`
   - `internal/executorkeep.TestAFormatDecidingItsOwnEntriesDecidesALateOne`
   - `internal/executordomain.TestALateTurnFromTheSameBaseLosesOnlyTheFileBothRewrote`
-  - `internal/executordomain.TestALateApplyBringsBackNoEntryAPersonDeleted`
+  - `internal/executordomain.TestALateApplyNeverUndoesWhatWasDoneSince`
+  - `internal/executordomain.TestATextALateTurnLostHoldsItsRemovals`
+  - `internal/executordomain.TestARowNamesNoStoreItsObjectStoreLacks`
+  - `internal/executordomain.TestACaptureOfANewerBuildIsNotRefusedForGood`
   - `internal/executordomain.TestALateApplyIsRefusedOnceItsSeatWasRemoved`
   - `internal/executordomain.TestAnApplyNamingAnOldUploadIsRefused`
   - `internal/executordomain.TestASeatsRemovalIsForgottenOnlyPastItsCutoff`
   - `internal/executordomain.TestAJobsLastTakeIsItsOneWordOnTheSet`
   - `internal/executordomain.TestAFullQueueDroppedIsStillReadAfterAsManyTakes`
+  - `internal/executordomain.TestATakeThatLeftNothingOutIsKnownWhileItIsTheNewest`
   - `internal/estate.TestASeatsHarnessFilesAtTheirCapsCrossTheEstateRouter`
   - `internal/api/queries.TestLeftOutsAnOlderNodeDoesNotSayAreNull`
+  - `internal/api/queries.TestWhatEveryTakeLeavesOutIsOneLine`
+  - `internal/api/queries.TestMemoryThatWaitsIsSaidOnItsSeatsPage`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -431,13 +439,22 @@ A capture no data node could take when its job ended may be applied later, for
 up to the operation ledger's horizon. Its turn is over by then, which changes
 what may be written for it, so the request says it is late (`HarnessTurn.Late`).
 
-- **An entry deleted since stays gone, though the turn rewrote it.** In order a
-  rewrite lands after the delete and brings the entry back; late, the delete may
-  have been made knowing what the turn wrote. It holds of every format merged by
-  entry, not a list of them, so a new one has the rule. A format that decides each entry
-  itself (Qwen Code's memory metadata) decides these too. An entry another turn
-  changed takes the late text, and a whole file changed since is named, as in
-  order.
+- **What was done to an entry since stands.** In order a turn's word on an entry
+  is the last one, whatever else was done to it; late it is the older one. So an
+  entry deleted or rewritten since the turn's base stays so, whether the turn
+  rewrote or removed it, as a file kept whole does, and its file is named
+  `changed_meanwhile`. What only the turn changed lands, what it added included.
+  It holds of every format merged by entry, not a list of them. A format that
+  decides each entry itself (Qwen Code's memory metadata) decides these too.
+- **An entry with no name but its text is known by its place.** Hermes Agent's
+  memories have no key a rewrite keeps, so a rewrite is one entry gone and
+  another come. Hermes rewrites in place and appends what it adds (0.23.4, read):
+  between two entries the turn left alone, a new one beside one deleted since may
+  be that one reworded, so where nothing tells which is whose, all between them
+  stands as stored, and all the file where the turn moved entries. It does not
+  catch a turn that removes an entry and appends its rewording at the end.
+- **Text lost so holds the turn's removals**, as every change not kept does: the
+  turn may have moved a note's text into the entry that did not land.
 - **A removed seat's capture is refused for good** (`ErrSeatRemoved`): a new
   seat of the handle is another seat. The job's start, the earlier of the
   operation's instant and the final take's it names, is held to the instant of
@@ -447,6 +464,12 @@ what may be written for it, so the request says it is late (`HarnessTurn.Late`).
 - **An object too old to name is refused** (`ErrUploadStale`), late or not,
   where the record is decided: past `objstore.RecordWithin` the collector may be
   deleting it (ADR-0027). The caller uploads it again.
+- **A database this node's object store does not hold is not named**
+  (`ErrObjectNotHeld`): the fleet may have moved to another store while the
+  capture waited, and the row would replace one naming a copy that opens. It is
+  asked before the decision, which holds the write authority.
+- **A format or kind this node does not know is no refusal for good**
+  (`ErrUnknownFormat`): it is a newer build's, whose node applies it.
 
 **What a take left out is a row a take, not one a set.** The next apply used to
 replace or clear it, which was enough while the run's record said the same. A
@@ -456,6 +479,11 @@ an apply asked again answers its own. A set keeps the newest 64, twice the
 captures that may wait for it: a queue dropped at once stays read until as many
 takes again have left something out.
 
+A take that left nothing out writes an empty row, only where the set lists
+others and only while it is the newest: a reader then knows that what is listed
+is past. It counts for no bound and the next take drops it. A take that changed
+nothing either goes on no log, so it says nothing of the ones before.
+
 **A job has one row, its last take's.** Two takes of one job share its launch's
 instant and its turn, so the later drops the earlier's row, though it leaves
 nothing out itself. A final take that found nothing changed goes on the log only
@@ -463,6 +491,11 @@ where an earlier read of its job had named files. What it costs: where the first
 take ran past the horizon and the second was minted afresh, or a node stops
 between the run's record and the log, the earlier row stands beside the later.
 So it does where no node could apply the second and it may not wait either.
+
+**The seat's page says a file and reason once**, with how many takes left it out
+and the last one's turn, however many rows name it: a database its harness can
+never carry would else bury a change that was lost. Its instant is the apply's,
+which may be days after the run.
 
 ## Amendment: a capture no node applied waits in the coordination store
 
@@ -479,8 +512,8 @@ node's slow clock does not reorder a seat's captures. An entry that cannot be
 ended holds up those behind it, since each was made on what the one before left.
 A record that does not read is not among them: nothing will ever apply it. While
 a fleet mixes builds, a node of one without this queue takes from the seat
-without looking at it, so its newer text may land first and the older then
-merges over it as any late text does.
+without looking at it, so its newer text may land first, which the older,
+applied late, leaves standing.
 
 **Every end is on the log, then on the run's record, then the entry goes**, and
 each step may be made again. A capture never to be applied is an apply of no

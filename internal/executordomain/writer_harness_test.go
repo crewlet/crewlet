@@ -123,8 +123,15 @@ func harnessSet(t *testing.T, n *writeNode) executordomain.HarnessSet {
 }
 
 // leftOuts is what each take of ana's Claude Code set left out, the newest
-// first, as a person's view of her memory reads it on n.
+// first, less one that left nothing out.
 func leftOuts(t *testing.T, n *writeNode) []executordomain.HarnessLeftOut {
+	t.Helper()
+	return slices.DeleteFunc(listedTakes(t, n), func(l executordomain.HarnessLeftOut) bool { return l.Empty() })
+}
+
+// listedTakes is each take of ana's Claude Code set that its rows hold, the
+// newest first, as a person's view of her memory reads it on n.
+func listedTakes(t *testing.T, n *writeNode) []executordomain.HarnessLeftOut {
 	t.Helper()
 	page, err := n.reader().HarnessSets(t.Context(), "ana", "", statelog.Freshness{Level: statelog.ReadStale})
 	if err != nil {

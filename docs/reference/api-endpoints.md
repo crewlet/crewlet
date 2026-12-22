@@ -7491,11 +7491,12 @@ own), on every page, empty for none.
                         "more_authors": 0, "more_authors_past": false,
                         "outside": false, "web": true } } ] } ],
       "left_outs": [
-        { "turn_id": "<turn>", "at": "2026-12-14T09:12:03Z",
-          "files": [ { "path": "skills/deploy/SKILL.md", "why": "delivered", "size": null } ],
-          "more": 0 } ] }
+        { "path": "skills/deploy/SKILL.md", "why": "delivered", "size": null,
+          "files": 1, "takes": 3, "turn_id": "<turn>", "at": "2026-12-14T09:12:03Z",
+          "newest": true } ] }
   ],
   "vendor_kept": [],
+  "waiting": { "runs": 1, "since": "2026-12-14T11:40:00Z", "unread": 0 },
   "next_cursor": "claude-code",
   "read_level": "follower"
 }
@@ -7515,19 +7516,32 @@ a person or the engine wrote the file whole) and what that turn had read
 the first eight named and the rest counted in `more_authors` (counted up to 56,
 `more_authors_past` saying there were more), whether any is outside the company
 (`outside`), and whether it read web content nothing attributes (`web`). A
-harness's `left_outs` is what its jobs' takes left out, one for each job that left
-anything, the newest first and at most 64, kept on the log beside its files so
-each outlives its run and the seat's next take. It is empty where none did, and
-`null` where it is not known: the data node that answered runs a build that does
-not say. Each names the turn whose take it was, when it was applied, each file with why (the reasons are
-[the take's](../concepts/code-sandbox.md#where-a-seats-harness-files-are-kept); a
-newer build's is sent as it came), its `size` in bytes for a database, a file
-`changed_meanwhile` or an `other_key` directory (null for any other, and for a file the run emptied), and how many `more`; a take that could name none has no `files` and only `more`. The `size` is
-the file's in the box, with its write-ahead log's, for `store_refused` and
-`still_running`; the stored copy's for `not_restored`; the turn's copy for
-`changed_meanwhile`, or the copy that stands where the turn removed it; the disk space all in the
-directory takes for `other_key`; and the rebuilt copy's for any other reason. No text: one
-file's is the next route.
+harness's `left_outs` is what its jobs' takes left out, kept on the log beside
+its files so it outlives its run and the seat's next take: one line for each
+file and reason, however many of the newest 64 takes that left anything out name
+it. Lines are in the order those takes were applied, the newest first. It is
+empty where none left anything out, and `null` where it is not known: the data
+node that answered runs a build that does not say. Each has the file's `path`,
+`why` it was left out (the reasons are [the
+take's](../concepts/code-sandbox.md#where-a-seats-harness-files-are-kept); a
+newer build's is sent as it came), how many `takes` left it out, the last such
+take's turn (`turn_id`) and when the log applied that take (`at`), which may be
+long after its run. `newest` says the set's newest take is one of them, so where
+it is false of every line, the newest take left nothing out. A line with an
+empty `path` and `why` is the files its takes could not name, `files` of them in
+the last such take; on every other line `files` is 1. `size` is in bytes for a
+database, a file `changed_meanwhile` or an `other_key` directory (null for any
+other, and for a file the run emptied): the file's in the box, with its
+write-ahead log's, for `store_refused` and `still_running`; the stored copy's
+for `not_restored`; the turn's copy for `changed_meanwhile`, or the copy that
+stands where the turn removed it; the disk space all in the directory takes for
+`other_key`; and the rebuilt copy's for any other reason. `waiting` is the
+seat's memory [waiting for a
+node](../concepts/code-sandbox.md#harness-memory-that-waits-for-a-node) that can
+apply it, on every page and in no harness's `files` yet: from how many `runs`,
+`since` when the oldest was taken (`null` for none), and how many more waiting
+records cannot be read (`unread`), which are never applied. It is `null` where
+the coordination store did not say. No text: one file's is the next route.
 
 ### `GET /agents/{id}/memory/harness/{harness}/file`
 

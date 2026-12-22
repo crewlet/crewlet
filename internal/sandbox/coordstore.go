@@ -685,9 +685,15 @@ func (s *CoordStore) RecordMemoryTake(ctx context.Context, turnID, launch string
 	replaced string, wrote bool, err error) {
 	// A RUN WHOSE ENDING IS DECIDED TOO: a stop's and a loss's read are the
 	// ending's own, made after it is.
+	waits := slices.ContainsFunc(came.LeftOut.Files, func(f executorkeep.LeftOut) bool {
+		return f.Why == executorkeep.LeftPending
+	})
 	_, wrote, err = s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
 		replaced = run.MemoryLeftOut.OpID()
-		if run.LaunchID != launch || (run.Launch.MemoryTaken && !came.Taken) {
+		// A WORD THAT WAITS COMES LATE WHERE THE ROW IS TAKEN: another read of
+		// the box may have landed the take and settled its entry, and nothing
+		// would be left to clear this one.
+		if run.LaunchID != launch || (run.Launch.MemoryTaken && (waits || !came.Taken)) {
 			return false
 		}
 		marks := (came.Taken && !run.Launch.MemoryTaken) || (came.Web && !run.MemoryAuthors.Web)

@@ -156,12 +156,14 @@ type MemoryWrites interface {
 	// take and of nothing it holds ([MemoryCapture]).
 	OpID(c MemoryCapture) string
 
-	// ApplyMemory answers what c's apply left out, and what the log holds the
-	// job taken as: c's State, by this apply or an earlier one of the same
-	// operation, or [executorkeep.TakeFinal] where c is none and the job's final
-	// take is on the log, which nothing of c then replaces. "" where no apply is
-	// known to be on it, each file then named [executorkeep.LeftUnapplied],
-	// whatever failed.
+	// ApplyMemory answers what c's apply left out, and what the job is taken as:
+	// c's State where its apply is on the log, by this call or an earlier one of
+	// the same operation; where c waits for a node, its files named
+	// [executorkeep.LeftPending]; and where every change was a store left out, so
+	// nothing goes on it. [executorkeep.TakeFinal] where c is none and the job's
+	// final take is on the log, which nothing of c then replaces. "" where c is
+	// applied nowhere and does not wait, each file named
+	// [executorkeep.LeftUnapplied].
 	ApplyMemory(ctx context.Context, c MemoryCapture) (left executorkeep.LeftOuts, as executorkeep.TakeState)
 }
 

@@ -51,42 +51,46 @@ func TestALateTurnFromTheSameBaseLosesOnlyTheFileBothRewrote(t *testing.T) {
 	}
 }
 
-// AN ENTRY A PERSON DELETED STAYS GONE WHEN A TURN THAT REWROTE IT APPLIES LATE,
-// a memory index's line and a skill's usage record alike, and one another turn
-// changed meanwhile takes the late text. In order the deleted one comes back:
-// the turn wrote it after.
+// WHAT WAS DONE TO AN ENTRY SINCE STANDS WHEN A TURN THAT REWROTE IT APPLIES
+// LATE, a person's delete and another turn's rewrite alike, in a memory index, a
+// skill's usage record and a memory with no name but its text, and the file is
+// named on the apply and on the log's row. In order the turn's own text lands
+// and nothing is named.
 //
 // Mutations, each red: drop Late on its way to the merge; hold every apply to
-// the late rule.
-func TestALateApplyBringsBackNoEntryAPersonDeleted(t *testing.T) {
+// the late rule; name the file on no row, or with no size.
+func TestALateApplyNeverUndoesWhatWasDoneSince(t *testing.T) {
 	t.Parallel()
-	lines := func(a, b string) *string {
-		var out string
-		for _, l := range [][2]string{{"a", a}, {"b", b}} {
-			if l[1] != "" {
-				out += "- [" + l[0] + "](" + l[0] + ".md) — " + l[1] + "\n"
+	joined := func(sep string, entry func(name, said string) string) func(a, b string) *string {
+		return func(a, b string) *string {
+			var out []string
+			for _, e := range [][2]string{{"a", a}, {"b", b}} {
+				if e[1] != "" {
+					out = append(out, entry(e[0], e[1]))
+				}
 			}
+			return some(strings.Join(out, sep))
 		}
-		return &out
 	}
-	records := func(a, b string) *string {
-		var out []string
-		for _, r := range [][2]string{{"a", a}, {"b", b}} {
-			if r[1] != "" {
-				out = append(out, fmt.Sprintf("  %q: {\n    \"note\": %q\n  }", r[0], r[1]))
-			}
-		}
-		return some("{\n" + strings.Join(out, ",\n") + "\n}")
-	}
+	lines := joined("\n", func(name, said string) string { return "- [" + name + "](" + name + ".md) — " + said })
+	members := joined(",\n", func(name, said string) string {
+		return fmt.Sprintf("  %q: {\n    \"note\": %q\n  }", name, said)
+	})
+	records := func(a, b string) *string { return some("{\n" + *members(a, b) + "\n}") }
+	memories := joined("\n§\n", func(name, said string) string { return name + " is " + said })
 	for _, c := range []struct {
-		path, key string
-		format    executorkeep.Format
-		of        func(a, b string) *string
+		path    string
+		format  executorkeep.Format
+		of      func(a, b string) *string
+		inOrder string
 	}{
-		{"MEMORY.md", "a.md", executorkeep.ClaudeMemoryIndex, lines},
-		{"usage.json", "a", executorkeep.HermesSkillUsage, records},
+		{"MEMORY.md", executorkeep.ClaudeMemoryIndex, lines, *lines("mine", "mine")},
+		{"usage.json", executorkeep.HermesSkillUsage, records, *records("mine", "mine")},
+		// Their entry is another memory, which the turn never saw.
+		{"memories/MEMORY.md", executorkeep.HermesMemoryEntries, memories,
+			*memories("", "theirs") + "\n§\n" + *memories("mine", "mine")},
 	} {
-		for waited, want := range map[bool]*string{true: c.of("", "mine"), false: c.of("mine", "mine")} {
+		for waited, want := range map[bool]string{true: *c.of("", "theirs"), false: c.inOrder} {
 			t.Run(fmt.Sprintf("%s, late %v", c.format.Name(), waited), func(t *testing.T) {
 				t.Parallel()
 				n := newWriteNode(t, openExecutorLog(t), "node-a")
@@ -94,19 +98,77 @@ func TestALateApplyBringsBackNoEntryAPersonDeleted(t *testing.T) {
 				w := harnessWriter(t, n, objects)
 				given := c.of("given", "given")
 				applyTurn(t, w, turnOf(newTurnID(), change(c.path, c.format, nil, given)))
-				if _, err := w.RemoveHarnessEntry(t.Context(), personDelete(c.path, c.key), "ana", "claude-code",
-					c.path, c.key); err != nil {
+				key := executorkeep.BaseOf(c.format, *given).Entries[0].Key
+				if _, err := w.RemoveHarnessEntry(t.Context(), personDelete(c.path, key), "ana", "claude-code",
+					c.path, key); err != nil {
 					t.Fatalf("the person's delete: %v", err)
 				}
 				applyTurn(t, w, turnOf(newTurnID(), change(c.path, c.format, given, c.of("given", "theirs"))))
 				mine := turnOf(newTurnID(), change(c.path, c.format, given, c.of("mine", "mine")))
 				mine.Late = waited
-				applyTurn(t, w, mine)
-				if f, _ := fileIn(harnessSet(t, n), c.path); f.Content != *want {
-					t.Errorf("the file holds %q; want %q", f.Content, *want)
+				res := applyTurn(t, w, mine)
+				if f, _ := fileIn(harnessSet(t, n), c.path); f.Content != want {
+					t.Errorf("the file holds %q; want %q", f.Content, want)
+				}
+				if !waited {
+					if !res.LeftOut.Empty() {
+						t.Errorf("in order the apply left out %+v; want nothing", res.LeftOut)
+					}
+					return
+				}
+				named := []executorkeep.LeftOut{{Path: c.path, Why: executorkeep.LeftChangedMeanwhile,
+					Size: int64(len(*c.of("mine", "mine")))}}
+				if left := oneLeftOut(t, n); !slices.Equal(res.LeftOut.Files, named) || !slices.Equal(left.Files, named) {
+					t.Errorf("the apply answered %+v left out and the log's row names %+v; want %+v", res.LeftOut, left, named)
 				}
 			})
 		}
+	}
+}
+
+// TEXT A LATE TURN COULD NOT KEEP HOLDS WHAT THE TURN REMOVED, as a whole file's
+// does: the turn may have moved a note's text into the entry that a person
+// deleted since, so the note it removed stands and is named. An entry removed,
+// not rewritten, held no text, and holds nothing.
+//
+// Mutations, each red: name the file and let the removal land; hold it for a
+// removal alone.
+func TestATextALateTurnLostHoldsItsRemovals(t *testing.T) {
+	t.Parallel()
+	line := func(key, said string) string { return "- [" + key + "](" + key + ".md) — " + said + "\n" }
+	index := func(base, captured string) executorkeep.FileChange {
+		return change("MEMORY.md", executorkeep.ClaudeMemoryIndex, &base, &captured)
+	}
+	given := line("a", "given") + line("b", "given")
+	for name, c := range map[string]struct {
+		since, mine string
+		stands      bool
+	}{
+		"a rewrite of what was deleted":   {line("b", "given"), line("a", "with the note's text") + line("b", "given"), true},
+		"a removal of what was rewritten": {line("a", "theirs") + line("b", "given"), line("b", "given"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			applyTurn(t, w, turnOf(newTurnID(), change("MEMORY.md", executorkeep.ClaudeMemoryIndex, nil, &given),
+				memory("note.md", nil, some("the note"))))
+			applyTurn(t, w, turnOf(newTurnID(), index(given, c.since)))
+			res := applyTurn(t, w, late(turnOf(newTurnID(), index(given, c.mine), memory("note.md", some("the note"), nil))))
+			set := harnessSet(t, n)
+			if f, _ := fileIn(set, "MEMORY.md"); f.Content != c.since {
+				t.Errorf("the index holds %q; want %q as it was changed since", f.Content, c.since)
+			}
+			_, kept := fileIn(set, "note.md")
+			named := slices.ContainsFunc(res.LeftOut.Files, func(l executorkeep.LeftOut) bool {
+				return l.Path == "note.md" && l.Why == executorkeep.LeftRemovalHeld
+			})
+			if kept != c.stands || named != c.stands {
+				t.Errorf("the note it removed is kept %v and named held %v, %+v left out; want both %v", kept, named,
+					res.LeftOut.Files, c.stands)
+			}
+		})
 	}
 }
 
@@ -185,6 +247,60 @@ func TestAnApplyNamingAnOldUploadIsRefused(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A SET TELLS WHETHER ITS NEWEST TAKE LEFT ANYTHING OUT: a take that left nothing
+// out leads the ones that did, which stay, only the newest such has a row, and
+// none does where every take left nothing out or the newest left something.
+//
+// Mutations, each red: write no row for a clean take, or one where nothing was
+// left out before; keep each clean take's; keep one behind a newer take that left
+// a file out; count one for the bound or drop the others for it.
+func TestATakeThatLeftNothingOutIsKnownWhileItIsTheNewest(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	var last string
+	take := func(left string) string {
+		t.Helper()
+		content := newTurnID()
+		ht := turnOf(newTurnID(), memory("memory/kept.md", nil, &content))
+		if last != "" {
+			ht.Files[0] = memory("memory/kept.md", &last, &content)
+		}
+		last = content
+		if left != "" {
+			ht.LeftOut.Add(left, executorkeep.LeftNotText)
+		}
+		applyTurn(t, w, ht)
+		return ht.Provenance.Turn
+	}
+	holds := func(when string, want ...string) {
+		t.Helper()
+		var got []string
+		for _, l := range listedTakes(t, n) {
+			got = append(got, l.Turn)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s the set's rows are of turns %v; want %v", when, got, want)
+		}
+	}
+	take("")
+	holds("after a clean take alone")
+	first := take("memory/a.bin")
+	holds("after one that left a file out", first)
+	take("")
+	clean := take("")
+	holds("after two clean ones", clean, first)
+	second := take("memory/b.bin")
+	holds("after another that left a file out", second, first)
+	want := []string{second, first}
+	for len(want) < executorkeep.HarnessLeftOutTakes {
+		want = slices.Insert(want, 0, take("memory/c.bin"))
+	}
+	clean = take("")
+	holds("with every row in use, after a clean one", slices.Insert(want, 0, clean)...)
 }
 
 // A FULL QUEUE DROPPED AT ONCE STAYS READ FOR AS MANY TAKES AGAIN, and a set

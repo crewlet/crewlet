@@ -144,7 +144,7 @@ type HarnessEntry struct {
 }
 
 // HarnessLeftOut is what one take of a set left out, the turn whose capture it
-// was, and when it applied.
+// was, and when the log applied it.
 type HarnessLeftOut struct {
 	Turn string
 	At   time.Time
@@ -155,7 +155,8 @@ type HarnessLeftOut struct {
 //
 // LeftOuts is what its takes left out, the newest first, one for each job and
 // at most [executorkeep.HarnessLeftOutTakes]: read by [Reader.HarnessSets]
-// alone, for a person. NIL IS NOT READ, never "none", which is empty: a launch
+// alone, for a person. An empty one leads them where the newest take left
+// nothing out. NIL IS NOT READ, never "none", which is empty: a launch
 // restores a set without them, and a data node of a build that kept only the
 // newest answers no such field.
 type HarnessSet struct {
