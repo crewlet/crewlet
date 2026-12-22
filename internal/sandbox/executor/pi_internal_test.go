@@ -717,13 +717,14 @@ func TestAPiRequestsFailedAttemptsCountOnce(t *testing.T) {
 // A REQUEST NO REPLY OF THE AGENT'S CARRIES IS CHARGED: pi sends its last
 // prompt again to keep the provider's cache warm, and an extension may make
 // requests of its own, each written as a usage entry; a tool that asked a model
-// itself states it on its result; and the extension records a branch summary's.
-// Those tokens are the run's spend, a usage entry's of whatever kind it is, and
-// neither a turn of the agent's nor the prompt the context meter reads.
+// itself states it on its result; a compaction an extension appends states it on
+// its entry; and Crewlet's extension records a branch summary's. Those tokens
+// are the run's spend, a usage entry's of whatever kind it is, and neither a
+// turn of the agent's nor the prompt the context meter reads.
 //
-// Mutations, each red: drop the usage case, the tool result's or the branch
-// summary's; take `cache_warm` alone; count one as a request; measure the
-// newest prompt off one.
+// Mutations, each red: drop the usage case, the tool result's, the appended
+// compaction's or the branch summary's; take `cache_warm` alone; count one as a
+// request; measure the newest prompt off one.
 func TestAPiRunIsChargedTheRequestsNoReplyCarries(t *testing.T) {
 	t.Parallel()
 	usage := func(kind, tokens string) string {
@@ -743,6 +744,8 @@ func TestAPiRunIsChargedTheRequestsNoReplyCarries(t *testing.T) {
 		usage("cache_warm", `{"input":3,"output":1,"cacheRead":50000,"cacheWrite":7}`),
 		usage("review", `{"input":40,"output":5,"cacheRead":600,"cacheWrite":0}`),
 		`{"type":"entry_appended","entry":{"type":"usage","id":"a7b8c9d0","kind":"unstated"}}`,
+		`{"type":"entry_appended","entry":{"type":"compaction","id":"c9d0e1f2","summary":"s","fromHook":true,` +
+			`"usage":{"input":10000,"output":1000,"cacheRead":0,"cacheWrite":0}}}`,
 		`{"type":"entry_appended","entry":{"type":"custom","id":"b8c9d0e1","customType":"` + piBranchType + `",` +
 			`"data":{"usage":{"input":1000,"output":100,"cacheRead":0,"cacheWrite":0}}}}`,
 	}
@@ -750,7 +753,7 @@ func TestAPiRunIsChargedTheRequestsNoReplyCarries(t *testing.T) {
 	if err := eachLine(strings.NewReader(strings.Join(lines, "\n")), dec, maxLineBytes); err != nil {
 		t.Fatal(err)
 	}
-	want := runSpend{input: 1343, output: 156, cacheRead: 53600, cacheWrite: 407}
+	want := runSpend{input: 11343, output: 1156, cacheRead: 53600, cacheWrite: 407}
 	if got, stated := dec.runSpend(); !stated || got != want {
 		t.Errorf("the run is charged %+v (stated %v), want %+v", got, stated, want)
 	}

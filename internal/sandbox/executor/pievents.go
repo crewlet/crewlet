@@ -92,7 +92,8 @@ type piEntry struct {
 	// TargetID is a context_edit's: the entry it takes out of what the model
 	// reads, or replaces.
 	TargetID string `json:"targetId"`
-	// Usage is a usage entry's: what a request no message carries spent.
+	// Usage is a usage entry's, or a compaction's: what a request no message
+	// carries spent.
 	Usage *piUsage `json:"usage"`
 }
 
@@ -368,7 +369,9 @@ func (d *piEvents) assistant(m piMessage) {
 // agent's, so [piEvents.Requests] and the newest prompt leave it out.
 func (d *piEvents) entry(e piEntry) {
 	switch {
-	case e.Type == "usage" && e.Usage != nil:
+	case (e.Type == "usage" || e.Type == "compaction") && e.Usage != nil:
+		// A COMPACTION AN EXTENSION APPENDS IS AN ENTRY ALONE: pi's own ends in
+		// a `compaction_end` and appends no such line ([piEvents.compacted]).
 		d.spent.add(*e.Usage)
 	case e.Type == "custom" && e.CustomType == piBranchType:
 		d.spent.add(e.data().Usage)
