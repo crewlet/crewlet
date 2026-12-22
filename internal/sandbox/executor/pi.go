@@ -506,6 +506,12 @@ func (Pi) Events() Decoder { return &piEvents{} }
 // result IS its stream.
 func (Pi) Parse(stdout []byte) sandbox.Result { return decodeAll(&piEvents{}, stdout) }
 
+// readsCommands marks Pi as running a brief that begins with `/` as a command:
+// it trims its stdin, then runs an extension's command of that name with no
+// model asked at all, or puts a skill's (`/skill:<name>`) or a prompt
+// template's text in the brief's place (1.11.0's code).
+func (Pi) readsCommands() {}
+
 // WriteConfig writes what a Pi run adds to pi, beside whatever the agent
 // directory and the working directory hold: the run's skills
 // ([Paths.PiSkills]) and its extension ([Paths.PiExtension]), returned as the
