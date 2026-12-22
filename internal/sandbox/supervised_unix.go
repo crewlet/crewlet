@@ -4,8 +4,11 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os/exec"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -14,12 +17,12 @@ import (
 	"github.com/crewlet/crewlet/internal/procgroup"
 )
 
-// supervised is argv started under a job's supervisor (go doc
+// supervised is argv started under box l's supervisor (go doc
 // ./internal/jobsupervisor), which takes argv's place as the job's recorded
 // process. It stays at the engine's OOM priority, argv raising its own
 // ([oomFirst]): the kernel takes the job before what ends the job.
-func supervised(argv []string) []string {
-	return jobsupervisor.Argv(SelfExe(), JobStopGrace, argv)
+func supervised(l boxLayout, argv []string) []string {
+	return jobsupervisor.Argv(SelfExe(), JobStopGrace, l.leftFile(), argv)
 }
 
 // supervisorStartWait is how long a supervisor has to say its job runs. One
@@ -70,12 +73,21 @@ const supervisorSlack = 2 * time.Second
 // endSupervised ends the box's job through its supervisor: asked by SIGTERM, it
 // gives every process below it [JobStopGrace], kills what is left, and exits.
 // One that did not within [supervisorSlack] more is killed from here, what is
-// below it first. False where no supervisor is running.
+// below it first, and what that missed after ([endFreed]). False where no
+// supervisor is running.
 //
 // ITS EXIT IS NOT THE JOB'S END: one that died, or misjudged what was left,
 // exits beside a job still running. The engine reads the job's group itself,
 // and ends what is left of it from here, in what is left of the grace.
 func endSupervised(ctx context.Context, l boxLayout) bool {
+	return endSupervisedBy(ctx, l, killBelow)
+}
+
+// endSupervisedBy is [endSupervised] with how it kills what is below the
+// supervisor handed in.
+func endSupervisedBy(ctx context.Context, l boxLayout,
+	kill func(context.Context, boxLayout, time.Duration)) bool {
+
 	supervisor, running := jobSupervisor(l)
 	if !running {
 		return false
@@ -95,13 +107,62 @@ func endSupervised(ctx context.Context, l boxLayout) bool {
 		endWhatItLeft(ctx, l, asked)
 		return true
 	}
-	killBelow(ctx, l, supervisorSlack)
+	beside, err := besideJob(l, supervisor)
+	kill(ctx, l, supervisorSlack)
 	signalLogged(l, "kill", procgroup.Kill)
-	rest, cancelRest := context.WithTimeout(ctx, JobKillWait-JobStopGrace-2*supervisorSlack)
+	const left = JobKillWait - JobStopGrace - 2*supervisorSlack
+	rest, cancelRest := context.WithTimeout(ctx, left)
 	defer cancelRest()
+	if err != nil {
+		logUnended(l.id, fmt.Errorf("telling the job's processes from the box's others: %w", err))
+	} else {
+		endFreed(rest, l, beside, left)
+	}
 	awaitJobExit(rest, l)
 	return true
 }
+
+// besideJob is every process of the box that is not of the job supervisor
+// holds: marked as the box's ([BoxMarkVar]) and not below it, such as the
+// server a setup step left for the run.
+func besideJob(l boxLayout, supervisor procgroup.Running) (map[procgroup.Running]bool, error) {
+	marked, err := markedIn(l)
+	if err != nil {
+		return nil, err
+	}
+	below, err := procgroup.Under(supervisor)
+	if err != nil {
+		return nil, err
+	}
+	beside := map[procgroup.Running]bool{}
+	for _, p := range marked {
+		if p != supervisor && !slices.Contains(below, p) {
+			beside[p] = true
+		}
+	}
+	return beside, nil
+}
+
+// endFreed ends what was still below a supervisor killed from here. A chain
+// whose every process starts the next and exits can slip past each listing, and
+// with its supervisor gone it is nobody's child: found by the box's mark, now
+// rather than at the box's keep or release, which would leave it running beside
+// the box's next job. beside, and what that starts, is left ([besideJob]), but
+// for what lost its parent before a listing tied it to beside: that is ended as
+// the job's.
+func endFreed(ctx context.Context, l boxLayout, beside map[procgroup.Running]bool, wait time.Duration) {
+	logUnended(l.id, procgroup.End(ctx, func() ([]procgroup.Running, error) {
+		return procgroup.WithEnvBeside(boxMark(l), beside)
+	}, 0, wait))
+}
+
+// markedIn is every process running that was started in the box ([BoxMarkVar]).
+func markedIn(l boxLayout) ([]procgroup.Running, error) {
+	return procgroup.WithEnv(boxMark(l))
+}
+
+// boxMark is the variable every process of the box was started with.
+func boxMark(l boxLayout) string { return BoxMarkVar + "=" + l.id }
 
 // jobSupervisor is the box's recorded job process while it is running.
 func jobSupervisor(l boxLayout) (procgroup.Running, bool) {
@@ -204,9 +265,36 @@ func signalBelow(l boxLayout, what string, sig syscall.Signal) {
 // supervisor. Called where the box's work is over, at its keep and its release:
 // a setup step may start a server on purpose, for the run that follows.
 func endMarked(ctx context.Context, l boxLayout, grace time.Duration) {
-	logUnended(l.id, procgroup.End(ctx, func() ([]procgroup.Running, error) {
-		return procgroup.WithEnv(BoxMarkVar + "=" + l.id)
-	}, grace, JobStopGrace))
+	logUnended(l.id, procgroup.End(ctx, func() ([]procgroup.Running, error) { return markedIn(l) },
+		grace, JobStopGrace))
+}
+
+// logLeft says what the supervisor of the box's job could not end, which it
+// wrote to [boxLayout.leftFile], and removes that. NAMED, NEVER ACTED ON: a
+// direct job can write there too, so nothing is signalled by it, and its words
+// are printed as [procgroup.NameLeft] prints a stranger's.
+func logLeft(l boxLayout) {
+	raw, err := readRecord(l, leftRecord)
+	if absent(err) {
+		return
+	}
+	var record jobsupervisor.Record
+	if err == nil {
+		err = json.Unmarshal(raw, &record)
+	}
+	left := record.Left
+	switch {
+	case err != nil:
+		err = fmt.Errorf("what the job's supervisor left running could not be read: %w", err)
+	case len(left) == 0:
+		err = errors.New("the job's supervisor left a process that no listing named")
+	default:
+		err = fmt.Errorf("the job's supervisor could not end %d processes (%s)", len(left), procgroup.NameLeft(left))
+	}
+	if record.Why != "" {
+		err = fmt.Errorf("%w: %.200q", err, record.Why)
+	}
+	logUnended(l.id, errors.Join(err, removeRecord(l, leftRecord)))
 }
 
 // logUnended says that a box's processes could not all be ended, nil nothing.
