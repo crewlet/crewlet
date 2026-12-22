@@ -131,7 +131,7 @@ var (
 // beside the held one is no skill of the seat's either, and stays.
 //
 // Mutations, each red: drop a held skill from what a take keeps as stored; empty
-// a held skill at a clear; restore over one.
+// a held skill at a clear; restore over one; take what lies beside one for Hermes's.
 func TestASkillAnotherRunHoldsIsNeitherTheSeatsNorGone(t *testing.T) {
 	t.Parallel()
 	for name, stored := range map[string][]sandbox.HarnessMemoryFile{"over the seat's": {deployNotes}, "at no skill's name": nil} {
