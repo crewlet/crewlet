@@ -24,7 +24,7 @@ printf '%s\n' "$@" > "$s/argv"
 (cd "$HOME" && find . -type f ! -path './seen/*') > "$s/files"
 cat "$PI_CODING_AGENT_DIR/settings.json" > "$s/settings" 2> /dev/null
 cat "$PI_CODING_AGENT_DIR/mcp.json" > "$s/mcp" 2> /dev/null
-cat > /dev/null
+cat > "$s/brief"
 `
 
 // piLoads is Pi's row of TestEveryRunLoadsWhatAPersonsSessionLoads. The
@@ -32,11 +32,13 @@ cat > /dev/null
 // switched off, so pi loads the repository's `.pi` and the agent directory's
 // own beside the run's extension and skills; pi's hooks are its extensions'
 // handlers. Every planted file is there, unchanged, as pi starts; only `bin`
-// is cleared. A later run in the box holds none of the earlier run's skills.
+// is cleared. A later run in the box holds none of the earlier run's skills,
+// and its brief, which begins with `/`, reaches pi as words.
 //
 // Mutation: leave the working directory untrusted, add a --no-* switch, clear
 // or write a file of the agent directory's other than `bin`, keep `bin`, or
-// drop Crewlet's extension or its server: this goes red.
+// drop Crewlet's extension or its server, or hand the brief as it came: this
+// goes red.
 func piLoads(t *testing.T) {
 	runner, box := standInBox(t, executor.NewPi(), map[string]string{"pi": piLoadsStandIn})
 	p := executor.PathsFor(box)
@@ -168,7 +170,10 @@ func piLoads(t *testing.T) {
 		}
 	})
 
-	files, _ = run(sandbox.RunRequest{Brief: "again"})
+	files, _ = run(sandbox.RunRequest{Brief: " /review again"})
+	if brief := read(home + "/seen/brief"); brief != "review again" {
+		t.Errorf("pi was handed the brief %q, want its words without the slash", brief)
+	}
 	t.Run("a later run keeps none of the earlier run's skills", func(t *testing.T) {
 		if present(files, p.PiSkills()+"/crewlet:deploy/SKILL.md") {
 			t.Errorf("the earlier run's skill was still there")

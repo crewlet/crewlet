@@ -7,8 +7,8 @@ import (
 
 // briefNotACommand is a brief as a harness that runs a prompt beginning with
 // `/` as one of its own commands is handed it (Qwen Code over ACP, Grok
-// Build's `--prompt-file`): each trims the prompt first (Qwen Code
-// JavaScript's whitespace, Grok a space and a line break, measured) and tests
+// Build's `--prompt-file`, Pi's stdin): each trims the prompt first (Qwen Code
+// and Pi JavaScript's whitespace, Grok a space and a line break) and tests
 // its first character, so the leading slashes and the space around them go and
 // the rest is the brief's words. Any other brief is handed byte for byte.
 func briefNotACommand(brief string) string {
