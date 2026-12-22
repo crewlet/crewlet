@@ -39,9 +39,7 @@
 //     Exits 3, naming the file, the key and the entry, where a settings file
 //     the run's system tier cannot overrule takes one of Crewlet's own servers
 //     or its tools away, or, for a run with a hook, where the settings or safe
-//     mode switch every hook off, or, for a run with managed memory on, where
-//     a `.env` or a settings `env` turns on memory the run keeps off
-//     (qwenguard.go). A file that does not read is passed over, as Qwen Code
+//     mode switch every hook off (qwenguard.go). A file that does not read is passed over, as Qwen Code
 //     reads it as empty. Where only the checkouts' hook is off, the run goes
 //     on and the skip log says so.
 //
@@ -1979,8 +1977,8 @@ function contextNames() {
 
 // ---- the guard -------------------------------------------------------------
 
-// guard is the mode above: 0 where nothing switches the servers args name off
-// or turns on memory the run keeps off, else 3, said on stderr.
+// guard is the mode above: 0 where nothing switches the servers args name off,
+// else 3, said on stderr.
 function guard(args) {
   const servers = []
   const hooks = []
@@ -1997,8 +1995,7 @@ function guard(args) {
   const found = switchedOff(servers)
   if (hooks.length > 0) found.push(...hooksOff(hooks))
   if (skills.length > 0) found.push(...skillsOff(skills))
-  const memory = memoryOn()
-  if (found.length === 0 && memory.length === 0) {
+  if (found.length === 0) {
     // THE CHECKOUTS' HOOK CARRIES NOTHING ELSE, so where it is off the run
     // goes on, its skip log saying so once Qwen Code stops.
     const off = checkouts.length > 0 ? hooksOff(checkouts) : []
@@ -2008,17 +2005,10 @@ function guard(args) {
     }
     return 0
   }
-  const said = []
-  if (found.length > 0) {
-    said.push("crewlet: Qwen Code would start without what the run's tools or skill loads go through: " +
-      found.join("; ") + ". No setting of the run's undoes it, as Qwen Code adds each such list up across its " +
-      "settings files and the run never switches on hooks the box switched off; remove the entry.")
-  }
-  if (memory.length > 0) {
-    said.push("crewlet: Qwen Code would start with memory on that the run keeps off: " + memory.join("; ") +
-      ". Remove the entry.")
-  }
-  process.stderr.write(said.join("\n") + " The run was not started.\n")
+  process.stderr.write("crewlet: Qwen Code would start without what the run's tools or skill loads go through: " +
+    found.join("; ") + ". No setting of the run's undoes it, as Qwen Code adds each such list up across its " +
+    "settings files and the run never switches on hooks the box switched off; remove the entry. " +
+    "The run was not started.\n")
   return 3
 }
 
@@ -2049,37 +2039,6 @@ function hooksOff(hooks) {
       `safe mode switches every hook off, ${run} among them`)
   } else if (safe !== null && /^(1|true|yes|on)$/i.test(safe.value)) {
     found.push(`${safe.where} is ${JSON.stringify(safe.value)}: safe mode switches every hook off, ${run} among them`)
-  }
-  return found
-}
-
-// memoryOn is what of Qwen Code's memory the run keeps off 0.28.4 would turn
-// on, a sentence a cause, each variable at "1", the one value it reads as on,
-// or a settings value naming a variable, as it would set it ([envSet]; the
-// wrapper unsets all three): QWEN_CODE_MEMORY_STRUCTURED_RECALL or
-// QWEN_CODE_MEMORY_TEAM, each over its setting, which the run's settings
-// state false (qwen.go, qwenSettings), and QWEN_CODE_MEMORY_LOCAL, which has
-// no setting. Only for a run whose settings turn managed memory on: 0.28.4
-// consults none of them without it (read; measured,
-// testdata/qwen/0.28.4/memory/measured.txt).
-function memoryOn() {
-  const settings = readSettings(process.env.QWEN_CODE_SYSTEM_SETTINGS_PATH || "")
-  if (settings?.memory?.enableManagedAutoMemory !== true) return []
-  const found = []
-  for (const [name, what] of [
-    ["QWEN_CODE_MEMORY_STRUCTURED_RECALL", "its structured recall over the run's settings, with memory tools and " +
-      "a memory prompt of its own"],
-    ["QWEN_CODE_MEMORY_TEAM", "its team memory over the run's settings, kept in .qwen/team-memory at the root of " +
-      "the repository holding the working directory, else in the working directory"],
-    ["QWEN_CODE_MEMORY_LOCAL", "its local memory, which keeps and reads the project's notes in the working " +
-      "directory's .qwen/memory in place of the run's"]]) {
-    const set = envSet(name)
-    if (set !== null && set.named) {
-      found.push(`${set.where} is ${JSON.stringify(set.value)}, which names a variable, refused whatever it ` +
-        `holds: "1" turns on ${what}`)
-    } else if (set !== null && set.value === "1") {
-      found.push(`${set.where} is "1", which turns on ${what}`)
-    }
   }
   return found
 }

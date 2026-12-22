@@ -48,8 +48,6 @@ func (s memoryState) Valid() bool {
 type memoryLayer string
 
 const (
-	// layerEnv is the harness's environment.
-	layerEnv memoryLayer = "env"
 	// layerSettingsFile is a settings file the launch writes and names.
 	layerSettingsFile memoryLayer = "settings_file"
 	// layerCLIFlag is the harness's command line.
@@ -65,7 +63,7 @@ const (
 // Valid reports whether l is one of the layers.
 func (l memoryLayer) Valid() bool {
 	switch l {
-	case layerEnv, layerSettingsFile, layerCLIFlag, layerManaged, layerDefaults:
+	case layerSettingsFile, layerCLIFlag, layerManaged, layerDefaults:
 		return true
 	}
 	return false
@@ -381,6 +379,12 @@ type memoryScope struct {
 	// one of them is shown to own ([Runner.clearShared]) and removes the
 	// rest, where it empties an unshared scope whole. Never placed.
 	Shared bool
+
+	// WorkspaceRepo is a scope in the workspace whose files are a repository's
+	// where the workspace is one's checkout itself: the launch then neither
+	// empties nor restores it, and nothing is taken from it
+	// ([executorkeep.LeftInCheckout]).
+	WorkspaceRepo bool
 }
 
 // memoryPlace is where a placed scope lies in a box, a directory under its
@@ -512,15 +516,6 @@ const qwenDefaultsAbove = "the home's and the workspace's settings and the run's
 	"defaults tier and overriding it key by key (measured on 0.28.4 and 0.30.9, " +
 	"testdata/qwen/<release>/dream/measured.json): a " +
 	"person's or a repository's explicit setting wins, as in their own session"
-
-// qwenVariableAbove is why nothing flips a Qwen Code memory variable, which
-// outranks every setting: the wrapper unsets it ([QwenCode.Output]), and the
-// guard refuses a run whose `.env` or settings `env` would set it on
-// ([qwenGuard]).
-const qwenVariableAbove = "the harness's environment, above every settings tier: the wrapper unsets the variable, " +
-	"and the guard refuses a run with managed memory on, without which Qwen Code reads it not, whose `.env` or " +
-	"settings `env` sets it on, or whose settings `env` names a variable for it, as Qwen Code fills a variable " +
-	"its environment lacks from them (0.28.4, read; measured, testdata/qwen/0.28.4/memory/measured.txt)"
 
 // copilotProvidersFileModel reports whether a run handed model under env runs
 // on the model its providers file chooses, which 1.0.129 offers no memory tool:
@@ -841,6 +836,13 @@ var harnessMemory = map[string]memoryStore{
 			{Dir: qwenUserMeta, Kind: executorkeep.FileMemory, File: true},
 			// Crewlet's own: what the seat's dreams were handed.
 			{Dir: qwenDreamFile, Kind: executorkeep.FileMemory, File: true},
+			// Team memory's notes and local memory's, a seat's own only where the
+			// workspace is no repository, and local memory's state beside them: its
+			// dream's, and the notes' digests at the last one.
+			{Dir: qwenTeamNotes, Kind: executorkeep.FileMemory, WorkspaceRepo: true},
+			{Dir: qwenLocalNotes, Kind: executorkeep.FileMemory, WorkspaceRepo: true},
+			{Dir: qwenLocalMeta, Kind: executorkeep.FileMemory, File: true, WorkspaceRepo: true},
+			{Dir: qwenLocalBaseline, Kind: executorkeep.FileMemory, File: true, WorkspaceRepo: true},
 			// Shared: a box's setup may leave project skills here too.
 			{Dir: qwenSkillsDir, Kind: executorkeep.FileSkill, Shared: true}},
 		// The release keys the project scope ([qwenProjectKey]), and where the run
@@ -855,7 +857,10 @@ var harnessMemory = map[string]memoryStore{
 		Formats: map[string]string{qwenMemoryDir + "/memories/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
 			qwenProjects + "/" + memoryKeyToken + "/memory/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
 			qwenProjects + "/" + memoryKeyToken + "/meta.json":        executorkeep.QwenMemoryMeta.Name(),
-			qwenUserMeta: executorkeep.QwenMemoryMeta.Name()},
+			qwenUserMeta:                  executorkeep.QwenMemoryMeta.Name(),
+			qwenTeamNotes + "/MEMORY.md":  executorkeep.QwenMemoryIndex.Name(),
+			qwenLocalNotes + "/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
+			qwenLocalMeta:                 executorkeep.QwenMemoryMeta.Name()},
 		SkillName: qwenListedName, Reserved: qwenReserved,
 		// The extractor's cursor, the dreams' locks and their deletion manifest
 		// stay. THE CURSOR GOES AT EVERY LAUNCH AND NO TURN IS EXTRACTED TWICE FOR
@@ -866,7 +871,7 @@ var harnessMemory = map[string]memoryStore{
 		// A lock is one process's; .dream-operations.json one dream's, removed as
 		// each starts (read, 0.30.9's runDreamByAgent).
 		Never: []string{qwenProjects + "/*/extract-cursor.json", qwenMemoryDir + "/**/consolidation.lock",
-			qwenMemoryDir + "/**/.dream-operations.json"},
+			qwenMemoryDir + "/**/.dream-operations.json", qwenLocalNotes + "/.dream-operations.json"},
 		// The dreams' state travels, never loaded: meta.json, when the dream and
 		// 0.30.9's capacity dream last ran and the capacity batch pending
 		// (lastCapacityDream), and user-memory-meta.json ([qwenUserMeta]), so a fresh
@@ -880,27 +885,19 @@ var harnessMemory = map[string]memoryStore{
 		// prepareDreamBaseline). Of two dreams at once the first applied's stands
 		// beside the later's meta.json, and the next reads some notes again.
 		Unloaded: []string{qwenProjects + "/*/meta.json", qwenProjects + "/*/dream-baseline.json",
-			qwenUserMeta, qwenDreamFile},
+			qwenUserMeta, qwenDreamFile, qwenLocalMeta, qwenLocalBaseline},
 		StateFiles: []string{qwenProjects + "/*/meta.json", qwenProjects + "/*/dream-baseline.json",
-			qwenUserMeta, qwenDreamFile},
+			qwenUserMeta, qwenDreamFile, qwenLocalMeta, qwenLocalBaseline},
 		// Memory off where the box's path is too long to key ([qwenMemoryFits]);
 		// the dream and the skill review are Crewlet's defaults, below the home's
-		// and the workspace's settings ([qwenDefaults]). Structured recall and
-		// team memory each off at the system tier and at the variable that
-		// outranks it; local memory, which has no setting, at its variable.
+		// and the workspace's settings ([qwenDefaults]). Structured recall, team
+		// memory and local memory are Qwen Code's to have off and a person's to
+		// turn on: nothing is pinned.
 		Pins: []memoryPin{
 			{Setting: "memory.enableManagedAutoMemory", Value: "true", Layer: layerSettingsFile, Above: qwenSystemAbove},
 			{Setting: "memory.enableManagedAutoDream", Value: "true", Layer: layerDefaults, Above: qwenDefaultsAbove},
 			{Setting: "memory.enableAutoSkill", Value: "true", Layer: layerDefaults, Above: qwenDefaultsAbove},
 			{Setting: "memory.autoSkillConfirm", Value: "false", Layer: layerDefaults, Above: qwenDefaultsAbove},
-			{Setting: "memory.enableStructuredRecall", Value: "false", Layer: layerSettingsFile,
-				Above: qwenSystemAbove + "; above it only its variable, which the launch unsets", Off: true},
-			{Setting: "memory.enableTeamMemory", Value: "false", Layer: layerSettingsFile,
-				Above: qwenSystemAbove + "; above it only its variable, which the launch unsets", Off: true},
-			{Setting: "QWEN_CODE_MEMORY_STRUCTURED_RECALL", Value: "", Layer: layerEnv, Above: qwenVariableAbove,
-				Off: true},
-			{Setting: "QWEN_CODE_MEMORY_TEAM", Value: "", Layer: layerEnv, Above: qwenVariableAbove, Off: true},
-			{Setting: "QWEN_CODE_MEMORY_LOCAL", Value: "", Layer: layerEnv, Above: qwenVariableAbove, Off: true},
 		},
 		// Extraction, recall, the dream and the skill review are model calls of
 		// their own, each counted by its usage file with the turn's once the
@@ -908,17 +905,12 @@ var harnessMemory = map[string]memoryStore{
 		Background: backgroundCounted,
 		CountedBy: "the run's line of ~/.qwen/usage_record.jsonl (qwenUsageBefore, markTotal); a memory request the " +
 			"run's end cuts off is marked interrupted (qwenEvents.unanswered)",
-		Off: "structured recall and team memory, off by Qwen Code's own default and pinned off so no home or " +
-			"checkout turns them on: structured recall brings memory tools and a memory prompt of its own and " +
-			"migrates the notes by model calls (read), none of it measured as the row counts and carries it, and " +
-			"team memory writes under .qwen/team-memory at the root of the repository holding the working " +
-			"directory, else in the working directory, outside the row's root; and local memory, which only its " +
-			"variable turns on, keeping and reading the project's notes in the working directory's .qwen/memory " +
-			"in place of the row's root, the seat's restored notes unread and its new ones untaken (measured)",
 		Loader: "each root's MEMORY.md, its first 200 lines of 150 characters or 25,000 in all, in its prompt at the " +
 			"session's start; a note's body as recall picks it, its candidates including the notes in the " +
-			"working directory's own .qwen/memory, which only local memory writes and the row does not carry " +
-			"(measured); its skills listed by name and description",
+			"working directory's own .qwen/memory, local memory's, whether it is on or off (measured); team memory's " +
+			"MEMORY.md where that is on; its skills listed by name and description",
+		// Offered under structured recall alone, once no note is left to rewrite.
+		Tools:    []string{"manage_memory", "search_memory"},
 		WebMarks: []string{`"toolName":"web_fetch"`, `"toolName":"web_search"`},
 		Why: "measured on 0.28.4: managed memory under QWEN_CODE_MEMORY_BASE_DIR (s0-qwen18, the run's " +
 			"~/.qwen-memory), a user root memories/ and each project's projects/<key>/memory/, keyed by " +
@@ -928,13 +920,14 @@ var harnessMemory = map[string]memoryStore{
 			"testdata/qwen/<release>/key/measured.txt), a realpath past 255 UTF-16 units keying no directory " +
 			"on 0.28.4 and failing the session whole on 0.30.9; notes under user, feedback, project and " +
 			"reference beside a MEMORY.md the runtime rebuilds from them after any note is written, the " +
-			"model's own write_file as its prompt says or the extractor's, and the run's model offered no " +
-			"memory tool, memory on or off and whatever the home's or the workspace's settings say: " +
-			"save_memory registered nowhere, " +
-			"manage_memory and search_memory offered only under structured recall, which the run keeps off " +
-			"with team memory, and the project's notes kept where the row carries them, the seat's restored ones " +
-			"read, unless QWEN_CODE_MEMORY_LOCAL, which the run unsets, moves them into the working directory " +
-			"(testdata/qwen/0.28.4/memory/measured.txt); extraction counted by the usage file and no other " +
+			"model's own write_file as its prompt says or the extractor's; save_memory registered nowhere, " +
+			"manage_memory and search_memory offered only under structured recall; team memory's notes in " +
+			".qwen/team-memory at the root of the repository holding the working directory, else in the working " +
+			"directory; and the project's notes kept where the row carries them, the seat's restored ones " +
+			"read, unless QWEN_CODE_MEMORY_LOCAL moves them into the working directory's .qwen/memory " +
+			"(testdata/qwen/0.28.4/memory/measured.txt), its dream's state then in .qwen/meta.json and " +
+			".qwen/dream-baseline.json there (measured on 0.28.4 and 0.31.0, testdata/qwen/<release>/memory/places.json); " +
+			"extraction counted by the usage file and no other " +
 			"side call under the run's tier (s0-qwen19); the dream and the skill review each starting as the " +
 			"turn ends, cut off by its close unless waited for, then counted by the usage file, the review " +
 			"writing .qwen/skills/auto-skill-<name>/SKILL.md under the working directory, unconfirmed, after 20 " +

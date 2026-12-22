@@ -260,7 +260,7 @@ var claudeHarnessFiles = []string{".claude.json", ".claude/.credentials.json", "
 // Claude Code's memory: it is or holds one of the harness's own directories,
 // or is or lies in one of its files ([executorkeep.LeftHoldsHarnessFiles]),
 // or holds the workspace and so its checkouts ([executorkeep.LeftInCheckout]).
-// One lying in a checkout is found so where it is listed ([memoryInCheckout]).
+// One lying in a checkout is found so where it is listed ([memoryScope.inCheckout]).
 func claudeRefuses(dir string) executorkeep.LeftOutReason {
 	for _, d := range claudeHarnessDirs {
 		if within(d, dir) {

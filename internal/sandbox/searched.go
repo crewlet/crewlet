@@ -83,7 +83,7 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 	if c.searches == nil || !ok || req.Turn.ConversationKey == "" {
 		return set
 	}
-	search, searches := searcher.SessionSearch(req.Memory, continuing, c.now())
+	search, searches := searcher.SessionSearch(req.Memory, req.Spec.Env, continuing, c.now())
 	if !searches {
 		return set
 	}
@@ -229,8 +229,8 @@ func (s searchedSet) started(handle RunHandle) *executorkeep.SessionsSearched {
 // sessionsRead is who req's run reads the words of from its start, for its
 // memory's provenance: the senders that woke its turn, and, where it was handed
 // any session, the seat, as read_session names what one holds
-// ([provenance.ExecutorSession], at the least trust: a session holds the words
-// of whoever wrote to its turn). Its harness's search answers inside the
+// ([provenance.ExecutorSession], whose trust the memory's record does not
+// keep). Its harness's search answers inside the
 // harness, so no bridge sees what the run read of one.
 func sessionsRead(req LaunchRequest, searched *executorkeep.SessionsSearched) []provenance.Author {
 	if searched == nil || searched.Handed == 0 {

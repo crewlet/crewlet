@@ -451,7 +451,7 @@ func (m memoryRead) asLeft(p string) setupFile {
 
 // memoryListScope is one scope as a listing finds it: its directory in the
 // box under the root, its stored one, what puts it in a checkout
-// ([memoryInCheckout]), and, for a keyed scope, the directory its key ones lie
+// ([memoryScope.inCheckout]), and, for a keyed scope, the directory its key ones lie
 // in and its own's name there. BESIDE ALONE is a keyed scope not looked in, or
 // placed nowhere: what lies beside it is named all the same. FILE is a file
 // scope ([memoryScope.File]), dir its file.
@@ -589,13 +589,14 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 // memoryListTmp is the directory the listing out is written with ([memoryListEach]).
 func memoryListTmp(out string) string { return out + ".d" }
 
-// memoryInCheckout is a test that the scope at abs lies in a checkout under
-// the box's workspace, a directory between the two holding a `.git`, and ""
-// for a scope outside the workspace. Repositories clone to
-// `workspace/<repository>`, whose names no memory scope's directory may take
+// inCheckout is a test that s, at abs, lies in a checkout under the
+// box's workspace, a directory between the two holding a `.git`, or the
+// workspace itself where s says so ([memoryScope.WorkspaceRepo]), and "" for a
+// scope outside the workspace. Repositories clone to `workspace/<repository>`,
+// whose names no memory scope's directory may take
 // (TestNoMemoryScopeLiesInACheckout); one cloned there by hand is the
 // repository's all the same.
-func memoryInCheckout(paths Paths, abs string) string {
+func (s memoryScope) inCheckout(paths Paths, abs string) string {
 	ws := path.Join(paths.Home, sandbox.WorkspaceSubdir)
 	if !within(abs, ws) || abs == ws {
 		return ""
@@ -603,6 +604,9 @@ func memoryInCheckout(paths Paths, abs string) string {
 	var tests []string
 	for at := abs; at != ws; at = path.Dir(at) {
 		tests = append(tests, `[ -e `+shellword.Quote(at+"/.git")+` ]`)
+	}
+	if s.WorkspaceRepo {
+		tests = append(tests, `[ -e `+shellword.Quote(ws+"/.git")+` ]`)
 	}
 	slices.Reverse(tests)
 	return strings.Join(tests, " || ")
@@ -621,7 +625,7 @@ func memoryListScopes(paths Paths, row memoryStore, places map[string]string,
 			continue
 		}
 		s := memoryListScope{dir: cmp.Or(dir, "."), stored: sc.stored(),
-			checkout: memoryInCheckout(paths, path.Join(row.Root(paths), dir)), file: sc.File}
+			checkout: sc.inCheckout(paths, path.Join(row.Root(paths), dir)), file: sc.File}
 		if sc.Key != nil {
 			s.parent, s.besideAlone = sc.at(), unlooked
 			if ok {
@@ -1064,7 +1068,7 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 					rm = "rm -f -- " + q(dir) // a link goes, its target stays; a directory stands
 				}
 				rm = clearLinkNamed(dir, rm)
-				if checkout := memoryInCheckout(paths, dir); checkout != "" {
+				if checkout := s.inCheckout(paths, dir); checkout != "" {
 					rm = "{ " + checkout + " || " + rm + "; }"
 				}
 				// A DIRECTORY THE CLEAR CANNOT EMPTY leaves its scope out, never the

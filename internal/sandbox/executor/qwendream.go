@@ -35,7 +35,8 @@ const (
 	qwenDreamSessions = 5
 )
 
-// qwenProjectMeta is the project dream's state in the seat's stored set.
+// qwenProjectMeta is the project dream's state in the seat's stored set, but
+// with local memory on ([qwenLocalMeta]).
 const qwenProjectMeta = qwenProjects + "/" + memoryKeyToken + "/meta.json"
 
 // qwenDreamFile is Crewlet's own record of what the seat's dreams were handed
@@ -81,8 +82,10 @@ func (d qwenDreamed) in(session string) bool {
 // qwenDreamState is what memory says of the seat's dreams, a file that does not
 // read taken as none, as Qwen Code takes its own. Where a dream has run since
 // the last launch that handed any, that launch is settled: what it handed was
-// searched only if its own session is the one that dreamed.
-func qwenDreamState(memory *sandbox.HarnessMemory) (qwenDreamed, qwenDream) {
+// searched only if its own session is the one that dreamed. env says whether
+// local memory is on, whose dreams keep a state of their own (measured on
+// 0.28.4 and 0.31.0): a launch reads the one its run's dream will.
+func qwenDreamState(memory *sandbox.HarnessMemory, env map[string]string) (qwenDreamed, qwenDream) {
 	read := func(at string, into any) bool {
 		i := slices.IndexFunc(memory.Files, func(f sandbox.HarnessMemoryFile) bool { return f.Path == at })
 		return i >= 0 && json.Unmarshal([]byte(memory.Files[i].Content), into) == nil
@@ -96,7 +99,11 @@ func qwenDreamState(memory *sandbox.HarnessMemory) (qwenDreamed, qwenDream) {
 		} `json:"lastCapacityDream"`
 	}
 	var ran qwenDreamed
-	if read(qwenProjectMeta, &meta) {
+	at := qwenProjectMeta
+	if qwenVariableOn(env, "QWEN_CODE_MEMORY_LOCAL") {
+		at = qwenLocalMeta
+	}
+	if read(at, &meta) {
 		ran = qwenDreamed{full: meta.LastDreamAt, capacity: meta.LastCapacityDream.CompletedAt,
 			fullIn: meta.LastDreamSessionID, capacityIn: meta.LastCapacityDream.SessionID}
 	}
@@ -125,12 +132,17 @@ var _ sessionSearcher = QwenCode{}
 // dreams twice running in one, however long ago (measured on 0.28.4 and 0.31.0).
 // Handed some, that run would hold them back a day from the conversations whose
 // dream can come; handed none, it writes no record.
-func (QwenCode) sessionSearch(memory *sandbox.HarnessMemory, continuing string, now time.Time) sandbox.SessionSearch {
+//
+// NOR WHERE STRUCTURED RECALL WAITS FOR NOTES TO BE REWRITTEN, which its dream
+// waits for too ([qwenDreamWaits]), for the same reason. A home whose own
+// settings turn the recall on is not known to the launch, and holds them back.
+func (QwenCode) sessionSearch(memory *sandbox.HarnessMemory, env map[string]string, continuing string,
+	now time.Time) sandbox.SessionSearch {
 	if memory == nil {
 		return sandbox.SessionSearch{None: "the seat's memory was not read, so when Qwen Code's dream last ran is not known"}
 	}
 	const hours = int(qwenDreamEvery / time.Hour)
-	ran, state := qwenDreamState(memory)
+	ran, state := qwenDreamState(memory, env)
 	for _, at := range []time.Time{ran.full, ran.capacity} {
 		if !at.IsZero() && now.Sub(at) < qwenDreamEvery {
 			return sandbox.SessionSearch{None: fmt.Sprintf("Qwen Code's dream last ran at %s, and it runs at most once in %d hours",
@@ -139,6 +151,10 @@ func (QwenCode) sessionSearch(memory *sandbox.HarnessMemory, continuing string, 
 	}
 	if ran.in(continuing) {
 		return sandbox.SessionSearch{None: "the run continues the session Qwen Code's dream last ran in, and it runs in another next"}
+	}
+	if qwenDreamWaits(memory, env) {
+		return sandbox.SessionSearch{None: "Qwen Code's structured recall is still to rewrite some of the project's notes, " +
+			"and its dream waits until none is left"}
 	}
 	// A time ahead of now is no launch's: the file is the run's to rewrite.
 	if h := state.Handed; h != nil && !h.At.After(now) && now.Sub(h.At) < qwenDreamEvery {
@@ -167,14 +183,15 @@ func (QwenCode) searchesWriter(string) bool { return true }
 // on 0.28.4 and 0.31.0), and one with a baseline is told to search only those
 // (0.31.0), so a session kept before it that no dream was handed is dated just
 // past it.
-func qwenSearched(paths Paths, session Session, memory *sandbox.HarnessMemory, searched []sandbox.SearchedSession) string {
+func qwenSearched(paths Paths, session Session, memory *sandbox.HarnessMemory, env map[string]string,
+	searched []sandbox.SearchedSession) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	line(`srch=`)
 	var ran qwenDreamed
 	var state qwenDream
 	if memory != nil {
-		ran, state = qwenDreamState(memory)
+		ran, state = qwenDreamState(memory, env)
 	}
 	if len(searched) == 0 {
 		// THIS SESSION WAS HANDED SOME BY AN EARLIER RUN OF IT, and none now: a
