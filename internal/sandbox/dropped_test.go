@@ -3,6 +3,7 @@ package sandbox_test
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -93,6 +94,39 @@ func TestAnEndingThatFoundNoCopyRefusesOneKeptBehindIt(t *testing.T) {
 	}
 	if kept, err := store.KeepDropped(ctx, "t1", sandbox.DroppedCopy{Wake: "w1", Sealed: []byte("one")}); err != nil || kept {
 		t.Errorf("a copy kept behind the ending = %v, %v, want none", kept, err)
+	}
+}
+
+// A PART ITS ENDING CANNOT CLOSE IS NEVER WRITTEN: the copies leave room for the mark
+// their ending adds, or that ending is refused on every try and its seat's inbox waits
+// behind it for good.
+//
+// Mutation: hold a copy to the row's whole bound, and the first is kept.
+func TestACopyLeavesRoomForItsEndingsMark(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
+	if _, err := store.BeginLaunch(ctx, sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe",
+		CreatedAt: time.Now().UTC()}, sandbox.Fence{}); err != nil {
+		t.Fatal(err)
+	}
+	// weighing is a copy whose part, holding it alone, weighs size bytes: a seal
+	// is written four bytes to three, and the wake's id makes up the rest.
+	weighing := func(size int) sandbox.DroppedCopy {
+		rest := size - len(`{"copies":[{"wake":"","sealed":""}]}`)
+		wake := 4 + rest%4
+		return sandbox.DroppedCopy{Wake: strings.Repeat("w", wake), Sealed: bytes.Repeat([]byte("x"), (rest-wake)/4*3)}
+	}
+	room := sandbox.RowBytes - len(`,"closed":true`)
+	if kept, err := store.KeepDropped(ctx, "t1", weighing(room+1)); !errors.Is(err, sandbox.ErrDroppedFull) || kept {
+		t.Errorf("a copy that leaves its ending's mark a byte short = %v, %v, want ErrDroppedFull", kept, err)
+	}
+	last := weighing(room)
+	if kept, err := store.KeepDropped(ctx, "t1", last); err != nil || !kept {
+		t.Fatalf("a copy that leaves the mark its room = %v, %v, want it kept", kept, err)
+	}
+	if got, err := store.TakeDropped(ctx, "t1", []string{last.Wake}); err != nil || len(got) != 1 {
+		t.Errorf("the ending takes %d copies (%v), want the one", len(got), err)
 	}
 }
 

@@ -72,7 +72,8 @@ func (s *CoordStore) KeepDropped(ctx context.Context, turnID string, c DroppedCo
 			if err != nil {
 				return nil, err
 			}
-			if len(raw) > RowBytes {
+			// LESS THE MARK its ending adds, which must always fit.
+			if len(raw) > RowBytes-len(`,"closed":true`) {
 				return nil, ErrDroppedFull
 			}
 			wrote = true
