@@ -33,8 +33,8 @@
 // or replaced.
 //
 // Two inventories are no table's: what the whole company agrees on now, not on
-// an ordered log (a company export's parts, the databases a waiting harness
-// memory changes), is named by its record in the coordination store, read
+// an ordered log (a company export's parts, the objects a waiting harness
+// memory names), is named by its record in the coordination store, read
 // through [Records] (ADR-0206). Such an object is kept from collection while
 // its record names it and is nothing else's: never audited, backed up, counted
 // or moved.

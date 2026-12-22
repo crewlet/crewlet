@@ -1,7 +1,9 @@
 package coord_test
 
 import (
+	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -177,5 +179,58 @@ func TestACaptureWhoseHeadSaysTooLittleIsNotFiled(t *testing.T) {
 		if _, err := coord.EncodeHarnessPending(p); err == nil {
 			t.Errorf("a capture with %s is encoded, want it refused", what)
 		}
+	}
+}
+
+// onePending is a store of one waiting capture, by its head.
+type onePending struct {
+	coord.HarnessPendings
+	head coord.HarnessPendingHead
+}
+
+func (p onePending) HarnessPendingHeads(context.Context) ([]coord.HarnessPendingHead, error) {
+	return []coord.HarnessPendingHead{p.head}, nil
+}
+
+// EVERY OBJECT A NEWER BUILD'S RECORD NAMES IS KEPT, one that is no database's
+// included: this build knows no use for it, and the collector it runs would
+// delete it a day after its key.
+//
+// Mutation: have HarnessPendingObjects read the databases' objects instead of
+// the head's list, and this is red.
+func TestEveryObjectANewerBuildsRecordNamesIsKept(t *testing.T) {
+	t.Parallel()
+	p := coordtest.WidestHarnessPending()
+	p.Databases, p.Body = p.Databases[:1], []byte("sealed")
+	raw, err := coord.EncodeHarnessPending(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err = json.Unmarshal([]byte(raw), &fields); err != nil {
+		t.Fatal(err)
+	}
+	database, other := p.Databases[0].Object, objstore.KeyAt(p.ID.TakenAt)
+	state := func(field string, value any) {
+		t.Helper()
+		if fields[field], err = json.Marshal(value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state("v", coord.HarnessPendingVersion+1)
+	state("objects", []objstore.Key{database, other})
+	state("later", "a field this build does not know")
+	newer, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := coord.DecodeHarnessPendingHead(p.ID, string(newer), 1)
+	if err != nil || head.Readable() {
+		t.Fatalf("a newer build's head = (readable %v, %v), want it read and its body left alone", head.Readable(), err)
+	}
+	kept, err := coord.HarnessPendingObjects(t.Context(), onePending{head: head})
+	if err != nil || !slices.Equal(kept, []objstore.Key{database, other}) {
+		t.Errorf("the collector keeps %v (%v), want the database's object and the other, %v and %v", kept, err,
+			database, other)
 	}
 }

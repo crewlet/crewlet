@@ -8,6 +8,7 @@
   - `internal/objstore/collect.TestARecordsObjectIsNeitherAuditedNorCounted`
   - `internal/objstore/collect.TestTheRecordsAreReadOnceAPass`
   - `internal/objstore/collect.TestARecordThatBecomesARowMidPassKeepsItsObject`
+  - `internal/coord.TestEveryObjectANewerBuildsRecordNamesIsKept`
   - `internal/coord/kv.TestAWaitingCaptureWhoseHeadDoesNotReadFailsTheListing`
   - `internal/engine.TestTheCollectorKeepsAWaitingDatabaseWhileItsRecordWaits`
 - **Tag-status:** unreleased
@@ -22,7 +23,9 @@ coordination store, not by a replicated row. Two are:
   the `company_export` record that tracks the export names them.
 - **A harness memory that waits**: what a run changed while no node could apply
   it is a `harness_pending` record, which names the object each changed database
-  is sealed in. Its row names that object once a node applies it.
+  is sealed in. Its row names that object once a node applies it. The record's
+  head lists every object it names, whatever each is for, and the collector
+  reads that list alone, so an older build keeps what a newer one's record names.
 
 The object collector reads those records beside the declared reference tables
 (`collect.Records`): an object a record names is kept from collection, and goes
