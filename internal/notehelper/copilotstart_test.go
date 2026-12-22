@@ -8,8 +8,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/copilottrust"
@@ -45,8 +47,14 @@ func newCopilotRig(t *testing.T, checkouts ...string) copilotRig {
 // directory config.json stands in.
 func (r copilotRig) trusts(person bool) *launchTrusts {
 	home := filepath.Dir(r.work)
-	return &launchTrusts{File: r.config, Person: person, Home: home, Added: filepath.Join(home, "trust-added.json")}
+	return &launchTrusts{File: r.config, Person: person, Home: home, Added: filepath.Join(home, "trust-added.json"),
+		Lock: standInLock}
 }
+
+// standInLock is a lock's shell that excludes every other of its kind and passes
+// no dead holder's (the executor's does, and its tests drive both).
+const standInLock = `until ( set -C; printf t > "$1.lock" ) 2> /dev/null; do sleep 0.02; done; ` +
+	`echo t; read -r a || :; rm -f "$1.lock"`
 
 // link keeps r's config.json, holding content, in a directory outside its home,
 // and is the file there.
@@ -509,11 +517,128 @@ func (r copilotRig) untrust(t *testing.T) (int, string) {
 	t.Helper()
 	var errs bytes.Buffer
 	code, ok := runOnce(context.Background(), []string{"-adapter", "copilot-untrust", "-config", r.trusts(false).Added},
-		os.Getenv, strings.NewReader(""), io.Discard, &errs)
+		os.Getenv, strings.NewReader(standInLock), io.Discard, &errs)
 	if !ok {
 		t.Fatal("the helper has no copilot-untrust")
 	}
 	return code, errs.String()
+}
+
+// NO OTHER START OR END OF A RUN WRITES A LINKED FILE BETWEEN ONE'S LAST LOOK AND ITS
+// RENAME, where no comparison sees it: the other waits for the file's lock, so an
+// entry it took out does not come back and one it added is not lost.
+//
+// Mutation: write without the lock, and both are red.
+func TestTwoRunsNeverWriteOneLinkedFileAtOnce(t *testing.T) {
+	t.Parallel()
+	for name, ends := range map[string]bool{"an end": true, "a start": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ours, other := newCopilotRig(t, "app"), newCopilotRig(t, "lib")
+			file := ours.link(t, `{"trustedFolders":["/srv/mine"]}`)
+			if err := os.Symlink(file, other.config); err != nil {
+				t.Fatal(err)
+			}
+			waits, lock := waitsSaid(t, standInLock)
+			app, lib := filepath.Join(ours.workdir(t), "app"), filepath.Join(other.workdir(t), "lib")
+			set := func(r copilotRig, start, lock string, replace func(string, []byte, []byte) (bool, error)) error {
+				rc := launchRepoConfig{Harness: repoconfig.Copilot, Trusts: r.trusts(false)}
+				rc.Trusts.Lock = lock
+				_, err := rc.setTrusts(copilottrust.Run{Workspace: r.workdir(t), Start: start, Trusted: true}, replace, io.Discard)
+				return err
+			}
+			want := []string{"/srv/mine", app, lib}
+			write := func() error { return set(other, lib, lock, replaceUnchanged) }
+			if ends {
+				want = want[:2]
+				if err := set(other, lib, standInLock, replaceUnchanged); err != nil {
+					t.Fatal(err)
+				}
+				write = func() error { return untrust(other.trusts(false).Added, lock, io.Discard) }
+			}
+			done := make(chan error, 1)
+			err := set(ours, app, standInLock, func(file string, was, next []byte) (bool, error) {
+				if got := read(t, file); got != string(was) {
+					t.Errorf("the file reads %s under the lock, want %s", got, was)
+				}
+				go func() { done <- write() }()
+				select {
+				case <-waits:
+				case err := <-done:
+					t.Errorf("%s wrote the file as another run's start had it (%v)", name, err)
+					done <- err
+				}
+				return true, os.WriteFile(file, next, 0o600)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = <-done; err != nil {
+				t.Errorf("%s that waited failed: %v", name, err)
+			}
+			if got, err := copilottrust.Folders([]byte(read(t, file))); err != nil || !slices.Equal(got, want) {
+				t.Errorf("after a start and %s the file trusts %q (%v), want %q", name, got, err, want)
+			}
+		})
+	}
+}
+
+// waitsSaid is lock saying, each time it finds the lock taken, that it waits, and a
+// channel closed once it did.
+func waitsSaid(t *testing.T, lock string) (<-chan struct{}, string) {
+	t.Helper()
+	at := filepath.Join(t.TempDir(), "waits")
+	if err := syscall.Mkfifo(at, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fifo, err := os.OpenFile(at, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fifo.Close() })
+	waits := make(chan struct{})
+	go func() {
+		if _, err := fifo.Read(make([]byte, 1)); err == nil {
+			close(waits)
+		}
+	}()
+	said := strings.Replace(lock, "do sleep", "do echo > '"+at+"'; sleep", 1)
+	if said == lock {
+		t.Fatal("the lock's shell waits nowhere")
+	}
+	return waits, said
+}
+
+// A START WHOSE LOCK WAS BROKEN AS IT STALLED WRITES NOTHING BY IT: it takes the lock
+// again and reads the file again. Where the directory takes no new file there is
+// no lock to have, and a start goes on without one.
+//
+// Mutations, each red: write by a lock another run broke; refuse a start no lock
+// could be made for.
+func TestAStartWritesByALockThatIsStillItsOwn(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ lock, holds string }{
+		"broken": {`if ( set -C; : > "$1.broken" ) 2> /dev/null; then printf another > "$1.lock"; echo t; read -r a || :; ` +
+			`rm -f "$1.lock"; exit 0; fi; ` + standInLock, "t"},
+		"none": {"echo " + noLock, ""},
+	} {
+		r := newCopilotRig(t, "app")
+		file, app := r.link(t, `{"trustedFolders":[]}`), filepath.Join(r.workdir(t), "app")
+		rc := launchRepoConfig{Harness: repoconfig.Copilot, Trusts: r.trusts(false)}
+		rc.Trusts.Lock = tc.lock
+		writes := 0
+		d, err := rc.setTrusts(copilottrust.Run{Workspace: r.workdir(t), Start: app, Trusted: true},
+			func(file string, was, next []byte) (bool, error) {
+				writes++
+				if held, err := os.ReadFile(file + copyShared + ".lock"); string(held) != tc.holds {
+					t.Errorf("%s: the file is written as its lock holds %q (%v), want %q", name, held, err, tc.holds)
+				}
+				return replaceUnchanged(file, was, next)
+			}, io.Discard)
+		if err != nil || writes != 1 || !slices.Equal(d.Folders, []string{app}) || !strings.Contains(read(t, file), app) {
+			t.Errorf("%s: a start wrote %d times, trusting %q (%v), leaving %s", name, writes, d.Folders, err, read(t, file))
+		}
+	}
 }
 
 // WHAT OTHERS LIST IN A FILE THAT IS NOT THE BOX'S OWN STAYS AS THEY WROTE IT: a

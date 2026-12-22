@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -18,7 +17,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -88,17 +86,15 @@ type copyShare struct {
 }
 
 // heldCopies is a run's hold of the directory dir, its lock taken: the path
-// its records there begin with, the lock's token, the run's entry and the
-// copies it names.
+// its records there begin with, the lock, the run's entry and the copies it
+// names.
 type heldCopies struct {
-	share         *copyShare
-	dir, at, lock string
-	entry         string
-	names         []string
-	shell         *exec.Cmd
-	input         io.Closer
-	stderr        bytes.Buffer // the lock's shell's, read once it ended
-	said          bytes.Buffer
+	share   *copyShare
+	dir, at string
+	lock    *sharedLock
+	entry   string
+	names   []string
+	said    bytes.Buffer
 }
 
 // copyRecord is one copy a run made or joined, for [runCopiesRetake] to make
@@ -178,39 +174,16 @@ func holdCopies(state string, spec checkoutSpec, wait time.Duration) (h *heldCop
 	return h, nil
 }
 
-// take runs the lock's shell until it says the lock is held.
-func (h *heldCopies) take(wait time.Duration) error {
-	cmd := exec.CommandContext(context.Background(), "sh", "-c", h.share.Lock, "crewlet-copies", h.at, h.entry) //nolint:gosec // the engine's own shell
-	cmd.Stderr = &h.stderr
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		return err
-	}
-	out, err := cmd.StdoutPipe()
-	if err == nil {
-		err = cmd.Start()
+// take takes the lock ([takeSharedLock]), the entries of the dead dropped.
+func (h *heldCopies) take(wait time.Duration) (err error) {
+	h.lock, err = takeSharedLock(h.share.Lock, wait, h.at, h.entry)
+	if errors.Is(err, errLockKept) {
+		return fmt.Errorf("%w of the skills in %s for %s", err, h.dir, wait)
 	}
 	if err != nil {
-		return fmt.Errorf("the lock of the shared skills could not be taken: %w", err)
+		return fmt.Errorf("the lock of the skills in %s was not taken: %w", h.dir, err)
 	}
-	var late atomic.Bool
-	if wait > 0 {
-		defer time.AfterFunc(wait, func() {
-			late.Store(true)
-			_ = cmd.Process.Signal(syscall.SIGTERM) // whose trap lets go of the lock
-		}).Stop()
-	}
-	line, err := bufio.NewReader(out).ReadString('\n')
-	if h.lock = strings.TrimSpace(line); err == nil && h.lock != "" {
-		h.shell, h.input = cmd, in
-		return nil
-	}
-	_ = in.Close()
-	_ = cmd.Wait()
-	if late.Load() {
-		return fmt.Errorf("another run kept the lock of the skills in %s for %s", h.dir, wait)
-	}
-	return fmt.Errorf("the lock of the skills in %s was not taken: %s", h.dir, strings.TrimSpace(h.stderr.String()))
+	return nil
 }
 
 // record reads the copies the run's entry names and, where it has no entry,
@@ -274,7 +247,7 @@ func entryNames(raw []byte) (names []string) {
 
 // ours refuses to go on where another run broke the lock.
 func (h *heldCopies) ours() error {
-	if raw, err := os.ReadFile(h.at + ".lock"); err != nil || string(raw) != h.lock {
+	if !h.lock.ours() {
 		return fmt.Errorf("the lock of the skills in %s was broken from under the run", h.dir)
 	}
 	return nil
@@ -505,10 +478,9 @@ func (h *heldCopies) gone(name string) error {
 
 // release lets go of the lock, and is what the shell said meanwhile.
 func (h *heldCopies) release() []string {
-	_ = h.input.Close()
-	_ = h.shell.Wait()
+	h.lock.release()
 	var said []string
-	for line := range strings.Lines(h.stderr.String() + h.said.String()) {
+	for line := range strings.Lines(h.lock.stderr.String() + h.said.String()) {
 		if line = strings.TrimSpace(line); line != "" {
 			said = append(said, strings.TrimPrefix(line, "crewlet: "))
 		}

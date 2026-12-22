@@ -34,8 +34,12 @@ var copyRecords = []string{heldTarget, heldToken, copyRetake}
 // as its input ends, the helper's own end included.
 func copyLockShell() string {
 	return `k=$1 o=$2; ` + heldLock("the skills of the run's repositories were not copied") + `; ` + heldReap() +
-		`; printf '%s\n' "$hln"; read -r hlx || :`
+		`; ` + heldWhileRead
 }
+
+// heldWhileRead ends a shell the note helper holds a lock by ([heldLock]): it
+// prints the lock's token and keeps the lock until its input ends.
+const heldWhileRead = `printf '%s\n' "$hln"; read -r hlx || :`
 
 // copyLists is the directory of the copies' lists, past the skills directory's
 // real path (internal/notehelper's copyLists).

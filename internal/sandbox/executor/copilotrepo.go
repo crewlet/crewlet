@@ -51,7 +51,7 @@ const copilotRepoListMax = 4 << 10
 func copilotRepoConfig(req sandbox.RunRequest, paths Paths) *checkoutRepoConfig {
 	rc := &checkoutRepoConfig{Harness: repoconfig.Copilot, RuleMax: copilotRepoListMax,
 		Trusts: &checkoutRepoTrusts{File: paths.CopilotConfig(), Person: req.Placement == sandbox.Direct,
-			Home: paths.Home, Added: paths.CopilotTrustAdded()}}
+			Home: paths.Home, Added: paths.CopilotTrustAdded(), Lock: copilotTrustLock(heldWhileRead)}}
 	return rc.read(req.RepoConfig)
 }
 
@@ -90,9 +90,22 @@ func copilotUntrust(p Paths) string {
 	q := shellword.Quote
 	record, helper := q(p.CopilotTrustAdded()), q(p.CopilotNoteHelper())
 	return fmt.Sprintf(`if %[1]s; then %[2]s; elif [ -f %[3]s ] && [ -f %[4]s ]; then `+
-		`{ chmod 700 %[4]s && %[4]s -adapter copilot-untrust -config %[3]s < /dev/null; } || { [ -n "${chl-}" ] && `+
+		`{ chmod 700 %[4]s && printf '%%s' %[6]s | %[4]s -adapter copilot-untrust -config %[3]s; } || { [ -n "${chl-}" ] && `+
 		`echo "crewlet: "%[5]s" still trusts the folder a run added: the next GitHub Copilot run in this box takes it out" >&2; }; fi`,
-		lostFile(record), homeLost(record, sandbox.HomeLeftSettings, q(p.CopilotConfig())), record, helper, q(p.CopilotConfig()))
+		lostFile(record), homeLost(record, sandbox.HomeLeftSettings, q(p.CopilotConfig())), record, helper, q(p.CopilotConfig()),
+		q(copilotTrustLock(heldWhileRead)))
+}
+
+// copilotTrustLock is the shell taking the lock of a config.json, by one rule and
+// at one path for whoever writes it for Crewlet: beside the file its links lead to,
+// whose path with [heldShared] is "$1", as a hold of that file takes it ([heldLock]).
+// Then it runs held. WHERE THE DIRECTORY TAKES NO NEW FILE there is no lock to
+// make, and no writer that could rename one into place: it prints `-` alone, and
+// a start that has nothing to change goes on.
+func copilotTrustLock(held string) string {
+	const none = `{ echo -; exit 0; }`
+	return `k=$1; ` + heldLockFrom(`hlc=0 hlb=0 hls=; { printf x > "$k.lockn.$hln" && rm -f "$k.lockn.$hln"; } 2> /dev/null || `+none,
+		none, `{ echo "crewlet: the folders GitHub Copilot trusts were not set: $k.lock stayed taken" >&2; exit 1; }`) + `; ` + held
 }
 
 // copilotTrustUnhelped sets the folders Copilot trusts at a start no note helper
