@@ -114,4 +114,7 @@ func TestTheReorderBufferStopsWhenAHoleWillNotClose(t *testing.T) {
 	if !errors.Is(err, ErrStopped) {
 		t.Fatalf("past the bound the buffer answered %v, want %v", err, ErrStopped)
 	}
+	if cause := stopCauseOf(err); cause != StopHole {
+		t.Errorf("the stop's cause is %q, want %s: the alarm's advice follows it", cause, StopHole)
+	}
 }

@@ -1,0 +1,260 @@
+package statelog
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// StopCause is why an applier stopped, told apart by what ends the stop: the
+// `log_stopped` alarm's advice follows it ([Halt.said]).
+type StopCause string
+
+const (
+	// StopNewerBuild is a gate a newer build wrote, at a record version this
+	// build does not read.
+	StopNewerBuild StopCause = "newer_build"
+
+	// StopUnknownKey is a gate signed under a key this node does not hold.
+	StopUnknownKey StopCause = "unknown_key"
+
+	// StopForged is a record whose signature fails under a key this node holds.
+	StopForged StopCause = "forged"
+
+	// StopUnreadable is a record whose envelope says too little to retain it by.
+	StopUnreadable StopCause = "unreadable"
+
+	// StopHole is a sequence the log never delivered, under more records than the
+	// reorder buffer holds.
+	StopHole StopCause = "hole"
+
+	// StopRecreated is a log deleted and built again under the rows
+	// ([ErrStreamRecreated]).
+	StopRecreated StopCause = "recreated"
+
+	// StopDiverged is a log holding another history than the rows
+	// ([ErrLogDiverged]).
+	StopDiverged StopCause = "diverged"
+
+	// StopPassed is a log re-anchored past the rows into a generation no live peer
+	// holds ([ErrGenerationPassed]): an evicted node's, or this node's own
+	// unfinished reanchor's.
+	StopPassed StopCause = "passed"
+
+	// StopNoDonor is a log a peer re-anchored past the rows, while no node has the
+	// snapshot this one would adopt or is about to ([Runner.SnapshotAsked],
+	// [Runner.RecheckPassed]).
+	StopNoDonor StopCause = "no_donor"
+
+	// StopNoDonorRebuilt is [StopNoDonor] on a log that was rebuilt under the
+	// rows too. ITS OWN CAUSE because the other's advice fails there: this node
+	// cannot write the eviction ([Publisher.checkIdentity]).
+	StopNoDonorRebuilt StopCause = "no_donor_rebuilt"
+
+	// StopNotInstalled is a log a live peer re-anchored past the rows, whose
+	// snapshot this node was offered and could not install.
+	StopNotInstalled StopCause = "not_installed"
+
+	// StopNotAsked is a log a live peer re-anchored past the rows, while this node
+	// keeps failing to find out whether a snapshot is coming
+	// ([Runner.SnapshotUnasked], [Runner.PassedUnread]).
+	StopNotAsked StopCause = "not_asked"
+)
+
+// StopCauses is every cause, in the order declared.
+var StopCauses = []StopCause{StopNewerBuild, StopUnknownKey, StopForged, StopUnreadable,
+	StopHole, StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNoDonorRebuilt,
+	StopNotInstalled, StopNotAsked}
+
+// Valid reports whether this build defines the cause.
+func (c StopCause) Valid() bool { _, ok := stopWords[c]; return ok }
+
+// anotherHistory is whether the cause is a verdict on which history the log
+// continues, so its reads refuse [RefuseWrongStream]; every other cause is a
+// record the loop cannot go past, and refuses [RefuseStalled] ([Health.Refusal]).
+func (c StopCause) anotherHistory() bool {
+	switch c {
+	case StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNoDonorRebuilt, StopNotInstalled,
+		StopNotAsked:
+		return true
+	}
+	return false
+}
+
+// unrepaired ends the advice of the three stops that stay after what it says to
+// check: a forged, an unreadable or a missing record is met again by every
+// restart, and by every peer, since each reads the same log. It names the one
+// thing an operator would try, for what that costs.
+const unrepaired = ". While that record is what is wrong, no crewlet command ends this stop yet, and " +
+	"deleting the log loses everything written after it"
+
+// rebuiltRemedy ends a log that was rebuilt under the rows AND re-anchored by a
+// peer, once no live node holds that peer's generation. It names no command: the
+// eviction and the reanchor that release any other such log are both refused here
+// ([Publisher.checkIdentity], [PermitReanchor]).
+const rebuiltRemedy = "bring back one that does, with its database: this node cannot evict it, since its rows " +
+	"are keyed to a stream that was deleted, and no command run here releases the log without it yet"
+
+// stopWords is what each cause says happened, then what somebody does about it.
+// `%s` in the second is the log's stream.
+var stopWords = map[StopCause][2]string{
+	StopNewerBuild: {"a newer build wrote the next record, which decides what later records may do and " +
+		"which this build cannot read", "Upgrade this node"},
+	StopUnknownKey: {"the next record decides what later records may do and is signed under a key this node " +
+		"does not hold", "Give this node every key of the fleet's `secrets.keys` and restart it"},
+	StopForged: {"a record on it fails its signature under the key it names, so either this node holds " +
+		"other material for that key id than its peers or something outside this fleet wrote the record",
+		"Check first that this node's `secrets.keys` holds what its peers hold for that id: if not, " +
+			"correct it and restart this node. If it does, find what wrote the record and cut its access " +
+			"to the broker" + unrepaired},
+	StopUnreadable: {"a record on it is not one any build of this engine writes",
+		"Check first what else writes the broker's stream %s, since only the engine should, and cut its " +
+			"access" + unrepaired},
+	StopHole: {"a record the log should hold never arrived, while later ones did",
+		"Check first whether the broker's stream %s still holds that record: if it does, restart this " +
+			"node, which reads on" + unrepaired},
+	StopRecreated: {"the log was deleted and built again under this node's rows",
+		"Re-anchor it: `crewlet retention reanchor -stream %s`"},
+	StopDiverged: {"the broker was restored from a copy older than this node's rows and written to since",
+		"Re-anchor it with `crewlet retention reanchor -stream %s`, or replace this node's rows with a peer's"},
+	StopPassed: {"the log was re-anchored past this node's rows, by a node since evicted or by a reanchor " +
+		"of this node's own that did not finish, so there is no snapshot to adopt",
+		"Re-anchor it: `crewlet retention reanchor -stream %s`, which also finishes one that stopped part-way"},
+	StopNoDonor: {"a peer re-anchored the log past this node's rows, and no node offers a snapshot of what it " +
+		"continues from that this one can use", "This node goes on asking and adopts one by itself. " +
+		"`statelog_no_snapshot_offered` in its log says why it could not use what it was offered, " +
+		"`statelog_rejoin_deferred` why a later ask failed, and `crewlet retention status` on the peer why " +
+		"that takes none. If the peer is gone for good, evict " +
+		"it (`crewlet retention evict <node> -confirm <node>`), then re-anchor the log here: " +
+		"`crewlet retention reanchor -stream %s`"},
+	StopNoDonorRebuilt: {"the log was deleted and built again, a peer re-anchored it past this node's rows, " +
+		"and no node offers a snapshot of what it continues from that this one can use", "This node goes " +
+		"on asking and adopts one by itself. `statelog_no_snapshot_offered` in its log says why it could " +
+		"not use what it was offered, `statelog_rejoin_deferred` why a later ask failed, and `crewlet " +
+		"retention status` on the peer why that takes none. If " +
+		"no live node holds the generation that peer opened, " + rebuiltRemedy},
+	StopNotInstalled: {"a peer re-anchored the log past this node's rows, and this node could not install " +
+		"the snapshot it was offered", "Fix what this node's log names on `statelog_join_unable`, " +
+		"`statelog_adoption_refused` or `statelog_estate_lost`, or on `statelog_rejoin_deferred` if a " +
+		"later ask failed: it asks again and adopts the snapshot by itself"},
+	StopNotAsked: {"a peer re-anchored the log past this node's rows, and this node keeps failing to find out " +
+		"whether a snapshot of what it continues from is coming", "Fix what this node's log names on " +
+		"`statelog_rejoin_deferred` (it could not ask the fleet), or on `statelog_generations_unread` or " +
+		"`statelog_generation_holder_unread` (it could not read who holds one): it goes on trying and adopts " +
+		"the snapshot by itself"},
+}
+
+// stopError is a stop that says its cause. Its text is the error's own.
+type stopError struct {
+	cause StopCause
+	err   error
+}
+
+func (e *stopError) Error() string { return e.err.Error() }
+func (e *stopError) Unwrap() error { return e.err }
+
+// stopFor marks err, which wraps [ErrStopped], with why the applier stopped.
+func stopFor(cause StopCause, err error) error { return &stopError{cause: cause, err: err} }
+
+// stopCauseOf is why err stopped an applier, and empty for a stop nothing marked.
+func stopCauseOf(err error) StopCause {
+	var marked *stopError
+	switch {
+	case errors.As(err, &marked):
+		return marked.cause
+	case errors.Is(err, ErrStreamRecreated):
+		return StopRecreated
+	case errors.Is(err, ErrGenerationPassed):
+		return StopPassed
+	case errors.Is(err, ErrLogDiverged):
+		return StopDiverged
+	}
+	return ""
+}
+
+// Halt is an applier at a stop that waits for somebody: why, and the position
+// its rows stay at until then.
+type Halt struct {
+	Cause StopCause
+	At    Position
+}
+
+// said is the halt as the alarm says it on its log's line: where the rows stay,
+// what stopped them and what ends it.
+func (h Halt) said() string {
+	words, known := stopWords[h.Cause]
+	if !known {
+		words = [2]string{"its applier stopped", "Read why in this node's `statelog_applier_stopped` line"}
+	}
+	return fmt.Sprintf("this node applies nothing past %s: %s. %s", h.At, words[0],
+		strings.ReplaceAll(words[1], "%s", h.At.Stream))
+}
+
+// Halted is the stop this applier stays at, at now, until somebody acts, and false for
+// one that is running or that needs nobody: a loop its context ended stopped at
+// nothing ([Runner.Run]), a log a live peer re-anchored is followed by adopting
+// that peer's snapshot while one can come ([Runner.SnapshotAsked]), and a
+// recreation no live reading has confirmed may be this runner's own stale
+// instant ([Runner.RecreationStale]).
+//
+// The verdicts first, in the refusals' own order ([findingOf]), since each
+// refuses the rows before the loop meets it.
+func (r *Runner) Halted(now time.Time) (Halt, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	at := r.cursor
+	at.Stream = r.spec.Name // a verdict can come before the checkpoint is read
+	halt := func(cause StopCause) Halt { return Halt{Cause: cause, At: at} }
+	switch findingOf(r.foreign, r.passed, r.diverged) {
+	case foundRecreated:
+		return halt(StopRecreated), r.foreign.confirmed
+	case foundPassed:
+		if r.passed.holder != passedByPeer {
+			return halt(StopPassed), true
+		}
+		cause := r.passed.waitsOver(now)
+		if cause == StopNoDonor && r.foreign != nil {
+			cause = StopNoDonorRebuilt
+		}
+		return halt(cause), cause != ""
+	case foundDiverged:
+		return halt(StopDiverged), true
+	}
+	if r.stopped != nil {
+		return halt(stopCauseOf(r.stopped)), true
+	}
+	return Halt{}, false
+}
+
+// NamedBy is the alarm that judges what this log refuses a read with code over,
+// and false where none does. Asked as the read is refused, since what it judges
+// may have ended by the time anybody counts the refusal.
+//
+// WHETHER THAT ALARM IS RAISED OR HOLDS OFF: a log a live peer re-anchored needs
+// nobody, and the reads refused until its snapshot lands need nobody either.
+//
+// BY THE CODE EACH REFUSES WITH, never any refusal of a stopped log: another
+// code is another fault, a stopped loop's `wrong_stream` too.
+func (r *Runner) NamedBy(code ReadRefusal) (Kind, bool) {
+	refuses, judged := r.Judged()
+	if !judged || code != refuses {
+		return "", false
+	}
+	return KindLogStopped, true
+}
+
+// Judged is what this log refuses reads with over a finding `log_stopped`
+// judges, whether that raises the alarm or holds it off ([Runner.Halted]), and
+// false where there is none. No other alarm speaks of such a log.
+func (r *Runner) Judged() (ReadRefusal, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case findingOf(r.foreign, r.passed, r.diverged) != foundNothing:
+		return RefuseWrongStream, true
+	case r.stopped != nil:
+		return RefuseStalled, true
+	}
+	return "", false
+}
