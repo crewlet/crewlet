@@ -209,7 +209,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 		b.WriteString(codexRunStart(paths, session.ID))
 	}
 
-	line(`rm -f %s %s %s %s`, sock, thread, threadNext, runStart)
+	line(`rm -f %s %s %s %s %s`, sock, thread, threadNext, runStart, q(paths.CodexHelperJoined()))
 	// THE REPOSITORIES' INSTRUCTIONS AND SKILLS, none of their configuration
 	// ([Codex.checkoutHome]), and the nested hook that hands a later checkout's
 	// where the box holds the helper it runs ([codexNestedHookFlags]).
@@ -264,7 +264,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`tpid=$!`)
 
 	if helped {
-		b.WriteString(codexStartHelper(req, paths))
+		b.WriteString(codexStartHelper(req, session, paths))
 	}
 
 	if session.Continues {
@@ -377,7 +377,7 @@ func codexHelped(req sandbox.RunRequest) bool {
 // no socket beside a live server is looked at once more. Its routes reach the
 // helper's environment alone, never argv nor Codex's, since each carries the
 // job's token; the helper's errors are the run's.
-func codexStartHelper(req sandbox.RunRequest, paths Paths) string {
+func codexStartHelper(req sandbox.RunRequest, session Session, paths Paths) string {
 	q := shellword.Quote
 	helper, sock, thread := q(paths.CodexNoteHelper()), q(paths.CodexSocket()), q(paths.CodexThread())
 	base := fmt.Sprintf(`%s -adapter codex-app-server -socket %s -thread-file %s`, helper, sock, thread)
@@ -396,12 +396,26 @@ func codexStartHelper(req sandbox.RunRequest, paths Paths) string {
 	if limit := req.Limits.MaxTurns; limit > 0 {
 		flags += fmt.Sprintf(" -step-cap %d -cap-marker %s", limit, q(paths.CodexCapFired()))
 	}
+	named, joined := "", ""
+	if session.Continues {
+		// THE THREAD NAMED FIRST, AND THE HELPER JOINED BEFORE ITS TURN, or
+		// ended, which the guard judges: Codex can leave a continued thread's
+		// running turn out of its list (internal/notehelper's listed), so a
+		// helper that joined later would hand it no note and count none of its
+		// rounds. The helper bounds its join, so the wait needs no bound.
+		mark, next := q(paths.CodexHelperJoined()), q(paths.CodexThread()+".next")
+		flags += " -joined " + mark
+		named = fmt.Sprintf(`[ "$k" != yes ] || { printf '%%s\n' "$sid" > %[1]s && mv -f %[1]s %[2]s; } || exit 1
+`, next, thread)
+		joined = fmt.Sprintf(`while [ "$k" = yes ] && [ ! -e %s ] && ! gone "$hpid"; do [ -z "$endasked" ] || endbefore; sleep 0.1; done
+`, mark)
+	}
 	// The helper is executable: the repository gate made it so ([checkoutHome.gate]).
-	return fmt.Sprintf(`%[1]s%[2]s%[3]s < /dev/null > /dev/null &
+	return named + fmt.Sprintf(`%[1]s%[2]s%[3]s < /dev/null > /dev/null &
 hpid=$!
 ( while kill -0 $$ 2> /dev/null && ! gone "$hpid"; do sleep %[4]s; done; kill -0 $$ 2> /dev/null || exit 0; look=; while %[6]s < /dev/null > /dev/null 2>&1; [ $? = %[7]d ]; do if [ -S %[9]s ] || gone "$apid"; then : > %[8]s; exit 0; fi; [ -z "$look" ] || break; look=1; sleep %[4]s; done; : > %[5]s; [ -S %[9]s ] && %[2]s -interrupt-once < /dev/null > /dev/null || end "$apid" again ) &
 gpid=$!
-`, env, base, flags, codexGuardPoll, q(paths.CodexHelperLost()), codexAlive(paths), codexHoldLost, q(paths.CodexHelperEnded()), sock)
+`, env, base, flags, codexGuardPoll, q(paths.CodexHelperLost()), codexAlive(paths), codexHoldLost, q(paths.CodexHelperEnded()), sock) + joined
 }
 
 // codexBridgeCheck is the part of a Codex run's script that starts nothing
@@ -730,7 +744,7 @@ func (Codex) Parse(stdout []byte) sandbox.Result { return decodeAll(&codexEvents
 // routes and its renew config, the server's output.
 func (Codex) artifactFiles(p Paths) []string {
 	return []string{p.CodexConfig(), p.CodexConfigFresh(), p.CodexSocket(),
-		p.CodexCapFired(), p.CodexHelperLost(), p.CodexHelperEnded(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
+		p.CodexCapFired(), p.CodexHelperJoined(), p.CodexHelperLost(), p.CodexHelperEnded(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
 		p.CodexThread(), p.CodexThread() + ".next", p.CodexSettled(), p.CodexSettled() + ".next", p.CodexUndelivered(), p.CodexUndelivered() + ".next", p.CodexFollowUp(), p.CodexHeld(), p.CodexHeld() + ".next", p.CodexNote(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords() + ".next", p.CodexNoteHelper(), p.CodexNotesURL(),
 		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(), p.CodexMemoryPin(), p.CodexLogHandedBack(),
 		p.CodexServerLog(), p.CodexGuardConfig(), p.CodexGuardSaid(), p.CodexCheckoutLaunch(),

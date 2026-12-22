@@ -51,10 +51,10 @@ func ClearedPaths(cmd string) ([]string, bool) {
 // GoneFunction is the script text defining `gone` ([goneFunction]).
 const GoneFunction = goneFunction
 
-// CodexStartHelper is the script text starting a Codex run's note helper and
-// the guard beside it ([codexStartHelper]).
+// CodexStartHelper is the script text starting the note helper of a Codex run in
+// a session of its own, and the guard beside it ([codexStartHelper]).
 func CodexStartHelper(req sandbox.RunRequest, paths Paths) string {
-	return codexStartHelper(req, paths)
+	return codexStartHelper(req, Session{}, paths)
 }
 
 // WriteHostProgram is [writeHostProgram] at 0700, for the stand-ins the
