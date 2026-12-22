@@ -11,17 +11,17 @@ import (
 type RowsStanding string
 
 const (
-	// RowsWithin: the log holds what the rows were applied from.
+	// RowsWithin is a log that holds what the rows were applied from.
 	RowsWithin RowsStanding = "within"
 
-	// RowsPastEnd: the log ends below them, as after a broker restored from an
-	// older copy.
+	// RowsPastEnd is a log that ends below them, as after a broker restored
+	// from an older copy.
 	RowsPastEnd RowsStanding = "past_end"
 
-	// RowsOtherHistory: the log holds another record at their checkpoint.
+	// RowsOtherHistory is a log that holds another record at their checkpoint.
 	RowsOtherHistory RowsStanding = "other_history"
 
-	// RowsOtherStream: they are of a stream that was deleted and built again.
+	// RowsOtherStream is a log whose stream was deleted and built again.
 	RowsOtherStream RowsStanding = "other_stream"
 )
 

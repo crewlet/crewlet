@@ -2703,9 +2703,11 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 	}
 	need := joinNeed{behind: behind, passed: passed, want: want, rows: rows}
 	if len(behind)+len(passed) > 0 {
-		if need.kept, err = s.undecided(ctx, logs, want.StreamCreatedAt, ends, fleet); err != nil {
+		kept, err := s.undecided(ctx, logs, want.StreamCreatedAt, ends, fleet)
+		if err != nil {
 			return joinNeed{}, err
 		}
+		need.kept = kept
 	}
 	return need, nil
 }
