@@ -154,7 +154,7 @@ func TestAHarnessSearchingItsStoreIsHandedTheSeatsOtherSessions(t *testing.T) {
 	log := searchedWorld(t)
 	c := &Coordinator{now: time.Now, searches: log, restore: log.keptRestore}
 
-	set := c.searchedSessions(t.Context(), searchedRequest, searchingRunner{searches: true}, "s-continued")
+	set := c.searchedSessions(t.Context(), searchedRequest, searchingRunner{searches: true}, nil, "s-continued")
 	if want := []string{"s-newest", "s-elsewhere", "s-older"}; !slices.Equal(handedOf(t, set), want) {
 		t.Errorf("the run is handed %v, want the seat's other sessions newest first, within the budget: %v",
 			handedOf(t, set), want)
@@ -173,7 +173,7 @@ func TestAHarnessSearchingItsStoreIsHandedTheSeatsOtherSessions(t *testing.T) {
 		t.Errorf("the launch's line names %q", line)
 	}
 
-	none := c.searchedSessions(t.Context(), searchedRequest, searchingRunner{}, "s-continued")
+	none := c.searchedSessions(t.Context(), searchedRequest, searchingRunner{}, nil, "s-continued")
 	if len(none.sessions) != 0 || none.record != nil {
 		t.Errorf("a runner that searches no store is handed %d sessions, and its launch says %+v",
 			len(none.sessions), none.record)
@@ -204,7 +204,7 @@ func TestAHarnessSearchingOnlyWhatIsNewIsHandedOnlyThat(t *testing.T) {
 	var asked string
 	run := func(search SessionSearch) searchedSet {
 		return c.searchedSessions(t.Context(), searchedRequest,
-			searchingRunner{searches: true, search: search, asked: &asked}, "s-continued")
+			searchingRunner{searches: true, search: search, asked: &asked}, nil, "s-continued")
 	}
 	// Kept after it: newest, elsewhere and older; floor, which no box takes;
 	// and continued, which the run goes on in.
@@ -258,7 +258,7 @@ func TestAHarnessIsHandedNoSessionWhereItsReadsLeaveTooFew(t *testing.T) {
 	log := searchedWorld(t)
 	c := &Coordinator{now: time.Now, searches: log, restore: log.keptRestore}
 	set := c.searchedSessions(t.Context(), searchedRequest,
-		searchingRunner{searches: true, search: SessionSearch{Fewest: 4}}, "s-continued")
+		searchingRunner{searches: true, search: SessionSearch{Fewest: 4}}, nil, "s-continued")
 	unread := executorkeep.SearchedLeftOut{Turn: "gone", Session: "s-gone", Why: executorkeep.SearchedUnreadable}
 	if len(set.sessions) != 0 || set.record.Handed != 0 || !strings.Contains(set.record.Unsearched, "and 3 can") ||
 		!slices.Contains(set.record.LeftOut, unread) {
@@ -279,7 +279,7 @@ func TestACompanyThatKeepsNoSessionHandsASearchingHarnessNone(t *testing.T) {
 		"keeps none":         {now: time.Now, searches: log, restore: log.keptRestore, keep: keepsNone{}},
 		"nothing to restore": {now: time.Now, searches: log},
 	} {
-		set := c.searchedSessions(t.Context(), searchedRequest, searchingRunner{searches: true}, "")
+		set := c.searchedSessions(t.Context(), searchedRequest, searchingRunner{searches: true}, nil, "")
 		if len(set.sessions) != 0 || set.record == nil || set.record.Handed != 0 ||
 			set.record.Unsearched != c.continuesNoKept() || set.record.Unsearched == "" {
 			t.Errorf("%s: the run is handed %d sessions, and its launch says %+v", name, len(set.sessions), set.record)
@@ -302,7 +302,7 @@ func TestALaunchWaitsOnItsSearchedSessionsReadsBoundedly(t *testing.T) {
 		log := searchedWorld(t)
 		c := &Coordinator{now: time.Now, searches: log, restore: waitedRestore{keptRestore: log.keptRestore, slow: "elsewhere"}}
 		began := time.Now()
-		set := c.searchedSessions(t.Context(), searchedRequest, searchingRunner{searches: true}, "s-continued")
+		set := c.searchedSessions(t.Context(), searchedRequest, searchingRunner{searches: true}, nil, "s-continued")
 		if waited := time.Since(began); waited != searchedReadWait {
 			t.Errorf("the launch waited %v on its reads, want %v", waited, searchedReadWait)
 		}
