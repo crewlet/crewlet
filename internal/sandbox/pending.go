@@ -1163,6 +1163,12 @@ type PendingRun struct {
 	// resume refuses a row naming none rather than guessing; see [turn.Reply].
 	Reply string `json:"reply,omitempty"`
 
+	// ReplyAlso is every further answer the turn owes ([turn.Reply.AlsoStrings]),
+	// at most [MaxOwedAnswers] with Reply's head: a key of its own, so a build
+	// that reads Reply as one answer carries it unread ([PendingRun.Extra])
+	// rather than misreads it.
+	ReplyAlso []string `json:"reply_also,omitempty"`
+
 	// PartitionKey is the inbox PARTITION key the run was launched under: the batch
 	// its kick-off trigger arrived in.
 	//
@@ -2881,6 +2887,17 @@ type PendingStore interface {
 	// [ErrRunMeetsFull] with nothing filed. A retry of a wake held answers its
 	// item. No fence. See the package doc, "A wake joins a running run".
 	FileWake(ctx context.Context, turnID string, filing WakeFiling) (RunNote, error)
+
+	// HandBackWakes marks each wake ids names handed back by the job launch
+	// ([SealedWake.HandedBack]) and answers every item holding one: only while
+	// the record names that job, launching or running, its ending undecided,
+	// else [ErrWakeClosed]. All or nothing: a wake of an item not filed for
+	// that job or never served to it refuses the whole with [*WakeRefused].
+	// One already handed back is left as it is. No
+	// fence. The engine records the hand-back on its ledger FIRST, having read
+	// the rule ahead ([PendingRun.HandBackRefused]), and runs its delivery as
+	// its writer's own turn, though a step read it.
+	HandBackWakes(ctx context.Context, turnID, launch string, ids []string) ([]RunNote, error)
 
 	// JoinMeet adds meet id to the run's [PendingRun.Meets], reporting
 	// whether this call wrote it: false where the run is in it already, has

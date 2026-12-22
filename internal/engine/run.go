@@ -713,6 +713,12 @@ type Engine struct {
 	// readers may rely on a later read.
 	core atomic.Pointer[core]
 
+	// snapshots is the snapshot loop ([Engine.startSnapshots]), which the state
+	// log's stop ends and the teardown joins last ([Engine.waitSnapshots]). On
+	// the engine, not the core, so a boot that failed before publishing its core
+	// joins it too.
+	snapshots sync.WaitGroup
+
 	// native is the half of this node's durable state only a company can say
 	// anything about: the tracker's and knowledge base's read and write sides
 	// over the core's logs, the lexical index and the change feeds. Nil before
@@ -2691,18 +2697,17 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 // and the caller's shutdown begins only once Start returns, so ctx ending
 // during the start begins the host's drain at once ([node.Node.BeginDrain],
 // on [Engine.stopping]'s allowance): the pass claims nothing more. The start
-// begins with the capture stamp's write, so ctx ending there is a stop too:
-// the drain begins before presence is claimed, and Start returns as a stop.
+// begins with the capture stamp's write, so ctx ending there is a stop too,
+// with no presence claimed, and no node started where the stamp is unwritten.
 func (e *Engine) Start(ctx context.Context) error {
 	cutDone := make(chan struct{})
 	stopCut := context.AfterFunc(ctx, func() {
 		defer close(cutDone)
 		e.node.BeginDrain(seat.WithStopBudget(context.WithoutCancel(ctx), e.stopping()))
 	})
-	// Detached like node.Start's store calls: a stop cancelling the write
-	// would fail a start the stop only had to end.
-	err := e.recordCaptureStamp(context.WithoutCancel(ctx))
-	if err == nil {
+	err := e.recordCaptureStamp(ctx)
+	unrecorded := err != nil
+	if !unrecorded {
 		err = e.node.Start(context.WithoutCancel(ctx))
 	}
 	// A drain already begun is waited for, so a Start returning after its context
@@ -2711,6 +2716,14 @@ func (e *Engine) Start(ctx context.Context) error {
 	// store the caller's teardown is closing.
 	if !stopCut() {
 		<-cutDone
+	}
+	if unrecorded && ctx.Err() != nil {
+		log.InfoContext(ctx, "engine_start_stopped", "node", e.selfNode(), "error", err.Error(),
+			"detail", "stopped while recording this node's capture stamp version, before it "+
+				"claimed presence")
+		//nolint:nilerr // A stop, not a failure: it ended the wait for the store, and
+		// a node that never started has claimed nothing to give back.
+		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("engine: start: %w", err)
@@ -2991,6 +3004,10 @@ func (e *Engine) teardownSignal() context.Context {
 	})
 	return e.teardownBegun
 }
+
+// tornDown is why the engine is going down once its teardown has begun, and nil
+// until then.
+func (e *Engine) tornDown() error { return context.Cause(e.teardownSignal()) }
 
 // teardownBegan is the teardown signal's cause: the instant the teardown
 // began, which a bound counted from it reads ([teardownAt]) rather than the
@@ -3334,7 +3351,8 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.runSteers.waitSettles()
 	e.stopIssueSender()
 	e.stopPlatformMail()
-	// Then the core, last thing standing (see stopNative above).
+	// Then the core, last thing standing (see stopNative above) but for a
+	// snapshot's copy still running ([Engine.waitSnapshots], below).
 	e.stopCore()
 	if e.node != nil {
 		e.node.Stop(ctx)
@@ -3376,6 +3394,10 @@ func (e *Engine) teardown(ctx context.Context) {
 	// buffer, and before the broker closes under the last batch.
 	e.stopCustody(ctx)
 	e.stopWatchingDataNodes()
+	// The snapshot loop last, whose copy cannot be cut: everything a kill in that
+	// wait would lose has gone by now. Before backends.Close, whose store the
+	// copy reads and whose broker a take counts the fleet over.
+	e.waitSnapshots(ctx)
 	if e.ownsBackends {
 		e.backends.Close(ctx)
 	}

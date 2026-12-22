@@ -56,7 +56,11 @@ func (d *Dispatcher) absorbed(ctx context.Context, handle string, ev *events.Eve
 	key := conversation + "|" + at.Stream
 	mark, read := marks[key]
 	if !read {
-		mark = d.SeenThrough.Mark(ctx, handle, conversation, at.Stream)
+		var err error
+		if mark, err = d.SeenThrough.Mark(ctx, handle, conversation, at.Stream); err != nil {
+			log.WarnContext(ctx, "seen_through_unreadable", "seat", handle, "error", err,
+				"detail", "absorbing nothing, so a wake already read may start a turn")
+		}
 		marks[key] = mark
 	}
 	return !mark.IsZero() && !ledgerstore.Past(at, mark)

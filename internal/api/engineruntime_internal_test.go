@@ -191,13 +191,15 @@ type (
 // them. The catalogue's rows are the same derivation (catalogueRows).
 //
 // Mutation: render the rows among the registry's tools alone, or among none,
-// or leave finish_run out of what the epoch hands a run, and this goes red.
+// or leave finish_run or hand_back_message out of what the epoch hands a run, and this
+// goes red.
 func TestABuiltinsRowReadsAsItsSeatsExecutorRunsAreToldIt(t *testing.T) {
 	t.Parallel()
 	run := (&engine.Company{AskTool: builtin.NewAskAndWait(builtin.RunAskDeps{}),
-		FinishTool: builtin.NewFinishRun(struct{ builtin.RunHoldDesk }{})}).RunToolNames()
-	if !slices.Equal(run, []string{builtin.AskAndWaitTool, builtin.FinishRunTool}) {
-		t.Fatalf("an epoch holding ask_and_wait and finish_run hands a run %v", run)
+		FinishTool:   builtin.NewFinishRun(struct{ builtin.RunHoldDesk }{}),
+		HandBackTool: builtin.NewHandBack(struct{ builtin.HandBackDesk }{})}).RunToolNames()
+	if !slices.Equal(run, []string{builtin.AskAndWaitTool, builtin.FinishRunTool, builtin.HandBackTool}) {
+		t.Fatalf("an epoch holding ask_and_wait, finish_run and hand_back_message hands a run %v", run)
 	}
 	for _, worklet := range []bool{true, false} {
 		deps := builtin.Deps{Pages: builtin.PageDeps{Reader: stubPages{}, Writer: stubPages{}},
