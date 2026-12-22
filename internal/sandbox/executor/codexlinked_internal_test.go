@@ -77,7 +77,7 @@ func TestCodexsScriptsFindASessionInALinkedDirectory(t *testing.T) {
 			script: func(p Paths) string {
 				return "cp " + carried.SessionCapture() + " " + p.SessionCarried() + "\n" + codexRestore(p, codexThread) +
 					" && [ ! -e " + codexDated(p) + ".zst ] && [ ! -L " + codexDated(p) + " ] && cmp " + codexDated(carried) + " " + codexDated(p) +
-					" && [ \"$(readlink " + filepath.Join(filepath.Dir(codexDated(p)), moved) + ")\" = " + codexDated(p) + " ] && echo RESTORED"
+					" && [ \"$(readlink " + filepath.Join(filepath.Dir(codexDated(p)), moved) + ")\" = \"$(readlink -f " + codexDated(p) + ")\" ] && echo RESTORED"
 			},
 			want: func(Paths) string { return "RESTORED" },
 		},
