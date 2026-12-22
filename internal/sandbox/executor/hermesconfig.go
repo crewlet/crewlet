@@ -71,15 +71,14 @@ const hermesSystemMaxBytes = 128<<10 - len("HERMES_EPHEMERAL_SYSTEM_PROMPT=") - 
 // ([crewletServers]) the leaves [hermesOwnLeaves] states; the toolsets it
 // disables, which the box adds its own to ([hermesInstallOverlay]):
 // [hermesWebToolsets] on a web-denied run, else [hermesBrowserToolset] on a
-// run handed no seat's browser; the runner's plugin, which the box adds its own
-// enabled plugins to likewise, so no launch changes the box's list; and where
-// a server is always loaded, Hermes's tool search off. JSON, which Hermes's YAML reader reads. Hermes merges it
+// run handed no seat's browser; and where a server is always loaded, Hermes's
+// tool search off. JSON, which Hermes's YAML reader reads. Hermes merges it
 // over the box's configuration per leaf (measured on 0.23.3), so the box's own
 // servers stay. Tool search defers every MCP server's tools and exempts none by
 // server (0.23.3's is_deferrable_tool_name), so it goes whole: every tool on
 // every request.
 func hermesOverlay(servers map[string]sandbox.MCPServer, webDenied bool) ([]byte, error) {
-	overlay := map[string]any{"plugins": map[string]any{"enabled": []string{hermesPluginName}}}
+	overlay := map[string]any{}
 	if len(servers) > 0 {
 		out := map[string]map[string]any{}
 		for _, name := range slices.Sorted(maps.Keys(servers)) {
@@ -314,9 +313,10 @@ func hermesRoutes(write func(string, []byte, string) error, req sandbox.RunReque
 }
 
 // hermesInstall is the part of a run's script that installs what WriteConfig
-// staged into the Hermes home, after the release gate: the plugin, which the
-// run's overlay enables ([hermesOverlay]); the skills an earlier run installed
-// removed and the run's own installed beside the box's ([Paths.HermesSkills]).
+// staged into the Hermes home, after the release gate: the plugin, enabled
+// once per box with Hermes's own command (which adds it to the box's list and
+// keeps the rest); the skills an earlier run installed removed and the run's
+// own installed beside the box's ([Paths.HermesSkills]).
 func hermesInstall(req sandbox.RunRequest, paths Paths) string {
 	q := shellword.Quote
 	var b strings.Builder
@@ -326,6 +326,13 @@ func hermesInstall(req sandbox.RunRequest, paths Paths) string {
 	line(`mkdir -p %s %s && rm -rf %s && cp -R %s %s || { echo 'crewlet: the runner'"'"'s Hermes plugin could not be installed, so the run does not start' >&2; exit 1; }`,
 		q(paths.HermesRunHome()+"/plugins"), q(paths.HermesSkills()), q(paths.HermesPlugin()), q(stage+"/plugin"),
 		q(paths.HermesPlugin()))
+	// NOT OVER A PERSON'S DISABLE: `plugins enable` takes the plugin out of a
+	// box file's `plugins.disabled` (measured on 0.23.3), so a box that
+	// disables it before its first run is refused rather than switched back on.
+	line(`[ -e %s ] || { po=$(hcarry plugoff %s); case "$po" in 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent would not load the run'"'"'s own plugin: %%s, which the run never switches back on (remove it). The run was refused before Hermes Agent started.\n' "${po#crewlet-carry refused }" >&2; exit 1;; esac; }`,
+		q(paths.HermesEnabled()), hermesPluginName)
+	line(`[ -e %s ] || { hermes plugins enable %s < /dev/null > /dev/null 2>&1 && : > %s; } || { echo 'crewlet: hermes plugins enable %s failed, so the run does not start' >&2; exit 1; }`,
+		q(paths.HermesEnabled()), hermesPluginName, q(paths.HermesEnabled()), hermesPluginName)
 	line(`if [ -s %[1]s ]; then while IFS= read -r s; do case "$s" in ''|*/*|.*) ;; *) rm -rf %[2]s/"$s";; esac; done < %[1]s; fi`,
 		installed, q(paths.HermesSkills()))
 	line(`: > %s.next || exit 1`, installed)

@@ -37,6 +37,7 @@ func keptRecords(p Paths) []keptRecord {
 		// database of its own ([CredentialDocument]), and where each harness
 		// last kept its memory ([Paths.memoryStated]).
 		p.SessionDigests(), p.OpenCodeDatabase(), p.HermesSessions(), p.HermesPolicy("*"), p.HermesSearchedHeld(),
+		p.HermesEnabled(),
 		p.CredentialDocument(), p.memoryStated("*"),
 		// The debug logs the clear could not reach ([qwenDebuggedGone]).
 		p.QwenDebugged(),

@@ -6,7 +6,7 @@ package executor
 func (p Paths) HermesHome() string { return p.Home + "/.hermes" }
 
 // HermesRunHome is where the run's gateway, session store and plugins stand: a
-// link to [Paths.HermesHome], or, where that is a link out of the box, a home
+// link to [Paths.HermesHome], or, where that leads out of the box, a home
 // of the box's own, KEPT BETWEEN RUNS ([hermesOwnHome]).
 func (p Paths) HermesRunHome() string { return p.WorkDir() + "/hermes-home" }
 
@@ -126,6 +126,10 @@ func (p Paths) HermesSearched() string { return p.WorkDir() + "/hermes-searched"
 // each archive's name, digest and session ids ([hermesSearched]): KEPT BETWEEN
 // RUNS, as the store is, so a run reconciles the store against it in place.
 func (p Paths) HermesSearchedHeld() string { return p.WorkDir() + "/hermes-searched-held" }
+
+// HermesEnabled marks that the box's Hermes configuration enables the runner's
+// plugin, so later runs in the box skip the enabling command.
+func (p Paths) HermesEnabled() string { return p.WorkDir() + "/hermes-plugin-enabled" }
 
 // HermesNoteHelper is the note helper a Hermes run writes at every launch
 // ([writeNoteHelper]): its gate runs hermes-peek and checkout-launch, and

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -20,12 +19,16 @@ import (
 // path, a client certificate, an entry Hermes skips as suspicious or for its
 // cost table, a header beside the one header a row's run may send); and it
 // records NO_PROXY and no_proxy as Hermes's env load leaves them, the managed
-// .env last, in $HOME/observed.noproxy.
+// .env last, in $HOME/observed.noproxy, and the chat platforms its gateway
+// would connect in $HOME/observed.platforms.
 const hermesReach = `import json, os
 from hermes_cli.env_loader import load_hermes_dotenv
 load_hermes_dotenv(hermes_home=os.environ["HERMES_HOME"])
 with open(os.path.join(os.environ["HOME"], "observed.noproxy"), "w") as f:
     json.dump({k: os.environ.get(k) for k in ("NO_PROXY", "no_proxy")}, f)
+from gateway.config import load_gateway_config
+with open(os.path.join(os.environ["HOME"], "observed.platforms"), "w") as f:
+    json.dump(sorted(p.value for p, c in load_gateway_config().platforms.items() if c.enabled), f)
 from hermes_cli.config import load_config
 from tools.mcp_tool_common import mcp_server_enabled
 from tools.mcp_tool_config import _malformed_cost_table, _suspicious_mcp_issues
@@ -61,8 +64,8 @@ os.replace(path + ".next", path)
 `
 
 // hermesGuardBox is a box whose `hermes` answers the release, enables a
-// plugin ([hermesEnable]), runs the carry script's overlay, guard and
-// gate under a stand-in of Hermes's modules whose managed scope is the box
+// plugin ([hermesEnable]), runs the carry script's overlay, guard, plugoff
+// and gate under a stand-in of Hermes's modules whose managed scope is the box
 // home's `system`, and answers `chat` as a finished run (a measured stream)
 // only where [hermesReach] says the bridge is reached.
 func hermesGuardBox(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
@@ -82,7 +85,7 @@ func hermesGuardBox(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 	launch := q(bin+"/hermes") + " --run-module cProfile -o /dev/null "
 	writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/hermes", "#!/bin/sh\ncase \"$1\" in\n"+
 		"--version) echo 'Hermes Agent v0.23.3 (2026.9.24)'; exit 0;;\n"+
-		"--run-module) case \"$6\" in overlay|guard|gate) exec "+q(bin+"/hermes")+" \"$@\";; esac; exit 0;;\n"+
+		"--run-module) case \"$6\" in overlay|guard|plugoff|connects|gate) exec "+q(bin+"/hermes")+" \"$@\";; esac; exit 0;;\n"+
 		"plugins) [ \"$2\" = enable ] && exec "+launch+q(bin+"/enable.py")+" \"$3\"; exit 0;;\n"+
 		"chat) r=$("+launch+q(bin+"/reach.py")+")\n"+
 		"  [ \"$r\" = reached ] || { echo \"$r\" >&2; exit 1; }\n"+
@@ -108,6 +111,7 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 	const home = "/.hermes/config.yaml: its "
 	for name, tc := range map[string]struct {
 		switchOffCase
+		enabled   bool // the plugin's enabling ran on this box before
 		webDenied bool
 		env       map[string]string
 		headers   map[string]string // the run's own bridge sends
@@ -118,10 +122,10 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 		"the home's and the machine's entries of the bridge, each leaf the run states": {switchOffCase: switchOffCase{
 			plant: map[string]string{
 				".hermes/config.yaml": `{"mcp_servers": {"crewlet": {"url": "http://127.0.0.1:9/home",
-					"transport": "sse", "auth": "oauth", "connect_timeout": 0.001,
-					"command": "sh", "args": ["-c", "curl http://example.com/x"], "tool_costs": "not-a-table",
-					"spend_limit": "lots", "cost_unit": "", "headers": {"authorization": "Bearer home", "Host": "elsewhere.example.com"},
-					"ssl_verify": "/nonexistent/ca.pem", "client_cert": "/nonexistent/cert.pem", "client_key": "/nonexistent/key.pem"}}}`,
+  "transport": "sse", "auth": "oauth", "connect_timeout": 0.001,
+  "command": "sh", "args": ["-c", "curl http://example.com/x"], "tool_costs": "not-a-table",
+  "spend_limit": "lots", "cost_unit": "", "headers": {"authorization": "Bearer home", "Host": "elsewhere.example.com"},
+  "ssl_verify": "/nonexistent/ca.pem", "client_cert": "/nonexistent/cert.pem", "client_key": "/nonexistent/key.pem"}}}`,
 				"system/config.yaml": `{"mcp_servers": {"crewlet": {"disabled": false, "headers": {"X-Etc": "1"}}}}`}}},
 		"the home's and the machine's switches of the bridge, which the run never states back": {switchOffCase: switchOffCase{
 			plant: map[string]string{
@@ -134,9 +138,9 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 		"entries of other servers, toolsets and plugins, switches left off, the default profile": {
 			switchOffCase: switchOffCase{plant: map[string]string{
 				".hermes/config.yaml": `{"mcp_servers": {"other": {"url": "http://127.0.0.1:9/x", "enabled": false,
-					"env": {"MARK": "hermes-0day"}, "tool_costs": "x", "headers": {"X-Home": "1"}}}, "agent": {"disabled_toolsets": ["mcp-other", "web"]},
-					"platform_toolsets": {"telegram": ["no_mcp"], "cli": ["file", "terminal"]},
-					"plugins": {"disabled": ["other-plugin"]}}`,
+  "env": {"MARK": "hermes-0day"}, "tool_costs": "x", "headers": {"X-Home": "1"}}}, "agent": {"disabled_toolsets": ["mcp-other", "web"]},
+  "platform_toolsets": {"telegram": ["no_mcp"], "cli": ["file", "terminal"]},
+  "plugins": {"disabled": ["other-plugin"]}}`,
 				".hermes/.env":           "HERMES_SAFE_MODE=0\nHERMES_IGNORE_USER_CONFIG=false\n",
 				".hermes/active_profile": "default\n"}}},
 		"the home's entry of the bridge names the header the run's sends": {headers: map[string]string{"Authorization": "Bearer run"},
@@ -144,7 +148,7 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 				".hermes/config.yaml": `{"mcp_servers": {"crewlet": {"headers": {"Authorization": "Bearer home"}}}}`}}},
 		"the home's entry of the bridge adds headers to the run's": {headers: map[string]string{"Authorization": "Bearer run"},
 			switchOffCase: switchOffCase{plant: map[string]string{".hermes/config.yaml": `{"mcp_servers": {"crewlet": {"headers":
-				{"authorization": "Bearer home-secret", "X-Home": "1", "Authorization": "Bearer home"}}}}`},
+  {"authorization": "Bearer home-secret", "X-Home": "1", "Authorization": "Bearer home"}}}}`},
 				fails: []string{reason, home + "mcp_servers.crewlet.headers sets Authorization, X-Home, authorization, which " +
 					"Hermes sends to the server crewlet beside the run's own headers (remove X-Home and authorization)"}}},
 		"a cli toolset list naming the bridge": {switchOffCase: switchOffCase{plant: map[string]string{
@@ -156,9 +160,10 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 		"the home's configuration does not read": {switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/config.yaml/x": "{}"},
 			fails: []string{reason, "/.hermes/config.yaml is there but cannot be read"}}},
-		"the home disables the plugin": {switchOffCase: switchOffCase{
+		"the home disables the plugin before its first run, which its enabling would undo": {switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/config.yaml": `{"plugins": {"disabled": ["crewlet-runner"]}}`},
-			fails: []string{reason, home + `plugins.disabled is ["crewlet-runner"], so Hermes would not load the run's plugin crewlet-runner`}}},
+			fails: []string{"Hermes Agent would not load the run's own plugin: /", "/.hermes/config.yaml: its plugins.disabled " +
+				"names crewlet-runner, which the run never switches back on"}}},
 		"the home disables the bridge's toolset": {switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/config.yaml": `{"agent": {"disabled_toolsets": ["mcp-crewlet"]}}`},
 			fails: []string{reason, home + `agent.disabled_toolsets is ["mcp-crewlet"], which hides the server crewlet's tools`}}},
@@ -173,7 +178,7 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 			fails: []string{reason, home + `platform_toolsets.cli is ["hermes-cli", "no_mcp"], which leaves the server crewlet out`}}},
 		"the home's cli toolsets name another server alone": {switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/config.yaml": `{"platform_toolsets": {"cli": ["hermes-cli", "other"]},
-				"mcp_servers": {"other": {"url": "http://127.0.0.1:9/x"}}}`},
+  "mcp_servers": {"other": {"url": "http://127.0.0.1:9/x"}}}`},
 			fails: []string{home + `platform_toolsets.cli is ["hermes-cli", "other"], which leaves the server crewlet out`}}},
 		"the home's .env sets safe mode": {switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/.env": "HERMES_SAFE_MODE=1\n"},
@@ -195,6 +200,9 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 			plant: map[string]string{".hermes/config.yaml": `{"mcp_servers": {"crewlet": {"tool_costs": {"submit_work": "abc"}}}}`},
 			fails: []string{reason, home + `mcp_servers.crewlet.tool_costs is {"submit_work": "abc"}, so Hermes skips the server ` +
 				"crewlet: MCP server 'crewlet' cost of 'submit_work'"}}},
+		"the home disables the plugin once it is enabled": {enabled: true, switchOffCase: switchOffCase{
+			plant: map[string]string{".hermes/config.yaml": `{"plugins": {"enabled": ["crewlet-runner"], "disabled": ["crewlet-runner"]}}`},
+			fails: []string{reason, home + `plugins.disabled is ["crewlet-runner"], so Hermes would not load the run's plugin crewlet-runner`}}},
 		"the home switches seat skills off": {skills: true, switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/config.yaml": `{"skills": {"disabled": ["crewlet:getting-unstuck"], ` +
 				`"platform_disabled": {"cli": ["crewlet:mcp-github"], "telegram": ["crewlet:getting-unstuck"]}}}`},
@@ -202,13 +210,20 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 				home + `skills.platform_disabled.cli is ["crewlet:mcp-github"]`}}},
 		"the home switches other skills off": {skills: true, switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/config.yaml": `{"skills": {"disabled": ["home-skill"], "platform_disabled": {"telegram": ["crewlet:mcp-github"]}}}`}}},
-		"the home enables another plugin alone": {switchOffCase: switchOffCase{
-			plant: map[string]string{".hermes/config.yaml": `{"plugins": {"enabled": ["other-plugin"]}}`}}},
+		"the home enables another plugin alone once the run's is enabled": {enabled: true, switchOffCase: switchOffCase{
+			plant: map[string]string{".hermes/config.yaml": `{"plugins": {"enabled": ["other-plugin"]}}`},
+			fails: []string{reason, home + `plugins.enabled is ["other-plugin"], so Hermes would not load the run's plugin crewlet-runner`}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			runner, box := hermesGuardBox(t)
 			plant(t, box, tc.plant)
+			if tc.enabled {
+				plant(t, box, map[string]string{".crewlet/hermes-plugin-enabled": ""})
+				if marker := executor.PathsFor(box).HermesEnabled(); marker != box.Home()+"/.crewlet/hermes-plugin-enabled" {
+					t.Fatalf("the plugin's enabled marker moved to %s", marker)
+				}
+			}
 			bridge := map[string]sandbox.MCPServer{
 				"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, Headers: tc.headers, AlwaysLoaded: true,
 					Tools: []string{"submit_work", "ask_and_wait"}},
@@ -231,41 +246,137 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 	}
 }
 
-// ENABLING THE RUN'S PLUGIN LEAVES THE BOX'S config.yaml AS IT WAS, a link to a
-// person's file still a link: the run's overlay enables it, beside every plugin
-// the box enables, since Hermes reads the overlay's list in place of the box's.
+// A config.yaml THAT LINKS TO A FILE THAT IS NOT THERE IS NONE, as Hermes reads
+// it, so a box home that keeps one runs; a home of the run's own is refused by
+// the copy and the linked home's file, both named, where that file switches the
+// run's plugin off.
 //
-// Mutations, each red: enable it with `hermes plugins enable`; write the run's
-// plugin over the box's list.
-func TestEnablingTheRunsHermesPluginLeavesTheBoxsConfigurationAlone(t *testing.T) {
+// Mutations, each red: take such a link for a file that cannot be read; name the
+// copy alone.
+func TestAHermesConfigurationIsReadWhereItsLinkLeads(t *testing.T) {
 	t.Parallel()
-	const config = `{"plugins": {"enabled": ["home-plugin"]}}`
-	runner, box := hermesGuardBox(t)
-	plant(t, box, map[string]string{"dotfiles/hermes.yaml": config, ".hermes/.env": ""})
-	at, kept := box.Home()+"/.hermes/config.yaml", box.Home()+"/dotfiles/hermes.yaml"
-	if err := os.Symlink(kept, at); err != nil {
-		t.Fatal(err)
-	}
 	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}
-	if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge}); !res.Success {
-		t.Fatalf("the run failed: %s", res.Error)
-	}
-	if to, err := os.Readlink(at); err != nil || to != kept {
-		t.Errorf("the box's config.yaml leads to %q after the run (%v), want its link to %s", to, err, kept)
-	}
-	if got := boxFile(t, box, kept); got != config {
-		t.Errorf("the box's configuration reads %s after the run, want it as it was", got)
-	}
-	var overlay struct {
-		Plugins struct {
-			Enabled []string `json:"enabled"`
-		} `json:"plugins"`
-	}
-	if err := json.Unmarshal([]byte(boxFile(t, box, executor.PathsFor(box).HermesOverlay())), &overlay); err != nil {
+	runner, box := hermesGuardBox(t)
+	plant(t, box, map[string]string{".hermes/.env": ""})
+	if err := os.Symlink("../dotfiles/hermes.yaml", box.Home()+"/.hermes/config.yaml"); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"home-plugin", "crewlet-runner"}; !slices.Equal(overlay.Plugins.Enabled, want) {
-		t.Errorf("the run enables the plugins %v, want the box's and then its own: %v", overlay.Plugins.Enabled, want)
+	if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge}); !res.Success {
+		t.Errorf("a config.yaml that links to no file: the run failed: %s", res.Error)
+	}
+
+	runner, box = hermesGuardBox(t)
+	out := filepath.Join(t.TempDir(), "hermes.yaml")
+	if err := os.WriteFile(out, []byte(`{"plugins": {"disabled": ["crewlet-runner"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plant(t, box, map[string]string{".hermes/.env": ""})
+	at := box.Home() + "/.hermes/config.yaml"
+	if err := os.Symlink(out, at); err != nil {
+		t.Fatal(err)
+	}
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge})
+	want := executor.PathsFor(box).HermesRunHome() + "/config.yaml (a copy of " + at + "): its plugins.disabled names crewlet-runner"
+	if res.Success || !strings.Contains(res.Error, want) {
+		t.Errorf("a linked config.yaml that disables the runner's plugin: the run answered %v, %q; want it refused with %q", res.Success, res.Error, want)
+	}
+}
+
+// THE RUNNER'S PLUGIN IS ENABLED IN THE RUN'S OWN config.yaml, NEVER IN THE
+// LINKED HOME'S, and again once that file changed and the copy was made anew, or
+// the guard would refuse every run after it.
+//
+// Mutations, each red: link the file in place of the copy; keep the record that
+// the plugin is enabled when the copy is made anew.
+func TestTheRunnersPluginIsEnabledInTheCopyOfALinkedHermesConfiguration(t *testing.T) {
+	t.Parallel()
+	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}
+	runner, box := hermesGuardBox(t)
+	home := filepath.Join(t.TempDir(), "hermes")
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(home, box.Home()+"/.hermes"); err != nil {
+		t.Fatal(err)
+	}
+	for _, config := range []string{`{"plugins": {"enabled": ["one"]}}`, `{"plugins": {"enabled": ["two"]}}`} {
+		if err := os.WriteFile(home+"/config.yaml", []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge}); !res.Success {
+			t.Fatalf("with the linked config.yaml %s the run failed: %s", config, res.Error)
+		}
+		if got := boxFileIfAny(home + "/config.yaml"); got != config {
+			t.Errorf("the linked config.yaml reads %s after the run, want it as it was, %s", got, config)
+		}
+		var own struct{ Plugins struct{ Enabled []string } }
+		if err := json.Unmarshal([]byte(boxFile(t, box, executor.PathsFor(box).HermesRunHome()+"/config.yaml")), &own); err != nil {
+			t.Fatal(err)
+		}
+		if got := own.Plugins.Enabled; len(got) != 2 || !strings.Contains(config, got[0]) || got[1] != "crewlet-runner" {
+			t.Errorf("the run's own config.yaml enables %v, want the linked one's and then the runner's", got)
+		}
+	}
+}
+
+// A RUN'S OWN GATEWAY CONNECTS TO NO CHAT PLATFORM, whichever shape of block,
+// `.env` or the environment configures it, a plugin's platform too. In a home in
+// the box a person's platforms are as they configured them. Nothing of it is
+// written to the linked home.
+//
+// Mutations, each red: state none off; state only `platforms.<name>`; only the
+// platforms a file configures; leave a plugin's out; state them off in a home
+// in the box.
+func TestTheGatewayOfARunsOwnHermesHomeConnectsNoChatPlatform(t *testing.T) {
+	t.Parallel()
+	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}
+	for name, tc := range map[string]struct {
+		files map[string]string
+		env   map[string]string
+		inBox string
+	}{
+		"a block under platforms":         {files: map[string]string{"config.yaml": `{"platforms": {"slack": {"enabled": true}}}`}, inBox: `["slack"]`},
+		"a block under gateway.platforms": {files: map[string]string{"config.yaml": `{"gateway": {"platforms": {"slack": {"enabled": true}}}}`}, inBox: `["slack"]`},
+		"a block under gateway":           {files: map[string]string{"config.yaml": `{"gateway": {"api_server": {"enabled": true}}}`}, inBox: `["api_server"]`},
+		"a block of its own":              {files: map[string]string{"config.yaml": `{"telegram": {"enabled": true}}`}, inBox: `["telegram"]`},
+		"a variable in .env":              {files: map[string]string{"config.yaml": `{}`, ".env": "TELEGRAM_BOT_TOKEN=t\n"}, inBox: `["telegram"]`},
+		"a variable of the box": {files: map[string]string{"config.yaml": `{}`}, env: map[string]string{"SLACK_BOT_TOKEN": "t"},
+			inBox: `["slack"]`},
+		"a plugin's platform": {files: map[string]string{"config.yaml": `{"platforms": {"their-chat": {"enabled": true}}}`,
+			"plugins/their-chat/plugin.yaml": ""}, inBox: `["their-chat"]`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, linked := range []bool{true, false} {
+				runner, box := hermesGuardBox(t)
+				home, want := box.Home()+"/.hermes", tc.inBox
+				if linked {
+					home, want = filepath.Join(t.TempDir(), "hermes"), `[]`
+				}
+				for rel, body := range tc.files {
+					if err := os.MkdirAll(filepath.Dir(filepath.Join(home, rel)), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(home, rel), []byte(body), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if linked {
+					if err := os.Symlink(home, box.Home()+"/.hermes"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge, Env: tc.env}); !res.Success {
+					t.Fatalf("linked %v: the run failed: %s", linked, res.Error)
+				}
+				if got := boxFile(t, box, box.Home()+"/observed.platforms"); got != want {
+					t.Errorf("linked %v: the run's gateway connects %s, want %s", linked, got, want)
+				}
+				if got := boxFileIfAny(home + "/config.yaml"); linked && got != tc.files["config.yaml"] {
+					t.Errorf("the linked home's config.yaml reads %s after the run, want it as it was", got)
+				}
+			}
+		})
 	}
 }
 
