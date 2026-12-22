@@ -96,24 +96,50 @@ func hermesDumpNames(t *testing.T, dump string) []string {
 
 // A DUMP THAT NAMES TWO ROWS ALIKE RESTORES NOTHING: no store holds two
 // state_meta rows of one name, so such a dump lost what told them apart, and a
-// store made from it would be missing rows without a word.
+// store made from it would be missing rows without a word. So it is in a store
+// of its own and in one that keeps a searched session, where a dump with one
+// such row is stored.
 //
-// Mutation: let the later row replace the earlier, and this goes red.
+// Mutation: let the later row replace the earlier, in either of the two, and
+// this goes red.
 func TestAHermesDumpNamingTwoRowsAlikeRestoresNothing(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case runs the run's carry script", "install python3")
-	dir := t.TempDir()
-	carry, member := filepath.Join(dir, "carry.py"), filepath.Join(dir, "session.jsonl")
-	twice := string(hermesFixture(t, "0.23.3", "session-steered.jsonl"))
-	twice += strings.Repeat(`{"t": "state_meta", "r": {"name": "[REDACTED:credential]", "value": "x"}}`+"\n", 2)
-	for path, body := range map[string][]byte{carry: hermesCarryScript, member: []byte(twice)} {
-		if err := os.WriteFile(path, body, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	out, err := exec.Command(python, "-I", carry, "restore", member, filepath.Join(dir, "state.db"), filepath.Join(dir, "policy"),
-		hermesFixtureTitle).Output()
-	if err == nil || strings.Contains(string(out), "crewlet-carry ok") {
-		t.Errorf("the restore answered %q (%v), want it to fail", out, err)
+	for _, c := range []struct {
+		name, command string
+		store         func(t *testing.T) (db string, held []string)
+	}{
+		{"a store of its own", "restore", func(t *testing.T) (string, []string) {
+			return filepath.Join(t.TempDir(), "state.db"), nil
+		}},
+		{"a store that keeps a searched session", "reseat", func(t *testing.T) (string, []string) {
+			db := hermesRestored(t)
+			compacted := hermesFixture(t, "0.23.3", "session-compacted.jsonl")
+			if _, out := hermesSearch(t, db, hermesFixtureTitle, hermesArchiveDir(t, compacted)); out != "taken a0 "+hermesSearchedID+"\n" {
+				t.Fatalf("the search wrote %q, want the searched session taken", out)
+			}
+			return db, []string{hermesHeld(db)}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			for rows, stores := range map[int]bool{1: true, 2: false} {
+				db, held := c.store(t)
+				dir := t.TempDir()
+				carry, member := filepath.Join(dir, "carry.py"), filepath.Join(dir, "session.jsonl")
+				dump := string(hermesFixture(t, "0.23.3", "session-steered.jsonl")) +
+					strings.Repeat(`{"t": "state_meta", "r": {"name": "[REDACTED:credential]", "value": "x"}}`+"\n", rows)
+				for path, body := range map[string][]byte{carry: hermesCarryScript, member: []byte(dump)} {
+					if err := os.WriteFile(path, body, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				args := append([]string{"-I", "-c", hermesBoxSQLite, carry, c.command, member, db, filepath.Join(dir, "policy"), hermesFixtureTitle}, held...)
+				out, err := exec.Command(python, args...).Output()
+				if ok := err == nil && strings.HasPrefix(string(out), "crewlet-carry ok"); ok != stores {
+					t.Errorf("%s of a dump with %d such rows answered %q (%v), want it stored: %t", c.command, rows, out, err, stores)
+				}
+			}
+		})
 	}
 }
