@@ -522,7 +522,7 @@ node adopting one would land below a floor the log can no longer bridge.
 against 7 days.
 ## Snapshots
 
-A node below the log (its next record is deleted) cannot replay. It fetches a peer's snapshot of the replicated estate, verifies it and adopts it wholesale. A node only below the published trim floor, while the log still holds what it lacks, replays instead and needs none of this.
+A node below the log (its next record is deleted) cannot replay. It fetches a peer's snapshot of the replicated estate, verifies it and adopts it wholesale, first waiting out a snapshot or backup already copying its own file. A node only below the published trim floor, while the log still holds what it lacks, replays instead and needs none of this.
 
 **A snapshot is a copy of the replicated estate's file**, never of the node's own. It is taken on `snapshot_interval`, and judged for free space against the file's size and the write-ahead log the copy holds back while it runs.
 Every data node takes and offers its own, whether or not it may write the estate: an evicted machine, back with its files, keeps applying its logs and may hold the only copy a joiner can fetch.
@@ -563,7 +563,7 @@ Every skip is published on the node's own register row, so a failed join has an 
 |---|---|
 | `sole_node` | no counted node but this one; nothing to donate to. This node need not be counted itself: one an eviction removed, back with its files, still donates to a joiner beside it. Counted as the trim counts: every node whose row names one of the estate's logs, every live data node (so a joiner with no row yet is somebody to donate to), less nodes evicted longer ago than the fence window. A view of the data nodes this node cannot confirm leaves them out, and the rows alone are counted |
 | `lagging` | this node is more than 1 000 records behind |
-| `unhydrated` | this node has not established a complete copy of some domain |
+| `unhydrated` | this node has not established a complete copy of some domain, or its replicated estate is closed while it adopts a peer's snapshot, and a take running as it closed is discarded |
 | `deferred` | this node holds a record it cannot decode |
 | `insufficient_space` | not enough disk in `store.snapshot_dir` for the copy and the write-ahead log it holds back, or on the replicated estate's own volume for that log |
 | `ahead_of_log` | this node's checkpoint is past the log's end, so its rows are keyed to a sequence space the stream no longer has |

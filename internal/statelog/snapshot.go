@@ -73,7 +73,8 @@ const (
 
 	// SkipUnhydrated — this node has not drained the log since its applier
 	// started, or has stalled since ([Health.Drained]), so it holds a prefix
-	// rather than a state. A drained node's later distance is `lagging`.
+	// rather than a state. A drained node's later distance is `lagging`. Also a
+	// node whose estate closed before or under the copy, as an adoption does.
 	SkipUnhydrated SkipReason = "unhydrated"
 
 	// SkipSoleNode — the fleet counts no other node on the estate's logs,
@@ -346,7 +347,21 @@ func Skipped(err error) (SkipReason, bool) {
 
 // Take makes one snapshot, or reports why it did not with an [ErrSkipped]
 // whose reason is published (see [Snapshotter.gate] and [SkipReason]).
+//
+// AN ESTATE CLOSED UNDER IT IS A SKIP, not a failure: a join closes the file to
+// replace it, so the copy is of rows on their way out, and nothing is at fault.
 func (s *Snapshotter) Take(ctx context.Context) (Manifest, error) {
+	m, err := s.take(ctx)
+	if errors.Is(err, store.ErrNoEstate) {
+		return Manifest{}, &ErrSkipped{Reason: SkipUnhydrated, Detail: fmt.Sprintf(
+			"this node's replicated estate is not open, as while it adopts a "+
+				"peer's snapshot, so there is nothing whole to copy: %v", err)}
+	}
+	return m, err
+}
+
+// take is [Snapshotter.Take], a closed estate still its error.
+func (s *Snapshotter) take(ctx context.Context) (Manifest, error) {
 	if err := s.gate(ctx); err != nil {
 		// Returned, not logged: the caller retries while the reason holds
 		// and reports only a change, so a line here would repeat every
