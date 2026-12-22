@@ -42,6 +42,13 @@
 // call is known by never leaves its tally. They are a tool's words, so anybody's:
 // a reader hands them to a model fenced.
 //
+// # What a review says of one
+//
+// A review may MARK a step, naming whose fault it looks like and why ([Mark]). It
+// is a model's reading of what a tool printed, so evidence for a person: nothing
+// is changed or filed on it, and it has no part in the review's decision, which
+// is read without it (ADR-2982).
+//
 // # Bounds
 //
 // A list is at most [MaxSteps] steps within [MaxListBytes], its newest, with

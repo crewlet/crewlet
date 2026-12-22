@@ -237,6 +237,52 @@ func TestTheToolsAnswerCarriesEveryFinding(t *testing.T) {
 	}
 }
 
+// droppingTool leaves out what it can't read of its `ops`, and of an argument
+// whose name another's begins with.
+type droppingTool struct{ seeingTool }
+
+func (d *droppingTool) Drops() []string { return []string{"ops", "tit"} }
+
+// wrappedTool is a tool behind a gate that only hands calls on.
+type wrappedTool struct{ tools.Callable }
+
+func (w wrappedTool) Unwrap() tools.Callable { return w.Callable }
+
+// A TOOL RUNS WITHOUT WHAT IT DROPS AND CAN'T READ (ADR-2982): a wrong type in
+// an argument it reads as declared or not at all, at the argument or inside it,
+// is noted and the call runs, through any gate around the tool. One in any other
+// argument is refused as ever.
+//
+// Mutations, each red: refuse a dropped argument's misread; look for the tool's
+// say in the gate alone; match an argument by how its name begins.
+func TestAToolRunsWithoutWhatItDropsAndCannotRead(t *testing.T) {
+	t.Parallel()
+	for sent, refused := range map[string]bool{
+		`{"title": "t", "ops": "write"}`:                            false,
+		`{"title": "t", "ops": ["write"]}`:                          false,
+		`{"title": "t", "ops": [{"op": "set", "if_version": 1.5}]}`: false,
+		`{"title": ["t"], "ops": "write"}`:                          true,
+		`{"title": "t", "ops": "write", "protected": "true"}`:       true,
+	} {
+		var args map[string]any
+		if err := json.Unmarshal([]byte(sent), &args); err != nil {
+			t.Fatal(err)
+		}
+		tool := &droppingTool{seeingTool{contractTool: contractTool{name: "make_thing"}}}
+		for _, held := range []tools.Callable{tool, wrappedTool{tool}} {
+			tool.saw = nil
+			res, got, err := tools.Invoke(context.Background(), tools.Invocation{Name: "make_thing", Tool: held,
+				Args: tools.ArgsOf(held, false, args)})
+			if err != nil || got != refused || (tool.saw == nil) != refused {
+				t.Errorf("%s of a %T: refused %v, ran %v (%v), want refused %v", sent, held, got, tool.saw != nil, err, refused)
+			}
+			if !refused && !strings.Contains(res.Note, "- `ops") {
+				t.Errorf("%s of a %T: the answer's note is %q, want it to name what was not read", sent, held, res.Note)
+			}
+		}
+	}
+}
+
 // A THIRD-PARTY MCP SERVER HOLDS ITS OWN SCHEMA: its calls are not checked here.
 func TestAnMCPToolIsNotHeldToTheCheck(t *testing.T) {
 	t.Parallel()

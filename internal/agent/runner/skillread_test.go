@@ -27,8 +27,8 @@ import (
 
 // reads is every knowledge_read a capture holds.
 func (c *capture) reads() []*types.KnowledgeRead {
-	c.mu <- struct{}{}
-	defer func() { <-c.mu }()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	var out []*types.KnowledgeRead
 	for _, ev := range c.events {
 		if got, ok := events.DataAs[*types.KnowledgeRead](ev); ok {

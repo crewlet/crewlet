@@ -20,6 +20,9 @@
 //     decided anything" — the distinction every rescue path in the turn
 //     engine turns on.
 //
+// What rides BESIDE an answer may be dropped where it can't be read, so that it
+// never sends the answer back: the caller names it ([Tool.Dropping]).
+//
 // The decoder is the caller's, because what a valid answer IS belongs to the
 // phase asking. This package owns only the shape and the three rules, and
 // [Remarshal], the one mapping from arguments to a typed payload: a decoder
@@ -55,6 +58,7 @@ type Tool[T any] struct {
 	name   string
 	desc   string
 	schema map[string]any
+	drops  []string
 	decode func(context.Context, map[string]any) (T, error)
 
 	mu     sync.Mutex
@@ -81,6 +85,17 @@ func NewContext[T any](name, description string, schema map[string]any,
 ) *Tool[T] {
 	return &Tool[T]{name: name, desc: description, schema: schema, decode: decode}
 }
+
+// Dropping names the arguments whose decoder takes any value and leaves out what
+// it can't read, so none of them is ever a reason to refuse the submission
+// ([tools.Dropping]), and returns the tool.
+func (t *Tool[T]) Dropping(args ...string) *Tool[T] {
+	t.drops = args
+	return t
+}
+
+// Drops implements [tools.Dropping].
+func (t *Tool[T]) Drops() []string { return t.drops }
 
 // Name is the tool's wire name, which is also what a terminator matches on.
 func (t *Tool[T]) Name() string { return t.name }

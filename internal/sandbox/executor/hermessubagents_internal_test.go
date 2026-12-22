@@ -120,7 +120,7 @@ hooks["post_tool_call"](session_id="run", tool_name="terminal", tool_call_id="st
 		c := *r.Command
 		got = append(got, fmt.Sprintf("%s %d %t %d %d", c.CallID, c.Code, c.Over, len(c.Start), len(c.End)))
 		if c.Code != 0 && (!strings.HasPrefix(c.Start, "one\nok\n") || !strings.HasSuffix(c.End, "ok\ntwo tests failed")) {
-			t.Errorf("%s: told by %.20q and %q", c.CallID, c.Start, c.End[len(c.End)-20:])
+			t.Errorf("%s: told by %.20q and %q", c.CallID, c.Start, c.End)
 		}
 	}
 	if want := []string{"failed 2 true 1024 1024", "again 2 true 1024 1024", "fine 0 false 0 0"}; !slices.Equal(got, want) {

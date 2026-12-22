@@ -24,8 +24,8 @@ import (
 // completedPhase is the durable record one phase published.
 func completedPhase(t *testing.T, c *capture, ph string) *types.AgentPhaseCompleted {
 	t.Helper()
-	c.mu <- struct{}{}
-	defer func() { <-c.mu }()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	for _, ev := range c.events {
 		got, ok := events.DataAs[*types.AgentPhaseCompleted](ev)
 		if ok && string(got.Phase) == ph {
@@ -39,8 +39,8 @@ func completedPhase(t *testing.T, c *capture, ph string) *types.AgentPhaseComple
 // progressFrames is every live frame one phase published, in order.
 func progressFrames(t *testing.T, c *capture, ph string) []*types.AgentTurnProgress {
 	t.Helper()
-	c.mu <- struct{}{}
-	defer func() { <-c.mu }()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	var out []*types.AgentTurnProgress
 	for _, ev := range c.events {
 		got, ok := events.DataAs[*types.AgentTurnProgress](ev)
@@ -125,8 +125,8 @@ func (m *countingMeter) charges() []int {
 // phasesOfKind is every phase of one kind the turn published.
 func phasesOfKind(t *testing.T, c *capture, ph string) []*types.AgentPhaseCompleted {
 	t.Helper()
-	c.mu <- struct{}{}
-	defer func() { <-c.mu }()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	var out []*types.AgentPhaseCompleted
 	for _, ev := range c.events {
 		if got, ok := events.DataAs[*types.AgentPhaseCompleted](ev); ok && string(got.Phase) == ph {
@@ -217,8 +217,8 @@ func TestALiveFrameDoesNotReSendThePrompt(t *testing.T) {
 // openingFrame is the update a phase publishes before its first provider call.
 func openingFrame(t *testing.T, c *capture, ph string) *types.AgentTurnProgress {
 	t.Helper()
-	c.mu <- struct{}{}
-	defer func() { <-c.mu }()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	for _, ev := range c.events {
 		got, ok := events.DataAs[*types.AgentTurnProgress](ev)
 		if ok && string(got.Phase) == ph && got.RoundNum < 0 {

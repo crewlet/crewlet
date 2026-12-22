@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
@@ -26,22 +27,22 @@ import (
 
 // capture records what a phase published.
 type capture struct {
-	mu     chan struct{}
+	mu     sync.Mutex
 	events []*events.Event
 }
 
-func newCapture() *capture { return &capture{mu: make(chan struct{}, 1)} }
+func newCapture() *capture { return &capture{} }
 
 func (c *capture) Publish(_ context.Context, _ string, ev *events.Event) error {
-	c.mu <- struct{}{}
+	c.mu.Lock()
 	c.events = append(c.events, ev)
-	<-c.mu
+	c.mu.Unlock()
 	return nil
 }
 
 func (c *capture) blocked() []*types.ToolSkillGuardBlocked {
-	c.mu <- struct{}{}
-	defer func() { <-c.mu }()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	var out []*types.ToolSkillGuardBlocked
 	for _, ev := range c.events {
 		if got, ok := events.DataAs[*types.ToolSkillGuardBlocked](ev); ok {
@@ -53,8 +54,8 @@ func (c *capture) blocked() []*types.ToolSkillGuardBlocked {
 
 // startedPhases is the phase each agent_phase_started event names, in order.
 func (c *capture) startedPhases() []string {
-	c.mu <- struct{}{}
-	defer func() { <-c.mu }()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	var out []string
 	for _, ev := range c.events {
 		if got, ok := events.DataAs[*types.AgentPhaseStarted](ev); ok {
@@ -67,8 +68,8 @@ func (c *capture) startedPhases() []string {
 // promptsFor is each opening prompt phase ph published, as the live view
 // renders it: the round with RoundNum -1 carries the whole conversation.
 func (c *capture) promptsFor(ph string) []string {
-	c.mu <- struct{}{}
-	defer func() { <-c.mu }()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	var out []string
 	for _, ev := range c.events {
 		got, ok := events.DataAs[*types.AgentTurnProgress](ev)
@@ -85,8 +86,8 @@ func (c *capture) promptsFor(ph string) []string {
 }
 
 func (c *capture) kinds() []string {
-	c.mu <- struct{}{}
-	defer func() { <-c.mu }()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	var out []string
 	for _, ev := range c.events {
 		out = append(out, ev.Type)
