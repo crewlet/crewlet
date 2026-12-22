@@ -203,16 +203,25 @@ func skillDirGone() string {
 		`rmdir "${skl%/*}" 2> /dev/null || { set -- "$skk"*; [ ! -e "$1" ] || : > "$skkMADE"; } 2> /dev/null || :; fi`)
 }
 
+// skillReadings is how many polls ([heldLockPoll]) a launch gives another
+// run's write of the same text to end: two seconds, for a small file on a
+// shared directory's network, within what a waiter gives the lock it holds
+// meanwhile ([heldLockBreak]).
+const skillReadings = 20
+
 // skillJudge is the shell a skill's hold runs under its lock where live holders
 // may remain ([holdTerms]), none past its lease ([heldLeaseReap]). An entry of
 // this box's own is an earlier run's, its records lost, and goes. Where another
 // remains, the launch joins only a text that is its own: every entry's, and the
 // file's too unless that is not written yet (absent, or the home's own as
-// held).
-var skillJudge = `hjo= hjx=; for f in "$k.d"/*; do [ -f "$f" ] && [ ! -L "$f" ] || continue; eh= ep= eb= ew=; ` +
+// held). A run writes its text past the lock, so a file caught half written is
+// read again, for [skillReadings] polls, before it refuses the launch.
+var skillJudge = `hjs() { [ ! -e "$t" ] || hsame "$t" "$sks/$skn" || hsame "$t" "$k"; }; hjo= hjx=; for f in "$k.d"/*; do [ -f "$f" ] && [ ! -L "$f" ] || continue; eh= ep= eb= ew=; ` +
 	`{ IFS= read -r eh; IFS= read -r ep; IFS= read -r eb; IFS= read -r ew; } < "$f" || :; ` +
 	`if [ "$ep" = "$h" ] && [ "$eb" = BOXID ]; then rm -f "$f"; continue; fi; hjo=1; [ "$ew" = "$skw" ] || hjx=1; done; ` +
-	`if [ -n "$hjo" ] && { [ -n "$hjx" ] || { [ -e "$t" ] && ! hsame "$t" "$sks/$skn" && ! hsame "$t" "$k"; }; }; then ` +
+	`if [ -n "$hjo" ] && [ -z "$hjx" ]; then hjn=` + strings.Repeat(".", skillReadings) + `; ` +
+	`until hjs; do [ -n "$hjn" ] || { hjx=1; break; }; hjn=${hjn#.}; sleep ` + heldLockPoll + `; done; fi; ` +
+	`if [ -n "$hjx" ]; then ` +
 	`rm -f "$hTARGET" "$hTOKEN"; echo "crewlet: $l is in use by another run with another text under the same name, ` +
 	`so this run was not started: launch it again once that run has ended, or ` + strconv.Itoa(heldLapseSeconds/60) +
 	` minutes after it was killed" >&2; exit 1; fi; `

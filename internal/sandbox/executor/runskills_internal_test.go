@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // skillBoxes is two direct boxes whose homes lead Muse Code's skills directory
@@ -368,6 +369,50 @@ func TestALaunchKilledTakingAHoldLeavesNothingForGood(t *testing.T) {
 				}
 			}
 			look("past a look once that is an hour old", before)
+		})
+	}
+}
+
+// A SKILL CAUGHT HALF WRITTEN BY A RUN WITH THE SAME TEXT REFUSES NOBODY: a run
+// writes its text past the hold's lock, so a launch beside it with the same text
+// may read part of it. It reads again and joins once the text is whole. A file
+// that stays another text than its runs' own is still refused, and not written.
+//
+// Mutations, each red: judge by the first reading; join whatever is read last.
+func TestASkillCaughtHalfWrittenIsReadAgain(t *testing.T) {
+	t.Parallel()
+	const name, text, half = "crewlet:deploy", "deploy\n", "dep"
+	for title, ends := range map[string]bool{"the write ends": true, "a run changed the file": false} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+			shared, boxes, paths := skillBoxes(t)
+			file, p := filepath.Join(shared, name, "SKILL.md"), paths[1]
+			writeMuseSkill(t, boxes[0], paths[0], name, text)
+			putAt(t, file, half)
+			if err := boxes[1].WriteFile(t.Context(), p.RunSkillsStaged()+"/"+name, []byte(text)); err != nil {
+				t.Fatal(err)
+			}
+			// The pause between two readings is where the other run's write ends.
+			pause := `sleep() { :; }; `
+			if ends {
+				pause = `sleep() { cp ` + shellword.Quote(p.RunSkillsStaged()+"/"+name) + ` ` + shellword.Quote(file) + `; }; `
+			}
+			res, err := sourced(t.Context(), boxes[1], p,
+				pause+holdRunSkills([]runSkill{{name, []byte(text)}}, p.MuseSkills(), p.MuseSkillHeld, p))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ends {
+				if res.ExitCode != 0 || readAt(file) != text {
+					t.Errorf("the launch ended %d, saying %q, with %q in the file, want it to join the whole text",
+						res.ExitCode, res.Stderr, readAt(file))
+				}
+				return
+			}
+			if res.ExitCode == 0 || !strings.Contains(res.Stderr, "is in use by another run with another text") || readAt(file) != half {
+				t.Errorf("the launch ended %d, saying %q, with %q in the file, want it refused and the file left",
+					res.ExitCode, res.Stderr, readAt(file))
+			}
 		})
 	}
 }

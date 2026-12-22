@@ -3099,7 +3099,7 @@ What a launch does with a name that already stands there, all of its skills judg
 
 | What stands there | The launch |
 |---|---|
-| the same text, held by another live run | joins it and writes nothing; the last of the runs to end takes it out |
+| the same text, held by another live run | joins it and writes nothing, waiting up to two seconds where that run is still writing it; the last of the runs to end takes it out |
 | another text, held by another live run | is refused before its harness starts, with nothing of it written, naming the file; launch it again once that run has ended, or three minutes after it was killed |
 | anything no live run holds | keeps what the person had there (their text, or none), writes its own, and puts theirs back at the end; a dead run's text is taken out first and never kept as theirs |
 
