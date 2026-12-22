@@ -63,7 +63,7 @@ func TestEveryChargeAndReadCutsTheWindowTheFleetIsIn(t *testing.T) {
 		}},
 		{"a collected run", func(ctx context.Context, e *Engine, c *Company) error {
 			id, _ := c.Org.AgentIDFor(lead)
-			_, _, err := e.sandboxAccountant().Charge(ctx, id.String(), "", 42, nil)
+			_, _, err := e.sandboxAccountant().Charge(ctx, id.String(), "", 42, nil, false)
 			return err
 		}},
 	} {

@@ -17,18 +17,8 @@ import (
 // held call's id.
 func parksOnAHeldCall(t *testing.T, rig *coordRig, turnID string) string {
 	t.Helper()
-	cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: "k1", Keys: map[string][]byte{"k1": make([]byte, 32)}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := rig.get(turnID)
-	held := HeldCall{ID: "0190f3a8-0000-7000-8000-000000000001", LaunchID: run.LaunchID, Server: "tracker",
-		Tool: "tr_close_issue", Raw: "close_issue", Digest: "sha256:d1", HeldAt: time.Now().UTC()}
-	if held.Arguments, err = NewCallSeal(cipher).SealArguments(turnID, held, map[string]any{"id": "7"}); err != nil {
-		t.Fatal(err)
-	}
-	const question = "May swe call tr_close_issue on the tracker MCP server?"
-	rig.ask(turnID, Ask{Question: question, Decision: HeldDecision(question, nil), To: AskToManager, Held: &held})
+	asks := asksForACall(t, rig.get(turnID))
+	rig.ask(turnID, asks)
 	rig.runner.Finish(Result{})
 	payload, ev := rig.completion(turnID)
 	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
@@ -37,7 +27,24 @@ func parksOnAHeldCall(t *testing.T, rig *coordRig, turnID string) string {
 	if got := rig.get(turnID); got.Status != StatusAwaiting || got.HeldCall == nil {
 		t.Fatalf("the run is %q holding %+v, want it parked on its held call", got.Status, got.HeldCall)
 	}
-	return held.ID
+	return asks.Held.ID
+}
+
+// asksForACall is the question the job run holds asks about a call it may not
+// make without approval, sealed for that job.
+func asksForACall(t *testing.T, run PendingRun) Ask {
+	t.Helper()
+	cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: "k1", Keys: map[string][]byte{"k1": make([]byte, 32)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := HeldCall{ID: "0190f3a8-0000-7000-8000-000000000001", LaunchID: run.LaunchID, Server: "tracker",
+		Tool: "tr_close_issue", Raw: "close_issue", Digest: "sha256:d1", HeldAt: time.Now().UTC()}
+	if held.Arguments, err = NewCallSeal(cipher).SealArguments(run.TurnID, held, map[string]any{"id": "7"}); err != nil {
+		t.Fatal(err)
+	}
+	const question = "May swe call tr_close_issue on the tracker MCP server?"
+	return Ask{Question: question, Decision: HeldDecision(question, nil), To: AskToManager, Held: &held}
 }
 
 // A CHAT REPLY NEVER ANSWERS A HELD CALL, AND AN ANSWER BY TURN ONLY BY ITS ID

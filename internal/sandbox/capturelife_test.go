@@ -159,7 +159,7 @@ func TestAnUnansweredRecordIsAskedWhateverItsKeysAgeReadsHere(t *testing.T) {
 				asked := len(writes.captured())
 				ctx := t.Context()
 				if _, err := rig.coordinator.OweEnd(ctx, "t1", executorkeep.Ending{
-					Outcome: executorkeep.OutcomeCompleted}); err != nil {
+					Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil {
 					t.Fatalf("OweEnd: %v", err)
 				}
 				if _, err := rig.coordinator.publishEnd(ctx, rig.get("t1")); err != nil {

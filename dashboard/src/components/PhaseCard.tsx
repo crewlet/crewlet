@@ -95,9 +95,11 @@ import {
 import { droppedWords } from "~/lib/dropped.ts";
 import { notContinuedSentence } from "~/lib/sessionLoss.ts";
 import { NotContinuedCallout } from "./NotContinued.tsx";
+import { IssueDraft } from "./IssueDraft.tsx";
+import { keptIssue } from "~/lib/issueDraft.ts";
+import { StepMarkRow } from "./StepMarkRow.tsx";
 import { argumentsInPlace, SEALED_RESULT } from "~/lib/withheld.ts";
 import {
-  causeLabel,
   decisionLabel,
   decisionTone,
   deliveredLine,
@@ -105,12 +107,10 @@ import {
   phaseDuration,
   roundTokens,
   runGroups,
-  stepCounts,
   transcriptLength,
   type Invocation,
   type PhaseRecord,
   type Round,
-  type StepMark,
   rounds,
 } from "~/lib/phases.ts";
 import { indentJSON } from "~/lib/jsontext.ts";
@@ -758,14 +758,19 @@ function LaunchBody({ record }: { record: PhaseRecord }) {
   );
 }
 
+/** More marks than a review makes, so no two reviews' share a place on their page. */
+const MARKS = 100;
+
 /**
  * The steps a review said should not have gone wrong, each with whose fault it
  * looked like and why, in the order the review was shown them.
  *
  * SAID TO BE THE REVIEWER'S OPINION, because it is one: a model read what a tool
- * printed, and nothing was changed or filed on it.
+ * printed, and nothing was changed or filed on it. One that suspects Crewlet
+ * holds the draft of an issue where the page offers them, folded until it is
+ * opened or this tab keeps what somebody wrote in it, and only a person files it.
  */
-function StepMarks({ marks }: { marks: readonly StepMark[] }) {
+function StepMarks({ record, drafts }: { record: PhaseRecord; drafts: boolean }) {
   return (
     <section className="col gap-1">
       <div className="t-label">
@@ -773,20 +778,25 @@ function StepMarks({ marks }: { marks: readonly StepMark[] }) {
         <span className="muted"> · the reviewer’s opinion of what went wrong</span>
       </div>
       <ul className="run-ledger">
-        {marks.map((m, i) => (
-          <li key={i} className="run step-mark">
-            <div className="run-head">
-              <Tag variant="neutral">{causeLabel(m.cause)}</Tag>
-              <span className="mono t-caption">{m.call ? `${m.tool}: ${m.call}` : m.tool}</span>
-            </div>
-            {m.why && <div className="t-caption">{m.why}</div>}
-            <div className="t-caption muted">
-              {stepCounts(m)}
-              {m.first && <div className="mono">{m.first}</div>}
-              {m.last && <div className="mono">{m.last}</div>}
-            </div>
-          </li>
-        ))}
+        {record.stepMarks.map((m, i) => {
+          const about = `${record.key}/${i}`;
+          return (
+            <StepMarkRow key={i} mark={m}>
+              {drafts && m.cause === "crewlet" && (
+                <Disclosure
+                  title="Draft an issue for Crewlet"
+                  size="compact"
+                  headingLevel="none"
+                  flush
+                  lazy
+                  defaultOpen={keptIssue(about) !== null}
+                >
+                  <IssueDraft about={about} place={record.iteration * MARKS + i} mark={m} />
+                </Disclosure>
+              )}
+            </StepMarkRow>
+          );
+        })}
       </ul>
     </section>
   );
@@ -886,11 +896,15 @@ export function PhaseCard({
   record,
   defaultOpen,
   showRole,
+  issueDrafts,
   launches,
 }: {
   record: PhaseRecord;
   defaultOpen?: boolean;
   showRole?: boolean;
+  /** Offer the draft of an issue for each step marked as Crewlet's bug: a page
+      within `IssueDrafts`, which the turn's own is. */
+  issueDrafts?: boolean;
   /** The launches of this executor's round, oldest first — what each
       spent, reported and did in its box. Rendered INSIDE this card: they
       are this round's work, and drawn as siblings they left the reader
@@ -1144,7 +1158,7 @@ export function PhaseCard({
         <div className="phase-body">
           {record.failed && record.error && <Callout variant="danger">{record.error}</Callout>}
           {record.notes && <Callout variant="neutral">{record.notes}</Callout>}
-          {record.stepMarks.length > 0 && <StepMarks marks={record.stepMarks} />}
+          {record.stepMarks.length > 0 && <StepMarks record={record} drafts={!!issueDrafts} />}
 
           {/* A WITHHELD BODY IS SAID, never drawn as a phase that was told
               nothing and answered nothing: the engine sent this reader the

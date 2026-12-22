@@ -112,6 +112,8 @@ type Evidence struct {
 	// Failures is the turn each piece of work in the window ended on, where it
 	// failed for a kind [RaisesFailure] names.
 	Failures []FailedTurn
+	// Marks is every problem a turn's review marked in the window, newest first.
+	Marks []MarkedStep
 	// StaffingWeek and StaffingFortnight are the staffing classes' exact
 	// reads over their windows of whole company days; nil where unread.
 	StaffingWeek, StaffingFortnight *Staffing
@@ -124,7 +126,7 @@ type Evidence struct {
 	// classes raise nothing and the answer names it.
 	WorkUnread, LedgerUnread, AlarmsUnread, PausesUnread, RunsUnread, FiresUnread      bool
 	StopsUnread, MergesUnread, EpisodesUnread, FlowUnread, SkipsUnread, StaffingUnread bool
-	UnlinkedUnread, FailuresUnread                                                     bool
+	UnlinkedUnread, FailuresUnread, MarksUnread                                        bool
 }
 
 // source is the record a detector reads.
@@ -161,6 +163,8 @@ const (
 	sourceUnlinked
 	// sourceFailures is the turns the week's work ended on, [Evidence.Failures].
 	sourceFailures
+	// sourceMarks is the reviews' phase records, [Evidence.Marks].
+	sourceMarks
 )
 
 // unread reports whether ev could not read src.
@@ -196,6 +200,8 @@ func (ev Evidence) unread(src source) bool {
 		return ev.UnlinkedUnread
 	case sourceFailures:
 		return ev.FailuresUnread
+	case sourceMarks:
+		return ev.MarksUnread
 	}
 	panic(fmt.Sprintf("advisor: a detector reads source %d, which is none", src))
 }
@@ -417,6 +423,9 @@ func ReadWithEvidence(in Inputs, ev Evidence) Answer {
 	}
 	if ev.FailuresUnread {
 		answer.Unread = append(answer.Unread, UnreadFailures)
+	}
+	if ev.MarksUnread {
+		answer.Unread = append(answer.Unread, UnreadMarks)
 	}
 	return answer
 }

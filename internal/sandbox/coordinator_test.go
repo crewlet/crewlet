@@ -238,8 +238,8 @@ func (a *audienceSpy) questions() []string {
 // would certify a coordinator that offers an over-cap run again on every retry.
 //
 // AND IT KEEPS A PARTIAL as the counter does: a charge reaching the company and
-// failing on the seat leaves the company's share counted, and a charge handed
-// companyCharged records the seat's share alone. One figure could not tell a
+// failing on the seat leaves the company's share counted, and a charge of the
+// seat alone records the seat's share alone. One figure could not tell a
 // retry that finished the seat from one that counted the company twice.
 type ledgerSpy struct {
 	mu      sync.Mutex
@@ -269,20 +269,21 @@ func spyWindows(day string) []BudgetWindow {
 }
 
 func (l *ledgerSpy) Charge(_ context.Context, agentID, _ string, tokens int,
-	companyIn []BudgetWindow) ([]BudgetWindow, bool, error) {
+	named []BudgetWindow, seatOnly bool) ([]BudgetWindow, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.calls++
-	companyCharged := len(companyIn) > 0
-	l.handed = append(l.handed, companyCharged)
-	l.ins = append(l.ins, companyIn)
+	l.handed = append(l.handed, seatOnly)
+	l.ins = append(l.ins, named)
 	if l.err != nil {
 		return nil, false, l.err
 	}
-	in := companyIn
-	if !companyCharged {
-		l.charged += tokens
+	in := named
+	if len(in) == 0 {
 		in = spyWindows(l.dayLocked())
+	}
+	if !seatOnly {
+		l.charged += tokens
 	}
 	if l.partial {
 		l.partial = false
@@ -330,8 +331,8 @@ func (l *ledgerSpy) seatTotal() int {
 	return l.seat
 }
 
-// companyChargedHanded is the companyCharged each charge was handed, in order.
-func (l *ledgerSpy) companyChargedHanded() []bool {
+// seatOnlyHanded is whether each charge was handed the seat alone, in order.
+func (l *ledgerSpy) seatOnlyHanded() []bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return append([]bool(nil), l.handed...)
@@ -359,9 +360,12 @@ func (s *resumeSpy) failWith(err error) {
 type coordRig struct {
 	*waiterRig
 	coordinator *Coordinator
-	resumer     *resumeSpy
-	accountant  *ledgerSpy
-	audience    *audienceSpy
+	// opts is what the coordinator was built with, for a peer on the same
+	// store ([coordRig.peer]).
+	opts       CoordinatorOptions
+	resumer    *resumeSpy
+	accountant *ledgerSpy
+	audience   *audienceSpy
 	// pushes is what the coordinator reads a collected run's pushes from.
 	pushes *pushSpy
 
@@ -467,8 +471,21 @@ func newCoordRigWith(t *testing.T, with func(*CoordinatorOptions)) *coordRig {
 	// would otherwise wait the real two and a quarter minutes for it. A case
 	// about the wait sets its own.
 	coordinator.endWait, coordinator.endPoll = time.Second, 10*time.Millisecond
-	rig.coordinator = coordinator
+	rig.coordinator, rig.opts = coordinator, opts
 	return rig
+}
+
+// peer is another node's coordinator on the rig's store, queue, boxes and
+// counters, as a second node of the fleet is.
+func (r *coordRig) peer(t *testing.T) *Coordinator {
+	t.Helper()
+	peer, err := NewCoordinator(r.opts)
+	if err != nil {
+		t.Fatalf("NewCoordinator: %v", err)
+	}
+	t.Cleanup(peer.Stop)
+	peer.endWait, peer.endPoll = r.coordinator.endWait, r.coordinator.endPoll
+	return peer
 }
 
 // recoverSeat takes the seat for this rig's coordinator under owner and epoch,
@@ -3099,7 +3116,7 @@ func TestAChargeThatReachedOnlyTheCompanyIsFinishedOnTheRetry(t *testing.T) {
 		t.Fatal("a failed resume was acked")
 	}
 	run, found, err := rig.pending.Get(t.Context(), "t1")
-	if err != nil || !found || run.Charged || !run.CompanyCharged {
+	if err != nil || !found || run.Charge.Seat != 0 || run.Charge.Company != 1000 {
 		t.Fatalf("the released row = (%+v, %v, %v), want the company's share recorded and "+
 			"the run not wholly charged", run, found, err)
 	}
@@ -3113,8 +3130,8 @@ func TestAChargeThatReachedOnlyTheCompanyIsFinishedOnTheRetry(t *testing.T) {
 	if got := rig.accountant.seatTotal(); got != 1000 {
 		t.Errorf("the seat was charged %d for one run of 1000: the retry did not finish its share", got)
 	}
-	if got := rig.accountant.companyChargedHanded(); !slices.Equal(got, []bool{false, true}) {
-		t.Errorf("the charges were handed companyCharged %v, want the retry told the company "+
+	if got := rig.accountant.seatOnlyHanded(); !slices.Equal(got, []bool{false, true}) {
+		t.Errorf("the charges were handed seat-only %v, want the retry told the company "+
 			"already holds the run", got)
 	}
 }
@@ -3134,16 +3151,15 @@ func TestANewLaunchClearsThePreviousJobsCompanyCharge(t *testing.T) {
 	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
 		t.Fatal("a failed resume was acked")
 	}
-	if !rig.get("t1").CompanyCharged {
+	if rig.get("t1").Charge.Company == 0 {
 		t.Fatal("setup: the partial charge was not recorded on the row")
 	}
 
 	if _, err := rig.pending.BeginLaunch(t.Context(), rig.get("t1"), Fence{}); err != nil {
 		t.Fatalf("BeginLaunch: %v", err)
 	}
-	if run := rig.get("t1"); run.CompanyCharged || run.Charged {
-		t.Fatalf("the relaunched row carries the previous job's charge: charged=%v "+
-			"company_charged=%v", run.Charged, run.CompanyCharged)
+	if run := rig.get("t1"); run.Charge.Seat != 0 || run.Charge.Company != 0 || len(run.Charge.In) != 0 {
+		t.Fatalf("the relaunched row carries the previous job's charge: %+v", run.Charge)
 	}
 }
 

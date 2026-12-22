@@ -142,10 +142,11 @@ func TestTheRoutersOutcomesAndRulesAreClosed(t *testing.T) {
 
 // A WAKE IS CLAIMED BY EXACTLY THE KEYS ITS DELIVERY IS DROPPED BY. Its own, and
 // a chat message's in a thread: a claim missing one leaves the delivery to run
-// again after the run read it.
+// again after the run read it. The drop's read asks one more, whether an ended
+// run gave the message back, which drops nothing.
 //
-// Mutation: drop the chat key from the router's wake, or derive it apart from
-// dropWorked's, and this goes red.
+// Mutation: drop the chat key from the router's wake, derive it apart from
+// dropWorked's, or drop a delivery by the give-back's mark, and this goes red.
 func TestAWakeIsClaimedByTheKeysItsDeliveryIsDroppedBy(t *testing.T) {
 	t.Parallel()
 	inThread := events.New(types.ExternalNotification{NotificationSource: "slack",
@@ -157,9 +158,21 @@ func TestAWakeIsClaimedByTheKeysItsDeliveryIsDroppedBy(t *testing.T) {
 		asked := &askedLedger{MemoryCompletions: ledgerstore.NewMemoryCompletions()}
 		d := &Dispatcher{Completions: asked, Ledgered: inbox.Ledgered}
 		d.dropWorked(t.Context(), "swe", []*events.Event{ev})
-		got := deliveryKeys(ev)
-		if !slices.Equal(got, asked.first()) {
-			t.Errorf("%s: the router claims %v, the drop reads %v", name, got, asked.first())
+		var drops []string
+		for _, key := range asked.first() {
+			one := ledgerstore.NewMemoryCompletions()
+			if err := one.Record(t.Context(), "swe", key, "run-0", time.Now().UTC()); err != nil {
+				t.Fatal(err)
+			}
+			d := &Dispatcher{Completions: one, Ledgered: inbox.Ledgered}
+			if kept, _ := d.dropWorked(t.Context(), "swe", []*events.Event{ev}); len(kept) == 0 {
+				drops = append(drops, key)
+			} else if key != givenBackKey(ev.ID.String(), "") {
+				t.Errorf("%s: the drop reads %s, which drops nothing and is not the give-back's mark", name, key)
+			}
+		}
+		if got := deliveryKeys(ev); !slices.Equal(got, drops) {
+			t.Errorf("%s: the router claims %v, the delivery is dropped by %v", name, got, drops)
 		}
 	}
 	if len(deliveryKeys(inThread)) != 2 {
@@ -211,13 +224,16 @@ func newRouterRig(t *testing.T) *routerRig {
 	return newRouterRigFor(t, "lead", "chat:C1")
 }
 
+// routerClock is the incarnation the rig's clock is named by.
+const routerClock = "node-a:boot-1"
+
 // newRouterRigFor is [newRouterRig] whose run requester asked for in
 // conversation.
 func newRouterRigFor(t *testing.T, requester, conversation string) *routerRig {
 	t.Helper()
 	ctx := t.Context()
 	fleet := coordmem.NewFleet()
-	store := sandbox.NewCoordStore(fleet, unmeasuredFleet)
+	store := sandbox.NewCoordStore(fleet, unmeasuredFleet).OnIncarnation(routerClock)
 	runs, _ := steersOver(t, steerRing, store)
 	ledger := ledgerstore.NewMemoryCompletions()
 	handed := make(chan tookWakes, 8)

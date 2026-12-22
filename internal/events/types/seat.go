@@ -448,20 +448,30 @@ const (
 	// back to its writer (`hand_back_message`): its delivery runs as a turn of its
 	// own, and the run owes it nothing. Recorded beside the wake's delivered
 	// record, under an id of its own.
+	//
+	// OR THE RUN ENDED WITHOUT ANSWERING IT, which gives it back the same way
+	// (internal/engine's giveBack).
 	JoinHandedBack JoinOutcome = "handed_back"
+
+	// JoinStopped — a step of the run read the wake, and its writer stopped the
+	// run before it answered: the message ends with the stop and starts no turn.
+	// Recorded as [JoinHandedBack] is.
+	JoinStopped JoinOutcome = "stopped"
 )
 
 // JoinOutcomes is every outcome this build records.
-var JoinOutcomes = []JoinOutcome{JoinDelivered, JoinUnconfirmed, JoinUnread, JoinHandedBack}
+var JoinOutcomes = []JoinOutcome{JoinDelivered, JoinUnconfirmed, JoinUnread, JoinHandedBack, JoinStopped}
 
 // Valid reports whether an outcome off the wire is one this build knows.
 func (o JoinOutcome) Valid() bool { return slices.Contains(JoinOutcomes, o) }
 
 // AgentTurnJoined records what became of one wake handed to a running turn's
-// run ([JoinOutcome]), once a wake and under one id: by the node whose read
-// confirmed it, and by the node that ended its job (a relaunch, or the turn's
-// ending). ONE CONSTRUCTOR, internal/agent/steer's Joined. It carries none of
-// the message's words, which the conversation it was written in keeps.
+// run ([JoinOutcome]), once under one id: by the node whose read confirmed it,
+// or by the node that ended its job (a relaunch, or the turn's ending). A wake
+// read and then handed back or stopped has a second record, under an id of its
+// own, so count wakes by WakeID. ONE CONSTRUCTOR, internal/agent/steer's Joined.
+// It carries none of the message's words, which the conversation it was written
+// in keeps.
 type AgentTurnJoined struct {
 	Agent       string `json:"agent_id"`
 	AgentHandle string `json:"agent_handle"`
@@ -515,6 +525,8 @@ func (e AgentTurnJoined) SummaryFor(actor string) string {
 		return lead(actor, "ended its job before reading a message from "+e.WrittenBy)
 	case JoinHandedBack:
 		return lead(actor, "handed a message from "+e.WrittenBy+" back to its own turn")
+	case JoinStopped:
+		return lead(actor, "was stopped by "+e.WrittenBy+" before answering their message")
 	default:
 		return lead(actor, "was handed a message from "+e.WrittenBy)
 	}

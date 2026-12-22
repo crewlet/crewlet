@@ -389,6 +389,39 @@ func TestAHandedBackMessagesReceiptSaysItWaitsForItsOwnTurn(t *testing.T) {
 	}
 }
 
+// A MESSAGE ITS SENDER STOPPED IS WAITED ON NO LONGER. The running turn that
+// joined it was stopped by its own sender, so the stop replaces the join, or the
+// hand-back of a run that read it before; no later take replaces the stop, and
+// the message reads as owed no answer.
+//
+// Mutations: count only an absorbed take settled in deliveryOf, and it waits for
+// ever; replace a join alone, and it still promises a turn of its own.
+func TestAMessageItsSenderStoppedIsWaitedOnNoLonger(t *testing.T) {
+	t.Parallel()
+	r := newWriteRound(t, agents().withPeople("jane").withRank("dev"))
+	room := r.room(person("jane"), "engineering", "dev").Channel.ID
+	asked, err := r.store.Post(t.Context(), keyed(person("jane"), requested("k-ask")), room,
+		chatlet.NewMessage{Body: "@dev and can you also bump the version?", Mentions: []string{"dev"}})
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	r.drain()
+	engine := chatlet.Actor{Handle: "sessions", Kind: chatlet.AuthorSystem, TurnID: "turn-1"}
+	for _, as := range []chatlet.Taken{chatlet.TakenJoined, chatlet.TakenHandedBack, chatlet.TakenStopped,
+		chatlet.TakenHandedBack} {
+		if _, err := r.store.TakeReceipt(t.Context(), engine, room, asked.Message.ID, "dev", as); err != nil {
+			t.Fatalf("take dev's receipt as %s: %v", as, err)
+		}
+		r.drain()
+	}
+	r.peerRecord(peerTake(t, room, asked.Message.ID, chatlet.TakenHandedBack))
+	view := readOne(t, r, room, asked.Message.ID)
+	if view.Delivery != chatlet.DeliveryAnswered || len(view.Taken) != 1 || view.Taken[0].As != chatlet.TakenStopped {
+		t.Errorf("after its sender stopped the turn the message reads %q taken %+v, want settled and stopped",
+			view.Delivery, view.Taken)
+	}
+}
+
 // A TAKE NEVER LANDS OVER AN ANSWER. A seat answered a message its running turn
 // never took; a peer's join or hand-back of it, decided on rows from before the
 // answer, leaves the receipt answered and untaken.
@@ -409,7 +442,7 @@ func TestATakeNeverLandsOverAnAnswer(t *testing.T) {
 		t.Fatalf("reply: %v", err)
 	}
 	r.drain()
-	for _, as := range []chatlet.Taken{chatlet.TakenJoined, chatlet.TakenHandedBack} {
+	for _, as := range []chatlet.Taken{chatlet.TakenJoined, chatlet.TakenHandedBack, chatlet.TakenStopped} {
 		r.peerRecord(peerTake(t, room, asked.Message.ID, as))
 		if got := r.count(`SELECT COUNT(*) FROM chat_receipts WHERE message_id = ? AND handle = ? AND taken != ''`,
 			asked.Message.ID, "dev"); got != 0 {

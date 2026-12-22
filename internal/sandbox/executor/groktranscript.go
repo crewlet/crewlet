@@ -82,8 +82,9 @@ func grokRecordMember(name string) (string, bool) {
 // grokReading is a person's transcript of one conversation on the bounded
 // line walk ([lineWalk.setupBounded]), in recorded order: a user's message is
 // the brief, an assistant's its words and a call per tool call, a tool's its
-// result, failed where the record says so. A line holding more than one
-// message is read as its user's, else its assistant's.
+// result, failed where the record marks it so or its words, within the value
+// bound, are Grok Build's own of a call it failed ([grokFailedCall]). A line
+// holding more than one message is read as its user's, else its assistant's.
 type grokReading struct {
 	lineWalk
 	mistyped bool
@@ -354,7 +355,8 @@ func (r *grokReading) commit() error {
 			p = textAs(b, &r.result, s, EntryToolResult)
 		}
 		if p.entry.Kind == EntryToolResult {
-			p.entry.Failed = r.failed
+			said, _ := r.result.text()
+			p.entry.Failed = r.failed || strings.HasPrefix(said, grokFailedCall)
 		}
 		s.addEvent(b, p, time.Time{}, claudeEvent{kind: eventResult, id: r.callID})
 	}

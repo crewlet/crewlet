@@ -160,8 +160,9 @@ func (e *Engine) checkHomeRoot() string {
 
 // RunningRunsOn counts the executor runs out in a box on any of keys now,
 // across the fleet: they keep their launch credential until their segment ends,
-// which a credential write tells the person. Counted from the runs' shared rows
-// by launch entry ([sandbox.LaunchRecord.ProviderKey]).
+// which a credential write tells the person. So does a run whose turn is over or
+// resumed while its harness runs its own passes. Counted from the runs' shared
+// rows by launch entry ([sandbox.LaunchRecord.ProviderKey]).
 func (e *Engine) RunningRunsOn(ctx context.Context, keys []string) (int, error) {
 	rt := e.sandbox.Load()
 	if rt == nil || rt.pending == nil || len(keys) == 0 {
@@ -173,7 +174,9 @@ func (e *Engine) RunningRunsOn(ctx context.Context, keys []string) (int, error) 
 	}
 	n := 0
 	for _, run := range runs {
-		if slices.Contains(sandbox.Stoppable, run.Status) && slices.Contains(keys, run.Launch.ProviderKey) {
+		passes := run.JobPasses()
+		out := slices.Contains(sandbox.Stoppable, run.Status) || passes != nil && !passes.Collected
+		if out && slices.Contains(keys, run.Launch.ProviderKey) {
 			n++
 		}
 	}

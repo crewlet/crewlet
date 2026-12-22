@@ -1545,19 +1545,21 @@ const (
 	DeliveryPartlyAnswered Delivery = "partly_answered"
 
 	// DeliveryAnswered is a post every agent it reached has answered, or
-	// read in its running turn finding nothing asked ([TakenAbsorbed]).
+	// read in its running turn finding nothing asked ([TakenAbsorbed]), or was
+	// stopped by its sender before it did ([TakenStopped]).
 	DeliveryAnswered Delivery = "answered"
 )
 
 // deliveryOf is the state of a message with these answers and takes: a
 // person's post by its reach, and nothing for any other message. A seat whose
-// running turn absorbed it owes it nothing, so counts as answered; one that
-// joined it, or handed it back to a turn of its own, still owes the answer.
+// running turn absorbed it, or was stopped by its sender, owes it nothing, so
+// counts as answered; one that joined it, or handed it back to a turn of its
+// own, still owes the answer.
 func deliveryOf(m Message, answered []Answer, taken []Take) Delivery {
 	r := m.Reach
 	settled := len(answered)
 	for _, t := range taken {
-		if t.As == TakenAbsorbed {
+		if t.As == TakenAbsorbed || t.As == TakenStopped {
 			settled++
 		}
 	}

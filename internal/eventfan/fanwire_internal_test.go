@@ -221,6 +221,39 @@ func TestTheMeetFilterCrossesTheWire(t *testing.T) {
 	}
 }
 
+// THE MARKED FILTER CROSSES THE WIRE, on the listing and its axis: a peer that
+// read either without `marked` would answer every phase record of the week, more
+// than the Advisor's read of it pages through.
+//
+// Mutation: drop Marked from listParamsOf or query, and both cases fail.
+func TestTheMarkedFilterCrossesTheWire(t *testing.T) {
+	t.Parallel()
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	list := store.ListQuery{FloorAt: at, Marked: true, Limit: 10, At: at}
+	raw, err := json.Marshal(listParamsOf(list))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listBack listParams
+	if err := json.Unmarshal(raw, &listBack); err != nil {
+		t.Fatal(err)
+	}
+	if !listBack.query().Marked {
+		t.Error("a marked listing came back off the wire asking for every record")
+	}
+	raw, err = json.Marshal(seriesParamsOf(store.HistogramQuery{ListQuery: list, Bucket: store.BucketHour}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seriesBack seriesParams
+	if err := json.Unmarshal(raw, &seriesBack); err != nil {
+		t.Fatal(err)
+	}
+	if !seriesBack.query().Marked {
+		t.Error("a marked axis came back off the wire counting every record")
+	}
+}
+
 // A SERVER'S CALLS AND THE TURNS THAT MADE THEM ARE ASKED FOR WHOLE: a peer
 // that read a page of turns without `server` or `tool` would answer every turn
 // in the window, merged in as though each had called the tool, and one that
