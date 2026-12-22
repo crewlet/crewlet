@@ -181,7 +181,8 @@ const (
 	// harnesses' own homes: their sign-ins and conversations.
 	HoldsBoxes     Holding = "boxes"
 	HoldsHarnesses Holding = "harnesses"
-	// HoldsBackups is where an operator's backup is written.
+	// HoldsBackups is where its backups are written: its own schedule's, and those
+	// the operate listener is asked for.
 	HoldsBackups Holding = "backups"
 	// HoldsTemp is the system's temporary directory, where answers and uploads
 	// are spooled.

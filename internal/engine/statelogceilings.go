@@ -15,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/jsprovision"
-	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -162,7 +161,7 @@ func ceilingsFor(ctx context.Context, host domainHost, boot *config.Bootstrap) (
 		return nil, errors.New("engine: a state log's ceilings are sized from Tier A, and this node was given none")
 	}
 	volume := streamVolume(boot)
-	free, err := machine.FreeBytes(volume)
+	free, err := freeBesideBackups(ctx, boot, volume)
 	if err != nil {
 		// LOGGED AND CARRIED with a zero, which every derivation clamps
 		// up to its floor: a node that cannot measure its disk still has
@@ -633,7 +632,7 @@ func limitSource(source jetstream.BudgetSource, volume string) string {
 		return fmt.Sprintf("that limit is stream.store_max_bytes where you set "+
 			"one, and otherwise three quarters of the free space on the volume "+
 			"holding stream.store_dir (%s), counting what the broker's streams "+
-			"already hold there", volume)
+			"and this node's own backups already hold there", volume)
 	case jetstream.BudgetServerMemory:
 		return "that limit is three quarters of this host's memory, because " +
 			"stream.store_dir is unset and the embedded broker keeps its streams " +

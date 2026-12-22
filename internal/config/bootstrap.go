@@ -60,6 +60,9 @@ type Bootstrap struct {
 	// `stream.tracker_retention`, beside the log they bound.
 	Retention Retention `yaml:"retention,omitempty" json:"retention,omitzero"`
 
+	// Backup is this node's own backup schedule (backup.go).
+	Backup Backup `yaml:"backup,omitempty" json:"backup,omitzero"`
+
 	// Artifacts is the plan quotas this node enforces on artifacts and their
 	// datastores. See [Artifacts].
 	Artifacts Artifacts `yaml:"artifacts,omitempty" json:"artifacts,omitzero"`
@@ -77,10 +80,11 @@ type Bootstrap struct {
 
 // Retention is what the operator owns about this deployment's history.
 type Retention struct {
-	// BackupOwner is who owns the backup, free text a human reads when an alarm
-	// names it. UNSET IS WARNED ABOUT rather than refused: a company that never
-	// backs up never trims.
-	BackupOwner string `yaml:"backup_owner,omitempty" json:"backup_owner,omitempty" desc:"Who owns this deployment's backups — a person, a team, a scheduler. Warned about when unset."`
+	// BackupOwner is who answers for this deployment's backups, free text a
+	// person reads when an alarm names it. UNSET IS WARNED ABOUT only where a
+	// person owes one ([Bootstrap.Warnings]): the engine's own schedule
+	// ([Backup]) needs nobody.
+	BackupOwner string `yaml:"backup_owner,omitempty" json:"backup_owner,omitempty" desc:"Who answers for this deployment's backups: a person, a team, a scheduler. Warned about when unset where a person owes one: the node's own schedule (backup) is off, or backup_floor is operator."`
 }
 
 // IsZero lets an unset retention block drop out of a JSON round trip.
@@ -305,7 +309,7 @@ func (b *Bootstrap) Validate() error {
 	p.wrap(b.normalize())
 	p.wrap(b.Node.validate(field("node")))
 	p.wrap(b.Store.validate(field("store")))
-	p.wrap(b.Gitlet.validate(field("gitlet"), b.Store))
+	p.wrap(b.Gitlet.validate(field("gitlet"), b.Store, b.Backup))
 	p.wrap(b.Stream.validate(field("stream")))
 	p.wrap(b.Coordination.validate(field("coordination")))
 	p.wrap(b.API.validate(field("api"), b.ServesAPI(), b.Profile("").RunsIngress()))
@@ -313,6 +317,7 @@ func (b *Bootstrap) Validate() error {
 	p.wrap(b.API.Auth.OIDC.validateKeyring(field("secrets"), b.Secrets))
 	p.wrap(b.Logging.validate(field("logging")))
 	p.wrap(b.Artifacts.validate(field("artifacts")))
+	p.wrap(b.Backup.validate(field("backup"), b.Store, b.Stream.TrackerRetention, b.Operate))
 	p.wrap(b.Dictation.validate(field("dictation")))
 	p.wrap(b.Operate.validate(field("operate")))
 	p.wrap(b.Operate.validateAgainst(field("operate"), b.API.Auth.Tokens, b.API.Auth.Founder))
@@ -459,9 +464,27 @@ func (b *Bootstrap) ValidateRoles() error {
 					"of the replicated estate, and a node without %q holds none",
 				placement.RoleData)
 		}
+		if b.Backup.On() && !b.Backup.IsZero() {
+			p.add(field("backup"), ErrConflict,
+				"a node without %q holds nothing to back up. Remove the block: each "+
+					"node with %q backs itself up", placement.RoleData, placement.RoleData)
+		}
 	}
 	b.checkRolesAndBroker(&p, roles)
 	return p.err()
+}
+
+// BacksUp reports whether this node runs its own backup schedule: on, and with
+// something durable to copy, which a node without `data` or on a store kept in
+// memory has not.
+func (b *Bootstrap) BacksUp() bool {
+	return b.Backup.On() && b.Profile("").HoldsData() && !memoryStore(b.Store.Path)
+}
+
+// memoryStore reports whether a store path names a database kept in memory,
+// which has no directory to keep anything beside.
+func memoryStore(path string) bool {
+	return strings.HasPrefix(strings.TrimSpace(path), ":memory:")
 }
 
 // checkRolesAndBroker refuses the three pairings of roles and broker the estate
@@ -1247,8 +1270,9 @@ type Stream struct {
 	// unless this limit backs it, and engines sizing from FREE SPACE each believed
 	// they had the same space though the disk bounds their SUM (`insufficient
 	// storage resources available`). UNSET, the broker takes three quarters of
-	// `store_dir`'s free space plus what it occupies, READ BACK once at boot.
-	StoreMaxBytes int64 `yaml:"store_max_bytes,omitempty" json:"store_max_bytes,omitempty" js:"min=6442450944;max=70368744177664" desc:"How much of store_dir's volume the EMBEDDED broker may hold; unset lets it take three quarters of that volume's free space at boot. Divide it when several engines share one filesystem."`
+	// `store_dir`'s free space plus what it and this node's own scheduled backups
+	// occupy, READ BACK once at boot.
+	StoreMaxBytes int64 `yaml:"store_max_bytes,omitempty" json:"store_max_bytes,omitempty" js:"min=6442450944;max=70368744177664" desc:"How much of store_dir's volume the EMBEDDED broker may hold; unset lets it take three quarters of that volume's free space at boot, this node's own scheduled backups counted as free. Divide it when several engines share one filesystem."`
 
 	// Cluster makes the embedded server a MEMBER of a cluster with its peers.
 	Cluster StreamCluster `yaml:"cluster,omitempty" json:"cluster,omitzero"`
