@@ -1295,8 +1295,8 @@ func (s *stateLog) readerFor(domain statelog.Domain, spec statelog.StreamSpec,
 // is a lost update. Read on the write's path after the write's read of its
 // subject (statelog's floor theorem), so never from memory
 // ([coord.FloorRegister.Floor]).
-func (s *stateLog) trimFloor(ctx context.Context, domain string, generation uint32) (uint64, error) {
-	return readFloorsOf(ctx, s.fleet, []string{domain}).floor(domain, generation)
+func (s *stateLog) trimFloor(ctx context.Context, domain statelog.Domain, generation uint32) (uint64, error) {
+	return readFloorsOf(ctx, s.fleet, []string{domain.Name()}).floor(domain, generation)
 }
 
 // publishedFloors is one read of the fleet's published trim floors for every
@@ -1392,19 +1392,12 @@ func (p publishedFloors) row(domain string) (coord.TrimFloor, bool, error) {
 
 // floor is domain's floor at generation out of this read ([floorFor]); an
 // unreadable key is the error, refusing that domain alone.
-func (p publishedFloors) floor(domain string, generation uint32) (uint64, error) {
-	row, found, err := p.row(domain)
-	if err != nil {
-		return 0, err
-	}
-	return floorFor(row, found, domain, generation)
-}
-
-// joining is [publishedFloors.floor] for a join. On a log that claims no identity
-// the nodes stand at different generations of one stream, whose sequences are one
-// space, so a floor published above generation counts as it stands rather than
-// refusing the join.
-func (p publishedFloors) joining(domain statelog.Domain, generation uint32) (uint64, error) {
+//
+// ON A LOG THAT CLAIMS NO IDENTITY the nodes stand at different generations of
+// one stream, whose sequences are one space, so a floor published above generation
+// counts as it stands. FOR EVERY READER: refused by any one of them, a node that
+// had nothing to re-anchor could serve, write and donate nothing for good.
+func (p publishedFloors) floor(domain statelog.Domain, generation uint32) (uint64, error) {
 	row, found, err := p.row(domain.Name())
 	if err != nil {
 		return 0, err
@@ -1440,7 +1433,7 @@ func (p publishedFloors) only(domain string) publishedFloors {
 // the generation of the cursor the fence compares ([statelog.Snap.Checkpoint]),
 // not the applier's live one, which an adoption can move into another sequence
 // space between snapshot and check; [floorFor] then refuses.
-func (s *stateLog) floorOf(domain string) func(context.Context, uint32) (uint64, error) {
+func (s *stateLog) floorOf(domain statelog.Domain) func(context.Context, uint32) (uint64, error) {
 	return func(ctx context.Context, generation uint32) (uint64, error) {
 		return s.trimFloor(ctx, domain, generation)
 	}
@@ -1548,7 +1541,7 @@ func (s *stateLog) readmissionBound(ctx context.Context, running *runningLog,
 	floors publishedFloors) (statelog.ReadmissionBound, error) {
 
 	generation := running.runner.Committed().Generation
-	floor, err := floors.floor(running.domain.Name(), generation)
+	floor, err := floors.floor(running.domain, generation)
 	if err != nil {
 		return statelog.ReadmissionBound{}, err
 	}
@@ -1734,7 +1727,7 @@ func readHealthsWith(ctx context.Context, runs []*runningLog,
 		if out[i].err != nil {
 			continue
 		}
-		out[i].health, out[i].err = floored(out[i].health, out[i].running.domain.Name(), read)
+		out[i].health, out[i].err = floored(out[i].health, out[i].running.domain, read)
 	}
 	return out
 }
@@ -1803,7 +1796,7 @@ func (s *stateLog) health(ctx context.Context, running *runningLog,
 	if err != nil {
 		return health, err
 	}
-	return floored(health, running.domain.Name(), floors)
+	return floored(health, running.domain, floors)
 }
 
 // observe is every term of one domain's health but its floor, read now: the
@@ -1908,7 +1901,7 @@ func (s *stateLog) observeWith(ctx context.Context, running *runningLog,
 // floored completes an [stateLog.observe]d health with domain's floor out of
 // floors: the published floor, and the four-valued state its checkpoint is in
 // against it and against the stream's first record.
-func floored(health statelog.Health, domain string, floors publishedFloors) (statelog.Health, error) {
+func floored(health statelog.Health, domain statelog.Domain, floors publishedFloors) (statelog.Health, error) {
 	at := health.Position
 	floor, err := floors.floor(domain, at.Generation)
 	if err != nil {
@@ -2658,7 +2651,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		if !found || reanchored {
 			generation = fleet[name]
 		}
-		floor, err := floors.joining(domain, generation)
+		floor, err := floors.floor(domain, generation)
 		if err != nil {
 			return joinNeed{}, err
 		}
@@ -2757,7 +2750,7 @@ func (s *stateLog) stillUsable(ctx context.Context, logs map[string]*jetstream.D
 			return errs[i]
 		}
 		first := stats[i].FirstSeq
-		floor, err := read.joining(domain, at.Generation)
+		floor, err := read.floor(domain, at.Generation)
 		if err != nil {
 			return err
 		}

@@ -3,6 +3,7 @@ package statelog_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -329,6 +330,42 @@ func TestASnapshotFromAnEarlierGenerationIsNotCounted(t *testing.T) {
 	if d := statelog.Trim(in.Terms()); d.Blocked() {
 		t.Fatalf("two current artefacts beside one stale one blocked the trim: "+
 			"%s: %s", d.BlockedBy, d.Detail)
+	}
+}
+
+// ON A LOG EACH NODE RE-ANCHORS FOR ITSELF, two generations number one stream, so
+// every term counts across them: judged by the generation, that log's trim stayed
+// blocked for as long as the nodes stood at two. A sequence past the log's end is
+// from before a restore and still blocks, whatever its generation.
+func TestATrimCountsAcrossTheGenerationsOfOneStream(t *testing.T) {
+	t.Parallel()
+	mixed := func(own bool, end uint64) statelog.TrimInputs {
+		in := baseInputs()
+		in.EachOwn, in.LogEnd = own, end
+		in.Counted[0].Generation, in.Counted[0].SnapshotGeneration = 0, 0
+		in.Counted[1].SnapshotGeneration = 2
+		in.BackupFloorGen = 0
+		in.Holds = []statelog.Hold{{Owner: "n0/join", Generation: 0, Seq: 6_900}}
+		return in
+	}
+	of := func(in statelog.TrimInputs, name statelog.TermName) statelog.Term {
+		terms := in.Terms()
+		return terms[slices.IndexFunc(terms, func(t statelog.Term) bool { return t.Name == name })]
+	}
+	names := []statelog.TermName{statelog.TermApplied, statelog.TermMinHold, statelog.TermBackupFloor, statelog.TermSnapshotFloor}
+	for _, name := range names {
+		if got := of(mixed(true, 9_000), name); !got.Known {
+			t.Errorf("%s is unknown (%s) over two generations of one stream", name, got.Detail)
+		}
+		if got := of(mixed(false, 9_000), name); got.Known {
+			t.Errorf("%s answers %d over two generations of a log that claims identity", name, got.Seq)
+		}
+		if got := of(mixed(true, 6_000), name); got.Known || !strings.Contains(got.Detail, "past") {
+			t.Errorf("%s answers %+v from past the log's end, want it unknown and said", name, got)
+		}
+	}
+	if d := statelog.Trim(mixed(true, 9_000).Terms()); d.Blocked() || d.To != 6_000 {
+		t.Errorf("the trim over two generations of one stream = %+v, want it up to the age floor", d)
 	}
 }
 

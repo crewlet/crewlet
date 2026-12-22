@@ -219,7 +219,7 @@ type Hold struct {
 type TrimInputs struct {
 	// Generation is this domain's current generation. A term reported at a
 	// LOWER one is unknown and blocks: its sequences name a dead number
-	// space.
+	// space ([TrimInputs.unplaced]).
 	Generation uint32
 
 	// FleetTime is the fleet's time this tick, on which the backup's age is
@@ -270,6 +270,30 @@ type TrimInputs struct {
 	// HoldStale is how long the trim may watch a hold stand unrenewed
 	// before it is ignored.
 	HoldStale time.Duration
+
+	// EachOwn marks a log each data node re-anchors for itself
+	// ([Domain.ClaimsIdentity] false), and LogEnd is its last sequence.
+	// See [TrimInputs.unplaced].
+	EachOwn bool
+	LogEnd  uint64
+}
+
+// unplaced is why a sequence somebody reported at generation is none of this
+// log's as it stands, and empty for one that is.
+//
+// A LOWER GENERATION names a dead number space, except on a log each node
+// re-anchors for itself: there the generations are one stream's, and nodes go on
+// standing at two of them. What shows a sequence from before a restore there is
+// that it stands past the log's end.
+func (in TrimInputs) unplaced(generation uint32, seq uint64) string {
+	switch {
+	case in.EachOwn && seq > in.LogEnd:
+		return fmt.Sprintf("is at %d, past this log's end at %d, so it counts records the log lost", seq, in.LogEnd)
+	case !in.EachOwn && generation < in.Generation:
+		return fmt.Sprintf("is at generation %d and this log is on %d, so it names a sequence space that "+
+			"no longer exists", generation, in.Generation)
+	}
+	return ""
 }
 
 // Terms evaluates the six from what was read.
@@ -298,13 +322,9 @@ func (in TrimInputs) applied() Term {
 	lowest := SeqUnbounded
 	var who string
 	for _, n := range in.Counted {
-		if n.Generation < in.Generation {
-			// A POSITION FROM A PREVIOUS GENERATION IS UNKNOWN, not
-			// old: its sequences name a dead number space.
-			return Term{Name: TermApplied, Detail: fmt.Sprintf(
-				"%s last reported at generation %d and this log is on %d, so "+
-					"its position names a sequence space that no longer exists",
-				n.NodeID, n.Generation, in.Generation)}
+		if why := in.unplaced(n.Generation, n.Seq); why != "" {
+			// UNKNOWN, NOT OLD, whichever sequence it names.
+			return Term{Name: TermApplied, Detail: n.NodeID + "'s last reported position " + why}
 		}
 		if n.Seq < lowest {
 			lowest, who = n.Seq, n.NodeID
@@ -350,10 +370,8 @@ func (in TrimInputs) minHold() Term {
 			past = append(past, h.Owner+", unrenewed for "+h.Silent.Round(time.Second).String())
 			continue
 		}
-		if h.Generation < in.Generation {
-			return Term{Name: TermMinHold, Detail: fmt.Sprintf(
-				"the hold held by %s is at generation %d and this log is on %d",
-				h.Owner, h.Generation, in.Generation)}
+		if why := in.unplaced(h.Generation, h.Seq); why != "" {
+			return Term{Name: TermMinHold, Detail: "the hold held by " + h.Owner + " " + why}
 		}
 		live++
 		if h.Seq < lowest {
@@ -386,10 +404,8 @@ func (in TrimInputs) backup() Term {
 			"so nothing has left this host and the log is the only copy of what " +
 			"no node has applied yet"}
 	}
-	if in.BackupFloorGen < in.Generation {
-		return Term{Name: TermBackupFloor, Detail: fmt.Sprintf(
-			"the recorded backup is at generation %d and this log is on %d",
-			in.BackupFloorGen, in.Generation)}
+	if why := in.unplaced(in.BackupFloorGen, in.BackupFloor); why != "" {
+		return Term{Name: TermBackupFloor, Detail: "the recorded backup " + why}
 	}
 	// NEVER FRESH LATE: the copy is judged at the latest the fleet's time can
 	// be, against its start at the earliest, so a node behind or a taker
@@ -424,11 +440,13 @@ func (in TrimInputs) snapshotFloor() Term {
 		if !n.HasSnapshot {
 			continue
 		}
-		if n.SnapshotGeneration != in.Generation {
+		if in.unplaced(n.SnapshotGeneration, n.SnapshotSeq) != "" ||
+			!in.EachOwn && n.SnapshotGeneration > in.Generation {
 			// A SNAPSHOT FROM ANOTHER GENERATION IS NOT A DONOR, nor a
 			// block: nobody on this generation can adopt it, so the
 			// node holds none. Counted, it would license removing
-			// records no adoptable artefact covers.
+			// records no adoptable artefact covers. One past the end of
+			// a log each node re-anchors is refused by every joiner alike.
 			stale++
 			continue
 		}
@@ -441,9 +459,11 @@ func (in TrimInputs) snapshotFloor() Term {
 				"so that losing any one donor still leaves a usable artefact",
 			len(have), len(in.Counted), k)
 		if stale > 0 {
-			detail += fmt.Sprintf(", and %d more hold one from an earlier "+
-				"generation, which names a sequence space this log no longer has",
-				stale)
+			whose := "an earlier generation, which names a sequence space this log no longer has"
+			if in.EachOwn {
+				whose = "before the log lost records, past its end"
+			}
+			detail += fmt.Sprintf(", and %d more hold one from %s", stale, whose)
 		}
 		return Term{Name: TermSnapshotFloor, Detail: detail}
 	}

@@ -368,6 +368,13 @@ floor nobody could read is shown as `unreadable`, never as an empty one, and
 other domains' rows are unaffected; see
 [An unreadable trim floor](#an-unreadable-trim-floor).
 
+The vectors and the usage days are the exception: each data node re-anchors its own
+copy of them, so nodes stand at several generations of one log, whose sequences
+mean the same on all of them. There a floor published at a higher generation counts
+for a node on a lower one too, and the trim compares the nodes' positions across
+generations. Only a position past the log's end stays unknown, since it counts
+records the log lost.
+
 The floor is load-bearing for **writes**, not only recovery. A write to an
 object whose last record was deleted cannot compare against it, so it is retried
 as "this object's history on the log is empty", which is only true on a node that

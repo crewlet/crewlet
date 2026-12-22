@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -157,24 +158,25 @@ func reanchorWhatItIsAheadOn(t *testing.T, e *Engine) []string {
 // to a node that boots ([bootNodeWith]).
 func snapshotOf(t *testing.T, e *Engine, node string) func(*Backends) {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "snapshots")
-	lag := uint64(0)
-	var logs []statelog.Registered
-	for _, domain := range registeredDomains() {
-		logs = append(logs, statelog.Registered{Domain: domain, Spec: domain.Stream(),
-			Health: func() statelog.Health { return statelog.Health{Drained: true, Lag: &lag} }})
-	}
+	dir, s := filepath.Join(t.TempDir(), "snapshots"), e.core.Load().log
 	snapper, err := statelog.NewSnapshotter(statelog.SnapshotDeps{
-		Domains: logs, File: e.core.Load().log.estate(), Dir: dir, NodeID: node, EngineVersion: "v0.0.0-test",
+		Domains: slices.Collect(maps.Values(s.registered())), File: s.estate(), Dir: dir, NodeID: node, EngineVersion: "v0.0.0-test",
 		Recipients: func(context.Context) (int, error) { return 1, nil }, Interval: 24 * time.Hour,
 	})
 	if err != nil {
 		t.Fatalf("NewSnapshotter: %v", err)
 	}
-	manifest, err := snapper.Take(t.Context())
-	if err != nil {
-		t.Fatalf("%s's snapshot: %v", node, err)
-	}
+	// THE GATE PRODUCTION USES, which reads every log's health and published floor.
+	var manifest statelog.Manifest
+	defer func() {
+		if t.Failed() {
+			t.Logf("%s's snapshot: %v", node, err)
+		}
+	}()
+	waitUntil(t, 20*time.Second, node+" to take a snapshot", func() bool {
+		manifest, err = snapper.Take(t.Context())
+		return err == nil
+	})
 	return func(back *Backends) {
 		q := back.Queue.(*jetstream.Queue)
 		claimPresences(t, back.Coord, map[string][]string{node: {"data"}})
@@ -191,6 +193,18 @@ func snapshotOf(t *testing.T, e *Engine, node string) func(*Backends) {
 // after the copy leave it, and waits for the node to find it so.
 func pastTheUsageLog(t *testing.T, e *Engine) {
 	t.Helper()
+	usageCheckpoint(t, e, 1_000)
+	s := e.core.Load().log
+	waitUntil(t, 10*time.Second, "the node to find its usage rows past the log", func() bool {
+		s.publishPositions(t.Context())
+		return errors.Is(s.Domain(usage.Domain{}.Name()).runner.StreamIdentity(), statelog.ErrAheadOfLog)
+	})
+}
+
+// usageCheckpoint puts e's usage checkpoint past records beyond the log's end, or,
+// at 0, where a node that applied the whole log stands.
+func usageCheckpoint(t *testing.T, e *Engine, past uint64) {
+	t.Helper()
 	s := e.core.Load().log
 	running := s.Domain(usage.Domain{}.Name())
 	stats, err := running.log.Stats(t.Context())
@@ -203,17 +217,13 @@ func pastTheUsageLog(t *testing.T, e *Engine) {
 			INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, applied_version)
 			VALUES (?, 0, ?, ?, ?, 0)
 			ON CONFLICT (stream) DO UPDATE SET seq = excluded.seq`,
-			running.spec.Name, int64(stats.LastSeq+1_000),
+			running.spec.Name, int64(stats.LastSeq+past),
 			store.EncodeTime(stats.CreatedAt), store.EncodeTime(time.Now().UTC()))
 		return err
 	}); err != nil {
 		t.Fatalf("move the usage checkpoint: %v", err)
 	}
 	s.resumeApplier(t.Context(), running.domain.Name())
-	waitUntil(t, 10*time.Second, "the node to find its usage rows past the log", func() bool {
-		s.publishPositions(t.Context())
-		return errors.Is(running.runner.StreamIdentity(), statelog.ErrAheadOfLog)
-	})
 }
 
 // A NODE ADOPTS WHICHEVER OF THE TWO RE-ANCHORED ITS USAGE DAYS.
@@ -221,7 +231,8 @@ func pastTheUsageLog(t *testing.T, e *Engine) {
 // After a restore each data node re-anchors its own copy of them where its rows are
 // past the log, so donor and joiner stand at two generations of one stream. Asking
 // at its OWN generation, a node refused every snapshot from the other side of that
-// reanchor for good, whichever side it was on.
+// reanchor for good, whichever side it was on. And once a trim on the newer side has
+// published its floor, a node on the older one still serves, donates and trims.
 func TestANodeAdoptsWhicheverOfTheTwoReanchoredItsUsageDays(t *testing.T) {
 	t.Parallel()
 	days, tracker := usage.Domain{}.Name(), worklet.Domain{}.Name()
@@ -236,6 +247,10 @@ func TestANodeAdoptsWhicheverOfTheTwoReanchoredItsUsageDays(t *testing.T) {
 				if did := reanchorWhatItIsAheadOn(t, eb); !slices.Equal(did, []string{days}) {
 					t.Fatalf("B re-anchored %v, want its usage days alone", did)
 				}
+				eb.retention.Load().tick(t.Context())
+				if floor, found, err := backB.Fleet.Floor(t.Context(), days); err != nil || !found || floor.Generation != 1 {
+					t.Fatalf("B's trim published %+v (%v, %v), want its usage floor at generation 1", floor, found, err)
+				}
 				eb.Stop(context.Background())
 				backB.Close(context.Background())
 			}
@@ -245,13 +260,27 @@ func TestANodeAdoptsWhicheverOfTheTwoReanchoredItsUsageDays(t *testing.T) {
 			quietHeartbeat(a)
 			if donorDid {
 				pastTheUsageLog(t, ea)
+			} else {
+				usageCheckpoint(t, ea, 0)
 			}
 			did := reanchorWhatItIsAheadOn(t, ea)
 			if slices.Contains(did, days) != donorDid || !slices.Contains(did, tracker) {
 				t.Fatalf("A re-anchored %v, want the tracker, and the usage days: %v", did, donorDid)
 			}
+			// A IS PAST B ON THE TRACKER, which claims identity; never by its usage days.
+			for log, past := range map[string]bool{tracker: true, days: false} {
+				row := coord.NodePositions{NodeID: d.b.Node.ID, Domains: map[string]coord.DomainPosition{log: {}}}
+				if got := a.aheadOf([]coord.NodePositions{row}, d.b.Node.ID); got != past {
+					t.Errorf("A reads as past B's rows of %s: %v, want %v", log, got, past)
+				}
+			}
 			a.publishPositions(t.Context())
 			offered := snapshotOf(t, ea, d.a.Node.ID)
+			// A TRIM ON EITHER SIDE keeps the floor both read, at the newer generation.
+			ea.retention.Load().tick(t.Context())
+			if floor, _, err := backA.Fleet.Floor(t.Context(), days); err != nil || floor.Generation != 1 || floor.By != d.a.Node.ID {
+				t.Errorf("A's trim left the usage floor at %+v (%v), want its own at generation 1", floor, err)
+			}
 			ea.Stop(context.Background())
 			backA.Close(context.Background())
 

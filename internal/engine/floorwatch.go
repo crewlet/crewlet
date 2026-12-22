@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // HOW LONG THIS NODE HAS BEEN UNABLE TO READ THE TRIM FLOOR, for
@@ -21,7 +23,7 @@ import (
 // floorSubject is one domain the watch asks about, at the generation its
 // applier is on.
 type floorSubject struct {
-	domain     string
+	domain     statelog.Domain
 	generation uint32
 }
 
@@ -57,7 +59,7 @@ func (w *floorWatch) observe(ctx context.Context, now time.Time, subjects []floo
 	}
 	domains := make([]string, 0, len(subjects))
 	for _, s := range subjects {
-		domains = append(domains, s.domain)
+		domains = append(domains, s.domain.Name())
 	}
 	read := w.floors(ctx, domains)
 	if read.unread() != nil && ctx.Err() != nil {
@@ -67,19 +69,20 @@ func (w *floorWatch) observe(ctx context.Context, now time.Time, subjects []floo
 	defer w.mu.Unlock()
 	seen := make(map[string]bool, len(subjects))
 	for _, s := range subjects {
-		seen[s.domain] = true
+		name := s.domain.Name()
+		seen[name] = true
 		// The read path's own error ([publishedFloors.floor]), so the cause
 		// names the key or the generation rather than a bare transport error.
 		_, err := read.floor(s.domain, s.generation)
 		if err == nil {
-			delete(w.first, s.domain)
-			delete(w.cause, s.domain)
+			delete(w.first, name)
+			delete(w.cause, name)
 			continue
 		}
-		if _, known := w.first[s.domain]; !known {
-			w.first[s.domain] = now
+		if _, known := w.first[name]; !known {
+			w.first[name] = now
 		}
-		w.cause[s.domain] = err.Error()
+		w.cause[name] = err.Error()
 	}
 	// A DOMAIN THIS NODE NO LONGER RUNS has no floor to be unable to read.
 	for domain := range w.first {

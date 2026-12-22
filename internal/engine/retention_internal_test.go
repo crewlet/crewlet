@@ -186,7 +186,7 @@ func TestABlockedTrimsClockSurvivesTheDutyMovingBetweenNodes(t *testing.T) {
 	}
 	first := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
 
-	if err := r.publish(ctx, "tracker", 1, blocked, 0, fleetInputs{
+	if err := r.publish(ctx, worklet.Domain{}, 1, blocked, 0, fleetInputs{
 		at: first, previous: map[string]coord.TrimFloor{},
 	}); err != nil {
 		t.Fatalf("publish: %v", err)
@@ -202,7 +202,7 @@ func TestABlockedTrimsClockSurvivesTheDutyMovingBetweenNodes(t *testing.T) {
 	// THE DUTY MOVES to another node three hours later.
 	later := first.Add(3 * time.Hour)
 	peer := onDutysClock(&retention{fleet: r.fleet, nodeID: "node-b"})
-	if err := peer.publish(ctx, "tracker", 1, blocked, 0, fleetInputs{
+	if err := peer.publish(ctx, worklet.Domain{}, 1, blocked, 0, fleetInputs{
 		at: later, previous: map[string]coord.TrimFloor{"tracker": published[0]},
 	}); err != nil {
 		t.Fatalf("publish from the new holder: %v", err)
@@ -255,7 +255,7 @@ func TestABlockedTrimIsSaidWhenItStartsChangesAndEnds(t *testing.T) {
 		for _, f := range published {
 			previous[f.Domain] = f
 		}
-		if err := r.publish(ctx, "tracker", 1, decision, 1, fleetInputs{
+		if err := r.publish(ctx, worklet.Domain{}, 1, decision, 1, fleetInputs{
 			at: at, previous: previous}); err != nil {
 			t.Fatalf("publish: %v", err)
 		}
@@ -335,7 +335,7 @@ func TestATrimThatAdvancesClearsItsBlockedClock(t *testing.T) {
 		To:    900,
 		Terms: []statelog.Term{{Name: statelog.TermBackupFloor, Seq: 900, Known: true}},
 	}
-	if err := r.publish(ctx, "tracker", 1, advancing, 0, fleetInputs{
+	if err := r.publish(ctx, worklet.Domain{}, 1, advancing, 0, fleetInputs{
 		at: first.Add(time.Hour), previous: map[string]coord.TrimFloor{"tracker": was},
 	}); err != nil {
 		t.Fatalf("publish: %v", err)
@@ -363,7 +363,7 @@ func TestATrimThatAdvancedAndBlockedAgainStartsANewClock(t *testing.T) {
 	was := coord.TrimFloor{Domain: "tracker", TrimTo: 100}
 	now := first.Add(6 * time.Hour)
 
-	if err := r.publish(ctx, "tracker", 1, statelog.TrimDecision{
+	if err := r.publish(ctx, worklet.Domain{}, 1, statelog.TrimDecision{
 		BlockedBy: statelog.TermApplied,
 		Terms:     []statelog.Term{{Name: statelog.TermApplied}},
 	}, 0, fleetInputs{at: now, previous: map[string]coord.TrimFloor{"tracker": was}}); err != nil {
@@ -388,7 +388,7 @@ func TestABlockedTrimsClockSurvivesTheTermChangingUnderIt(t *testing.T) {
 		Domain: "tracker", BlockedBy: string(statelog.TermBackupFloor),
 		BlockedSince: first,
 	}
-	if err := r.publish(ctx, "tracker", 1, statelog.TrimDecision{
+	if err := r.publish(ctx, worklet.Domain{}, 1, statelog.TrimDecision{
 		BlockedBy: statelog.TermApplied,
 		Terms:     []statelog.Term{{Name: statelog.TermApplied}},
 	}, 0, fleetInputs{
@@ -420,8 +420,10 @@ func TestTheFloorNeverMovesDownWithinAGeneration(t *testing.T) {
 	for name, tc := range map[string]struct {
 		previous  coord.TrimFloor
 		had       bool
+		eachOwn   bool
 		to, first uint64
 		want      uint64
+		at        uint32
 		refused   bool
 	}{
 		"the first tick there has ever been": {to: 900, first: 1, want: 900},
@@ -437,11 +439,20 @@ func TestTheFloorNeverMovesDownWithinAGeneration(t *testing.T) {
 			previous: at(0, 900), had: true, to: 50, first: 40, want: 50},
 		"a floor from a generation ahead refuses": {
 			previous: at(2, 900), had: true, to: 50, first: 40, refused: true},
+		"on a log each node re-anchors itself it is carried, at its generation": {
+			previous: at(2, 900), had: true, eachOwn: true, to: 50, first: 40, want: 900, at: 2},
+		"and raised there": {
+			previous: at(2, 900), had: true, eachOwn: true, to: 1_200, first: 40, want: 1_200, at: 2},
+		"a floor from before a restore, past the end of the log restored at 60, holds nobody": {
+			previous: at(0, 900), had: true, eachOwn: true, to: 50, first: 40, want: 50},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := nextFloor(tc.previous, tc.had, 1, tc.to, tc.first)
+			got, gen, err := nextFloor(tc.previous, tc.had, tc.eachOwn, 1, tc.to, tc.first)
 			if (err != nil) != tc.refused {
 				t.Fatalf("nextFloor = (%d, %v), want refused=%v", got, err, tc.refused)
+			}
+			if want := max(tc.at, 1); !tc.refused && gen != want {
+				t.Fatalf("nextFloor publishes at generation %d, want %d", gen, want)
 			}
 			if !tc.refused && got != tc.want {
 				t.Fatalf("nextFloor(previous %d, to %d, first %d) = %d, want %d",
@@ -459,7 +470,7 @@ func TestABlockedTickPublishesTheFloorAnEarlierTickLicensed(t *testing.T) {
 	ctx := context.Background()
 	r := floorFleet(t)
 	now := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
-	if err := r.publish(ctx, "tracker", 1, statelog.TrimDecision{
+	if err := r.publish(ctx, worklet.Domain{}, 1, statelog.TrimDecision{
 		To:    900,
 		Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: 900, Known: true}},
 	}, 1, fleetInputs{at: now, previous: map[string]coord.TrimFloor{}}); err != nil {
@@ -469,7 +480,7 @@ func TestABlockedTickPublishesTheFloorAnEarlierTickLicensed(t *testing.T) {
 	if err != nil || len(advanced) != 1 {
 		t.Fatalf("floors = %v (err %v)", advanced, err)
 	}
-	if err := r.publish(ctx, "tracker", 1, statelog.TrimDecision{
+	if err := r.publish(ctx, worklet.Domain{}, 1, statelog.TrimDecision{
 		BlockedBy: statelog.TermApplied,
 		Terms:     []statelog.Term{{Name: statelog.TermApplied, Known: true}},
 	}, 1, fleetInputs{
@@ -487,7 +498,7 @@ func TestABlockedTickPublishesTheFloorAnEarlierTickLicensed(t *testing.T) {
 			"that says zero clears every node to publish over them",
 			floors[0].TrimTo, floors[0].Floor)
 	}
-	if got, err := readFloorsOf(ctx, r.fleet, []string{"tracker"}).floor("tracker", 1); err != nil || got != 900 {
+	if got, err := readFloorsOf(ctx, r.fleet, []string{"tracker"}).floor(worklet.Domain{}, 1); err != nil || got != 900 {
 		t.Fatalf("the fence reads a floor of %d (err %v) after the block, want 900",
 			got, err)
 	}
@@ -606,9 +617,8 @@ func TestTheFloorIsPublishedBeforeThePurgeItLicenses(t *testing.T) {
 	}
 	fleet := &orderFleet{fleetRegister: back.Fleet, stream: running.log}
 	r := onDutysClock(&retention{fleet: fleet, nodeID: "node-a"})
-	name := running.domain.Name()
 	to := last
-	after, err := r.apply(t.Context(), running.log, name, running.runner.Committed().Generation,
+	after, err := r.apply(t.Context(), running.log, running.domain, running.runner.Committed().Generation,
 		statelog.TrimDecision{
 			To:    to,
 			Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: to, Known: true}},
@@ -629,7 +639,7 @@ func TestTheFloorIsPublishedBeforeThePurgeItLicenses(t *testing.T) {
 			"register in between cleared nodes the purge had left below the log",
 			fleet.firstAt, to)
 	}
-	published, err := readFloorsOf(t.Context(), back.Fleet, []string{name}).floor(name,
+	published, err := readFloorsOf(t.Context(), back.Fleet, []string{running.domain.Name()}).floor(running.domain,
 		running.runner.Committed().Generation)
 	if err != nil || published < to {
 		t.Fatalf("the published floor is %d (err %v), want at least the %d it licensed",
@@ -654,7 +664,7 @@ func TestAFloorThatCouldNotBePublishedPurgesNothing(t *testing.T) {
 	fleet := &orderFleet{fleetRegister: back.Fleet, stream: running.log,
 		refuse: errors.New("the register refuses writes")}
 	r := onDutysClock(&retention{fleet: fleet, nodeID: "node-a"})
-	_, err = r.apply(t.Context(), running.log, running.domain.Name(),
+	_, err = r.apply(t.Context(), running.log, running.domain,
 		running.runner.Committed().Generation, statelog.TrimDecision{
 			To:    last,
 			Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: last, Known: true}},
