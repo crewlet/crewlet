@@ -202,7 +202,7 @@ func waitMemories(ctx context.Context, c memoriesConfig, thread string, once boo
 	}
 	defer a.close()
 	on, err := memoriesOn(ctx, a, thread)
-	want := 0
+	want := 0 // no memory kept, so none to wait for
 	if err == nil && on {
 		want, err = memoriesWanted(ctx, a, c.Dirs)
 	}
@@ -215,9 +215,6 @@ func waitMemories(ctx context.Context, c memoriesConfig, thread string, once boo
 		default:
 			return "", err
 		}
-	}
-	if !on {
-		return memoriesDone, nil
 	}
 	// AN EARLIER TURN'S WORK WAS OVER only where all its locks stood free.
 	overlapped := slices.ContainsFunc(began[1:], func(free string) bool {
