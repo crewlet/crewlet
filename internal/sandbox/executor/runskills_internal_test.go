@@ -264,7 +264,7 @@ func TestALookForDeadRunsSkillsTakesOnlyThose(t *testing.T) {
 	}
 }
 
-// A SKILL TAKEN BACK IS SAID TO HOLD AN EDIT ONLY WHERE SOMEBODY MADE ONE, by the
+// A SKILL TAKEN BACK IS SAID TO HAVE CHANGED ONLY WHERE SOMEBODY CHANGED IT, by the
 // clear of the box it was killed in and by another box's look: a launch writes
 // its skill past its hold, so one killed before its script began leaves the file
 // newer than its entry, its text its own. An edit is said once, with what the
@@ -310,7 +310,7 @@ func TestASkillsPutBackSaysOnlyAnEditSomebodyMade(t *testing.T) {
 				want := ""
 				if tc.became != "" {
 					want = "crewlet: " + paths[i].MuseSkills() + "/" + name + "/SKILL.md changed after the run that held it was last seen alive, and is " +
-						tc.became + ": an edit made to it since is gone, so make it again\n"
+						tc.became + ". If you edited it since, that edit is gone: make it again\n"
 				}
 				res, err := boxes[i].Exec(t.Context(), script, sandbox.ExecOptions{})
 				if err != nil || res.ExitCode != 0 || res.Stdout+res.Stderr != want {

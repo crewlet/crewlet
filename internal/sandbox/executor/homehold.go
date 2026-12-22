@@ -251,14 +251,14 @@ const heldKeeps = "4"
 // heldEdited is the shell function `hedited NAMED BECAME` saying that a file put
 // back after a run that died holding it had changed since that run's last sign of
 // life, its entry's last touch ([heldReap] sets hed), and what it became: a person
-// may have edited it, and nothing else would tell them. Said by the clear of a
-// killed run (che set, [Runner.ClearArtifacts]) and by whoever drops a dead
-// holder (r); a run that ends puts its own back unsaid, as its harness may have
-// written the file last. A harness's write in a killed run's last minute reads
-// as one, so the words claim no more than they know. Nothing of the file is said.
+// may have edited it, and nothing else would tell them. THE WORDS ASK, since a
+// launch killed before its script began, a harness's last write or a later run's
+// text sets it off too. Said by the clear of a killed run (che set,
+// [Runner.ClearArtifacts]) and by whoever drops a dead holder (r); a run that
+// ends puts its own back unsaid. Nothing of the file is said.
 const heldEdited = `hedited() { [ -z "${hed-}" ] || [ -z "${che-}${r-}" ] || ` +
-	`echo "crewlet: $1 changed after the run that held it was last seen alive, and is $2: ` +
-	`an edit made to it since is gone, so make it again" >&2; }; `
+	`echo "crewlet: $1 changed after the run that held it was last seen alive, and is $2. ` +
+	`If you edited it since, that edit is gone: make it again" >&2; }; `
 
 // heldBack is the shell function `hback FILE COPY NONE NAMED` giving FILE back
 // as the person had it: COPY's bytes and mode, or no file where NONE stands.
