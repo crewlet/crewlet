@@ -433,6 +433,10 @@ type Engine struct {
 	// published on its status record ([Engine.GrowthSignals]).
 	growthSignals atomic.Pointer[growth.Signals]
 
+	// machine is this node's meter of the machine it runs on (machine.go),
+	// published on its status record.
+	machine machineMeter
+
 	// reviews is this node's watched copy of the definitions the fleet's MCP
 	// tools' levels were decided on ([mcpReviews]).
 	reviews mcpReviews
@@ -2497,8 +2501,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// What this node's MCP servers list, published, and every node's, watched:
 	// the catalogue a per-agent server's tools reach.
 	e.startMCPListings(ctx)
-	// What this node says of its servers, models, runners and host: its status
-	// record beside its presence.
+	// What the machine under this node is doing, measured from now on.
+	e.startMachineMeter(ctx)
+	// What this node says of its servers, models, runners, machine and host: its
+	// status record beside its presence.
 	e.startStatusRecords(ctx)
 	// What this node raises of itself where it runs no state log: the alarm
 	// table a data node evaluates on its retention heartbeat.
@@ -3297,6 +3303,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// removed once the seats are given back, below), and its instances no longer
 	// answered.
 	e.stopStatusRecords()
+	e.stopMachineMeter()
 	e.stopMCPListings()
 	e.stopMCPInstances(ctx)
 	e.stopMCPChecks(ctx)
