@@ -570,6 +570,8 @@ type holding struct {
 // Passed twice, a delivery meets what a redelivery of it would, so one whose
 // answers may be out of date passes them again: once a model was asked, for up
 // to [decisionTimeout] a question, here or by [Dispatcher.dispatch].
+// THE LAST PASS'S READING STANDS: a turn is told of the runs that read its messages
+// before as that pass found them ([holding.earlier]).
 func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Event,
 	held *holding) ([]*events.Event, queue.Result, bool) {
 
