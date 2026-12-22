@@ -379,6 +379,38 @@ func TestALinkedHermesConfigurationTheBoxCannotReadRefusesTheRun(t *testing.T) {
 	}
 }
 
+// A FILE OF THE HERMES HOME LINKED TO A DISK THAT IS NOT MOUNTED REFUSES THE RUN,
+// naming it, its session store, its config.yaml or its .env: the directory it leads
+// into is not there, so the file is not known to be none. One missing from a directory
+// that is there is none, and the run starts.
+//
+// Mutation: ask only whether the box can follow the link's own directory.
+func TestAHermesFileOnADiskNotMountedRefusesTheRun(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			for _, file := range []string{"state.db", "config.yaml", ".env"} {
+				paths, disk := Paths{Home: t.TempDir()}, t.TempDir()
+				if err := errors.Join(os.MkdirAll(paths.HermesHome(), 0o700), os.MkdirAll(paths.WorkDir(), 0o700)); err != nil {
+					t.Fatal(err)
+				}
+				link(t, disk+"/person/"+file, paths.HermesHome()+"/"+file)
+				_, said, err := settleHermesHome(t, sh.argv, paths)
+				if err == nil || !strings.Contains(said, paths.HermesHome()+"/"+file+" is a link this box cannot follow, so the run does not start") {
+					t.Errorf("%s: the launch answered %v, saying %q; want it refused naming the file", file, err, said)
+				}
+				if err := os.Mkdir(disk+"/person", 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if home, _ := settled(t, sh.argv, paths); home != paths.HermesRunHome() {
+					t.Errorf("%s: with its directory there the run runs in %q, want a home of its own", file, home)
+				}
+			}
+		})
+	}
+}
+
 // A HERMES HOME THE BOX CANNOT FOLLOW JUST NOW COSTS IT NOTHING IT KEEPS, as
 // where the disk it lies on is not mounted: the launch is refused naming the
 // link before the box's own home, a gateway's file there or the index of its
@@ -789,6 +821,86 @@ func TestAToolsetOffInTheLinkedHermesHomeIsOffInEveryRun(t *testing.T) {
 	}
 }
 
+// A TOOLSET THE HERMES HOME SWITCHES OFF STAYS OFF ONCE A SAVE DROPPED IT, and the
+// run's record says so: Hermes leaves every key the run's overlay states out of what
+// it saves. One `hermes tools enable` turned on stays on, and so does one a list
+// written since leaves out, an empty list too; a key taken out by hand reads as a
+// save's. tools.tool_search.enabled is kept likewise, for a run that states none, and
+// a machine's managed scope stands in place of both.
+//
+// Mutations, each red: keep nothing; keep it where the run states no list; take an
+// empty list for none; hold a toolset off that platform_toolsets names since, or let
+// go of one it named before; say nothing; put the box's beside the machine's.
+func TestAToolsetASaveDroppedStaysOff(t *testing.T) {
+	t.Parallel()
+	const own, saved = `{"agent": {"disabled_toolsets": ["moa", "tts"]}, "platform_toolsets": {"cli": ["web", "tts"]}, "tools": {"tool_search": {"enabled": "on"}}}`,
+		`{"platform_toolsets": {"cli": ["web", "tts"]}, "mcp_servers": {"extra": {}}}`
+	const browser, both = `{"agent": {"disabled_toolsets": ["browser"]}, "tools": {"tool_search": {"enabled": "off"}}}`, "moa, tts stay off"
+	for name, tc := range map[string]struct {
+		then            []string // the home's config.yaml at each later launch
+		run, machine    string
+		want            []string
+		search, said    string
+		notSaid, linked bool
+	}{
+		"hermes mcp add":            {then: []string{saved}, want: []string{"moa", "tts", "browser"}, search: "off", said: both},
+		"two launches later":        {then: []string{saved, saved}, want: []string{"moa", "tts", "browser"}, search: "off", said: both},
+		"a run that states none":    {then: []string{saved}, run: `{}`, want: []string{"moa", "tts"}, search: "on", said: "tools.tool_search.enabled, which stays \"on\""},
+		"hermes tools enable moa":   {then: []string{`{"platform_toolsets": {"cli": ["moa", "web", "tts"]}}`}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off"},
+		"enabled, then a save":      {then: []string{`{"platform_toolsets": {"cli": ["moa", "tts"]}}`, `{"platform_toolsets": {"cli": ["moa", "tts"]}, "model": "m"}`}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off"},
+		"an empty list":             {then: []string{`{"agent": {"disabled_toolsets": []}}`, saved}, want: []string{"browser"}, search: "off", notSaid: true},
+		"a list without it":         {then: []string{`{"agent": {"disabled_toolsets": ["tts"]}}`, saved}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off"},
+		"the key taken out by hand": {then: []string{`{"platform_toolsets": {"cli": ["web", "tts"]}}`}, want: []string{"moa", "tts", "browser"}, search: "off", said: "write that list there without it, [] where none is left"},
+		"nothing dropped":           {then: []string{own}, want: []string{"moa", "tts", "browser"}, search: "off", notSaid: true},
+		"the machine's list": {then: []string{saved}, machine: `{"agent": {"disabled_toolsets": ["homeassistant"]}, "tools": {"tool_search": {"enabled": "auto"}}}`,
+			run: `{}`, want: []string{"homeassistant"}, search: "auto", notSaid: true},
+		"off in the linked home too": {then: []string{saved}, linked: true, want: []string{"moa", "tts", "browser"}, search: "off", notSaid: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run, linked := tc.run, map[string]string(nil)
+			if run == "" {
+				run = browser
+			}
+			if tc.linked {
+				linked = map[string]string{"config.yaml": own}
+			}
+			out, err := ownGatewayAsked(t, linked, map[string]string{"config.yaml": own}, nil, nil, func(p Paths) string {
+				putAt(t, p.HermesOverlayStaged()+".run", run)
+				q := shellword.Quote
+				staged, config := q(p.HermesOverlayStaged()), q(p.HermesHome()+"/config.yaml")
+				script := ""
+				if tc.machine != "" {
+					script = `d=$(dirname "$(command -v hermes)")/etc-hermes; mkdir -p "$d"; printf %s ` + q(tc.machine) + ` > "$d/config.yaml"` + "\n"
+				}
+				launch := "unc=; cp " + staged + ".run " + staged + "\n" + hermesInstallOverlay(p, p.HermesOverlayStaged(), nil, nil)
+				script += launch
+				for _, saves := range tc.then {
+					script += "printf %s " + q(saves) + " > " + config + "\n" + launch
+				}
+				return script + `echo; printf 'RECORD %s\n' "$unc"; cat ` + q(p.HermesOverlay())
+			})
+			said, overlay, _ := strings.Cut(out[strings.LastIndex(out, "RECORD ")+1:], "\n")
+			var got struct {
+				Agent struct {
+					Disabled []string `json:"disabled_toolsets"`
+				} `json:"agent"`
+				Tools struct {
+					Search struct {
+						Enabled string `json:"enabled"`
+					} `json:"tool_search"`
+				} `json:"tools"`
+			}
+			if err != nil || json.Unmarshal([]byte(overlay), &got) != nil || !slices.Equal(got.Agent.Disabled, tc.want) || got.Tools.Search.Enabled != tc.search {
+				t.Errorf("the run's overlay reads %s (%v), want the toolsets %v off and tool search %q", out, err, tc.want, tc.search)
+			}
+			if dropped := strings.Contains(said, "no longer holds"); dropped == tc.notSaid || !strings.Contains(said, tc.said) {
+				t.Errorf("the run's record says %q, want %q in it, or nothing dropped: %v", said, tc.said, tc.notSaid)
+			}
+		})
+	}
+}
+
 // askedBox is a box that keeps the last command it was asked to run and runs none.
 type askedBox struct {
 	sandbox.Sandbox
@@ -810,13 +922,14 @@ func (b *askedBox) Exec(_ context.Context, cmd string, _ sandbox.ExecOptions) (s
 }
 
 // NO `hermes` OF THE ENGINE'S RUNS IN THE HOME A LINK LEADS TO, since any one
-// writes there, `--version` too: a run's script settles its home first, and a
+// writes there, `--version` too: a run's script settles its home first, as a read of
+// the release does in a box no run has a home in yet, and one after a run, a
 // save, a read of the session's record and a count of its requests, asked
 // outside the script, run in the home the box's last run had. A Hermes home in
 // the box is the one each runs in.
 //
-// Mutations, each red: read the release before the home is settled; run any of
-// the three under the home the box pins.
+// Mutations, each red: read the release before the home is settled, in a script or by
+// itself; run any of the others under the home the box pins.
 func TestNoHermesCommandRunsInTheHomeALinkLeadsTo(t *testing.T) {
 	t.Parallel()
 	for _, linked := range []bool{true, false} {
@@ -827,9 +940,6 @@ func TestNoHermesCommandRunsInTheHomeALinkLeadsTo(t *testing.T) {
 			paths, _ = linkedHermesHome(t, nil)
 			want = paths.HermesRunHome()
 		}
-		if err := os.MkdirAll(paths.WorkDir(), 0o700); err != nil {
-			t.Fatal(err)
-		}
 		box := &askedBox{home: paths.Home}
 		asked := func(ask func() error) string {
 			t.Helper()
@@ -838,17 +948,24 @@ func TestNoHermesCommandRunsInTheHomeALinkLeadsTo(t *testing.T) {
 			}
 			return box.asked
 		}
-		bin, log := t.TempDir(), filepath.Join(t.TempDir(), "log")
+		// A stand-in in the box's own bin, which a login shell's profile leaves first.
+		bin, log := paths.BinDir(), filepath.Join(t.TempDir(), "log")
+		if err := os.MkdirAll(bin, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		release := asked(func() error { _, _, err := releaseIn(t.Context(), box, Hermes{}, Hermes{}); return err })
 		writeHostProgram(t, bin+"/hermes", []byte("#!/bin/sh\nprintf '%s\\n' \"$HERMES_HOME\" >> "+shellword.Quote(log)+"\nexit 1\n"), 0o700)
 		for _, command := range []struct{ name, script string }{
+			{"the release, before any run", release},
 			{"a run", hermesScript(sandbox.RunRequest{}, Session{ID: "a-session"}, paths, hermesRunTimes())},
 			{"a save", hermesOnDemand(paths, "a-session", paths.SessionStaging(), paths.SessionCapture())},
 			{"the record", asked(func() error { _, err := hermesRecordDump(t.Context(), box, "a-session"); return err })},
 			{"the count", asked(func() error { _, _, err := (Hermes{}).storeRequests(t.Context(), box, paths); return err })},
+			{"the release", release},
 		} {
 			_ = os.Remove(log)
 			cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", command.script)...) //nolint:gosec // the script under test
-			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "HERMES_HOME="+paths.HermesHome())
+			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "HOME="+paths.Home, "HERMES_HOME="+paths.HermesHome())
 			out, _ := cmd.CombinedOutput() // each fails, as its hermes does
 			homes := strings.Fields(readAt(log))
 			if len(homes) == 0 || slices.ContainsFunc(homes, func(home string) bool { return home != want }) {

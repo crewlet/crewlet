@@ -232,38 +232,43 @@ func TestAReadHasAtMostTwicePartsInFlightRequestsAtTheBucket(t *testing.T) {
 // held a read's full width took the whole allowance from the node for as long
 // as they lasted.
 //
-// The reader takes a quarter of a range every twentieth of a second from a
-// bucket that sends it at loopback's rate: every range lands long before the
-// reader reaches it.
+// The reader takes a quarter of a range every tenth of a second, and the bucket
+// sends one in a sixth of that ([paced]): every range but the first lands long
+// before the reader reaches it. In a bubble ([openInProcess]), where nothing but
+// the bucket's pace makes the reader wait: a bucket a loaded runner holds up is
+// one its reader waits on, and that read rightly takes a second buffer.
 func TestASlowReaderHoldsOneSpare(t *testing.T) {
 	t.Parallel()
 	srv := s3fake.Start(t, "files")
-	b := open(t, srv, "")
-	data := seeded(6*part, 8)
-	putBytes(t, b, "slow", data)
+	srv.ConnBytesPerSecond = paced
+	synctest.Test(t, func(t *testing.T) {
+		b := openInProcess(t, srv)
+		data := seeded(6*part, 8)
+		putBytes(t, b, "slow", data)
 
-	r, err := b.Get(readCtx(t), "slow", 0, -1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = r.Close() }()
-	got := make([]byte, 0, len(data))
-	step := make([]byte, part/4)
-	for len(got) < len(data) {
-		n, err := io.ReadFull(r, step[:min(len(step), len(data)-len(got))])
-		got = append(got, step[:n]...)
+		r, err := b.Get(readCtx(t), "slow", 0, -1)
 		if err != nil {
-			t.Fatalf("after %d bytes: %v", len(got), err)
+			t.Fatal(err)
 		}
-		time.Sleep(50 * time.Millisecond)
-		if held := s3obj.SparesHeld(b); held > 1 {
-			t.Fatalf("a reader slower than the bucket held %d of the node's spare part buffers "+
-				"after %d bytes, where one is the most it can use", held, len(got))
+		defer func() { _ = r.Close() }()
+		got := make([]byte, 0, len(data))
+		step := make([]byte, part/4)
+		for len(got) < len(data) {
+			n, err := io.ReadFull(r, step[:min(len(step), len(data)-len(got))])
+			got = append(got, step[:n]...)
+			if err != nil {
+				t.Fatalf("after %d bytes: %v", len(got), err)
+			}
+			time.Sleep(100 * time.Millisecond)
+			if held := s3obj.SparesHeld(b); held > 1 {
+				t.Fatalf("a reader slower than the bucket held %d of the node's spare part buffers "+
+					"after %d bytes, where one is the most it can use", held, len(got))
+			}
 		}
-	}
-	if !bytes.Equal(got, data) {
-		t.Fatal("the slow read handed out other bytes than the object's")
-	}
+		if !bytes.Equal(got, data) {
+			t.Fatal("the slow read handed out other bytes than the object's")
+		}
+	})
 }
 
 // A READER THAT SLOWS DOWN GIVES ITS SPARES BACK: a read widens while its

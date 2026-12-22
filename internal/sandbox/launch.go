@@ -254,16 +254,22 @@ type LaunchRequest struct {
 	// ([RunRequest.Workflows]).
 	Workflows bool
 
-	// Memory is the seat's memory for its harness ([RunRequest.Memory]), and
-	// MemoryAuthors the senders that woke its turn, for that memory's
+	// Memory reads the seat's memory for its harness ([RunRequest.Memory]);
+	// nil, or answering nil, hands none. A READ, NOT A VALUE: the launch asks it
+	// once, its box ready and the passes of the turn's previous job collected
+	// ([Coordinator.awaitPasses]), so the job starts from what those saved, where
+	// a memory read as the request was built is the one before them.
+	Memory func(context.Context) *HarnessMemory
+
+	// MemoryAuthors are the senders that woke its turn, for that memory's
 	// provenance ([PendingRun.MemoryAuthors]).
-	Memory        *HarnessMemory
 	MemoryAuthors []provenance.Author
 
-	// RepoConfig is the seat's trust in repositories' own config for the
-	// harness the launch runs, nil where that harness loads none at a trusted
-	// digest ([RunRequest.RepoConfig]).
-	RepoConfig *RepoConfigTrusts
+	// RepoConfig reads the seat's trust in repositories' own config for the
+	// harness the launch runs ([RunRequest.RepoConfig]); nil, or answering nil,
+	// where that harness loads none at a trusted digest. Asked once, beside
+	// Memory and for its reason: the job starts with the trust as it is then.
+	RepoConfig func(context.Context) *RepoConfigTrusts
 
 	// GitHubMirrors is where the run's repositories are push mirrored on
 	// GitHub ([RunRequest.GitHubMirrors]).
@@ -1370,10 +1376,19 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		}
 		req.Decided(decided)
 	}
+	// THE SEAT'S MEMORY AND TRUSTS AS THEY ARE NOW ([LaunchRequest.Memory]).
+	var memory *HarnessMemory
+	if req.Memory != nil {
+		memory = req.Memory(ctx)
+	}
+	var trusts *RepoConfigTrusts
+	if req.RepoConfig != nil {
+		trusts = req.RepoConfig(ctx)
+	}
 	// AND, FOR A HARNESS THAT SEARCHES ITS OWN STORE, THE SEAT'S OTHER
 	// SESSIONS, whichever session the run continues or starts (searched.go),
 	// listed after the decision is told, which never waits on the log's read.
-	searched := c.searchedSessions(ctx, req, runner, continued.session)
+	searched := c.searchedSessions(ctx, req, runner, memory, continued.session)
 	// THE ENVIRONMENT THE JOB IS STARTED WITH, the launch's own with the
 	// run's telemetry and the paths it is handed in this box, read once: it
 	// is what the job is handed, and what its session's capture scrubs out
@@ -1419,7 +1434,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Effort:    req.Effort,
 		WebDenied: req.WebDenied,
 		Workflows: req.Workflows,
-		Memory:    req.Memory,
+		Memory:    memory,
 		// WHERE THE LISTING OF WHAT THE BOX'S SETUP LEFT COMES FROM: the box,
 		// made for this job, or the record of the job it was made for.
 		MemorySetup: memorySetupOf(took, reused, opened.Prior),
@@ -1438,7 +1453,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		ReportedRepos: repoNames(Pushable(req.Spec.Repos)),
 		// THE SEAT'S TRUSTED REPOSITORY CONFIG, each Gitlet repository keyed
 		// by the id its grant names ([RunRequest.RepoConfig]).
-		RepoConfig:    repoConfigLaunch(req.RepoConfig, req.Spec.Repos),
+		RepoConfig:    repoConfigLaunch(trusts, req.Spec.Repos),
 		GitHubMirrors: req.GitHubMirrors,
 		Placement:     req.Spec.Placement,
 		// THE SKILLS ITS HARNESS IS HANDED AS ITS OWN, and where it reports

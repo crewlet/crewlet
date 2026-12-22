@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -36,16 +37,29 @@ var openCodeRestores = map[string]string{"XDG_DATA_HOME": openCodeDataWas, "OPEN
 // directory: unset where it leads out, its value kept as croleft for the launch to name
 // ([openCodeDocs]), and where empty, with which 2.3.2 does not start (both measured).
 //
-// crodb is the database's file, its links followed ([homeFileShell]): beside it
-// SQLite keeps what it has not written back yet.
+// crodb is the database's file, its links followed ([homeFileShell]) and its
+// directory's ([openCodeRealShell]): beside it SQLite keeps what it has not written
+// back yet.
 func openCodeOwnData(paths Paths) string {
-	return homeInsideShell(paths.Home) + homeFileShell + `croleft=; if crinhome "` + openCodeDataDir + `" && crocin "` + openCodeDataDir + `/opencode.db"; then crodb=$crof
+	return homeInsideShell(paths.Home) + homeFileShell + openCodeRealShell + `croleft=; if crinhome "` + openCodeDataDir + `" && crocin "` + openCodeDataDir + `/opencode.db"; then crodb=$crof
 else export ` + openCodeDataWas + `="${XDG_DATA_HOME+=$XDG_DATA_HOME}" XDG_DATA_HOME=` + shellword.Quote(paths.OpenCodeData()) + `; crodb="` + openCodeDataDir + `/opencode.db"; fi
 [ -n "${OPENCODE_DB-none}" ] || { export ` + openCodeDBWas + `="="; unset OPENCODE_DB; }
 case ${OPENCODE_DB-} in '' | :memory:) cronamed= ;; /*) cronamed=$OPENCODE_DB ;; *) cronamed="` + openCodeDataDir + `/$OPENCODE_DB" ;; esac
 if [ -n "$cronamed" ]; then if crocin "$cronamed"; then crodb=$crof; else croleft=$OPENCODE_DB; export ` + openCodeDBWas + `="=$OPENCODE_DB"; unset OPENCODE_DB; fi; fi
+! croreal "$crodb" || crodb=$crof
 `
 }
+
+// openCodeRealShell defines croreal, which sets crof to the file $1 by its
+// directory's physical path, what is not there yet named below the nearest that is: so
+// a directory made later leaves the path as it was, and one linked elsewhere since does
+// not. A relative path stays as it is. It fails, crof as it was, for one behind a link
+// leading nowhere.
+const openCodeRealShell = `croreal() { case $1 in /*) ;; *) crof=$1; return 0 ;; esac; crod=${1%/*}; cror=/${1##*/}
+while ! crop=$(cd -P -- "${crod:-/}" 2> /dev/null && pwd -P && echo .); do
+if [ -z "$crod" ] || [ -L "$crod" ]; then return 1; fi; cror=/${crod##*/}$cror; crod=${crod%/*}; done
+crop=${crop%?.}; crof=${crop%/}$cror; }
+`
 
 // startsFrom is [openCodeOwnData] ([startsFrom]).
 func (OpenCode) startsFrom(paths Paths) string { return openCodeOwnData(paths) }
@@ -80,14 +94,19 @@ fi
 
 // openCodeRunData is the shell a save and a pack on demand start with: neither has
 // the environment of the run whose session it packs, so it takes the data the run
-// recorded ([openCodeSettleData]), judging nothing again, though a link moved since.
-// With no record, from a run that never got that far, it judges its own.
+// recorded ([openCodeSettleData]). A LINK MOVED SINCE MAY LEAD OPENCODE TO ANOTHER
+// DATABASE, a person's perhaps, which would answer that there is no such session: the
+// pack fails instead, saying so, before any OpenCode starts. With no record, from a
+// run that never got that far, it judges its own.
 func openCodeRunData(paths Paths) string {
 	at := shellword.Quote(paths.OpenCodeDatabase())
 	return `crodb=; if [ -f ` + at + ` ] && [ ! -L ` + at + ` ]; then { IFS= read -r croxdg && IFS= read -r cronamed && IFS= read -r crodb; } 2> /dev/null < ` + at + ` || crodb=; fi
 if [ -n "$crodb" ]; then
 case $croxdg in =*) export XDG_DATA_HOME="${croxdg#=}" ;; *) unset XDG_DATA_HOME ;; esac
 case $cronamed in =*) export OPENCODE_DB="${cronamed#=}" ;; *) unset OPENCODE_DB ;; esac
+case ${OPENCODE_DB-} in '' | :memory:) cronamed="` + openCodeDataDir + `/opencode.db" ;; /*) cronamed=$OPENCODE_DB ;; *) cronamed="` + openCodeDataDir + `/$OPENCODE_DB" ;; esac
+` + homeInsideShell(paths.Home) + homeFileShell + openCodeRealShell + `crocin "$cronamed" || :; croreal "$crof" || crof="a link that leads nowhere"
+[ "$crof" = "$crodb" ] || { echo "crewlet: $cronamed no longer leads to the database the run used, $crodb, but to $crof, so its session is not packed" >&2; exit ` + strconv.Itoa(packFailed) + `; }
 else
 ` + openCodeOwnData(paths) + "fi\n"
 }

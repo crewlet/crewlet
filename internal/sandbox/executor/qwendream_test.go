@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"os"
@@ -605,6 +606,58 @@ func TestAPlacedChatThatStaysRefusesNoRun(t *testing.T) {
 	}
 	if got := boxFile(t, box, p.QwenPlaced()); got != line {
 		t.Errorf("the record of the chat that stays is %q, want %q", got, line)
+	}
+}
+
+// A PLACED CHAT IS FORGOTTEN ONLY ONCE IT IS GONE: while a clear cannot remove it in
+// a `~/.qwen` linked out of the box ([outOfReach]), the record stands, and the first
+// clear that can removes the chat and then the record. In the home, a store that is
+// gone took its chats along.
+//
+// Mutations, each red: pass over a line whose directory is not there; drop the record
+// with a chat left; keep it for a store gone from the home.
+func TestAPlacedChatIsForgottenOnlyOnceItIsGone(t *testing.T) {
+	t.Parallel()
+	const chat = "projects/a-key/chats/" + qwenEarlierA + ".jsonl"
+	for _, how := range []string{"nowhere", "unmounted", "closed", "in the home"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			runner, box, _ := qwenDreamBox(t, "")
+			p, theirs := executor.PathsFor(box), filepath.Join(t.TempDir(), "qwen")
+			record, err := filepath.Rel(box.Home(), p.QwenPlaced())
+			if err != nil {
+				t.Fatal(err)
+			}
+			line := "d1 .qwen/" + chat + "\n"
+			files := map[string]string{record: line}
+			if how != "in the home" {
+				if err := errors.Join(os.Mkdir(theirs, 0o700), os.Symlink(theirs, p.QwenDir())); err != nil {
+					t.Fatal(err)
+				}
+				files[".qwen/"+chat] = "{}\n"
+			}
+			plant(t, box, files)
+			cleared := func() {
+				t.Helper()
+				if _, err := runner.ClearArtifacts(t.Context(), box); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if how != "in the home" {
+				back := outOfReach(t, how, theirs, filepath.Dir(chat))
+				cleared()
+				if got := boxFile(t, box, p.QwenPlaced()); got != line {
+					t.Errorf("with the chat out of reach the clear left the record %q, want %q", got, line)
+				}
+				back()
+			}
+			cleared()
+			for _, at := range []string{filepath.Join(theirs, chat), p.QwenPlaced()} {
+				if _, err := os.Lstat(at); !os.IsNotExist(err) {
+					t.Errorf("%s is left (%v)", at, err)
+				}
+			}
+		})
 	}
 }
 

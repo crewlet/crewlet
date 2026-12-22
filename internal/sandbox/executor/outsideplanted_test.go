@@ -280,11 +280,16 @@ func TestALinkedDirectorysOtherFilesOutliveARun(t *testing.T) {
 			t.Errorf("linkedHomes holds %s, which is no registered runner", name)
 		}
 	}
-	for _, name := range executor.Names() {
+	for _, h := range executor.Registered() {
+		name := h.Name()
 		home, ok := linkedHomes[name]
 		if !ok {
 			t.Errorf("runner %s has no entry in linkedHomes, so nothing shows what its runs leave in a linked directory", name)
 			continue
+		}
+		takes, ok := h.(interface{ HandsSkills() bool })
+		if hands := ok && takes.HandsSkills(); hands == home.noSkills {
+			t.Errorf("%s's entry says noSkills is %v, while its runner takes skills: %v", name, home.noSkills, hands)
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -25,19 +25,22 @@ func (p Paths) QwenDebugDir() string { return p.QwenDir() + "/debug" }
 // QwenDebugged is the sessions, one a line, whose debug log a run has Qwen Code keep
 // in a directory not known to lie in the box's home, each written before Qwen Code
 // starts, so the clear removes the log of a run killed first ([qwenDebuggedGone]).
-// KEPT BY THE CLEAR ([keptRecords]) while it cannot reach that directory.
+// KEPT BY THE CLEAR ([keptRecords]) till each log is known gone.
 func (p Paths) QwenDebugged() string { return p.WorkDir() + "/qwen-debugged" }
 
 // qwenOwnLogGone is the shell functions `qrown SESSION`, which removes that session's
 // debug log, and `latest` where it leads there, and `qrkept`, which does it for each
-// session [Paths.QwenDebugged] names and removes the record. Where the directory
-// cannot be reached just now the log stands behind it, so the record stays too. A
-// record that is no file, or a line naming no session, is none.
+// session [Paths.QwenDebugged] names and removes the record once every log is known
+// gone: outside the home, a directory not there now may be back, its log in it. A
+// record that is no file, or a line naming no session, is none. A session carried to
+// another box over the same directory loses the log that box is writing as this one's
+// clear runs: one recall log, never a person's file.
 func qwenOwnLogGone(paths Paths) string {
 	dir, at := shellword.Quote(paths.QwenDebugDir()), shellword.Quote(paths.QwenDebugged())
 	return `qrown() { rm -f ` + dir + `/"$1".txt; case $(readlink ` + dir + `/latest 2> /dev/null) in "$1".txt | */"$1".txt) rm -f ` + dir + `/latest;; esac; }
-qrkept() { crinhome ` + shellword.Quote(paths.QwenDir()) + `; [ $? != 2 ] || return 0
-if [ -f ` + at + ` ] && [ ! -L ` + at + ` ]; then while IFS= read -r qro; do case $qro in '' | *[!0-9A-Za-z_-]*) ;; *) qrown "$qro";; esac; done < ` + at + `; fi; rm -f ` + at + ` || :; }`
+qrkept() { qru=; if [ -f ` + at + ` ] && [ ! -L ` + at + ` ]; then while IFS= read -r qro; do case $qro in '' | *[!0-9A-Za-z_-]*) continue;; esac
+qrown "$qro"; if [ -d ` + dir + ` ] && [ -x ` + dir + ` ]; then [ ! -e ` + dir + `/"$qro".txt ] && [ ! -L ` + dir + `/"$qro".txt ]; else [ ! -d ` + dir + ` ] && crinhome ` + dir + `; fi || qru=1
+done < ` + at + `; fi; [ -n "$qru" ] || rm -f ` + at + ` || :; }`
 }
 
 // qwenDebuggedGone is the shell removing the debug logs [Paths.QwenDebugged] names.

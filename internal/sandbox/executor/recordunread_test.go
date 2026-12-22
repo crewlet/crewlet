@@ -4,6 +4,7 @@ package executor_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -179,11 +180,21 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 			// the script waits, and fails the row.
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
-			script := exec.CommandContext(ctx, sh, "-c", "cd "+shellword.Quote(p.Home)+"\nPATH="+shellword.Quote(box.bin)+":$PATH\n"+before+after)
+			// From a file, as a box runs it: one argument holds 128 KiB at most.
+			parts := filepath.Join(t.TempDir(), "script.sh")
+			if err := os.WriteFile(parts, []byte("cd "+shellword.Quote(p.Home)+"\nPATH="+shellword.Quote(box.bin)+":$PATH\n"+before+after), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			script := exec.CommandContext(ctx, sh, parts)
 			script.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 			script.Cancel = func() error { return syscall.Kill(-script.Process.Pid, syscall.SIGKILL) }
 			added, err := script.Output()
-			if err != nil && !killed {
+			if killed {
+				var ended *exec.ExitError
+				if !errors.As(err, &ended) || ended.ExitCode() != -1 || ctx.Err() != nil {
+					t.Fatalf("the script's parts ended with %v; want them started and killed by their own signal", err)
+				}
+			} else if err != nil {
 				t.Fatalf("the script's parts failed: %v", err)
 			}
 			stream := requestStreams[c.harness.Name()](1)

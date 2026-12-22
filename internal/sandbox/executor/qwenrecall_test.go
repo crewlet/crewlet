@@ -3,6 +3,7 @@
 package executor_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -189,17 +190,50 @@ func TestAQwenDebugDirThatIsALinkKeepsWhatItNames(t *testing.T) {
 	}
 }
 
+// outOfReach makes theirs, a directory the box's home links to, one a clear cannot
+// remove a file of sub in, how it says, and answers what brings it back: the link
+// leads nowhere, or to the empty directory a disk is mounted on, or sub is closed to
+// writes.
+func outOfReach(t *testing.T, how, theirs, sub string) (back func()) {
+	t.Helper()
+	away, closed := theirs+".away", filepath.Join(theirs, sub)
+	do := func(errs ...error) {
+		t.Helper()
+		if err := errors.Join(errs...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	switch how {
+	case "nowhere":
+		do(os.Rename(theirs, away))
+		return func() { do(os.Rename(away, theirs)) }
+	case "unmounted":
+		do(os.Rename(theirs, away), os.Mkdir(theirs, 0o700))
+		return func() { do(os.Remove(theirs), os.Rename(away, theirs)) }
+	case "closed":
+		if os.Geteuid() == 0 {
+			t.Skip("no mode keeps root from removing a file")
+		}
+		do(os.Chmod(closed, 0o500))                               //nolint:gosec // a directory nothing can be removed from
+		t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })         //nolint:gosec // the test's own directory, to be removed
+		return func() { t.Helper(); do(os.Chmod(closed, 0o700)) } //nolint:gosec // the same
+	}
+	t.Fatalf("no such way out of reach: %q", how)
+	return nil
+}
+
 // IN A DIRECTORY OUTSIDE THE HOME A RUN REMOVES ITS OWN SESSION'S LOG ALONE: a
 // person's Qwen Code, or another box's, may log there too. Its log goes as the
 // run starts, one an earlier run of the session left, and as it ends; killed
 // with its script, as the next clear runs, whichever harness that is for, by the
 // session the run recorded before Qwen Code started. `latest` goes only where it
-// names that log. A record naming no session removes nothing. While the directory
-// cannot be reached the record stands, and the first clear that can removes the log.
+// names that log. A record naming no session removes nothing. While the log cannot be
+// removed ([outOfReach]) the record stands, and the first clear that can removes it.
 //
 // Mutations, each red: remove every `*.txt` there; remove `latest` whatever it
 // names; write the record after the log is on; leave it out of the clear; take
-// a record as it reads; drop it with the directory away.
+// a record as it reads; drop it with the link leading nowhere, or to a directory
+// without the log's, or with the log still there.
 func TestAQwenRunRemovesOnlyItsOwnLogOutsideTheHome(t *testing.T) {
 	t.Parallel()
 	const other = "another-session"
@@ -207,13 +241,15 @@ func TestAQwenRunRemovesOnlyItsOwnLogOutsideTheHome(t *testing.T) {
 		latest string // what `latest` names as the run is over
 		record string // what the box's record holds as the clear runs, "" for the run's
 		killed bool
-		away   bool // the directory cannot be reached as a first clear runs
+		away   string // how the directory is [outOfReach] as a first clear runs
 		left   []string
 	}{
 		"ended, its log the latest":           {latest: fixtureSession, left: []string{other + ".txt"}},
 		"ended, another's the latest":         {latest: other, left: []string{other + ".txt", "latest"}},
 		"killed, its log the latest":          {latest: fixtureSession, killed: true, left: []string{other + ".txt"}},
-		"killed, its directory away":          {latest: other, killed: true, away: true, left: []string{other + ".txt", "latest"}},
+		"killed, its link leading nowhere":    {latest: other, killed: true, away: "nowhere", left: []string{other + ".txt", "latest"}},
+		"killed, its disk unmounted":          {latest: other, killed: true, away: "unmounted", left: []string{other + ".txt", "latest"}},
+		"killed, its log kept from removal":   {latest: other, killed: true, away: "closed", left: []string{other + ".txt", "latest"}},
 		"killed, another's the latest":        {latest: other, killed: true, left: []string{other + ".txt", "latest"}},
 		"killed, its record another file":     {latest: other, killed: true, record: "../kept", left: []string{other + ".txt", fixtureSession + ".txt", "latest"}},
 		"killed, its record every log's name": {latest: other, killed: true, record: "*", left: []string{other + ".txt", fixtureSession + ".txt", "latest"}},
@@ -251,19 +287,15 @@ func TestAQwenRunRemovesOnlyItsOwnLogOutsideTheHome(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if c.away {
-				if err := os.Rename(theirs, theirs+".away"); err != nil {
-					t.Fatal(err)
-				}
+			if c.away != "" {
+				back := outOfReach(t, c.away, theirs, "debug")
 				if _, err := runner.ClearArtifacts(t.Context(), b); err != nil {
 					t.Fatal(err)
 				}
 				if got := boxFile(t, b, p.QwenDebugged()); got != fixtureSession+"\n" {
-					t.Errorf("with the directory away the clear left the record %q, want the run's session", got)
+					t.Errorf("with the log out of reach the clear left the record %q, want the run's session", got)
 				}
-				if err := os.Rename(theirs+".away", theirs); err != nil {
-					t.Fatal(err)
-				}
+				back()
 			}
 			if c.killed {
 				if _, err := runner.ClearArtifacts(t.Context(), b); err != nil {

@@ -2,6 +2,7 @@ package executor
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -463,9 +464,17 @@ func TestWithNoProcAStopHookOrATurnsBeatIsFoundByPs(t *testing.T) {
 				if c.deaf {
 					trap = `trap '' TERM`
 				}
-				stand := exec.CommandContext(t.Context(), "sh", "-c", trap+`; while :; do sleep 0.1; done`, file) //nolint:gosec // the case's stand-in
+				stand := exec.CommandContext(t.Context(), "sh", "-c", trap+`; echo up; while :; do sleep 0.1; done`, file) //nolint:gosec // the case's stand-in
+				up, err := stand.StdoutPipe()
+				if err != nil {
+					t.Fatal(err)
+				}
 				if err := stand.Start(); err != nil {
 					t.Fatal(err)
+				}
+				// Told before its trap is set, it would end as any process does.
+				if _, err := io.ReadFull(up, make([]byte, len("up\n"))); err != nil {
+					t.Fatalf("the stand-in never came up: %v", err)
 				}
 				exited := make(chan error, 1)
 				go func() { exited <- stand.Wait() }()

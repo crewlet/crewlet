@@ -332,7 +332,7 @@ func hermesInstall(req sandbox.RunRequest, paths Paths) string {
 	// 0.23.3's code): the carry script writes the plugin's name into the run
 	// home's config.yaml itself. AT EVERY LAUNCH, since that file is a person's and
 	// its installer's to put back, and never over a disable, which it refuses.
-	line(`po=$(hcarry plugon %[1]s); case "$po" in 'crewlet-carry ok') ;; 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent'"'"'s configuration does not take the run'"'"'s own plugin: %%s. The run was refused before Hermes Agent started.\n' "${po#crewlet-carry refused }" >&2; exit 1;; *) echo 'crewlet: %[1]s could not be added to the plugins Hermes Agent loads (plugins.enabled in its config.yaml), so the run does not start' >&2; exit 1;; esac`,
+	line(`po=$(hcarry plugon %[1]s); case "$po" in 'crewlet-carry ok') ;; 'crewlet-carry short '?*) unchecked "${po#crewlet-carry short }";; 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent'"'"'s configuration does not take the run'"'"'s own plugin: %%s. The run was refused before Hermes Agent started.\n' "${po#crewlet-carry refused }" >&2; exit 1;; *) echo 'crewlet: %[1]s could not be added to the plugins Hermes Agent loads (plugins.enabled in its config.yaml), so the run does not start' >&2; exit 1;; esac`,
 		hermesPluginName)
 	line(`if [ -s %[1]s ]; then while IFS= read -r s; do case "$s" in ''|*/*|.*) ;; *) rm -rf %[2]s/"$s";; esac; done < %[1]s; fi`,
 		installed, q(paths.HermesSkills()))
