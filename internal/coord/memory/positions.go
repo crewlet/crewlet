@@ -452,20 +452,6 @@ func (f *Fleet) RecordReadsOf(_ context.Context, log, nodeID string) (coord.Reco
 	return r, ok, nil
 }
 
-// RecordReads reads every node's record for one log, by node.
-func (f *Fleet) RecordReads(_ context.Context, log string) ([]coord.RecordReads, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []coord.RecordReads
-	for _, key := range slices.Sorted(maps.Keys(f.recordReads)) {
-		if r := f.recordReads[key]; r.Log == log {
-			r.Fields = slices.Clone(r.Fields)
-			out = append(out, r)
-		}
-	}
-	return out, nil
-}
-
 // PutClock writes a node's clock row, stored at the twin's own instant. See
 // the KV backend.
 func (f *Fleet) PutClock(_ context.Context, c coord.NodeClock) error {

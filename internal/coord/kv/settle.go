@@ -238,9 +238,9 @@ var (
 
 	// positionsHolding is the positions register's: a class for every key
 	// family it holds, each record's widest within its bound. Every class a
-	// boot reads (a node's row, a floor, a capacity window, an admission) is
-	// small, read at the term, so no boot window moves. No key the store
-	// writes falls to the rest.
+	// boot reads (a node's row, a floor, a capacity window, an admission, the
+	// fields it reads on a log) is small, read at the term, so no boot window
+	// moves. No key the store writes falls to the rest.
 	positionsHolding = holding{classes: []keyClass{
 		{keys: coord.DocumentFilter(coord.MCPListingClass), class: mcpListingValue},
 		{keys: coord.DocumentFilter(coord.MCPDefinitionClass), class: mcpDefinitionValue},
