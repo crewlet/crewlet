@@ -63,10 +63,11 @@ func Coalesce(prompts Prompts, evs []types.ExternalNotification, at []time.Time)
 // same partition by a watcher's remark would otherwise lose the promise to
 // whichever event the broker delivered last.
 //
-// ONE SURFACE, because a turn owes one ([turn.Reply] names one). Sources whose
-// wakes can owe different surfaces partition them apart (the tracker cuts its
-// key by the surface owed), so every constituent owes the same surface or
-// none and latest-wins only picks among equals.
+// ONE SURFACE, because a merged notification names one
+// ([types.ExternalNotification.Owes]). Sources whose wakes can owe different
+// surfaces partition them apart (the tracker cuts its key by the surface
+// owed), so every constituent owes the same surface or none and latest-wins
+// only picks among equals.
 func mergedOwes(ordered []constituent) string {
 	for i := len(ordered) - 1; i >= 0; i-- {
 		if owes := ordered[i].event.Owes; owes != "" {

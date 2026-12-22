@@ -25,7 +25,6 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/boxhelper"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/prereqtest"
-	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 	"github.com/crewlet/crewlet/internal/sourcetree"
@@ -815,15 +814,19 @@ func TestAMuseRunsArtifactsAreItsOwnFiles(t *testing.T) {
 	}
 }
 
-// A MUSE SESSION IS JUDGED ON THE SAFE SIDE: its record holds no window, so a
-// relaunch hands the summarized telling, thins nothing, and counts a brief's
-// byte as a token.
+// A MUSE SESSION IS JUDGED ON THE SAFE SIDE: its record holds no window and its
+// box says no point, so a relaunch hands the summarized telling, thins nothing,
+// and counts a brief's byte as a token.
 //
-// Mutation: judge it by a window.
+// Mutation: charge its brief at 4, or give it a point reader.
 func TestAMuseSessionIsJudgedOnTheSafeSide(t *testing.T) {
 	got := SessionTraits(MuseName)
-	if got.FirstRequest != harnessprofile.FirstRequestBox || got.CallKeying != sandbox.CallKeyingNone || got.Charge != 1 {
+	if got.CallKeying != sandbox.CallKeyingNone || got.Charge != 1 {
 		t.Fatalf("traits = %+v", got)
+	}
+	point, err := NewMuse().ReadBoxPoint(t.Context(), sandbox.NewFakeSandbox("b"), sandbox.PointAsk{})
+	if err != nil || point.Mark != sandbox.PointUnread {
+		t.Fatalf("the box's point = %+v (%v), want unread, so it never proves a session whole", point, err)
 	}
 }
 

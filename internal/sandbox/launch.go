@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/events"
@@ -99,8 +100,10 @@ type TurnRef struct {
 	SpanID  string
 
 	// Reply is who is waiting for this turn, persisted so the resumed turn
-	// inherits the same delivery obligation. See [PendingRun.Reply].
-	Reply string
+	// inherits the same delivery obligation. See [PendingRun.Reply]; ReplyAlso
+	// is [PendingRun.ReplyAlso].
+	Reply     string
+	ReplyAlso []string
 
 	// Depth and Chain are the delegation state a resumed turn inherits.
 	Depth int
@@ -711,17 +714,16 @@ type Continuation struct {
 	Told, Fresh BriefTold
 
 	// Summarized is the prompt the copy is given told as a session that may
-	// be a summary, beside Brief, where its first request is the launch's to
-	// judge in the box (an OpenCode copy whose count has a bound), and
-	// SummarizedTold what it told of the round: handed where the box's point
-	// does not prove Brief sends the copy whole ([BoxPoint.SendsWhole]).
-	// "" where the runner judged the first request itself. Count and
-	// CountProvider are the copy's count off the job's record and the
-	// provider of the reply it is anchored on, which it is judged by.
+	// be a summary, beside Brief, where the copy's count has a bound
+	// ([ResumedCount.Bound]), and SummarizedTold what it told of the round:
+	// handed where the box's point does not prove Brief sends the copy whole
+	// ([BoxPoint.SendsWhole]). "" where it has none, Brief then that telling.
+	// Count and CountAnchor are the copy's count off the job's record and its
+	// anchor, which the box is judged by.
 	Summarized     string
 	SummarizedTold BriefTold
 	Count          *ResumedCount
-	CountProvider  string
+	CountAnchor    string
 }
 
 // BriefTold is what one brief a launch hands its run told of the round
@@ -914,6 +916,15 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	if req.Spec.Harness == "" {
 		return LaunchResult{}, fmt.Errorf("sandbox: a launch needs the harness it runs")
 	}
+	// AND EVERY ANSWER THE TURN OWES, which the row holds whole or not at all:
+	// past the bound it is refused rather than written short ([MaxOwedAnswers]),
+	// FOR GOOD ([turn.ErrPermanent]): a redelivery owes the same answers, so the
+	// dispatcher abandons the trigger, recorded, rather than retrying it.
+	if owed := len(req.Turn.ReplyAlso) + 1; owed > MaxOwedAnswers {
+		return LaunchResult{}, fmt.Errorf("sandbox: turn %s owes %d answers, past the %d a run's row holds "+
+			"(MaxOwedAnswers): one of its sources broke its bound (%w)", req.Turn.TurnID, owed, MaxOwedAnswers,
+			turn.ErrPermanent)
+	}
 	// THE GRANTS ARE HELD TO THEIR GRAMMAR BEFORE THE ROW IS WRITTEN: the row
 	// is what a box's request to Gitlet is admitted against, so a
 	// repository it could not carry, or one it names twice, is never on it.
@@ -974,6 +985,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// trigger nor this frame.
 		ConversationKey: req.Turn.ConversationKey,
 		Reply:           req.Turn.Reply,
+		ReplyAlso:       req.Turn.ReplyAlso,
 		TraceID:         req.Turn.TraceID, SpanID: req.Turn.SpanID,
 		DelegationDepth: req.Turn.Depth, DelegationChain: req.Turn.Chain,
 		WorkItem: req.Turn.WorkItem, Answered: slices.Clone(req.Turn.Answered),

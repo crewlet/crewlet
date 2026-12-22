@@ -58,7 +58,7 @@ func (m *MemoryCompletions) WorkedAt(_ context.Context, handle string, keys []st
 
 // WorkedBy returns the keys already recorded for this seat, each with the turn
 // that worked it.
-func (m *MemoryCompletions) WorkedBy(_ context.Context, handle string, keys []string) map[string]string {
+func (m *MemoryCompletions) WorkedBy(_ context.Context, handle string, keys []string) (map[string]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make(map[string]string, len(keys))
@@ -68,7 +68,7 @@ func (m *MemoryCompletions) WorkedBy(_ context.Context, handle string, keys []st
 			out[k] = rec.turn
 		}
 	}
-	return out
+	return out, nil
 }
 
 // Record marks a key worked.

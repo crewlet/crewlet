@@ -361,7 +361,7 @@ A Worklet **state notice** (a wake under `assignee`, `blocking`, `unblocked` or 
 
 **And a wake whose relation ended starts no turn** ([ADR-0162](../../adr/0162-an-item-in-progress-says-why-it-is-not-moving.md)). A state notice that reaches a seat because it holds the item (`assignee`; `blocking` on the item others now wait on, naming those dependents in its metadata, `dependents`; `unblocked` on the item whose blockers closed) is checked at dispatch, before any model call, against its item and named dependents, each read no older than the wake's change (`trigger_position`). It is moot when its item was finished, removed or assigned to somebody else since; a `blocking` notice also when every named dependent was finished, removed or no longer waits on the item; an `unblocked` notice also when its item is blocked again. A `flow` notice tells a lead nobody is moving an item ([Worklet § Notices](../guides/worklet.md#notices)) and names the state it told of (`flow_state`); it is moot once its item was finished or removed or left that state, read with the item's flow (a read without the live projection keeps a notice of a hold it cannot see). A moot notice is dropped with a `work_wake_stale` log line naming reason and why, however late it arrives; the inbox row still records the change. Never dropped: a comment or a change carrying one, a wake under any other reason, a `blocking` wake naming no dependent, or one whose item or dependents cannot be read.
 
-**And a wake a running run read starts no turn.** A wake its requester sent about a run's work while the run held the seat, read by the run as a wake item ([Code Sandbox](code-sandbox.md#notes-to-a-running-run)), is recorded worked by the run's turn in the completion ledger as it is read; when the inbox is let go its delivery is dropped with a `TurnTriggerSkipped` whose disposition is `joined`, naming that turn, and the turn ledger counts it ([ADR-0167](../../adr/0167-a-busy-seats-wake-from-its-requester-joins-the-running-run.md)). A wake the run never read is drained and runs as usual. A lead's message filed as their note on the running turn is recorded worked at the filing and dropped `joined` the same way, and one the triage absorbed as noise owing nothing in the run's own conversation is dropped with the disposition `absorbed`, naming the running turn ([ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)).
+**And a wake a running run read starts no turn.** A wake its requester sent about a run's work while the run held the seat, read by the run as a wake item ([Code Sandbox](code-sandbox.md#notes-to-a-running-run)), is recorded worked by the run's turn in the completion ledger as it is read; when the inbox is let go its delivery is dropped with a `TurnTriggerSkipped` whose disposition is `joined`, naming that turn, and the turn ledger counts it ([ADR-0167](../../adr/0167-a-busy-seats-wake-from-its-requester-joins-the-running-run.md)). A wake the run never read is drained and runs as usual, and so does one it read and handed back with `hand_back_message`, as its writer's own turn, unless another run of the seat claimed it. A lead's message filed as their note on the running turn is recorded worked at the filing and dropped `joined` the same way, and one the triage absorbed as noise owing nothing in the run's own conversation is dropped with the disposition `absorbed`, naming the running turn ([ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)).
 
 **The ack budget.** Every drained message's ack clock starts at receive, but a partition handler is a multi-minute turn, so later messages stay unacked for the *sum* of the preceding turns. `DefaultAckWait` is 30 minutes and collection plus one handler run must fit, so the linger is capped at 60 s. The cap is `queue.MaxLingerSeconds`: the contract clamps to it on every read and config validation refuses an out-of-range value at load, so an operator is told rather than silently cut.
 
@@ -820,14 +820,18 @@ agent_turn_joined          # what became of a wake the engine handed this
                            # it, `unread` where nothing handed it over before
                            # its job ended; each but `unread` at its step
                            # (`boundary`, `iteration`) and job (`launch_id`).
-                           # One record a wake, under an id from the turn and
+                           # One record a wake (two for one handed back,
+                           # below), under an id from the turn and
                            # the wake: published by the node whose read
                            # confirmed it, or by the node that ended its job
                            # (a relaunch, or the turn's ending). Carries
                            # wake_id, trigger_ids, written_by,
                            # written_by_kind, written_on, owes_answer and
                            # sent_at, never the message's words, which its
-                           # conversation keeps
+                           # conversation keeps. A wake the run handed back
+                           # with `hand_back_message` gets one more, `handed_back`,
+                           # under an id of its own: its delivery runs as its
+                           # writer's own turn
 agent_phase_started
 agent_phase_completed      # one phase's durable record: prompts, response,
                            # tool calls, and `rounds[]` — each provider call's

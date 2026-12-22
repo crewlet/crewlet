@@ -30,6 +30,13 @@ const REASON_NOTES: Record<string, string> = {
 /** The note beside a seat whose running turn took the message into its work. */
 const JOINED_NOTE = "taken into its running work";
 
+/** The note beside a seat whose running turn read the message and handed it
+ *  back: it waits for a turn of its own, which answers it. */
+const HANDED_BACK_NOTE = "handed back by its running work, waiting for a turn of its own";
+
+/** The note each take that still owes the answer adds beside the seat. */
+const TAKE_NOTES: Record<string, string> = { joined: JOINED_NOTE, handed_back: HANDED_BACK_NOTE };
+
 /** What stands for an answer from a seat whose running turn read the message
  *  there and found it asks nothing: no reply, and none owed. */
 const ABSORBED_NOTE = "nothing to answer, read in its running work";
@@ -37,9 +44,9 @@ const ABSORBED_NOTE = "nothing to answer, read in its running work";
 /**
  * The seats a reach names, as the receipt draws them, answered or not, and
  * when. A seat whose running turn took the message instead of a turn of its own
- * says so: joined, it is still waited on, noted as taken into its work;
- * absorbed, it owes nothing, and stands with those that answered as having
- * read it there.
+ * says so: joined or handed back, it is still waited on, noted as taken into
+ * its work or handed back to a turn of its own; absorbed, it owes nothing, and
+ * stands with those that answered as having read it there.
  */
 export function reachRecipients(
   reach: ChatReach | undefined,
@@ -59,9 +66,10 @@ export function reachRecipients(
       return { ...base, reason: REASON_NOTES[r.reason], answered: true, answeredAt: when };
     }
     const note = REASON_NOTES[r.reason];
+    const taking = take ? TAKE_NOTES[take.as] : undefined;
     return {
       ...base,
-      reason: take?.as === "joined" ? (note ? `${note}, ${JOINED_NOTE}` : JOINED_NOTE) : note,
+      reason: taking ? (note ? `${note}, ${taking}` : taking) : note,
       answered: at !== undefined,
       ...(at !== undefined && timeOf ? { answeredAt: timeOf(at) } : {}),
     };

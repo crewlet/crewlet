@@ -35,7 +35,7 @@ Whoever reads the question weighs, as before any answer it writes to a colleague
 
 ## Inside a meet
 
-Every message is one durable wake on the recipient seat's inbox, stating who wrote it and whom each side works for. A working run reads it as a note at its next step; a run waiting on the meet in a call gets it as that call's result; a run parked on the meet is carried on with it in its own session. A run on other work is never handed a meet's message.
+Every message is one durable wake on the recipient seat's inbox, stating who wrote it and whom each side works for. A working run reads it as a note at its next step; a run waiting on the meet in a call gets it as that call's result; a run parked on the meet is carried on with it in its own session. A run on other work is never handed a meet's message. A run never hands one back (`hand_back_message` refuses it): its meet settled its delivery as the run took it, so it is answered in the meet, or the run leaves the meet.
 
 **Sending** answers what the send knows: the message's number, whom it went to, and which members are out of the meet and why. Whether each member's run takes it is decided later, on that member's node; a run that cannot take it is told back to the speaker as the engine's message in the meet.
 

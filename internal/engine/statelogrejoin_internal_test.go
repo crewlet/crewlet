@@ -326,8 +326,11 @@ type refusingHolds struct {
 
 func (r *refusingHolds) PutHold(context.Context, coord.TrimHold) error {
 	r.asked.Add(1)
-	return errors.New("the coordination store refused this node's write")
+	return errHoldRefused
 }
+
+// errHoldRefused is what a [refusingHolds] answers.
+var errHoldRefused = errors.New("the coordination store refused this node's write")
 
 // refusingPositions is a register whose positions read is refused once armed,
 // as a coordination store that cannot be reached refuses it — the first fleet
@@ -906,7 +909,7 @@ func TestARejoinWhoseRecordFailsAfterTheInstallIsAnAdoption(t *testing.T) {
 // would meet: nothing was installed or closed. So the rejoin must not announce
 // the estate replaced (closing every dashboard socket and resetting every
 // artifact room, on every retry), and answers as a node still behind, so its
-// retry widens.
+// retry widens, naming the fault it met.
 func TestARejoinThatMetAFaultOfItsOwnReplacesNothing(t *testing.T) {
 	t.Parallel()
 	n := openRejoinNode(t)
@@ -931,6 +934,9 @@ func TestARejoinThatMetAFaultOfItsOwnReplacesNothing(t *testing.T) {
 	if !errors.Is(err, errJoinUnable) {
 		t.Fatalf("rejoin = %v, want %v — a node whose own pin was refused is "+
 			"behind, as when nobody could donate, and retries", err, errJoinUnable)
+	}
+	if !errors.Is(err, errHoldRefused) {
+		t.Errorf("rejoin = %v, which does not name the fault it met: %v", err, errHoldRefused)
 	}
 	if holds.asked.Load() == 0 {
 		t.Fatal("the join never asked for its pin, so nothing here met the fault")

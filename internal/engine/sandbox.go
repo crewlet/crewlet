@@ -1824,12 +1824,12 @@ func runnerResume(in resumeInput, steered []steer.Read, seal *sandbox.CallSeal,
 		// ([runner.Resume.NextRequest]).
 		NextRequest: in.Run.Launch.NextRequest(),
 		// AND WHAT ITS HARNESS COUNTS THAT COPY AT, as the read that
-		// collected the job found it, with the provider an OpenCode count's
-		// reply was answered by, and the restart the job's launch handed it,
-		// which the copy's own and a capture of the job are compared with: a
-		// relaunch judges whether the session reaches its first request whole
-		// by them ([runner.Resume.Count], [runner.Resume.BasisRestart]).
-		Count: in.Run.Launch.ResumedCount, CountProvider: in.Run.Launch.CountProvider,
+		// collected the job found it, with that count's anchor, and the restart
+		// the job's launch handed it, which the copy's own and a capture of the
+		// job are compared with: whether the session reaches a relaunch's first
+		// request whole is judged by them ([runner.Resume.Count],
+		// [runner.Resume.BasisRestart]).
+		Count: in.Run.Launch.ResumedCount, CountAnchor: in.Run.Launch.CountAnchor,
 		BasisRestart: in.Run.Launch.RestartBasis(),
 		// AND THE TURN'S LEADS AS THE RESUME READ THEM BESIDE ITS ROW, opened,
 		// those its job's brief told marked: a relaunch continuing that job's
@@ -2280,15 +2280,15 @@ func resumeInputFor(in resumeInput, reply turn.Reply) turn.Input {
 // ([sandbox.ErrResumeUnavailable]). The package doc's "A resume another node or
 // build can make" says why.
 func resumeReply(run sandbox.PendingRun) (turn.Reply, error) {
-	reply := turn.ParseReply(run.Reply)
+	reply := turn.ParseReply(run.Reply).WithAlso(run.ReplyAlso)
 	if !reply.Valid() {
 		routed := sandbox.ErrResumeElsewhere
 		if run.Reply == "" {
 			routed = sandbox.ErrResumeUnavailable
 		}
 		return turn.Reply{}, fmt.Errorf(
-			"%w: run %s carries reply %q, which is not one of %q, %q or %q",
-			routed, run.TurnID, run.Reply,
+			"%w: run %s carries reply %q with further answers %s, which is not one of %q, %q or %q",
+			routed, run.TurnID, run.Reply, words.And(run.ReplyAlso),
 			turn.ReplyNone, turn.ReplyTool, turn.ReplyMeet)
 	}
 	return reply, nil
@@ -2582,7 +2582,7 @@ func sandboxTurnRef(ctx context.Context, t *turnctx.Turn, role string) sandbox.T
 		// The delivery obligation, so the resumed turn knows whether
 		// anybody is waiting: it sees neither its trigger nor this frame,
 		// and the row is the only place this can reach it from.
-		Reply: t.Reply,
+		Reply: t.Reply, ReplyAlso: t.ReplyAlso,
 		// AND THE ITEM, for the same reason: the resumed turn is charged
 		// to what this one was on, and has no trigger to resolve it from.
 		WorkItem: t.WorkItem, Answered: slices.Clone(t.Answered),

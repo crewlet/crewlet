@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"path"
@@ -31,6 +32,11 @@ type memoryFacts struct {
 
 	// Release is the harness's bare release, "" where it printed none.
 	Release string
+
+	// Prerelease is the release a pre-release it printed builds toward, its
+	// MAJOR.MINOR.PATCH (0.30.9 of 0.30.9-nightly.20261220.15911151), ""
+	// where it printed none ([prereleaseOf]).
+	Prerelease string
 
 	// Env is each variable the row reads that the run's environment sets,
 	// as its pins and the box's login shell leave it, before any settings
@@ -68,12 +74,16 @@ type memorySettingsFile struct {
 // for the rest).
 const memoryFactsWait = harnessVersionWait + 10*time.Second
 
+// errFactsUnread is a box that answered a read of its facts with a failure, or
+// not in time, rather than one that could not be asked.
+var errFactsUnread = errors.New("the box answered no facts")
+
 // readMemoryFacts reads what row places its scopes by, in box: under the
-// run's own environment where the row reads more than the realpath (req's,
-// the box's login shell, then switches, the harness's launch's own
+// run's own environment where the row reads more than the realpath (env, the
+// launch's, the box's login shell, then switches, the harness's launch's own
 // [harnessSwitches], over them), as the run's harness starts.
 func readMemoryFacts(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
-	req sandbox.RunRequest, switches string) (memoryFacts, error) {
+	env map[string]string, switches string) (memoryFacts, error) {
 	dir := path.Join(paths.Home, sandbox.WorkspaceSubdir)
 	if row.StartsIn != nil {
 		dir = row.StartsIn(paths)
@@ -84,9 +94,9 @@ func readMemoryFacts(ctx context.Context, box sandbox.Sandbox, paths Paths, row 
 	}
 	cmd := memoryFactsCommand(paths, dir, *row.Reads, switches)
 	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(cmd),
-		sandbox.ExecOptions{Env: req.Env, TimeoutSec: memoryFactsWait.Seconds()})
+		sandbox.ExecOptions{Env: env, TimeoutSec: memoryFactsWait.Seconds()})
 	if err == nil && res.ExitCode != 0 {
-		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+		err = fmt.Errorf("%w: exit %d: %s", errFactsUnread, res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
 	if err != nil {
 		return memoryFacts{}, fmt.Errorf("executor: reading where the harness keeps its memory: %w", err)
@@ -150,7 +160,7 @@ func parseMemoryFacts(paths Paths, out string) (memoryFacts, error) {
 		case 'G':
 			f.GitRoot = at
 		case 'V':
-			f.Release = releaseOf(at)
+			f.Release, f.Prerelease = releaseOf(at), prereleaseOf(at)
 		case 'E':
 			if name, value, ok := strings.Cut(at, "="); ok {
 				f.Env[name] = value
@@ -168,6 +178,23 @@ func parseMemoryFacts(paths Paths, out string) (memoryFacts, error) {
 			f.Realpath)
 	}
 	return f, nil
+}
+
+// prereleaseOf is the MAJOR.MINOR.PATCH of the pre-release a harness's
+// `--version` printed, read as [releaseOf] reads a release, the word cut at
+// its first hyphen; "" where the word is a bare release or no pre-release.
+func prereleaseOf(printed string) string {
+	for _, word := range strings.Fields(printed) {
+		word = strings.TrimSuffix(strings.TrimPrefix(word, "v"), ".")
+		if word == "" || word[0] < '0' || word[0] > '9' {
+			continue
+		}
+		if base, _, cut := strings.Cut(word, "-"); cut {
+			return releaseOf(base)
+		}
+		return ""
+	}
+	return ""
 }
 
 // memoryPlaces is where row's placed scopes lie in a box whose launch read

@@ -356,7 +356,7 @@ func countString(c *sandbox.ResumedCount) string {
 	if c.Restart != nil {
 		restart = fmt.Sprintf("%q", *c.Restart)
 	}
-	return fmt.Sprintf("{tokens %d mark %q window %d restart %s}", c.Tokens, c.Mark, c.Window, restart)
+	return fmt.Sprintf("{tokens %d mark %q restart %s}", c.Tokens, c.Mark, restart)
 }
 
 // tarGzOf is a gzipped tar of one regular member, name, holding body.

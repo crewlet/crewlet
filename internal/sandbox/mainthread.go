@@ -119,10 +119,9 @@ type MainThreadReading struct {
 	// Count is the session's count where it was asked: a bound, or a mark
 	// saying why there is none. Nil where it was not asked.
 	Count *ResumedCount
-	// Provider is the provider of the reply an OpenCode count is anchored on
-	// ([LaunchRecord.CountProvider]), "" for a Claude Code count and where no
-	// reply anchored one.
-	Provider string
+	// Anchor is what the reply the count rests on was made under
+	// ([LaunchRecord.CountAnchor]), "" where it needs none or none was read.
+	Anchor string
 	// Next is the harness's own estimate of the session's next request where
 	// it was asked; zero where it was not, and where the read made none.
 	Next NextRequest
@@ -220,8 +219,7 @@ func askedBoundary(boundary string) bool {
 // collection, stop or loss the receipts of the hooks' serves the copy holds
 // ([askedTakes]). A job not over, and one whose harness did not end its own
 // run where the runner counts no cut-off copy ([ThreadTraits.CountsCutOff]),
-// are counted [CountUnread] with no count read. The count carries the window the run
-// reported ([Result.ReportedWindow]). Every read asks the newest summary where
+// are counted [CountUnread] with no count read. Every read asks the newest summary where
 // summary says to ([Coordinator.asksSummary]). Held within [Coordinator.mainThreadWait],
 // armed here: past it the read ends where it is, the count is [CountUnread]
 // and no receipt is decided; a marked count is logged.
@@ -247,14 +245,13 @@ func (c *Coordinator) readMainThread(ctx context.Context, run PendingRun, box Sa
 		cancel()
 	}
 	if !counts {
-		reading.Count, reading.Provider, reading.Next = nil, "", NextRequest{}
+		reading.Count, reading.Anchor, reading.Next = nil, "", NextRequest{}
 		return reading
 	}
 	count := reading.Count
 	if !ask.Count || count == nil {
 		count = &ResumedCount{Mark: CountUnread}
 	}
-	count.Window = result.ReportedWindow
 	if count.Mark != "" {
 		why := unboundedBecause(count.Mark)
 		switch {
