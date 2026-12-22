@@ -93,7 +93,7 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 	if out := (executor.QwenCode{}).Output(p); slices.Contains(out.Unset, "OPENAI_API_KEY") {
 		t.Errorf("the wrapper keeps OPENAI_API_KEY from the run's shell: %v", out.Unset)
 	}
-	want := map[string]any{"authType": "openai", "qwenHome": p.QwenDir(), "servers": []any{"crewlet"},
+	want := map[string]any{"authType": "openai", "model": "qwen3-coder-plus", "qwenHome": p.QwenDir(), "servers": []any{"crewlet"},
 		"bridge": "crewlet", "mcpWaitMs": float64(60000), "notes": qwenWired().Steer.URL,
 		"skills": qwenWired().SkillLoads.URL, "namespace": "crewlet", "kept": p.QwenRunStart(),
 		"defaults": p.QwenSystemDefaults(), "memoryChainMs": float64(420000), "memoryAnswerMs": float64(30000),

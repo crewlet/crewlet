@@ -207,7 +207,9 @@ const qwenDashScope = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 // Pins are what a run needs whatever the image says (measured on 0.28.4):
 // the run's text in place of Qwen Code's opening identity sentence, the rest
 // of its prompt kept (QWEN_SYSTEM_IDENTITY_MD); no models.dev fetch, a
-// connection of its own every run; the entry's model as OPENAI_MODEL; and,
+// connection of its own every run; the entry's model as OPENAI_MODEL, for a
+// `qwen` the run starts itself (its own is on it by flag,
+// [qwenHelperConfig.Model]); and,
 // set whatever the entry names, since Qwen Code fills each variable its
 // environment lacks from an `.env` file, the variables that move the key or
 // replace the prompt: OPENAI_BASE_URL the entry's or Qwen Code's own (its
@@ -509,8 +511,10 @@ func qwenMCP(s sandbox.MCPServer) map[string]any {
 
 // qwenHelperConfig is what the helper reads ([Paths.QwenHelperConfig]).
 type qwenHelperConfig struct {
-	// AuthType is the sign-in Qwen Code is started with (`--auth-type`).
+	// AuthType is the sign-in Qwen Code is started with (`--auth-type`), Model
+	// the model it is started with and a session it loads is put on, "" for none.
 	AuthType string `json:"authType"`
+	Model    string `json:"model,omitempty"`
 	// QwenHome is where Qwen Code records the session.
 	QwenHome string `json:"qwenHome"`
 	// Servers are the run's MCP servers, waited for before the prompt; Bridge
@@ -619,6 +623,7 @@ const qwenMemoryAnswer = 30 * time.Second
 func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 	c := qwenHelperConfig{
 		AuthType:       qwenSignIn(req.Env),
+		Model:          req.Model,
 		QwenHome:       paths.QwenDir(),
 		Servers:        slices.Sorted(maps.Keys(req.MCPServers)),
 		MCPWaitMs:      qwenMCPWait.Milliseconds(),
