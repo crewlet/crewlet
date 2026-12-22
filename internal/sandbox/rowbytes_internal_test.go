@@ -877,7 +877,8 @@ func worstRow(t *testing.T) PendingRun {
 	// bytes that escape the most.
 	step := runstep.Step{Tool: plain(runstep.ToolLimit), Call: markup(runstep.LineLimit), Made: math.MaxInt,
 		Failed: math.MaxInt, Worked: true, At: math.MaxInt, Of: math.MaxInt, First: markup(runstep.LineLimit),
-		Last: markup(runstep.LineLimit)}
+		Last: markup(runstep.LineLimit), Harness: plain(32), Release: plain(executorkeep.HarnessVersionMaxBytes),
+		RunIn: plain(32)}
 	steps, over := runstep.Keep(slices.Repeat([]runstep.Step{step}, runstep.MaxSteps))
 	if over == 0 {
 		t.Fatalf("the widest %d steps are all kept: the worst list is not at its byte bound", runstep.MaxSteps)

@@ -868,6 +868,7 @@ agent_phase_completed      # one phase's durable record: prompts, response,
                            # the company day each charge counted in, which
                            # the usage domain counts them by. A review's
                            # `step_marks` are the steps it marked, each with
+                           # what ran it (`harness`, its `release`, `run_in`),
                            # its `cause` (agent, setup or crewlet), `why`, and
                            # the `problem` it is: one value for every step
                            # that went wrong alike, in any run
