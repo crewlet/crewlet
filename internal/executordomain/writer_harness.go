@@ -79,8 +79,9 @@ type HarnessResult struct {
 
 	// Recorded is true when the set was read back holding every file the
 	// record wrote and none it removed. False on an applied result means the
-	// apply refused it (the seat's removal landed first), or a later record
-	// changed one of its files since.
+	// apply refused it (the seat's removal landed first), a later record
+	// changed one of its files since, or it had landed already and could not
+	// be planned again.
 	Recorded bool
 }
 
@@ -99,8 +100,10 @@ var errHarnessReplan = errors.New("executordomain: the harness's files changed s
 // format has entries, and drops each index entry that names a file the change
 // removed or left out ([executorkeep.Index]'s Refers). Past a bound it keeps
 // what fits, in path order, and names the rest on its record
-// ([HarnessResult.LeftOut]); a change that keeps nothing still records what it
-// left out. Refused [ErrInvalid] for a file of no known kind or format.
+// ([HarnessResult.LeftOut]). An apply that keeps nothing is recorded all the
+// same: its operation must be held, or the same apply asked again would write
+// over what a person deleted since. One already landed answers what it left
+// out then. Refused [ErrInvalid] for a file of no known kind or format.
 func (w *Writer) ApplyHarnessTurn(ctx context.Context, c Call, t HarnessTurn) (HarnessResult, error) {
 
 	if err := t.Provenance.Validate(); err != nil {
@@ -127,8 +130,32 @@ func (w *Writer) ApplyHarnessTurn(ctx context.Context, c Call, t HarnessTurn) (H
 		}
 	}
 	turn := t.Provenance
-	return w.writeHarness(ctx, c, t.Handle, t.Harness, OpHarnessApply, &turn,
+	res, err := w.writeHarness(ctx, c, t.Handle, t.Harness, OpHarnessApply, &turn,
 		func(p *harnessPlanner) error { return p.applyTurn(t) }, capturedObjects(t))
+	if err == nil && res.Collapsed && res.Outcome == statelog.OutcomeApplied {
+		res.LeftOut = w.landedLeftOut(ctx, t)
+	}
+	return res, err
+}
+
+// landedLeftOut is what t's apply left out where an earlier copy of it had
+// landed: this call's own plan was made on another set and landed nothing. It
+// is READ AFTER THE PUBLISH, since the copy may have landed after the plan's
+// snapshot: what the set keeps of the turn, or, where a later apply took its
+// place or the set cannot be read, what the capture named.
+func (w *Writer) landedLeftOut(ctx context.Context, t HarnessTurn) executorkeep.LeftOuts {
+	snap, err := w.harnessSnapshot(ctx, t.Handle, t.Harness)
+	if err != nil {
+		log.WarnContext(ctx, "executor_harness_left_out_unread", "handle", t.Handle, "harness", t.Harness,
+			"turn", t.Provenance.Turn, "error", err.Error(),
+			"detail", "the turn's files had landed already; what that apply left out could not be read, so "+
+				"only what the capture named is answered")
+		return t.LeftOut
+	}
+	if left := snap.set.LeftOut; left != nil && left.Turn == t.Provenance.Turn {
+		return left.LeftOuts
+	}
+	return t.LeftOut
 }
 
 // checkBeside refuses files beside a capture's changes that no capture names:
@@ -257,55 +284,13 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 		if err != nil {
 			return HarnessResult{}, err
 		}
-		// A CROWDED CHANGE IS PLANNED AGAIN WITHOUT IT, from the snapshot,
-		// so nothing the plan did for it stays: a file it evicted or an
-		// index entry it unlinked. Each round marks a file no earlier one
-		// did ([harnessPlanner.noRoom]), or one whose stored copy, unlinked,
-		// was crowded too and is then left as stored (storedStays): a round
-		// marking nothing new is refused, so the rounds end by construction.
-		var planner *harnessPlanner
-		var record HarnessFiles
-		// A CHANGE LEFT OUT PLANS THE REST AGAIN TOO, for what it holds of the
-		// turn ([turnLosses]), which only grows.
-		noRoom, storedStays := map[string]bool{}, map[string]bool{}
-		losses := &turnLosses{files: map[string]executorkeep.LeftOut{}}
-		for {
-			losses.grew = false
-			planner = &harnessPlanner{ctx: ctx, objects: objects, formats: w.formats, snap: snap,
-				turn: turn, op: op, contents: map[string]string{}, noRoom: noRoom, storedStays: storedStays,
-				losses: losses}
-			if err = planner.pinStayed(); err != nil {
-				return HarnessResult{}, err
-			}
-			if err = edit(planner); err != nil {
-				return HarnessResult{}, err
-			}
-			if losses.grew {
-				continue
-			}
-			if err = planner.finish(); err != nil {
-				return HarnessResult{}, err
-			}
-			var crowded string
-			if record, crowded, err = w.packHarness(ctx, c, objects, planner, uploaded); err != nil {
-				return HarnessResult{}, err
-			}
-			if crowded == "" {
-				break
-			}
-			marks := len(noRoom) + len(storedStays)
-			if noRoom[crowded] {
-				storedStays[crowded] = true
-			}
-			noRoom[crowded], losses.holds = true, true
-			if len(noRoom)+len(storedStays) == marks {
-				return HarnessResult{}, fmt.Errorf("executordomain: planning %s's %s files: %q crowds the "+
-					"record again with nothing newly left out, so planning again would loop", handle, harness, crowded)
-			}
+		planner, record, err := w.planHarness(ctx, c, harnessPlanner{ctx: ctx, objects: objects, formats: w.formats,
+			snap: snap, turn: turn, op: op}, edit, uploaded)
+		if err != nil {
+			return w.landedUnplanned(ctx, c, op, subject, scope, err)
 		}
 		out := HarnessResult{LeftOut: record.LeftOut, RecordsKept: planner.recordsKept}
-		if len(record.Put)+len(record.Remove) == 0 && (op != OpHarnessApply ||
-			(record.LeftOut.Empty() && snap.set.LeftOut == nil)) {
+		if op != OpHarnessApply && len(record.Put)+len(record.Remove) == 0 {
 			out.Result, out.Recorded = statelog.Result{Outcome: statelog.OutcomeApplied, OpID: c.OpID}, true
 			return out, nil
 		}
@@ -339,6 +324,76 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 	return HarnessResult{}, fmt.Errorf("%w: %s's %s files, over %d plans: another run or a person "+
 		"kept writing them; write again once they settle, from a fresh read of the set", ErrConflict,
 		handle, harness, harnessRounds)
+}
+
+// planHarness is a write's plan over the snapshot from holds, and the record it
+// comes to, packed.
+func (w *Writer) planHarness(ctx context.Context, c Call, from harnessPlanner, edit func(*harnessPlanner) error,
+	uploaded map[string]executorkeep.SealedObject) (*harnessPlanner, HarnessFiles, error) {
+	// A CROWDED CHANGE IS PLANNED AGAIN WITHOUT IT, from the snapshot,
+	// so nothing the plan did for it stays: a file it evicted or an
+	// index entry it unlinked. Each round marks a file no earlier one
+	// did ([harnessPlanner.noRoom]), or one whose stored copy, unlinked,
+	// was crowded too and is then left as stored (storedStays): a round
+	// marking nothing new is refused, so the rounds end by construction.
+	// A CHANGE LEFT OUT PLANS THE REST AGAIN TOO, for what it holds of the
+	// turn ([turnLosses]), which only grows.
+	noRoom, storedStays := map[string]bool{}, map[string]bool{}
+	losses := &turnLosses{files: map[string]executorkeep.LeftOut{}}
+	for {
+		losses.grew = false
+		planner := from
+		planner.contents, planner.noRoom, planner.storedStays = map[string]string{}, noRoom, storedStays
+		planner.losses = losses
+		if err := planner.pinStayed(); err != nil {
+			return nil, HarnessFiles{}, err
+		}
+		if err := edit(&planner); err != nil {
+			return nil, HarnessFiles{}, err
+		}
+		if losses.grew {
+			continue
+		}
+		if err := planner.finish(); err != nil {
+			return nil, HarnessFiles{}, err
+		}
+		record, crowded, err := w.packHarness(ctx, c, from.objects, &planner, uploaded)
+		if err != nil {
+			return nil, HarnessFiles{}, err
+		}
+		if crowded == "" {
+			return &planner, record, nil
+		}
+		marks := len(noRoom) + len(storedStays)
+		if noRoom[crowded] {
+			storedStays[crowded] = true
+		}
+		noRoom[crowded], losses.holds = true, true
+		if len(noRoom)+len(storedStays) == marks {
+			return nil, HarnessFiles{}, fmt.Errorf("executordomain: planning %s's %s files: %q crowds the "+
+				"record again with nothing newly left out, so planning again would loop", from.snap.set.Handle,
+				from.snap.set.Harness, crowded)
+		}
+	}
+}
+
+// landedUnplanned is a write whose plan failed with planErr: that error, unless
+// it is an apply whose earlier copy had landed, answered as one that collapsed,
+// since a caller told of the failure would name files the set keeps. The
+// publisher reads the ledger before it asks for a decision
+// ([statelog.SnapshotRows.Snapshot]), so a held operation answers and any other
+// meets the plan's error. Only here: a plan that succeeds asks nothing.
+func (w *Writer) landedUnplanned(ctx context.Context, c Call, op OpKind, subject Subject, scope ScopeSet,
+	planErr error) (HarnessResult, error) {
+	if op != OpHarnessApply {
+		return HarnessResult{}, planErr
+	}
+	res, err := publish(ctx, w.publisher, request(subject, scope, c.OpID,
+		func(*sql.Tx, statelog.Stamp) (statelog.Decision, error) { return statelog.Decision{}, planErr }))
+	if err != nil || !res.Collapsed || res.Outcome != statelog.OutcomeApplied {
+		return HarnessResult{}, planErr
+	}
+	return HarnessResult{Result: res}, nil
 }
 
 // harnessSnap is one snapshot of a set: its rows and the basis a plan made

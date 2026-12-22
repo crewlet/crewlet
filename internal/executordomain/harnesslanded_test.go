@@ -1,0 +1,146 @@
+package executordomain_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// again applies ht under call and fails the test unless it is answered as an
+// apply that had landed already.
+func again(t *testing.T, w *executordomain.Writer, call executordomain.Call,
+	ht executordomain.HarnessTurn) executordomain.HarnessResult {
+
+	t.Helper()
+	res, err := w.ApplyHarnessTurn(t.Context(), call, ht)
+	if err != nil || res.Outcome != statelog.OutcomeApplied || !res.Collapsed {
+		t.Fatalf("the apply asked again answered (%+v, %v); want it collapsed", res, err)
+	}
+	return res
+}
+
+// AN APPLY ASKED AGAIN WRITES NOTHING OVER WHAT A PERSON DID SINCE, whether or
+// not its first copy changed a file: its operation is held either way, and it
+// answers what that copy left out, not what a second plan would.
+//
+// Mutations, each red: publish nothing for an apply that changes no file; mint
+// the second apply's operation afresh.
+func TestAnApplyAskedAgainLandsOnce(t *testing.T) {
+	t.Parallel()
+	for name, stored := range map[string]bool{"the first copy wrote the file": false,
+		"the first copy found the file as the turn left it": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			ht, call := turnOf(newTurnID(), memory("memory/a.md", nil, some("A"))), engineCall()
+			if stored { // and leaves nothing out, so its first copy has nothing at all to record
+				applyTurn(t, w, turnOf(newTurnID(), memory("memory/a.md", nil, some("A"))))
+			} else {
+				ht.LeftOut.Add("memory/z.bin", executorkeep.LeftNotText)
+			}
+			if _, err := w.ApplyHarnessTurn(t.Context(), call, ht); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.RemoveHarnessFile(t.Context(), engineCall(), "ana", "claude-code", "memory/a.md"); err != nil {
+				t.Fatal(err)
+			}
+			res := again(t, w, call, ht)
+			if f, ok := fileIn(harnessSet(t, n), "memory/a.md"); ok {
+				t.Errorf("the apply asked again brought back the file a person deleted: %+v", f)
+			}
+			if !slices.Equal(res.LeftOut.Files, ht.LeftOut.Files) {
+				t.Errorf("it answers %+v left out, want the first copy's %+v", res.LeftOut.Files, ht.LeftOut.Files)
+			}
+		})
+	}
+}
+
+// lostTo is a node's set where turn ht's change of memory/a.md loses to
+// another turn's, and its change of a long index lands beside another's line:
+// ht, and what an apply of it leaves out.
+func lostTo(t *testing.T, seeded, w *executordomain.Writer, seedApplied func()) (executordomain.HarnessTurn,
+	[]executorkeep.LeftOut) {
+
+	t.Helper()
+	idx := "- memory/a.md " + strings.Repeat("a", executordomain.HarnessInlineMaxBytes) + "\n"
+	applyTurn(t, seeded, turnOf(newTurnID(), index(nil, some(idx)), memory("memory/a.md", nil, some("A"))))
+	seedApplied()
+	applyTurn(t, w, turnOf(newTurnID(), index(some(idx), some(idx+"- memory/x.md about x\n")),
+		memory("memory/a.md", some("A"), some("A, another turn's"))))
+	const mine = "A, this turn's own"
+	return turnOf(newTurnID(), index(some(idx), some(idx+"- memory/y.md about y\n")),
+			memory("memory/a.md", some("A"), some(mine))),
+		[]executorkeep.LeftOut{{Path: "memory/a.md", Why: executorkeep.LeftChangedMeanwhile, Size: int64(len(mine))}}
+}
+
+// AN APPLY WHOSE FIRST COPY LANDED BETWEEN ITS SNAPSHOT AND ITS PUBLISH ANSWERS
+// THAT COPY'S LEFT-OUTS. Node b plans the second copy on a set where neither
+// the turn's rival nor its first copy has landed, so its own plan loses
+// nothing; the first copy, on node a, lost memory/a.md.
+//
+// Mutations, each red: answer the second copy's plan; read what the set holds
+// before the publish.
+func TestAnApplyLandedSinceItsSnapshotAnswersTheFirstCopysLeftOuts(t *testing.T) {
+	t.Parallel()
+	log := openExecutorLog(t)
+	a, b := newWriteNode(t, log, "node-a"), newWriteNode(t, log, "node-b")
+	objects, _ := sessionStore(t, "k1")
+	onA, onB := harnessWriter(t, a, objects), harnessWriter(t, b, objects)
+	ht, want := lostTo(t, onA, onA, b.drain)
+	call := engineCall()
+	first, err := onA.ApplyHarnessTurn(t.Context(), call, ht)
+	if err != nil || !slices.Equal(first.LeftOut.Files, want) {
+		t.Fatalf("the first copy answered (%+v, %v); want %+v left out", first, err, want)
+	}
+	if f, _ := fileIn(harnessSet(t, b), "memory/a.md"); f.Content != "A" {
+		t.Fatalf("node b already holds %q, so the second copy would not be planned behind the first", f.Content)
+	}
+	if res := again(t, onB, call, ht); !slices.Equal(res.LeftOut.Files, want) {
+		t.Errorf("the second copy answers %+v left out, want the first's %+v", res.LeftOut.Files, want)
+	}
+}
+
+// errUnopened is an object store's refusal to open a file.
+var errUnopened = errors.New("the object did not open")
+
+// unopened is a store whose files do not open.
+type unopened struct{ executordomain.HarnessObjects }
+
+func (unopened) OpenHarnessFile(context.Context, executordomain.HarnessFile) (string, error) {
+	return "", errUnopened
+}
+
+// AN APPLY THAT CANNOT BE PLANNED AGAIN IS STILL ANSWERED AS LANDED WHERE IT
+// HAD: its index is merged onto a stored copy whose object no longer opens. One
+// that never landed answers the plan's own error, and publishes nothing.
+//
+// Mutations, each red: answer the plan's error without asking the ledger;
+// answer every failed plan as landed.
+func TestAnApplyItCannotPlanAgainIsAnsweredFromTheLedger(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w, blind := harnessWriter(t, n, objects), harnessWriter(t, n, unopened{objects})
+	ht, want := lostTo(t, w, w, func() {})
+
+	call := engineCall()
+	if res, err := blind.ApplyHarnessTurn(t.Context(), call, ht); !errors.Is(err, errUnopened) {
+		t.Fatalf("an apply that never landed answered (%+v, %v); want the plan's own error", res, err)
+	}
+	first, err := w.ApplyHarnessTurn(t.Context(), call, ht)
+	if err != nil || first.Collapsed || !slices.Equal(first.LeftOut.Files, want) {
+		t.Fatalf("the first copy answered (%+v, %v); want it landed with %+v left out", first, err, want)
+	}
+	if res := again(t, blind, call, ht); !slices.Equal(res.LeftOut.Files, want) || res.Position != first.Position {
+		t.Errorf("the second copy answers %+v left out at %v, want the first's %+v at %v", res.LeftOut.Files,
+			res.Position, want, first.Position)
+	}
+}

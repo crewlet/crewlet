@@ -201,8 +201,9 @@ func TestADeleteDuringATurnSticks(t *testing.T) {
 	untouched := applyTurn(t, w, turnOf(newTurnID(), index(some(idx), some(idx)),
 		memory("memory/b.md", some("B"), some("B"))))
 	set := harnessSet(t, n)
-	if _, ok := fileIn(set, "memory/b.md"); ok || untouched.Position.Seq != 0 {
-		t.Errorf("a turn that did not touch the deleted file brought it back (published at %v)", untouched.Position)
+	if _, ok := fileIn(set, "memory/b.md"); ok || !untouched.LeftOut.Empty() {
+		t.Errorf("a turn that did not touch the deleted file brought it back, or was told it left out %+v",
+			untouched.LeftOut)
 	}
 	if f, _ := fileIn(set, "MEMORY.md"); f.Content != "- memory/a.md about a\n" {
 		t.Errorf("a turn that did not touch the index's deleted entry brought it back: %q", f.Content)
