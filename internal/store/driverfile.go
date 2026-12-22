@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // memoryPath is the path of a database no file holds.
@@ -267,7 +269,8 @@ func mainFile(ctx context.Context, conn driver.Conn) (file string, err error) {
 	names := rows.Columns()
 	name, at := slices.Index(names, "name"), slices.Index(names, "file")
 	if name < 0 || at < 0 {
-		return "", fmt.Errorf("PRAGMA database_list answered the columns %q, without a name and a file", names)
+		return "", fmt.Errorf("PRAGMA database_list answered the columns %s, without a name and a file",
+			words.And(names))
 	}
 	row := make([]driver.Value, len(names))
 	for {
