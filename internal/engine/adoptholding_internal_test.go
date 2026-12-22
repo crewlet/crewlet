@@ -38,8 +38,8 @@ func retitle(t *testing.T, e *Engine, op, task, title string) {
 	})
 }
 
-// trackerAt is where e's rows stand on the tracker's log.
-func trackerAt(e *Engine) statelog.Position {
+// trackerStands is where e's rows stand on the tracker's log.
+func trackerStands(e *Engine) statelog.Position {
 	return e.core.Load().log.Domain(worklet.Domain{}.Name()).runner.Committed()
 }
 
@@ -54,7 +54,7 @@ func reanchorsAndOffers(t *testing.T, node *config.Bootstrap, cfg *config.Compan
 		s.publishPositions(t.Context())
 		return tracker.runner.StreamIdentity() != nil
 	})
-	was := trackerAt(e)
+	was := trackerStands(e)
 	reanchorWhatItIsAheadOn(t, e)
 	s.publishPositions(t.Context())
 	offered := snapshotOf(t, e, node.Node.ID)
@@ -72,7 +72,7 @@ func keepsItsRows(t *testing.T, b *config.Bootstrap, cfg *config.Company, offere
 		got = taskState(t, e, task).title
 	}
 	if got != title {
-		t.Fatalf("the node holds the task as %q, want %q, which it alone acknowledged: it stands at %s", got, title, trackerAt(e))
+		t.Fatalf("the node holds the task as %q, want %q, which it alone acknowledged: it stands at %s", got, title, trackerStands(e))
 	}
 	s := e.core.Load().log
 	waitUntil(t, 20*time.Second, "the node to say which records keep it from adopting", func() bool {
@@ -98,7 +98,7 @@ func TestANodeDownAcrossTwoRestoresKeepsItsRows(t *testing.T) {
 	eb, backB := bootNode(t, &alone, d.cfg)
 	waitUntil(t, 20*time.Second, "B to admit seats", hydrated(t, eb))
 	last := ""
-	for i := 0; trackerAt(eb).Seq < d.checkpoint.at.Seq+4; i++ {
+	for i := 0; trackerStands(eb).Seq < d.checkpoint.at.Seq+4; i++ {
 		last = fmt.Sprintf("on B alone %d", i)
 		retitle(t, eb, fmt.Sprintf("op-b-%d", i), "t-1", last)
 	}
@@ -153,7 +153,7 @@ func TestANodeThatWroteOnAnEmptyBrokerKeepsItsRows(t *testing.T) {
 			ID: "t-only-b", Project: "ENG", Type: "task", Title: only, Status: worklet.StatusTodo,
 			StatusGroup: worklet.GroupNotStarted, Priority: worklet.PriorityNormal, CreatedAt: at, UpdatedAt: at}, nil)
 	})
-	stood := trackerAt(eb)
+	stood := trackerStands(eb)
 	stopNode(eb, backB)
 
 	was, offered := reanchorsAndOffers(t, &d.a, d.cfg)
@@ -178,7 +178,7 @@ func TestANodeThatWroteBetweenTwoRestoresKeepsItsRows(t *testing.T) {
 	waitUntil(t, 20*time.Second, "B to admit seats", hydrated(t, eb))
 	const only = "acknowledged after the first restore"
 	retitle(t, eb, "op-b-branch", "t-1", only)
-	stood := trackerAt(eb)
+	stood := trackerStands(eb)
 	stopNode(eb, backB)
 
 	was, offered := reanchorsAndOffers(t, &againA, d.cfg)
@@ -292,13 +292,13 @@ func TestAnOrdinaryRestoreNeedsNobody(t *testing.T) {
 	if swept < 2 {
 		t.Fatalf("%d logs name a record below a barrier at their end, want the tracker's and another: the premise fails", swept)
 	}
-	was := trackerAt(e)
+	was := trackerStands(e)
 	stopNode(e, back)
 	becomes(t, &d.b, &d.a)
 
 	_, offered := reanchorsAndOffers(t, &d.a, d.cfg)
 	eb, _ := bootNodeWith(t, &d.b, d.cfg, offered)
-	if at := trackerAt(eb); at.Generation != 1 {
+	if at := trackerStands(eb); at.Generation != 1 {
 		need, err := eb.core.Load().log.replayable(t.Context(), eb.core.Load().log.openLogs())
 		t.Fatalf("B stands at %s after %s, want A's generation 1: it asks for %+v and keeps %v (%v)", at, was,
 			need.want.Holding, need.kept, err)
@@ -320,7 +320,7 @@ func TestTheNamesOfRecordsAreSweptByWhatATrimLicensed(t *testing.T) {
 	for i := range 3 {
 		last = appendEviction(t, running, fmt.Sprintf("op-evict-%d", i), fmt.Sprintf("node-%d", i))
 	}
-	waitUntil(t, 20*time.Second, "the node to apply them", func() bool { return trackerAt(e).Seq >= last })
+	waitUntil(t, 20*time.Second, "the node to apply them", func() bool { return trackerStands(e).Seq >= last })
 	name := running.domain.Name()
 	names := func() int {
 		t.Helper()
@@ -328,7 +328,7 @@ func TestTheNamesOfRecordsAreSweptByWhatATrimLicensed(t *testing.T) {
 	}
 	sweep := func(when string, floor coord.TrimFloor) {
 		t.Helper()
-		floor.Domain, floor.Generation, floor.At, floor.By = name, trackerAt(e).Generation, time.Now().UTC(), "node-a"
+		floor.Domain, floor.Generation, floor.At, floor.By = name, trackerStands(e).Generation, time.Now().UTC(), "node-a"
 		if err := back.Fleet.PutFloor(t.Context(), floor); err != nil {
 			t.Fatalf("%s: publish the floor: %v", when, err)
 		}
