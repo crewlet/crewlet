@@ -240,16 +240,19 @@ func qwenDreamWrite(paths Paths, state qwenDream) string {
 // reclaimed first is swept by its host ([sandbox.PlacedRecord]). Only what this
 // box's runs placed goes, by name, since `~/.qwen` may be a link other boxes
 // and a person's own Qwen Code write through too; the name is enough, a random
-// uuid made for that one copy, which no one else's file has. A line that names
-// no chat of the store is passed over: the record is the run's to rewrite. IT
-// NEVER FAILS, and says what stays, its record kept for the next try.
+// uuid made for that one copy. A line that names no chat of the store is passed
+// over: the record is the run's to rewrite. IT NEVER FAILS, and says what stays.
+//
+// THE RECORD GOES ONCE EVERY CHAT IS KNOWN GONE, removed or its directory gone from
+// the home: behind a link, one not there now may be back, its chats in it.
 func qwenUnplace(paths Paths) string {
 	rec := shellword.Quote(paths.QwenPlaced())
-	return `if [ -f ` + rec + ` ] && [ ! -L ` + rec + ` ]; then u=; while read -r x f; do ` +
+	return homeInsideShell(paths.Home) + `if [ -f ` + rec + ` ] && [ ! -L ` + rec + ` ]; then u=; while read -r x f; do ` +
 		`x=${f#.qwen/projects/}; x=${x%%/*}; y=${f##*/}; y=${y%.jsonl}; ` +
 		`case "$x/$y" in *[!A-Za-z0-9/-]*|*/*/*|/*|*/) continue ;; esac; [ "$f" = ".qwen/projects/$x/chats/$y.jsonl" ] || continue; ` +
-		`d=` + shellword.Quote(path.Join(paths.QwenDir(), "projects")) + `/$x/chats; [ -d "$d" ] || continue; ` +
-		`rm -rf -- "$d/$y.jsonl" "$d/$y.jsonl.placing" 2> /dev/null || ` +
-		`{ u=1; echo "crewlet: an earlier session of the seat placed for Qwen Code's dream could not be removed: $d/$y.jsonl" >&2; }; ` +
+		`d=` + shellword.Quote(path.Join(paths.QwenDir(), "projects")) + `/$x/chats; ` +
+		`if [ -d "$d" ] && [ -x "$d" ]; then rm -rf -- "$d/$y.jsonl" "$d/$y.jsonl.placing" 2> /dev/null && continue; ` +
+		`elif [ ! -d "$d" ] && crinhome "$d"; then continue; fi; ` +
+		`u=1; echo "crewlet: an earlier session of the seat placed for Qwen Code's dream could not be removed: $d/$y.jsonl" >&2; ` +
 		`done < ` + rec + `; [ -n "$u" ] || rm -f ` + rec + ` || :; fi`
 }

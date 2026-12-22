@@ -241,7 +241,7 @@ func TestStartClearsThePriorRunsArtefacts(t *testing.T) {
 		}
 	}
 	// AND EVERY SAVE'S FILES, EVERY PACK ON DEMAND'S, EVERY END MARK'S
-	// LEFTOVER AND EVERY OPENCODE CALL'S MARKER, whatever a run left at each (a directory too), by its pattern
+	// LEFTOVER, EVERY OPENCODE CALL'S MARKER AND EVERY KILLED WRITE'S FILE, whatever a run left at each (a directory too), by its pattern
 	// in a statement of its own (joined by `&&`, one removal that failed would
 	// keep them all), under the work directory quoted, so a home path holding a
 	// space is never split into words.
@@ -249,9 +249,10 @@ func TestStartClearsThePriorRunsArtefacts(t *testing.T) {
 	packs := "; rm -rf " + shellword.Quote(p.WorkDir()) + "/session-pack-staging.*"
 	marks := "; rm -rf " + shellword.Quote(p.WorkDir()) + "/.hold-ended-*"
 	calls := "; rm -rf " + shellword.Quote(p.WorkDir()) + "/opencode-call-*"
-	if !strings.HasSuffix(cleared, saves+packs+marks+calls) {
-		t.Fatalf("the clear does not end with %q, every save's files, every pack's, every end mark's leftover "+
-			"and every OpenCode call's marker removed: %s", saves+packs+marks+calls, cleared)
+	writes := "; rm -rf " + shellword.Quote(p.WorkDir()) + "/.crewlet-tmp-*; rm -rf " + shellword.Quote(p.WorkDir()) + "/.crewlet-write-*"
+	if want := saves + packs + marks + calls + writes; !strings.HasSuffix(cleared, want) {
+		t.Fatalf("the clear does not end with %q, every save's files, every pack's, every end mark's leftover, "+
+			"every OpenCode call's marker and every killed write's file removed: %s", want, cleared)
 	}
 	// The CHECKOUT is left alone (that disk state is why a box is reused), and
 	// so are the harness's own session store, which a run here continues (the
