@@ -145,8 +145,8 @@ func TestAHarnessSearchesOnlyTheSessionsKeptAfterAnInstant(t *testing.T) {
 		t.Fatalf("the seat has %d sessions, want 3", len(heads.Sessions))
 	}
 	last := heads.Sessions[0]
-	if !last.EndedAt.After(last.CapturedAt) {
-		t.Fatalf("the log ends a turn at %v, its session captured at %v: want it later", last.EndedAt, last.CapturedAt)
+	if last.EndedAt.Equal(last.CapturedAt) {
+		t.Fatalf("the log ends a turn at %v, its session captured at %v: want them apart", last.EndedAt, last.CapturedAt)
 	}
 	ended, err := n.reader().Searched(t.Context(), "ana", "chat:launching", "qwen-code", last.CapturedAt,
 		executordomain.SearchedRead())

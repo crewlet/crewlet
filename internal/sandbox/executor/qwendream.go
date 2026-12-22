@@ -230,7 +230,7 @@ func qwenDreamWrite(paths Paths, state qwenDream) string {
 	word := shellword.Quote(string(body))
 	word = strings.Replace(word, qwenDreamNow.Format(time.RFC3339), `'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'`, 1)
 	word = strings.Replace(word, qwenDreamSession, `'"$dh"'`, 1)
-	next, at := shellword.Quote(paths.WorkDir()+"/qwen-dream.next"), shellword.Quote(paths.Home+"/"+qwenDreamFile)
+	next, at := shellword.Quote(paths.QwenDreamNext()), shellword.Quote(paths.Home+"/"+qwenDreamFile)
 	return `printf '%s\n' ` + word + ` 2> /dev/null > ` + next + ` && mv -f ` + next + ` ` + at + ` || rm -f ` + next
 }
 
@@ -240,10 +240,9 @@ func qwenDreamWrite(paths Paths, state qwenDream) string {
 // reclaimed first is swept by its host ([sandbox.PlacedRecord]). Only what this
 // box's runs placed goes, by name, since `~/.qwen` may be a link other boxes
 // and a person's own Qwen Code write through too; the name is enough, a random
-// uuid made for that one copy, which no one else's file has. A line that names no chat of
-// the store is passed over: the record is the run's to rewrite. IT NEVER
-// FAILS, and says what stays, its record kept for the next try: a chat left is
-// no reason to refuse the box's next run, whichever harness it runs.
+// uuid made for that one copy, which no one else's file has. A line that names
+// no chat of the store is passed over: the record is the run's to rewrite. IT
+// NEVER FAILS, and says what stays, its record kept for the next try.
 func qwenUnplace(paths Paths) string {
 	rec := shellword.Quote(paths.QwenPlaced())
 	return `if [ -f ` + rec + ` ] && [ ! -L ` + rec + ` ]; then u=; while read -r x f; do ` +

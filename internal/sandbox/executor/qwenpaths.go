@@ -82,6 +82,10 @@ func (p Paths) QwenCheckoutSkills() string { return p.WorkDir() + "/qwen-checkou
 // ([qwenUnplace]), and its host where a direct box goes first.
 func (p Paths) QwenPlaced() string { return p.Home + "/" + sandbox.PlacedRecord }
 
+// QwenDreamNext is where a run's script writes the record of what the seat's
+// dreams were handed ([qwenDreamFile]) before it takes that file's place.
+func (p Paths) QwenDreamNext() string { return p.WorkDir() + "/qwen-dream.next" }
+
 // QwenContextHomes lists the home's own context files Qwen Code reads, a path
 // a line, as the run's helper resolves context.fileName before the checkout
 // gate ([qwenCheckoutsGate]), the first that is there taking the checkouts'
