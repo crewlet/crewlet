@@ -1,12 +1,10 @@
 package harness
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -188,9 +186,10 @@ var tokenRun = regexp.MustCompile(fmt.Sprintf(`[A-Za-z0-9_\-.+/=~]{%d,}`, minTok
 // is not (truncated, a timed-out export), its [tokenRun]s.
 //
 // Whole texts and values go longest first, so none leaves part of a longer one
-// behind. A token run goes wherever stderr shares [minTokenRun] characters with
-// it ([maskShared]), not only where it repeats whole: a parser quotes a WINDOW of
-// its input, which cuts a credential anywhere.
+// behind, as any JSON encoder writes them ([redact.Known]). A token run goes
+// wherever stderr shares [minTokenRun] characters with it ([maskShared]), not
+// only where it repeats whole: a parser quotes a WINDOW of its input, which cuts
+// a credential anywhere.
 func scrubAuxiliary(stderr string, handed ...string) string {
 	if strings.TrimSpace(stderr) == "" {
 		return stderr
@@ -201,17 +200,7 @@ func scrubAuxiliary(stderr string, handed ...string) string {
 		exact = append(exact, e...)
 		runs = append(runs, r...)
 	}
-	slices.SortFunc(exact, func(a, b string) int {
-		return cmp.Or(cmp.Compare(len(b), len(a)), strings.Compare(a, b))
-	})
-	exact = slices.Compact(exact)
-	pairs := make([]string, 0, 2*len(exact))
-	for _, s := range exact {
-		pairs = append(pairs, s, scrubMarker)
-	}
-	if len(pairs) > 0 {
-		stderr = strings.NewReplacer(pairs...).Replace(stderr)
-	}
+	stderr = redact.Withhold(stderr, scrubMarker, exact...)
 	return redact.Secrets(maskShared(stderr, runs))
 }
 

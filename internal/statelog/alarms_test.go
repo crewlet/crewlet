@@ -331,6 +331,12 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 				HarnessMemoryOldest: 3 * time.Hour, HarnessMemorySeat: "swe", HarnessMemorySeatUsed: 27.0 / 32},
 			"27 job(s)' harness memory waits to be applied, the oldest for 3h",
 		},
+		"harness memory that waits under a key no node holds": {
+			statelog.KindHarnessMemoryHeldUp,
+			statelog.Reading{HarnessMemoryWaits: 1, HarnessMemoryOldest: 25 * time.Hour, HarnessMemorySeat: "swe",
+				HarnessMemoryMissingKey: "k-2026"},
+			`Some of it is sealed under key "k-2026", which no node says it holds`,
+		},
 		"harness memory that waits and does not read": {
 			statelog.KindHarnessMemoryHeldUp,
 			statelog.Reading{HarnessMemoryUnread: 2, HarnessMemoryUnreadSeat: "swe"},

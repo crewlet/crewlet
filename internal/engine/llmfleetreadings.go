@@ -19,7 +19,9 @@ type keptReadings struct {
 }
 
 // keepReadings writes every window a harness entry's sign-in heard since it
-// was last kept: what [Engine.recallReadings] reads back after a restart.
+// was last kept, and drops each that has turned over since: what
+// [Engine.recallReadings] reads back after a restart. A reading counts as kept
+// once its write landed, so the next heartbeat writes what this one could not.
 func (e *Engine) keepReadings(ctx context.Context, c *Company) {
 	if e.backends == nil || e.backends.Store == nil || c == nil || c.Models == nil {
 		return
@@ -29,11 +31,9 @@ func (e *Engine) keepReadings(ctx context.Context, c *Company) {
 		limit  harness.Limit
 	}
 	var fresh []row
+	held := map[string]time.Time{}
 	k := &e.readings
 	k.mu.Lock()
-	if k.seen == nil {
-		k.seen = map[string]time.Time{}
-	}
 	for _, p := range c.Models.All() {
 		agent, ok := p.(*harness.Provider)
 		if !ok {
@@ -42,8 +42,8 @@ func (e *Engine) keepReadings(ctx context.Context, c *Company) {
 		signIn := string(agent.SignInID())
 		for _, l := range agent.Plan().State(e.now()).Limits {
 			id := signIn + "\x00" + l.Key()
+			held[id] = l.Seen
 			if l.Seen.After(k.seen[id]) {
-				k.seen[id] = l.Seen
 				fresh = append(fresh, row{signIn: signIn, limit: l})
 			}
 		}
@@ -73,12 +73,20 @@ func (e *Engine) keepReadings(ctx context.Context, c *Company) {
 				return err
 			}
 		}
-		return nil
+		// A MODEL'S WINDOW IS WHATEVER THE VENDOR NAMES IT, so a name it stops
+		// using is a row nothing else ends.
+		_, err := tx.ExecContext(ctx, `DELETE FROM llm_sign_in_window WHERE seen < ?`,
+			store.EncodeTime(e.now().Add(-harness.LongestWindow)))
+		return err
 	})
 	if err != nil {
 		log.WarnContext(ctx, "llm_sign_in_windows_unkept", "error", err.Error(),
 			"detail", "a restart before the next heartbeat starts these sign-ins with no reading")
+		return
 	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.seen = held
 }
 
 // recallReadings reads back what this node kept of c's sign-ins' windows into

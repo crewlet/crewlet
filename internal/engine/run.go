@@ -450,6 +450,10 @@ type Engine struct {
 	// (modelcheckrun.go).
 	modelChecks modelChecks
 
+	// harnessNames is what each harness installed on this node calls its
+	// models ([Engine.HarnessNames]).
+	harnessNames harnessNames
+
 	// testNode is the node id an engine built with no node answers for
 	// itself, for a case standing up several engines on one coordination store.
 	testNode string
@@ -1094,6 +1098,13 @@ type Engine struct {
 	// harnessSwept is when a sweep last came to each set of what waits
 	// ([harnessPending.sweep]).
 	harnessSwept harnessSweepTurn
+
+	// harnessOrphans is which waiting captures no live node opens, as this
+	// node's own turns find ([harnessPending.turn]), and harnessTurns their loop.
+	// harnessTurned is when they last came to each set.
+	harnessOrphans harnessOrphans
+	harnessTurned  harnessSweepTurn
+	harnessTurns   harnessTurns
 
 	// harnessWaiting is this node's last sample of the harness memory that
 	// waits, nil where it takes none ([Engine.harnessPendingWaits]).
@@ -2535,6 +2546,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	}
 	e.startBoxMeter(ctx)
 	e.startMaintenance(ctx)
+	// And this node's own turns at the harness memory that waits, whichever node
+	// holds that duty.
+	e.startHarnessTurns(ctx)
 	// The core's duties (the log's own trim, the identity estate's) and this
 	// node's usage publisher, on every publishing data node, company or not: a
 	// fleet nobody configured still writes its identity log, and without the
@@ -3234,6 +3248,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopWaitingWatch(ctx)
 	e.stopNotifications(ctx)
 	e.stopMaintenance()
+	e.stopHarnessTurns()
 	// The native half's duties before the core's, in the order the halves come
 	// down below: the vector domain's writer and the chat prune publish into
 	// logs the core's trim is deciding how far to purge, as does this node's

@@ -329,6 +329,8 @@ const (
 	NodeMemoryUsed      = "crewlet.node.memory.used_bytes"
 	NodeNetworkIn       = "crewlet.node.network.in_bytes"
 	NodeNetworkOut      = "crewlet.node.network.out_bytes"
+	NodeOwnCPUUsed      = "crewlet.node.own.cpu.used"
+	NodeOwnMemoryUsed   = "crewlet.node.own.memory.used_bytes"
 	NodePressure        = "crewlet.node.pressure"
 	NodeSwapTotal       = "crewlet.node.swap.total_bytes"
 	NodeSwapUsed        = "crewlet.node.swap.used_bytes"

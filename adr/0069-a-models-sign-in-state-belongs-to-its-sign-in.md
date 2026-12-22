@@ -26,6 +26,8 @@
   - `internal/engine.TestAFleetSitOutIsReadOffALivePeersRecord`
   - `internal/api/llmapi.TestACredentialClearsOnlyWhatThisNodesLiveRecordSatOut`
   - `internal/statelog.TestModelAlarmsFireAtTheOwnersThresholds`
+  - `internal/providers/llm/harness.TestALimitOnAModelNobodyListedHoldsThatModelAlone`
+  - `internal/providers/llm/harness.TestARefusalNamesTheWindowItSpent`
 - **Measured:** on Claude Code 2.1.312 (2026-10-28), every `-p --output-format stream-json` run writes a `rate_limit_event` whose `rate_limit_info` carries `status` (`allowed`, `allowed_warning`, `rejected`), `resetsAt` in epoch seconds and `rateLimitType` (`five_hour`, `seven_day`); a refused key or token ends in a result event with `api_error_status: 401`, and a refused token is first retried in `system` `api_retry` events naming `error: authentication_failed`. On Codex 0.150.1, `exec --json` writes no rate-limit event (its `rate_limits` are in the session rollout only, which a plain call's `--ephemeral` never writes), and its limit sentence names the reset as a local time with no zone (`%-I:%M %p`, or `%b %-d<st|nd|rd|th>, %Y %-I:%M %p` on another day).
 - **Cost-when-tried:** the sit-out was a field of the provider, and every apply rebuilds every provider, so the first fix copied it to a rebuilt entry whose config spec was `reflect.DeepEqual` to its predecessor's (`carrySitOuts`). A spec holds `${VAR}` names, not values, so it read the wrong thing both ways: a new token stored under the same name stayed benched for up to an hour (`maxLimitBench`) on a credential nobody had refused, while an edit to the entry's timeout dropped a sit-out the vendor still held and the node's seats each spent a process relearning it. Entries on one token learned one plan-wide limit separately, one launch each. Separately, a claude-code entry signed in through its `env` (Bedrock, Vertex, Foundry, a gateway's `ANTHROPIC_AUTH_TOKEN`) read as having no sign-in, which held the assistant off it, and under the default mode it was still handed the plan token, into its box too, where the cloud switch outranks it and it was never used.
 - **Tag-status:** unreleased
@@ -143,3 +145,22 @@ peer's retry (`fleetSitsOut`), a credential write's clear on this node
 its own until it writes again, never its earlier incarnation's sit-outs.
 
 Everything else above stands.
+
+## Amendment: the vendor names the models a limit is of
+
+**The engine lists no model.** The profile named Opus's and Sonnet's windows, so
+the limit the vendor gave its next model read as `unknown`, which holds every
+entry on the sign-in until it lifts. A limit on some models alone is read by its
+shape instead: an event's name that goes on after a plan-wide window's
+(`seven_day`, then `_opus`), and a sentence's words between "hit your" and
+"limit".
+
+**The name is kept as the vendor writes it, beside the model argument it
+holds** (`SitOut.Of`). It need not be a model's: Claude Code 2.1.355 reports
+Fable's spent week as `seven_day_overage_included` and says "You've hit your
+Fable limit" (measured against a stand-in for the vendor's API). So which of a
+sign-in's windows is sat out is told by that name, and by the entry's model only
+where the report gave none.
+
+A sign-in keeps at most eight windows, those of the whole plan always among
+them, since nothing else bounds what a vendor may name.

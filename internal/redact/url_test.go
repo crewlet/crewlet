@@ -1,6 +1,8 @@
 package redact_test
 
 import (
+	"encoding/base64"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,6 +34,8 @@ func TestAnAddressIsAnsweredWithItsCredentialsWithheld(t *testing.T) {
 		{"a fragment that is a key", "https://mcp.example.com/mcp#" + ghp, "https://mcp.example.com/mcp#redacted"},
 		{"a user and password, the host and port readable", "https://jane:hunter2@mcp.example.com:8443/mcp",
 			"https://redacted@mcp.example.com:8443/mcp"},
+		{"a parameter named by a key", "https://mcp.example.com/mcp?" + ghp + "&" + ghp + "=on&b=1",
+			"https://mcp.example.com/mcp?redacted&redacted=redacted&b=1"},
 		{"empty", "", ""},
 	}
 	for _, tc := range cases {
@@ -54,5 +58,32 @@ func TestAnAddressIsAnsweredWithItsCredentialsWithheld(t *testing.T) {
 	}
 	if got := redact.URL("::not a url " + ghp); strings.Contains(got, ghp) {
 		t.Errorf("an address that does not parse kept its key: %q", got)
+	}
+}
+
+// WHAT AN ADDRESS HAS WITHHELD IS ANSWERED A PIECE AT A TIME, as it is written and
+// decoded, with the header a password is sent in: for a server's answer, which
+// quotes any of them alone. An address with nothing to withhold has none.
+//
+// Mutation: answer a piece as it is written alone, or leave the header out.
+func TestAnAddressesSecretsAreAnsweredApart(t *testing.T) {
+	t.Parallel()
+	ghp := "ghp_" + strings.Repeat("b", 36)
+	basic := base64.StdEncoding.EncodeToString([]byte("jane:hunter2/of"))
+	raw := "https://jane:hunter2%2Fof@mcp.example.com/mcp/" + ghp + "?api_key=a%2Bb+c&region=eu#access_token=opaque-value"
+	got := redact.URLSecrets(raw)
+	for _, want := range []string{"jane", "hunter2%2Fof", "hunter2/of", "Basic " + basic, basic, "jane:hunter2/of", ghp,
+		"a%2Bb+c", "a+b c", "opaque-value"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("URLSecrets(%q) = %q, which lacks %q", raw, got, want)
+		}
+	}
+	if slices.Contains(got, "eu") {
+		t.Errorf("URLSecrets(%q) = %q, which holds what is no secret", raw, got)
+	}
+	for _, clean := range []string{"", "https://mcp.example.com/mcp?region=eu", "::not a url"} {
+		if got := redact.URLSecrets(clean); len(got) != 0 {
+			t.Errorf("URLSecrets(%q) = %q, want none", clean, got)
+		}
 	}
 }

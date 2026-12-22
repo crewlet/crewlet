@@ -53,11 +53,11 @@ func LimitOf(root fs.FS, g procfs.Group) (int64, bool, error) {
 	if err != nil || !there || value == "max" {
 		return 0, false, err
 	}
-	n, err := strconv.ParseUint(value, 10, 64)
+	n, err := procfs.Number(value)
 	if err != nil {
 		return 0, false, fmt.Errorf("%s holds %q, not a count of bytes", name, value)
 	}
-	return int64(min(n, math.MaxInt64)), true, nil
+	return n, true, nil
 }
 
 // memTotal is /proc/meminfo's MemTotal, in bytes.

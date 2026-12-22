@@ -106,3 +106,17 @@ func TestOnlyAReadIsRetriedAfterAThrottle(t *testing.T) {
 		t.Errorf("Meta served %v: the read twice, the write once", u.served)
 	}
 }
+
+// WHAT META QUOTES CARRIES NO SECRET OF THE CLIENT'S, as it is or as its JSON
+// writes it.
+//
+// Mutation: look for each secret as it is alone.
+func TestAMaskTakesOutEachSecretAsMetasJSONWritesIt(t *testing.T) {
+	t.Parallel()
+	c := NewClient("https://graph.example.com", "app/secret&one", nil)
+	c.hold("seat/token&two")
+	got := c.Mask(`{"next":"app\/secret\u0026one","token":"seat\/token\u0026two","raw":"seat/token&two"}`)
+	if want := `{"next":"` + tokenMarker + `","token":"` + tokenMarker + `","raw":"` + tokenMarker + `"}`; got != want {
+		t.Errorf("masked to %s, want %s", got, want)
+	}
+}

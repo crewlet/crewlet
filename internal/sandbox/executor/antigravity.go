@@ -45,6 +45,7 @@ var (
 	_ carrier        = AntigravityCLI{}
 	_ inPlaceGate    = AntigravityCLI{}
 	_ artifactHolder = AntigravityCLI{}
+	_ homeStager     = AntigravityCLI{}
 	_ router         = AntigravityCLI{}
 	_ limitGate      = AntigravityCLI{}
 	_ resumeGated    = AntigravityCLI{}
@@ -147,10 +148,10 @@ var agyRelease = `v=$(agy --version < /dev/null 2> /dev/null | head -n 1)
 // restored where carried ([agySessionGate]); the home judged and the roots
 // ([agyRoots]); the agent ([Paths.AgyAgent]); a resume refused for a root it
 // no longer adds ([agyGiven], [agyFallBack]); the session recorded
-// ([Paths.SessionRecord]); a fresh run directory ([agyRunDir]) and the
-// arguments ([agyArgs]); the harness run under the end protocol
-// ([launchHarness]), its id reported off `init` ([reportSession]); and once
-// it exits, the run directory removed, the conversation packed ([agyCapture]).
+// ([Paths.SessionRecord]); a fresh run directory ([agyRunDir]), the arguments
+// ([agyArgs]) and the roots ([agyStageRoots]) written; the harness run under
+// the end protocol ([launchHarness]), its id reported off `init` ([reportSession]);
+// then the run directory removed and the conversation packed ([agyCapture]).
 //
 // THE BRIEF IS ONE `stream-json` LINE ON STDIN ([Paths.AgyBrief]).
 func agyScript(req sandbox.RunRequest, session Session, paths Paths) string {
@@ -179,13 +180,14 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths) string {
 	line(`exec < "$p" || { echo 'crewlet: the brief could not be read' >&2; exit 1; }`)
 	b.WriteString(agyRunDir())
 	b.WriteString(agyArgs(paths))
+	b.WriteString(agyStageRoots(paths))
 	line(`cd "$rd" || { echo 'crewlet: the run directory could not be entered' >&2; exit 1; }`)
 	b.WriteString(agyThread(paths))
-	line(`( while kill -0 $$ 2> /dev/null; do agythread && exit 0; sleep 0.1; done ) &`)
-	line(`tpid=$!`)
+	named, unnamed := watcher("tpid", `while kill -0 $$ 2> /dev/null; do agythread && exit 0; sleep 0.1; done`)
+	b.WriteString(named)
 	line(`wpid=; rm -f %s || exit 1`, q(paths.AgyDenied()))
-	line(`agyquit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; end "$wpid"; wpid=; end "$tpid"; tpid=; agythread || :; rm -rf "$rd"; exit "$1"; }`)
-	line(`trap 'rm -rf "$rd"' EXIT; trap 'agyquit 143' TERM; trap 'agyquit 130' INT; trap 'agyquit 129' HUP`)
+	line(`agyquit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; end "$wpid"; wpid=; %s; agythread || :; agytidy; exit "$1"; }`, strings.TrimSpace(unnamed))
+	line(`trap 'agyquit 143' TERM; trap 'agyquit 130' INT; trap 'agyquit 129' HUP`)
 	b.WriteString(agyWatch(paths))
 	logged, lost := agyLost(paths)
 	b.WriteString(logged)
@@ -195,12 +197,14 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths) string {
 	b.WriteString(launchWatched(agyCommand(req), "( agywatch ) & wpid=$!\n"+watch, paths))
 	b.WriteString(unwatch)
 	b.WriteString(holdStops(paths))
-	line(`end "$wpid"; wpid=; end "$tpid"; tpid=; agythread || :`)
+	line(`end "$wpid"; wpid=`)
+	b.WriteString(unnamed)
+	line(`agythread || :`)
 	b.WriteString(lost)
 	line(`[ ! -s %[1]s ] || printf '{"event":%[2]q,"tool":"%%s"}\n' "$(cat %[1]s)" >> %[3]s`,
 		q(paths.AgyDenied()), agyDeniedEvent, q(paths.Result()))
 	line(`[ -z "$over" ] || %s >> %s`, agySaysOver(paths), q(paths.Result()))
-	line(`rm -rf "$rd"; trap - EXIT TERM INT HUP`)
+	line(`agytidy; trap - EXIT TERM INT HUP`)
 	b.WriteString(agyCapture(paths))
 	line(`exit "$code"`)
 	return b.String()
@@ -270,19 +274,20 @@ const agyRunName = "crewlet-agy-run"
 
 // agyRunDir is the part of a run's script that makes its run directory, rd:
 // [agyRunName] under the box's temporary directory, outside the home and every
-// checkout, made afresh for this start and removed at its end. It holds
-// the engine's `.git` file (harnessprofile.ProjectRootGitdir), which ends
-// 1.5.30's walk for rules and hooks there (measured: an AGENTS.md or
-// .agents/hooks.json above it neither loads nor runs), and the staged files
-// ([Paths.AgyStage]), copied fresh so nothing a model wrote there before
-// reaches this start. The sign-in's settings, ag, are chosen here
-// ([agySettings]).
+// checkout, made afresh for this start and removed however it ends (agytidy,
+// with the roots, gn, that no conversation took: [agyStageRoots]). It holds the
+// engine's `.git` file (harnessprofile.ProjectRootGitdir), which ends 1.5.30's
+// walk for rules and hooks there (measured: an AGENTS.md or .agents/hooks.json
+// above it neither loads nor runs), and the staged files ([Paths.AgyStage]),
+// copied fresh so nothing a model wrote there before reaches this start. The
+// sign-in's settings, ag, are chosen here ([agySettings]).
 func agyRunDir() string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	line(`rd="${TMPDIR:-/tmp}"/%s; { rm -rf "$rd" && mkdir -m 700 "$rd"; } || { echo 'crewlet: the run directory could not be made' >&2; exit 1; }`,
+	line(`rd="${TMPDIR:-/tmp}"/%s gn=; { rm -rf "$rd" && mkdir -m 700 "$rd"; } || { echo 'crewlet: the run directory could not be made' >&2; exit 1; }`,
 		agyRunName)
-	line(`{ cp -R "$st"/. "$rd"/ && printf '%%s\n' %s > "$rd/.git"; } || { rm -rf "$rd"; echo 'crewlet: the run directory could not be staged' >&2; exit 1; }`,
+	line(`agytidy() { rm -rf "$rd"; [ -z "$gn" ] || rm -f "$gn"; }; trap agytidy EXIT`)
+	line(`{ cp -R "$st"/. "$rd"/ && printf '%%s\n' %s > "$rd/.git"; } || { echo 'crewlet: the run directory could not be staged' >&2; exit 1; }`,
 		shellword.Quote(strings.TrimSuffix(harnessprofile.ProjectRootGitdir, "\n")))
 	line(`ag=%s; [ -n "${AGY_ADC_AUTH:-}" ] && ag=%s`, shellword.Quote(agyKeySettings), shellword.Quote(agyADCSettings))
 	return b.String()
@@ -310,10 +315,9 @@ func agyRoots(paths Paths) string {
 // agyArgs is the part of a run's script that sets its arguments: an
 // `--add-dir` for the home first, where run_command runs (measured), then one
 // for each root ([agyRoots]), then `--resume` where the gate continues a
-// session, its roots recorded first ([agyGiven]). It places what the launch
-// laid out in the run directory, and where the script refused the
-// conversation asked, a rule telling the new one why ([agyRestartRule]), which
-// 1.5.30 inlines in its first request (measured, M2).
+// session. It places what the launch laid out in the run directory, and where
+// the script refused the conversation asked, a rule telling the new one why
+// ([agyRestartRule]), which 1.5.30 inlines in its first request (measured, M2).
 func agyArgs(paths Paths) string {
 	q := shellword.Quote
 	rules := `"$rd/.agents/rules"`
@@ -321,7 +325,7 @@ func agyArgs(paths Paths) string {
 while IFS= read -r c; do [ -z "$c" ] || set -- "$@" --add-dir "$c"; done < "$ch/roots"
 for d in rules skills; do [ ! -d "$ch/$d" ] || { mkdir -p "$rd/.agents/$d" && cp -R "$ch/$d"/. "$rd/.agents/$d"/; } || { echo 'crewlet: the run could not hand its repositories their instructions and skills' >&2; exit 1; }; done
 [ -z "$refused" ] || { mkdir -p %[2]s && printf '%%s\n' --- 'trigger: always_on' --- > %[2]s/%[4]s && printf %[3]s "$ws" "$w" >> %[2]s/%[4]s; } || { echo 'crewlet: the run could not tell its new conversation why it began' >&2; exit 1; }
-if [ "$k" = yes ]; then set -- "$@" --resume "$s"; agygiven || { echo 'crewlet: the run could not record which repositories its conversation was given' >&2; exit 1; }; fi
+[ "$k" != yes ] || set -- "$@" --resume "$s"
 `, q(paths.Home), rules, q(agyRestartText), agyRestartRule)
 }
 
@@ -418,7 +422,7 @@ func (AntigravityCLI) Parse(stdout []byte) sandbox.Result { return decodeAll(&ag
 func (AntigravityCLI) artifactFiles(p Paths) []string {
 	return []string{p.AgyBrief(), p.AgyFreshBrief(), p.AgyRefusedBrief(), p.AgyTakeConfig(), p.AgyTakeConfigFresh(), p.AgyAgent(),
 		p.AgyNoteHelper(), p.AgyCheckoutLaunch(), p.AgyCheckoutSections(), p.AgyCheckoutCopied(), p.AgyDenied(),
-		p.AgyAtRest(), p.AgyAtRest() + ".next", p.AgyEnding(), p.AgyFired()}
+		p.AgyAtRest(), p.AgyAtRest() + ".next", p.AgyEnding(), p.AgyFired(), p.AgyGivenStaged()}
 }
 
 // artifactDirs is every directory of the run's own the clear removes.

@@ -527,6 +527,7 @@ func TestFleetHealthSaysWhatEachNodesMachineIsDoing(t *testing.T) {
 		Volumes: []machine.Volume{{Mount: "/", Holds: []machine.Holding{machine.HoldsStore}, Total: 10, Used: 4, Free: 5,
 			Read: new(int64(1)), Written: new(int64(2))}},
 		Network: &machine.Network{In: 3, Out: 4},
+		Crewlet: &machine.Crewlet{Engine: machine.Share{Cores: new(0.5), Memory: new(int64(20))}},
 		System:  machine.System{OS: "Debian GNU/Linux 12", Arch: "arm64"},
 	}
 	epoch := present[0].Epoch
@@ -562,7 +563,8 @@ func TestFleetHealthSaysWhatEachNodesMachineIsDoing(t *testing.T) {
 		t.Errorf("a listing says %v,\nwant %v", got, want)
 	}
 	whole := `{"at":"2026-03-04T05:06:07Z","cpu":{"cores":8,"iowait":0.25,"limited":false,"load_average":[9,8,7],` +
-		`"steal":0,"used":6.5},"memory":{"available_bytes":40,"limited":false,"swap_total_bytes":0,` +
+		`"steal":0,"used":6.5},"crewlet":{"engine":{"cores":0.5,"memory_bytes":20}},` +
+		`"memory":{"available_bytes":40,"limited":false,"swap_total_bytes":0,` +
 		`"swap_used_bytes":0,"total_bytes":100,"used_bytes":60},` +
 		`"network":{"in_bytes_per_second":3,"out_bytes_per_second":4},` +
 		`"system":{"arch":"arm64","os":"Debian GNU/Linux 12"},` +

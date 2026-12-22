@@ -84,6 +84,11 @@ type NodeStatusRecord struct {
 	// waited (the package doc's "A node's runs waiting for an operator").
 	ResumesBlocked *ResumesBlocked
 
+	// HarnessReads is which harness memory that waits this node can open. Nil
+	// is a node not saying. ON THE RECORD, since any node may be the one that
+	// ends what no node can open, and only a node knows its own ring.
+	HarnessReads *HarnessReads
+
 	// Backups is where this node's own backup schedule stands
 	// ([BackupSchedule]). Nil is a node that runs none (its Tier A leaves
 	// backups to somebody else, or it holds no company data), or one that does
@@ -107,10 +112,17 @@ type NodeStatusRecord struct {
 // Bounds on a machine's row. MaxMachineVolumes is past what a node writes to,
 // one volume for each of [machine.Holdings] at most, and MaxMachineNameBytes
 // holds a mount's path or a system's name: a longer one is cut, never the row
-// refused. At their widest they store 10,212 bytes.
+// refused. Of the boxes the row keeps the MaxMachineBoxes that hold the most
+// memory, whatever they are counted beside them, and cuts nothing a node writes
+// of one: MaxMachineBoxNameBytes is the longest an agent's handle and a check's
+// name may be, and MaxMachineBoxIDBytes holds a UUID, which a box's and a turn's
+// ids are. At their widest they store 15,698 bytes.
 const (
-	MaxMachineVolumes   = 16
-	MaxMachineNameBytes = 256
+	MaxMachineVolumes      = 16
+	MaxMachineNameBytes    = 256
+	MaxMachineBoxes        = 16
+	MaxMachineBoxNameBytes = 64
+	MaxMachineBoxIDBytes   = 40
 )
 
 // fitMachine is m within its row's bounds.
@@ -118,6 +130,16 @@ func fitMachine(m machine.Reading) machine.Reading {
 	m.Volumes = slices.Clone(m.Volumes[:min(len(m.Volumes), MaxMachineVolumes)])
 	for i := range m.Volumes {
 		m.Volumes[i].Mount = fitBytes(m.Volumes[i].Mount, MaxMachineNameBytes)
+	}
+	if m.Crewlet != nil {
+		uses := *m.Crewlet
+		uses.Boxes = slices.Clone(uses.Boxes[:min(len(uses.Boxes), MaxMachineBoxes)])
+		for i := range uses.Boxes {
+			b := &uses.Boxes[i]
+			b.ID, b.TurnID = fitBytes(b.ID, MaxMachineBoxIDBytes), fitBytes(b.TurnID, MaxMachineBoxIDBytes)
+			b.Agent, b.Check = fitBytes(b.Agent, MaxMachineBoxNameBytes), fitBytes(b.Check, MaxMachineBoxNameBytes)
+		}
+		m.Crewlet = &uses
 	}
 	m.System.OS = fitWithin(m.System.OS, MaxMachineNameBytes)
 	m.System.Kernel = fitWithin(m.System.Kernel, MaxMachineNameBytes)
@@ -656,11 +678,11 @@ type ModelLimit struct {
 	Read bool
 }
 
-// MaxModelLimits bounds the windows a model row carries: a plan has a handful
-// (Claude Code names four), and a profile's map is what names them.
+// MaxModelLimits bounds the windows a model row carries: every one a sign-in
+// keeps (harness.MaxLimits).
 const MaxModelLimits = 8
 
-// MaxModelLimitModelBytes bounds a window's model family ("opus") on the wire.
+// MaxModelLimitModelBytes bounds the models a window is of ("opus") on the wire.
 const MaxModelLimitModelBytes = 32
 
 // ModelSitOut is a sit-out window on the wire.
@@ -676,8 +698,10 @@ type ModelSitOut struct {
 	Left time.Duration
 
 	// Window is which of the vendor's limits it is, in harness's words
-	// (session, weekly, model, unknown).
-	Window string
+	// (session, weekly, model, unknown), and Of the models a model's own is of,
+	// as the vendor names them ([ModelLimit.Model]); "" where its report named
+	// none.
+	Window, Of string
 
 	// Said is the head of the vendor's own sentence, bounded to
 	// [MaxModelSaidBytes].
@@ -1075,6 +1099,9 @@ func (m ModelStatus) meta() map[string]any {
 		if !o.ResetsAt.IsZero() {
 			sit["resets_at"] = stamp(o.ResetsAt)
 		}
+		if o.Of != "" {
+			sit["of"] = fitBytes(o.Of, MaxModelLimitModelBytes)
+		}
 		row["sitting_out"] = sit
 	}
 	if !m.LastAnswer.IsZero() {
@@ -1350,6 +1377,7 @@ func modelFromMeta(key string, row map[string]any) ModelStatus {
 			Since:    instant(sit["since"]),
 			Left:     millis(sit["left"]),
 			Window:   stringFromMeta(sit["window"]),
+			Of:       stringFromMeta(sit["of"]),
 			Said:     stringFromMeta(sit["said"]),
 		}
 	}

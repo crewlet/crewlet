@@ -81,6 +81,7 @@ import type {
 } from "~/protocol/index.ts";
 import { BrokerKindTag, BrokerMembership } from "./FleetBroker.tsx";
 import { InUseCell, MachineCard, cpuInUse, diskInUse, memoryInUse, shareOf } from "./Machine.tsx";
+import { MachineUseCard } from "./MachineUse.tsx";
 import { ROLE_LABELS, LABEL_LABELS } from "~/lib/listNouns.ts";
 
 /**
@@ -1101,8 +1102,8 @@ const STANDING_TONE: Record<ConfigStanding["kind"], "critical" | "positive" | "c
 
 /**
  * What a node is doing, on its page and in the rail alike: whether it runs
- * the revision the fleet activated, how busy its machine is, the leases it
- * holds, and the fleet-wide duties that landed on it.
+ * the revision the fleet activated, how busy its machine is and with what, the
+ * leases it holds, and the fleet-wide duties that landed on it.
  */
 function NodePanels({ node, answer, now }: { node: FleetNode; answer: FleetAnswer; now: number }) {
   const seatBadge = useSeatBadgeOf();
@@ -1165,6 +1166,7 @@ function NodePanels({ node, answer, now }: { node: FleetNode; answer: FleetAnswe
       </Card>
 
       <MachineCard machine={node.machine} now={now} />
+      <MachineUseCard machine={node.machine} />
 
       <Card padding="none">
         <Card.Header count={seats.length} subtitle="its own, and one per seat it holds">

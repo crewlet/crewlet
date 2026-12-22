@@ -3,9 +3,6 @@ package executor
 import (
 	"context"
 	"io"
-	"regexp"
-	"strings"
-	"sync"
 
 	"github.com/crewlet/crewlet/internal/jsonscan"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -16,10 +13,10 @@ import (
 // is recorded: the newest reply's prompt (its total where it names none) and
 // output, or the newest compression's new size, beside a quarter of the
 // brief's UTF-16 units and a dated reminder; it compresses where that is at
-// least its point ([qwenPoint]). The count is an upper bound of it read whole
-// off the kept chat file ([qwenCounting]); twenty tool-answer images after
-// the restart compress whatever the figure ([sandbox.CountMedia]), and tool
-// answers past [qwenClearsAt] are cleared ([sandbox.CountMasked]).
+// least its point ([QwenCode.readBoxPoint]). The count is an upper bound of it
+// read whole off the kept chat file ([qwenCounting]); twenty tool-answer images
+// after the restart compress whatever the figure ([sandbox.CountMedia]), and
+// tool answers past [qwenClearsAt] are cleared ([sandbox.CountMasked]).
 
 // qwenSyntheticFailureBytes is the failure 0.28.4 hands a call with no answer
 // at its first request (151 bytes, measured), counted a token a byte.
@@ -712,127 +709,10 @@ func (QwenCode) readMainThread(ctx context.Context, box sandbox.Sandbox, _ Paths
 }
 
 // sessionTraits is how a relaunch judges a Qwen Code session: at the point the
-// launch's box says, whose settings can move it or its window ([qwenPoint]);
-// its calls keyed by their place in the round's log, which its reading reads
-// by content, as Qwen Code hands the bridge no call id
-// ([QwenCode.readHoldings]); a brief at a byte a token, above 0.28.4's quarter
-// of a UTF-16 unit.
+// launch's box says ([QwenCode.readBoxPoint]); its calls keyed by their place
+// in the round's log, which its reading reads by content, as Qwen Code hands
+// the bridge no call id ([QwenCode.readHoldings]); a brief at a byte a token,
+// above 0.28.4's quarter of a UTF-16 unit.
 func (QwenCode) sessionTraits() sandbox.SessionTraits {
 	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingByLogPlace, Charge: 1}
-}
-
-// qwenDefaultWindow is 0.28.4's DEFAULT_TOKEN_LIMIT, the window of a model no
-// pattern names.
-const qwenDefaultWindow = 200_000
-
-// qwenLeastWindow is the least window [qwenWindow] names, for a run that
-// pins no model (0.28.4 then runs its own default, whatever a box sets).
-const qwenLeastWindow = 131_072
-
-// qwenWindowPattern is one row of [qwenWindows]: a nil re is [qwenKimiK3].
-type qwenWindowPattern struct {
-	re     *regexp.Regexp
-	window int64
-}
-
-// qwenWindows is 0.28.4's PATTERNS, the first match of a normalized model
-// its window ([qwenWindow]), the catalog off as the runner pins it
-// (QWEN_CODE_MODELS_DEV=off). Compiled on first use, never at init: every
-// push's hook links this package (TestTheHookPaysLittleForTheEnginesInit).
-var qwenWindows = sync.OnceValue(func() []qwenWindowPattern {
-	return []qwenWindowPattern{
-		{regexp.MustCompile(`^gemini-3`), 1_000_000}, {regexp.MustCompile(`^gemini-`), 1_000_000},
-		{regexp.MustCompile(`^gpt-5`), 272_000}, {regexp.MustCompile(`^gpt-`), 131_072},
-		{regexp.MustCompile(`^o\d`), 200_000}, {regexp.MustCompile(`^claude-opus-(?:4-(?:6|7|8)|5)`), 1_000_000},
-		{regexp.MustCompile(`^claude-`), 200_000}, {regexp.MustCompile(`^qwen3-coder-plus`), 1_000_000},
-		{regexp.MustCompile(`^qwen3-coder-flash`), 1_000_000}, {regexp.MustCompile(`^qwen3\.\d`), 1_000_000},
-		{regexp.MustCompile(`^qwen4`), 1_000_000}, {regexp.MustCompile(`^qwen-plus-latest$`), 1_000_000},
-		{regexp.MustCompile(`^qwen-flash-latest$`), 1_000_000}, {regexp.MustCompile(`^qwen-latest-series-`), 1_000_000},
-		{regexp.MustCompile(`^coder-model$`), 1_000_000}, {regexp.MustCompile(`^qwen3-max`), 262_144},
-		{regexp.MustCompile(`^qwen3-coder-`), 262_144}, {regexp.MustCompile(`^qwen`), 262_144},
-		{regexp.MustCompile(`^deepseek-(?:v4|flash)`), 1_000_000}, {regexp.MustCompile(`^deepseek`), 131_072},
-		{regexp.MustCompile(`^glm-5(\.[01])?(-|$)`), 202_752}, {regexp.MustCompile(`^glm-(?:[5-9]|\d{2,})`), 1_000_000},
-		{regexp.MustCompile(`^glm-`), 202_752}, {regexp.MustCompile(`^minimax-m3`), 1_000_000},
-		{regexp.MustCompile(`^minimax-m2\.5`), 196_608}, {regexp.MustCompile(`^minimax-`), 200_000},
-		{regexp.MustCompile(`^(?:kimi-)?k3-256k$`), 262_144},
-		// KIMI_K3_GENERATION, /^(?:kimi-)?k3(?!-256k)/, is [qwenKimiK3]: Go has no
-		// lookahead.
-		{nil, 1_000_000},
-		{regexp.MustCompile(`^kimi-`), 262_144}, {regexp.MustCompile(`^seed-oss`), 524_288},
-	}
-})
-
-// qwenKimiK3 is 0.28.4's KIMI_K3_GENERATION: `k3`, after `kimi-` or at the
-// start, not followed by `-256k`.
-func qwenKimiK3(s string) bool {
-	k3 := func(rest string) bool {
-		return strings.HasPrefix(rest, "k3") && !strings.HasPrefix(rest[2:], "-256k")
-	}
-	return k3(s) || strings.HasPrefix(s, "kimi-") && k3(s[len("kimi-"):])
-}
-
-// qwenWindow is the window 0.28.4 holds model to: its PATTERNS' first match on
-// the model normalized ([qwenNormalized]), else its default; the least of the
-// table for a run that names none. A box setting a window is marked, not read
-// ([sandbox.PointSettings]).
-func qwenWindow(model string) int64 {
-	if strings.TrimSpace(model) == "" {
-		return qwenLeastWindow
-	}
-	norm := qwenNormalized(model)
-	for _, w := range qwenWindows() {
-		if w.re == nil && qwenKimiK3(norm) || w.re != nil && w.re.MatchString(norm) {
-			return w.window
-		}
-	}
-	return qwenDefaultWindow
-}
-
-// qwenNormalizing is [qwenNormalized]'s expressions, compiled on first use
-// as [qwenWindows] is.
-var qwenNormalizing = sync.OnceValue(func() qwenNormalizers {
-	return qwenNormalizers{
-		routeSuffix:   regexp.MustCompile(`:(?:free|beta|extended|thinking|online|nitro|floor|exacto|latest|\d+(?:\.\d+)?(?:x\d+)?b(?:-[\w.]+)*)$`),
-		spaces:        regexp.MustCompile(`\s+`),
-		claudeDot:     regexp.MustCompile(`^(claude-[a-z]+-\d+(?:-\d+)?)\.(\d+)(?:\.\d+)*`),
-		keepsVersion:  regexp.MustCompile(`^qwen-(?:plus|flash|vl-max)-latest$|^kimi-k2-\d{4}$|^deepseek-v4`),
-		versionSuffix: regexp.MustCompile(`^(?:\d{4,}|\d+x\d+b|v\d+(?:\.\d+)*|latest|exp)$`),
-		dotted:        regexp.MustCompile(`^\d+(?:\.\d+)+$`),
-		quantSuffix:   regexp.MustCompile(`-(?:\d?bit|int[48]|bf16|fp16|q[45]|quantized)$`),
-	}
-})
-
-// qwenNormalizers holds [qwenNormalizing]'s expressions.
-type qwenNormalizers struct {
-	routeSuffix, spaces, claudeDot, keepsVersion, versionSuffix, dotted, quantSuffix *regexp.Regexp
-}
-
-// qwenNormalized is 0.28.4's normalize(model), step for step; its one
-// lookbehind (a dotted version stripped only after two segments) is spelled out.
-func qwenNormalized(model string) string {
-	n := qwenNormalizing()
-	s := strings.TrimSpace(strings.ToLower(model))
-	if i := strings.LastIndex(s, "/"); i >= 0 {
-		s = s[i+1:]
-	}
-	if i := strings.LastIndex(s, "|"); i >= 0 {
-		s = s[i+1:]
-	}
-	s = n.routeSuffix.ReplaceAllString(s, "")
-	if i := strings.LastIndex(s, ":"); i >= 0 {
-		s = s[i+1:]
-	}
-	s = n.spaces.ReplaceAllString(s, "-")
-	s = n.claudeDot.ReplaceAllString(s, "$1-$2")
-	s = strings.ReplaceAll(s, "-preview", "")
-	if !n.keepsVersion.MatchString(s) {
-		if i := strings.LastIndex(s, "-"); i >= 0 {
-			last, before := s[i+1:], s[:i]
-			j := strings.LastIndex(before, "-")
-			if n.versionSuffix.MatchString(last) || (n.dotted.MatchString(last) && j >= 0 && j < len(before)-1) {
-				s = before
-			}
-		}
-	}
-	return n.quantSuffix.ReplaceAllString(s, "")
 }

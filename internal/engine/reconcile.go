@@ -117,6 +117,9 @@ type Reconciler struct {
 	log *slog.Logger
 
 	now func() time.Time
+
+	// delay is the wait before each poll ([ReconcilerOptions.Delay]).
+	delay func() time.Duration
 }
 
 // ReconcilePlane is the coordination plane a reconciler converges on, with the
@@ -168,6 +171,11 @@ type ReconcilerOptions struct {
 	// theirs. Injectable so a test can pin the freshness window and move
 	// the lag. Nil is time.Now, monotonic reading included.
 	Now func() time.Time
+
+	// Delay is the wait before each poll of the pointer. Nil is
+	// [configplane.ReconcileDelay]. Injectable so a test of the nudge can set
+	// a poll no run reaches, making the nudge the only way the loop ticks.
+	Delay func() time.Duration
 }
 
 // Nudger is the queue surface this loop uses: it publishes what it did, and
@@ -240,6 +248,10 @@ func (e *Engine) NewReconciler(ctx context.Context, opts ReconcilerOptions) (*Re
 	if logger == nil {
 		logger = log
 	}
+	delay := opts.Delay
+	if delay == nil {
+		delay = configplane.ReconcileDelay
+	}
 	r := &Reconciler{
 		log:     logger,
 		nudged:  make(chan struct{}, 1),
@@ -252,6 +264,7 @@ func (e *Engine) NewReconciler(ctx context.Context, opts ReconcilerOptions) (*Re
 		onApply: opts.OnApply,
 		scratch: opts.Store.Scratch(),
 		now:     now,
+		delay:   delay,
 	}
 	if opts.Booted.ID != "" {
 		booted := opts.Booted
@@ -1076,7 +1089,7 @@ func (r *Reconciler) Run(ctx context.Context) {
 	stop := r.listen(ctx)
 	defer stop()
 
-	timer := time.NewTimer(configplane.ReconcileDelay())
+	timer := time.NewTimer(r.delay())
 	defer timer.Stop()
 	for {
 		select {
@@ -1110,7 +1123,7 @@ func (r *Reconciler) Run(ctx context.Context) {
 		}
 		// A full jittered interval after every tick, nudged or not: an
 		// activation storm must not become an apply storm.
-		timer.Reset(configplane.ReconcileDelay())
+		timer.Reset(r.delay())
 	}
 }
 

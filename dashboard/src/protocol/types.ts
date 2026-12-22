@@ -2441,6 +2441,7 @@ export interface MachineReading {
   volumes?: MachineVolume[];
   network?: MachineNetwork;
   pressure?: MachinePressure;
+  crewlet?: MachineCrewlet;
   system?: MachineSystem;
 }
 
@@ -2501,6 +2502,37 @@ export interface MachinePressure {
   cpu?: number;
   memory?: number;
   io?: number;
+}
+
+/** How much of the machine something uses. */
+export interface MachineShare {
+  /** How many processors it kept busy. */
+  cores?: number;
+  /** The memory it alone holds, file cache not in it. */
+  memory_bytes?: number;
+}
+
+/** What Crewlet itself uses of the machine. */
+export interface MachineCrewlet {
+  engine?: MachineShare;
+  /**
+   * The boxes its agents' runs work in together, and those a change is checked
+   * in. ABSENT where the node could not list them, never none.
+   */
+  runs?: MachineShare & { count: number };
+  checks?: MachineShare & { count: number };
+  /** The boxes that hold the most memory, that one first: fewer than the two counts say, on a node with many. */
+  boxes?: MachineBox[];
+}
+
+/** One box on the machine with something running in it. */
+export interface MachineBox extends MachineShare {
+  box: string;
+  /** The seat whose run works in it, by its handle, and that run's turn. */
+  agent?: string;
+  turn_id?: string;
+  /** The name of the check it is for, where it is no run's. */
+  check?: string;
 }
 
 /** What the machine runs, and since when it has been up. */
