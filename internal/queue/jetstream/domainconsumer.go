@@ -333,6 +333,10 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 // after `after`. A consumer placed there and never pulled from since is there already,
 // as every open and every reset leaves one; any other is rebuilt ([DomainConsumer.Reset]),
 // because what it delivered and nobody consumed would come back behind newer records.
+//
+// NEVER PULLED FROM, not "delivered nothing": a pull nobody served (`503`) is refused
+// alike by a consumer not reachable yet, as one just placed can be, and by one the broker
+// no longer holds, which only the rebuild brings back.
 func (c *DomainConsumer) ResumeAt(ctx context.Context, after uint64) error {
 	c.mu.Lock()
 	closed := c.closed
