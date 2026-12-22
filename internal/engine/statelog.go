@@ -1774,7 +1774,7 @@ func readHealthsWith(ctx context.Context, runs []*runningLog,
 		if out[i].err != nil {
 			continue
 		}
-		out[i].health, out[i].err = floored(out[i].health, out[i].running, read)
+		out[i].health, out[i].err = floored(out[i].health, out[i].running.domain, read)
 	}
 	return out
 }
@@ -1843,7 +1843,7 @@ func (s *stateLog) health(ctx context.Context, running *runningLog,
 	if err != nil {
 		return health, err
 	}
-	return floored(health, running, floors)
+	return floored(health, running.domain, floors)
 }
 
 // observe is every term of one domain's health but its floor, read now: the
@@ -1867,8 +1867,8 @@ func (s *stateLog) observe(ctx context.Context, running *runningLog) (statelog.H
 func (s *stateLog) observeWith(ctx context.Context, running *runningLog,
 	endsOf func(context.Context, statelog.Position) (streamEnds, error)) (statelog.Health, error) {
 	now := time.Now()
-	at := running.runner.Reached()
-	health := statelog.Health{Position: at, AppliedThrough: at.Seq}
+	at, keyed := running.runner.ReachedOn()
+	health := statelog.Health{Position: at, KeyedTo: keyed, AppliedThrough: at.Seq}
 	// The applier's own stop, first: a halted applier's rows are frozen, so
 	// no read over them can be certified ([statelog.Health.Refusal]'s
 	// `stalled` arm). A stop this process asked for is not a fault: every
@@ -1945,13 +1945,14 @@ func (s *stateLog) observeWith(ctx context.Context, running *runningLog,
 	return health, nil
 }
 
-// floored completes an [stateLog.observe]d health with running's floor out of
+// floored completes an [stateLog.observe]d health with domain's floor out of
 // floors: the published floor, and the four-valued state its checkpoint is in
 // against how far a trim may have removed records ([publishedFloors.reach]) and
-// against the stream's first record.
-func floored(health statelog.Health, running *runningLog, floors publishedFloors) (statelog.Health, error) {
+// against the stream's first record. Out of that reading alone, never the runner
+// again, which a reanchor may have moved to another stream since.
+func floored(health statelog.Health, domain statelog.Domain, floors publishedFloors) (statelog.Health, error) {
 	at := health.Position
-	floor, err := floors.floor(running.domain, at.Generation)
+	floor, err := floors.floor(domain, at.Generation)
 	if err != nil {
 		return health, err
 	}
@@ -1959,7 +1960,7 @@ func floored(health statelog.Health, running *runningLog, floors publishedFloors
 	if health.LastSeq != nil {
 		last = *health.LastSeq
 	}
-	reach, err := floors.reach(running.domain, at.Generation, running.runner.KeyedTo(), last)
+	reach, err := floors.reach(domain, at.Generation, health.KeyedTo, last)
 	if err != nil {
 		return health, err
 	}
@@ -3964,7 +3965,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		// the log lost ([coord.DomainPosition.CheckpointStoredAt]).
 		pos := coord.DomainPosition{
 			Seq: at.Seq, Generation: at.Generation, AppliedThrough: at.Seq,
-			StreamCreatedAt: running.runner.KeyedTo(), CheckpointStoredAt: record,
+			StreamCreatedAt: stance.KeyedTo, CheckpointStoredAt: record,
 			// Which records this build reads, so a writer of a kind older
 			// builds cannot defer waits for every node to read it
 			// ([coord.DomainPosition.RecordVersion]).
@@ -3995,7 +3996,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 			// it, or the rejoin it requests adopts nothing, on every retry.
 			// An unread floor says nothing was removed, for this beat.
 			removed, _ := floors.removed(name, stats.CreatedAt, stats.LastSeq)
-			if lacksRemoved(running.domain, at, running.runner.KeyedTo(), stats, removed, row.At) {
+			if lacksRemoved(running.domain, at, stance.KeyedTo, stats, removed, row.At) {
 				below = true
 			}
 			// Whether it is even the same log: a stream rebuilt under a

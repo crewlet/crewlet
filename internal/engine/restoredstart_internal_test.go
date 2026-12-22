@@ -491,6 +491,36 @@ func TestANodeAwayWhileARestoredLogWasTrimmedAsksForASnapshot(t *testing.T) {
 	reanchorForced(t, a, running)
 }
 
+// A COPY IS WEIGHED BY THE STREAM ITS POSITION IS ON, as one reading had both. A reanchor
+// moves a runner to another stream at any moment, and a position on the old one beside the
+// new one's instant is held to a trim that never touched its history.
+//
+// Mutation: weigh by the instant the position is on now.
+func TestAHealthIsWeighedByTheStreamItsPositionIsOn(t *testing.T) {
+	t.Parallel()
+	days, made := usage.Domain{}, time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
+	fleet := coordmem.NewFleet()
+	if err := fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: days.Name(), At: made,
+		Floor: 40, Removed: 40, RemovedFrom: made}); err != nil {
+		t.Fatalf("publish the row: %v", err)
+	}
+	read := (&stateLog{fleet: fleet}).readFloors(t.Context())
+	for name, tc := range map[string]struct {
+		keyed time.Time
+		want  statelog.FloorState
+	}{
+		"the stream trimmed": {keyed: made, want: statelog.FloorReplaying},
+		"another stream":     {keyed: made.Add(-time.Hour), want: statelog.FloorOK},
+	} {
+		first, last := uint64(1), uint64(100)
+		got, err := floored(statelog.Health{Position: statelog.Position{Stream: days.Stream().Name, Seq: 10},
+			KeyedTo: tc.keyed, FirstSeq: &first, LastSeq: &last}, days, read)
+		if err != nil || got.Floor.State != tc.want {
+			t.Errorf("on %s the copy reads %v (%v), want %v", name, got.Floor.State, err, tc.want)
+		}
+	}
+}
+
 // WHAT A TRIM REMOVED OF A STREAM is what its row says of that very stream, never the
 // row's floor: that also follows the log's start past a replaced record, and a log brought
 // back shorter would refuse every copy by it. A row nobody can read answers nothing.

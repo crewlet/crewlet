@@ -3313,6 +3313,13 @@ func TestARunnerNamesTheStreamItsCheckpointIsOnBeforeItsLoopRuns(t *testing.T) {
 			if got := h.runner.KeyedTo(); !got.Equal(tt.want) {
 				t.Errorf("its positions are keyed to %s, want %s", got, tt.want)
 			}
+			// AND WITH THE POSITION, in the one reading each is published or judged from.
+			if at, got := h.runner.ReachedOn(); at.Seq != 6 || !got.Equal(tt.want) {
+				t.Errorf("it stands at %d on the stream of %s, want 6 on that of %s", at.Seq, got, tt.want)
+			}
+			if got := h.runner.Stance(); got.At.Seq != 6 || !got.KeyedTo.Equal(tt.want) {
+				t.Errorf("it publishes %d on the stream of %s, want 6 on that of %s", got.At.Seq, got.KeyedTo, tt.want)
+			}
 			if err := h.runner.StreamIdentity(); errors.Is(err, statelog.ErrStreamRecreated) != tt.foreign {
 				t.Errorf("its identity reads %v, want the rebuild named: %v", err, tt.foreign)
 			}
