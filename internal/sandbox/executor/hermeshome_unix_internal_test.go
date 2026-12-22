@@ -653,7 +653,7 @@ func ownGatewayAsked(t *testing.T, linked, files, moved map[string]string, env [
 		putAt(t, filepath.Join(hhown, rel), body)
 	}
 	cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", //nolint:gosec // the script under test
-		"hhown="+shellword.Quote(hhown)+"\n"+hermesCarryRun(paths)+script(paths))...)
+		"n=0.23.3\nhhown="+shellword.Quote(hhown)+"\n"+hermesCarryRun(paths)+script(paths))...)
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"HERMES_HOME="+paths.HermesHome(), "HERMES_MANAGED_DIR="+paths.HermesManaged())
 	cmd.Env = append(cmd.Env, env...)
@@ -712,19 +712,19 @@ func TestARunWhoseOwnGatewayWouldConnectAChatPlatformIsRefused(t *testing.T) {
 // NO ANSWER ABOUT THE CHAT PLATFORMS REFUSES A RUN WITH A GATEWAY OF ITS OWN,
 // whether Hermes's names cannot be read where the overlay states each off, or
 // its own loader fails where the launch asks what is left. A home in the box is
-// asked neither.
+// asked neither. The refusal names the release and the ways out.
 //
 // Mutations, each red: let the overlay go on without the names; take no answer
-// for none.
+// for none; end on the overlay's own sentence.
 func TestARunWhoseOwnGatewaysPlatformsCannotBeReadIsRefused(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		moved, says string
-		script      func(Paths) string
+		moved  string
+		script func(Paths) string
 	}{
-		"the names": {moved: "gateway/platform_registry.py", says: "the Hermes overlay of the run could not be installed",
+		"the names": {moved: "gateway/platform_registry.py",
 			script: func(p Paths) string { return hermesInstallOverlay(p, p.HermesOverlay(), nil, nil) }},
-		"what is left": {moved: "gateway/config.py", says: "did not say which chat platforms",
+		"what is left": {moved: "gateway/config.py",
 			script: func(Paths) string { return hermesQuiet }},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -740,7 +740,9 @@ func TestARunWhoseOwnGatewaysPlatformsCannotBeReadIsRefused(t *testing.T) {
 						putAt(t, p.HermesOverlay(), `{}`)
 						return tc.script(p)
 					})
-				if refused := err != nil && strings.Contains(out, tc.says); refused != own || (!own && err != nil) {
+				said := strings.Contains(out, "Hermes Agent 0.23.3 could not be asked which chat platforms") &&
+					strings.Contains(out, "Keep this box's Hermes home in the box") && strings.Contains(out, "install a Hermes Agent release that answers")
+				if refused := err != nil && said; refused != own || (!own && err != nil) {
 					t.Errorf("in a home of its own %v the launch answered %v, saying %q; want it refused: %v", own, err, out, own)
 				}
 			}

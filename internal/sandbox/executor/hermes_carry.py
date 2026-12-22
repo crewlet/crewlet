@@ -45,6 +45,7 @@
 # `crewlet-carry ok N` or `crewlet-carry over N` with the history's bytes, servers
 # `crewlet-carry taken` and why, and guard `crewlet-carry refused <why>` where the box would switch the run's
 # own plugin or servers off, or `crewlet-carry connects <names>` where a home of the run's own would connect them.
+# overlay answers `crewlet-carry unasked` where such a home's chat platforms cannot be stated off.
 # Anything else is a failure, its traceback on stderr. CHECKOUT_INTERNALS names what the script reads of Hermes's own
 # code for checkout handing, CONTRACT_INTERNALS what the rest reads.
 #
@@ -65,6 +66,7 @@ import sqlite3
 import stat
 import sys
 import tarfile
+import traceback
 from pathlib import Path
 
 # The store's own bookkeeping, whole but for state_meta's keys of one session or one admission, carried
@@ -1429,7 +1431,11 @@ def overlay(staged_path, managed_dir, hosts):
             config["agent"] = {}
         config["agent"]["disabled_toolsets"] = list(dict.fromkeys(off))
     if os.environ.get(OWN_HOME):
-        config = platforms_off(config, effective)
+        try:
+            config = platforms_off(config, effective)
+        except Exception:
+            traceback.print_exc()
+            return "unasked"
     box_dir = managed_scope.get_managed_dir()
     env = box_dir / ".env" if box_dir is not None else None
     data = env.read_bytes() if env is not None and env.is_file() else None

@@ -75,5 +75,10 @@ func hermesGuard(req sandbox.RunRequest) string {
 const hermesQuiet = `if [ -n "$hhown" ]; then hg=$(hcarry connects); case "$hg" in
 'crewlet-carry none') ;;
 'crewlet-carry connects '*) printf "crewlet: the gateway of the run's own Hermes home would connect to the chat platforms %s, and a run's own gateway connects to none. The run was refused before Hermes Agent started.\n" "${hg#crewlet-carry connects }" >&2; exit 1;;
-*) echo "crewlet: this box's Hermes Agent did not say which chat platforms the gateway of the run's own Hermes home would connect to, and a run's own gateway connects to none. The run was refused before Hermes Agent started." >&2; exit 1;; esac; fi
+*) ` + hermesPlatformsUnasked + `;; esac; fi
 `
+
+// hermesPlatformsUnasked ends a run with a Hermes home of its own whose Hermes
+// could not be asked about the chat platforms, saying the ways out: here, and
+// where the overlay could not state each off ([hermesInstallOverlay]).
+const hermesPlatformsUnasked = `echo "crewlet: Hermes Agent $n could not be asked which chat platforms the gateway of the run's own Hermes home would connect to, and that gateway connects to none. Keep this box's Hermes home in the box instead of linking it, or its state.db, config.yaml or .env, out of it, or install a Hermes Agent release that answers. The run was refused before Hermes Agent started." >&2; exit 1`
