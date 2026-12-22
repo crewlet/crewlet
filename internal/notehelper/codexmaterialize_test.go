@@ -76,7 +76,7 @@ func leftovers(t *testing.T, dir string) []string {
 // Read compressed, the gate's renew and every pack would read no line.
 //
 // Mutation: skip the decode, drop the Chtimes or the Chmod, keep the `.zst`,
-// or match any thread, and a check below fails.
+// match any thread, or walk the link itself, and a check below fails.
 func TestARolloutAPersonsCodexCompressedIsWrittenPlainAsCodexWouldWriteIt(t *testing.T) {
 	t.Parallel()
 	plain, err := os.ReadFile(codexRolloutFixture)
@@ -88,7 +88,12 @@ func TestARolloutAPersonsCodexCompressedIsWrittenPlainAsCodexWouldWriteIt(t *tes
 		t.Fatal(err)
 	}
 	aged := time.Now().Add(-8 * 24 * time.Hour).Truncate(time.Second)
-	sessions, z := compressedSessions(t, codexFixtureThread, compressed, aged)
+	kept, z := compressedSessions(t, codexFixtureThread, compressed, aged)
+	// A PERSON MAY KEEP THE DIRECTORY AS A LINK, which the walk enters.
+	sessions := filepath.Join(t.TempDir(), "sessions")
+	if err = os.Symlink(kept, sessions); err != nil {
+		t.Fatal(err)
+	}
 	other := filepath.Join(filepath.Dir(z), "rollout-2026-11-21T18-33-59-01a20695-0000-7000-8000-000000000000.jsonl.zst")
 	if err = os.WriteFile(other, compressed, 0o600); err != nil {
 		t.Fatal(err)
@@ -116,8 +121,50 @@ func TestARolloutAPersonsCodexCompressedIsWrittenPlainAsCodexWouldWriteIt(t *tes
 	if _, err = os.Stat(other); err != nil {
 		t.Errorf("another thread's compressed rollout was touched: %v", err)
 	}
-	if left := leftovers(t, sessions); len(left) != 0 {
+	if left := leftovers(t, kept); len(left) != 0 {
 		t.Errorf("left behind %q", left)
+	}
+}
+
+// A LINK BELOW THE SESSIONS DIRECTORY IS ENTERED BY NO WALK: a compressed
+// rollout of the thread reached through a linked directory, or itself a link,
+// is left as it was, no plain file beside it or the link.
+//
+// Mutation: enter a linked directory below the root, or take a link for a
+// file, and a row fails.
+func TestACodexRolloutBehindALinkBelowTheRootIsLeftAlone(t *testing.T) {
+	t.Parallel()
+	compressed, err := os.ReadFile(codexCompressedFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, at := range map[string]string{"a linked directory": "2026", "a linked file": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			beyond, z := compressedSessions(t, codexFixtureThread, compressed, time.Now())
+			sessions := t.TempDir()
+			target, link := filepath.Join(beyond, at), filepath.Join(sessions, at)
+			if at == "" {
+				target, link = z, filepath.Join(sessions, filepath.Base(z))
+			}
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			if code, said := materialize(t, "-sessions", sessions, "-thread", codexFixtureThread); code != exitDone {
+				t.Fatalf("codex-materialize exited %d: %s", code, said)
+			}
+			if got, err := os.ReadFile(z); err != nil || !bytes.Equal(got, compressed) {
+				t.Errorf("the compressed rollout beyond the link is %d bytes (%v), want its %d", len(got), err, len(compressed))
+			}
+			if got, err := os.Readlink(link); err != nil || got != target {
+				t.Errorf("the link leads to %q (%v), want %q", got, err, target)
+			}
+			for _, dir := range []string{filepath.Dir(z), sessions} {
+				if plain, _ := filepath.Glob(filepath.Join(dir, "*.jsonl")); len(plain) != 0 {
+					t.Errorf("a plain rollout was written: %q", plain)
+				}
+			}
+		})
 	}
 }
 

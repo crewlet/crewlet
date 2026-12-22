@@ -324,8 +324,8 @@ func TestALostRequestLeavesTheSpendShort(t *testing.T) {
 
 // WHAT WOULD TELL OF A LOST REQUEST AND CANNOT BE READ IS SAID SO, and never as
 // a record the run's cap is counted off: a link where Claude Code's log, Codex's,
-// Antigravity CLI's, Muse Code's session or Qwen Code's chat file is, or where
-// Antigravity CLI keeps its logs.
+// Antigravity CLI's, Muse Code's session or Qwen Code's chat file is, or one to
+// nothing where Antigravity CLI keeps its logs.
 //
 // Mutation: drop crlost's unread line, or leave a runner's check of its log out
 // of the pipe, and a row goes red.
@@ -351,7 +351,11 @@ func TestALostRequestsLogThatCannotBeReadIsSaid(t *testing.T) {
 			}
 		}
 		if name != "agy, a log" { // its script makes the link once the run has begun
-			if err := os.Symlink(t.TempDir(), c.link); err != nil {
+			target := t.TempDir()
+			if name == "agy, its logs" { // a directory of its own may be a person's link
+				target += "/gone"
+			}
+			if err := os.Symlink(target, c.link); err != nil {
 				t.Fatal(err)
 			}
 		}

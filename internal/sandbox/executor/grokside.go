@@ -92,7 +92,7 @@ const grokUsageMark = "crewlet.grok_usage"
 func grokRunStart(paths Paths) string {
 	q := shellword.Quote
 	start := q(paths.GrokDaemonStart())
-	return unreadRecordShell + `gsz=; rm -f ` + start + ` && { gu=; crwhole ` + q(paths.GrokDaemonLogs()) + ` || gu=1; for f in ` +
+	return unreadRecordShell + `gsz=; rm -f ` + start + ` && { gu=; crrootwhole ` + q(paths.GrokDaemonLogs()) + ` || gu=1; for f in ` +
 		q(paths.GrokDaemonLogs()) + `/*.log; do if crplain "$f"; then gb=$(wc -c < "$f") || gu=1; printf '%s %s\n' "${gb##* }" "${f##*/}"; elif crthere "$f"; then gu=1; fi; done; [ -z "$gu" ]; } > ` +
 		start + `.next && mv -f ` + start + `.next ` + start +
 		` && gsz=1 || echo 'crewlet: the agent host logs were not measured as the run began, so its requests are read off its stream alone' >&2` + "\n"
@@ -150,7 +150,7 @@ func sedLiteral(s string) string {
 func grokDaemonLogs(paths Paths, each string) string {
 	q := shellword.Quote
 	return `grokpast() { { if [ -z "$o" ] || [ "$o" = 0 ]; then cat "$f"; else tail -c +"$o" "$f"; fi || crunread; echo; }; }; ` +
-		`if crrecords ` + q(paths.GrokDaemonLogs()) + `; then for f in ` + q(paths.GrokDaemonLogs()) +
+		`if crroot ` + q(paths.GrokDaemonLogs()) + `; then for f in ` + q(paths.GrokDaemonLogs()) +
 		`/*.log; do crrecord "$f" || continue; o=$(awk -v n="${f##*/}" '$2 == n { print $1; exit }' ` + q(paths.GrokDaemonStart()) +
 		`) || { crunread; continue; }; ` + each + `; done; fi`
 }

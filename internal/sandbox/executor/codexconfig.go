@@ -567,12 +567,13 @@ func codexServersOff(home string, servers map[string]sandbox.MCPServer) error {
 // writeCodexSkills writes each of a run's rendered skills as
 // `<skills>/<listed name>/SKILL.md` ([Paths.CodexSkills]), after removing an
 // earlier run's, the `crewlet:` ones, so a run lists its own beside the
-// home's. The note helper reports each load ([codexStartHelper]): Codex reads
-// a skill's file through its shell, which the helper sees off the app-server
-// and holds to the digest of the file as written ([skillDigests]).
+// home's; a person may keep that directory as a link, which find -H enters.
+// The note helper reports each load ([codexStartHelper]): Codex reads a skill's
+// file through its shell, which the helper sees off the app-server and holds
+// to the digest of the file as written ([skillDigests]).
 func writeCodexSkills(ctx context.Context, box sandbox.Sandbox, skills []codexSkill, paths Paths) error {
 	skillsDir := shellword.Quote(paths.CodexSkills())
-	clear := "[ ! -d " + skillsDir + " ] || find " + skillsDir + " -mindepth 1 -maxdepth 1 -name " +
+	clear := "[ ! -d " + skillsDir + " ] || find -H " + skillsDir + " -mindepth 1 -maxdepth 1 -name " +
 		shellword.Quote(sandbox.SkillNamespace+":*") + " -exec rm -rf {} +"
 	res, err := box.Exec(ctx, clear, sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {

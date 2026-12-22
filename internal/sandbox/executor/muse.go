@@ -313,7 +313,7 @@ func museOwn(paths Paths) string {
 // ([museOwn]) held at the launch cannot be listed whole, nor, where none is
 // found, the tree it may stand in. A session the run starts held nothing.
 func museWholeBefore(paths Paths) string {
-	return `mu=; if [ -n "$x" ]; then crwhole "$x" || mu=1; elif [ "$k" = yes ]; then crwhole ` +
+	return `mu=; if [ -n "$x" ]; then crwhole "$x" || mu=1; elif [ "$k" = yes ]; then crrootwhole ` +
 		shellword.Quote(paths.MuseSessions()) + ` || mu=1; fi
 `
 }
@@ -459,7 +459,7 @@ func museTraces(paths Paths) (before, after string) {
 		q(museTraceNeedle) + ` -e ` + q(museCandidateNeedle) + ` -e ` + q(museCompletedNeedle) + ` -e ` + q(museBoundNeedle) + ` -e ` + q(museStopNeedle) +
 		` -e ` + q(unreadRecordMark) + ` | ` +
 		wrapRecordLines(`{"payload_type":"`+museTraceEvent+`","line":`) + `; crpast "$mb" "$x/session.jsonl" | ` + museShellsOut() + `; crpast "$mb" "$x/session.jsonl" | ` + museLost + `; crpast "$mb" "$x/session.jsonl" | ` + museUnanswered + `; fi
-elif [ -n "$s" ] && crrecords ` + sessions + `; then for y in ` + sessions +
+elif [ -n "$s" ] && crroot ` + sessions + `; then for y in ` + sessions +
 		`/*/*/*/"$s"; do ! crthere "$y" || ! crrecords "$y" || crrecord "$y/session.jsonl" || :; done; crlisted ` + sessions + `; fi
 `
 	return before, after

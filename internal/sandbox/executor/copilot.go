@@ -475,7 +475,7 @@ func copilotUsage() string {
 	return unreadRecordShell + `if command -v awk > /dev/null 2>&1; then
   printf '%s\n' '{"type":"` + copilotUsageMark + `"}'
   ud=${ev%/*}
-  if [ -z "$el" ]; then crunread; elif crrecords "${ud%/*}" && crrecords "$ud" && crrecord "$ev"; then
+  if [ -z "$el" ]; then crunread; elif crroot "${ud%/*}" && crrecords "$ud" && crrecord "$ev"; then
     set -- "$ev"; uh=$ev; ` + copilotLastRotated("i") + `
     [ "$i" -le "$en" ] || uh=${ev%.jsonl}.$((en + 1)).jsonl
     while [ "$i" -gt "$en" ]; do if crrecord "${ev%.jsonl}.$i.jsonl"; then set -- "${ev%.jsonl}.$i.jsonl" "$@"; fi; i=$((i - 1)); done
