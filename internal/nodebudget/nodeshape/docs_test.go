@@ -48,6 +48,15 @@ var statedIn = []stated{
 		"executor's pools", "answers in flight", "page cache", "read lane", "stores' rebuilds", "background's floor"}},
 }
 
+// sizedIn is each stretch that says a node needs memory and leaves how much to
+// the reference, naming no line of it.
+var sizedIn = []stated{
+	{"guides/gitlet.md", "and memory for one compaction of a repository", "says how to size them.", nil},
+	{"getting-started/installation.md", "**Memory, for Gitlet beside seats.**", "Also worth having", nil},
+	{"getting-started/quickstart.md", "A node hosting it beside its seats", "- Fill in the [founder seat]", nil},
+	{"concepts/scaling.md", "**A Gitlet node is sized by its memory before its disk.**", "**One Gitlet node writes", nil},
+}
+
 // text is the stretch, its white space made single spaces.
 func (s stated) text(t *testing.T) string {
 	t.Helper()
@@ -139,10 +148,10 @@ func TestAFigureTheReferencePrintsStaysOffThePages(t *testing.T) {
 	t.Parallel()
 	printed := figures(nodeshape.MemoryReference())
 	if len(printed) < 50 {
-		t.Fatalf("the reference prints %d figures in MiB, so this gate is asserting next to nothing", len(printed))
+		t.Fatalf("the reference prints %d figures, so this gate is asserting next to nothing", len(printed))
 	}
 	for _, s := range statedIn {
-		for _, m := range mebibytes.FindAllString(s.text(t), -1) {
+		for _, m := range binaryBytes.FindAllString(s.text(t), -1) {
 			if printed[m] && !powerOfTwo.MatchString(m) {
 				t.Errorf("docs/%s states %s, a figure crewlet reference memory prints: name the line by its term "+
 					"and link docs/reference/memory.md", s.page, m)
@@ -151,16 +160,42 @@ func TestAFigureTheReferencePrintsStaysOffThePages(t *testing.T) {
 	}
 }
 
-// mebibytes is a figure in MiB as the pages write one, its thousands apart.
-var mebibytes = regexp.MustCompile(`\b\d{1,3}(?: \d{3})*(?:\.\d+)? MiB\b`)
+// A PAGE THAT SAYS A NODE NEEDS MEMORY LINKS HOW MUCH, AND STATES NONE: a power
+// of two and a figure the reference does not print count here too, since a wrong
+// one is a node an operator buys that is refused at boot.
+//
+// Mutations, each red: say a node running seats beside Gitlet needs 4 GiB, or 8;
+// drop the link from one of the stretches.
+func TestAPageThatSizesANodeLinksTheReference(t *testing.T) {
+	t.Parallel()
+	for _, s := range sizedIn {
+		text := s.text(t)
+		if found := binaryBytes.FindAllString(text, -1); len(found) > 0 {
+			t.Errorf("docs/%s sizes a node at %q: link docs/reference/memory.md, which prints what one boots from",
+				s.page, found)
+		}
+		if !strings.Contains(text, "(../reference/memory.md") {
+			t.Errorf("docs/%s says a node needs memory and does not link docs/reference/memory.md: %s", s.page, text)
+		}
+	}
+}
 
-var powerOfTwo = regexp.MustCompile(`^(?:1|2|4|8|16|32|64|128|256|512|1 024|2 048|4 096|8 192|16 384) MiB$`)
+// binaryBytes is a figure in MiB or GiB as the pages write one, its thousands
+// apart.
+var binaryBytes = regexp.MustCompile(`\b\d{1,3}(?: \d{3})*(?:\.\d+)? [MG]iB\b`)
 
-// figures is every figure reference gives in MiB, with its unit: those written
-// with it, and the whole-number cells of the table whose unit is above it.
+// shapeCell is an example node's memory and cores: what a page may name to say
+// which row it means, and no figure of the reference's.
+var shapeCell = regexp.MustCompile(`\| \d+ GiB, \d+ cores? \|`)
+
+var powerOfTwo = regexp.MustCompile(`^(?:1|2|4|8|16|32|64|128|256|512|1 024|2 048|4 096|8 192|16 384) [MG]iB$`)
+
+// figures is every figure reference gives in MiB or GiB, with its unit: those
+// written with it, the example nodes' own sizes aside, and the whole-number
+// cells of the table whose unit is above it.
 func figures(reference string) map[string]bool {
 	out := map[string]bool{}
-	for _, m := range mebibytes.FindAllString(reference, -1) {
+	for _, m := range binaryBytes.FindAllString(shapeCell.ReplaceAllString(reference, "|"), -1) {
 		out[m] = true
 	}
 	_, table, _ := strings.Cut(reference, "In MiB, rounded")
