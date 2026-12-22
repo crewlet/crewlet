@@ -16,7 +16,7 @@ import (
 // executor's does, and its tests drive both), for a run at state.
 func standInShare(state string) *copyShare {
 	return &copyShare{Held: state + "-copied", Box: "box",
-		Lock: `printf t > "$1.lock"; echo t; read -r a || :; rm -f "$1.lock"`, Gone: `rm -rf "$1/$2"`}
+		Lock: `printf t > "$1.lock"; echo t; read -r a || :; rm -f "$1.lock"`, Gone: `[ "$3" = "$(cat "$1.crewlet-shared.lock")" ] && rm -rf "$1/$2"`}
 }
 
 // A SKILLS DIRECTORY MOUNTED ON ITS OWN TAKES NO SHARED COPY, whatever its name

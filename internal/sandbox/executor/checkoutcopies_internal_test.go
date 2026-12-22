@@ -397,7 +397,8 @@ func TestACopysListLeadsNowhereElse(t *testing.T) {
 			}
 		}
 		putAt(t, shared+copyLists+"/repo:s", copyListOf(entries...))
-		argv := append(slices.Clone(sh.argv), "-c", copyGoneShell, "crewlet-copies", shared, "repo:s")
+		putAt(t, shared+heldShared+".lock", "held")
+		argv := append(slices.Clone(sh.argv), "-c", copyGoneShell, "crewlet-copies", shared, "repo:s", "held")
 		out, err := exec.CommandContext(t.Context(), argv[0], argv[1:]...).CombinedOutput() //nolint:gosec // a shell of this machine's
 		if err != nil {
 			t.Errorf("%s: the removal failed: %v\n%s", sh.name, err, out)

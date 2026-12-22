@@ -76,8 +76,8 @@ const nestedLockWait = 5 * time.Second
 // a directory of the run's own: Held, the path its records begin with in the
 // work directory; Box, the box's id; Lock, the shell that takes the lock of
 // the path "$1", drops the entries of the dead but "$2", prints the lock's
-// token and holds it until its input ends; Gone, the shell that takes the
-// copies named after "$1", the directory, out of it.
+// token and holds it until its input ends; Gone, the shell that takes the copy
+// "$2" out of the directory "$1" under the lock held by the token "$3".
 type copyShare struct {
 	Held string `json:"held"`
 	Box  string `json:"box"`
@@ -468,7 +468,7 @@ func (h *heldCopies) gone(name string) error {
 		return err
 	}
 	out, err := exec.CommandContext(context.Background(), "sh", "-c", h.share.Gone, //nolint:gosec // the engine's own shell
-		"crewlet-copies", h.dir, name).CombinedOutput()
+		"crewlet-copies", h.dir, name, h.lock.token).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("the copy of %s no run uses could not be taken out: %w: %s", name, err, bytes.TrimSpace(out))
 	}
