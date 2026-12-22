@@ -36,7 +36,7 @@ import (
 //     data nodes hold counts once.
 //   - A turn's part answers `nodes`, those that PUBLISHED its rows
 //     ([store.EventLog.TurnNodes]); a custody keeper holds rows of a turn run elsewhere.
-const Protocol = 12
+const Protocol = 13
 
 // Subject is where a history question is scattered: ONE subject for the whole
 // fleet, every data node serving it, because the answerers are every data node
@@ -190,6 +190,7 @@ type listParams struct {
 	AnsweredBy string `json:"answered_by,omitempty"`
 	Suspended  *bool  `json:"suspended,omitempty"`
 	Failed     *bool  `json:"failed,omitempty"`
+	Marked     bool   `json:"marked,omitempty"`
 
 	// FeedOnly is [store.ListQuery.FeedOnly]: the rows the activity feed
 	// carries, which every view merged with the live ring asks for.
@@ -206,7 +207,7 @@ func listParamsOf(q store.ListQuery) listParams {
 		WorkKey: q.WorkKey, WorkItem: q.WorkItem, RelatedAgent: q.RelatedAgent,
 		Since: q.Since, Until: q.Until, Before: cursorOf(q.Before), Limit: q.Limit,
 		MeetID: q.MeetID, AgentID: q.AgentID, AnsweredBy: q.AnsweredBy,
-		Suspended: q.Suspended, Failed: q.Failed, FeedOnly: q.FeedOnly, FloorAt: q.FloorAt,
+		Suspended: q.Suspended, Failed: q.Failed, Marked: q.Marked, FeedOnly: q.FeedOnly, FloorAt: q.FloorAt,
 	}
 }
 
@@ -217,7 +218,7 @@ func (p listParams) query() store.ListQuery {
 		WorkKey: p.WorkKey, WorkItem: p.WorkItem, RelatedAgent: p.RelatedAgent,
 		Since: p.Since, Until: p.Until, Before: p.Before.cursor(), Limit: p.Limit,
 		MeetID: p.MeetID, AgentID: p.AgentID, AnsweredBy: p.AnsweredBy,
-		Suspended: p.Suspended, Failed: p.Failed, FeedOnly: p.FeedOnly, FloorAt: p.FloorAt,
+		Suspended: p.Suspended, Failed: p.Failed, Marked: p.Marked, FeedOnly: p.FeedOnly, FloorAt: p.FloorAt,
 	}
 }
 

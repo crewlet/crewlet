@@ -45,7 +45,10 @@ type hermesRequest struct {
 	ToolCalls     int    `json:"tool_calls"`
 	// Delegated is the calls of it that ran sub-agents.
 	Delegated []string `json:"delegated"`
-	Usage     struct {
+	// Command is, on a line that records no response, how a command ended whose
+	// answer the stream cut.
+	Command *hermesCommand `json:"command"`
+	Usage   struct {
 		Input      int `json:"input_tokens"`
 		Output     int `json:"output_tokens"`
 		CacheRead  int `json:"cache_read_tokens"`
@@ -64,9 +67,9 @@ type hermesEvents struct {
 	subagentLedger
 
 	transcript transcriptLines
-	// seq numbers the run's tool calls, and calls each started call's number.
+	// seq numbers the run's tool calls, and calls is each started one.
 	seq   int
-	calls peakMap[string, int]
+	calls peakMap[string, hermesCall]
 	// words is the model's text since its last call or answer, said as one
 	// entry when the next call starts or the run ends.
 	words strings.Builder
@@ -179,29 +182,43 @@ func (d *hermesEvents) Line(line []byte) {
 		}
 		d.sayWords()
 		d.seq++
-		d.calls.put(ev.CallID, d.seq)
-		for _, l := range activityline.Call(d.seq, ev.Name, compactInput(ev.Input)) {
-			d.transcript.add(l)
-		}
+		var asks hermesRan
+		_ = json.Unmarshal(ev.Input, &asks)
+		d.calls.put(ev.CallID, hermesCall{seq: d.seq, process: asks.ID})
+		d.transcript.call(d.seq, ev.Name, kimiSubject(ev.Input), ev.Input)
 	case "tool_result":
 		if d.subagentAtWork(ev.CallID) {
 			interrupted, limited := hermesEnded(ev.Output)
 			d.subagentEnds(ev.CallID, interrupted)
 			d.limited = d.limited || limited
 		}
-		seq, known := d.calls.take(ev.CallID)
+		call, known := d.calls.take(ev.CallID)
 		if !known {
 			d.seq++
-			seq = d.seq
-			for _, l := range activityline.Call(seq, ev.Name, "") {
-				d.transcript.add(l)
+			call.seq = d.seq
+			d.transcript.call(call.seq, ev.Name, "", nil)
+		}
+		if ev.Name == hermesProcesses {
+			d.asked(call.process, ev.Output)
+		}
+		var said hermesAnswer
+		whole := hermesSays(ev.Output, &said)
+		switch {
+		case ev.Name == hermesTerminal && !whole && strings.HasPrefix(ev.Output, "{"):
+			why := ""
+			if ev.IsError {
+				why = cutShort(hermesPrinted(ev.Output))
 			}
+			d.transcript.unfinished(call.seq, ev.CallID, why)
+		case ev.IsError || ev.Name == hermesTerminal && said.Code != 0:
+			d.transcript.failed(call.seq, firstNonBlank(exitFailure(said.Code, firstNonBlank(said.Output, said.Error)),
+				said.Error, ev.Output, "failed"), activityline.Took{})
+		case ev.Name == hermesTerminal && said.Process != "":
+			// ITS CODE IS THE START'S, 0 while the command runs on.
+			d.transcript.left(call.seq, said.Process)
+		default:
+			d.transcript.ok(call.seq, activityline.Took{})
 		}
-		if ev.IsError {
-			d.transcript.add(activityline.Failed(seq, firstNonBlank(ev.Output, "failed"), activityline.Took{}))
-			return
-		}
-		d.transcript.add(activityline.OK(seq, activityline.Took{}))
 	case "result":
 		if strings.TrimSpace(ev.Text) != "" {
 			d.mainAnswered()
@@ -218,6 +235,10 @@ func (d *hermesEvents) Line(line []byte) {
 	case hermesRequestEvent:
 		var r hermesRequest
 		if json.Unmarshal(ev.Line, &r) != nil {
+			return
+		}
+		if c := r.Command; c != nil {
+			d.transcript.ended(c.CallID, exitFailure(c.Code, printedEnds{c.Start, c.End, c.Over}.String()))
 			return
 		}
 		if !d.following {
@@ -277,6 +298,94 @@ func hermesEnded(output string) (interrupted, limited bool) {
 		limited = limited || r.Reason == "max_iterations"
 	}
 	return interrupted, limited
+}
+
+// hermesTerminal is the tool that runs a command, and hermesAnswer the one line
+// of JSON Hermes answers every tool's call with (measured on 0.23.3): what it
+// printed, a command's exit code, the error it names, and the process a command
+// was left running as.
+const hermesTerminal = "terminal"
+
+type hermesAnswer struct {
+	Output  string `json:"output"`
+	Code    int    `json:"exit_code"`
+	Error   string `json:"error"`
+	Process string `json:"session_id"`
+}
+
+// hermesSays reads into said the JSON answer opens on, and reports whether the
+// stream shows it all: Hermes cuts an answer past 5,000 characters, and adds
+// words of its own after one, as that a call failed again (measured on 0.23.3).
+func hermesSays(answer string, said any) (whole bool) {
+	return json.NewDecoder(strings.NewReader(answer)).Decode(said) == nil
+}
+
+// hermesPrinted is what a command printed as far as its cut answer goes, which
+// opens on it: up to the last whole escape before the `...` Hermes ends on.
+func hermesPrinted(cut string) string {
+	printed, _ := strings.CutPrefix(strings.TrimSuffix(cut, "..."), `{"output": "`)
+	for range len(`\u001b`) {
+		var said string
+		if json.Unmarshal([]byte(`"`+printed+`"`), &said) == nil {
+			return said
+		}
+		printed = printed[:max(len(printed)-1, 0)]
+	}
+	return cut
+}
+
+// hermesCommand is how a command ended, as the plugin records it: its exit code
+// and, of one that failed, the first and last of what it printed, Over where
+// that leaves any out.
+type hermesCommand struct {
+	CallID string `json:"tool_call_id"`
+	Code   int    `json:"exit_code"`
+	Start  string `json:"start"`
+	End    string `json:"end"`
+	Over   bool   `json:"over"`
+}
+
+// hermesProcesses is the tool that asks after, waits for or stops the commands
+// left running, and hermesRan what its answers say of one: how it ended, `exited`
+// or `killed`, with its code (-15 for a killed one, which chose none) and what
+// it printed. A `list` answers with every one of them, and a `log` with no code.
+const hermesProcesses = "process_manage"
+
+type hermesRan struct {
+	ID      string `json:"session_id"`
+	Ended   string `json:"completion_reason"`
+	Code    *int   `json:"exit_code"`
+	Output  string `json:"output"`
+	Preview string `json:"output_preview"`
+}
+
+// hermesCall is a call in flight: its number in the run, and the process it asks
+// after, which a `wait`'s answer leaves out.
+type hermesCall struct {
+	seq     int
+	process string
+}
+
+// asked reads what the main agent was told of the commands it left running. The
+// stream says nowhere else how one ended (measured on 0.23.3), so the call of one
+// it never asks after has no result.
+func (d *hermesEvents) asked(process, output string) {
+	var said struct {
+		hermesRan
+		Processes []hermesRan `json:"processes"`
+	}
+	if !hermesSays(output, &said) {
+		return
+	}
+	said.ID = firstNonBlank(said.ID, process)
+	for _, p := range append(said.Processes, said.hermesRan) {
+		switch {
+		case p.Ended == "killed":
+			d.transcript.cut(p.ID)
+		case p.Ended != "" && p.Code != nil:
+			d.transcript.ended(p.ID, exitFailure(*p.Code, firstNonBlank(p.Output, p.Preview)))
+		}
+	}
 }
 
 // sayWords adds the model's words since its last call as one entry.
@@ -364,7 +473,7 @@ func (d *hermesEvents) Result() sandbox.Result {
 	}
 	res.Success = d.done && d.exitCode == 0 && d.failure == "" && d.answer != "" && !d.roundCapped()
 	res.ResumeRefused = !res.Success && d.record.requests == 0 && d.failure == hermesDisconnected
-	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	d.transcript.hand(&res)
 	if !res.Success {
 		switch {
 		case d.roundCapped():

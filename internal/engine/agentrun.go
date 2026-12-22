@@ -438,6 +438,11 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		return runner.Launched{}, err
 	}
 	spec.Repos = grants.Repos
+	// AND WHERE THEY ARE MIRRORED ON GITHUB, for a harness whose memory is
+	// GitHub's (githubmirrors.go). Before the seal below: a read of a
+	// repository may take a hold, which under it waits for the row this launch
+	// has yet to open.
+	mirrors := e.launchMirrors(ctx, CodeToolDeps(e), l.turn, agent.Harness(), grants.Repos)
 	// THE BOX'S GIT, on every launch on a node serving Gitlet:
 	// Gitlet's base, git's configuration through the
 	// environment, and the run's credential, minted for the launch the store
@@ -480,9 +485,10 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		MemoryAuthors: memoryAuthors(l.turn),
 		// AND ITS TRUST IN REPOSITORIES' OWN CONFIG FOR THAT HARNESS, the
 		// member the launch picked (repoconfigtrust.go).
-		RepoConfig:  e.launchRepoConfig(ctx, l.turn, agent.Harness()),
-		Browser:     browserLaunch(company, settings, cell),
-		ProviderKey: member.Key,
+		RepoConfig:    e.launchRepoConfig(ctx, l.turn, agent.Harness()),
+		GitHubMirrors: mirrors,
+		Browser:       browserLaunch(company, settings, cell),
+		ProviderKey:   member.Key,
 		// THE SIGN-IN THE JOB'S HARNESS IS HANDED, on the job's record: what
 		// its collection compares the entry's against ([Engine.signInReplaced]).
 		SignInID: string(agent.SignInID()),

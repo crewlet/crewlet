@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -14,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	_ "turso.tech/database/tursogo"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // The fixtures under testdata/agysave are stores copied with their logs while
@@ -59,7 +58,7 @@ func storeRows(t *testing.T, folded []byte) [][]any {
 	if err := os.WriteFile(path, folded, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("turso", path)
+	db, err := store.OpenForeign(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}

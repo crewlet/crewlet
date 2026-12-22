@@ -6,6 +6,8 @@ Loaded in the run's gateway, it does these things for the run its settings file 
 - records every response the model gives, one JSON line in the settings' record: its usage, model,
   stop and window, and every auxiliary call's (a compression's summary, a title, a side question), which
   Hermes reports apart from its loop's and the runner reads back as the run's spend;
+- records how each command ended whose answer is longer than the run's stream shows, where neither its exit code
+  nor what it last printed is;
 - marks in that record each request Hermes lost and sends again, its subagents' too, which no hook fires for;
 - keeps in the settings' open file a mark while a request, a subagent's too, has no answer, so a run ended then,
   killed outright included, says so;
@@ -58,6 +60,11 @@ _REACH_SECONDS = 5.0
 # outcome is unknown and the session's record decides (a note that landed late is held; one that did not is
 # served again), so waiting longer buys nothing but a later note's delay; 10 s is some 180 times the worst.
 _STEER_SECONDS = 10.0
+# How much of a tool's answer the run's stream shows, in characters (hermes_cli/stream_json.py's _TOOL_OUTPUT_CAP on
+# 0.23.3), and how much of each end of what a failed command printed the record keeps: as the runner holds of
+# another harness's (printed.go's endHeld).
+_STREAM_SHOWS = 5000
+_END_KEPT = 1024
 
 # The smallest result Hermes 0.23.3 keeps whole on any model (tools/budget_config.py's _MIN_RESULT_SIZE_CHARS):
 # a nested hand's room where Hermes's own budget cannot be read, so its answer never makes a result spill.
@@ -284,7 +291,31 @@ def register(ctx):
         with _lock, open(record, "a", encoding="utf-8") as f:
             f.write(json.dumps(line, separators=(",", ":")) + "\n")
 
+    def command_done(**kw):
+        # THE STREAM DOES NOT SAY HOW A LONG ONE ENDED: it shows an answer's first _STREAM_SHOWS characters, and the
+        # exit code stands after what the command printed. Its is_error is no word on it either: false for a command
+        # that failed again, whose answer Hermes adds a warning to (measured on 0.23.3).
+        result = kw.get("result")
+        if not record or not isinstance(result, str) or len(result) <= _STREAM_SHOWS:
+            return
+        try:
+            said, _ = json.JSONDecoder().raw_decode(result)
+        except ValueError:
+            return
+        if not isinstance(said, dict) or not isinstance(said.get("exit_code"), int):
+            return
+        line = {"tool_call_id": kw.get("tool_call_id"), "exit_code": said["exit_code"]}
+        output = said.get("output")
+        if said["exit_code"] and isinstance(output, str):
+            line["start"], line["end"] = output[:_END_KEPT], output[_END_KEPT:][-_END_KEPT:]
+            line["over"] = len(output) > 2 * _END_KEPT
+        with _lock, open(record, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"command": line}, separators=(",", ":")) + "\n")
+
     def tool_done(**kw):
+        if kw.get("tool_name") == "terminal":
+            command_done(**kw)
+            return
         if not reporting["on"] or kw.get("tool_name") != "skill_view":
             return
         name = (kw.get("args") or {}).get("name")

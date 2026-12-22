@@ -155,6 +155,7 @@
 | `procgroup` | Signals a child process tree as one group, ends what left the group, tells whether a recorded group is still the same one, and sums a group's CPU |
 | `nodememory` | The memory this node's processes may hold, the least of the machine's and every cgroup limit above the process: the one reader for every bound that is a share of it. |
 | `nodebudget` | The lines of a node's memory budget beside Gitlet's lanes (the Go runtime's share, the page cache, the read lane), which Gitlet's reserve and the Go memory limit both read. |
+| `nodebudget/nodeshape` | What a node of a given configuration holds memory for, which the engine sizes its lines from, and the memory reference page generated from it. |
 | `gitlet/gitproc` | The one wrapper that starts git: every git process the engine runs, with its built environment and configuration, lane slot, process-tree end and classified failure, plus the git version floors (ADR-0087). |
 | `gitlet/cache` | Each Gitlet node's disposable bare repositories, one a repository it serves, derived by convergence from the code log's rows and the object store, from which real git upload-pack answers clones and fetches. |
 | `gitlet/cache/cachetest`, `gitlet/cache/internal/seam` | A suite's reach into a running cache from outside package cache (its maintainer's passes run at once, as though the debounce had passed), and the seam cache hands it over through, which no other package reaches. |
@@ -251,6 +252,7 @@
 | `vaultkeyring`, `vaultkeyring/vaultkeyringtest` | Opens a keyring kept as Vault transit ciphertext (`secrets.vault`) at start, one login and one decrypt per entry, the token dropped; and a recorded fake of those two calls. |
 | `textcut` | Shortening text with one marker for every cut: a payload named by size and digest, a long text kept at both ends, a rune-boundary cut last |
 | `activityline` | The executor activity transcript's line grammar: a numbered call, its whole input where cut, its timed result; written by `sandbox/executor`, read by `assistant` and the dashboard. |
+| `runstep` | What went wrong in a run's own steps: its calls that failed or were made over and over, counted by `sandbox/executor` and told to the round's reviewer. |
 | `tabular` | CSV and XLSX downloads of a table, one implementation of each, escaping formula-like cells and refusing what a format cannot hold, shared by the datastore export and the assistant's table cards |
 | `named` | What a sentence the engine writes NAMES (a work item, a change, a commit, a page, a turn), carried beside its words as typed refs, each a kind, an id and the words that spell it, built by one builder so the two cannot drift. |
 | `words` | Says a set in a sentence (`Or`, `And`, `AndMore`, `Said`) instead of Go's bracketed slice, and gates the module against brackets, hand-joined lists and em dashes in person-facing text. |

@@ -12,7 +12,11 @@ import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import { FindingPage } from "./FindingPage.tsx";
-import type { AdvisorFindingDetail } from "~/protocol/advisorFindings.ts";
+import type {
+  AdvisorFindingDetail,
+  AdvisorStep,
+  AdvisorSteps,
+} from "~/protocol/advisorFindings.ts";
 
 const NOW = Date.now();
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -71,8 +75,15 @@ function detail(patch: Partial<AdvisorFindingDetail> = {}): AdvisorFindingDetail
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-/** The engine: the finding over the socket, each decision answered with `answered`, every request recorded. */
-function mount(shown: AdvisorFindingDetail, answered: AdvisorFindingDetail = shown) {
+/** What the page asked over the socket, by question, since the last test. */
+const asked: string[] = [];
+
+/** The engine: the finding and its steps over the socket, each decision answered with `answered`, every request recorded. */
+function mount(
+  shown: AdvisorFindingDetail,
+  answered: AdvisorFindingDetail = shown,
+  steps: AdvisorSteps = { steps: [], turns: 0, coverage: { nodes: [], complete: true } },
+) {
   const sent: { path: string; body: unknown }[] = [];
   vi.stubGlobal(
     "fetch",
@@ -86,8 +97,12 @@ function mount(shown: AdvisorFindingDetail, answered: AdvisorFindingDetail = sho
   );
   const store = new Store();
   const socket = new LiveSocket(store);
-  (socket as unknown as { query: (name: string) => Promise<unknown> }).query = (name) =>
-    Promise.resolve(name === "advisor_finding" ? shown : {});
+  (socket as unknown as { query: (name: string) => Promise<unknown> }).query = (name) => {
+    asked.push(name);
+    return Promise.resolve(
+      name === "advisor_finding" ? shown : name === "advisor_finding_steps" ? steps : {},
+    );
+  };
   const control: AssistantControl = {
     open: false,
     unavailable: null,
@@ -113,6 +128,7 @@ function mount(shown: AdvisorFindingDetail, answered: AdvisorFindingDetail = sho
 
 afterEach(() => {
   cleanup();
+  asked.length = 0;
   vi.unstubAllGlobals();
 });
 
@@ -191,4 +207,106 @@ test("a dismissal already lifted is not offered again", async () => {
   expect(await screen.findByText(/Its dismissal was lifted/)).toBeDefined();
   expect(screen.queryByRole("button", { name: "Reopen" })).toBeNull();
   expect(screen.getByText(/^Dismissal lifted/)).toBeDefined();
+});
+
+/** A finding of a repeated step, resting on `turns`. */
+const repeated = (...turns: string[]) =>
+  detail({
+    class: "step.repeated",
+    title: "The same step keeps going wrong in agents' turns.",
+    evidence: {
+      window: { from: ago(60 * 24 * 7), to: ago(0) },
+      facts: [],
+      records: turns.map((id) => ({ kind: "turn", id, name: null })),
+    },
+  });
+
+/** `turn`'s step: a command its box lacks, as the turn's reviewer marked it. */
+const step = (turn: string, name: string): AdvisorStep => ({
+  at: ago(20),
+  turn_id: turn,
+  seat: "agent-swe",
+  name,
+  step: {
+    tool: "Bash",
+    call: `gh pr create ${turn}`,
+    made: 1,
+    failed: 1,
+    worked: false,
+    at: 4,
+    of: 9,
+    first: "exit code 127: gh: command not found",
+  },
+  cause: "setup",
+  why: `gh is not in the box of ${name}`,
+  problem: "0123456789abcdef",
+});
+
+// A REPEATED STEP IS SHOWN AS EACH TURN MET IT, under whose opinion the cause is:
+// a reader who took it for the engine's would change a setting on a model's
+// reading. A turn that has left the event log is counted, never a gap to wonder at.
+//
+// Mutations: drop the steps; drop whose opinion it is; count no turn as gone;
+// link the steps to nothing.
+test("a repeated step's finding shows the step of each turn, as its reviewer's opinion", async () => {
+  mount(repeated("turn-a", "turn-b", "turn-old"), undefined, {
+    steps: [step("turn-b", "Agent QA"), step("turn-a", "Agent SWE")],
+    turns: 3,
+    coverage: { nodes: [{ id: "node-a", answered: true, error: "" }], complete: true },
+  });
+  const steps = await screen.findByRole("region", { name: "The steps" });
+  expect(await within(steps).findByText("gh is not in the box of Agent QA")).toBeDefined();
+  expect(within(steps).getByText(/the opinion of the turn's reviewer/)).toBeDefined();
+  expect(within(steps).getAllByText("Setup problem")).toHaveLength(2);
+  expect(within(steps).getByText("Bash: gh pr create turn-a")).toBeDefined();
+  expect(
+    within(steps)
+      .getAllByRole("link")
+      .map((l) => [l.textContent, l.getAttribute("href")]),
+  ).toEqual([
+    ["Agent QA, 20m ago", "#/live/turns/turn-b"],
+    ["Agent SWE, 20m ago", "#/live/turns/turn-a"],
+  ]);
+  expect(within(steps).getByText("1 turn it names has left the event log.")).toBeDefined();
+});
+
+// A NODE THAT DID NOT ANSWER IS NAMED, and the turns it may hold are not said to
+// have left. Mutation: count them gone whatever the coverage says.
+test("a repeated step's finding names a node its steps could not be read from", async () => {
+  mount(repeated("turn-a", "turn-b"), undefined, {
+    steps: [step("turn-a", "Agent SWE")],
+    turns: 2,
+    coverage: {
+      nodes: [
+        { id: "node-a", answered: true, error: "" },
+        { id: "node-b", answered: false, error: "nothing arrived in time" },
+      ],
+      complete: false,
+    },
+  });
+  const steps = await screen.findByRole("region", { name: "The steps" });
+  expect(await within(steps).findByText("node-b")).toBeDefined();
+  expect(within(steps).queryByText(/left the event log/)).toBeNull();
+});
+
+// WHICH TURNS LEFT IS COUNTED BY THE ANSWER'S OWN: one the Advisor named since
+// was never looked for. Mutation: count by the finding on the page.
+test("a turn a newer check named is not said to have left", async () => {
+  mount(repeated("turn-new", "turn-a"), undefined, {
+    steps: [step("turn-a", "Agent SWE")],
+    turns: 1,
+    coverage: { nodes: [{ id: "node-a", answered: true, error: "" }], complete: true },
+  });
+  const steps = await screen.findByRole("region", { name: "The steps" });
+  expect(await within(steps).findByText("Bash: gh pr create turn-a")).toBeDefined();
+  expect(within(steps).queryByText(/left the event log/)).toBeNull();
+});
+
+// ONLY A STEP'S FINDING ASKS FOR STEPS. Mutation: ask for every class.
+test("another class's finding asks for no steps", async () => {
+  mount(detail());
+  await screen.findByRole("region", { name: "Why" });
+  expect(asked).toContain("advisor_finding");
+  expect(asked).not.toContain("advisor_finding_steps");
+  expect(screen.queryByRole("region", { name: "The steps" })).toBeNull();
 });

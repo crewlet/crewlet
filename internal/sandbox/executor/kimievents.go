@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
@@ -19,14 +21,20 @@ import (
 // DECODED LOOSELY: a field a
 // release retyped reads as zero, and the rest still read.
 type kimiFrame struct {
-	Type   string          `json:"type"`
-	TurnID string          `json:"turn_id"`
-	Turn   kimiTurn        `json:"turn"`
-	Step   kimiStep        `json:"step"`
-	Item   kimiItem        `json:"item"`
-	Max    int64           `json:"max_context_tokens"`
-	Asked  bool            `json:"asked"`
-	Code   json.RawMessage `json:"code"`
+	Type   string   `json:"type"`
+	TurnID string   `json:"turn_id"`
+	Turn   kimiTurn `json:"turn"`
+	Step   kimiStep `json:"step"`
+	Item   kimiItem `json:"item"`
+	// ItemID and Set are an `item.updated`'s: whose it is, and what it was
+	// given.
+	ItemID string `json:"item_id"`
+	Set    struct {
+		Input json.RawMessage `json:"input"`
+	} `json:"set"`
+	Max   int64           `json:"max_context_tokens"`
+	Asked bool            `json:"asked"`
+	Code  json.RawMessage `json:"code"`
 	// Why is a `crewlet.refused` line's: why the driver's guard ended the run.
 	Why string `json:"why"`
 	// By is a `crewlet.note_kept` line's: the hook that kept a person's note
@@ -64,8 +72,10 @@ type kimiFrame struct {
 		AgentID    string `json:"agentId"`
 		Status     string `json:"status"`
 		StopReason string `json:"stopReason"`
-		// Description is a sub-agent's, as its caller gave it.
+		// Description is a sub-agent's, as its caller gave it, and ExitCode a
+		// shell command's.
 		Description string `json:"description"`
+		ExitCode    int    `json:"exitCode"`
 	} `json:"info"`
 }
 
@@ -102,7 +112,10 @@ type kimiItem struct {
 	Name      string          `json:"name"`
 	Input     json.RawMessage `json:"input"`
 	Outcome   string          `json:"outcome"`
+	Output    json.RawMessage `json:"output"`
 	Error     json.RawMessage `json:"error"`
+	// TaskID is what a call left at work: a shell command, or a sub-agent.
+	TaskID string `json:"task_id"`
 }
 
 // kimiRecord is one request's usage in the wire log: the prompt not served
@@ -197,8 +210,9 @@ type kimiEvents struct {
 	// each, by turn.
 	steps map[string]int
 
-	// calls is each running call's place in the transcript.
-	calls peakMap[string, int]
+	// calls is each running call's place in the transcript, 0 until its line is
+	// written, and its tool.
+	calls peakMap[string, museCall]
 	seq   int
 
 	// window is the least context window a `context` frame stated.
@@ -326,6 +340,10 @@ func (d *kimiEvents) Line(line []byte) {
 	case "item.started":
 		if f.Item.Type == "tool_call" {
 			d.started(f.Item)
+		}
+	case "item.updated":
+		if _, open := d.calls.get(f.ItemID); open && len(f.Set.Input) > 0 {
+			d.given(f.ItemID, "", f.Set.Input)
 		}
 	case "item.ended":
 		d.item(f.TurnID, f.Item)
@@ -471,6 +489,9 @@ func (d *kimiEvents) subagent(f kimiFrame) {
 		d.subagentEnds(f.SubagentID, true)
 	case "task.terminated":
 		t := f.Info
+		if t.Kind == "process" {
+			d.commandEnded(t.TaskID, t.Status, t.ExitCode)
+		}
 		switch {
 		case t.Status != kimiTimedOut:
 		case len(d.timedOut) < sandbox.MaxShellsNamed:
@@ -497,6 +518,22 @@ func (d *kimiEvents) subagent(f kimiFrame) {
 		case t.Kind == "process" && !asked:
 			d.shellStopped(t.TaskID, t.Command)
 		}
+	}
+}
+
+// commandEnded writes how a shell command left running ended, which the record
+// alone says, with its code and none of what it printed: the notice Kimi opens a
+// turn with has neither (measured on 2.7.2).
+func (d *kimiEvents) commandEnded(id, status string, code int) {
+	switch status {
+	case "completed":
+		d.transcript.ended(id, "")
+	case "failed":
+		d.transcript.ended(id, firstNonBlank(exitFailure(code, ""), status))
+	case kimiTimedOut:
+		d.transcript.ended(id, "timed out")
+	default:
+		d.transcript.cut(id)
 	}
 }
 
@@ -647,37 +684,86 @@ func (d *kimiEvents) item(turn string, it kimiItem) {
 	}
 }
 
-// started notes a call's start and adds its line.
+// started notes a call as the model begins to write it, before anything says
+// what it is given.
 func (d *kimiEvents) started(it kimiItem) {
-	if _, seen := d.calls.get(it.ItemID); seen {
-		return
-	}
-	d.seq++
-	if d.calls.len() < maxPendingCalls {
-		d.calls.put(it.ItemID, d.seq)
-	}
-	for _, l := range activityline.Call(d.seq, firstNonBlank(it.Name, "tool"), kimiSubject(it.Input)) {
-		d.transcript.add(l)
+	if _, seen := d.calls.get(it.ItemID); !seen && d.calls.len() < maxPendingCalls {
+		d.calls.put(it.ItemID, museCall{tool: it.Name})
 	}
 }
 
-// completed adds a call's end, its start's line first where none was read.
-func (d *kimiEvents) completed(it kimiItem) {
-	seq, ok := d.calls.get(it.ItemID)
-	if !ok {
-		d.started(it)
-		seq = d.seq
+// given adds the call id's line, once, and returns its place: with the input
+// Kimi Code states as the call starts running, or at the end of one that never
+// did.
+func (d *kimiEvents) given(id, tool string, input json.RawMessage) int {
+	call, open := d.calls.get(id)
+	if call.seq == 0 {
+		d.seq++
+		call = museCall{seq: d.seq, tool: firstNonBlank(call.tool, tool, "tool")}
+		d.transcript.call(call.seq, call.tool, kimiSubject(input), input)
+		if open {
+			d.calls.put(id, call)
+		}
 	}
+	return call.seq
+}
+
+// completed adds a call's end.
+func (d *kimiEvents) completed(it kimiItem) {
+	seq := d.given(it.ItemID, it.Name, it.Input)
 	d.calls.take(it.ItemID)
 	if it.Outcome != "failed" {
-		d.transcript.add(activityline.OK(seq, activityline.Took{}))
+		if it.Name == kimiBash && it.TaskID != "" {
+			d.transcript.left(seq, it.TaskID)
+			return
+		}
+		d.transcript.ok(seq, activityline.Took{})
 		return
 	}
-	var why string
-	if json.Unmarshal(it.Error, &why) != nil {
-		why = errorText(it.Error)
+	why := firstNonBlank(errorText(it.Error), looseString(it.Output))
+	d.transcript.failed(seq, firstNonBlank(exitFailure(kimiExit(it.Name, why)), kimiShown(why), "failed"), activityline.Took{})
+}
+
+// kimiBash is the tool that runs a command.
+const kimiBash = "Bash"
+
+// kimiShown is an answer without the words Kimi Code puts round one past 50,000
+// characters, of which it shows the first 4,096 and the last 1,024 (measured on
+// 2.7.2).
+func kimiShown(answer string) string {
+	words, shown, ok := strings.Cut(answer, "\n\n[preview: chars [0, ")
+	if !ok || !strings.HasPrefix(words, "Tool output exceeded ") {
+		return answer
 	}
-	d.transcript.add(activityline.Failed(seq, firstNonBlank(why, "failed"), activityline.Took{}))
+	_, shown, _ = strings.Cut(shown, "\n")
+	return withoutMiddle(shown, kimiLeftOut)
+}
+
+// kimiLeftOut is its lines between the two.
+var kimiLeftOut = regexp.MustCompile(`\n\n\[elided: chars [^\n]+\n\n\[preview: chars [^\n]+\n`)
+
+// kimiExit is what the command of a Bash call Kimi Code says failed exited with
+// and printed, 0 for a call of any other tool: it says the code on a line after
+// what the command printed, the last but for the task it names where that was
+// long, and has `Process exited with code 1` for what a command printed that
+// printed nothing (measured on 2.7.2). READ OFF NO CALL IT SAYS WENT WELL, whose
+// last line is the command's own.
+func kimiExit(tool, said string) (code int, printed string) {
+	const states = "Command failed with exit code: "
+	said = strings.TrimSpace(said)
+	at := strings.LastIndex("\n"+said, "\n"+states)
+	if tool != kimiBash || at < 0 {
+		return 0, ""
+	}
+	stated, after, _ := strings.Cut(said[at+len(states):], "\n")
+	n, err := strconv.Atoi(strings.TrimSuffix(stated, "."))
+	if err != nil || after != "" && !strings.HasPrefix(after, "\ntask_id: ") {
+		return 0, ""
+	}
+	if printed = strings.TrimSpace(said[:at]); printed == "Process exited with code "+strconv.Itoa(n) {
+		printed = ""
+	}
+	return n, kimiShown(printed)
 }
 
 // kimiSubject is a call's input as a transcript names it: the field that says
@@ -777,7 +863,7 @@ func (d *kimiEvents) Result() sandbox.Result {
 	}
 	text := strings.TrimSpace(d.answer)
 	res := sandbox.Result{Text: text, DeliveredRefs: deliveredRefs(text), Turns: d.modelCalls()}
-	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	d.transcript.hand(&res)
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
 	}

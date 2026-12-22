@@ -12,8 +12,10 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/runstep"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
@@ -62,14 +64,21 @@ const (
 	// [SessionCapture.Extra] in each capture section, [ConversationBase.Extra] and
 	// its session's and siblings', [RunSteer.Extra] and its notes', their hooks'
 	// serves', the calls those answered, an item's late call or wakes, the notes'
-	// tellings, and [BrowserHolds.Extra] and its holds'), carried without reading:
+	// tellings, [BrowserHolds.Extra] and its holds', and [RoundSteps.Extra], whose
+	// steps' own weigh in their list's bound), carried without reading:
 	// STATED HERE, so the next field a build adds is added inside it, and that
-	// build moves its own figure out, as the wake items, writes, captures'
-	// media, browser holds and meets took theirs ([wakeRowBytes], [wroteRowBytes],
-	// [mediaRowBytes], [browserHoldRowBytes], [meetsRowBytes]).
+	// build moves its own figure out, as each figure taken from it below was.
 	// The conversation's read ([PendingRun.Base]) is at [ConversationBaseMaxBytes].
 	ExtraRowBytes = 256<<10 - wakeRowBytes - wroteRowBytes - parkedRowBytes - mediaRowBytes -
-		browserHoldRowBytes - memoryRowBytes - holdRowBytes - homeLeftRowBytes - meetsRowBytes
+		browserHoldRowBytes - memoryRowBytes - holdRowBytes - homeLeftRowBytes - meetsRowBytes - frameStopRowBytes -
+		stepsRowBytes
+
+	// stepsRowBytes is the figure of the round's failed and repeated steps
+	// ([PendingRun.RoundSteps]), moved out of the room a later build adds keys
+	// in: a list at [runstep.MaxListBytes] with its round, its job and its count
+	// at their widest, which half a KiB more leaves a little over
+	// (TestTheWholeRowFitsItsBudget weighs them).
+	stepsRowBytes = runstep.MaxListBytes + 512
 
 	// homeLeftRowBytes is the figure of what the clear before the job's launch
 	// could not take out of its harness's home ([LaunchRecord.HomeLeft]),
@@ -85,6 +94,13 @@ const (
 	// which half a KiB leaves a little over (TestTheWholeRowFitsItsBudget
 	// weighs them).
 	meetsRowBytes = 512
+
+	// frameStopRowBytes is the figure of who stopped the turn in its frame
+	// ([PendingRun.FrameStop]), moved out of the room a later build adds keys
+	// in: a name at the 128 bytes a stop's is, in markup, and its kind, 850
+	// bytes at most with the fields' names (TestTheWholeRowFitsItsBudget
+	// weighs it).
+	frameStopRowBytes = 1 << 10
 
 	// holdRowBytes is the figure of the job's hold ([PendingRun.Hold]), moved
 	// out of the room a later build adds keys in: three lists of [MaxHeldWork]
@@ -346,12 +362,12 @@ const (
 	// MaxBridgeCallBytes bounds one call as the log holds it, every field at
 	// its bound: the name at its worst (256 bytes escaped six-fold, 1,538),
 	// the arguments (8,192), the output (4,096), the digest and every other
-	// field (at most 800, as TestABridgedCallIsHeldToItsShare measures with
+	// field (at most 900, as TestABridgedCallIsHeldToItsShare measures with
 	// every field at its widest: both places, [BridgeCall.Appended], the late
 	// and abandoned marks, every kind of change in [BridgeCall.Committed],
-	// and the harness's id, [BridgeCall.CallID]; 731 measured, rounded up to
+	// and the harness's id, [BridgeCall.CallID]; 870 measured, rounded up to
 	// the next hundred so the next small mark has room), and what is left,
-	// 1,758 bytes, for keys a LATER BUILD ADDS TO A CALL ([BridgeCall.Extra]),
+	// 1,658 bytes, for keys a LATER BUILD ADDS TO A CALL ([BridgeCall.Extra]),
 	// which this build carries unread.
 	MaxBridgeCallBytes = 16 << 10
 
@@ -381,7 +397,7 @@ const (
 
 	// MaxElidedIdentityBytes bounds the identities of the calls the log does
 	// not list ([BridgeLog.ElidedCalls]) — its dropped middle — as the log
-	// holds them, key included. SIXTY-FOUR KIB is about 450 distinct
+	// holds them, key included. SIXTY-FOUR KIB is about 300 distinct
 	// identities at a typical tool name's length, exact; past it identities
 	// fold by tool and then into one count ([ElidedCall]), which costs a
 	// resumed call log an over-count and never an under-count.
@@ -548,6 +564,7 @@ func keptCall(call BridgeCall, argsBudget int) BridgeCall {
 	call.Name = textcut.Within(call.Name, MaxBridgeCallNameBytes)
 	call.CallID = keptCallID(call.CallID)
 	call.Runner, call.Until, call.UntilClock = "", time.Time{}, ""
+	call.Clock = textcut.Within(call.Clock, maxIncarnationBytes)
 	if call.Withheld() {
 		call.Args, call.ArgsBytes, call.Digest = "", 0, ""
 	}
@@ -819,6 +836,11 @@ func identity(call BridgeCall) ElidedCall {
 	}
 	if call.Failed {
 		e.Failed = 1
+	} else {
+		// TO THE MILLISECOND, rounded down, and only of a call that succeeded:
+		// the tally's room, and an answer is never judged later than it was.
+		e = e.writtenAt(incarnation.Instant{At: call.Written().At.UTC().Truncate(time.Millisecond),
+			Clock: call.Written().Clock})
 	}
 	return e
 }
@@ -839,9 +861,29 @@ type ElidedCall struct {
 	Calls  int    `json:"calls"`
 	Failed int    `json:"failed,omitempty"`
 
+	// Written is when the model wrote the last of them that succeeded
+	// ([BridgeCall.Written]), zero where that is not known: what says whether an
+	// answer among them came after a message was read. WrittenClock is the
+	// incarnation whose clock read it ([BridgeCall.Clock]): where two processes'
+	// calls fold, one call's instant and its own clock. Both additive on the wire.
+	Written      time.Time `json:"written,omitzero"`
+	WrittenClock string    `json:"written_clock,omitempty"`
+
 	// Extra is every key of the identity this build does not know — see
 	// wirekeys.go.
 	Extra map[string]json.RawMessage `json:"-"`
+}
+
+// WrittenAt is when the last of e's calls that succeeded was written, and on whose
+// clock ([ElidedCall.Written]).
+func (e ElidedCall) WrittenAt() incarnation.Instant {
+	return incarnation.Instant{At: e.Written, Clock: e.WrittenClock}
+}
+
+// writtenAt is e with its last call that succeeded written at at.
+func (e ElidedCall) writtenAt(at incarnation.Instant) ElidedCall {
+	e.Written, e.WrittenClock = at.At, at.Clock
+	return e
 }
 
 // tallyKeyBytes is what the log's tally costs beyond its entries: its key, its
@@ -866,10 +908,10 @@ func fold(ids []ElidedCall, e ElidedCall) []ElidedCall {
 	// joins one that weighs no more than it did.
 	for _, step := range []func(ElidedCall) (ElidedCall, bool){
 		func(e ElidedCall) (ElidedCall, bool) {
-			return ElidedCall{Name: e.Name, Calls: e.Calls, Failed: e.Failed}, e.Digest != ""
+			return ElidedCall{Name: e.Name, Calls: e.Calls, Failed: e.Failed}.writtenAt(e.WrittenAt()), e.Digest != ""
 		},
 		func(e ElidedCall) (ElidedCall, bool) {
-			return ElidedCall{Calls: e.Calls, Failed: e.Failed}, e.Name != ""
+			return ElidedCall{Calls: e.Calls, Failed: e.Failed}.writtenAt(e.WrittenAt()), e.Name != ""
 		},
 	} {
 		if weight() <= bound {
@@ -915,6 +957,7 @@ func tally(ids []ElidedCall, e ElidedCall) []ElidedCall {
 		if ids[i].Name == e.Name && ids[i].Digest == e.Digest {
 			ids[i].Calls += e.Calls
 			ids[i].Failed += e.Failed
+			ids[i] = ids[i].writtenAt(ids[i].WrittenAt().Latest(e.WrittenAt()))
 			return ids
 		}
 	}

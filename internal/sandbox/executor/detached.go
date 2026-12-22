@@ -1769,6 +1769,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 				parsed.Transcript = result.Transcript
 				parsed.TranscriptElidedLines = result.TranscriptElidedLines
 				parsed.TranscriptElidedBytes = result.TranscriptElidedBytes
+				parsed.Steps, parsed.StepsDropped = result.Steps, result.StepsDropped
 			}
 			result = parsed
 			ended = ended || r.endsRun(raw)

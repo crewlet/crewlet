@@ -112,6 +112,19 @@ func TestAMuseSubagentRecordBeforeTheMarkIsNotCharged(t *testing.T) {
 	}
 }
 
+// A COMMAND OF MUSE CODE'S IS NAMED WITH ITS RESULT, the first its stream says
+// of it: a transcript named the tool alone for every command a run made.
+//
+// Mutation: leave the result's command out.
+func TestAMuseCommandIsNamedWithItsResult(t *testing.T) {
+	got := (Muse{}).Parse(museFixture(t, "capped.stream.jsonl")).Transcript
+	for _, want := range []string{"[tool 1] bash\n[input 1] echo one\n[ok 1]", "[tool 2] bash\n[input 2] echo two\n[ok 2]"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the transcript holds no %q:\n%s", want, got)
+		}
+	}
+}
+
 // A RATE LIMIT OR A SPENT BALANCE IS A LIMIT ONLY ON MUSE'S OWN FAILED
 // TERMINAL: the run fails, and its terminal line is the limit report; a run
 // that completed reports none.

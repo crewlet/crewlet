@@ -404,22 +404,22 @@ func (r *copilotReading) wordsInto(s *entryShape) {
 	}
 }
 
-// copilotNotesHeld is the inbox ids of takes, in serve order and once each,
-// whose note a session's events.jsonl shows reached the model as a current
-// message: the main agent's `user.message` under its clientTurnId
-// ([CopilotClientTurnID]), `steering` or `queued`, then a main agent's request
-// ([copilotMainRequest]) begun after the line ([copilotBegan]), with no
-// compaction between that may have left it only in the summary (ADR-0177): one
-// not stated failed, unless the note stands among the trailing messages its
-// start counts (`retainedInputMessages`; measured on 1.0.129,
-// compacted-queued), as [copilotWindow] counts them. The line alone is no
-// proof (ruling 1 of #1818's design): a kill or a refusal can follow it. A
+// copilotNotesHeld is the notes of takes, in serve order and once each, seen as
+// the request that carried them began ([copilotBegan]), whose note a session's
+// events.jsonl shows reached the model as a current message: the main agent's
+// `user.message` under its clientTurnId ([CopilotClientTurnID]), `steering` or
+// `queued`, then a main agent's request ([copilotMainRequest]) begun after the
+// line ([copilotBegan]), with no compaction between that may have left it only in
+// the summary (ADR-0177): one not stated failed, unless the note stands among the
+// trailing messages its start counts (`retainedInputMessages`; measured on
+// 1.0.129, compacted-queued), as [copilotWindow] counts them. The line alone is
+// no proof (ruling 1 of #1818's design): a kill or a refusal can follow it. A
 // last line with no newline is a write cut off; one past the bound, no note.
 // Walked for notes ([lineWalk.noteLine]), and its newest summary, if asked.
 func copilotNotesHeld(ctx context.Context, events io.Reader, takes []ServedTake,
-	summary *summaryRead) ([]string, error) {
+	summary *summaryRead) ([]heldNote, error) {
 	notes := copilotNotes{asked: make(map[string]string, len(takes)), pending: map[string]copilotPending{},
-		held: map[string]bool{}}
+		held: map[string]time.Time{}}
 	for _, take := range takes {
 		notes.asked[CopilotClientTurnID(take.InboxID)] = take.InboxID
 	}
@@ -451,13 +451,7 @@ func copilotNotesHeld(ctx context.Context, events io.Reader, takes []ServedTake,
 			delete(notes.held, inbox)
 		}
 	}
-	var out []string
-	for _, take := range takes {
-		if notes.held[take.InboxID] && !slices.Contains(out, take.InboxID) {
-			out = append(out, take.InboxID)
-		}
-	}
-	return out, nil
+	return heldOf(takes, notes.held), nil
 }
 
 // copilotNotes is what [copilotNotesHeld] keeps as it reads: the notes it is
@@ -471,7 +465,7 @@ type copilotNotes struct {
 	pending  map[string]copilotPending
 	window   copilotWindow
 	retained map[string]bool
-	held     map[string]bool
+	held     map[string]time.Time // when the request that carried it began
 	n        int
 	moved    []string
 }
@@ -514,8 +508,8 @@ func (c *copilotNotes) read(ev copilotNoteLine, ok bool) {
 				continue
 			}
 			delete(c.pending, inbox)
-			if !c.held[inbox] {
-				c.held[inbox] = true
+			if _, held := c.held[inbox]; !held {
+				c.held[inbox] = began
 				c.moved = append(c.moved, inbox)
 			}
 		}
@@ -786,14 +780,14 @@ func (l *copilotNoteLine) summarised(line noteLine, s *summaryRead) {
 // request carries the main conversation a note was sent into.
 const copilotMainRequest = "conversation-agent"
 
-// notesHeld is the inbox ids of takes ([Copilot.inboxID]) whose note
+// notesHeld is the notes of takes ([Copilot.inboxID]) that
 // the box's copy of session shows reached the model ([copilotNotesHeld]): its
 // [recordConfirmer], as its extension confirms nothing (ruling 1 of #1818's
 // design), which the Runner's main-thread read asks for the takes it is asked,
 // and the newest summary into summary in the same walk. An error where the
 // record could not be read, which is neither held nor not.
 func (Copilot) notesHeld(ctx context.Context, box sandbox.Sandbox, session Session,
-	takes []ServedTake, summary *summaryRead) ([]string, error) {
+	takes []ServedTake, summary *summaryRead) ([]heldNote, error) {
 	events, err := box.OpenFile(ctx, PathsFor(box).CopilotSessionDir(session.ID)+"/events.jsonl")
 	if err != nil {
 		return nil, summary.failedBy(fmt.Errorf("executor: opening the Copilot session's record: %w", err))

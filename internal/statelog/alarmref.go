@@ -60,9 +60,19 @@ func saidKinds(kinds []Kind) string {
 var alarmMeaning = map[Kind]string{
 	KindApplyLag: "This node is more than a minute behind the log. Being " +
 		"behind does not take its copy out of service; a position that stops " +
-		"moving does.",
+		"moving does. A log `log_stopped` judges is left out, raised or not.",
+	KindLogStopped: "This node stopped applying a log at a record or a stream it " +
+		"cannot go past, and only somebody can end that. It is raised within a " +
+		"heartbeat of the stop, one alarm naming every such log with why. A shutdown " +
+		"and a snapshot install do not raise it, nor does a log a peer re-anchored: " +
+		"this node adopts that peer's snapshot by itself. The alarm is raised only " +
+		"where that needs somebody: the peer is gone, its own snapshots are held " +
+		"up or do not fit this node, or this node could not install one, or it has failed for " +
+		"more than a minute to find out whether one is coming.",
 	KindReadRefusals: "Reads are being refused for something other than " +
-		"ordinary lag, and have been for longer than a heartbeat.",
+		"ordinary lag, and have been for longer than a heartbeat. A read refused " +
+		"over what `log_stopped` judges is not counted, whether that alarm is raised or " +
+		"holds off.",
 	KindBarrierSlow: "The read barrier (the append every linearizable read " +
 		"waits on) is spending a quarter of the whole read budget.",
 	KindLogHeadroom: "A log is within a tenth of the byte ceiling its " +

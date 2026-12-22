@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -32,7 +33,7 @@ func TestAnExpectationSlowerThanTheWindowCostsOnlyTheWindow(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		offers, err := collectOffers(t.Context(), nc, OfferRequest{NodeID: "joiner"}, window,
+		offers, _, err := collectOffers(t.Context(), nc, OfferRequest{NodeID: "joiner"}, window,
 			func(ctx context.Context) ([]string, error) {
 				<-ctx.Done()
 				listed.Store(true)
@@ -70,7 +71,7 @@ func TestAnExpectationArrivingAfterItsDonorsEndsTheCollection(t *testing.T) {
 	answered := decliningDonor(t, nc, "a", 0)
 	const window = 10 * time.Second
 	started := time.Now()
-	offers, err := collectOffers(t.Context(), nc, OfferRequest{NodeID: "joiner"}, window,
+	offers, declined, err := collectOffers(t.Context(), nc, OfferRequest{NodeID: "joiner"}, window,
 		func(ctx context.Context) ([]string, error) {
 			select {
 			case <-answered:
@@ -83,8 +84,9 @@ func TestAnExpectationArrivingAfterItsDonorsEndsTheCollection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("collectOffers: %v", err)
 	}
-	if len(offers) != 0 {
-		t.Fatalf("offers = %+v: a decline is not an offer", offers)
+	if len(offers) != 0 || !slices.Equal(declined, []string{"a"}) {
+		t.Fatalf("offers = %+v, declined = %v: a decline is not an offer, and says who declined",
+			offers, declined)
 	}
 	if took >= window/2 {
 		t.Fatalf("the collection took %v: the expectation arrived after its one "+
@@ -102,14 +104,14 @@ func TestAnExpectationThatFailsLeavesTheWindowToDecide(t *testing.T) {
 	nc := offerBroker(t)
 	decliningDonor(t, nc, "empty", 0)
 	donorAfter(t, nc, "slow", 200*time.Millisecond)
-	offers, err := collectOffers(t.Context(), nc, OfferRequest{NodeID: "joiner"}, time.Second,
+	offers, declined, err := collectOffers(t.Context(), nc, OfferRequest{NodeID: "joiner"}, time.Second,
 		func(context.Context) ([]string, error) {
 			return nil, errors.New("the coordination store did not answer")
 		})
 	if err != nil {
 		t.Fatalf("collectOffers: %v", err)
 	}
-	if len(offers) != 1 || offers[0].Donor != "slow" {
+	if len(offers) != 1 || offers[0].Donor != "slow" || !slices.Equal(declined, []string{"empty"}) {
 		t.Fatalf("offers = %+v, want the slow donor's: a failed listing ended the "+
 			"collection before the window did", offers)
 	}

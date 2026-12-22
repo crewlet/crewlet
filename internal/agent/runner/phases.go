@@ -30,6 +30,7 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 	"github.com/crewlet/crewlet/internal/providers/llm/fleet"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/runstep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -585,12 +586,10 @@ type BridgedCall struct {
 	// replaced, made it.
 	Abandoned bool
 
-	// StartedAt is when the call was handed to the seat's surface and Duration how
-	// long it took to answer, measured at the bridge since the call ran inside the
-	// harness's loop. Both zero on a call answered without running; zero means
-	// "not measured", never "instant".
-	StartedAt time.Time
-	Duration  time.Duration
+	// Duration is how long the call took to answer from its StartedAt, measured at
+	// the bridge since the call ran inside the harness's loop. Both zero on a call
+	// answered without running; zero means "not measured", never "instant".
+	Duration time.Duration
 
 	// Origin and Server are who answered the call — a builtin, or an MCP
 	// tool and the server it came from — and empty where no tool did.
@@ -710,6 +709,12 @@ type RunRecord struct {
 	// the round's reviewer.
 	BrowserHolds        []turn.BrowserHold
 	BrowserHoldsDropped int
+
+	// Steps are the steps of the round's jobs that failed or were made over and
+	// over, and StepsDropped how many more there were ([turn.Work.Steps],
+	// sandbox.PendingRun.RoundSteps), carried to the round's reviewer.
+	Steps        []runstep.Step
+	StepsDropped int
 }
 
 // Sandboxed reports whether the record names the run's harness or its box: whether
@@ -1011,7 +1016,11 @@ func (r *Runner) finishWork(phaseCtx context.Context, round int, w work) (turn.W
 		// apart from a call started before the take reached its box.
 		BrowserHolds:        w.run.BrowserHolds,
 		BrowserHoldsDropped: w.run.BrowserHoldsDropped,
-		Rescued:             !submitted,
+		// AND WHAT WENT WRONG IN ITS OWN STEPS, its shell's and its editor's among
+		// them, which are in no call either.
+		Steps:        w.run.Steps,
+		StepsDropped: w.run.StepsDropped,
+		Rescued:      !submitted,
 	}, describe(w.surface)
 }
 
@@ -1026,7 +1035,7 @@ func (r *Runner) finishWork(phaseCtx context.Context, round int, w work) (turn.W
 func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []ledger.Iteration) (_ turn.Review, err error) {
 	defer origin.Stamp(&err)
 	snapshot := r.seatSnapshot()
-	submit := structured.New(SubmitReviewTool, submitReviewDescription, reviewSchema, decodeReview)
+	submit := structured.New(SubmitReviewTool, submitReviewDescription, reviewSchema, decodeReview).Dropping(marksArg)
 	surface, err := r.surfaceWith(phase.Review, round, snapshot, submit, nil)
 	if err != nil {
 		return turn.Review{}, err
@@ -1037,13 +1046,15 @@ func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []l
 	// summary.
 	offer := r.cfg.Skills.Offer()
 	system := prompts.BuildReview(r.cfg.Seat, prompts.ReviewInput{
-		Intent:            w.Summary,
-		Outcome:           string(w.Outcome),
-		Rescued:           w.Rescued,
-		Evidence:          w.Evidence,
-		OpenQuestions:     w.OpenQuestions,
-		Produced:          reviewArtifact(w),
-		ToolLog:           reviewLog(w),
+		Intent:        w.Summary,
+		Outcome:       string(w.Outcome),
+		Rescued:       w.Rescued,
+		Evidence:      w.Evidence,
+		OpenQuestions: w.OpenQuestions,
+		Produced:      reviewArtifact(w),
+		ToolLog:       reviewLog(w),
+		RunSteps: prompts.RunSteps(w.Steps, w.StepsDropped, r.cfg.Seat.Role.Handle(),
+			r.cfg.Turn.Context.FenceBoundary()),
 		BrowserHolds:      browserHolds(w.BrowserHolds, w.BrowserHoldsDropped),
 		RefusedReplies:    refusedReplies(w.RefusedReplies),
 		Delivered:         prompts.DeliveredRefs(w.Refs, w.RefsElided),
@@ -1088,11 +1099,15 @@ func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []l
 				"and call " + SubmitReviewTool + ".",
 		}
 		r.emitter().completed(phaseCtx, reviewRecord(round, system, user, res,
-			string(rescue.Decision), rescue.Notes, true, surface))
+			string(rescue.Decision), rescue.Notes, true, surface, nil))
 		return rescue, nil
 	}
+	marks, dropped := readMarks(payload.Marks, w.Steps)
+	if len(dropped) > 0 {
+		log.InfoContext(ctx, "review_marks_dropped", "round", round, "dropped", len(dropped), "first", dropped[0])
+	}
 	r.emitter().completed(phaseCtx, reviewRecord(round, system, user, res,
-		payload.Decision.String(), payload.Notes, false, surface))
+		payload.Decision.String(), payload.Notes, false, surface, marks))
 	return turn.Review{
 		Decision:      payload.Decision,
 		Notes:         payload.Notes,
@@ -1127,13 +1142,13 @@ func reviewTask(task string) prompts.Prompt {
 // reports from TWO places (its payload and its rescue), which must describe the
 // same phase; written twice, the rescue is the one that loses a field.
 func reviewRecord(round int, system, user prompts.Prompt, res phaseResult,
-	decision, notes string, rescued bool, surface *tools.Surface,
+	decision, notes string, rescued bool, surface *tools.Surface, marks []runstep.Mark,
 ) phaseRecord {
 	return phaseRecord{
 		Phase: phase.Review, Iteration: round, System: system, User: user,
 		Result: res.Result, Exhausted: res.Exhausted, Elapsed: res.Elapsed,
 		StartedAt: res.StartedAt, Caps: res.Caps,
-		Decision: decision, Notes: notes, Rescued: rescued,
+		Decision: decision, Notes: notes, Rescued: rescued, Marks: marks,
 		Available: surface.Active(), Picks: res.Picks,
 	}
 }

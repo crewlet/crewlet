@@ -133,6 +133,18 @@ type Offer struct {
 // Declined reports an answer from a donor that holds nothing to offer.
 func (o Offer) Declined() bool { return o.Fetch == "" }
 
+// before reports whether the artefact is from a generation this request's log has
+// left: what a donor that has just re-anchored offers until its next copy is
+// taken.
+func (o Offer) before(req OfferRequest) bool {
+	for name, gen := range req.Generations {
+		if pos, named := o.Manifest.Domains[name]; named && pos.Generation < gen {
+			return true
+		}
+	}
+	return false
+}
+
 // Usable reports whether this offer can serve the request, and why not.
 // known is every migration of the replicated estate this binary carries
 // ([store.KnownMigrations]).
@@ -291,6 +303,13 @@ func NewDonor(d DonorDeps) (*Donor, error) {
 	return &Donor{deps: d, log: logger, transfers: make(chan struct{}, limit)}, nil
 }
 
+// The two refusals of a transfer that say nothing about the artefact: the next
+// ask may be served ([errDonorBusy]).
+const (
+	statusBusy     = 429 // as many transfers as the donor streams at once
+	statusReplaced = 410 // a newer artefact stands where the offered one did
+)
+
 // admissionRefused tells a joiner this donor is full, so it asks the next one.
 func (d *Donor) admissionRefused(nc *nats.Conn, msg *nats.Msg) {
 	deliver := string(msg.Data)
@@ -306,7 +325,7 @@ func (d *Donor) admissionRefused(nc *nats.Conn, msg *nats.Msg) {
 	// 429, NOT 503: the broker sends 503 for "no responders", and the
 	// client turns it into [nats.ErrNoResponders] before a subscriber sees
 	// the description, so the joiner would read "nobody is listening".
-	d.terminate(nc, deliver, 429,
+	d.terminate(nc, deliver, statusBusy,
 		fmt.Sprintf("this donor is streaming %d artefact(s) already, which is its "+
 			"limit; ask another node", cap(d.transfers)))
 }
@@ -504,7 +523,7 @@ func (d *Donor) stream(ctx context.Context, nc *nats.Conn, msg *nats.Msg) {
 		d.terminate(nc, deliver, 404, "this node holds no snapshot")
 		return
 	case m.Artifact != artifact:
-		d.terminate(nc, deliver, 410, fmt.Sprintf("the artefact %s was replaced by "+
+		d.terminate(nc, deliver, statusReplaced, fmt.Sprintf("the artefact %s was replaced by "+
 			"%s since it was offered; ask for offers again", artifact, m.Artifact))
 		return
 	}
@@ -611,7 +630,8 @@ func CollectOffers(ctx context.Context, nc *nats.Conn, req OfferRequest, window 
 	if len(expect) > 0 {
 		named = func(context.Context) ([]string, error) { return expect, nil }
 	}
-	return collectOffers(ctx, nc, req, window, named)
+	offers, _, err := collectOffers(ctx, nc, req, window, named)
+	return offers, err
 }
 
 // collectOffers is [CollectOffers] with its expectation READ BESIDE the
@@ -621,25 +641,26 @@ func CollectOffers(ctx context.Context, nc *nats.Conn, req OfferRequest, window 
 // coordination read, which run first would add a slow store's time ahead of
 // the window on a node refusing every read and write while it joins. A
 // listing still running at the window's close is abandoned; one that fails or
-// names nobody leaves the window to decide.
+// names nobody leaves the window to decide. declined is every donor that answered
+// with nothing to offer.
 //
 // expect must return once its context ends: the collection waits for it, and
 // nothing a collection starts outlives the call.
 func collectOffers(ctx context.Context, nc *nats.Conn, req OfferRequest, window time.Duration,
-	expect func(context.Context) ([]string, error)) ([]Offer, error) {
+	expect func(context.Context) ([]string, error)) (offers []Offer, declined []string, err error) {
 	// A CALLER THAT HAS ALREADY GIVEN UP ASKS NOBODY: a request published
 	// now is one every donor answers for a joiner that will not read it.
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("statelog: ask for offers: %w", err)
+	if err = ctx.Err(); err != nil {
+		return nil, nil, fmt.Errorf("statelog: ask for offers: %w", err)
 	}
 	body, err := json.Marshal(req)
 	if err != nil {
-		return nil, fmt.Errorf("statelog: encode an offer request: %w", err)
+		return nil, nil, fmt.Errorf("statelog: encode an offer request: %w", err)
 	}
 	inbox := nats.NewInbox()
 	sub, err := nc.SubscribeSync(inbox)
 	if err != nil {
-		return nil, fmt.Errorf("statelog: open the offer inbox: %w", err)
+		return nil, nil, fmt.Errorf("statelog: open the offer inbox: %w", err)
 	}
 	defer func() { _ = sub.Unsubscribe() }()
 
@@ -649,13 +670,13 @@ func collectOffers(ctx context.Context, nc *nats.Conn, req OfferRequest, window 
 	collect, cancel := context.WithTimeout(ctx, window)
 	defer cancel()
 	if err := nc.PublishRequest(SubjectOffer, inbox, body); err != nil {
-		return nil, fmt.Errorf("statelog: ask for offers: %w", err)
+		return nil, nil, fmt.Errorf("statelog: ask for offers: %w", err)
 	}
 	// Bounded by the window too: a broker that has not confirmed the ask
 	// by then asked nobody, a failure rather than an answer, named as the
 	// window's end rather than wrapped as the caller's.
 	if err := nc.FlushWithContext(collect); err != nil {
-		return nil, boundedWaitErr(ctx, err, "flush the offer request",
+		return nil, nil, boundedWaitErr(ctx, err, "flush the offer request",
 			fmt.Errorf("statelog: the broker did not confirm the offer request "+
 				"within the %s offer window, so no donor was asked", window))
 	}
@@ -686,7 +707,6 @@ func collectOffers(ctx context.Context, nc *nats.Conn, req OfferRequest, window 
 	// donors it names that have not answered.
 	var waiting map[string]bool
 	answered := map[string]bool{}
-	var out []Offer
 	take := func(msg *nats.Msg) {
 		var o Offer
 		if err := json.Unmarshal(msg.Data, &o); err != nil {
@@ -694,8 +714,10 @@ func collectOffers(ctx context.Context, nc *nats.Conn, req OfferRequest, window 
 		}
 		answered[o.Donor] = true
 		delete(waiting, o.Donor)
-		if !o.Declined() {
-			out = append(out, o)
+		if o.Declined() {
+			declined = append(declined, o.Donor)
+		} else {
+			offers = append(offers, o)
 		}
 	}
 	for waiting == nil || len(waiting) > 0 {
@@ -705,7 +727,7 @@ func collectOffers(ctx context.Context, nc *nats.Conn, req OfferRequest, window 
 			// child is done in both cases, so its own error cannot say
 			// whose end it was.
 			if ctx.Err() != nil {
-				return nil, fmt.Errorf("statelog: collect offers: %w", ctx.Err())
+				return nil, nil, fmt.Errorf("statelog: collect offers: %w", ctx.Err())
 			}
 			// THE EXPECTATION ARRIVING, window still open, its answer sent
 			// before the interruption: fold it in, less whoever has
@@ -734,7 +756,7 @@ func collectOffers(ctx context.Context, nc *nats.Conn, req OfferRequest, window 
 			// ANYTHING ELSE IS A JOINER THAT CAN NO LONGER HEAR (a closed
 			// connection, a dropped subscription), never a fleet with
 			// nothing to give.
-			return nil, fmt.Errorf("statelog: collect offers: %w", err)
+			return nil, nil, fmt.Errorf("statelog: collect offers: %w", err)
 		}
 		take(msg)
 	}
@@ -752,9 +774,9 @@ func collectOffers(ctx context.Context, nc *nats.Conn, req OfferRequest, window 
 	// THE CALLER'S CANCELLATION is answered as itself, never with whatever
 	// arrived before it.
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("statelog: collect offers: %w", err)
+		return nil, nil, fmt.Errorf("statelog: collect offers: %w", err)
 	}
-	return rankOffers(out, rand.Uint64()), nil
+	return rankOffers(offers, rand.Uint64()), declined, nil
 }
 
 // FetchArtefact streams an offer's bytes to dest and returns what it wrote.
@@ -939,6 +961,10 @@ func boundedWaitErr(ctx context.Context, err error, step string, own error) erro
 	return fmt.Errorf("statelog: %s: %w", step, err)
 }
 
+// errDonorBusy marks a transfer refused by a donor that has an artefact and could
+// not stream the one asked for now ([statusBusy], [statusReplaced]).
+var errDonorBusy = errors.New("statelog: the donor has an artefact and could not send it now")
+
 // transferVerdict reads the terminator's status.
 func transferVerdict(msg *nats.Msg) error {
 	if msg.Header == nil {
@@ -952,8 +978,13 @@ func transferVerdict(msg *nats.Msg) error {
 	if detail == "" {
 		detail = "no reason given"
 	}
-	return fmt.Errorf("statelog: the donor abandoned the transfer (%s): %s",
+	verdict := fmt.Errorf("statelog: the donor abandoned the transfer (%s): %s",
 		status, detail)
+	switch status {
+	case strconv.Itoa(statusBusy), strconv.Itoa(statusReplaced):
+		return fmt.Errorf("%w: %w", errDonorBusy, verdict)
+	}
+	return verdict
 }
 
 // rankOffers puts the best artefact first and shuffles equals, so joiners

@@ -170,6 +170,10 @@ var ErrStreamRecreated = errors.New("statelog: the stream was recreated")
 // broker now serves under the same name.
 type foreignStream struct {
 	keyed, live time.Time
+
+	// confirmed is whether a live reading found the two apart, rather than the
+	// instant this runner was built or left with ([Runner.Halted]).
+	confirmed bool
 }
 
 // err is the one sentence every refusal over a foreign stream carries — the
@@ -325,6 +329,58 @@ type passedGeneration struct {
 	fleet  uint32
 	writer string
 	holder passedHolder
+
+	// waits is why this node's last ask for a snapshot brings none until somebody
+	// acts, and empty while one can still come ([Runner.SnapshotAsked]).
+	waits StopCause
+
+	// vanished is a writer that opened the generation and is gone, with nobody in
+	// the register standing at it, so this node never asks ([Runner.RecheckPassed]).
+	vanished bool
+
+	// unasked and unread are this node's failures to find out whether a snapshot is
+	// coming: asks of the fleet that ended before anybody answered
+	// ([Runner.SnapshotUnasked]), and heartbeats that could not read who holds the
+	// generation ([Runner.PassedUnread]), without which no ask is made.
+	unasked, unread failures
+}
+
+// failures is how often in a row something failed, and since when.
+type failures struct {
+	count int
+	since time.Time
+}
+
+// another is f after one more failure, at.
+func (f failures) another(at time.Time) failures {
+	if f.count == 0 {
+		f.since = at
+	}
+	f.count++
+	return f
+}
+
+// lasting is whether f is worth somebody's attention at now. MORE THAN ONE, since
+// asks can be minutes apart and one that failed says nothing of the next; AND FOR
+// LONGER THAN [StallGrace], since heartbeats are seconds apart and a broker that
+// restarts fails several.
+func (f failures) lasting(now time.Time) bool {
+	return f.count > 1 && now.Sub(f.since) > StallGrace
+}
+
+// waitsOver is what a node a peer re-anchored past waits for somebody over, and
+// empty while nobody has to act at now.
+//
+// WHAT THIS NODE LAST LEARNED STANDS until it learns otherwise, so a failure to
+// find out speaks only where nothing else does.
+func (p passedGeneration) waitsOver(now time.Time) StopCause {
+	switch {
+	case p.vanished:
+		return StopNoDonor
+	case p.waits == "" && (p.unasked.lasting(now) || p.unread.lasting(now)):
+		return StopNotAsked
+	}
+	return p.waits
 }
 
 // passedHolder is who holds the generation a log moved to past this node's
@@ -349,8 +405,9 @@ const (
 // err is the one sentence every refusal over a passed generation carries — the
 // applier's stop, a read's `wrong_stream` and a write's. THE REMEDY FOLLOWS
 // [passedHolder]: promising adoption where no peer holds the generation leaves
-// a node waiting for ever on a repair that cannot come.
-func (p passedGeneration) err(domain, stream string) error {
+// a node waiting for ever on a repair that cannot come, and rebuilt, a log built
+// again under these rows as well, leaves the eviction refused.
+func (p passedGeneration) err(domain, stream string, rebuilt bool) error {
 	lead := fmt.Sprintf("%s's rows are at generation %d of %s", domain, p.at.Generation, stream)
 	who := "a peer"
 	if p.writer != "" {
@@ -374,15 +431,54 @@ func (p passedGeneration) err(domain, stream string) error {
 			"checkpoint with that generation void",
 			ErrGenerationPassed, lead, p.fleet, who, stream)
 	}
-	return fmt.Errorf("%w: %s and %s has re-anchored it to generation %d, so the "+
+	adopts := fmt.Errorf("%w: %s and %s has re-anchored it to generation %d, so the "+
 		"history the log now continues is that peer's rows rather than these — "+
 		"neither a read nor a write can be answered from them, and nothing on the log "+
 		"can bring them level; this node adopts a snapshot from a peer at generation "+
-		"%d, which it asks the fleet for on its own — and if no live node holds that "+
-		"generation because the peer that opened it is gone for good, an operator "+
-		"evicts that peer (`crewlet retention evict`) and re-anchors this stream "+
-		"(`crewlet retention reanchor -stream %s`)",
-		ErrGenerationPassed, lead, who, p.fleet, p.fleet, stream)
+		"%d, which it asks the fleet for on its own",
+		ErrGenerationPassed, lead, who, p.fleet, p.fleet)
+	if rebuilt {
+		// BOTH ARE WRAPPED: this node's expectations are sequences on another
+		// stream, so the one write a passed generation excuses is still refused
+		// ([Publisher.checkIdentity]).
+		return fmt.Errorf("%w — and if no live node holds that generation, %s (%w)",
+			adopts, rebuiltRemedy, ErrStreamRecreated)
+	}
+	return fmt.Errorf("%w — and if no live node holds that generation because the peer "+
+		"that opened it is gone for good, an operator evicts that peer (`crewlet "+
+		"retention evict`) and re-anchors this stream (`crewlet retention reanchor "+
+		"-stream %s`)", adopts, stream)
+}
+
+// finding is which verdict on an applier's history speaks for its rows.
+type finding int
+
+const (
+	foundNothing finding = iota
+	foundRecreated
+	foundPassed
+	foundDiverged
+)
+
+// findingOf is the verdict that speaks where several hold: ONE ORDER for the
+// refusals ([Runner.StreamIdentity]) and the alarm ([Runner.Halted]), or one
+// asks for what the other says to leave alone.
+//
+// A live peer's generation before every other: its snapshot answers them all,
+// while the reanchor a recreation asks for is refused here ([PermitReanchor]).
+// Otherwise the recreation, which that reanchor ends whoever opened a generation.
+func findingOf(foreign *foreignStream, passed *passedGeneration, diverged *divergedLog) finding {
+	switch {
+	case passed != nil && passed.holder == passedByPeer:
+		return foundPassed
+	case foreign != nil:
+		return foundRecreated
+	case passed != nil:
+		return foundPassed
+	case diverged != nil:
+		return foundDiverged
+	}
+	return foundNothing
 }
 
 // pastEnd reports a checkpoint past a log's last sequence — [Health.AheadOfLog],

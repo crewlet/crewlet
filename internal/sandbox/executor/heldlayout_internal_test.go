@@ -254,6 +254,7 @@ func TestEveryMapAReadingHoldsIsChargedAtItsPuts(t *testing.T) {
 		"museEvents.sessionOf":  "each subagent's session the main thread bound, set, never deleted",
 		"museEvents.stopped":    "each subagent the main agent stopped, set, never deleted",
 		"openCodeEvents.newest": "each stopped session's newest request, set, never deleted: at most the list's thousand",
+		"Tally.calls":           "each different call, counted, never deleted: a full one is made again of its newer half",
 	}
 	roots := []reflect.Type{reflect.TypeFor[follower](), reflect.TypeFor[demotedCount]()}
 	for _, h := range Registered() {

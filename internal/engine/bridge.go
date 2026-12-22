@@ -53,11 +53,12 @@ func bridgedCalls(logged []sandbox.BridgeCall) []runner.BridgedCall {
 				Withheld:   call.Withheld(),
 				ArgsUnread: unread,
 				Late:       call.Late,
+				StartedAt:  call.StartedAt,
+				WrittenAt:  call.Written().At, WrittenClock: call.Written().Clock,
 			},
 			Seq:         call.Seq,
 			Appended:    call.Appended,
 			Abandoned:   call.Abandoned,
-			StartedAt:   call.StartedAt,
 			Duration:    time.Duration(call.DurationMS) * time.Millisecond,
 			Origin:      call.Origin,
 			Server:      call.Server,
@@ -92,8 +93,8 @@ func unfinishedCalls(entries []sandbox.BridgeCall) []runner.BridgedCall {
 	for _, entry := range entries {
 		out = append(out, runner.BridgedCall{
 			Call: ledger.Call{Name: entry.Name, Result: runner.UnfinishedNote, Failed: true,
-				Digest: entry.Digest, Unfinished: true},
-			Seq: entry.Seq, StartedAt: entry.StartedAt, CallID: entry.CallID,
+				Digest: entry.Digest, Unfinished: true, StartedAt: entry.StartedAt},
+			Seq: entry.Seq, CallID: entry.CallID,
 		})
 	}
 	return out
@@ -108,7 +109,8 @@ func identitiesOf(ids []sandbox.ElidedCall) []ledger.Elided {
 	}
 	out := make([]ledger.Elided, 0, len(ids))
 	for _, e := range ids {
-		out = append(out, ledger.Elided{Name: e.Name, Digest: e.Digest, Calls: e.Calls, Failed: e.Failed})
+		out = append(out, ledger.Elided{Name: e.Name, Digest: e.Digest, Calls: e.Calls, Failed: e.Failed,
+			Written: e.Written, WrittenClock: e.WrittenClock})
 	}
 	return out
 }
@@ -170,8 +172,9 @@ type bridgeLedger struct {
 	// read-only after.
 	runner string
 
-	// clock is this process's incarnation, whose clock dates every entry's
-	// bound ([sandbox.BridgeCall.UntilClock]); set with runner, read-only after.
+	// clock is this process's incarnation, whose clock dates every call
+	// ([sandbox.BridgeCall.Clock]) and its entry's bound
+	// ([sandbox.BridgeCall.UntilClock]); set with runner, read-only after.
 	clock string
 
 	mu sync.Mutex
@@ -349,6 +352,7 @@ func (l *bridgeLedger) Record(ctx context.Context, runID string, call mcpbridge.
 			// ([sandbox.BridgeCall.StartedAt]).
 			Seq:        call.Seq,
 			StartedAt:  call.StartedAt,
+			Clock:      l.clock,
 			DurationMS: call.Duration.Milliseconds(),
 			Origin:     call.Origin,
 			Server:     call.Server,

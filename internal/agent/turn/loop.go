@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/panics"
+	"github.com/crewlet/crewlet/internal/runstep"
 )
 
 var log = logging.Get("agent.turn")
@@ -101,6 +102,13 @@ type Work struct {
 	// told.
 	BrowserHolds        []BrowserHold
 	BrowserHoldsDropped int
+
+	// Steps are the steps of the round's run that failed or were made over and
+	// over (internal/runstep), oldest first, and StepsDropped how many more it
+	// had: the one record of what went wrong in the run's own shell and editor,
+	// which its reviewer is told beside its calls.
+	Steps        []runstep.Step
+	StepsDropped int
 
 	// Suspended marks an executor whose run was launched: the work happens
 	// in the run, detached in its box, and this segment of the turn ends
@@ -438,6 +446,13 @@ type Result struct {
 	// against a fiction.
 	Delivered bool
 
+	// Answered is which of the answers it owes each round of the turn
+	// delivered, in order ([AnswersOf]). EVERY ROUND'S, unlike Delivered: a
+	// round sent back after it answered is told not to answer again, so the
+	// last round alone would say its writer still waits. By round and by when
+	// it was given, since an answer from before a message was read is none to it.
+	Answered []RoundAnswers
+
 	// PickupAnswer is how a work pickup's turn left its item, as the last
 	// round read it ([Work.Answer]): what the turn's ending record states.
 	// Empty where the reply names no item, and assigned like Delivered.
@@ -601,6 +616,7 @@ func Run(ctx context.Context, ph Phases, set Settings, in Input) (_ Result, err 
 		// ASSIGNED, never accumulated — the opposite of the line above, and
 		// see [Result.Delivered] for why the two questions differ.
 		res.Delivered = Answered(work.Called(), surface, in.Reply) && !UntypedPickup(work, in.Reply)
+		res.Answered = AnswersOf(res.Iterations, round, work, surface, in.Reply)
 		res.PickupAnswer = work.Answer
 		if err != nil {
 			return broke(res, fmt.Errorf("turn: %s round %d: %w", entered, round, err))

@@ -15,6 +15,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
 // stubStore counts the transactions a read opens over a real, empty estate.
@@ -1881,4 +1882,48 @@ func TestANodeThatPublishesNothingAppendsNoBarrier(t *testing.T) {
 	if _, err := statelog.NewReader(deps("", nil)); err == nil {
 		t.Error("a reader was built without a mode")
 	}
+}
+
+// A REFUSAL IS COUNTED UNDER THE ALARM THAT SAYS WHY, asked as the read is
+// refused: whoever reads the counter a day later can no longer tell, since the
+// stop may have ended.
+//
+// Mutation: count every refusal alike and `read_refusals` is raised by the repair
+// that ends a stop.
+func TestARefusalIsCountedUnderTheAlarmThatNamesIt(t *testing.T) {
+	t.Parallel()
+	rec, err := metrics.New()
+	if err != nil {
+		t.Fatalf("recorder: %v", err)
+	}
+	r, err := statelog.NewReader(statelog.ReaderDeps{
+		Domain: probeDomain{}, Spec: specOf(probeDomain{}), Mode: statelog.ModeNormal,
+		DB: newStubStore(t), Waiter: &stubWaiter{},
+		Health: readable(func() statelog.Health {
+			h := healthy()
+			h.Err = "stopped at a record"
+			return h
+		}),
+		NamedBy: func(code statelog.ReadRefusal) (statelog.Kind, bool) {
+			return statelog.KindLogStopped, code == statelog.RefuseStalled
+		},
+		Metrics: rec,
+	})
+	if err != nil {
+		t.Fatalf("NewReader: %v", err)
+	}
+	var refused *statelog.Refused
+	if _, err := r.Read(t.Context(), pointQuery(statelog.ReadLinearizable),
+		func(*sql.Tx) error { return nil }); !errors.As(err, &refused) || refused.Code != statelog.RefuseStalled {
+		t.Fatalf("Read = %v, want it refused %s", err, statelog.RefuseStalled)
+	}
+	for _, s := range rec.Read() {
+		if s.Name == metrics.StatelogReadRefusals && s.Total > 0 {
+			if got := s.Attrs["alarm"]; got != string(statelog.KindLogStopped) {
+				t.Errorf("the refusal is counted under alarm %q, want %q", got, statelog.KindLogStopped)
+			}
+			return
+		}
+	}
+	t.Error("the refusal was not counted")
 }

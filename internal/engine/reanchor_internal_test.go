@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -512,7 +513,10 @@ func TestARestoredBrokerIsReanchoredAtItsEndReplayingNothing(t *testing.T) {
 	restoreBroker(t, copyDir, &b)
 
 	// THIRD BOOT: the same stream, ending below this node's checkpoint.
-	e3, _ := bootNode(t, &b, cfg)
+	published := &firstOfGeneration{domain: worklet.Domain{}.Name(), generation: 1}
+	e3, _ := bootNodeWith(t, &b, cfg, func(back *Backends) {
+		published.fleetRegister, back.Fleet = back.Fleet, published
+	})
 	running := e3.core.Load().log.Domain(worklet.Domain{}.Name())
 	waitUntil(t, 10*time.Second, "the tracker to find its checkpoint past the log", func() bool {
 		return errors.Is(running.runner.StreamIdentity(), statelog.ErrAheadOfLog)
@@ -534,11 +538,18 @@ func TestARestoredBrokerIsReanchoredAtItsEndReplayingNothing(t *testing.T) {
 		t.Fatalf("ReanchorStatus names the %q case at %d, want the restored case at "+
 			"the log's end, %d", view.Case, view.Cursor, stats.LastSeq)
 	}
+	// WHAT IT LAST TOOK NO SNAPSHOT OVER is what this reanchor ends, so the row that
+	// tells the peers of the new generation may not say it: it would tell each of
+	// them that this node has none to come.
+	e3.core.Load().log.snapshot.Store(&snapshotHeld{Skip: statelog.SkipAheadOfLog})
 	plan, err := e3.Reanchor(t.Context(), ReanchorRequest{
 		Stream: trackerStream, Confirm: statelog.ConfirmationOf(view.CreatedAt), By: reanchorOperator,
 	})
 	if err != nil {
 		t.Fatalf("Reanchor: %v", err)
+	}
+	if row := published.row.Load(); row == nil || row.SnapshotSkip == string(statelog.SkipAheadOfLog) {
+		t.Errorf("the row that published the new generation is %+v, want one with no reason from before it", row)
 	}
 	if plan.Generation != 1 || plan.Case != statelog.ReanchorRestored ||
 		plan.Cursor != stats.LastSeq {
@@ -1509,11 +1520,36 @@ func countRows(t *testing.T, e *Engine, query string, args ...any) int {
 // bootNode starts one engine over a bootstrap, closing it with the test.
 func bootNode(t *testing.T, b *config.Bootstrap, cfg *config.Company) (*Engine, *Backends) {
 	t.Helper()
+	return bootNodeWith(t, b, cfg, func(*Backends) {})
+}
+
+// firstOfGeneration is a register that keeps the first position row naming
+// generation of domain, which the next heartbeat replaces.
+type firstOfGeneration struct {
+	fleetRegister
+	domain     string
+	generation uint32
+	row        atomic.Pointer[coord.NodePositions]
+}
+
+func (f *firstOfGeneration) PutPositions(ctx context.Context, row coord.NodePositions) error {
+	if row.Domains[f.domain].Generation == f.generation {
+		f.row.CompareAndSwap(nil, &row)
+	}
+	return f.fleetRegister.PutPositions(ctx, row)
+}
+
+// bootNodeWith is [bootNode] over backends adjust has wrapped.
+func bootNodeWith(t *testing.T, b *config.Bootstrap, cfg *config.Company,
+	adjust func(*Backends)) (*Engine, *Backends) {
+
+	t.Helper()
 	back, err := OpenBackends(t.Context(), b, nil)
 	if err != nil {
 		t.Fatalf("OpenBackends: %v", err)
 	}
 	t.Cleanup(func() { back.Close(context.Background()) })
+	adjust(back)
 	e, err := New(t.Context(), Options{Bootstrap: b, Company: cfg, Backends: back})
 	if err != nil {
 		t.Fatalf("New: %v", err)

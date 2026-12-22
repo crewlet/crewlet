@@ -21,7 +21,13 @@ import (
 // the word it leaves.
 func probeOver(t *testing.T, events string) string {
 	t.Helper()
-	options, _ := json.Marshal(map[string]string{"file": filepath.Join(t.TempDir(), "over")})
+	return probeOverAt(t, filepath.Join(t.TempDir(), "over"), events)
+}
+
+// probeOverAt is [probeOver] with the word left at file.
+func probeOverAt(t *testing.T, file, events string) string {
+	t.Helper()
+	options, _ := json.Marshal(map[string]string{"file": file})
 	cmd := exec.CommandContext(t.Context(), nodeForNotes(t), "opencode_count_probe.mjs", "opencode_over.js", string(options), events) //nolint:gosec // the probe under test
 	cmd.Env = append(os.Environ(), "CREWLET_RUN_SESSION=ses_main")
 	out, err := cmd.Output()
@@ -83,6 +89,36 @@ func TestAnOpenCodeRunIsOverThoughAShellStillRuns(t *testing.T) {
 	// A SECOND INSTANCE HEARS THE SAME EVENTS LATE, up to the main's start.
 	if got := probeOver(t, "[["+started+","+shell+","+answered+"],["+started+"]]"); got != "msg_2\n" {
 		t.Errorf("a copy heard late: the word is %q, want it to stand", got)
+	}
+}
+
+// HOW EACH SHELL ENDED IS KEPT, ONE LINE EACH, for the run's script: its code, or
+// that its time ran out, or neither for one a signal ended. One heard by two of
+// the server's instances is kept once.
+//
+// Mutations, each red: keep one still running; keep a copy; keep no code.
+func TestAnOpenCodeRunKeepsHowEachShellEnded(t *testing.T) {
+	t.Parallel()
+	event := func(id int, kind, data string) string {
+		return fmt.Sprintf(`{"id":"evt_%d","type":%q,"data":{%s}}`, id, kind, data)
+	}
+	created := func(n int) string {
+		return event(n, "shell.created", fmt.Sprintf(`"info":{"id":"sh_%d","status":"running"}`, n))
+	}
+	failed := event(11, "shell.exited", `"id":"sh_1","exit":3,"status":"exited"`)
+	events := []string{created(1), created(2), created(3), created(4), failed,
+		event(12, "shell.exited", `"id":"sh_2","status":"timeout"`), event(13, "shell.exited", `"id":"sh_3","status":"exited"`)}
+	word := filepath.Join(t.TempDir(), "over")
+	probeOverAt(t, word, "[["+strings.Join(events, ",")+"],["+failed+"]]")
+	kept, err := os.ReadFile(word + ".shells")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"type":"crewlet.shell","shell":"sh_1","status":"exited","exit":3}` + "\n" +
+		`{"type":"crewlet.shell","shell":"sh_2","status":"timeout"}` + "\n" +
+		`{"type":"crewlet.shell","shell":"sh_3","status":"exited"}` + "\n"
+	if string(kept) != want {
+		t.Errorf("it keeps\n%s\nwant\n%s", kept, want)
 	}
 }
 
@@ -154,6 +190,31 @@ func TestAnOpenCodeScriptEndsAClientOnlyAShellHolds(t *testing.T) {
 		res = executor.OpenCode{}.Parse([]byte(run.stdout))
 		if run.code != 1 || res.Success || !strings.Contains(res.Error, "the key was refused") {
 			t.Errorf("exit %d, success %v, error %q; want the failed turn's", run.code, res.Success, res.Error)
+		}
+	})
+}
+
+// THE STREAM SAYS HOW EACH SHELL ENDED once the client is gone, whether it ended
+// by itself or the script ended it: whole lines alone, since the server may be
+// writing one as the script reads them.
+//
+// Mutations, each red: add them only where the script ended the client; add a
+// line half written.
+func TestAnOpenCodeScriptSaysHowEachShellEnded(t *testing.T) {
+	t.Parallel()
+	const ended = `{"type":"crewlet.shell","shell":"sh_1","status":"exited","exit":3}`
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		for name, env := range map[string][]string{"a client that ended": nil, "a client it ended": {"FAKE_OVER=msg_last"}} {
+			run := runScript(t, scriptOpts{shell: sh, env: append(env, "FAKE_SHELLS="+ended+"\n"+`{"type":"crewlet.sh`)})
+			var got []string
+			for _, line := range strings.Split(run.stdout, "\n") {
+				if strings.Contains(line, "crewlet.sh") {
+					got = append(got, line)
+				}
+			}
+			if run.code != 0 || !slices.Equal(got, []string{ended}) {
+				t.Errorf("%s: exit %d, the stream says %q, want the one whole line\n%s", name, run.code, got, run.stderr)
+			}
 		}
 	})
 }

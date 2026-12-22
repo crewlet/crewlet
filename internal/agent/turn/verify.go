@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -219,6 +220,76 @@ func (r Reply) Unanswered(calls []ledger.Call, s Surface) (Reply, bool) {
 		}
 	}
 	return Reply{}, false
+}
+
+// RoundAnswers is the answers one round of a turn delivered, of those it owes.
+type RoundAnswers struct {
+	Round   int
+	Answers []GivenAnswer
+}
+
+// GivenAnswer is an answer a round delivered, and when the model wrote the last
+// call that did ([ledger.Call.Written]), one instant for each clock such calls were
+// dated on, since two clocks' are not ordered; none where no record says.
+//
+// Own is whether a call the round is known to have made did: one its record lists,
+// not a late one ([ledger.Call.Late]), which the round before may have made. A call
+// the record left out is not known to be.
+type GivenAnswer struct {
+	Reply   Reply
+	Own     bool
+	Written []incarnation.Instant
+}
+
+// AnswersOf is which answers reply owes each of a turn's rounds delivered: its
+// closed ones, then round, whose work is w; a round that delivered none is left
+// out. A SPAN OF ROUNDS a park folded together ([ledger.Iteration.Through])
+// stands at its first, so its calls never answer a message read inside it.
+func AnswersOf(closed []ledger.Iteration, round int, w Work, s Surface, reply Reply) []RoundAnswers {
+	var out []RoundAnswers
+	add := func(round int, listed []ledger.Call, elided []ledger.Elided) {
+		if answers := answersIn(listed, ledger.Called(elided), w, s, reply); len(answers) > 0 {
+			out = append(out, RoundAnswers{Round: round, Answers: answers})
+		}
+	}
+	for _, it := range closed {
+		add(it.Iteration, it.Calls, it.Elided)
+	}
+	add(round, w.Calls, w.Elided)
+	return out
+}
+
+// answersIn is every answer reply owes that a round's calls, those its record lists
+// and those it left out, delivered where it is owed ([deliveredOn]), an item's only
+// where w found it answered typed. AN ANSWER OWED ANYWHERE is judged too, though
+// reply holds none beside an answer on a surface ([Reply.With]): a writer owed one
+// is answered by any delivery.
+func answersIn(listed, leftOut []ledger.Call, w Work, s Surface, reply Reply) []GivenAnswer {
+	calls := append(slices.Clip(listed), leftOut...)
+	var out []GivenAnswer
+	for _, one := range append(reply.Owed(), ToolReply("")) {
+		if !deliveredOn(calls, s, one) || UntypedPickup(w, one) ||
+			slices.ContainsFunc(out, func(a GivenAnswer) bool { return a.Reply.Equal(one) }) {
+			continue
+		}
+		given := GivenAnswer{Reply: one}
+		for i, c := range calls {
+			if !deliveredOn([]ledger.Call{c}, s, one) {
+				continue
+			}
+			given.Own = given.Own || i < len(listed) && !c.Late
+			if c.Written().IsZero() || c.WrittenClock == "" {
+				continue
+			}
+			if same := slices.IndexFunc(given.Written, c.Written().SameClock); same >= 0 {
+				given.Written[same] = given.Written[same].Latest(c.Written())
+			} else {
+				given.Written = append(given.Written, c.Written())
+			}
+		}
+		out = append(out, given)
+	}
+	return out
 }
 
 // itemMark separates a pickup's item from the rest of a stored obligation. An

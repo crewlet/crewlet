@@ -33,8 +33,8 @@ func TestAPickupsCollectedRoundCarriesItsTypedAnswer(t *testing.T) {
 				State: execstate.State{Version: execstate.Version, Round: 1, LaunchedAt: launched,
 					ActiveTools: []string{"slack_post"}},
 				Answer: "noted that it still waits",
-				Bridged: []runner.BridgedCall{{Call: ledger.Call{Name: "slack_post", Result: "posted"},
-					Seq: 1, StartedAt: launched.Add(time.Minute)}},
+				Bridged: []runner.BridgedCall{{Call: ledger.Call{Name: "slack_post", Result: "posted",
+					StartedAt: launched.Add(time.Minute)}, Seq: 1}},
 				Run: runner.RunRecord{Harness: "claude-code", SandboxID: "box-1"},
 			},
 		})

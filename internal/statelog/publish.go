@@ -1626,10 +1626,11 @@ func (p *Publisher) clearForZero(ctx context.Context, req Request, cursor Positi
 // decided from nothing in this node's rows, arbitrated on the gated node's own
 // subject, and applied at its own position in the new generation, and it is
 // the one gesture that releases a fleet stranded by a decommissioned peer. A
-// RECREATED stream is never excused, and that finding outranks the passed one.
+// RECREATED stream is never excused, whichever of the two the error leads with.
 func (p *Publisher) checkIdentity(req Request) error {
 	err := p.identity.StreamIdentity()
-	if err == nil || (req.NodeGate && errors.Is(err, ErrGenerationPassed)) {
+	excused := req.NodeGate && errors.Is(err, ErrGenerationPassed) && !errors.Is(err, ErrStreamRecreated)
+	if err == nil || excused {
 		return nil
 	}
 	return &Unavailable{

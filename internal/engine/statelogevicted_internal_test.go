@@ -103,6 +103,13 @@ func strandedByAVanishedPeer(t *testing.T, published bool, stranded string) {
 			t.Fatalf("before the eviction the refusal is %v, want it to say %q", refusal, says)
 		}
 	}
+	// AND SOMEBODY IS TOLD: with a row this node asks by it, and without one
+	// nothing else would, since no beat asks for a rejoin.
+	waitUntil(t, 60*time.Second, "log_stopped to say no node donates", func() bool {
+		s.publishPositions(t.Context())
+		halt, stands := running.runner.Halted(time.Now())
+		return stands && halt.Cause == statelog.StopNoDonor
+	})
 	confirm := statelog.ConfirmationOf(live)
 	if _, err := e.Reanchor(t.Context(), ReanchorRequest{
 		Stream: spec.Name, Confirm: confirm, By: reanchorOperator, Force: true,

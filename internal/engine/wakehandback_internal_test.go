@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -41,11 +42,31 @@ func (r *routerRig) readWakes(t *testing.T, items int) tookWakes {
 	r.runs.confirmed(ctx, mustRow(t, r.store, "run-1"), settled)
 	select {
 	case got := <-r.handed:
+		r.awaitReads(t, got)
 		return got
 	case <-ctx.Done():
 		t.Fatal("no queued line was taken down for the read")
 		return tookWakes{}
 	}
+}
+
+// awaitReads waits until the record of each of got's reads is published, which
+// follows the read off its path ([runSteers.joined]), where the runs publish to a [pub].
+func (r *routerRig) awaitReads(t *testing.T, got tookWakes) {
+	t.Helper()
+	out, watched := r.runs.pub.(*pub)
+	if !watched {
+		return
+	}
+	waitFor(t, "the reads' records", func() bool {
+		recorded := map[string]bool{}
+		for _, ev := range out.sent() {
+			if j, ok := events.DataAs[*types.AgentTurnJoined](ev); ok {
+				recorded[j.WakeID] = true
+			}
+		}
+		return !slices.ContainsFunc(got.wakes, func(w steer.Wake) bool { return !recorded[w.ID] })
+	})
 }
 
 // serveWakes has a hook take the items waiting on run-1's record and answers
@@ -832,8 +853,8 @@ func TestNoHandBackFollowsADropWhicheverKeyDroppedIt(t *testing.T) {
 // it, which another turn wrote. But for a conversation read past the message: a
 // claim moves that mark itself, and a message it absorbs asks nothing.
 //
-// Mutation: look at the keys of unjoined deliveries alone, and every case is
-// taken.
+// Mutation: look at the keys of unjoined deliveries alone, and every case but
+// one its own turn worked is taken: that one guards the rule.
 func TestAClaimAfterADropDoesNotLetTheMessageBeHandedBack(t *testing.T) {
 	t.Parallel()
 	for name, drop := range unjoinedDrops {
@@ -1014,8 +1035,9 @@ func TestAMessageWhoseOwnTurnRanIsNotHandedBack(t *testing.T) {
 // owing, true of one that owed nobody, and says nothing of this message.
 //
 // Mutation: record the message worked as run-2 reads it, or answer true from
-// answeredBy, and every case but the first goes red; ask Delivered alone, and
-// those delivered are. Drop takenOver from ended, and the first is.
+// answeredBy, and every case but the answered one goes red; ask Delivered, which
+// an answer from before the read makes true, and its surface's is. Drop takenOver
+// from ended, and the answered one is.
 func TestAMessageTakenOverIsWorkedOnlyOnceAnswered(t *testing.T) {
 	t.Parallel()
 	e, _ := loggingEngine(t)
@@ -1028,11 +1050,13 @@ func TestAMessageTakenOverIsWorkedOnlyOnceAnswered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const answered = "answered"
 	for name, tc := range map[string]struct {
 		end  string
 		runs int
 	}{
-		"answered":                  {`{"outcome":"completed","delivered":true}`, 0},
+		answered:                    {`{"outcome":"completed"}`, 0},
+		"its surface answered":      {`{"outcome":"completed","delivered":true}`, 1},
 		"answered, then broke":      {`{"outcome":"failed","delivered":true}`, 1},
 		"lost, its own answered":    {`{"outcome":"lost","delivered":true}`, 1},
 		"stopped, its own answered": {`{"outcome":"stopped","delivered":true}`, 1},
@@ -1061,6 +1085,9 @@ func TestAMessageTakenOverIsWorkedOnlyOnceAnswered(t *testing.T) {
 			row := mustRow(t, r.store, "run-2")
 			row.Ending = &sandbox.RecordedEnding{ID: "e-2", At: time.Now().UTC()}
 			row.OwedEnd = []byte(tc.end)
+			if name == answered {
+				answerWakes(&row)
+			}
 			if err := r.runs.ended(ctx, row); err != nil {
 				t.Fatalf("ended: %v", err)
 			}
@@ -1122,6 +1149,15 @@ func TestARunsEndReportsNothingOfAWakeItHandedBack(t *testing.T) {
 	d := &Dispatcher{Completions: r.ledger, Ledgered: inbox.Ledgered}
 	if surviving, _ := d.dropWorked(ctx, "swe", []*events.Event{followUp}); len(surviving) != 1 {
 		t.Error("after the run's end the handed-back delivery does not run")
+	}
+}
+
+// answerWakes marks every wake of row answered, as its turn's end does.
+func answerWakes(row *sandbox.PendingRun) {
+	for _, n := range wakeItems(row.Steer.Notes) {
+		for i := range n.Wake.Wakes {
+			n.Wake.Wakes[i].Answered = true
+		}
 	}
 }
 

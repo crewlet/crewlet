@@ -9,7 +9,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/activityline"
 	"github.com/crewlet/crewlet/internal/clientsource"
-	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
 )
 
@@ -18,7 +17,7 @@ import (
 func TestEveryLineReadsBackAsWritten(t *testing.T) {
 	t.Parallel()
 	script := "python3 - <<'EOF'\nimport json\n  print(json.dumps({}))\n\nEOF"
-	lines := activityline.Call(3, "Bash", script)
+	lines := activityline.Call(3, "Bash", activityline.Redact(script))
 	if len(lines) != 6 {
 		t.Fatalf("lines = %q; want the header and the script's five lines", lines)
 	}
@@ -82,13 +81,30 @@ func TestAnInputIsWrittenOnlyWhereThePreviewCutsIt(t *testing.T) {
 		t.Errorf("a short subject = %q, want its header alone", got)
 	}
 	long := "gh pr view 131 --json " + strings.Repeat("state,mergedAt,", 20)
-	got := activityline.Call(2, "Bash", long)
+	got := activityline.Call(2, "Bash", activityline.Redact(long))
 	head := activityline.Parse(got[0])
 	if len(got) != 2 || !strings.HasSuffix(head.Text, "…") || len(got[0]) > len("[tool 2] Bash: ")+activityline.DetailLimit {
 		t.Fatalf("a long line = %q; want a cut preview and the line whole beneath it", got)
 	}
 	if in := activityline.Parse(got[1]); in.Text != long {
 		t.Errorf("the input = %q, want %q", in.Text, long)
+	}
+}
+
+// AN INPUT TOLD AFTER ITS CALL IS WHOLE, whatever its length: the header of a
+// call whose harness says what it was given only with its result held none of it.
+//
+// Mutation: leave out a subject a preview would hold.
+func TestAnInputByItselfIsTheWholeSubject(t *testing.T) {
+	t.Parallel()
+	for subject, want := range map[activityline.Redacted][]string{
+		"go vet ./...\ngo test ./...": {"[input 3] go vet ./...", "[input 3] go test ./..."},
+		"go vet ./...":                {"[input 3] go vet ./..."},
+		"":                            nil,
+	} {
+		if got := activityline.Input(3, subject); !slices.Equal(got, want) {
+			t.Errorf("%q told after its call = %q, want %q", subject, got, want)
+		}
 	}
 }
 
@@ -100,7 +116,7 @@ func TestAnInputPastItsBoundKeepsWholeLines(t *testing.T) {
 	for i := range 2000 {
 		script = append(script, fmt.Sprintf("print(%d)", i))
 	}
-	got := activityline.Call(1, "Bash", strings.Join(script, "\n"))
+	got := activityline.Call(1, "Bash", activityline.Redact(strings.Join(script, "\n")))
 	if head := activityline.Parse(got[0]); head.More != 1999 {
 		t.Errorf("the header counts %d more lines, want 1999", head.More)
 	}
@@ -128,24 +144,13 @@ func TestNoCredentialReachesAPreviewOrAnInput(t *testing.T) {
 			"inside a heredoc":  "python3 - <<'EOF'\nimport os\nkey = '''" + shape.Sample + "'''\nEOF",
 			"as an argument":    `{"token":"` + shape.Sample + `","item":"ENG-12"}`,
 		} {
-			got := strings.Join(activityline.Call(1, "Bash", subject), "\n")
-			got += "\n" + activityline.Failed(1, "refused: "+shape.Sample, activityline.Took{})
-			if strings.Contains(got, shape.Sample) || containsPiece(got, shape.Sample, redact.Secrets(shape.Sample)) {
+			got := strings.Join(activityline.Call(1, "Bash", activityline.Redact(subject)), "\n")
+			got += "\n" + activityline.Failed(1, activityline.Redact("refused: "+shape.Sample), activityline.Took{})
+			if shape.In(got) {
 				t.Errorf("%s, %s: the lines carry the credential:\n%s", shape.Name, name, got)
 			}
 		}
 	}
-}
-
-// containsPiece reports whether text holds 24 bytes of the sample that its own
-// redaction takes out: a key's name the pass keeps is no piece of it.
-func containsPiece(text, sample, kept string) bool {
-	for i := 0; i+24 <= len(sample); i++ {
-		if piece := sample[i : i+24]; !strings.Contains(kept, piece) && strings.Contains(text, piece) {
-			return true
-		}
-	}
-	return false
 }
 
 // THE DASHBOARD KNOWS EVERY TAG, in this build's order: a tag it lacks reads

@@ -130,10 +130,13 @@ func statelogInstruments() []Instrument {
 		},
 		{
 			Name: StatelogReadRefusals, Kind: KindCounter, Unit: UnitCount,
-			Attributes: []string{"domain", "level", "code"},
+			Attributes: []string{"domain", "level", "code", "alarm"},
 			Shows: "Every refusal code, counted. The codes, each with its own " +
 				"remedy, had no counter between them, so an operator had no " +
-				"rejection rate for any of them.",
+				"rejection rate for any of them. `alarm` is the alarm that judges " +
+				"what the read was refused over (`log_stopped`), raised or " +
+				"holding off, or `none`; " +
+				"`read_refusals` counts the `none` ones.",
 		},
 		{
 			Name: StatelogReadServed, Kind: KindCounter, Unit: UnitCount,
@@ -296,10 +299,12 @@ func statelogInstruments() []Instrument {
 		{
 			Name: StatelogApplyLagSeconds, Kind: KindGauge, Unit: UnitSeconds,
 			Attributes: []string{"domain"},
-			Shows: "How OLD the oldest unapplied record is. Seconds are what " +
-				"a stall grace, a pending outcome and a copy taken out of " +
-				"service all turn on; sequences are not, and a lag of 4 000 " +
-				"says nothing about whether anything is wrong.",
+			Shows: "How far behind this log the node is, as its requests judge it " +
+				"at the last heartbeat: the unapplied records over the rate they " +
+				"are applied at, or how long the applier has not moved while " +
+				"records wait, whichever is larger. `apply_lag` judges by the same " +
+				"rule over the backlog it reads itself. A lag of 4 000 records says " +
+				"nothing about whether anything is wrong; a minute does.",
 		},
 		{
 			Name: StatelogAppliedThrough, Kind: KindGauge, Unit: UnitCount,

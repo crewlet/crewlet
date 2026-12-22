@@ -254,7 +254,7 @@ A node's [alarms](../reference/alarms.md) wake the seats that may read the deplo
 - **The delivery is the record.** Nothing commits beside it ([ADR-0095](../../adr/0095-a-nodes-alarm-transition-is-the-record-its-wake-derives-from.md)). A transition the node did not live to publish is not recovered, since the outbox is the node's memory: what is firing now is every node's own heartbeat's to say, which `fleet_health` reads and every alarm wake sends its seat to first, and a restarted node's first evaluation says again what is still firing.
 - **One alarm is one conversation, and every transition is a wake.** A per-log alarm is a transition per log and a per-entry alarm a transition per model entry or MCP server, each wake naming the log or entry it is about. Every data node evaluates its own table, and a node without `data` the alarms it measures of itself, waking from that node as a data node does; so one fleet-wide condition, such as a stale backup, fires on each data node within one alarm interval (ten seconds; evaluations are not synchronised). Every copy is keyed by the alarm alone (`alarm:<kind>`), so the [coalescer](#inbox-batching--coalescing) merges whichever are pending together when a seat's turn starts, and one look at `fleet_health` with `firing: true` answers them all. That is ALL that merges them. With `notification_coalesce_window_seconds` at its default `0`, the first copy starts a turn at once and the copies that arrive during it run together as one more, so one fleet-wide condition costs each granted seat two turns however many data nodes raise it; a window of at least the alarm interval gathers them into one, at that much more latency on every wake the seat gets. Nothing holds a transition back: the alarm table has no hysteresis, so an alarm that fires and clears more slowly than a turn runs costs every granted seat one turn per fire and one per clear, for as long as it flaps. Nobody is waiting on an answer, so a woken seat may look and end its turn having done nothing.
 - **Nobody sent it.** The wake names no sender and no actor, its writer the engine (which a running run is [told](agent-runtime.md#a-message-about-a-running-runs-work)), so the turn it starts is the seat's own work, as the engine's own notice on a work item is: no [requester ceiling](gitlet.md#reads-made-for-somebody-else) bounds what the seat reads in it, and `code_status` beside `fleet_health` answers on the seat's own grant.
-- **The outbox is bounded.** It holds 2048 transitions while the broker refuses them, retrying from two seconds and doubling to the alarm interval, and past that drops the oldest, counted on `crewlet.alarm.transitions.dropped`; `crewlet.alarm.transitions{change}` counts the ones the broker took.
+- **The outbox is bounded.** It holds 4096 transitions while the broker refuses them, retrying from two seconds and doubling to the alarm interval, and past that drops the oldest, counted on `crewlet.alarm.transitions.dropped`; `crewlet.alarm.transitions{change}` counts the ones the broker took.
 
 ### Access review wakes
 
@@ -823,8 +823,8 @@ agent_turn_joined          # what became of a wake the engine handed this
                            # it, `unread` where nothing handed it over before
                            # its job ended; each but `unread` at its step
                            # (`boundary`, `iteration`) and job (`launch_id`).
-                           # One record a wake (two for one handed back,
-                           # below), under an id from the turn and
+                           # One record a wake (two for one handed back or
+                           # stopped, below), under an id from the turn and
                            # the wake: published by the node whose read
                            # confirmed it, or by the node that ended its job
                            # (a relaunch, or the turn's ending). Carries
@@ -832,9 +832,11 @@ agent_turn_joined          # what became of a wake the engine handed this
                            # written_by_kind, written_on, owes_answer and
                            # sent_at, never the message's words, which its
                            # conversation keeps. A wake the run handed back
-                           # with `hand_back_message` gets one more, `handed_back`,
-                           # under an id of its own: its delivery runs as its
-                           # writer's own turn
+                           # with `hand_back_message`, or read and ended without
+                           # answering, gets one more, `handed_back`, under an
+                           # id of its own: its delivery runs as its writer's
+                           # own turn. Where its own writer stopped the run the
+                           # second is `stopped`, and no turn follows
 agent_phase_started
 agent_phase_completed      # one phase's durable record: prompts, response,
                            # tool calls, and `rounds[]` — each provider call's
@@ -866,7 +868,11 @@ agent_phase_completed      # one phase's durable record: prompts, response,
                            # because both ride the run's record sealed.
                            # `spend_days` splits its tokens and calls by
                            # the company day each charge counted in, which
-                           # the usage domain counts them by
+                           # the usage domain counts them by. A review's
+                           # `step_marks` are the steps it marked, each with
+                           # its `cause` (agent, setup or crewlet), `why`, and
+                           # the `problem` it is: one value for every step
+                           # that went wrong alike, in any run
 executor_collected         # one LAUNCH of an executor's run, as its
                            # collection read it off the box — published once
                            # per launch, a person's stop and a lost host's
@@ -1216,6 +1222,7 @@ A phase's record (`agent_phase_completed`) and a turn's (`agent_turn_completed`)
 - **Prompts** (`system_prompt`, `user_prompt`): a quarter MiB each. Past it every part of the prompt keeps its opening, the longest cut first, and the outline (`system_sections`, `user_sections`) is rewritten to the kept text, so it still tiles it. The prompt the model was sent is not changed: this is the record's copy.
 - **Prose** (`round_narration`): a quarter MiB for every round's together; past it each round keeps an opening. A collected run's round carries a copy of its report, which past that share says the record's `response` holds the whole.
 - **Response**: 1.5 MiB, what a run's report may weigh at its worst escape, so a collected run's report is never cut; a host phase's model text past it keeps its opening.
+- **A review's marks** (`step_marks`) are at most one for each of the 20 steps it was shown, with a reason of at most 600 bytes each.
 - **Notes** keep 32 KiB, and the list of **tool names** (`tools_available`) 64 KiB, its names in order while they fit and the rest counted in `tools_available_elided`.
 
 Every word a record keeps is **redacted before any share cuts it**: a phase's prompts, answer, prose, notes and failure, each call's arguments and answer, and a turn's answer, summary, review notes and failure. So a cut never keeps part of a credential, and the size a cut states is the redaction's. A call's arguments are redacted value by value and stay one JSON object. A call's answer that an executor run's own log kept only the opening of is kept as the redaction of that opening's complete lines. The model read every answer as it came: only the record is redacted.

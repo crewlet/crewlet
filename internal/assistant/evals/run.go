@@ -41,6 +41,9 @@ type Options struct {
 	ModelKey string
 	// Trials is how many times each case runs; below one is one.
 	Trials int
+	// Docs is the engine's documentation every case is offered, its index shared
+	// by them all; nil offers no docs tool.
+	Docs *catalog.EngineDocs
 }
 
 // scripted reports whether the cases play their own scripts.
@@ -202,7 +205,7 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 	if err != nil {
 		return Trial{}, err
 	}
-	tools, err := c.catalogue()
+	tools, err := c.catalogue(o.Docs)
 	if err != nil {
 		return Trial{}, err
 	}
@@ -447,18 +450,18 @@ func (c Case) held(ctx context.Context, rig *Rig) ([]wire.HeldFile, error) {
 	return out, nil
 }
 
-// catalogue is what the case's person is offered: the curated tools and the
-// generic API tools over the routes the case answers, the API a case's world
+// catalogue is what the case's person is offered: the curated tools, docs' and
+// the generic API tools over the routes the case answers, the API a case's world
 // holds. Each route decides inside its handler here, as the case's answer
 // does, so every one is listed and read.
-func (c Case) catalogue() (*catalog.API, error) {
+func (c Case) catalogue(docs *catalog.EngineDocs) (*catalog.API, error) {
 	var routes []catalog.Route
 	for _, a := range c.Answers {
 		if !slices.ContainsFunc(routes, func(r catalog.Route) bool { return r.Pattern == a.Route }) {
 			routes = append(routes, catalog.Route{Pattern: a.Route, Action: authz.Action(a.Action)})
 		}
 	}
-	tools := &catalog.API{}
+	tools := &catalog.API{Docs: docs}
 	if err := tools.Bind(routes); err != nil {
 		return nil, fmt.Errorf("answers: %w", err)
 	}

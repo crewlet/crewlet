@@ -37,7 +37,7 @@ func museHeldOf(t *testing.T, record []byte, digest string) map[string]bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return held
+	return tokensOf(held)
 }
 
 // museTokensIn is every take token record names.

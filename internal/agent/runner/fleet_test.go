@@ -14,8 +14,8 @@ import (
 )
 
 func (c *capture) moves() []*types.LLMFleetMoved {
-	c.mu <- struct{}{}
-	defer func() { <-c.mu }()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	var out []*types.LLMFleetMoved
 	for _, ev := range c.events {
 		if got, ok := events.DataAs[*types.LLMFleetMoved](ev); ok {
@@ -26,8 +26,8 @@ func (c *capture) moves() []*types.LLMFleetMoved {
 }
 
 func (c *capture) completed(ph types.Phase) *types.AgentPhaseCompleted {
-	c.mu <- struct{}{}
-	defer func() { <-c.mu }()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	for _, ev := range c.events {
 		if got, ok := events.DataAs[*types.AgentPhaseCompleted](ev); ok && got.Phase == ph {
 			return got
