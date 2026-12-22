@@ -275,21 +275,23 @@ func TestAMemoryItsHarnessEmptiedIsNotKept(t *testing.T) {
 
 // A THREAD CODEX DROPPED BESIDE OTHERS IT KEPT IS NAMED: one of the memory's own,
 // young enough as the run began and that it did not refuse, though the rest is
-// kept. A summary written anew under another name is its thread's still.
+// kept. A summary written anew under another name is its thread's still. Those
+// the database holds no more are counted beside it.
 //
 // Mutations, each red: name none; name one Codex refused, or one past its age;
-// or tell a thread's summary by its path alone.
+// tell a thread's summary by its path alone; or leave the deleted uncounted.
 func TestAThreadCodexDroppedBesideOthersIsNamed(t *testing.T) {
 	t.Parallel()
 	const thread, day = 1796112000, 24 * 60 * 60
 	handed := memoryHanded{Consolidated: thread, Threads: []handedThread{
 		{ID: rememberedA, Used: thread, Text: codexSummariesDir + "/a.md"},
 		{ID: rememberedB, Used: thread, Text: codexSummariesDir + "/b.md"},
-		{ID: rememberedC, Used: thread - 40*day, Text: codexSummariesDir + "/c.md"}, {ID: rememberedD, Used: thread}}}
+		{ID: rememberedC, Used: thread - 40*day, Text: codexSummariesDir + "/c.md"}, {ID: rememberedD, Used: thread},
+		{ID: codexThread, Used: thread}}}
 	anew := "thread_id: " + rememberedB + "\n\nwords\n"
 	of := func(job string, chosen ...string) string {
-		rows := make([]string, len(handed.Threads))
-		for i, h := range handed.Threads {
+		rows := make([]string, len(handed.Threads)-1) // the last one deleted
+		for i, h := range handed.Threads[:len(rows)] {
 			rows[i] = fmt.Sprintf("('%s', %d, 'words', '', 1, %d)", h.ID, thread, strings.Count(strings.Join(chosen, " "), h.ID))
 		}
 		return madeStore(t, codexOutputsTable, codexJobsTable, job, `INSERT INTO stage1_outputs (thread_id,
@@ -320,6 +322,9 @@ func TestAThreadCodexDroppedBesideOthersIsNamed(t *testing.T) {
 				texts: c.texts}, (&storeRoom{}).memoryRoom(t.TempDir()))
 			if err != nil || (said != "") != (len(c.named) > 0) {
 				t.Fatalf("the take is told %q (%v), want %v named", said, err, c.named)
+			}
+			if strings.Contains(said, "no longer holds 1 of the 5 the launch handed it") != (said != "") {
+				t.Errorf("the take is told %q, want the one deleted counted", said)
 			}
 			for _, h := range handed.Threads {
 				if strings.Contains(said, h.ID) != slices.Contains(c.named, h.ID) {

@@ -370,8 +370,9 @@ func readCodexHeld(ctx context.Context, database sandbox.HarnessMemoryFile, room
 // what the database marks; ONE THAT WAS CUT OR FAILED HAD REMOVED THE SUMMARIES
 // ALREADY, before it changed a word of the memory, and is told by those. Where
 // none it was handed is left, nothing is kept; where some are, the others are
-// named. A memory whose every thread is past its age is emptied by right: held,
-// it would stand still for good. So is one of threads Codex refused each.
+// named, and those the database holds no more are counted beside either. A
+// memory whose every thread is past its age is emptied by right: held, it would
+// stand still for good. So is one of threads Codex refused each.
 func codexThreadsChosen(ctx context.Context, box sandbox.Sandbox, paths Paths, handed memoryHanded, left memoryLeft,
 	room sandbox.MemoryRoom) (string, error) {
 	ids, err := codexThreadIDs(handed.Threads)
@@ -404,9 +405,12 @@ func codexThreadsChosen(ctx context.Context, box sandbox.Sandbox, paths Paths, h
 		}
 	}
 	oldest := max(held.consolidated, held.last) - days*24*60*60
-	kept, dropped := 0, []string(nil)
+	kept, gone, dropped := 0, 0, []string(nil)
 	for _, t := range handed.Threads {
 		chosen, holds := held.chosen[t.ID]
+		if !holds {
+			gone++
+		}
 		if !ended {
 			_, stands := left.texts[t.Text]
 			chosen, holds = stands || summarised[t.ID], holds && t.Text != ""
@@ -418,18 +422,22 @@ func codexThreadsChosen(ctx context.Context, box sandbox.Sandbox, paths Paths, h
 			dropped = append(dropped, t.ID)
 		}
 	}
+	also := ""
+	if gone > 0 {
+		also = fmt.Sprintf("; codex's database no longer holds %d of the %d the launch handed it", gone, len(handed.Threads))
+	}
 	switch {
 	case len(dropped) == 0 || total >= most:
 		return "", nil
 	case kept > 0:
 		return fmt.Sprintf("codex kept %d of the %d threads the memory is of and dropped what it learned in %d it "+
-			"could have kept: %s", kept, len(handed.Threads), len(dropped), namedThreads(dropped, len(dropped))), nil
+			"could have kept: %s%s", kept, len(handed.Threads), len(dropped), namedThreads(dropped, len(dropped)), also), nil
 	case ended:
 		return "", fmt.Errorf("codex consolidated the memory and chose none of the %d threads it is of, so it dropped "+
-			"what nobody removed", len(dropped))
+			"what nobody removed%s", len(dropped), also)
 	}
 	return "", fmt.Errorf("the run left no summary of the %d threads the memory is of, which codex's database still "+
-		"holds, so codex dropped what nobody removed", len(dropped))
+		"holds, so codex dropped what nobody removed%s", len(dropped), also)
 }
 
 // readCodexAnswered reads a report the run's script left at p, an empty one
