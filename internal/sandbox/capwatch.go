@@ -388,7 +388,7 @@ const passesPastTurnCap = "past the turn's cap"
 
 // cutAtTurnCap ends run's job's passes at its turn cap, cut
 // ([PendingStore.EndPasses]): THE ROW'S VERDICT, which their poll announces
-// ([Waiter.pollPasses]) and their collection reads, ending the job. A verdict
+// ([Waiter.pollPasses]), asking the job to end, and their collection reads. A verdict
 // that does not land is asked for again by the next tick.
 func (w *Waiter) cutAtTurnCap(ctx, taskCtx context.Context, run PendingRun, count RequestCount) bool {
 	row, cancel := w.rowContext(taskCtx)

@@ -1752,10 +1752,11 @@ Some harnesses run passes of their own once a turn's answer is ready, such as sa
 
 | What happens | Their passes |
 |---|---|
-| A [pause with `stop_running`](agent-runtime.md#pausing-a-seat) | stopped, then read |
+| A [pause with `stop_running`](agent-runtime.md#pausing-a-seat) | stopped, their harness asked to end at once, then read |
 | A pause without it | run on to their bound |
-| The seat retired, the turn's cap or its deadline | cut |
+| The seat retired, the turn's cap or its deadline | cut, their harness asked to end at once |
 | A message waiting on the run | cut after 30 seconds |
+| The job lost at its answer's read | lost with it |
 | The seat moving to another node | go on; the next holder counts the run finishing |
 | A restart of the box's node | go on in a box that outlives it; lost with a `direct` box |
 

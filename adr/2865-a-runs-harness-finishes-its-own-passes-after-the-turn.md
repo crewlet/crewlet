@@ -24,6 +24,19 @@
   - `internal/engine.TestOnlyUnreadMailHastensAFinishingRunsPasses`
   - `internal/sandbox.TestAPassesCollectionWhoseRecordFailsHandsItsChargeBack`
   - `internal/sandbox.TestACollectionWhoseClaimWasTakenOverIsBusyAndHandsItsChargeBack`
+  - `internal/sandbox.TestARunInItsPassesParksOnWhatItAsked`
+  - `internal/sandbox.TestPassesCutAfterAGoodAnswerLeaveASuccessfulLaunch`
+  - `internal/sandbox.TestTheAnswersVerdictIsTheLaunchsWhateverItsBoxHoldsAtOver`
+  - `internal/sandbox.TestPassesCutBeforeTheAnswerWasReadLeaveItAGoodOne`
+  - `internal/sandbox/executor.TestAQwenRunInItsPassesIsJudgedByItsTurn`
+  - `internal/sandbox.TestAWholeClaimHandedBackIsAnnouncedAgain`
+  - `internal/sandbox.TestPassesNobodyCanReadAreGivenUp`
+  - `internal/sandbox.TestPassesEndedBeforeTheirHostWentAreAnnouncedByTheWatch`
+  - `internal/sandbox.TestARetiredSeatsRunHasItsPassesCut`
+  - `internal/sandbox.TestARetirementCutsThePassesOfAFinishingRun`
+  - `internal/sandbox.TestAJobLostAtItsAnswersReadTakesItsPassesWithIt`
+  - `internal/sandbox.TestAMessageShortensThePassesARelaunchWaitsOn`
+  - `internal/sandbox.TestAJobWhosePassesWereEndedIsAskedToEndOnce`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -91,9 +104,9 @@ takes its passes with it in the write that records the loss.
 
 **The cap holds the passes.** Their requests are the job's, so the turn cap's
 watch counts a job in its passes as it counts a working one, and cuts them past
-the cap; a marker the agent wrote takes the job out of nothing. A cut written
-on a row whose turn has resumed stops the job at its next collection, whose box
-read ends it. A colleague's
+the cap; a marker the agent wrote takes the job out of nothing. A cut or a stop
+written while the job runs has the launching node's next poll ask it to end, for
+its collection may wait on a turn that works for an hour. A colleague's
 `wait_for_run` is answered from the end the turn owes as it ends, never held for
 the passes.
 
@@ -102,7 +115,8 @@ turn needs the box, so its message waits; the first one the run never read
 leaves the passes 30 seconds, by moving their bound on the row, which the box's
 node reads as it reads the harness's own. A later message, or the seat's next
 holder, moves nothing. Mail that waited while the run worked is judged again as
-the run comes to finishing, so a message the run read cuts nothing.
+the run comes to finishing, so a message the run read cuts nothing. The passes a
+relaunch waits on are shortened the same way, from when its frame starts to wait.
 
 **How a pause and its kin end them.** A pause that stops running work stops
 them; a pause that does not lets them run to their bound. Retiring the seat,

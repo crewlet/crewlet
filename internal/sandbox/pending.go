@@ -2453,8 +2453,9 @@ type PendingStore interface {
 	MoveToFinishing(ctx context.Context, turnID, ending string) (bool, error)
 
 	// HastenPasses brings the bound of job launch's passes forward to within
-	// from now on the store's clock, for a message waiting on the FINISHING run
-	// ([RunPasses.ForMail]). ONCE PER JOB, so the first message times it and no
+	// from now on the store's clock, for a message waiting on them
+	// ([RunPasses.ForMail]): a FINISHING run's, or a RESUMED one's, whose caller
+	// says that its frame waits on them ([Coordinator.FinishingOn]). ONCE PER JOB, so the first message times it and no
 	// later one, and no next holder of the seat, puts it off. FALSE IS NOT AN
 	// ERROR: brought forward already, due sooner, ended, or another job's.
 	HastenPasses(ctx context.Context, turnID, launch string, within time.Duration) (bool, error)

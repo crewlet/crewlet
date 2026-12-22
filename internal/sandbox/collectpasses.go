@@ -327,8 +327,11 @@ func (c *Coordinator) OnPassesOver(ctx context.Context, over types.ExecutorPasse
 // since, whose own step they are. It occupies the seat's control loop as a
 // resumed turn's run does; a read that fails is the next tick's to retry, and
 // only the turn's deadline fails the relaunch, with [ErrPassesRunning], as any
-// launch fails.
+// launch fails. MAIL SET ASIDE ON THE RUN IS HANDED BACK as the wait begins, as
+// it is when a run moves to [StatusFinishing]: what the run did not read waits
+// on the passes now, and hastens them ([Coordinator.FinishingOn]).
 func (c *Coordinator) awaitPasses(ctx context.Context, m *Manager, turnID string) error {
+	defer c.passesAwaitEnds(turnID)
 	for {
 		run, found, err := c.pending.Get(ctx, turnID)
 		switch {
@@ -340,6 +343,7 @@ func (c *Coordinator) awaitPasses(ctx context.Context, m *Manager, turnID string
 			return fmt.Errorf("sandbox: relaunching run %s: its harness's passes after the turn did "+
 				"not end by the turn's deadline: %w", turnID, ErrPassesRunning)
 		case run.Ending == nil:
+			c.passesAwaitBegins(ctx, run)
 			c.framePasses(ctx, m, run)
 		}
 		tick := time.NewTimer(c.captureTick)
@@ -350,6 +354,31 @@ func (c *Coordinator) awaitPasses(ctx context.Context, m *Manager, turnID string
 		case <-tick.C:
 		}
 	}
+}
+
+// passesAwaitBegins records that run's relaunch waits here on its job's passes,
+// and hands back what is set aside on the run, once per wait.
+func (c *Coordinator) passesAwaitBegins(ctx context.Context, run PendingRun) {
+	c.mu.Lock()
+	if c.passesAwaited[run.TurnID] == run.LaunchID {
+		c.mu.Unlock()
+		return
+	}
+	if c.passesAwaited == nil {
+		c.passesAwaited = map[string]string{}
+	}
+	c.passesAwaited[run.TurnID] = run.LaunchID
+	if held, ok := c.heldRuns[run.TurnID]; ok {
+		c.resumedLocked(run.TurnID, held)
+	}
+	c.mu.Unlock()
+	c.readmitFreed(ctx, run.AgentHandle)
+}
+
+func (c *Coordinator) passesAwaitEnds(turnID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.passesAwaited, turnID)
 }
 
 // framePasses is one look of a relaunch's frame at run's passes: collected once

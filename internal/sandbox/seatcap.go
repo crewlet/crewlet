@@ -177,14 +177,18 @@ func (c *Coordinator) ConversationBusy(ctx context.Context, handle, conversation
 }
 
 // FinishingOn is the run of runs, handle's as listed, whose harness's passes
-// after its turn keep conversation busy: its own, or one a wake its steps read
-// came from.
+// after its turn are what keeps conversation busy, its own or one a wake its
+// steps read came from: one whose turn is over ([StatusFinishing]), or whose
+// relaunch waits on them here ([Coordinator.awaitPasses]).
 func (c *Coordinator) FinishingOn(handle, conversation string, runs []PendingRun) (PendingRun, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, run := range runs {
-		if run.Status == StatusFinishing && run.AgentHandle == handle && (run.ConversationKey == conversation ||
-			slices.Contains(c.waitingRuns[run.TurnID].conversations, conversation)) {
+		awaited := run.Status == StatusResumed && run.passesRunning() && c.passesAwaited[run.TurnID] == run.LaunchID
+		if (run.Status == StatusFinishing || awaited) && run.AgentHandle == handle &&
+			(run.ConversationKey == conversation ||
+				slices.Contains(c.waitingRuns[run.TurnID].conversations, conversation) ||
+				slices.Contains(c.heldRuns[run.TurnID].conversations, conversation)) {
 			return run, true
 		}
 	}
@@ -385,7 +389,7 @@ func (c *Coordinator) heldMovedLocked(turn string, writes *runWrites) {
 // nothing aside hands back nothing, so nothing tracks what was set aside.
 
 // freedKey is one key a run leaving [Holding] freed, and the run, for the line;
-// resumed is one a run back from a wait, or come to [StatusFinishing], hands
+// resumed is one a run back from a wait, or come to wait on its passes, hands
 // back while it still holds it, so what waited aside behind it is screened
 // against it as it stands now.
 type freedKey struct {
@@ -443,7 +447,8 @@ func (c *Coordinator) freeLocked(turn string, run heldRun) {
 }
 
 // resumedLocked records the keys run, back in [Holding] from a wait on another
-// run or come to [StatusFinishing], hands back though it holds them ([freedKey.resumed]). Under mu.
+// run, come to [StatusFinishing] or waiting on its passes to relaunch, hands back
+// though it holds them ([freedKey.resumed]). Under mu.
 func (c *Coordinator) resumedLocked(turn string, run heldRun) {
 	for _, key := range append(slices.Clone(run.conversations), RunKey(turn)) {
 		c.freed[run.handle] = append(c.freed[run.handle], freedKey{key: key, turn: turn, resumed: true})

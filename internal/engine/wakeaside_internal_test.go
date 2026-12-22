@@ -611,6 +611,42 @@ func TestASecondTurnNeverStartsInAFinishingRunsConversation(t *testing.T) {
 	}
 }
 
+// A MESSAGE HASTENS THE PASSES A RELAUNCH WAITS ON, AND IS TOLD THE RUN IS STILL
+// AT WORK (ADR-2865): its turn goes on once they end, so its writer is not told it
+// is over.
+//
+// Mutation: hasten a finishing run's passes alone, or tell every message that
+// waits on passes that the turn is over, and it goes red.
+func TestAMessageHastensThePassesARelaunchWaitsOn(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r, _ := besideRig(t)
+	subscribeBeside(t, r)
+	if _, won, err := r.store.MarkFinishing(ctx, "run-1", r.job, []sandbox.HarnessPass{sandbox.PassMemory},
+		passesOwnBound); err != nil || !won {
+		t.Fatalf("MarkFinishing = %v, %v", won, err)
+	}
+	if _, won, err := r.store.ClaimForResume(ctx, "run-1", sandbox.CompletionTail(r.job), sandbox.Fence{}); err != nil ||
+		!won {
+		t.Fatalf("ClaimForResume = %v, %v", won, err)
+	}
+	ev := r.post(t, "lead", "chat:C1", "use staging, not production", 7)
+	r.e.waitsTold.forget("swe", []string{ev.ID.String()})
+	if err := r.e.setAside(ctx, "swe", besideAnswer{Key: "chat:C1", Run: "run-1", Rule: ruleConversation,
+		Finishing: r.job}, []*events.Event{ev}); err != nil {
+		t.Fatalf("setAside: %v", err)
+	}
+	if p := mustRow(t, r.store, "run-1").JobPasses(); !p.ForMail || p.Until.Since(p.Since) >= passesOwnBound {
+		t.Errorf("the passes read %+v, want their end brought forward for the message", p)
+	}
+	r.e.waitsTold.mu.Lock()
+	why := r.e.waitsTold.told["swe\x00"+ev.ID.String()]
+	r.e.waitsTold.mu.Unlock()
+	if why != asideLine {
+		t.Errorf("the message's writer was told %q, want %q", why, asideLine)
+	}
+}
+
 // A FINISHING RUN IS NO REASON TO WAIT FOR A SEAT THAT DECIDES WHAT IT TAKES ON: its
 // turn is over and it holds no slot. What the seat put off starts as the run comes to
 // its passes, once, and new work beside the passes alone starts unasked.

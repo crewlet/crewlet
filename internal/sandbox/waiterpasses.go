@@ -32,7 +32,8 @@ func (r PendingRun) announcesOver() bool {
 // announcement only routes it), then announces what is due. The turn's answer
 // while the job's row still runs, unclaimed; OVER while its ending waits on
 // them; nothing for a turn that resumed, whose frame reads the row
-// ([Coordinator.awaitPasses]). Reports whether it announced.
+// ([Coordinator.awaitPasses]). A verdict the job did not reach by itself has it
+// asked to end first ([Waiter.askPassesEnd]). Reports whether it announced.
 func (w *Waiter) pollPasses(ctx, taskCtx context.Context, manager *Manager, run PendingRun, read time.Time) bool {
 	if p := run.JobPasses(); p.Over == "" {
 		outcome, why := w.passesState(taskCtx, manager, run, *p)
@@ -54,6 +55,9 @@ func (w *Waiter) pollPasses(ctx, taskCtx context.Context, manager *Manager, run 
 			run.Passes = &ended
 		}
 	}
+	if over := run.JobPasses().Over; over == PassCut || over == PassStopped {
+		w.askPassesEnd(taskCtx, manager, run)
+	}
 	switch {
 	case run.Status == StatusRunning && run.Ending == nil:
 		return w.announce(ctx, run, read)
@@ -61,6 +65,47 @@ func (w *Waiter) pollPasses(ctx, taskCtx context.Context, manager *Manager, run 
 		return w.announce(ctx, run, read)
 	}
 	return false
+}
+
+// askPassesEnd asks run's job to end, its passes cut or stopped on the row while
+// it runs on, once per job: no collection may come for as long as the turn that
+// resumed works on, and the harness would go on spending meanwhile. BEST EFFORT:
+// one that fails is asked again by the next poll, one that cannot be asked or
+// does not end is killed by the collection ([Coordinator.endJob]).
+func (w *Waiter) askPassesEnd(ctx context.Context, manager *Manager, run PendingRun) {
+	w.mu.Lock()
+	seen := w.closings[run.TurnID]
+	w.mu.Unlock()
+	if seen.launch == run.LaunchID && !seen.asked.IsZero() {
+		return
+	}
+	provider, err := manager.Provider(Placement(run.Placement))
+	if err != nil {
+		return
+	}
+	runner, err := manager.RunnerFor(run.Harness)
+	if err != nil {
+		return
+	}
+	box, _, err := w.reach(ctx, provider, run)
+	if box == nil && err == nil {
+		return
+	}
+	heard := false
+	if err == nil {
+		heard, err = w.askClosing(ctx, run, box, runner)
+	}
+	if err != nil {
+		log.DebugContext(ctx, "sandbox_passes_end_unasked", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+			"error", err.Error())
+		return
+	}
+	now := w.now()
+	w.mu.Lock()
+	w.closings[run.TurnID] = closingSince{launch: run.LaunchID, since: now, asked: now}
+	w.mu.Unlock()
+	log.InfoContext(ctx, "sandbox_passes_asked_to_end", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+		"sandbox_id", run.SandboxID, "over", string(run.JobPasses().Over), "heard", heard)
 }
 
 // enterFinishing is a poll that found run's job FINISHING ([JobFinishing]): its

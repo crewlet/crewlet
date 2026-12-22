@@ -20,7 +20,8 @@ import (
 // docs/concepts/code-sandbox.md, "What ends a run".
 
 // closingSince is the job of a turn the poll found closing, when first, and
-// when its script was asked to end (zero before).
+// when its script was asked to end (zero before), its passes' end included
+// ([Waiter.askPassesEnd]).
 type closingSince struct {
 	launch       string
 	since, asked time.Time

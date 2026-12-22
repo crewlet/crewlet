@@ -132,9 +132,10 @@ func (c *Coordinator) stopRun(ctx context.Context, handle string, fence Fence, b
 }
 
 // stopPasses records a person's stop of the passes run's job's harness runs
-// after the turn ([PendingStore.EndPasses]): the first end stands, and their
-// collection reads the box, ending the job gracefully ([BoxReadPasses]), as
-// the run's ending, or its frame, goes on. Under a context of its own, as
+// after the turn ([PendingStore.EndPasses]): the first end stands, the launching
+// node's next poll asks the job to end ([Waiter.askPassesEnd]), and their
+// collection reads the box ([BoxReadPasses]) as the run's ending, or its frame,
+// goes on. Under a context of its own, as
 // [Coordinator.stopRun]'s.
 func (c *Coordinator) stopPasses(ctx context.Context, handle string, by RunStop, run PendingRun) {
 	endCtx, done := detachedEnding(ctx)

@@ -39,9 +39,11 @@ type besideAnswer struct {
 	Waits    bool
 	Again    bool
 	Asked    bool
-	// Finishing is the job whose harness still runs its own passes after the
-	// turn of Run, which keep the conversation busy; empty where none does.
+	// Finishing is the job whose harness still runs its own passes, which Run
+	// waits on and which keep the conversation busy; empty where none does.
+	// TurnOver says Run's turn is over too: else they hold up its relaunch.
 	Finishing string
+	TurnOver  bool
 }
 
 // waitBeside is the dispatcher's step past the answer offer: what [Dispatcher.Beside]
@@ -139,6 +141,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 			Waits: waitingIn(listed, conversation)}
 		if run, finishing := rt.coordinator.FinishingOn(handle, conversation, listed); finishing {
 			at.Run, at.Finishing = run.TurnID, run.LaunchID
+			at.TurnOver = run.Status == sandbox.StatusFinishing
 		}
 	}
 	asked := false
@@ -238,7 +241,7 @@ func (e *Engine) noteStarted(ctx context.Context, handle string, evs []*events.E
 
 // setAside is [Dispatcher.SetAside]: evs counted and said waiting aside under
 // at, and each person among their writers told why, once ([Engine.tellAside]).
-// Where they wait on a finishing run's passes alone, those are left
+// Where they wait on a run that waits on its harness's passes, those are left
 // [sandbox.PassesMailWait] more, first ([sandbox.PendingStore.HastenPasses]):
 // an error is a store that did not take it. A seat's own choice is told over a
 // reason told before, since it may choose again for another ([intakeDecision]).
@@ -251,8 +254,8 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 		if hastened {
 			log.InfoContext(ctx, "executor_passes_hastened", "seat", handle, "turn_id", at.Run,
 				"launch_id", at.Finishing, "within", sandbox.PassesMailWait.String(),
-				"detail", "a message waits on the run, whose turn is over; its harness's own passes are "+
-					"cut then, unless they end sooner")
+				"detail", "a message waits on the run, which waits on its harness's own passes; they "+
+					"are cut then, unless they end sooner")
 		}
 	}
 	if at.Again {
@@ -264,7 +267,7 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 		"wake_ids", wakeIDsOf(evs))
 	why, news := runsAfterLine, e.waitsTold.first
 	switch {
-	case at.Finishing != "":
+	case at.TurnOver:
 		why = asideFinishingLine
 	case at.Waits:
 		why = asideWaitLine

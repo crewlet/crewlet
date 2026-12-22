@@ -154,8 +154,9 @@ func testAReleaseGivesBackPassesItsClaimDidNotRead(t *testing.T, s sandbox.Pendi
 }
 
 // A WAITING MESSAGE BRINGS THE PASSES' BOUND FORWARD, ONCE: only for a run whose
-// turn is over, never later than the bound it had, and never again for a second
-// message, or a conversation with quick writers would put its own mail off.
+// turn is over or resumed, never one whose answer waits, never later than the
+// bound it had, and never again for a second message, or a conversation with quick
+// writers would put its own mail off.
 func testAWaitingMessageHastensPassesOnce(t *testing.T, s sandbox.PendingStore) {
 	ctx := t.Context()
 	hasten := func(turnID, launch string, within time.Duration) bool {
@@ -203,6 +204,13 @@ func testAWaitingMessageHastensPassesOnce(t *testing.T, s sandbox.PendingStore) 
 	}
 	if hasten("t2", launch, time.Second) {
 		t.Fatal("passes already over were hastened")
+	}
+	// A RESUMED RUN'S, which its relaunch waits on.
+	launch = mustLaunched(t, s, run("t3"))
+	mustFinishing(t, s, "t3", launch)
+	mustClaim(t, s, "t3")
+	if !hasten("t3", launch, time.Minute) || !mustGet(t, s, "t3").JobPasses().ForMail {
+		t.Fatal("a waiting message did not hasten a resumed run's passes")
 	}
 }
 
