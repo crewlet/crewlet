@@ -108,6 +108,12 @@
 //                     cancelQuiet, a task's cancel told of in no turn, the
 //                     session beaten at rest at once ("together", in the
 //                     answer's own write, so the helper reads both at once)
+//   QWEN_FAKE_MEMORY  memory's own agents at work past the turn, as JSON: each
+//                     step, after ms from the one before it (the first from
+//                     the prompt's answer), a request of agent's started or
+//                     ended (phase) under its id, as a session/update's
+//                     executionLifecycle, as 0.28.4 sends its dream's and skill
+//                     review's; each logged as {memory, phase} when sent
 //
 // A held run's helper asks for the active-work heartbeat at initialize: the
 // stand-in then beats each change of what holds the session (a cron turn's
@@ -139,7 +145,7 @@ const env = process.env
 const log = (entry) => fs.appendFileSync(env.QWEN_FAKE_LOG, JSON.stringify(entry) + "\n")
 const capture = (file) => fs.readFileSync(file, "utf8").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l))
 
-log({ argv: process.argv.slice(2) })
+log({ argv: process.argv.slice(2), defaults: env.QWEN_CODE_SYSTEM_DEFAULTS_PATH ?? null })
 const start = capture(env.QWEN_FAKE_START)
 
 // replayedHistory is the text of the history a load replays.
@@ -381,8 +387,21 @@ async function replay(promptID) {
       owedReply = false
       briefEnded = Date.now()
       answer(promptID, m, from)
+      memory()
       return
     }
+  }
+}
+
+// memory sends the lifecycle of memory's own agents past the turn
+// (QWEN_FAKE_MEMORY).
+async function memory() {
+  for (const step of JSON.parse(env.QWEN_FAKE_MEMORY ?? "[]")) {
+    await new Promise((resolve) => setTimeout(resolve, step.ms))
+    log({ memory: step.id, phase: step.phase })
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" }, _meta: { executionLifecycle: {
+      v: 1, kind: "request", executionId: step.id, subagentId: step.agent, phase: step.phase,
+      ...(step.phase === "ended" ? { outcome: "success" } : {}) } } })
   }
 }
 

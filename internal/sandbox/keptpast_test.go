@@ -38,7 +38,7 @@ func keptWhileWorking(t *testing.T, rig *coordRig) (SessionCapture, *keptRestore
 		Interrupted: true, Through: new(0), At: rig.now, Harness: "claude-code", HarnessVersion: "2.1.310",
 		SessionID: "s-1", ArchiveFormat: FakeArchiveFormat, Object: objstore.KeyAt(rig.now).String(),
 		ObjectHash: strings.Repeat("a", 64), ObjectSize: 14, ContentKey: "k1", ContextTokens: 40_000,
-		NextRequestTokens: 43_000, NextRequestOlderTokens: 32_000}
+		NextRequestTokens: 43_000}
 	if took, err := rig.pending.StampCapture(t.Context(), "t1", kept); err != nil || !took {
 		t.Fatalf("stamping the capture taken as the job worked = %v, %v", took, err)
 	}
@@ -97,7 +97,7 @@ func TestARelaunchContinuesTheNewestKeptCaptureOfItsJobPastOneNotKept(t *testing
 				refused := kept
 				refused.CaptureSeq, refused.State, refused.Final = 2, CaptureRefused, true
 				refused.Reason, refused.ContextTokens = "past the seat's budget", 61_000
-				refused.NextRequestTokens, refused.NextRequestOlderTokens = 64_000, 48_000
+				refused.NextRequestTokens = 64_000
 				if took, err := rig.pending.StampCapture(t.Context(), "t1", refused); err != nil || !took {
 					t.Fatalf("stamping the refused capture = %v, %v", took, err)
 				}
@@ -172,7 +172,7 @@ func TestARelaunchContinuesTheNewestKeptCaptureOfItsJobPastOneNotKept(t *testing
 						"at its own 40000 tokens", continued, why)
 				}
 				if c.name == "refused" && (continued.CopyContext != 61_000 ||
-					continued.CopyNextRequest != NextRequest{Tokens: 64_000, OlderTokens: 48_000} ||
+					continued.CopyNextRequest != (NextRequest{Tokens: 64_000}) ||
 					continued.Capture.NextRequest() != kept.NextRequest()) {
 					t.Errorf("the answer says the job's copy carried %d tokens and sends %+v next, the kept capture "+
 						"%+v; want the 61000 and 64000 its newest capture measured, the kept one its own %+v",

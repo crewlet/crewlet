@@ -182,7 +182,7 @@
   - `internal/sandbox.TestTheLaunchAfterARefusedResumeStartsFreshSayingSo`
   - `internal/sandbox/executor.TestAHermesResumeItsClientDroppedIsARefusedResume`
   - `internal/engine.TestARunWhoseResumeItsHarnessRefusedIsRelaunchedFreshOnce`
-  - `internal/agent/runner.TestARoundWhoseResumeItsHarnessRefusedIsCarriedOnFresh`
+  - `internal/agent/runner.TestARoundWhoseSessionCouldNotBeTakenUpIsCarriedOnFresh`
   - `internal/executordomain.TestAnEndWhoseCaptureGoesWithItAbsorbsNothing`
   - `internal/executordomain.TestARetiredRowSaysHowItsSessionWasSpent`
   - `internal/executordomain.TestASeatsSearchFindsEverySessionHoldingEveryWord`
@@ -608,25 +608,19 @@
   - `internal/sandbox/executor.TestAPrecompactMemberMarksTheCapturesCount`
   - `internal/sandbox/executor.TestAnArchiveTheLayerGivesNoReadingLeavesNoCount`
   - `internal/sandbox/executor.TestAWriterBelowTheCountFloorLeavesNoCount`
-  - `internal/sandbox/executor.TestTheCountIsReadOnlyWhereThePinIsInForce`
   - `internal/sandbox/executor.TestTheMainThreadIsReadOnceThroughTheBox`
   - `internal/sandbox/executor.TestAPrecompactInTheBoxMarksTheCount`
   - `internal/sandbox/executor.TestAReleaseBelowTheFloorIsMarkedBeforeAnythingIsRead`
   - `internal/sandbox/executor.TestAReadCutShortBetweenLinesLeavesNoCount`
   - `internal/sandbox/executor.TestEachRunnerReadsItsOwnHarnesssSession`
-  - `internal/sandbox/executor.TestTheReportedWindowIsTheLeastItsRunReported`
+  - `internal/sandbox/executor.TestTheReportedWindowIsTheMainThreadsModels`
   - `internal/sandbox/executor.TestTheCountNamesItsThreadsNewestRestart`
   - `internal/sandbox/executor.TestANewestRestartWhoseUUIDDoesNotReadLeavesNoCount`
   - `internal/sandbox/executor.TestAThreadWithNoChainedLineLeavesNoCount`
   - `internal/sandbox/executor.TestACountMarkedForWhatItsBytesCannotBoundNamesItsRestart`
   - `internal/sandbox/executor.TestAMarkedCaptureStillSaysWhetherAJobRestartedItsSession`
-  - `internal/sandbox/executor.TestTheStandardWindowIsTheHarnessesOwn`
-  - `internal/sandbox/executor.TestSendsWholeIsTheHarnessesThreshold`
-  - `internal/sandbox/executor.TestNoBoundOrAnUnknownWindowMayCompact`
-  - `internal/sandbox/executor.TestAReportedWindowBelowTheStandardDecides`
-  - `internal/sandbox/executor.TestAReportedWindowNeverRaisesTheStandard`
+  - `internal/sandbox.TestAWindowSendsWholeStrictlyBelowItsPoint`
   - `internal/sandbox.TestEveryCountMarkIsValid`
-  - `internal/sandbox/executor.TestEveryClaudeRouteIsValid`
   - `internal/sandbox.TestTheWorseOfTwoCountsIsTheOneThatTellsMore`
   - `internal/sandbox.TestAJobThatRestartedItsSessionIsKnownByItsNewestRestart`
   - `internal/sandbox.TestACollectionRecordsTheCountOfTheCopyItsBoxHolds`
@@ -655,8 +649,7 @@
   - `internal/agent/runner.TestEveryTellingOfAPathReadsItsOneValue`
   - `internal/agent/runner.TestASessionItsJobRestartedIsToldAsOneThatMayBeASummary`
   - `internal/agent/prompts.TestAMayCompactSessionIsToldWhyAndNeverThatItWasCutOff`
-  - `internal/engine.TestTheProbeJudgesUnderTheChainsSmallestStandardWindow`
-  - `internal/sandbox/executor.TestATellingJudgesAnEntryOnItsCoarseRoute`
+  - `internal/engine.TestTheProbeJudgesUnderTheLeastWindowTheChainIsPinnedTo`
   - `internal/engine.TestEveryBasisTheProbeAnswersCarriesTheWindow`
   - `internal/engine.TestAProbeOfACapturePassesItsCount`
   - `internal/engine.TestRunnerResumeCarriesTheJobsCount`
@@ -862,7 +855,7 @@
   - `internal/sandbox/executor.TestTheReadKeepsNoValueItWasHanded`
   - `internal/agent/runner.TestByBoxBuildsBothTellings`
   - `internal/agent/runner.TestAnUnboundedOpenCodeCountIsToldAsASummaryWithNoRead`
-  - `internal/agent/runner.TestAClaudeCodeContinuationIsToldAsOnMain`
+  - `internal/agent/runner.TestAPinnedRunsContinuationIsJudgedByItsWindow`
   - `internal/engine.TestTheFloorCountsTheSummarizedBrief`
   - `internal/sandbox.TestWhatTheBoxHandsOverBesideTheBriefIsCharged`
   - `internal/sandbox.TestASummarizedTellIsBounded`
@@ -1118,7 +1111,7 @@
   - `internal/executorkeep.TestALaterPlaceIsALaterLaunchsOrALaterCaptureOfIt`
   - `internal/agent/runner.TestAReseedTellsTheSessionItDoesNotContinueBeforeItsCalls`
   - `internal/engine.TestARunIsHandedTheLostSessionsSummaryByItsEnd`
-  - `internal/engine.TestAHandOverIsHeldToHalfTheRoomBelowTheWindow`
+  - `internal/engine.TestAHandOverIsHeldToHalfTheRoomBesideTheFloor`
   - `internal/agent/prompts.TestTheLostSessionSectionHandsTheSummaryFenced`
   - `internal/agent/runner.TestABriefTellsTheSessionItDoesNotContinue`
   - `internal/sandbox.TestTheFreshBriefARunMayReadNamesItsOwnLoss`
@@ -1819,6 +1812,10 @@ continued where it is the head, and if it runs out it is retired in turn, so a
 conversation's run of failures is bounded by the sessions it holds. An end the log
 never hears of this from, its run's record gone before its end was recorded, costs
 one more failed launch, whose own end then retires it.
+
+**Amended by ADR-2950.** A run that ended so before any work does not end its
+round: the round is started over once, in a session of its own, by the relaunch a
+refused session gets.
 
 **A resume its harness refuses is retired the same way.** Hermes Agent 0.23.3's
 client drops the gateway's resume answer past its 8 MiB frame, so a session grown
@@ -3950,6 +3947,11 @@ the reply and the tool results, is not in it, nor in any capture's measure.
 
 ## Amendment: a continuation its harness may compact at its first request is told as a cut-off one
 
+**Amended by ADR-2950.** The count below stands. What it is judged against moved:
+a Claude Code continuation is judged in its box, as OpenCode's is, by the point
+the box's own harness states, and the window predicate here judges Codex's
+alone, under the window its run is pinned to.
+
 A relaunch that continues a session tells it what it lacks and counts the rest as
 held: of the copy a job's box holds whose harness ended its own run, every call
 of the round but the late ones, every note it read and its brief; of a kept
@@ -4375,6 +4377,11 @@ settings files (`ClaudeCode.Pins`); and no MCP server may be named `container`
 (`internal/config`'s `claudeContainerServer`), whose calls of a tool named like
 a built-in Claude Code has the API clear from a long session's requests as that
 built-in's own, so no logged call is one it clears.
+
+**Amended by ADR-2950.** Compaction's own variables are neither unset nor pinned:
+they are the person's to set, and the box is asked where it compacts under them.
+One that moves that point without the harness saying so leaves no point, and the
+session is told every call.
 
 **Mid-upgrade.** The reading writes nothing to the wire, the run's record, the
 turn's row, the state log or the coordination store: no record is stamped, and
@@ -5589,6 +5596,9 @@ and the configuration documents of the box the run is handed, and the
 relaunch's briefs are written before that box exists. So the verdict moves to
 the launch.
 
+**Amended by ADR-2950.** Claude Code's window is not the engine's to pin either,
+and its verdict moved to the launch the same way.
+
 **The runner hands both tellings.** For an OpenCode session whose count has a
 bound, `firstRequest.byBox` settles the verdict `byBox`: both tellings are
 built, the held one is picked, and the one told as a session that may be a
@@ -6722,6 +6732,10 @@ compaction point beside the executor floor, marked as cut. A run that continues
 an older session is handed it only where its place is later than what it
 continues. What each brief handed is on the job's record and counted beside the
 verdict (`crewlet.executor.session.not_continued`'s `summary`).
+
+**Amended by ADR-2950.** The bound is one on every harness, half of what 200,000
+tokens leave beside the executor floor, since the engine knows no window to read
+it off.
 
 **Read where the session is not.** A row keeping no session reads as its
 summary (`executorread.TranscriptSummary`), on the Sessions screen and through

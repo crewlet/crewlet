@@ -13,15 +13,15 @@
 // upstream Turso's variable, read by its driver as well as here, which is why
 // it carries that name.
 //
-// # The lock is a DIRECTORY
+// # The lock dies with its holder
 //
-// mkdir is the one exclusive-create primitive every filesystem and OS this
-// engine ships for agrees on (flock needs a build-tagged twin). It is held only
-// across an extraction, so one older than [lockStale] belongs to a process that
-// was killed holding it and is reclaimed. A lock that cannot be taken (a wait
-// that timed out, a directory this process cannot write) is not an error: the
-// extraction then runs unguarded, strictly better than an engine that will not
-// start.
+// [Lock] is the engine's one file lock ([flock.Try]) on a file in the directory
+// being prepared, held while one process checks, extracts and loads what is
+// there. The kernel frees it however its holder ends, so a start waits only for
+// a peer that is still at work, never for one that was killed. A lock that
+// cannot be taken (a wait that ran out, a directory this process cannot write)
+// is not an error: the extraction then runs unguarded, strictly better than an
+// engine that will not start.
 //
 // [Extract], [Stage] and [Commit] are the one verified pass over a pinned
 // download: nothing reaches its final name until its digest matched.
@@ -36,6 +36,7 @@ package nativelib
 import (
 	"archive/tar"
 	"compress/bzip2"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -47,6 +48,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/flock"
 	"github.com/crewlet/crewlet/internal/logging"
 )
 
@@ -57,18 +59,9 @@ var log = logging.Get("nativelib")
 // different one.
 const CacheEnv = "TURSO_GO_CACHE_DIR"
 
-// lockName is the lock directory inside the directory it guards.
-const lockName = ".crewlet-extract.lock"
-
-// lockStale is how long a lock directory may stand untouched before it is
-// treated as abandoned. Its holder touches it every [lockTouch] for as long as
-// it works (a download can take minutes), so only a killed holder's goes
-// stale; never reclaiming that would wedge every engine on the host.
-const lockStale = 2 * time.Minute
-
-// lockTouch is how often a holder renews its lock: four times inside
-// [lockStale], so a slow disk or a paused process does not lose it.
-const lockTouch = lockStale / 4
+// lockName is the lock's file inside the directory it guards. A release leaves
+// it there: internal/flock's package doc says why.
+const lockName = ".crewlet-prepare.lock"
 
 // lockPoll is how often a waiting process retries the lock: a warm cache adds
 // nothing measurable to startup, and a wait does not spin on the filesystem.
@@ -87,62 +80,26 @@ func CacheRoot() string {
 	return os.TempDir()
 }
 
-// Lock takes the cross-process lock on dir, waiting until deadline for a peer
+// Lock takes the cross-process lock on dir, waiting until ctx ends for a peer
 // that holds it. held is false when it was not taken (see the package doc);
 // release is then nil.
-func Lock(dir string, deadline time.Time) (release func(), held bool) {
-	lock := filepath.Join(dir, lockName)
+func Lock(ctx context.Context, dir string) (release func(), held bool) {
 	for {
-		err := os.Mkdir(lock, 0o755)
+		lock, err := flock.Try(filepath.Join(dir, lockName))
 		if err == nil {
-			stop := make(chan struct{})
-			touched := make(chan struct{})
-			go func() {
-				defer close(touched)
-				tick := time.NewTicker(lockTouch)
-				defer tick.Stop()
-				for {
-					select {
-					case <-stop:
-						return
-					case now := <-tick.C:
-						_ = os.Chtimes(lock, now, now)
-					}
-				}
-			}()
-			return func() {
-				close(stop)
-				<-touched
-				if removeErr := os.Remove(lock); removeErr != nil {
-					log.Warn("native_library_lock_not_released",
-						"lock", lock, "error", removeErr.Error())
-				}
-			}, true
+			return lock.Release, true
 		}
-		if !errors.Is(err, os.ErrExist) {
-			// No peer can hold a lock here, so waiting would only burn
-			// the deadline.
-			log.Debug("native_library_lock_unavailable", "lock", lock, "error", err.Error())
+		if !errors.Is(err, flock.ErrHeld) {
+			// No peer can hold a lock here, so waiting would only burn the
+			// caller's bound.
+			log.Debug("native_library_lock_unavailable", "error", err.Error())
 			return nil, false
 		}
-		switch info, statErr := os.Stat(lock); {
-		case statErr != nil:
-			// Released between the mkdir and the stat.
-		case !info.IsDir():
-			// Only this code creates the path, always as a directory: a
-			// file here is debris, and waiting on it stalls every start.
-			log.Warn("native_library_lock_debris_cleared", "lock", lock)
-			_ = os.Remove(lock)
-		case time.Since(info.ModTime()) > lockStale:
-			log.Warn("native_library_lock_reclaimed", "lock", lock,
-				"age", time.Since(info.ModTime()).String())
-			_ = os.Remove(lock)
-		}
-		// Every path sleeps and checks the deadline, so no retry spins.
-		time.Sleep(lockPoll)
-		if time.Now().After(deadline) {
-			log.Warn("native_library_lock_wait_timed_out", "lock", lock)
+		select {
+		case <-ctx.Done():
+			log.Warn("native_library_lock_wait_ended", "error", err.Error(), "cause", ctx.Err().Error())
 			return nil, false
+		case <-time.After(lockPoll):
 		}
 	}
 }

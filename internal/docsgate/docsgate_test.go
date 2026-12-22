@@ -331,7 +331,7 @@ func read(root string) (*corpus, error) {
 	// other commits) and node_modules are not this tree's pages, and a gate
 	// that read them would report a copy's dead link as this tree's, or pass
 	// an anchor on a copy's heading. What stays here is this gate's own
-	// decision: the committed bundle, build output and the rendering fixtures.
+	// decision: the built dashboard, build output and the rendering fixtures.
 	err := sourcetree.Walk(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err

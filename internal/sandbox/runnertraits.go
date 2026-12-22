@@ -95,20 +95,6 @@ type SessionTraits struct {
 	Charge Charge
 }
 
-// windowPinner is a [Runner] whose harness pins its run to a context window,
-// as the collected record states it ([types.ExecutorCollected]). Optional: a
-// runner that is none records no window.
-type windowPinner interface{ PinnedWindow(model string) int }
-
-// pinnedWindow is the window runner pins a run on model to, 0 for a runner
-// that pins none.
-func pinnedWindow(runner Runner, model string) int {
-	if pinner, ok := runner.(windowPinner); ok {
-		return pinner.PinnedWindow(model)
-	}
-	return 0
-}
-
 // notesOffExplainer is a [noteReader] that says what in a box can switch its
 // harness's reading of notes off, for the warning a run that never asked for
 // its notes gets ([Coordinator.warnNotesUnasked]). Optional.

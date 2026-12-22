@@ -197,10 +197,10 @@ func TestACodexRunCompactsWhereTheEngineJudgesIt(t *testing.T) {
 		"gpt-test":    {272_000, 244_800, false},
 		"":            {272_000, 244_800, false},
 	} {
-		w := Codex{}.Window(WindowAsk{Model: model})
-		if w.Tokens != tc.window || w.Standard != tc.window || w.Known != tc.known {
-			t.Errorf("%q is held to %d (standard %d, known %v), want %d (known %v)", model, w.Tokens,
-				w.Standard, w.Known, tc.window, tc.known)
+		w := Codex{}.Window(model)
+		if w.Tokens != tc.window || w.Known != tc.known {
+			t.Errorf("%q is held to %d (known %v), want %d (known %v)", model, w.Tokens, w.Known, tc.window,
+				tc.known)
 		}
 		if got := w.Point(int64(w.Tokens)); got != tc.limit || codexCompactLimit(model) != got {
 			t.Errorf("%q: the engine judges compaction at %d and the run pins %d, want both %d", model, got,
@@ -208,9 +208,6 @@ func TestACodexRunCompactsWhereTheEngineJudgesIt(t *testing.T) {
 		}
 		if shown := int64(tc.window) * 19 / 20; !w.Carries(shown, 0) || w.Carries(shown+1, 0) {
 			t.Errorf("%q carries other than the %d Codex reports it holds a request to", model, shown)
-		}
-		if got := (Codex{}).PinnedWindow(model); got != tc.window {
-			t.Errorf("%q is pinned to %d, want %d", model, got, tc.window)
 		}
 	}
 }

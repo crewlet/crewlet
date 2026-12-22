@@ -39,7 +39,7 @@ import (
 var citation = regexp.MustCompile(`\bD[1-9][0-9]{2,3}\b`)
 
 // notProse are the directories whose text is fixtures or build output: test
-// data, the committed dashboard bundle and the release build's output.
+// data, the dashboard source's builds and the release build's output.
 var notProse = map[string]bool{"testdata": true, "static": true, "dist": true, "build": true}
 
 // NO TRACKED TEXT CITES A DECISION BY NUMBER.

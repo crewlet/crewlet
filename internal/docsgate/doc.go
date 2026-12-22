@@ -41,7 +41,7 @@
 // it — so never VCS metadata, a `node_modules` or a nested checkout under
 // `.claude/worktrees/`, whose copies of these pages are at another commit and
 // would report its dead links as this tree's — outside build output (`dist/`),
-// the committed dashboard bundle and the dashboard's own markdown RENDERING
+// the built dashboard and the dashboard's own markdown RENDERING
 // FIXTURES (dashboard/src/test/markdown), which are hostile input on purpose.
 // On disk rather than tracked, for sourcetree's reason: a page nobody has
 // added yet is still the page the commit that adds it publishes. A link

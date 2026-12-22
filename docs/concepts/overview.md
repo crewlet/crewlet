@@ -259,8 +259,8 @@ internal/
 │                         #   released by the kernel however its holder
 │                         #   exits — what keeps a second process off the
 │                         #   store's file, the broker's stream directory, a
-│                         #   harness's shared login and a Gitlet node's
-│                         #   cache directory
+│                         #   harness's shared login, a native library being
+│                         #   prepared and a Gitlet node's cache directory
 ├── estate/               # The replicated estate ROUTED: one router on every
 │                         #   node, answering in-process where this node's
 │                         #   copy of the operation's domain serves and
@@ -368,9 +368,8 @@ internal/
                           #   grammars
 
 dashboard/                # The dashboard's SOURCE — React + TypeScript, built
-                          #   by Vite. Its output is committed to
-                          #   static/dashboard, so `go build ./...` needs no
-                          #   Node. See reference/dashboard-design.md
+                          #   by Vite into static/dashboard, which main does
+                          #   not commit. See reference/dashboard-design.md
 static/dashboard/         # That build output, embedded in the binary — a
                           #   store mirroring the server projection, one
                           #   websocket as the only read channel (writes

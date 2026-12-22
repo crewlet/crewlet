@@ -59,7 +59,7 @@ import (
 // send-back's new round ends it.
 
 // A SESSION ITS HARNESS MAY HAND ITS MODEL AS A SUMMARY IS TOLD AS A CUT-OFF
-// ONE (firstrequest.go): Claude Code compacts before a request at a threshold,
+// ONE (firstrequest.go): a harness compacts before a request at a threshold,
 // so anything counted as held can be gone. Each path decides one value
 // ([sessionHolds]), once its tellings and lead exist, which every telling and
 // its guard read: where it may be a summary, every call, lead and note is told

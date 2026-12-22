@@ -312,10 +312,10 @@ func TestAnIdentityFactSplitsAClassAndNothingElseDoes(t *testing.T) {
 	if got := of(claude, base(claude, false, "0-64KiB")); got == first {
 		t.Error("a session continued and one not are one fingerprint")
 	}
-	if got := of(codex, base(codex, true, "0-64KiB")); got != first {
-		t.Errorf("two harnesses judged by their run's window split the defect: %s and %s", got, first)
+	if got := of(opencode, base(opencode, true, "0-64KiB")); got != first {
+		t.Errorf("two harnesses judged in their box split the defect: %s and %s", got, first)
 	}
-	if got := of(opencode, base(opencode, true, "0-64KiB")); got == first {
+	if got := of(codex, base(codex, true, "0-64KiB")); got == first {
 		t.Error("a session judged by its window and one judged in its box are one fingerprint")
 	}
 }
@@ -917,7 +917,7 @@ func TestTheContextLoopIsReportedAtItsThresholdAndNotBefore(t *testing.T) {
 	}
 	r.publish(collectedExhausted("conversation"))
 	entry, _ := entryOf(ClassContextExhaustedLoop)
-	rec := r.settled(FingerprintOf(entry.ID, entry.Component, entry.Site, "first_request=window", "session_continued=true"))
+	rec := r.settled(FingerprintOf(entry.ID, entry.Component, entry.Site, "first_request=box", "session_continued=true"))
 	if rec.Status != coord.IssueReportFiled || rec.Issue != genuineIssue {
 		t.Errorf("record = %+v, want it filed with the relay's address", rec)
 	}
@@ -936,7 +936,7 @@ func TestTheContextLoopIsReportedAtItsThresholdAndNotBefore(t *testing.T) {
 		t.Errorf("count = %d, want %d", sent.Occurrence.Count, threshold)
 	}
 	if sent.Facts["context_window_tokens"] != float64(1_000_000) || sent.Facts["session_size_bucket"] != "512KiB-1MiB" ||
-		sent.Facts["session_continued"] != true || sent.Facts["first_request"] != "window" {
+		sent.Facts["session_continued"] != true || sent.Facts["first_request"] != "box" {
 		t.Errorf("facts = %v", sent.Facts)
 	}
 }
@@ -1887,10 +1887,26 @@ var wiredSignals = []wiredSignal{
 			r.publish(collectedExhausted("c"))
 		}
 	}},
-	{"the context loop under OpenCode, whose window the engine does not set", ClassContextExhaustedLoop, func(r *rig) {
+	{"the context loop under Codex, judged by the window its run is pinned to", ClassContextExhaustedLoop, func(r *rig) {
 		for range entryThreshold(ClassContextExhaustedLoop) {
 			rec := collectedExhausted("c")
-			rec.Harness, rec.HarnessVersion = "opencode", "1.0.70"
+			rec.Harness, rec.HarnessVersion = "codex", "0.171.0"
+			r.publish(rec)
+		}
+	}},
+	{"the context loop whose harness reported no window", ClassContextExhaustedLoop, func(r *rig) {
+		for range entryThreshold(ClassContextExhaustedLoop) {
+			rec := collectedExhausted("c")
+			rec.ContextWindowTokens = 0
+			r.publish(rec)
+		}
+	}},
+	// A BOX'S WORD, so it can be any number: one past the fact's bound is left
+	// out, and never costs the report.
+	{"the context loop whose box named a window past the bound", ClassContextExhaustedLoop, func(r *rig) {
+		for range entryThreshold(ClassContextExhaustedLoop) {
+			rec := collectedExhausted("c")
+			rec.ContextWindowTokens = maxWindowFact + 1
 			r.publish(rec)
 		}
 	}},

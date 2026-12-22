@@ -18,33 +18,54 @@ import (
 
 // WHETHER A CONTINUED SESSION REACHES ITS FIRST REQUEST WHOLE. Claude Code compacts
 // before a request where its count of the session, with the brief and what the
-// resume attaches, reaches 167,000 tokens under a 200,000-token window; a
-// continuation that may compact there, or whose job restarted the session after
-// its brief, is told as a cut-off one.
+// resume attaches, reaches the point it states in the launch's box, so the
+// runner hands the launch both tellings and the launch picks ([boxPoint],
+// [keptHanded], [inPlaceHanded]); a continuation that may compact there, or
+// whose job restarted the session after its brief, is told as a cut-off one.
+// Codex's run is pinned to a window the runner judges by itself ([keptCodex]).
 
-// standard200k is the window a claude-sonnet-4-5 member holds a run to.
-var standard200k, _ = executor.Window(executor.ClaudeCodeName,
-	executor.WindowAsk{Model: "claude-sonnet-4-5", SignIn: executor.SignInFirstParty})
+// pinned272k is the window the engine pins a gpt-6-sol run to, and nearPinned a
+// count it compacts at the first request whatever the brief.
+var (
+	pinned272k, _ = executor.Window(executor.CodexName, "gpt-6-sol")
+	nearPinned    = countOf(250_000)
+)
 
 // countOf is a count of tokens read whole, its thread restarting nowhere.
 func countOf(tokens int64) *sandbox.ResumedCount {
 	return &sandbox.ResumedCount{Tokens: tokens, Restart: new("")}
 }
 
-// near and far are counts a 200,000-token window compacts at the first request
+// near and far are counts a box at [boxPoint] compacts at the first request
 // whatever the brief, and sends whole with any brief a case hands.
 var near, far = countOf(160_000), countOf(10_000)
 
-// inBoxBasis is a probe that continues no kept session, under a known window.
-var inBoxBasis = runner.SessionBasis{
-	Window: standard200k}
+// inBoxBasis is a probe that continues no kept session, on a chain with a run
+// the engine pins to a window.
+var inBoxBasis = runner.SessionBasis{Window: pinned272k}
 
 // keptClaude is the turn's kept session of a Claude Code job, saved at the
 // round's first call, counted as count.
 func keptClaude(count *sandbox.ResumedCount, interrupted bool) runner.SessionBasis {
 	return runner.SessionBasis{LaunchSeq: 1, CaptureSeq: 1, SessionID: "s-1", Harness: "claude-code",
-		Through: 1, NoteCursor: 1, Home: "/boxes/4f2a/home", Interrupted: interrupted, Window: standard200k,
+		Through: 1, NoteCursor: 1, Home: "/boxes/4f2a/home", Interrupted: interrupted, Window: pinned272k,
 		Count: count}
+}
+
+// keptCodex is [keptClaude] of a Codex job, whose first request the runner
+// judges by the window its run is pinned to.
+func keptCodex(count *sandbox.ResumedCount, interrupted bool) runner.SessionBasis {
+	basis := keptClaude(count, interrupted)
+	basis.Harness = executor.CodexName
+	return basis
+}
+
+// codexCopy is [copyOf] of a Codex job's copy, its harness's own run ended.
+func codexCopy(count *sandbox.ResumedCount) func(*runner.Resume) {
+	return func(r *runner.Resume) {
+		copyOf(sandbox.HarnessEndOwnRun, count)(r)
+		r.Run.Harness = executor.CodexName
+	}
 }
 
 // copyOf is what a job's record says of the copy its box holds: how its harness
@@ -67,14 +88,14 @@ func answered(words string) func(*runner.Resume) {
 	}
 }
 
-// inPlaceOf is the brief g's relaunch hands the copy in the job's box.
+// inPlaceOf is the brief g's launch hands the copy in the job's box.
 func inPlaceOf(t *testing.T, g guarded) string {
 	t.Helper()
 	req := g.relaunch(t)
 	if req.Continue == nil || req.Continue.SessionID != "sess-1" {
 		t.Fatalf("the relaunch continues %+v in place, want the job's own copy", req.Continue)
 	}
-	return req.Continue.Brief
+	return inPlaceHanded(req.Continue).brief
 }
 
 // earlierCall is the round's first call, made before the session's save point.
@@ -110,9 +131,9 @@ func continuedDown(t *testing.T, g guarded, kept bool) toldPath {
 	var told toldPath
 	switch {
 	case kept && req.Session != nil:
-		told.brief = req.Session.Replaced
+		told.brief = keptHanded(req.Session).replaced
 	case !kept && req.Continue != nil && req.Continue.SessionID == "sess-1":
-		told.brief = req.Continue.Brief
+		told.brief = inPlaceHanded(req.Continue).brief
 	default:
 		t.Fatalf("the relaunch continues %+v kept and %+v in place, want the path a case asked of it",
 			req.Session, req.Continue)
@@ -273,7 +294,7 @@ func TestAKeptSessionThatMayCompactIsToldEveryCallFromTheRoundsStart(t *testing.
 	if req.Session == nil {
 		t.Fatal("the relaunch continues no kept session")
 	}
-	brief := req.Session.Replaced
+	brief := keptHanded(req.Session).replaced
 	calls := strings.Index(brief, cutOffHeader)
 	if !strings.Contains(brief, prompts.MayCompactSession) || calls < 0 ||
 		!strings.Contains(brief[calls:], "an earlier issue") || !strings.Contains(brief[calls:], "a later issue") {
@@ -319,44 +340,48 @@ func TestTheKeptPathIsJudgedByTheWorseOfItsCaptureAndItsJobsCopy(t *testing.T) {
 	}
 }
 
-// THE VERDICT IS ASKED OF THE BRIEF THE HELD TELLING HANDS, its lead among it: a
-// count that sends whole with no brief at all compacts once the lead is beside it,
-// so the copy is told as one that may compact.
+// THE RUNNER'S VERDICT IS ASKED OF THE BRIEF THE HELD TELLING HANDS, its lead
+// among it: a count a pinned window sends whole with no brief at all compacts
+// once the lead is beside it, so the copy is told as one that may compact.
 //
 // Mutation: judge before the lead, and this goes red.
 func TestTheVerdictIsAskedOfTheBriefTheHeldTellingHands(t *testing.T) {
 	t.Parallel()
 	long := "use main, " + strings.Repeat("and keep the notes short ", 1600)
 	brief := inPlaceOf(t, guarded{basis: inBoxBasis, bridged: []runner.BridgedCall{earlierCall},
-		carry: func(r *runner.Resume) { answered(long)(r); copyOf(sandbox.HarnessEndOwnRun, countOf(140_000))(r) }})
+		carry: func(r *runner.Resume) { answered(long)(r); codexCopy(countOf(240_000))(r) }})
 	if !strings.Contains(brief, prompts.MayCompactSession) {
 		t.Errorf("a lead that tips the count is not judged:\n%.400s", brief)
 	}
 }
 
 // A MARK, NO COUNT OR AN UNKNOWN WINDOW IS DECIDED BEFORE ANY BRIEF: none bounds
-// the count, so the copy is told as one that may compact whatever its brief.
+// the count, so the copy is told as one that may compact whatever its brief,
+// with no telling beside it for a launch to judge.
 //
-// Mutation: hand the held telling where the count has no bound, and a case goes
-// red.
+// Mutation: hand the held telling where the count has no bound, or judge a
+// pinned harness's under a window nobody read, and a case goes red.
 func TestAMarkNoCountOrUnknownWindowIsDecidedBeforeAnyBrief(t *testing.T) {
 	t.Parallel()
+	mark := &sandbox.ResumedCount{Mark: sandbox.CountMedia, Restart: new("")}
 	for name, tc := range map[string]struct {
-		basis runner.SessionBasis
-		count *sandbox.ResumedCount
+		basis  runner.SessionBasis
+		copied func(*runner.Resume)
 	}{
-		"a mark":            {basis: inBoxBasis, count: &sandbox.ResumedCount{Mark: sandbox.CountMedia, Restart: new("")}},
-		"no count":          {basis: inBoxBasis},
-		"an unknown window": {basis: runner.SessionBasis{}, count: far},
+		"a mark":            {basis: inBoxBasis, copied: copyOf(sandbox.HarnessEndOwnRun, mark)},
+		"no count":          {basis: inBoxBasis, copied: copyOf(sandbox.HarnessEndOwnRun, nil)},
+		"a pinned mark":     {basis: inBoxBasis, copied: codexCopy(mark)},
+		"an unknown window": {basis: runner.SessionBasis{}, copied: codexCopy(far)},
 	} {
-		brief := inPlaceOf(t, guarded{basis: tc.basis, bridged: []runner.BridgedCall{earlierCall},
+		c := guarded{basis: tc.basis, bridged: []runner.BridgedCall{earlierCall},
 			carry: func(r *runner.Resume) {
 				answered("use main")(r)
-				copyOf(sandbox.HarnessEndOwnRun, tc.count)(r)
+				tc.copied(r)
 				r.BasisRestart = new("")
-			}})
-		if !strings.Contains(brief, prompts.MayCompactSession) {
-			t.Errorf("%s: the copy is not told it may compact:\n%s", name, brief)
+			}}.relaunch(t).Continue
+		if !strings.Contains(c.Brief, prompts.MayCompactSession) || c.Summarized != "" {
+			t.Errorf("%s: the copy is handed %q beside %q, want it told it may compact, alone", name, c.Brief,
+				c.Summarized)
 		}
 	}
 }
@@ -434,23 +459,24 @@ func TestTheToldRecordFollowsTheTellingHanded(t *testing.T) {
 			copyOf(sandbox.HarnessEndOwnRun, tc.count)(r)
 			r.Leads = []runner.ResumeLead{keptLead(answerOf("job-0", 1, 1, "use the release branch"))}
 		}}.relaunch(t)
-		told := len(req.Continue.Told.Told) == 1
-		if told != tc.told || strings.Contains(req.Continue.Brief, "use the release branch") != tc.told {
+		handed := inPlaceHanded(req.Continue)
+		told := len(handed.told.Told) == 1
+		if told != tc.told || strings.Contains(handed.brief, "use the release branch") != tc.told {
 			t.Errorf("%s: the brief tells the kept lead %v and records %+v, want %v", name,
-				strings.Contains(req.Continue.Brief, "use the release branch"), req.Continue.Told.Told, tc.told)
+				strings.Contains(handed.brief, "use the release branch"), handed.told.Told, tc.told)
 		}
 	}
 }
 
 // A SEND-BACK'S KEPT CONTINUATION IS JUDGED TOO: a review's send-back continues
-// the job's kept capture, and its verdict is asked on the review's lead.
+// the job's kept capture, and its launch is handed both tellings to judge.
 //
 // Mutation: hand a send-back the held telling alone, and this goes red.
 func TestASendBacksKeptContinuationIsJudgedToo(t *testing.T) {
 	t.Parallel()
 	req := guarded{basis: keptClaude(near, false), bridged: []runner.BridgedCall{earlierCall},
 		prep: copyOf(sandbox.HarnessEndOwnRun, near)}.relaunch(t)
-	if req.Session == nil || !strings.Contains(req.Session.Replaced, prompts.MayCompactSession) {
+	if req.Session == nil || !strings.Contains(keptHanded(req.Session).replaced, prompts.MayCompactSession) {
 		t.Errorf("the send-back's kept continuation is not judged: %+v", req.Session)
 	}
 }
@@ -549,8 +575,8 @@ func TestTheNoteCursorIsNeverReadWhereTheSessionMayCompact(t *testing.T) {
 		t.Fatalf("Resume: %v", err)
 	}
 	again := relauncher.last(t)
-	if again.Session == nil || !strings.Contains(again.Session.Brief, notesAgainHeader) ||
-		!strings.Contains(again.Session.Brief, prompts.SteerMessage("founder", "the first note")) {
+	if again.Session == nil || !strings.Contains(keptHanded(again.Session).brief, notesAgainHeader) ||
+		!strings.Contains(keptHanded(again.Session).brief, prompts.SteerMessage("founder", "the first note")) {
 		t.Errorf("the note its cursor holds is not told again to a session that may compact: %+v", again.Session)
 	}
 }
