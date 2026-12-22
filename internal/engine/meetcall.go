@@ -556,6 +556,9 @@ func (e *Engine) callMeet(ctx context.Context, in meetCalling) (meetCalled, erro
 		e.releaseMeet(ctx, id, c.answers, c.asked)
 		return meetCalled{}, err
 	}
+	// WRITTEN, THE MEET IS CARRIED THROUGH WHATEVER CUTS THE CALL: nobody else tells
+	// or starts the seats its record now names.
+	ctx = context.WithoutCancel(ctx)
 	// THE FIRST MESSAGE TO EVERY RUN THAT JOINED, before any start can fail
 	// and say so in the meet: a run reads message 1 before the engine's word
 	// on another seat.
@@ -564,7 +567,7 @@ func (e *Engine) callMeet(ctx context.Context, in meetCalling) (meetCalled, erro
 	if err := e.deliverMeet(ctx, m, msg, meetWriterOf(c.caller), joined); err != nil {
 		log.WarnContext(ctx, "meet_first_message_undelivered", "meet", m.ID.String(), "error", err.Error())
 	}
-	m = e.startMeetSeats(ctx, m, c.caller, msg, c.answers)
+	e.startMeetSeats(ctx, m, c, msg)
 	return c.called(&m), nil
 }
 
@@ -642,6 +645,7 @@ func (e *Engine) openMeet(ctx context.Context, id uuid.UUID, caller sandbox.Pend
 	if err := e.meets.Create(ctx, m); err != nil {
 		return meet.Meet{}, types.MeetMessage{}, fmt.Errorf("engine: the meet could not be written: %w", err)
 	}
+	ctx = context.WithoutCancel(ctx) // Written, it is carried through ([Engine.callMeet]).
 	by := meetWriterOf(caller)
 	e.publishMeetRow(ctx, by, &called)
 	for _, row := range joined {
@@ -683,31 +687,37 @@ func (e *Engine) joinMeetRuns(ctx context.Context, m meet.Meet, caller sandbox.P
 	return m
 }
 
-// startMeetSeats publishes each claimed seat's start on its control topic,
-// which every holder of an agent seat attaches and never holds: one start per
-// seat, its id fixed by the meet and the seat, so a copy is the same start. A
-// start the broker did not take is the seat declined `unavailable`, and its
-// claim given back, rather than a seat recorded called that nothing starts.
-func (e *Engine) startMeetSeats(ctx context.Context, m meet.Meet, caller sandbox.PendingRun,
-	msg types.MeetMessage, answers map[string]meetSeatAnswer) meet.Meet {
-
+// startMeetSeats publishes the start of m, which c called, to each claimed seat on
+// its control topic, which every holder of an agent seat attaches and never
+// holds: one start per seat, its id fixed by the meet and the seat, so a copy is
+// the same start. A seat whose start the broker did not take is declined
+// `unavailable`, on the record and in c's answers, and its claim given back,
+// rather than recorded called with nothing to start it.
+func (e *Engine) startMeetSeats(ctx context.Context, m meet.Meet, c standingCall, msg types.MeetMessage) {
+	unstarted := map[string]meetSeatAnswer{}
 	for _, p := range m.Participants {
-		answer := answers[p.Key()]
+		answer := c.answers[p.Key()]
 		if p.Run != "" || p.State != meet.StateCalled || answer.State != meet.StateCalled {
 			continue
 		}
-		err := e.publishMeetStart(ctx, m, caller, msg, p.Seat, answer.Claim)
+		err := e.publishMeetStart(ctx, m, c.caller, msg, p.Seat, answer.Claim)
 		if err == nil {
 			continue
 		}
 		log.WarnContext(ctx, "meet_start_unpublished", "meet", m.ID.String(), "seat", p.Seat,
-			"error", err.Error(), "detail", "the seat is recorded declined")
-		declined, err := e.declineMeetSeat(ctx, meetWriterOf(caller), m.ID, p.Seat, meet.ReasonUnavailable)
-		if err == nil {
-			m = declined
+			"error", err.Error(), "detail", "the seat is declined, unless the start reached it regardless")
+		stood, err := e.declineMeetSeat(ctx, meetWriterOf(c.caller), m.ID, p.Seat, meet.ReasonUnavailable)
+		switch {
+		case err != nil:
+			log.WarnContext(ctx, "meet_decline_unrecorded", "meet", m.ID.String(), "seat", p.Seat,
+				"error", err.Error(), "detail", "the seat stays called on the record, and nothing starts it")
+		case !stood:
+			// THE START REACHED ITS SEAT, whatever its publish answered.
+			continue
 		}
+		unstarted[p.Seat], c.answers[p.Seat] = answer, declined(p.Seat, meet.ReasonUnavailable)
 	}
-	return m
+	e.releaseMeet(ctx, m.ID, unstarted, c.asked)
 }
 
 // publishMeetStart publishes seat's start of m: one hop past the caller, on
@@ -745,9 +755,9 @@ func chainWith(chain []string, handle string) []string {
 
 // declineMeetSeat records the participant key names declined in meet id for
 // why, publishes the row as by once the record holds it, and tells the rest
-// in the meet. One no longer called is left as it is.
+// in the meet. False where it is no longer called, and is left as it is.
 func (e *Engine) declineMeetSeat(ctx context.Context, by meetWriter, id uuid.UUID, seat string,
-	why meet.Reason) (meet.Meet, error) {
+	why meet.Reason) (bool, error) {
 
 	var row types.MeetDeclined
 	m, err := e.meets.Update(ctx, id, func(m meet.Meet) (meet.Meet, error) {
@@ -761,13 +771,13 @@ func (e *Engine) declineMeetSeat(ctx context.Context, by meetWriter, id uuid.UUI
 	})
 	switch {
 	case errors.Is(err, meet.ErrNoChange):
-		return m, nil
+		return false, nil
 	case err != nil:
-		return meet.Meet{}, fmt.Errorf("engine: %s could not be recorded declined in meet %s: %w", seat, id, err)
+		return false, fmt.Errorf("engine: %s could not be recorded declined in meet %s: %w", seat, id, err)
 	}
 	e.publishMeetRow(ctx, by, &row)
 	e.tellMeet(ctx, m, meetDeclinedWord(seat, why))
-	return m, nil
+	return true, nil
 }
 
 // itemCopy is a copy of item, which holds no reference: the caller's row and

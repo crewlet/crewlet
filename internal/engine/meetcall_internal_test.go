@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -156,6 +157,91 @@ func TestACallPastTheDepthCapAsksNoHolder(t *testing.T) {
 	}
 	if n := r.reserved("swe") + r.reserved("qa"); n != 0 {
 		t.Errorf("a call at the depth cap claimed %d slots", n)
+	}
+}
+
+// A CALL CUT ONCE ITS MEET IS WRITTEN STILL STARTS ITS SEATS: the record names swe
+// called, its slot is held for it, and nobody else would start it or say that
+// nothing did. The cut lands on the first of the meet's rows, and the feed holds
+// the rest of them too.
+//
+// Mutation: go on under the call's own context, for the rows or for the starts,
+// and this goes red.
+func TestACallCutOnceItsMeetIsWrittenStillStartsItsSeats(t *testing.T) {
+	t.Parallel()
+	r := newMeetRig(t)
+	ctx, cut := context.WithCancel(t.Context())
+	defer cut()
+	var said atomic.Bool
+	r.e.backends.Queue.AddPublishListener(func(_ context.Context, _ string, ev *events.Event) {
+		switch ev.Type {
+		case (types.MeetCalled{}).EventType():
+			cut()
+		case (types.MeetMessageSent{}).EventType():
+			said.Store(true)
+		}
+	})
+	got, err := r.e.callMeet(ctx, meetCalling{Turn: "lead-turn", Summary: "the release plan",
+		Message: "Can we ship on Friday?", Seats: []meetInvite{{Seat: "swe"}}})
+	if err != nil || got.Meet == nil || ctx.Err() == nil || got.Seats[0].State != meet.StateCalled {
+		t.Fatalf("the call, cut: %v, was answered %+v, %v; want swe called", ctx.Err(), got, err)
+	}
+	if !said.Load() {
+		t.Error("the feed holds no row of the meet's first message")
+	}
+	eventually(t, "swe to be recorded joined", func() bool {
+		return r.participant(t, got.Meet.ID, "swe").State == meet.StateJoined
+	})
+}
+
+// A START THAT COULD NOT BE PUBLISHED GIVES ITS CLAIM BACK: its seat is declined,
+// on the record and in what the caller is told, and the slot is free at once
+// rather than when the claim lapses. One whose start reached it, whatever the
+// publish answered, keeps its place. Neither seat here is in the company by now,
+// so neither has a topic to be started on.
+//
+// Mutation: keep the claim, tell the caller the seat is called, or decline one
+// that joined, and this goes red.
+func TestAStartThatCouldNotBePublishedGivesItsClaimBack(t *testing.T) {
+	t.Parallel()
+	ctx, id := t.Context(), uuid.New()
+	r := newMeetRig(t)
+	caller, err := r.e.callerRun(ctx, "lead-turn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, err := r.rt.coordinator.ClaimMeet("swe", "chatlet:c1", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, err := meet.Open(id, meetCallOf(caller, id, "the release plan"), []meet.Participant{
+		{Seat: "gone", State: meet.StateCalled}, {Seat: "reached", State: meet.StateCalled}}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.e.meets.Create(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if joined, err := r.e.joinMeetSeat(ctx, id, "reached", meet.HowStarted, "", "run-2"); err != nil || !joined {
+		t.Fatalf("joinMeetSeat = %v, %v", joined, err)
+	}
+	reached := meetSeatAnswer{Seat: "reached", State: meet.StateCalled, Claim: uuid.New()}
+	c := standingCall{caller: caller, invites: []meetInvite{{Seat: "gone"}, {Seat: "reached"}},
+		asked: []meetAsked{{seats: []string{"gone", "reached"}}}, answers: map[string]meetSeatAnswer{
+			"gone": {Seat: "gone", State: meet.StateCalled, Claim: claim}, "reached": reached}}
+
+	r.e.startMeetSeats(ctx, m, c, m.Message(1, "lead", "lead-turn", nil, "Ship it?", false, false))
+	if n := r.reserved("swe"); n != 0 {
+		t.Errorf("a start nobody was told of still holds %d slots", n)
+	}
+	if got := c.called(&m).Seats; !slices.Equal(got, []meetSeatAnswer{declined("gone", meet.ReasonUnavailable), reached}) {
+		t.Errorf("the caller is told %+v, want the seat nothing starts declined and the other as it was", got)
+	}
+	if p := r.participant(t, id, "gone"); p.State != meet.StateDeclined || p.Reason != meet.ReasonUnavailable {
+		t.Errorf("the seat nothing starts is %s %s on the record, want declined unavailable", p.State, p.Reason)
+	}
+	if p := r.participant(t, id, "reached"); p.State != meet.StateJoined {
+		t.Errorf("the seat its start reached is %s %s on the record, want still joined", p.State, p.Reason)
 	}
 }
 
