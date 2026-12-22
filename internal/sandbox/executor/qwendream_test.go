@@ -507,41 +507,66 @@ func TestAQwenRunNamesEachEarlierSessionItsHelperCouldNotFile(t *testing.T) {
 	}
 }
 
-// WHAT A KILLED RUN PLACED GOES BEFORE THE NEXT RUN BEGINS; a record line that
-// names anything but a chat of the store removes nothing.
+// WHAT A KILLED RUN PLACED GOES BEFORE THE NEXT RUN BEGINS, and the debug log it
+// left, each by its own record; a record line that names anything but a chat of the
+// store removes nothing. In a `~/.qwen` linked out of the box another's chats and
+// logs stay.
 //
-// Mutations, each red: drop the removal from the clear; keep the record; take a
-// line's path unchecked.
+// Mutations, each red: drop either removal from the clear; keep the record; take a
+// line's path unchecked; clear a linked directory whole.
 func TestAChatAKilledQwenRunPlacedGoesBeforeTheNextRun(t *testing.T) {
 	t.Parallel()
-	runner, box, chats := qwenDreamBox(t, "")
-	placed, err := filepath.Rel(box.Home(), chats)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := executor.PathsFor(box)
-	record, err := filepath.Rel(box.Home(), p.QwenPlaced())
-	if err != nil {
-		t.Fatal(err)
-	}
-	plant(t, box, map[string]string{
-		placed + "/" + qwenEarlierA + ".jsonl":         "{}\n",
-		placed + "/" + qwenEarlierB + ".jsonl.placing": "{",
-		placed + "/" + qwenEarlierC + ".jsonl":         "the box's own\n",
-		"outside.jsonl":                                "a person's\n",
-		record: "d1 " + placed + "/" + qwenEarlierA + ".jsonl\nd2 " + placed + "/" + qwenEarlierB + ".jsonl\n" +
-			"d3 outside.jsonl\nd4 " + placed + "/../../../../outside.jsonl\nd5 .qwen/projects/../../outside.jsonl\nd6\n\n" +
-			"d7 " + filepath.Dir(placed) + "/" + qwenEarlierC + ".jsonl\n",
-	})
-	runToEnd(t, runner, box, sandbox.RunRequest{Brief: "begin"})
-	if got := chatsIn(t, filepath.Join(box.Home(), "seen")); !slices.Equal(got, []string{qwenEarlierC + ".jsonl"}) {
-		t.Errorf("the next run began beside %v, want the box's own chat alone", got)
-	}
-	if boxFile(t, box, box.Home()+"/outside.jsonl") != "a person's\n" {
-		t.Error("the record's lines removed a file outside the store")
-	}
-	if _, err := os.Lstat(p.QwenPlaced()); !os.IsNotExist(err) {
-		t.Errorf("the record is left (%v)", err)
+	for name, linked := range map[string]bool{"in the box": false, "linked out": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, chats := qwenDreamBox(t, "")
+			p := executor.PathsFor(box)
+			if linked {
+				if err := os.Symlink(t.TempDir(), p.QwenDir()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var within [3]string
+			for i, at := range []string{chats, p.QwenPlaced(), p.QwenDebugged()} {
+				rel, err := filepath.Rel(box.Home(), at)
+				if err != nil {
+					t.Fatal(err)
+				}
+				within[i] = rel
+			}
+			placed, record, debugged := within[0], within[1], within[2]
+			plant(t, box, map[string]string{
+				placed + "/" + qwenEarlierA + ".jsonl":         "{}\n",
+				placed + "/" + qwenEarlierB + ".jsonl.placing": "{",
+				placed + "/" + qwenEarlierC + ".jsonl":         "another's\n",
+				".qwen/debug/" + qwenEarlierA + ".txt":         "the killed run's\n",
+				".qwen/debug/" + qwenEarlierC + ".txt":         "another's\n",
+				"outside.jsonl":                                "a person's\n",
+				debugged:                                       qwenEarlierA + "\n",
+				record: "d1 " + placed + "/" + qwenEarlierA + ".jsonl\nd2 " + placed + "/" + qwenEarlierB + ".jsonl\n" +
+					"d3 outside.jsonl\nd4 " + placed + "/../../../../outside.jsonl\nd5 .qwen/projects/../../outside.jsonl\nd6\n\n" +
+					"d7 " + filepath.Dir(placed) + "/" + qwenEarlierC + ".jsonl\n",
+			})
+			runToEnd(t, runner, box, sandbox.RunRequest{Brief: "begin"})
+			if got := chatsIn(t, filepath.Join(box.Home(), "seen")); !slices.Equal(got, []string{qwenEarlierC + ".jsonl"}) {
+				t.Errorf("the next run began beside %v, want the chat no run placed alone", got)
+			}
+			if boxFile(t, box, box.Home()+"/outside.jsonl") != "a person's\n" {
+				t.Error("the record's lines removed a file outside the store")
+			}
+			logs := chatsIn(t, p.QwenDebugDir())
+			if slices.Contains(logs, qwenEarlierA+".txt") {
+				t.Errorf("the killed run's debug log is left: %v", logs)
+			}
+			if linked && !slices.Contains(logs, qwenEarlierC+".txt") {
+				t.Errorf("the linked directory's logs are %v, want another's among them", logs)
+			}
+			for _, at := range []string{p.QwenPlaced(), p.QwenDebugged()} {
+				if _, err := os.Lstat(at); !os.IsNotExist(err) {
+					t.Errorf("the record %s is left (%v)", at, err)
+				}
+			}
+		})
 	}
 }
 
