@@ -123,9 +123,10 @@ func codexPassesEnded(paths Paths, outcome string) string {
 // nothing stops: what its turns left is read into the stream (`answered`), the
 // marker says only the memory is left ([Paths.Finishing]), and the server is held
 // until it is done. NOTHING ELSE OF THE RUN GOES ON MEANWHILE: its commands are
-// ended first, and one with a sub-agent at work is not held, its server stopped
-// as ever. WITHIN THE HARNESS'S STEP, since a poll takes a script past it for one
-// that is ending ([harnessOver]). An end asked of the run meanwhile cuts the wait.
+// ended first, then its note helper, and one with a sub-agent at work is not held,
+// its server stopped as ever. WITHIN THE HARNESS'S STEP, since a poll takes a
+// script past it for one that is ending ([harnessOver]). An end asked of the run
+// meanwhile cuts the wait.
 func codexPasses(paths Paths, wait codexMemoryWait) string {
 	if wait == (codexMemoryWait{}) {
 		return ""
@@ -145,6 +146,10 @@ func codexPasses(paths Paths, wait codexMemoryWait) string {
 	line(`found; pw=; while [ -n "$r" ] && [ "${#pw}" -lt %d ] && crpast "$before" "$r" 2> /dev/null | grep -E '^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"event_msg","payload":[{]"type":"(task_started|task_complete|turn_aborted)"' | tail -n 1 | grep -q '"type":"task_started"'; do pw=x$pw; sleep 0.1; done`,
 		codexTurnWritten)
 	line(`settled; answered; cp=`)
+	// THE NOTE HELPER GOES HERE, nothing being left to hand the run: one that died
+	// as it is held would be told as lost, and fail a run that answered. Its guard
+	// first, as at the run's end ([codexScript]).
+	line(`end "$gpid"; end "$hpid"`)
 	line(`trap 'end "$cp"; %s; exit 143' TERM`, strings.ReplaceAll(codexPassesEnded(paths, string(sandbox.PassCut)), "'", `'\''`))
 	line(`printf '%%s\n' %s > %s.next && mv -f %s.next %s`, q(string(mark)), marker, marker, marker)
 	line(`%s < /dev/null > %s & cp=$!; wait "$cp"`, codexMemoriesWait(paths), said)
@@ -154,6 +159,17 @@ func codexPasses(paths Paths, wait codexMemoryWait) string {
 	line(`fi`)
 	line(`fi`)
 	return b.String()
+}
+
+// codexHelperForgotten is the part of a run's script that forgets its note helper
+// and its guard where the hold ended them ([codexPasses]): the script ends what
+// they name again as it closes, up to an hour later, when another process may have
+// the number.
+func codexHelperForgotten(paths Paths, wait codexMemoryWait) string {
+	if wait == (codexMemoryWait{}) {
+		return ""
+	}
+	return "[ ! -e " + shellword.Quote(paths.Finishing()) + " ] || gpid= hpid=; "
 }
 
 // What codex-memories says of the wait (internal/notehelper): over, or its

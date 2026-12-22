@@ -178,8 +178,8 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// ends it at once (measured on 0.171.0), all within the job's grace.
 	// THEN what the nested hook left out said ([checkoutHome.saySkipped]) and
 	// THE HOME'S OWN CONFIGURATION BACK once the server is gone ([codexRestoreHome]).
-	line(`stop() { %s; end "$gpid"; end "$hpid"; end "$apid" again; gpid= hpid= apid=; rm -f %s; %s; %s; }`,
-		strings.TrimSpace(unwatch), sock, Codex{}.checkoutHome(paths).saySkipped(), codexRestoreHome(paths))
+	line(`stop() { %s; %send "$gpid"; end "$hpid"; end "$apid" again; gpid= hpid= apid=; rm -f %s; %s; %s; }`,
+		strings.TrimSpace(unwatch), codexHelperForgotten(paths, times.memory), sock, Codex{}.checkoutHome(paths).saySkipped(), codexRestoreHome(paths))
 	// THE THREAD, off the stream's first line past [recordsDueMark], the one
 	// `exec --json` prints as the server starts the thread, before its turn:
 	// written for the helper and reported for collection, with where the run
@@ -291,7 +291,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	b.WriteString(launchHarness(`codexrun "$@"`, paths))
 	if helped {
 		// The guard first, so a helper stopped below is never taken for lost.
-		line(`end "$gpid"; gpid=`)
+		line(`%send "$gpid"; gpid=`, codexHelperForgotten(paths, times.memory))
 		line(`if [ -e %s ]; then printf '{"type":"%s"}\n'; code=1; elif [ -e %s ]; then printf '{"type":"%s"}\n'; fi`,
 			q(paths.CodexHelperLost()), codexHelperLostEvent, q(paths.CodexHelperEnded()), codexHelperEndedEvent)
 	}
