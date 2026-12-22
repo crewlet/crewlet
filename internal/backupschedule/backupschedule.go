@@ -640,9 +640,6 @@ func (s *Schedule) noRoom(ctx context.Context, dir string, short *backup.NoRoomE
 // failed notes a backup that ended in an error, logged each time and told the
 // first, and answers how long until the next try.
 func (s *Schedule) failed(ctx context.Context, dir string, err error) time.Duration {
-	if ctx.Err() != nil {
-		return 0
-	}
 	retry, failures, news := s.owe(SkipFailed, 0, 0)
 	s.opts.Log.WarnContext(ctx, "backup_schedule_failed", "dir", dir, "error", err.Error(),
 		"failures", failures, "retry_in", retry.String())

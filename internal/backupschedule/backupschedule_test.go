@@ -175,30 +175,28 @@ func (n *node) refuse(err error) func(string) error {
 // first copy waits for the boot to settle, and as long again by node id, so a
 // fleet started together does not copy together.
 //
-// Mutation: drop FirstAfter from New and the first pass takes one; drop the
-// spread and every node's falls on one minute.
+// Mutations: drop FirstAfter from New, or the spread, and each begins early; have
+// the spread answer one time for every id, and all five fall on one minute.
 func TestTheFirstBackupWaitsForTheBootAndIsSpreadOverTheFleet(t *testing.T) {
 	t.Parallel()
-	n := newNode(t)
-	n.passes(FirstAfter - time.Second)
-	if len(n.taken) != 0 {
-		t.Fatalf("a backup began within %s of the start", FirstAfter)
-	}
-	n.passes(Spread + Every)
-	if len(n.taken) != 1 {
-		t.Fatalf("%d backups in the first %s, want one", len(n.taken), FirstAfter+Spread+Every)
-	}
-
 	seen := map[time.Duration]bool{}
 	for _, id := range []string{"node-0", "node-1", "node-2", "crewlet-data-0", "crewlet-data-1"} {
 		at := spread(id)
 		if at < 0 || at >= Spread {
 			t.Errorf("%s waits %s more, outside [0, %s)", id, at, Spread)
 		}
-		if at != spread(id) {
-			t.Errorf("%s waits a different time on another start", id)
-		}
 		seen[at] = true
+		n := newNode(t)
+		n.opts.NodeID = id
+		n.start()
+		n.passes(FirstAfter + at - time.Second)
+		if len(n.taken) != 0 {
+			t.Errorf("%s backed itself up within %s of its start", id, FirstAfter+at)
+		}
+		n.passes(2 * Every)
+		if len(n.taken) != 1 {
+			t.Errorf("%s took %d backups in its first %s, want one", id, len(n.taken), FirstAfter+at+2*Every)
+		}
 	}
 	if len(seen) != 5 {
 		t.Errorf("five nodes back up at %d times, want five", len(seen))
