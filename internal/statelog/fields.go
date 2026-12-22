@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // VersionedField is one record field that did not exist in a domain's base
@@ -19,8 +21,8 @@ import (
 // like any other. A field whose zero should not stamp declares `omitempty`
 // (or `omitzero`), so the struct decides presence.
 type VersionedField struct {
-	// Name is how the field is named to a person — "TurnSpend.Workers" — for
-	// a failure message and nothing else.
+	// Name is the field's name, "TurnSpend.Workers": in a failure message, and
+	// in every node's record of what it reads ([coord.RecordReads]).
 	Name string
 
 	// Since is the record version that introduced the field. At least 2:
@@ -82,6 +84,17 @@ func (f RecordFields) Minimum(op string, record []byte) (int, error) {
 	return minimum, nil
 }
 
+// Names is every field's name, sorted: what a node records that its build reads
+// ([coord.RecordReads]). Never nil, for a table of none is still an answer.
+func (f RecordFields) Names() []string {
+	out := make([]string, len(f))
+	for i, field := range f {
+		out[i] = field.Name
+	}
+	slices.Sort(out)
+	return out
+}
+
 // Ungated names the versioned fields a record carries that put a GATE above
 // what its own apply needs: every carried field not marked
 // [VersionedField.Gate] whose version is above the highest version among the
@@ -136,16 +149,29 @@ func (f RecordFields) Carried(op string, record []byte) []string {
 //   - The build reads EXACTLY the table's highest version, or 1 with no
 //     table. Claiming a version no field introduced, it would apply a newer
 //     peer's record at that version without the field it was minted for.
+//   - The names fit the record each node keeps of them ([coord.RecordReads]):
+//     at most [coord.MaxReadFields], each plain and at most
+//     [coord.MaxReadFieldBytes].
 func (f RecordFields) Check(reads int) error {
+	if len(f) > coord.MaxReadFields {
+		return fmt.Errorf("statelog: the table holds %d versioned fields and a node's record "+
+			"of what it reads holds %d: raise coord.MaxReadFields with the room its readers "+
+			"have measured again, or fold fields no log still carries into the base format",
+			len(f), coord.MaxReadFields)
+	}
 	highest := 1
 	names := map[string]bool{}
 	for _, field := range f {
 		switch {
 		case field.Name == "":
 			return fmt.Errorf("statelog: a versioned field names nothing — the " +
-				"name is what a refused record reports")
+				"name is what a refused record reports and a node says it reads")
 		case names[field.Name]:
 			return fmt.Errorf("statelog: the versioned field %s is listed twice", field.Name)
+		case len(field.Name) > coord.MaxReadFieldBytes || !plainName(field.Name):
+			return fmt.Errorf("statelog: the versioned field %q is not at most %d plain "+
+				"characters — every node keeps the name in the coordination store",
+				field.Name, coord.MaxReadFieldBytes)
 		case field.Since < 2:
 			return fmt.Errorf("statelog: the versioned field %s is at version %d — "+
 				"version 1 is the base format, so a field there needs no row and "+
@@ -168,6 +194,17 @@ func (f RecordFields) Check(reads int) error {
 			"version without the field it was minted for", reads, highest)
 	}
 	return nil
+}
+
+// plainName reports a name of printable ASCII that JSON writes as itself, no
+// space at either end.
+func plainName(name string) bool {
+	for i := range len(name) {
+		if name[i] < ' ' || name[i] > '~' {
+			return false
+		}
+	}
+	return !strings.ContainsAny(name, "\"\\<>&") && strings.TrimSpace(name) == name
 }
 
 // carriedBy reports whether a record's decoded root carries the field: a

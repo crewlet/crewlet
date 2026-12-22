@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
 	"github.com/crewlet/crewlet/internal/store"
@@ -878,10 +879,24 @@ func TestTheSuiteCatchesADomainThatStampsTheWrongVersion(t *testing.T) {
 		})
 	}
 
+	crowd := make(statelog.RecordFields, coord.MaxReadFields+1)
+	for i := range crowd {
+		crowd[i] = statelog.VersionedField{Name: fmt.Sprintf("widget.F%d", i), Since: 2, Path: []string{"f"}}
+	}
 	for name, tc := range map[string]struct {
 		domain statelog.Domain
 		names  string
 	}{
+		"a field table past what a node's record of its reads holds": {
+			domain: tabled{fields: crowd},
+			names:  "raise coord.MaxReadFields",
+		},
+		"a field name past what a node's record of its reads holds": {
+			domain: tabled{fields: statelog.RecordFields{{
+				Name: strings.Repeat("n", coord.MaxReadFieldBytes+1), Since: 2, Path: []string{"colour"},
+			}}},
+			names: "is not at most",
+		},
 		"a build that reads a version no field introduced": {
 			domain: readsAhead{controlDomain{}},
 			names:  "no field introduced",

@@ -2,7 +2,9 @@ package kv
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +14,45 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 )
+
+// A LATER BUILD'S RECORD OF WHAT IT READS IS AN ANSWER HERE, past every bound
+// this build writes one within: refused, it would leave the whole log's listing
+// unread on every older node until the roll ended, and each writer waiting on it
+// with it. One naming no fields at all stays refused: it says nothing.
+//
+// Mutation: hold a record read to PutRecordReads's bounds, and this is red.
+func TestALaterBuildsRecordOfWhatItReadsIsReadPastThisBuildsBounds(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := openFleet(t, embeddedNATS(t))
+	later := coord.RecordReads{Log: "tracker", NodeID: "node-1",
+		Fields: []string{"z", strings.Repeat("a", coord.MaxReadFieldBytes+1)}}
+	for i := range coord.MaxReadFields {
+		later.Fields = append(later.Fields, fmt.Sprintf("Later.Field%d", i))
+	}
+	if err := store.PutRecordReads(ctx, later); err == nil {
+		t.Fatal("this build wrote a record past its own bounds")
+	}
+	body, err := json.Marshal(later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := coord.RecordReadsKey(later.Log, later.NodeID)
+	if _, err := store.positions.Put(ctx, key, body); err != nil {
+		t.Fatalf("write the later build's record: %v", err)
+	}
+	got, err := store.RecordReads(ctx, later.Log)
+	if err != nil || len(got) != 1 || !got[0].Says(later.Fields) {
+		t.Errorf("the later build's record lists as %+v, %v, want what it says", got, err)
+	}
+
+	if _, err := store.positions.Put(ctx, key, []byte(`{"log":"tracker","node_id":"node-1"}`)); err != nil {
+		t.Fatalf("write a record of no fields: %v", err)
+	}
+	if got, err := store.RecordReads(ctx, later.Log); err == nil {
+		t.Errorf("a record naming no fields at all lists as %+v, want it refused", got)
+	}
+}
 
 // THE POSITIONS REGISTER HAS NO TTL, and this is the case that says why.
 //

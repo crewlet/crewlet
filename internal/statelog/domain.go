@@ -32,8 +32,9 @@ type Domain interface {
 	RecordVersion() int
 
 	// RecordFields is every field a record of this domain may carry beyond
-	// the base format that THIS BUILD reads: what its encoder stamps by and
-	// what its suite certifies. Empty where no record has gained one.
+	// the base format that THIS BUILD reads: what its encoder stamps by, what
+	// its suite certifies and what a node records that it reads
+	// ([coord.RecordReads]). Empty where no record has gained one.
 	RecordFields() RecordFields
 
 	// Envelope decodes the always-readable half of a record.
