@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"os"
@@ -42,6 +43,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"a listing of sub-agents' records": spawnedListCommand("/home/user/s/", []string{"'agent-a1.jsonl'"}),
 		"a first take's files":             firstTakeCommand("/home/user/r", "/home/user/d"), "a first take's times": firstTakeEach,
 		"a store's sizes":                  storeSizesCommand("/home/user/s.sqlite"),
+		"other keys' sizes":                diskSizesCommand([]string{"/home/user/a"}),
 		"a store put in place":             placeStoreCommand("/home/user/s.sqlite.restoring", "/home/user/s.sqlite", "1 3221225472"),
 		"a run's changes since its launch": changedAfterCommand("/home/user/r", "/home/user/d"),
 		"a held copy set aside":            setAsideScript(p.KimiHomeMCPConfig(), p.KimiMCPConfig())}
@@ -222,4 +224,50 @@ func TestAStorePast31BitsIsMeasuredAsItIs(t *testing.T) {
 	if got, want := strings.Fields(out), []string{strconv.Itoa(size), "0", "0"}; code != 0 || !slices.Equal(got, want) {
 		t.Errorf("the box says %v (%d, %s), want %v", got, code, errText, want)
 	}
+}
+
+// A DIRECTORY OF ANOTHER KEY IS SIZED BY WHAT THE BOX'S DU PRINTS, past a
+// 32-bit shell's integers too, and is not sized where du is missing, fails or
+// prints no number: a size only tells a person what was left out. Mutations,
+// each red: compute the bytes in the shell; read a name's second line as the
+// next directory's size; take a figure that is no number, or is past an int64.
+func TestADirectoryIsSizedByWhatTheBoxsDuPrints(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		du   string
+		want []int64
+	}{
+		"measured":         {`printf '12\t%s\n' "$2"`, []int64{12 << 10, 12 << 10}},
+		"past 31 bits":     {`printf '3221225472\t%s\n' "$2"`, []int64{3221225472 << 10, 3221225472 << 10}},
+		"past an int64":    {`printf '9223372036854775807\t%s\n' "$2"`, []int64{0, 0}},
+		"no number":        {`echo du: no such directory`, []int64{0, 0}},
+		"failing silently": {`exit 1`, []int64{0, 0}},
+		"missing":          {"", []int64{0, 0}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bin := t.TempDir()
+			if tc.du != "" {
+				body := "#!/bin/sh\n" + tc.du + "\n"
+				if err := os.WriteFile(filepath.Join(bin, "du"), []byte(body), 0o755); err != nil { //nolint:gosec // the box's stand-in
+					t.Fatal(err)
+				}
+			}
+			_, box, _ := memoryBox(t)
+			got := diskSizes(t.Context(), duOnly{Sandbox: box, bin: bin}, "/h", []string{"p/a\nb", "p/c"})
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("two directories are sized %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// duOnly is a box whose PATH holds bin alone, the shell's own words aside.
+type duOnly struct {
+	sandbox.Sandbox
+	bin string
+}
+
+func (b duOnly) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	return b.Sandbox.Exec(ctx, "PATH="+b.bin+"; export PATH; "+cmd, opts)
 }

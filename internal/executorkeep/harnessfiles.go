@@ -590,8 +590,10 @@ type LeftOut struct {
 	// Size is how big what was not kept is, by why: a store's own bytes in its
 	// box with its write-ahead log's ([LeftStoreRefused], [LeftStillRunning]);
 	// its stored copy's ([LeftNotRestored]); its rebuilt copy's for every other
-	// reason. [LeftChangedMeanwhile] alone sizes a text file too: the turn's
-	// copy, or for a removal the copy that stands. 0 is a file not sized.
+	// reason. Two size more than a store: [LeftChangedMeanwhile] a text file
+	// too, the turn's copy, or for a removal the copy that stands; and
+	// [LeftOtherKey] its directory, the space all in it takes on the box's
+	// disk. 0 is one not sized.
 	Size int64 `json:"size,omitempty"`
 }
 
@@ -610,8 +612,8 @@ type LeftOuts struct {
 // is named by as much of it as is one.
 func (l *LeftOuts) Add(p string, why LeftOutReason) { l.add(LeftOut{Path: p, Why: why}) }
 
-// AddStore names the store at p left out for why, of size bytes ([LeftOut.Size]).
-func (l *LeftOuts) AddStore(p string, why LeftOutReason, size int64) {
+// AddSized names p left out for why, of size bytes, 0 for not sized ([LeftOut.Size]).
+func (l *LeftOuts) AddSized(p string, why LeftOutReason, size int64) {
 	l.add(LeftOut{Path: p, Why: why, Size: size})
 }
 

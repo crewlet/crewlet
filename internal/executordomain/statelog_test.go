@@ -239,7 +239,7 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 			executordomain.OpHarnessApply, seatScope(id), h
 	case "HarnessFiles.LeftOut.Files.Size":
 		h := harnessOf(id)
-		h.LeftOut.AddStore("memory/"+id+".sqlite", executorkeep.LeftStoreRefused, 8<<10)
+		h.LeftOut.AddSized("memory/"+id+".sqlite", executorkeep.LeftStoreRefused, 8<<10)
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessApply, seatScope(id), h
 	case "RecordEnvelope.Op harness_remove":

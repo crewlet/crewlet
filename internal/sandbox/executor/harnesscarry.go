@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"math"
 	"path"
 	"slices"
 	"strconv"
@@ -1295,6 +1296,44 @@ func boxRealpath(ctx context.Context, box sandbox.Sandbox, dir, what string) (st
 // [executorkeep.LeftOutNamedMax] it names.
 const memoryOtherKeysNamedMax = 4
 
+// diskSizesCommand prints the KiB each of dirs takes on the box's disk, a line
+// each, 0 for one du cannot measure. THE SHELL ONLY PRINTS THEM, so one past
+// 2³¹ holds in a 32-bit shell; a name du prints with a newline in it stays out,
+// its first line alone being read.
+func diskSizesCommand(dirs []string) string {
+	cmd := "for d in"
+	for _, d := range dirs {
+		cmd += " " + shellword.Quote(d)
+	}
+	return cmd + `; do du -sk "$d" 2> /dev/null | { n=; read -r n _; echo "${n:-0}"; }; done`
+}
+
+// diskSizes is the bytes each of dirs, under root, takes on the box's disk, 0
+// for one not measured, and asks the box nothing where there is none. A size
+// only tells a person how much was left out, so none it cannot read fails a
+// take.
+func diskSizes(ctx context.Context, box sandbox.Sandbox, root string, dirs []string) []int64 {
+	sizes := make([]int64, len(dirs))
+	if len(dirs) == 0 {
+		return sizes
+	}
+	at := make([]string, len(dirs))
+	for i, d := range dirs {
+		at[i] = path.Join(root, d)
+	}
+	res, err := box.Exec(ctx, diskSizesCommand(at), sandbox.ExecOptions{})
+	said := strings.Fields(res.Stdout)
+	if err != nil || res.ExitCode != 0 || len(said) != len(dirs) {
+		return sizes
+	}
+	for i, s := range said {
+		if kib, err := strconv.ParseInt(s, 10, 64); err == nil && kib > 0 && kib <= math.MaxInt64>>10 {
+			sizes[i] = kib << 10
+		}
+	}
+	return sizes
+}
+
 // shadowing is each file read lists in a skill of a shared skill scope that
 // takes, from another directory, the name of a skill the launch left there
 // (launched: its config's, the box's setup's or the run's script's, by stored
@@ -1465,13 +1504,12 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	// elsewhere or nowhere ([memoryStore.heldToStated]): the launch wrote it.
 	launchPlaces := slices.Collect(maps.Values(rec.Places))
 	read.otherKeys = slices.DeleteFunc(read.otherKeys, func(p string) bool { return slices.Contains(launchPlaces, p) })
-	for i, p := range read.otherKeys {
-		if i == memoryOtherKeysNamedMax {
-			take.LeftOut.Count(len(read.otherKeys) - i)
-			break
-		}
-		take.LeftOut.Add(p, executorkeep.LeftOtherKey)
+	named := read.otherKeys[:min(len(read.otherKeys), memoryOtherKeysNamedMax)]
+	sizes := diskSizes(ctx, box, row.Root(paths), named)
+	for i, p := range named {
+		take.LeftOut.AddSized(p, executorkeep.LeftOtherKey, sizes[i])
 	}
+	take.LeftOut.Count(len(read.otherKeys) - len(named))
 	if take.Web, err = streamShows(ctx, box, paths.Stream(), row.WebMarks); err != nil {
 		return sandbox.MemoryTake{}, err
 	}
@@ -1559,7 +1597,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		return delivered || placed || seeded[p] || installedIn(rec.Installed, p)
 	}
 	for _, p := range slices.Sorted(maps.Keys(rec.NotRestored)) {
-		take.LeftOut.AddStore(p, executorkeep.LeftNotRestored, rec.NotRestored[p])
+		take.LeftOut.AddSized(p, executorkeep.LeftNotRestored, rec.NotRestored[p])
 	}
 	stores := storeTake{harness: r.harness.Name(), box: box, scrub: scrubber, room: room}
 	for _, p := range read.tooLarge {

@@ -693,6 +693,11 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 					t.Errorf("the take changes %v and leaves out %v: want nothing taken, %v left out", keysOf(changes),
 						left, want)
 				}
+				for _, f := range take.LeftOut.Files {
+					if (f.Size > 0) != (f.Why == executorkeep.LeftOtherKey) {
+						t.Errorf("%s (%s) is sized %d: want another key's directory sized, and it alone", f.Path, f.Why, f.Size)
+					}
+				}
 				return
 			}
 			c := changes[stored+"first.md"]

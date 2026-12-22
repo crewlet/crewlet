@@ -107,8 +107,9 @@ export type HarnessLeftOutWhy =
   | "changed_meanwhile"
   | "removal_held";
 
-/** One file an apply left out, and why; `size` is a store's bytes, or those of
- *  any file `changed_meanwhile`, absent for one not sized. */
+/** One file an apply left out, and why; `size` is a store's bytes, those of
+ *  any file `changed_meanwhile`, or the disk space of an `other_key`
+ *  directory, absent for one not sized. */
 interface HarnessLeftOutFile {
   path: string;
   why: string;

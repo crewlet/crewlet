@@ -114,8 +114,8 @@ type HarnessMemoryLeftOut struct {
 }
 
 // HarnessLeftOutFile is one file an apply left out, and why, with its size
-// where the reason sizes one: a store, or any file another change met
-// ([executorkeep.LeftOut]).
+// where the reason sizes one: a store, any file another change met, or a
+// directory of another key ([executorkeep.LeftOut]).
 type HarnessLeftOutFile struct {
 	Path string                     `json:"path" untrusted:"name"`
 	Why  executorkeep.LeftOutReason `json:"why"`

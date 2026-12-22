@@ -29,7 +29,7 @@ func worstHarnessTurn() executorkeep.TurnProvenance {
 func worstLeftOut() executorkeep.LeftOuts {
 	var out executorkeep.LeftOuts
 	for range executorkeep.LeftOutNamedMax + 1 {
-		out.AddStore(strings.Repeat("<", executorkeep.HarnessPathMaxBytes), executorkeep.LeftStoreRefused, 1<<62)
+		out.AddSized(strings.Repeat("<", executorkeep.HarnessPathMaxBytes), executorkeep.LeftStoreRefused, 1<<62)
 	}
 	return out
 }

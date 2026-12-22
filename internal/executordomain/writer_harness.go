@@ -56,8 +56,9 @@ type HarnessTurn struct {
 
 	// Beside is what else the turn's box was given of each skill Files changes,
 	// by path and digest ([executorkeep.SkillFilesBeside]): with it a skill is
-	// judged whole ([harnessPlanner.splitSkills]). Nil where Files changes a
-	// skill is an older build's, whose files are judged one by one. For the
+	// judged whole ([harnessPlanner.splitSkills]). NIL AND EMPTY DIFFER: empty
+	// says the box was given nothing else of them, nil, which the wire leaves
+	// off, is an older build's, whose files are judged one by one. For the
 	// decision alone: no record carries it.
 	Beside map[string]string
 }
@@ -879,7 +880,7 @@ func (p *harnessPlanner) leave(path string, why executorkeep.LeftOutReason) {
 // leaveSized is leave of a file of size bytes, 0 for one not sized
 // ([executorkeep.LeftOut.Size]).
 func (p *harnessPlanner) leaveSized(path string, why executorkeep.LeftOutReason, size int64) {
-	p.leftOut.AddStore(path, why, size)
+	p.leftOut.AddSized(path, why, size)
 	if p.stored(path) == nil {
 		p.goneMark(path)
 	}
