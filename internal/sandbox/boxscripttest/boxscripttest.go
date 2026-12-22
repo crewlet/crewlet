@@ -235,6 +235,12 @@ type shellNumbers struct {
 	// function's name stands as a command only ([shellNumbers.positionalHeld]).
 	commands string
 	funcs    []shellFunc
+	// sets, reads and calls are what the script says of a variable and of a
+	// function, each read off it once: held asks again on every path that leads
+	// to a name, and a script's paths grow far faster than its length.
+	sets  map[string][]assignment
+	reads map[string]bool
+	calls map[string][]int
 }
 
 // shellFunc is a function a script defines, and its body's span.
@@ -269,7 +275,8 @@ func shellText(script string, doubled bool) string {
 }
 
 func newShellNumbers(script string) *shellNumbers {
-	n := &shellNumbers{script: shellText(script, false), commands: shellText(script, true)}
+	n := &shellNumbers{script: shellText(script, false), commands: shellText(script, true),
+		sets: map[string][]assignment{}, reads: map[string]bool{}, calls: map[string][]int{}}
 	script = n.script
 	for _, m := range shellFuncDef.FindAllStringSubmatchIndex(script, -1) {
 		n.funcs = append(n.funcs, shellFunc{name: script[m[2]:m[3]], from: m[1] - 1,
@@ -317,7 +324,10 @@ type assignment struct {
 // assignments is every value the script sets v to: by an assignment, or as
 // a for loop's words.
 func (n *shellNumbers) assignments(v string) []assignment {
-	var found []assignment
+	found, ok := n.sets[v]
+	if ok {
+		return found
+	}
 	set := regexp.MustCompile(`(?:^|[\s;&|({!])` + v + `=`)
 	for _, loc := range set.FindAllStringIndex(n.script, -1) {
 		if strings.HasSuffix(n.script[:loc[0]+1], "-v ") {
@@ -332,6 +342,35 @@ func (n *shellNumbers) assignments(v string) []assignment {
 			found = append(found, assignment{word: w, at: loc[1]})
 		}
 	}
+	n.sets[v] = found
+	return found
+}
+
+// read reports whether a `read` of the script sets v.
+func (n *shellNumbers) read(v string) bool {
+	is, ok := n.reads[v]
+	if !ok {
+		is = regexp.MustCompile(`\bread\b[^;|&\n<]*\s` + v + `\b`).MatchString(n.script)
+		n.reads[v] = is
+	}
+	return is
+}
+
+// callsOf is where the words of each call of the function name begin.
+func (n *shellNumbers) callsOf(name string) []int {
+	found, ok := n.calls[name]
+	if ok {
+		return found
+	}
+	call := regexp.MustCompile(`(?m)(?:^|[;&|({!]|\b(?:if|then|else|elif|do|while|until))[ \t]*` + name +
+		`(?:[ \t;]|$)`)
+	for _, loc := range call.FindAllStringIndex(n.commands, -1) {
+		if strings.HasPrefix(n.commands[loc[0]:], "(") && strings.HasSuffix(n.commands[:loc[0]], "(") {
+			continue // $((…)) is arithmetic, no command
+		}
+		found = append(found, loc[1])
+	}
+	n.calls[name] = found
 	return found
 }
 
@@ -356,7 +395,7 @@ func (n *shellNumbers) varHeld(v string, at int, seen map[string]bool) bool {
 	if strings.Contains(n.script[from:at], "${#"+v+"}") {
 		return true
 	}
-	if len(set) == 0 || regexp.MustCompile(`\bread\b[^;|&\n<]*\s`+v+`\b`).MatchString(n.script) {
+	if len(set) == 0 || n.read(v) {
 		return false
 	}
 	seen = with(seen, v)
@@ -395,13 +434,8 @@ func (n *shellNumbers) positionalHeld(p string, at int, seen map[string]bool) bo
 	}
 	seen = with(seen, key)
 	arg, _ := strconv.Atoi(p)
-	call := regexp.MustCompile(`(?m)(?:^|[;&|({!]|\b(?:if|then|else|elif|do|while|until))[ \t]*` + f.name +
-		`(?:[ \t;]|$)`)
-	for _, loc := range call.FindAllStringIndex(n.commands, -1) {
-		if strings.HasPrefix(n.commands[loc[0]:], "(") && strings.HasSuffix(n.commands[:loc[0]], "(") {
-			continue // $((…)) is arithmetic, no command
-		}
-		if args := wordsFrom(n.script, loc[1]); arg <= len(args) && !n.held(args[arg-1], loc[1], seen) {
+	for _, words := range n.callsOf(f.name) {
+		if args := wordsFrom(n.script, words); arg <= len(args) && !n.held(args[arg-1], words, seen) {
 			return false
 		}
 	}
@@ -446,15 +480,4 @@ func Unheld(script string) []string {
 		}
 	}
 	return unheld
-}
-
-// InShell is the script a command runs: the one `sh -c` or `sh -lc` is
-// handed, quoted as the runner quotes it, else the command.
-func InShell(cmd string) string {
-	for _, prefix := range []string{"sh -c '", "sh -lc '"} {
-		if quoted, ok := strings.CutPrefix(cmd, prefix); ok && strings.HasSuffix(quoted, "'") {
-			return strings.ReplaceAll(strings.TrimSuffix(quoted, "'"), `'\''`, "'")
-		}
-	}
-	return cmd
 }

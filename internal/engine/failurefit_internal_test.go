@@ -37,16 +37,16 @@ func TestATurnsFailureIsFitWhereItIsComposed(t *testing.T) {
 	for n := executorkeep.FailureMaxBytes - 120; n <= executorkeep.FailureMaxBytes; n += 7 {
 		words := failureWords(n)
 		builders := map[string]struct{ got, composed string }{
-			"abandoned": {abandonedEnding(turn.Result{}, reply, colleagueAnswer{}, "it broke",
+			"abandoned": {abandonedEnding(turn.Result{}, reply, "it broke",
 				errors.New(words)).Failure,
 				fmt.Sprintf("the resumed turn broke and was abandoned (%s): %v", "it broke", words)},
-			"launch abandoned": {launchAbandonedEnding(turn.Result{}, reply, colleagueAnswer{},
+			"launch abandoned": {launchAbandonedEnding(turn.Result{}, reply,
 				errors.New(words)).Failure,
 				"the turn's executor launch was abandoned after its run was recorded: " + words},
 			"panicked": {panickedEnding(&turn.PanicError{Value: words}).Failure,
 				"the resumed turn panicked and was abandoned: " + words},
 			"breach": {endingOf(turn.Result{Breach: &turn.Breach{Kind: types.GuardDepthCap, Detail: words}},
-				reply, colleagueAnswer{}).Failure,
+				reply).Failure,
 				"the turn stopped on the engine's " + string(types.GuardDepthCap) + " guard: " + words},
 		}
 		for name, b := range builders {

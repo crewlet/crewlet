@@ -68,7 +68,7 @@ type drainLedger struct {
 }
 
 func (l *drainLedger) spool(dir string) sandbox.SessionSpool {
-	return sandbox.SessionSpool{Dir: dir,
+	return sandbox.SessionSpool{Dir: dir, Rebuild: rebuildAnywhere,
 		Take: func(n int64) error {
 			l.mu.Lock()
 			defer l.mu.Unlock()

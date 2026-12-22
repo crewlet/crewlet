@@ -48,8 +48,8 @@ func TestATurnBlockedOnSomebodyAlreadyAskedEndsDone(t *testing.T) {
 	}
 	// The executor's account has to survive the loop, because two readers
 	// downstream have nothing else: the turn's end on the executor log, which
-	// the conversation's next turn is told, and the A2A answer on a turn
-	// that produced no prose.
+	// the conversation's next turn is told, and the reviewer of a turn that
+	// produced no prose.
 	if res.LastWork == nil {
 		t.Fatal("the executor's round did not survive the turn")
 	}
@@ -82,11 +82,11 @@ func TestAskingAColleagueDoesNotEndATurnTheRequesterIsWaitingOn(t *testing.T) {
 			Evidence: "needs a deploy key I do not hold; asked the CTO",
 			Text:     "I've asked the CTO.",
 			// Reached somebody — just not the person waiting.
-			Calls: []ledger.Call{{Name: "a2a_ask"}},
+			Calls: []ledger.Call{{Name: "call_meet"}},
 		}},
 		surfaces: []turn.Surface{{
-			Catalogue:  []string{"slack_post", "a2a_ask"},
-			Deliveries: map[string]string{"slack_post": "test", "a2a_ask": "a2a"},
+			Catalogue:  []string{"slack_post", "call_meet"},
+			Deliveries: map[string]string{"slack_post": "test", "call_meet": "meet"},
 		}},
 		reviews: []turn.Review{{Decision: phase.Done, Notes: "sensible"}},
 	}

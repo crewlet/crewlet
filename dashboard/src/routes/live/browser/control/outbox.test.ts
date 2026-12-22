@@ -798,6 +798,25 @@ describe("answers", () => {
     });
   });
 
+  // A PRESS KEPT FROM THE PAGE AS THE PICTURE MOVED IS SAID until an act done
+  // since is applied, as any notice is; nothing is said once input is not
+  // taken.
+  // Mutation: say it whatever is taken.
+  test("a press the picture's move kept from the page is said until an act done since is applied", async () => {
+    const { store, outbox } = await holding();
+    outbox.moved();
+    expect(outbox.state().notice).toEqual({ kind: "moved" });
+    outbox.push([key("Enter")]);
+    await flush();
+    expect(batches().map((b) => b.events)).toEqual([[key("Enter")]]);
+    expect(outbox.state().notice).toBeNull();
+    store.letGo();
+    await flush();
+    expect(outbox.accepting()).toBe(false);
+    outbox.moved();
+    expect(outbox.state().notice).toBeNull();
+  });
+
   // Mutation: leave a notice standing past a copy of nothing; or clear it by
   // what followed the copy in its batch, unplayed, or by the copy's act alone.
   test("a copy of nothing clears a notice said before it, as an act applied does", async () => {
@@ -2672,6 +2691,78 @@ describe("how fast the input shows", () => {
     expect(carried()[2]).toEqual([
       { seq: 1, key_to_paint_ms: 160 },
       { seq: 2, key_to_paint_ms: 80 },
+    ]);
+  });
+
+  // A POINTER'S MOVE IS NO INPUT SHOWN: the box lists a move on the frame
+  // showing the next change within 250 ms, the click the pointer went to among
+  // them, so a sample of it would time the pointer's travel, and a batch of
+  // moves alone gives none, though a tag lists it. Mutation: stamp a batch of
+  // moves alone.
+  test("a batch of pointer moves alone is not measured", async () => {
+    const { outbox } = await holding();
+    outbox.push([move(10)]);
+    await wait(50);
+    outbox.push([button("down")]);
+    await wait(50);
+    expect(batches().map((b) => b.events)).toEqual([[move(10)], [button("down")]]);
+    paint(outbox, [1, 2], 160);
+    await pressed(outbox);
+    expect(carried()[2]).toEqual([{ seq: 2, key_to_paint_ms: 110 }]);
+  });
+
+  // A CLICK CARRYING MOVES IS MEASURED FROM THE CLICK: moves queued behind the
+  // batch in flight ride the click's batch, which is measured, from the press,
+  // never from the move before it. Mutations: leave a batch holding a move
+  // unmeasured; stamp it with the move.
+  test("a click batch carrying moves is measured from the click", async () => {
+    const { outbox } = await holding();
+    const first = deferred();
+    answer("input", first.promise);
+    outbox.push([key("Tab")]);
+    await wait(20);
+    outbox.push([move(10)]);
+    await wait(30);
+    outbox.push([move(20)]);
+    await wait(30);
+    outbox.push([button("down")]);
+    await wait(20);
+    first.give(applied(batches()[0]!));
+    await flush();
+    expect(batches()[1]).toMatchObject({ seq: 2, events: [move(20), button("down")] });
+    paint(outbox, [2], 200);
+    await pressed(outbox);
+    expect(carried()[2]).toEqual([{ seq: 2, key_to_paint_ms: 120 }]);
+  });
+
+  // A DRAG'S MOVES ARE NO INPUT SHOWN EITHER: made with a button held, they
+  // go unmeasured as a hover's do, since one that draws nothing is listed on
+  // the frame showing the let go, while the press and the let go are
+  // measured. Mutation: measure a batch of moves made while the box holds a
+  // button down.
+  test("a drag's batch of moves alone is not measured, its press and let go are", async () => {
+    const { outbox } = await holding();
+    outbox.push([button("down")]);
+    await wait(50);
+    outbox.push([move(10)]);
+    await wait(50);
+    outbox.push([move(20)]);
+    await wait(50);
+    outbox.push([button("up")]);
+    await wait(50);
+    expect(batches().map((b) => b.events)).toEqual([
+      [button("down")],
+      [move(10)],
+      [move(20)],
+      [button("up")],
+    ]);
+    paint(outbox, [1], 60);
+    paint(outbox, [2], 110);
+    paint(outbox, [3, 4], 190);
+    await pressed(outbox);
+    expect(carried()[4]).toEqual([
+      { seq: 1, key_to_paint_ms: 60 },
+      { seq: 4, key_to_paint_ms: 40 },
     ]);
   });
 

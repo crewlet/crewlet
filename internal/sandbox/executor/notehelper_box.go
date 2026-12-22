@@ -32,18 +32,22 @@ type hostBox interface {
 // noteHelperPlatform is the note helper build a container's or a pod's box
 // runs, off its answer to [noteHelperUname]: Linux, on its machine as Go names
 // it. Such a box is Linux whatever the engine's host; a direct box is never
-// asked ([hostBox]).
+// asked ([hostBox]). Each refusal says what to change: the box's answer, or
+// where the run runs ([noHelperBuildFix]).
 func noteHelperPlatform(uname string) (helperbuild.Platform, error) {
 	fields := strings.Fields(uname)
 	if len(fields) != 2 {
 		return helperbuild.Platform{}, fmt.Errorf("executor: this box answers `uname -sm`, and the kernel's "+
-			"/proc/sys/kernel/arch after it, with %s, not its kernel and machine, so no note helper build can "+
-			"be picked for it (a container's or a pod's box runs one built for %s): %w",
-			strconv.Quote(strings.TrimSpace(uname)), words.And(linuxBuilds()), errNoHelperBuild)
+			"%s after it, with %s, not its kernel and machine, so no note helper build can be picked for it "+
+			"(a container's or a pod's box runs one built for %s): %w; give the box a `uname` that answers "+
+			"`-sm` with its kernel and machine or, with none, a Linux 6.1 or later kernel whose %s it can read",
+			kernelArchFile, strconv.Quote(strings.TrimSpace(uname)), words.And(linuxBuilds()), errNoHelperBuild,
+			kernelArchFile)
 	}
 	if fields[0] != "Linux" {
 		return helperbuild.Platform{}, fmt.Errorf("executor: this box's kernel is %s, and a container's or a "+
-			"pod's box runs the note helper's Linux build alone: %w", strconv.Quote(fields[0]), errNoHelperBuild)
+			"pod's box runs the note helper's Linux build alone: %w; %s",
+			strconv.Quote(fields[0]), errNoHelperBuild, noHelperBuildFix)
 	}
 	p := helperbuild.Platform{OS: "linux"}
 	switch fields[1] {
@@ -53,10 +57,17 @@ func noteHelperPlatform(uname string) (helperbuild.Platform, error) {
 		p.Arch = "arm64"
 	default:
 		return helperbuild.Platform{}, fmt.Errorf("executor: this box's machine is %s, and the note helper is "+
-			"built for x86_64 and aarch64 alone: %w", strconv.Quote(fields[1]), errNoHelperBuild)
+			"built for x86_64 and aarch64 alone: %w; %s", strconv.Quote(fields[1]), errNoHelperBuild, noHelperBuildFix)
 	}
 	return p, nil
 }
+
+// noHelperBuildFix is where a run refused for want of a note helper build can
+// run instead: a box of [helperbuild.Platforms], Linux on x86_64 or aarch64
+// for any box, and macOS on either for a direct box alone ([helperbuild.ForHost]).
+// TestTheNoBuildFixNamesEveryBuildAndNoOther holds it to Platforms.
+const noHelperBuildFix = "start the run in a box on an x86_64 or aarch64 Linux machine, or in a `direct` box on a " +
+	"macOS host (the `run_in` of its `providers.llm` entry, else `providers.sandbox.default_run_in`, picks the cell)"
 
 // platformNames is helperbuild.Platforms as Go writes each.
 func platformNames() []string {

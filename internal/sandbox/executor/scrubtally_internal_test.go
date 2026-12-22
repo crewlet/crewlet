@@ -17,10 +17,10 @@ import (
 // Each case takes one removal through the take's scrub, tally and meter: a
 // value far longer than its marker; seven CJK characters (21 bytes); a
 // GitHub token; a credential's string and number; and a tool definition the
-// cut takes out. A Codex count, a figure its rollout states, is never raised.
+// cut takes out.
 //
 // Mutation: drop any tally, count length less kept length, or have Claude
-// Code or Qwen Code charge no member, and a case goes red.
+// Code, Qwen Code or Codex charge no member, and a case goes red.
 func TestACountIsNeverBelowWhatTheScrubTookOut(t *testing.T) {
 	t.Parallel()
 	long := "sk-engine-" + strings.Repeat("Q7x", 100)
@@ -42,9 +42,6 @@ func TestACountIsNeverBelowWhatTheScrubTookOut(t *testing.T) {
 		session, release string
 		values           []string
 		archive          []byte
-		// stated says the count is a figure the session states, which the
-		// scrub never moves: the take's count is the box's exactly.
-		stated bool
 	}{
 		"a Qwen Code chat file": {carries: QwenCode{}, release: qwenRelease(), values: []string{long, short},
 			archive: tarOfMembers(t, []tarMember{{h: qwenMember, body: qwenTallyChat(t, planted)}})},
@@ -58,7 +55,7 @@ func TestACountIsNeverBelowWhatTheScrubTookOut(t *testing.T) {
 		"a Claude Code tool definition the cut takes out": {carries: ClaudeCode{}, session: ctSession,
 			release: "2.1.322", values: []string{ltServer}, archive: claude(ltRecord("2.1.322", "", ltRenamed, ltEcho))},
 		"a Codex rollout": {carries: Codex{}, release: codexCarryRelease, values: []string{long, short},
-			archive: codexArchive(t, codex), stated: true},
+			archive: codexArchive(t, codex)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -71,7 +68,7 @@ func TestACountIsNeverBelowWhatTheScrubTookOut(t *testing.T) {
 			tally := newScrubTally(tc.carries, tc.session)
 			meter := newContextMeter(t.Context(), tc.carries, tc.session, tc.release, new(passBudget))
 			var kept bytes.Buffer
-			err = scrubArchive(tc.carries.layout(), bytes.NewReader(tc.archive), reopenOf(tc.archive),
+			err = scrubArchive(t.Context(), tc.carries.layout(), bytes.NewReader(tc.archive), reopenOf(tc.archive),
 				io.MultiWriter(&kept, meter), takeScrubber(tc.carries, tc.values), testBounds.tallying(tally))
 			meter.finish(err, tally.taken)
 			if err != nil {
@@ -79,15 +76,11 @@ func TestACountIsNeverBelowWhatTheScrubTookOut(t *testing.T) {
 			}
 			alone, err := tc.carries.meter(t.Context(), bytes.NewReader(kept.Bytes()), tc.session, tc.release,
 				new(passBudget))
-			if n, ok := alone.count.Bound(); err != nil || !ok || (n >= raw) != tc.stated {
+			if n, ok := alone.count.Bound(); err != nil || !ok || n >= raw {
 				t.Fatalf("the kept archive alone counts %+v (%v) against the box's %d, so this proves nothing",
 					alone.count, err, raw)
 			}
-			got, ok := meter.count().Bound()
-			switch {
-			case tc.stated && got != raw:
-				t.Errorf("the take counts %+v, not the %d the session states", meter.count(), raw)
-			case !ok || got < raw:
+			if got, ok := meter.count().Bound(); !ok || got < raw {
 				t.Errorf("the take counts %+v, below the %d its box's unscrubbed copy counts", meter.count(), raw)
 			}
 		})
@@ -108,7 +101,7 @@ func TestATallyCountsWhatEachKeptByteLostOnce(t *testing.T) {
 	archive := tarOfMembers(t, []tarMember{{h: qwenMember, body: body}})
 	tally := newScrubTally(QwenCode{}, "")
 	var kept bytes.Buffer
-	if err := scrubArchive(archiveTar, bytes.NewReader(archive), reopenOf(archive), &kept,
+	if err := scrubArchive(t.Context(), archiveTar, bytes.NewReader(archive), reopenOf(archive), &kept,
 		newScrubber([]string{value}), testBounds.tallying(tally)); err != nil {
 		t.Fatalf("the scrub: %v", err)
 	}

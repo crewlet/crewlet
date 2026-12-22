@@ -59,10 +59,10 @@ func (Codex) VersionCommand() string { return "codex --version" }
 // ([codexArchiveFormat]).
 func (Codex) layout() archiveLayout { return archiveTar }
 
-// charges is false: Codex's count is the figure its rollout's newest
-// token_count states, which no byte the scrub takes out moves
-// ([carrier.charges], [codexCounting.line]).
-func (Codex) charges(string, string) bool { return false }
+// charges reports whether member is the rollout: Codex's count charges the
+// bytes of the items its newest figure leaves out ([carrier.charges],
+// [codexItems]).
+func (Codex) charges(_, member string) bool { return codexIsMember(member) }
 
 // Continues reports whether a session written by Codex release writer can be
 // continued in a box whose Codex is release box ([carrier]): only where the

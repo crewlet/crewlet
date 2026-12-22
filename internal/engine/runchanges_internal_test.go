@@ -261,7 +261,7 @@ func TestARunsOpenIsHeldToWhoeverWokeItsTurn(t *testing.T) {
 		name, colleague string
 		want            *gitlet.WriteCeiling
 	}{
-		{"a colleague's ask", "designer", &gitlet.WriteCeiling{Kind: gitlet.WriteCeilingSeat, Seat: "designer"}},
+		{"a meet's call", "designer", &gitlet.WriteCeiling{Kind: gitlet.WriteCeilingSeat, Seat: "designer"}},
 		{"nobody's ask", "", nil},
 	} {
 		run := openingRun()
@@ -304,7 +304,7 @@ func TestARunsOpenIsMadeForWhomItsTurnWorksFor(t *testing.T) {
 		carrier *types.WorkingFor
 		asked   *gitlet.WriteCeiling
 	}{
-		{"a colleague's ask", "designer", &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "designer"},
+		{"a meet's call", "designer", &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "designer"},
 			&gitlet.WriteCeiling{Kind: gitlet.WriteCeilingSeat, Seat: "designer"}},
 		{"a person's ask", "", &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder"}, nil},
 		{"a credential's write", "", &types.WorkingFor{Kind: types.WorkingForCredential, Login: "token:ci",

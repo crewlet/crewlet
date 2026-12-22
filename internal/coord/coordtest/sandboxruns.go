@@ -102,7 +102,7 @@ func (h *fleetHarness) nextRunUpdate(updates <-chan coord.SandboxRunUpdate) coor
 
 // awaitClosed drains a watch until its channel closes, failing the case if it
 // never does.
-func (h *fleetHarness) awaitClosed(updates <-chan coord.SandboxRunUpdate) {
+func awaitClosed[U any](h *fleetHarness, updates <-chan U, what string) {
 	h.t.Helper()
 	deadline := time.After(stallBudget)
 	for {
@@ -112,7 +112,7 @@ func (h *fleetHarness) awaitClosed(updates <-chan coord.SandboxRunUpdate) {
 				return
 			}
 		case <-deadline:
-			h.t.Fatal("a cancelled run watch never closed its channel")
+			h.t.Fatalf("a cancelled %s watch never closed its channel", what)
 		}
 	}
 }
@@ -542,8 +542,8 @@ var runCases = []fleetCase{{
 		// Ending the watch closes the channel: a consumer can tell a
 		// watch that stopped from one that is merely quiet.
 		cancel()
-		h.awaitClosed(updates)
-		h.awaitClosed(second)
+		awaitClosed(h, updates, "run")
+		awaitClosed(h, second, "run")
 	},
 }, {
 	// A WATCH IS OF ONE RUN. A busy fleet writes every run's record on every
@@ -578,7 +578,7 @@ var runCases = []fleetCase{{
 			h.t.Fatalf("first update = %+v, want the run's record", u)
 		}
 		cancel()
-		h.awaitClosed(updates)
+		awaitClosed(h, updates, "run")
 
 		written, _ := h.putRun("turn-1", `{"status":"awaiting"}`)
 

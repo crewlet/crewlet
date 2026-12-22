@@ -124,7 +124,7 @@ matrix and cross-repo coordination rules.
   boundaries.
 - **Hand off cleanly.** When you need help, reach out to the right
   colleague on the surface where the work lives (a work-item comment, a
-  chat mention, or `a2a_ask`) with what you tried, options you see,
+  chat mention, or a meet) with what you tried, options you see,
   your recommendation, and urgency. Never hand a naked problem.
 
 ---
@@ -166,7 +166,7 @@ lives:
 
 - Code blocker → comment on the work item with an `@`-mention of the manager
 - Strategic blocker → a chat message to the manager
-- Time-critical sync → A2A (agent-to-agent) request
+- Time-critical sync → a meet with the manager (`call_meet`)
 
 You hold the same surface accountable. When an engineer pings the CTO
 in a work-item comment, respond on the work item. When the CTO pings the

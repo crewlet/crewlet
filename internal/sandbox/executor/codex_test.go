@@ -231,6 +231,69 @@ func TestACodexRunThatContinuesItsSessionIsChargedOnlyItsOwnTurns(t *testing.T) 
 	}
 }
 
+// A CONTINUED CODEX RUN RUNS ON ITS LAUNCH'S MODEL, not the one its session's
+// last turn recorded, which Codex resumes a thread on whatever its command line
+// names (measured on 0.171.0): the thread is loaded once, naming the provider in
+// force, before exec resumes it. A thread Codex refuses starts nothing, saying
+// so; a run in a session of its own loads none.
+//
+// Mutation: drop the script's codex-resume step, go on where it failed, or run
+// it where the gate started a new session, and this goes red.
+func TestAContinuedCodexRunRunsOnItsLaunchsModel(t *testing.T) {
+	t.Parallel()
+	const thread = "019a1f00-0000-7000-8000-000000000003"
+	for name, c := range map[string]struct {
+		held    bool   // the box holds the session
+		refused string // what Codex refuses the thread with
+		loads   int
+		runs    bool
+	}{
+		"loaded before exec resumes it": {held: true, loads: 1, runs: true},
+		"refused":                       {held: true, refused: "the provider is not configured", loads: 1},
+		"in a session of its own":       {runs: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, record := codexBox(t, "0.171.0")
+			p := executor.PathsFor(box)
+			if c.held {
+				if err := box.WriteFile(t.Context(), p.CodexSessions()+"/2026/11/21/rollout-2026-11-21T09-00-00-"+thread+".jsonl",
+					[]byte(codexInstructionsLine("an earlier launch's")+"\n")); err != nil {
+					t.Fatalf("seed the session: %v", err)
+				}
+			}
+			if c.refused != "" {
+				if err := os.WriteFile(filepath.Join(record, "resume-refused"), []byte(c.refused), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go on", FreshBrief: "start over",
+				Resume: thread, Model: "gpt-launch"})
+			errs := boxFile(t, box, p.Err())
+			if ran := recordedFile(t, record, "exec-argv") != ""; ran != c.runs || res.Success != c.runs {
+				t.Fatalf("exec ran %v and the run succeeded %v, want both %v:\n%s", ran, res.Success, c.runs, errs)
+			}
+			if server := recorded(t, record, "server-argv"); !slices.Contains(server, `model="gpt-launch"`) {
+				t.Errorf("the server is not on the launch's model: %q", server)
+			}
+			resumes := map[string]int{"resumes": c.loads}
+			if c.runs {
+				resumes["resumed-before-exec"] = c.loads
+			}
+			for file, want := range resumes {
+				said := recordedFile(t, record, file)
+				if got := strings.Count(said, `"modelProvider":"openai"`); got != want {
+					t.Errorf("%s: the thread was loaded on the server's own configuration %d times, want %d: %s", file, got,
+						want, said)
+				}
+			}
+			if !strings.Contains(errs, c.refused) {
+				t.Errorf("the error stream does not say why Codex refused the thread:\n%s", errs)
+			}
+		})
+	}
+}
+
 // A CONTINUED CODEX RUN IS HANDED ITS OWN STANDING INSTRUCTIONS AS CURRENT, not
 // the earlier launch's its session recorded: Codex resumes on the developer
 // message its rollout replays and sends nothing of the configuration again
@@ -663,6 +726,114 @@ func TestACodexRunLoadsTheHomesConfigurationWithItsOwnOverIt(t *testing.T) {
 	}
 }
 
+// A CODEX RUN COMPACTS WHERE THE HARNESS AND ITS HOME SAY, in a session of its
+// own and a continued one: the window and the limit the home's config.toml sets
+// stand in the configuration Codex loads, and nothing the engine starts the run
+// with says anything of either, so a model this build has never heard of runs in
+// its whole window.
+//
+// Mutation: pin a window or a limit in the run's configuration or on a command
+// line, or drop the home's, and this goes red.
+func TestACodexRunCompactsWhereItsHarnessSays(t *testing.T) {
+	t.Parallel()
+	const thread = "019a1f00-0000-7000-8000-000000000004"
+	keys := []string{"model_context_window", "model_auto_compact_token_limit"}
+	for name, home := range map[string]string{"a home that says": keys[0] + " = 400000\n" + keys[1] + " = 300000\n",
+		"a home that says nothing": ""} {
+		for run, resume := range map[string]string{"a session of its own": "", "a continued one": thread} {
+			t.Run(name+", "+run, func(t *testing.T) {
+				t.Parallel()
+				runner, box, record := codexBox(t, "0.171.0")
+				p := executor.PathsFor(box)
+				for file, body := range map[string]string{p.CodexLiveConfig(): home,
+					p.CodexSessions() + "/2026/11/21/rollout-2026-11-21T09-00-00-" + thread + ".jsonl": codexInstructionsLine(
+						"an earlier launch's") + "\n"} {
+					if err := box.WriteFile(t.Context(), file, []byte(body)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				_, res := runToEnd(t, runner, box, sandbox.RunRequest{System: seatSystem, Brief: "go on",
+					FreshBrief: "start over", Resume: resume, Model: "gpt-of-next-year"})
+				if !res.Success || res.Continued != (resume != "") {
+					t.Fatalf("the run succeeded %v and continued %v:\n%s", res.Success, res.Continued, boxFile(t, box, p.Err()))
+				}
+				loaded := codexConfigSeen(t, record)
+				started := recordedFile(t, record, "server-argv") + recordedFile(t, record, "exec-argv")
+				if !strings.Contains(started, "gpt-of-next-year") {
+					t.Fatalf("the command lines were not recorded:\n%s", started)
+				}
+				for _, key := range keys {
+					if home == "" && strings.Contains(loaded, key) || strings.Contains(started, key) {
+						t.Errorf("the engine started Codex with a %s of its own, in\n%s\nor on\n%s", key, loaded, started)
+					}
+				}
+				for _, line := range strings.Split(strings.TrimSpace(home), "\n") {
+					if !strings.Contains(loaded, line) {
+						t.Errorf("Codex loaded a configuration without the home's %q:\n%s", line, loaded)
+					}
+				}
+			})
+		}
+	}
+}
+
+// codexFailedTurn is the rollout line of a turn's end on failure, the error of
+// its task_complete.
+func codexFailedTurn(failure string) string {
+	return `{"timestamp":"2026-12-22T00:16:36.914Z","ordinal":24,"type":"event_msg","payload":{"type":"task_complete","root_turn_id":"t3","turn_id":"t3","last_agent_message":null,"error":` +
+		failure + `,"started_at":1797898596,"completed_at":1797898596,"duration_ms":24}}`
+}
+
+// A CODEX RUN WHOSE SESSION NO LONGER FITS ITS MODEL SAYS SO, off the kind Codex
+// records beside the turn's words, whichever request was refused, and that it
+// spent nothing, so the session is retired and its work starts over: else every
+// launch of it fails alike. No other failure says it, nor a turn that failed so
+// before one that did not.
+//
+// Mutations, each red: leave the turn's end out of the lines the script keeps;
+// read the kind of any failure, or of the first; tell it by the words; read a
+// refused request as one whose spend is unknown.
+func TestACodexRunWhoseSessionNoLongerFitsItsModelSaysSo(t *testing.T) {
+	t.Parallel()
+	const ran = `Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.`
+	outOfRoom := `{"message":"` + ran + `","codex_error_info":"context_window_exceeded"}`
+	flagged := `{"message":"This request was flagged.","codex_error_info":"cyber_policy"}`
+	for name, tc := range map[string]struct {
+		failures []string
+		want     bool
+	}{
+		"the turn's request refused": {[]string{outOfRoom}, true},
+		"the summary's before it": {[]string{`{"message":"Error running remote compact task: ` + ran +
+			`","codex_error_info":"context_window_exceeded"}`}, true},
+		"after a turn that failed another way": {[]string{flagged, outOfRoom}, true},
+		"before one that did":                  {[]string{outOfRoom, flagged}, false},
+		"the words alone":                      {[]string{`{"message":"` + ran + `","codex_error_info":"other"}`}, false},
+		"a kind with a status": {[]string{`{"message":"unexpected status 502 Bad Gateway","codex_error_info":` +
+			`{"http_connection_failed":{"http_status_code":502}}}`}, false},
+		"no kind": {[]string{`{"message":"` + ran + `"}`}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, record := codexBox(t, "0.171.0")
+			var lines strings.Builder
+			for _, failure := range tc.failures {
+				lines.WriteString(codexFailedTurn(failure) + "\n")
+			}
+			plantFile(t, filepath.Join(record, "turn-lines"), lines.String())
+			plantFile(t, filepath.Join(record, "first-fails"), "")
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", Model: "gpt-6-sol"})
+			if res.Success || res.Error == "" || res.ContextExhausted != tc.want {
+				t.Errorf("success %v, out of room %v (%q); want a failure, out of room %v", res.Success,
+					res.ContextExhausted, res.Error, tc.want)
+			}
+			if res.OutputTokens != 0 || res.SpendGap != "" {
+				t.Errorf("a turn its provider refused wrote %d tokens, its spend %q (%s); want none, known",
+					res.OutputTokens, res.SpendGap, res.SpendGapWhy)
+			}
+		})
+	}
+}
+
 // A KILLED CODEX RUN'S LEFTOVERS GO AS THE NEXT RUN STARTS: a run whose job is
 // killed before its script puts the home's config.toml back leaves its own
 // installed, its bridge token in it; the next run's start puts the home's
@@ -769,7 +940,7 @@ func TestNoCodexCommandLineCarriesTheBridgesToken(t *testing.T) {
 		Steer:      sandbox.SteerWiring{Server: "crewlet", Tool: mcpbridge.SteerTool, URL: codexBridgeURL + "/steer"},
 		Skills:     []sandbox.Skill{{Name: "deploy", Description: "How we deploy.", Body: "Run make deploy.", Required: true}},
 		SkillLoads: sandbox.SkillWiring{Server: "crewlet", Tool: mcpbridge.SkillTool, URL: codexBridgeURL + "/skills"}}
-	if script := (executor.Codex{}).Command(req, executor.Session{}, executor.Paths{Home: "/home/box"}, ""); strings.Contains(script, token) {
+	if script := (executor.Codex{}).Script(req, executor.Session{}, executor.Paths{Home: "/home/box"}, ""); strings.Contains(script, token) {
 		t.Errorf("the run's script carries the token:\n%s", script)
 	}
 	runner, box, record := codexSubAgentBox(t, nil)
@@ -814,7 +985,7 @@ func TestNoCodexCommandLineCarriesTheBridgesToken(t *testing.T) {
 		t.Errorf("the run's skill was not written: %q", skill)
 	}
 	sum := sha256.Sum256([]byte(skill))
-	script := (executor.Codex{}).Command(req, executor.Session{}, p, "")
+	script := (executor.Codex{}).Script(req, executor.Session{}, p, "")
 	if !strings.Contains(script, "-skill-digest ") || !strings.Contains(script, "crewlet:deploy="+hex.EncodeToString(sum[:])) {
 		t.Errorf("the helper is not handed the written skill's digest on its command line:\n%s", script)
 	}
@@ -1005,7 +1176,7 @@ func TestACodexRunsSubAgentsCountTowardItsTurnCapWhileItWorks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Collect: %v", err)
 	}
-	if !res.TurnCapExceeded || !strings.Contains(res.Error, "the run made 7 model requests") {
+	if !res.TurnCapExceeded || !strings.Contains(res.Error, "the run took 7 agent steps") {
 		t.Errorf("the run collects past its cap %v (%q), want the live count's 7 requests", res.TurnCapExceeded, res.Error)
 	}
 }

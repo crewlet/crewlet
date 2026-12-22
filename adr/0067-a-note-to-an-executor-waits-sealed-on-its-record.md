@@ -76,7 +76,8 @@
   - `internal/agent/runner.TestABriefsNoteBeforeACompactionInItsJobIsToldAgain`
   - `internal/agent/runner.TestAHookNoteIsToldAgainInABoxWhoseReleaseTheResumeWasNotReadIn`
   - `internal/sandbox.TestAHookNoteIsToldAgainInABoxWhoseReleaseTheResumeWasNotReadIn`
-  - `internal/agent/runner.TestAHooksUnheldTellingIsJudgedOnItsOwnBrief`
+  - `internal/agent/runner.TestTheGuardOfAnUnheldTellingKeepsItsSessionsSkills`
+  - `internal/sandbox.TestAnUnheldTellingIsJudgedInItsBox`
   - `internal/engine.TestTheLaunchsDecisionSaysWhetherItsBriefWasTheUnheldOne`
   - `internal/engine.TestTheUnheldBriefsTheFloorCannotCarryAreDroppedAlone`
   - `internal/engine.TestARestartedReadReachesTheRelaunchAsRestarted`

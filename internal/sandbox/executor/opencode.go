@@ -169,7 +169,7 @@ const openCodeCallWait = 10 * time.Second
 const openCodeSessionCallWait = 30 * time.Second
 
 // openCodeLoginSync is how often a run given a login exports it over the box's
-// copy while it works ([OpenCode.Command]).
+// copy while it works ([OpenCode.Script]).
 //
 // THE INTERVAL IS THE LOSS WINDOW: a refreshed login lives only in OpenCode's
 // database until exported, and every production teardown of a run in flight
@@ -231,7 +231,7 @@ func (OpenCode) Resumes() bool { return true }
 // configuration loads — see [OpenCode].
 func (OpenCode) NoteInstruction() string { return OpenCodeSteerInstruction }
 
-// Command is the run: a short shell script ([openCodeScript]), since OpenCode
+// Script is the run: a short shell script ([openCodeScript]), since OpenCode
 // 2 is driven through a server of the run's own. `opencode run` alone either
 // attaches to the host's shared background service, holding the credentials of
 // whichever run started it, or (`--standalone`) sends the brief before the MCP
@@ -243,8 +243,8 @@ func (OpenCode) NoteInstruction() string { return OpenCodeSteerInstruction }
 // leftover steers cancelled ([openCodeLeftoverSteers]), the session exported
 // ([openCodeCapture]) and measured ([openCodeContext]), every call bounded
 // ([openCodeBounded]), an end on request honoured (end.go).
-func (OpenCode) Command(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
-	return "sh -c " + shellword.Quote(openCodeScript(req, session, paths, openCodeRunTimes()))
+func (OpenCode) Script(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
+	return openCodeScript(req, session, paths, openCodeRunTimes())
 }
 
 // openCodeRunTimes is the waits every run's script runs at ([openCodeTimes]).
@@ -495,7 +495,7 @@ func openCodeOlderCheck() string {
 		maj, mnr, pat, openCodeRelease())
 }
 
-// openCodeScript is the run's script for one session ([OpenCode.Command]).
+// openCodeScript is the run's script for one session ([OpenCode.Script]).
 // Every command but the run reads /dev/null, not the brief on stdin, and
 // writes only to a file, a command substitution or /dev/null: stdout is the
 // event stream.
@@ -508,8 +508,8 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	doc := shellword.Quote(paths.CredentialDocument())
 	next := shellword.Quote(paths.CredentialDocument() + ".next")
 	loop := shellword.Quote(paths.CredentialDocument() + ".sync")
-	srv := shellword.Quote(paths.WorkDir() + "/opencode-server")
-	vrr := shellword.Quote(paths.WorkDir() + "/opencode-version")
+	srv := shellword.Quote(paths.OpenCodeServer())
+	vrr := shellword.Quote(paths.OpenCodeVersionRead())
 	ans := openCodeAnswerFile(paths)
 	cfg := shellword.Quote(paths.OpenCodeConfig())
 
@@ -776,7 +776,7 @@ const openCodeTrimStart = trimStartVar + `=; [ "$k" != no ] || ` + trimStartVar 
 // The export and the message list's pages have their own ([openCodePack],
 // [openCodeContext]).
 func openCodeAnswerFile(paths Paths) string {
-	return shellword.Quote(paths.WorkDir() + "/opencode-answer")
+	return shellword.Quote(paths.OpenCodeAnswer())
 }
 
 // openCodeForgetLogins removes, through the run's server and ans, every login
@@ -823,7 +823,7 @@ func openCodeSessionGate(session Session, paths Paths, rewired bool) string {
 	export := q(staged + "/export.json")
 	// Every ask goes to a private server (`--standalone`): the run's has not
 	// started, and a bare command reaches the host's shared service
-	// ([OpenCode.Command]). These calls are not bounded: the job's end and the
+	// ([OpenCode.Script]). These calls are not bounded: the job's end and the
 	// turn's cap bound them from outside, OpenCode's WAL database never makes
 	// a reader wait on a writer, and a writer meeting a lock fails past
 	// OpenCode's busy_timeout (5 s on every release read), read as a session
@@ -1018,7 +1018,7 @@ func openCodePackAt(paths Paths, staged, dest, server, call string, bounded bool
 func openCodeContext(paths Paths, times openCodeTimes) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	line(`ctxfile=%s ctxcur= ctxn=0 ctxleft=%d`, shellword.Quote(paths.WorkDir()+"/opencode-context"),
+	line(`ctxfile=%s ctxcur= ctxn=0 ctxleft=%d`, shellword.Quote(paths.OpenCodeContext()),
 		openCodeContextBytes)
 	line(`while [ -z "$endasked" ] && [ "$ctxn" -lt %d ]; do`, openCodeContextPages)
 	line(`  ctxn=$((ctxn + 1))`)
@@ -1106,7 +1106,7 @@ func openCodeBounded(paths Paths, times openCodeTimes) string {
 	return sinceShell(times.clock) + fmt.Sprintf(`bcur=
 bounded() { bt=$1 bw=$2 bx=$3; shift 3; bf=%[1]s"$bt"; if [ "$bx" = e ] && [ -n "$endasked" ]; then return 124; fi; rm -f "$bf.pid" "$bf.done"; ( trap 'echo 143 > "$bf.done"; exit 143' TERM HUP; "$@" < /dev/null & echo $! > "$bf.pid"; wait $!; echo $? > "$bf.done" ) & bs=$! bcur=$bt bn=0; bd=$(%[2]s); until [ -s "$bf.done" ]; do if { [ "$bx" = e ] && [ -n "$endasked" ]; } || { [ $((bn %% 10)) = 0 ] && crewlet_since bd && [ "$ce" -ge "$bw" ]; }; then unbound; return 124; fi; sleep 0.1; bn=$((bn + 1)); done; wait "$bs" 2> /dev/null || wait "$bs" 2> /dev/null; bc=$(cat "$bf.done"); rm -f "$bf.pid" "$bf.done"; bcur=; return "$bc"; }
 unbound() { [ -n "$bcur" ] || return 0; bf=%[1]s"$bcur" bi=0; until [ -s "$bf.pid" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; bp=$(cat "$bf.pid" 2> /dev/null); [ -z "$bp" ] || [ -s "$bf.done" ] || kill "$bp" 2> /dev/null; bi=0; until [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; if [ ! -s "$bf.done" ] && [ -n "$bp" ]; then kill -9 "$bp" 2> /dev/null; bi=0; until [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; fi; [ ! -s "$bf.done" ] || wait "$bs" 2> /dev/null || wait "$bs" 2> /dev/null; rm -f "$bf.pid" "$bf.done"; bcur=; }
-`, shellword.Quote(paths.WorkDir()+"/opencode-call-"), times.clock, grace)
+`, shellword.Quote(paths.OpenCodeCall("")), times.clock, grace)
 }
 
 // openCodeEndCalls is every call a run's script makes to its own server that
@@ -1352,7 +1352,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	// ALLOW, STATED RATHER THAN INHERITED, in 2.0's ordered rule list:
 	// `opencode run` is headless, so a gate left at `ask` refuses the call and
 	// the run carries on without it. The box is the boundary, as for
-	// claude-code's bypassPermissions ([ClaudeCode.Command]), and a vendor
+	// claude-code's bypassPermissions ([ClaudeCode.Script]), and a vendor
 	// default moves between releases. The person's own top-level rules follow
 	// it, an ask as allow, so their deny still decides ([openCodePersonsRules]).
 	// `question` alone is denied: it asks a PERSON through a form a headless run
@@ -1398,7 +1398,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	// repository's switching it off refuses the run instead ([openCodePolicy]).
 	agent := map[string]any{"disabled": false}
 	// THE RUN'S TURN CAP, as the agent's `steps` (Claude Code's --max-turns,
-	// [ClaudeCode.Command]): the one bound on an executor's work, already
+	// [ClaudeCode.Script]): the one bound on an executor's work, already
 	// reconciled into Limits. Absent at zero, which is uncapped: OpenCode
 	// refuses a step count below one.
 	if req.Limits.MaxTurns > 0 {
@@ -1542,6 +1542,9 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	// helper where the run does.
 	if err := box.WriteFile(ctx, paths.OpenCodeOverPlugin()+"/"+openCodeSteerEntry, openCodeOverPlugin); err != nil {
 		return "", fmt.Errorf("executor: writing the plugin that says an OpenCode run is over: %w", err)
+	}
+	if err := box.WriteFile(ctx, paths.OpenCodeOverPlugin()+"/"+holdClientFile, holdClient); err != nil {
+		return "", fmt.Errorf("executor: writing the hold client of the plugin that says an OpenCode run is over: %w", err)
 	}
 	plugins = append(plugins, map[string]any{"package": paths.OpenCodeOverPlugin(),
 		"options": openCodeOverOptions(paths, wired.hold, req.Limits.MaxTurns)})
@@ -2694,8 +2697,8 @@ func (OpenCode) threadTraits() sandbox.ThreadTraits {
 }
 
 // sessionTraits is how a relaunch judges an OpenCode session: at the point its
-// box says (its profile's first_request), its calls keyed by their place in
-// the round's log, a brief at [openCodeChargeBytes].
+// box says (opencodepoint.go), its calls keyed by their place in the round's
+// log, a brief at [openCodeChargeBytes].
 func (OpenCode) sessionTraits() sandbox.SessionTraits {
 	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingByLogPlace, Charge: openCodeChargeBytes}
 }
@@ -2714,7 +2717,8 @@ func (OpenCode) notesOffWhy() string {
 func (OpenCode) artifactFiles(p Paths) []string {
 	return []string{p.OpenCodeConfig(), p.OpenCodeRenewExport(), p.OpenCodeCount(), p.OpenCodeCount() + ".next",
 		p.OpenCodeCountLost(), p.OpenCodeRequestLost(), p.OpenCodeOver(), p.OpenCodeOver() + ".next", p.OpenCodeOver() + ".ended",
-		p.OpenCodeOver() + ".jobs"}
+		p.OpenCodeOver() + ".jobs", p.OpenCodeServer(), p.OpenCodeVersionRead(), p.OpenCodeAnswer(),
+		p.OpenCodeContext(), p.CredentialDocument() + ".next", p.CredentialDocument() + ".sync"}
 }
 
 // artifactDirs is the directories an OpenCode run leaves in its box of its
@@ -2722,5 +2726,5 @@ func (OpenCode) artifactFiles(p Paths) []string {
 func (OpenCode) artifactDirs(p Paths) []string {
 	return []string{p.OpenCodeValues(), p.OpenCodeValuesFresh(), p.OpenCodeSteerPlugin(), p.OpenCodeSkills(),
 		p.OpenCodeSkillsPlugin(), p.OpenCodeToolEnvPlugin(), p.OpenCodeCheckouts(), p.OpenCodeCheckoutsPlugin(),
-		p.OpenCodeCountPlugin(), p.OpenCodeOverPlugin()}
+		p.OpenCodeCountPlugin(), p.OpenCodeOverPlugin(), p.OpenCodePoint()}
 }

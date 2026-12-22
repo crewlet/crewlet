@@ -1539,7 +1539,7 @@ func TestTheClearBeforeEveryRunRemovesTheSavesFiles(t *testing.T) {
 			if err := b.WriteFile(t.Context(), p.SessionDigests(), []byte(digests)); err != nil {
 				t.Fatal(err)
 			}
-			if err := executor.NewClaudeCode().ClearArtifacts(t.Context(), b); err != nil {
+			if _, err := executor.NewClaudeCode().ClearArtifacts(t.Context(), b); err != nil {
 				t.Fatalf("ClearArtifacts: %v", err)
 			}
 			for _, file := range saved {

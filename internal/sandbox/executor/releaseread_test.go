@@ -18,7 +18,8 @@ type releaseTeller interface {
 }
 
 // releaseReadBox is a real box whose stand-in for h's binary (named binary)
-// answers `--version` with printed, keeping the environment it was asked in at
+// answers `--version` with printed, and `-p` (Claude Code's point question)
+// with nothing, keeping the environment either was asked in at
 // [releaseReadEnv]; anything else it is asked exits 0 saying nothing. Its
 // profile sets every name h's launch unsets or pins to a value of its own, as an
 // image or a seat's profile may.
@@ -27,7 +28,8 @@ func releaseReadBox(t *testing.T, h releaseTeller, binary, printed string) (*exe
 	_, box := realBox(t)
 	p := executor.PathsFor(box)
 	writeBoxStandIn(t, box, p.BinDir()+"/"+binary, "#!/bin/sh\n"+
-		`if [ "$1" = --version ]; then env > "$HOME/`+releaseReadEnv+`"; echo `+shellword.Quote(printed)+"; fi\nexit 0\n")
+		`case "$1" in --version | -p) env > "$HOME/`+releaseReadEnv+`" ;; esac`+"\n"+
+		`[ "$1" != --version ] || echo `+shellword.Quote(printed)+"\nexit 0\n")
 	names := slices.Clone(h.Output(p).Unset)
 	for _, pin := range h.Pins(t.Context(), sandbox.RunRequest{}, p) {
 		names = append(names, pin.Name)
@@ -47,17 +49,18 @@ func releaseReadBox(t *testing.T, h releaseTeller, binary, printed string) (*exe
 }
 
 // releaseReadEnv is the file under the box's home a stand-in keeps the
-// environment of its `--version` in ([releaseReadBox]).
+// environment of its `--version` or `-p` in ([releaseReadBox]).
 const releaseReadEnv = "release-read.env"
 
 // EVERY READ OF A BOX'S RELEASE RUNS UNDER ITS LAUNCH'S SWITCHES, for every
 // runner: the carry check's, the copy-continue check's and, for a harness whose
-// point its box says, the point read's, asked with no release in hand. Each
-// sees every pin the launch sets at the launch's value and none of the names
-// the launch unsets, over a profile that sets them all; taken from the
-// runner's own Pins and Output, so a switch added to a launch is held here too.
-// A row for a read its runner does not make passes by asking nothing, and goes
-// red if a read the runner says it made asked the box nothing.
+// point its box says, the point read's, asked with no release in hand (Claude
+// Code's asks for its point, never its release). Each sees every pin the launch
+// sets at the launch's value and none of the names the launch unsets, over a
+// profile that sets them all; taken from the runner's own Pins and Output, so a
+// switch added to a launch is held here too. A row for a read its runner does
+// not make passes by asking nothing, and goes red if a read the runner says it
+// made asked the box nothing.
 //
 // Mutation: run the version command bare in any read (as it ran before), or
 // take the pins without the unsets, and that runner's row goes red.
@@ -96,7 +99,7 @@ func TestEveryReleaseReadRunsUnderItsLaunchsSwitches(t *testing.T) {
 				saw := boxFile(t, b, b.Home()+"/"+releaseReadEnv)
 				if saw == "" {
 					if asked {
-						t.Fatalf("the %s asked the box no release", read)
+						t.Fatalf("the %s asked the box nothing", read)
 					}
 					return
 				}
@@ -125,37 +128,37 @@ func TestEveryReleaseReadRunsUnderItsLaunchsSwitches(t *testing.T) {
 }
 
 // A CACHED NEWER COPILOT PACKAGE MOVES NEITHER READ OF A COPILOT BOX'S
-// RELEASE. Copilot 1.0.114 runs a newer package from its cache in place of its
+// RELEASE. Copilot 1.0.129 runs a newer package from its cache in place of its
 // own unless COPILOT_AUTO_UPDATE is `false` (measured); the stand-in does the
 // same, with a profile that turns it on. The carry check and the copy-continue
-// check each read the release the run runs, 1.0.114, and continue the session
+// check each read the release the run runs, 1.0.129, and continue the session
 // it wrote, never refusing it as one an older release would continue.
 //
 // Mutation: drop COPILOT_AUTO_UPDATE from Copilot's Pins, or run either read
-// without the launch's pins: the box reads 1.0.116 and refuses the session.
+// without the launch's pins: the box reads 1.0.131 and refuses the session.
 func TestACachedNewerCopilotPackageMovesNeitherRead(t *testing.T) {
 	t.Parallel()
 	_, b := realBox(t)
 	p := executor.PathsFor(b)
 	writeBoxStandIn(t, b, p.BinDir()+"/copilot", "#!/bin/sh\n"+
 		`[ "$1" = --version ] || exit 1`+"\n"+
-		`if [ "$COPILOT_AUTO_UPDATE" = false ]; then echo 'GitHub Copilot CLI 1.0.114.'; `+
-		`else echo 'GitHub Copilot CLI 1.0.116.'; fi`+"\n")
+		`if [ "$COPILOT_AUTO_UPDATE" = false ]; then echo 'GitHub Copilot CLI 1.0.129.'; `+
+		`else echo 'GitHub Copilot CLI 1.0.131.'; fi`+"\n")
 	if err := b.WriteFile(t.Context(), b.Home()+"/.profile", []byte("export COPILOT_AUTO_UPDATE=true\n")); err != nil {
 		t.Fatalf("write the profile: %v", err)
 	}
-	record := "id s-1\ncontinued yes\nwhy \nrelease GitHub Copilot CLI 1.0.114.\n"
+	record := "id s-1\ncontinued yes\nwhy \nrelease GitHub Copilot CLI 1.0.129.\n"
 	if err := b.WriteFile(t.Context(), p.SessionRecord(), []byte(record)); err != nil {
 		t.Fatal(err)
 	}
 	runner := executor.NewCopilot()
 	carried, err := runner.CheckCarry(t.Context(), b, sandbox.SessionArchive{Harness: executor.CopilotName,
-		SessionID: "s-1", Format: executor.Copilot{}.ArchiveFormat(), Version: "1.0.114"})
-	if err != nil || carried.Version != "1.0.114" || !carried.Continues {
-		t.Errorf("the carry check read %+v, %v; want 1.0.114, continuing the session it wrote", carried, err)
+		SessionID: "s-1", Format: executor.Copilot{}.ArchiveFormat(), Version: "1.0.129"})
+	if err != nil || carried.Version != "1.0.129" || !carried.Continues {
+		t.Errorf("the carry check read %+v, %v; want 1.0.129, continuing the session it wrote", carried, err)
 	}
 	kept, err := runner.CheckInPlace(t.Context(), b)
-	if err != nil || kept.Version != "1.0.114" || !kept.Continues {
-		t.Errorf("the copy-continue check read %+v, %v; want 1.0.114, continuing its copy", kept, err)
+	if err != nil || kept.Version != "1.0.129" || !kept.Continues {
+		t.Errorf("the copy-continue check read %+v, %v; want 1.0.129, continuing its copy", kept, err)
 	}
 }

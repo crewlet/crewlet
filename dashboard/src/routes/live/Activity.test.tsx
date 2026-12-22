@@ -127,6 +127,10 @@ function mount() {
 // one again, while the axis re-asked the engine for bars it had just drawn.
 // One tab, two queries a second, and a reader's fetched history gone.
 test("a passing second is not a new window: the log pages once and asks its axis once", async () => {
+  // Mid-hour, so the five ticks below cross no edge of the default day's
+  // hourly axis: a tick that did is a new bar, which the axis rightly asks
+  // for, and the wall clock put one there whenever the suite ran on the hour.
+  vi.setSystemTime(new Date("2026-11-18T13:20:00Z"));
   const { count } = mount();
   // The mount's own round trips, and nothing else.
   await act(async () => {
@@ -449,8 +453,8 @@ async function mountAt(
 function liveRow(id: string, summary: string, over: Record<string, unknown> = {}) {
   return {
     id,
-    type: "a2a_message_sent",
-    category: "a2a",
+    type: "meet_message_sent",
+    category: "meet",
     source: "engine",
     actor: "engine",
     summary,
@@ -464,16 +468,15 @@ function liveRow(id: string, summary: string, over: Record<string, unknown> = {}
   };
 }
 
-// ONE TRACE AND ONE CHANNEL ARE THE ENGINE'S FILTERS, asked by the wire's
-// names, and the live rows are narrowed by the same values each row carries.
-// A trace's "In the log" and a channel's "Read this channel's events" land
-// here; before these, both carried the id as the text search, which matches
-// no summary the engine writes, and opened on an empty log.
+// ONE TRACE IS THE ENGINE'S FILTER, asked by the wire's name, and the live
+// rows are narrowed by the same value each row carries. A trace's "In the
+// log" lands here; carried as the text search instead, the id matches no
+// summary the engine writes, and the log opens empty.
 //
-// Mutation: drop `trace_id` or `channel_id` from the filters, and the pages
-// and the axis are asked for the whole log.
-test("a trace and a channel narrow the pages, the axis and the live rows", async () => {
-  let asked = await mountAt("#/live/events?trace=tr-1", [
+// Mutation: drop `trace_id` from the filters, and the pages and the axis are
+// asked for the whole log.
+test("a trace narrows the pages, the axis and the live rows", async () => {
+  const asked = await mountAt("#/live/events?trace=tr-1", [
     liveRow("l-1", "in the trace", { trace_id: "tr-1" }),
     liveRow("l-2", "another trace", { trace_id: "tr-2" }),
   ]);
@@ -484,17 +487,6 @@ test("a trace and a channel narrow the pages, the axis and the live rows", async
   expect(screen.queryByText("another trace")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Remove filter: only trace tr-1's events" }));
   expect(location.hash).not.toContain("trace=");
-  cleanup();
-
-  asked = await mountAt("#/live/events?channel=ch-1", [
-    liveRow("l-3", "on the channel", { channel_id: "ch-1" }),
-    liveRow("l-4", "on another channel", { channel_id: "ch-2" }),
-  ]);
-  for (const what of ["events", "event_series"]) {
-    expect(asked.find((a) => a.what === what)?.params.channel_id).toBe("ch-1");
-  }
-  expect(screen.getByText("on the channel")).toBeTruthy();
-  expect(screen.queryByText("on another channel")).toBeNull();
   location.hash = "#/";
 });
 

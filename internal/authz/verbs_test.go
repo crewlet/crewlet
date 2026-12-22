@@ -142,7 +142,7 @@ func TestSeatOnlyHumanOnlyAndSeatedAreCheckedBeforeTheClass(t *testing.T) {
 // A seat-only verb is an agent seat's already, and an agent always acts as its
 // seat, so the second mark changes no answer — and in the table it reads as a
 // decision somebody made about a credential the row already refuses.
-// Mutation: mark a2a_ask seated and this goes red.
+// Mutation: mark meet.call seated and this goes red.
 func TestNoSeatOnlyRowIsAlsoSeated(t *testing.T) {
 	t.Parallel()
 	for _, a := range authz.Actions() {
@@ -161,7 +161,7 @@ func TestNoSeatOnlyRowIsAlsoSeated(t *testing.T) {
 // NO ROW IS BOTH SEAT-ONLY AND HUMAN-ONLY.
 //
 // Such a row admits nobody at all, and it reads in the table as two careful
-// decisions rather than as the dead verb it is. Mutation: mark a2a_ask
+// decisions rather than as the dead verb it is. Mutation: mark meet.call
 // human-only and this goes red.
 func TestNoRowIsBothSeatOnlyAndHumanOnly(t *testing.T) {
 	t.Parallel()

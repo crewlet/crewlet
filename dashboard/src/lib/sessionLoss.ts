@@ -65,7 +65,8 @@ export interface LaunchVerdict {
   launchId: string;
   verdict: SessionNotContinued;
   /** Whether its collection said it (`executor_collected`): the final verdict,
-   *  which a box whose restore fell back turns into `restore_failed`. False
+   *  which a box that fell back turns into `restore_failed`, or the loss its
+   *  script refused the session under (`roots_withheld`, `history_too_large`). False
    *  while the launch runs, said as it started (`executor_launched`). */
   collected: boolean;
 }

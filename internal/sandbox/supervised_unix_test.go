@@ -135,7 +135,7 @@ func TestAKillDoesNotRestOnTheSupervisorItAsked(t *testing.T) {
 	t.Parallel()
 	box := mustCreate(t, newDirect(t), Spec{})
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	argv := jobsupervisor.Argv(selfExe(), time.Hour, []string{"/bin/sh", "-c",
+	argv := jobsupervisor.Argv(SelfExe(), time.Hour, []string{"/bin/sh", "-c",
 		"trap '' TERM; echo $$ > " + pidFile + "; " + staying})
 	cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
 	// Its own words, a crash's included, are the case's.

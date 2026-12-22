@@ -21,14 +21,6 @@ import (
 func wake(t *testing.T, kind string) *events.Event {
 	t.Helper()
 	switch kind {
-	case types.A2ARequestType:
-		return events.New(types.A2ARequest{
-			ChannelID: "a2a-1", Requester: "ceo", Content: "?",
-		}, events.TraceContext{})
-	case types.A2AMessageType:
-		return events.New(types.A2AMessage{
-			ChannelID: "a2a-1", Sender: "cto", Content: "answered",
-		}, events.TraceContext{})
 	case types.TaskAssigned{}.EventType():
 		return events.New(types.TaskAssigned{Description: "ship it"}, events.TraceContext{})
 	case types.WorkPickupType:
@@ -39,6 +31,13 @@ func wake(t *testing.T, kind string) *events.Event {
 			events.TraceContext{})
 	case types.ExternalNotification{}.EventType():
 		return inbound(false)
+	case types.MeetStartType:
+		return events.New(types.MeetStart{Seat: "swe", Caller: "lead", Summary: "the deploy",
+			Message: types.MeetMessage{Seq: 1, From: "lead", Text: "can you check it?", AsksAnswer: true}},
+			events.TraceContext{})
+	case types.MeetMessageType:
+		return events.New(types.MeetMessage{Seq: 2, From: "lead", Text: "and the canary?", AsksAnswer: true,
+			Conversation: "meet:m"}, events.TraceContext{})
 	}
 	// A ledgered type with no producer shape here: a bare envelope, so the
 	// coverage assertion below reports which type is missing.
@@ -61,12 +60,12 @@ func inbound(addressed bool) *events.Event {
 func TestReplyIsDerivedForEveryLedgeredTriggerType(t *testing.T) {
 	t.Parallel()
 	want := map[string]turn.ReplyKind{
-		types.A2ARequestType:                     turn.ReplyEngine,
-		types.A2AMessageType:                     turn.ReplyNone,
 		types.TaskAssigned{}.EventType():         turn.ReplyTool,
 		types.WorkPickupType:                     turn.ReplyTool,
 		types.DelegatedReviewType:                turn.ReplyTool,
 		types.ExternalNotification{}.EventType(): turn.ReplyNone,
+		types.MeetStartType:                      turn.ReplyMeet,
+		types.MeetMessageType:                    turn.ReplyMeet,
 	}
 	for _, kind := range inbox.LedgeredTypes() {
 		if _, ok := want[kind]; !ok {
@@ -118,23 +117,11 @@ func TestTheStrongestObligationInAPartitionWins(t *testing.T) {
 	t.Parallel()
 	passing := inbound(false)
 	asked := inbound(true)
-	ask := wake(t, types.A2ARequestType)
+	start := wake(t, types.MeetStartType)
 
-	if got := ReplyFor([]*events.Event{passing, asked}); got.Kind != turn.ReplyTool {
-		t.Errorf("a burst carrying one ask = %s, want tool", got)
-	}
-	// A TOOL OBLIGATION OUTRANKS THE ENGINE'S: only the tool one is enforced
-	// (a round is sent back until a tool delivered), and an A2A ask is
-	// answered from the turn's artifact either way, so engine would let the
-	// turn end in text the tool-side requester never sees.
-	for _, order := range [][]*events.Event{{asked, ask}, {ask, asked}, {ask, passing, asked}} {
+	for _, order := range [][]*events.Event{{passing, asked}, {asked, passing}, {start, passing, asked}} {
 		if got := ReplyFor(order); got.Kind != turn.ReplyTool {
-			t.Errorf("a partition carrying an A2A ask and an addressed notification = %s, want tool", got)
-		}
-	}
-	for _, order := range [][]*events.Event{{passing, ask}, {ask, passing}} {
-		if got := ReplyFor(order); got.Kind != turn.ReplyEngine {
-			t.Errorf("a partition carrying an A2A ask and a passing mention = %s, want engine", got)
+			t.Errorf("a burst carrying one ask = %s, want tool", got)
 		}
 	}
 	// The counterfactual, or a hardcoded obligation passes.
@@ -150,7 +137,7 @@ func TestTheStrongestObligationInAPartitionWins(t *testing.T) {
 // comes off a broker and the loop reads it before anything has vetted it.
 func TestReplyForSkipsNilEvents(t *testing.T) {
 	t.Parallel()
-	if got := ReplyFor([]*events.Event{nil, wake(t, types.A2ARequestType)}); got.Kind != turn.ReplyEngine {
+	if got := ReplyFor([]*events.Event{nil, wake(t, types.WorkPickupType)}); got.Kind != turn.ReplyTool {
 		t.Errorf("ReplyFor with a nil entry = %s", got)
 	}
 }
@@ -172,14 +159,14 @@ func TestAnInformedAnswerOwesTheChatSurface(t *testing.T) {
 			Addressed: addressed, Owes: owes,
 		}, events.TraceContext{})
 	}
-	if got := ReplyFor([]*events.Event{answered(true, "slack")}); got != turn.ToolReply("slack") {
+	if got := ReplyFor([]*events.Event{answered(true, "slack")}); !got.Equal(turn.ToolReply("slack")) {
 		t.Errorf("an informed answer owes %+v, want a tool delivery on slack", got)
 	}
-	if got := ReplyFor([]*events.Event{answered(false, "slack")}); got != turn.ToolReply("slack") {
+	if got := ReplyFor([]*events.Event{answered(false, "slack")}); !got.Equal(turn.ToolReply("slack")) {
 		t.Errorf("an owed wake its source read as unaddressed owes %+v — the "+
 			"promise is the obligation", got)
 	}
-	if got := ReplyFor([]*events.Event{answered(true, "")}); got != turn.ToolReply(worklet.Source) {
+	if got := ReplyFor([]*events.Event{answered(true, "")}); !got.Equal(turn.ToolReply(worklet.Source)) {
 		t.Errorf("an answer owing no chat surface owes %+v, want the tracker", got)
 	}
 
@@ -194,7 +181,71 @@ func TestAnInformedAnswerOwesTheChatSurface(t *testing.T) {
 	if err := json.Unmarshal(raw, &back); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if got := ReplyFor([]*events.Event{&back}); got != turn.ToolReply("slack") {
+	if got := ReplyFor([]*events.Event{&back}); !got.Equal(turn.ToolReply("slack")) {
 		t.Errorf("an informed answer off the wire owes %+v, want slack", got)
+	}
+}
+
+// A COLLEAGUE IN A MEET IS ANSWERED IN THE MEET, ONLY WHERE ONE ASKS: a meet's
+// start and a colleague's question owe a meet's answer, off the wire too, and
+// such a wake is never absorbed by a running run; Crewlet's own word, even one
+// marked as asking, its close and a message asking nothing owe nothing. A tool
+// obligation beside a meet's wins in either order, since a meet tool delivers
+// nothing; and the turn's end names the meet as where it was owed.
+//
+// Mutation: owe a meet's answer for Crewlet's word or a message asking
+// nothing, rank the meet's above a tool's, or end a meet's turn
+// naming no surface, and this goes red.
+func TestAColleagueInAMeetIsAnsweredInTheMeetOnlyWhereOneAsks(t *testing.T) {
+	t.Parallel()
+	said := func(from string, asks, closing bool) *events.Event {
+		return events.New(types.MeetMessage{Seq: 3, From: from, Text: "and the canary?", AsksAnswer: asks,
+			Closing: closing}, events.TraceContext{})
+	}
+	asked := said("lead", true, false)
+	for name, tc := range map[string]struct {
+		ev   *events.Event
+		want turn.ReplyKind
+	}{
+		"a meet's start":          {wake(t, types.MeetStartType), turn.ReplyMeet},
+		"a colleague's question":  {asked, turn.ReplyMeet},
+		"a colleague's statement": {said("lead", false, false), turn.ReplyNone},
+		"Crewlet's word":          {said("", true, false), turn.ReplyNone},
+		"Crewlet's close":         {said("", false, true), turn.ReplyNone},
+	} {
+		if got := ReplyFor([]*events.Event{tc.ev}); got.Kind != tc.want {
+			t.Errorf("%s owes %s, want %s", name, got, tc.want)
+		}
+		owes := tc.want == turn.ReplyMeet
+		if got := absorbable(wakeFacts{owes: owesAnything(tc.ev), here: true}); got == owes {
+			t.Errorf("%s: absorbable by a running run %v, want %v", name, got, !owes)
+		}
+	}
+	raw, err := json.Marshal(asked)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var back events.Event
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got := ReplyFor([]*events.Event{&back}); got.Kind != turn.ReplyMeet {
+		t.Errorf("a colleague's question off the wire owes %s, want meet", got)
+	}
+	assigned := wake(t, types.TaskAssigned{}.EventType())
+	for _, tc := range []struct {
+		evs  []*events.Event
+		want turn.ReplyKind
+	}{
+		{[]*events.Event{asked, assigned}, turn.ReplyTool},
+		{[]*events.Event{assigned, asked}, turn.ReplyTool},
+		{[]*events.Event{inbound(false), asked}, turn.ReplyMeet},
+	} {
+		if got := ReplyFor(tc.evs); got.Kind != tc.want {
+			t.Errorf("a partition of %d wakes beside a meet's question owes %s, want %s", len(tc.evs), got, tc.want)
+		}
+	}
+	if got, also := replySurfaces(turn.MeetReply()); got != replyMeet || len(also) > 0 {
+		t.Errorf("a meet's turn ends owed on %q and %q, want %q alone", got, also, replyMeet)
 	}
 }

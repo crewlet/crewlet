@@ -9,9 +9,9 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
-	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -30,21 +30,13 @@ func (sweepRuns) Around(context.Context, string) ([]prompts.RunAround, error) {
 	}, nil
 }
 
-func (sweepRuns) Message(context.Context, string, string, string, string) error { return nil }
-
 func (sweepRuns) Wait(context.Context, string, string, string, string, string) error { return nil }
 
-// runsDesk is a desk recording the last message and wait, refusing as told.
+// runsDesk is a desk recording the last wait, refusing as told.
 type runsDesk struct {
 	sweepRuns
-	refuse  error
-	message []string
-	wait    []string
-}
-
-func (d *runsDesk) Message(_ context.Context, turnID, job, target, text string) error {
-	d.message = []string{turnID, job, target, text}
-	return d.refuse
+	refuse error
+	wait   []string
 }
 
 func (d *runsDesk) Wait(_ context.Context, turnID, job, target, reason, branch string) error {
@@ -85,34 +77,34 @@ func TestListRunsHandsATitleOverInTheFenceOfWhatItsTurnWasAsked(t *testing.T) {
 	}
 }
 
-// THE RUN TOOLS ACT ONLY FOR AN EXECUTOR'S RUN AND HOLD THEIR ARGUMENTS. A call
-// naming no run's job is refused as unavailable before the engine is asked; a
-// message past its bound is refused, never cut, and a wait needs its reason;
+// THE WAIT TOOL ACTS ONLY FOR AN EXECUTOR'S RUN AND HOLDS ITS ARGUMENTS. A
+// call naming no run's job is refused as unavailable before the engine is
+// asked; a reason past its bound is refused, never cut, and a wait needs one;
 // the engine's refusal is said as it words it, under its class.
 //
-// Mutation: cut a long message to fit (cut-message), and this goes red.
-func TestTheRunToolsActOnlyForAnExecutorsRunAndHoldTheirArguments(t *testing.T) {
+// Mutation: cut a long reason to fit, and this goes red.
+func TestTheWaitToolActsOnlyForAnExecutorsRunAndHoldsItsArguments(t *testing.T) {
 	t.Parallel()
 	desk := &runsDesk{}
-	runTools := builtin.NewRunTools(desk)
-	message, wait := runTools[1], runTools[2]
+	wait := builtin.NewRunTools(desk)[1]
 	turn := &turnctx.Turn{RunID: "0190f3a8-0000-7000-8000-0000000000a1"}
 	job := turnctx.WithJob(t.Context(), "job-1")
 	target := "0190f3a8-0000-7000-8000-0000000000b1"
-	if got, _ := message.CallForTurn(t.Context(), turn, map[string]any{"turn_id": target, "text": "hi"}); tools.RefusalOf(got) != tools.RefusalUnavailable {
-		t.Errorf("a message with no job answered %+v", got)
+	if got, _ := wait.CallForTurn(t.Context(), turn, map[string]any{"turn_id": target, "reason": "its branch first"}); tools.RefusalOf(got) != tools.RefusalUnavailable {
+		t.Errorf("a wait with no job answered %+v", got)
 	}
-	long := strings.Repeat("a", steer.MaxWakeRunes+1)
-	if got, _ := message.CallForTurn(job, turn, map[string]any{"turn_id": target, "text": long}); !got.Failed || desk.message != nil {
-		t.Errorf("a message past its bound answered %+v, and reached the engine: %v", got, desk.message != nil)
-	}
-	if got, _ := message.CallForTurn(job, turn, map[string]any{"turn_id": target, "text": "I pushed it"}); got.Failed ||
-		desk.message[2] != target || desk.message[3] != "I pushed it" {
-		t.Errorf("a message answered %+v, filed %v", got, desk.message)
+	long := strings.Repeat("a", sandbox.MaxRunWaitReasonBytes+1)
+	if got, _ := wait.CallForTurn(job, turn, map[string]any{"turn_id": target, "reason": long}); !got.Failed || desk.wait != nil {
+		t.Errorf("a reason past its bound answered %+v, and reached the engine: %v", got, desk.wait != nil)
 	}
 	if got, _ := wait.CallForTurn(job, turn, map[string]any{"turn_id": target}); !got.Failed || desk.wait != nil {
 		t.Errorf("a wait with no reason answered %+v", got)
 	}
+	if got, _ := wait.CallForTurn(job, turn, map[string]any{"turn_id": target, "reason": "its branch first"}); got.Failed ||
+		desk.wait[2] != target || desk.wait[3] != "its branch first" {
+		t.Errorf("a wait answered %+v, filed %v", got, desk.wait)
+	}
+	desk.wait = nil
 	desk.refuse = &builtin.RunRefused{Reason: builtin.RunRefusedRequester, Said: "it works for another requester"}
 	got, _ := wait.CallForTurn(job, turn, map[string]any{"turn_id": target, "reason": "its branch first"})
 	if tools.RefusalOf(got) != tools.RefusalForbidden || got.Output != "it works for another requester" {

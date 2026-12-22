@@ -10,7 +10,16 @@
  * anything else imported it, which is what `app/lazy.test.tsx` refuses.
  */
 
-import { useCallback, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { vi } from "vitest";
 
 import { PRIVATE_ATTRIBUTE } from "~/app/assistant/fields.ts";
 import { BROWSER_NOTE_MAX_CHARS } from "~/contract/browser.ts";
@@ -19,6 +28,7 @@ import type { BrowserStreamStop } from "~/protocol/browserStream.ts";
 import type { BrowserDialog, BrowserSelect, BrowserTab, BrowserView } from "~/protocol/types.ts";
 import {
   TAKEN,
+  applied,
   controlView,
   refusal,
   refusedAt,
@@ -66,9 +76,12 @@ export const nextLaunch = () => `0190a5c1-0000-7000-8000-${String(++launches).pa
 export interface Shown {
   /** The job shown, where it is no longer the page's first. */
   launchId?: string;
-  /** Whether the panel has an answer yet. */
+  /** Whether the panel has an answer yet: before its first, its stream has had no view either. */
   answered?: boolean;
-  /** Its answer is the status read's, beside the stream's last view: no page, and no boot. */
+  /**
+   * Its answer is the status read's, with no page and no boot, and its stream's
+   * view is the last one shown, as it arrived: a status read is no view.
+   */
   read?: boolean;
   view?: Partial<BrowserView>;
   /** The newest frame decoded, which the picture's points are read on: none unless given. */
@@ -82,10 +95,34 @@ export interface Shown {
   notice?: string;
 }
 
+/** The newest view the panel's stream read, its job's, and when it arrived (`BrowserScreen.viewedAt`). */
+interface Streamed {
+  launchId: string;
+  view: BrowserView;
+  at: number;
+}
+
+/**
+ * The stream's newest view once shown: none before the panel's first answer,
+ * the last one standing while a status read answers, and else a view of what
+ * is shown, arrived now.
+ */
+function streamed(turnId: string, launchId: string, shown: Shown, last: Streamed | null) {
+  if (shown.answered === false) return null;
+  if (shown.read && last?.launchId === launchId) return last;
+  const view = browserView(turnId, launchId, {
+    control: controlView("free"),
+    may_control: true,
+    ...shown.view,
+  });
+  return { launchId, view, at: performance.now() };
+}
+
 function watchOf(
   turnId: string,
   launchId: string,
   { answered = true, read = false, view: extra, frame = null, stop = null }: Shown,
+  stream: Streamed | null,
 ): Pick<BrowserWatch, "answer" | "screen"> {
   const view = browserView(turnId, launchId, {
     control: controlView("free"),
@@ -102,12 +139,13 @@ function watchOf(
     ...status
   } = view;
   return {
-    answer: answered ? { kind: "answer", answer: read ? status : view } : null,
+    answer: answered ? { kind: "answer", answer: read ? status : (stream?.view ?? view) } : null,
     screen: {
       frame,
-      view,
+      view: stream?.view ?? null,
+      viewedAt: stream?.at ?? 0,
       viewRefused: false,
-      received: view,
+      received: stream?.view ?? null,
       state: stop === null ? "live" : "closed",
       stop,
       fresh: stop === null,
@@ -121,17 +159,21 @@ function watchOf(
 /**
  * The panel's markup round its controls, in `BrowserPanel.tsx`'s order, the
  * picture taking the props the controls hand it while the pointer acts on the
- * page.
+ * page, and its list of the tabs giving way while the controls draw theirs.
  */
 function StandInPanel({
   picture,
   acting,
+  frame,
+  tabsPressed,
   notice = "A notice of the panel's own.",
   again = null,
   children,
 }: {
   picture: string;
   acting: PictureProps | null;
+  frame: RefObject<HTMLDivElement | null>;
+  tabsPressed: boolean;
   notice?: string | undefined;
   again?: string | null | undefined;
   children: ReactNode;
@@ -144,10 +186,12 @@ function StandInPanel({
       {...{ [PRIVATE_ATTRIBUTE]: "" }}
     >
       <div className="browser-panel-label">
-        <span className="browser-panel-name t-label">Ada's browser, as its box reports it</span>
+        <span className="browser-panel-name">
+          <span className="t-label">Ada's browser, as its box reports it</span>
+        </span>
         <button type="button">Stop watching</button>
       </div>
-      <div className="browser-frame" style={{ aspectRatio: "1280 / 800" }}>
+      <div ref={frame} className="browser-frame" style={{ aspectRatio: "1280 / 800" }}>
         {picture && <img src={picture} alt="" draggable={false} {...acting} />}
       </div>
       {children}
@@ -156,11 +200,13 @@ function StandInPanel({
         {again && <button type="button">{again}</button>}
       </div>
       <span className="sr-only" role="status" />
-      <ul className="browser-tabs">
-        <li className="browser-tab">
-          <span className="browser-tab-title">Example Domain</span>
-        </li>
-      </ul>
+      {!tabsPressed && (
+        <ul className="browser-tabs">
+          <li className="browser-tab">
+            <span className="browser-tab-title">Example Domain</span>
+          </li>
+        </ul>
+      )}
     </section>
   );
 }
@@ -168,6 +214,7 @@ function StandInPanel({
 /** The controls of a job's browser in their panel, and what changes what it shows them. */
 export function controlPage(turnId: string, job: string, first: Shown = {}) {
   let shown = first;
+  let stream = streamed(turnId, first.launchId ?? job, first, null);
   /** The picture's props the panel holds, as the controls last handed them. */
   let held: PictureProps | null = null;
   const listeners = new Set<() => void>();
@@ -179,6 +226,7 @@ export function controlPage(turnId: string, job: string, first: Shown = {}) {
   return {
     show: (next: Shown) => {
       shown = { ...shown, ...next };
+      stream = streamed(turnId, shown.launchId ?? job, shown, stream);
       for (const listener of listeners) listener();
     },
     /** The picture's props the panel holds now: null while the pointer acts on nothing. */
@@ -186,22 +234,33 @@ export function controlPage(turnId: string, job: string, first: Shown = {}) {
     Page: ({ picture = "" }: { picture?: string }) => {
       const now = useSyncExternalStore(subscribe, read);
       const launchId = now.launchId ?? job;
-      const watch = useMemo(() => watchOf(turnId, launchId, now), [launchId, now]);
+      const watch = useMemo(() => watchOf(turnId, launchId, now, stream), [launchId, now]);
       const [acting, setActing] = useState<PictureProps | null>(null);
       const onPicture = useCallback((props: PictureProps | null) => {
         held = props;
         setActing(props);
       }, []);
+      const [tabsPressed, setTabsPressed] = useState(false);
+      const frame = useRef<HTMLDivElement | null>(null);
       return (
-        <StandInPanel picture={picture} acting={acting} notice={now.notice} again={now.again}>
+        <StandInPanel
+          picture={picture}
+          acting={acting}
+          frame={frame}
+          tabsPressed={tabsPressed}
+          notice={now.notice}
+          again={now.again}
+        >
           <ControlLayer
             turnId={turnId}
             launchId={launchId}
             agent={now.agent ?? "Ada"}
             watch={watch}
             live={now.live ?? true}
+            frame={frame}
             again={now.again ?? null}
             onPicture={onPicture}
+            onTabs={setTabsPressed}
           />
         </StandInPanel>
       );
@@ -444,6 +503,21 @@ export const CONTROL_STATES: Record<string, (at: Driven) => void | Promise<void>
   "held, idle": async (at) => {
     await hold(at);
     await at.pass(TAKEN.idle_warn_ms);
+  },
+  // The page's words, which the person's own web browser would not write to their clipboard.
+  "held, a copy left to take by hand": async (at) => {
+    await hold(at);
+    if (navigator.clipboard) {
+      vi.spyOn(navigator.clipboard, "write").mockRejectedValue(
+        new DOMException("Write permission denied.", "NotAllowedError"),
+      );
+    }
+    at.engine.answer("input", applied("Invoice 2026-114, due 3 January"));
+    at.press("Copy");
+    await at.until(
+      "the words to copy by hand",
+      (host) => host.querySelector("textarea[readonly]") !== null,
+    );
   },
   "held, not seen": async (at) => {
     await hold(at);

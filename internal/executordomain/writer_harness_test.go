@@ -759,6 +759,287 @@ func TestTheFilesAHarnessLoadsTakeTheSetsRoomFirst(t *testing.T) {
 	}
 }
 
+// unloadedOf is c as a file its harness keeps and never loads.
+func unloadedOf(c executorkeep.FileChange) executorkeep.FileChange {
+	c.Unloaded = true
+	return c
+}
+
+// A FULL SET GIVES THE ROOM OF ITS OLDEST STORED FILES ITS HARNESS NEVER LOADS
+// TO A NEWER FILE, across turns, where that makes room: a topic, a newly
+// archived skill or a new observation evicts the oldest of them, removed and
+// named evicted, the newer staying; a stored loaded file is never displaced,
+// however old, so a new observation with none of them left is over the set; at
+// the 256-file bound the oldest goes for one more file; and where evicting all
+// of them would not make room, nothing goes.
+//
+// Mutation, red: never evict; evict for a loaded file alone; evict the newest;
+// let a loaded file be evicted; leave the file count out of the room evicting
+// makes; evict where it makes no room; leave the bit off the row.
+func TestANewerFileEvictsTheOldestStoredUnloadedOnes(t *testing.T) {
+	t.Parallel()
+	part := func(kib int) string { return strings.Repeat("p", kib<<10) }
+	obs := func(path string, kib int) executorkeep.FileChange {
+		return unloadedOf(memory(path, nil, some(part(kib))))
+	}
+	topic := func(path string, kib int) executorkeep.FileChange { return memory(path, nil, some(part(kib))) }
+	const ws = "workspaces/crewlet-workspace/"
+	var many []executorkeep.FileChange
+	for i := range executorkeep.HarnessSetMaxFiles {
+		many = append(many, unloadedOf(memory(fmt.Sprintf("global/observations/_inbox/%03d.md", i), nil, some("o"))))
+	}
+	for name, c := range map[string]struct {
+		earlier [][]executorkeep.FileChange
+		last    executorkeep.FileChange
+		left    []executorkeep.LeftOut
+		kept    map[string]bool // each path the set keeps: whether it reads unloaded
+		gone    []string
+	}{
+		"a topic, observations": {
+			earlier: [][]executorkeep.FileChange{{obs(ws+"observations/_inbox/a.md", 900)},
+				{obs("global/observations/_inbox/b.md", 900)}},
+			last: topic(ws+"topics/deploys.md", 900),
+			left: []executorkeep.LeftOut{{Path: ws + "observations/_inbox/a.md", Why: executorkeep.LeftEvicted}},
+			kept: map[string]bool{"global/observations/_inbox/b.md": true, ws + "topics/deploys.md": false},
+			gone: []string{ws + "observations/_inbox/a.md"},
+		},
+		"a new observation, the oldest observation": {
+			earlier: [][]executorkeep.FileChange{{obs("global/observations/_inbox/a.md", 900)},
+				{obs("global/observations/_inbox/b.md", 900)}},
+			last: obs("global/observations/_inbox/c.md", 900),
+			left: []executorkeep.LeftOut{{Path: "global/observations/_inbox/a.md", Why: executorkeep.LeftEvicted}},
+			kept: map[string]bool{"global/observations/_inbox/b.md": true, "global/observations/_inbox/c.md": true},
+			gone: []string{"global/observations/_inbox/a.md"},
+		},
+		"a live skill, archived ones": {
+			earlier: [][]executorkeep.FileChange{{unloadedOf(skill("skills/.archive/z/SKILL.md", part(900)))},
+				{unloadedOf(skill("skills/.archive/a/SKILL.md", part(900)))}},
+			last: skill("skills/live/SKILL.md", part(900)),
+			left: []executorkeep.LeftOut{{Path: "skills/.archive/z/SKILL.md", Why: executorkeep.LeftEvicted}},
+			kept: map[string]bool{"skills/.archive/a/SKILL.md": true, "skills/live/SKILL.md": false},
+			gone: []string{"skills/.archive/z/SKILL.md"},
+		},
+		"an older topic stays": {
+			earlier: [][]executorkeep.FileChange{{topic(ws+"topics/old.md", 900)},
+				{obs(ws+"observations/_inbox/a.md", 900)}},
+			last: topic(ws+"topics/new.md", 900),
+			left: []executorkeep.LeftOut{{Path: ws + "observations/_inbox/a.md", Why: executorkeep.LeftEvicted}},
+			kept: map[string]bool{ws + "topics/old.md": false, ws + "topics/new.md": false},
+			gone: []string{ws + "observations/_inbox/a.md"},
+		},
+		"no observation left to evict": {
+			earlier: [][]executorkeep.FileChange{{topic(ws+"topics/old.md", 900)}, {topic(ws+"topics/new.md", 900)}},
+			last:    obs(ws+"observations/_inbox/c.md", 900),
+			left:    []executorkeep.LeftOut{{Path: ws + "observations/_inbox/c.md", Why: executorkeep.LeftOverSet}},
+			kept:    map[string]bool{ws + "topics/old.md": false, ws + "topics/new.md": false},
+			gone:    []string{ws + "observations/_inbox/c.md"},
+		},
+		"the file bound": {
+			earlier: [][]executorkeep.FileChange{many},
+			last:    topic(ws+"topics/deploys.md", 1),
+			left:    []executorkeep.LeftOut{{Path: "global/observations/_inbox/000.md", Why: executorkeep.LeftEvicted}},
+			kept:    map[string]bool{"global/observations/_inbox/001.md": true, ws + "topics/deploys.md": false},
+			gone:    []string{"global/observations/_inbox/000.md"},
+		},
+		"no room even evicting": {
+			earlier: [][]executorkeep.FileChange{{topic(ws+"topics/t1.md", 900)}, {topic(ws+"topics/t2.md", 900)},
+				{obs(ws+"observations/_inbox/a.md", 100)}},
+			last: topic(ws+"topics/t3.md", 900),
+			left: []executorkeep.LeftOut{{Path: ws + "topics/t3.md", Why: executorkeep.LeftOverSet}},
+			kept: map[string]bool{ws + "observations/_inbox/a.md": true, ws + "topics/t1.md": false,
+				ws + "topics/t2.md": false},
+			gone: []string{ws + "topics/t3.md"},
+		},
+	} {
+		n := newWriteNode(t, openExecutorLog(t), "node-a")
+		objects, _ := sessionStore(t, "k1")
+		w := harnessWriter(t, n, objects)
+		for _, files := range c.earlier {
+			applyTurn(t, w, turnOf(newTurnID(), files...))
+		}
+		if res := applyTurn(t, w, turnOf(newTurnID(), c.last)); !slices.Equal(res.LeftOut.Files, c.left) {
+			t.Errorf("%s: the apply left out %+v; want %+v", name, res.LeftOut.Files, c.left)
+		}
+		set := harnessSet(t, n)
+		for path, unloaded := range c.kept {
+			if f, ok := fileIn(set, path); !ok || f.Unloaded != unloaded {
+				t.Errorf("%s: the set holds %s: %v, unloaded %v; want held, unloaded %v", name, path, ok,
+					f.Unloaded, unloaded)
+			}
+		}
+		for _, path := range c.gone {
+			if _, ok := fileIn(set, path); ok {
+				t.Errorf("%s: the set still holds %s", name, path)
+			}
+		}
+	}
+}
+
+// A FILE LEFT OUT FOR THE RECORD'S ROOM EVICTS NOTHING: an index whose keys
+// alone push its turn's record past the log's bound is left out (no_room), and
+// the stored observation it would have evicted stays, named nowhere, while the
+// turn's other files are kept.
+//
+// Mutation: leave the crowded file out of the plan as it stands, its
+// evictions kept, and the observation goes.
+func TestAFileLeftOutForTheRecordsRoomEvictsNothing(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	big := strings.Repeat("p", 1000<<10)
+	old := unloadedOf(memory("global/observations/_inbox/old.md", nil, some(big)))
+	applyTurn(t, w, turnOf(newTurnID(), old))
+	applyTurn(t, w, turnOf(newTurnID(), unloadedOf(memory("global/observations/_inbox/new.md", nil, some(big)))))
+	// The index's 512 keys take some 34 KiB of a record, its 94 KiB past the
+	// set's room; sixty paths of escaped "&" (`\u0026`, six bytes) some 110.
+	var lines strings.Builder
+	for i := range executorkeep.HarnessSetMaxEntries {
+		fmt.Fprintf(&lines, "- t/%058d.md %s\n", i, strings.Repeat("n", 120))
+	}
+	files := []executorkeep.FileChange{index(nil, some(lines.String()))}
+	for i := range 60 {
+		files = append(files, memory(fmt.Sprintf("memory/%s%03d.md", strings.Repeat("&", 240), i), nil, some("x")))
+	}
+	res := applyTurn(t, w, turnOf(newTurnID(), files...))
+	if !slices.Contains(res.LeftOut.Files, executorkeep.LeftOut{Path: "MEMORY.md", Why: executorkeep.LeftNoRoom}) {
+		t.Fatalf("the apply left out %+v; want MEMORY.md, for the record's room", res.LeftOut.Files)
+	}
+	for _, l := range res.LeftOut.Files {
+		if l.Why == executorkeep.LeftEvicted {
+			t.Errorf("the apply evicted %s for a file it left out", l.Path)
+		}
+	}
+	set := harnessSet(t, n)
+	for path, want := range map[string]bool{old.Path: true, "MEMORY.md": false, files[60].Path: true} {
+		if _, ok := fileIn(set, path); ok != want {
+			t.Errorf("the set holds %s: %v; want %v", path, ok, want)
+		}
+	}
+}
+
+// A CROWDED INDEX STILL LOSES THE LINE OF A FILE ITS TURN REMOVED: the turn's
+// own copy of the index is left out (no_room), and the stored copy is written
+// without the removed file's line, so no entry names a file the set no longer
+// keeps, while the rest of the stored copy stays.
+//
+// Mutation: skip a crowded path in the unlink, and the stored index keeps the
+// removed file's line.
+func TestACrowdedIndexStillLosesTheLineOfAFileItsTurnRemoved(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	const stored = "- memory/a.md about a\n- memory/b.md about b\n"
+	applyTurn(t, w, turnOf(newTurnID(), index(nil, some(stored)), memory("memory/a.md", nil, some("A")),
+		memory("memory/b.md", nil, some("B"))))
+	// As in the record-room case: 511 keys and b's crowd the index's record.
+	var lines strings.Builder
+	for i := range executorkeep.HarnessSetMaxEntries - 1 {
+		fmt.Fprintf(&lines, "- t/%058d.md %s\n", i, strings.Repeat("n", 120))
+	}
+	lines.WriteString("- memory/b.md about b\n")
+	files := []executorkeep.FileChange{index(some(stored), some(lines.String())),
+		memory("memory/a.md", some("A"), nil)}
+	for i := range 60 {
+		files = append(files, memory(fmt.Sprintf("memory/%s%03d.md", strings.Repeat("&", 240), i), nil, some("x")))
+	}
+	res := applyTurn(t, w, turnOf(newTurnID(), files...))
+	if !slices.Contains(res.LeftOut.Files, executorkeep.LeftOut{Path: "MEMORY.md", Why: executorkeep.LeftNoRoom}) {
+		t.Fatalf("the apply left out %+v; want MEMORY.md, for the record's room", res.LeftOut.Files)
+	}
+	set := harnessSet(t, n)
+	if f, _ := fileIn(set, "MEMORY.md"); f.Content != "- memory/b.md about b\n" {
+		t.Errorf("the stored index is %q after its turn removed memory/a.md; want only b's line", f.Content)
+	}
+	if _, ok := fileIn(set, "memory/a.md"); ok {
+		t.Error("the file the turn removed is still kept")
+	}
+}
+
+// AN INDEX LEFT AS STORED FOR WANT OF ROOM KEEPS EVERY FILE IT NAMES: its
+// change crowds the record, and so does its stored copy unlinked of the file
+// the turn removed, so the copy stays as stored, and that file's removal is
+// left out too (no_room), so no entry names a file the set no longer keeps;
+// the planning ends, by its marks.
+//
+// Mutation: forget the stored copy was crowded, and the planning is refused;
+// remove a file such an index names, and it dangles.
+func TestAnIndexLeftAsStoredKeepsEveryFileItNames(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	var lines strings.Builder
+	for i := range executorkeep.HarnessSetMaxEntries - 1 {
+		fmt.Fprintf(&lines, "- t/%058d.md %s\n", i, strings.Repeat("n", 120))
+	}
+	captured := lines.String()
+	stored := captured + "- memory/a.md about a\n"
+	applyTurn(t, w, turnOf(newTurnID(), index(nil, some(stored)), memory("memory/a.md", nil, some("A"))))
+	files := []executorkeep.FileChange{index(some(stored), some(captured)), memory("memory/a.md", some("A"), nil)}
+	for i := range 60 {
+		files = append(files, memory(fmt.Sprintf("memory/%s%03d.md", strings.Repeat("&", 240), i), nil, some("x")))
+	}
+	res := applyTurn(t, w, turnOf(newTurnID(), files...))
+	for _, want := range []string{"MEMORY.md", "memory/a.md"} {
+		if !slices.Contains(res.LeftOut.Files, executorkeep.LeftOut{Path: want, Why: executorkeep.LeftNoRoom}) {
+			t.Errorf("the apply left out %+v; want %s, for the record's room", res.LeftOut.Files, want)
+		}
+	}
+	set := harnessSet(t, n)
+	if f, _ := fileIn(set, "MEMORY.md"); f.Content != stored {
+		t.Errorf("the index is not as stored: %d bytes, want %d", len(f.Content), len(stored))
+	}
+	if f, ok := fileIn(set, "memory/a.md"); !ok || f.Content != "A" {
+		t.Errorf("the file the stored index names is gone (%v, %q)", ok, f.Content)
+	}
+	if _, ok := fileIn(set, files[61].Path); !ok {
+		t.Errorf("the set holds no %s, which had room", files[61].Path)
+	}
+}
+
+// AN INDEX LEFT AS STORED KEEPS AN UNLOADED FILE IT NAMES FROM EVICTION: a
+// newer file takes the room of an unloaded one only where no index left as
+// stored for want of room names it, so the newer file is left out for the set
+// (over_set) and the index names no file the set no longer keeps. The state is
+// built here as no runner's today would: Claude Code's index naming a file
+// its harness never loads.
+//
+// Mutation: evict a file such an index names, and it dangles.
+func TestAnIndexLeftAsStoredKeepsAnUnloadedFileItNamesFromEviction(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	var lines strings.Builder
+	for i := range executorkeep.HarnessSetMaxEntries - 1 {
+		fmt.Fprintf(&lines, "- t/%058d.md %s\n", i, strings.Repeat("n", 120))
+	}
+	captured := lines.String()
+	stored := captured + "- memory/old.md about it\n"
+	big := strings.Repeat("p", 1000<<10)
+	applyTurn(t, w, turnOf(newTurnID(), index(nil, some(stored)), unloadedOf(memory("memory/old.md", nil, some(big)))))
+	files := []executorkeep.FileChange{index(some(stored), some(captured)), memory("memory/new.md", nil, some(big))}
+	for i := range 60 {
+		files = append(files, memory(fmt.Sprintf("memory/%s%03d.md", strings.Repeat("&", 240), i), nil, some("x")))
+	}
+	res := applyTurn(t, w, turnOf(newTurnID(), files...))
+	for _, want := range []executorkeep.LeftOut{{Path: "MEMORY.md", Why: executorkeep.LeftNoRoom},
+		{Path: "memory/new.md", Why: executorkeep.LeftOverSet}} {
+		if !slices.Contains(res.LeftOut.Files, want) {
+			t.Errorf("the apply left out %+v; want %+v", res.LeftOut.Files, want)
+		}
+	}
+	set := harnessSet(t, n)
+	if f, _ := fileIn(set, "MEMORY.md"); f.Content != stored {
+		t.Errorf("the index is not as stored: %d bytes, want %d", len(f.Content), len(stored))
+	}
+	if _, ok := fileIn(set, "memory/old.md"); !ok {
+		t.Error("the unloaded file the stored index names was evicted")
+	}
+}
+
 // usageOf is Hermes's skill usage record naming each of names, as Hermes
 // writes it, each member padded by pad bytes.
 func usageOf(pad int, names ...string) string {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"path"
 	"slices"
@@ -38,6 +39,17 @@ type FakeSandbox struct {
 	id    string
 	home  string
 	files map[string][]byte
+	// links and specials are what [FakeSandbox.LinkInPlace] and
+	// [FakeSandbox.PipeInPlace] put at a path: a link's target as written, a
+	// special file's kind ([NotRegularFileError.Kind]).
+	links    map[string]string
+	specials map[string]string
+	// shut is the directories [FakeSandbox.CloseInPlace] closed to the box's
+	// user, which no access passes.
+	shut map[string]bool
+	// modes is the modes [FakeSandbox.ChmodInPlace] gave files and
+	// directories; one not here has the box's own ([FakeSandbox.ModeInPlace]).
+	modes map[string]fs.FileMode
 	// inodes is each file's identity, a new one each time a write replaces
 	// it, kept by an edit in place ([FakeSandbox.AppendInPlace]): a body asks
 	// it as a host box asks its descriptor ([ChangeOf]).
@@ -123,7 +135,8 @@ var _ Sandbox = (*FakeSandbox)(nil)
 // [MaxFileBytes], as every real box does.
 func NewFakeSandbox(id string) *FakeSandbox {
 	return &FakeSandbox{id: id, home: DefaultHome, files: map[string][]byte{}, inodes: map[string]uint64{},
-		edits: map[string]uint64{}}
+		edits: map[string]uint64{}, links: map[string]string{}, specials: map[string]string{},
+		shut: map[string]bool{}, modes: map[string]fs.FileMode{}}
 }
 
 // EngineHost is the name the engine host answers to inside the box, as a
@@ -190,7 +203,8 @@ type FakeExec struct {
 // or an empty success. The launch's check of the box's network is answered
 // first, by ReachFunc, else as a box off its host's loopback on the double's
 // kernel answers it, so the double's boxes ready a browser as a bridged box
-// on the engine's kernel does.
+// on the engine's kernel does. ExecFunc is handed opts whole, its Stdin
+// included, to read as the command it stands for would.
 func (s *FakeSandbox) Exec(ctx context.Context, cmd string, opts ExecOptions) (ExecResult, error) {
 	s.mu.Lock()
 	s.execs = append(s.execs, FakeExec{Command: cmd, Env: maps.Clone(opts.Env), Cwd: opts.Cwd})
@@ -202,6 +216,17 @@ func (s *FakeSandbox) Exec(ctx context.Context, cmd string, opts ExecOptions) (E
 		kernel, _ := s.EngineKernel()
 		return ExecResult{Stdout: hostreach.Answer(kernel)}, nil
 	}
+	switch cmd {
+	case homeResolveScript:
+		return s.resolveHome(opts.Env), nil
+	case homeDropScript:
+		return s.dropRecord(opts.Env), nil
+	case homeClearScript:
+		return s.clearStaged(opts.Env), nil
+	}
+	if s.ExecFunc != nil && opts.Stdin != nil {
+		return fakeExecFed(ctx, cmd, opts, s.ExecFunc)
+	}
 	if s.ExecFunc != nil {
 		return s.ExecFunc(ctx, cmd, opts)
 	}
@@ -211,9 +236,50 @@ func (s *FakeSandbox) Exec(ctx context.Context, cmd string, opts ExecOptions) (E
 	return ExecResult{}, nil
 }
 
+// fakeExecFed runs run on a command handed opts.Stdin as a backend runs one:
+// its input held ([heldReader]), so a source that blocks holds neither the
+// exec's timeout (exit 124), nor its caller's cancel, nor its return once run
+// has answered, and a source that failed is the exec's error.
+func fakeExecFed(ctx context.Context, cmd string, opts ExecOptions,
+	run func(context.Context, string, ExecOptions) (ExecResult, error)) (ExecResult, error) {
+	timeout := time.Duration(opts.TimeoutSec * float64(time.Second))
+	if timeout <= 0 {
+		timeout = ControlTimeout
+	}
+	bounded, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	held := &heldReader{r: readUnder(bounded, opts.Stdin)}
+	defer held.release()
+	opts.Stdin = held
+	type answer struct {
+		res ExecResult
+		err error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		res, err := run(bounded, cmd, opts)
+		done <- answer{res, err}
+	}()
+	select {
+	case a := <-done:
+		if a.err != nil {
+			return a.res, a.err
+		}
+		return a.res, stdinUnread(held)
+	case <-bounded.Done():
+		if cancelledBy(ctx) {
+			return ExecResult{}, fmt.Errorf("sandbox: fake box's command was stopped by its caller: %w", ctx.Err())
+		}
+		return ExecResult{ExitCode: 124, Stderr: fmt.Sprintf("timed out after %s", timeout)}, nil
+	}
+}
+
 // StartBackground records the command and hands back a handle whose job
 // finishes when a test calls [FakeRunner.Finish].
 func (s *FakeSandbox) StartBackground(ctx context.Context, cmd string, opts ExecOptions) (string, error) {
+	if err := backgroundStdin(opts); err != nil {
+		return "", err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.background = append(s.background, cmd)
@@ -289,11 +355,54 @@ func (s *FakeSandbox) WriteFile(ctx context.Context, p string, content []byte) e
 	return s.WriteStream(ctx, p, bytes.NewReader(content))
 }
 
+// WriteFileStaged is [FakeSandbox.WriteFile] through the staged name stage,
+// which the twin, landing a write at once, never holds a file at.
+func (s *FakeSandbox) WriteFileStaged(ctx context.Context, p string, content []byte, stage string) error {
+	return s.WriteStreamStaged(ctx, p, bytes.NewReader(content), stage)
+}
+
+// WriteStreamStaged is [FakeSandbox.WriteStream] through the staged name
+// stage, refused as every box refuses it unless it is beside p and free: a
+// box creates its stage exclusively. It is a home file's write ([HomeFiles]):
+// refused where the mode of the file p's links lead to grants no write,
+// looked at before what it is, and keeping its mode, as every backend's is.
+func (s *FakeSandbox) WriteStreamStaged(ctx context.Context, p string, content io.Reader, stage string) error {
+	if err := stagedBeside(p, p, stage); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	_, link := s.links[path.Clean(stage)]
+	taken := link || s.existsLocked(stage)
+	at, refused := s.landLocked(p, true)
+	readOnly := refused == nil && s.readOnlyLocked(at)
+	s.mu.Unlock()
+	switch {
+	case readOnly:
+		return readOnlyRefused(s.id, p)
+	case taken:
+		return fmt.Errorf("sandbox: %s is taken, so a write of %s cannot stage there", stage, p)
+	}
+	return s.writeStream(ctx, p, content, true)
+}
+
 // WriteStream stores what content yields, read whole BEFORE the box's lock is
 // taken (a source is the caller's and may be slow), so a source that fails part
 // way leaves the file as it was, as every real backend's staged write does
 // ([Sandbox.WriteStream]). An empty source stores nil, read as an empty file.
 func (s *FakeSandbox) WriteStream(ctx context.Context, p string, content io.Reader) error {
+	return s.writeStream(ctx, p, content, false)
+}
+
+// writeStream is [FakeSandbox.WriteStream], the file it lands keeping the
+// mode of the one it replaces where keep is set (a home file's write), and
+// taking the box's own otherwise.
+func (s *FakeSandbox) writeStream(ctx context.Context, p string, content io.Reader, keep bool) error {
+	s.mu.Lock()
+	_, refused := s.landLocked(p, true)
+	s.mu.Unlock()
+	if refused != nil {
+		return refused
+	}
 	got, err := io.ReadAll(readUnder(ctx, content))
 	if err != nil {
 		return fmt.Errorf("sandbox: write %s: %w", p, err)
@@ -306,7 +415,14 @@ func (s *FakeSandbox) WriteStream(ctx context.Context, p string, content io.Read
 	if s.closed {
 		return errors.New("sandbox: box is closed")
 	}
-	s.replaceLocked(p, got)
+	at, err := s.landLocked(p, true)
+	if err != nil {
+		return err
+	}
+	s.replaceLocked(at, got)
+	if !keep {
+		delete(s.modes, path.Clean(at))
+	}
 	return nil
 }
 
@@ -317,7 +433,7 @@ func (s *FakeSandbox) WriteStream(ctx context.Context, p string, content io.Read
 // ([FakeSandbox.CapReads]) — by the real backends' own rule ([readCapped]), so
 // a test through this twin certifies no read a real box would refuse.
 func (s *FakeSandbox) ReadFile(ctx context.Context, p string) ([]byte, error) {
-	content, err := s.content(p)
+	content, _, err := s.content(p)
 	if err != nil || content == nil {
 		return nil, err
 	}
@@ -327,7 +443,12 @@ func (s *FakeSandbox) ReadFile(ctx context.Context, p string) ([]byte, error) {
 // OpenWhole opens the file as it stands now, refused past the box's whole-read
 // cap as [FakeSandbox.ReadFile] refuses it.
 func (s *FakeSandbox) OpenWhole(ctx context.Context, p string) (io.ReadCloser, int64, error) {
-	content, err := s.content(p)
+	return s.openWhole(p, s.landLocked)
+}
+
+// openWhole is [FakeSandbox.OpenWhole] of p as land reaches it.
+func (s *FakeSandbox) openWhole(p string, land fakeLand) (io.ReadCloser, int64, error) {
+	content, at, err := s.contentBy(p, land)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -335,22 +456,22 @@ func (s *FakeSandbox) OpenWhole(ctx context.Context, p string) (io.ReadCloser, i
 	if limit := s.ReadCap(); size > int64(limit) {
 		return nil, 0, &FileTooLargeError{Path: p, Limit: limit, Size: size}
 	}
-	return s.body(p, content, 0, size), size, nil
+	return s.body(at, content, 0, size), size, nil
 }
 
 // OpenFile streams the file whole, as every real backend does: a machine
 // stream is never refused for its size.
 func (s *FakeSandbox) OpenFile(ctx context.Context, p string) (io.ReadCloser, error) {
-	content, err := s.content(p)
+	content, at, err := s.content(p)
 	if err != nil {
 		return nil, err
 	}
-	return s.body(p, content, 0, int64(len(content))), nil
+	return s.body(at, content, 0, int64(len(content))), nil
 }
 
 // ReadTail answers the file's last n bytes and its whole size.
 func (s *FakeSandbox) ReadTail(ctx context.Context, p string, n int) (FileTail, error) {
-	content, err := s.content(p)
+	content, _, err := s.content(p)
 	if err != nil {
 		return FileTail{}, err
 	}
@@ -363,28 +484,38 @@ func (s *FakeSandbox) ReadTail(ctx context.Context, p string, n int) (FileTail, 
 
 // OpenTail streams the file's last n bytes, with its whole size.
 func (s *FakeSandbox) OpenTail(ctx context.Context, p string, n int64) (io.ReadCloser, int64, error) {
-	content, err := s.content(p)
+	return s.openTail(p, n, s.landLocked)
+}
+
+// openTail is [FakeSandbox.OpenTail] of p as land reaches it.
+func (s *FakeSandbox) openTail(p string, n int64, land fakeLand) (io.ReadCloser, int64, error) {
+	content, at, err := s.contentBy(p, land)
 	if err != nil {
 		return nil, 0, err
 	}
 	size := int64(len(content))
 	start := max(size-max(n, 0), 0)
-	return s.body(p, content, start, size-start), size, nil
+	return s.body(at, content, start, size-start), size, nil
 }
 
 // OpenRange streams at most n bytes of the file from off, with its whole size:
 // nothing, with the size, for an offset at or past the end.
 func (s *FakeSandbox) OpenRange(ctx context.Context, p string, off, n int64) (io.ReadCloser, int64, error) {
+	return s.openRange(p, off, n, s.landLocked)
+}
+
+// openRange is [FakeSandbox.OpenRange] of p as land reaches it.
+func (s *FakeSandbox) openRange(p string, off, n int64, land fakeLand) (io.ReadCloser, int64, error) {
 	if err := rangeRefused(p, off, n); err != nil {
 		return nil, 0, err
 	}
-	content, err := s.content(p)
+	content, at, err := s.contentBy(p, land)
 	if err != nil {
 		return nil, 0, err
 	}
 	size := int64(len(content))
 	from := min(off, size)
-	return s.body(p, content, from, min(n, size-from)), size, nil
+	return s.body(at, content, from, min(n, size-from)), size, nil
 }
 
 // body is the read of the n bytes from from of a file whose whole the open
@@ -438,16 +569,29 @@ func (d deliveredReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// content is one file's bytes, or the error a test scripted for reading it.
-func (s *FakeSandbox) content(p string) ([]byte, error) {
+// content is one file's bytes and where p landed ([FakeSandbox.landLocked]),
+// or the error a test scripted for reading it.
+func (s *FakeSandbox) content(p string) ([]byte, string, error) { return s.contentBy(p, s.landLocked) }
+
+// fakeLand is where the twin finds the file a path names, or why it does
+// not: in the home by the box's contract ([FakeSandbox.landLocked]), beyond it
+// as the kernel does ([FakeSandbox.beyondLocked]). s.mu is held.
+type fakeLand func(p string, write bool) (string, error)
+
+// contentBy is [FakeSandbox.content] of p as land reaches it.
+func (s *FakeSandbox) contentBy(p string, land fakeLand) ([]byte, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ReadErr != nil {
 		if err := s.ReadErr(path.Clean(p)); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
-	return slices.Clone(s.files[path.Clean(p)]), nil
+	at, err := land(p, false)
+	if err != nil {
+		return nil, "", err
+	}
+	return slices.Clone(s.files[at]), at, nil
 }
 
 // Touch records when it came, on the clock the case runs under, and ends
@@ -560,6 +704,8 @@ func (s *FakeSandbox) Put(p, content string) {
 func (s *FakeSandbox) replaceLocked(p string, content []byte) {
 	s.inode++
 	s.files[path.Clean(p)], s.inodes[path.Clean(p)] = content, s.inode
+	delete(s.links, path.Clean(p))
+	delete(s.specials, path.Clean(p))
 }
 
 // AppendInPlace adds more to the end of the file at p, the same file, as a
@@ -623,6 +769,9 @@ type FakeProvider struct {
 	// Made, when set, is handed every box Create makes, before Create
 	// answers: a case scripts a fresh box's commands there.
 	Made func(box *FakeSandbox)
+	// Home is where this backend's boxes keep their homes, as
+	// [FakeProvider.BoxHome] answers: empty, a container's.
+	Home string
 	// HostAlias is the name the engine host answers to inside this backend's
 	// boxes, standing in for a container runtime's alias: what
 	// [Manager.EngineHost] reads of its cell and what each box it makes
@@ -677,6 +826,17 @@ func (p *FakeProvider) Create(ctx context.Context, spec Spec) (Sandbox, error) {
 		p.checks[box.id] = CheckBox{SandboxID: box.id, Check: spec.Check, Placement: spec.Placement}
 	}
 	return box, nil
+}
+
+// BoxHome is [FakeProvider.Home], else a container's fixed home, as
+// [Local.BoxHome] answers its cell's.
+func (p *FakeProvider) BoxHome() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.Home != "" {
+		return p.Home
+	}
+	return DefaultHome
 }
 
 // EngineHost is [FakeProvider.HostAlias], as [Local.EngineHost] answers its
@@ -880,10 +1040,6 @@ type FakeRunner struct {
 	// none. Set it before the first collection.
 	Thread ThreadTraits
 
-	// Pin is what [FakeRunner.PinnedWindow] answers of a model, 0 where it
-	// is unset: the window the harness this fake stands in for pins a run to.
-	Pin func(model string) int
-
 	// Memory, when set, is the harness memory a read takes of a job's box
 	// ([FakeRunner.TakeMemory]); unset, a take finds nothing.
 	Memory func(ctx context.Context, box Sandbox) MemoryTake
@@ -893,11 +1049,11 @@ type FakeRunner struct {
 	// launch.
 	Fresh bool
 
-	// Refuses is what [FakeRunner.RefusesResume] answers, and RefusedSaid what
-	// [FakeRunner.FellBackRefused] reads off any box: the harness this fake
-	// stands in for refuses a session at its script. Set them before the
-	// first launch.
-	Refuses, RefusedSaid bool
+	// Refuses is what [FakeRunner.ResumeRefusal] answers, and RefusedSaid what
+	// [FakeRunner.FellBackRefusal] reads off any box: the loss under which the
+	// harness this fake stands in for refuses a session at its script. Set
+	// them before the first launch.
+	Refuses, RefusedSaid executorkeep.Loss
 
 	// Searches is what [FakeRunner.SearchesSessions] answers: the harness this
 	// fake stands in for searches its own store. Set it before the first
@@ -1082,7 +1238,7 @@ type FakeRunner struct {
 	packedIn map[string]string
 	released []string
 	packs    int
-	// Point, when set, is what a read of a box's OpenCode point answers
+	// Point, when set, is what a read of a box's point answers
 	// ([FakeRunner.ReadBoxPoint]); unset, every read is an error, a box
 	// that could not be asked. Set it before the launch that reads.
 	Point func(PointAsk) (BoxPoint, error)
@@ -1759,9 +1915,9 @@ type FakeSession struct {
 	// ([TakenSession.Next]), zero for none.
 	NextRequest NextRequest
 
-	// CountProvider is the provider the take names beside its count
-	// ([TakenSession.CountProvider]), "" for none.
-	CountProvider string
+	// CountAnchor is the anchor the take names beside its count
+	// ([TakenSession.CountAnchor]), "" for none.
+	CountAnchor string
 
 	// RunLines is the run start's line count the take found whole
 	// ([TakenSession.RunLines]), 0 for none, answered once the take was
@@ -1915,8 +2071,8 @@ func (r *FakeRunner) TakeSession(ctx context.Context, box Sandbox, take SessionT
 		Context:    func() int64 { return session.ContextTokens },
 		Next:       func() NextRequest { return session.NextRequest },
 		Count:      count,
-		CountProvider: func() string {
-			return session.CountProvider
+		CountAnchor: func() string {
+			return session.CountAnchor
 		},
 		RunLines: func() int64 {
 			if !body.ended.Load() {
@@ -2315,7 +2471,7 @@ func (r *FakeRunner) ReadBoxPoint(_ context.Context, _ Sandbox, ask PointAsk) (B
 	return point(ask)
 }
 
-// PointAsks is every ask a read of a box's OpenCode point was handed, in
+// PointAsks is every ask a read of a box's point was handed, in
 // order.
 func (r *FakeRunner) PointAsks() []PointAsk {
 	r.mu.Lock()
@@ -2332,8 +2488,6 @@ func (r *FakeRunner) ThreadTraits() ThreadTraits {
 	return r.Thread
 }
 
-var _ windowPinner = (*FakeRunner)(nil)
-
 // StartsFresh is [FakeRunner.Fresh] ([freshStarter]).
 func (r *FakeRunner) StartsFresh() bool {
 	r.mu.Lock()
@@ -2341,8 +2495,8 @@ func (r *FakeRunner) StartsFresh() bool {
 	return r.Fresh
 }
 
-// RefusesResume implements [ResumeRefuser].
-func (r *FakeRunner) RefusesResume() bool {
+// ResumeRefusal implements [ResumeRefuser].
+func (r *FakeRunner) ResumeRefusal() executorkeep.Loss {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.Refuses
@@ -2357,8 +2511,8 @@ func (r *FakeRunner) SearchesSessions() bool {
 
 var _ SessionSearcher = (*FakeRunner)(nil)
 
-// FellBackRefused implements [ResumeRefuser].
-func (r *FakeRunner) FellBackRefused(context.Context, Sandbox) (bool, error) {
+// FellBackRefusal implements [ResumeRefuser].
+func (r *FakeRunner) FellBackRefusal(context.Context, Sandbox) (executorkeep.Loss, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.RefusedSaid, nil
@@ -2371,17 +2525,6 @@ func (r *FakeRunner) ExportsTelemetry() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.Exports
-}
-
-// PinnedWindow answers [FakeRunner.Pin] of model, 0 where it is unset.
-func (r *FakeRunner) PinnedWindow(model string) int {
-	r.mu.Lock()
-	pin := r.Pin
-	r.mu.Unlock()
-	if pin == nil {
-		return 0
-	}
-	return pin(model)
 }
 
 var _ summaryKeeper = (*FakeRunner)(nil)

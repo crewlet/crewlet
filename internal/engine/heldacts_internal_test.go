@@ -42,7 +42,7 @@ func TestTheAnswerThatWokeATurnIsStillItsAnswerWhenItResumes(t *testing.T) {
 	if !slices.Equal(dispatched.Answered, want) {
 		t.Fatalf("the dispatched turn was woken by answers %v, want %v", dispatched.Answered, want)
 	}
-	ref := sandboxTurnRef(t.Context(), dispatched, "SWE", nil)
+	ref := sandboxTurnRef(t.Context(), dispatched, "SWE")
 	if !slices.Equal(ref.Answered, want) {
 		t.Fatalf("the launch records answers %v, want %v", ref.Answered, want)
 	}

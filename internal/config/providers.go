@@ -846,7 +846,7 @@ func (l *LLMProvider) validateEffort(path Path) error {
 // for an entry that asks: a run of each is shown to charge their agents, count
 // them toward its turn cap, end them with itself and wait for them (Claude Code
 // on 2.1.310, 2.1.322 and 2.1.330, the evidence at internal/sandbox/executor's
-// claudeWorkflowTools; Copilot on 1.0.114, at its copilotWorkflowTools; each
+// claudeWorkflowTools; Copilot on 1.0.129, at its copilotWorkflowTools; each
 // measured through the runner's own launch).
 var workflowsHeld = []Harness{HarnessClaudeCode, HarnessCopilot}
 

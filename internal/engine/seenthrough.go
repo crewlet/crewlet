@@ -56,7 +56,11 @@ func (d *Dispatcher) absorbed(ctx context.Context, handle string, ev *events.Eve
 	key := conversation + "|" + at.Stream
 	mark, read := marks[key]
 	if !read {
-		mark = d.SeenThrough.Mark(ctx, handle, conversation, at.Stream)
+		var err error
+		if mark, err = d.SeenThrough.Mark(ctx, handle, conversation, at.Stream); err != nil {
+			log.WarnContext(ctx, "seen_through_unreadable", "seat", handle, "error", err,
+				"detail", "absorbing nothing, so a wake already read may start a turn")
+		}
 		marks[key] = mark
 	}
 	return !mark.IsZero() && !ledgerstore.Past(at, mark)
@@ -100,9 +104,13 @@ func seenAt(ev *events.Event) (statelog.Position, string) {
 // obliges reports whether ev asks the seat for anything a completed turn in
 // its conversation did not, as its source routed it: addressed to it, owed on
 // a chat surface, or a question put to the room. A Worklet state notice
-// ([worklet.StateNotice]) asks only for its item. Only a notification can be
-// absorbed.
+// ([worklet.StateNotice]) asks only for its item, and a meet's message what
+// a colleague asked: Crewlet's own word asks nothing, as [ReplyFor] reads it.
+// Only a notification can be absorbed.
 func obliges(ev *events.Event) bool {
+	if msg, ok := events.DataAs[*types.MeetMessage](ev); ok && msg != nil {
+		return msg.From != "" && msg.AsksAnswer
+	}
 	n, ok := events.DataAs[*types.ExternalNotification](ev)
 	if !ok || n == nil {
 		return true

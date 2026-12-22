@@ -15,7 +15,7 @@
   - `internal/api/mcpapi.TestAnOperateCallsApproverReadsAllOfIt`
   - `internal/agent/builtin.TestAReadSeatHasNoOperateTool`
   - `internal/agent/builtin.TestWhatAServerPrintedReachesTheTurnAndNoRecord`
-  - `internal/agent/builtin.TestAnAskFromAStrangersTurnCarriesTheStranger`
+  - `internal/agent/builtin.TestWhoAHandOnWorksForIsTheHandingTurnsOwnCeiling`
   - `internal/agent/runner.TestAnApprovedCallsUnkeptOutputReachesTheRunAlone`
   - `internal/engine.TestTurningSSHOffStopsIssuanceAtOnce`
   - `internal/ssh.TestAHeldOperateCallApprovedOnceRunsOnce`
@@ -78,3 +78,7 @@ listens on.
 
 Reads from inside an agent's box, the dashboard's SSH page and the
 certificate authority's rotation, which are decided where they are built.
+
+## Amendment: the stranger follows a meet's call
+
+A meet called from a stranger's turn starts its colleagues' turns for the stranger too ([ADR-0216](0216-agents-meet-live.md)), as an ask did, so a guest cannot reach a server by asking an agent to call in the one that holds it.

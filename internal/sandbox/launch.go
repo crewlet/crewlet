@@ -12,6 +12,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/turn"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -98,8 +100,10 @@ type TurnRef struct {
 	SpanID  string
 
 	// Reply is who is waiting for this turn, persisted so the resumed turn
-	// inherits the same delivery obligation. See [PendingRun.Reply].
-	Reply string
+	// inherits the same delivery obligation. See [PendingRun.Reply]; ReplyAlso
+	// is [PendingRun.ReplyAlso].
+	Reply     string
+	ReplyAlso []string
 
 	// Depth and Chain are the delegation state a resumed turn inherits.
 	Depth int
@@ -118,8 +122,8 @@ type TurnRef struct {
 	// "" for none — what a question addressed to
 	// "requester" is put to. See [PendingRun.Requester].
 	Requester string
-	// WorkingFor is who the turn works for when a colleague's ask, an answer,
-	// or a colleague's write handed it on ([turnctx.Turn.WorkingFor]).
+	// WorkingFor is who the turn works for when a meet's call or a
+	// colleague's write handed it on ([turnctx.Turn.WorkingFor]).
 	WorkingFor *types.WorkingFor
 
 	// RequesterLogin and RequesterApps are the credential acting as no seat
@@ -128,11 +132,14 @@ type TurnRef struct {
 	RequesterLogin string
 	RequesterApps  []iam.Grant
 
-	// ColleagueAsk is the colleague's A2A question the turn answers, nil
-	// for a turn no ask woke — written onto the row, because the segment
-	// that ends a parked turn has no trigger to read it from. See
-	// [PendingRun.ColleagueAsk].
-	ColleagueAsk *ColleagueAsk
+	// CeilingKind is the kind of ceiling the turn acts under, for the row
+	// ([PendingRun.CeilingKind]).
+	CeilingKind authz.CeilingKind
+
+	// Meets is the meets between seats the turn was started in, for the row
+	// it creates ([PendingRun.Meets]): a meet's start, or a later message of
+	// one no run of the seat was in. A relaunch keeps the row's own.
+	Meets []uuid.UUID
 
 	// Deadline is when the turn's wall-clock cap ends, zero for none —
 	// written onto the row so the poll can end a run that outlasts it. See
@@ -179,8 +186,8 @@ type LaunchRequest struct {
 	// a run reads names its own loss. Nil hands Brief as it is.
 	FreshFor func(verdict *executorkeep.NotContinued) FreshBrief
 
-	// RefusedFor is Brief told under the resume_refused a box whose runner
-	// refuses a session at its script stamps ([ResumeRefuser],
+	// RefusedFor is Brief told under the loss a box whose runner refuses a
+	// session at its script stamps ([ResumeRefuser.ResumeRefusal],
 	// [RunRequest.RefusedBrief]): a telling the box may hand in the fresh
 	// brief's place, never the one the launch hands, so the caller keeps it
 	// apart from FreshFor's. Nil tells none, and such a box hands FreshFor's.
@@ -203,15 +210,9 @@ type LaunchRequest struct {
 	// line.
 	Label string
 
-	// Ask is the addendum telling the harness how to get a person's
-	// answer (asked with its tools when it can go on without it, or parked
-	// through `ask_and_wait` when it cannot, ADR-0068) with the names it may
-	// address. The ENGINE composes it, because the tools and the names are
-	// the seat's and the chart's and this package holds neither; empty adds
-	// nothing, and leaves a run that holds the tool with no word of when to
-	// park on it. A standing instruction, so it rides System's channel
-	// ([buildSystem]).
-	Ask string
+	// Ask is what the run is told of asking a person, and of the people who
+	// lead its seat.
+	Ask AskBrief
 
 	Spec       Spec
 	Setup      []SetupStep
@@ -258,6 +259,11 @@ type LaunchRequest struct {
 	// provenance ([PendingRun.MemoryAuthors]).
 	Memory        *HarnessMemory
 	MemoryAuthors []provenance.Author
+
+	// RepoConfig is the seat's trust in repositories' own config for the
+	// harness the launch runs, nil where that harness loads none at a trusted
+	// digest ([RunRequest.RepoConfig]).
+	RepoConfig *RepoConfigTrusts
 
 	// Browser is a browser seat's setting for the browser the launch readies
 	// in its box, nil for a seat with no browser; see [EnsureBrowser].
@@ -482,6 +488,36 @@ type LaunchRequest struct {
 	keptLoss     executorkeep.BoxLoss
 }
 
+// AskBrief is what a run is told of asking a person ([LaunchRequest.Ask]). The
+// ENGINE composes it, because the tools and the names are the seat's and the
+// chart's and this package holds neither.
+type AskBrief struct {
+	// Text is the addendum telling the harness how to get a person's answer
+	// (asked with its tools when it can go on without it, or parked through
+	// `ask_and_wait` when it cannot, ADR-0068) with the names it may address,
+	// written for tools, the names of the tools the run is listed
+	// ([toolsListed]): a run is told of no tool it lacks, which it would call
+	// anyway. A standing instruction, so it rides System's channel
+	// ([buildSystem]); nil or empty adds nothing, and leaves a run that holds
+	// the tool with no word of when to park on it.
+	Text func(tools []string) string
+
+	// Leads is the handle of each person who leads the run's seat, the least
+	// senior first: whom a browser seat's run is told to ask for an approval
+	// and to act in its browser ([BrowserOutcome.Brief]). Empty where no person
+	// leads it.
+	Leads []string
+}
+
+// text is the brief written for a run listed tools, "" where the engine
+// composed none.
+func (a AskBrief) text(tools []string) string {
+	if a.Text == nil {
+		return ""
+	}
+	return a.Text(tools)
+}
+
 // withServers is base with named's servers added, a name both hold taking
 // named's: the servers a job's box is handed once the job has a name
 // ([LaunchRequest.Opened]). base itself where named adds none.
@@ -493,6 +529,17 @@ func withServers(base, named map[string]MCPServer) map[string]MCPServer {
 	maps.Copy(servers, base)
 	maps.Copy(servers, named)
 	return servers
+}
+
+// toolsListed is the names of the tools servers list the run, of each server
+// whose list the engine knows ([MCPServer.Tools]): what the run's instructions
+// go by to name a tool another run may lack.
+func toolsListed(servers map[string]MCPServer) []string {
+	var names []string
+	for _, server := range servers {
+		names = append(names, server.Tools...)
+	}
+	return names
 }
 
 // OpenedJob is the job a launch opened, as [LaunchRequest.Opened] is told it.
@@ -667,17 +714,16 @@ type Continuation struct {
 	Told, Fresh BriefTold
 
 	// Summarized is the prompt the copy is given told as a session that may
-	// be a summary, beside Brief, where its first request is the launch's to
-	// judge in the box (an OpenCode copy whose count has a bound), and
-	// SummarizedTold what it told of the round: handed where the box's point
-	// does not prove Brief sends the copy whole ([BoxPoint.SendsWhole]).
-	// "" where the runner judged the first request itself. Count and
-	// CountProvider are the copy's count off the job's record and the
-	// provider of the reply it is anchored on, which it is judged by.
+	// be a summary, beside Brief, where the copy's count has a bound
+	// ([ResumedCount.Bound]), and SummarizedTold what it told of the round:
+	// handed where the box's point does not prove Brief sends the copy whole
+	// ([BoxPoint.SendsWhole]). "" where it has none, Brief then that telling.
+	// Count and CountAnchor are the copy's count off the job's record and its
+	// anchor, which the box is judged by.
 	Summarized     string
 	SummarizedTold BriefTold
 	Count          *ResumedCount
-	CountProvider  string
+	CountAnchor    string
 }
 
 // BriefTold is what one brief a launch hands its run told of the round
@@ -893,6 +939,15 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	if req.Spec.Harness == "" {
 		return LaunchResult{}, fmt.Errorf("sandbox: a launch needs the harness it runs")
 	}
+	// AND EVERY ANSWER THE TURN OWES, which the row holds whole or not at all:
+	// past the bound it is refused rather than written short ([MaxOwedAnswers]),
+	// FOR GOOD ([turn.ErrPermanent]): a redelivery owes the same answers, so the
+	// dispatcher abandons the trigger, recorded, rather than retrying it.
+	if owed := len(req.Turn.ReplyAlso) + 1; owed > MaxOwedAnswers {
+		return LaunchResult{}, fmt.Errorf("sandbox: turn %s owes %d answers, past the %d a run's row holds "+
+			"(MaxOwedAnswers): one of its sources broke its bound (%w)", req.Turn.TurnID, owed, MaxOwedAnswers,
+			turn.ErrPermanent)
+	}
 	// THE GRANTS ARE HELD TO THEIR GRAMMAR BEFORE THE ROW IS WRITTEN: the row
 	// is what a box's request to Gitlet is admitted against, so a
 	// repository it could not carry, or one it names twice, is never on it.
@@ -945,6 +1000,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// trigger nor this frame.
 		ConversationKey: req.Turn.ConversationKey,
 		Reply:           req.Turn.Reply,
+		ReplyAlso:       req.Turn.ReplyAlso,
 		TraceID:         req.Turn.TraceID, SpanID: req.Turn.SpanID,
 		DelegationDepth: req.Turn.Depth, DelegationChain: req.Turn.Chain,
 		WorkItem: req.Turn.WorkItem, Answered: slices.Clone(req.Turn.Answered),
@@ -955,14 +1011,15 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// turn: each call it makes is still bounded by it.
 		RequesterLogin: req.Turn.RequesterLogin,
 		RequesterApps:  slices.Clone(req.Turn.RequesterApps),
+		CeilingKind:    req.Turn.CeilingKind,
 		// THE TURN'S READ OF ITS CONVERSATION, frozen by the write that
 		// creates the record and kept by every reset: a relaunch continues
 		// the base this read named, never one read again — see
 		// [LaunchRequest.Base].
 		Base: req.Base,
-		// And the colleague's ask the turn answers, for the segment that
-		// ends it: that frame sees no trigger either.
-		ColleagueAsk: req.Turn.ColleagueAsk,
+		// And the meets it was started in, so the seat's holder hands their
+		// messages to it as notes from its first step ([PendingRun.Meets]).
+		Meets: slices.Clone(req.Turn.Meets),
 		// The turn's cap, for the poll — see [PendingRun.Deadline].
 		Deadline: req.Turn.Deadline,
 		// Whose host the box is on — see [PendingRun.LaunchNode]. This
@@ -1350,6 +1407,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// THE REPOSITORIES WHOSE PUSHES ARE REPORTED FOR THE RUN, which its
 		// report is told not to name again ([RunRequest.ReportedRepos]).
 		ReportedRepos: repoNames(Pushable(req.Spec.Repos)),
+		// THE SEAT'S TRUSTED REPOSITORY CONFIG, each Gitlet repository keyed
+		// by the id its grant names ([RunRequest.RepoConfig]).
+		RepoConfig: repoConfigLaunch(req.RepoConfig, req.Spec.Repos),
 		// THE SKILLS ITS HARNESS IS HANDED AS ITS OWN, and where it reports
 		// loading one, as the job's own opening answered it — see
 		// [Opening.SkillLoads].
@@ -1387,6 +1447,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Harness: req.Spec.Harness, SessionID: handle.SessionID,
 		FreshSessionID: handle.FreshSessionID,
 		MemoryLaunch:   handle.MemoryLaunch, MemoryAuthors: req.MemoryAuthors,
+		HomeLeft:    handle.HomeLeft,
 		PauseTTLSec: req.Spec.PauseTTLSec,
 		// AND WHAT THE JOB WAS HANDED, sealed, for its session's scrub —
 		// with what the jobs before it handed this box, where it continues
@@ -1497,6 +1558,11 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 			"agent", req.Turn.AgentHandle, "handed", sessionsSearched.Handed,
 			"left_out", searchedLine(sessionsSearched.LeftOut), "cut_unread", sessionsSearched.CutUnread,
 			"unsearched", sessionsSearched.Unsearched)
+	}
+
+	// AND WHOM THE RUN TALKS WITH LIVE IS TOLD it goes on in a fresh session.
+	if continued.notContinued != nil && c.onFreshSession != nil {
+		c.onFreshSession(ctx, req.Turn.TurnID, opened.LaunchID)
 	}
 
 	return LaunchResult{
@@ -1773,26 +1839,29 @@ func summarise(brief string) string {
 }
 
 // buildSystem assembles the run's standing instructions, what its harness adds
-// to its system prompt ([RunRequest.System]). THREE PARTS, each present only where it says something: the run's own
-// instructions (the seat's executor prompt), what the environment already
-// provides (the setup steps' own briefs, so the agent does not rediscover
-// that git auth is wired, and a browser seat's browser, browserOut's), and
-// how to ask a person. The brief is not among them: these hold for every
-// round of the run, which is what a system prompt is for. The runner adds the
-// report it must write (only it knows the box's path). THE RUN'S OWN TEXT
-// FIRST: it is who the model is; the rest are details of where it works. The
-// environment lists the operator's steps alone: a Gitlet repository is not
-// the box's at launch, and `code_checkout` tells the run where each checkout
-// is and how it pushes.
+// to its system prompt ([RunRequest.System]). FOUR PARTS, each present only
+// where it says something: the run's own instructions (the seat's executor
+// prompt), what the environment provides (the setup steps' own briefs, so the
+// agent does not rediscover that git auth is wired, and a browser seat's
+// browser, browserOut's), how to ask a person, and what becomes of the work its
+// agent leaves running ([workLeftRunning]). Not the brief: these hold for every
+// round. The runner adds the report it must write (only it knows the box's
+// path). THE RUN'S OWN TEXT FIRST: it is who the model is. The environment
+// lists the operator's steps alone: a Gitlet repository is not the box's at
+// launch, and `code_checkout` tells the run where each checkout is and how it
+// pushes.
 func buildSystem(req LaunchRequest, browserOut *BrowserOutcome) string {
 	own := strings.TrimSpace(req.System)
 	if own != "" {
 		own = agentRunNote + "\n\n" + own
 	}
+	listed := toolsListed(req.MCPServers)
 	parts := []string{
 		own,
-		strings.TrimSpace(EnvironmentBrief(req.Setup, req.MCPServers, browserOut.Brief())),
-		strings.TrimSpace(req.Ask),
+		strings.TrimSpace(EnvironmentBrief(req.Setup, req.MCPServers,
+			browserOut.Brief(listed, req.Ask.Leads))),
+		strings.TrimSpace(req.Ask.text(listed)),
+		workLeftRunning(listed),
 	}
 	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), "\n\n")
 }

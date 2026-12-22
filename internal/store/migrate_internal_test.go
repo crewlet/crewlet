@@ -187,26 +187,36 @@ func (g *beginGate) begin(ctx context.Context) error {
 
 // A MIGRATION THAT FAILS SAYS WHICH FILE, AFTER WHICH, AND HOW, in closed values
 // beside the driver's words: a report of it may name the failure and nothing of
-// the rows that caused it. The driver's mark decides the class, and a busy file
-// is the host's.
+// the rows that caused it. The driver's mark decides the class, and the volume
+// mark's errno: a busy file, a quota spent and a read-only volume are the
+// host's, and the page-limit mark ([ErrFull]), which no full disk carries, is
+// not. A full volume is the host's too
+// (TestAMigrationRefusedOnAFullVolumeIsTheHosts, on a real refusal).
 //
-// Mutation: read the class off the error's text, or count From from the files
-// this run applied alone, and a case goes red.
+// Mutation: read the class off the error's text, count From from the files
+// this run applied alone, read ErrFull as the host's or a quota as not, and a
+// case goes red.
 func TestAFailedMigrationSaysWhichAfterWhichAndHow(t *testing.T) {
 	t.Parallel()
 	files := SchemaVersions(EstateNode)
 	if len(files) < 3 {
 		t.Fatalf("the node estate has %d files", len(files))
 	}
+	// As the driver words it, through the mark every connection passes.
+	volume := func(kind string) error {
+		return volumeMarkOf("/v/node.db").of(fmt.Errorf("%w: I/O error (pwritev): %s", turso.ErrTursoGeneric, kind))
+	}
 	for name, c := range map[string]struct {
 		refusal error
 		want    MigrationFailure
 	}{
-		"a constraint": {fmt.Errorf("%w: UNIQUE constraint failed: acme_payroll.salary", turso.ErrTursoConstraint), MigrationConstraint},
-		"a statement":  {fmt.Errorf("%w: no such column: jane_doe", turso.ErrTursoGeneric), MigrationStatement},
-		"a misuse":     {turso.ErrTursoMisuse, MigrationMisuse},
-		"a busy file":  {turso.ErrTursoBusy, MigrationEnvironment},
-		"a full disk":  {fmt.Errorf("%w: no room", ErrFull), MigrationEnvironment},
+		"a constraint":       {fmt.Errorf("%w: UNIQUE constraint failed: acme_payroll.salary", turso.ErrTursoConstraint), MigrationConstraint},
+		"a statement":        {fmt.Errorf("%w: no such column: jane_doe", turso.ErrTursoGeneric), MigrationStatement},
+		"a misuse":           {turso.ErrTursoMisuse, MigrationMisuse},
+		"a busy file":        {turso.ErrTursoBusy, MigrationEnvironment},
+		"a quota spent":      {volume("quota exceeded"), MigrationEnvironment},
+		"a read-only volume": {volume("read-only filesystem or storage medium"), MigrationEnvironment},
+		"a page limit":       {fmt.Errorf("%w: page limit", ErrFull), MigrationOther},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

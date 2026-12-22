@@ -718,7 +718,7 @@ func TestCallsSeesAMultiLineFirstArgument(t *testing.T) {
 			"  { enabled: true },\n);\nconst two = useQuery(\"config_diff\");\n" +
 			"const three = useQuery<\"stream\">('stream');\n",
 		"routes/Activity.tsx": "const page = await socket.query(\n\t// the log\n\t\"events\", params);\n" +
-			"export const A = () => <p>it's {useQuery(\"a2a_channels\").data}</p>;\n" +
+			"export const A = () => <p>it's {useQuery(\"meets\").data}</p>;\n" +
 			"const s = `${query(\"event\")}`;\n",
 	})
 	got, err := clientsource.Calls(root, "useQuery", "query")
@@ -726,11 +726,11 @@ func TestCallsSeesAMultiLineFirstArgument(t *testing.T) {
 		t.Fatalf("Calls: %v", err)
 	}
 	want := map[string][]string{
-		"config_diff":  {"routes/admin/Config.tsx"},
-		"stream":       {"routes/admin/Config.tsx"},
-		"events":       {"routes/Activity.tsx"},
-		"a2a_channels": {"routes/Activity.tsx"},
-		"event":        {"routes/Activity.tsx"},
+		"config_diff": {"routes/admin/Config.tsx"},
+		"stream":      {"routes/admin/Config.tsx"},
+		"events":      {"routes/Activity.tsx"},
+		"meets":       {"routes/Activity.tsx"},
+		"event":       {"routes/Activity.tsx"},
 	}
 	if len(got) != len(want) {
 		t.Errorf("calls = %v, want %v", got, want)

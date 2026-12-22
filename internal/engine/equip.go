@@ -1,12 +1,9 @@
 package engine
 
 import (
-	"github.com/google/uuid"
-
 	"context"
 	"fmt"
 
-	"github.com/crewlet/crewlet/internal/a2a"
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/knowledge"
@@ -36,7 +33,6 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	e.tuneBatching(c)
 	// THE COMPANY'S OWN NUMBERS, not the builtins' defaults.
 	deps := builtin.Deps{
-		A2A: e.a2aFor(c),
 		// THIS NODE'S CHAIN for the chart's `${VAR}` contacts, as notification
 		// routing reads them — never the process environment, which an engine
 		// handed an environment of its own reads nowhere else.
@@ -126,10 +122,16 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 		c.AskTool = tool
 	}
 	c.FinishTool = builtin.NewFinishRun(runAsks{engine: e})
+	// AND ITS HAND-BACK of a message it was given, through the run steers.
+	c.HandBackTool = builtin.NewHandBack(runHandBacks{engine: e})
 	// AND THE RUNS IN FLIGHT AROUND IT, which it lists, messages and waits
 	// for through the same rows (ADR-0176).
 	if desk := newRunsDesk(e); desk != nil {
 		c.RunsAround = desk
+	}
+	// AND THE MEETS IT CALLS OR IS CALLED TO (docs/concepts/meets.md).
+	if desk := newMeetDesk(e); desk != nil {
+		c.Meets = desk
 	}
 	// AND ITS CALLS THAT NEED APPROVAL, on the same row, their arguments
 	// sealed under the fleet keyring.
@@ -145,6 +147,12 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 		if tool := builtin.NewCodeCheckout(runCheckouts{engine: e}); tool != nil {
 			c.CheckoutTool = tool
 		}
+	}
+	// AND ITS TRUST IN A REPOSITORY'S OWN HARNESS CONFIG, kept in the
+	// coordination store whatever hosts the repository, so not gated on the
+	// code tools: a remote's config is trusted by its URL.
+	if tool := builtin.NewTrustRepositoryConfig(runTrusts{engine: e}); tool != nil {
+		c.TrustTool = tool
 	}
 	// AND ITS WAIT FOR A PERSON TO HAND ITS BROWSER BACK, on the job's control
 	// in this node's bridge when it is called; a browser seat's run's alone
@@ -211,57 +219,6 @@ func (e *Engine) sessionDeps(c *Company) builtin.SessionDeps {
 // replaces, read with no round trip — what a session tool's call asks, so the
 // switch reaches a launch that pinned an earlier revision.
 func (e *Engine) keepsSessionsNow() bool { return keepsSessions(e.Company()) }
-
-// a2aFor builds the agent-to-agent service for one epoch, or nil.
-//
-// Per EPOCH: its directory answers "is this handle an agent seat" from the
-// org, and the previous epoch's would refuse a seat just added or accept one
-// just removed. Nil without a FLEET store: a channel is the authorization
-// record the ANSWERING seat's node reads, so both nodes must see it.
-func (e *Engine) a2aFor(c *Company) builtin.Asker {
-	svc := e.a2aService(c)
-	if svc == nil {
-		// A typed nil in an interface is not nil, and the tool checks
-		// its Asker for nil to decide whether to register at all.
-		return nil
-	}
-	return svc
-}
-
-// a2aService is the concrete service, for the two callers that need
-// different halves of it: the ask tool takes it as a [builtin.Asker], and the
-// answer leg needs Reply and Close, which that interface does not carry.
-//
-// Built per call rather than held on the epoch: it is stateless over the
-// coordination store and the queue, so holding one adds nothing.
-func (e *Engine) a2aService(c *Company) *a2a.Service {
-	if c == nil || e.backends == nil || e.backends.Fleet == nil || e.backends.Queue == nil {
-		return nil
-	}
-	svc, err := a2a.New(a2a.NewCoordStore(e.backends.Fleet), e.wakes(),
-		a2a.Options{Directory: agentSeats{org: c.Org}, Mailboxes: e.mailboxConfirmer(), Mint: e.mint})
-	if err != nil {
-		// Logged rather than returned: agent-to-agent messaging is
-		// optional, and refusing to boot over it takes the node down.
-		log.Warn("a2a_unavailable", "error", err,
-			"hint", "agents on this node cannot ask each other questions")
-		return nil
-	}
-	return svc
-}
-
-// agentSeats answers the A2A directory out of one epoch's org.
-//
-// AGENT seats only: a human seat is never spawned, so a channel to one is
-// never answered. The id is the one derived from the handle (ADR-0013).
-type agentSeats struct{ org *org.Organization }
-
-func (d agentSeats) SeatInbox(handle string) (uuid.UUID, bool) {
-	if d.org == nil {
-		return uuid.Nil, false
-	}
-	return d.org.AgentIDFor(d.org.AgentSeatByHandle(handle))
-}
 
 // telemetry is where a builtin's own lifecycle events go, or nil.
 //

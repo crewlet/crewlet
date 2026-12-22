@@ -286,26 +286,32 @@ func (r wakeRelations) place() prompts.WakePlace {
 }
 
 // relationsOf is o's relations to run on seat handle, wrote whether it is about
-// a record the run wrote ([wroteAbout]). The lead is the chart's answer
-// ([ChartAuthority.Leads]), as `steer_turn` decides it, for whom o writes as
-// ([wakeOrigin.as]) where that is a seat and o carries no login; a chart that
-// cannot tell, a writer that is nobody or a stranger, and a write for the run's
-// requester under another pin ([pinApart]) is no.
+// a record the run wrote ([wroteAbout]), the lead [Engine.writesAsLead]'s.
 func (e *Engine) relationsOf(ctx context.Context, handle string, run sandbox.PendingRun, o wakeOrigin,
 	wrote bool) wakeRelations {
 
-	rel := wakeRelations{
+	return wakeRelations{
 		conversation: run.ConversationKey != "" && o.conversation == run.ConversationKey,
 		item:         sameItem(run.WorkItem, o.item),
 		wrote:        wrote,
+		lead:         e.writesAsLead(ctx, handle, run, o),
 		room: o.room != "" && (run.ConversationKey == o.room ||
 			strings.HasPrefix(run.ConversationKey, o.room+":")),
 	}
-	if writes := o.as(handle); o.login == "" && writes.Kind == types.ActsAsSeat && !pinApart(run, o) {
-		leads, err := ChartAuthorityOf(e).Leads(ctx, writes.Seat, handle)
-		rel.lead = err == nil && leads
+}
+
+// writesAsLead reports whether o writes as a lead of seat handle for run: the
+// chart's answer ([ChartAuthority.Leads]), as `steer_turn` decides it, for
+// whom o writes as ([wakeOrigin.as]) where that is a seat and o carries no
+// login. A chart that cannot tell, a writer that is nobody or a stranger, and
+// a write for the run's requester under another pin ([pinApart]) is no.
+func (e *Engine) writesAsLead(ctx context.Context, handle string, run sandbox.PendingRun, o wakeOrigin) bool {
+	writes := o.as(handle)
+	if o.login != "" || writes.Kind != types.ActsAsSeat || pinApart(run, o) {
+		return false
 	}
-	return rel
+	leads, err := ChartAuthorityOf(e).Leads(ctx, writes.Seat, handle)
+	return err == nil && leads
 }
 
 // sameItem reports whether a and b name one work item, neither empty.
@@ -543,6 +549,7 @@ func (e *Engine) triageRun(ctx context.Context, handle string, run sandbox.Pendi
 		e.noteRouted(ctx, handle, run, id, routeLeftQueued, ruleNone, stayNoWords, nil)
 		return
 	}
+	w = e.stamped(w, run, o, func(wakeOrigin) bool { return rel.lead })
 	writes, person := o.as(handle), e.writesAsPerson(o, handle)
 	requester := isRequester(run, o)
 	v, known := memo.verdict(job, id)
@@ -565,7 +572,6 @@ func (e *Engine) triageRun(ctx context.Context, handle string, run sandbox.Pendi
 		here: rel.conversation, addresses: addressesSeat(ev, person), marked: marked}
 	switch gateOf(v, facts) {
 	case gateJoin:
-		w.Informs = !facts.requester
 		e.fileJoin(ctx, handle, run, w, memo)
 	case gateSteer:
 		read.addSteer(run, writes.Seat, w)
@@ -701,7 +707,7 @@ func (e *Engine) fileSteer(ctx context.Context, handle string, b *steerBurst, me
 		}
 		delete(memo.unanswered, key)
 	}
-	text, took := steerText(wakes)
+	text, took := steerText(wakes[:oneAnswer(wakes)])
 	wakes = wakes[:took]
 	if strings.TrimSpace(text) == "" {
 		for _, w := range wakes {
@@ -711,18 +717,12 @@ func (e *Engine) fileSteer(ctx context.Context, handle string, b *steerBurst, me
 		return
 	}
 	ids := make([]string, 0, len(wakes))
-	owes := turn.NoReply()
 	for _, w := range wakes {
 		ids = append(ids, w.ID)
-		if owed := turn.ParseReply(w.Owes); w.Owes != "" && owed.Valid() {
-			owes = strongerReply(owes, owed)
-		}
 	}
 	note := steer.Note{ID: uuid.NewSHA1(steerNoteNamespace, []byte(run.TurnID+"/"+strings.Join(ids, "/"))).String(),
 		Text: text, By: b.lead, ByKind: iam.ActorHuman, At: wakes[len(wakes)-1].At}
-	if owes.Awaited() {
-		note.Owes = owes.String()
-	}
+	note.Owes = burstOwes(wakes)
 	filed, err := e.runSteers.File(ctx, run.TurnID, note)
 	if err != nil {
 		memo.unanswered[key] = ids
@@ -875,4 +875,36 @@ func (e *Engine) noteTriaged(ctx context.Context, handle string, run sandbox.Pen
 	}
 	log.InfoContext(ctx, "seat_wake_triaged", "seat", handle, "turn_id", run.TurnID, "job", run.LaunchID,
 		"wake_id", wakeID, "decision", string(v.decision), "reason", v.reason)
+}
+
+// burstOwes is what a note filed from wakes owes, as [steer.Note.Owes] holds
+// it: the answer they owe ([oneAnswer] holds them to one), "" for none.
+func burstOwes(wakes []steer.Wake) string {
+	if reply := owedBy(wakes); reply.Awaited() {
+		return reply.String()
+	}
+	return ""
+}
+
+// oneAnswer is how many of wakes, oldest first, one note holds owing at most
+// [steer.MaxNoteAnswers]: up to the first wake that would owe another surface
+// or item, which waits for the next note. Never none: one wake owes one answer.
+func oneAnswer(wakes []steer.Wake) int {
+	for n := 1; n < len(wakes); n++ {
+		if len(owedBy(wakes[:n+1]).Owed()) > steer.MaxNoteAnswers {
+			return n
+		}
+	}
+	return len(wakes)
+}
+
+// owedBy is every answer wakes owe, one per surface or item ([turn.Reply.With]).
+func owedBy(wakes []steer.Wake) turn.Reply {
+	reply := turn.NoReply()
+	for _, w := range wakes {
+		if owed := turn.ParseReply(w.Owes); w.Owes != "" && owed.Valid() {
+			reply = reply.With(owed)
+		}
+	}
+	return reply
 }

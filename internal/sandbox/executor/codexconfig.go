@@ -27,22 +27,20 @@ import (
 // server that misses it fails the run before its first step.
 const codexMCPStartupWait = 60 * time.Second
 
-// codexConfigTOML is a Codex run's [Paths.CodexConfig]: its compaction point,
-// its standing
+// codexConfigTOML is a Codex run's [Paths.CodexConfig]: its standing
 // instructions as `developer_instructions` (the developer message after
 // Codex's own prompt, which it keeps), and its MCP servers, every value a TOML
 // basic string, array or inline table and every key quoted ([tomlString]).
+// NOTHING OF WHERE CODEX COMPACTS, which it settles by its model, a person's
+// own configuration included ([Codex.readBoxPoint]).
 // THE ENGINE'S OWN TOOLS (sandbox.MCPServer.AlwaysLoaded) ARE REQUIRED: Codex
 // drops a server it cannot reach without a word and runs on with no tools,
 // where `required` fails the run naming it; they are offered on every request,
 // never behind Codex's tool search, where the model saw none (measured).
 // Every server's calls are approved unasked and made at once, as the codex
 // profile measured.
-func codexConfigTOML(servers map[string]sandbox.MCPServer, system, model string) string {
+func codexConfigTOML(servers map[string]sandbox.MCPServer, system string) string {
 	var b strings.Builder
-	// THE COMPACTION POINT PINNED where the engine judges a continuation
-	// ([codexCompactLimit]).
-	fmt.Fprintf(&b, "model_auto_compact_token_limit = %d\n", codexCompactLimit(model))
 	if system != "" {
 		fmt.Fprintf(&b, "developer_instructions = %s\n", tomlString(system))
 	}
@@ -212,10 +210,12 @@ func tomlTable(m map[string]string) string {
 // ([withNoteInstruction]), and a run that continues a session has them in its
 // renew config too ([Paths.CodexRenew]).
 func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, session Session,
-	paths Paths) (string, error) {
+	paths Paths) (_ string, err error) {
 	// EVERY REFUSAL BEFORE THE RUN WRITES ITS OWN, a home configuration that
-	// does not read and the guard's included: a refused launch leaves the box
-	// as it found it, less an earlier run's leftovers ([codexHomeConfig]).
+	// does not read and the guard's included: a refused launch puts the home's
+	// configuration back at once, leaving the box as it found it, less an
+	// earlier run's leftovers ([codexHomeConfig]), and keeping no other run's
+	// put-back waiting on it.
 	if n := len(paths.CodexSocket()); n > maxCodexSocketPath {
 		return "", fmt.Errorf("executor: a Codex run's socket, %s, is %d bytes, past the %d a unix socket's "+
 			"path holds; a local box's home is under providers.sandbox.local.state_dir, which needs a "+
@@ -235,6 +235,13 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if err != nil {
 		return "", err
 	}
+	defer func() {
+		if err == nil {
+			return
+		}
+		err = errors.Join(err, execOK(context.WithoutCancel(ctx), box, putBackHome(paths.CodexLiveConfig(),
+			paths.CodexHomeConfig(), paths.Box, sandbox.HomeLeftSettings), "putting back "+paths.CodexLiveConfig()+" for a run that did not start"))
+	}()
 	// THE RUN'S SKILLS FIRST, so the home's switches are held to their files
 	// as Codex resolves a path ([codexSkillPathsSame]).
 	if err = writeCodexSkills(ctx, box, skills, paths); err != nil {
@@ -256,7 +263,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if req.Steer.Set() {
 		system = withNoteInstruction(system, c.NoteInstruction())
 	}
-	config, err := codexConfigOver(home, codexConfigTOML(req.MCPServers, system, req.Model))
+	config, err := codexConfigOver(home, codexConfigTOML(req.MCPServers, system))
 	if err != nil {
 		return "", err
 	}
@@ -277,12 +284,9 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	}
 	var fresh string
 	if f := req.FreshWiring; f != nil {
-		if fresh, err = codexConfigOver(home, codexConfigTOML(f.MCPServers, system, req.Model)); err != nil {
+		if fresh, err = codexConfigOver(home, codexConfigTOML(f.MCPServers, system)); err != nil {
 			return "", err
 		}
-	}
-	if err = holdHome(ctx, box, paths.CodexLiveConfig(), paths.CodexHomeConfig()); err != nil {
-		return "", err
 	}
 	if err = box.WriteFile(ctx, paths.CodexConfig(), []byte(config)); err != nil {
 		return "", fmt.Errorf("executor: writing Codex's configuration: %w", err)

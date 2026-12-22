@@ -152,8 +152,7 @@ var modelCalls = map[string]modelCall{
 	// composed by the same keptSession before the budget check, its calls
 	// defused under the turn's token and the subagents it names, the box's
 	// words, defused and cut; led only puts the lead in front of them once the
-	// check has passed, and attaches them where their own first request sends
-	// the session whole.
+	// check has passed, and attaches them for the launch to judge in its box.
 	"internal/agent/runner/firstrequest.go:led": {tests: []string{
 		"internal/agent/runner.TestACutOffKeptSessionIsToldOnlyTheCallsItsReadingDoesNotHold",
 		"internal/agent/runner.TestASubagentNamedInABriefIsDefusedAndCut",
@@ -223,9 +222,15 @@ var modelCalls = map[string]modelCall{
 	"internal/providers/llm/harness/doctor.go:probeRequest": {
 		none: "every probe the doctor sends (the smoke test, the shell probe and " +
 			"the web probe) asks a fixed prompt the engine wrote"},
-	"internal/sandbox/executor/detached.go:releaseAsk": {
+	"internal/sandbox/executor/detached.go:unrequestedSwitches": {
 		none: "it builds an empty request only to take the launch's pins for a " +
-			"box's `--version`, which runs no model and hands it no words"},
+			"read of the box (its `--version`, where memory lies), which runs no model " +
+			"and hands it no words"},
+	"internal/sandbox/executor/codexpoint.go:codexPointScript": {
+		none: "it builds a request of the launch's model alone, only to take the flags " +
+			"the launch starts Codex with for the two questions of where it compacts (the " +
+			"configuration it settles on, its model catalogue), which run no model and " +
+			"hand it no words"},
 	// The summary of a conversation's earlier messages: the cards they showed
 	// read fenced under the call's token, and the summary defused.
 	"internal/assistant/summary.go:summaryRequest": {tests: []string{

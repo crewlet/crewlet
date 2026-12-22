@@ -531,6 +531,7 @@ func TestAModeThisBuildDoesNotKnowIsRefusedNamingTheOnesItDoes(t *testing.T) {
 // invalidDecision is the tracker's refusal of a decision with no options, as
 // its writer marks it: a content refusal that is no text cap.
 func invalidDecision() error {
-	_, err := worklet.ValidateDecision(context.Background(), decision.Decision{Question: "Which?"}, worklet.AuthorAgent, nil)
+	_, err := worklet.ValidateDecision(context.Background(), decision.Decision{Question: "Which?"}, worklet.AuthorAgent, nil,
+		nil)
 	return err
 }

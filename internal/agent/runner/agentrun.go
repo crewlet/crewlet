@@ -111,8 +111,8 @@ type AgentRunRequest struct {
 	// starts a session of its own. Nil from a runner that tells none.
 	FreshFor func(verdict *executorkeep.NotContinued) sandbox.FreshBrief
 
-	// RefusedFor is Brief told under the resume_refused a box that refuses a
-	// session at its script stamps (sandbox's LaunchRequest.RefusedFor): kept
+	// RefusedFor is Brief told under the loss a box that refuses a session at
+	// its script stamps (sandbox's LaunchRequest.RefusedFor): kept
 	// apart from FreshFor's, and published as the run's prompt where its box
 	// says it refused ([SessionDecision.Refusal]). Nil from a runner that
 	// tells none.
@@ -267,8 +267,9 @@ type Continuation struct {
 	SignInReplaced bool
 
 	// SessionRefused is a launch carrying on a round whose job's continued
-	// session was refused, by its provider or its harness ([Refused]):
-	// recorded on the new job, so that job is not carried on again for it.
+	// session was refused, by its provider or its harness, or no longer fits its
+	// model ([Refused]): recorded on the new job, so that job is not carried on
+	// again for it.
 	SessionRefused bool
 
 	// LimitedBeforeWork is a launch carrying on a round whose job met its
@@ -317,14 +318,15 @@ type Continuation struct {
 
 	// Summarized is the copy's brief told as a session that may be a
 	// summary, beside Brief, where the launch judges its first request in the
-	// box ([firstRequest.byBox]), and SummarizedTold what it told of the
-	// round: handed where the box's point does not prove Brief whole. ""
-	// elsewhere. Count and CountProvider are the job's record's count of the
-	// copy and its reply's provider ([Resume.Count]), which it is judged by.
+	// box ([firstRequest.judged]), and SummarizedTold what it told of the
+	// round: handed where the box's point does not prove Brief whole. "" where
+	// Brief is the path's one telling. Count and CountAnchor are the job's
+	// record's count of the copy and its anchor ([Resume.Count]), which it is
+	// judged by.
 	Summarized     string
 	SummarizedTold sandbox.BriefTold
 	Count          *sandbox.ResumedCount
-	CountProvider  string
+	CountAnchor    string
 }
 
 // inPlaceNextRequest is the estimate of the next request of the copy a job's
@@ -437,13 +439,13 @@ type SessionContinuation struct {
 
 	// Summarized is the briefs told as a session that may be a summary,
 	// beside Brief and Replaced, where the launch judges the first request
-	// in its box ([firstRequest.byBox]): handed where that box's point does
+	// in its box ([firstRequest.judged]): handed where that box's point does
 	// not prove the brief it would hand sends the session whole. Never
 	// dropped alone: the floor counts it as it counts Brief. Count and
-	// CountProvider are what the launch judges by ([keptCount]).
-	Summarized    *SummarizedTelling
-	Count         *sandbox.ResumedCount
-	CountProvider string
+	// CountAnchor are what the launch judges by ([keptCount]).
+	Summarized  *SummarizedTelling
+	Count       *sandbox.ResumedCount
+	CountAnchor string
 
 	// Unheld is the briefs for a box whose release the resume was not read
 	// in, beside Brief and Replaced; nil where they would tell the same
@@ -650,26 +652,16 @@ type SessionBasis struct {
 	// (sandbox.SessionCapture.ResumedCount): what the kept path's first
 	// request is judged by ([firstRequest], [keptCount]). Nil where the
 	// capture counted nothing, which reads as a session that may compact.
-	// CountProvider is the provider of the reply an OpenCode count is
-	// anchored on (sandbox.SessionCapture.CountProvider), "" for any other.
-	Count         *sandbox.ResumedCount
-	CountProvider string
-
-	// Window is what the seat's executor chain may hold a run to:
-	// the least standard window over its members whose harness compacts by
-	// its window, on each one's route, since the launch picks its member
-	// only as it launches; Known only where every one is known
-	// ([sandbox.ExecutorWindow.Least]). What every path's first request is
-	// judged under ([firstRequest]), lowered where the copy's run reported a
-	// smaller window. Set on every basis the launcher answers, whether or not
-	// it names a session; zero, not Known, for a launcher that cannot say,
-	// which reads as a session that may compact.
-	Window sandbox.ExecutorWindow
+	// CountAnchor is what the count rests on
+	// (sandbox.SessionCapture.CountAnchor).
+	Count       *sandbox.ResumedCount
+	CountAnchor string
 
 	// Traits is what the relaunch reads of each harness a session it may
 	// continue was written by ([sandbox.SessionTraits]), by name: the kept
 	// session's, and the job's whose copy it continues in place. Set on every
-	// basis the launcher answers; a harness it lacks is judged as none.
+	// basis the launcher answers, whether or not it names a session. It lacks a
+	// harness this build does not drive, whose session no launch continues.
 	Traits map[string]sandbox.SessionTraits
 
 	// Base is the session the conversation's last turn left, which the launch
@@ -827,20 +819,6 @@ func (r *Runner) seatMemory(ctx context.Context) prompts.SeatMemory {
 	return prompts.SeatMemory{}
 }
 
-// HoldAsker is an [AgentLauncher] that says whether a harness of the seat's
-// executor chain asks what becomes of the work its agent leaves running
-// ([prompts.ExecutorInput.AsksHold]), asked as [MemoryTeller] is. OPTIONAL: a
-// launcher without it has none that does.
-type HoldAsker interface {
-	AsksHold(ctx context.Context) bool
-}
-
-// asksHold is the launcher's [HoldAsker] answer, false where it has none.
-func (r *Runner) asksHold(ctx context.Context) bool {
-	a, ok := r.cfg.Launcher.(HoldAsker)
-	return ok && a.AsksHold(ctx)
-}
-
 // HoldingsAsker is an [AgentLauncher] that reads which of a round's calls the
 // cut-off kept session a relaunch continues holds (internal/sandbox's
 // HoldingsOf), off the capture basis names, through the runner of the member
@@ -918,9 +896,12 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	// AND THE RUNS IN FLIGHT AROUND IT, read once for its brief and for
 	// whether its surface offers the tools that reach them.
 	around := r.runsAround(ctx)
-	user = user.Then(prompts.KeyRunsAround, prompts.RunsAround(around, r.cfg.Turn.Context.FenceBoundary()))
+	colleagues := r.mayCallColleagues(ctx)
+	meets := r.meetTools(around, colleagues)
+	user = user.Then(prompts.KeyRunsAround, prompts.RunsAround(around, r.cfg.Turn.Context.FenceBoundary(),
+		runsMeet(meets, colleagues)))
 	built, err := r.surfaceWith(phase.Execute, round, snapshot, submit,
-		append(executorActive(snapshot, r.boxServers()), r.runTools(around)...))
+		slices.Concat(executorActive(snapshot, r.boxServers()), r.runTools(around), meets))
 	if err != nil {
 		r.steerReturn(ctx, Launched{}, fresh)
 		return turn.Work{}, turn.Surface{}, err
@@ -943,10 +924,10 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 		// ITS LEAD IS THE REVIEW, which the run keeps beside its record as the
 		// review of the round it closed, for a later brief to a session that
 		// may lack this one to tell again.
-		// AND JUDGED ON THAT LEAD, known before the budget is asked: where
-		// its harness may hand the session to its model as a summary, the
-		// telling of a session that may be one is handed ([firstRequest]).
-		briefs.kept, briefs.keptHolds, briefs.exact, briefs.unheldHolds = r.keptTellings(ctx, basis, collected,
+		// AND TOLD BOTH WAYS ON THAT LEAD, known before the budget is asked: as
+		// it is held, and as one its harness may hand its model as a summary,
+		// the launch picking between them in its box ([firstRequest.judged]).
+		briefs.kept, briefs.keptHolds, briefs.exact = r.keptTellings(ctx, basis, collected,
 			round, nil, history, built, fresh, "").led(ctx, r, withLost(r.sendBackLead(notes).Text, contSection),
 			reviewLead(history))
 		// THE COLLECTED JOB'S STATE AS ITS SESSION HOLDS IT ([Resume.parked]):
@@ -1173,10 +1154,10 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// the message that woke the turn is ([Asked.Continuation]), and every call
 	// the briefs below tell is defused under it.
 	fence := r.cfg.Turn.Context.FenceBoundary()
-	// EACH PATH'S TELLINGS ITS VERDICT MAY HAND (firstrequest.go): the held one,
-	// and the one told as a session its harness may hand its model as a
-	// summary, each only where the verdict before any brief does not rule it
-	// out; which one is handed is judged once the lead exists.
+	// EACH PATH'S TELLINGS ITS LAUNCH MAY HAND (firstrequest.go): the one told
+	// as a session its harness may hand its model as a summary and, where the
+	// session's count has a bound a box can judge, the held one; their lead
+	// comes once the approved call is made.
 	var kept keptTellings
 	if carry.keeps() {
 		kept = r.keptTellings(ctx, basis, round, state.Round, leadsHeld(carry, state.Round), history, built, fresh,
@@ -1258,12 +1239,12 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	var summarized string
 	var summarizedTold sandbox.BriefTold
 	var count *sandbox.ResumedCount
-	var countProvider string
+	var countAnchor string
 	if summed != nil {
 		summarized = summed.led(lead)
 		summarizedTold = sandbox.BriefTold{Omitted: summed.omitted.reads, LateOmitted: summed.omitted.late,
 			Own: own, Told: summed.told.refs, ToldUnread: summed.told.unread}
-		count, countProvider = r.cfg.Resume.Count, r.cfg.Resume.CountProvider
+		count, countAnchor = r.cfg.Resume.Count, r.cfg.Resume.CountAnchor
 	}
 	// A FRESH RUN'S BRIEF is the round's own, the turn's answers that carried
 	// its work on before, what became of the run before it (what it asked and
@@ -1287,7 +1268,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 		contSection, contHandover := r.lostSection(basis, basis.NotContinued, built, true)
 		switch {
 		case basis.Continues():
-			briefs.kept, briefs.keptHolds, briefs.exact, briefs.unheldHolds = kept.led(ctx, r,
+			briefs.kept, briefs.keptHolds, briefs.exact = kept.led(ctx, r,
 				withLost(lead, contSection), own)
 		case basis.ContinuesBase():
 			// A TURN THAT HAS KEPT NO SESSION OF ITS OWN — its job lost with
@@ -1372,7 +1353,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 				Own: append(freshLead(state.Round, history, ""), own...)},
 			// AND THE SAME COPY TOLD AS A SESSION THAT MAY BE A SUMMARY, with
 			// the count the launch judges the held brief by in its box.
-			Summarized: summarized, SummarizedTold: summarizedTold, Count: count, CountProvider: countProvider,
+			Summarized: summarized, SummarizedTold: summarizedTold, Count: count, CountAnchor: countAnchor,
 		},
 		// AND THE READ EVERY BRIEF ABOVE WAS BUILT FROM, so the job's opening
 		// marks late what the log took after it: the job before's calls that

@@ -210,7 +210,7 @@ type scriptOpts struct {
 	req   sandbox.RunRequest
 	login string
 	env   []string
-	// times, where set, replaces Command's waits ([executor.OpenCodeCommandTimed]).
+	// times, where set, replaces Command's waits ([executor.OpenCodeScriptTimed]).
 	times *executor.OpenCodeTimes
 	// shell is the sh the script runs under; zero is the sh on PATH, as Command names.
 	shell boxShell
@@ -376,7 +376,7 @@ func startScript(t *testing.T, o scriptOpts) *scriptJob {
 		}
 	}
 	if o.brokenDigests != "" {
-		breakDigestList(t, paths.SessionDigests(), o.brokenDigests)
+		breakDigestList(t.Context(), t, paths.SessionDigests(), o.brokenDigests)
 	}
 	if o.freshBrief != "" {
 		if err := os.WriteFile(paths.FreshBrief(), []byte(o.freshBrief), 0o600); err != nil {
@@ -405,7 +405,7 @@ func startScript(t *testing.T, o scriptOpts) *scriptJob {
 		}
 		env = []string{"FAKE_VALUES=" + paths.OpenCodeValues()}
 	}
-	command := executor.OpenCode{}.Command(o.req, session, paths, "")
+	command := executor.OpenCode{}.Script(o.req, session, paths, "")
 	if o.times != nil || o.clocked {
 		var times executor.OpenCodeTimes
 		if o.times != nil {
@@ -415,9 +415,9 @@ func startScript(t *testing.T, o scriptOpts) *scriptJob {
 			writeClock(t, dir, clockStart)
 			times.Clock = caseClock
 		}
-		command = executor.OpenCodeCommandTimed(o.req, session, paths, times)
+		command = executor.OpenCodeScriptTimed(o.req, session, paths, times)
 	}
-	script := o.shell.prelude + scriptOf(t, command)
+	script := o.shell.prelude + command
 	argv := o.shell.argv
 	if len(argv) == 0 {
 		argv = []string{"sh"}
@@ -787,11 +787,12 @@ func forEachShell(t *testing.T, test func(t *testing.T, sh boxShell)) {
 // loginFree reports whether name, in a box's work directory, is a file a run's
 // script leaves there that holds no login: its configuration ([scriptConfig]),
 // its session record, export and export digests, its end protocol's pid and
-// end records, its done marker, and its checkouts' directory
-// ([Paths.OpenCodeCheckouts]).
+// end records, its done marker, its checkouts' directory
+// ([Paths.OpenCodeCheckouts]), and its holds' refresher's mark
+// ([Paths.HeldRefresh]), which the refresher drops as it ends.
 func loginFree(p executor.Paths, name string) bool {
 	for _, path := range []string{p.OpenCodeConfig(), p.SessionRecord(), p.SessionCapture(), p.SessionDigests(),
-		p.JobScript(), p.JobEnded(), p.Done(), p.OpenCodeCheckouts()} {
+		p.JobScript(), p.JobEnded(), p.Done(), p.OpenCodeCheckouts(), p.HeldRefresh()} {
 		if name == filepath.Base(path) {
 			return true
 		}
@@ -1679,7 +1680,9 @@ func TestNothingOfARunOutlivesIt(t *testing.T) {
 // engine's user. Stand-ins record every kill and sleep, and the exporter is
 // stopped mid-export. A shell's tenth-of-a-second polls (end's, a bounded
 // call's) are left out: one in the exporter's shell is recorded under that
-// shell's pid, which the stop signals by design.
+// shell's pid, which the stop signals by design. A sleep in the script's own
+// shell is recorded under the script's pid, which no wait reaps, so a probe
+// of the script (a background loop's `kill -0 $$`) is no reaped pid's.
 //
 // Mutation: keep the sleep's pid after its wait, and the trap kills it.
 func TestTheLoginExporterSignalsNoPidItHasReaped(t *testing.T) {
@@ -1720,7 +1723,7 @@ sleep() { [ "$1" != 0.1 ] || { command sleep "$@"; return; }; __p=$(exec sh -c '
 			if operand != script {
 				reaped++
 			}
-		case verb == "kill" && ended[operand]:
+		case verb == "kill" && operand != script && ended[operand]:
 			t.Errorf("the script killed %s after that sleep had ended and been reaped", operand)
 		}
 	}

@@ -49,12 +49,11 @@ type Envelope struct {
 	// seat.
 	AgentID string `json:"agent_id,omitempty"`
 
-	// ChannelID is the agent-to-agent channel the event belongs to — the
-	// store's promoted `channel_id`, read by the same rule as AgentID and for
-	// its reason: the event log narrows to one channel (`channel=`), and the
-	// rows the socket pushes have to be narrowed by the value the store
-	// narrows its pages by. Empty on every event that is not an A2A one.
-	ChannelID string `json:"channel_id,omitempty"`
+	// MeetID is the meet the event belongs to: the store's promoted `meet_id`,
+	// read by the same rule as AgentID and for its reason, so a meet's page
+	// reads its record again on each of its live rows and the event log
+	// narrows its live rows to one meet (`meet=`). Empty on every other event.
+	MeetID string `json:"meet_id,omitempty"`
 
 	// Failed says whether the work this event reports failed.
 	//
@@ -91,9 +90,8 @@ type FeedRow struct {
 	Failed       bool        `json:"failed"`
 	// AgentID is [Envelope.AgentID], carried onto the payload-free row.
 	AgentID string `json:"agent_id,omitempty"`
-	// ChannelID is the A2A channel the event belongs to — see
-	// [Envelope.ChannelID].
-	ChannelID string `json:"channel_id,omitempty"`
+	// MeetID is the meet the event belongs to: see [Envelope.MeetID].
+	MeetID string `json:"meet_id,omitempty"`
 }
 
 // WebhookTopic is the topic a webhook delivery's envelope and feed row name.
@@ -640,7 +638,7 @@ const (
 	// it, and nobody is being waited on any more.
 	ExecutorAnswered ExecutorStatus = "answered"
 	// ExecutorFinishing — the run's turn is over and its harness still runs
-	// its own passes after it in the box (ADR-0214): no slot held, its box
+	// its own passes after it in the box (ADR-2865): no slot held, its box
 	// kept until they end.
 	ExecutorFinishing ExecutorStatus = "finishing"
 )

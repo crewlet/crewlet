@@ -183,7 +183,14 @@ func TestEveryBoxScriptOfTheSandboxHoldsItsNumbersInAShellOf32BitIntegers(t *tes
 		"a start's gap":          jobGap + "sleep 1 & " + startReport,
 		"a pod's write":          kubeWriting("/home/box/f", "/home/box/.s", 5),
 		"a pod's streamed write": kubeLanding("/home/box/f", "/home/box/.s", 5),
+		"a pod's read":           kubeOpen("/home/box/f", kubeSought),
 		"a kept pod's scan":      scan,
+		"a home file's resolve":  homeResolveScript,
+		"a home write's drop":    homeDropScript,
+		"a home writes' clear":   homeClearScript,
+		"a write beyond a home":  writingBy(beyondWalk, "/srv/f", "/srv/.s", 5, true),
+		"a stream beyond a home": landingBy(beyondWalk, "/srv/f", "/srv/.s", 5, true),
+		"a read beyond a home":   openBy(beyondWalk, "/srv/f", kubeSought),
 	}
 	for which, script := range scripts {
 		for _, unheld := range boxscripttest.Unheld(script) {

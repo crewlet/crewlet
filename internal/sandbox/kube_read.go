@@ -51,7 +51,7 @@ type kubeHeaderLongError struct {
 }
 
 func (e *kubeHeaderLongError) Error() string {
-	return fmt.Sprintf("sandbox: kubernetes box %s answered a read of %s with a first line past the %d bytes "+
+	return fmt.Sprintf("sandbox: %s answered a read of %s with a first line past the %d bytes "+
 		"an open's identity takes", e.box, e.path, kubeHeaderMost)
 }
 
@@ -77,12 +77,17 @@ const kubeEnd = "crewlet-end"
 // kubeStat is the shell command that prints the identity of what at names.
 func kubeStat(at string) string { return "stat -L -c " + shellword.Quote(kubeStatFormat) + " " + at }
 
-// kubeOpen is the script that opens the file at p once, as fd 3, and says
-// what it is: absent, not a regular file (a link at it included), closed to
-// the box's own user, or a file, with its open's identity. read then reads fd 3 to stdout, failing the exec
-// where it fails; and the identity of fd 3 once read goes to stderr.
-func kubeOpen(p, read string) string {
-	return "p=" + shellword.Quote(p) + "\n" +
+// kubeOpen is the script that opens the file at p, in the home, once, as fd
+// 3, and says what it is ([openBy]).
+func kubeOpen(p, read string) string { return openBy(kubeWalk, p, read) }
+
+// openBy is the script that walks p by walk and opens its file once, as fd 3,
+// and says what it is: absent, not a regular file (a link at it included),
+// closed to the box's own user, or a file, with its open's identity. read
+// then reads fd 3 to stdout, failing the exec where it fails; and the
+// identity of fd 3 once read goes to stderr.
+func openBy(walk scriptWalk, p, read string) string {
+	return walk(p, false) +
 		`if [ ! -e "$p" ] && [ ! -L "$p" ]; then echo ` + kubeAbsent + "; exit 0; fi\n" +
 		`if [ -L "$p" ] || [ ! -f "$p" ]; then ` + kubeKind + `; echo "` + kubeNotRegular + ` $k"; exit 0; fi` + "\n" +
 		`if [ ! -r "$p" ]; then echo ` + kubeDenied + "; exit 0; fi\n" +
@@ -161,7 +166,7 @@ type kubeSpan func(size int64) (from, most int64, err error)
 // answers an absent identity and no stream. Where span is set, script reads
 // [kubeSought] and is handed the range span names once the identity is read
 // ([kubeSeekLine]); refused, it is handed nothing, and its stdin closes.
-func (b *kubeBox) open(ctx context.Context, p, script string, span kubeSpan) (FileIdentity, *kubeStream, error) {
+func (b scripted) open(ctx context.Context, p, script string, span kubeSpan) (FileIdentity, *kubeStream, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	pr, pw := io.Pipe()
 	s := &kubeStream{r: kubeHeaderReader(pr), pr: pr, cancel: cancel, done: make(chan struct{})}
@@ -173,25 +178,29 @@ func (b *kubeBox) open(ctx context.Context, p, script string, span kubeSpan) (Fi
 	}
 	go func() {
 		defer close(s.done)
-		code, err := b.run(ctx, b.script(script, ExecOptions{Cwd: DefaultHome}), payload, pw, &s.stderr)
+		code, err := b.run(ctx, script, payload, pw, &s.stderr)
 		if s.seek != nil {
 			// An exec that ended reads its stdin no more: the line's write is
 			// let go, never left waiting on a reader that is gone.
 			_ = s.seek.CloseWithError(io.ErrClosedPipe)
 		}
 		if err == nil && code != 0 {
-			err = fmt.Errorf("sandbox: kubernetes box %s could not read %s (exit %d): %s", b.id, p, code,
+			err = fmt.Errorf("sandbox: %s could not read %s (exit %d): %s", b.name, p, code,
 				strings.TrimSpace(s.stderr.String()))
 		}
 		pw.CloseWithError(err)
 	}()
-	header, err := kubeHeader(s.r, b.id, p)
+	header, err := kubeHeader(s.r, b.name, p)
 	if err != nil {
 		_ = s.Close()
 		if errors.Is(err, io.EOF) {
-			err = fmt.Errorf("sandbox: kubernetes box %s said nothing of %s", b.id, p)
+			err = fmt.Errorf("sandbox: %s said nothing of %s", b.name, p)
 		}
 		return FileIdentity{}, nil, err
+	}
+	if refused := b.said(p, strings.TrimSpace(header), false); refused != nil {
+		_ = s.Close()
+		return FileIdentity{}, nil, refused
 	}
 	word, value, _ := strings.Cut(strings.TrimSpace(header), " ")
 	switch word {
@@ -200,15 +209,11 @@ func (b *kubeBox) open(ctx context.Context, p, script string, span kubeSpan) (Fi
 		return FileIdentity{Absent: true}, nil, nil
 	case kubeNotRegular:
 		_ = s.Close()
-		kind, ok := kubeKinds[value]
-		if !ok {
-			kind = "something other than a file"
-		}
-		return FileIdentity{}, nil, &NotRegularFileError{Path: p, Kind: kind}
+		return FileIdentity{}, nil, &NotRegularFileError{Path: p, Kind: kubeKindNamed(value)}
 	case kubeDenied:
 		_ = s.Close()
 		return FileIdentity{}, nil, &PathRefusedError{Path: p, Refusal: PathDenied,
-			err: fmt.Errorf("sandbox: kubernetes box %s may not read %s: its permissions refuse the box's user", b.id, p)}
+			err: fmt.Errorf("sandbox: %s may not read %s: its permissions refuse the box's user", b.name, p)}
 	case kubeFile:
 		if id, perr := parseKubeIdentity(value); perr == nil {
 			if err := s.sought(span, id.Size); err != nil {
@@ -219,7 +224,7 @@ func (b *kubeBox) open(ctx context.Context, p, script string, span kubeSpan) (Fi
 		}
 	}
 	_ = s.Close()
-	return FileIdentity{}, nil, fmt.Errorf("sandbox: kubernetes box %s answered a read of %s with %q", b.id, p,
+	return FileIdentity{}, nil, fmt.Errorf("sandbox: %s answered a read of %s with %q", b.name, p,
 		kubeWord(header))
 }
 
@@ -261,6 +266,12 @@ func (s *kubeStream) Read(p []byte) (int, error) { return s.r.Read(p) }
 
 func (s *kubeStream) Close() error {
 	s.once.Do(func() {
+		// Its stdin ends first: a script run on the engine host is reaped
+		// only once its input is copied out (os/exec), and a read refused
+		// before its range was sent would otherwise wait on it for ever.
+		if s.seek != nil {
+			_ = s.seek.Close()
+		}
 		s.cancel()
 		_ = s.pr.Close()
 		<-s.done
@@ -291,7 +302,7 @@ func (s *kubeStream) end() (FileIdentity, bool, error) {
 type kubeRead struct {
 	view   io.Reader
 	stream *kubeStream
-	box    *kubeBox
+	files  scripted
 	ctx    context.Context
 	path   string
 	opened FileIdentity
@@ -302,7 +313,7 @@ type kubeRead struct {
 
 // newKubeRead is the read of stream from from, at most most bytes, the
 // stream starting at the block holding from.
-func (b *kubeBox) newKubeRead(ctx context.Context, abs string, id FileIdentity, s *kubeStream,
+func (b scripted) newKubeRead(ctx context.Context, abs string, id FileIdentity, s *kubeStream,
 	from, most int64) (*kubeRead, error) {
 	most = max(min(most, id.Size-from), 0)
 	view := io.LimitReader(s, most)
@@ -315,7 +326,7 @@ func (b *kubeBox) newKubeRead(ctx context.Context, abs string, id FileIdentity, 
 			return nil, err
 		}
 	}
-	return &kubeRead{view: view, stream: s, box: b, ctx: ctx, path: abs, opened: id, from: from, most: most}, nil
+	return &kubeRead{view: view, stream: s, files: b, ctx: ctx, path: abs, opened: id, from: from, most: most}, nil
 }
 
 func (r *kubeRead) Read(p []byte) (int, error) { return r.view.Read(p) }
@@ -324,6 +335,14 @@ func (r *kubeRead) Close() error { return r.stream.Close() }
 
 // Identity implements [IdentityOf].
 func (r *kubeRead) Identity() FileIdentity { return r.opened }
+
+// kubeWayLost is whether a stat by path said its path no longer reaches a
+// file: absent, or a way refused ([kubeWay]).
+func kubeWayLost(said string) bool {
+	word, _, _ := strings.Cut(said, " ")
+	return word == kubeAbsent || word == kubeOutside || word == kubeLoops || word == kubeNotDirOnWay ||
+		word == kubeClosedOnWay
+}
 
 // Change implements [ChangeOf]: a stat of the path, compared with the open
 // as a local box compares its descriptor now, where the path still names the
@@ -340,18 +359,15 @@ func (r *kubeRead) Change() (FileChange, error) {
 	if said && r.opened.SameFile(end) {
 		told = r.opened.Change(end)
 	}
-	res, err := r.box.Exec(r.ctx, `p=`+shellword.Quote(r.path)+"\n"+`if [ ! -e "$p" ]; then echo `+kubeAbsent+
-		"; exit 0; fi\n"+kubeStat(`"$p"`)+"\n", ExecOptions{Cwd: DefaultHome})
+	stat, err := r.files.capture(r.ctx, r.files.walk(r.path, false)+`if [ ! -e "$p" ]; then echo `+kubeAbsent+
+		"; exit 0; fi\n"+kubeStat(`"$p"`)+"\n")
 	switch {
 	case err != nil:
-		return "", fmt.Errorf("sandbox: kubernetes box %s could not stat %s again: %w", r.box.id, r.path, err)
-	case res.ExitCode != 0:
-		return "", fmt.Errorf("sandbox: kubernetes box %s could not stat %s again (exit %d): %s", r.box.id, r.path,
-			res.ExitCode, strings.TrimSpace(res.Stderr))
-	case strings.TrimSpace(res.Stdout) == kubeAbsent:
+		return "", fmt.Errorf("sandbox: %s could not stat %s again: %w", r.files.name, r.path, err)
+	case kubeWayLost(strings.TrimSpace(stat)):
 		return told, nil
 	}
-	now, err := parseKubeIdentity(res.Stdout)
+	now, err := parseKubeIdentity(stat)
 	if err != nil {
 		return "", err
 	}
@@ -376,8 +392,8 @@ func (r *kubeRead) ReadAgain(p []byte, off int64) (int, error) {
 	}
 	want := min(int64(len(p)), r.most-off)
 	start := r.from + off
-	id, s, err := r.box.open(r.ctx, r.path, kubeOpen(r.path, kubeSought), kubeRange(start, want))
-	if notRegular := (*NotRegularFileError)(nil); errors.As(err, &notRegular) {
+	id, s, err := r.files.open(r.ctx, r.path, openBy(r.files.walk, r.path, kubeSought), kubeRange(start, want))
+	if errors.Is(err, ErrNotRegularFile) || errors.As(err, new(*PathRefusedError)) {
 		return 0, fmt.Errorf("%w: %s is no longer the file the read opened", ErrCannotReadAgain, r.path)
 	}
 	if err != nil {
@@ -389,7 +405,7 @@ func (r *kubeRead) ReadAgain(p []byte, off int64) (int, error) {
 		}
 		return 0, fmt.Errorf("%w: %s is no longer the file the read opened", ErrCannotReadAgain, r.path)
 	}
-	again, err := r.box.newKubeRead(r.ctx, r.path, id, s, start, want)
+	again, err := r.files.newKubeRead(r.ctx, r.path, id, s, start, want)
 	if err != nil {
 		return 0, err
 	}
@@ -407,15 +423,11 @@ func kubeRange(off, n int64) kubeSpan {
 	return func(size int64) (int64, int64, error) { from := min(off, size); return from, min(n, size-from), nil }
 }
 
-// opened is a read of p, a [kubeSought] one, of the range span names by the
-// open's size, an absent file's being [absentFile].
-func (b *kubeBox) opened(ctx context.Context, p string, span kubeSpan) (io.ReadCloser, int64, error) {
-	abs, err := b.inHome(p)
-	if err != nil {
-		return nil, 0, err
-	}
+// opened is a read of p, walked as abs, a [kubeSought] one, of the range
+// span names by the open's size, an absent file's being [absentFile].
+func (b scripted) opened(ctx context.Context, p, abs string, span kubeSpan) (io.ReadCloser, int64, error) {
 	var from, most int64
-	id, s, err := b.open(ctx, p, kubeOpen(abs, kubeSought), func(size int64) (int64, int64, error) {
+	id, s, err := b.open(ctx, p, openBy(b.walk, abs, kubeSought), func(size int64) (int64, int64, error) {
 		f, m, refused := span(size)
 		from, most = f, m
 		return f, m, refused
@@ -433,6 +445,39 @@ func (b *kubeBox) opened(ctx context.Context, p string, span kubeSpan) (io.ReadC
 	return r, id.Size, nil
 }
 
+// openWhole is [kubeBox.OpenWhole] of p, walked as abs: the cap is judged
+// against the size of the one open before the box reads any of it, so a file
+// past it costs no transfer.
+func (b scripted) openWhole(ctx context.Context, p, abs string) (io.ReadCloser, int64, error) {
+	limit := readLimit(b.readCap)
+	return b.opened(ctx, p, abs, func(size int64) (int64, int64, error) {
+		if size > int64(limit) {
+			return 0, 0, &FileTooLargeError{Path: p, Limit: limit, Size: size}
+		}
+		return 0, size, nil
+	})
+}
+
+// openTail is [kubeBox.OpenTail] of p, walked as abs: dd seeks to the block
+// holding the tail's start, which the size of its one open sets, so bytes the
+// file gained since are not the tail.
+func (b scripted) openTail(ctx context.Context, p, abs string, n int64) (io.ReadCloser, int64, error) {
+	n = max(n, 0)
+	return b.opened(ctx, p, abs, func(size int64) (int64, int64, error) {
+		from := max(size-n, 0)
+		return from, size - from, nil
+	})
+}
+
+// openRange is [kubeBox.OpenRange] of p, walked as abs: dd seeks to the
+// block holding off and reads the blocks the range spans.
+func (b scripted) openRange(ctx context.Context, p, abs string, off, n int64) (io.ReadCloser, int64, error) {
+	if err := rangeRefused(p, off, n); err != nil {
+		return nil, 0, err
+	}
+	return b.opened(ctx, p, abs, kubeRange(off, n))
+}
+
 func (b *kubeBox) ReadFile(ctx context.Context, p string) ([]byte, error) {
 	r, size, err := b.OpenWhole(ctx, p)
 	if err != nil {
@@ -445,33 +490,36 @@ func (b *kubeBox) ReadFile(ctx context.Context, p string) ([]byte, error) {
 	return io.ReadAll(r)
 }
 
-// OpenWhole implements [Sandbox]: the cap is judged against the size of the
-// one open before the box reads any of it, so a file past it costs no
-// transfer.
+// OpenWhole implements [Sandbox] ([scripted.openWhole]).
 func (b *kubeBox) OpenWhole(ctx context.Context, p string) (io.ReadCloser, int64, error) {
-	limit := readLimit(b.readCap)
-	return b.opened(ctx, p, func(size int64) (int64, int64, error) {
-		if size > int64(limit) {
-			return 0, 0, &FileTooLargeError{Path: p, Limit: limit, Size: size}
-		}
-		return 0, size, nil
-	})
+	abs, err := b.inHome(p)
+	if err != nil {
+		return nil, 0, err
+	}
+	return b.files().openWhole(ctx, p, abs)
 }
 
-// OpenFile implements [Sandbox]: the file front to back, as it grows.
+// OpenFile implements [Sandbox]: the file front to back, as it grows
+// ([scripted.openFile]).
 func (b *kubeBox) OpenFile(ctx context.Context, p string) (io.ReadCloser, error) {
 	abs, err := b.inHome(p)
 	if err != nil {
 		return nil, err
 	}
-	id, s, err := b.open(ctx, p, kubeOpen(abs, "cat <&3"), nil)
+	return b.files().openFile(ctx, p, abs)
+}
+
+// openFile is p, walked as abs, front to back as it grows: no range, so the
+// stream reads all the file holds by the time it gets there.
+func (b scripted) openFile(ctx context.Context, p, abs string) (io.ReadCloser, error) {
+	id, s, err := b.open(ctx, p, openBy(b.walk, abs, "cat <&3"), nil)
 	switch {
 	case err != nil:
 		return nil, err
 	case id.Absent:
 		return absentFile(), nil
 	}
-	return &kubeRead{view: s, stream: s, box: b, ctx: ctx, path: abs, opened: id, most: id.Size}, nil
+	return &kubeRead{view: s, stream: s, files: b, ctx: ctx, path: abs, opened: id, most: id.Size}, nil
 }
 
 func (b *kubeBox) ReadTail(ctx context.Context, p string, n int) (FileTail, error) {
@@ -487,22 +535,23 @@ func (b *kubeBox) ReadTail(ctx context.Context, p string, n int) (FileTail, erro
 	return FileTail{Data: data, Size: size}, nil
 }
 
-// OpenTail implements [Sandbox]: dd seeks to the block holding the tail's
-// start, which the size of its one open sets, so bytes the file gained since
-// are not the tail.
+// OpenTail implements [Sandbox] ([scripted.openTail]).
 func (b *kubeBox) OpenTail(ctx context.Context, p string, n int64) (io.ReadCloser, int64, error) {
-	n = max(n, 0)
-	return b.opened(ctx, p, func(size int64) (int64, int64, error) {
-		from := max(size-n, 0)
-		return from, size - from, nil
-	})
+	abs, err := b.inHome(p)
+	if err != nil {
+		return nil, 0, err
+	}
+	return b.files().openTail(ctx, p, abs, n)
 }
 
-// OpenRange implements [Sandbox]: dd seeks to the block holding off and reads
-// the blocks the range spans.
+// OpenRange implements [Sandbox] ([scripted.openRange]).
 func (b *kubeBox) OpenRange(ctx context.Context, p string, off, n int64) (io.ReadCloser, int64, error) {
 	if err := rangeRefused(p, off, n); err != nil {
 		return nil, 0, err
 	}
-	return b.opened(ctx, p, kubeRange(off, n))
+	abs, err := b.inHome(p)
+	if err != nil {
+		return nil, 0, err
+	}
+	return b.files().openRange(ctx, p, abs, off, n)
 }

@@ -3,14 +3,15 @@ package api_test
 // GATE G5 — the dashboard the binary embeds is a REAL, COMPLETE application.
 //
 // The build output (dashboard/ into static/dashboard, embedded by package
-// `static`) is COMMITTED so `go build` works with no Node, and CI's `dashboard`
-// job rebuilds and diffs it. This file asserts what a diff cannot see: every
-// file a browser is sent to fetch (the crawl is in dashboardcrawl_test.go) is
-// reachable from the server with a content type it accepts, since an ES module
-// as text/plain is REFUSED with a MIME error; nothing served renders a price
-// (TestTheDashboardRendersNoPrice, rule 19 of docs/reference/dashboard-design.md);
-// and the size fits TestTheDashboardFitsItsBudget. The dashboard's own
-// assertions run under Vitest (`make dashboard-test`), never from Go.
+// `static`) is never committed: `make test` builds it first, and CI's shards
+// download the one their run built. This file asserts what a build that
+// succeeded does not: every file a browser is sent to fetch (the crawl is in
+// dashboardcrawl_test.go) is reachable from the server with a content type it
+// accepts, since an ES module as text/plain is REFUSED with a MIME error;
+// nothing served renders a price (TestTheDashboardRendersNoPrice, rule 19 of
+// docs/reference/dashboard-design.md); and the size fits
+// TestTheDashboardFitsItsBudget. The dashboard's own assertions run under Vitest
+// (`make dashboard-test`), never from Go.
 
 import (
 	"bytes"
@@ -32,8 +33,8 @@ import (
 	"github.com/crewlet/crewlet/static"
 )
 
-// staticDir is package static's directory on disk: the dashboard's committed
-// build output, which the package embeds all of but the trees
+// staticDir is package static's directory on disk: the dashboard source's build
+// output, which the package embeds all of but the trees
 // [unembeddedTrees] declares.
 func staticDir(t *testing.T) string {
 	t.Helper()
@@ -46,16 +47,16 @@ func servedTree(t *testing.T) string {
 	return filepath.Join(staticDir(t), "dashboard")
 }
 
-// TestTheBuiltDashboardIsWhole checks the committed tree is an application
-// rather than a half-finished build.
+// TestTheBuiltDashboardIsWhole checks the built tree is an application rather
+// than a half-finished build.
 //
-// Every one of these is a real failure mode of a committed build artifact: a
-// merge that took one side's index.html and the other's assets, a `git add`
-// that missed the fonts directory, a build run with the protocol config
-// skipped or writing into the served tree. Each leaves a tree that looks
-// plausible in a diff and serves a blank page.
+// Every one of these is a real failure mode of a build no reviewer reads: one
+// that lost the fonts directory, or ran with the protocol config skipped or
+// writing into the served tree. Each leaves a tree that looks plausible and
+// serves a blank page.
 func TestTheBuiltDashboardIsWhole(t *testing.T) {
 	t.Parallel()
+	requireBuiltDashboard(t)
 	served := servedTree(t)
 	shell, err := os.ReadFile(filepath.Join(served, "index.html"))
 	if err != nil {
@@ -249,7 +250,7 @@ var staticRef = regexp.MustCompile("[\"'`(](/static/[^\"'`)\\s]*[^/\"'`)\\s])[\"
 // is the failure a reader finds before a test does.
 func TestTheShellLoadsFromTheBinary(t *testing.T) {
 	t.Parallel()
-	c := embeddedDashboard.crawl
+	c := builtDashboard(t).crawl
 
 	// A bundled shell names few assets by design: an entry module, a vendor
 	// chunk, a stylesheet, an icon. The floor is what distinguishes that from
@@ -305,7 +306,7 @@ var hashedName = regexp.MustCompile(`^.+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$`)
 // file as well as its name.
 func TestEveryFileUnderAssetsIsContentHashed(t *testing.T) {
 	t.Parallel()
-	a := embeddedDashboard.app
+	a := builtDashboard(t).app
 
 	names := 0
 	err := fs.WalkDir(static.FS(), "dashboard/assets", func(p string, d fs.DirEntry, err error) error {
@@ -338,7 +339,7 @@ func TestEveryFileUnderAssetsIsContentHashed(t *testing.T) {
 	}
 }
 
-// TestTheShellFitsTheDashboardPolicy checks the committed shell and every
+// TestTheShellFitsTheDashboardPolicy checks the built shell and every
 // stylesheet it reaches use nothing the dashboard's Content-Security-Policy
 // refuses.
 //
@@ -351,7 +352,7 @@ func TestEveryFileUnderAssetsIsContentHashed(t *testing.T) {
 // arrives, so the app's sheet ahead of the boot screen leaves a blank page.
 func TestTheBootScreenPaintsBeforeTheAppsSheet(t *testing.T) {
 	t.Parallel()
-	shell := string(mustFetch(t, embeddedDashboard.app, "/dashboard", "text/html"))
+	shell := string(mustFetch(t, builtDashboard(t).app, "/dashboard", "text/html"))
 	head, body, ok := strings.Cut(shell, "</head>")
 	if !ok {
 		t.Fatalf("the shell has no head:\n%s", shell)
@@ -367,12 +368,12 @@ func TestTheBootScreenPaintsBeforeTheAppsSheet(t *testing.T) {
 	if root < 0 || sheet == nil || sheet[0] < root {
 		t.Errorf("the app's sheet must follow the root element, so nothing above it waits for it:\n%s", body)
 	}
-	mustFetch(t, embeddedDashboard.app, "/static/dashboard/boot.css", "text/css")
+	mustFetch(t, builtDashboard(t).app, "/static/dashboard/boot.css", "text/css")
 }
 
 func TestTheShellFitsTheDashboardPolicy(t *testing.T) {
 	t.Parallel()
-	a := embeddedDashboard.app
+	a := builtDashboard(t).app
 
 	res := fetch(t, a, "/dashboard", nil)
 	if got := res.Header.Get("Content-Security-Policy"); got != pagepolicy.Dashboard {
@@ -404,7 +405,7 @@ func TestTheShellFitsTheDashboardPolicy(t *testing.T) {
 	// policy governs the whole document, so a sheet a screen loads later is
 	// refused exactly as the one the shell links is — and it is refused on
 	// that screen alone, where nothing else here would ever look.
-	sheets := embeddedDashboard.crawl.ofKind(".css")
+	sheets := builtDashboard(t).crawl.ofKind(".css")
 	if len(sheets) == 0 {
 		t.Error("no stylesheet was reached, so no url() was checked")
 	}
@@ -447,7 +448,7 @@ func sameOrigin(url string) bool {
 // their modules, this application's sheets last.
 func TestTheDesignSystemCascadesInOrder(t *testing.T) {
 	t.Parallel()
-	a := embeddedDashboard.app
+	a := builtDashboard(t).app
 	shell := mustFetch(t, a, "/dashboard", "text/html")
 
 	sheets := 0
@@ -516,7 +517,7 @@ func TestTheDesignSystemCascadesInOrder(t *testing.T) {
 // import answered empty.
 func TestNoLazyStylesheetCarriesTheDesignSystem(t *testing.T) {
 	t.Parallel()
-	c := embeddedDashboard.crawl
+	c := builtDashboard(t).crawl
 	for _, p := range c.problems {
 		t.Error(p)
 	}
@@ -783,7 +784,7 @@ func pricesInModule(module []byte) []priceFound {
 // crawl, lazy chunks included; protocol.js (static/protocol) is served by nobody.
 func TestTheDashboardRendersNoPrice(t *testing.T) {
 	t.Parallel()
-	c := embeddedDashboard.crawl
+	c := builtDashboard(t).crawl
 	// A crawl that lost a file would scan less than the engine serves and
 	// call it clean. TestTheShellLoadsFromTheBinary names each problem; this
 	// only refuses to vouch for a bundle it could not read whole.
@@ -899,7 +900,7 @@ func TestThePriceScanReadsWhatTheMinifierWrites(t *testing.T) {
 // from the binary, as text a browser shows.
 func TestTheNoticesAreServedAsText(t *testing.T) {
 	t.Parallel()
-	a := embeddedDashboard.app
+	a := builtDashboard(t).app
 	for _, url := range []string{
 		"/static/dashboard/THIRD_PARTY_NOTICES.txt",
 		"/static/dashboard/fonts/OFL.txt",
@@ -913,10 +914,9 @@ func TestTheNoticesAreServedAsText(t *testing.T) {
 // exception TestEveryStaticFileIsInTheBinary makes, holding each to the
 // opposite rule, that none of its files is in the binary.
 //
-// Declared here rather than moved out of static/, because static/ is where
-// every build target of dashboard/ is committed: `make dashboard` writes it,
-// `make dashboard-check` judges it, and .gitattributes keeps it out of text
-// merges. The embed takes the targets a browser asks for; a target that is
+// Declared here rather than moved out of static/, because static/ is where one
+// build of dashboard/ writes every target, and where a release commit carries
+// them. The embed takes the targets a browser asks for; a target that is
 // build output and no asset stays beside them, and is named here.
 var unembeddedTrees = map[string]string{
 	"protocol": "the wire protocol alone (dashboard/vite.protocol.config.ts), which internal/e2e's " +
@@ -934,8 +934,8 @@ var unembeddedTrees = map[string]string{
 //
 // A tree [unembeddedTrees] declares is held the other way, since a pattern
 // that took it would put it back in every binary. The declaration is exact in
-// both directions: an entry whose tree holds no file excuses nothing today and
-// would let the next file to land there pass unread, so it is deleted.
+// both directions: an entry whose tree holds nothing but its .gitignore excuses
+// nothing, and would let the next file to land there pass unread.
 func TestEveryStaticFileIsInTheBinary(t *testing.T) {
 	t.Parallel()
 	static := staticDir(t)
@@ -952,7 +952,9 @@ func TestEveryStaticFileIsInTheBinary(t *testing.T) {
 		rel = filepath.ToSlash(rel)
 		got, ok := embedded[rel]
 		if tree, _, below := strings.Cut(rel, "/"); below && unembeddedTrees[tree] != "" {
-			unembedded[tree]++
+			if path.Base(rel) != ".gitignore" {
+				unembedded[tree]++
+			}
 			if ok {
 				t.Errorf("%s is in the binary, and nothing under static/%s/ is to be: %s; take it out "+
 					"of the embed pattern in static/static.go", rel, tree, unembeddedTrees[tree])
@@ -978,8 +980,8 @@ func TestEveryStaticFileIsInTheBinary(t *testing.T) {
 	}
 	for tree, why := range unembeddedTrees {
 		if unembedded[tree] == 0 {
-			t.Errorf("unembeddedTrees excuses static/%s/, which holds no file: delete the entry. It was: %s",
-				tree, why)
+			t.Errorf("unembeddedTrees excuses static/%s/, which holds nothing the build wrote: run `make "+
+				"dashboard`, and delete the entry if it is still empty. It was: %s", tree, why)
 		}
 	}
 }
@@ -1049,16 +1051,16 @@ func mustFetch(t *testing.T, a *api.App, url, wantType string) []byte {
 // by hand.
 const (
 	// initialBudget is the entry, its static import graph and the stylesheet
-	// the shell links: everything a reader downloads before the first screen
-	// can draw. It began at 300 KiB, under two seconds on a 1.5 Mbit/s link
-	// (the slow end of a phone tether), and has moved up with each kit release
-	// and frame feature; the last measure was 459.1 KiB, about 2.51 seconds,
-	// on kit 0.208.0 (docs/reference/dashboard-design.md lists what rode it).
-	// The one sheet carries every design-system rule by rule (see
-	// TestNoLazyStylesheetCarriesTheDesignSystem), so kit releases grow it even
-	// when no screen joins the entry. A raise names the measured size and its
-	// cause in its commit; a screen's module in the entry is the failure to fix
-	// rather than raise for.
+	// the shell links: everything a reader downloads before the first screen can
+	// draw, about 2.51 seconds on a 1.5 Mbit/s link (the slow end of a phone
+	// tether; docs/reference/dashboard-design.md lists what rode it). Kit releases
+	// grow it even when no screen joins the entry
+	// (TestNoLazyStylesheetCarriesTheDesignSystem says why).
+	//
+	// HELD CLOSE TO THE MEASURE, unlike treeBudget: Spend's screen is 10 KiB and
+	// Inbox's 16, so a cap with room would let one join the entry unnoticed. That
+	// is the failure to fix rather than raise for; any other raise names the
+	// measured size and its cause in its commit.
 	initialBudget = 460 << 10
 	// lazyChunkBudget holds each chunk the page fetches later — a workspace,
 	// the org builder, a stylesheet a preload list names. A chunk is what a
@@ -1074,13 +1076,12 @@ const (
 	// a FIFTH face, which every text-bearing screen would fetch, does not fit.
 	fontBudget = 90_000
 	// treeBudget is the whole of static/dashboard, raw, which every binary and image
-	// carries, opened or not. It began at 3 MiB over a 2.3 MB baseline, so a doubled
-	// baseline is still refused; screens fetched only when opened (the rich editor,
-	// brand and folder screens, the assistant's panel, Gitlet) and kit releases account
-	// for its growth. The last measure was 7776.5 KiB, on kit 0.208.0, and
-	// docs/reference/dashboard-design.md lists what each raise carried. A raise names
-	// its size and cause there and in its commit.
-	treeBudget = 5<<20 + 2657<<10
+	// carries, opened or not. A round cap with room, never moved to the last
+	// measurement, which had every pull request that grew the tree rewrite it. Over
+	// the 30 days to 2026-12-21 it grew from 7175 to 7829 KiB, 22 KiB a day, so the
+	// cap holds about 110 days at that rate and still refuses a build that carries
+	// everything twice. CI's `dashboard build` job says what each change adds.
+	treeBudget = 10 << 20
 )
 
 // TestTheDashboardFitsItsBudget holds the built dashboard to the four numbers
@@ -1095,7 +1096,7 @@ const (
 // largest first, because the fix is almost always in the biggest one.
 func TestTheDashboardFitsItsBudget(t *testing.T) {
 	t.Parallel()
-	c := embeddedDashboard.crawl
+	c := builtDashboard(t).crawl
 	if len(c.problems) > 0 {
 		t.Fatalf("the crawl could not read %d of the files the shell reaches, so their "+
 			"size is unknown; TestTheShellLoadsFromTheBinary names them", len(c.problems))
@@ -1113,7 +1114,7 @@ func TestTheDashboardFitsItsBudget(t *testing.T) {
 		if ext != ".js" && ext != ".css" {
 			continue
 		}
-		size := servedSize(t, embeddedDashboard.app, f.url)
+		size := servedSize(t, builtDashboard(t).app, f.url)
 		if initial[f.url] {
 			first = append(first, measured{f.url, size})
 			firstTotal += size
@@ -1191,7 +1192,7 @@ func TestTheDashboardFitsItsBudget(t *testing.T) {
 // directory. One that folded back would grow the first click into Gitlet.
 func TestGitletIsThreeChunks(t *testing.T) {
 	t.Parallel()
-	c := embeddedDashboard.crawl
+	c := builtDashboard(t).crawl
 	initial := initialLoad(c)
 	named := regexp.MustCompile(`^/static/dashboard/assets/(gitlet|repo|change)-[A-Za-z0-9_-]{8}\.js$`)
 	found := map[string][]string{}
@@ -1204,7 +1205,7 @@ func TestGitletIsThreeChunks(t *testing.T) {
 		if initial[f.url] {
 			t.Errorf("%s is in the initial load; Gitlet's chunks are fetched by its screens", f.url)
 		}
-		t.Logf("%s: %s gzipped", f.url, kib(servedSize(t, embeddedDashboard.app, f.url)))
+		t.Logf("%s: %s gzipped", f.url, kib(servedSize(t, builtDashboard(t).app, f.url)))
 	}
 	for _, chunk := range []string{"gitlet", "repo", "change"} {
 		if len(found[chunk]) != 1 {
@@ -1236,7 +1237,7 @@ func TestTheDesignReferenceQuotesTheBudgets(t *testing.T) {
 		{"The initial load:", quotedBudget(initialBudget, 1<<10, "KiB")},
 		{"Each chunk fetched later:", quotedBudget(lazyChunkBudget, 1<<10, "KiB")},
 		{"Every font face", quotedBudget(fontBudget, 1000, "KB")},
-		{"The whole of `static/dashboard`", quotedBudget(treeBudget, 1<<10, "KiB")},
+		{"The whole of `static/dashboard`", quotedBudget(treeBudget, 1<<20, "MiB")},
 	}
 	rows := budgetTable(t, string(raw))
 	if len(rows) != len(want) {

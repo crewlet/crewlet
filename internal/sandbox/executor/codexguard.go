@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 
@@ -46,17 +47,17 @@ const codexGuardAnswer = codexListenWait
 func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths,
 	home string) (int, string, []string, error) {
 	servers := crewletServers(req.MCPServers)
-	config, err := codexConfigOver(home, codexConfigTOML(codexGuardServers(req, servers), "", req.Model))
+	config, err := codexConfigOver(home, codexConfigTOML(codexGuardServers(req, servers), ""))
 	if err != nil {
 		return 0, "", nil, err
 	}
 	if err = box.WriteFile(ctx, paths.CodexGuardConfig(), []byte(config)); err != nil {
 		return 0, "", nil, fmt.Errorf("executor: writing the configuration the launch asks Codex about: %w", err)
 	}
-	// A LOGIN SHELL WITH THE BOX'S BIN DIRECTORY FIRST, as the run's wrapper
-	// finds its codex ([Runner.boxRelease]).
+	// A LOGIN SHELL WITH THE BOX'S BIN DIRECTORY FIRST AND THE RUN'S
+	// ENVIRONMENT, as the run's wrapper starts its codex ([Runner.boxRelease]).
 	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(codexGuardCommand(req, paths)),
-		sandbox.ExecOptions{TimeoutSec: codexGuardAnswer.Seconds() + 10})
+		sandbox.ExecOptions{Env: req.Env, TimeoutSec: codexGuardAnswer.Seconds() + 10})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
@@ -102,37 +103,56 @@ func codexGuardServers(req sandbox.RunRequest, servers []string) map[string]sand
 // of its own.
 func (p Paths) CodexGuardConfig() string { return p.WorkDir() + "/codex-guard-config.toml" }
 
-// codexGuardCommand is the shell asking Codex, as an app-server of its own over
-// stdio, for every layer it loads in the start directory (`config/read` with
-// its layers), and printing its answer: under a CODEX_HOME of its own holding
+// codexGuardCommand is the shell asking Codex for every layer it loads in the
+// start directory ([codexConfigAsk]): under a CODEX_HOME of its own holding
 // [Paths.CodexGuardConfig] (the home's own configuration, whose `projects` say
 // which project is trusted, with the run's servers), so nothing of the box's
-// home is touched, and with the run's `-c` posture. A box with no codex prints
-// [codexGuardNoCodex] alone.
+// home is touched. A box with no codex prints [codexGuardNoCodex] alone.
 func codexGuardCommand(req sandbox.RunRequest, paths Paths) string {
 	q := shellword.Quote
-	initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"crewlet","version":"1"}}}`
-	initialized := `{"jsonrpc":"2.0","method":"initialized"}`
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	line(`PATH=%s:"$PATH"; export PATH`, q(paths.BinDir()))
 	line(`gf=%s; gt=; trap 'rm -rf "$gt" "$gf"' EXIT`, q(paths.CodexGuardConfig()))
 	line(`command -v codex > /dev/null || { echo %s; exit 0; }`, q(codexGuardNoCodex))
 	line(`gt=$(mktemp -d) && mv -f "$gf" "$gt/config.toml" && mkfifo "$gt/in" || exit 1`)
+	b.WriteString(codexConfigAsk(`CODEX_HOME="$gt" `, req, codexGuardAnswer))
+	line(`cat "$gt/%s"; echo; echo %s; cat -- %s 2> /dev/null`, codexConfigFile, q(codexRequirementsMark),
+		q(codexRequirementsFile))
+	line(`exit 0`)
+	return b.String()
+}
+
+// codexConfigAskID is the id [codexConfigAsk] asks by, which its answer names.
+const codexConfigAskID = "2"
+
+// codexConfigFile is the file [codexConfigAsk] leaves its answer in.
+const codexConfigFile = "out"
+
+// codexConfigAsk is the shell asking Codex, as an app-server of its own over
+// stdio, for the configuration it settles on in the start directory and every
+// layer of it (`config/read` with its layers): under env (assignments, each
+// followed by a space) and req's `-c` posture, waiting at most wait. The
+// caller's $gt names a directory of its own that holds the fifo `in`, and gets
+// what the server said in [codexConfigFile].
+func codexConfigAsk(env string, req sandbox.RunRequest, wait time.Duration) string {
+	q := shellword.Quote
+	initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"crewlet","version":"1"}}}`
+	initialized := `{"jsonrpc":"2.0","method":"initialized"}`
+	var b strings.Builder
+	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	line(`gc=$(pwd -P | sed 's/[\\"]/\\&/g')`)
-	line(`CODEX_HOME="$gt" codex app-server %s < "$gt/in" > "$gt/out" 2> /dev/null &`, strings.Join(codexPosture(req), " "))
+	line(`%scodex app-server %s < "$gt/in" > "$gt/%s" 2> /dev/null &`, env, strings.Join(codexPosture(req), " "),
+		codexConfigFile)
 	line(`gp=$!`)
 	line(`trap '' PIPE`)
 	line(`exec 3> "$gt/in"`)
-	line(`printf '%%s\n' %s %s "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/read\",\"params\":{\"includeLayers\":true,\"cwd\":\"$gc\"}}" >&3`,
-		q(initialize), q(initialized))
-	line(`gn=0; while [ "$gn" -lt %d ] && kill -0 "$gp" 2> /dev/null && ! grep -q -F '"id":2' "$gt/out"; do gn=$((gn + 1)); sleep 0.1; done`,
-		int(codexGuardAnswer.Seconds())*10)
+	line(`printf '%%s\n' %s %s "{\"jsonrpc\":\"2.0\",\"id\":%s,\"method\":\"config/read\",\"params\":{\"includeLayers\":true,\"cwd\":\"$gc\"}}" >&3`,
+		q(initialize), q(initialized), codexConfigAskID)
+	line(`gn=0; while [ "$gn" -lt %d ] && kill -0 "$gp" 2> /dev/null && ! grep -q -F '"id":%s' "$gt/%s"; do gn=$((gn + 1)); sleep 0.1; done`,
+		int(wait.Seconds())*10, codexConfigAskID, codexConfigFile)
 	line(`exec 3>&-`)
 	line(`kill "$gp" 2> /dev/null; wait "$gp" 2> /dev/null`)
-	line(`cat "$gt/out"`)
-	line(`echo; echo %s; cat -- %s 2> /dev/null`, q(codexRequirementsMark), q(codexRequirementsFile))
-	line(`exit 0`)
 	return b.String()
 }
 
@@ -196,7 +216,7 @@ func codexHooksSwitchedOff(out, home string) []string {
 	var read codexConfigRead
 	for l := range strings.SplitSeq(out, "\n") {
 		var r codexConfigRead
-		if json.Unmarshal([]byte(l), &r) == nil && string(r.ID) == "2" && r.Result != nil {
+		if json.Unmarshal([]byte(l), &r) == nil && string(r.ID) == codexConfigAskID && r.Result != nil {
 			read = r
 		}
 	}
@@ -315,7 +335,7 @@ func codexConfigAnswer(out string) codexConfigRead {
 	var read codexConfigRead
 	for l := range strings.SplitSeq(out, "\n") {
 		var r codexConfigRead
-		if json.Unmarshal([]byte(l), &r) == nil && string(r.ID) == "2" && r.Result != nil {
+		if json.Unmarshal([]byte(l), &r) == nil && string(r.ID) == codexConfigAskID && r.Result != nil {
 			read = r
 		}
 	}
@@ -337,7 +357,7 @@ func codexDocLimit(out string) int {
 				Config map[string]json.RawMessage `json:"config"`
 			} `json:"result"`
 		}
-		if json.Unmarshal([]byte(l), &r) != nil || string(r.ID) != "2" || r.Result == nil {
+		if json.Unmarshal([]byte(l), &r) != nil || string(r.ID) != codexConfigAskID || r.Result == nil {
 			continue
 		}
 		var n int

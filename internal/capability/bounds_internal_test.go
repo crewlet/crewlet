@@ -122,7 +122,7 @@ func TestTheLargestSnapshotFitsItsRecord(t *testing.T) {
 	if changes := Diff(big, moved); len(changes) == 0 {
 		t.Error("a scope entry past every cap changed and nothing is told")
 	}
-	if YourAccess(big) == "" {
+	if YourAccess(big, nil) == "" {
 		t.Error("the largest snapshot renders no Your access section")
 	}
 }

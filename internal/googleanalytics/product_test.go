@@ -285,6 +285,8 @@ type world struct {
 	leases *fakeLeases
 	// held numbers the held calls call makes, each its own act.
 	held int
+	// offered is the tools the calling seat is offered ([growth.Call.Offered]).
+	offered []string
 }
 
 func newWorld(t *testing.T, level string, properties ...string) *world {
@@ -345,7 +347,8 @@ roles:
 // administrator `founder` allowed it.
 func (w *world) call(t *testing.T, tool string, args map[string]any) (any, error) {
 	t.Helper()
-	call := growth.Call{ID: "call-1", Handle: "growth-lead", Turn: "turn-1", Tool: tool, Args: args}
+	call := growth.Call{ID: "call-1", Handle: "growth-lead", Turn: "turn-1", Tool: tool, Args: args,
+		Offered: w.offered}
 	def, ok := w.p.Catalog().Tool(tool)
 	if !ok {
 		t.Fatalf("no tool %s", tool)

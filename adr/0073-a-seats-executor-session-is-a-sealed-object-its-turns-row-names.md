@@ -56,8 +56,6 @@
   - `internal/engine.TestALaunchStoppedBeforeItsParkEndsOnTheExecutorLogOnce`
   - `internal/engine.TestALostTurnEndsAsLostOnTheExecutorLog`
   - `internal/engine.TestTheEndCarriesTheTurnsOwnDecisionAndBreach`
-  - `internal/engine.TestTheEndSaysWhatTheEngineAnsweredAColleague`
-  - `internal/engine.TestWhatTheEngineAnsweredAColleagueIsWhatItsReplyDid`
   - `internal/engine.TestAStopsAccountReadsEveryRoundsCalls`
   - `internal/engine.TestAResumeThatParksAgainRecordsNoEndUntilItsTurnEnds`
   - `internal/engine.TestAResumedTurnStoppedAtItsFirstRoundEndsAsStopped`
@@ -184,7 +182,7 @@
   - `internal/sandbox.TestTheLaunchAfterARefusedResumeStartsFreshSayingSo`
   - `internal/sandbox/executor.TestAHermesResumeItsClientDroppedIsARefusedResume`
   - `internal/engine.TestARunWhoseResumeItsHarnessRefusedIsRelaunchedFreshOnce`
-  - `internal/agent/runner.TestARoundWhoseResumeItsHarnessRefusedIsCarriedOnFresh`
+  - `internal/agent/runner.TestARoundWhoseSessionCouldNotBeTakenUpIsCarriedOnFresh`
   - `internal/executordomain.TestAnEndWhoseCaptureGoesWithItAbsorbsNothing`
   - `internal/executordomain.TestARetiredRowSaysHowItsSessionWasSpent`
   - `internal/executordomain.TestASeatsSearchFindsEverySessionHoldingEveryWord`
@@ -610,25 +608,18 @@
   - `internal/sandbox/executor.TestAPrecompactMemberMarksTheCapturesCount`
   - `internal/sandbox/executor.TestAnArchiveTheLayerGivesNoReadingLeavesNoCount`
   - `internal/sandbox/executor.TestAWriterBelowTheCountFloorLeavesNoCount`
-  - `internal/sandbox/executor.TestTheCountIsReadOnlyWhereThePinIsInForce`
   - `internal/sandbox/executor.TestTheMainThreadIsReadOnceThroughTheBox`
   - `internal/sandbox/executor.TestAPrecompactInTheBoxMarksTheCount`
   - `internal/sandbox/executor.TestAReleaseBelowTheFloorIsMarkedBeforeAnythingIsRead`
   - `internal/sandbox/executor.TestAReadCutShortBetweenLinesLeavesNoCount`
   - `internal/sandbox/executor.TestEachRunnerReadsItsOwnHarnesssSession`
-  - `internal/sandbox/executor.TestTheReportedWindowIsTheLeastItsRunReported`
+  - `internal/sandbox/executor.TestTheReportedWindowIsTheMainThreadsModels`
   - `internal/sandbox/executor.TestTheCountNamesItsThreadsNewestRestart`
   - `internal/sandbox/executor.TestANewestRestartWhoseUUIDDoesNotReadLeavesNoCount`
   - `internal/sandbox/executor.TestAThreadWithNoChainedLineLeavesNoCount`
   - `internal/sandbox/executor.TestACountMarkedForWhatItsBytesCannotBoundNamesItsRestart`
   - `internal/sandbox/executor.TestAMarkedCaptureStillSaysWhetherAJobRestartedItsSession`
-  - `internal/sandbox/executor.TestTheStandardWindowIsTheHarnessesOwn`
-  - `internal/sandbox/executor.TestSendsWholeIsTheHarnessesThreshold`
-  - `internal/sandbox/executor.TestNoBoundOrAnUnknownWindowMayCompact`
-  - `internal/sandbox/executor.TestAReportedWindowBelowTheStandardDecides`
-  - `internal/sandbox/executor.TestAReportedWindowNeverRaisesTheStandard`
   - `internal/sandbox.TestEveryCountMarkIsValid`
-  - `internal/sandbox/executor.TestEveryClaudeRouteIsValid`
   - `internal/sandbox.TestTheWorseOfTwoCountsIsTheOneThatTellsMore`
   - `internal/sandbox.TestAJobThatRestartedItsSessionIsKnownByItsNewestRestart`
   - `internal/sandbox.TestACollectionRecordsTheCountOfTheCopyItsBoxHolds`
@@ -645,8 +636,7 @@
   - `internal/agent/runner.TestAnOwnRunCopyThatSendsWholeIsToldAsHeld`
   - `internal/agent/runner.TestAKeptSessionThatMayCompactIsToldEveryCallFromTheRoundsStart`
   - `internal/agent/runner.TestTheKeptPathIsJudgedByTheWorseOfItsCaptureAndItsJobsCopy`
-  - `internal/agent/runner.TestTheVerdictIsAskedOfTheBriefTheHeldTellingHands`
-  - `internal/agent/runner.TestAMarkNoCountOrUnknownWindowIsDecidedBeforeAnyBrief`
+  - `internal/agent/runner.TestACountWithNoBoundIsDecidedBeforeAnyBrief`
   - `internal/agent/runner.TestASessionThatMayCompactArmsNoSkill`
   - `internal/agent/runner.TestACutOffCopyFarFromItsThresholdKeepsItsLaunchArmedSkills`
   - `internal/agent/runner.TestTheToldRecordFollowsTheTellingHanded`
@@ -657,9 +647,7 @@
   - `internal/agent/runner.TestEveryTellingOfAPathReadsItsOneValue`
   - `internal/agent/runner.TestASessionItsJobRestartedIsToldAsOneThatMayBeASummary`
   - `internal/agent/prompts.TestAMayCompactSessionIsToldWhyAndNeverThatItWasCutOff`
-  - `internal/engine.TestTheProbeJudgesUnderTheChainsSmallestStandardWindow`
-  - `internal/sandbox/executor.TestATellingJudgesAnEntryOnItsCoarseRoute`
-  - `internal/engine.TestEveryBasisTheProbeAnswersCarriesTheWindow`
+  - `internal/engine.TestEveryBasisTheProbeAnswersSaysWhatASessionIsJudgedBy`
   - `internal/engine.TestAProbeOfACapturePassesItsCount`
   - `internal/engine.TestRunnerResumeCarriesTheJobsCount`
   - `internal/engine.TestAnInBoxContinuationIsJudgedByItsCollectionsCount`
@@ -780,8 +768,8 @@
   - `internal/agent/runner.TestNoReadingIsAskedOfACaptureWhoseHarnessEndedItsOwnRun`
   - `internal/agent/runner.TestAnOpenCodeRelaunchWithNoReadingIsToldAsBefore`
   - `internal/agent/runner.TestNoReadingIsAskedWhereTheFirstRequestCompactsWhatever`
-  - `internal/agent/runner.TestOnlyAFirstRequestThisBuildJudgesCarriesABriefToldByAReading`
-  - `internal/agent/runner.TestABriefToldByAReadingIsOfferedOnlyWhereItsOwnFirstRequestSendsWhole`
+  - `internal/agent/runner.TestAReadingIsAskedOfASessionsCallsByItsHarnesssOwnKeys`
+  - `internal/sandbox.TestAnOpenCodeTellingByAReadingIsJudgedOnItsOwnBrief`
   - `internal/agent/runner.TestACallTheReadingTellsUnderASubagentIsListedUnderThatSubagent`
   - `internal/agent/runner.TestASubagentsSubmissionIsSaidNotToStandUnderItsName`
   - `internal/agent/runner.TestASubagentNamedInABriefIsDefusedAndCut`
@@ -849,9 +837,9 @@
   - `internal/sandbox/executor.TestTheOpenCodeCountHoldsNoStringOfAnExport`
   - `internal/sandbox/executor.TestAnOpenCodeCopyIsReadOffTheExportItsJobLeft`
   - `internal/sandbox.TestTheCollectionReadsAnOpenCodeCopyItsJobEndedItself`
-  - `internal/sandbox.TestTheProviderRidesBesideTheCount`
+  - `internal/sandbox.TestTheAnchorRidesBesideTheCount`
   - `internal/sandbox.TestOpenCodeSendsWholeStrictlyBelowThePoint`
-  - `internal/sandbox.TestAnotherProvidersCountIsNoBound`
+  - `internal/sandbox.TestAnotherAnchorsCountIsNoBound`
   - `internal/sandbox.TestAnOpenCodeContinuationThatMayCompactIsHandedTheSummarizedBrief`
   - `internal/sandbox.TestTheOwnCopyIsReadToo`
   - `internal/sandbox.TestAFailedReadHandsTheSummarizedBrief`
@@ -864,7 +852,6 @@
   - `internal/sandbox/executor.TestTheReadKeepsNoValueItWasHanded`
   - `internal/agent/runner.TestByBoxBuildsBothTellings`
   - `internal/agent/runner.TestAnUnboundedOpenCodeCountIsToldAsASummaryWithNoRead`
-  - `internal/agent/runner.TestAClaudeCodeContinuationIsToldAsOnMain`
   - `internal/engine.TestTheFloorCountsTheSummarizedBrief`
   - `internal/sandbox.TestWhatTheBoxHandsOverBesideTheBriefIsCharged`
   - `internal/sandbox.TestASummarizedTellIsBounded`
@@ -982,13 +969,13 @@
   - `internal/coord/coordtest`
   - `internal/coord/memory.TestFleetContract`
   - `internal/coord/kv.TestFleetContract`
-  - `internal/sandbox/executor.TestEveryHarnessThatContinuesASessionStatesHowItsFirstRequestIsJudged`
+  - `internal/sandbox/executor.TestEveryHarnessThatContinuesASessionStatesWhatItsBriefCountsFor`
   - `internal/sandbox/executor.TestAQwenSessionIsJudgedInItsBox`
   - `internal/agent/runner.TestAQwenContinuationIsJudgedAtItsFirstRequest`
   - `internal/sandbox/executor.TestAQwenCountIsItsNewestReplysUsageAndAllAfter`
   - `internal/sandbox/executor.TestAQwenPointIsMarkedWhereABoxSettingMovesIt`
   - `internal/sandbox/executor.TestTheChatPointIsTheThresholdOfItsWindow`
-  - `internal/sandbox.TestAnUnanchoredPointIgnoresTheProvider`
+  - `internal/sandbox.TestAnUnanchoredPointIgnoresTheCountsAnchor`
   - `internal/sandbox/executor.TestARunStartIsKeptAsTheLinesItNamed`
   - `internal/sandbox/executor.TestAChangedPrefixLeavesTheCaptureNoStart`
   - `internal/sandbox/executor.TestACarriedSessionContinuesOnlyUnderTheEntryItRanUnder`
@@ -1120,7 +1107,7 @@
   - `internal/executorkeep.TestALaterPlaceIsALaterLaunchsOrALaterCaptureOfIt`
   - `internal/agent/runner.TestAReseedTellsTheSessionItDoesNotContinueBeforeItsCalls`
   - `internal/engine.TestARunIsHandedTheLostSessionsSummaryByItsEnd`
-  - `internal/engine.TestAHandOverIsHeldToHalfTheRoomBelowTheWindow`
+  - `internal/engine.TestAHandOverIsHeldToHalfTheRoomBesideTheFloor`
   - `internal/agent/prompts.TestTheLostSessionSectionHandsTheSummaryFenced`
   - `internal/agent/runner.TestABriefTellsTheSessionItDoesNotContinue`
   - `internal/sandbox.TestTheFreshBriefARunMayReadNamesItsOwnLoss`
@@ -1822,6 +1809,10 @@ conversation's run of failures is bounded by the sessions it holds. An end the l
 never hears of this from, its run's record gone before its end was recorded, costs
 one more failed launch, whose own end then retires it.
 
+**Amended by ADR-2950.** A run that ended so before any work does not end its
+round: the round is started over once, in a session of its own, by the relaunch a
+refused session gets.
+
 **A resume its harness refuses is retired the same way.** Hermes Agent 0.23.3's
 client drops the gateway's resume answer past its 8 MiB frame, so a session grown
 past it fails every launch with no model request (measured: exit 1, no request).
@@ -1838,7 +1829,7 @@ the same one-relaunch guard (`sandbox.FollowUpSessionRefused`), told in its own
 words what happened. That is the backstop: Hermes's script counts the history a
 resume would carry before its client starts, and past the runner's declared
 bound starts a session of its own on the fresh brief, its verdict
-`resume_refused` (`sandbox.Result.FellBackRefused`), nothing retired.
+`history_too_large` (`sandbox.Result.FellBackRefusal`), nothing retired.
 
 ## Amendment: a job its turn's cap stopped is ended before its session is taken
 
@@ -3667,9 +3658,9 @@ an owed read came before its brief's read, so it is never the job's own.
 round on, held to the ledger's budgets. The fresh brief is the longer for every call of the round,
 and the launch's floor counts it (ADR-0066's amendment on a launch's brief). A
 set of reads left out is at most `sandbox.MaxBridgeCalls` places, refused past
-it at the launch and at a capture's stamp, and the row's measured figures
-(`sandbox.measuredOtherFields`) carry the two sets on the job's record and the
-one on each capture at that bound.
+it at the launch and at a capture's stamp, and the worst row
+(`sandbox.TestTheWholeRowFitsItsBudget`) carries the two sets on the job's
+record and the one on each capture at that bound.
 
 **Mid-upgrade.** The fields are wire-additive (`omitempty`): an older build
 carries `brief_omitted` and `fresh_omitted` in `LaunchRecord.Extra`, and
@@ -3952,6 +3943,10 @@ the reply and the tool results, is not in it, nor in any capture's measure.
 
 ## Amendment: a continuation its harness may compact at its first request is told as a cut-off one
 
+**Amended by ADR-2950.** The count below stands, and every continuation's is
+judged in its box, as OpenCode's is, against the point the box's own harness
+states: the engine keeps no window to judge it by.
+
 A relaunch that continues a session tells it what it lacks and counts the rest as
 held: of the copy a job's box holds whose harness ended its own run, every call
 of the round but the late ones, every note it read and its brief; of a kept
@@ -4003,21 +3998,13 @@ over is counted unread with no count read, since its harness may still write; a
 stop's read and a loss's ask no count, only their served notes' receipts. The walk is the seam every later reading of the
 thread joins (`walkThread`, `threadReading`), never a second read.
 The count is this job's copy's, or this archive's: the next launch's record
-starts with none. Beside it, the least `contextWindow` the run's result lines
-reported (`sandbox.Result.ReportedWindow`, `ResumedCount.Window`), which only
-lowers the window a continuation is judged under.
+starts with none.
 
-**The predicate, and the one place it is decided.**
-`sandbox.ExecutorWindow.SendsWhole` is the harness's own threshold: the count's
-bound, the brief at `claudeCharge` and what a resume attaches
-(`claudeTurnAttachments`, 20,000) strictly below the window the harness holds the
-run to less 33,000. That window is the standard one (`ExecutorWindow.Standard`,
-per the Claude Code runner's `claudeRoute` (internal/sandbox/executor): claude-opus-4-6 and claude-sonnet-4-6 at 200,000 unless
-the account is served more or the argument opts in with `[1m]`, an alias at the
-window of the model it names on the route, no model and `default` at 200,000),
-the least over the chain's Claude Code members, or the window the run reported
-where that is less. The runner decides one value per path after the path's
-tellings and its lead exist (`internal/agent/runner`'s `firstRequest`,
+**The predicate, and the one place it is decided.** A session is sent whole where
+the count's bound, with the brief and what a resume attaches, is strictly below
+the point its harness compacts at (`sandbox.BoxPoint.SendsWhole`). The runner
+decides one value per path after the path's tellings and its lead exist
+(`internal/agent/runner`'s `firstRequest`,
 `sessionHolds`), the kept path on the worse of its capture's count and its job's
 copy's where its harness ended its own run: a continuation that may compact, or
 whose job's main thread restarted after its brief, is told as a cut-off one,
@@ -4052,13 +4039,9 @@ as a summary.
 **What it does not reach.** The harness's skip of a reply whose first block is a
 placeholder text; a usage's iterations whose counted entry agrees with it; a
 request whose real size exceeds the harness's count by more than its last 33,000
-tokens; a backend that refuses the long window for a `[1m]` argument; a chain
-member other than the one whose run reported its window, whose model the box's
-environment, a setup step or a settings file retargets, or whose box's release
-does not know its model; managed settings; served flags; a kept capture restored
-into a box whose release is below the count's floor, written by one at or above
-it; a changed box's skill listing past `claudeTurnAttachments`; and a later
-release. OpenCode's own compaction, which has this defect as widely, is judged
+tokens; a kept capture restored into a box whose release is below the count's
+floor, written by one at or above it; a changed box's skill listing past what a
+resume is charged for; and a later release. OpenCode's own compaction, which has this defect as widely, is judged
 in the continuation's box (the amendment that judges an OpenCode continuation's
 first request there, below). Over-telling,
 stated: the bound charges a prompt snapshot the harness counts as nothing, and
@@ -4378,6 +4361,11 @@ settings files (`ClaudeCode.Pins`); and no MCP server may be named `container`
 a built-in Claude Code has the API clear from a long session's requests as that
 built-in's own, so no logged call is one it clears.
 
+**Amended by ADR-2950.** Compaction's own variables are neither unset nor pinned:
+they are the person's to set, and the box is asked where it compacts under them.
+One that moves that point without the harness saying so leaves no point, and the
+session is told every call.
+
 **Mid-upgrade.** The reading writes nothing to the wire, the run's record, the
 turn's row, the state log or the coordination store: no record is stamped, and
 no `coord.ProtocolVersion` change. It reads an archive whatever build kept it,
@@ -4693,13 +4681,12 @@ is told again, and every doubt is still a told call.
 any brief is led (`runner.keptTellings`, `runner.heldReading`): never once per
 telling, though the kept path builds up to three. Only of a kept capture whose
 harness was cut off (`SessionBasis.MayLackBrief`), the one capture a reading
-reads; only where the verdict before any brief is the brief's to decide
-(`byBrief`, or `byBox` where the launch judges it in its box, each of which
-needs `firstRequest.judges`: a reading may be used only where its caller
-judged the continuation's first request, the reading's own amendment above),
-so never of a session that compacts whatever its brief, nor of one whose
-harness has no reader yet (an OpenCode one); only where the launcher reads
-holdings (`runner.HoldingsAsker`, optional, the engine's
+reads; only where the launch judges the continuation's first request in its
+box (`firstRequest.judged`: a reading may be used only where it is judged, the
+reading's own amendment above), so never of a session whose count has no bound,
+which may compact whatever its brief, nor of one whose harness has no reader
+yet (an OpenCode one); only where the launcher reads holdings
+(`runner.HoldingsAsker`, optional, the engine's
 `agentLauncher.SessionHoldings`, which answers a value and never an error); and
 only where at least one call is asked, since the reader refuses an ask of
 none. A restart in the capture's job is no bar: the reading counts a call only
@@ -4777,15 +4764,14 @@ after the point, then the owed reads, then the calls listed again, the
 subagents' reads left out recorded as reads the next brief owes.
 
 **One value per telling the launch may hand** (`runner.keptTellings.led`,
-`exactHolds`). The kept path's default value is decided once by its verdict,
-as before. The telling by the reading is told by the held telling's value and
-judged on its OWN brief through the one predicate, never by the held brief's
-verdict: it drops held calls and may add sections of its own, so it is
-ordered against neither default, and it may ride beside the telling told as a
-summary where the held brief compacts and it does not. Where it may compact
-it is not attached, and `executor_session_holdings_unused` says so; the
-default's `executor_session_may_compact` line says when it rides beside. The
-guard reads the value of the telling the launch handed
+`exactHolds`). The kept path's default value is decided once, as before. The
+telling by the reading is told by the held telling's value and
+judged by the launch on its OWN brief, through the one predicate, never by the
+held brief's verdict: it drops held calls and may add sections of its own, so it
+is ordered against neither default, and it may be handed where the held brief
+may compact and it does not. Where it may compact it is not handed, and
+`executor_session_holdings_unused` says so. The guard reads the value of the
+telling the launch handed
 (`runner.sessionDecided`, `SessionDecision.Exact`): where that is the brief
 told by the reading, the job's own loads among the calls the reading holds are
 armed beside those the save point holds, since a load the reading holds is in
@@ -4804,15 +4790,15 @@ reused box's path included (`continueSession`'s one assignment of `told`).
 **Never a refusal.** Every way the brief told by the reading is not handed
 falls back to the default briefs, which tell more and never less: no reading
 (`executor_session_holdings_unread`), a reading that holds and moves no call
-(no third telling is built), its own first request (the runner), the floor
-(the engine), the box's release or an empty brief for that box (the launch),
-each `executor_session_holdings_unused` with its own site's keys. No path
+(no third telling is built), the floor (the engine), its own first request, the
+box's release or an empty brief for that box (the launch), the last four each
+`executor_session_holdings_unused` with its own site's keys. No path
 refuses a launch the reading would not have refused.
 
 **The log lines.** `executor_session_holdings_read` (`seat`, `turn_id`,
 `asked`, `held`, `told`, `unreported`, `writer`, `outcome`), `executor_session_holdings_unread`
 (`seat`, `turn_id`, `detail`, `outcome`), `executor_session_holdings_unused`
-(`turn_id`, `detail`, `outcome`, and the site's `agent_id`, `seat` or `agent`)
+(`turn_id`, `detail`, `outcome`, and the site's `seat` or `agent`)
 and one `executor_session_subagent_unreported` per subagent a told call is
 under (`seat`, `turn_id`, `agent`, `detail`). Every value an int or a string;
 a description never enters a line. The read line's outcome says what follows
@@ -5091,7 +5077,7 @@ hold a stale save, and nothing reads the field but through one rule
 (`PendingRun.savingTake`, `PendingRun.saving`), which a walk of the module's
 sources holds every reader to. A save is never final, holds no note and is
 never stood by for, so the row's worst case carries a third capture short of
-those fields, and `measuredOtherFields` and `measuredSpare` restate the row.
+those fields, and `TestTheWholeRowFitsItsBudget` weighs that row.
 
 A save takes its place only while its job RUNS UNDECIDED
 (`PendingStore.ReserveSave`, `licensesSave`), decided in one read-decide-write
@@ -5543,13 +5529,13 @@ held back and how a model's limits combine), and a release
 joins it only once it has been read and probed the same way, the procedure
 the set's own doc states.
 
-**The identity, and the provider beside the count.** Where an OpenCode session
+**The identity, and the anchor beside the count.** Where an OpenCode session
 restarts is the id of its newest compaction message, whatever its status, the
 transcript's own restart rule (`openCodeRestart`), so a job whose compaction
 failed reads as restarted while its count goes on from its last reply, as
 OpenCode's does; it rides `ResumedCount.Restart`, which an OpenCode message id
-(thirty bytes) fits. The provider of the anchor's reply is recorded beside the
-count, never in it (`count_provider` on the capture's stamp and on the job's
+(thirty bytes) fits. The provider of the reply it rests on is recorded beside the
+count, never in it (`count_anchor` on the capture's stamp and on the job's
 record, written and cleared with the count, never carried): `ResumedCount` is
 closed, and an older build that knows it would drop a field added to it on its
 every write. The provider is held to sixty-four bytes of printable ASCII but
@@ -5559,13 +5545,11 @@ is not is no count.
 **What it is read for now.** The size of the session's next request: an
 OpenCode continuation's launch floor is the count's bound where it holds one,
 and its last request's input otherwise. Its first request is not judged by
-this amendment but by the next, in its box: the runner's restart values and
-verdicts read a count only for a harness it judges (`firstRequest.judges`),
-which that amendment teaches OpenCode. The
-OpenCode collection's read is held inside the box read's budget as a Claude
-Code one's is (`BoxReadBudget`, `asksMainThread`).
+this amendment but by the next, in its box. The OpenCode collection's read is
+held inside the box read's budget as a Claude Code one's is (`BoxReadBudget`,
+`asksMainThread`).
 
-**Mid-upgrade.** `count_provider` is additive on the job's record and the
+**Mid-upgrade.** `count_anchor` is additive on the job's record and the
 capture's stamp, carried in `Extra` by an older build. `unanchored` reads on an
 older build as a mark it does not know, a session that may compact. An older
 host's reply names no provider and an OpenCode collection's read on an older
@@ -5591,16 +5575,17 @@ and the configuration documents of the box the run is handed, and the
 relaunch's briefs are written before that box exists. So the verdict moves to
 the launch.
 
+**Amended by ADR-2950.** No harness's window is the engine's to pin, and Claude
+Code's and Codex's verdicts moved to the launch the same way.
+
 **The runner hands both tellings.** For an OpenCode session whose count has a
-bound, `firstRequest.byBox` settles the verdict `byBox`: both tellings are
-built, the held one is picked, and the one told as a session that may be a
-summary rides beside it (`SessionContinuation.Summarized`,
-`Continuation.Summarized`), with the count and its reply's provider the launch
-judges by. A count with no bound is `compactsWhatever`: the summarized telling
-alone, and no box is read. `firstRequest.judges` now holds for OpenCode too,
-so the restart values (`restartedInJob`, `restarted`) read an OpenCode count's
-restarts as they read Claude Code's. Claude Code's verdicts, tellings and
-values do not move.
+bound (`firstRequest.judged`) both tellings are built, the held one is picked,
+and the one told as a session that may be a summary rides beside it
+(`SessionContinuation.Summarized`, `Continuation.Summarized`), with the count and
+its reply's provider the launch judges by. A count with no bound gets the
+summarized telling alone, and no box is read. The restart values
+(`restartedInJob`, `restarted`) read an OpenCode count's restarts as they read
+Claude Code's.
 
 **The launch reads the box's point** (`PointReader`, the executor's
 `Runner.ReadBoxPoint`), once, after `CheckCarry` where the kept path asks
@@ -5635,7 +5620,7 @@ off, or where the count's bound, on the launch's provider, with the brief at a
 quarter of its bytes rounded up, is strictly below the point. Otherwise, and wherever there is no point, the launch hands the
 summarized brief (`LaunchDecision.Summarized`), whose guard arms no skill, and
 logs `executor_session_may_compact` in its own form. A brief told by a reading
-is judged on its own brief, as on the runner's side. The launch's floor counts
+is judged on its own brief. The launch's floor counts
 the summarized brief as it counts the others, and never drops it alone.
 
 **Mid-upgrade.** `count_release` is additive on the job's record, written and
@@ -6165,15 +6150,14 @@ later record of its seat, until it is upgraded.
 ## Amendment: a Qwen Code continuation's first request is judged in its box, and its run's start is a counted prefix
 
 The harness stated no session traits, so a continued session was held
-whatever its brief (`heldWhatever`), yet it compresses at a continuation's
-first request, before the brief: every call before the session's save point
-was counted as held and never told again.
+whatever its brief, yet it compresses at a continuation's first request, before
+the brief: every call before the session's save point was counted as held and
+never told again.
 
-**It is judged in its box** (`FirstRequestBox`, no call keying, a brief at a
-byte a token), as OpenCode is: a box's own settings, `.env` files, environment
-or sign-in can move its point, and runs have full access. A sweep holds every
-harness that resumes a session to stating its first request;
-`FirstRequestNone` is now a harness that continues none.
+**It is judged in its box** (no call keying, a brief at a byte a token), as
+OpenCode is: a box's own settings, `.env` files, environment or sign-in can move
+its point, and runs have full access. A sweep holds every harness that resumes a
+session to stating what its brief counts for.
 
 **The take counts it from above** off the kept chat file. Qwen Code 0.28.4
 compresses on a recorded figure (the newest reply's prompt and output, or a
@@ -6190,23 +6174,23 @@ the two.
 **The launch reads the box's point** in one exec: the threshold of the window
 its release states for the model, and Qwen Code's reminder beside the brief; a
 knob's name found in any source it loads, or Qwen Code's subscription login,
-is `settings`. `BoxPoint.Anchored` keeps OpenCode's provider check to
-OpenCode's points: Qwen Code counts no provider.
+is `settings`. Its point names no anchor (`BoxPoint.Anchor`), so no count is
+held to one: Qwen Code counts no provider.
 
 **What the scrub took out is counted back.** The meter reads the scrub's
 output, but a box that resumes its own copy resumes it unscrubbed, and every
 value or redaction the scrub took out may have cost its harness more than the
 marker left in its place, so a length less its marker's is no bound. So the
 take tallies, for the members whose bytes its meter's count charges
-(`carrier.charges`; not Codex's, a figure its rollout states), what each text
-loses: its charge less that of the own words its kept text holds, each byte
-charged as JSON.stringify writes it, a credential's whole value and a loaded
-tool definition the cut takes out among it. The tally travels with the bytes
-through the scrub's spool and its ways, cut back with them, and is added once
-the scrub ends: to the bound and to the next request's estimate at a token a
-byte, above every charge these harnesses put on a byte of a file their JSON
-writer wrote, and for Qwen Code also to the size its clearing reads. A marker
-the text already held counts as taken, which only tells more.
+(`carrier.charges`), what each text loses: its charge less that of the own
+words its kept text holds, each byte charged as JSON.stringify writes it, a
+credential's whole value and a loaded tool definition the cut takes out among
+it. The tally travels with the bytes through the scrub's spool and its ways,
+cut back with them, and is added once the scrub ends: to the bound and to the
+next request's estimate at a token a byte, above every charge these harnesses
+put on a byte of a file their JSON writer wrote, and for Qwen Code also to the
+size its clearing reads. A marker the text already held counts as taken, which
+only tells more.
 
 **A run's start is a counted prefix** (`RunStart.Lines`): the script records
 the chat file's line count and the POSIX `cksum` of those lines once the gate
@@ -6592,7 +6576,7 @@ rather than shrinks.
 every harness with no measured rule.
 Codex 0.171.0 keeps the rollout's `session_meta` line and everything from its
 newest `compacted` line, whose replacement history its resume replays in place
-of every line before it (Measured, above). Copilot 1.0.114 keeps everything
+of every line before it (Measured, above). Copilot 1.0.129 keeps everything
 from the start of its newest compaction that applied and, before it, every
 event but the turns, tools, usage and bookkeeping that compaction replaced: its
 resume rebuilds the summary's request from every person's message and reads
@@ -6724,6 +6708,10 @@ compaction point beside the executor floor, marked as cut. A run that continues
 an older session is handed it only where its place is later than what it
 continues. What each brief handed is on the job's record and counted beside the
 verdict (`crewlet.executor.session.not_continued`'s `summary`).
+
+**Amended by ADR-2950.** The bound is one on every harness, half of what 200,000
+tokens leave beside the executor floor, since the engine knows no window to read
+it off.
 
 **Read where the session is not.** A row keeping no session reads as its
 summary (`executorread.TranscriptSummary`), on the Sessions screen and through
@@ -7187,3 +7175,42 @@ fenced when its run first read them; the executor prompt's rule that the seat
 judges what of one person's material it passes to another; and a person's
 delete of the turn, after which no launch hands it and the next search
 deletes it from the store.
+
+## Amendment: a harness's SQLite store is rebuilt through the driver
+
+The scrub kept a harness's SQLite store (Antigravity CLI's conversation,
+Grok Build's `session.sqlite`) by rewriting its bytes at their own length.
+That left what no byte edit reaches: a value split across overflow pages
+whole to SQL, fragments in freed pages and slack, an index over a value it
+changed malformed, and a scrubbed write-ahead log's frames dropped by
+SQLite, with every row they held. A take now sets each store and its log
+aside on the node's disk, reads it through the engine's own driver
+(`store.OpenForeign`, read-only) and writes its rows again into a fresh
+file, every value scrubbed at its own length, in a child process held to
+limits of its own, since the store's schema is the box's text, which the
+driver evaluates (the engine's binary run again); the engine then reads the
+file's bytes for anything the scrub takes out before it keeps it; a store it
+cannot rebuild so refuses the take, naming why (`docs/concepts/code-sandbox.md`,
+"Each launch's session, kept"). Both harnesses resume the rebuild as their
+own store (`internal/sandbox/executor/testdata/agy/1.5.30/store-rebuild/`
+and `…/grok/2.0.15/store-rebuild/`, each a `measured.txt`).
+
+**A node's rebuild room holds the rebuild.** A store is set aside gzipped
+in its take's spool room, where the spool would have held it, and rebuilt
+in a room every rebuild of the process shares, `rebuildRoomBytes`: a store
+at 256 MiB, what a take's scrub reads, unpacked, and its copy and the
+copy's log, each held to the store, 3/64 of it for the log's frame headers
+and 4 MiB, 800 MiB (`executorkeep.StoreRoomBytes`). Each rebuild reserves
+its own store and log and twice their copy's share, so small stores rebuild
+side by side and a large one waits, for the spool room's minute, taken after
+its spool room and never waited for by its holders. The room holds memory
+too: each rebuild reserves the data its child is held to and its main stack,
+and the process's rebuilds share one store's at the bound, 3 048 MiB, the line
+a node hosting boxes keeps of its memory (`internal/executorkeep`'s package
+doc, "A session store's rebuild: its data"). `takeRoomBytes` (96.23 MiB) and
+`spoolRoomBytes` (481.17 MiB) stay; each engine process's temporary
+directory needs the two rooms, 1281.17 MiB (`docs/guides/deployment.md`).
+
+## Amendment: an end names no answer to a colleague
+
+A turn's end records no engine answer to a colleague's ask: colleagues speak in a meet ([ADR-0216](0216-agents-meet-live.md)), and the engine answers nobody on a turn's behalf.

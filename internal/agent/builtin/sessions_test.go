@@ -575,8 +575,8 @@ func TestASeatIsToldOfASessionInProgressOrOneItsTurnWentPastAsAPersonIs(t *testi
 // not read every record, is answered whole; and the pages' own measure of a
 // row leaves no room for one more.
 //
-// Mutation: raise listedSessionsMax to ten, or show a listed row's note
-// uncut, and the page is refused for its size; lower it to eight, and the page
+// Mutation: raise listedSessionsMax to eight, or show a listed row's note
+// uncut, and the page is refused for its size; lower it to six, and the page
 // has room for another row.
 func TestAPageOfSessionsAtItsWorstFitsOneAnswer(t *testing.T) {
 	t.Parallel()
@@ -612,12 +612,14 @@ func TestAPageOfSessionsAtItsWorstFitsOneAnswer(t *testing.T) {
 			Summary:    &executorkeep.Summary{Bytes: math.MaxInt64, Kept: executorkeep.SummaryMaxBytes},
 			Ending: &executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
 				Decision: letters(executorkeep.WordMaxBytes), DeliveredTo: letters(executorkeep.WordMaxBytes),
-				Answer: letters(executorkeep.WordMaxBytes), DeliveryUnknown: true,
-				CompletedWork: letters(executorkeep.CompletedWorkMaxBytes),
-				BlockedOn:     letters(executorkeep.BlockedOnMaxBytes),
-				StoppedBy:     letters(executorkeep.ActorMaxBytes),
-				StopReason:    letters(executorkeep.StopReasonMaxBytes),
-				Failure:       letters(executorkeep.FailureMaxBytes),
+				DeliveredAlso: slices.Repeat([]string{letters(executorkeep.WordMaxBytes)},
+					executorkeep.DeliveredMaxSurfaces-1),
+				DeliveryUnknown: true,
+				CompletedWork:   letters(executorkeep.CompletedWorkMaxBytes),
+				BlockedOn:       letters(executorkeep.BlockedOnMaxBytes),
+				StoppedBy:       letters(executorkeep.ActorMaxBytes),
+				StopReason:      letters(executorkeep.StopReasonMaxBytes),
+				Failure:         letters(executorkeep.FailureMaxBytes),
 				Unkept: &executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: math.MaxInt64, CaptureSeq: math.MaxInt64,
 					Reason: letters(executorkeep.UnkeptReasonMaxBytes)},
 				WentOn:        true,

@@ -27,7 +27,7 @@ func init() {
 
 // TaskAssigned hands a seat a schedule's task, or a follow-up it scheduled of
 // itself: the agent's wake for a fire, published by the scheduler. A hand-off
-// between seats is a tracker assignment or a colleague's ask, and an idle
+// between seats is a tracker assignment or a meet's call, and an idle
 // seat's next ready item a [WorkPickup], each with a wake of its own.
 type TaskAssigned struct {
 	// TaskID is the fire's run id — scope, schedule, instant and runner —
@@ -39,11 +39,9 @@ type TaskAssigned struct {
 	RoleName string `json:"role"`
 	// Description is the work itself — the schedule's `task:` text.
 	//
-	// TYPED, for the reason [A2ARequest] is: the scheduler used to write
-	// this into the envelope's free-form Payload under "task_description"
-	// and nothing read it back, so every scheduled fire woke its seat with
-	// the literal string "(task_assigned)" and the founder-authored task
-	// text never reached a model.
+	// TYPED, because a free-form Payload key nothing reads back is lost: a
+	// scheduled fire woke its seat with the literal string "(task_assigned)"
+	// and the founder-authored task text never reached a model.
 	Description string `json:"description,omitempty"`
 	// Schedule names the schedule that fired this. It is what tells a seat
 	// a recurring duty came round, which changes how it reads "do this
@@ -589,9 +587,9 @@ func (p WorkPickup) brief() string {
 // brief lists them, and the refusal of an answer in words names them again.
 const PickupAnswers = "- work it: change the item's own fields, its status (start it, finish it, " +
 	"move it to review naming its `reviewer`) or its content, with " + toolname.UpdateWorkItem + ";\n" +
-	"- if a person or a colleague must answer or decide first, ask them with " +
-	toolname.CommentOnWorkItem + " and `ask` (a person with a `decision`), which puts it in " +
-	"their Inbox;\n" +
+	"- if a person or a colleague must answer or decide first, settle it with an AI colleague in a " +
+	"meet where one can start, then work it; otherwise ask them with " + toolname.CommentOnWorkItem +
+	" and `ask` (a person with a `decision`), which puts it in their Inbox;\n" +
 	"- if another item or a pull request blocks it, record it with " + toolname.UpdateWorkItem +
 	" (`waiting_on`), and withdraw in the same step any question of yours that it now covers (" +
 	toolname.WithdrawAsk + " with `replaced_by`);\n" +
@@ -642,3 +640,16 @@ func (a PickupAnswer) Moot() bool {
 // Accepted reports an answer the delivery checks take: anything but an item
 // still the seat's with nothing typed on it.
 func (a PickupAnswer) Accepted() bool { return a.Valid() && a != PickupUnanswered }
+
+// fencedBrief is a brief's lead, neutralised under b, above its words inside a
+// fence of b under label — each only where it has one.
+func fencedBrief(b provenance.Boundary, lead, words string, label provenance.Label) string {
+	var parts []string
+	if lead = strings.TrimSpace(provenance.Neutralise(b, lead)); lead != "" {
+		parts = append(parts, lead)
+	}
+	if strings.TrimSpace(words) != "" {
+		parts = append(parts, label.Fence(b, words))
+	}
+	return strings.Join(parts, "\n\n")
+}

@@ -405,7 +405,7 @@ func TestASecondTurnNeverStartsInAWaitingRunsConversation(t *testing.T) {
 	}
 }
 
-// A SECOND TURN NEVER STARTS IN A FINISHING RUN'S CONVERSATION (ADR-0214). Its
+// A SECOND TURN NEVER STARTS IN A FINISHING RUN'S CONVERSATION (ADR-2865). Its
 // turn over while its harness runs its own passes in the box the
 // conversation's next turn would take, run-1 holds no slot and keeps its keys:
 // its requester's follow-up waits aside, its writer told the run is wrapping

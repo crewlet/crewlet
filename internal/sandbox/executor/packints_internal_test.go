@@ -38,16 +38,19 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"OpenCode's own capture":           openCodeCapture(p, openCodeTimes{}),
 		"a harness memory listing's files": memoryListEach(), "a memory clear's listing": memoryNameEach(),
 		"an Antigravity run's transcript start": agyTranscriptStart(p), "a Stop hook's and a turn's beat's end": holdStops(p),
-		"a listing of sub-agents' records": spawnedListCommand("/home/user/s/", []string{"'agent-a1.jsonl'"})}
+		"a listing of sub-agents' records": spawnedListCommand("/home/user/s/", []string{"'agent-a1.jsonl'"}),
+		"a first take's files":             firstTakeCommand("/home/user/r", "/home/user/d"), "a first take's times": firstTakeEach,
+		"a run's changes since its launch": changedAfterCommand("/home/user/r", "/home/user/d"),
+		"a held copy set aside":            setAsideScript(p.KimiHomeMCPConfig(), p.KimiMCPConfig())}
 	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", AlwaysLoaded: true}, "github": {Name: "github"}}
 	// The release a saver that judges its record's saves on; the others read none.
 	savedRelease := map[string]string{OpenCodeName: openCodeCountReleases[0], AntigravityCLIName: agySupported()}
 	for _, h := range Registered() {
 		req := sandbox.RunRequest{Brief: "x", Model: "m", MCPServers: servers, Limits: sandbox.Limits{MaxTurns: 3}}
-		scripts[h.Name()+"'s fresh run"] = boxscripttest.InShell(h.Command(req, h.Session(req), p, ""))
+		scripts[h.Name()+"'s fresh run"] = h.Script(req, h.Session(req), p, "")
 		req.Resume = id
-		scripts[h.Name()+"'s continued run"] = boxscripttest.InShell(h.Command(req, Session{ID: id, Continues: true, Fresh: fresh,
-			Replaces: true}, p, ""))
+		scripts[h.Name()+"'s continued run"] = h.Script(req, Session{ID: id, Continues: true, Fresh: fresh,
+			Replaces: true}, p, "")
 		c, ok := h.(interface {
 			carrier
 			saver
@@ -71,11 +74,11 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	// The files whose scripts the case reads: a new one whose scripts read a
 	// number joins them, its scripts above.
 	read := map[string]bool{"boxread.go": true, "carry.go": true, "chatcarry.go": true, "chatpoint.go": true,
-		"chattrim.go": true, "claudecode.go": true, "claudeguard.go": true, "codex.go": true, "codexcarry.go": true, "codexsubagents.go": true,
+		"chattrim.go": true, "claudecode.go": true, "claudememoryselected.go": true, "claudeguard.go": true, "codex.go": true, "codexcarry.go": true, "codexsubagents.go": true,
 		"codexguard.go": true, "copilot.go": true, "copilotrepo.go": true, "end.go": true,
-		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true, "hookhold.go": true,
+		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true, "homehold.go": true, "hookhold.go": true,
 		"hermesrepo.go": true, "kimi.go": true,
-		"kimicarry.go": true, "muse.go": true, "museheldopen.go": true, "musetrim.go": true, "opencode.go": true, "opencodeended.go": true,
+		"kimicarry.go": true, "memoryalso.go": true, "muse.go": true, "museheldopen.go": true, "musetrim.go": true, "opencode.go": true, "opencodeended.go": true,
 		"pi.go": true, "planshed.go": true, "qwenrecall.go": true, "qwenusage.go": true, "spawned.go": true, "threadscount.go": true, "trim.go": true,
 		"trimwhole.go": true}
 	files, err := os.ReadDir(".")

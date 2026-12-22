@@ -88,12 +88,25 @@ type Company struct {
 	// epoch with no builtins.
 	FinishTool tools.Callable
 
+	// HandBackTool is `hand_back_message`, through which an executor's run hands a
+	// message it was given back to its writer ([runner.Config.HandBack]), held
+	// apart for AskTool's reason. Nil on an epoch with no builtins.
+	HandBackTool tools.Callable
+
 	// CheckoutTool is `code_checkout`, an executor's run's checkout of a
 	// Gitlet repository (ADR-0093), on that run's surface alone
 	// ([runner.Config.Checkout]) for AskTool's reason: it grants to the
 	// running job's row. Built with the builtins where the epoch's code tools
 	// serve ([Engine.equip]); nil on an epoch whose company hosts no code.
 	CheckoutTool tools.Callable
+
+	// TrustTool is `trust_repository_config`, an executor's run's trust in a
+	// repository's own harness config, on that run's surface alone
+	// ([runner.Config.RepoTrust]) for AskTool's reason, and only a seat's whose
+	// executor chain has a harness that config gates ([Company.RunnerFor]).
+	// Built with the builtins ([Engine.equip]), whatever hosts the code: a
+	// remote's config is trusted too. Nil on an epoch built without an engine.
+	TrustTool tools.Callable
 
 	// BrowserWaitTool is `wait_for_browser`, an executor's run's wait for a
 	// person to hand its browser back (ADR-0191), on that run's surface alone
@@ -103,11 +116,17 @@ type Company struct {
 	BrowserWaitTool tools.Callable
 
 	// RunsAround is what an executor's run sees the runs in flight around it
-	// with (ADR-0176): the read its launch's brief lists, and `list_runs`,
-	// `message_run` and `wait_for_run` on its surface ([runner.Config.Runs]).
+	// with (ADR-0176): the read its launch's brief lists, and `list_runs` and
+	// `wait_for_run` on its surface ([runner.Config.Runs]).
 	// Built with the builtins ([Engine.equip]); nil on an epoch built without
 	// an engine.
 	RunsAround runner.RunsAround
+
+	// Meets is the engine's meet desk (docs/concepts/meets.md): the seven
+	// meet tools on an executor's run's surface, `call_meet` offered where
+	// the run may call ([runner.Config.Meets]). Built with the builtins
+	// ([Engine.equip]); nil on an epoch built without an engine.
+	Meets runner.Meets
 	// HoldTool records an executor's run's call to a tool at Needs approval
 	// as the question it parks on (ADR-0077), on that run's surface alone
 	// ([runner.Config.Hold]). Nil without an engine or the fleet keyring's
@@ -302,10 +321,10 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 	// resume paths must both carry it.
 	if !in.Reply.Valid() {
 		return nil, fmt.Errorf(
-			"engine: RunnerInput.Reply is %q for %q, which is not one of %q, %q "+
-				"or %q — derive it from the trigger (ReplyFor) or carry it off the "+
+			"engine: RunnerInput.Reply is %q for %q, which is not one of %q, "+
+				"%q or %q — derive it from the trigger (ReplyFor) or carry it off the "+
 				"pending run's row, because the submission check reads it",
-			in.Reply.Kind, handle, turn.ReplyNone, turn.ReplyTool, turn.ReplyEngine)
+			in.Reply.Kind, handle, turn.ReplyNone, turn.ReplyTool, turn.ReplyMeet)
 	}
 	// A pickup's turn carries the read of its answer, for the same reason:
 	// without it the submission checks hold the turn to nothing on its item
@@ -323,6 +342,12 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 	var browserWait tools.Callable
 	if role.Sandbox != nil && role.Sandbox.Browser {
 		browserWait = c.BrowserWaitTool
+	}
+	// A RUN WHOSE HARNESS GATES A REPOSITORY'S CONFIG ALONE TRUSTS ONE: the
+	// trust does nothing for any other harness's run.
+	var repoTrust tools.Callable
+	if c.TrustTool != nil && gatesRepoConfig(c, role) {
+		repoTrust = c.TrustTool
 	}
 	return runner.New(runner.Config{
 		// The turn's own reading of who may be reached, so the prompt's
@@ -363,15 +388,46 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		Launcher: in.Launcher,
 		// Built with the epoch's builtins, so the run's evidence is checked
 		// against the tracker and knowledge base a work item's decision is.
-		Ask:      c.AskTool,
-		Checkout: c.CheckoutTool,
-		Browser:  browserWait,
-		Finish:   c.FinishTool,
-		Hold:     c.HoldTool,
-		Runs:     c.RunsAround,
+		Ask:       c.AskTool,
+		Checkout:  c.CheckoutTool,
+		RepoTrust: repoTrust,
+		Browser:   browserWait,
+		Finish:    c.FinishTool,
+		HandBack:  c.HandBackTool,
+		Hold:      c.HoldTool,
+		Runs:      c.RunsAround,
+		Meets:     c.Meets,
 		// Opened by the caller, which files it where a person's note finds it.
 		Steer: in.Steer,
 	})
+}
+
+// RunToolNames is the names of the tools this epoch hands an executor's run
+// beside its registry's ([Company.RunnerFor]): ask_and_wait, its checkout, a
+// browser seat's wait for its browser, finish_run, which a run's bridge lists
+// only where its box asks, hand_back_message, the tools for the runs around it
+// and the meet tools. No registry holds them, so a tool's description, read as
+// a run reads it, is rendered among them and the registry's
+// ([tools.DescriptionAmong]).
+func (c *Company) RunToolNames() []string {
+	var out []string
+	for _, tool := range []tools.Callable{c.AskTool, c.CheckoutTool, c.BrowserWaitTool, c.FinishTool,
+		c.HandBackTool} {
+		if tool != nil {
+			out = append(out, tool.Name())
+		}
+	}
+	if c.RunsAround != nil {
+		for _, tool := range c.RunsAround.Tools() {
+			out = append(out, tool.Name())
+		}
+	}
+	if c.Meets != nil {
+		for _, entry := range c.Meets.Entries() {
+			out = append(out, entry.Tool.Name())
+		}
+	}
+	return out
 }
 
 // RunnerInput is the per-turn half of a runner's configuration.

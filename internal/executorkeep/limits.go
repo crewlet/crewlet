@@ -57,6 +57,12 @@ const (
 	// longer than this is refused rather than cut.
 	WordMaxBytes = 32
 
+	// DeliveredMaxSurfaces bounds the surfaces an ending names a reply owed on
+	// ([Ending.DeliveredTo] and [Ending.DeliveredAlso] together): the answers a
+	// turn can owe, internal/sandbox's MaxOwedAnswers, which a test there
+	// holds it to, so an ending names every one.
+	DeliveredMaxSurfaces = 43
+
 	// NodeIDMaxBytes bounds the node an ending names as keeping its turn's
 	// box ([Ending.KeptOn]): the longest id a node runs under (config's
 	// node id pattern, held to this by its TestANodeIDFitsTheExecutorLog).
@@ -194,6 +200,82 @@ const SpoolMembersMostBytes = (256<<20/(64<<10) + 1) * GzipMemberBytes
 // read's pace unit (objstore.MiB); 94 files a take at [SessionKeptMaxBytes]
 // cost nothing a disk notices, and a smaller file only opens more.
 const SpoolSegmentBytes = objstore.MiB
+
+// StoreMaxBytes bounds a take's session stores and their write-ahead logs
+// together as the archive holds them (internal/sandbox/executor's
+// storerebuild.go), and the copy of one it rebuilds, whose page count the
+// driver holds to it. [SessionPlainMaxBytes]: a store is plaintext the take
+// reads, whatever it packs to, so a session whose store is all the take reads
+// still rebuilds, and its copy is kept within [SessionKeptMaxBytes] packed.
+const StoreMaxBytes = SessionPlainMaxBytes
+
+// StoreLogMaxBytes is the most a rebuilt copy's write-ahead log holds before
+// it is checkpointed into the copy: FOUR MEBIBYTES, four of the spool's files,
+// so the log adds a sliver beside the copy and the checkpoints that empty it
+// stay few.
+const StoreLogMaxBytes = 4 << 20
+
+// StoreCopyBytes is the most a store and its log of n bytes rebuild into: the
+// copy and the copy's log together, between rows, and each file alone, at
+// any instant (the rebuild's file-size limit): as much as the store, 3/64 of
+// it again and the copy's log's slack ([StoreLogMaxBytes]). The log holds a
+// row's pages each as a frame, the page and a 24-byte header, and a page is
+// 512 bytes at least, so a row as large as the store takes 24/512 of it more
+// in the log (a 40 MiB row at 512-byte pages: a log of 42 MiB, measured).
+func StoreCopyBytes(n int64) int64 { return n + n*3/64 + StoreLogMaxBytes }
+
+// StoreRebuildBytes is the disk a store and its log of n bytes take to
+// rebuild: the two written out for the driver to read, and the copy and the
+// copy's log, each up to [StoreCopyBytes]. Both may near it at once: a
+// checkpoint writes the log's pages, a row's past the slack among them, into
+// the copy while the log still holds them, so one row as large as the store
+// takes three times it and its frame headers.
+func StoreRebuildBytes(n int64) int64 { return n + 2*StoreCopyBytes(n) }
+
+// StoreRoomBytes is what a store at [StoreMaxBytes] takes to rebuild, the
+// room every rebuild on a node shares (internal/sandbox's rebuildRoomBytes):
+// 800 MiB.
+var StoreRoomBytes = StoreRebuildBytes(StoreMaxBytes)
+
+// StoreRebuildBaseBytes is the data (what Linux counts as VmData and holds
+// to RLIMIT_DATA: private writable mappings) a store's rebuild may already
+// hold when it sets its limit (internal/sandbox/executor's
+// storerebuildchild.go): measured 122 to 137 MiB on a release build at
+// GOMAXPROCS 2, its five to nine threads' stacks of [StoreRebuildStackBytes]
+// each and 32 MiB the Go heap's index, with 23 MiB or more, nearly three
+// threads' stacks, for a runtime or driver that starts more threads. A child
+// holding more rebuilds nothing.
+const StoreRebuildBaseBytes = 160 << 20
+
+// StoreRebuildStackBytes is the RLIMIT_STACK a store's rebuild runs under, set
+// before it starts, and the main stack its reservation holds beside its data
+// ([StoreRebuildMemoryBytes]): the C library sizes each thread's stack by it,
+// and the main thread's, which RLIMIT_DATA does not count, grows to it in a
+// deep recursion of the driver's native code. 8 MiB, Linux's default and the
+// limit [StoreRebuildBaseBytes] was measured under: at 16 MiB a child held 170
+// to 186 MiB before its limit, past that base, and at none it held 94 to
+// 100 MiB, its threads' stacks 2 MiB, but its main stack was unbounded.
+const StoreRebuildStackBytes = 8 << 20
+
+// StoreRebuildDataBytes is the data the rebuild of a store and its log of n
+// bytes may hold in all, its RLIMIT_DATA: [StoreRebuildBaseBytes], 64 MiB (one
+// Go heap arena, the step the runtime maps its heap writable in) and eleven
+// times n, 10 to 17% over the least a release build rebuilt a row of 64 MiB or
+// more in. The package doc's "A session store's rebuild" has the bisection.
+func StoreRebuildDataBytes(n int64) int64 { return StoreRebuildBaseBytes + 64<<20 + 11*n }
+
+// StoreRebuildMemoryBytes is the memory the rebuild of a store and its log of
+// n bytes may take, what its room reserves for it (internal/sandbox's
+// rebuildRoom): its data ([StoreRebuildDataBytes]) and its main thread's
+// stack, which the kernel counts apart ([StoreRebuildStackBytes]).
+func StoreRebuildMemoryBytes(n int64) int64 { return StoreRebuildDataBytes(n) + StoreRebuildStackBytes }
+
+// StoreRoomMemoryBytes is the memory every rebuild on a node shares, what a
+// store at [StoreMaxBytes] takes, its data and its main stack
+// (internal/sandbox's rebuildRoom), so the rebuilds of a node never hold more
+// than one at the bound: 3,048 MiB, the line internal/nodebudget keeps for
+// them.
+var StoreRoomMemoryBytes = StoreRebuildMemoryBytes(StoreMaxBytes)
 
 // ErrSessionTooLarge reports a session past a bound it is kept within: an
 // archive past its take's ([SessionKeptMaxBytes] at most), a text past

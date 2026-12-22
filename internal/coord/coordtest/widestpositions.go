@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/repoconfig"
 )
 
 // PositionsWidest is one key family of the positions register at its widest:
@@ -439,6 +440,29 @@ func WidestPositionsRecords() []PositionsWidest {
 			past := accepted
 			past.Server += "<"
 			_, _, err := f.PutMCPAccepted(ctx, past, 0)
+			return err
+		}})
+
+	trust := coord.RepoConfigTrust{Seat: seat,
+		RepoKey: repoconfig.RemotePrefix + "h/" + escaped(coord.MaxRepoConfigRepoKeyBytes-len(repoconfig.RemotePrefix)-2),
+		Harness: repoconfig.AntigravityCLI, Digest: strings.Repeat("f", 64), Repo: escaped(coord.MaxRepoConfigRepoNameBytes),
+		Commit: strings.Repeat("f", 64), Branch: escaped(coord.MaxRepoConfigBranchBytes),
+		Reason: escaped(coord.MaxRepoConfigReasonBytes), By: escaped(coord.MaxActorBytes), At: widestAt}
+	roots := repoconfig.Roots(trust.Harness)
+	for _, root := range roots {
+		trust.Roots = append(trust.Roots, coord.RepoConfigRoot{Path: root, Files: repoconfig.MaxFiles / len(roots),
+			Bytes: repoconfig.MaxBytes / int64(len(roots))})
+	}
+	add(PositionsWidest{Class: coord.RepoConfigTrustClass, Key: coord.RepoConfigTrustKey(trust.Ref()),
+		Bound: coord.SmallValueBytes, Record: trust,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.PutRepoConfigTrust(ctx, trust, 0)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := trust
+			past.RepoKey += "<"
+			_, _, err := f.PutRepoConfigTrust(ctx, past, 0)
 			return err
 		}})
 

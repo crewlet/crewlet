@@ -135,7 +135,8 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 		return sandbox.TakenSession{}, errors.New("executor: a take keeping its media apart names no pace " +
 			"its keep uploads in, and its media are never cut apart unpaced")
 	}
-	if take.Spool.Dir == "" || take.Spool.Take == nil || take.Spool.Give == nil || take.Spool.Spooled == nil {
+	if take.Spool.Dir == "" || take.Spool.Take == nil || take.Spool.Give == nil ||
+		take.Spool.Rebuild == nil || take.Spool.Spooled == nil {
 		return sandbox.TakenSession{}, errors.New("executor: a take names no spool for its scrub, which " +
 			"spools on its process's own disk in the room the take holds")
 	}
@@ -255,7 +256,8 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 	boundsOf := func() scrubBounds {
 		b := plainBounds(scrubPlainMax).gatedBy(scrubbing, large).stoppedBy(scrubbing).remembering(remembered).
 			spooling(spoolPlace{dir: take.Spool.Dir, take: take.Spool.Take, give: take.Spool.Give,
-				spooled: take.Spool.Spooled}).tallying(tally).counting(plain).checking(prefix)
+				rebuild: take.Spool.Rebuild, spooled: take.Spool.Spooled}).
+			tallying(tally).counting(plain).checking(prefix)
 		if take.MediaApart {
 			b = b.splitting(write, take.MaxBytes, take.KeepPaceMiB).keepingText(r.textKept())
 		}
@@ -296,7 +298,7 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 			return again, nil
 		}
 		return plainTooLarge(scrubContained(ctx, func() error {
-			return scrubArchive(carries.layout(), first, reopen, kept, scrub, b)
+			return scrubArchive(scrubbing, carries.layout(), first, reopen, kept, scrub, b)
 		}))
 	}
 	var (
@@ -381,7 +383,7 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 		return plain.bytes()
 	}
 	taken := sandbox.TakenSession{Archive: archive, Body: out, Framed: take.MediaApart, Keep: keep,
-		Context: meter.context, Count: meter.count, CountProvider: meter.countProvider, Next: meter.next,
+		Context: meter.context, Count: meter.count, CountAnchor: meter.countAnchor, Next: meter.next,
 		RunLines: runLines, Plain: askedPlain(take.CountPlain, plainBytes), ResumeRead: r.resumeRead(archive.Version)}
 	if cut != nil {
 		taken.Fallback = func() (sandbox.CarryFallback, sandbox.SessionArchive) {

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
@@ -245,6 +246,50 @@ func TestARefreshedLoginIsSyncedBackToTheSharedDirectory(t *testing.T) {
 	if string(after) != `{"token":"new"}` {
 		t.Fatalf("the shared login is %q, want the refreshed one — the fleet is now "+
 			"logged out at the next expiry", after)
+	}
+}
+
+// A SEAT HOME'S LOGIN FILE PAST THE LOGIN BOUND CARRIES NOTHING BACK, though
+// what it carries would fit: a token grown to most of
+// [hostbox.MaxCredentialBytes] beside padding no key carries. The bound the
+// home's copy is read under holds it, as a box's is, so the shared login keeps
+// its seed and the release says which file.
+//
+// Mutation: read the home's copy past the bound, and the swollen token is
+// written into the shared login.
+func TestASeatHomeLoginFilePastTheBoundCarriesNothing(t *testing.T) {
+	t.Parallel()
+	ws := newWorkspace(t)
+	shared := filepath.Join(ws.CredentialsDir(), "creds.json")
+	if err := os.MkdirAll(ws.CredentialsDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const seed = `{"token":"old"}`
+	if err := os.WriteFile(shared, []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	swollen := `{"token":"` + strings.Repeat("t", hostbox.MaxCredentialBytes*9/10) +
+		`","padding":"` + strings.Repeat("x", hostbox.MaxCredentialBytes/5) + `"}`
+	profile := testProfile(t)
+	carried, err := profile.KeepLogin("creds.json", []byte(swollen), []byte(seed))
+	if len(swollen) <= hostbox.MaxCredentialBytes || err != nil || len(carried) > hostbox.MaxCredentialBytes ||
+		string(carried) == seed {
+		t.Fatalf("the premise: a home copy of %d bytes past the bound whose carry (%d bytes, %v) fits and moves the token",
+			len(swollen), len(carried), err)
+	}
+	checkout, err := ws.Acquire(t.Context(), "dev", "call", nil)
+	if err != nil {
+		t.Fatalf("Acquire: %v", err)
+	}
+	home := filepath.Join(checkout.Home, ".fake", "creds.json")
+	if err := os.WriteFile(home, []byte(swollen), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkout.Release(t.Context()); err == nil || !strings.Contains(err.Error(), home) {
+		t.Errorf("Release = %v, want a refusal naming %s", err, home)
+	}
+	if got, err := os.ReadFile(shared); err != nil || string(got) != seed {
+		t.Errorf("the shared login is %.200q, %v; want its seed", got, err)
 	}
 }
 

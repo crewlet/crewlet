@@ -28,8 +28,8 @@ import (
 // queue's own, and Publish to a seat's inbox reaches a complete mailbox or is
 // refused with [queue.ErrUnavailable] rather than handed to a broker that would
 // discard it. Producers retry, not drop: the inbound router and a park NAK; the
-// scheduler and agent-to-agent asks call [Node.ConfirmMailbox] BEFORE spending a
-// claim or opening a channel, so a refusal leaves nothing half done.
+// scheduler calls [Node.ConfirmMailbox] BEFORE spending a claim, so a refusal
+// leaves nothing half done.
 //
 // THE CONFIRMED SET IS THIS NODE'S MEMORY ([mailboxes]): a confirmed seat costs
 // a lookup, no broker call; it is pruned to the revision served on every pass.
@@ -60,8 +60,7 @@ func (w wakes) Publish(ctx context.Context, topic string, ev *events.Event) erro
 // company the node serves answers nil: not its mailbox to make.
 //
 // EXPORTED FOR THE PRODUCERS THAT SPEND SOMETHING BEFORE THEY PUBLISH: the
-// scheduler claims a fire and the agent-to-agent service opens a channel, and a
-// refusal after either would strand them.
+// scheduler claims a fire, and a refusal after it would strand the claim.
 //
 // THE WHOLE PASS, not a create for this seat alone: the one place that
 // registers before creating, reads the broker's listing rather than this node's

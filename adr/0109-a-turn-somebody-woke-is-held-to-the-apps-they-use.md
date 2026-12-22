@@ -42,21 +42,19 @@
   - `internal/agent/prefetch.TestAnotherWritersWaitingMessageIsOwedItsOwnTurn`
   - `internal/agent/builtin.TestWhoAHandOnWorksForIsTheHandingTurnsOwnCeiling`
   - `internal/agent/builtin.TestAHandedOnTurnIsHeldToWhoeverItCarried`
-  - `internal/agent/builtin.TestAColleaguesAskCarriesWhoeverTheAskingTurnWorksFor`
+  - `internal/agent/builtin.TestAHandOnCarriesWhoeverTheHandingTurnWorksFor`
   - `internal/agent/builtin.TestAnAgentsCommentAndResolveCarryWhomItsTurnWorksForPinned`
   - `internal/sandbox.TestARunIsCarriedAsWhateverHandedItOnPinIncluded`
   - `internal/gitlet.TestWhomACodeWriteIsMadeForIsWellFormed`
   - `internal/notify.TestWorkingForKeyKeysACarrierAsThePartitionSplitsIt`
   - `internal/events/types.TestAnEmptyPinArrivesAPinOfNone`
   - `internal/events/types.TestAPinIsASeatsExpandedGrantsOrAStrangers`
-  - `internal/a2a.TestAnAskAndItsAnswerCarryAPinOfTheirOwn`
   - `internal/engine.TestOnlyTheRunsRequesterJoinsItAndOnlyAboutItsWork`
   - `internal/engine.TestAWriteForTheRequesterUnderAnotherPinIsNeverALeads`
   - `internal/sandbox.TestAReplyAnswersOnlyARunWorkingForWhomItWasWrittenFor`
   - `internal/sandbox.TestTwoRunsShareARequesterOnlyUnderOnePin`
-  - `internal/engine.TestNoWordsPassBetweenRunsForOnePersonUnderTwoPins`
+  - `internal/engine.TestNoWaitPassesBetweenRunsForOnePersonUnderTwoPins`
   - `internal/engine.TestAHandOnWakesATurnWorkingForWhoeverItCarried`
-  - `internal/engine.TestAnAnswerIsWorkedForWhoeverItsAskWasWorkedFor`
   - `internal/events/types.TestAnAgentsWriteStatesWhomItWasMadeFor`
   - `internal/events/types.TestWhomAWriteWasMadeForCrossesTheWireAsStated`
   - `internal/agent/builtin.TestAWriteCarriesWhoeverTheWritingTurnWorksFor`
@@ -137,7 +135,7 @@
   - `internal/gitlet/host.TestABoxPushCarriesWhomItsRunWorksFor`
   - `internal/gitlet/host.TestABoxACredentialsTurnLaunchedPushesOnlyItsSeatsOwnWork`
   - `internal/engine.TestAnInputWakeFromALeadJoinsAsInformationAndBindsTheTurn`
-  - `internal/agent/prompts.TestAnotherWritersWakeIsToldAsInformation`
+  - `internal/agent/prompts.TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds`
 - **Measured:** `iamdomain.BenchmarkRequester`: one seat's requester, its holder and the holder's grants, is about 75 µs a question at people=100 and at people=10000 alike (beside as many removal tombstones), against about 64 µs for the seat's holder alone before. The document's decode adds about a fifth to the seeks, which still dominate. So the grants are read from the document the row already carries, and no column holds them apart.
 - **Cost-when-tried:** the ceiling before this gave every person every app (`internal/engine/requesters.go`: "holding every app and never admin … and never the grants"). A person the company kept off Worklet, Doclet, Chatlet or authoring artifacts could message any agent and have it use the app for them. ADR-0034's "writes for them only what they could write" was false for the authoring app. Worklet, Doclet and Chatlet tools were never decided for the requester at all.
 - **Tag-status:** unreleased
@@ -229,9 +227,9 @@ amendment.
 A turn still works for one requester: its apps, the `WorkingFor` its writes carry and the requester its
 asks hand on are that one's. But a running run may READ a message about its work from a lead of the seat
 (a person or a seat the chart places above it) that the busy seat's triage found to be input ([ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)):
-handed as a wake item told as somebody else's information and never a request, claimed once a step reads
-it, its delivery dropped `joined`, and the answer it was owed binding the turn, which answers it in that
-writer's conversation. Any other writer's message is a turn of its own (the amendment below).
+handed as a wake item told as somebody else's information that may also be a request, claimed once a
+step reads it, its delivery dropped `joined`, and the answer it was owed binding the turn, which answers
+it in that writer's conversation. Any other writer's message is a turn of its own (the amendment below).
 
 ## Amendment: another writer's request is a turn of its own
 
@@ -631,3 +629,7 @@ reads every carrier, and holds the woken turn to the directory now, the rule bef
 An older seat node keys a pinned carrier by its seat alone, so until the roll completes its marks of
 a chat edit worked through match no newer node's wake for the same edit, which then runs again (a
 duplicate, the safe direction).
+
+## Amendment: a meet's call carries the requester in place of an ask
+
+A colleague is reached only in a meet ([ADR-0216](0216-agents-meet-live.md)): the call carries whom the calling turn works for, its pin included (`types.WorkingFor` on the meet's messages), and the turn a call starts works for them. There is no answer to carry it back: the caller hears its colleagues in the meet, in its own turn.

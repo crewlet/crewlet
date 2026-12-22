@@ -1,0 +1,202 @@
+package coordtest
+
+import (
+	"fmt"
+	"slices"
+	"sync"
+)
+
+// ---- the chat thread-follows -------------------------------------------- //
+
+// follow records reason whatever is held: the store ranks nothing, so the
+// cases here are about what it does with a choice, not about which is right.
+func (h *fleetHarness) follow(backend, handle, channel, thread, reason string) {
+	h.t.Helper()
+	got, err := h.f.Follow(h.ctx, backend, handle, channel, thread, h.now(), overwrite(reason))
+	if err != nil {
+		h.t.Fatalf("Follow(%s/%s/%s): %v", backend, handle, thread, err)
+	}
+	if got != reason {
+		h.t.Fatalf("Follow(%s/%s/%s) answered %q, want the %q it wrote", backend, handle, thread, got, reason)
+	}
+}
+
+// overwrite is the choice that writes reason whatever the record holds.
+func overwrite(reason string) func(string, bool) string {
+	return func(string, bool) string { return reason }
+}
+
+func (h *fleetHarness) following(backend, handle, channel, thread string) (string, bool) {
+	h.t.Helper()
+	reason, ok, err := h.f.Following(h.ctx, backend, handle, channel, thread)
+	if err != nil {
+		h.t.Fatalf("Following(%s/%s/%s): %v", backend, handle, thread, err)
+	}
+	return reason, ok
+}
+
+var followCases = []fleetCase{{
+	// THE REASON THIS IS COMPANY-WIDE. An inbound chat message is claimed
+	// and parsed by ONE node of the fleet, and the next reply in the same
+	// thread by whichever node wins that time — so a follow only one node
+	// can see is a thread reply that reaches its seat by chance.
+	name: "a follow one caller records is visible to every other",
+	fn: func(h *fleetHarness) {
+		h.follow("slack", "agent-swe", "C0GENERAL", "root-1", "mention")
+		reason, ok := h.following("slack", "agent-swe", "C0GENERAL", "root-1")
+		if !ok {
+			h.t.Fatal("the follow is not readable, so a reply on another node is dropped")
+		}
+		if reason != "mention" {
+			h.t.Fatalf("reason = %q, want the one that was recorded", reason)
+		}
+	},
+}, {
+	// A re-assert writes what the CALLER chooses, and the caller chooses
+	// against what is held: a seat first pulled into a thread by a
+	// collective shout and later named personally follows for the mention,
+	// and one named and then shouted at keeps the mention — a ranking the
+	// store does not know and must not need to.
+	name: "a re-assert writes the reason the caller chose against the record",
+	fn: func(h *fleetHarness) {
+		var shown []string
+		record := func(reason string) func(string, bool) string {
+			return func(held string, following bool) string {
+				shown = append(shown, fmt.Sprintf("%s/%v", held, following))
+				return reason
+			}
+		}
+		at := h.now()
+		for _, reason := range []string{"collective", "mention"} {
+			got, err := h.f.Follow(h.ctx, "slack", "agent-pm", "C1", "1700.1", at, record(reason))
+			if err != nil {
+				h.t.Fatalf("Follow: %v", err)
+			}
+			if got != reason {
+				h.t.Fatalf("Follow answered %q, want the %q chosen", got, reason)
+			}
+		}
+		if want := []string{"/false", "collective/true"}; !slices.Equal(shown, want) {
+			h.t.Fatalf("the choice was shown %v, want %v: a fresh thread holds nothing and "+
+				"a re-assert is shown what the first wrote", shown, want)
+		}
+		if reason, _ := h.following("slack", "agent-pm", "C1", "1700.1"); reason != "mention" {
+			h.t.Fatalf("reason = %q, want the chosen one", reason)
+		}
+	},
+}, {
+	// THE CHOICE IS MADE AGAINST THE RECORD THE WRITE LANDS ON. A choice
+	// formed from an earlier read and written blind lands over whatever
+	// another node wrote in between, so the reason ends up being the last
+	// writer's rather than the one the caller would have kept — and the
+	// reason decides whether a reply obliges an answer. Here one node
+	// names the seat while seven others shout in the same thread, every
+	// one of them keeping a mention it is shown; the mention must survive.
+	name: "concurrent re-asserts never write over a reason their choice would keep",
+	fn: func(h *fleetHarness) {
+		keep := func(asserted string) func(string, bool) string {
+			return func(held string, following bool) string {
+				if following && held == "mention" {
+					return held
+				}
+				return asserted
+			}
+		}
+		at := h.now()
+		var (
+			wg    sync.WaitGroup
+			once  sync.Once
+			named = make(chan struct{})
+		)
+		name := func() { once.Do(func() { close(named) }) }
+		for i, node := range h.nodes(8) {
+			wg.Go(func() {
+				if i == 0 {
+					<-named
+					if _, err := node.Follow(h.ctx, "slack", "agent-swe", "C1", "busy", at, keep("mention")); err != nil {
+						h.t.Errorf("Follow(mention): %v", err)
+					}
+					return
+				}
+				// The mention goes in while the shouting is under way,
+				// and goes in whatever happens to this writer.
+				defer name()
+				for n := range 10 {
+					if i == 1 && n == 2 {
+						name()
+					}
+					if _, err := node.Follow(h.ctx, "slack", "agent-swe", "C1", "busy", at, keep("collective")); err != nil {
+						h.t.Errorf("Follow(collective): %v", err)
+						return
+					}
+				}
+			})
+		}
+		wg.Wait()
+		if reason, _ := h.following("slack", "agent-swe", "C1", "busy"); reason != "mention" {
+			h.t.Fatalf("reason = %q after a mention raced seven broadcasts, want the mention: "+
+				"a broadcast decided before the mention was written over it", reason)
+		}
+	},
+}, {
+	// Every segment is part of the identity. Two backends' thread ids come
+	// from different namespaces and are not comparable; two seats follow
+	// for themselves; and one thread id under two channels is two threads.
+	name: "the backend, the seat and the channel are all part of the identity",
+	fn: func(h *fleetHarness) {
+		h.follow("slack", "agent-swe", "C1", "t-1", "mention")
+
+		if _, ok := h.following("chatlet", "agent-swe", "C1", "t-1"); ok {
+			h.t.Error("another backend's thread id read as the same thread")
+		}
+		if _, ok := h.following("slack", "agent-pm", "C1", "t-1"); ok {
+			h.t.Error("one seat's follow answered for another seat")
+		}
+		if _, ok := h.following("slack", "agent-swe", "C2", "t-1"); ok {
+			h.t.Error("the same thread id under another channel read as the same thread")
+		}
+	},
+}, {
+	// A KEY IS A SUBJECT TOKEN PATH, and a chat backend's ids are not this
+	// engine's to promise about. A separator inside a segment must not be
+	// able to compose the key some other segmentation would.
+	name: "a separator inside a segment does not collide with another key",
+	fn: func(h *fleetHarness) {
+		h.follow("slack", "agent-swe", "C1.C2", "t-1", "mention")
+		if _, ok := h.following("slack", "agent-swe", "C1", "C2.t-1"); ok {
+			h.t.Fatal("two different (channel, thread) pairs composed one key, " +
+				"so one seat's follow answers for a thread it never joined")
+		}
+	},
+}, {
+	// AN INCOMPLETE IDENTITY IS REFUSED rather than written under a key
+	// missing a segment, which would be a record no read could ever find.
+	name: "an incomplete identity is refused",
+	fn: func(h *fleetHarness) {
+		at := h.now()
+		for _, missing := range []struct{ backend, handle, thread string }{
+			{"", "agent-swe", "t-1"},
+			{"slack", "", "t-1"},
+			{"slack", "agent-swe", ""},
+		} {
+			_, err := h.f.Follow(h.ctx, missing.backend, missing.handle, "C1", missing.thread, at, overwrite("mention"))
+			if err == nil {
+				h.t.Errorf("a follow with backend=%q handle=%q thread=%q was accepted",
+					missing.backend, missing.handle, missing.thread)
+			}
+		}
+	},
+}, {
+	// A read with an incomplete identity is NOT an error: it is the
+	// ordinary shape of a top-level message, where there is no thread.
+	name: "reading with no thread reports not following rather than failing",
+	fn: func(h *fleetHarness) {
+		reason, ok, err := h.f.Following(h.ctx, "slack", "agent-swe", "C1", "")
+		if err != nil {
+			h.t.Fatalf("Following with no thread: %v", err)
+		}
+		if ok || reason != "" {
+			h.t.Fatal("a message with no thread read as a followed thread")
+		}
+	},
+}}

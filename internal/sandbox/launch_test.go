@@ -4,12 +4,15 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/agent/turn"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -26,7 +29,7 @@ func launchReq(turnID string) LaunchRequest {
 			// (the bare channel, and a thread inside it): equal ones would
 			// let a launch that copied one field onto both look correct.
 			PartitionKey: "chat:D1:root-1", ConversationKey: "chat:D1",
-			Reply:   "tool",
+			Reply: "tool:slack", ReplyAlso: []string{"tool:jira"},
 			TraceID: "tr-1", SpanID: "sp-1",
 		},
 		Brief: "Clone example.com/acme/api and fix the failing test",
@@ -74,6 +77,34 @@ func TestALaunchIsStampedWithTheLeaseItsSeatIsHeldUnder(t *testing.T) {
 	}
 }
 
+// A LAUNCH REFUSES A TURN OWING MORE ANSWERS THAN THE ROW HOLDS, before any row
+// or box, and for good: the row would otherwise hold the obligation short, and
+// a redelivery owes the same answers.
+//
+// Mutation: skip the bound, and the launch writes the row.
+func TestALaunchRefusesATurnOwingPastTheRowsBound(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	req := launchReq("t1")
+	also := make([]string, MaxOwedAnswers)
+	for i := range also {
+		also[i] = fmt.Sprintf("tool:s%d", i)
+	}
+	req.Turn.ReplyAlso = also
+	if _, err := rig.launchVia(t.Context(), rig.manager, req); !errors.Is(err, turn.ErrPermanent) ||
+		!strings.Contains(err.Error(), "MaxOwedAnswers") {
+		t.Fatalf("a launch owing %d answers = %v, want it refused for good naming the bound",
+			MaxOwedAnswers+1, err)
+	}
+	if _, ok, err := rig.pending.Get(t.Context(), "t1"); err != nil || ok {
+		t.Errorf("the refused launch left a row (%v, %v)", ok, err)
+	}
+	req.Turn.ReplyAlso = also[1:]
+	if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
+		t.Fatalf("a launch owing exactly %d answers: %v", MaxOwedAnswers, err)
+	}
+}
+
 // finishFences records the fence every ending is decided under.
 type finishFences struct {
 	PendingStore
@@ -111,7 +142,8 @@ func TestALaunchStartsTheJobAndRecordsWhatOutlivesTheTurn(t *testing.T) {
 	}
 	// THE DELIVERY OBLIGATION, persisted because the resumed turn never
 	// sees its trigger: without it an asked-for turn could end in silence.
-	if run.Reply != "tool" {
+	// Each answer owed, the further ones under their own key.
+	if run.Reply != "tool:slack" || !slices.Equal(run.ReplyAlso, []string{"tool:jira"}) {
 		t.Fatalf("who is waiting was not persisted: %+v", run)
 	}
 	// BOTH CONVERSATION VALUES: the row asks two questions of them, and a
@@ -372,7 +404,7 @@ func TestARunsOwnSystemTextLeadsItsStandingInstructions(t *testing.T) {
 			t.Parallel()
 			rig := newWaiterRig(t)
 			req := launchReq("t1")
-			req.System, req.Ask, req.Label = seat, ask, tc.label
+			req.System, req.Ask.Text, req.Label = seat, func([]string) string { return ask }, tc.label
 			named := cmp.Or(tc.named, req.Brief)
 			if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
 				t.Fatalf("Launch: %v", err)
@@ -415,7 +447,9 @@ func TestTheHarnessIsToldHowToAskAndTheRowWhoAsked(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
 	req := launchReq("t1")
-	req.Ask = "## If you get blocked on a human decision\nCall ask_and_wait with to: founder"
+	req.Ask.Text = func([]string) string {
+		return "## If you get blocked on a human decision\nCall ask_and_wait with to: founder"
+	}
 	req.Turn.Requester = "ada"
 	if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
 		t.Fatalf("Launch: %v", err)
@@ -426,6 +460,125 @@ func TestTheHarnessIsToldHowToAskAndTheRowWhoAsked(t *testing.T) {
 	}
 	if got := rig.get("t1").Requester; got != "ada" {
 		t.Errorf("the row records requester %q, want the seat whose wake started the turn", got)
+	}
+}
+
+// A RUN IS TOLD HOW TO ASK A PERSON FOR THE TOOLS IT IS LISTED: the engine's
+// words are written for the names every server the run is handed lists, the
+// bridge's among them, which a launch adds only once it names the job, so they
+// name no tool the run lacks, as its browser's paragraph names none.
+//
+// Mutation: write the words for no tools, or for the request's servers alone,
+// and this goes red.
+func TestARunIsToldHowToAskAPersonForTheToolsItIsListed(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	req := launchReq("t1")
+	req.MCPServers = map[string]MCPServer{"jira": {Name: "jira", Transport: TransportStdio,
+		Command: "jira-mcp", Tools: []string{"jira_add_comment"}}}
+	req.Opened = func(job OpenedJob) (Opening, error) {
+		return Opening{Servers: map[string]MCPServer{"crewlet": {Name: "crewlet", Transport: TransportHTTP,
+			URL: "https://engine.example.com/mcp/" + job.LaunchID, AlwaysLoaded: true,
+			Tools: []string{"submit_work", "comment_on_work_item"}}}}, nil
+	}
+	req.Ask.Text = func(tools []string) string {
+		return "## When you need a person's answer\nAsk with " +
+			strings.Join(slices.Sorted(slices.Values(tools)), ", ") + "."
+	}
+	if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	started := rig.runner.Started()
+	if len(started) != 1 {
+		t.Fatalf("started %d runs, want 1", len(started))
+	}
+	const want = "\n\n## When you need a person's answer\nAsk with comment_on_work_item, jira_add_comment, " +
+		"submit_work."
+	if !strings.HasSuffix(started[0].System, want) {
+		t.Errorf("the run is told how to ask for other tools than it is listed:\n%s\nwant it to end%s",
+			started[0].System, want)
+	}
+}
+
+// A RUN IS TOLD WHAT BECOMES OF THE WORK IT LEAVES RUNNING ONLY WHERE IT IS
+// LISTED FINISH_RUN, after how to ask a person: the bridge lists the tool only
+// where the job's box asks, which the launch learns as it names the job, so the
+// section is written for what the run's servers list it, the bridge's among
+// them, and a run whose box never asks reads no word of a tool it lacks
+// (ADR-0214).
+//
+// Mutation: write it for the request's servers alone, or whatever the run is
+// listed, and this goes red.
+func TestARunIsToldOfTheWorkItLeavesRunningOnlyWhereItIsListedTheChoice(t *testing.T) {
+	t.Parallel()
+	const section = "\n\n## Work still running when you finish\nBefore you end your turn with sub-agents or " +
+		"shells still running, say what becomes of them with `finish_run`: end the run, which stops them, " +
+		"or keep it open for them. Say nothing, and sub-agents are waited for and shells are stopped."
+	const ask = "## When you need a person's answer\nAsk in a message."
+	for name, listed := range map[string][]string{
+		"a run listed the choice": {"submit_work", "finish_run"},
+		"a run listed no choice":  {"submit_work"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newWaiterRig(t)
+			req := launchReq("t1")
+			req.Opened = func(job OpenedJob) (Opening, error) {
+				return Opening{Servers: map[string]MCPServer{"crewlet": {Name: "crewlet", Transport: TransportHTTP,
+					URL: "https://engine.example.com/mcp/" + job.LaunchID, AlwaysLoaded: true, Tools: listed}}}, nil
+			}
+			req.Ask.Text = func([]string) string { return ask }
+			if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
+				t.Fatalf("Launch: %v", err)
+			}
+			started := rig.runner.Started()
+			if len(started) != 1 {
+				t.Fatalf("started %d runs, want 1", len(started))
+			}
+			want := "\n\n" + ask
+			if slices.Contains(listed, "finish_run") {
+				want += section
+			}
+			if !strings.HasSuffix(started[0].System, want) {
+				t.Errorf("the run's standing instructions end\n%s\nwant them to end%s", started[0].System, want)
+			}
+			if !slices.Contains(listed, "finish_run") && strings.Contains(started[0].System, "finish_run") {
+				t.Errorf("a run listed no finish_run is told of it:\n%s", started[0].System)
+			}
+		})
+	}
+}
+
+// THE ROW CARRIES THE KIND OF CEILING ITS TURN ACTS UNDER, and a relaunch
+// keeps it: a run a stranger's turn launched acts as nobody, as the seat's own
+// work does, and only the row tells a running run's wakes which it is. A
+// resumed frame's relaunch states no ceiling, since its ref carries no
+// requester, so the row keeps the kind its first launch recorded.
+//
+// Mutation: leave the launch's ceiling kind off the row, or take a relaunch's,
+// and this goes red.
+func TestTheRowCarriesTheKindOfCeilingItsTurnActsUnder(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	req := launchReq("t1")
+	req.Turn.CeilingKind = authz.CeilingStranger
+	if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if got := rig.get("t1").CeilingKind; got != authz.CeilingStranger {
+		t.Errorf("after its launch the row records ceiling %q, want a stranger's", got)
+	}
+	if _, err := rig.launchVia(t.Context(), rig.manager, launchReq("t1")); err != nil {
+		t.Fatalf("relaunch: %v", err)
+	}
+	if got := rig.get("t1").CeilingKind; got != authz.CeilingStranger {
+		t.Errorf("after a relaunch stating none the row records ceiling %q, want the stranger's it kept", got)
+	}
+	if _, err := rig.launchVia(t.Context(), rig.manager, launchReq("t2")); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if got := rig.get("t2").CeilingKind; got != "" {
+		t.Errorf("a turn that stated no ceiling records %q", got)
 	}
 }
 
@@ -454,36 +607,6 @@ func TestTheRowCarriesTheCredentialATokensTurnIsWorkedFor(t *testing.T) {
 	}
 	if row := rig.get("t2"); row.RequesterLogin != "" || len(row.RequesterApps) != 0 {
 		t.Errorf("a turn no credential woke records %q using %v", row.RequesterLogin, row.RequesterApps)
-	}
-}
-
-// THE ROW CARRIES THE COLLEAGUE'S ASK THE TURN ANSWERS: the frame that ends a
-// parked turn sees no trigger, and the ask on the row is what it replies to.
-//
-// Mutation: leave the launch's ask off the row, and the row carries none.
-func TestTheRowCarriesTheColleaguesAskTheTurnAnswers(t *testing.T) {
-	t.Parallel()
-	rig := newWaiterRig(t)
-	req := launchReq("t1")
-	asked := ColleagueAsk{ChannelID: "a2a-1", Chain: []string{"ceo"}, TraceID: "tr-ask",
-		SpanID: "sp-ask"}.WithQuestion("which branch?")
-	req.Turn.ColleagueAsk = &asked
-	if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
-		t.Fatalf("Launch: %v", err)
-	}
-	got := rig.get("t1").ColleagueAsk
-	if got == nil || got.ChannelID != "a2a-1" || got.RawQuestion() != "which branch?" ||
-		len(got.Chain) != 1 || got.TraceID != "tr-ask" || got.SpanID != "sp-ask" {
-		t.Fatalf("the row carries ask %+v, want the launch's", got)
-	}
-	if again := launchReq("t2"); again.Turn.ColleagueAsk != nil {
-		t.Fatal("the fixture's turn carries an ask of its own")
-	}
-	if _, err := rig.launchVia(t.Context(), rig.manager, launchReq("t2")); err != nil {
-		t.Fatalf("Launch: %v", err)
-	}
-	if got := rig.get("t2").ColleagueAsk; got != nil {
-		t.Fatalf("a turn no ask woke carries ask %+v", *got)
 	}
 }
 
@@ -521,7 +644,7 @@ func TestAJobRecordsTheEntryItWasLaunchedOn(t *testing.T) {
 	if got := rig.get("t1").Launch; got.ProviderKey != "fallback" || got.Model != "sonnet" {
 		t.Fatalf("the job's record = %+v, want the entry and model it was launched on", got)
 	}
-	rec := collectedRecord(rig.get("t1"), rig.get("t1").Launch, Result{Success: true}, 0, time.Now())
+	rec := collectedRecord(rig.get("t1"), rig.get("t1").Launch, Result{Success: true}, time.Now())
 	if rec.ProviderKey != "fallback" || rec.Model != "sonnet" {
 		t.Errorf("the job's launch record is filed under %q/%q, want fallback/sonnet",
 			rec.ProviderKey, rec.Model)
@@ -865,12 +988,42 @@ func (r *waiterRig) launchVia(ctx context.Context, m *Manager, req LaunchRequest
 		Resume: &resumeSpy{}, Audience: &audienceSpy{},
 		Lease: leased(rigLease),
 		Now:   func() time.Time { return r.now }, Mint: r.minted,
+		FreshSession: r.freshSession,
 	})
 	if err != nil {
 		r.t.Fatalf("NewCoordinator: %v", err)
 	}
 	r.t.Cleanup(c.Stop)
 	return c.Launch(ctx, m, req)
+}
+
+// A LAUNCH THAT CONTINUES NO SESSION OF ITS RUN'S SAYS SO, ONCE: the job it
+// opened, once recorded, is named to FreshSession, so the run's meets learn it
+// no longer holds what was said there; a launch that lost nothing names none.
+//
+// Mutation: tell FreshSession of every launch, or of none, and this goes red.
+func TestALaunchThatLostItsSessionSaysSoOnce(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	rig.runner.Fresh = true
+	var told []string
+	rig.freshSession = func(_ context.Context, turnID, launch string) { told = append(told, turnID+"/"+launch) }
+	if _, err := rig.launchVia(t.Context(), rig.manager, launchReq("t0")); err != nil {
+		t.Fatalf("Launch t0: %v", err)
+	}
+	if len(told) != 0 {
+		t.Fatalf("a launch that lost nothing told %v", told)
+	}
+	req := launchReq("t1")
+	req.NotContinued = executorkeep.Lost(executorkeep.LossHarnessChanged, executorkeep.InsteadFresh,
+		"the member the launch picked runs another harness")
+	got, err := rig.launchVia(t.Context(), rig.manager, req)
+	if err != nil {
+		t.Fatalf("Launch t1: %v", err)
+	}
+	if want := []string{"t1/" + got.LaunchID}; !slices.Equal(told, want) {
+		t.Errorf("the launch told %v, want %v", told, want)
+	}
 }
 
 // THE ANNOUNCEMENT NAMES THE MEMBER THAT TOOK THE RUN, and its model: a fallback

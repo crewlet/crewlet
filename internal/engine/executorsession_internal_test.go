@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/a2a"
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
@@ -284,7 +283,8 @@ func TestALostTurnEndsAsLostOnTheExecutorLog(t *testing.T) {
 //
 // Mutation: read the current round's calls alone, answer an elided log with a
 // definite no, read an unread log as empty, ignore the identities, or ignore
-// the calls in flight, and a row below misreports the reply.
+// the calls in flight, or read the row's head answer alone or name its surface
+// alone, and a row below misreports the reply.
 func TestAStopsAccountReadsEveryRoundsCalls(t *testing.T) {
 	t.Parallel()
 	e, _ := loggingEngine(t)
@@ -297,20 +297,19 @@ func TestAStopsAccountReadsEveryRoundsCalls(t *testing.T) {
 	stop := &sandbox.RunStop{By: "jane"}
 	run := sandbox.PendingRun{AgentHandle: "swe", Reply: reply, Stop: stop}
 	earlier := e.runEnding(t.Context(), company, run, sandbox.RunCalls{Log: sandbox.BridgeLog{
-		PriorCalls: []string{"vendor_post"}}}, colleagueAnswer{})
+		PriorCalls: []string{"vendor_post"}}})
 	if earlier.Outcome != executorkeep.OutcomeStopped || !earlier.Delivered || earlier.DeliveryUnknown {
 		t.Fatalf("a turn that replied in an earlier round ended %+v, want its reply delivered", earlier)
 	}
-	none := e.runEnding(t.Context(), company, run, sandbox.RunCalls{}, colleagueAnswer{})
+	none := e.runEnding(t.Context(), company, run, sandbox.RunCalls{})
 	if none.Delivered || none.DeliveryUnknown {
 		t.Fatalf("a turn that never replied ended %+v, want its reply known not to have gone", none)
 	}
-	elided := e.runEnding(t.Context(), company, run, sandbox.RunCalls{Log: sandbox.BridgeLog{Elided: 4}}, colleagueAnswer{})
+	elided := e.runEnding(t.Context(), company, run, sandbox.RunCalls{Log: sandbox.BridgeLog{Elided: 4}})
 	if elided.Delivered || !elided.DeliveryUnknown {
 		t.Fatalf("a log whose calls were elided ended %+v, want whether it replied not known", elided)
 	}
-	unread := e.runEnding(t.Context(), company, run, sandbox.RunCalls{Unread: errors.New("the store is down")},
-		colleagueAnswer{})
+	unread := e.runEnding(t.Context(), company, run, sandbox.RunCalls{Unread: errors.New("the store is down")})
 	if unread.Delivered || !unread.DeliveryUnknown {
 		t.Fatalf("a log the ending could not read ended %+v, want whether it replied not known", unread)
 	}
@@ -318,19 +317,69 @@ func TestAStopsAccountReadsEveryRoundsCalls(t *testing.T) {
 	round := []sandbox.BridgeCall{{Name: "read_file", Seq: 1}}
 	tallied := e.runEnding(t.Context(), company, run, sandbox.RunCalls{Log: sandbox.BridgeLog{Calls: round, Elided: 4,
 		ElidedCalls: []sandbox.ElidedCall{{Name: "read_file", Digest: "a", Calls: 3},
-			{Name: "vendor_post", Digest: "b", Calls: 1}}}}, colleagueAnswer{})
+			{Name: "vendor_post", Digest: "b", Calls: 1}}}})
 	if !tallied.Delivered || tallied.DeliveryUnknown {
 		t.Fatalf("a log whose dropped calls hold the reply ended %+v, want its reply delivered", tallied)
 	}
 	reads := e.runEnding(t.Context(), company, run, sandbox.RunCalls{Log: sandbox.BridgeLog{Calls: round, Elided: 4,
-		ElidedCalls: []sandbox.ElidedCall{{Name: "read_file", Digest: "a", Calls: 4}}}}, colleagueAnswer{})
+		ElidedCalls: []sandbox.ElidedCall{{Name: "read_file", Digest: "a", Calls: 4}}}})
 	if reads.Delivered || reads.DeliveryUnknown {
 		t.Fatalf("a log whose dropped calls are all reads ended %+v, want it known not to have replied", reads)
 	}
 	inFlight := e.runEnding(t.Context(), company, run, sandbox.RunCalls{Log: sandbox.BridgeLog{Calls: round,
-		InFlight: []sandbox.BridgeCall{{Name: "vendor_post", Seq: 2}}}}, colleagueAnswer{})
+		InFlight: []sandbox.BridgeCall{{Name: "vendor_post", Seq: 2}}}})
 	if inFlight.Delivered || !inFlight.DeliveryUnknown {
 		t.Fatalf("a log holding a call still in flight ended %+v, want whether it replied not known", inFlight)
+	}
+	// EVERY ANSWER THE ROW OWES, the further ones off their own key: a reply on
+	// the vendor alone leaves the jira answer owed.
+	if err := company.Tools.Register(namedTool("jira_comment"), tools.Origin("jira")); err != nil {
+		t.Fatalf("registering the second delivering tool: %v", err)
+	}
+	two := run
+	two.ReplyAlso = []string{turn.ToolReply("jira").String()}
+	for calls, want := range map[string]bool{"vendor_post": false, "vendor_post jira_comment": true} {
+		got := e.runEnding(t.Context(), company, two, sandbox.RunCalls{Log: sandbox.BridgeLog{
+			PriorCalls: strings.Fields(calls)}})
+		if got.Delivered != want || got.DeliveryUnknown {
+			t.Errorf("a turn owing the vendor and jira that called %s ended %+v, want delivered = %v", calls, got, want)
+		}
+		if got.DeliveredTo != "vendor" || !slices.Equal(got.DeliveredAlso, []string{"jira"}) {
+			t.Errorf("the ending names %q and %v, want the vendor and jira", got.DeliveredTo, got.DeliveredAlso)
+		}
+	}
+}
+
+// A RUN IS HELD TO EVERY ITEM IT OWES, not its head's alone: two items, the
+// second still the seat's with no typed answer, leave the delivery unmet; both
+// answered stand on the head's answer; a read that fails names its item and
+// leaves the delivery unknown.
+//
+// Mutation: read the head's item alone in answerOfEvery, and the second item's
+// silence lets the delivery stand.
+func TestARunIsHeldToEveryItemItOwes(t *testing.T) {
+	t.Parallel()
+	answers := func(by map[string]types.PickupAnswer, failing string) func(context.Context) (types.PickupAnswer, error) {
+		return func(ctx context.Context) (types.PickupAnswer, error) {
+			return answerOfEvery(ctx, []string{"w-1", "w-2"}, func(_ context.Context, item string) (types.PickupAnswer, error) {
+				if item == failing {
+					return "", errors.New("no data node answered")
+				}
+				return by[item], nil
+			})
+		}
+	}
+	typedThenSilent := map[string]types.PickupAnswer{"w-1": types.PickupTyped, "w-2": types.PickupUnanswered}
+	if delivered, known := heldToItem(t.Context(), "turn-1", []string{"w-1", "w-2"}, true, true,
+		answers(typedThenSilent, "")); delivered || !known {
+		t.Errorf("a run that answered one of two items: delivered %v known %v, want unmet", delivered, known)
+	}
+	both := map[string]types.PickupAnswer{"w-1": types.PickupTyped, "w-2": types.PickupFinished}
+	if got, err := answers(both, "")(t.Context()); err != nil || got != types.PickupTyped {
+		t.Errorf("both items answered read %q, %v, want the head's typed answer", got, err)
+	}
+	if _, err := answers(both, "w-2")(t.Context()); err == nil || !strings.Contains(err.Error(), "w-2") {
+		t.Errorf("a failed read of the second item = %v, want an error naming w-2", err)
 	}
 }
 
@@ -363,19 +412,19 @@ func TestALostPickupsRunIsHeldToItsItem(t *testing.T) {
 		{"a read that failed", "", errors.New("no data node answered"), false, false},
 		{"an answer this build does not know", "pondered", nil, false, false},
 	} {
-		delivered, known := heldToItem(t.Context(), "turn-1", "w-1", true, true, read(c.answer, c.err))
+		delivered, known := heldToItem(t.Context(), "turn-1", []string{"w-1"}, true, true, read(c.answer, c.err))
 		if delivered != c.delivered || known != c.known {
 			t.Errorf("%s: delivered %v known %v, want %v and %v", c.name, delivered, known,
 				c.delivered, c.known)
 		}
 	}
 	before := reads
-	if delivered, known := heldToItem(t.Context(), "turn-1", "w-1", false, true,
+	if delivered, known := heldToItem(t.Context(), "turn-1", []string{"w-1"}, false, true,
 		read(types.PickupTyped, nil)); delivered || !known || reads != before {
 		t.Errorf("a run whose calls delivered nothing: delivered %v known %v after %d reads",
 			delivered, known, reads-before)
 	}
-	if delivered, known := heldToItem(t.Context(), "turn-1", "", true, true, nil); !delivered || !known {
+	if delivered, known := heldToItem(t.Context(), "turn-1", nil, true, true, nil); !delivered || !known {
 		t.Errorf("a turn with no pickup's item: delivered %v known %v, want its calls' answer",
 			delivered, known)
 	}
@@ -499,7 +548,7 @@ func TestTheCallAPersonApprovedIsADeliveryOfItsTurn(t *testing.T) {
 	}
 	stopped := got
 	stopped.Stop = &sandbox.RunStop{By: "jane"}
-	if ending := e.runEnding(t.Context(), company, stopped, sandbox.RunCalls{Log: logged}, colleagueAnswer{}); !ending.Delivered ||
+	if ending := e.runEnding(t.Context(), company, stopped, sandbox.RunCalls{Log: logged}); !ending.Delivered ||
 		ending.DeliveryUnknown {
 		t.Fatalf("a turn whose reply was the approved call ended %+v, want its reply delivered", ending)
 	}
@@ -560,23 +609,23 @@ func TestTheEndCarriesTheTurnsOwnDecisionAndBreach(t *testing.T) {
 		LastWork:   &turn.Work{Outcome: turn.OutcomeBlocked, Evidence: "waiting on the founder"},
 	}
 	reply := turn.Reply{Kind: turn.ReplyTool, Surface: "chatlet"}
-	ending := endingOf(res, reply, colleagueAnswer{})
+	ending := endingOf(res, reply)
 	if ending.Outcome != executorkeep.OutcomeFailed || ending.Decision != string(phase.Failed) ||
 		!strings.Contains(ending.Failure, string(types.GuardDepthCap)) || ending.CompletedWork != "MR !42 is up" ||
 		ending.BlockedOn != "waiting on the founder" || !ending.Delivered || ending.DeliveredTo != "chatlet" {
 		t.Fatalf("the ending is %+v", ending)
 	}
 	leaked := endingOf(turn.Result{Decision: phase.Failed, Breach: &turn.Breach{Kind: types.GuardDepthCap,
-		Detail: "panic: token " + leakedToken}}, reply, colleagueAnswer{})
+		Detail: "panic: token " + leakedToken}}, reply)
 	if strings.Contains(leaked.Failure, leakedToken) {
 		t.Fatalf("the breach's account carried a credential the guard's error quoted: %q", leaked.Failure)
 	}
-	abandoned := abandonedEnding(turn.Result{}, reply, colleagueAnswer{}, "it acted and broke",
+	abandoned := abandonedEnding(turn.Result{}, reply, "it acted and broke",
 		errors.New("push failed: "+leakedToken))
 	if abandoned.Outcome != executorkeep.OutcomeFailed || strings.Contains(abandoned.Failure, leakedToken) {
 		t.Fatalf("the abandoned turn's ending is %+v, want it failed, its error redacted", abandoned)
 	}
-	launchEnd := launchAbandonedEnding(turn.Result{}, reply, colleagueAnswer{},
+	launchEnd := launchAbandonedEnding(turn.Result{}, reply,
 		errors.New("the box refused to start its job: "+leakedToken))
 	if launchEnd.Outcome != executorkeep.OutcomeFailed ||
 		!strings.Contains(launchEnd.Failure, "abandoned after its run was recorded") ||
@@ -586,57 +635,10 @@ func TestTheEndCarriesTheTurnsOwnDecisionAndBreach(t *testing.T) {
 			launchEnd)
 	}
 	stop := &stopError{pause: coord.SeatPause{By: "jane", Reason: "wrong repository", StopRunning: true}}
-	stopped := stoppedEnding(turn.Result{Decision: phase.Done}, reply, stop, colleagueAnswer{})
+	stopped := stoppedEnding(turn.Result{Decision: phase.Done}, reply, stop)
 	if stopped.Outcome != executorkeep.OutcomeStopped || stopped.StoppedBy != "jane" ||
 		stopped.StopReason != "wrong repository" || stopped.Failure != "" {
 		t.Fatalf("the stopped ending is %+v", stopped)
-	}
-}
-
-// A TURN THAT OWED A COLLEAGUE THE ENGINE'S ANSWER ENDS SAYING WHAT THE ENGINE
-// SENT AND WHETHER IT WENT — which the turn's own calls cannot say — and a turn
-// that owed none says nothing of it.
-//
-// Mutation: take Delivered off the turn's record for an engine's answer, which
-// reads `true` by construction, or drop the kind, and a reply that never went
-// reads as delivered.
-func TestTheEndSaysWhatTheEngineAnsweredAColleague(t *testing.T) {
-	t.Parallel()
-	res := turn.Result{Decision: phase.Done, Artifact: "the answer", Delivered: true}
-	reply := turn.Reply{Kind: turn.ReplyEngine}
-	for _, tc := range []struct {
-		name      string
-		answered  colleagueAnswer
-		answer    string
-		delivered bool
-	}{
-		{"replied", colleagueAnswer{owed: true, kind: "artifact", replied: true}, "artifact", true},
-		{"refused", colleagueAnswer{owed: true, kind: "artifact"}, "artifact", false},
-		{"closed unanswered", colleagueAnswer{owed: true, kind: "artifact", closed: true}, "channel_closed", false},
-		{"closed answered", colleagueAnswer{owed: true, kind: "artifact", closed: true, replied: true},
-			"channel_closed", true},
-	} {
-		ending := endingOf(res, reply, tc.answered)
-		if ending.Answer != tc.answer || ending.Delivered != tc.delivered || ending.DeliveredTo != replyA2A {
-			t.Errorf("%s: the ending is %+v", tc.name, ending)
-		}
-	}
-	if ending := endingOf(res, turn.Reply{Kind: turn.ReplyNone}, colleagueAnswer{}); ending.Answer != "" {
-		t.Errorf("a turn that owed no answer ended saying %q", ending.Answer)
-	}
-	for _, tc := range []struct {
-		res  turn.Result
-		err  error
-		kind string
-	}{
-		{res, nil, "artifact"},
-		{turn.Result{Decision: phase.Failed, Breach: &turn.Breach{Kind: types.GuardDepthCap}}, nil, "guard"},
-		{turn.Result{Decision: phase.Skipped}, nil, "unproduced"},
-		{turn.Result{}, &runLostError{reason: "box_gone"}, "lost"},
-	} {
-		if _, kind := answerContent(tc.res, tc.err); kind != tc.kind {
-			t.Errorf("answerContent(%+v, %v) is a %q, want %q", tc.res.Decision, tc.err, kind, tc.kind)
-		}
 	}
 }
 
@@ -733,59 +735,9 @@ func TestARelaunchStoppedBeforeItsParkEndsOnTheExecutorLogOnce(t *testing.T) {
 	}
 }
 
-// WHAT THE ENGINE ANSWERED A COLLEAGUE IS WHAT ITS REPLY DID: an answer the
-// channel took is replied; the same answer again to the channel it closed (the
-// ending frame repeated after a crash) is closed and still replied; one to a
-// channel closed with nothing said is closed, not replied; one the service
-// refused otherwise is not replied. Each says what it sent.
-//
-// Mutation: say replied before the reply is sent, ignore its error, or read
-// every closed channel as never answered, and a row below reads otherwise.
-func TestWhatTheEngineAnsweredAColleagueIsWhatItsReplyDid(t *testing.T) {
-	t.Parallel()
-	e := watchdogEngine(t)
-	company := e.Company()
-	svc := e.a2aService(company)
-	if svc == nil {
-		t.Fatal("no a2a service on an engine with a fleet and a queue")
-	}
-	open := func() *sandbox.ColleagueAsk {
-		t.Helper()
-		id := openChannel(t, svc, a2a.Ask{
-			Requester: "ceo", Target: "cto", Brief: "What broke last night?", SenderRole: "CEO",
-		})
-		asked := sandbox.ColleagueAsk{ChannelID: id}.WithQuestion("What broke last night?")
-		return &asked
-	}
-	cto := answeringTurn{handle: "cto", runID: "run-answer", workKey: "wk-answer", depth: 1}
-	res := turn.Result{Decision: phase.Done, Artifact: "the deploy at 02:14 rolled back"}
-
-	ask := open()
-	if got := e.answerColleague(t.Context(), company, cto, ask, res, nil); !got.owed || !got.replied ||
-		got.closed || got.kind != "artifact" || got.sent == "" {
-		t.Errorf("an answer the channel took: %+v, want it replied", got)
-	}
-	if got := e.answerColleague(t.Context(), company, cto, ask, res, nil); !got.closed || !got.replied {
-		t.Errorf("the same answer again, to the channel it closed: %+v, want closed and replied", got)
-	}
-	swept := open()
-	if err := svc.Close(t.Context(), a2a.Closure{ChannelID: swept.ChannelID}); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	if got := e.answerColleague(t.Context(), company, cto, swept, res, nil); !got.closed || got.replied {
-		t.Errorf("an answer to a channel closed with nothing said on it: %+v, want closed, not replied", got)
-	}
-	stranger := answeringTurn{handle: "nobody-on-the-channel", runID: "run-other", workKey: "wk-other"}
-	if got := e.answerColleague(t.Context(), company, stranger, open(), res, nil); !got.owed || got.replied ||
-		got.closed || got.sent == "" {
-		t.Errorf("an answer the service refused: %+v, want it owed, sent and not replied", got)
-	}
-}
-
 // A STOP DECIDED ON THE RUN A TURN WAS LAUNCHING IS TOLD FROM ONE THE TURN'S OWN
-// FENCE MET, however the turn's frames wrap it: the run's ending answers the
-// first kind's colleague and records its end, the frame the second's, so the
-// asker never wakes to two answers.
+// FENCE MET, however the turn's frames wrap it: the run's ending records the
+// first kind's end, the frame the second's, so the turn never ends twice.
 //
 // Mutation: leave the run's own stop unmarked at its launch, or read the mark
 // off the outer error alone, and a row below reads otherwise.
@@ -852,5 +804,52 @@ func TestAResumedTurnThatPanicsOnceBegunEndsFailed(t *testing.T) {
 				t.Fatalf("recorded %+v, want the turn failed, saying it panicked, redacted", ends)
 			}
 		})
+	}
+}
+
+// AN ENDING NAMES EACH SURFACE A REPLY WAS OWED ON ONCE, its head's first: a
+// pickup's item owes no surface of its own, so the first that names one leads,
+// and items owed on one surface name it once.
+//
+// Mutation: name the head alone, or a surface twice, and this goes red.
+func TestAnEndingNamesEachOwedSurfaceOnce(t *testing.T) {
+	t.Parallel()
+	pickup := turn.Reply{Kind: turn.ReplyTool, Item: "w-1"}
+	for _, c := range []struct {
+		reply turn.Reply
+		head  string
+		also  []string
+	}{
+		{turn.NoReply(), "", nil},
+		{turn.MeetReply(), replyMeet, nil},
+		{turn.ToolReply("slack").With(turn.ToolReply("jira")).With(turn.ToolReply("slack")), "slack", []string{"jira"}},
+		{pickup.With(turn.ToolReply("slack")).With(turn.ToolReply("jira")), "slack", []string{"jira"}},
+		// TWO ITEMS OWED ON ONE SURFACE are two answers and one surface.
+		{turn.ParseReply("tool:jira@w-1").With(turn.ParseReply("tool:jira@w-2")).With(turn.ToolReply("slack")),
+			"jira", []string{"slack"}},
+		{turn.ParseReply("tool:jira@w-1").With(turn.ToolReply("slack")).With(turn.ParseReply("tool:slack@w-2")),
+			"jira", []string{"slack"}},
+	} {
+		head, also := replySurfaces(c.reply)
+		if head != c.head || !slices.Equal(also, c.also) {
+			t.Errorf("a reply owing %v names %q and %v, want %q and %v", c.reply.Owed(), head, also, c.head, c.also)
+		}
+	}
+}
+
+// EVERY DECISION A TURN ENDS ON IS A WORD ITS ENDING TAKES: the end record's
+// bound counts an ending's decision at its bytes, a word JSON writes as itself
+// (executorkeep.Ending.Validate), so a decision it escapes would be refused,
+// and that turn's end lost, rather than fail here.
+//
+// Mutation: add a decision holding `<` to phase.Decisions, and this goes red.
+func TestEveryDecisionATurnEndsOnIsAWordItsEndingTakes(t *testing.T) {
+	t.Parallel()
+	for _, decision := range phase.Decisions() {
+		ending := endingOf(turn.Result{Decision: decision}, turn.NoReply())
+		if err := ending.Validate(); err != nil || !ending.Within() || ending.Decision != string(decision) {
+			t.Errorf("a turn ending on %q: the ending's decision is %q, Validate = %v, Within = %v", decision,
+				ending.Decision, err, ending.Within())
+		}
 	}
 }

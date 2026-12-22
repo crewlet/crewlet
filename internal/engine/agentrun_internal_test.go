@@ -193,7 +193,7 @@ func TestEverySeatGetsALauncherOverItsPinnedCompanyAndNoneGetsATypedNil(t *testi
 	t.Parallel()
 	c, _ := executorCompany(t)
 	e := &Engine{}
-	got := e.agentRunFor(c, "swe", &turnctx.Turn{RunID: "t1"}, nil, nil, nil, nil, nil, nil)
+	got := e.agentRunFor(c, "swe", &turnctx.Turn{RunID: "t1"}, nil, nil, nil, nil, nil)
 	launcher, ok := got.(*agentLauncher)
 	if !ok || launcher == nil {
 		t.Fatalf("an agent seat got %T, want a launcher", got)
@@ -204,11 +204,11 @@ func TestEverySeatGetsALauncherOverItsPinnedCompanyAndNoneGetsATypedNil(t *testi
 	for name, company := range map[string]*Company{
 		"no models": {Org: c.Org, Config: c.Config},
 	} {
-		if got := e.agentRunFor(company, "swe", &turnctx.Turn{RunID: "t1"}, nil, nil, nil, nil, nil, nil); got != nil {
+		if got := e.agentRunFor(company, "swe", &turnctx.Turn{RunID: "t1"}, nil, nil, nil, nil, nil); got != nil {
 			t.Errorf("%s: got %T, want a nil interface", name, got)
 		}
 	}
-	if got := e.agentRunFor(c, "nobody", &turnctx.Turn{RunID: "t1"}, nil, nil, nil, nil, nil, nil); got != nil {
+	if got := e.agentRunFor(c, "nobody", &turnctx.Turn{RunID: "t1"}, nil, nil, nil, nil, nil); got != nil {
 		t.Errorf("a handle no seat holds got %T, want a nil interface", got)
 	}
 }
@@ -876,6 +876,66 @@ func TestALaunchTheFloorRefusesAnnouncesNoHandOff(t *testing.T) {
 	refusedCleanly(t, e, "t1", jobs)
 }
 
+// A TURN OWING PAST THE ROW'S BOUND IS ABANDONED, RECORDED, NEVER RETRIED. A
+// coalesced partition of mixed surfaces (vendors addressed directly, and chats
+// a tracker's decision promised) owes one answer on each, one past what a run's
+// row holds: the launch refuses it for good, before any row or box, and the
+// dispatcher acks the trigger and notes why, rather than redelivering it into
+// the same refusal or leaving the run half-written.
+//
+// Mutation: drop the refusal's permanent mark, and the delivery is retried.
+func TestATurnOwingPastTheRowsBoundIsAbandonedNotRetried(t *testing.T) {
+	t.Parallel()
+	c, seat := executorCompany(t)
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
+		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
+	}))
+	evs := make([]*events.Event, sandbox.MaxOwedAnswers+1)
+	for i := range evs {
+		n := types.ExternalNotification{NotificationSource: fmt.Sprintf("vendor-%d", i),
+			SourceEventType: "message", Sender: "ana", Body: "a prompt", Addressed: true}
+		if i%2 == 1 {
+			n.NotificationSource, n.Addressed, n.Owes = "jira", false, fmt.Sprintf("chat-%d", i)
+		}
+		evs[i] = events.New(n, events.TraceContext{})
+	}
+	reply := ReplyFor(evs)
+	if owed := len(reply.AlsoStrings()) + 1; owed != sandbox.MaxOwedAnswers+1 {
+		t.Fatalf("the partition owes %d answers, want %d", owed, sandbox.MaxOwedAnswers+1)
+	}
+	l := launcherOn(e, c, seat, "t1")
+	l.turn.Reply, l.turn.ReplyAlso = reply.String(), reply.AlsoStrings()
+	var (
+		launchErr error
+		noted     []string
+	)
+	d := &Dispatcher{
+		Observe: func(_ context.Context, ev *events.Event) {
+			if skipped, ok := events.DataAs[*types.TurnTriggerSkipped](ev); ok && skipped != nil {
+				noted = append(noted, skipped.Reason)
+			}
+		},
+		Turn: func(ctx context.Context, _ Request) (turn.Result, error) {
+			_, launchErr = l.LaunchExecutor(ctx, launchRequest(l, nil))
+			// AS THE RUNNER WRAPS IT on its way to the dispatcher.
+			return turn.Result{}, fmt.Errorf("runner: %s: launching the executor's run: %w",
+				phase.Execute, launchErr)
+		},
+	}
+	got := d.Dispatch(t.Context(), seat.Handle(), evs)
+	if !errors.Is(launchErr, turn.ErrPermanent) || !strings.Contains(launchErr.Error(), "MaxOwedAnswers") {
+		t.Fatalf("the launch answered %v, want a refusal for good naming the bound", launchErr)
+	}
+	if got.Outcome != queue.OutcomeAck {
+		t.Errorf("the delivery's outcome is %v, want it acked as abandoned rather than retried", got.Outcome)
+	}
+	if len(noted) != len(evs) || !strings.Contains(noted[0], "MaxOwedAnswers") {
+		t.Errorf("the abandoned trigger was noted %d times (%q), want each of its %d events, "+
+			"naming the bound", len(noted), noted, len(evs))
+	}
+	refusedCleanly(t, e, "t1", jobs)
+}
+
 // The floor's three answers, at the boundary the launch asks them at.
 func TestTheExecutorFloorIsThreeValued(t *testing.T) {
 	t.Parallel()
@@ -955,7 +1015,8 @@ func TestAStoppedSeatLaunchesNothing(t *testing.T) {
 // run's system text is the only place that says when to use it: without it a
 // run guessed rather than parked. Both ways are said (the tools for a question
 // the run can go on without, `ask_and_wait` with its options for one it
-// cannot) with the names the chart gives the seat.
+// cannot) with the names the chart gives the seat; this run, offered no comment
+// tool, asks in a message and is told of no such tool.
 func TestALaunchedRunIsToldHowToGetAPersonsAnswer(t *testing.T) {
 	t.Parallel()
 	c, seat := executorCompany(t)
@@ -971,10 +1032,13 @@ func TestALaunchedRunIsToldHowToGetAPersonsAnswer(t *testing.T) {
 		t.Fatalf("%d jobs started, want 1", len(started))
 	}
 	for _, said := range []string{"`" + builtin.AskAndWaitTool + "` with", "`options`",
-		"`" + builtin.CommentOnWorkTool + "` with `ask`"} {
+		"send whoever owes the answer a message. Then"} {
 		if !strings.Contains(started[0].System, said) {
 			t.Errorf("the run's system text does not say %q:\n%s", said, started[0].System)
 		}
+	}
+	if strings.Contains(started[0].System, builtin.CommentOnWorkTool) {
+		t.Errorf("a run offered no %s is told of it:\n%s", builtin.CommentOnWorkTool, started[0].System)
 	}
 }
 
@@ -1616,20 +1680,19 @@ func bridgeFor(t *testing.T, opts mcpbridge.Options) *mcpbridge.Bridge {
 const noSeatInbox queue.Attachment = 0
 
 // A SEAT IS TOLD HOW ITS CHAIN'S HARNESSES KEEP ITS MEMORY, from the chain
-// rather than the member a launch picks: which harnesses keep it, once each
-// in chain order; whether another keeps none; the notes of those that need
-// one; and where a harness's vendor keeps its own (Copilot's, GitHub's) for a
-// member whose run is offered it, judged on its model and on its entry's env
-// with the seat's own env and setup steps over it, as the run lays them and
-// resolves them: a provider named by a reference to nothing is not in the box.
-//
-// Mutation, each red: answer from the first member alone (the mixed chains
-// lose a keeper or their note); drop Unkept; drop Elsewhere; tell it of a
-// provider entry or model, or judge the entry's env alone; count a reference
-// that resolves to nothing; read a human seat's chain for a person.
+// rather than the member a launch picks: which keep it, once each in chain
+// order and in their cells; whether another keeps none; the keepers' notes;
+// and where a vendor keeps its own (Copilot's) for a member whose run is
+// offered it. Each is judged on the run's model and env as the launch lays and
+// resolves them, the seat's env and setup steps over the entry's: a provider
+// or TMPDIR named by a reference to nothing is not in the box. Mutations, each
+// red: answer from the first member alone; drop Unkept or Elsewhere; tell it
+// of a provider entry or model, or judge the entry's env alone; count a
+// reference that resolves to nothing; read a human seat's chain for a person;
+// judge Grok by its runner alone, or pass over a TMPDIR a setup step sets.
 func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	t.Parallel()
-	agyNote := executor.MemoryNotes([]string{executor.AntigravityCLIName})
+	agyNote := executor.MemoryNotes([]executor.MemoryMember{{Runner: executor.AntigravityCLIName}})
 	if agyNote == "" {
 		t.Fatal("Antigravity CLI's memory row carries no note")
 	}
@@ -1649,11 +1712,17 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 		Env: map[string]string{"COPILOT_PROVIDER_BASE_URL": "${BYOK_URL}"}}}}
 	unsetURL := &org.RoleSandbox{Setup: []org.SandboxSetupStep{{Name: "byok",
 		Env: map[string]string{"COPILOT_PROVIDER_BASE_URL": "${NO_BYOK_URL}"}}}}
+	grok := chainMember{key: "grok", agent: executor.GrokName, model: "grok-code"}
+	srvTmp := &org.RoleSandbox{Env: map[string]string{"TMPDIR": "/srv"}}
+	stepTmp := &org.RoleSandbox{Setup: []org.SandboxSetupStep{{Name: "scratch", Env: map[string]string{"TMPDIR": "/srv"}}}}
+	refTmp := &org.RoleSandbox{Env: map[string]string{"TMPDIR": "${SCRATCH}"}}
+	unsetTmp := &org.RoleSandbox{Setup: []org.SandboxSetupStep{{Name: "scratch",
+		Env: map[string]string{"TMPDIR": "${NO_SCRATCH}"}}}}
 	for name, tc := range map[string]struct {
 		members []chainMember
 		sandbox *org.RoleSandbox
 		want    prompts.SeatMemory
-		asks    bool
+		home    string
 	}{
 		"copilot on github, the seat's env naming a provider": {members: []chainMember{cop}, sandbox: ownURL,
 			want: prompts.SeatMemory{Unkept: true}},
@@ -1662,21 +1731,21 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 		"copilot on github, a seat step naming a provider by a reference to nothing": {members: []chainMember{cop},
 			sandbox: unsetURL, want: prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
 		"copilot on a providers file's model": {members: []chainMember{{key: "file", agent: executor.CopilotName,
-			model: "standin/gpt-4.1"}}, want: prompts.SeatMemory{Unkept: true}},
-		"copilot on no model, the seat's env naming a providers file's": {members: []chainMember{{key: "env",
-			agent: executor.CopilotName}}, sandbox: &org.RoleSandbox{Env: map[string]string{"COPILOT_MODEL": "standin/gpt-4.1"}},
+			model: "standin/gpt-4.1"}}, want: prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
+		"copilot on no model, the seat's env naming a providers file": {members: []chainMember{{key: "env",
+			agent: executor.CopilotName}}, sandbox: &org.RoleSandbox{Env: map[string]string{"COPILOT_PROVIDERS_CONFIG": "/p.json"}},
 			want: prompts.SeatMemory{Unkept: true}},
 		"copilot on a github model over the seat's env": {members: []chainMember{cop},
 			sandbox: &org.RoleSandbox{Env: map[string]string{"COPILOT_MODEL": "standin/gpt-4.1"}},
 			want:    prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
 		"antigravity alone": {members: []chainMember{agy},
-			want: prompts.SeatMemory{Keepers: []string{"Antigravity CLI"}, Note: agyNote}, asks: true},
+			want: prompts.SeatMemory{Keepers: []string{"Antigravity CLI"}, Note: agyNote}},
 		"antigravity twice": {members: []chainMember{agy, agyAgain},
-			want: prompts.SeatMemory{Keepers: []string{"Antigravity CLI"}, Note: agyNote}, asks: true},
+			want: prompts.SeatMemory{Keepers: []string{"Antigravity CLI"}, Note: agyNote}},
 		"claude code alone": {members: []chainMember{claude},
 			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}}},
 		"claude code, then antigravity": {members: []chainMember{claude, agy},
-			want: prompts.SeatMemory{Keepers: []string{"Claude Code", "Antigravity CLI"}, Note: agyNote}, asks: true},
+			want: prompts.SeatMemory{Keepers: []string{"Claude Code", "Antigravity CLI"}, Note: agyNote}},
 		"claude code, then opencode": {members: []chainMember{claude, oc},
 			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
 		"opencode alone": {members: []chainMember{oc}, want: prompts.SeatMemory{Unkept: true}},
@@ -1687,28 +1756,43 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 		"copilot on a provider of its own": {members: []chainMember{byok}, want: prompts.SeatMemory{Unkept: true}},
 		"copilot on a provider, then on github": {members: []chainMember{byok, cop},
 			want: prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
+		// A CELL WHOSE BOX HOMES ARE TEMPORARY keeps no Grok memory, by the
+		// TMPDIR the run gets, whichever layer sets it.
+		"grok in a container's home": {members: []chainMember{grok},
+			want: prompts.SeatMemory{Keepers: []string{"Grok Build"}}},
+		"grok, its boxes under /tmp": {members: []chainMember{grok, claude}, home: "/tmp/crewlet/sandboxes/boxes",
+			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
+		"grok, its role's TMPDIR over the homes": {members: []chainMember{grok, claude}, home: "/srv/boxes",
+			sandbox: srvTmp, want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
+		"grok, a setup step's TMPDIR over the homes": {members: []chainMember{grok, claude}, home: "/srv/boxes",
+			sandbox: stepTmp, want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
+		"grok, a TMPDIR by a reference": {members: []chainMember{grok, claude}, home: "/srv/boxes",
+			sandbox: refTmp, want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
+		"grok, a TMPDIR naming nothing": {members: []chainMember{grok}, home: "/srv/boxes",
+			sandbox: unsetTmp, want: prompts.SeatMemory{Keepers: []string{"Grok Build"}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c, seat := chainCompany(t, tc.members...)
 			seat.Sandbox = tc.sandbox
-			asks := sandbox.NewFakeRunner(executor.AntigravityCLIName)
-			asks.HoldAsks = true
+			provider := sandbox.NewFakeProvider()
+			provider.Home = tc.home
 			manager, err := sandbox.NewManager(sandbox.ManagerOptions{
-				Providers:        map[sandbox.Placement]sandbox.Provider{sandbox.Direct: sandbox.NewFakeProvider()},
+				Providers:        map[sandbox.Placement]sandbox.Provider{sandbox.Direct: provider},
 				DefaultPlacement: sandbox.Direct,
 				Runners: map[string]sandbox.Runner{
-					executor.AntigravityCLIName: asks,
+					executor.AntigravityCLIName: sandbox.NewFakeRunner(executor.AntigravityCLIName),
 					"claude-code":               sandbox.NewFakeRunner("claude-code"),
 					executor.OpenCodeName:       sandbox.NewFakeRunner(executor.OpenCodeName),
 					executor.CopilotName:        sandbox.NewFakeRunner(executor.CopilotName),
+					executor.GrokName:           sandbox.NewFakeRunner(executor.GrokName),
 				},
 			})
 			if err != nil {
 				t.Fatalf("NewManager: %v", err)
 			}
 			c.catalogue = manager
-			e := &Engine{environ: config.MapSource{"BYOK_URL": "http://127.0.0.1:1/v1"}}
+			e := &Engine{environ: config.MapSource{"BYOK_URL": "http://127.0.0.1:1/v1", "SCRATCH": "/srv"}}
 			l := &agentLauncher{engine: e, company: c, seat: seat}
 			if got := l.SeatMemory(context.Background()); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("the seat is told %+v, want %+v", got, tc.want)
@@ -1732,11 +1816,6 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 				if got := reads.VendorKept(handle); got != nil {
 					t.Errorf("a reader of %q's harness memory is told %q, want nothing", handle, got)
 				}
-			}
-			// AND WHETHER IT IS TOLD OF THE CHOICE, which counts only where a
-			// harness of its chain asks.
-			if got := l.AsksHold(context.Background()); got != tc.asks {
-				t.Errorf("the seat is told it may keep its run open: %v, want %v", got, tc.asks)
 			}
 		})
 	}

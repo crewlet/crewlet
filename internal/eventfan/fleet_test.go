@@ -632,10 +632,10 @@ func TestAPeerOnAnotherProtocolIsNamedOnEveryQuestion(t *testing.T) {
 	appendTo(t, a, store.EventRecord{ID: "mine", Type: "agent_phase_completed", Category: "agent",
 		Time: at, TraceID: "tr-1", Actor: "Lead",
 		Tags: map[string]string{"turn_id": "t-1", "agent_role": "Lead", "agent_id": "agent-a",
-			"channel_id": "ch-1"}})
+			"meet_id": onlyMeet.String()}})
 	servesAs(t, broker, "node-other", eventfan.Protocol-1, store.EventRecord{ID: "theirs",
 		Type: "agent_phase_completed", Category: "agent", Time: at.Add(time.Second), TraceID: "tr-1",
-		Tags: map[string]string{"turn_id": "t-1"}})
+		Tags: map[string]string{"turn_id": "t-1", "meet_id": onlyMeet.String()}})
 	fan := fanFrom(a, "node-a", "node-other")
 	asked := fmt.Sprintf("v%d", eventfan.Protocol)
 	named := func(t *testing.T, c eventfan.Coverage) {
@@ -651,7 +651,7 @@ func TestAPeerOnAnotherProtocolIsNamedOnEveryQuestion(t *testing.T) {
 		}
 	}
 	t.Run("events", func(t *testing.T) {
-		for _, q := range []store.ListQuery{{Limit: 10}, {ChannelID: "ch-1", Limit: 10}} {
+		for _, q := range []store.ListQuery{{Limit: 10}, {AgentID: "agent-a", Limit: 10}} {
 			got, c, err := fan.List(t.Context(), q)
 			if err != nil {
 				t.Fatal(err)
@@ -687,6 +687,14 @@ func TestAPeerOnAnotherProtocolIsNamedOnEveryQuestion(t *testing.T) {
 	})
 	t.Run("turn", func(t *testing.T) {
 		got, c, err := fan.Turn(t.Context(), "t-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		mineOnly(t, got.Rows)
+		named(t, c)
+	})
+	t.Run("meet", func(t *testing.T) {
+		got, c, err := fan.Meet(t.Context(), onlyMeet)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1017,7 +1025,7 @@ func TestEveryHistoryQuestionIsAskedAtTheAskersInstant(t *testing.T) {
 		Spend: &store.Spend{Phase: "execute", Model: "m", TurnID: "t-edge", TotalTokens: 30}})
 	completionOn(t, b, "b-done", "t-edge", horizon.Add(3*time.Minute))
 	// The work, naming the seat, on the node that held it.
-	appendTo(t, a, store.EventRecord{ID: "a-work", Type: "a2a_asked", Category: "task",
+	appendTo(t, a, store.EventRecord{ID: "a-work", Type: "meet_called", Category: "task",
 		Time: horizon.Add(4 * time.Minute), TraceID: "tr-edge", Actor: "PM",
 		Tags: map[string]string{"agent_id": "agent-pm"}})
 	fan := fanFrom(a, "node-a", "node-b")
@@ -1526,4 +1534,163 @@ func halfOn(t *testing.T, n node, turn string, at time.Time, tags map[string]str
 		Spend: &store.Spend{Phase: "execute", Model: "m", TurnID: turn, TotalTokens: 30, InputTokens: 30},
 	})
 	completionOn(t, n, turn+"-"+n.id+"-done", turn, at.Add(time.Minute))
+}
+
+// A READER WITHOUT DATA ASKS EVERY DATA NODE AND IS NEVER NAMED: it holds no
+// part, so every question is the data nodes' answers alone, complete when each
+// answered, and the asker is in no coverage, since no answer was read from it.
+// With no data node live it has read nothing, which is never complete.
+//
+// Mutation: read a zero part for the asker, name it in the coverage, or call an
+// answer from nobody complete, and this goes red.
+func TestAReaderWithoutDataAsksEveryDataNodeAndIsNeverNamed(t *testing.T) {
+	t.Parallel()
+	broker := memory.NewBroker()
+	a, b := newNode(t, broker, "node-a"), newNode(t, broker, "node-b")
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
+	appendTo(t, a, store.EventRecord{ID: "a-phase", Type: "agent_phase_completed", Category: "task",
+		Time: at, TraceID: "tr-1",
+		Tags:  map[string]string{"turn_id": "t-1", "agent_role": "Lead", "agent_id": "agent-a"},
+		Spend: &store.Spend{Phase: "execute", Model: "m", TurnID: "t-1", TotalTokens: 30}})
+	appendTo(t, b, store.EventRecord{ID: "b-cause", Type: "webhook_received", Category: "webhook",
+		Time: at.Add(time.Minute), TraceID: "tr-1"})
+	completionOn(t, b, "b-done", "t-1", at.Add(2*time.Minute))
+	fan := &eventfan.Fleet{Self: "agent-1", Queue: client(t, broker),
+		Roster: func(context.Context) ([]string, error) { return []string{"node-a", "node-b"}, nil },
+		Budget: 5 * time.Second, FleetTime: fleettime.New(nil, nil)}
+
+	want := []eventfan.NodeCoverage{{ID: "node-a", Answered: true}, {ID: "node-b", Answered: true}}
+	covered := func(t *testing.T, c eventfan.Coverage) {
+		t.Helper()
+		if !c.Complete || !slices.Equal(c.Nodes, want) {
+			t.Errorf("coverage %+v, want complete from the two data nodes alone", c)
+		}
+	}
+	t.Run("events", func(t *testing.T) {
+		got, c, err := fan.List(t.Context(), store.ListQuery{Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		covered(t, c)
+		if ids := idsOf(got.Rows); !slices.Equal(ids, []string{"b-done", "b-cause", "a-phase"}) {
+			t.Errorf("the page is %v, want both nodes' rows", ids)
+		}
+	})
+	t.Run("events by related agent", func(t *testing.T) {
+		got, c, err := fan.List(t.Context(), store.ListQuery{RelatedAgent: "agent-a", Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		covered(t, c)
+		if ids := idsOf(got.Rows); !slices.Contains(ids, "b-cause") {
+			t.Errorf("the page is %v, want the work's trace sibling from node-b", ids)
+		}
+	})
+	t.Run("axis", func(t *testing.T) {
+		axis, c, err := fan.Histogram(t.Context(), store.HistogramQuery{Bucket: store.BucketHour,
+			ListQuery: store.ListQuery{Since: at.Add(-2 * time.Hour)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		covered(t, c)
+		if axis.Total != 3 {
+			t.Errorf("the axis counts %d, want both nodes' three rows", axis.Total)
+		}
+	})
+	t.Run("event", func(t *testing.T) {
+		rec, c, err := fan.ByID(t.Context(), "b-cause")
+		if err != nil || rec.ID != "b-cause" {
+			t.Fatalf("got %q, %v; want node-b's event", rec.ID, err)
+		}
+		covered(t, c)
+	})
+	t.Run("trace", func(t *testing.T) {
+		got, c, err := fan.Trace(t.Context(), "tr-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		covered(t, c)
+		if got.Total != 2 {
+			t.Errorf("the trace totals %d, want its rows on both nodes", got.Total)
+		}
+	})
+	t.Run("turn", func(t *testing.T) {
+		got, c, err := fan.Turn(t.Context(), "t-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		covered(t, c)
+		if got.Total != 2 {
+			t.Errorf("the turn totals %d, want its halves on both nodes", got.Total)
+		}
+	})
+	t.Run("turns", func(t *testing.T) {
+		page, c, err := fan.Turns(t.Context(), store.TurnQuery{SinceDays: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		covered(t, c)
+		if len(page.Turns) != 1 || page.Turns[0].TurnID != "t-1" || !page.Turns[0].Complete {
+			t.Errorf("the turns are %+v, want t-1 folded from both nodes, ended", page.Turns)
+		}
+	})
+	t.Run("phases", func(t *testing.T) {
+		got, c, err := fan.Phases(t.Context(), "", 10, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		covered(t, c)
+		if ids := idsOf(got.Rows); !slices.Equal(ids, []string{"a-phase"}) {
+			t.Errorf("the phases are %v, want node-a's", ids)
+		}
+	})
+	t.Run("seat_phases", func(t *testing.T) {
+		got, c, err := fan.SeatPhases(t.Context(), "agent-a", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		covered(t, c)
+		if ids := idsOf(got.Rows); !slices.Equal(ids, []string{"a-phase"}) {
+			t.Errorf("the seat's phases are %v, want node-a's", ids)
+		}
+		if _, c, err := fan.SeatPhases(t.Context(), "", nil); err != nil || !c.Complete || len(c.Nodes) != 0 {
+			t.Errorf("a seat nobody names answered %+v, %v; want complete, naming nobody", c, err)
+		}
+	})
+	t.Run("phase_tokens", func(t *testing.T) {
+		records, c, err := fan.PhaseTokens(t.Context(), store.PhaseTokenQuery{SinceDays: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		covered(t, c)
+		if len(records) != 1 {
+			t.Errorf("the spend is %d records, want node-a's one", len(records))
+		}
+	})
+	t.Run("outcomes", func(t *testing.T) {
+		if _, c, err := fan.NotificationOutcomes(t.Context(), store.OutcomeQuery{}); err != nil {
+			t.Fatal(err)
+		} else {
+			covered(t, c)
+		}
+	})
+	t.Run("tool_calls", func(t *testing.T) {
+		if _, c, err := fan.ToolCalls(t.Context(), store.ToolCallQuery{Server: "github"}); err != nil {
+			t.Fatal(err)
+		} else {
+			covered(t, c)
+		}
+	})
+	t.Run("nobody live", func(t *testing.T) {
+		alone := *fan
+		alone.Roster = func(context.Context) ([]string, error) { return nil, nil }
+		got, c, err := alone.List(t.Context(), store.ListQuery{Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.Complete || len(c.Nodes) != 0 || len(got.Rows) != 0 {
+			t.Errorf("with no data node live the answer is %v rows, %+v; want nothing, incomplete",
+				len(got.Rows), c)
+		}
+	})
 }

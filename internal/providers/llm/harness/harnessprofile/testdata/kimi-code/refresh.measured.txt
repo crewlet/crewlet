@@ -1,0 +1,40 @@
+# What a Kimi Code token refresh writes to
+# ~/.kimi-code/credentials/kimi-code.json, measured on 2.10.1 (npm
+# @moonshot-ai/kimi-code, the newest). M: measured. I: inferred, read from
+# the 2.10.1 bundle.
+#
+# Rig: a fresh HOME, HTTPS_PROXY and NODE_USE_ENV_PROXY pointing at a
+# stand-in that terminates every CONNECT with a leaf from its own CA
+# (NODE_EXTRA_CA_CERTS) and dials nothing, so no request leaves the box.
+# First `kimi login` signs in against it (the device flow at auth.kimi.com:
+# /api/oauth/device_authorization, then /api/oauth/token with the device
+# code), so both login files are the harness's own; the stand-in's tokens
+# are fake, the access token a JWT whose signature is junk. Then expires_at
+# is set in the past and `kimi --output-format stream-json --prompt hi`
+# runs. The run ends "hi", exit 0. Not measured against Moonshot's service.
+#
+# The login (M): kimi-code.json is {"access_token", "refresh_token",
+# "expires_at" (seconds), "scope", "token_type", "expires_in"}; config.toml
+# gains the managed provider, models and services, each naming the token by
+# its storage key, oauth/kimi-code.
+#
+# Requests (M): POST auth.kimi.com/api/oauth/token, form client_id,
+# grant_type refresh_token, refresh_token; then api.kimi.com/coding/v1
+# (client_configs, chat/completions) with the new access token.
+#
+# What a refresh leaves (M): kimi-code.json rewritten whole from the answer
+#   access_token, refresh_token, scope, token_type, expires_in  the answer's
+#   expires_at                                                   now + expires_in
+# and nothing else written: config.toml byte for byte as before. The file
+# holds revoked_reason_code only beside emptied tokens (I).
+#
+# token_type: read back but no call acts on it (I); the Authorization header
+# is always Bearer.
+#
+# A refused refresh (M): a 400 invalid_grant empties the file's tokens:
+# access_token "", refresh_token "", expires_at 0, expires_in 0, scope and
+# token_type kept. The run ends "provider managed:kimi-code has no credential
+# configured", exit 1.
+#
+# Without a refresh (M): a run on a token still valid left kimi-code.json as
+# it was.

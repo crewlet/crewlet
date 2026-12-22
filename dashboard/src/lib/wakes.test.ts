@@ -17,7 +17,6 @@ test("a wake reason is said with who can act on it", () => {
   });
   expect(wakeWords("work_item:ask_answered", "swe").label).toBe("Work items (ask answered)");
   expect(wakeWords("chat_message:mention", "swe").path).toEqual(["chatlet"]);
-  expect(wakeWords("colleague_ask", "swe").path).toEqual(["company", "org", "seats", "swe"]);
   expect(wakeWords("code_change:review_requested", "swe").path).toEqual(["gitlet"]);
   expect(wakeWords("alarm:fired", "sre").label).toBe("Engine alarms");
   expect(wakeWords("delegated_request:ssh_operate", "security-engineer").path).toEqual([

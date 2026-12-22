@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"syscall"
 )
@@ -18,11 +19,14 @@ const (
 	PathLoops PathRefusal = "loops"
 	// PathDenied is a path the box's permissions keep the engine from.
 	PathDenied PathRefusal = "denied"
+	// PathEngineDir is a home file whose link leads into the engine's own
+	// directory, which the engine clears and keeps its records in ([HomeFiles]).
+	PathEngineDir PathRefusal = "engine-dir"
 )
 
 // Valid reports whether r is a refusal a box gives.
 func (r PathRefusal) Valid() bool {
-	return r == PathOutside || r == PathLoops || r == PathDenied
+	return r == PathOutside || r == PathLoops || r == PathDenied || r == PathEngineDir
 }
 
 // PathRefusedError is an access a box refused for where its path leads: the
@@ -51,6 +55,8 @@ func (e *PathRefusedError) Reason() string {
 		return "leads out of the box, so it was not read"
 	case PathLoops:
 		return "leads through links that never end, so it was not read"
+	case PathEngineDir:
+		return "leads into the engine's own directory, so it was not read"
 	default:
 		return "is closed to the engine by its permissions, so it was not read"
 	}
@@ -79,4 +85,13 @@ func leftRoot(err error) bool {
 	var errno syscall.Errno
 	return errors.As(err, &walk) && !errors.As(err, &errno) && !errors.Is(err, fs.ErrClosed) &&
 		!errors.Is(err, fs.ErrInvalid) && !errors.Is(err, fs.ErrNotExist)
+}
+
+// wayOutWords is why a box refused p, a path in its home: a link on its way is
+// absolute or leads out of home, which no box follows (os.Root's rule), and
+// what to change. Every backend says it, each in its own error.
+func wayOutWords(p, home string) string {
+	return fmt.Sprintf("a link on the way to %s is absolute or leads out of the home %s, and a box's file "+
+		"is reached only through relative links that stay in its home: point the link at a directory under "+
+		"the home, relative to it", p, home)
 }

@@ -51,13 +51,19 @@
 // A seat is offered only the tools its level allows, so a method above it
 // must never read as one that does not exist. A call naming a method its
 // tool does not list is refused in the catalog's words ([Catalog.Outside]):
-// its class, the tool and level that make it, the approval a held class
-// waits for, and, below that level, that an administrator raises it on the
-// Agents tab, asked in words since request_access asks for no level
-// (ADR-0118); a method no tool makes says no level reaches it. Every class
-// tool's description says what lies above it ([Catalog.Above]), from each
-// higher class tool's [Tool.Covers], and an operations listing marks the
-// methods above the seat rather than leaving them out.
+// its class, the level that makes it, the approval a held class waits for,
+// and, below that level, that an administrator raises it on the Agents tab,
+// asked in words since request_access asks for no level (ADR-0118); a method
+// no tool makes says no level reaches it. Every class tool's description says
+// what lies above it ([Catalog.Above]), from each higher class tool's
+// [Tool.Covers], and so does a curated tool whose change goes on at a higher
+// class, as a pause does at enabling: its own words say the class, and
+// [Tool.Then] the tool that makes it. An operations listing marks the methods
+// above the seat rather than leaving them out. Each tool, one that makes the
+// method or one to ask with, is named only where the seat is offered it
+// ([Call.Offered], ADR-0214): one above its level never is, so the level is
+// said instead, and a tool's own description names no tool above its class
+// ([Catalog.Validate]).
 //
 // # Every step on the access log
 //

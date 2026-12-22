@@ -78,7 +78,7 @@ func fullSummary() *executorkeep.Summary {
 // fullEnding is an ending with every field set.
 func fullEnding() executorkeep.Ending {
 	return executorkeep.Ending{Outcome: executorkeep.OutcomeStopped, Decision: "done",
-		Delivered: true, DeliveredTo: "chatlet", Answer: "answered", DeliveryUnknown: true,
+		Delivered: true, DeliveredTo: "chatlet", DeliveredAlso: []string{"slack"}, DeliveryUnknown: true,
 		CompletedWork: "shipped", BlockedOn: "a review", StoppedBy: "jane", StopReason: "enough",
 		Failure:  "a guard",
 		Unkept:   &executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: 2, CaptureSeq: 1, Reason: "refused for space"},
@@ -522,7 +522,7 @@ func harnessFileOf(handle, harness, path string) executordomain.HarnessFile {
 	prov := harnessProvenance()
 	return executordomain.HarnessFile{Handle: handle, Harness: harness, Path: path,
 		Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(), Digest: "digest-1", Size: 5,
-		Executable: true, KeptBytes: 7, Inline: true, Content: "notes",
+		Executable: true, Unloaded: true, KeptBytes: 7, Inline: true, Content: "notes",
 		Object:     objstore.Object{Key: sessionKey, Hash: objstore.HashOf([]byte(path)), Size: 9},
 		ContentKey: "k1", WrittenBy: "engine", WrittenAt: crossedAt,
 		Entries: []executordomain.HarnessEntry{{Key: "memory/a.md", Turn: liveTurn, Provenance: &prov}}}
@@ -542,6 +542,8 @@ func harnessTurnOf(harness string) executordomain.HarnessTurn {
 	captured := "- memory/a.md a\n- memory/b.md b\n"
 	base := executorkeep.BaseOf(executorkeep.WholeFile, "- memory/a.md a\n")
 	base.Unsplit, base.Executable = true, true
+	base.Entries = []executorkeep.EntryDigest{{Key: "dirtyMutations",
+		Digest: executorkeep.FileDigest(`  "dirtyMutations": 2`), Text: `  "dirtyMutations": 2`}}
 	sealed := executorkeep.SealedObject{Object: objstore.Object{Key: sessionKey,
 		Hash: objstore.HashOf([]byte(captured)), Size: int64(len(captured))}, ContentKey: "k1"}
 	return executordomain.HarnessTurn{Handle: "swe", Harness: harness, Provenance: harnessProvenance(),
@@ -991,6 +993,7 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	whole(t, "the case's turn provenance", turn.Provenance)
 	whole(t, "the case's file change", turn.Files[0])
 	whole(t, "the case's file base", *turn.Files[0].Base)
+	whole(t, "the case's base entry", turn.Files[0].Base.Entries[0])
 	applied, err := writes.ApplyHarnessTurn(ctx, call, turn)
 	if err != nil || !applied.Recorded || applied.OpID != call.OpID || applied.Position != atLog(10) {
 		t.Errorf("harness turn = (%+v, %v)", applied, err)

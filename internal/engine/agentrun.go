@@ -56,11 +56,6 @@ type agentLauncher struct {
 	turn    *turnctx.Turn
 	seat    *org.Role
 	company *Company
-	// ask is the colleague's question the turn answers, nil for none,
-	// which the run's record carries to the frame that ends the turn
-	// ([sandbox.ColleagueAsk]).
-	ask *sandbox.ColleagueAsk
-
 	// conversation is what the turn's dispatch read of its conversation
 	// ([Engine.readConversation]): the base its first launch continues and
 	// freezes, answered with no further read. Set on a dispatched segment's
@@ -483,8 +478,11 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		// what the run then saves of it (harnessmemory.go).
 		Memory:        e.launchMemory(ctx, handle, agent.Harness()),
 		MemoryAuthors: memoryAuthors(l.turn),
-		Browser:       browserLaunch(company, settings, cell),
-		ProviderKey:   member.Key,
+		// AND ITS TRUST IN REPOSITORIES' OWN CONFIG FOR THAT HARNESS, the
+		// member the launch picked (repoconfigtrust.go).
+		RepoConfig:  e.launchRepoConfig(ctx, l.turn, agent.Harness()),
+		Browser:     browserLaunch(company, settings, cell),
+		ProviderKey: member.Key,
 		// THE SIGN-IN THE JOB'S HARNESS IS HANDED, on the job's record: what
 		// its collection compares the entry's against ([Engine.signInReplaced]).
 		SignInID: string(agent.SignInID()),
@@ -645,15 +643,15 @@ func droppedVerdict(s *runner.SessionContinuation, loss executorkeep.Loss, why s
 // continuedFloor is req as the seat's budget lets it launch on member (nil
 // where none was picked), and the floor ([launchFloor]) it is held to: the
 // largest of the briefs it may hand, capped at the room the windows leave
-// ([windowRoom], [launchFloor.fresh]).
-// A session survives only on the harness that wrote it
-// ([runner.SessionBasis.Harness]) and only if some window and model can carry
-// its floor ([launchFloor.fits], [launchFloor.carriedBy]); else it is dropped,
-// never waited for. Each session has its own floor, since the box takes the
-// first where it can (continueSession): one drops alone, the other stays, at
-// the larger floor of those offered ([agentLauncher.droppedAlone], [keptFloor]).
-// A try refused below its floor waits one turnover at most
-// ([agentLauncher.refusedIn], [launchFloor.after], [launchFloor.stillShort]).
+// ([windowRoom], [launchFloor.fresh]). A session survives only on the harness
+// that wrote it ([runner.SessionBasis.Harness]) and where a budget window can
+// carry its floor ([launchFloor.fits]), else it is dropped, never waited for.
+// NEVER FOR ITS MODEL'S WINDOW: its harness compacts what does not fit, or ends
+// the run, which is started over once ([sessionRefused]). Each has its own
+// floor, since the box takes the first where it can (continueSession): one drops
+// alone, the other stays, at the larger floor of those offered
+// ([agentLauncher.droppedAlone], [keptFloor]). A try refused below its floor
+// waits one turnover at most ([launchFloor.after], [launchFloor.stillShort]).
 func (l *agentLauncher) continuedFloor(ctx context.Context, req runner.AgentRunRequest,
 	member *harness.Provider, inBox bool) (runner.AgentRunRequest, launchFloor) {
 
@@ -717,21 +715,14 @@ func (l *agentLauncher) continuedFloor(ctx context.Context, req runner.AgentRunR
 		}
 	}
 	carried := func(f launchFloor) string {
-		if why := uncarried(member, room, f); why != "" {
+		if why := f.fits(room); why != "" {
 			return why
 		}
 		return stillShort(f)
 	}
 	var keptWhy, inPlaceWhy string
-	// THE RATE THE NEXT REQUEST'S MODEL IS COUNTED AT, which the harness's
-	// estimate of a continued session's next request is read at
-	// ([continuedContext]).
-	var older bool
-	if member != nil {
-		older = memberWindow(member, false).OlderText
-	}
 	if s := req.Session; s != nil {
-		kept := keptFloor(static, s, older)
+		kept := keptFloor(static, s)
 		keptWhy = carried(kept)
 		// THE BRIEFS TOLD BY A READING, AND THE UNHELD ONES, EACH DROPPED
 		// ALONE where theirs beside the session's own is a floor that cannot
@@ -741,11 +732,11 @@ func (l *agentLauncher) continuedFloor(ctx context.Context, req runner.AgentRunR
 		if keptWhy != "" && (s.Exact != nil || s.Unheld != nil) {
 			own := *s
 			own.Exact, own.Unheld = nil, nil
-			if whyOwn := carried(keptFloor(static, &own, older)); whyOwn != "" {
+			if whyOwn := carried(keptFloor(static, &own)); whyOwn != "" {
 				keptWhy = whyOwn
 			} else {
-				without := l.droppedAlone(ctx, s, own, static, older, carried)
-				req.Session, kept, keptWhy = &without, keptFloor(static, &without, older), ""
+				without := l.droppedAlone(ctx, s, own, static, carried)
+				req.Session, kept, keptWhy = &without, keptFloor(static, &without), ""
 			}
 		}
 		if keptWhy == "" {
@@ -756,7 +747,7 @@ func (l *agentLauncher) continuedFloor(ctx context.Context, req runner.AgentRunR
 		// THE LONGER OF ITS TWO BRIEFS, never the summarized one dropped
 		// alone: it is what the launch hands where the box's point does not
 		// prove the held one whole ([runner.Continuation.Summarized]).
-		inPlace := static.continuing(continuedContext(c.NextRequest, c.ContextTokens, older),
+		inPlace := static.continuing(continuedContext(c.NextRequest, c.ContextTokens),
 			max(harness.EstimateTokens(c.Brief), harness.EstimateTokens(c.Summarized)))
 		if inPlaceWhy = carried(inPlace); inPlaceWhy == "" {
 			floor = floor.atLeast(inPlace)
@@ -840,14 +831,13 @@ func toldAgain(req runner.AgentRunRequest, inBox bool) runner.AgentRunRequest {
 // by a reading, logged, and the unheld briefs, marked dropped, so the launch
 // continues the session only in a box whose release the resume was read in.
 func (l *agentLauncher) droppedAlone(ctx context.Context, s *runner.SessionContinuation,
-	own runner.SessionContinuation, static launchFloor, older bool,
-	carried func(launchFloor) string) runner.SessionContinuation {
+	own runner.SessionContinuation, static launchFloor, carried func(launchFloor) string) runner.SessionContinuation {
 
 	without := *s
 	if s.Exact != nil {
 		with := own
 		with.Exact = s.Exact
-		if why := carried(keptFloor(static, &with, older)); why != "" {
+		if why := carried(keptFloor(static, &with)); why != "" {
 			log.InfoContext(ctx, "executor_session_holdings_unused", "seat", l.seat.Handle(),
 				"turn_id", l.turn.RunID, "detail", why, "outcome", floorUnusedOutcome)
 			without.Exact = nil
@@ -856,7 +846,7 @@ func (l *agentLauncher) droppedAlone(ctx context.Context, s *runner.SessionConti
 	if s.Unheld != nil {
 		with := own
 		with.Unheld = s.Unheld
-		if carried(keptFloor(static, &with, older)) != "" {
+		if carried(keptFloor(static, &with)) != "" {
 			without.Unheld, without.UnheldDropped = nil, true
 		}
 	}
@@ -898,9 +888,9 @@ func (l *agentLauncher) refusedIn() []sandbox.BudgetWindow {
 // neither. And the two told as a session that may be a summary, which the
 // launch hands where its box's point does not prove the others whole
 // ([runner.SessionContinuation.Summarized]), never dropped alone. The kept
-// capture's context is its harness's estimate of its next request at the rate
-// older says where the capture holds one ([continuedContext]).
-func keptFloor(static launchFloor, s *runner.SessionContinuation, older bool) launchFloor {
+// capture's context is its harness's estimate of its next request where the
+// capture holds one ([continuedContext]).
+func keptFloor(static launchFloor, s *runner.SessionContinuation) launchFloor {
 	switch {
 	case s.Basis.Continues():
 		// THE KEPT CAPTURE'S OWN CONTEXT, as it measured it, never its job's
@@ -916,7 +906,7 @@ func keptFloor(static launchFloor, s *runner.SessionContinuation, older bool) la
 		if u := s.Unheld; u != nil {
 			brief = max(brief, harness.EstimateTokens(u.Brief), harness.EstimateTokens(u.Replaced))
 		}
-		return static.continuing(continuedContext(s.Basis.NextRequest, s.Basis.ContextTokens, older), brief)
+		return static.continuing(continuedContext(s.Basis.NextRequest, s.Basis.ContextTokens), brief)
 	case s.Basis.ContinuesBase():
 		// THE BASE'S OWN CONTEXT, never the job before's, in the longest of its
 		// briefs: which box the launch gets, the one the last turn left or
@@ -929,85 +919,20 @@ func keptFloor(static launchFloor, s *runner.SessionContinuation, older bool) la
 
 // continuedContext is the context a continued session sends again before a
 // word of its brief, which its launch's floor is made of: next, its harness's
-// own estimate of its next request, at the rate its harness counts the model the
-// launch's member hands it at ([sandbox.NextRequest.At]), where it holds
-// a figure; else last, its last request's input, which under-counts the next
-// request by its reply and all after it, the figure of every record holding no
-// estimate (an older build's, a capture settled off the executor log, a thread
-// not read whole, a harness whose reader estimates none). Never the larger:
-// past a compaction no request has followed, last is the compacted-away
-// conversation's and the estimate the nearer, though short of the request by
-// its system prompt and tools until a reply anchors it (the residual
-// internal/sandbox/executor's package doc states).
-func continuedContext(next sandbox.NextRequest, last int64, older bool) int64 {
-	if n := next.At(older); n > 0 {
-		return n
+// own estimate of its next request, where it holds a figure; else last, its last
+// request's input, which under-counts the next request by its reply and all
+// after it, the figure of every record holding no estimate (an older build's, a
+// capture settled off the executor log, a thread not read whole, a harness whose
+// reader estimates none). Never the larger: past a compaction no request has
+// followed, last is the compacted-away conversation's and the estimate the
+// nearer, though short of the request by its system prompt and tools until a
+// reply anchors it (the residual internal/sandbox/executor's package doc
+// states).
+func continuedContext(next sandbox.NextRequest, last int64) int64 {
+	if next.Tokens > 0 {
+		return next.Tokens
 	}
 	return last
-}
-
-// uncarried is why no launch on member can carry f, "" where one can: one
-// request of the member's model, under the window its harness holds it to on
-// the member's platform where it compacts by its window ([floorWindow],
-// [launchFloor.carriedBy]), and room, the most room a window of the seat's
-// budget can leave the launch as it turns over ([launchFloor.fits]), none to
-// judge where nothing is capped.
-func uncarried(member *harness.Provider, room windowRoom, f launchFloor) string {
-	if member != nil {
-		if w, ok := floorWindow(member); ok {
-			if why := f.carriedBy(w); why != "" {
-				return why
-			}
-		}
-	}
-	return f.fits(room)
-}
-
-// floorWindow is the window one request of member's model can carry, false
-// where its harness compacts by no window: the pin, held to the least window
-// the harness holds the model to on the member's own platform, read exactly
-// off its entry, where that is less ([sandbox.ExecutorWindow.Standard]). So a
-// session kept under a larger window and continued on a member held to
-// 200,000 tokens is judged under 200,000, which one request of that model can
-// carry, and not under the 1,000,000 its pin names.
-func floorWindow(member *harness.Provider) (sandbox.ExecutorWindow, bool) {
-	w, ok := executor.Window(member.Harness(), windowAsk(member, true))
-	if w.Standard > 0 && w.Standard < w.Tokens {
-		w.Tokens = w.Standard
-	}
-	return w, ok
-}
-
-// memberWindow is the window member's harness holds a run of it to, zero where
-// it compacts by no window; exact reads the member's platform off its env
-// ([executor.WindowAsk.Exact]).
-func memberWindow(member *harness.Provider, exact bool) sandbox.ExecutorWindow {
-	w, _ := executor.Window(member.Harness(), windowAsk(member, exact))
-	return w
-}
-
-// windowAsk is what a window of member is asked by.
-func windowAsk(member *harness.Provider, exact bool) executor.WindowAsk {
-	ask := executor.WindowAsk{Model: member.ModelArgument(), SignIn: signInOf(config.HarnessAuthMode(member.AuthMode())),
-		Exact: exact}
-	if exact {
-		ask.Env = member.SandboxEnv()
-	}
-	return ask
-}
-
-// signInOf is how an entry signed in by mode hands its harness credentials, as
-// the executor judges a window's route: first-party alone for a login, a key or
-// the host's own environment (config refuses a sign-in switch in such an
-// entry's env), its own env for `env`, and none this build knows otherwise.
-func signInOf(mode config.HarnessAuthMode) executor.SignIn {
-	switch mode {
-	case config.AuthSubscription, config.AuthAPIKey, config.AuthInheritEnv:
-		return executor.SignInFirstParty
-	case config.AuthEnv:
-		return executor.SignInOwnEnv
-	}
-	return ""
 }
 
 // turnCharged is what t's turn has charged in each window of w, by period, read
@@ -1105,6 +1030,8 @@ func (e *Engine) openBridge(ctx context.Context, s *mcpbridge.Session, ledger *b
 	// AND WHERE ITS HARNESS'S CONNECTION IS HELD until its row says so, for a
 	// collection here or the seat's release ([connectMarks]).
 	ledger.marks, ledger.seat = e.connectMarks, s.Handle
+	// AND WHOM ITS BOX'S FALLBACK TO A FRESH SESSION IS TOLD: the run's meets.
+	ledger.fellBack = e.sayFellBack
 	s.Launch, s.LastSeq, s.CallIDMeta, s.CallCeiling = job.LaunchID, job.LastSeq, job.CallIDMeta, job.CallCeiling
 	s.ParkedCalls = job.ParkedCalls
 	s.Park = e.parkOnCall(s.RunID, job.LaunchID)
@@ -1257,7 +1184,7 @@ func sandboxContinuation(c *runner.Continuation) *sandbox.Continuation {
 	out := &sandbox.Continuation{SessionID: c.SessionID, Brief: c.Brief, Told: c.Told, Fresh: c.Fresh}
 	if c.Summarized != "" {
 		out.Summarized, out.SummarizedTold = c.Summarized, c.SummarizedTold
-		out.Count, out.CountProvider = c.Count, c.CountProvider
+		out.Count, out.CountAnchor = c.Count, c.CountAnchor
 	}
 	switch {
 	case c.SignInReplaced:
@@ -1318,39 +1245,28 @@ func (l *agentLauncher) member(ctx context.Context, manager *sandbox.Manager,
 var _ runner.MemoryTeller = (*agentLauncher)(nil)
 
 // SeatMemory is [runner.MemoryTeller]: which harnesses of the seat's executor
-// chain keep its memory ([executor.MemoryKeepers]), their notes
+// chain keep its memory in their cells ([executor.MemoryKeepers]), their notes
 // ([executor.MemoryNotes]) and the notes of those whose vendor keeps theirs
 // where the member's run is offered it ([Engine.vendorMemory]), whichever a
 // launch picks. None where the chain cannot be walked, which the launch then
 // refuses with its own reason.
 func (l *agentLauncher) SeatMemory(context.Context) prompts.SeatMemory {
-	agents := l.chainAgents()
-	runners := make([]string, 0, len(agents))
-	for _, agent := range agents {
-		runners = append(runners, agent.Harness())
-	}
-	keepers, unkept := executor.MemoryKeepers(runners)
-	return prompts.SeatMemory{Keepers: keepers, Unkept: unkept, Note: executor.MemoryNotes(runners),
-		Elsewhere: executor.MemoryElsewhere(l.engine.vendorMemory(l.company, l.seat, agents))}
+	members := l.chainMemory()
+	keepers, unkept, unkeptCell := executor.MemoryKeepers(members)
+	return prompts.SeatMemory{Keepers: keepers, Unkept: unkept, UnkeptCell: unkeptCell,
+		Note:      executor.MemoryNotes(members),
+		Elsewhere: executor.MemoryElsewhere(l.engine.vendorMemory(l.company, l.seat, l.chainAgents()))}
 }
 
 // vendorMemory is the harness of each of agents, members of seat's executor
 // chain, whose run is offered a memory its vendor keeps
 // ([executor.OffersVendorMemory]), judged on the model and the env that run
-// gets: the seat's own layers as the launch merges them ([declaredEnv]), laid
-// over the entry's by the launch's own composition ([newExecutorRun]), so
-// whatever role.sandbox.env or a setup step sets counts. Each is resolved as
-// the launch resolves it ([resolvedValues]), on the base resolver, which
-// issues nothing: a name that resolves to nothing is not in the box, so it
-// leaves the run offered the memory, and what only an integration mints is
-// never a provider's URL or model. The integrations' box settings and
-// credentials are left out: they set no harness's provider.
+// gets: [Engine.declaredRun], composed by [newExecutorRun].
 func (e *Engine) vendorMemory(c *Company, seat *org.Role, agents []*harness.Provider) []string {
 	if c == nil || c.catalogue == nil || len(agents) == 0 {
 		return nil
 	}
-	declared := runEnv{env: resolvedValues(e.resolver(), declaredEnv(seat, seat.Sandbox, c.catalogue.DefaultSetup(),
-		e.boxDefaults(c.Config, seat.Handle())))}
+	declared := e.declaredRun(c, seat)
 	var vendor []string
 	for _, agent := range agents {
 		run := newExecutorRun(agent, declared)
@@ -1361,31 +1277,48 @@ func (e *Engine) vendorMemory(c *Company, seat *org.Role, agents []*harness.Prov
 	return vendor
 }
 
-var _ runner.HoldAsker = (*agentLauncher)(nil)
-
-// AsksHold is [runner.HoldAsker]: whether any harness of the seat's executor
-// chain does ([sandbox.HoldAsker]), whichever a launch picks.
-func (l *agentLauncher) AsksHold(context.Context) bool {
-	return slices.ContainsFunc(l.chainHarnesses(), func(name string) bool {
-		r, err := l.company.catalogue.RunnerFor(name)
-		asker, ok := r.(sandbox.HoldAsker)
-		return err == nil && ok && asker.AsksHold()
-	})
+// declaredRun is the env a run of seat gets before its member's own
+// composition, which [newExecutorRun] lays over it: the seat's own layers as
+// the launch merges them ([declaredEnv]), so whatever role.sandbox.env or a
+// setup step sets counts, each resolved as the launch resolves it
+// ([resolvedValues]), on the base resolver, which issues nothing: a name that
+// resolves to nothing is not in the box, and what only an integration mints
+// is never a provider's URL, a model or a TMPDIR. The integrations' box
+// settings and credentials are left out: they set none of those.
+func (e *Engine) declaredRun(c *Company, seat *org.Role) runEnv {
+	return runEnv{env: resolvedValues(e.resolver(), declaredEnv(seat, seat.Sandbox, c.catalogue.DefaultSetup(),
+		e.boxDefaults(c.Config, seat.Handle())))}
 }
 
-// chainHarnesses is the harness of each member of the seat's executor chain, in
-// order; none where the chain cannot be walked.
-func (l *agentLauncher) chainHarnesses() []string {
-	agents := l.chainAgents()
-	runners := make([]string, 0, len(agents))
-	for _, agent := range agents {
-		runners = append(runners, agent.Harness())
+// chainMemory is each member of the seat's executor chain as its memory is
+// kept, in order: its harness, where its cell's boxes keep their homes
+// ([sandbox.Manager.BoxHome]) and the TMPDIR its run gets, from the same view
+// [Engine.vendorMemory] judges by ([Engine.declaredRun]); none where the chain
+// cannot be walked. A TMPDIR resolved on the engine host is that host's view
+// of a direct cell's boxes; a launch's own reading of its start
+// ([executor.Grok]) tells the run in every cell.
+func (l *agentLauncher) chainMemory() []executor.MemoryMember {
+	manager := l.company.catalogue
+	if manager == nil {
+		return nil
 	}
-	return runners
+	members, err := executorRunners(l.company, l.seat, manager)
+	if err != nil {
+		return nil
+	}
+	declared := l.engine.declaredRun(l.company, l.seat)
+	out := make([]executor.MemoryMember, 0, len(members))
+	for _, m := range members {
+		if agent, ok := m.Provider.(*harness.Provider); ok {
+			out = append(out, executor.MemoryMember{Runner: agent.Harness(),
+				Home:    manager.BoxHome(memberCell(l.company, manager, m.Key)),
+				TempDir: newExecutorRun(agent, declared).env["TMPDIR"]})
+		}
+	}
+	return out
 }
 
-// chainAgents is [agentLauncher.chainHarnesses]'s members themselves, each
-// with its entry.
+// chainAgents is [chainAgents] of the launcher's own seat.
 func (l *agentLauncher) chainAgents() []*harness.Provider {
 	return chainAgents(l.company, l.seat)
 }
@@ -1532,7 +1465,7 @@ func bridgeServers(endpoint string, s *mcpbridge.Session, wait time.Duration) ma
 // resumed one; nil otherwise. See [agentLauncher.delivery],
 // [agentLauncher.notes] and [agentLauncher.relaunchRefusedIn].
 func (e *Engine) agentRunFor(company *Company, handle string, t *turnctx.Turn,
-	ask *sandbox.ColleagueAsk, conversation *conversationRead, told *toldTurn, delivery []uuid.UUID,
+	conversation *conversationRead, told *toldTurn, delivery []uuid.UUID,
 	notes *rowSource, relaunchRefusedIn *sandbox.BudgetWindow,
 ) runner.AgentLauncher {
 	if t == nil || company == nil || company.Models == nil {
@@ -1542,7 +1475,7 @@ func (e *Engine) agentRunFor(company *Company, handle string, t *turnctx.Turn,
 	if seat == nil {
 		return nil
 	}
-	return &agentLauncher{engine: e, turn: t, seat: seat, company: company, ask: ask,
+	return &agentLauncher{engine: e, turn: t, seat: seat, company: company,
 		conversation: conversation, told: told, delivery: delivery, notes: notes,
 		relaunchRefusedIn: relaunchRefusedIn}
 }
@@ -1585,5 +1518,5 @@ func maxTurnsFor(settings *org.RoleSandbox) *int {
 // runTurnRef is what the run's durable row records about the turn that
 // launched it. See [sandboxTurnRef].
 func (l *agentLauncher) runTurnRef(ctx context.Context) sandbox.TurnRef {
-	return sandboxTurnRef(ctx, l.turn, l.seat.Name, l.ask)
+	return sandboxTurnRef(ctx, l.turn, l.seat.Name)
 }

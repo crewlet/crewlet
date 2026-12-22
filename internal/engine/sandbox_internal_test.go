@@ -246,12 +246,11 @@ roles:
 	if run.model != text {
 		t.Errorf("the run's model = %q, want %q, the value every text call passes", run.model, text)
 	}
-	// The run is a script quoted for `sh -c`; its quoting undone, the model
-	// is an argument of its own.
+	// In the run's script the model is an argument of its own.
 	req := sandbox.RunRequest{Brief: "x", Model: run.model}
-	cmd := executor.OpenCode{}.Command(req, executor.OpenCode{}.Session(req), executor.Paths{}, "")
-	if script := strings.ReplaceAll(cmd, `'\''`, "'"); !strings.Contains(script, "--model '"+text+"'") {
-		t.Errorf("the agent run gave:\n%s\nwant --model %q, the value every text call passes", cmd, text)
+	script := executor.OpenCode{}.Script(req, executor.OpenCode{}.Session(req), executor.Paths{}, "")
+	if !strings.Contains(script, "--model '"+text+"'") {
+		t.Errorf("the agent run gave:\n%s\nwant --model %q, the value every text call passes", script, text)
 	}
 }
 
@@ -356,7 +355,7 @@ roles:
 	rules := run.fileRules()
 	for rel, source := range files {
 		if rules[rel].Name != filepath.Base(source) || len(rules[rel].RefreshKeys) == 0 {
-			t.Errorf("%s is handed the rule %+v, want its own, naming the token fields it carries back", rel, rules[rel])
+			t.Errorf("%s is handed the rule %+v, want its own, naming the fields it carries back", rel, rules[rel])
 		}
 	}
 	if env["CLAUDE_CODE_OAUTH_TOKEN"] != "sk-ant-oat-travelling" {
@@ -1052,7 +1051,7 @@ func TestAResumedRunCarriesEveryFieldTheLoopGatesOn(t *testing.T) {
 	if got.Depth != 3 {
 		t.Errorf("Depth = %d, want 3 — the cap would be checked against zero", got.Depth)
 	}
-	if got.Reply != turn.ToolReply("slack") {
+	if !got.Reply.Equal(turn.ToolReply("slack")) {
 		t.Errorf("Reply = %q — the resumed turn would run with no delivery gate",
 			got.Reply)
 	}
@@ -1152,6 +1151,11 @@ func TestTheEnginesCoordinatorCountsOnlyTheRunsOwnFailures(t *testing.T) {
 			sandbox.ErrStoreSilent), nodes: true},
 		"a relaunch this node's configuration cannot start": {err: fmt.Errorf("sandbox: resuming t1: %w",
 			sandbox.Because(sandbox.WhyConfiguration, errors.New("docker: the runtime refused the image"))),
+			nodes: true},
+		// The store's mark on a write a full volume refused (internal/store's
+		// full-disk mark), whose driver error alone reads as nobody's.
+		"a store write on a full disk": {err: fmt.Errorf("store: the volume holding /data is full: %w",
+			errors.Join(syscall.ENOSPC, errors.New("turso: error: I/O error (pwritev): no storage space"))),
 			nodes: true},
 		"a resume that ran past its deadline": {err: fmt.Errorf("runner: %w", context.DeadlineExceeded)},
 		"the run's own":                       {err: errors.New("the turn could not be re-entered")},
@@ -1607,11 +1611,6 @@ func TestAFakeRunStatesWhatItsHarnesssRunnerStates(t *testing.T) {
 				want.DefersMCPAt())
 		}
 		defers = defers || want.DefersMCPAt() != 0
-		for _, model := range []string{"sonnet", "opus", "anthropic/claude-sonnet-4-5"} {
-			if got, pinned := fake.PinnedWindow(model), want.PinnedWindow(model); got != pinned {
-				t.Errorf("%s: the fake pins %s to %d, its runner to %d", name, model, got, pinned)
-			}
-		}
 	}
 	if !stated {
 		t.Error("no harness's runner says what switches its notes off, so the copy above proves nothing")

@@ -44,6 +44,7 @@ import type {
   RunnersAnswer,
 } from "./models.ts";
 import type { FleetsAnswer } from "./fleets.ts";
+import type { MeetAnswer, MeetsAnswer } from "./meet.ts";
 import type { LogPosition } from "./session.ts";
 // THE SHAPES AN ENGINE GATE HOLDS ARE NOT DECLARED HERE. They live in
 // `../contract/`, the one home of every declaration a Go test reads, and this
@@ -232,11 +233,11 @@ export interface FeedRow {
    *  event log narrows its live rows to one seat (`seat=`) exactly as the
    *  engine narrows the rows it pages in. Absent for an event about no seat. */
   agent_id?: string;
-  /** The agent-to-agent channel the event belongs to — the store's own
-   *  `channel_id`, on the live row and the seeded one alike, so the event log
-   *  narrows its live rows to one channel (`channel=`) exactly as the engine
-   *  narrows the rows it pages in. Absent on every event that is not A2A. */
-  channel_id?: string;
+  /** The meet the event belongs to — the store's own `meet_id`, carried as
+   *  `agent_id` is and for its reason: a meet's page reads its record again
+   *  on each live row naming it, and the event log narrows to one meet
+   *  (`meet=`). Absent on every event that is not a meet's. */
+  meet_id?: string;
   /**
    * The filterable dimensions the store promoted out of the payload — present
    * on a row read from history (`events`), absent on a live one. A listing
@@ -2963,33 +2964,6 @@ export interface FleetAnswer {
 // Knowledge
 // ---------------------------------------------------------------------------
 
-/** One open or closed agent-to-agent channel. */
-export interface A2AChannel {
-  id: string;
-  requester: string;
-  target: string;
-  messages: number;
-  opened_at: string;
-  last_at: string;
-  closed_at: string;
-}
-
-export interface A2AAnswer {
-  channels: A2AChannel[];
-  /** False when this node could not read the channel record at all — which
-   *  is not the same fact as a record with no channels in it. */
-  available: boolean;
-  /** Which channels were asked for (`open`, `closed` or `all`). Absent on an
-   *  answer that is not available. */
-  state?: string;
-  /** True when the record held more channels than one answer carries, so
-   *  `channels` is the most recently active of them rather than all of them.
-   *  Absent on an answer that is not available. */
-  truncated?: boolean;
-  /** Why the record could not be read, on an answer that is not available. */
-  note?: string;
-}
-
 export interface KnowledgeHit {
   id: string;
   title: string;
@@ -4725,9 +4699,10 @@ export interface ChatAnswer {
 }
 
 /** What a seat's running turn did with a message it took instead of a turn
- *  of its own: took it into the work (`joined`), or read it there, finding it
- *  asks nothing (`absorbed`). OPEN. */
-export type ChatTakenAs = "joined" | "absorbed" | (string & {});
+ *  of its own: took it into the work (`joined`), read it there, finding it
+ *  asks nothing (`absorbed`), or read it and handed it back to wait for a turn
+ *  of its own, which answers it (`handed_back`, replacing `joined`). OPEN. */
+export type ChatTakenAs = "joined" | "absorbed" | "handed_back" | (string & {});
 
 /** A seat's running turn having taken a message it was reached by, while it
  *  has not answered it. */
@@ -5964,9 +5939,10 @@ export interface BrowserInputBody {
 /**
  * How fast an earlier batch of the hold showed on this screen
  * (`browser.LatencySample`): whole milliseconds from the first thing the person
- * did of it, or their word where it waited on one, to the first paint showing
- * it, of the frame whose tag lists it or, where this screen never painted that
- * one, of the next it painted. Numbers alone, never a word of what it carried.
+ * did of it but move the pointer, or their word where it waited on one, to the
+ * first paint showing it, of the frame whose tag lists it or, where this screen
+ * never painted that one, of the next it painted. Numbers alone, never a word
+ * of what it carried.
  */
 export interface BrowserLatencySample {
   seq: number;
@@ -7114,23 +7090,23 @@ export interface TurnRow {
 /** What started a turn (`types.TriggerOrigin`). `kind` is `chat_message`
  *  (`id` the message's, `reason` the routing reason it reached the seat),
  *  `work_item` (`id` the item's key, `reason` the tracker's), `schedule` (`id`
- *  its name), `colleague_ask` (`id` the colleague channel's), `code_change`
- *  (`id` the change as the Gitlet screens name it, `web!42`, `reason` the code
- *  notice's), `alarm` (`id` the alarm instance as the alarms page names it,
+ *  its name), `code_change` (`id` the change as the Gitlet screens name it,
+ *  `web!42`, `reason` the code notice's), `alarm` (`id` the alarm instance as the alarms page names it,
  *  `reason` its transition: `fired` or `cleared`), `delegated_request`
- *  (`id` the request a delegate decides, `reason` its act) or `followup`
- *  (`id` the follow-up the seat scheduled for itself). OPEN, for
- *  a kind a newer engine adds. */
+ *  (`id` the request a delegate decides, `reason` its act), `followup`
+ *  (`id` the follow-up the seat scheduled for itself) or `meet` (`id` the
+ *  meet whose call or message started it). OPEN, for a kind a newer engine
+ *  adds. */
 export interface TurnOrigin {
   kind:
     | "chat_message"
     | "work_item"
     | "schedule"
-    | "colleague_ask"
     | "code_change"
     | "alarm"
     | "delegated_request"
     | "followup"
+    | "meet"
     | (string & {});
   id: string;
   reason?: string;
@@ -9310,7 +9286,8 @@ export interface QueryMap {
   page_activity: PageActivityAnswer;
   page_reads: PageReadsAnswer;
   page_revision: PageRevisionBody;
-  a2a_channels: A2AAnswer;
+  meets: MeetsAnswer;
+  meet: MeetAnswer;
   knowledge: KnowledgeAnswer;
   colleague: ColleagueAnswer;
   config: CompanyDocument | null;

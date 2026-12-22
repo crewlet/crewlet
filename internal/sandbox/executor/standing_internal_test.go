@@ -79,7 +79,7 @@ var standingRoutes = map[string]standingProbe{
 	// a resume is started with --system-prompt-snapshot off on the release
 	// that takes it, and every run appends this launch's file.
 	ClaudeCodeName: {routeReload, func(t *testing.T, h Harness, req sandbox.RunRequest, session Session) {
-		cmd := h.Command(req, session, PathsFor(sandbox.NewFakeSandbox("box-1")), "")
+		cmd := h.Script(req, session, PathsFor(sandbox.NewFakeSandbox("box-1")), "")
 		for _, want := range []string{`--resume`, `--system-prompt-snapshot off`, `--append-system-prompt-file`} {
 			if !strings.Contains(cmd, want) {
 				t.Errorf("a continued run's script lacks %s", want)
@@ -121,7 +121,7 @@ var standingRoutes = map[string]standingProbe{
 		}
 	}},
 	// Copilot renders its instructions file afresh on every resume
-	// (measured on 1.0.114), which the script writes this launch's text into
+	// (measured on 1.0.129), which the script writes this launch's text into
 	// first ([Copilot.checkoutHome]).
 	CopilotName: {routeReload, func(t *testing.T, h Harness, req sandbox.RunRequest, session Session) {
 		box, p := standingWritten(t, h, req, session)
@@ -133,11 +133,11 @@ var standingRoutes = map[string]standingProbe{
 	// resumed one too (measured on 1.5.30), and the run directory's, a root,
 	// is staged fresh with this launch's text.
 	AntigravityCLIName: {routeReload, func(t *testing.T, h Harness, req sandbox.RunRequest, session Session) {
-		box, p := standingWritten(t, h, req, session)
+		box, p := standingWrittenIn(t, agyBox(), h, req, session)
 		if got := standingFile(t, box, p.AgyStage()+"/AGENTS.md"); !strings.Contains(got, req.System) {
 			t.Errorf("a continued run's AGENTS.md is %q, not this launch's text", got)
 		}
-		if cmd := h.Command(req, session, p, ""); !strings.Contains(cmd, "--resume") {
+		if cmd := h.Script(req, session, p, ""); !strings.Contains(cmd, "--resume") {
 			t.Error("a continued run's script resumes nothing")
 		}
 	}},

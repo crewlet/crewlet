@@ -21,6 +21,11 @@
 // mid-run is never refuted and posted again. [Acted] decides both whether a
 // `no_action` may end the turn skipped and whether a broken one is run again
 // ([Abandon]), so every correction that turns on an act names its tools.
+//
+// A MEET'S ANSWER IS OWED IN THE MEET ([ReplyMeet]): a turn a meet starts or
+// asks may not end as no_action, and is recorded as answered only by a meet
+// tool that put its words there; it is never corrected for silence, which
+// the engine tells the meet of.
 package turn
 
 import (
@@ -34,8 +39,8 @@ import (
 // DepthError reports a delegation chain that has hit its cap.
 //
 // The always-on backstop against runaway and circular delegation: it is
-// checked at the top of every turn however the turn was triggered, and an
-// agent-to-agent ask propagates the chain so the recipient inherits the
+// checked at the top of every turn however the turn was triggered, and a
+// meet's call propagates the chain so the turn it starts inherits the
 // accumulated depth.
 type DepthError struct{ Depth, Limit int }
 

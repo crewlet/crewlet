@@ -1,0 +1,9 @@
+# qwen code 0.29.4, the first release hashing the key. Past 255 units it keys one and records no chat.
+# realpath<TAB>directory, split at the line's last tab: the directory under ~/.qwen-memory/projects/ a real
+# run of the release made, started by the run's helper in the realpath with managed memory on and
+# QWEN_CODE_MEMORY_PROJECT_SCOPE=workspace; Real.Target entered through a symlink, repo holding a .git.
+/tmp/probe/home/workspace	-tmp-probe-home-workspace-f84f15b200a536ba
+/tmp/probe/keys/qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq	-tmp-probe-keys-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq-af3607e2b8742b61
+/tmp/probe/keys/smile😀x	-tmp-probe-keys-smile--x-d1f7ffcaf81da4ed
+/tmp/probe/keys/tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt	-tmp-probe-keys-tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt-8aaca003f7b4a28e
+/tmp/probe/keys/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb	-tmp-probe-keys-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-f86abe194144d271

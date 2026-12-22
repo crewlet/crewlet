@@ -1362,17 +1362,16 @@ type SessionContinuation struct {
 	// ([Coordinator.continueKept]).
 	Exact *ExactTelling
 
-	// Summarized is the briefs told as a session that may be a summary, where
-	// the session's first request is the launch's to judge in its box (an
-	// OpenCode session whose count has a bound): handed where the box's point
-	// does not prove the brief the launch would hand sends the session whole
-	// ([BoxPoint.SendsWhole]). Nil where the runner judged the first
-	// request itself. Count and CountProvider are what that is judged by: the
-	// count the runner judged the kept path by, and the provider of the reply it
-	// is anchored on.
-	Summarized    *SummarizedTelling
-	Count         *ResumedCount
-	CountProvider string
+	// Summarized is the briefs told as a session that may be a summary, beside
+	// the held telling Brief and Replaced are, where the session's count has a
+	// bound ([ResumedCount.Bound]): handed where the box's point does not prove
+	// the brief the launch would hand sends the session whole
+	// ([BoxPoint.SendsWhole]). Nil where it has none, Brief and Replaced then
+	// that telling. Count and CountAnchor are what the box is judged by: the
+	// kept path's count and its anchor.
+	Summarized  *SummarizedTelling
+	Count       *ResumedCount
+	CountAnchor string
 
 	// Unheld is the briefs for a box whose harness answers a release whose
 	// resume this build did not read ([CarryCheck.ResumeRead]); nil where they
@@ -1503,9 +1502,9 @@ type LaunchDecision struct {
 	// whole, so its guard arms nothing.
 	Summarized bool
 
-	// Refusal reads the box's word on whether its script started a session of
-	// its own because its harness would not load the one continued, so the
-	// run's record states the brief it then read. Nil where the run carries no
+	// Refusal reads the box's word on whether its script refused to resume the
+	// session continued and started one of its own, so the run's record states
+	// the brief it then read. Nil where the run carries no
 	// [RunRequest.RefusedBrief].
 	Refusal *BoxRefusal
 }
@@ -1522,10 +1521,11 @@ func NewBoxRefusal(box Sandbox, refuser ResumeRefuser) *BoxRefusal {
 	return &BoxRefusal{box: box, refuser: refuser}
 }
 
-// Refused is the box's word ([ResumeRefuser.FellBackRefused]): one read of the
+// Refused is the box's word ([ResumeRefuser.FellBackRefusal]): one read of the
 // job's record, under ctx.
 func (r *BoxRefusal) Refused(ctx context.Context) (bool, error) {
-	return r.refuser.FellBackRefused(ctx, r.box)
+	loss, err := r.refuser.FellBackRefusal(ctx, r.box)
+	return loss != "", err
 }
 
 // continuedLaunch is how one launch continues the turn's session, if it does:
@@ -1540,8 +1540,8 @@ type continuedLaunch struct {
 	handover, freshHandover SummaryHandover
 
 	brief, fresh, session string
-	// refused is fresh told under resume_refused, for a box whose runner
-	// refuses a session at its script ([RunRequest.RefusedBrief]).
+	// refused is fresh told under the loss a box's runner refuses a session
+	// under at its script ([RunRequest.RefusedBrief]).
 	refused string
 	carried *CarriedSession
 	// plansReset says a person reset the plans of the session continued since
@@ -1730,14 +1730,14 @@ func (c *Coordinator) continueSession(ctx context.Context, req LaunchRequest, op
 			launch = continuedLaunch{brief: continued.Brief, fresh: req.Brief, session: continued.SessionID,
 				kind: BriefContinued, told: continued.Told, measure: opened.Prior.Context,
 				restart: opened.Prior.Restart, plansReset: c.ownPlansReset(ctx, req), release: func() {}}
-			// AN OPENCODE COPY'S FIRST REQUEST, judged in this box where the
-			// caller handed the summarized telling beside the held one (the
-			// package doc's "first request is judged in its box"): the point is
+			// THE COPY'S FIRST REQUEST, judged in this box where the caller
+			// handed the summarized telling beside the held one (the package
+			// doc's "first request is judged in its box"): the point is
 			// paired with the release the job before's record names as the
 			// copy's writer, whether or not the company keeps captures
 			// ([PriorBox.Writer]).
 			if continued.Summarized != "" {
-				judge := &boxJudge{path: "in_place", count: continued.Count, provider: continued.CountProvider,
+				judge := &boxJudge{path: "in_place", count: continued.Count, anchor: continued.CountAnchor,
 					ask: PointAsk{Writer: opened.Prior.Writer}}
 				if !c.sendsWhole(ctx, req, box, runner, judge, continued.Brief) {
 					launch.brief, launch.told, launch.summarized = continued.Summarized, continued.SummarizedTold, true
@@ -1785,7 +1785,7 @@ func (c *Coordinator) ownPlansReset(ctx context.Context, req LaunchRequest) bool
 // would have ([toldFresh]): l's own where it continues no session, so the brief
 // names the loss the launch decided after it was built; restore_failed's of
 // the session it continues where its box falls back from it ([fellBack]), and
-// beside it resume_refused's where runner's script refuses a session too
+// beside it the loss's runner's script refuses a session under, where it does
 // ([ResumeRefuser]): the box hands the one its verdict stamps.
 func (l continuedLaunch) toldFresh(req LaunchRequest, opened PendingRun, runner Runner) continuedLaunch {
 	if !l.kind.Continues() {
@@ -1793,10 +1793,10 @@ func (l continuedLaunch) toldFresh(req LaunchRequest, opened PendingRun, runner 
 		l.brief, l.handover = told.Text, told.Handover
 		return l
 	}
-	told := toldFresh(req, fellBack(l.kind, opened.Base, false, ""))
+	told := toldFresh(req, fellBack(l.kind, opened.Base, "", ""))
 	l.fresh, l.freshHandover = told.Text, told.Handover
-	if refuser(runner) != nil && req.RefusedFor != nil {
-		l.refused = req.RefusedFor(fellBack(l.kind, opened.Base, true, "")).Text
+	if r := refuser(runner); r != nil && req.RefusedFor != nil {
+		l.refused = req.RefusedFor(fellBack(l.kind, opened.Base, r.ResumeRefusal(), "")).Text
 	}
 	return l
 }
@@ -1926,13 +1926,14 @@ func (c *Coordinator) continueKept(ctx context.Context, req LaunchRequest, opene
 		}
 	}
 	archive := ArchiveOf(row)
-	// WHERE ITS FIRST REQUEST IS THIS LAUNCH'S TO JUDGE (an OpenCode session
-	// handed with its summarized telling), the box's point, read once on every
-	// branch, after CheckCarry where that runs: the reading-told brief where it
-	// sends whole, else the held brief where it does, else the summarized one.
+	// WHERE ITS FIRST REQUEST IS THIS LAUNCH'S TO JUDGE (a session handed with
+	// its summarized telling), the box's point, read once on every branch, after
+	// CheckCarry where that runs: the reading-told brief where it sends whole,
+	// else the held or the unheld one where it does, else the summarized one,
+	// which tells all that either does.
 	var judge *boxJudge
 	if want.Summarized != nil {
-		judge = &boxJudge{path: "kept", count: want.Count, provider: want.CountProvider,
+		judge = &boxJudge{path: "kept", count: want.Count, anchor: want.CountAnchor,
 			ask: PointAsk{Writer: archive.Version}}
 	}
 	// held is brief where it may be handed, else the summarized brief for
@@ -1982,6 +1983,11 @@ func (c *Coordinator) continueKept(ctx context.Context, req LaunchRequest, opene
 		if reused {
 			brief = want.Unheld.Brief
 		}
+		var why string
+		if brief, summarized, why = held(brief); why != "" {
+			return continuedLaunch{}, executorkeep.LossBudgetFloor, why
+		}
+		unheld = !summarized
 	case want.UnheldDropped && !check.ResumeRead:
 		return continuedLaunch{}, executorkeep.LossBudgetFloor, fmt.Sprintf("the seat's budget could not carry the briefs for a box whose "+
 			"release the resume was not read in, and this box's harness answers %s", answeredRelease(check))
@@ -2083,23 +2089,23 @@ func (c *Coordinator) exactUnused(ctx context.Context, req LaunchRequest, why st
 // instead.
 const exactUnusedOutcome = "the relaunch is handed the telling without the reading"
 
-// exactMayCompact is why a launch does not hand an OpenCode session the
-// reading-told brief where the box's point does not prove it sends the session
-// whole ([Coordinator.exactUnused]).
+// exactMayCompact is why a launch does not hand a session the reading-told
+// brief where the box's point does not prove it sends the session whole
+// ([Coordinator.exactUnused]).
 const exactMayCompact = "its harness may compact the session in this box before it reads the brief told by the " +
 	"reading"
 
 // boxJudge is how a launch judges, in its box, whether a session it
 // continues reaches its first request whole ([BoxPoint.SendsWhole]): the
-// path (`kept` or `in_place`), the count and the anchoring reply's provider,
-// the ask, and the point, read at most once.
+// path (`kept` or `in_place`), the count and its anchor, the ask, and the
+// point, read at most once.
 type boxJudge struct {
-	path     string
-	count    *ResumedCount
-	provider string
-	ask      PointAsk
-	read     bool
-	point    BoxPoint
+	path   string
+	count  *ResumedCount
+	anchor string
+	ask    PointAsk
+	read   bool
+	point  BoxPoint
 }
 
 // sendsWhole reports whether the session j judges reaches its first request
@@ -2113,8 +2119,7 @@ func (c *Coordinator) sendsWhole(ctx context.Context, req LaunchRequest, box San
 		j.ask.Model, j.ask.Env = req.Model, withHomePaths(req.Spec.Env, req, box)
 		j.point = readPoint(ctx, box, runner, j.ask)
 	}
-	provider, _ := ModelProvider(req.Model)
-	return j.point.SendsWhole(j.count, j.provider, provider, brief)
+	return j.point.SendsWhole(j.count, j.anchor, brief)
 }
 
 // readPoint is box's point as runner reads it ([PointReader]), no
@@ -2143,8 +2148,8 @@ func (c *Coordinator) mayCompact(ctx context.Context, req LaunchRequest, j *boxJ
 	}
 	log.InfoContext(ctx, "executor_session_may_compact", "turn_id", req.Turn.TurnID,
 		"agent", req.Turn.AgentHandle, "path", j.path, "bound", bound, "mark", string(mark),
-		"provider", j.provider, "model", req.Model, "release", j.point.Release, "point", j.point.Tokens,
-		"never", j.point.Never, "point_mark", string(j.point.Mark), "detail", j.point.Why,
+		"anchor", j.anchor, "model", req.Model, "release", j.point.Release, "point", j.point.Tokens,
+		"point_anchor", j.point.Anchor, "never", j.point.Never, "point_mark", string(j.point.Mark), "detail", j.point.Why,
 		"box_tokens", j.point.Charge.Tokens(j.point.BoxBytes), "brief_tokens", j.point.Charge.Tokens(int64(len(brief))),
 		"outcome", mayCompactOutcome)
 }

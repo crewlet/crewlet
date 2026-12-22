@@ -128,24 +128,34 @@ func (w *lineWalk) pass(k jsonscan.Kind) error {
 	case jsonscan.String:
 		return w.passString(false)
 	case jsonscan.ObjectStart:
-		image := false
-		return w.members(func(name string, k jsonscan.Kind) error {
-			switch {
-			case name == "type" && k == jsonscan.String:
-				kind, err := w.plainWord()
-				image = kind == "image"
-				return err
-			case name == "data" && image && k == jsonscan.String:
-				return w.passString(true)
-			case name == "inlineData" && k == jsonscan.ObjectStart:
-				return w.passInline()
-			}
-			return w.pass(k)
-		})
+		return w.passObject(nil)
 	case jsonscan.ArrayStart:
 		return w.elements(func(k jsonscan.Kind) (bool, error) { return true, w.pass(k) })
 	}
 	return w.scan.Skip()
+}
+
+// passObject passes over an object, its opening brace current, as
+// [lineWalk.pass] says, and hands its own `type`, where that is a string, to
+// typed, nil for a reader that asks none.
+func (w *lineWalk) passObject(typed func(kind string)) error {
+	image := false
+	return w.members(func(name string, k jsonscan.Kind) error {
+		switch {
+		case name == "type" && k == jsonscan.String:
+			kind, err := w.plainWord()
+			image = kind == "image"
+			if typed != nil {
+				typed(kind)
+			}
+			return err
+		case name == "data" && image && k == jsonscan.String:
+			return w.passString(true)
+		case name == "inlineData" && k == jsonscan.ObjectStart:
+			return w.passInline()
+		}
+		return w.pass(k)
+	})
 }
 
 // passInline passes over an `inlineData` object, its opening brace current:

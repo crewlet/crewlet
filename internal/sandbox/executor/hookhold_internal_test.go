@@ -113,7 +113,7 @@ func TestAStopHookThatAsksOutlastsTheLongestHold(t *testing.T) {
 
 	t.Run("agy", func(t *testing.T) {
 		t.Parallel()
-		raw, err := agyHooks(paths, "crewlet_ab12", 0, true, true, true)
+		raw, err := agyHooks(paths, "crewlet_ab12", 0, true, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -152,7 +152,7 @@ func TestAnEndTheEngineGaveEndsAHarnessThatWouldWait(t *testing.T) {
 	t.Parallel()
 	paths := PathsFor(sandbox.NewFakeSandbox("b"))
 	mark := "[ -s '" + paths.HoldEnded() + "' ]"
-	if over := grokOver(paths); !strings.HasPrefix(over, mark+" || ") {
+	if over := grokOver(paths); !strings.HasPrefix(over, "{ "+mark+" || ") {
 		t.Errorf("Grok's over-watch %q is not ended by the mark %s", over, mark)
 	}
 	if held := museHeldOpen(paths); !strings.Contains(held, "if "+mark+"; then ") {
@@ -238,7 +238,7 @@ func TestAnAntigravityRunNamesItsContinuedTranscriptsStart(t *testing.T) {
 	if !strings.Contains(script, agyTranscriptStart(paths)) {
 		t.Error("an Antigravity run that asks never names its transcript's start")
 	}
-	raw, err := agyHooks(paths, "crewlet_ab12", 0, false, true, true)
+	raw, err := agyHooks(paths, "crewlet_ab12", 0, false, true)
 	if err != nil || !strings.Contains(strings.ReplaceAll(string(raw), "'", ""), "-pointer "+paths.AgyTranscriptStart()) {
 		t.Errorf("the Stop hook %s (%v) is not handed the transcript's start", raw, err)
 	}
@@ -268,10 +268,11 @@ func TestAnAntigravityRunNamesItsContinuedTranscriptsStart(t *testing.T) {
 // A turn that failed or met the cap ends it under a standing beat: a block opens
 // no turn and a turn settles after its last Stop, so it is the note's own, with
 // no Stop to come (measured on 2.0.15). The engine's end still ends it, once
-// its mark holds what the hook wrote.
+// its mark holds what the hook wrote and no memory capture is still out.
 //
 // Mutations: an over-watch blind to the ask, or to the beat; a beat that holds
-// a failed turn; a mark held whatever its process; an empty end mark taken.
+// a failed turn; a mark held whatever its process; an empty end mark taken; an
+// end the engine gave skipping the capture wait.
 func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
 	t.Parallel()
 	p := museScriptHome(t, nil)
@@ -283,13 +284,14 @@ func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The helper's stand-in says the main agent answered the last message
-	// where the case says so.
+	// where the case says so, and a capture still to settle where it says so.
 	runtime := t.TempDir()
 	node := filepath.Join(runtime, "build", "node", "bin", "node")
 	if err := os.MkdirAll(filepath.Dir(node), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(node, []byte("#!/bin/sh\n[ \"$GROK_ANSWERED\" = yes ]\n"), 0o700); err != nil {
+	if err := os.WriteFile(node, []byte("#!/bin/sh\n[ \"$3\" != capturing ] || { [ \"$GROK_CAPTURING\" = yes ] && echo j1; exit; }\n"+
+		"[ \"$GROK_ANSWERED\" = yes ]\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	gone := exec.Command("true")
@@ -299,11 +301,12 @@ func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
 	live, dead := strconv.Itoa(os.Getpid()), strconv.Itoa(gone.Process.Pid)
 	const failed, started = `"outcome":"Failed"`, `"msg":"agent-host live turn started"`
 	for _, tc := range []struct {
-		name     string
-		turn     string // the latest line of Grok's log for the main agent
-		answered bool   // the helper's word on the last message
-		marks    map[string]string
-		want     string
+		name      string
+		turn      string // the latest line of Grok's log for the main agent
+		answered  bool   // the helper's word on the last message
+		capturing bool   // the helper's word on a capture still to settle
+		marks     map[string]string
+		want      string
 	}{
 		{name: "a failed turn, nothing asking", turn: failed, want: "over"},
 		{name: "a failed turn under its Stop hook's ask", turn: failed, marks: map[string]string{p.HoldAsking(): live},
@@ -322,6 +325,8 @@ func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
 		{name: "a turn still working", turn: started, want: "held"},
 		{name: "the engine ended it", turn: started, marks: map[string]string{p.HoldAsking(): live,
 			p.HoldBeat(): live, p.HoldEnded(): ""}, want: "over"},
+		{name: "the engine ended it, a capture still out", turn: started, capturing: true,
+			marks: map[string]string{p.HoldEnded(): ""}, want: "held"},
 		{name: "an end still being marked", turn: started, marks: map[string]string{p.HoldAsking(): live,
 			p.HoldBeat(): live, p.HoldEnded(): "-"}, want: "held"},
 	} {
@@ -341,12 +346,16 @@ func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			answered := "no"
+			answered, capturing := "no", "no"
 			if tc.answered {
 				answered = "yes"
 			}
+			if tc.capturing {
+				capturing = "yes"
+			}
 			got := strings.TrimSpace(string(runSh(t, "GROK_AGENT_HOST_RUNTIME_DIR="+shellword.Quote(runtime)+
-				"; GROK_ANSWERED="+answered+"; export GROK_ANSWERED; s=s\ngrokagents() { :; }; grokturn() { echo "+
+				"; GROK_ANSWERED="+answered+"; GROK_CAPTURING="+capturing+"; export GROK_ANSWERED GROK_CAPTURING; s=s\n"+
+				sinceShell(openCodeClock)+"grokagents() { :; }; grokturn() { echo "+
 				shellword.Quote(tc.turn)+"; }\nif "+grokOver(p)+"; then echo over; else echo held; fi")))
 			if got != tc.want {
 				t.Errorf("the run is %s, want %s", got, tc.want)
@@ -355,7 +364,7 @@ func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
 	}
 }
 
-// A CAPPED RUN THAT ASKS REPORTS ITS REQUESTS LEFT, off what its count reads:
+// A CAPPED RUN THAT ASKS REPORTS ITS STEPS LEFT, off what its count reads:
 // Grok's daemon logs past their size at the launch, Muse's main and sub-agents'
 // records, and agy's job's stream with the firings its PreInvocation records,
 // what its run's requests are counted off; an uncapped run reports none.
@@ -363,7 +372,7 @@ func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
 // Mutations: the cap left out of any harness's hook; agy's Stop counting off
 // no stream, or off another file than the one the run is counted by, or
 // without the firings.
-func TestACappedRunThatAsksReportsItsRequestsLeft(t *testing.T) {
+func TestACappedRunThatAsksReportsItsStepsLeft(t *testing.T) {
 	t.Parallel()
 	paths := PathsFor(sandbox.NewFakeSandbox("b"))
 	has := func(t *testing.T, harness, command string, parts ...string) {
@@ -387,7 +396,7 @@ func TestACappedRunThatAsksReportsItsRequestsLeft(t *testing.T) {
 	if strings.Contains(strings.Join(museAsks(req, paths), " "), "-limit") {
 		t.Error("an uncapped Muse run's hook reports a cap")
 	}
-	raw, err := agyHooks(paths, "crewlet_ab12", 30, false, true, true)
+	raw, err := agyHooks(paths, "crewlet_ab12", 30, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +409,7 @@ func TestACappedRunThatAsksReportsItsRequestsLeft(t *testing.T) {
 	events := hooks["crewlet_ab12"]
 	has(t, "Antigravity's Stop", events["Stop"][0].Command, "-step-cap 30",
 		"-stream "+AntigravityCLI{}.Output(paths).Stdout, "-fired "+paths.AgyFired())
-	if raw, err = agyHooks(paths, "crewlet_ab12", 0, false, true, true); err != nil {
+	if raw, err = agyHooks(paths, "crewlet_ab12", 0, false, true); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(raw), "-stream") {

@@ -62,7 +62,7 @@ func TestAgysSetupRulesStayTheSetupsAndOnlyTheSeatsAreTaken(t *testing.T) {
 				put(t, root, rel, content) // a setup step's, cached or run in the box
 			}
 			first := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySetup: sandbox.MemorySetup{Made: true}}
-			listed, err := r.clearMemory(ctx, box, paths, first)
+			listed, err := r.clearMemory(ctx, box, paths, first, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -98,7 +98,7 @@ func TestAgysSetupRulesStayTheSetupsAndOnlyTheSeatsAreTaken(t *testing.T) {
 			}
 			// the turn continuing in the box, no setup step run since the listing
 			next := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySetup: sandbox.MemorySetup{From: launch}}
-			if _, err := r.clearMemory(ctx, box, paths, next); err != nil {
+			if _, err := r.clearMemory(ctx, box, paths, next, ""); err != nil {
 				t.Fatal(err)
 			}
 			for rel, content := range setup {
@@ -135,7 +135,7 @@ func TestAnAgyBoxWhoseSetupCannotBeListedTakesNoRuleOrSkill(t *testing.T) {
 			stored := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
 				{Path: "rules/stored.md", Content: "the seat's\n"}}}
 			req := sandbox.RunRequest{Memory: stored} // MemorySetup unknown: neither made nor carried
-			listed, err := r.clearMemory(ctx, box, paths, req)
+			listed, err := r.clearMemory(ctx, box, paths, req, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -180,7 +180,7 @@ func TestASkillComesBackWithoutWhatItsRowNeverCarriesAndTheTakeSaysSo(t *testing
 	r, ctx, paths := NewAntigravityCLI(), t.Context(), PathsFor(box)
 	root := paths.AgyCustomizations()
 	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySetup: sandbox.MemorySetup{Made: true}}
-	listed, err := r.clearMemory(ctx, box, paths, req)
+	listed, err := r.clearMemory(ctx, box, paths, req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestAnAgySkillIsTakenAsOneEntryADeleteRemovesWhole(t *testing.T) {
 	_, box, _ := memoryBox(t)
 	r, ctx, paths := NewAntigravityCLI(), t.Context(), PathsFor(box)
 	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySetup: sandbox.MemorySetup{Made: true}}
-	listed, err := r.clearMemory(ctx, box, paths, req)
+	listed, err := r.clearMemory(ctx, box, paths, req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,8 @@ func TestAnAgySkillIsTakenAsOneEntryADeleteRemovesWhole(t *testing.T) {
 // skill's name rule exactly where one of its scopes is a shared skill scope,
 // since a take refuses a seat's skill under a launched skill's name; and agy's
 // rule is the one 1.5.30 was measured listing skills by (its frontmatter's
-// name, quotes dropped, else the directory's; testdata/agy/1.5.30/memory).
+// name, quotes dropped, else the directory's; testdata/agy/1.5.30/memory). A
+// row reserving names has such a scope.
 //
 // Mutations, each red: drop a row's SkillName; read agy's name with its quotes.
 func TestASharedSkillScopeNamesItsSkillsAsItsHarnessDoes(t *testing.T) {
@@ -275,6 +276,9 @@ func TestASharedSkillScopeNamesItsSkillsAsItsHarnessDoes(t *testing.T) {
 		if shared != (row.SkillName != nil) {
 			t.Errorf("%s's row has a shared skill scope: %v, and names how its skills are named: %v; "+
 				"exactly a shared skill scope's row names it", name, shared, row.SkillName != nil)
+		}
+		if row.Reserved != nil && !shared {
+			t.Errorf("%s's row reserves skill names with no shared skill scope to hold them to", name)
 		}
 	}
 	for content, want := range map[string]string{
@@ -303,7 +307,7 @@ func TestAnAgySkillUnderALaunchedSkillsNameIsNotTheSeats(t *testing.T) {
 	root := paths.AgyCustomizations()
 	put(t, root, "skills/release/SKILL.md", "---\nname: release\ndescription: the setup's\n---\nTag it.\n")
 	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySetup: sandbox.MemorySetup{Made: true}}
-	listed, err := r.clearMemory(ctx, box, paths, req)
+	listed, err := r.clearMemory(ctx, box, paths, req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

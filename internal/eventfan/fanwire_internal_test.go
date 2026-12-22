@@ -77,6 +77,7 @@ func TestAQuestionMissingAnEdgeIsRefusedNamingIt(t *testing.T) {
 		QuestionEvent:      idParams{ID: "e"},
 		QuestionTrace:      idParams{ID: "t"},
 		QuestionTurn:       idParams{ID: "t"},
+		QuestionMeet:       idParams{ID: "m"},
 		QuestionPhases:     phasesParams{Limit: 10},
 		QuestionSeatPhases: phasesParams{AgentID: "agent-pm"},
 		QuestionTraceRows:  traceRowsParams{TraceIDs: []string{"t"}, Limit: 10},
@@ -184,6 +185,39 @@ func TestTheFeedFilterAndTheSpendCursorCrossTheWire(t *testing.T) {
 	}
 	if got := spendBack.query().Before; got == nil || *got != *cursor {
 		t.Errorf("the spend page's cursor %+v came back off the wire as %+v", cursor, got)
+	}
+}
+
+// ONE MEET'S FILTER CROSSES THE WIRE, on the listing and its axis: a peer
+// that read either without `meet_id` would answer every row in the window,
+// merged into a meet's page as though each had been said in it.
+//
+// Mutation: drop MeetID from listParamsOf or query, and both cases fail.
+func TestTheMeetFilterCrossesTheWire(t *testing.T) {
+	t.Parallel()
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	list := store.ListQuery{FloorAt: at, MeetID: "m-1", Limit: 10, At: at}
+	raw, err := json.Marshal(listParamsOf(list))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listBack listParams
+	if err := json.Unmarshal(raw, &listBack); err != nil {
+		t.Fatal(err)
+	}
+	if got := listBack.query().MeetID; got != "m-1" {
+		t.Errorf("a listing of meet m-1 came back off the wire asking for meet %q", got)
+	}
+	raw, err = json.Marshal(seriesParamsOf(store.HistogramQuery{ListQuery: list, Bucket: store.BucketHour}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seriesBack seriesParams
+	if err := json.Unmarshal(raw, &seriesBack); err != nil {
+		t.Fatal(err)
+	}
+	if got := seriesBack.query().MeetID; got != "m-1" {
+		t.Errorf("an axis of meet m-1 came back off the wire counting meet %q", got)
 	}
 }
 

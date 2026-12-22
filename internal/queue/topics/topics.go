@@ -2,7 +2,7 @@
 //
 // An agent's inbox subject (crewlet.agent.{seat-id}.inbox) is the engine's
 // routing primitive: the notification service publishes to it, the scheduler
-// fires into it, an A2A ask wakes a colleague through it, the sandbox
+// fires into it, a meet wakes a colleague through it, the sandbox
 // coordinator resumes a suspended turn on it, and the engine subscribes one
 // consumer per seat to it. Formatted by hand, that string has nine call sites
 // — nine chances for a producer and a consumer to disagree about a name that
@@ -202,7 +202,8 @@ const (
 	// turn would be launched on, which the holder's bench of spent plans
 	// decides (internal/engine, relaunchtarget.go); and whether a park holds
 	// its inbox, which lives in the holder's process alone (internal/engine,
-	// parkheld.go).
+	// parkheld.go); and a meet's call, whose seat counts and parks are the
+	// holder's (internal/engine, meetclaim.go).
 	//
 	// NOT EVENTS, for SearchPrefix's reason: the ephemeral request and reply of
 	// [queue.EventQueue.Ask].
@@ -218,6 +219,12 @@ const (
 	// Every node serves it and only the incarnation the seat's lease names
 	// answers.
 	HeldPark = HeldPrefix + "park"
+	// HeldMeet is where a meet's caller asks the node holding each seat it
+	// calls whether the seat joins on its run, is claimed for a turn or
+	// cannot, and releases the claims of a call that does not go ahead
+	// (internal/engine, meetclaim.go). Every node serves it and only the
+	// incarnation the seat's lease names answers.
+	HeldMeet = HeldPrefix + "meet"
 
 	// RelayPrefix prefixes the subjects a data node RELAYS what its own
 	// appliers announced on, to a peer whose own copy is out of service

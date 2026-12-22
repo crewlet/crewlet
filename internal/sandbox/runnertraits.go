@@ -4,14 +4,14 @@ import (
 	"context"
 	"slices"
 
-	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 // What the layer asks a runner instead of its harness's name: each fact an
 // optional capability of the [Runner] the manager holds for the harness
 // ([Manager.RunnerFor]), never a method of [Runner] itself, so a runner that
 // states none is read as the zero answer. What only the engine and a relaunch
-// read ([SessionTraits], the window) the engine asks the executor for.
+// read ([SessionTraits]) the engine asks the executor for.
 
 // ThreadTraits is what a runner's main-thread read can settle
 // ([mainThreadReader]). The zero value reads no thread.
@@ -85,27 +85,10 @@ func (c Charge) Tokens(n int64) int64 {
 // it continues, set by the engine from that harness's runner
 // (internal/sandbox/executor's SessionTraits).
 type SessionTraits struct {
-	// FirstRequest is the harness's built-in profile's, which the issue
-	// report reads too ([harnessprofile.Executor]).
-	FirstRequest harnessprofile.FirstRequest
-	CallKeying   CallKeying
-	// Charge is what a brief counts for in the harness's own estimate, for
-	// the relaunch's account of a first request it judged.
+	// CallKeying is the key a reading of the session names a call by.
+	CallKeying CallKeying
+	// Charge is what a brief counts for in the harness's own estimate.
 	Charge Charge
-}
-
-// windowPinner is a [Runner] whose harness pins its run to a context window,
-// as the collected record states it ([types.ExecutorCollected]). Optional: a
-// runner that is none records no window.
-type windowPinner interface{ PinnedWindow(model string) int }
-
-// pinnedWindow is the window runner pins a run on model to, 0 for a runner
-// that pins none.
-func pinnedWindow(runner Runner, model string) int {
-	if pinner, ok := runner.(windowPinner); ok {
-		return pinner.PinnedWindow(model)
-	}
-	return 0
 }
 
 // notesOffExplainer is a [noteReader] that says what in a box can switch its
@@ -159,21 +142,22 @@ func startsFresh(runner Runner) bool {
 	return ok && starter.StartsFresh()
 }
 
-// ResumeRefuser is a [Runner] whose script starts a session of its own where
-// its harness would not load the one a run continues ([Result.FellBackRefused]),
-// so the run carries [RunRequest.RefusedBrief]. FellBackRefused is the box's
-// word on it, off the job's record of its session, written before its harness
+// ResumeRefuser is a [Runner] whose script refuses to resume a session a run
+// continues and starts one of its own ([Result.FellBackRefusal]), under the
+// one loss ResumeRefusal names ("" where it refuses none), so the run carries
+// [RunRequest.RefusedBrief] told under it. FellBackRefusal is the box's word
+// on it, off the job's record of its session, written before its harness
 // starts. Optional, and EXPORTED so a runner asserts it implements it: a
 // renamed method would hand a refused session's model the restore's words.
 type ResumeRefuser interface {
-	RefusesResume() bool
-	FellBackRefused(ctx context.Context, box Sandbox) (bool, error)
+	ResumeRefusal() executorkeep.Loss
+	FellBackRefusal(ctx context.Context, box Sandbox) (executorkeep.Loss, error)
 }
 
 // refuser is runner as a [ResumeRefuser] that refuses, nil where it refuses
 // none.
 func refuser(runner Runner) ResumeRefuser {
-	if r, ok := runner.(ResumeRefuser); ok && r.RefusesResume() {
+	if r, ok := runner.(ResumeRefuser); ok && r.ResumeRefusal() != "" {
 		return r
 	}
 	return nil

@@ -96,7 +96,7 @@ const WIRE_KIND: Record<ObjectKind, ResourceKind | null> = {
   schedule: "schedule",
   event: null,
   node: null,
-  channel: null,
+  meet: null,
   tool: null,
   integration: null,
   credential: null,

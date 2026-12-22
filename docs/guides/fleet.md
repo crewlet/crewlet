@@ -30,7 +30,7 @@ labelled partial rather than silently short. See [Search](search.md).
 `coordination.type: local` holds them in this process, so every node would
 believe it owns the whole company. It covers *only* the leases: the fleet's
 shared records (token counter, completion ledger, delivery dedupe,
-agent-to-agent channels, scheduled-fire claims, executors' records) are on the
+meets, scheduled-fire claims, executors' records) are on the
 KV whatever this says, because each must outlive the process. A fleet needs
 `coordination.type: embedded-kv`; Tier A refuses `local` beside a clustered or
 external stream by name.

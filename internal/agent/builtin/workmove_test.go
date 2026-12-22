@@ -377,7 +377,7 @@ func TestAMoveStoppedAfterItsRootMovedSaysWhatFinishesIt(t *testing.T) {
 		"a task in the trash": {
 			stop: worklet.MoveStopped{Root: "i1", Key: "OPS-3", Target: "OPS",
 				Followed: 4, Of: 5, Waiting: "ENG-9", Err: refused},
-			want:  []string{"ENG-9 is in the trash", "restored", "exactly the same arguments"},
+			want:  []string{"ENG-9 is in the trash", "restore it", "exactly the same arguments"},
 			waits: "ENG-9",
 		},
 		"a step this node cannot vouch for": {

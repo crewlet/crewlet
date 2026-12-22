@@ -91,17 +91,16 @@ func serveCodexStandIn(socket, record string) int {
 }
 
 // answerCodexStandIn answers one client: the threads record/threads holds
-// ([standInThreads]), each listed and read; initialize, thread/resume and
-// thread/turns/list with a turn in flight, then as many token-usage updates
-// as record/steps says (each a model response); turn/steer, recorded to
-// record/steers; and turn/interrupt, recorded to record/interrupted; where
-// record/server-dies exists, the first thread/backgroundTerminals/list ends
-// the server, as a crash would. Where
-// record/idle exists no turn is in flight, and where record/final exists the
-// turn completed before the interrupt reached it: either way an interrupt is
-// refused as Codex refuses one of no turn, and recorded to
-// record/interrupt-refused instead. A thread's commands left running are
-// record/shells-<id>'s `<item> <command>` lines.
+// ([standInThreads]), each listed and read; initialize; thread/resume, recorded
+// to record/resumes, refused in record/resume-refused's words; thread/turns/list
+// with a turn in flight, then as many token-usage updates as record/steps says
+// (each a model response); turn/steer, recorded to record/steers; turn/interrupt,
+// recorded to record/interrupted. Where record/server-dies exists, the first
+// thread/backgroundTerminals/list ends the server, as a crash would. Where
+// record/idle exists no turn is in flight, where record/final does the turn ended
+// before the interrupt reached it: either way it is refused as Codex refuses one
+// of no turn, and recorded to record/interrupt-refused. A thread's commands left
+// running are record/shells-<id>'s `<item> <command>` lines.
 func answerCodexStandIn(ws *websocket.Conn, record string) {
 	dec := json.NewDecoder(ws)
 	thread := ""
@@ -133,7 +132,13 @@ func answerCodexStandIn(ws *websocket.Conn, record string) {
 			}
 			_ = json.Unmarshal(call.Params, &p)
 			thread = p.ThreadID
+			standInNote(record, "resumes", call.Params)
 			result = map[string]any{"thread": map[string]any{"turns": turns}}
+			if why, err := os.ReadFile(filepath.Join(record, "resume-refused")); err == nil { //nolint:gosec // the case's own file
+				refusal = map[string]any{"code": -32600, "message": string(why)}
+			}
+		case "modelProvider/list":
+			result = map[string]any{"defaultProviderId": "openai", "data": []any{}}
 		case "thread/turns/list":
 			result = map[string]any{"data": turns}
 		case "config/read":
@@ -294,15 +299,15 @@ const codexStandInClone = `  if [ -e "$rec/clone-src" ]; then
 const codexStandInThread = "019a1f62-fbda-7aa2-af57-6c0abeb8e50b"
 
 // codexStandIn is a box's stand-in `codex`: `--version` prints release;
-// `app-server` over stdio (the guard) records argv, directory, home and
-// requests and prints record/config-read, else the run's layers; `--listen`
+// `app-server` over stdio (the guard) records argv, directory, home,
+// environment and requests and prints record/config-read, else the run's layers; `--listen`
 // records argv and runs this binary as the server; `exec` appends its argv to
 // record/execs and its environment to record/env-every, the first records argv,
 // stdin and environment, clones ([codexStandInClone]), answers `done` on its
 // thread (or [codexStandInThread]), appends one turn's rollout (300 in, 200
-// cached, 40 out, a 258400 window, two plan windows) and record/spawn's
-// `thread|line` lines (SESSION the run's, `thread!|line` torn), waiting for
-// record/wait-steer's steer or record/final's refused interrupt; record/block
+// cached, 40 out, a 258400 window, two plan windows; else record/turn-lines) and
+// record/spawn's `thread|line` lines (SESSION the run's, `thread!|line` torn), waits
+// for record/wait-steer's steer or record/final's refused interrupt; record/block
 // works until interrupted (exit 1, turn_aborted), its server stops or SIGTERM,
 // once (record/order), or stand-one's second. Later: [codexSubAgentBox].
 func codexStandIn(t *testing.T, box sandbox.Sandbox, release, record string) {
@@ -321,7 +326,7 @@ func codexStandIn(t *testing.T, box sandbox.Sandbox, release, record string) {
 rec=%[1]s
 dies() { sp=$(cat "$rec/server-pid"); kill -9 "$sp"; i=0; while kill -0 "$sp" 2> /dev/null && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i+1)); done; ! kill -0 "$sp" 2> /dev/null || : > "$rec/server-outlived-kill"; [ ! -e "$rec/await-guard" ] || { i=0; until [ -e %[10]s ] || [ -e %[11]s ] || [ "$i" -ge 200 ]; do sleep 0.05; i=$((i+1)); done; [ -e %[10]s ] || [ -e %[11]s ] || : > "$rec/guard-unseen"; }; }
 if [ "$1" = app-server ] && [ "$2" != --listen ]; then
-  printf '%%s\n' "$@" > "$rec/guard-argv"; pwd -P > "$rec/guard-cwd"; printf '%%s\n' "$CODEX_HOME" > "$rec/guard-home"
+  printf '%%s\n' "$@" > "$rec/guard-argv"; pwd -P > "$rec/guard-cwd"; printf '%%s\n' "$CODEX_HOME" > "$rec/guard-home"; env > "$rec/guard-env"
   cp "$CODEX_HOME/config.toml" "$rec/guard-config.toml" 2> /dev/null
   i=0; while [ "$i" -lt 3 ] && IFS= read -r l; do printf '%%s\n' "$l" >> "$rec/guard-stdin"; i=$((i+1)); done
   if [ -e "$rec/config-read" ]; then cat "$rec/config-read"; else printf '%%s\n' '{"id":2,"result":{"config":{},"layers":[{"name":{"type":"sessionFlags"},"config":{}},{"name":{"type":"user","file":"/h/config.toml"},"config":{}}]}}'; fi; exit 0
@@ -352,6 +357,8 @@ exec)
     if [ -e "$rec/again" ]; then printf '%%s %%s\n' "$(cat "$rec/again")" "$6" >> "$rec/threads"; : > "$rec/active-$(cat "$rec/again")"; rm "$rec/again"; fi
     printf '%%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"after-subagents"}}' '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'; exit 0; fi
   printf '%%s\n' "$@" > "$rec/exec-argv"; pwd > "$rec/exec-cwd"; env > "$rec/env"; mv "$rec/stdin.in" "$rec/stdin"
+  cp "$rec/resumes" "$rec/resumed-before-exec" 2> /dev/null || :
+  [ ! -e "$rec/block-follow" ] || mkdir -p -- "$(cat "$rec/block-follow")"
 %[9]s
   tid=%[6]s; [ "$5" != resume ] || tid=$6
   printf '{"type":"thread.started","thread_id":"%%s"}\n{"type":"turn.started"}\n' "$tid"
@@ -364,7 +371,7 @@ exec)
   { cat <<'EOF'
 %[7]s
 EOF
-  } | { if [ -e "$rec/no-usage" ]; then grep -v token_usage_record; else cat; fi; } >> "$f"
+  } | { if [ -e "$rec/turn-lines" ]; then cat "$rec/turn-lines"; elif [ -e "$rec/no-usage" ]; then grep -v token_usage_record; else cat; fi; } >> "$f"
   [ ! -e "$rec/notify-after" ] || cat "$rec/notify-after" >> "$f"
   [ ! -e "$rec/spawn" ] || mkdir -p "$CODEX_HOME/sessions/2026/11/22"
   [ ! -e "$rec/spawn" ] || sed "s/SESSION/$tid/" "$rec/spawn" | while IFS='|' read -r name body; do case "$name" in *!) printf '%%s' "$body" >> "$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-01-${name%%!}.jsonl";; *) printf '%%s\n' "$body" >> "$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-01-$name.jsonl";; esac; done

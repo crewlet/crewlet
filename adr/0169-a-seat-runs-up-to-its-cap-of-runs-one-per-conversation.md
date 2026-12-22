@@ -17,6 +17,9 @@
   - `internal/sandbox.TestARunLeavingReadmitsWhatWaitedOnItAndNeverWhatAnotherHolds`
   - `internal/engine.TestADeliveryBelowTheCapWaitsAsideOnTheRunItRelatesToOrStartsBeside`
   - `internal/engine.TestABusySeatsWakeIsRoutedSetAsideAndReadmittedAsTheRunLeaves`
+  - `internal/sandbox.TestAMeetClaimIsAReservationOnlyItsOwnLaunchPasses`
+  - `internal/sandbox.TestAnUntakenClaimFreesItsSlotAtItsLapse`
+  - `internal/sandbox.TestAMeetClaimIsRefusedOnASeatThisNodeDoesNotHold`
 - **Cost-when-tried:** before this record a seat whose executor run held it took no other work for the run's hours, an unrelated person's ask included, and the rule lived in several places (node admission, the coordinator's hold, the owed resume's wait), each assuming one; nothing let an operator give a seat room for two.
 - **Tag-status:** unreleased
 
@@ -54,6 +57,12 @@ This amends ADR-0065's statement, carried in `.claude/rules/architecture.md`, th
 
 A run launched beside the seat's other runs is told of them and may message one of the same requester or wait for one to leave its slot ([ADR-0176](0176-a-seats-runs-see-and-message-each-other.md)). A run parked so keeps its keys and no slot: its mail waits aside behind it until it resumes or ends.
 
+## Amendment: a meet's claim
+
+A meet's call is answered at once for each seat it calls, and starts nothing when a seat it needs cannot join (crewlet/crewlet#2823). So the node holding a called seat decides its room and **claims the slot in the same step, under the coordinator's lock**: a fourth road into the reservation, taken before any run's write. The claim counts as a reserved slot and keeps its conversation busy, so no other launch takes the room the caller was told of, and it holds no inbox, as no reservation does. Once every needed seat is claimed the caller starts each on the seat's control topic, never its inbox, which the cap, a pause or a park holds, and the start binds the claim to the turn it runs, whose launch takes it over as its slot. A claim no start binds lapses after thirty seconds (`sandbox.MeetClaimLife`), its slot and conversation readmitted; one bound and never launched is given back by the start that bound it. A seat let go takes its claims with it, and its next holder records a seat claimed under an older lease and never started as lost before its control topic opens, so a start still on its way starts nothing.
+
+**Why not the obvious ways.** A check read from the store on the caller's node lags the writes still out and sees neither park, so a seat free in the answer could be full a moment later. A start on the inbox waits behind the cap, a hold or a deferral at its head, which is the wait the meet exists to remove.
+
 ## Amendment: a finishing run holds no slot and keeps its keys
 
-A run whose turn ended while its harness runs its own passes after it waits in `finishing` ([ADR-0214](0214-a-runs-harness-finishes-its-own-passes-after-the-turn.md)): it holds no slot, and keeps its keys as a run parked on another does, so its conversation's mail waits aside until its passes end and its record goes.
+A run whose turn ended while its harness runs its own passes after it waits in `finishing` ([ADR-2865](2865-a-runs-harness-finishes-its-own-passes-after-the-turn.md)): it holds no slot, and keeps its keys as a run parked on another does, so its conversation's mail waits aside until its passes end and its record goes.

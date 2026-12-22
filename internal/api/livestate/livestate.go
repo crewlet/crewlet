@@ -712,7 +712,7 @@ func (s *LiveState) Apply(env *Envelope) (change Change) {
 		change.Tokens = s.foldSpend(*env, payload)
 	}
 	// A FINISHING RUN'S LAUNCH RECORD goes out as its passes are collected, so
-	// the run leaves the set then too, its passes' end missed or not (ADR-0214).
+	// the run leaves the set then too, its passes' end missed or not (ADR-2865).
 	if env.Type == launchType && s.leaveFinishing(str(payload, "turn_id"), str(payload, "launch_id")) {
 		change.Executors = true
 	}
@@ -1065,9 +1065,9 @@ func (s *LiveState) recordEvent(env *Envelope) {
 		// Read off the envelope Apply just stamped, rather than derived a
 		// second time: one derivation is what keeps the live row and the
 		// seeded one agreeing about the same event.
-		Failed:    env.Failed,
-		AgentID:   env.AgentID,
-		ChannelID: env.ChannelID,
+		Failed:  env.Failed,
+		AgentID: env.AgentID,
+		MeetID:  env.MeetID,
 	}
 	s.feed = append(s.feed, row)
 	s.trimFeed()

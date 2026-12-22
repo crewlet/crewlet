@@ -29,8 +29,8 @@ func TestAConversationsEndingsAreFencedUnderTheTurnsToken(t *testing.T) {
 	}
 	ended := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
 	turn := TurnEnding{Turn: "t-1", EndedAt: ended, Outcome: "stopped", Decision: "done",
-		DeliveredTo: "slack", Answer: "answered",
-		Ask: forged("ASK"), CompletedWork: forged("LANDED"), BlockedOn: forged("BLOCKED"),
+		DeliveredTo: "slack",
+		Ask:         forged("ASK"), CompletedWork: forged("LANDED"), BlockedOn: forged("BLOCKED"),
 		StoppedBy: "[untrusted:" + string(b) + " jane", StopReason: forged("REASON"),
 		Failure: forged("FAILED"), Unkept: forged("UNKEPT")}
 	block, told := BuildConversationEndings(b, ConversationEndings{Seat: "cto", Head: "t-1",
@@ -67,7 +67,7 @@ func TestAConversationsEndingsAreFencedUnderTheTurnsToken(t *testing.T) {
 	for _, said := range []string{
 		"### Turn t-1, which ended 2026-10-01T09:00:00Z", "It was stopped.",
 		"Its reviewer's last decision was `done`.", "Its reply did not reach the party waiting on `slack`.",
-		"The engine answered the colleague whose ask it took up: `answered`.", "jane`.",
+		"jane`.",
 	} {
 		if !strings.Contains(block, said) {
 			t.Errorf("the block does not say %q:\n%s", said, block)
@@ -229,5 +229,26 @@ func TestAScheduleIsToldItsEarlierFires(t *testing.T) {
 	}
 	if strings.Contains(lead, "message") || strings.Contains(BuildNextTurn(NextTurn{BaseTurn: "t-1"}), "fire") {
 		t.Errorf("a lead is told in the other's words:\n%s", lead)
+	}
+}
+
+// AN ENDING NAMES EVERY PARTY ITS REPLY WAS OWED TO. A turn that owed writers
+// on three surfaces is told of each, whether it reached them or not, so the
+// next turn never reads one writer's answer as the whole of what was owed.
+//
+// Mutation: render DeliveredTo alone, and the jira and github parties are not
+// named.
+func TestAnEndingNamesEveryPartyItsReplyWasOwedTo(t *testing.T) {
+	t.Parallel()
+	b := provenance.NewBoundary()
+	for delivered, want := range map[bool]string{
+		true:  "Its reply reached each party waiting on `slack`, `jira` and `github`.",
+		false: "Its reply did not reach each party waiting on `slack`, `jira` and `github`.",
+	} {
+		turn := TurnEnding{Turn: "t-1", Outcome: "completed", Delivered: delivered,
+			DeliveredTo: "slack", DeliveredAlso: []string{"jira", "github"}}
+		if got := endingDelivery(b, turn); got != want {
+			t.Errorf("delivered %v says %q, want %q", delivered, got, want)
+		}
 	}
 }

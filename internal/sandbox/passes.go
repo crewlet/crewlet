@@ -20,7 +20,7 @@ import (
 // FINISHING; its poll answers [JobFinishing], the answer is collected and the
 // turn resumed at once, and the box runs on until the passes end or reach
 // their bound. A second collection carries what they wrote and spent. See
-// ADR-0214.
+// ADR-2865.
 
 // HarnessPass is a harness pass that runs after its agent's turn: a named string,
 // so one a newer box names is a value this build shows as it reads, never a
@@ -233,7 +233,7 @@ func (r PendingRun) JobPasses() *RunPasses {
 // passes with it: they are over already, or the run holds what a park or a hold
 // waits on (a question, a held call, a person's hold, a withdrawn question, an
 // answer kept for a held run), whose read must end the job as an ordinary
-// collection does, so a hold never opens while the passes run (ADR-0214).
+// collection does, so a hold never opens while the passes run (ADR-2865).
 func (r PendingRun) collectsWhole() bool {
 	p := r.JobPasses()
 	if p == nil || p.Collected {

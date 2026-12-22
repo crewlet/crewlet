@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
@@ -1171,30 +1172,18 @@ func TestTheBitmapAlarmSaysWhatLeavesItsBudgetShort(t *testing.T) {
 	alone, seats := mib(runtimeShare(false, memory)), mib(runtimeShare(true, memory))
 	perSet := mib(executor.LiveAdvancePoolBytes() * 10 / 9)
 	perReading := mib(executor.ReadingPoolBytes(executor.ReadingTypicalBytes) * 10 / 9)
-	lowered := fmt.Sprintf("once the memory is less than the node's lines, its transfers' %s each and the floor, "+
-		"and to nothing once it is less than the lines and the transfers", transfer)
+	const lowered = "once the memory is less than the node's lines, its transfers' %s and the floor, " +
+		"and to nothing once it is less than the lines and the transfers"
 	restart := "a restart over the lowered memory sizes an unset %s to it, and refuses one set by hand that it " +
 		"no longer holds."
 	for _, want := range []string{
-		fmt.Sprintf("%s for every transfer its git lane admits", transfer),
-		fmt.Sprintf("%s for each core its memory backs at %s a core, less what keeps the background work its "+
-			"floor, %s MiB (one compaction of a repository of %s objects)", serving, core, floorMiB, floorObjects),
-		fmt.Sprintf("no more than one for every %s, and leaves the background work %s for each backed core, "+
-			"or the floor where that is more", amount(t, gitproc.TransferShare),
-			amount(t, cache.MaintenanceMemoryPerCore)),
+		fmt.Sprintf("less what keeps the background work its floor (one compaction of a repository of %s objects)",
+			floorObjects),
 		"A node that cannot keep the floor beside its lines and its transfers is refused at boot, a " +
 			"gitlet.max_transfers set by hand past the most that keep it naming that most",
-		"falls short of the floor " + lowered,
+		"falls short of the floor " + fmt.Sprintf(lowered, "shares"),
 		"It clears when the node is given that memory back, in place or at a boot; " +
 			fmt.Sprintf(restart, "gitlet.max_transfers"),
-		fmt.Sprintf("first the Go runtime's share for the executor's pools it runs and its object store's buffers "+
-			"(%s MiB of transcript reads and buffers, %s "+
-			"MiB on a node running seats, and %s MiB for each further set of stage buffers and %s MiB for each "+
-			"further reading its memory backs past its floors) and the answers in flight (%s MiB), the store's "+
-			"page cache (a sixteenth of its memory) and its read lane (%s a core), and on a node whose boxes "+
-			"run harnesses on its host the line it keeps for them, at least one run, which takes what Gitlet's "+
-			"cores leave (docs/guides/deployment.md, The boxes' line), then of the memory they leave", alone,
-			seats, perSet, perReading, mib(nodebudget.AnswersLine), amount(t, gitproc.ReadMemory)),
 	} {
 		if !strings.Contains(remedy, want) {
 			t.Errorf("the %s remedy does not say %q: %s", statelog.KindCodeMaintenanceRefused, want, remedy)
@@ -1224,7 +1213,7 @@ func TestTheBitmapAlarmSaysWhatLeavesItsBudgetShort(t *testing.T) {
 		{filepath.Join("docs", "concepts", "gitlet.md"), []string{
 			"refuses to boot on a figure past the most transfers that leave the background work its floor, " +
 				"naming that most",
-			"takes the serving share first: the budget falls short of the floor " + lowered,
+			"takes the serving share first: the budget falls short of the floor " + fmt.Sprintf(lowered, transfer+" each"),
 			"Memory given back in place restores it; " + fmt.Sprintf(restart, "`gitlet.max_transfers`"),
 		}},
 		{filepath.Join("docs", "guides", "deployment.md"), []string{
@@ -1346,13 +1335,13 @@ func TestTheConceptPageSizesAGitletNodeByTheCachesOwnFigures(t *testing.T) {
 		return memory - cache.MemoryReserve(transfers, cores, memory, 0), transfers
 	}
 	// A SEATS NODE WITH BOX RUNS, Claude Code's, keeps Gitlet two cores' shape
-	// of 8 GiB on four and its boxes the rest (nodebudget's order of keeping).
+	// of 12 GiB on four and its boxes the rest (nodebudget's order of keeping).
 	claude, _ := executor.ResidentPeakOn("claude-code", sandbox.Direct)
 	boxNode := budgetNode(t, nodeWork(true), 4)
 	boxNode.Runs = []config.HostRun{{Harness: "claude-code", Cell: config.PlacementDirect}}
-	boxLines := boxNode.WithSets(8<<30, 4, 0) // its sets come from the box line, whatever Gitlet's lanes
-	if kept := int64(8<<30) - boxLines.Kept(); kept != 2*gitproc.CoreMemory {
-		t.Errorf("a seats node of 8 GiB on four cores with box runs keeps Gitlet %d, want two cores' shape", kept)
+	boxLines := boxNode.WithSets(12<<30, 4, 0) // its sets come from the box line, whatever Gitlet's lanes
+	if kept := int64(12<<30) - boxLines.Kept(); kept != 2*gitproc.CoreMemory {
+		t.Errorf("a seats node of 12 GiB on four cores with box runs keeps Gitlet %d, want two cores' shape", kept)
 	}
 	shape, _ := left(4, 4*gitproc.CoreMemory)
 	large, _ := left(4, 16<<30)
@@ -1375,7 +1364,7 @@ func TestTheConceptPageSizesAGitletNodeByTheCachesOwnFigures(t *testing.T) {
 		fmt.Sprintf("keeps %s of it for every git transfer it admits at once and %s for each core its git runs on",
 			amount(t, gitproc.TransferMemory), amount(t, cache.ServingMemoryPerCore)),
 		fmt.Sprintf("the cores the memory backs at %s a core", amount(t, gitproc.CoreMemory)),
-		fmt.Sprintf("with Claude Code's %s MiB runs in `direct` boxes, a seats node of 8 GiB on four cores keeps "+
+		fmt.Sprintf("with Claude Code's %s MiB runs in `direct` boxes, a seats node of 12 GiB on four cores keeps "+
 			"Gitlet %s, two cores' shape, and its boxes %s MiB.", mib(claude.Base()), amount(t, 2*gitproc.CoreMemory),
 			mib(boxLines.Boxes)),
 		fmt.Sprintf("a node of 64 cores and 16 GiB admits %d transfers rather than %d, and runs as the %s-core node "+
@@ -1462,12 +1451,20 @@ func seatsBesideGitlet(t *testing.T) []string {
 		seats  bool
 	}
 	// Each size of CoreMemory a core, with seats and without, and the
-	// smallest a node without seats is refused at.
+	// smallest a node without seats is refused at. Past one core, a node
+	// running seats keeps its stores' rebuilds too (nodebudget's Rebuild),
+	// and the page cache its share of what they add: its rows add both, to
+	// the GiB, so each holds its cores' shape.
 	shapes := []shape{{1, 1 << 30, false}}
+	rebuilds := (executorkeep.StoreRoomMemoryBytes*16/15 + 1<<30 - 1) / (1 << 30) << 30
 	var onS3 []string
 	for _, cores := range []int{1, 2, 4, 8} {
 		for _, seats := range []bool{false, true} {
-			shapes = append(shapes, shape{cores, int64(cores) * gitproc.CoreMemory, seats})
+			memory := int64(cores) * gitproc.CoreMemory
+			if seats && cores > 1 {
+				memory += rebuilds
+			}
+			shapes = append(shapes, shape{cores, memory, seats})
 		}
 	}
 	for _, sh := range shapes {

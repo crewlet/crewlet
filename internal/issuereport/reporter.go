@@ -354,12 +354,8 @@ func (r *Reporter) onCollected(ctx context.Context, rec types.ExecutorCollected)
 		FactSessionSizeBucket: enumFact(SizeBucket(rec.SessionTakenBytes)),
 		FactSessionContinued:  boolFact(rec.HarnessSessionContinued),
 	}
-	// A harness this build runs no executor on has none, which stops the report.
-	if judged, ok := firstRequestOf(rec.Harness); ok {
-		facts[FactFirstRequest] = judged
-	}
-	// The window the run was pinned to, which only a pinned harness's record carries.
-	if rec.ContextWindowTokens > 0 {
+	// The window the run's harness reported, where it reported one a harness may.
+	if rec.ContextWindowTokens > 0 && rec.ContextWindowTokens <= maxWindowFact {
 		facts[FactContextWindowTokens] = intFact(int64(rec.ContextWindowTokens))
 	}
 	r.Observe(ctx, Signal{Class: ClassContextExhaustedLoop, Subject: session,

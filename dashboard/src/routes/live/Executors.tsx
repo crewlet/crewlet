@@ -323,7 +323,7 @@ export function DelegateBanner({
  */
 export function doingLine(run: ExecutorRow): string {
   // ITS TURN IS OVER and its ending waits on the harness's own passes after it
-  // (ADR-0214): the box still works, and holds no slot of the seat.
+  // (ADR-2865): the box still works, and holds no slot of the seat.
   if (run.status === "finishing") {
     return "Its turn is over; the harness is wrapping up in its box.";
   }

@@ -284,39 +284,32 @@ func TestTheFingerprintIsTheContractsDigest(t *testing.T) {
 }
 
 // AN IDENTITY FACT SPLITS A CLASS, and nothing else does. The same defect on two
-// engines is one fingerprint whatever an integer or an optional fact says; a session
-// continued and one not are two defects, and so are a session judged by its run's
-// window and one judged in its box, while two harnesses judged alike are one.
+// engines is one fingerprint whatever an integer or an optional fact says, and on
+// two harnesses too; a session continued and one not are two defects.
 func TestAnIdentityFactSplitsAClassAndNothingElseDoes(t *testing.T) {
 	t.Parallel()
 	entry, _ := entryOf(ClassContextExhaustedLoop)
 	claude, codex := harnessOf("claude-code", "2.1.310"), harnessOf("codex", "0.171.0")
-	opencode := harnessOf("opencode", "1.0.70")
-	base := func(harness *Harness, continued bool, size string) map[FactKey]FactValue {
-		judged, _ := firstRequestOf(string(harness.Name))
-		return map[FactKey]FactValue{FactSessionContinued: boolFact(continued), FactSessionSizeBucket: enumFact(size),
-			FactFirstRequest: judged}
+	base := func(continued bool, size string) map[FactKey]FactValue {
+		return map[FactKey]FactValue{FactSessionContinued: boolFact(continued), FactSessionSizeBucket: enumFact(size)}
 	}
 	of := func(harness *Harness, facts map[FactKey]FactValue) Fingerprint {
 		return entry.fingerprintOf(entry.Component, entry.Site, harness, facts)
 	}
-	first := of(claude, base(claude, true, "0-64KiB"))
-	if got := of(harnessOf("claude-code", "9.9.9"), base(claude, true, "16MiB+")); got != first {
+	first := of(claude, base(true, "0-64KiB"))
+	if got := of(harnessOf("claude-code", "9.9.9"), base(true, "16MiB+")); got != first {
 		t.Errorf("a harness release or a size bucket split the defect: %s and %s", got, first)
 	}
-	windowed := base(claude, true, "0-64KiB")
+	windowed := base(true, "0-64KiB")
 	windowed[FactContextWindowTokens] = intFact(100_000)
 	if got := of(claude, windowed); got != first {
 		t.Errorf("an optional integer split the defect: %s and %s", got, first)
 	}
-	if got := of(claude, base(claude, false, "0-64KiB")); got == first {
+	if got := of(claude, base(false, "0-64KiB")); got == first {
 		t.Error("a session continued and one not are one fingerprint")
 	}
-	if got := of(codex, base(codex, true, "0-64KiB")); got != first {
-		t.Errorf("two harnesses judged by their run's window split the defect: %s and %s", got, first)
-	}
-	if got := of(opencode, base(opencode, true, "0-64KiB")); got == first {
-		t.Error("a session judged by its window and one judged in its box are one fingerprint")
+	if got := of(codex, base(true, "0-64KiB")); got != first {
+		t.Errorf("two harnesses split the defect: %s and %s", got, first)
 	}
 }
 
@@ -810,8 +803,7 @@ func TestAFactOutsideItsDeclarationIsRefused(t *testing.T) {
 	t.Parallel()
 	entry, _ := entryOf(ClassContextExhaustedLoop)
 	withBase := func(key FactKey, value FactValue) map[FactKey]FactValue {
-		facts := map[FactKey]FactValue{FactSessionSizeBucket: enumFact("0-64KiB"), FactSessionContinued: boolFact(true),
-			FactFirstRequest: enumFact("box")}
+		facts := map[FactKey]FactValue{FactSessionSizeBucket: enumFact("0-64KiB"), FactSessionContinued: boolFact(true)}
 		facts[key] = value
 		return facts
 	}
@@ -821,7 +813,6 @@ func TestAFactOutsideItsDeclarationIsRefused(t *testing.T) {
 	for name, facts := range map[string]map[FactKey]FactValue{
 		"undeclared":  withBase(FactDeferCause, enumFact(string(queue.DeferParked))),
 		"not its set": withBase(FactSessionSizeBucket, enumFact("Acme-Payroll-Corp")),
-		"no such way": withBase(FactFirstRequest, enumFact("acme")),
 		"wrong type":  withBase(FactSessionSizeBucket, intFact(1)),
 		"negative":    withBase(FactContextWindowTokens, intFact(-1)),
 		"too large":   withBase(FactContextWindowTokens, intFact(maxWindowFact+1)),
@@ -841,7 +832,7 @@ func TestARequiredFactLeftOutStopsTheReport(t *testing.T) {
 		t.Error("a required fact was left out and nothing refused it")
 	}
 	if _, err := entry.checked(map[FactKey]FactValue{
-		FactSessionSizeBucket: enumFact("0-64KiB"), FactSessionContinued: boolFact(false), FactFirstRequest: enumFact("window"),
+		FactSessionSizeBucket: enumFact("0-64KiB"), FactSessionContinued: boolFact(false),
 	}); err != nil {
 		t.Errorf("the optional fact was required: %v", err)
 	}
@@ -917,7 +908,7 @@ func TestTheContextLoopIsReportedAtItsThresholdAndNotBefore(t *testing.T) {
 	}
 	r.publish(collectedExhausted("conversation"))
 	entry, _ := entryOf(ClassContextExhaustedLoop)
-	rec := r.settled(FingerprintOf(entry.ID, entry.Component, entry.Site, "first_request=window", "session_continued=true"))
+	rec := r.settled(FingerprintOf(entry.ID, entry.Component, entry.Site, "session_continued=true"))
 	if rec.Status != coord.IssueReportFiled || rec.Issue != genuineIssue {
 		t.Errorf("record = %+v, want it filed with the relay's address", rec)
 	}
@@ -936,7 +927,7 @@ func TestTheContextLoopIsReportedAtItsThresholdAndNotBefore(t *testing.T) {
 		t.Errorf("count = %d, want %d", sent.Occurrence.Count, threshold)
 	}
 	if sent.Facts["context_window_tokens"] != float64(1_000_000) || sent.Facts["session_size_bucket"] != "512KiB-1MiB" ||
-		sent.Facts["session_continued"] != true || sent.Facts["first_request"] != "window" {
+		sent.Facts["session_continued"] != true {
 		t.Errorf("facts = %v", sent.Facts)
 	}
 }
@@ -1887,10 +1878,26 @@ var wiredSignals = []wiredSignal{
 			r.publish(collectedExhausted("c"))
 		}
 	}},
-	{"the context loop under OpenCode, whose window the engine does not set", ClassContextExhaustedLoop, func(r *rig) {
+	{"the context loop under Codex, judged by the window its run is pinned to", ClassContextExhaustedLoop, func(r *rig) {
 		for range entryThreshold(ClassContextExhaustedLoop) {
 			rec := collectedExhausted("c")
-			rec.Harness, rec.HarnessVersion = "opencode", "1.0.70"
+			rec.Harness, rec.HarnessVersion = "codex", "0.171.0"
+			r.publish(rec)
+		}
+	}},
+	{"the context loop whose harness reported no window", ClassContextExhaustedLoop, func(r *rig) {
+		for range entryThreshold(ClassContextExhaustedLoop) {
+			rec := collectedExhausted("c")
+			rec.ContextWindowTokens = 0
+			r.publish(rec)
+		}
+	}},
+	// A BOX'S WORD, so it can be any number: one past the fact's bound is left
+	// out, and never costs the report.
+	{"the context loop whose box named a window past the bound", ClassContextExhaustedLoop, func(r *rig) {
+		for range entryThreshold(ClassContextExhaustedLoop) {
+			rec := collectedExhausted("c")
+			rec.ContextWindowTokens = maxWindowFact + 1
 			r.publish(rec)
 		}
 	}},
@@ -2027,8 +2034,7 @@ func TestTheRelaysRulesRefuseWhatTheExportForbids(t *testing.T) {
 		return doc
 	}
 	placed := Location{Site: "internal/tools.call", File: "internal/tools/surface.go"}
-	context := map[FactKey]FactValue{FactSessionSizeBucket: enumFact("0-64KiB"), FactSessionContinued: boolFact(true),
-		FactFirstRequest: enumFact("window")}
+	context := map[FactKey]FactValue{FactSessionSizeBucket: enumFact("0-64KiB"), FactSessionContinued: boolFact(true)}
 	harness := harnessOf("claude-code", "2.1.310")
 	check := func(doc map[string]any) error {
 		raw, err := json.Marshal(doc)

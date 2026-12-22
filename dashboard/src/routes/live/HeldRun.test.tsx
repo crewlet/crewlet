@@ -257,7 +257,7 @@ test.each(["awaiting_clarification", "reseed"] as const)(
 /**
  * A FINISHING RUN READS AS FINISHING, never as ending: its turn's ending is
  * decided, and waits on the harness's own passes after the turn, still at work
- * in its box (ADR-0214).
+ * in its box (ADR-2865).
  *
  * Mutation: check the ending before the status, and it reads "ending".
  */

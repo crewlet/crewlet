@@ -526,7 +526,7 @@ func TestALinkedOrEmptyCodexHomeFileComesBackAsItWas(t *testing.T) {
 	}
 	withNoteHelper(t, p)
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-	if out, err := exec.Command(sh, "-c", holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig())+
+	if out, err := exec.Command(sh, "-c", holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig(), p.Box)+
 		" && printf 'run = 1\\n' > "+shellword.Quote(p.CodexLiveConfig())).CombinedOutput(); err != nil {
 		t.Fatalf("holding the config: %v\n%s", err, out)
 	}
@@ -625,7 +625,7 @@ func TestADanglingHomeLinkComesBackAsItWas(t *testing.T) {
 	}
 	withNoteHelper(t, p)
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-	if out, err := exec.Command(sh, "-c", holdHomeShell(config, p.CodexHomeConfig())+
+	if out, err := exec.Command(sh, "-c", holdHomeShell(config, p.CodexHomeConfig(), p.Box)+
 		" && printf 'run = 1\\n' > "+shellword.Quote(config)).CombinedOutput(); err != nil {
 		t.Fatalf("holding the config: %v\n%s", err, out)
 	}
@@ -737,7 +737,7 @@ func TestAHomeFileIsHeldWholeOrNotAtAll(t *testing.T) {
 			}
 			env := append(slices.DeleteFunc(os.Environ(), func(e string) bool { return strings.HasPrefix(e, "PATH=") }),
 				"PATH="+bin)
-			for _, hold := range []string{holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig()),
+			for _, hold := range []string{holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig(), p.Box),
 				"cd " + shellword.Quote(work) + " || exit 1\n" + Codex{}.checkoutHome(p).gate()} {
 				cmd := exec.Command(sh, "-c", hold)
 				cmd.Env = env
@@ -770,8 +770,8 @@ func TestAHomeFileIsHeldWholeOrNotAtAll(t *testing.T) {
 }
 
 // A RESTORE WHOSE PUT-BACK FAILS STILL REMOVES THE COPIES: where the home's
-// CODEX_HOME/AGENTS.md cannot be written back (here a directory stands in its
-// place), the restore says so and fails, its held copy kept for the next try,
+// CODEX_HOME/AGENTS.md cannot be written back (here CODEX_HOME is a directory
+// the box user cannot write), the restore says so and fails, its held copy kept for the next try,
 // and the run's copies and staging are removed all the same.
 //
 // Mutation: chain the restore's steps so a failed put-back skips the rest,
@@ -793,9 +793,10 @@ func TestARestoreWhosePutBackFailsStillRemovesTheCopies(t *testing.T) {
 	if err := os.Remove(agents); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(agents, 0o700); err != nil {
+	if err := os.Chmod(p.CodexHome(), 0o555); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = os.Chmod(p.CodexHome(), 0o700) })
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	out, err := exec.Command(sh, "-c", codexRestoreHome(p)).CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "was not put back") {

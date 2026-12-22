@@ -787,7 +787,7 @@ func heldScrub(ctx context.Context, archive []byte, large *passBudget, err *erro
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		*err = scrubArchive(archiveTar, bytes.NewReader(archive), reopenOf(archive), io.Discard, newScrubber(nil),
+		*err = scrubArchive(ctx, archiveTar, bytes.NewReader(archive), reopenOf(archive), io.Discard, newScrubber(nil),
 			testBounds.gatedBy(ctx, large))
 	}()
 	return done
@@ -1436,7 +1436,8 @@ func BenchmarkAMeterAtItsBase(b *testing.B) {
 	atLiveBytes(b)
 	archive := takeOfPieces(b, 1<<10, meterAtItsBase(b))
 	var kept bytes.Buffer
-	if err := scrubArchive(archiveTar, bytes.NewReader(archive), reopenOf(archive), &kept, newScrubber(nil),
+	if err := scrubArchive(b.Context(), archiveTar, bytes.NewReader(archive), reopenOf(archive), &kept,
+		newScrubber(nil),
 		testBounds); err != nil {
 		b.Fatalf("the take: %v", err)
 	}
@@ -1489,7 +1490,8 @@ func benchmarkATake(b *testing.B, archive []byte) {
 	takeWindow(b, func() {
 		large := new(passBudget)
 		meter := newContextMeter(b.Context(), ClaudeCode{}, ctSession, "2.1.322", large)
-		err := scrubArchive(archiveTar, bytes.NewReader(archive), reopenOf(archive), io.MultiWriter(&kept, meter),
+		err := scrubArchive(b.Context(), archiveTar, bytes.NewReader(archive), reopenOf(archive),
+			io.MultiWriter(&kept, meter),
 			newScrubber(nil), testBounds.gatedBy(b.Context(), large))
 		meter.finish(err, 0)
 		meter.count()

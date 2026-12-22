@@ -61,6 +61,36 @@ func TestARunWithRecallIsChargedItsUsageLineAndNoEarlierRunsInAKeptHome(t *testi
 	}
 }
 
+// A FRESH QWEN SESSION'S USAGE LINE IS CHARGED WHATEVER NOTES ITS RUN KEPT:
+// the record of the run's start lists, past its first line, each note a hook
+// kept ([qwenRunFrom]), so only that line says whether the session was the
+// run's own, and one an earlier run left is charged no line.
+//
+// Mutation: read the record past its first line: red.
+func TestAFreshQwenSessionsUsageLineIsChargedWhateverNotesItsRunKept(t *testing.T) {
+	_, second := qwenUsageFixture(t)
+	for _, c := range []struct {
+		name, start string
+		fresh       bool
+	}{
+		{"no note kept", "s 0\n", true},
+		{"a note kept", "s 0\nkept qwen_1\n", true},
+		{"an earlier run's lines", "s 3\nkept qwen_1\n", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			box := qwenUsageBox(t, "0", second)
+			box.Put(PathsFor(box).QwenRunStart(), c.start)
+			total, err := QwenCode{}.usageTotal(t.Context(), box, PathsFor(box), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (total.why == "") != c.fresh {
+				t.Errorf("the usage line is refused for %q; want it charged %v", total.why, c.fresh)
+			}
+		})
+	}
+}
+
 func TestAKilledRunIsChargedItsChatFileAndTheGapIsNamed(t *testing.T) {
 	first, _ := qwenUsageFixture(t)
 	// A kill -9 writes no line: the file stands at its launch size.
@@ -91,13 +121,14 @@ func TestAKilledRunIsChargedItsChatFileAndTheGapIsNamed(t *testing.T) {
 
 // AN UNREAD TOTAL MARKS ITS RUN, BUT NEVER OVER AN EARLIER READ'S MARK, AND A
 // WHOLE ONE CLEARS NONE: charged off the record alone, the run is cut, or
-// unknown where the record charged nothing; a run its chat file already
-// marked keeps that reason; a total read whole leaves the mark it found,
-// since the model's shell may have written it.
+// unknown where the record charged nothing, for the total unread, a read's
+// fault that raises `spend_unread`, never the memory pass a counted row counts;
+// a run its chat file already marked keeps that reason; a total read whole
+// leaves the mark it found, since the model's shell may have written it.
 //
 // Mutation: mark a whole total, overwrite an earlier mark, clear a mark on a
-// whole total, mark cut over a charge of nothing, or call a line never written
-// one that does not read, and a row goes red.
+// whole total, mark cut over a charge of nothing, call a line never written
+// one that does not read, or name it memory uncounted: a row goes red.
 func TestAnUnreadTotalMarksItsRunUnlessAnEarlierReadDid(t *testing.T) {
 	t.Parallel()
 	first, second := qwenUsageFixture(t)
@@ -120,9 +151,9 @@ func TestAnUnreadTotalMarksItsRunUnlessAnEarlierReadDid(t *testing.T) {
 		wantWhy types.SpendGapWhy
 	}{
 		{"unread, the record charged some", &runSpend{input: 20, output: 10}, unread, "", "", types.SpendCut,
-			types.SpendWhyMemoryUncounted},
+			types.SpendWhyUsageTotalUnread},
 		{"unread, the record charged nothing", nil, unread, "", "", types.SpendUnknown,
-			types.SpendWhyMemoryUncounted},
+			types.SpendWhyUsageTotalUnread},
 		{"never written, the record charged some", &runSpend{input: 20, output: 10}, unwritten, "", "",
 			types.SpendCut, types.SpendWhyUsageLineMissing},
 		{"never written, the record charged nothing", nil, unwritten, "", "", types.SpendUnknown,

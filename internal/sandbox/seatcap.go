@@ -16,8 +16,9 @@ import (
 // at the cap or on a conversation another of the seat's runs works; the slot
 // is the run's count once the write lands and given back when it does not
 // (countwrite.go). Every other write leaves [Holding] or moves within it, and a
-// takeover counts what the store holds, never refused: those runs exist. See
-// the package doc, "Seat counts".
+// takeover counts what the store holds, never refused: those runs exist. A
+// meet's claim reserves a slot before its run's launch, which takes it over
+// (meetclaim.go). See the package doc, "Seat counts".
 
 // SeatFull is what an owed answer's resume waits on while its seat holds as
 // many runs as its cap, and ConversationBusy what it waits on while another of
@@ -127,6 +128,9 @@ func (c *Coordinator) busyBesideLocked(handle, conversation, turn string) bool {
 		if waiting != turn && run.handle == handle && slices.Contains(run.conversations, conversation) {
 			return true
 		}
+	}
+	if c.claimBusyLocked(handle, conversation, turn) {
+		return true
 	}
 	for _, writes := range c.writing {
 		if writes.handle != handle {
@@ -239,13 +243,15 @@ func (c *Coordinator) seatRefusal(turn, handle, conversation string) (Refusal, b
 
 // reservingCount is [Coordinator.writingCount] for a write that moves run INTO
 // [Holding] from outside it (a launch's row, an answer's claim): in the same
-// step it reserves the seat's slot, or refuses the write with the
-// [*TurnRefused] that names what to wait on, wrapping [ErrSeatFull] or
-// [ErrConversationBusy]. Nothing is recorded on a refusal.
+// step it reserves the seat's slot, takes over the meet's claim bound to run,
+// or refuses the write with the [*TurnRefused] that names what to wait on,
+// wrapping [ErrSeatFull] or [ErrConversationBusy]. Nothing is recorded on a
+// refusal.
 func (c *Coordinator) reservingCount(run PendingRun, from, to string) (*countWrite, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if countOf(to).holding > countOf(from).holding && !c.slotOfLocked(run.TurnID) {
+	if countOf(to).holding > countOf(from).holding && !c.slotOfLocked(run.TurnID) &&
+		!c.meetClaimOfLocked(run.AgentHandle, run.TurnID) {
 		if refused := c.seatRefusalLocked(run.TurnID, run.AgentHandle, run.ConversationKey); refused != nil {
 			return nil, refused
 		}
@@ -457,7 +463,7 @@ func (c *Coordinator) HoldForAside(ctx context.Context, handle string) {
 }
 
 // HeldBeside is how many of handle's runs other than turn's hold the seat or
-// have a slot reserved: the runs a launch for turn starts beside, whose spend
+// have a slot reserved, a meet's claim among them: the runs a launch for turn starts beside, whose spend
 // is charged only at their collections (internal/engine's launch floor).
 func (c *Coordinator) HeldBeside(handle, turn string) int {
 	c.mu.Lock()
@@ -476,5 +482,5 @@ func (c *Coordinator) HeldBeside(handle, turn string) int {
 			n++
 		}
 	}
-	return n
+	return n + c.claimsBesideLocked(handle, turn)
 }

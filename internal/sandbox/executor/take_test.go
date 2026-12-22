@@ -35,29 +35,37 @@ func testSpool(t testing.TB) sandbox.SessionSpool {
 	t.Helper()
 	room := executorkeep.GzipMostBytes(executorkeep.SessionKeptMaxBytes) + executorkeep.SpoolMembersMostBytes
 	var (
-		mu   sync.Mutex
-		used int64
+		mu            sync.Mutex
+		used, rebuilt int64
 	)
 	t.Cleanup(func() {
 		mu.Lock()
 		defer mu.Unlock()
-		if used != 0 {
-			t.Errorf("the take's spool left %d bytes of its room taken", used)
+		if used != 0 || rebuilt != 0 {
+			t.Errorf("the take left %d bytes of its spool's room and %d of its rebuild room taken", used, rebuilt)
 		}
 	})
-	return sandbox.SessionSpool{Dir: t.TempDir(),
-		Take: func(n int64) error {
-			mu.Lock()
-			defer mu.Unlock()
-			if used+n > room {
-				return errors.New("the spool's room is full")
-			}
-			used += n
-			return nil
-		},
-		Give:    func(n int64) { mu.Lock(); used -= n; mu.Unlock() },
-		Spooled: func() {}}
+	take := func(n int64) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if used+n > room {
+			return errors.New("the spool's room is full")
+		}
+		used += n
+		return nil
+	}
+	give := func(n int64) { mu.Lock(); used -= n; mu.Unlock() }
+	rebuild := func(_ context.Context, n int64) (func(), error) {
+		mu.Lock()
+		defer mu.Unlock()
+		rebuilt += n
+		return sync.OnceFunc(func() { mu.Lock(); rebuilt -= n; mu.Unlock() }), nil
+	}
+	return sandbox.SessionSpool{Dir: t.TempDir(), Take: take, Give: give, Rebuild: rebuild, Spooled: func() {}}
 }
+
+// rebuildAnywhere is a rebuild room that is never full.
+func rebuildAnywhere(context.Context, int64) (func(), error) { return func() {}, nil }
 
 // keptAndOpened is a taken session as a later launch opens it: sealed into a
 // spool, uploaded and read back through the session store, so a case greps what
@@ -732,7 +740,7 @@ func TestTheClearBeforeEveryRunRemovesEveryPacksStagingDirectory(t *testing.T) {
 				t.Fatalf("the box holds %d packs' staging directories before the clear, want the %d the case left: %s",
 					len(got), len(cut), strings.Join(got, ", "))
 			}
-			if clearErr := executor.NewClaudeCode().ClearArtifacts(t.Context(), b); clearErr != nil {
+			if _, clearErr := executor.NewClaudeCode().ClearArtifacts(t.Context(), b); clearErr != nil {
 				t.Fatalf("ClearArtifacts: %v", clearErr)
 			}
 			if left := packStagingLeft(t, b); len(left) > 0 {
@@ -1080,13 +1088,28 @@ var brokenDigestLists = []struct{ name, how string }{
 
 // breakDigestList makes path, where a local box keeps its digest list on this
 // host, the list how makes ([brokenDigestLists]).
-func breakDigestList(t *testing.T, path, how string) {
+func breakDigestList(ctx context.Context, t *testing.T, path, how string) {
 	t.Helper()
-	out, err := exec.CommandContext(t.Context(), "sh", "-c", `mkdir -p "${1%/*}" && rm -rf "$1" && `+how+` "$1"`,
+	out, err := exec.CommandContext(ctx, "sh", "-c", `mkdir -p "${1%/*}" && rm -rf "$1" && `+how+` "$1"`,
 		"sh", path).CombinedOutput()
 	if err != nil {
 		t.Fatalf("making the digest list at %s keep nothing: %v\n%s", path, err, out)
 	}
+}
+
+// brokenAtStart is a box whose digest list how breaks ([breakDigestList]) as
+// a run's script starts: after the launch's clear, which removes a list a run
+// left a directory or a link ([keptInShape]), as the run itself may break it.
+type brokenAtStart struct {
+	sandbox.Sandbox
+
+	t   *testing.T
+	how string
+}
+
+func (b brokenAtStart) StartBackground(ctx context.Context, cmd string, opts sandbox.ExecOptions) (string, error) {
+	breakDigestList(ctx, b.t, paths(b.Sandbox).SessionDigests(), b.how)
+	return b.Sandbox.StartBackground(ctx, cmd, opts)
 }
 
 // saysDigestUnrecorded is what a pack whose digest the box did not record says.
@@ -1113,7 +1136,7 @@ func TestAPackReportsItsArchiveMadeOnlyOnceItsDigestIsRecorded(t *testing.T) {
 				t.Run(h.name+" packed on demand", func(t *testing.T) {
 					t.Parallel()
 					runner, b, _, _ := h.job(t)
-					breakDigestList(t, paths(b).SessionDigests(), list.how)
+					breakDigestList(t.Context(), t, paths(b).SessionDigests(), list.how)
 					for _, working := range []bool{false, true} {
 						_, body, _, err := runner.PackCapture(t.Context(), b, working)
 						if body != nil {
@@ -1132,8 +1155,7 @@ func TestAPackReportsItsArchiveMadeOnlyOnceItsDigestIsRecorded(t *testing.T) {
 			t.Run("a Claude Code run's own end", func(t *testing.T) {
 				t.Parallel()
 				runner, b := sessionBox(t, "2.1.310")
-				breakDigestList(t, paths(b).SessionDigests(), list.how)
-				_, res := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x"})
+				_, res := runToEnd(t, runner, brokenAtStart{Sandbox: b, t: t, how: list.how}, sandbox.RunRequest{Brief: "x"})
 				if res.Captured != nil || boxHas(t, b, paths(b).SessionCapture()) {
 					t.Errorf("the run's own end packed its session with no digest of it recorded: %+v", res.Captured)
 				}
@@ -1145,7 +1167,7 @@ func TestAPackReportsItsArchiveMadeOnlyOnceItsDigestIsRecorded(t *testing.T) {
 			t.Run("an OpenCode run's own end", func(t *testing.T) {
 				t.Parallel()
 				j := startScript(t, scriptOpts{env: []string{"FAKE_RUN_UNTIL=ended"}})
-				breakDigestList(t, j.paths.SessionDigests(), list.how)
+				breakDigestList(t.Context(), t, j.paths.SessionDigests(), list.how)
 				if err := os.WriteFile(filepath.Join(j.dir, "ended"), nil, 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -1265,8 +1287,7 @@ func TestARestoreIsContinuedOnlyOnceItsDigestIsRecorded(t *testing.T) {
 				}
 				defer func() { _ = body.Close() }()
 				second, b := sessionBox(t, "2.1.310")
-				breakDigestList(t, paths(b).SessionDigests(), list.how)
-				_, res := runToEnd(t, second, b, sandbox.RunRequest{Brief: "carry on", Resume: ran.SessionID,
+				_, res := runToEnd(t, second, brokenAtStart{Sandbox: b, t: t, how: list.how}, sandbox.RunRequest{Brief: "carry on", Resume: ran.SessionID,
 					Carried: &sandbox.CarriedSession{Archive: described, Body: body}})
 				if argv := argvOf(t, b); after(argv, "--resume") != "" || res.Continued || res.SessionID == ran.SessionID {
 					t.Errorf("the run continued %q (argv %q) with no digest of its archive recorded in the box",

@@ -1,9 +1,7 @@
 package executor
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,7 +21,7 @@ func init() { Register(Copilot{}) }
 const CopilotName = "copilot"
 
 // Copilot drives GitHub Copilot CLI headless (`copilot`, prompt mode, the brief
-// on stdin, `--output-format json`), measured on 1.0.114. Its model is reached through the run ENVIRONMENT (COPILOT_GITHUB_TOKEN, or a
+// on stdin, `--output-format json`), measured on 1.0.129. Its model is reached through the run ENVIRONMENT (COPILOT_GITHUB_TOKEN, or a
 // provider's COPILOT_PROVIDER_* variables), never a file the run writes. Its
 // state is the box home's `.copilot` ([Paths.CopilotHome]), where WriteConfig
 // writes the run's settings, standing instructions and notes extension; its
@@ -63,15 +61,17 @@ func (Copilot) Name() string { return CopilotName }
 
 // MCPCallCeiling is none: the server's `timeout` carries the bridge's own
 // bound ([copilotMCP]), and a 1040-second call under a 1050-second one was
-// answered whole (measured on 1.0.114).
+// answered whole (measured on 1.0.129).
 func (Copilot) MCPCallCeiling() time.Duration { return 0 }
 
-// ResidentPeak is measured on 1.0.114 (residentpeak.go): MiB at
+// ResidentPeak is measured on 1.0.129 (residentpeak.go): MiB at
 // one turn, then resuming 16, 64, 128 and 256 MiB of session.
-func (Copilot) ResidentPeak() ResidentPeak { return measuredPeak("1.0.114", 380, 538, 750, 1187, 1968) }
+func (Copilot) ResidentPeak() ResidentPeak {
+	return measuredPeak("1.0.129", 465, 551, 1027, 1663, 3027)
+}
 
 // Resumes says Copilot continues a session it reported: `--session-id` on an
-// id its home holds resumes it (measured on 1.0.114).
+// id its home holds resumes it (measured on 1.0.129).
 func (Copilot) Resumes() bool { return true }
 
 // NoteInstruction is the standing instruction about notes: a run takes a
@@ -91,11 +91,12 @@ func copilotFloor() string { return runnerFloor(CopilotName) }
 // each session's directory in.
 const copilotSessionState = "session-state"
 
-// copilotWorkspace and copilotCheckpoints are what a resume reads beside
-// events.jsonl for the checkpoint listing its system prompt carries: the count
-// of its compactions' checkpoints from the one, their index from the other
-// (measured on 1.0.114). Carried together or not at all: a resume without the
-// workspace resets the index and writes its next checkpoint over the first.
+// copilotWorkspace and copilotCheckpoints are what a resume keeps beside
+// events.jsonl: the summaries its compactions saved, which its system prompt
+// tells the model to read through checkpoints/index.md, listing none itself,
+// and the count it numbers the next from (measured on 1.0.129). Carried
+// together or not at all: a resume without the workspace resets the index and
+// writes its next checkpoint over the first.
 const (
 	copilotWorkspace   = "workspace.yaml"
 	copilotCheckpoints = "checkpoints"
@@ -114,23 +115,49 @@ func (Copilot) Session(req sandbox.RunRequest) Session {
 	return Session{ID: uuid.NewString()}
 }
 
-// Command is the run as ONE SCRIPT ([copilotScript]), so the wrapper's
+// Script is the run as ONE SCRIPT ([copilotScript]), so the wrapper's
 // redirections (the brief on stdin, the stream, the error file) reach each step.
-func (Copilot) Command(req sandbox.RunRequest, session Session, paths Paths, configPath string) string {
-	return "sh -c " + shellword.Quote(copilotScript(req, session, paths, configPath, sandbox.JobStopGrace))
+func (Copilot) Script(req sandbox.RunRequest, session Session, paths Paths, configPath string) string {
+	return copilotScript(req, session, paths, configPath, sandbox.JobStopGrace)
 }
 
 // copilotWorkflowTools is Copilot's own multi-agent workflows, which start many
 // agents at once: the tool that writes them and the one that runs them, off in a
 // run they are not on for ([sandbox.RunRequest.WorkflowsOn]).
 // Excluded, neither is offered and a call is answered "does not exist". ON,
-// THEIR AGENTS ARE THE RUN'S (measured on 1.0.114 through the runner's own
+// THEIR AGENTS ARE THE RUN'S (measured on 1.0.129 through the runner's own
 // launch; TestACopilotWorkflowRunIsChargedItsAgentsAndHeldByTheEnginesCap): the
 // run's records charge and count them, a stop ends them, and the engine's watch
 // holds them to the turn cap, which Crewlet's extension, stopping the main
 // session at it and refusing the prompt a settling workflow wakes it with
 // (copilot_steer.js, STOPPED IS STOPPED), does not.
 var copilotWorkflowTools = []string{"dynamic_workflows_manage", "run_dynamic_workflow"}
+
+// copilotPosture is every flag a run starts Copilot with whatever the run,
+// in its order; the guard asks Copilot about the person's settings under them
+// too ([copilotAskPrologue]).
+var copilotPosture = []string{
+	"--output-format", "json",
+	// Every tool, path and URL approved: a headless run has nobody to answer
+	// a prompt. A `--deny-tool` rule, an organisation's policy and the home's
+	// disableBypassPermissionsMode still win ([copilotGuard]).
+	"--yolo",
+	// ask_user is not offered in prompt mode; the flag holds that whatever a
+	// later release does. ask_and_wait is on the bridge.
+	"--no-ask-user",
+	"--no-auto-update", "--disable-client-telemetry",
+	// The extension loads only under experimental (1.0.129, measured), and
+	// the flag sets it however the home's settings do, `false` included, so
+	// the run never writes them; Copilot saves it there itself, and the script
+	// puts the home's file back ([Copilot.homeRestore]).
+	"--experimental",
+	// The GitHub MCP server Copilot starts on its own is no tool of the
+	// seat's: the seat's tools are its bridge's.
+	"--disable-builtin-mcps",
+	// The session stays in the box: synced, it would sit on the account's
+	// history too.
+	"--sync-session=off",
+}
 
 // copilotScript is a Copilot run's script, giving its harness stop to go once
 // asked to end: the end protocol (end.go); the release read and held to
@@ -147,28 +174,11 @@ var copilotWorkflowTools = []string{"dynamic_workflows_manage", "run_dynamic_wor
 func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configPath string,
 	stop time.Duration) string {
 	q := shellword.Quote
-	parts := []string{
-		"copilot",
-		"--output-format", "json",
-		// Every tool, path and URL approved: a headless run has nobody to
-		// answer a prompt. A `--deny-tool` rule, an organisation's policy and
-		// the home's disableBypassPermissionsMode still win ([copilotGuard]).
-		"--yolo",
-		// ask_user is not offered in prompt mode; the flag holds that whatever
-		// a later release does. ask_and_wait is on the bridge.
-		"--no-ask-user",
-		"--no-auto-update", "--disable-client-telemetry",
-		// The GitHub MCP server Copilot starts on its own is no tool of the
-		// seat's: the seat's tools are its bridge's.
-		"--disable-builtin-mcps",
-		// The session stays in the box: synced, it would sit on the
-		// account's history too.
-		"--sync-session=off",
-	}
+	parts := append([]string{"copilot"}, copilotPosture...)
 	if configPath != "" {
 		// No `--enable-mcp-server`: a server is on unless a person's
 		// `disabledMcpServers` switches it off, which [copilotGuard] refuses for
-		// the bridge rather than undoing (measured on 1.0.114).
+		// the bridge rather than undoing (measured on 1.0.129).
 		parts = append(parts, "--additional-mcp-config", q("@"+configPath))
 	}
 	// VERBATIM, as the copilot entry names it in Copilot's own terms.
@@ -180,8 +190,8 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	}
 	// ITS WORKFLOWS OFF unless they are on ([sandbox.RunRequest.WorkflowsOn]).
 	// THE ENTRY'S WEB TOOLS OFF where it denies them ([sandbox.RunRequest.WebDenied]),
-	// and GitHub's code search, the one other tool that reached the network:
-	// excluded, they are offered to no agent of the run. Measured on 1.0.114
+	// and GitHub's two code searches, the other tools that reach the network:
+	// excluded, they are offered to no agent of the run. Measured on 1.0.129
 	// under --yolo: a call was answered "does not exist" in the run, in its
 	// general-purpose and research subagents, in a repository's own agent
 	// listing them and in a workflow's agents. --deny-tool would not do: --yolo
@@ -192,7 +202,7 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 		excluded = slices.Clone(copilotWorkflowTools)
 	}
 	if req.WebDenied {
-		excluded = append(excluded, "web_fetch", "web_search", "semantic_code_search")
+		excluded = append(excluded, "web_fetch", "web_search", "semantic_code_search", "lexical_code_search")
 	}
 	for _, tool := range excluded {
 		parts = append(parts, "--excluded-tools", tool)
@@ -211,10 +221,7 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	b.WriteString(copilotRelease)
 	line(`if ! at %s; then printf 'crewlet: this box runs GitHub Copilot CLI %%s, older than %s, the oldest a run is started on\n' "$n" >&2; exit 1; fi`,
 		floorArgs(copilotFloor()), copilotFloor())
-	if off := copilotProviderOff(req.Env); len(off) > 0 {
-		line(`unset %s`, strings.Join(off, " "))
-	}
-	b.WriteString(copilotSignIn())
+	b.WriteString(copilotRunEnv(req))
 	// THE CAP NAMED IN THE STREAM, for the decoder to fail a run whose
 	// extension, which enforces it, never ran ([copilotEvents]).
 	if req.Limits.MaxTurns > 0 {
@@ -229,6 +236,8 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	// Not where the person's settings turn it off ([copilotMemoryOff]), which
 	// the flag would outrank. GitHub keeps it, so nothing is carried.
 	line(`[ -e %s ] || set -- "$@" --enable-memory`, q(paths.CopilotMemoryOff()))
+	// THE HOME'S SETTINGS HELD ASIDE, said on the run's error stream.
+	line(`[ ! -s %[1]s ] || cat %[1]s >&2`, q(paths.CopilotSettingsAside()))
 	b.WriteString(copilotSessionGate(session, paths, req.FreshWiring != nil && configPath != ""))
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$s" "$k" "$w" "$v" > %s`,
 		q(paths.SessionRecord()))
@@ -252,7 +261,7 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 
 // copilotRelease opens every Copilot run's script, as [claudeRelease] opens
 // Claude Code's: `copilot --version` read once as v (`GitHub Copilot CLI
-// 1.0.114.`), its numbers as n, and `at MAJOR MINOR PATCH`. A VERSION IT CANNOT
+// 1.0.129.`), its numbers as n, and `at MAJOR MINOR PATCH`. A VERSION IT CANNOT
 // READ IS TAKEN FOR A CURRENT RELEASE, and a missing harness fails at the run.
 const copilotRelease = `v=$(copilot --version < /dev/null 2> /dev/null | head -n 1); n=${v#"${v%%[0-9]*}"}; n=${n%%[!0-9.]*}; n=${n%.}
 a=${n%%.*}; r=${n#*.}; b=${r%%.*}; c=${r#*.}; c=${c%%.*}
@@ -262,7 +271,7 @@ at() { [ -z "$a" ] || [ "$a" -gt "$1" ] || { [ "$a" -eq "$1" ] && { [ "$b" -gt "
 `
 
 // copilotProviders is every variable that routes Copilot's model calls to a
-// provider of the box's own (`copilot help environment`, 1.0.114): set, it
+// provider of the box's own (`copilot help environment`, 1.0.129): set, it
 // replaces the entry's sign-in. COPILOT_PROVIDERS_CONFIG is a file's path (a
 // document in its place is not read, measured): a providers file is the box's
 // own; its path is the entry's identity, and its contents may change under it.
@@ -281,7 +290,7 @@ var copilotProviders = slices.Concat(
 )
 
 // copilotHosts is where Copilot's GitHub sign-in and API requests go
-// (`copilot help environment`, 1.0.114), left as the box or the entry sets
+// (`copilot help environment`, 1.0.129), left as the box or the entry sets
 // them: the agent's gh reads GH_HOST too.
 var copilotHosts = routes(roleEndpoint, "COPILOT_GH_HOST", "GH_HOST")
 
@@ -304,8 +313,20 @@ func copilotProviderOff(env map[string]string) []string {
 	return off
 }
 
+// copilotRunEnv is the part of a run's script, and of its guard's asks
+// ([copilotAskPrologue]), that sets the environment Copilot starts in: each
+// provider variable the run's own does not set unset ([copilotProviderOff]),
+// then its sign-in ([copilotSignIn]).
+func copilotRunEnv(req sandbox.RunRequest) string {
+	unset := ""
+	if off := copilotProviderOff(req.Env); len(off) > 0 {
+		unset = "unset " + strings.Join(off, " ") + "\n"
+	}
+	return unset + copilotSignIn()
+}
+
 // copilotSignInNames is every variable Copilot signs in to GitHub by, in the
-// order it takes them (`copilot help environment`, 1.0.114).
+// order it takes them (`copilot help environment`, 1.0.129).
 var copilotSignInNames = []string{"COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"}
 
 // copilotHeldToken is Copilot's own names for the GitHub token it holds, which
@@ -332,7 +353,7 @@ func copilotSignIn() string {
 // nor restored, the minted session starts and says why.
 //
 // NO LINE IS CUT: Copilot repairs a torn last line of events.jsonl itself,
-// keeping a backup (measured on 1.0.114), and `--session-id` resumes in the
+// keeping a backup (measured on 1.0.129), and `--session-id` resumes in the
 // launch's working directory whatever workspace.yaml recorded.
 func copilotSessionGate(session Session, paths Paths, rewired bool) string {
 	var b strings.Builder
@@ -470,14 +491,14 @@ fi
 }
 
 // copilotLastRotated is the shell that sets v to the highest n of the
-// `events.<n>.jsonl` beside "$ev", 0 for none. A ROTATION (1.0.114, only where
-// COPILOT_SESSION_EVENT_LOG_ROTATION_BYTES is set; as a process exits, or after
-// a compaction) copies events.jsonl whole to a new `events.<n>.jsonl`
-// (`events.1.jsonl` in a box that held none) and renames a new head over it: a
-// `session.journal_link`, a `"checkpoint":true` copy of every record but the
-// usage records, and a `session.usage_checkpoint`. So a run's records are in the
-// files numbered past the highest at its launch, the first of them read past
-// el, and then in events.jsonl: none read twice, none an earlier run's (measured).
+// `events.<n>.jsonl` beside "$ev", 0 for none. A ROTATION (1.0.129, only where
+// COPILOT_SESSION_EVENT_LOG_ROTATION_BYTES is set and events.jsonl has passed
+// it, mid-run or as a resume begins) copies events.jsonl whole to a new
+// `events.<n>.jsonl` (`.1` in a box that held none) and renames a new head
+// over it: a `session.journal_link`, a `"checkpoint":true` copy of every record
+// but the usage records, and a `session.usage_checkpoint`. So a run's records
+// are in the files numbered past the highest at launch, the first read past
+// el, then in events.jsonl: none read twice, none an earlier run's (measured).
 // Copilot's other files there never match: a torn line's repair keeps
 // `events.jsonl.backup-before-recovery-<hex>`, a rotation writes `.tmp.<uuid>`.
 // A number of ten digits or more, which mksh's integers would wrap, is none.
@@ -493,7 +514,7 @@ func copilotLastRotated(v string) string {
 // takes up whole on its own, a rotated one's too: its head copies every record
 // a resume reads ([copilotLastRotated]); and workspace.yaml, checkpoints/ and
 // the kept launch sets ([copilotKeptSets]) where the session has them
-// ([copilotWorkspace]), which every reader passes over (measured on 1.0.114).
+// ([copilotWorkspace]), which every reader passes over (measured on 1.0.129).
 // A layout an older reader cannot read is a new format.
 const copilotArchiveFormat = 1
 
@@ -627,7 +648,7 @@ func (Copilot) Pack(paths Paths, session, staged, dest string, working bool) str
 // working ([saver]), held to the rule of a pack beside a working harness
 // ([claudeHeldTar]): events.jsonl is appended to, and a rotation
 // ([copilotLastRotated]) renames a new head, written whole, over it (measured on
-// 1.0.114), so a save takes one head as it stood, or refuses the head replaced
+// 1.0.129), so a save takes one head as it stood, or refuses the head replaced
 // as it packed. The record refuses no save.
 func (Copilot) PackSave(paths Paths, rec sessionRecord, staged, dest string) (string, error) {
 	return copilotOnDemand(paths, rec.id, packAt{staged: staged, dest: dest, working: true}), nil
@@ -644,18 +665,19 @@ func copilotOnDemand(paths Paths, session string, at packAt) string {
 
 // copilotSwitchesOff is every variable that changes how a Copilot run reaches
 // its model, how long it waits or what code runs, removed whatever set it
-// (1.0.114): COPILOT_OFFLINE cuts it off its model; the compaction thresholds
+// (1.0.129): COPILOT_OFFLINE cuts it off its model; the compaction thresholds
 // move compaction; COPILOT_ASSISTED_APPROVAL puts a judge before approvals;
-// and the binary's loader (sea-loader.js) runs code not its own package's
-// where COPILOT_CLI_DIST_DIR names a directory whose index.js it runs, or
-// COPILOT_SEA_EXTRACT_ONLY has it unpack and exit (measured). Not
-// COPILOT_CLI_VERSION: under the run's COPILOT_AUTO_UPDATE=false and
-// --no-auto-update the binary ran its own package whatever it named, a newer
-// one in its cache beside it (measured). A person's instruction and skill
-// directories and the loader's cache homes stay.
+// COPILOT_ALLOW_PROCESS_SPAWN=0 starts no shell nor the notes extension; and
+// the loader (sea-loader.js) runs code not its own package's where
+// COPILOT_CLI_DIST_DIR names a directory whose index.js it runs, or
+// COPILOT_SEA_EXTRACT_ONLY has it unpack and exit (all measured). Not
+// COPILOT_CLI_VERSION: under COPILOT_AUTO_UPDATE=false and --no-auto-update the
+// binary ran its own package whatever it named; nor COPILOT_EXTENSION_PRELOADS,
+// which Copilot replaces for its extensions (both measured). A person's
+// instruction and skill directories and the loader's cache homes stay.
 var copilotSwitchesOff = []string{
 	"COPILOT_OFFLINE", "COPILOT_BACKGROUND_COMPACTION_THRESHOLD", "COPILOT_BUFFER_EXHAUSTION_THRESHOLD",
-	"COPILOT_ASSISTED_APPROVAL",
+	"COPILOT_ASSISTED_APPROVAL", "COPILOT_ALLOW_PROCESS_SPAWN",
 	"COPILOT_CLI_DIST_DIR", "COPILOT_SEA_EXTRACT_ONLY",
 }
 
@@ -668,22 +690,22 @@ func (Copilot) Output(paths Paths) Output {
 
 // copilotTrust is how a Copilot run's folder is trusted: COPILOT_ALLOW_ALL set
 // to exactly `true`, which trusts the working directory and approves every
-// tool. `--trust-folder` is refused beside `--session-id`, and trustedFolders
-// would mean rewriting the login's config.json. MEASURED TO WIDEN NOTHING
-// BEYOND `--yolo` on 1.0.114: a `--deny-tool` rule (an MCP tool's, a shell
-// command's) and a `--deny-url` still refuse, and the repository's MCP servers,
-// hooks and skills load exactly as under trustedFolders.
+// tool, and, as it does, the run's start directory in config.json's
+// trustedFolders ([copilotTrustedConfig]). MEASURED TO WIDEN NOTHING BEYOND
+// `--yolo` on 1.0.129: a `--deny-tool` rule (an MCP tool's, a shell command's)
+// and a `--deny-url` still refuse, and the repository's MCP servers, hooks and
+// skills load.
 const copilotTrust = "true"
 
 // copilotTaskWait is the COPILOT_TASK_WAIT_TIMEOUT_SECONDS every run sets: no
 // bound, where Copilot stops waiting for its background agents ten minutes
 // after the main agent's turn by default and ends the run without them
-// (1.0.114). Thirty thousand years, since at 0 it stops waiting at once.
+// (1.0.129). Thirty thousand years, since at 0 it stops waiting at once.
 const copilotTaskWait = "1000000000000"
 
 // copilotPromptMode is the variables that load in prompt mode what an
 // interactive session loads from a trusted repository: its hooks, its MCP
-// servers and its extensions. Each is read as exactly `true` (the 1.0.114
+// servers and its extensions. Each is read as exactly `true` (the 1.0.129
 // bundle); the extensions' alone has no other switch in prompt mode, where
 // COPILOT_ALLOW_ALL loads the other two as well.
 var copilotPromptMode = []string{"GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS",
@@ -717,43 +739,58 @@ func (Copilot) Events() Decoder { return &copilotEvents{} }
 // result IS its stream.
 func (Copilot) Parse(stdout []byte) sandbox.Result { return decodeAll(&copilotEvents{}, stdout) }
 
-// copilotSettings is the keys a run sets in the home's user-level settings
-// ([Paths.CopilotSettings], [copilotMergedSettings]): `experimental`, without
-// which 1.0.114 loads no extension in prompt mode (measured), so neither the
-// notes nor the turn cap would run. A repository's `experimental: false` does
-// not reach it: extension settings are read from the user's settings alone
-// (measured).
-type copilotSettings struct {
-	Experimental bool `json:"experimental"`
-}
-
 // WriteConfig writes what a Copilot run reads from its home and its work
-// directory, once the guard has passed the run ([copilotGuard]): its
-// settings' keys ([copilotMergedSettings]); its standing instructions
-// ([Paths.CopilotInstructions]), told of notes where it is wired to them; its
-// extension where it reads notes, has a turn cap or a bridge to guard
-// ([Paths.CopilotExtension]); and its MCP servers, returning the file
+// directory, once the guard has passed the run ([copilotGuard]): its standing
+// instructions ([Paths.CopilotInstructions]), told of notes where it is wired
+// to them; its extension where it reads notes, has a turn cap or a bridge to
+// guard ([Paths.CopilotExtension]); and its MCP servers, returning the file
 // `--additional-mcp-config` names, which Copilot adds to the home's own
 // `mcp-config.json`, with a fresh session's copies beside them
 // ([sandbox.RunRequest.FreshWiring]). What an earlier run wrote there the
-// clear removes first ([Copilot.artifactFiles], [Copilot.artifactDirs]).
+// clear removes first ([Copilot.artifactFiles], [Copilot.artifactDirs]). The
+// home's settings.json it never writes: Copilot saves the run's
+// `--experimental` there itself, so the file is held and put back
+// ([Copilot.homeRestore]).
 func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,
-	paths Paths) (string, error) {
-	settings, err := copilotMergedSettings(ctx, box, paths.CopilotSettings(), copilotSettings{Experimental: true})
-	if err != nil {
-		return "", err
-	}
+	paths Paths) (_ string, err error) {
 	helper, helperErr := noteHelperFor(ctx, box)
 	if helperErr != nil && !errors.Is(helperErr, errNoHelperBuild) {
 		return "", helperErr
 	}
-	// THE GUARD BEFORE ANY WRITE: a refused run leaves the home as it found it.
-	off, memoryOff, err := copilotGuard(ctx, box, req, paths, c.policy, settings)
+	// HELD FIRST, so the guard asks about the person's own bytes however
+	// another run holding the file left it ([holdHomeAt]), and BEFORE ANY OTHER
+	// WRITE: a run refused, or failing before its script starts, puts it back
+	// at once, leaving the home as it found it and keeping no other run's
+	// put-back waiting on it. Copilot saves
+	// `--experimental` there itself, whole, through a link where it is one,
+	// its comments dropped (measured on 1.0.129).
+	if err = holdHome(ctx, box, paths.CopilotSettings(), paths.CopilotHeldSettings()); err != nil {
+		return "", err
+	}
+	defer func() {
+		if err == nil {
+			return
+		}
+		err = errors.Join(err, execOK(context.WithoutCancel(ctx), box, putBackHome(paths.CopilotSettings(),
+			paths.CopilotHeldSettings(), paths.Box, sandbox.HomeLeftSettings), "putting back "+paths.CopilotSettings()+" for a run that did not start"))
+	}()
+	guarded, err := copilotGuard(ctx, box, req, paths, c.policy)
 	if err != nil {
 		return "", err
 	}
-	if memoryOff != "" {
-		why := memoryOff + " sets memory to false, so the run starts without --enable-memory\n"
+	// THE LOGIN READ JUST BEFORE THE FIRST WRITE, after the guard's starts of
+	// the box's copilot, so the copy merged is the newest; a file refused
+	// still leaves the home untouched.
+	login, err := readHomeKept(ctx, box, paths.CopilotConfig())
+	if err != nil {
+		return "", fmt.Errorf("executor: reading Copilot's config %s: %w", paths.CopilotConfig(), err)
+	}
+	trusted, trusts, err := copilotTrustedConfig(login, paths.CopilotConfig(), copilotStartDir(paths))
+	if err != nil {
+		return "", err
+	}
+	if guarded.memoryOff != "" {
+		why := guarded.memoryOff + " sets memory to false, so the run starts without --enable-memory\n"
 		if err = box.WriteFile(ctx, paths.CopilotMemoryOff(), []byte(why)); err != nil {
 			return "", fmt.Errorf("executor: writing that the person's settings turn Copilot Memory off: %w", err)
 		}
@@ -762,12 +799,25 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	// that needs it for nothing else, the run goes on and says so
 	// ([copilotExtensionOff]).
 	handing := helperErr == nil
-	extended := handing && len(off) == 0
-	if err = holdHome(ctx, box, paths.CopilotSettings(), paths.CopilotHeldSettings()); err != nil {
-		return "", err
+	extended := handing && len(guarded.off) == 0
+	// THE TRUST STAYS: Copilot writes config.json itself as it runs, so a copy
+	// put back would undo its writes, and the folder is the box's own.
+	if trusts {
+		if err = writeHome(ctx, box, paths, paths.CopilotConfig(), trusted); err != nil {
+			return "", fmt.Errorf("executor: trusting the run's start directory in Copilot's config: %w", err)
+		}
 	}
-	if err = writeHome(ctx, box, paths, paths.CopilotSettings(), settings); err != nil {
-		return "", fmt.Errorf("executor: writing Copilot's settings: %w", err)
+	// ASIDE WHERE COPILOT APPLIES NONE OF IT ([copilotSettingsAside]): emptied
+	// through a link where it is one, which the put-back above restores.
+	if guarded.aside {
+		if err = writeHome(ctx, box, paths, paths.CopilotSettings(), nil); err != nil {
+			return "", fmt.Errorf("executor: holding Copilot's settings %s aside: %w", paths.CopilotSettings(), err)
+		}
+	}
+	if guarded.asideNote != "" {
+		if err = box.WriteFile(ctx, paths.CopilotSettingsAside(), []byte(guarded.asideNote+"\n")); err != nil {
+			return "", fmt.Errorf("executor: writing that Copilot's settings are held aside: %w", err)
+		}
 	}
 	system := req.System
 	if req.Steer.Set() {
@@ -797,7 +847,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}
 	if handing && !extended {
-		if err = box.WriteFile(ctx, paths.CopilotExtensionOff(), []byte(copilotExtensionOff(off))); err != nil {
+		if err = box.WriteFile(ctx, paths.CopilotExtensionOff(), []byte(copilotExtensionOff(guarded.off))); err != nil {
 			return "", fmt.Errorf("executor: writing why the run's extension hands no checkout: %w", err)
 		}
 	}
@@ -840,34 +890,6 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	return paths.MCPConfig(), nil
 }
 
-// copilotMergedSettings is file, the home's user-level settings, with own's
-// keys ([copilotSettings]) set in it, keeping every other key a person or the
-// image put there: Copilot reads user settings from that one file and has no
-// layer a run could add beside it (1.0.114), so the run's keys are merged in.
-// A file holding no JSON object is refused, naming it, rather than replaced.
-func copilotMergedSettings(ctx context.Context, box sandbox.Sandbox, file string,
-	own copilotSettings) ([]byte, error) {
-	raw, err := box.ReadFile(ctx, file)
-	if err != nil {
-		return nil, fmt.Errorf("executor: reading Copilot's settings %s: %w", file, err)
-	}
-	settings := map[string]any{}
-	if len(bytes.TrimSpace(raw)) > 0 {
-		if err = json.Unmarshal(raw, &settings); err != nil || settings == nil {
-			return nil, fmt.Errorf("executor: Copilot's settings %s hold no JSON object (%v): fix the file, "+
-				"or remove it from the box", file, err)
-		}
-	}
-	keys, err := json.Marshal(own)
-	if err != nil {
-		return nil, err
-	}
-	if err = json.Unmarshal(keys, &settings); err != nil {
-		return nil, err
-	}
-	return json.MarshalIndent(settings, "", "  ")
-}
-
 // writeCopilotExtension writes the extension with settings, wired to steer's
 // notes route where it is set, to file.
 func writeCopilotExtension(ctx context.Context, box sandbox.Sandbox, file string, steer sandbox.SteerWiring,
@@ -895,7 +917,7 @@ func copilotMCPConfig(servers map[string]sandbox.MCPServer) map[string]any {
 	return map[string]any{"mcpServers": rendered}
 }
 
-// copilotMCP is one server as `--additional-mcp-config` reads it (1.0.114): an
+// copilotMCP is one server as `--additional-mcp-config` reads it (1.0.129): an
 // HTTP server `type: http` with its url and headers, a command `type: local`;
 // every one with `tools: ["*"]`, since Copilot offers a server only the tools
 // it lists; `timeout` in milliseconds where the engine sets a wait (a call is
@@ -924,21 +946,21 @@ func copilotMCP(s sandbox.MCPServer) map[string]any {
 
 // exportsTelemetry: Copilot CLI turns its OpenTelemetry export on where
 // OTEL_EXPORTER_OTLP_ENDPOINT is set, and files its spans under
-// OTEL_RESOURCE_ATTRIBUTES (`copilot help environment`, 1.0.114).
+// OTEL_RESOURCE_ATTRIBUTES (`copilot help environment`, 1.0.129).
 func (Copilot) exportsTelemetry() bool { return true }
 
 // artifactFiles is the files a Copilot run leaves in its box of its own: a
-// fresh session's extension, the notes extension's state and the guard's
-// settings beside the work directory. Everything in its home (the login, the
+// fresh session's extension and the notes extension's state beside the work
+// directory. Everything in its home (the login, the
 // sessions, a person's own settings, instructions, extensions, hooks, MCP
 // servers, plugins, skills and agents) is kept, and loads as it would for
 // them: the run's settings and instructions are put back to the home's own
 // ([Copilot.homeRestore]).
 func (Copilot) artifactFiles(p Paths) []string {
 	return []string{p.CopilotExtensionFresh(), p.CopilotNotesState(), p.CopilotNotesState() + ".tmp",
-		p.CopilotGuardSettings(), p.CopilotRunInstructions(), p.CopilotNoteHelper(), p.CopilotCheckoutLaunch(),
+		p.CopilotRunInstructions(), p.CopilotNoteHelper(), p.CopilotCheckoutLaunch(),
 		p.CopilotRepoInstructions(), p.CopilotAttempt(), p.CopilotStoreCheck(), p.CopilotExtensionOff(), p.CopilotArmed(),
-		p.CopilotMemoryOff(), p.CopilotEnding()}
+		p.CopilotMemoryOff(), p.CopilotSettingsAside(), p.CopilotEnding()}
 }
 
 // copilotEndHarness is the script's `endharness` ([endHarness]) with the
@@ -960,19 +982,22 @@ var _ homeKeeper = Copilot{}
 // log, and by the clear before every run whichever harness it runs.
 func (c Copilot) homeRestore(p Paths) string {
 	h := c.checkoutHome(p)
-	return everyStep(putBackHome(p.CopilotSettings(), p.CopilotHeldSettings()), h.restore(), h.dropSkipped())
+	return everyStep(putBackHome(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box, sandbox.HomeLeftSettings), h.restore(), h.dropSkipped())
 }
 
 // artifactDirs is the run's own notes extension ([Paths.CopilotExtension]),
-// which a later run with neither notes nor a cap must not find; the home's
-// other extensions stay beside it.
-func (Copilot) artifactDirs(p Paths) []string { return []string{p.CopilotExtension()} }
+// which a later run with neither notes nor a cap must not find, the home's
+// other extensions staying beside it; and the guard's scratch home, left only
+// where its ask was killed ([Paths.CopilotGuardDir]).
+func (Copilot) artifactDirs(p Paths) []string {
+	return []string{p.CopilotExtension(), p.CopilotGuardDir()}
+}
 
 // notesOffWhy is what switches Copilot's reading of notes off once the guard
 // passed the run ([copilotGuard]): a policy GitHub serves the account, which no
 // file in the box shows, locking extensions or turning --yolo off, or an
 // extension Copilot failed to load, which its own log names.
-// allowManagedHooksOnly stops no extension on 1.0.114 (measured). A release
+// allowManagedHooksOnly stops no extension on 1.0.129 (measured). A release
 // before [copilotFloor] runs nothing.
 func (Copilot) notesOffWhy() string {
 	return "a policy GitHub serves the account that locks extensions (strictPluginOnlyCustomization) or " +
@@ -987,11 +1012,10 @@ const copilotChargeBytes sandbox.Charge = 1
 
 // sessionTraits is how a relaunch judges a Copilot session, each value the one
 // that never under-counts its next request, since Copilot compacts at a share
-// of a model window this build cannot read (its catalogue's, behind a sign-in):
-//   - in its box (its profile's first_request), with no point its box can say
-//     ([Runner.ReadBoxPoint] marks it unread) and no count of the session: the
-//     relaunch always hands the summarized telling, retelling the round's
-//     calls from its start;
+// of a model window this build cannot read (its catalogue's, behind a
+// sign-in). Its box says no point ([Runner.ReadBoxPoint] marks it unread) and
+// nothing counts the session, so the relaunch always hands the summarized
+// telling, retelling the round's calls from its start.
 //   - CallKeyingNone: no reading of the session thins a telling, so every
 //     call after the save point is told;
 //   - [copilotChargeBytes].

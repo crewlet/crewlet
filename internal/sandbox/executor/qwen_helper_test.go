@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/prereqtest"
@@ -46,6 +48,14 @@ type qwenNote struct {
 	// Later serves the note only to a poll past every note before it, so it
 	// reaches a later drain than they do whatever becomes of them.
 	Later bool `json:"-"`
+	// AtRest serves the note only once the run has asked the engine, its main
+	// agent at rest: the bridge's asked log holds a report. Heard, where set,
+	// serves it only once a report says the engine's note of that number heard.
+	AtRest bool `json:"-"`
+	Heard  int  `json:"-"`
+	// Mark, where set, serves it only once that file exists: the stand-in's
+	// turn that drains it has opened (QWEN_FAKE_TURN_MARK).
+	Mark string `json:"-"`
 }
 
 // qwenBridge is a stand-in for the run's notes and skill routes: it serves
@@ -57,6 +67,8 @@ type qwenBridge struct {
 	reads  []string
 	skills []string
 	srv    *httptest.Server
+	// asked is the hold client's log an AtRest note waits on.
+	asked string
 }
 
 func newQwenBridge(t *testing.T, notes ...qwenNote) *qwenBridge {
@@ -75,9 +87,11 @@ func (b *qwenBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == "/steer/notes":
 		after, _ := strconv.Atoi(r.URL.Query().Get("after"))
 		served := []qwenNote{}
+		asked, _ := os.ReadFile(b.asked)
 		for _, n := range b.notes {
 			if n.Seq > after && !slices.Contains(b.reads, n.ID) && (n.After == "" || slices.Contains(b.reads, n.After)) &&
-				(!n.Later || after >= n.Seq-1) {
+				(!n.Later || after >= n.Seq-1) && (!n.AtRest || bytes.Contains(asked, []byte(`"report":{"work"`))) &&
+				(n.Heard == 0 || bytes.Contains(asked, []byte(`"said":`+strconv.Itoa(n.Heard)))) && (n.Mark == "" || exists(n.Mark)) {
 				served = append(served, n)
 			}
 		}
@@ -107,10 +121,22 @@ func (b *qwenBridge) read() []string {
 type qwenHelperRun struct {
 	cmd    *exec.Cmd
 	stdout io.ReadCloser
+	stderr *lockedBuffer
 	log    string
 	home   string
 	cwd    string
 }
+
+// qwenDescendantsWait is how long Wait waits, once the helper exited, for its
+// descendants (the stand-in Qwen Code, the hold client) to let go of the
+// stderr it copies: a liveness bound, never a decision. The helper waits
+// exitWaitMs, 10 s, for Qwen Code to exit, so one still holding on past as
+// long is a stray.
+const qwenDescendantsWait = 10 * time.Second
+
+// qwenUnsettled begins what the helper says when its wait for what the
+// engine's end stopped runs out its bound: no run here ends on it.
+const qwenUnsettled = "crewlet: Qwen Code did not settle within"
 
 // startQwenHelper starts the helper as a run's script does for a new
 // session, its `qwen` the stand-in replaying turn, its configuration config
@@ -127,8 +153,26 @@ func startQwenHelper(t *testing.T, notes string, turn string, config map[string]
 func startQwenHelperAs(t *testing.T, mode string, held []byte, notes string, turn string,
 	config map[string]any, env ...string) *qwenHelperRun {
 	t.Helper()
+	return startQwenHelperAmong(t, mode, held, nil, notes, turn, config, env...)
+}
+
+// startQwenHelperAmong is [startQwenHelperAs] with files, by their path under
+// the run's directory (its working directory being `work`), written before the
+// helper starts, and `<dir>` in env standing for that directory.
+func startQwenHelperAmong(t *testing.T, mode string, held []byte, files map[string]string, notes string,
+	turn string, config map[string]any, env ...string) *qwenHelperRun {
+	t.Helper()
 	node := nodeForQwen(t)
 	dir := t.TempDir()
+	for rel, content := range files {
+		at := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(at, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	bin := filepath.Join(dir, "bin")
 	if err := os.MkdirAll(bin, 0o700); err != nil {
 		t.Fatal(err)
@@ -161,7 +205,8 @@ func startQwenHelperAs(t *testing.T, mode string, held []byte, notes string, tur
 		}
 	}
 	full := map[string]any{"authType": "openai", "qwenHome": run.home, "servers": []string{"probe"},
-		"bridge": "probe", "mcpWaitMs": 60000, "notes": notes, "namespace": "crewlet"}
+		"bridge": "probe", "mcpWaitMs": 60000, "notes": notes, "namespace": "crewlet", "memoryChainMs": 60000,
+		"memoryAnswerMs": 0}
 	for k, v := range config {
 		full[k] = v
 	}
@@ -174,14 +219,28 @@ func startQwenHelperAs(t *testing.T, mode string, held []byte, notes string, tur
 	if err != nil {
 		t.Fatal(err)
 	}
-	run.cmd = exec.CommandContext(t.Context(), node, helper, "run", configPath, qwenCapturedSession, mode)
+	clock, err := filepath.Abs(filepath.Join("testdata", "qwen", "schedule_clock.mjs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.cmd = exec.CommandContext(t.Context(), node, "--import", (&url.URL{Scheme: "file", Path: clock}).String(), helper,
+		"run", configPath, qwenCapturedSession, mode)
 	run.cmd.Dir = run.cwd
 	run.cmd.Stdin = strings.NewReader("Run the probe tools.")
-	run.cmd.Stderr = os.Stderr
+	run.stderr = &lockedBuffer{}
+	run.cmd.Stderr = io.MultiWriter(os.Stderr, run.stderr)
+	run.cmd.WaitDelay = qwenDescendantsWait
+	t.Cleanup(func() {
+		if said := run.stderr.String(); strings.Contains(said, qwenUnsettled) {
+			t.Errorf("the run ended on the bound of its wait for what the engine's end stopped, not on Qwen Code's word:\n%s", said)
+		}
+	})
 	run.cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"QWEN_FAKE_START="+filepath.Join(captures, "acp-wsmcp.jsonl"),
 		"QWEN_FAKE_TURN="+filepath.Join(captures, turn), "QWEN_FAKE_HOME="+run.home, "QWEN_FAKE_LOG="+run.log)
-	run.cmd.Env = append(run.cmd.Env, env...)
+	for _, e := range env {
+		run.cmd.Env = append(run.cmd.Env, strings.ReplaceAll(e, "<dir>", dir))
+	}
 	if run.stdout, err = run.cmd.StdoutPipe(); err != nil {
 		t.Fatal(err)
 	}
@@ -1012,4 +1071,208 @@ func TestAQwenRunLoadsItsHomesExtensions(t *testing.T) {
 	if len(argv) == 0 || slices.Contains(argv, any("--extensions")) {
 		t.Errorf("Qwen Code started with %v, want no --extensions", argv)
 	}
+}
+
+// A QWEN RUN WAITS OUT ITS MEMORY'S OWN AGENTS, WITHIN ITS BOUND. Their
+// requests start as the turn ends and die with Qwen Code as its stdin closes,
+// before they write anything (measured on 0.28.4 and 0.30.9,
+// testdata/qwen/<release>/dream/measured.json). Replayed as Qwen Code states
+// each of their requests: the helper closes Qwen Code's stdin only once every
+// request of a `managed-` agent has ended and none followed within its idle
+// allowance (a review's second round starts 30 ms after its first ends), never
+// past its bound, and never waits on a request of another agent's.
+//
+// Mutations, each red: close at the turn's end; close once none is out, with
+// no allowance; drop the bound; wait on every agent's request.
+func TestAQwenRunWaitsOutItsMemoryAgentsWithinItsBound(t *testing.T) {
+	t.Parallel()
+	const review, dream = "managed-skill-extractor-1", "managed-auto-memory-dreamer-1"
+	for name, tc := range map[string]struct {
+		steps   []qwenMemoryStep
+		chainMs int
+		sent    int // the steps the stand-in sent before its stdin closed
+	}{
+		"a dream and a skill review of two rounds": {steps: []qwenMemoryStep{{300, "d1", dream, "started"},
+			{50, "r1", review, "started"}, {300, "d1", dream, "ended"}, {400, "r1", review, "ended"},
+			{30, "r2", review, "started"}, {400, "r2", review, "ended"}}, chainMs: 60_000, sent: 6},
+		"a dream past the bound": {steps: []qwenMemoryStep{{100, "d1", dream, "started"}, {8000, "d1", dream, "ended"}},
+			chainMs: 1500, sent: 1},
+		"a request of another agent's": {steps: []qwenMemoryStep{{100, "g1", "general-purpose-1", "started"},
+			{8000, "g1", "general-purpose-1", "ended"}}, chainMs: 60_000, sent: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if sent := qwenMemorySent(t, tc.steps, nil, map[string]any{"memoryChainMs": tc.chainMs}); sent != tc.sent {
+				t.Errorf("Qwen Code's stdin closed once it had sent %d of the steps, want %d", sent, tc.sent)
+			}
+		})
+	}
+}
+
+// A QWEN RUN'S WAIT FOR ITS MEMORY IS BOUNDED BY QWEN CODE'S OWN LIMIT,
+// memory.agentTimeoutMinutes, as Qwen Code resolves it (read: 0.28.4's and
+// 0.30.9's settings schema and Config): the system tier's over the home's over
+// the defaults file's, a working directory's ignored; unset, the agents' own
+// limits' chain; T, twice T, each with room for the last answer; 0, none. A
+// dream runs past a short bound, or ends within a long one. Unset here is the
+// chain the run is handed (qwen_test.go holds the run's 7 minutes and 30 s).
+//
+// Mutations, each red: read the working directory's; the home's over the
+// system tier's; T once, not twice; drop the answer's room; 0 as T; 0 as
+// unset; unset as no bound.
+func TestAQwenRunsMemoryWaitIsBoundByQwensOwnLimit(t *testing.T) {
+	t.Parallel()
+	const dream = "managed-auto-memory-dreamer-1"
+	limit := func(minutes string) string { return `{"memory":{"agentTimeoutMinutes":` + minutes + `}}` }
+	const short = "0.002" // 0.24 s twice over
+	for name, tc := range map[string]struct {
+		files             map[string]string // under the run's directory
+		dreamMs           int
+		chainMs, answerMs int
+		done              bool // whether the dream's end came before the stdin closed
+	}{
+		"the system tier's": {files: map[string]string{"system.json": limit(short)}, dreamMs: 4000,
+			chainMs: 60_000, answerMs: 300},
+		"the home's": {files: map[string]string{"home/.qwen/settings.json": limit(short)}, dreamMs: 4000,
+			chainMs: 60_000, answerMs: 300},
+		"the defaults file's": {files: map[string]string{"defaults.json": limit(short)}, dreamMs: 4000,
+			chainMs: 60_000, answerMs: 300},
+		"the system tier's over the home's": {files: map[string]string{"system.json": limit("1"),
+			"home/.qwen/settings.json": limit(short)}, dreamMs: 3000, chainMs: 60_000, answerMs: 300, done: true},
+		"a working directory's ignored": {files: map[string]string{"work/.qwen/settings.json": limit(short)},
+			dreamMs: 3000, chainMs: 60_000, answerMs: 300, done: true},
+		"a raised limit, twice over": {files: map[string]string{"home/.qwen/settings.json": limit("0.05")},
+			dreamMs: 4500, chainMs: 500, answerMs: 200, done: true},
+		"room for the last answer": {files: map[string]string{"home/.qwen/settings.json": limit("0.0005")},
+			dreamMs: 1500, chainMs: 500, answerMs: 3000, done: true},
+		"0, no limit": {files: map[string]string{"home/.qwen/settings.json": limit("0")}, dreamMs: 3000,
+			chainMs: 500, answerMs: 200, done: true},
+		"unset, the chain":        {dreamMs: 4000, chainMs: 1000, answerMs: 300},
+		"unset, within the chain": {dreamMs: 1500, chainMs: 1000, answerMs: 2500, done: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			steps := []qwenMemoryStep{{100, "d1", dream, "started"}, {tc.dreamMs, "d1", dream, "ended"}}
+			sent := qwenMemorySent(t, steps, tc.files, map[string]any{"memoryChainMs": tc.chainMs,
+				"memoryAnswerMs": tc.answerMs}, "HOME=<dir>/home", "QWEN_CODE_SYSTEM_SETTINGS_PATH=<dir>/system.json",
+				"QWEN_CODE_SYSTEM_DEFAULTS_PATH=<dir>/defaults.json")
+			if want := map[bool]int{false: 1, true: 2}[tc.done]; sent != want {
+				t.Errorf("Qwen Code's stdin closed once it had sent %d of the dream's 2 steps, want %d", sent, want)
+			}
+		})
+	}
+}
+
+// qwenMemoryStep is one step of memory's own agents past the turn, as the
+// stand-in plays it (QWEN_FAKE_MEMORY): ms after the step before.
+type qwenMemoryStep struct {
+	Ms    int    `json:"ms"`
+	ID    string `json:"id"`
+	Agent string `json:"agent"`
+	Phase string `json:"phase"`
+}
+
+// qwenMemorySent runs the helper over a turn past which memory's own agents
+// take steps, with files and config, and is how many of the steps the stand-in
+// sent before its stdin closed; it fails a run that did not end at end_turn,
+// or a stand-in that sent a step after its stdin closed.
+func qwenMemorySent(t *testing.T, steps []qwenMemoryStep, files map[string]string, config map[string]any,
+	env ...string) int {
+	t.Helper()
+	run := startQwenHelperAmong(t, "new", nil, files, newQwenBridge(t).steer(), "acp-note.jsonl", config,
+		append(env, "QWEN_FAKE_MEMORY="+string(mustJSON(t, steps)))...)
+	lines, code := run.finish(t)
+	if end := typed(lines, "crewlet_qwen_end"); code != 0 || len(end) != 1 || end[0]["stop_reason"] != "end_turn" {
+		t.Fatalf("the helper exited %d, its turn ending %v; want 0 at end_turn", code, end)
+	}
+	sent, closed := 0, false
+	for _, e := range run.standinSaw(t) {
+		switch {
+		case e["memory"] != nil && closed:
+			t.Errorf("the stand-in sent %v after its stdin closed", e)
+		case e["memory"] != nil:
+			sent++
+		case e["stdin"] == "closed":
+			closed = true
+		}
+	}
+	if !closed {
+		t.Errorf("Qwen Code's stdin never closed")
+	}
+	return sent
+}
+
+// A QWEN RUN HANDS QWEN CODE CREWLET'S DEFAULTS UNDER THE BOX'S OWN. 0.28.4
+// reads one defaults file: the one QWEN_CODE_SYSTEM_DEFAULTS_PATH names, else
+// the one beside the run's settings, where Crewlet's lies. A box naming its
+// own has Crewlet's memory defaults written under its keys, its own winning,
+// and that file named instead; a box naming none leaves the variable unset,
+// as one naming Crewlet's own file leaves it.
+//
+// Mutations, each red: Crewlet's keys over the box's; drop the box's other
+// keys; leave the variable naming the box's file.
+func TestAQwenRunHandsQwenCrewletsDefaultsUnderTheBoxsOwn(t *testing.T) {
+	t.Parallel()
+	const ours = `{"memory":{"enableManagedAutoDream":true,"enableAutoSkill":true,"autoSkillConfirm":false}}`
+	for name, tc := range map[string]struct {
+		box     string // the box's own defaults file, "" for none, "ours" for Crewlet's
+		want    string // the defaults Qwen Code reads
+		renamed bool
+	}{
+		"the box names its own": {box: `{"ui":{"hideTips":true},"memory":{"enableAutoSkill":false}}`,
+			want: `{"memory":{"autoSkillConfirm":false,"enableAutoSkill":false,"enableManagedAutoDream":true},` +
+				`"ui":{"hideTips":true}}`, renamed: true},
+		"the box names none":            {want: ours},
+		"the box names Crewlet's own":   {box: "ours", want: ours},
+		"the box names one not reading": {box: "{not json", want: ours, renamed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			defaults := filepath.Join(dir, "system-defaults.json")
+			if err := os.WriteFile(defaults, []byte(ours), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var env []string
+			theirs := filepath.Join(dir, "box-defaults.json")
+			switch tc.box {
+			case "":
+			case "ours":
+				env = append(env, "QWEN_CODE_SYSTEM_DEFAULTS_PATH="+defaults)
+			default:
+				if err := os.WriteFile(theirs, []byte(tc.box), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				env = append(env, "QWEN_CODE_SYSTEM_DEFAULTS_PATH="+theirs)
+			}
+			run := startQwenHelper(t, newQwenBridge(t).steer(), "acp-note.jsonl", map[string]any{"defaults": defaults},
+				env...)
+			run.finish(t)
+			seen, _ := run.standinSaw(t)[0]["defaults"].(string)
+			switch {
+			case tc.renamed && seen != defaults:
+				t.Errorf("Qwen Code was named %q, want Crewlet's %s", seen, defaults)
+			case !tc.renamed && tc.box == "" && seen != "":
+				t.Errorf("Qwen Code was named %q, want no defaults file named", seen)
+			}
+			raw, err := os.ReadFile(defaults)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got, want any
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatalf("Crewlet's defaults file reads %q: %v", raw, err)
+			}
+			_ = json.Unmarshal([]byte(tc.want), &want)
+			if g, w := mustJSON(t, got), mustJSON(t, want); !bytes.Equal(g, w) {
+				t.Errorf("Qwen Code reads the defaults %s, want %s", g, w)
+			}
+		})
+	}
+}
+
+// exists is whether a file is at path.
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }

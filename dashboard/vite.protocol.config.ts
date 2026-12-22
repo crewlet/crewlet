@@ -16,17 +16,19 @@
 // imports this module and the engine serves it to nobody: internal/e2e reads
 // it from disk. Written into static/dashboard, it rode the embed into every
 // engine binary and image, 124 KiB of a test's module beside the screens
-// every reader may open, which internal/api's tree budget measures. It is
-// committed and diffed with the bundle all the same (`make dashboard-check`),
-// so the replay runs the source the bundle was built from.
+// every reader may open, which internal/api's tree budget measures. One `npm
+// run build` writes both, and no commit carries either (ignored.ts), so the
+// replay runs the source the bundle was built from.
 import { defineConfig } from "vite";
 import { fileURLToPath } from "node:url";
+import { ignoredOutput } from "./ignored.ts";
 
 export default defineConfig({
+  plugins: [ignoredOutput()],
   build: {
     outDir: fileURLToPath(new URL("../static/protocol", import.meta.url)),
     // The directory is this build's alone, so it starts empty: a file a
-    // renamed entry left behind would be committed and replayed by nobody.
+    // renamed entry left behind would stay there, replayed by nobody.
     emptyOutDir: true,
     sourcemap: false,
     target: "es2022",

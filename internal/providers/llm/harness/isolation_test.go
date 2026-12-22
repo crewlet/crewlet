@@ -56,7 +56,7 @@ func TestNoShippedProfileDeniesTheWeb(t *testing.T) {
 	}
 	copilot, _ := harnessprofile.Builtin("copilot")
 	joined := strings.Join(copilot.CompleteArgs, " ")
-	// 1.0.114 asks a URL permission for every fetch and denies it unattended,
+	// 1.0.129 asks a URL permission for every fetch and denies it unattended,
 	// so the fetch is offered and its URLs allowed (measured; the profile).
 	if !strings.Contains(joined, "--available-tools web_fetch") || !strings.Contains(joined, "--allow-all-urls") ||
 		!strings.Contains(joined, "--available-tools web_search") {
@@ -666,7 +666,7 @@ func TestTheDoctorExpectsNoFetchFromAHarnessWithNoWebTool(t *testing.T) {
 //
 // The set itself is pinned: the S2 measurement (Claude Code and Codex refused,
 // OpenCode derived from its policy format, pi shipping no web tool), Copilot's
-// (web_fetch absent on 1.0.114), Kimi Code's agent file (refused on 2.7.2) and
+// (web_fetch absent on 1.0.129), Kimi Code's agent file (refused on 2.7.2) and
 // Antigravity CLI's agent definition, which never declares search_web; a
 // profile joining it is a decision that lands here with its measurement.
 func TestEveryAssistantProfileTurnsTheWebOff(t *testing.T) {

@@ -19,7 +19,7 @@ import (
 // in `_meta` as `com.github.copilot/toolCallId`, and the record in the session's
 // events file under the home — a turn per request, its usage_record and its
 // assistant.message written before its calls run — with the answer alone on
-// stdout and the run's counts in its usage report (measured on 1.0.114; see
+// stdout and the run's counts in its usage report (measured on 1.0.129; see
 // the profile).
 func init() {
 	fakeHarnesses["copilot"] = fakeHarness{

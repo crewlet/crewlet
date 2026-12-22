@@ -87,11 +87,10 @@
 //
 // A harness whose hooks run a program (Muse Code's, Grok Build's) runs the
 // helper once per firing instead (once.go): it takes the run's notes over the
-// bridge's steer_take, as a hook that calls an MCP tool would, hands the answer
-// over through the adapter, and exits 0 whatever happened, so a firing never
-// stops the harness; a take the harness never got is told again. A run
-// continuing a Codex session runs it first as codex-renew (codexrenew.go;
-// below).
+// bridge's steer_take, hands the answer over through the adapter, and exits 0
+// whatever happened, so a firing never stops the harness; a take the harness
+// never got is told again. A run continuing a Codex session runs it as
+// codex-renew (codexrenew.go; below), then codex-resume (codexresume.go).
 //
 // # Checkouts below the working directory
 //
@@ -118,7 +117,7 @@
 //     frontmatter is a line `---` first, after an optional BOM, to the next
 //     `---` line, and the first of keys present in it holds an entry outside
 //     whole. Each form is its harness's walk of .claude/rules (measured).
-//     `copilot` (1.0.114): s in any case, dot entries skipped, a directory link
+//     `copilot` (1.0.129): s in any case, dot entries skipped, a directory link
 //     never followed; keys read as its line reader reads them, a case-exact
 //     `<key>:` line, indentation trimmed, whose value, split on `,` or read as
 //     `[a, b]`, quotes trimmed, is the entries. `claude` (2.1.310): s in its
@@ -184,33 +183,32 @@
 // it replaces with a section per checkout, "for `<name>` with root <path>" and
 // its instructions, which the runner places where its harness reads them) and
 // `first` (the repositories the run pushes to, handed first; the rest by name),
-// and `nestedSkillsOnly` for a nested adapter that hands no instructions, whose
-// spec then names none to read. Its `budget` (Hermes's, hermesrepo.go, needing
-// `gated`; Muse's, checkoutmuse.go) bounds the sections with what loads
-// beside them; `skipped`
-// lines go to the skip log. It keeps what it handed in state/launched.json, for copilot-launch
-// (copilotrepo.go). It writes state/nested.json, the -config of the harness's
-// nested adapter, which the run's post-tool hook runs after each of the main
-// loop's tool calls: it claims each checkout that appeared since, once, under
-// state's lock, copies its skills, and writes in its harness's shape what the
-// harness does not load itself: codex-nested the instructions and the skills'
-// listing (name, description, the copy's SKILL.md) as its hook's context;
-// claude-nested the listing alone, and nothing for a subagent's call;
-// qwen-nested each instruction file and
-// rule framed as Qwen Code frames a context file, then the listing; grok-nested
-// each file as Grok's `## From: <path>` within its hook cut of 10,000 code
-// points, checkouts whole while they fit, the rest named by path; agy-nested
-// each in agy's `<RULE[path]>`, as a system message; muse-nested
-// as codex-nested in Muse's rules-file wrap, in its 16,384-byte hook bound,
-// main loop only (muserepo.go); pi-nested the same as codex-nested with each
-// file in Pi's `<project_instructions path=...>`, on stdout for the run's
-// extension to add to the tool's result (Pi lists no skill it did not start
-// with and loads instructions only as it starts, measured on 1.6.0), within
-// -room (pirepo.go);
+// and `nestedSkillsOnly` for a nested adapter that hands no instructions (its
+// spec names none). Its `budget` (Hermes's, hermesrepo.go, needing `gated`;
+// Muse's, checkoutmuse.go) bounds the sections with what loads beside them;
+// `skipped` lines go to the skip log; `repoConfig` gates roots
+// (checkoutrepoconfig.go). It keeps what it handed in state/launched.json, for
+// copilot-launch (copilotrepo.go). It writes state/nested.json, the -config of
+// the harness's nested adapter, which the run's post-tool hook runs after each
+// of the main loop's tool calls: it claims each checkout that appeared since,
+// once, under state's lock, copies its skills, and writes in its harness's
+// shape what the harness does not load itself: codex-nested the instructions
+// and the skills' listing (name, description, the copy's SKILL.md) as its
+// hook's context; claude-nested the listing alone, and nothing for a subagent's
+// call; qwen-nested each instruction file and rule framed as Qwen Code frames a
+// context file, then the listing; grok-nested each file as Grok's
+// `## From: <path>` within its hook cut of 10,000 code points, checkouts whole
+// while they fit, the rest named by path; agy-nested each in agy's
+// `<RULE[path]>`, as a system message; muse-nested as codex-nested in Muse's
+// rules-file wrap, in its 16,384-byte hook bound, main loop only (muserepo.go);
+// pi-nested as codex-nested with each file in Pi's
+// `<project_instructions path=...>`, on stdout for the run's extension to add
+// to the tool's result (Pi lists no skill it did not start with and loads
+// instructions only as it starts, measured on 1.6.0), within -room (pirepo.go);
 // copilot-nested the listing alone, added the same way; kimi-nested as
 // pi-nested, for Kimi's `<!-- From: ... -->`, steered in by the run's driver;
-// opencode-nested as pi-nested, after OpenCode's `Instructions from: <path>`.
-// A nested hook only adds to the launch: a run whose settings switch it off
+// opencode-nested as pi-nested, after OpenCode's `Instructions from: <path>`. A
+// nested hook only adds to the launch: a run whose settings switch it off
 // starts, its skip log saying so once; only losing a contract hook (notes,
 // skill loads) refuses. Grok's stays registered, as Grok 1.0 skips it itself
 // (measured). A harness taking checkouts adds a nested adapter, never a second
@@ -290,17 +288,17 @@
 //
 // Serving a harness, 0 on SIGTERM or SIGINT and once its connection closes; 1
 // when the harness cannot be reached; 2 for a command line or environment it
-// cannot run with; checkout-launch exits 1 where it could not write the
-// instructions, codex-renew where it could not renew them, and codex-bridge
-// where the run may not start or it cannot tell, codex-settle where it cannot
-// read the threads, codex-hold 3 where the harness's server is gone with the
-// work the run held or cannot be dialled or joined, hold-stdio 1 where it
-// cannot tell the plugin the run ends, codex-materialize where a compressed
-// rollout is left, and agy-save where it wrote no store. A route that refuses
-// the helper (401 or 404: its token no longer resolves, or no such route) ends
-// only what that route is for, logged: the notes route its polls, the skill
-// route its reports, the rest going on. -interrupt-once exits 0 once it
-// interrupted the turn in flight, 3 where none was, 1 where it cannot tell;
+// cannot run with; checkout-launch exits 1 where it wrote no instructions,
+// codex-renew where it renewed none, codex-bridge and codex-resume where the run
+// may not start or it cannot tell, codex-settle where it cannot read the threads,
+// codex-hold 3 where the harness's server is gone with the work the run held
+// or cannot be dialled or joined, hold-stdio 1 where it cannot tell the plugin
+// the run ends, codex-materialize where a compressed rollout is left, agy-save
+// where it wrote no store, repo-config where it printed no trust. A route that
+// refuses the helper (401 or 404: its token no longer resolves, or no such
+// route) ends only what that route is for, logged: the notes route its polls,
+// the skill route its reports, the rest going on. -interrupt-once exits 0 once
+// it interrupted the turn in flight, 3 where none was, 1 where it cannot tell;
 // codex-alive 0 where a dial is taken, 3 where it is refused or the socket is
 // gone, 1 where it cannot tell. Errors go to stderr, the run's error stream.
 //
@@ -396,6 +394,9 @@ type flags struct {
 	kept string
 	// agy-save's: the conversation's store, and the file its save is written to.
 	db, out string
+	// repo-config's: the harness whose config it digests, and a directory of
+	// the checkout.
+	harness, dir string
 	// codex-settle's: read the run's sub-agents once rather than until none
 	// works, the lines of -rollout an earlier run wrote, and the file holding
 	// the threads it last found undelivered.
@@ -434,10 +435,15 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	var f flags
 	set := flag.NewFlagSet("notehelper", flag.ContinueOnError)
 	set.SetOutput(stderr)
-	// The source this build was made from, which also keeps the stamp in the
-	// binary for the engine to read (internal/notehelper/helpersource).
+	// The source this build was made from, and the release it was built for,
+	// which also keeps the stamps in the binary for the engine to read
+	// (internal/notehelper/helpersource).
 	set.Usage = func() {
-		_, _ = fmt.Fprintf(stderr, "notehelper, built from %s:\n", helpersource.Digest)
+		_, _ = fmt.Fprintf(stderr, "notehelper, built from %s", helpersource.Digest())
+		if r := helpersource.Release(); r != "" {
+			_, _ = fmt.Fprintf(stderr, " for %s", r)
+		}
+		_, _ = fmt.Fprintln(stderr, ":")
 		set.PrintDefaults()
 	}
 	set.StringVar(&f.adapter, "adapter", "", "the harness to hand notes to: codex-app-server")

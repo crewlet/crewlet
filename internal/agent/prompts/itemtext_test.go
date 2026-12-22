@@ -61,12 +61,11 @@ func TestEveryItemKeepsToCharactersEveryHarnessCarries(t *testing.T) {
 	b := provenance.NewBoundary()
 	label := provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustExternal}
 	items := map[string]string{
-		"note":          SteerMessage("ada"+written, written),
-		"note before":   SteerMessageSentBefore("ada"+written, written),
-		"late call":     LateCallArrived("error: "+written, "deploy("+written+")", false),
-		"late submit":   LateCallArrived("success", "submit_work("+written+")", true),
-		"wake":          WakeMessage(steer.Wake{By: "ada", Conversation: "chat:C1", Label: label, Text: written}, b, "chat:C1"),
-		"run's message": WakeMessage(steer.Wake{By: "ada", FromRun: "r1", FromSeat: "dev", Label: label, Text: written}, b, ""),
+		"note":        SteerMessage("ada"+written, written),
+		"note before": SteerMessageSentBefore("ada"+written, written),
+		"late call":   LateCallArrived("error: "+written, "deploy("+written+")", false),
+		"late submit": LateCallArrived("success", "submit_work("+written+")", true),
+		"wake":        WakeMessage(steer.Wake{By: "ada", Conversation: "chat:C1", Label: label, Text: written}, b, "chat:C1"),
 	}
 	for kind, item := range items {
 		for _, r := range itemControls() {

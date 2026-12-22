@@ -26,7 +26,7 @@ type bounded interface {
 // ceiling whatever the transport. Every engine builtin bounds itself under it,
 // the longest `wait_for_browser`: four minutes, and up to ten seconds past
 // them for the report of an end it answers (internal/agent/builtin's
-// waitForBrowserBound, internal/browser/control's HoldReportWait); next a
+// waitCallBound, internal/browser/control's HoldReportWait); next a
 // Gitlet code write, two attempts of up to 112 seconds each (internal/estate's
 // Timing.GitWriteAttemptFor), 224 seconds.
 const callFloor = crewletmcp.DefaultRequestTimeout
@@ -71,7 +71,7 @@ func (b *Bridge) CallTimeout(surface Surface) time.Duration {
 		return 0
 	}
 	longest := callFloor
-	for _, def := range surface.ToolDefs() {
+	for _, def := range surface.ToolDefsListed(nil) {
 		longest = max(longest, callBound(surface, def.Name))
 	}
 	var holder time.Duration

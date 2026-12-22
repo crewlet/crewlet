@@ -31,7 +31,7 @@ func withBoxes(boxes ...capability.Box) capability.Input {
 // "Your access" out for a seat with a box and no integration, and this goes red.
 func TestEachTurnStatesTheBoxItsRunsUse(t *testing.T) {
 	t.Parallel()
-	access := capability.YourAccess(capability.Take(withBoxes(containerBox())))
+	access := capability.YourAccess(capability.Take(withBoxes(containerBox())), nil)
 	want := "- Your box: a container on the engine host, held to 4 GB of memory. It has a browser " +
 		"(chromium) and no container runtime, so containers do not run in it."
 	if !strings.Contains(access, want) {
@@ -39,7 +39,7 @@ func TestEachTurnStatesTheBoxItsRunsUse(t *testing.T) {
 	}
 
 	unread := capability.Box{Cell: capability.CellDirect, MemoryBytes: 3 << 29, Browser: "chromium"}
-	access = capability.YourAccess(capability.Take(withBoxes(unread)))
+	access = capability.YourAccess(capability.Take(withBoxes(unread)), nil)
 	want = "- Your box: a directory on the engine host, run as the engine's own user, with 1.5 GB of " +
 		"memory. No run has read yet whether it has a browser or a container runtime."
 	if !strings.Contains(access, want) {
@@ -51,13 +51,13 @@ func TestEachTurnStatesTheBoxItsRunsUse(t *testing.T) {
 	alone := capability.Take(capability.Input{Company: &config.Company{Name: "Solo"}, Handle: "sre",
 		Boxes: []capability.Box{direct}})
 	want = capability.YourAccessHeading + "\n"
-	if access = capability.YourAccess(alone); !strings.HasPrefix(access, want) || !strings.Contains(access,
+	if access = capability.YourAccess(alone, nil); !strings.HasPrefix(access, want) || !strings.Contains(access,
 		"- Your box: a directory on the engine host, run as the engine's own user, with 512 MB of memory. "+
 			"It has no browser and a container runtime (podman).") {
 		t.Fatalf("a seat with a box and no integration is told\n%s", access)
 	}
 
-	two := capability.YourAccess(capability.Take(withBoxes(containerBox(), unread)))
+	two := capability.YourAccess(capability.Take(withBoxes(containerBox(), unread)), nil)
 	if strings.Count(two, "- A box your runs can use, by the model they launch on: ") != 2 {
 		t.Fatalf("a seat whose runs use two boxes is told\n%s", two)
 	}
@@ -77,7 +77,7 @@ func TestEveryCellTheDocumentPlacesIsToldWhereItRuns(t *testing.T) {
 			t.Errorf("a box in %s was kept as %+v, want it alone", p, s.Boxes)
 			continue
 		}
-		access := capability.YourAccess(s)
+		access := capability.YourAccess(s, nil)
 		if !strings.Contains(access, "- Your box: a ") {
 			t.Errorf("a box in %s is told as\n%s\nwant where it runs", p, access)
 		}

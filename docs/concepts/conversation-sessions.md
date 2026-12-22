@@ -28,10 +28,11 @@ fired it).
 | A relaunch of a turn that has kept no session of its own (its first job lost with its box, its capture refused or unanswered), in a box of its own | The head its first launch was handed (the turn's **base**), never a second read of the conversation, handed after its lead the relaunch's reseed whole: what became of the run before it, and every call the round's runs made so far ([A relaunch continues the turn's session](code-sandbox.md#a-relaunch-continues-the-turns-session)) |
 | A schedule's **next fire** | The session the schedule's last fire left on the seat: a schedule is a conversation of each seat that runs it ([Schedules](#schedules)) |
 | A seat's **follow-up** | The conversation of the turn that scheduled it, as that conversation's next turn ([Schedules](#schedules)) |
+| A seat **started by a meet**, at its call or by a later message no run of it was there to hear | The meet's conversation, as its next turn: the caller's conversation where two seats can share it, else its Worklet task's, else the meet's own `meet:<id>` ([A meet's claim](../../adr/0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md#amendment-a-meets-claim)) |
 | Any launch, of a session a run [ran out of context](#a-session-that-ran-out-of-context-is-retired) in | Never that session: a session of its own |
 | Anything else | A session of its own, and where a session was lost, it says why ([When a run does not continue its session](#when-a-run-does-not-continue-its-session)) |
 
-A turn that serves no conversation (a colleague's ask, a generic source's wake)
+A turn that serves no conversation (a generic source's wake)
 continues nothing from an earlier turn: its own relaunches continue its session,
 and its next wake starts fresh.
 
@@ -45,14 +46,14 @@ has the mechanism):
   brief, relaunch reseed, and the brief a continued session gets after its lead)
   carries `## How this conversation's earlier turns
   ended` above `## Task`. For each turn, oldest first: its outcome and its
-  reviewer's last word; whether its reply reached the party waiting and on what
-  surface, or that this is not known; what its reviewer said landed; what blocked
-  it; who stopped it and why; what failed, as the engine recorded it; that its
-  newest session was not kept, and why; the engine's answer to a colleague's ask
-  it took up; and what it was asked. A reply that reached the party waiting is
-  not said again; one that did not may still be owed; everything else a turn did
-  took effect, so follow up rather than redo. It is history, not current state:
-  where it and the task disagree, the task wins.
+  reviewer's last word; whether its reply reached each party waiting and on what
+  surfaces, every one it owed named, or that this is not known; what its
+  reviewer said landed; what blocked it; who stopped it and why; what failed,
+  as the engine recorded it; that its newest session was not kept, and why; and
+  what it was asked. A reply that reached the party waiting is not said again;
+  one that did not may still be owed; everything else a turn did took effect,
+  so follow up rather than redo. It is history, not current state: where it and
+  the task disagree, the task wins.
 - **Where the new turn begins.** A continued session gets a lead first, saying:
   everything above is the conversation through the base's turn and the instant it
   ended (where that turn's end said it went on past the session, up to the instant
@@ -166,7 +167,7 @@ older session instead, which ends before that work."
 |---|---|---|
 | `too_large` | yes | the session was past what one is kept at, taken or sealed: 94 MiB in all, at most 48 MiB of it text ([code sandbox](code-sandbox.md#a-sessions-large-payloads-kept-apart)) |
 | `keep_failed` | yes | its take, pack, scrub or stream failed, a taker lease or the company's policy could not be read, the run's bridged log could not be read, or a minted session was not bound |
-| `no_spool_room` | yes | the node's spools held their whole room for the take's minute ([code sandbox](code-sandbox.md#a-sessions-spools-on-its-node)) |
+| `no_spool_room` | yes | the node's spools, or its store rebuilds, held their whole room for the take's minute ([code sandbox](code-sandbox.md#a-sessions-spools-on-its-node)) |
 | `store_refused` | yes | the object store refused the upload, or took none of it however often it was asked within the keep's budget; its reservation or the seat's session budget spent |
 | `log_refused` | yes | the executor log refused the capture's record or never answered it, its row names another, or the conversation could not be read |
 | `capture_late` | yes | a newer capture was still being kept past what a capture of its size takes at the floors (eight and a half minutes for half a mebibyte, thirty-four at the text bound and fifty-eight and two thirds at the kept bound, thirty seconds more for each media object its take cut apart), which a relaunch waits out and no longer ([code sandbox](code-sandbox.md#a-relaunch-continues-the-turns-session)) |
@@ -176,7 +177,9 @@ older session instead, which ends before that work."
 | `box_lost` | yes | the job was lost with its box before any capture of it |
 | `context_exhausted` | no | the session ran out of its model's context, and is [retired](#a-session-that-ran-out-of-context-is-retired) |
 | `request_refused` | no | the model's provider refused the request the session makes, and it is [retired](#a-session-its-provider-refuses-is-retired-too) |
-| `resume_refused` | no | the harness refused to resume the session before any model request, and it is [retired](#a-session-its-harness-will-not-resume-is-retired-too); or the run's script found the harness could not load it and started a session of its own |
+| `resume_refused` | no | the harness refused to resume the session before any model request, and it is [retired](#a-session-its-harness-will-not-resume-is-retired-too) |
+| `roots_withheld` | no | the run's script refused to resume the session because its resume would load a repository's config its start does not, and started a session of its own ([Antigravity CLI](code-sandbox.md#antigravity-cli)) |
+| `history_too_large` | no | the run's script refused to resume the session because its history is past what its harness loads on a resume, and started a session of its own ([Hermes Agent](code-sandbox.md#hermes-agent)) |
 | `harness_changed` | no | the member the launch picked runs another harness: a session is continued only by the harness that wrote it |
 | `budget_floor` | no | the seat's capped windows cannot carry what the session sends again (where one could but is full now, the seat's mail waits instead, [Cost](#cost)) |
 | `entry_changed` | no | the launch runs under another `providers.llm` entry (key, auth mode or route) than the session ran under, on a harness not measured to resume on its launch's route ([Code sandbox](code-sandbox.md#a-relaunch-continues-the-turns-session)) |
@@ -207,10 +210,8 @@ own box holds, which went on past every capture of it.
   card on the turn says it in its header and its body, and an executor's page on
   the running launch and on each collected one;
 - the turn's conversation is told the turn's first verdict, once per turn and in
-  its sentence alone, never the detail: a colleague who asked over
-  [A2A](event-system.md#ephemeral-a2a-channels-internala2a) beside the engine's
-  answer, in a field of its own read after the colleague's words and outside
-  their fence; a conversation on the engine's own [chat](chatlet.md), once the
+  its sentence alone, never the detail: a conversation on the engine's own
+  [chat](chatlet.md), once the
   turn's end is on the executor log, in a line of the engine's own, in the
   thread the turn answers or its direct conversation, which wakes nobody. A turn
   whose run's record is gone by its end (finished by the seat's next holder, or
@@ -266,6 +267,15 @@ same way, so the engine continues it no further:
   a relaunch continues neither its kept capture, nor the base it froze, nor its
   box's copy. It starts a session of its own on the fresh brief, kept and
   continued as any other.
+- **The round is carried on once, in a fresh session**, where the run had
+  continued the session and ended before any work (no call through the seat's
+  tools, nothing written by its model, its spend read): the session was written
+  under a larger window, say, and its harness could not bring it under this
+  model's. The engine judges no session by a window it supposes, so this is
+  where one that does not fit is met. It is the one relaunch a
+  [refused](#a-session-its-provider-refuses-is-retired-too) session gets, told
+  that the session no longer fits its model, and logged
+  `run_relaunched_fresh_session`. One that fails again is collected.
 - **After the turn**, its end names the session on the executor log with how it
   was spent (`spent_sessions`), which takes it off every ended row of the
   conversation that names it, on every data node, keeping that loss on each. The
@@ -347,8 +357,12 @@ The conversation is not held for it: a fresh session has nothing to resume.
 
 Hermes's run counts the history its resume would carry before its client
 starts, so this is its backstop: a session whose history its client cannot
-load continues fresh, with its summary, its verdict `resume_refused`, and
+load continues fresh, with its summary, its verdict `history_too_large`, and
 nothing is retired or relaunched ([Hermes Agent](code-sandbox.md#hermes-agent)).
+Antigravity CLI's run does the same, its verdict `roots_withheld`, where the
+conversation was given a checkout as a root that its start no longer adds,
+since a resume loads every root the conversation was ever given
+([Antigravity CLI](code-sandbox.md#antigravity-cli)).
 
 ## Where a session lives
 

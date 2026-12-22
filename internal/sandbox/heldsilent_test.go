@@ -41,10 +41,10 @@ func TestARunWhoseBoxStopsReportingIsEnded(t *testing.T) {
 		first, then *HoldReport
 		fired       int
 	}{
-		"silent once it asked":   {first: &HoldReport{Work: []HeldWork{subWork}, RequestsLeft: -1}, fired: 1},
+		"silent once it asked":   {first: &HoldReport{Work: []HeldWork{subWork}, StepsLeft: -1}, fired: 1},
 		"silent once it held":    {first: &HoldReport{Work: []HeldWork{subWork}, Deaf: true}, fired: 1},
 		"still holding":          {first: &HoldReport{Work: []HeldWork{subWork}, Deaf: true}, then: &HoldReport{Work: []HeldWork{subWork}, Deaf: true}},
-		"its agent in a turn":    {first: &HoldReport{Work: []HeldWork{subWork}, RequestsLeft: -1}, then: &HoldReport{Working: true}},
+		"its agent in a turn":    {first: &HoldReport{Work: []HeldWork{subWork}, StepsLeft: -1}, then: &HoldReport{Working: true}},
 		"told to end":            {first: &HoldReport{}},
 		"a run that never asked": {},
 	} {

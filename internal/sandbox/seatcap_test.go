@@ -371,7 +371,7 @@ func TestARunWaitingOnAnotherKeepsItsKeysUntilItResumesOrEnds(t *testing.T) {
 }
 
 // A FINISHING RUN KEEPS ITS KEYS AND NO SLOT UNTIL IT ENDS, ACROSS ITS MOVE
-// (ADR-0214). Its turn over while its harness runs its passes in the box its
+// (ADR-2865). Its turn over while its harness runs its passes in the box its
 // conversation's next turn would take, the run frees its slot and no key: the
 // move's row as read still says resumed, so the move is judged on where it
 // goes. A second run of its conversation is refused while it finishes; its

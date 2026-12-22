@@ -34,7 +34,7 @@ const STATUS_TONE: Record<ExecutorStatus, "success" | "warning" | "danger" | "in
   // the executor again with it: nobody is waited on any more.
   answered: "info",
   // The turn is over and its harness still runs its own passes after it in
-  // the box (ADR-0214): engine work, nobody waited on.
+  // the box (ADR-2865): engine work, nobody waited on.
   finishing: "info",
 };
 
@@ -102,7 +102,7 @@ export function RunStatus({
 }) {
   if (status === "finishing") {
     // ITS TURN IS OVER, its ending waiting on the harness's own passes after
-    // it (ADR-0214): still at work in its box, so not drawn as ending.
+    // it (ADR-2865): still at work in its box, so not drawn as ending.
     return (
       <Tag variant={STATUS_TONE.finishing} dot>
         finishing

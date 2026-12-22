@@ -266,19 +266,35 @@ func (s *Surface) AnnotationsOf(name string) Annotations {
 	return e.Annotations
 }
 
-// ToolDefs renders what the model is offered.
-func (s *Surface) ToolDefs() []llm.ToolDef {
+// ToolDefs renders what the model is offered, each description among the
+// surface's active names ([DescriptionAmong]).
+func (s *Surface) ToolDefs() []llm.ToolDef { return s.ToolDefsListed(nil) }
+
+// ToolDefsListed is [Surface.ToolDefs] for a reader listed only the active
+// tools lists admits, each description among their names: what a bridge that
+// lists its run fewer tools than the surface offers renders, so a description
+// names another tool only where that run is listed it. lists is asked of each
+// definition before its description is rendered; nil admits every one.
+func (s *Surface) ToolDefsListed(lists func(llm.ToolDef) bool) []llm.ToolDef {
 	defs := make([]llm.ToolDef, 0, len(s.active))
+	described := make([]Callable, 0, len(s.active))
 	for _, name := range s.active {
 		// No miss check: [NewSurface] admits nothing the universe does not
 		// resolve, and the universe is a frozen snapshot (immune to a server
 		// restarting mid-phase), so a name here always resolves.
 		e, _ := s.universe.Lookup(name)
-		defs = append(defs, llm.ToolDef{
-			Name:        e.Name(),
-			Description: e.Tool.Description(),
-			Parameters:  paramsOrEmpty(e.Tool.Parameters()),
-		})
+		def := llm.ToolDef{Name: e.Name(), Parameters: paramsOrEmpty(e.Tool.Parameters())}
+		if lists != nil && !lists(def) {
+			continue
+		}
+		defs, described = append(defs, def), append(described, e.Tool)
+	}
+	listed := make([]string, len(defs))
+	for i, def := range defs {
+		listed[i] = def.Name
+	}
+	for i := range defs {
+		defs[i].Description = DescriptionAmong(described[i], listed)
 	}
 	return defs
 }
@@ -419,6 +435,12 @@ func (s *Surface) execute(ctx context.Context, name string, args toolargs.Args,
 		attribute.String("crewlet.tool", name),
 		attribute.String("crewlet.phase", s.Phase()))
 	defer span.End()
+	// WHAT THE CALLER IS OFFERED, which an answer naming another tool asks
+	// ([Offers]), on both paths to one: the tool's own and its hold. This
+	// call's alone: within what a bridge lists its run, where it put that on
+	// the call ([WithListed]), and never the offer of a call it is made from.
+	ctx, offer := offerOf(ctx, s.active)
+	ctx = WithOffered(ctx, offer)
 
 	offered := slices.Contains(s.active, name)
 	e, known := s.universe.Lookup(name)

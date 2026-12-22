@@ -1070,7 +1070,7 @@ func TestTheTriggersDelegationReachesTheTurn(t *testing.T) {
 	}
 	e := newEngine(t, engine.Options{Dispatch: d})
 
-	ask := ev("a2a_request")
+	ask := ev(types.TaskAssigned{}.EventType())
 	ask.DelegationDepth = 2
 	ask.DelegationChain = []string{"ceo", "cto"}
 	if res := engine.MailboxTurn(context.Background(), e, "ceo", []*events.Event{ask}); res.Outcome != queue.OutcomeAck {
@@ -1888,7 +1888,7 @@ func TestAMergeCarriesWhatBoundsTheTurn(t *testing.T) {
 	// And the obligation the turn engine enforces is derived from the
 	// constituents, including WHERE it is owed, which a merge must not
 	// launder either.
-	if got := engine.ReplyFor(r.reqs[0].Events); got != turn.ToolReply("slack") {
+	if got := engine.ReplyFor(r.reqs[0].Events); !got.Equal(turn.ToolReply("slack")) {
 		t.Errorf("the turn owes %+v, want a tool delivery on slack", got)
 	}
 }

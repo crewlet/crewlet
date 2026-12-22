@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
@@ -17,11 +18,11 @@ import (
 type LoginState string
 
 const (
-	// LoginSignedIn is a status command that exited 0: the harness holds a login
-	// it takes for its own.
+	// LoginSignedIn is a status command that exited 0, or whose JSON says so
+	// (status_fields.signed_in): the harness holds a login it takes for its own.
 	LoginSignedIn LoginState = "signed_in"
-	// LoginSignedOut is a status command that exited 1, which every shipped
-	// harness with a status command answers when it holds no login.
+	// LoginSignedOut is a status command that exited 1, which a harness whose
+	// exit is the answer gives when it holds no login, or whose JSON says so.
 	LoginSignedOut LoginState = "signed_out"
 	// LoginUnknown is any other answer: another exit, a command that ran
 	// out of time, or one whose output something it left running still held.
@@ -59,14 +60,13 @@ type LoginStatus struct {
 
 // loginStatusTimeout bounds one status command.
 //
-// A status command reads the harness's own credential file and prints it; it calls
-// no network (Claude Code's `auth status` and Codex's `login status` both answer
-// offline, which is the reason a periodic check may run it at all). What it
-// costs is the harness's runtime starting, about the half second
-// [auxiliaryTimeout] measures for a command of this size, so ten seconds is an
-// order of magnitude of headroom on a host already running max_concurrent harnesses,
-// and short enough that a wedged one is reported as unknown long before the
-// next check is due.
+// A status command reads the harness's own credential file and prints it, and
+// most call no network (Claude Code's `auth status` and Codex's `login status`
+// answer offline); Grok Build's whoami asks Cursor who it is and refreshes an
+// expired token, in under 0.2 s against a stand-in (2.0.25). What it costs is
+// the runtime starting, about the half second [auxiliaryTimeout] measures, so
+// ten seconds is an order of magnitude of headroom on a busy host, and short
+// enough that a wedged one is unknown long before the next check is due.
 const loginStatusTimeout = 10 * time.Second
 
 // maxStatusAccount bounds [LoginStatus.Account]: an email address is at most
@@ -87,11 +87,11 @@ const maxStatusDetail = 200
 // status_args run in the entry's login home ([Provider.Status] is the same, in words).
 //
 // THE EXIT IS THE ANSWER: 0 is [LoginSignedIn], 1 [LoginSignedOut], anything else
-// [LoginUnknown] with the first stderr line as detail. Output is read only for the
-// profile's status_fields, as JSON; a status that is a sentence has none, so its
-// answer is the exit alone. It runs IN THE LOGIN HOME, as `crewlet llm status`
-// does, and as a command that makes no login ([syncRefresh]): a refreshed token
-// is carried back over the login it was seeded from only.
+// [LoginUnknown] with the first stderr line as detail; the JSON's status_fields add
+// how and as whom, or, naming signed_in, answer instead ([Provider.readStatusDocument]).
+// It runs IN THE LOGIN HOME, as `crewlet llm status` does, and as a command that
+// makes no login ([syncRefresh]): a refreshed token is carried back over the
+// login it was seeded from only.
 // AN ERROR IS A STATUS THAT COULD NOT BE ASKED, never an answer: no status command
 // ([ErrNoLoginCommand]), the login home held, a harness or home that failed. A
 // command that ran and did not say is [LoginUnknown]. Bounded by [loginStatusTimeout].
@@ -136,17 +136,66 @@ func (p *Provider) readLoginStatus(res *rawResult, budget time.Duration, at time
 		status.Detail = fmt.Sprintf("the status command did not answer within %s", budget)
 	case res.unfinished() != "":
 		status.Detail = clipBytes("the status command "+res.unfinished(), maxStatusDetail)
+	case p.profile.StatusFields != nil && len(p.profile.StatusFields.SignedIn) > 0:
+		p.readStatusDocument(res, &status)
 	case res.exitCode == 0:
 		status.State = LoginSignedIn
 		status.Method, status.Account = p.statusFields(res.stdout)
 	case res.exitCode == 1:
 		status.State = LoginSignedOut
 	default:
-		said := firstLine(ansiEscape.ReplaceAllString(res.stderr, ""))
-		status.Detail = clipBytes(fmt.Sprintf("the status command exited %d: %s", res.exitCode,
-			redact.Secrets(said)), maxStatusDetail)
+		status.Detail = p.unknownStatus(res, nil)
 	}
 	return status
+}
+
+// readStatusDocument answers a status by the boolean its JSON holds at the
+// profile's status_fields.signed_in, whatever the exit: Grok Build's whoami
+// exits 0 holding no login, and 1 for a refresh that was refused or never
+// reached Cursor, which is not a login known to be gone (measured on 2.0.25).
+// A document without the boolean is [LoginUnknown].
+func (p *Provider) readStatusDocument(res *rawResult, status *LoginStatus) {
+	var doc map[string]any
+	if json.Unmarshal([]byte(strings.TrimSpace(res.stdout)), &doc) != nil {
+		doc = nil
+	}
+	signedIn, found := boolAt(doc, p.profile.StatusFields.SignedIn)
+	switch {
+	case !found:
+		status.Detail = p.unknownStatus(res, doc)
+	case signedIn:
+		status.State = LoginSignedIn
+		status.Method, status.Account = p.statusFields(res.stdout)
+	default:
+		status.State = LoginSignedOut
+	}
+}
+
+// unknownStatus says why a status is unknown: the reason the JSON holds at the
+// profile's status_fields.detail, else the first line the harness wrote on
+// stderr, scrubbed of anything shaped like a credential.
+func (p *Provider) unknownStatus(res *rawResult, doc map[string]any) string {
+	said := ""
+	if fields := p.profile.StatusFields; fields != nil && doc != nil {
+		said, _ = firstString(doc, fields.Detail)
+	}
+	if said == "" {
+		said = firstLine(ansiEscape.ReplaceAllString(res.stderr, ""))
+	}
+	return clipBytes(fmt.Sprintf("the status command exited %d: %s", res.exitCode,
+		redact.Secrets(said)), maxStatusDetail)
+}
+
+// boolAt is the first boolean among paths, and whether any path held one.
+func boolAt(doc map[string]any, paths []harnessprofile.Path) (value, found bool) {
+	for _, path := range paths {
+		if v, ok := lookup(doc, path); ok {
+			if b, isBool := v.(bool); isBool {
+				return b, true
+			}
+		}
+	}
+	return false, false
 }
 
 // statusFields reads the sign-in method and the account out of a status

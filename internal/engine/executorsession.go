@@ -729,11 +729,11 @@ func telTurnEnd(tel turnTelemetry, ending executorkeep.Ending) sandbox.TurnEnd {
 // ended it or its decision was a failure, COMPLETED otherwise. It records the
 // turn's own decision and breach, never the reviewer's last word (which still
 // reads `done` after the loop overrode it), whether and where its reply was
-// delivered, what the reviewer said landed and what blocked a round. answered
-// is the engine's own answer to a colleague's ask, where the turn owed one.
-func endingOf(res turn.Result, reply turn.Reply, answered colleagueAnswer) executorkeep.Ending {
+// delivered, what the reviewer said landed and what blocked a round.
+func endingOf(res turn.Result, reply turn.Reply) executorkeep.Ending {
 	ending := executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, Decision: string(res.Decision),
-		Delivered: res.Delivered, DeliveredTo: replySurface(reply)}
+		Delivered: res.Delivered}
+	ending.DeliveredTo, ending.DeliveredAlso = replySurfaces(reply)
 	if res.Breach != nil || res.Decision == phase.Failed {
 		ending.Outcome = executorkeep.OutcomeFailed
 	}
@@ -746,7 +746,6 @@ func endingOf(res turn.Result, reply turn.Reply, answered colleagueAnswer) execu
 	if w := res.LastWork; w != nil && w.Outcome == turn.OutcomeBlocked {
 		ending.BlockedOn = w.Evidence
 	}
-	answered.onto(&ending)
 	return ending
 }
 
@@ -754,10 +753,8 @@ func endingOf(res turn.Result, reply turn.Reply, answered colleagueAnswer) execu
 // (turn.Abandon): failed, saying why — the turn's error redacted, since it can
 // quote what a tool or a box said, and fit as the log keeps it
 // ([executorkeep.Excerpt]).
-func abandonedEnding(res turn.Result, reply turn.Reply, answered colleagueAnswer, reason string,
-	err error) executorkeep.Ending {
-
-	ending := endingOf(res, reply, answered)
+func abandonedEnding(res turn.Result, reply turn.Reply, reason string, err error) executorkeep.Ending {
+	ending := endingOf(res, reply)
 	ending.Outcome = executorkeep.OutcomeFailed
 	ending.Failure = executorkeep.Excerpt(fmt.Sprintf("the resumed turn broke and was abandoned (%s): %v",
 		reason, err), executorkeep.FailureMaxBytes)
@@ -769,10 +766,8 @@ func abandonedEnding(res turn.Result, reply turn.Reply, answered colleagueAnswer
 // launch's error redacted, since it can quote what a box or a store said, and
 // fit as the log keeps it ([executorkeep.Excerpt]) — beside whatever its loop
 // had decided and answered by then.
-func launchAbandonedEnding(res turn.Result, reply turn.Reply, answered colleagueAnswer,
-	err error) executorkeep.Ending {
-
-	ending := endingOf(res, reply, answered)
+func launchAbandonedEnding(res turn.Result, reply turn.Reply, err error) executorkeep.Ending {
+	ending := endingOf(res, reply)
 	ending.Outcome = executorkeep.OutcomeFailed
 	ending.Failure = executorkeep.Excerpt(fmt.Sprintf("the turn's executor launch was abandoned after its run "+
 		"was recorded: %v", err), executorkeep.FailureMaxBytes)
@@ -790,28 +785,40 @@ func breachAccount(b *turn.Breach) string {
 	return executorkeep.Excerpt(account, executorkeep.FailureMaxBytes)
 }
 
-// replySurface is where the party waiting on a turn waits, as its end names it:
-// the surface a tool reply is owed on, `a2a` for the colleague the engine
-// answers, nothing where nobody waits.
-func replySurface(reply turn.Reply) string {
+// replySurfaces is where the parties waiting on a turn wait, as its end names
+// them: every surface a tool reply is owed on ([turn.Reply.Owed]), once each,
+// the head's first, `meet` for the colleague a meet's answer is owed to,
+// nothing where nobody waits. Every one, since the end tells the next turn and
+// a person who was waiting, and a head alone would say the others owed
+// nothing.
+func replySurfaces(reply turn.Reply) (head string, also []string) {
 	switch reply.Kind {
 	case turn.ReplyTool:
-		return reply.Surface
-	case turn.ReplyEngine:
-		return replyA2A
+		for _, one := range reply.Owed() {
+			switch {
+			case one.Surface == "" || one.Surface == head || slices.Contains(also, one.Surface):
+			case head == "":
+				head = one.Surface
+			default:
+				also = append(also, one.Surface)
+			}
+		}
+		return head, also
+	case turn.ReplyMeet:
+		return replyMeet, nil
 	}
-	return ""
+	return "", nil
 }
 
-// replyA2A is the surface a colleague's ask is answered on.
-const replyA2A = "a2a"
+// replyMeet is the surface a meet's answer is owed on.
+const replyMeet = "meet"
 
 // stoppedEnding is how a turn a person stopped ended: stopped, by whom and why
 // — the reason in their own words, kept as theirs, fenced for any model that
 // reads it (the ending's field is declared somebody else's) — beside whatever
 // the turn's loop had decided and delivered by then.
-func stoppedEnding(res turn.Result, reply turn.Reply, stop error, answered colleagueAnswer) executorkeep.Ending {
-	ending := endingOf(res, reply, answered)
+func stoppedEnding(res turn.Result, reply turn.Reply, stop error) executorkeep.Ending {
+	ending := endingOf(res, reply)
 	ending.Outcome, ending.Failure = executorkeep.OutcomeStopped, ""
 	if pause, ok := stopOf(stop); ok {
 		ending.StoppedBy, ending.StopReason = pause.By, pause.Reason
@@ -833,7 +840,7 @@ func stoppedEnding(res turn.Result, reply turn.Reply, stop error, answered colle
 func (e *Engine) runDelivered(ctx context.Context, c *Company, run sandbox.PendingRun,
 	bridged sandbox.RunCalls) (reply turn.Reply, delivered, known bool) {
 
-	reply = turn.ParseReply(run.Reply)
+	reply = turn.ParseReply(run.Reply).WithAlso(run.ReplyAlso)
 	if !reply.Valid() {
 		return reply, false, true
 	}
@@ -852,16 +859,16 @@ func (e *Engine) runDelivered(ctx context.Context, c *Company, run sandbox.Pendi
 	calls = append(calls, ledger.Called(identitiesOf(dropped))...)
 	delivered = turn.Answered(calls, deliverySurface(e.seatRegistry(c, run.AgentHandle)), reply)
 	incomplete := logged.PriorCallsElided || !logged.ElisionKnown() || len(logged.InFlight) > 0
-	delivered, known = heldToItem(ctx, run.TurnID, reply.Item, delivered, delivered || !incomplete,
+	delivered, known = heldToItem(ctx, run.TurnID, itemsOwed(reply), delivered, delivered || !incomplete,
 		e.pickupAnswerFor(run.AgentHandle, run.CreatedAt, reply))
 	return reply, delivered, known
 }
 
-// heldToItem is an ended run's delivery held to its work pickup's item, read
-// by read, nil for a turn no pickup handed an item: a delivery the calls show
-// stands only where the item was answered typed or left the seat, and is
-// unknown where the read fails.
-func heldToItem(ctx context.Context, turnID, item string, delivered, known bool,
+// heldToItem is an ended run's delivery held to its work pickups' items, every
+// one it owes, read by read, nil for a turn no pickup handed an item: a
+// delivery the calls show stands only where each item was answered typed or
+// left the seat, and is unknown where a read fails.
+func heldToItem(ctx context.Context, turnID string, items []string, delivered, known bool,
 	read func(context.Context) (types.PickupAnswer, error)) (bool, bool) {
 
 	if read == nil || !delivered {
@@ -873,7 +880,7 @@ func heldToItem(ctx context.Context, turnID, item string, delivered, known bool,
 	}
 	switch {
 	case err != nil:
-		log.WarnContext(ctx, "pickup_answer_unread", "item", item, "turn_id", turnID,
+		log.WarnContext(ctx, "pickup_answer_unread", "items", items, "turn_id", turnID,
 			"error", err.Error(), "detail", "how the ended run's pickup left its item could "+
 				"not be read, so its delivery is recorded as unknown")
 		return false, false
@@ -881,6 +888,17 @@ func heldToItem(ctx context.Context, turnID, item string, delivered, known bool,
 		return false, true
 	}
 	return true, true
+}
+
+// itemsOwed is every pickup's item reply owes a typed answer on, head first.
+func itemsOwed(reply turn.Reply) []string {
+	var out []string
+	for _, one := range reply.Owed() {
+		if one.Item != "" {
+			out = append(out, one.Item)
+		}
+	}
+	return out
 }
 
 // deliverySurface is the delivery surface a seat's calls are judged against, as
@@ -896,14 +914,13 @@ func deliverySurface(reg *tools.Registry) turn.Surface {
 
 // runEnding is how a run's turn ended where the coordinator's ending, not the
 // turn's loop, ended it: lost, or stopped by a person — whether its reply
-// reached anybody read off the turn's own calls, and the engine's answer to a
-// colleague's ask beside it.
+// reached anybody read off the turn's own calls.
 func (e *Engine) runEnding(ctx context.Context, c *Company, run sandbox.PendingRun,
-	bridged sandbox.RunCalls, answered colleagueAnswer) executorkeep.Ending {
+	bridged sandbox.RunCalls) executorkeep.Ending {
 
 	reply, delivered, known := e.runDelivered(ctx, c, run, bridged)
-	ending := executorkeep.Ending{Delivered: delivered, DeliveredTo: replySurface(reply),
-		DeliveryUnknown: !known}
+	ending := executorkeep.Ending{Delivered: delivered, DeliveryUnknown: !known}
+	ending.DeliveredTo, ending.DeliveredAlso = replySurfaces(reply)
 	switch {
 	case run.Stop != nil:
 		ending.Outcome = executorkeep.OutcomeStopped
@@ -915,6 +932,13 @@ func (e *Engine) runEnding(ctx context.Context, c *Company, run sandbox.PendingR
 				run.Ending.Reason, run.Ending.Detail))
 		}
 	}
-	answered.onto(&ending)
 	return ending
+}
+
+// lostTurnEnding is how a turn lost with its run ended, for the run's row
+// ([sandbox.CoordinatorOptions.TurnLost]): no frame of the turn is left to
+// record it, so the ending is read off the run's record alone.
+func (e *Engine) lostTurnEnding(ctx context.Context, run sandbox.PendingRun,
+	bridged sandbox.RunCalls) executorkeep.Ending {
+	return e.runEnding(ctx, e.Company(), run, bridged)
 }

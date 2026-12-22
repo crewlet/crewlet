@@ -29,7 +29,8 @@ const (
 	// minted session was not bound).
 	LossKeepFailed Loss = "keep_failed"
 
-	// LossNoSpoolRoom is when the node found no spool room within its wait.
+	// LossNoSpoolRoom is when the node found no spool room, or no room to
+	// rebuild a session store, within its wait.
 	LossNoSpoolRoom Loss = "no_spool_room"
 
 	// LossStoreRefused is when the object store refused the upload, or its byte
@@ -71,6 +72,17 @@ const (
 	// it made a model request, and it is retired. Deliberate.
 	LossResumeRefused Loss = "resume_refused"
 
+	// LossRootsWithheld is when the run's script refused to resume the session
+	// because its resume would load a repository's config its start does not
+	// (Antigravity CLI's, which loads every root a conversation was ever
+	// given), and started one of its own. Deliberate.
+	LossRootsWithheld Loss = "roots_withheld"
+
+	// LossHistoryTooLarge is when the run's script refused to resume the
+	// session because its history is past what its harness loads on a resume
+	// (Hermes Agent's session gate), and started one of its own. Deliberate.
+	LossHistoryTooLarge Loss = "history_too_large"
+
 	// LossHarnessChanged is when the member the launch picked runs another harness,
 	// and a session is continued only by the harness that wrote it. Deliberate.
 	LossHarnessChanged Loss = "harness_changed"
@@ -95,31 +107,33 @@ const (
 var Losses = []Loss{
 	LossTooLarge, LossKeepFailed, LossNoSpoolRoom, LossStoreRefused, LossLogRefused, LossCaptureLate,
 	LossReleaseFloor, LossBoxRefused, LossRestoreFailed, LossBoxLost,
-	LossContextExhausted, LossRequestRefused, LossResumeRefused, LossHarnessChanged, LossBudgetFloor,
-	LossEntryChanged, LossNodeMemory,
+	LossContextExhausted, LossRequestRefused, LossResumeRefused, LossRootsWithheld, LossHistoryTooLarge,
+	LossHarnessChanged, LossBudgetFloor, LossEntryChanged, LossNodeMemory,
 }
 
 // deliberate are the losses the engine chose, which burn no objective.
-var deliberate = []Loss{LossContextExhausted, LossRequestRefused, LossResumeRefused, LossHarnessChanged,
-	LossBudgetFloor, LossEntryChanged, LossNodeMemory}
+var deliberate = []Loss{LossContextExhausted, LossRequestRefused, LossResumeRefused, LossRootsWithheld,
+	LossHistoryTooLarge, LossHarnessChanged, LossBudgetFloor, LossEntryChanged, LossNodeMemory}
 
 // Valid reports whether l is one this build names. A newer build's loss off
 // the wire is a value all the same, worded [UnnamedLossWords].
 func (l Loss) Valid() bool { return slices.Contains(Losses, l) }
 
 // Within reports whether l is inside the bound a record holds a loss to: a
-// UTF-8 word of 1 to [WordMaxBytes] bytes, a newer build's included. What every
-// writer and reader of a record holds it to, so a newer build's loss is relayed,
-// never refused. Where this build originates one it is one of [Losses] (the
-// package doc's "A session not continued").
+// word of 1 to [WordMaxBytes] bytes of UTF-8 that JSON writes as itself
+// ([wordWithin]), a newer build's included. What every writer and reader of a
+// record holds it to, so a newer build's loss is relayed, never refused. Where
+// this build originates one it is one of [Losses] (the package doc's "A session
+// not continued").
 func (l Loss) Within() bool { return wordWithin(string(l)) }
 
-// wordWithin reports whether w is an engine word a record holds: 1 to
-// [WordMaxBytes] bytes of UTF-8.
-func wordWithin(w string) bool { return w != "" && len(w) <= WordMaxBytes && utf8.ValidString(w) }
+// wordWithin reports whether w is an engine word a record holds: a [plainWord]
+// of UTF-8. Every engine word is a code constant, so none is refused, and the
+// end record's bound counts each at its bytes.
+func wordWithin(w string) bool { return plainWord(w) && utf8.ValidString(w) }
 
 // Fault reports whether l is a bad event for the session_carry objective:
-// every loss but the deliberate seven, a newer build's unnamed one included,
+// every loss but the deliberate nine, a newer build's unnamed one included,
 // since a loss this build cannot name is not one it chose.
 func (l Loss) Fault() bool { return !slices.Contains(deliberate, l) }
 
@@ -158,6 +172,10 @@ func (l Loss) Words() string {
 		return "its model's provider refused the request its session makes"
 	case LossResumeRefused:
 		return "its harness refused to resume its session"
+	case LossRootsWithheld:
+		return "resuming its session could load a repository's config this start does not"
+	case LossHistoryTooLarge:
+		return "its session's history is larger than its harness loads on a resume"
 	case LossHarnessChanged:
 		return "the seat now runs another harness, which cannot continue a session this one wrote"
 	case LossBudgetFloor:
@@ -234,10 +252,11 @@ func Lost(loss Loss, instead Instead, detail string) *NotContinued {
 func (n NotContinued) Validate() error {
 	switch {
 	case !n.Loss.Within():
-		return fmt.Errorf("the session's loss %q is not a word of 1 to %d bytes of UTF-8", n.Loss, WordMaxBytes)
+		return fmt.Errorf("the session's loss %q is not a word of 1 to %d bytes of UTF-8 that JSON writes "+
+			"as itself", n.Loss, WordMaxBytes)
 	case !n.Instead.Within():
-		return fmt.Errorf("what the run did instead, %q, is not a word of 1 to %d bytes of UTF-8", n.Instead,
-			WordMaxBytes)
+		return fmt.Errorf("what the run did instead, %q, is not a word of 1 to %d bytes of UTF-8 that JSON "+
+			"writes as itself", n.Instead, WordMaxBytes)
 	case n.Instead == InsteadFresh && (n.OlderTurn != "" || n.Older != nil):
 		return fmt.Errorf("a run that started a fresh session names an older one it continued")
 	case n.OlderTurn != "" && n.Older != nil:

@@ -45,11 +45,6 @@ const KINDS: Record<WakeKind, (reason: string, seat: string) => WakeWords> = {
     who: "People and agents who write to it",
     path: ["chatlet"],
   }),
-  colleague_ask: (_, seat) => ({
-    label: "Other agents' questions",
-    who: "The agents that ask it",
-    path: ["company", "org", "seats", seat],
-  }),
   code_change: (reason) => ({
     label: `Code changes${why(reason)}`,
     who: "Whoever asks it to review",
@@ -72,6 +67,13 @@ const KINDS: Record<WakeKind, (reason: string, seat: string) => WakeWords> = {
   followup: (_, seat) => ({
     label: "Follow-ups it scheduled for itself",
     who: "The agent itself, or its lead, by cancelling them",
+    path: ["company", "org", "seats", seat],
+  }),
+  // A MEET IT WAS CALLED TO, or a message said in one while it had no run:
+  // fewer come by its colleagues calling it less, as they decide.
+  meet: (_, seat) => ({
+    label: "Meets it was called to",
+    who: "The agents that call it to a meet",
     path: ["company", "org", "seats", seat],
   }),
 };

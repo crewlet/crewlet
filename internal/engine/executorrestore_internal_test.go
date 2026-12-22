@@ -232,8 +232,7 @@ func TestAProbeAnswersTheKeptSessionOfTheJobARelaunchFollows(t *testing.T) {
 	want := runner.SessionBasis{LaunchSeq: k.kept.LaunchSeq, CaptureSeq: 1, SessionID: "s-1",
 		Harness: "claude-code", Release: "2.1.310", Through: 2, Owed: []int{1}, NoteCursor: 4, Interrupted: true,
 		CapturedAt: keptAt, Home: "/boxes/4f2a/home", ContextTokens: 40000, CopyContext: 40000, KeptTurn: "t1",
-		// THE WINDOW OF A CHAIN WHOSE ONE MEMBER'S MODEL THIS BUILD DOES NOT KNOW.
-		Window: claudeWindowOf("claude-next-preview"), Traits: sessionTraits()}
+		Traits: sessionTraits()}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the probe answered %+v, want %+v", got, want)
 	}
@@ -254,7 +253,7 @@ func refuseAfter(t *testing.T, pending sandbox.PendingStore, turn string, after 
 	refused := sandbox.SessionCapture{LaunchSeq: row.LaunchSeq, CaptureSeq: after.CaptureSeq + 1,
 		Launch: row.LaunchID, State: sandbox.CaptureRefused, Reason: "past the seat's budget",
 		Harness: "claude-code", SessionID: "s-refused", ContextTokens: contextTokens,
-		NextRequestTokens: contextTokens, NextRequestOlderTokens: contextTokens}
+		NextRequestTokens: contextTokens}
 	if _, err := pending.StampCapture(ctx, turn, refused); err != nil {
 		t.Fatalf("StampCapture: %v", err)
 	}
@@ -325,7 +324,7 @@ func TestARelaunchIsHeldToTheContextOfTheCaptureItContinues(t *testing.T) {
 	basis := k.l.ProbeSession(k.ctx)
 	if !basis.Continues() || basis.CaptureSeq != k.kept.CaptureSeq || basis.ContextTokens != 40000 ||
 		basis.NextRequest != (sandbox.NextRequest{}) || basis.CopyContext != 150000 ||
-		basis.CopyNextRequest != (sandbox.NextRequest{Tokens: 150000, OlderTokens: 150000}) {
+		basis.CopyNextRequest != (sandbox.NextRequest{Tokens: 150000}) {
 		t.Fatalf("the probe answered %+v, want the kept capture at its own 40000 and no estimate, the job's "+
 			"copy at 150000 by both", basis)
 	}
@@ -439,7 +438,7 @@ func TestAContinuedLaunchIsHeldToItsSessionsFloor(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			// A DAY OF 100000 WITH 30000 SPENT: room for a fresh launch (the
-			// static floor, 65000, beside its short brief), and none for a
+			// static floor's default beside its short brief), and none for a
 			// session that sends 80000 first.
 			k := newKeptLaunch(t, 80000, 100000, 30000)
 			basis := k.l.ProbeSession(k.ctx)
@@ -953,8 +952,8 @@ func TestALaunchHoldsItsSessionsFloorToTheMemberItPicks(t *testing.T) {
 func TestABoxOnAnotherNodesHostAddsNothingToALaunchsFloor(t *testing.T) {
 	t.Parallel()
 	// A DAY OF 100000 WITH 30000 SPENT: room for a fresh launch (the static
-	// floor, 65000, beside its short brief), and none for the box's session,
-	// which sends 80000 first.
+	// floor's default beside its short brief), and none for the box's
+	// session, which sends 80000 first.
 	k := newKeptLaunch(t, 80000, 100000, 30000)
 	k.claimed(t)
 	// THE SEAT MOVED: this node is node-b, whose coordinator launches here,

@@ -60,6 +60,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -154,8 +156,8 @@ type Turn struct {
 	Withheld func(handle string) bool
 
 	// Depth is the delegation depth this turn inherited, and Chain is who
-	// it came through. Both travel on the work this turn starts — an A2A
-	// ask, a detached executor — so the turn that work wakes inherits
+	// it came through. Both travel on the work this turn starts — a meet's
+	// call, a detached executor — so the turn that work wakes inherits
 	// them and is refused at the cap before it runs, rather than the loop
 	// being discovered at runtime.
 	Depth int
@@ -178,6 +180,11 @@ type Turn struct {
 	// deliveries woke the turn, by id: what a call the turn holds for approval
 	// may say it carries out. Empty for a turn no answer woke.
 	Answered []string
+
+	// Meets is the meets between seats the turn was started in (a meet's
+	// start, or a message of one no run of the seat was in), for the row a
+	// run it launches opens ([sandbox.PendingRun.Meets]).
+	Meets []uuid.UUID
 
 	// Written records the work items this turn's own writes committed to,
 	// shared by every tool call of the turn — see
@@ -234,6 +241,10 @@ type Turn struct {
 	Task  string
 	Reply string
 
+	// ReplyAlso is the further answers Reply's head leaves out
+	// ([sandbox.PendingRun.ReplyAlso]), carried beside it for the same reason.
+	ReplyAlso []string
+
 	// Title is what a person reads this turn's work by: what the turn was
 	// asked, in its trigger's own words, redacted and with no fence (the
 	// turn's record of it, [types.TurnCompleted.Ask]), or where the trigger
@@ -270,10 +281,10 @@ type Turn struct {
 	RequesterLogin string
 	RequesterApps  []iam.Grant
 
-	// WorkingFor is who the turn works for when a colleague's ask, the
-	// answer to this seat's own ask, or a colleague's write on Worklet,
-	// Doclet, Chatlet or Gitlet handed it on ([types.WorkingFor]): the
-	// requester ceiling is theirs whoever asked, answered or wrote, read
+	// WorkingFor is who the turn works for when a meet's call or message, or a
+	// colleague's write on Worklet, Doclet, Chatlet or Gitlet, handed it on
+	// ([types.WorkingFor]): the requester ceiling is theirs whoever called,
+	// spoke or wrote, read
 	// before Requester. Nil for a turn no hand-on woke, and for one handed on
 	// by a colleague working for itself. Carried on the run's row with
 	// Requester.

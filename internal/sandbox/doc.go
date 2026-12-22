@@ -1,12 +1,11 @@
 // Package sandbox is the executor runtime: every agent seat's executor is its
 // harness's own run, in a box in one of the catalogue's cells. See
 // docs/concepts/code-sandbox.md; kubernetes: ADR-0192, ADR-0194, ADR-0197;
-// passes after the turn: ADR-0214.
+// passes after the turn: ADR-2865.
 //
 // A run is DETACHED: the launch starts it, the turn suspends, and the engine
-// resumes it with the run's report at its end, possibly after a restart or
-// on another node. Nothing parks a goroutine on a job: a
-// goroutine does not survive a restart, and a harness outlives a deploy.
+// resumes it with the run's report, on any node, across restarts. No goroutine
+// waits on a job: none survives a restart, and a harness outlives a deploy.
 //
 // A run that asks a person something parks, and the seat goes free. The answer
 // is matched by the CONVERSATION it was asked in ([ConversationRef.Answers]),
@@ -24,12 +23,14 @@
 // (ADR-0114). A tool call that needs approval parks its run as an ask does
 // (ADR-0077, heldcall.go).
 //
-// Every subject a run is reached on is named by its row's seat ID (ADR-0013);
-// the handle is this node's bookkeeping key, never an address. A box is
-// touched only on its launching node's host (ADR-0065, boxhost.go). What a run
-// pushed to Gitlet is the push record's account ([RunPushes]); an unreadable
-// record is said unknown, never left out, since silence reads as "nothing
-// pushed".
+// A run's subjects are named by its row's seat ID (ADR-0013); the handle is
+// this node's bookkeeping key, never an address. A box is touched only on its
+// launching node's host (ADR-0065, boxhost.go). [HomeFiles] resolves a refused
+// home file in its box and tries the target once, wherever it leads but the
+// work dir; a relative link (os.Root's rule) may reach ~/.crewlet,
+// harmless: file access runs as its owner. What a run pushed to Gitlet is its
+// push record's account ([RunPushes]); an unreadable one is said unknown, never
+// "nothing pushed".
 //
 // AND A HOOK'S NOTE IS READ ONLY ONCE ITS JOB'S SESSION SHOWS IT: a hook only
 // SERVES it ([PendingStore.ServeHook]). Every read of a job's box at its end
@@ -37,8 +38,8 @@
 // take ([PendingStore.SettleHook]), so a capture's cursor counts only what was
 // confirmed; a verdict the store does not answer is [ErrStoreSilent].
 //
-// An OpenCode or Qwen Code continuation's first request is judged in its box,
-// whose own settings can move the point: the held telling only where the box's
+// A continuation's first request is judged in its box, whose harness alone
+// knows where it compacts the run's model: the held telling only where that
 // point is read and the count sits below it ([BoxPoint.SendsWhole]), else the
 // summarized one. A session a run starts of its own keeps its task as a
 // [LeadKindFresh] lead. The harness's estimate of a session's next request
@@ -114,10 +115,10 @@
 // # A capture no read places is reserved at zero, and raised after its take
 //
 // savepoint.go. A save, a take of a job still working and a cut-off capture may
-// lack calls the log holds, so each is reserved at zero and raised after its
-// take to the point of a held capture with the same newest compaction
-// ([sameRestart]): a session only grows between two such captures. Only for a
-// release whose resume this build read; a raise its bounds refuse is dropped.
+// lack calls the log holds, so each is raised to the point of a held capture
+// with the same newest compaction ([sameRestart]): a session only grows between
+// two such captures. Only for a release whose resume this build read; a raise
+// its bounds refuse is dropped.
 //
 // # A save is offered by the poll, from memory
 //
@@ -143,11 +144,11 @@
 //
 // # Every spool on a node in one room
 //
-// The disk holds what the spools hold, so one room bounds them all
-// (spoolroom.go): saves take a take's room before their pack slot and never
-// wait, leaving a final take its room; a take waits a minute for it before
-// its pack and scrub slots, a save's order, then stamps its capture refused.
-// Its scrub spool drains into its seals within it; no write passes it.
+// One room bounds every spool (spoolroom.go): saves take a take's room before
+// their pack slot and never wait, leaving a final take its room; a take waits
+// a minute for it before its pack and scrub slots, a save's order, then stamps
+// its capture refused. Its scrub spool drains into its seals within it; a
+// store it rebuilds takes a room after it (rebuildroom.go).
 //
 // # A turn's session is continued in whichever box its next launch gets
 //
@@ -184,13 +185,12 @@
 // [ErrResumeUnavailable] is a failure of routing, not of the run: settling it
 // would discard the turn. [ErrResumeElsewhere] counts nothing toward the resume
 // give-up while a live node may resume it ([CoordinatorOptions.ResumableElsewhere]).
-// [Resumer] hands back an opaque state blob, so this package imports no agent
-// code.
+// [Resumer] hands back an opaque blob, so this package imports no agent code.
 //
 // # Seat counts
 //
-// Both counts move in one step under the lock (a park is a decrement and an
-// increment), clamped at zero, and the inbox hold follows at the transition.
+// Both counts move in one step under the lock (a park moves both), clamped at
+// zero, and the inbox hold follows at the transition.
 // A seat holds up to its cap of runs in [Holding], one per conversation
 // (ADR-0169): a launch or an answer's resume reserves its slot with its write,
 // under the lock, or waits ([SeatFull], [ConversationBusy]). Mail waiting on a
@@ -198,8 +198,8 @@
 //
 // # Recounting a seat
 //
-// From one listing, the store the arbiter; a store that cannot be read leaves
-// the counts alone. A recount during which this node moved the seat reads again.
+// From one listing, the store the arbiter; an unreadable store leaves the
+// counts alone. A recount during which this node moved the seat reads again.
 //
 // # Every write that moves a run between its seat's sets moves the count once
 //
@@ -417,11 +417,8 @@
 // A pause with `stop_running` must stop work in flight, which a run's turn
 // hears only when it collects. [Coordinator.StopSeat] decides the stop on the
 // row as every ending is decided; the ending ends the job, charges what it
-// spent off its box before the box goes, and closes the turn as stopped.
-//
-// # Not the seat fence
-//
-// The fence is about ownership and leaves a running run alone.
+// spent off its box before the box goes, and closes the turn as stopped. The
+// seat fence, about ownership, leaves a running run alone.
 //
 // # Recovering a seat
 //

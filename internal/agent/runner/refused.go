@@ -8,23 +8,23 @@ import (
 )
 
 // Refused is a run whose job's CONTINUED session was refused before the model
-// read a word: its provider refused the request the session makes
-// (sandbox.Result.RequestRefused), or its harness refused to resume it
-// (sandbox.Result.ResumeRefused). What a resume carries the round on from
-// ([Resume.Refused]).
+// wrote a word ([Resume.Refused]): its provider refused the request the session
+// makes (sandbox.Result.RequestRefused), its harness refused to resume it
+// (sandbox.Result.ResumeRefused), or it no longer fits its model's context
+// (sandbox.Result.ContextExhausted).
 //
-// Either says nothing of the round's work, and every later launch of that
+// None says anything of the round's work, and every later launch of that
 // session meets it again. So the session is retired (internal/sandbox's
 // sessionSpent) and the executor relaunched for the same round in a fresh
 // session, ONCE whatever the cause: the relaunch is recorded as a follow-up,
 // and a follow-up refused again is collected rather than relaunched forever (a
 // provider's refusal ending the turn with its message, [Resume.RequestRefused]).
 type Refused struct {
-	// Cause is how the session was refused: [executorkeep.LossRequestRefused]
-	// or [executorkeep.LossResumeRefused].
+	// Cause is how the session was refused: [executorkeep.LossRequestRefused],
+	// [executorkeep.LossResumeRefused] or [executorkeep.LossContextExhausted].
 	Cause executorkeep.Loss
 
-	// Said is the provider's message, redacted; empty for a refused resume.
+	// Said is the provider's message, redacted; empty for any other cause.
 	Said string
 
 	// BoxKept is whether the refused job's box is still there.
@@ -34,8 +34,11 @@ type Refused struct {
 // Reseed is what the fresh run carrying the round on is told beside its brief.
 func (r Refused) Reseed() string {
 	why := "the model's provider refused every request that session made"
-	if r.Cause == executorkeep.LossResumeRefused {
+	switch r.Cause {
+	case executorkeep.LossResumeRefused:
 		why = "its harness could not resume that session"
+	case executorkeep.LossContextExhausted:
+		why = "that session no longer fits its model's context"
 	}
 	out := "## A run before you on this task could not start its work\n\n" +
 		"It continued an earlier session of this conversation, and " + why + ", so it did nothing. " +

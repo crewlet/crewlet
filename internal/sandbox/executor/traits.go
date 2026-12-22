@@ -2,7 +2,6 @@ package executor
 
 import (
 	"context"
-	"slices"
 
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -11,7 +10,7 @@ import (
 // What the layers above ask a harness instead of its name: each an optional
 // capability of the harness, read through the runner (the sandbox layer's,
 // [Runner.ThreadTraits]) or looked up by the harness's name (the engine's,
-// [Window], [SessionTraits]), so a harness that states none reads as zero.
+// [SessionTraits]), so a harness that states none reads as zero.
 
 // threadHarness is a [mainThreadHarness] stating what its read settles: Reads
 // for the seven that count a thread, never for one that reads its summary
@@ -64,85 +63,20 @@ func (r *Runner) ExportsTelemetry() bool {
 	return ok && h.exportsTelemetry()
 }
 
-// SignIn is how a member signs its harness in, as far as the route it reaches
-// its model by differs: harness-neutral, so the executor reads no config. The
-// zero value is a mode this build does not know, judged as the least window.
-type SignIn string
-
-const (
-	// SignInFirstParty means the entry hands the harness first-party credentials
-	// alone (a login, a key, or the host's own environment).
-	SignInFirstParty SignIn = "first-party"
-	// SignInOwnEnv means the entry signs the harness in by its own env.
-	SignInOwnEnv SignIn = "own-env"
-)
-
-// SignIns is every [SignIn] this build knows.
-var SignIns = []SignIn{SignInFirstParty, SignInOwnEnv}
-
-// Valid reports whether this build knows s.
-func (s SignIn) Valid() bool { return slices.Contains(SignIns, s) }
-
-// WindowAsk is what a launch knows of the member a window is asked for
-// ([Window]).
-type WindowAsk struct {
-	// Model is the model argument the member hands its harness.
-	Model string
-	// SignIn is how the member signs its harness in.
-	SignIn SignIn
-	// Env is the member's own env, read only where Exact is set.
-	Env map[string]string
-	// Exact reads the member's platform off its env, as the launch floor
-	// does; unset, a mode signing in by env is held to the least window, as a
-	// relaunch's telling is.
-	Exact bool
-}
-
-// windowHarness is a harness that compacts by its run's window
-// ([harnessprofile.FirstRequestWindow]).
-type windowHarness interface {
-	Window(ask WindowAsk) sandbox.ExecutorWindow
-	PinnedWindow(model string) int
-}
-
-// Window is the window a run of ask's member on harness is pinned to and held
-// to, and false for a harness that compacts by no window or one this build
-// does not drive.
-func Window(harness string, ask WindowAsk) (sandbox.ExecutorWindow, bool) {
-	if h, ok := harnessNamed(harness).(windowHarness); ok {
-		return h.Window(ask), true
-	}
-	return sandbox.ExecutorWindow{}, false
-}
-
-// PinnedWindow is the window the runner's harness pins a run on model to, 0
-// for a harness that pins none.
-func (r *Runner) PinnedWindow(model string) int {
-	if h, ok := r.harness.(windowHarness); ok {
-		return h.PinnedWindow(model)
-	}
-	return 0
-}
-
-// sessionJudge is a harness whose continued sessions a relaunch judges. Its
-// first request is its built-in profile's alone, which the issue report reads
-// too, so its traits here leave it unset.
+// sessionJudge is a harness whose continued sessions a relaunch judges.
 type sessionJudge interface {
 	sessionTraits() sandbox.SessionTraits
 }
 
 // SessionTraits is what a relaunch reads of the harness named harness
-// ([sandbox.SessionTraits]), its first request from its profile's executor
-// block; zero for one that states none or this build does not drive.
+// ([sandbox.SessionTraits]); zero for one that states none or this build does
+// not drive.
 func SessionTraits(harness string) sandbox.SessionTraits {
 	h, ok := harnessNamed(harness).(sessionJudge)
 	if !ok {
 		return sandbox.SessionTraits{}
 	}
-	traits := h.sessionTraits()
-	block, _ := harnessprofile.ExecutorOf(harness)
-	traits.FirstRequest = block.FirstRequest
-	return traits
+	return h.sessionTraits()
 }
 
 // launchRouted is a harness measured, on its newest release, to send a resumed
@@ -279,20 +213,22 @@ type homeKeeper interface {
 // leaves are taken out by name, every other entry kept, an edit made since
 // included: Go, not a shell command, so it is no [homeKeeper]. The clear before
 // every run, whichever harness it runs, calls it ([Runner.ClearArtifacts]); it
-// does nothing where nothing is held.
+// does nothing where nothing is held. A record of the run's a run left lost
+// ([shapeLost]) never fails it: what it then cannot take out stays, and it
+// answers what, for the launch's transcript ([sandbox.HomeLeft]).
 type homeMender interface {
-	mendHome(ctx context.Context, box sandbox.Sandbox, p Paths) error
+	mendHome(ctx context.Context, box sandbox.Sandbox, p Paths) ([]sandbox.HomeLeft, error)
 }
 
 // artifactDirHolder is a harness whose runs leave directories of their own in
 // a box ([Runner.ClearArtifacts]), removed whole: apart from [artifactHolder],
-// since a harness that leaves none (Codex) has none to name.
+// since a harness may leave directories alone (Pi).
 type artifactDirHolder interface {
 	artifactDirs(p Paths) []string
 }
 
-// boxPointHarness is a harness that compacts at a point only its box can say
-// ([harnessprofile.FirstRequestBox]).
+// boxPointHarness is a harness whose box says where it compacts, which only the
+// box can: its model's window and what a person set are the harness's to know.
 type boxPointHarness interface {
 	readBoxPoint(ctx context.Context, box sandbox.Sandbox, ask sandbox.PointAsk) (sandbox.BoxPoint, error)
 }

@@ -197,8 +197,20 @@ func (e *Engine) answerWaits(ctx context.Context, handle string) (int, error) {
 			if run.EngineAnswers() {
 				e.runWaits.forget(run)
 			}
-			if run.WaitsFor != nil {
+			if run.WaitsFor != nil || run.MeetWait != nil {
 				e.Status().Dequeue(context.WithoutCancel(ctx), handle, []string{runWaitWake(run.TurnID, run.LaunchID)})
+			}
+			continue
+		}
+		if wait := run.MeetWait; wait != nil {
+			// A WAIT IN A MEET IS NO WATCH'S TO KEEP until its delivery wrote
+			// what carries it on ([sandbox.PendingStore.HearInMeet]), which
+			// starts the watch (meetlisten.go): no read finds it over sooner.
+			if wait.Over() {
+				waiting++
+				if e.runWaits.due(run, e.now()) {
+					e.carryMeetWaitOn(ctx, run)
+				}
 			}
 			continue
 		}
@@ -249,8 +261,8 @@ func (e *Engine) waitedAmong(ctx context.Context, run sandbox.PendingRun, byTurn
 	return e.waitedOf(ctx, run, target, found)
 }
 
-// waitsNow reports whether run is parked by `wait_for_run`, or on its own
-// calls, with no answer yet.
+// waitsNow reports whether run is parked by `wait_for_run`, in a meet, or on
+// its own calls, with no answer yet.
 func waitsNow(run sandbox.PendingRun) bool {
 	return run.EngineAnswers() && run.Answer == nil && run.Ending == nil &&
 		slices.Contains(sandbox.Awaiting, run.Status)
@@ -286,7 +298,7 @@ func (w *runWaits) forget(run sandbox.PendingRun) {
 // where it still holds one: target is its row where found. One whose ending is
 // decided has ended, read off the end its row owes, finishing or not (a turn
 // that came back owes its end before its harness's passes after it end,
-// ADR-0214), or off the executor log where the row owes none; one parked has
+// ADR-2865), or off the executor log where the row owes none; one parked has
 // parked;
 // one whose row is gone has ended as the executor log says, or is gone with
 // nothing said. Its report is told only for a run of the waiting run's
@@ -427,6 +439,17 @@ func (e *Engine) carryCallWaitOn(ctx context.Context, run sandbox.PendingRun) {
 		log.WarnContext(ctx, "seat_call_wait_unanswered", "turn_id", run.TurnID, "launch_id", run.LaunchID,
 			"error", err.Error(),
 			"detail", "the run parked on its own calls was not woken; woken again at the next read")
+	}
+}
+
+// carryMeetWaitOn wakes run, its job parked in a meet and what carries it on
+// written ([sandbox.MeetWait.Over]): its seat's holder carries it on in its own
+// session, its brief telling the message heard, or that other mail came.
+func (e *Engine) carryMeetWaitOn(ctx context.Context, run sandbox.PendingRun) {
+	if _, err := e.deliverWaitOver(ctx, run); err != nil {
+		log.WarnContext(ctx, "seat_meet_wait_unanswered", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+			"meet_id", run.MeetWait.Meet.String(), "error", err.Error(),
+			"detail", "the run parked in a meet was not woken with what came for it; woken again at the next read")
 	}
 }
 

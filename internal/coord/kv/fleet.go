@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -255,8 +256,9 @@ func createKeyValue(ctx context.Context, js jetstream.JetStream, clustered bool,
 //	budgets    thirty-two days, the longest calendar window and a day; the age
 //	           is not the reset, which the charge's roll makes (ADR-0019)
 
-//	channels   none: an age cannot tell an open channel from a closed one, and
-//	           would reap an ask still waiting for its answer
+//	meets      none: an age cannot tell an open meet from a closed one, and
+//	           an open meet's seats still act on it; the purge takes a closed
+//	           one at the retention
 //	follows    ninety days, a thread's last-activity horizon: every re-assert
 //	           rewrites it, and an early expiry costs one missed reply
 //	chatReads  none: a read cursor never meaningfully expires, and an aged-out
@@ -313,7 +315,7 @@ const (
 	statusSuffix       = "_status"
 	configSuffix       = "_config"
 	budgetSuffix       = "_token_windows"
-	channelSuffix      = "_channels"
+	meetsSuffix        = "_meets"
 	followsSuffix      = "_follows"
 	chatReadsSuffix    = "_chat_reads"
 	firesSuffix        = "_fires"
@@ -478,7 +480,7 @@ type FleetStore struct {
 	status       jetstream.KeyValue
 	config       jetstream.KeyValue
 	budgets      jetstream.KeyValue
-	channels     jetstream.KeyValue
+	meets        jetstream.KeyValue
 	follows      jetstream.KeyValue
 	chatReads    jetstream.KeyValue
 	secrets      jetstream.KeyValue
@@ -538,10 +540,10 @@ type FleetStore struct {
 	// The read-modify-write records, each COALESCED PER KEY ([writeLines]):
 	// one compare-and-swap decides every write this node has in flight on a
 	// key, so its contenders are nodes, not calls (casline.go).
-	tallies  writeLines[coord.Tally]
-	rates    writeLines[rateRecord]
-	windowW  writeLines[rateRecord]
-	channelW writeLines[coord.Channel]
+	tallies writeLines[coord.Tally]
+	rates   writeLines[rateRecord]
+	windowW writeLines[rateRecord]
+	meetW   writeLines[coord.Meet]
 
 	// Node-wide round-trip estimates ([roundTrip]) of the buckets whose
 	// compare-and-swap loops are not coalesced ([casRetry]); positionTrips is
@@ -608,9 +610,9 @@ func OpenFleet(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*F
 		reading: "read the rate window", decoding: "decode the rate window",
 	}
 	store.windowW.codec = store.rates.codec
-	store.channelW.codec = codec[coord.Channel]{
-		decode: decodeChannelRecord, encode: encodeChannel,
-		reading: "read the channel", decoding: "decode the channel",
+	store.meetW.codec = codec[coord.Meet]{
+		decode: decodeMeetRecord, encode: encodeMeet,
+		reading: "read the meet", decoding: "decode the meet",
 	}
 	var claimFacts, spendFacts, rateFacts bucketFacts
 	for _, bucket := range []struct {
@@ -653,8 +655,8 @@ func OpenFleet(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*F
 		{&store.budgets, budgetSuffix,
 			"Crewlet token counters, a slot per calendar window; the bucket TTL outlasts the longest window",
 			cfg.BudgetRetention, counterHolding},
-		{&store.channels, channelSuffix,
-			"Crewlet agent-to-agent channels; NO TTL — an open ask must outlive any clock", 0, chatterHolding},
+		{&store.meets, meetsSuffix,
+			"Crewlet agent meets; NO TTL — an open meet must outlive any clock", 0, meetsHolding},
 		{&store.follows, followsSuffix,
 			"Crewlet chat thread-follows; the bucket TTL is the last-activity horizon",
 			cfg.FollowRetention, chatterHolding},
@@ -1975,207 +1977,185 @@ func (f *FleetStore) DeleteSecret(ctx context.Context, name string) (bool, error
 	return true, nil
 }
 
-// ---- the agent-to-agent channels --------------------------------------- //
+// ---- the agent meets ---------------------------------------------------- //
 
-// channelRecord is one authorization row on the wire. ClosedAt is a POINTER so
-// "open" is an absent value, never a zero instant a decoder could misread —
-// the one field where a wrong reading changes whether an answer is delivered.
-type channelRecord struct {
-	Requester string     `json:"requester"`
-	Target    string     `json:"target"`
-	Messages  int        `json:"messages"`
-	OpenedAt  time.Time  `json:"opened_at"`
-	LastAt    time.Time  `json:"last_at"`
-	ClosedAt  *time.Time `json:"closed_at,omitempty"`
-}
-
-func encodeChannel(ch coord.Channel) ([]byte, error) {
-	record := channelRecord{
-		Requester: ch.Requester, Target: ch.Target, Messages: ch.Messages,
-		OpenedAt: ch.OpenedAt.UTC(), LastAt: ch.LastAt.UTC(),
+// encodeMeet is a meet as the bucket holds it, refused where [coord.Meet.Check]
+// refuses it, every instant in UTC.
+func encodeMeet(m coord.Meet) ([]byte, error) {
+	if err := m.Check(); err != nil {
+		return nil, err
 	}
-	if !ch.ClosedAt.IsZero() {
-		closed := ch.ClosedAt.UTC()
-		record.ClosedAt = &closed
-	}
-	raw, err := json.Marshal(record)
+	raw, err := json.Marshal(m.Clone())
 	if err != nil {
-		return nil, fmt.Errorf("coord/kv: encode the channel: %w", err)
+		return nil, fmt.Errorf("coord/kv: encode the meet: %w", err)
 	}
 	return raw, nil
 }
 
-func decodeChannel(id string, raw []byte) (coord.Channel, error) {
-	ch, err := decodeChannelRecord(raw)
+// decodeMeetRecord is a meet as the bucket holds it, with its decoder's own
+// error, for a caller that names the failure itself.
+func decodeMeetRecord(raw []byte) (coord.Meet, error) {
+	var m coord.Meet
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return coord.Meet{}, err
+	}
+	return m.Clone(), nil
+}
+
+// decodeMeet is the meet under key id, refused as unreadable where it names
+// another: a record is its key's, never its own word about which it is.
+func decodeMeet(id uuid.UUID, raw []byte) (coord.Meet, error) {
+	m, err := decodeMeetRecord(raw)
 	if err != nil {
-		return coord.Channel{}, unavailable("decode the channel", err)
+		return coord.Meet{}, unavailable("decode the meet", err)
 	}
-	ch.ID = id
-	return ch, nil
+	m.ID = id
+	return m, nil
 }
 
-// decodeChannelRecord is a channel's record with no id — the id is its key —
-// and its decoder's own error, for a caller that names the failure itself.
-func decodeChannelRecord(raw []byte) (coord.Channel, error) {
-	var record channelRecord
-	if err := json.Unmarshal(raw, &record); err != nil {
-		return coord.Channel{}, err
-	}
-	ch := coord.Channel{
-		Requester: record.Requester, Target: record.Target,
-		Messages: record.Messages, OpenedAt: record.OpenedAt, LastAt: record.LastAt,
-	}
-	if record.ClosedAt != nil {
-		ch.ClosedAt = *record.ClosedAt
-	}
-	return ch, nil
-}
-
-// OpenChannel records a new channel, ignoring an id that already exists.
+// CreateMeet records a new meet, ignoring an id that already exists.
 //
-// Create, not Put: the id is minted per ask, so ErrKeyExists is a retried
-// publish, and overwriting would reset a channel already carrying an answer.
-func (f *FleetStore) OpenChannel(ctx context.Context, ch coord.Channel) error {
-	if ch.ID == "" {
-		return errors.New("coord/kv: a channel needs an id")
-	}
-	if err := ch.Check(); err != nil {
-		return err
-	}
-	raw, err := encodeChannel(ch)
+// Create, not Put: the id is minted per call, so ErrKeyExists is a retried
+// write, and overwriting would reset a meet already carrying messages.
+func (f *FleetStore) CreateMeet(ctx context.Context, m coord.Meet) (bool, error) {
+	raw, err := encodeMeet(m)
 	if err != nil {
-		return err
+		return false, err
 	}
-	_, err = f.create(ctx, f.channels, encodeKey(ch.ID), raw)
+	_, err = f.create(ctx, f.meets, encodeKey(m.ID.String()), raw)
 	switch {
-	case err == nil, errors.Is(err, jetstream.ErrKeyExists):
-		return nil
+	case err == nil:
+		return true, nil
+	case errors.Is(err, jetstream.ErrKeyExists):
+		return false, nil
 	default:
-		return unavailable("open the channel", err)
+		return false, unavailable("create the meet", err)
 	}
 }
 
-// Channel reads one record.
-func (f *FleetStore) Channel(ctx context.Context, id string) (coord.Channel, bool, error) {
-	entry, err := f.get(ctx, f.channels, encodeKey(id))
+// Meet reads one record.
+func (f *FleetStore) Meet(ctx context.Context, id uuid.UUID) (coord.Meet, bool, error) {
+	entry, err := f.get(ctx, f.meets, encodeKey(id.String()))
 	if errors.Is(err, jetstream.ErrKeyNotFound) {
-		return coord.Channel{}, false, nil
+		return coord.Meet{}, false, nil
 	}
 	if err != nil {
-		return coord.Channel{}, false, unavailable("read the channel", err)
+		return coord.Meet{}, false, unavailable("read the meet", err)
 	}
-	ch, err := decodeChannel(id, entry.Value())
+	m, err := decodeMeet(id, entry.Value())
 	if err != nil {
-		return coord.Channel{}, false, err
+		return coord.Meet{}, false, err
 	}
-	return ch, true, nil
+	return m, true, nil
 }
 
-// CloseChannel ends a channel, leaving an already-closed one untouched.
-func (f *FleetStore) CloseChannel(ctx context.Context, id string, at time.Time) (coord.Channel, bool, error) {
-	return f.mutateChannel(ctx, "close", id, func(ch coord.Channel) coord.Channel {
-		if ch.Open() {
-			ch.ClosedAt = at.UTC()
-			ch.LastAt = at.UTC()
-		}
-		return ch
-	})
-}
-
-// CountChannelMessage records one message against a channel's own budget.
-func (f *FleetStore) CountChannelMessage(ctx context.Context, id string, at time.Time) (coord.Channel, bool, error) {
-	return f.mutateChannel(ctx, "count a message on", id, func(ch coord.Channel) coord.Channel {
-		ch.Messages++
-		ch.LastAt = at.UTC()
-		return ch
-	})
-}
-
-// mutateChannel applies a read-modify-write under a compare-and-swap.
+// UpdateMeet writes apply's answer under a compare-and-swap, coalesced per key
+// ([writeLines]): a meet's seats are on different nodes, and each writes its
+// own moves into the one record.
 //
-// Not a blind Put: the requester's node counts the ask while the target's
-// counts the answer, and a lost update under-reports the traffic the cap
-// exists to catch. Coalesced per key ([writeLines]).
-func (f *FleetStore) mutateChannel(ctx context.Context, what, id string, apply func(coord.Channel) coord.Channel) (coord.Channel, bool, error) {
+// apply runs inside the line's decision, which a lost attempt makes again from
+// a fresh read, so its error is the one of the decision that settled.
+func (f *FleetStore) UpdateMeet(ctx context.Context, id uuid.UUID,
+	apply func(coord.Meet) (coord.Meet, error)) (coord.Meet, bool, error) {
+
 	var found bool
-	ch, err := f.channelW.write(ctx, f.channels, f.js, encodeKey(id), id, what+" the channel",
-		func(stored coord.Channel, present bool) (coord.Channel, bool) {
-			// A channel that is not there is not opened by a count or a
-			// close: it is answered as absent.
-			if found = present; !present {
-				return coord.Channel{}, false
+	var refused error
+	m, err := f.meetW.write(ctx, f.meets, f.js, encodeKey(id.String()), id.String(), "update the meet",
+		func(stored coord.Meet, present bool) (coord.Meet, bool) {
+			if found, refused = present, nil; !present {
+				return coord.Meet{}, false
 			}
 			stored.ID = id
-			return apply(stored), true
+			next, err := apply(stored.Clone())
+			if err == nil {
+				next.ID = id
+				err = next.Check()
+			}
+			if err != nil {
+				refused = err
+				return stored, false
+			}
+			return next.Clone(), true
 		})
-	if err != nil || !found {
-		return coord.Channel{}, false, err
+	switch {
+	case err != nil:
+		return coord.Meet{}, false, err
+	case refused != nil:
+		return coord.Meet{}, false, refused
+	case !found:
+		return coord.Meet{}, false, nil
 	}
-	return ch, true, nil
+	return m.Clone(), true, nil
 }
 
-// OpenChannels returns every channel still open, by id.
-func (f *FleetStore) OpenChannels(ctx context.Context) ([]coord.Channel, error) {
-	return f.listChannels(ctx, coord.Channel.Open)
+// OpenMeets returns every meet still open, by id.
+func (f *FleetStore) OpenMeets(ctx context.Context) ([]coord.Meet, error) {
+	return f.listMeets(ctx, coord.Meet.Open)
 }
 
-// AllChannels returns every channel this store still holds, by id.
-func (f *FleetStore) AllChannels(ctx context.Context) ([]coord.Channel, error) {
-	return f.listChannels(ctx, func(coord.Channel) bool { return true })
+// AllMeets returns every meet this store still holds, by id.
+func (f *FleetStore) AllMeets(ctx context.Context) ([]coord.Meet, error) {
+	return f.listMeets(ctx, func(coord.Meet) bool { return true })
 }
 
-// listChannels walks the bucket and keeps what matches.
-//
-// ONE WALK FOR BOTH LISTINGS, so the decode, the key check and the ordering
-// cannot drift between them.
-func (f *FleetStore) listChannels(ctx context.Context, keep func(coord.Channel) bool) (
-	[]coord.Channel, error) {
-
-	var out []coord.Channel
-	err := f.each(ctx, f.channels, func(kve jetstream.KeyValueEntry) error {
-		id, ok := decodeKey(kve.Key())
+// listMeets walks the bucket and keeps what matches: ONE WALK FOR BOTH
+// LISTINGS, so the decode, the key check and the ordering cannot drift between
+// them.
+func (f *FleetStore) listMeets(ctx context.Context, keep func(coord.Meet) bool) ([]coord.Meet, error) {
+	var out []coord.Meet
+	err := f.each(ctx, f.meets, func(kve jetstream.KeyValueEntry) error {
+		id, ok := meetKeyID(kve.Key())
 		if !ok {
 			return nil
 		}
-		ch, err := decodeChannel(id, kve.Value())
+		m, err := decodeMeet(id, kve.Value())
 		if err != nil {
 			return err
 		}
-		if keep(ch) {
-			out = append(out, ch)
+		if keep(m) {
+			out = append(out, m)
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	slices.SortFunc(out, func(a, b coord.Channel) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortFunc(out, func(a, b coord.Meet) int { return cmp.Compare(a.ID.String(), b.ID.String()) })
 	return out, nil
 }
 
-// PurgeChannels deletes channels closed before the cutoff.
-//
-// PURGED, the standing rule for a bucket no clock ages — see markers.go, "Every
-// removal is a purge", and [FleetStore.SweepMarkers] for what removes the
-// marker it leaves.
-func (f *FleetStore) PurgeChannels(ctx context.Context, cutoff time.Time) (int64, error) {
-	// DECIDED FIRST, PURGED AFTER: the sweep must not write to the bucket its
-	// listing is still delivered from. Each candidate keeps its revision.
+// meetKeyID is the id a meet's key names, false for a key no meet is under.
+func meetKeyID(key string) (uuid.UUID, bool) {
+	name, ok := decodeKey(key)
+	if !ok {
+		return uuid.Nil, false
+	}
+	id, err := uuid.Parse(name)
+	return id, err == nil
+}
+
+// PurgeMeets deletes meets closed before the cutoff, each predicated on the
+// revision it was read at, so a meet changed since is not the one the sweep
+// decided to drop. DECIDED FIRST, PURGED AFTER: the sweep must not write to the
+// bucket its listing is still delivered from. PURGED, the standing rule for a
+// bucket no clock ages — see markers.go, "Every removal is a purge", and
+// [FleetStore.SweepMarkers] for what removes the marker it leaves.
+func (f *FleetStore) PurgeMeets(ctx context.Context, cutoff time.Time) (int64, error) {
 	type doomed struct {
 		key      string
 		revision uint64
 	}
 	var candidates []doomed
-	err := f.each(ctx, f.channels, func(kve jetstream.KeyValueEntry) error {
-		id, ok := decodeKey(kve.Key())
+	err := f.each(ctx, f.meets, func(kve jetstream.KeyValueEntry) error {
+		id, ok := meetKeyID(kve.Key())
 		if !ok {
 			return nil
 		}
-		ch, err := decodeChannel(id, kve.Value())
+		m, err := decodeMeet(id, kve.Value())
 		if err != nil {
 			return err
 		}
-		if ch.Open() || !ch.ClosedAt.Before(cutoff) {
+		if m.Open() || !m.ClosedAt.Before(cutoff) {
 			return nil
 		}
 		candidates = append(candidates, doomed{key: kve.Key(), revision: kve.Revision()})
@@ -2186,17 +2166,79 @@ func (f *FleetStore) PurgeChannels(ctx context.Context, cutoff time.Time) (int64
 	}
 	var n int64
 	for _, c := range candidates {
-		// Predicated on the revision read: a channel changed since is not
-		// the one this sweep decided to drop.
-		if err := f.channels.Purge(ctx, c.key, jetstream.LastRevision(c.revision)); err != nil {
+		if err := f.meets.Purge(ctx, c.key, jetstream.LastRevision(c.revision)); err != nil {
 			if errors.Is(err, jetstream.ErrKeyNotFound) || errors.Is(err, jetstream.ErrKeyRevisionMismatch) {
 				continue
 			}
-			return n, unavailable("purge a channel", err)
+			return n, unavailable("purge a meet", err)
 		}
 		n++
 	}
 	return n, nil
+}
+
+// WatchMeet streams one meet's key, as [FleetStore.watchRunKey] streams a
+// run's: the certified first state, then each revision after the one last
+// delivered, a delete or purge marker as no meet. A revision this build cannot
+// decode is passed over: the watcher keeps what it last knew.
+func (f *FleetStore) WatchMeet(ctx context.Context, id uuid.UUID) (<-chan coord.MeetUpdate, error) {
+	key := encodeKey(id.String())
+	current, w, err := watchUnder(ctx, f.js, f.meets, key, "the meet "+id.String())
+	if err != nil {
+		return nil, err
+	}
+	state := func(kve jetstream.KeyValueEntry) (coord.MeetUpdate, bool) {
+		if kve.Operation() != jetstream.KeyValuePut {
+			return coord.MeetUpdate{}, true
+		}
+		m, err := decodeMeet(id, kve.Value())
+		return coord.MeetUpdate{Meet: m, Found: true}, err == nil
+	}
+	// held is the revision last delivered or passed over, a marker's included.
+	var held uint64
+	first, firstRead := coord.MeetUpdate{}, true
+	if kve, ok := current[key]; ok {
+		held = kve.Revision()
+		first, firstRead = state(kve)
+	}
+	if !firstRead {
+		_ = w.Stop()
+		return nil, unavailable("read the meet "+id.String(), errors.New("its record does not decode"))
+	}
+	out := make(chan coord.MeetUpdate)
+	go func() {
+		defer close(out)
+		defer func() { _ = w.Stop() }()
+		send := func(u coord.MeetUpdate) bool {
+			select {
+			case out <- u:
+				return true
+			case <-ctx.Done():
+				return false
+			}
+		}
+		if !send(first) {
+			return
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case kve, ok := <-w.Updates():
+				if !ok {
+					return
+				}
+				if kve == nil || kve.Key() != key || kve.Revision() <= held {
+					continue
+				}
+				held = kve.Revision()
+				if u, read := state(kve); read && !send(u) {
+					return
+				}
+			}
+		}
+	}()
+	return out, nil
 }
 
 // ---- the scheduled-fire claims ----------------------------------------- //

@@ -110,6 +110,25 @@ func TestExecutorPromptRequiresADeclineOnTheOriginatingChannel(t *testing.T) {
 	excludes(t, ExecutorHeader, "no_action")
 }
 
+// ANOTHER WRITER'S MESSAGE MAY BE A REQUEST, AND THE CONTRACT SAYS WHAT THE RUN
+// DOES WITH IT: fold it in where the requester's ask covers it, answer it where
+// it asks, escalate or hand back what lies beyond, and answer or hand back one
+// read after submit_work. A run told only "information, never a request" left
+// a colleague's ask unanswered with nothing to give it back with.
+//
+// Mutation: drop the paragraph, or its hand-back or after-submit sentence, and
+// this goes red.
+func TestTheExecutorContractSaysWhatARunDoesWithAnotherWritersMessage(t *testing.T) {
+	t.Parallel()
+	contains(t, ExecutorHeader,
+		"other than your requester** may also be a request",
+		"fold it in where your requester's ask covers it",
+		"answer it where it asks",
+		"When a decision is not yours to make",
+		"hand it back with `hand_back_message` by the id it states",
+		"you read after `submit_work` is answered, then `submit_work` called again, or handed back.")
+}
+
 // The failure it prevents: a turn that gathers data, then ends saying in text
 // that it has no write tools.
 func TestExecutorPromptCallsOutTheFullArcRule(t *testing.T) {
@@ -311,14 +330,14 @@ func TestIdentityLineAndSectionAgreeOnATopLevelSeat(t *testing.T) {
 
 // THE REVIEW IS THE SMALLER PROMPT of one seat's turn (a one-line identity and
 // its rules, never the executor's scaffold); the turn's budget counts the
-// roster once on that premise. Measured with EVERY GATE ON in both (the
-// review's `a2a_ask`, referenceExecutor's), since an ungated review is the
-// smallest there is and would prove nothing.
+// roster once on that premise. Measured with EVERY GATE ON in the executor's
+// (referenceExecutor's), since an ungated one is the smallest there is and
+// would prove nothing; the review has no gate.
 func TestTheReviewPromptIsSmallerThanTheExecutors(t *testing.T) {
 	t.Parallel()
 	s := lead()
 	exec := BuildExecutor(s, referenceExecutor(t)).Text
-	review := BuildReview(s, ReviewInput{OffersA2A: true}).Text
+	review := BuildReview(s, ReviewInput{}).Text
 	if len(review) >= len(exec) {
 		t.Errorf("review prompt (%d) is not smaller than the executor's (%d)",
 			len(review), len(exec))
@@ -344,7 +363,7 @@ var forbiddenToolNames = []string{
 func TestPhaseContractsNameNoVendorTools(t *testing.T) {
 	t.Parallel()
 	excludes(t, BuildExecutor(engineer(), ExecutorInput{}).Text, forbiddenToolNames...)
-	excludes(t, BuildReview(engineer(), ReviewInput{OffersA2A: true}).Text,
+	excludes(t, BuildReview(engineer(), ReviewInput{}).Text,
 		forbiddenToolNames...)
 }
 
@@ -353,8 +372,8 @@ func TestPhaseContractsNameNoVendorTools(t *testing.T) {
 func TestPhaseContractHeadersNameNoSpecificPlatforms(t *testing.T) {
 	t.Parallel()
 	contains(t, ExecutorHeader, "originating channel's reply tool")
-	// The review header with every gated rule rendered, so none hides a name.
-	review := reviewHeader(ReviewInput{OffersA2A: true})
+	// The review header as every seat's review renders it.
+	review := reviewHeader(ReviewInput{})
 	for _, product := range []string{"Slack", "Jira", "Confluence", "Copilot", "GitHub"} {
 		if strings.Contains(ExecutorHeader, product) {
 			t.Errorf("ExecutorHeader names %q", product)
@@ -417,16 +436,15 @@ func TestNoMemoryNoteLeavesThePromptAsItWas(t *testing.T) {
 
 // "## YOUR MEMORY" IS TRUE OF EVERY RUN THE CHAIN CAN LAUNCH: a chain of
 // keepers is told its memory stays with the seat; a chain with a member that
-// keeps none is told which harnesses keep it and that a run on another starts
-// without it; a chain that keeps none is told nothing it saves outlasts the run,
-// and nothing of who reads a memory it does not have; a member whose vendor
-// keeps its memory is told where, keepers or none, what may be saved there,
-// and never that nothing outlasts the run nor that its run saves nothing.
-//
-// Mutation, each red: tell a mixed chain the all-keepers sentence; leave a
-// keeper out of the mixed sentence; tell a keeperless chain what memory is for;
-// drop the vendor's note or the save rule, tell its keeperless chain
-// memoryNone, or its mixed chain that the other run saves nothing.
+// keeps none is told which harnesses keep it and that a run on another, or on
+// a keeper in a cell where it keeps none, starts without it; a chain keeping
+// none is told nothing it saves outlasts the run, and nothing of who reads it;
+// a member whose vendor keeps its memory is told where, what may be saved
+// there, and never that nothing outlasts the run. Mutations, each red: tell a
+// mixed chain the all-keepers sentence; leave a keeper out; call a keeper's
+// other cell another harness; tell a keeperless chain what memory is for; drop
+// the vendor's note or the save rule, tell its keeperless chain memoryNone, or
+// its mixed chain that the other run saves nothing.
 func TestYourMemoryIsTrueOfEveryRunTheChainCanLaunch(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -441,6 +459,13 @@ func TestYourMemoryIsTrueOfEveryRunTheChainCanLaunch(t *testing.T) {
 			[]string{"stays with the seat", memoryNone}},
 		{"two of three keep it", SeatMemory{Keepers: []string{"Claude Code", "Hermes Agent"}, Unkept: true},
 			[]string{"only Claude Code and Hermes Agent keep it between runs", memoryKept},
+			[]string{"stays with the seat"}},
+		{"one harness, not in another cell", SeatMemory{Keepers: []string{"Grok Build"}, UnkeptCell: true},
+			[]string{"only Grok Build keeps it between runs: a run of this harness in another cell starts without it"},
+			[]string{"another of its harnesses", "stays with the seat"}},
+		{"two, one not in another cell, beside one keeping none", SeatMemory{Keepers: []string{"Grok Build",
+			"Claude Code"}, Unkept: true, UnkeptCell: true},
+			[]string{"a run on another of its harnesses, or of one of them in another cell, starts without it"},
 			[]string{"stays with the seat"}},
 		{"none keeps it", SeatMemory{Unkept: true, Note: "unreachable"},
 			[]string{memoryNone}, []string{memoryKept, "unreachable", "stays with the seat"}},

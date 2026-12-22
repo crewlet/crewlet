@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 // HOW A JOB'S HARNESS ENDED, AND WHAT ITS NEWEST REQUEST CARRIED, ON THE JOB'S
@@ -106,25 +108,11 @@ type RequestMeasure struct {
 // nextReading). A continuing launch is held to it with its brief
 // (internal/engine's continuedFloor) rather than to the last request's input
 // ([RequestMeasure]), which under-counts the reply and what followed and
-// over-counts past a compaction. Tokens at the harness's own rate,
-// OlderTokens at its older rate for older models ([ExecutorWindow.OlderText];
-// 0 where the harness counts one rate); zero is no figure. Never carried and never on the executor log: the
-// package doc ("the harness's own estimate of a session's next request").
+// over-counts past a compaction. Zero, or below it, is no figure. Never carried
+// and never on the executor log: the package doc ("the harness's own estimate
+// of a session's next request").
 type NextRequest struct {
-	Tokens      int64
-	OlderTokens int64
-}
-
-// At is n at the rate older says the next request's model is counted at
-// ([ExecutorWindow.OlderText]): OlderTokens where it is the older rate and n
-// holds that figure, else Tokens, which is the larger, so a model this build
-// cannot place is held to more and never less. Zero where n is no figure, a
-// figure below zero among it.
-func (n NextRequest) At(older bool) int64 {
-	if n.OlderTokens > 0 && older {
-		return n.OlderTokens
-	}
-	return max(n.Tokens, 0)
+	Tokens int64
 }
 
 // MeasureSource is where a job's record's measure of the session its box holds
@@ -221,31 +209,29 @@ type EndRead struct {
 	// its next request, as the read of the job's main thread found it
 	// ([Result.ResumedCount]); nil where the read asked none.
 	Count *ResumedCount
-	// CountProvider is the provider of the reply an OpenCode Count is
-	// anchored on, off the same read ([Result.CountProvider]); "" for a Claude
-	// Code count and where no reply anchored one.
-	CountProvider string
+	// CountAnchor is what the reply Count rests on was made under, off the
+	// same read ([Result.CountAnchor]); "" where it needs none or none was
+	// read.
+	CountAnchor string
 	// CountRelease is the release of the harness whose thread Count read
 	// ([Result.HarnessVersion]); "" where it is not known.
 	CountRelease string
 	// Next is the harness's own estimate of the copy's next request, off the
 	// same read ([Result.NextRequest]); zero where the read made none.
 	Next NextRequest
-	// FellBackRefused is the box's word that it started a session of its own
-	// because its harness would not load the one chosen ([Result.FellBackRefused]).
-	FellBackRefused bool
+	// FellBackRefusal is the box's word on the loss its script refused the
+	// session chosen under, starting one of its own ([Result.FellBackRefusal]).
+	FellBackRefusal executorkeep.Loss
 }
 
 // NextRequest is what l, a job's record, says the copy its box holds sends
 // next ([LaunchRecord.NextRequestTokens]).
 func (l LaunchRecord) NextRequest() NextRequest {
-	return NextRequest{Tokens: l.NextRequestTokens, OlderTokens: l.NextRequestOlderTokens}
+	return NextRequest{Tokens: l.NextRequestTokens}
 }
 
-// setNextRequest writes n onto l, both rates at once.
-func (l *LaunchRecord) setNextRequest(n NextRequest) {
-	l.NextRequestTokens, l.NextRequestOlderTokens = n.Tokens, n.OlderTokens
-}
+// setNextRequest writes n onto l.
+func (l *LaunchRecord) setNextRequest(n NextRequest) { l.NextRequestTokens = n.Tokens }
 
 // nextRequested is the estimate l, a job's record, holds once a read of the
 // job found read: the read's where it made one, and l's own where it made none
@@ -262,25 +248,25 @@ func (l LaunchRecord) nextRequested(read NextRequest) NextRequest {
 }
 
 // counted is the count l, a job's record, holds once a read of the job found
-// read, with the provider of the reply it is anchored on and the release that
-// wrote the thread it read ([LaunchRecord.CountProvider],
+// read, with its anchor and the release that wrote the thread it read
+// ([LaunchRecord.CountAnchor],
 // [LaunchRecord.CountRelease]): the read's wherever it made one, a mark among
 // them, since a later read that could not bound the copy tells more than an
 // earlier bound; l's own where it made none (it asked nothing, or an older
 // build's host). Both are written and cleared with the count, so no record
-// names one count's provider or writer beside another's figure. Held to what a
-// record carries ([ResumedCount.bounded]); a count beside a provider no record
-// may carry ([ValidCountProvider]) is [CountUnread] with none, and a release
+// names one count's anchor or writer beside another's figure. Held to what a
+// record carries ([ResumedCount.bounded]); a count beside an anchor no record
+// may carry ([ValidCountAnchor]) is [CountUnread] with none, and a release
 // that is not one ([ValidRelease]) is none.
-func (l LaunchRecord) counted(read *ResumedCount, provider, release string) (*ResumedCount, string, string) {
+func (l LaunchRecord) counted(read *ResumedCount, anchor, release string) (*ResumedCount, string, string) {
 	if read == nil {
-		return l.ResumedCount, l.CountProvider, l.CountRelease
+		return l.ResumedCount, l.CountAnchor, l.CountRelease
 	}
 	if !ValidRelease(release) {
 		release = ""
 	}
-	count, provider := read.provided(provider)
-	return count, provider, release
+	count, anchor := read.anchored(anchor)
+	return count, anchor, release
 }
 
 // measured is the measure l, the record of job launch, holds once a read of the

@@ -18,12 +18,25 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   unapplied: "no data node could apply it yet",
   readers_unknown: "which version every data node reads could not be told",
   still_running: "the harness was still running when it was read",
-  unkeyed: "its harness names it after the box's path in a way not measured for that path",
+  unkeyed:
+    "its harness names it after the box's path in a way not measured for that path or for the harness's release",
   other_key: "its harness kept it for another working directory, not the box's",
   in_checkout: "inside a repository's checkout, which keeps it",
   never_carried: "its harness's own state or configuration, never carried with the seat",
   setup_unknown: "shared with the box's setup, which could not be listed",
   unlisted: "more than one listing of it reads",
+  evicted: "the oldest of the files its harness never loads, dropped for a newer file",
+  outside_home: "a setting keeps it outside the box's home, which the seat's memory does not hold",
+  holds_harness_files:
+    "a setting put it at or around the harness's own files or another directory the seat carries",
+  place_unchecked:
+    "its harness did not say where it kept it, so it was taken where the box placed it",
+  held_by_seat:
+    "the run changed it where its harness kept the memory, which the launch had not restored to, so the seat's version stands",
+  place_untimed:
+    "the box has no stat, so the run's notes where its harness kept them could not be told from the box's own",
+  place_unusable:
+    "its directory is a link, lies below a file, or could not be emptied or made, so the launch did not restore it there",
 };
 
 /** A reason in words, or as it came where a newer build named it. */

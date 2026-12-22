@@ -118,7 +118,7 @@ func TestAFollowUpsTurnWorksForItsCarrierWhateverItsWordsSay(t *testing.T) {
 	}
 }
 
-// NOBODY IS A FOLLOW-UP'S CARRIER ALONE: on a colleague's ask, its answer, a
+// NOBODY IS A FOLLOW-UP'S CARRIER ALONE: on a colleague's call into a meet, a
 // pickup or an agent's write, the nobody kind is a stranger's, and only a
 // follow-up's fire reads it as the seat's own work. Mutation: honour it in
 // builtin.WorkingForCeiling, or pass a follow-up's on as it is, and a case
@@ -132,10 +132,10 @@ func TestOnlyAFollowUpsFireReadsNobodyAsTheSeatsOwnWork(t *testing.T) {
 		ev   *events.Event
 		want authz.CeilingKind
 	}{
-		"a colleague's ask": {events.New(types.A2ARequest{WorkingFor: nobody}, tc), authz.CeilingStranger},
-		"an answer":         {events.New(types.A2AMessage{WorkingFor: nobody}, tc), authz.CeilingStranger},
-		"a pickup":          {events.New(types.WorkPickup{WorkingFor: nobody}, tc), authz.CeilingStranger},
-		"an agent's write":  {events.New(types.ExternalNotification{Writer: writer}, tc), authz.CeilingStranger},
+		"a colleague's call": {events.New(types.MeetStart{Message: types.MeetMessage{WorkingFor: nobody}}, tc),
+			authz.CeilingStranger},
+		"a pickup":         {events.New(types.WorkPickup{WorkingFor: nobody}, tc), authz.CeilingStranger},
+		"an agent's write": {events.New(types.ExternalNotification{Writer: writer}, tc), authz.CeilingStranger},
 		"a follow-up's fire": {events.New(types.TaskAssigned{FollowUp: &types.FollowUpFire{ID: uuid.NewString(),
 			Seat: "swe", Task: "Read the alerts.", WorkingFor: nobody}}, tc), authz.CeilingNone},
 	} {

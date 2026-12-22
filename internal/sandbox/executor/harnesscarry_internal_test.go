@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"maps"
 	"os"
@@ -33,9 +34,12 @@ func memoryBox(t *testing.T) (*Runner, sandbox.Sandbox, string) {
 	return NewClaudeCode(), box, PathsFor(box).claudeMemoryDir()
 }
 
+// cm is where a stored set keeps Claude Code's auto memory.
+const cm = claudeAutoMemoryStored + "/"
+
 // noSetup is the setup listing of a box whose setup left nothing: known,
 // and empty.
-var noSetup = setupState{Files: map[string]setupFile{}}
+var noSetup = memoryCleared{setupState: setupState{Files: map[string]setupFile{}}}
 
 // put writes content at rel under dir on the host, as a harness or a config
 // in the box would.
@@ -85,14 +89,15 @@ func TestTheSeatsMemoryIsRestoredAndATakeHandsBackWhatTheRunChanged(t *testing.T
 	put(t, dir, "left-by-an-earlier-job.md", "stale")
 	index := "# Memory\n- [Build](build.md) — how to build\n"
 	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
-		{Path: claudeMemoryIndex, Content: index},
-		{Path: "build.md", Content: "make build\n"},
-		{Path: "gone.md", Content: "to be deleted\n"},
+		{Path: cm + claudeMemoryIndex, Content: index},
+		{Path: cm + "build.md", Content: "make build\n"},
+		{Path: cm + "gone.md", Content: "to be deleted\n"},
 	}}
-	if _, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
+	cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, "")
+	if err != nil {
 		t.Fatalf("clearMemory: %v", err)
 	}
-	digest, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, noSetup)
+	digest, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, cleared)
 	if err != nil || digest == "" {
 		t.Fatalf("restoreMemory = %q, %v", digest, err)
 	}
@@ -126,7 +131,7 @@ func TestTheSeatsMemoryIsRestoredAndATakeHandsBackWhatTheRunChanged(t *testing.T
 		t.Fatalf("TakeMemory: %v", err)
 	}
 	changes := changesByPath(take)
-	build, ok := changes["build.md"]
+	build, ok := changes[cm+"build.md"]
 	switch {
 	case !ok || build.Captured == nil:
 		t.Fatalf("the run's edit of build.md came back as %+v", build)
@@ -137,20 +142,20 @@ func TestTheSeatsMemoryIsRestoredAndATakeHandsBackWhatTheRunChanged(t *testing.T
 	case build.Digest != executorkeep.FileDigest(*build.Captured):
 		t.Errorf("build.md names digest %s of content it does not carry", build.Digest)
 	}
-	if d, ok := changes["deploy.md"]; !ok || d.Base != nil || d.Captured == nil {
+	if d, ok := changes[cm+"deploy.md"]; !ok || d.Base != nil || d.Captured == nil {
 		t.Errorf("the new deploy.md came back as %+v, want its content and no base", d)
 	}
-	if g, ok := changes["gone.md"]; !ok || !g.Removed() || g.Base == nil {
+	if g, ok := changes[cm+"gone.md"]; !ok || !g.Removed() || g.Base == nil {
 		t.Errorf("the deleted gone.md came back as %+v, want a removal against its base", g)
 	}
-	if _, ok := changes[claudeMemoryIndex]; ok {
+	if _, ok := changes[cm+claudeMemoryIndex]; ok {
 		t.Errorf("the untouched index came back as a change")
 	}
 	left := leftByPath(take)
-	if left["huge.md"] != executorkeep.LeftTooLarge || left["link.md"] != executorkeep.LeftBadPath {
+	if left[cm+"huge.md"] != executorkeep.LeftTooLarge || left[cm+"link.md"] != executorkeep.LeftBadPath {
 		t.Errorf("the take left out %v, want huge.md too large and link.md unread", left)
 	}
-	if _, ok := changes["link.md"]; ok {
+	if _, ok := changes[cm+"link.md"]; ok {
 		t.Error("the take followed a link out of the scope")
 	}
 }
@@ -169,14 +174,15 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 	ctx := t.Context()
 	paths := PathsFor(box)
 	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
-		{Path: "delivered.md", Content: "the seat's copy\n"},
-		{Path: "own.md", Content: "the seat's own\n"},
+		{Path: cm + "delivered.md", Content: "the seat's copy\n"},
+		{Path: cm + "own.md", Content: "the seat's own\n"},
 	}}
-	if _, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
+	cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, "")
+	if err != nil {
 		t.Fatal(err)
 	}
 	put(t, dir, "delivered.md", "the launch's copy\n")
-	if _, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, noSetup); err != nil {
+	if _, err = r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, cleared); err != nil {
 		t.Fatal(err)
 	}
 	if raw, _ := os.ReadFile(filepath.Join(dir, "delivered.md")); string(raw) != "the launch's copy\n" {
@@ -190,17 +196,17 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, taken := changesByPath(take)["delivered.md"]; taken {
+	if _, taken := changesByPath(take)[cm+"delivered.md"]; taken {
 		t.Error("the take handed back a delivered file as the seat's memory")
 	}
-	if why := leftByPath(take)["delivered.md"]; why != executorkeep.LeftDelivered {
+	if why := leftByPath(take)[cm+"delivered.md"]; why != executorkeep.LeftDelivered {
 		t.Errorf("the changed delivered file is left out as %q, want %q", why, executorkeep.LeftDelivered)
 	}
 
 	// NO MEMORY CARRIED: the scope stays as it is and nothing is recorded.
 	r2, box2, dir2 := memoryBox(t)
 	put(t, dir2, "kept.md", "the box's own\n")
-	if _, err = r2.clearMemory(ctx, box2, PathsFor(box2), sandbox.RunRequest{}); err != nil {
+	if _, err = r2.clearMemory(ctx, box2, PathsFor(box2), sandbox.RunRequest{}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if digest, err := r2.restoreMemory(ctx, box2, PathsFor(box2), sandbox.RunRequest{Memory: nil}, noSetup); err != nil || digest != "" {
@@ -225,10 +231,11 @@ func TestARunsOwnWebToolMarksItsTake(t *testing.T) {
 	ctx := t.Context()
 	paths := PathsFor(box)
 	mem := &sandbox.HarnessMemory{}
-	if _, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
+	cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, noSetup); err != nil {
+	if _, err = r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, cleared); err != nil {
 		t.Fatal(err)
 	}
 	if err := box.WriteFile(ctx, paths.Stream(), []byte(`{"type":"assistant","message":{"content":[]}}`+"\n")); err != nil {
@@ -267,10 +274,11 @@ func TestAnotherNodesTakeSeesTheWebTheRunSaw(t *testing.T) {
 	paths := PathsFor(box)
 	launcher := NewClaudeCode()
 	mem := &sandbox.HarnessMemory{}
-	if _, err := launcher.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
+	cleared, err := launcher.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	launch, err := launcher.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, noSetup)
+	launch, err := launcher.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, cleared)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +357,7 @@ func TestACarriedSkillsScriptStillRunsAfterASeatMove(t *testing.T) {
 				t.Helper()
 				_, box, _ := memoryBox(t)
 				req := sandbox.RunRequest{Memory: mem, MemorySetup: sandbox.MemorySetup{Made: true}}
-				setup, err := r.clearMemory(t.Context(), box, PathsFor(box), req)
+				setup, err := r.clearMemory(t.Context(), box, PathsFor(box), req, "")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -445,5 +453,371 @@ func TestEveryListingReaderReadsAnExecutableFileAsAFile(t *testing.T) {
 	}
 	if _, err := nextListingRecord(r); !errors.Is(err, errListingCut) {
 		t.Errorf("a record of no known kind read with %v, want the listing cut there", err)
+	}
+}
+
+// lockedDir is dir under home holding a file, its modes taken away until the
+// test ends: a directory the box cannot enter.
+func lockedDir(t *testing.T, home, dir string) {
+	t.Helper()
+	put(t, home, dir+"/f.md", "kept\n")
+	p := filepath.Join(home, dir)
+	if err := os.Chmod(p, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(p, 0o700) })
+}
+
+// THE CLEAR REMOVES EVERY PATH IT CAN, then exits 1 where one stayed: a path
+// the box may not remove (in a directory it may not write, outside the work
+// directory) keeps none listed after it, and a caller that reads the exit
+// learns of it; the artefacts' clear does not, and Start learns at its write,
+// which names the path. Below the work directory it opens what a run locked
+// above a path, never through a link, and never by a `..` out of it.
+//
+// Mutations, each red: exit at the first path that stays; open nothing above
+// a path; open through a link; walk a path naming `..`.
+func TestTheClearRemovesEveryPathItCan(t *testing.T) {
+	t.Parallel()
+	_, box, _ := memoryBox(t)
+	dir := t.TempDir()
+	within := filepath.Join(dir, "work")
+	put(t, dir, "held/stuck", "a\n")
+	put(t, dir, "gone", "b\n")
+	put(t, within, "a/b/nested", "c\n")
+	put(t, dir, "elsewhere/linked", "d\n")
+	put(t, dir, "escaped/out", "e\n")
+	if err := os.Symlink(filepath.Join(dir, "elsewhere"), filepath.Join(within, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{filepath.Join(dir, "held"), filepath.Join(dir, "elsewhere"), filepath.Join(within, "a", "b"),
+		filepath.Join(within, "a"), within, filepath.Join(dir, "escaped")} {
+		if err := os.Chmod(d, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(d, 0o700) })
+	}
+	stuck, gone := filepath.Join(dir, "held", "stuck"), filepath.Join(dir, "gone")
+	nested, linked := filepath.Join(within, "a", "b", "nested"), filepath.Join(within, "link", "linked")
+	escaped := within + "/../escaped/out" // joined by hand: filepath.Join would clean the `..` away
+	res, err := box.Exec(t.Context(), clearLaunchFiles(within, stuck, gone, nested, linked, escaped), sandbox.ExecOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ExitCode != 1 {
+		t.Errorf("the clear of a path that stayed exited %d, want 1", res.ExitCode)
+	}
+	for _, p := range []string{gone, nested} {
+		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the clear kept %s, listed after one that stayed or below a locked directory: %v", p, err)
+		}
+	}
+	for _, p := range []string{stuck, filepath.Join(dir, "elsewhere", "linked"), filepath.Join(dir, "escaped", "out")} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("the clear removed %s, from a directory it may not write, through a link or a `..`: %v", p, err)
+		}
+	}
+	for _, d := range []string{"elsewhere", "escaped"} {
+		if fi, err := os.Stat(filepath.Join(dir, d)); err != nil || fi.Mode().Perm() != 0o500 {
+			t.Errorf("the clear changed %s, which a link or a `..` reached: %v, %v", d, fi, err)
+		}
+	}
+}
+
+// A RUN CANNOT BREAK A LAUNCH OR A KEEP BY WHAT IT LEAVES WHERE ONE STAGES
+// ITS FILES: a directory, with one inside it the box cannot enter, at Grok
+// Build's standing instructions, Antigravity's staged run directory or a kept
+// box's session digests is cleared ([clearLaunchFiles]), and the launch or
+// keep goes on.
+//
+// Mutation: remove any of them plainly.
+func TestARunCannotBreakALaunchByWhatItLeavesWhereItsHarnessIsStaged(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		at func(Paths) string
+		do func(context.Context, sandbox.Sandbox, Paths) error
+	}{
+		"grok's standing instructions": {Paths.GrokRules, func(ctx context.Context, box sandbox.Sandbox, p Paths) error {
+			return writeGrokRules(ctx, box, p.WorkDir(), p.GrokRules(), "rule")
+		}},
+		"antigravity's staged run": {Paths.AgyStage, func(ctx context.Context, box sandbox.Sandbox, p Paths) error {
+			_, err := AntigravityCLI{}.agyStage(ctx, box, sandbox.RunRequest{Brief: "x", Model: "m"}, nil,
+				sandbox.SteerWiring{}, p.AgyStage(), "n", p)
+			return err
+		}},
+		"a kept box's session digests": {Paths.SessionDigests, func(ctx context.Context, box sandbox.Sandbox, _ Paths) error {
+			return NewClaudeCode().ForgetSessions(ctx, box)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, box, _ := memoryBox(t)
+			p := PathsFor(box)
+			inner := filepath.Join(c.at(p), "inner")
+			put(t, inner, "deep", "x\n")
+			if err := os.Chmod(inner, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(inner, 0o700) })
+			if err := c.do(t.Context(), box, p); err != nil {
+				t.Fatalf("what a run left at %s broke it: %v", c.at(p), err)
+			}
+			if _, err := os.Lstat(inner); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the run's directory at %s stands: %v", inner, err)
+			}
+		})
+	}
+}
+
+// A RUN CANNOT BREAK A TAKE OR A LAUNCH BY WHAT IT LEAVES IN THE BOX: a
+// directory, with one inside it the box cannot enter, where the engine keeps
+// its record, stages a read or leaves an artefact is removed before the next
+// write, as is one in a work directory the run locked; a file the box cannot
+// read is read as none, the stream as showing web use, which it may have
+// hidden. The take, a kept box's revert, the artefacts' clear, the next launch
+// and its take go on. Hermes stages the owners' read and keeps a setup.
+//
+// Mutations, each red: remove them plainly, or with no parent opened; fail on
+// a record that will not read; write each staged read without removing what
+// stands there; clear the artefacts plainly; read an unreadable stream or
+// owner's file.
+func TestARunCannotBreakATakeOrALaunchByWhatItLeavesInTheWorkDirectory(t *testing.T) {
+	t.Parallel()
+	manifest := func(p Paths) string { return p.HermesHome() + "/" + hermesSkillsDir + "/.bundled_manifest" }
+	const dir, unreadable, locked = "dir", "unreadable", "locked"
+	for _, c := range []struct {
+		name   string
+		hermes bool
+		at     func(p Paths) string
+		left   string
+	}{
+		{"the record", false, Paths.memoryLaunchRecord, dir},
+		{"the listing", false, Paths.memoryListing, dir},
+		{"the owners' read", true, Paths.memoryOwnerRead, dir},
+		{"the setup's read", true, Paths.memorySetupRead, dir},
+		{"the announcement", false, Paths.memoryAnnounced, dir},
+		{"an artefact", false, Paths.Brief, dir},
+		{"an unreadable stream", false, Paths.Stream, unreadable},
+		{"an unreadable manifest", true, manifest, unreadable},
+		{"a locked work directory", false, Paths.WorkDir, locked},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r, box, dir := memoryBox(t)
+			stored, made := cm+"a.md", sandbox.MemorySetup{}
+			if c.hermes {
+				var home string
+				r, box, home = hermesMemoryBox(t)
+				dir, stored, made = filepath.Join(home, "memories"), "memories/a.md", sandbox.MemorySetup{Made: true}
+				put(t, home, "skills/from-setup/SKILL.md", hermesSkill("from-setup"))
+			}
+			ctx, paths := t.Context(), PathsFor(box)
+			mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{{Path: stored, Content: "a\n"}}}
+			first := launchMemory(t, r, box, mem, made)
+			at := c.at(paths)
+			switch c.left {
+			case locked:
+				if err := os.Chmod(at, 0o500); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(at, 0o700) })
+			case unreadable:
+				if err := os.RemoveAll(at); err != nil {
+					t.Fatal(err)
+				}
+				put(t, filepath.Dir(at), filepath.Base(at), "unread\n")
+				if err := os.Chmod(at, 0); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(at, 0o600) })
+			default:
+				if err := os.RemoveAll(at); err != nil {
+					t.Fatal(err)
+				}
+				rel, err := filepath.Rel(paths.Home, at)
+				if err != nil {
+					t.Fatal(err)
+				}
+				lockedDir(t, paths.Home, rel+"/locked")
+			}
+			take, err := r.TakeMemory(ctx, box, nil)
+			switch {
+			case err != nil:
+				t.Errorf("the take failed: %v", err)
+			case c.left == unreadable && !c.hermes && !take.Web:
+				t.Errorf("a stream that will not read shows no web use")
+			}
+			next := sandbox.MemorySetup{}
+			if c.hermes {
+				if _, err := r.RevertSetup(ctx, box, first); err != nil {
+					t.Errorf("the kept box's revert failed: %v", err)
+				}
+				next = sandbox.MemorySetup{From: first}
+			}
+			if _, err := r.ClearArtifacts(ctx, box); err != nil {
+				t.Errorf("the artefacts' clear failed: %v", err)
+			}
+			if err := box.WriteFile(ctx, paths.Brief(), []byte("brief\n")); err != nil {
+				t.Errorf("Start could not write its brief after the clear: %v", err)
+			}
+			launchMemory(t, r, box, mem, next)
+			if readBoxFile(dir, "a.md") != "a\n" {
+				t.Errorf("the launch did not restore the seat's memory")
+			}
+			if _, err := r.TakeMemory(ctx, box, nil); err != nil {
+				t.Errorf("the take after the launch failed: %v", err)
+			}
+		})
+	}
+}
+
+// A SCOPE THE TAKE CANNOT LIST WHOLE IS UNLISTED, NEVER THE TAKE'S FAILURE: a
+// run that left a directory it cannot enter in one scope has that scope named
+// [executorkeep.LeftUnlisted] and the others taken as ever.
+//
+// Mutation, red: fail the listing on find's failure.
+func TestAScopeTheTakeCannotListIsUnlisted(t *testing.T) {
+	t.Parallel()
+	r, box, dir := memoryBox(t)
+	paths := PathsFor(box)
+	launchClaudeMemory(t, r, box, &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+		{Path: cm + "a.md", Content: "a\n"},
+		{Path: claudeUserAgentStored + "/r/MEMORY.md", Content: "r\n"},
+	}})
+	rel, err := filepath.Rel(paths.Home, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockedDir(t, paths.Home, rel+"/locked")
+	put(t, paths.Home, ".claude/agent-memory/r/MEMORY.md", "r, changed\n")
+	take, err := r.TakeMemory(t.Context(), box, nil)
+	if err != nil {
+		t.Fatalf("the take failed: %v", err)
+	}
+	var taken []string
+	for _, ch := range take.Changes {
+		taken = append(taken, ch.Path)
+	}
+	switch {
+	case leftByPath(take)[claudeAutoMemoryStored] != executorkeep.LeftUnlisted:
+		t.Errorf("the scope is named %v, want %q", take.LeftOut, executorkeep.LeftUnlisted)
+	case !slices.Contains(taken, claudeUserAgentStored+"/r/MEMORY.md"):
+		t.Errorf("the other scope was not taken: %v", taken)
+	}
+}
+
+// A FILE SCOPE IS ONE FILE AT EVERY SITE, never a directory ([memoryScope.File]):
+// a listing reads its path alone, never a sibling, and reads a directory or a
+// link there as no file, never walking or following it; a clear removes a
+// link there and leaves its target, and leaves a directory standing whole, the
+// scope then neither restored nor taken; a restore writes the file in place of
+// a link the clear removed; a take names a link the run left there, never
+// reading its target or taking the file as removed.
+//
+// Mutations, each red: list a file scope as a directory; clear it with
+// `rm -rf`; mkdir its path at the restore; let it hold the paths under it.
+func TestAFileScopeIsOneFileAtEverySite(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	// THE LISTING: the file read, its sibling not; a directory or a link unread.
+	_, box, _ := memoryBox(t)
+	paths := PathsFor(box)
+	row := memoryStore{State: memoryOn, Root: func(p Paths) string { return p.Home },
+		Scopes: []memoryScope{{Dir: "state/meta.json", Kind: executorkeep.FileMemory, File: true},
+			{Dir: "state/dir.json", Kind: executorkeep.FileMemory, File: true},
+			{Dir: "state/link.json", Kind: executorkeep.FileMemory, File: true}}}
+	put(t, paths.Home, "state/meta.json", "{}\n")
+	put(t, paths.Home, "state/meta.json.lock", "SIBLING\n")
+	put(t, paths.Home, "state/dir.json/inner", "INSIDE-A-DIRECTORY\n")
+	put(t, paths.Home, "outside.json", "THE-LINKS-TARGET\n")
+	if err := os.Symlink(filepath.Join(paths.Home, "outside.json"), filepath.Join(paths.Home, "state/link.json")); err != nil {
+		t.Fatal(err)
+	}
+	read, err := listMemory(ctx, box, paths, row, nil, nil)
+	if err != nil || len(read.unlisted) != 0 {
+		t.Fatalf("listMemory: %v, unlisted %v", err, read.unlisted)
+	}
+	if len(read.files) != 1 || read.files["state/meta.json"] != "{}\n" {
+		t.Errorf("the listing read %v, want the file scope's one file", keysOf(read.files))
+	}
+	if !slices.Contains(read.unread, "state/dir.json") || !slices.Contains(read.unread, "state/link.json") {
+		t.Errorf("the listing left unread %v, want the directory and the link at their scopes' paths", read.unread)
+	}
+	listing, err := os.ReadFile(paths.memoryListing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"SIBLING", "INSIDE-A-DIRECTORY", "THE-LINKS-TARGET"} {
+		if strings.Contains(string(listing), s) {
+			t.Errorf("the listing read %s: a file scope is its one path, never walked or followed", s)
+		}
+	}
+	if sc, in := row.scopeOf(paths, "state/dir.json/inner"); in {
+		t.Errorf("a path under a file scope lies in scope %q: a file scope holds its one path", sc.Dir)
+	}
+
+	// THE CLEAR, THE RESTORE AND THE TAKE, on Qwen Code's user-memory-meta.json.
+	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{{Path: qwenUserMeta, Content: `{"seat":1}`}}}
+	req := sandbox.RunRequest{Memory: mem}
+	r := NewQwenCode()
+	_, dirBox, _ := memoryBox(t)
+	dirPaths := PathsFor(dirBox)
+	put(t, dirPaths.Home, qwenUserMeta+"/kept", "A-RUNS-DIRECTORY\n")
+	setup, err := r.clearMemory(ctx, dirBox, dirPaths, req, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.restoreMemory(ctx, dirBox, dirPaths, req, setup); err != nil {
+		t.Fatalf("restoreMemory over a directory at a file scope: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dirPaths.Home, qwenUserMeta, "kept")); err != nil ||
+		string(got) != "A-RUNS-DIRECTORY\n" {
+		t.Errorf("the directory at the file scope's path holds %q (%v): the clear emptied it", got, err)
+	}
+	take, err := r.TakeMemory(ctx, dirBox, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if why := leftByPath(take)[qwenUserMeta]; why != executorkeep.LeftPlaceUnusable || len(take.Changes) != 0 {
+		t.Errorf("a take after a directory stood at the file scope names it %q and changes %v, want %q and none",
+			why, keysOf(changesByPath(take)), executorkeep.LeftPlaceUnusable)
+	}
+
+	_, linkBox, _ := memoryBox(t)
+	linkPaths := PathsFor(linkBox)
+	target := filepath.Join(linkPaths.Home, "target.json")
+	put(t, linkPaths.Home, "target.json", "THE-TARGET\n")
+	at := filepath.Join(linkPaths.Home, qwenUserMeta)
+	if err = os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(target, at); err != nil {
+		t.Fatal(err)
+	}
+	if setup, err = r.clearMemory(ctx, linkBox, linkPaths, req, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.restoreMemory(ctx, linkBox, linkPaths, req, setup); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(at); err != nil || !fi.Mode().IsRegular() {
+		t.Errorf("the file scope's path after the restore is %v (%v), want the seat's regular file", fi, err)
+	}
+	if got, _ := os.ReadFile(target); string(got) != "THE-TARGET\n" {
+		t.Errorf("the link's target reads %q: the clear or the restore went through the link", got)
+	}
+	if err = os.Remove(at); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(target, at); err != nil {
+		t.Fatal(err)
+	}
+	if take, err = r.TakeMemory(ctx, linkBox, nil); err != nil {
+		t.Fatal(err)
+	}
+	if why := leftByPath(take)[qwenUserMeta]; why != executorkeep.LeftBadPath || len(take.Changes) != 0 {
+		t.Errorf("a take of a link the run left at the file scope names it %q and changes %v, want %q and none",
+			why, keysOf(changesByPath(take)), executorkeep.LeftBadPath)
 	}
 }

@@ -11,7 +11,7 @@ import (
 )
 
 // CopilotSteerInstruction is the standing instruction about notes a Copilot run
-// is given; where a note lands is copilot_steer.js's, measured on 1.0.114.
+// is given; where a note lands is copilot_steer.js's, measured on 1.0.129.
 const CopilotSteerInstruction = steerInstructionHead +
 	"Copilot adds it to the conversation as a message from the user: after the " +
 	"result of the tool that was running when it came, or, when it came as you " +
@@ -159,7 +159,7 @@ func (Copilot) inboxID(launch, noteID string) string {
 // copilotPollCeiling is the most UTF-16 units one note the extension sends may
 // carry: 4,505, the engine's item bound (internal/engine's maxLateItemUnits)
 // the note contract holds every poll runner to. Copilot carries far more whole
-// (measured on 1.0.114: notes of 4,505, 9,000, 20,000 and 100,000 units, two-unit
+// (measured on 1.0.129: notes of 4,505, 9,000, 20,000 and 100,000 units, two-unit
 // characters among them, each reached the model's next request as one message
 // identical to the one sent), so the shared bound holds and is the ceiling.
 const copilotPollCeiling = 4505

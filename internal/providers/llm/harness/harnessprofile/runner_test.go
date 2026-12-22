@@ -29,21 +29,19 @@ func TestAnOverrideCannotSetTheExecutorBlock(t *testing.T) {
 	}
 }
 
-// AN EXECUTOR BLOCK SAYS IT IS A RUNNER, HOW A CONTINUED SESSION OF IT IS
-// JUDGED AND WHICH RELEASES IT DRIVES (one floor or one series, never both),
-// and the blocks are read in the table's order, whatever its names sort to.
-// Every other fact of a block is optional: a runner whose harness refuses no
-// root flag and roots no temporary directory of its own says nothing more. The first request is never left to a default: the relaunch and
-// the issue report both read it, and neither has one to fall back on.
+// AN EXECUTOR BLOCK SAYS IT IS A RUNNER AND WHICH RELEASES IT DRIVES (one floor
+// or one series, never both), and the blocks are read in the table's order,
+// whatever its names sort to. Every other fact of a block is optional: a runner
+// whose harness refuses no root flag and roots no temporary directory of its
+// own says nothing more.
 //
 // Mutation: read the blocks in sorted order, take a block with runner unset,
-// first_request unset, neither or both of floor and series, or either not a
-// release, or refuse one saying nothing but those, and a case goes red.
+// neither or both of floor and series, or either not a release, or refuse one
+// saying nothing but those, and a case goes red.
 func TestAnExecutorBlockSaysItIsARunner(t *testing.T) {
 	t.Parallel()
-	got, err := decodeExecutors([]byte("zed:\n  executor: {runner: true, first_request: box, floor: 1.0.0}\n" +
-		"plain:\n  binary: p\nalpha:\n  executor: {runner: true, first_request: window, series: \"3.1\", " +
-		"temp_env: A_TMP}\n"))
+	got, err := decodeExecutors([]byte("zed:\n  executor: {runner: true, floor: 1.0.0}\n" +
+		"plain:\n  binary: p\nalpha:\n  executor: {runner: true, series: \"3.1\", temp_env: A_TMP}\n"))
 	if err != nil {
 		t.Fatalf("a table of two runners: %v", err)
 	}
@@ -51,35 +49,28 @@ func TestAnExecutorBlockSaysItIsARunner(t *testing.T) {
 	for _, e := range got {
 		names = append(names, e.name)
 	}
-	if !slices.Equal(names, []string{"zed", "alpha"}) || got[1].block.TempEnv != "A_TMP" ||
-		got[0].block.FirstRequest != FirstRequestBox || got[1].block.FirstRequest != FirstRequestWindow {
-		t.Errorf("the runners read as %+v, want zed then alpha, each first request and alpha's temp variable kept", got)
+	if !slices.Equal(names, []string{"zed", "alpha"}) || got[1].block.TempEnv != "A_TMP" {
+		t.Errorf("the runners read as %+v, want zed then alpha, alpha's temp variable kept", got)
 	}
 	if got[0].block.Floor != "1.0.0" || got[1].block.Series != "3.1" {
 		t.Errorf("zed's floor reads %q and alpha's series %q, want 1.0.0 and 3.1", got[0].block.Floor,
 			got[1].block.Series)
 	}
 	for why, block := range map[string]string{
-		"runner unset":             "{first_request: box, floor: 1.0.0}",
-		"first_request unset":      "{runner: true, floor: 1.0.0}",
-		"neither floor nor series": "{runner: true, first_request: box}",
-		"both floor and series":    "{runner: true, first_request: box, floor: 1.0.0, series: \"1.0\"}",
-		"a floor of two parts":     "{runner: true, first_request: box, floor: \"1.0\"}",
-		"a pre-release floor":      "{runner: true, first_request: box, floor: 1.0.0-rc.1}",
-		"a series of three parts":  "{runner: true, first_request: box, series: 1.0.0}",
+		"runner unset":             "{floor: 1.0.0}",
+		"neither floor nor series": "{runner: true}",
+		"both floor and series":    "{runner: true, floor: 1.0.0, series: \"1.0\"}",
+		"a floor of two parts":     "{runner: true, floor: \"1.0\"}",
+		"a pre-release floor":      "{runner: true, floor: 1.0.0-rc.1}",
+		"a series of three parts":  "{runner: true, series: 1.0.0}",
 	} {
 		if _, err := decodeExecutors([]byte("x:\n  executor: " + block + "\n")); err == nil {
 			t.Errorf("a block with %s was taken", why)
 		}
 	}
-	if got, err := decodeExecutors([]byte("x:\n  executor: {runner: true, first_request: box, floor: 1.0.0}\n")); err != nil ||
-		len(got) != 1 || !reflect.DeepEqual(got[0].block, Executor{Runner: true, FirstRequest: FirstRequestBox, Floor: "1.0.0"}) {
+	if got, err := decodeExecutors([]byte("x:\n  executor: {runner: true, floor: 1.0.0}\n")); err != nil ||
+		len(got) != 1 || !reflect.DeepEqual(got[0].block, Executor{Runner: true, Floor: "1.0.0"}) {
 		t.Errorf("a runner saying nothing more reads as %+v, %v; want it, with every other fact unset", got, err)
-	}
-	for _, name := range ExecutorRunners() {
-		if block, _ := ExecutorOf(name); !slices.Contains(StatedFirstRequests(), block.FirstRequest) {
-			t.Errorf("the built-in runner %s states its first request as %q", name, block.FirstRequest)
-		}
 	}
 	for _, name := range []string{"claude-code", "codex", "opencode"} {
 		if runners := ExecutorRunners(); !slices.Contains(runners, name) {
@@ -128,11 +119,9 @@ func TestAnExecutorBlocksFaultNamesItsProfileAndField(t *testing.T) {
 		"{runner: 3}":                   `profile "x": executor.runner: yaml: unmarshal errors`,
 		"{runner: true, temp_env: [a]}": `profile "x": executor.temp_env: yaml: unmarshal errors`,
 		"{runner: true, template: t}": `profile "x": executor.template: is no field of the block: use ` +
-			`"first_request", "floor", "probe_args", "refuses_root", "runner", "series" or "temp_env"`,
-		"{runner: true}": `profile "x": executor.first_request: must be "window" or "box": how a relaunch ` +
-			`judges a continued session's first request on the harness`,
-		"{runner: true, first_request: acme}": `profile "x": executor.first_request: must be "window" or "box"`,
-		"true":                                `profile "x": executor: is not a mapping of the block's fields`,
+			`"floor", "probe_args", "refuses_root", "runner", "series" or "temp_env"`,
+		"{runner: true}": `profile "x": executor.floor: state it or executor.series, one of the two`,
+		"true":           `profile "x": executor: is not a mapping of the block's fields`,
 	} {
 		raw := []byte("x:\n  binary: x\n  executor: " + block + "\n")
 		if _, err := decodeExecutors(raw); err == nil || !strings.HasPrefix(err.Error(), want) {
@@ -201,7 +190,7 @@ func TestAReleaseIsABareMajorMinorPatch(t *testing.T) {
 	t.Parallel()
 	for printed, want := range map[string]string{
 		"codex-cli 0.171.0": "0.171.0", "2.1.310 (Claude Code)": "2.1.310", "opencode v2.3.2": "2.3.2",
-		"GitHub Copilot CLI 1.0.114.": "1.0.114", "Muse Code 1.4.25 (1.4.25-R9361.1)": "1.4.25",
+		"GitHub Copilot CLI 1.0.129.": "1.0.129", "Muse Code 1.4.25 (1.4.25-R9361.1)": "1.4.25",
 		"0.172.0-rc": "", "0.172.0+b": "", "1.2.x": "", "codex-cli 0.172.0-rc": "", "1.4.25.1": "",
 		"0.171.0..": "", "1.2": "", "codex-cli dev": "", "": "",
 	} {

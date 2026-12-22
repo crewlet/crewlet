@@ -13,12 +13,12 @@ import (
 // message rather than a new task.
 func TestAClaudeRunContinuesTheSessionItIsGiven(t *testing.T) {
 	t.Parallel()
-	cmd := scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "approved", Resume: "4f1c-session"},
-		executor.Paths{}, ""))
+	cmd := scriptFor(claude(), sandbox.RunRequest{Brief: "approved", Resume: "4f1c-session"},
+		executor.Paths{}, "")
 	if !strings.Contains(cmd, "--resume '4f1c-session'") {
 		t.Fatalf("the session to continue was not passed:\n%s", cmd)
 	}
-	if fresh := commandOf(claude(), sandbox.RunRequest{Brief: "x"}, executor.Paths{}, ""); strings.Contains(fresh, "--resume") {
+	if fresh := scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, executor.Paths{}, ""); strings.Contains(fresh, "--resume") {
 		t.Fatalf("a fresh run asked to continue a session:\n%s", fresh)
 	}
 }
@@ -29,7 +29,7 @@ func TestAClaudeRunContinuesTheSessionItIsGiven(t *testing.T) {
 func TestAnOpenCodeRunContinuesTheSessionItIsGiven(t *testing.T) {
 	t.Parallel()
 	const session = "0123456789abcdef0123456789abcdef"
-	cmd := commandOf(opencode(), sandbox.RunRequest{Brief: "approved", Resume: "ses_" + session},
+	cmd := scriptFor(opencode(), sandbox.RunRequest{Brief: "approved", Resume: "ses_" + session},
 		executor.Paths{}, "")
 	if !strings.Contains(cmd, session) {
 		t.Fatalf("the session to continue was not passed:\n%s", cmd)
@@ -86,7 +86,7 @@ func TestAnOpenCodeRunsStartNamesBothSessionsItsScriptMayStart(t *testing.T) {
 		t.Fatalf("the continuing run's start named %q and %q, want %s and a session of its own",
 			handle.SessionID, fresh, session)
 	}
-	if script := lastBackground(t, b); !strings.Contains(script, fresh) {
+	if script := harnessScriptOf(t, b); !strings.Contains(script, fresh) {
 		t.Fatalf("the run's script never starts %s, the session its start named for its fall back:\n%s",
 			fresh, script)
 	}

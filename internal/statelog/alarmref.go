@@ -5,30 +5,29 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// AlarmReference renders the alarm table as the published markdown page.
+// AlarmReference renders the part of docs/reference/alarms.md that changes when
+// an alarm does: the table, then which alarms are about a log, a model, an MCP
+// server or a node without `data`. The page commits the rest as prose around a
+// marker (internal/reference), so adding an alarm touches no file two changes
+// share; TestTheCommittedAlarmProseStatesTheConstants holds its cadences.
 //
-// GENERATED, and a test regenerates and diffs — the same idiom schema/ and
-// the metrics reference use, for the same reason: an alarm an operator meets
-// for the first time in a log line needs somewhere to look it up, and a page
-// maintained by hand is one that stops matching the table.
+// THE TABLE COMES FIRST, under the page's own "Every alarm" heading, which is
+// where the links into the page land.
 func AlarmReference() string {
 	var b strings.Builder
-	// THE CADENCES ARE THE CONSTANTS', spelled as an alarm's own sentence
-	// spells a duration: the page once stated the heartbeat as "ten
-	// seconds" in prose, which a retune of [PositionHeartbeat] would have
-	// left describing a loop that no longer ran at it — with the test that
-	// diffs the page against this function still green, because the page
-	// would be regenerated from the same stale words.
-	fmt.Fprintf(&b, alarmHeader,
-		spoken(AlarmInterval), spoken(TrimInterval), spoken(StallGrace), saidKinds(LocalKinds()),
-		spoken(AlarmInterval), spoken(RelapseWindow))
-	// HEADINGS, so a reader of this long page, and an editor that opens it
-	// part by part, can find a section without reading the whole table.
-	b.WriteString("\n## Alarms about a log, a model or a server\n")
+	b.WriteString("| Alarm | In plain words | What it means | What to do |\n")
+	b.WriteString("|---|---|---|---|\n")
+	for _, rule := range table {
+		// The DETAIL is per-reading and belongs in the log line; what the
+		// page carries is what does not change between firings: the
+		// owner's words, the condition and the remedy.
+		fmt.Fprintf(&b, "| `%s` | **%s.** %s | %s | %s |\n",
+			rule.kind, rule.title, rule.person, alarmMeaning[rule.kind], rule.remedy)
+	}
+	b.WriteString("\n### Alarms about a log, a model or a server\n")
 	if perLog := PerLogKinds(); len(perLog) > 0 {
 		fmt.Fprintf(&b, perLogNote, saidKinds(perLog))
 	}
@@ -40,16 +39,7 @@ func AlarmReference() string {
 		fmt.Fprintf(&b, perServerNote, saidKinds(perServer),
 			spoken(MCPOutageGrace), spoken(MCPWaitingGrace), spoken(MCPApprovalGrace))
 	}
-	b.WriteString("\n## Every alarm\n\n| Alarm | In plain words | What it means | What to do |\n")
-	b.WriteString("|---|---|---|---|\n")
-	for _, rule := range table {
-		// The DETAIL is per-reading and belongs in the log line; what the
-		// page carries is what does not change between firings: the
-		// owner's words, the condition and the remedy.
-		fmt.Fprintf(&b, "| `%s` | **%s.** %s | %s | %s |\n",
-			rule.kind, rule.title, rule.person, alarmMeaning[rule.kind], rule.remedy)
-	}
-	b.WriteString(alarmFooter)
+	fmt.Fprintf(&b, localNote, saidKinds(LocalKinds()))
 	return b.String()
 }
 
@@ -243,7 +233,7 @@ var alarmMeaning = map[Kind]string{
 		"part (`cut`, counted as a lower bound). " + types.SpendUnreadWords +
 		" It names how many of each kind and the newest one's seat, harness release and reason, and clears " +
 		spoken(SpendUnreadWindow) + " after the newest.",
-	KindReadingCountsOver: "The request counts of this node's capped runs, each kept while its run " +
+	KindReadingCountsOver: "The step or request counts of this node's capped runs, each kept while its run " +
 		"works, hold more than the budget the node sizes for its readings of its runs. It names " +
 		"how many, what they hold and the budget, and clears once they fit.",
 	KindClockSkew: "A clock stands further from the fleet's than the hour every rule " +
@@ -380,60 +370,6 @@ var alarmMeaning = map[Kind]string{
 		"the answer.",
 }
 
-const alarmHeader = `# Alarms
-
-Every condition the engine raises about itself, what it means, and what to do
-about it.
-
-## How an alarm reaches you
-
-An alarm reaches you four ways, and they are the same table evaluated once: a
-` + "`crewlet.alarm.active{kind}`" + ` gauge your collector scrapes, a named ` + "`WARN`" + `
-line when it starts and another when it clears, carrying how long it was up,
-a count on the node's health envelope (` + "`GET /health`" + ` and the
-dashboard's health push carry ` + "`alarms: {count, worst, worst_title}`" + `, where
-` + "`worst`" + ` is the alarm that has been firing longest and ` + "`worst_title`" + ` its
-title), and the node's row on the fleet view: each node's presence heartbeat
-carries every alarm firing on it with when it was raised, and ` + "`GET /fleet`" + `
-lists them per node (` + "`alarms`" + `, each with its ` + "`title`" + ` and ` + "`person`" + `), so
-one read covers every node. And it wakes the agents that may read the
-deployment's health: each time an alarm fires or clears on a node (a restart
-is neither: a node keeps the alarms it had up and says only what changed while
-it was down, and a model or MCP server alarm whose source a stopping or booting
-node has not read, such as the live tool listings, stands until it is read),
-every agent seat whose role carries ` + "`health_tools`" + ` is notified once and pointed at ` + "`" + toolname.FleetHealth + "`" + ` for
-what is firing now (see [Alarm wakes](../concepts/event-system.md#alarm-wakes)).
-Nothing has to be polled for any of them: every data node evaluates the whole
-table on its own position heartbeat, every %s, and again the moment
-the measurements it takes every %s (each log's daily intake, the vector
-coverage, the store's connection-pool waits) land, so an alarm whose
-threshold is %s is raised within a beat of passing it.
-
-A node without ` + "`data`" + ` (a satellite, or an operator's seat pod) runs no
-state log, so it evaluates the alarms it measures of itself alone, %s,
-on a loop of its own every %s, and they reach every surface above from that
-node. The data nodes judge every other alarm, and the model, MCP server and
-` + "`executor_resume_blocked`" + ` alarms for every node of the fleet.
-
-The log line is the one to read first. It carries the measurement that raised
-the alarm, in the units of the thing measured, and the remedy from the table
-below.
-
-Every alarm the API answers, and the administrators' notice it raises, also
-carries a ` + "`title`" + ` and a ` + "`person`" + ` sentence: what is wrong, what it
-affects and what to do, in words for a company owner rather than an operator,
-the same each time its kind fires. The dashboard shows those; ` + "`detail`" + ` and
-` + "`remedy`" + ` stay the operator's.
-
-## An alarm that comes back
-
-An alarm raised again within %s of clearing is a new ` + "`alarm_raised`" + ` line,
-carrying ` + "`first_raised`" + `, and a new wake, but the same run: the fleet view
-and the health count date it from that first raise, and so does the
-administrators' notice once it has stood that long, so a condition that keeps
-coming back reaches a person as one that never cleared.
-`
-
 // perLogNote says which alarms are evaluated once per log, rendered from the
 // table's own flag so the sentence cannot name a different set from the one
 // the report lists logs under and the tracker writes per-log lines for.
@@ -507,17 +443,13 @@ The MCP servers answer (` + "`GET /mcp-servers`" + `) carries each of them with 
 gesture that fixes it.
 `
 
-const alarmFooter = `
-An alarm that fires on a healthy node is a defect in this table, not a
-threshold for an operator to tune: each one fires at the number that already
-decides something: the grace that takes a copy out of service, the grace
-that stops a node serving a copy it cannot decode, the budget a caller was
-promised, the replay window a log's ceiling was sized to hold.
+// localNote says which alarms a node without `data` judges, from the table's own
+// rows.
+const localNote = `
+### Alarms a node without ` + "`data`" + ` judges
 
-A seat whose token window is spent is NOT an alarm, because nothing is wrong
-with the node: the ceiling is doing what it was set to do. Its mail is parked
-on its inbox until the window turns over or a revision raises the ceiling.
-The ` + "`seat_budget_parked`" + ` line names the window and when it resets, and
-the budgets surfaces show the refusing window. See the budget park in
-docs/concepts/agent-runtime.md.
+%s.
+
+The data nodes judge every other alarm, and the model, MCP server and
+` + "`executor_resume_blocked`" + ` alarms for every node of the fleet.
 `

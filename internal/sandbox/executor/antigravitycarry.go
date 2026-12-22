@@ -17,9 +17,10 @@ import (
 // `brain/<id>/.system_generated/logs/transcript.jsonl`, the conversation's
 // record, which a resume appends to where it finds it and starts afresh where
 // it does not (measured on 1.5.30), and which the engine reads
-// ([agyTranscriptMember]); then its plan files ([sessionPlans]). The store
-// passes the scrub at its own length ([rewriteStore]). A layout an older
-// reader cannot read is a new format.
+// ([agyTranscriptMember]); then `crewlet-roots/<id>`, the roots it was ever
+// given ([agyGiven]), where the box holds them; then its plan files
+// ([sessionPlans]). The scrub rebuilds the store ([storeAside]). A layout an
+// older reader cannot read is a new format.
 const agyArchiveFormat = 1
 
 // ArchiveFormat is the layout a run packs its conversation in ([carrier]).
@@ -81,19 +82,19 @@ const agyIDShape = `''|*[!0-9a-f-]*`
 // the box's copy is continued unless a carried archive holds what it does
 // not (a digest not in [Paths.SessionDigests]), restored once it holds the
 // store as a plain file and no link anywhere, its digest recorded; neither,
-// the run starts a conversation of its own and says why, on the brief and
-// the wiring a new session is handed. Continued after a person's reset, its
-// plan files go first ([planDrop]).
-func agySessionGate(session Session, paths Paths, rewired bool) string {
+// the run starts a conversation of its own ([agyFallBack]), as it does for a
+// root its start no longer adds ([agyGiven]). Continued after a person's
+// reset, its plan files go first ([planDrop]).
+func agySessionGate(session Session, paths Paths) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	q := shellword.Quote
 	if !session.Continues {
-		line(`s= k=no w=`)
+		line(`s= k=no w= ws= refused=`)
 		return b.String()
 	}
 	carried := q(paths.SessionCarried())
-	line(`s=%s k=yes w= h= d=`, q(session.ID))
+	line(`s=%s k=yes w= ws= refused= h= d=`, q(session.ID))
 	line(`case "$s" in %s) w='its id is no conversation id of Antigravity CLI';; esac`, agyIDShape)
 	line(`[ -n "$w" ] || { [ -s %[1]s ] && [ ! -L %[1]s ] && h=1; }`, agyConversation(paths))
 	line(`if [ -s %s ]; then d=$(cksum < %s 2> /dev/null) || d=; fi`, carried, carried)
@@ -115,11 +116,28 @@ func agySessionGate(session Session, paths Paths, rewired bool) string {
 	if session.DropsPlans {
 		line(`if [ -z "$w" ]; then %s; fi`, planDrop(AntigravityCLIName, paths))
 	}
+	return b.String()
+}
+
+// agyFallBack is the part of a run's script that starts a conversation of its
+// own where the one asked is not continued (w), saying why, its id kept as
+// ws: on the brief told under the verdict the script stamps, roots_withheld's
+// where it refused the conversation (refused, [agyGiven]) and
+// restore_failed's otherwise ([sandbox.RunRequest.RefusedBrief]), and the
+// wiring a new session is handed.
+func agyFallBack(session Session, paths Paths, rewired bool) string {
+	if !session.Continues {
+		return ""
+	}
+	var b strings.Builder
+	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	q := shellword.Quote
 	line(`if [ -n "$w" ]; then`)
 	line(`  printf '%%s%%s\n' %s "$w" >&2`, q("crewlet: this run was asked to continue the Antigravity CLI "+
 		"conversation "+session.ID+", and starts a new one instead: "))
-	line(`  s= k=no`)
-	line(`  [ ! -s %s ] || p=%s`, q(paths.AgyFreshBrief()), q(paths.AgyFreshBrief()))
+	line(`  ws=$s s= k=no`)
+	line(`  if [ -n "$refused" ] && [ -s %[1]s ]; then p=%[1]s; elif [ -s %[2]s ]; then p=%[2]s; fi`,
+		q(paths.AgyRefusedBrief()), q(paths.AgyFreshBrief()))
 	if rewired {
 		// THE NEW CONVERSATION WIRED TO ITS OWN TOKEN, or not started:
 		// [claudeSessionGate]'s reason.
@@ -131,12 +149,64 @@ func agySessionGate(session Session, paths Paths, rewired bool) string {
 	return b.String()
 }
 
+// agyGivenDir is [Paths.AgyGiven]'s name in agy's home, and so in an archive.
+const agyGivenDir = "crewlet-roots"
+
+// agyRestartRule is the rule a conversation the script started for a root its
+// start no longer adds is told why by ([agyArgs]): no handed rule, each
+// `<tag>-<n>.md`, nor the list of what did not load, takes its name.
+const agyRestartRule = "crewlet-conversation-restarted.md"
+
+// What a refused resume says ([agyGiven]): no record of its roots, or a root
+// its start does not add.
+const (
+	agyGivenUnrecorded = "no record says which repositories it was given as roots, and Antigravity CLI loads " +
+		"every repository a conversation was ever given on each resume"
+	agyGivenWithdrawn = "a repository it was given no longer loads its config at this start (its trust was " +
+		"withdrawn, or its checkout's config changed or left), and Antigravity CLI loads every repository a " +
+		"conversation was ever given on each resume"
+)
+
+// agyGiven is the part of a run's script that keeps a resume from loading a
+// root its start does not add. 1.5.30 resumes a conversation with every
+// `--add-dir` it was ever given, given again or not, each read as it stands
+// (measured: testdata/agy/1.5.30/trust/measured.txt, M6), so a trust
+// withdrawn, or a checkout whose config changed or left, would go on loading.
+// agygiven records the start's roots ("$ch/roots") for its conversation
+// ([Paths.AgyGiven]), packed with it: for a resume before agy starts, its
+// roots then holding the record's, and for a new one once agy names it
+// ([agyThread]). A conversation continued with a recorded root its start does
+// not add, or with no record, is refused (refused, w), and the run starts one
+// of its own, which loads exactly its own roots ([agyFallBack]).
+func agyGiven(session Session, paths Paths) string {
+	var b strings.Builder
+	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	q := shellword.Quote
+	given := q(paths.AgyGiven()) + `/"$s"`
+	line(`agygiven() { [ -n "$s" ] && mkdir -p %[1]s && cp "$ch/roots" %[2]s.next && mv -f %[2]s.next %[2]s; }`,
+		q(paths.AgyGiven()), given)
+	if !session.Continues {
+		return b.String()
+	}
+	line(`if [ "$k" = yes ] && [ -z "$w" ]; then`)
+	refused := q(string(AntigravityCLI{}.resumeRefusal()))
+	line(`  if [ ! -f %[1]s ] || [ -L %[1]s ]; then refused=%[3]s w=%[2]s`, given, q(agyGivenUnrecorded), refused)
+	line(`  else gl=; while IFS= read -r c; do [ -z "$c" ] || grep -qxF -e "$c" "$ch/roots" || gl="$gl ${c##*/}"; done < %s`,
+		given)
+	line(`    if [ -n "$gl" ]; then refused=%s w=%s; printf 'crewlet: the checkouts the conversation was given that this start does not add:%%s\n' "$gl" >&2; fi`,
+		refused, q(agyGivenWithdrawn))
+	line(`  fi`)
+	line(`fi`)
+	return b.String()
+}
+
 // agyRestore is the restore of a carried archive of the conversation "$s":
 // unpacked in staging; its store a plain file and no link anywhere in it,
 // since its files are moved into the home and written by the harness; the
-// box's copy, its write-ahead log and the record's directory removed; the
-// store moved in, the record where the archive holds one, and its plan files
-// over the box's ([planRestore]).
+// box's copy, its write-ahead log, the record's directory and its roots
+// removed; the store moved in, the record and the roots where the archive
+// holds them (none, and the resume is refused: [agyGiven]), and its plan
+// files over the box's ([planRestore]).
 func agyRestore(paths Paths) string {
 	q := shellword.Quote
 	in := paths.SessionStaging() + "/in"
@@ -152,6 +222,9 @@ func agyRestore(paths Paths) string {
 		`mv "$y" ` + agyConversation(paths),
 		`t=` + q(in) + `/brain/"$s"/.system_generated/logs/transcript.jsonl`,
 		`{ [ ! -f "$t" ] || { mkdir -p ` + logs + ` && mv "$t" ` + logs + `/transcript.jsonl; }; }`,
+		`rm -f ` + q(paths.AgyGiven()) + `/"$s"`,
+		`g=` + q(in) + `/` + agyGivenDir + `/"$s"`,
+		`{ [ ! -f "$g" ] || { mkdir -p ` + q(paths.AgyGiven()) + ` && mv "$g" ` + q(paths.AgyGiven()) + `/"$s"; }; }`,
 		planRestore(AntigravityCLIName, paths, q(in)),
 	}, " && ")
 }
@@ -190,6 +263,7 @@ func agyPackAt(paths Paths, at packAt, shed trimPoints) string {
 		line(`  elif command -v tar > /dev/null 2>&1 && command -v gzip > /dev/null 2>&1; then`)
 		line(`    set -- conversations/"$s".db`)
 		line(`    if [ -f %[1]s/transcript.jsonl ] && [ ! -L %[1]s/transcript.jsonl ]; then set -- "$@" brain/"$s"/.system_generated/logs/transcript.jsonl; fi`, logs)
+		b.WriteString(agyGivenMember(paths, "    "))
 		b.WriteString(planMembers(AntigravityCLIName, paths, "    "))
 		line(`    rm -rf %[1]s; if mkdir -p %[1]s && tar -czf %[2]s -C %[3]s "$@" < /dev/null > /dev/null 2>> %[4]s && %[5]s && %[6]s && %[7]s && mv -f %[2]s %[8]s; then packed=1; %[9]s; else echo "crewlet: the conversation $s was not packed to be continued in another box: $(cat %[4]s 2> /dev/null)" >&2; fi`,
 			q(at.staged), capture, q(paths.AgyHome()), errFile, planShed(AntigravityCLIName, paths, shed, at.staged),
@@ -251,6 +325,7 @@ func agySaveAt(paths Paths, staged, dest string, shed trimPoints) string {
 	line(`if ! command -v tar > /dev/null 2>&1 || ! command -v gzip > /dev/null 2>&1; then echo 'crewlet: this box has no tar and gzip, so the conversation was not saved' >&2; exit %d; fi`, packFailed)
 	line(`set --`)
 	line(`if [ -f %[1]s/transcript.jsonl ] && [ ! -L %[1]s/transcript.jsonl ]; then set -- "$@" brain/"$s"/.system_generated/logs/transcript.jsonl; fi`, logs)
+	b.WriteString(agyGivenMember(paths, ""))
 	b.WriteString(planMembers(AntigravityCLIName, paths, ""))
 	line(`rm -rf %[1]s; if mkdir -p %[2]s/conversations && ( for m do mkdir -p %[2]s/"${m%%/*}" && cp %[3]s/"$m" %[2]s/"$m" || exit 1; done ) 2>> %[4]s && %[5]s && set -- conversations/"$s".db "$@" && tar -czf %[6]s -C %[2]s "$@" < /dev/null > /dev/null 2>> %[4]s && %[7]s && %[8]s && %[9]s && mv -f %[6]s %[10]s; then packed=1; %[11]s; else echo "crewlet: the conversation $s was not saved: $(cat %[4]s 2> /dev/null)" >&2; fi`,
 		q(staged), tree, home, errFile, agyNoteSaver(paths, tree+`/conversations/"$s".db`, errFile), capture,
@@ -261,10 +336,19 @@ func agySaveAt(paths Paths, staged, dest string, shed trimPoints) string {
 	return b.String()
 }
 
-// agyNoSaver is why a box with no note helper saves no conversation: the
-// helper is what copies the store beside its working harness.
-const agyNoSaver = "this box has no note helper for its machine, which copies Antigravity CLI's store " +
-	"beside its working harness"
+// agyGivenMember is the line of a pack that adds the roots the conversation
+// "$s" was given ([agyGiven]) to its members, where the box holds them.
+func agyGivenMember(paths Paths, indent string) string {
+	given := shellword.Quote(paths.AgyGiven()) + `/"$s"`
+	return fmt.Sprintf("%sif [ -f %s ] && [ ! -L %s ]; then set -- \"$@\" %s/\"$s\"; fi\n", indent, given, given,
+		agyGivenDir)
+}
+
+// agyNoSaver is why a box holding no note helper saves no conversation: the
+// helper is what copies the store beside its working harness. A run never
+// starts without it ([agyHelper]), so only its removal since leaves none.
+const agyNoSaver = "this box holds no note helper, which copies Antigravity CLI's store beside its working " +
+	"harness"
 
 // agyNoteSaver is the shell that has the box's note helper write out, the
 // store of the conversation "$s" folded at its last commit (its agy-save),
@@ -296,9 +380,9 @@ const agyChargeBytes sandbox.Charge = 1
 
 // sessionTraits is how a relaunch judges a continued conversation, each value
 // the one that never under-counts its next request, since 1.5.30 compacts at
-// a window its record does not state: in its box (its profile's
-// first_request), with no point its box can say; CallKeyingNone, as the
-// bridge is handed no id of a call (measured); [agyChargeBytes].
+// a window its record does not state, and its box says no point:
+// CallKeyingNone, as the bridge is handed no id of a call (measured);
+// [agyChargeBytes].
 func (AntigravityCLI) sessionTraits() sandbox.SessionTraits {
 	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingNone, Charge: agyChargeBytes}
 }

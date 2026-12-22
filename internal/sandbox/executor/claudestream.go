@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -266,12 +267,10 @@ type claudeEvents struct {
 	calls peakMap[string, claudeCall]
 	seq   int
 
-	// requests is each assistant message id the stream named: one model
-	// request each, its lines repeating the id as the message grows
-	// ([claudeEvents.Requests]); compactions the compactions it recorded, each
-	// one summary request no assistant message names.
-	requests    idSet
-	compactions int
+	// requests is each assistant message id the stream named: one agent
+	// step each, its lines repeating the id as the message grows
+	// ([claudeEvents.Requests]).
+	requests idSet
 	// spawned is how many of requests a sub-agent made ([claudeEvents.mainRequests]).
 	spawned int
 	subagentLedger
@@ -291,6 +290,9 @@ type claudeEvents struct {
 	// ([claudeEvents.totals]): what a run stopped before its result is charged.
 	began, since bool
 	saved        *runSpend
+	// selected is whether the run's memory selector ran, whose request no
+	// figure counts ([claudeMemorySelected]).
+	selected bool
 
 	// last is the input side of the main thread's newest request, 0 where
 	// none since the start or since a line cleared it ([claudeEvents.measure]);
@@ -305,10 +307,11 @@ type claudeEvents struct {
 	// ([claudeEvents.spendGap]).
 	subagent bool
 
-	// window is the least context window above zero the run's results
-	// reported holding any model to ([claudeEvents.reportedWindow]), 0 where
-	// none reported one.
-	window int64
+	// mainModel is the main thread's newest reply's model, by version
+	// ([claudeVersionOf]), and window the context window the run's newest result
+	// reported holding it to ([claudeEvents.reportedWindow]), 0 where none did.
+	mainModel string
+	window    int64
 
 	// limits is the stream's last `rate_limit_event` line, verbatim
 	// ([claudeEvents.limitReport]).
@@ -406,8 +409,18 @@ func (d *claudeEvents) runSpend() (runSpend, bool) {
 // charged its result's main-thread `usage` alone; and, where its session saved no
 // totals, as a harness killed outright leaves it: unknown where it started and no
 // result line was read, which states every figure, and cut where requests
-// followed its last one.
+// followed its last one. Otherwise short where its memory selector ran, whose
+// request neither a result nor the totals count.
 func (d *claudeEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
+	if gap, why := d.figureGap(); gap != "" || !d.selected {
+		return gap, why
+	}
+	return shortBy(spentOf(d), types.SpendWhyMemoryUncounted)
+}
+
+// figureGap is how the figure the run is charged by falls short of what its
+// requests the figure counts spent ([claudeEvents.spendGap]).
+func (d *claudeEvents) figureGap() (types.SpendGap, types.SpendGapWhy) {
 	switch {
 	case d.unresulted() && d.saved != nil:
 		return "", ""
@@ -456,7 +469,7 @@ func (d *claudeEvents) state(models map[string]claudeModelUsage) {
 	for _, name := range slices.Sorted(maps.Keys(models)) {
 		m := models[name]
 		d.unsaid = d.unsaid || !d.models[claudeVersionOf(name)]
-		if m.ContextWindow > 0 && (d.window == 0 || m.ContextWindow < d.window) {
+		if m.ContextWindow > 0 && claudeVersionOf(name) == d.mainModel {
 			d.window = m.ContextWindow
 		}
 		d.own.input += m.InputTokens
@@ -496,13 +509,11 @@ func (d *claudeEvents) Line(line []byte) {
 			claudeUnbridgedFailure(looseString(ev.Source), looseString(ev.Agent)), transcriptDetailLimit)))
 	case claudeTotalsEvent:
 		d.totals(line)
+	case claudeMemoryEvent:
+		d.selected = true
 	case "system":
 		d.began = d.began || looseString(ev.Subtype) == "init"
 		if looseString(ev.Subtype) == subtypeCompactBoundary {
-			d.compactions++
-			if !claudeMainLine(ev.ParentToolUseID) {
-				d.spawned++
-			}
 			d.unsaid = true
 		}
 		d.task(ev)
@@ -521,6 +532,9 @@ func (d *claudeEvents) Line(line []byte) {
 			d.requested(looseString(message.ID), !claudeMainLine(ev.ParentToolUseID))
 			d.since = true
 			d.named(looseString(message.Model))
+			if claudeMainLine(ev.ParentToolUseID) {
+				d.mainModel = claudeVersionOf(looseString(message.Model))
+			}
 			// A reply gone quiet is asked for again without streaming, and no
 			// `api_retry` says so: that answer states its `stop_reason`, which a
 			// streamed one leaves null (measured on 2.1.310).
@@ -600,11 +614,37 @@ const claudeLimitEvent = "rate_limit_event"
 // limitReport is the stream's last limit report line, "" where it wrote none.
 func (d *claudeEvents) limitReport() string { return d.limits }
 
-// reportedWindow is the least context window any result's per-run figures
-// reported for a model, subagents' included, 0 where none did
-// ([sandbox.Result.ReportedWindow]). THE LEAST, so a continuation is told more
-// than it needs, never less. Unread figures report nothing.
+// reportedWindow is the context window the newest result's per-run figures
+// reported holding the main thread's model to, 0 where none did
+// ([sandbox.Result.ReportedWindow]). THE MAIN THREAD'S ALONE: a run's side calls
+// go to a smaller model, whose window is no fact of the session's. Unread
+// figures report nothing.
 func (d *claudeEvents) reportedWindow() int64 { return d.window }
+
+// claudeVersioned is a Claude model id as Claude Code reads its version off one
+// (2.1.322): the family and version, either first, between what a platform adds
+// before them and a `-fast`, a `-latest`, a date and a platform's version suffix
+// after.
+var claudeVersioned = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:(?:[a-z-]+\.)?anthropic\.)?claude-` +
+		`(?:([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?|(\d{1,2})(?:-(\d{1,2}))?-([a-z]+))` +
+		`(?:-fast|-latest)?(?:-v\d{1,3}@\d{8}|[-@]\d{8})?(?:-v\d{1,3}(?::\d{1,3})?)?$`)
+})
+
+// claudeVersionOf names the model an id spells, the same for every spelling of
+// one version and for no two versions: its family and version, where a version
+// with no minor number is its `.0` (claude-opus-4 is claude-opus-4-0), as Claude
+// Code compares two (2.1.322). An id of another form is itself, lowercased, less
+// a `[1m]`.
+func claudeVersionOf(model string) string {
+	m := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(model)), "[1m]")
+	v := claudeVersioned().FindStringSubmatch(m[strings.LastIndex(m, "/")+1:])
+	if v == nil {
+		return m
+	}
+	family, major, minor := v[1]+v[6], v[2]+v[4], v[3]+v[5]
+	return family + " " + major + "." + cmp.Or(minor, "0")
+}
 
 // Skipped counts a line past the stream's bound into the transcript and clears
 // the newest request's figure ([claudeEvents.lost]).
@@ -652,25 +692,23 @@ func (d *claudeEvents) Entries(end bool) []string { return d.transcript.take(end
 // run ends.
 func (d *claudeEvents) Ended() bool { return d.ended }
 
-// Requests implements [Decoder]: the assistant messages the stream named, by
-// id, every thread's, a subagent's included, and a summary request for each
-// compaction it recorded ([subtypeCompactBoundary]), whose request no message
-// names; never a `<synthetic>` message, Claude Code's own, nor the result's
-// `num_turns`, its own word on its count, absent where it was cut off.
-// Measured on 2.1.330 against a stand-in: ids equal the requests answered (31
-// of 31; 7 of 7 with a subagent's 3, where num_turns said 1; 3 under a cap of
-// 3, where it said 4), and a 429 or 500 retried names no id of its own; a run
-// that compacted once wrote one boundary and no message for its summary, and a
-// summary request it made again, after the stand-in's unusable answer, wrote
-// nothing to count.
-func (d *claudeEvents) Requests() int { return d.requests.len() + d.compactions }
+// Requests implements [Decoder]: the run's agent steps, the assistant
+// messages the stream named, by id, every thread's, a subagent's included;
+// never a compaction's summary request, which is spend and no step (a
+// boundary, [subtypeCompactBoundary], and no message), nor a `<synthetic>`
+// message, Claude Code's own, nor the result's `num_turns`, its own word on
+// its count, absent where it was cut off. Measured on 2.1.330 against a
+// stand-in: ids equal the steps answered (31 of 31; 7 of 7 with a subagent's
+// 3, where num_turns said 1; 3 under a cap of 3, where it said 4), and a 429
+// or 500 retried names no id of its own.
+func (d *claudeEvents) Requests() int { return d.requests.len() }
 
 // InFlight implements [Decoder]: none, as Claude Code's own --max-turns
 // stops before the next request (measured on 2.1.330: a cap of 3, 3 requests).
 func (d *claudeEvents) InFlight() int { return 0 }
 
-// mainRequests implements [mainRequester]: the main agent's replies and its
-// compactions. A sub-agent's reply names the call that started it.
+// mainRequests implements [mainRequester]: the main agent's replies. A
+// sub-agent's reply names the call that started it.
 func (d *claudeEvents) mainRequests() int { return d.Requests() - d.spawned }
 
 // claudeMainLine reports whether a line's parent_tool_use_id is the main

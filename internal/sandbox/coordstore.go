@@ -168,14 +168,10 @@ func (s *CoordStore) BeginLaunch(ctx context.Context, run PendingRun, fence Fenc
 	created.Steer = RunSteer{Seat: bytes.Clone(run.Steer.Seat)}
 	openNotes(&created.Steer, run, run.LaunchID, now)
 	// A TRIGGER'S WORDS, HELD TO THEIR SHARE OF THE ROW ([MaxRunTitleBytes]):
-	// the run's two names and the asking colleague's question, which nothing
-	// else bounds below the broker's payload. Here because identity fields are
-	// never rewritten: a relaunch keeps the row's.
+	// the run's two names, which nothing else bounds below the broker's
+	// payload. Here because identity fields are never rewritten: a relaunch
+	// keeps the row's.
 	created.TaskDescription, created.Label = keptTitle(run.TaskDescription), keptTitle(run.Label)
-	if ask := run.ColleagueAsk; ask != nil {
-		held := ask.WithQuestion(keptQuestion(ask.question))
-		created.ColleagueAsk = &held
-	}
 	raw, err := encodeRun(created)
 	if err != nil {
 		return PendingRun{}, err
@@ -360,6 +356,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		existing.QuestionContext, existing.Decision = "", nil
 		// The held call and its audience are the old job's.
 		existing.HeldCall, existing.WaitsFor, existing.ParkedCalls, existing.WaitOver = nil, nil, nil, nil
+		existing.MeetWait = nil
 		existing.AudienceHandles, existing.AudienceFallback = nil, false
 		// EVERYTHING ITS ANSWER WAS MEASURED AGAINST: the next question is
 		// anchored on its own asking, and a reply one question declined may be
@@ -2206,6 +2203,9 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 			// What its launch restored of its harness's memory, by the box's
 			// record's digest ([LaunchRecord.MemoryLaunch]).
 			run.Launch.MemoryLaunch = box.MemoryLaunch
+			// What the clear before it could not take out of its harness's
+			// home ([LaunchRecord.HomeLeft]).
+			run.Launch.HomeLeft = homeLeftOnce(box.HomeLeft)
 			// And who woke its turn, to the turn's memory ledger
 			// ([PendingRun.MemoryAuthors]).
 			for _, a := range box.MemoryAuthors {
@@ -3057,6 +3057,12 @@ func (s *CoordStore) RecordAsk(ctx context.Context, turnID, launch string, ask A
 		run.Question, run.QuestionContext = ask.Question, ask.Context
 		run.Decision, run.Audience = ask.Decision, ask.To
 		run.WaitsFor = ask.Wait
+		if ask.Meet != nil {
+			// THE PARK'S OWN JOB, whatever the ask carried ([MeetWait.Job]).
+			wait := *ask.Meet
+			wait.Job = launch
+			run.MeetWait = &wait
+		}
 		if ask.Held != nil {
 			// A HELD CALL NAMES NO BRANCH (the run did not choose to stop): an
 			// earlier question's branch stays for the job carrying on.
@@ -3499,7 +3505,7 @@ func (s *CoordStore) markBeingEnded(ctx context.Context, turnID, launch string,
 // [PendingStore].
 //
 // A WRITE WHERE ANY CHANGES: an end already recorded beside a new measure,
-// count, provider, writer or next-request estimate is still one to record,
+// count, anchor, writer or next-request estimate is still one to record,
 // which testing the end alone would drop.
 func (s *CoordStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, read EndRead) (bool, error) {
 	if !read.End.Valid() {
@@ -3514,18 +3520,18 @@ func (s *CoordStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, 
 			return false
 		}
 		next, measure := run.Launch.HarnessEnd.after(read.End), run.Launch.measured(read.Request, launch)
-		count, provider, release := run.Launch.counted(read.Count, read.CountProvider, read.CountRelease)
+		count, anchor, release := run.Launch.counted(read.Count, read.CountAnchor, read.CountRelease)
 		estimate := run.Launch.nextRequested(read.Next)
-		refused := run.Launch.FellBackRefused || read.FellBackRefused
+		refused := cmp.Or(run.Launch.FellBackRefusal, read.FellBackRefusal)
 		if next == run.Launch.HarnessEnd && measure.same(run.Launch.Context) &&
-			count.same(run.Launch.ResumedCount) && provider == run.Launch.CountProvider &&
+			count.same(run.Launch.ResumedCount) && anchor == run.Launch.CountAnchor &&
 			release == run.Launch.CountRelease && estimate == run.Launch.NextRequest() &&
-			refused == run.Launch.FellBackRefused {
+			refused == run.Launch.FellBackRefusal {
 			return false
 		}
 		run.Launch.HarnessEnd, run.Launch.Context, run.Launch.ResumedCount = next, measure, count
-		run.Launch.FellBackRefused = refused
-		run.Launch.CountProvider, run.Launch.CountRelease = provider, release
+		run.Launch.FellBackRefusal = refused
+		run.Launch.CountAnchor, run.Launch.CountRelease = anchor, release
 		run.Launch.setNextRequest(estimate)
 		return true
 	})
@@ -3906,10 +3912,9 @@ func outranked(run PendingRun, fence Fence) bool {
 
 // encodeRun writes a run back whole, unknown keys included (top level from
 // [PendingRun.Extra], sections' own, wirekeys.go) under [marshalCarrying]'s
-// rule: declared fields win. Its colleague's ask is written as stored
-// ([storedRun]), never as served.
+// rule: declared fields win.
 func encodeRun(run PendingRun) ([]byte, error) {
-	raw, err := marshalCarrying(storedRunOf(run), pendingRunKeys(), run.Extra)
+	raw, err := marshalCarrying(run, pendingRunKeys(), run.Extra)
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: encode run %s: %w", run.TurnID, err)
 	}
@@ -3973,16 +3978,14 @@ func (u *undecodableReport) skipped(ctx context.Context, key string, err error) 
 }
 
 // decodeRun reads a run and KEEPS what it cannot read (see
-// [PendingRun.Extra] for the rolling upgrade that loses it otherwise). Its
-// colleague's ask is read as stored ([storedRun]).
+// [PendingRun.Extra] for the rolling upgrade that loses it otherwise).
 func decodeRun(record coord.Record) (_ PendingRun, err error) {
 	defer origin.Stamp(&err)
-	var stored storedRun
-	extra, err := unmarshalCarrying(record.Value, &stored, pendingRunKeys())
+	var run PendingRun
+	extra, err := unmarshalCarrying(record.Value, &run, pendingRunKeys())
 	if err != nil {
 		return PendingRun{}, fmt.Errorf("sandbox: decode run %s: %w", record.Key, err)
 	}
-	run := stored.run()
 	run.Extra = extra
 	run.forgetOtherJobs()
 	// A LAUNCH'S STAMP IS ITS OPENING WRITE'S: written zero, read as the stamp

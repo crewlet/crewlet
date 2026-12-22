@@ -5,6 +5,9 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -336,5 +339,98 @@ func TestAReceiptSaysARunningTurnTookItsMessage(t *testing.T) {
 	if _, err := r.store.TakeReceipt(t.Context(), seat("dev", "run-3"), room, asked.Message.ID, "dev",
 		chatlet.TakenJoined); !errors.Is(err, chatlet.ErrForbidden) {
 		t.Errorf("a seat recorded a take of its own receipt (%v), want it refused: the take is the engine's", err)
+	}
+}
+
+// A HANDED-BACK MESSAGE'S RECEIPT SAYS IT WAITS FOR ITS OWN TURN. A seat's
+// running turn that joined a message and then handed it back to its writer
+// leaves its receipt saying so: the hand-back replaces the join, no later
+// join replaces the hand-back (a peer's record applied over it included), and
+// the message still waits for the answer its own turn gives, which then lands
+// over it.
+//
+// Mutation: keep the first take whatever comes after it, or let applyTake
+// replace a hand-back, and this goes red.
+func TestAHandedBackMessagesReceiptSaysItWaitsForItsOwnTurn(t *testing.T) {
+	t.Parallel()
+	r := newWriteRound(t, agents().withPeople("jane").withRank("dev"))
+	room := r.room(person("jane"), "engineering", "dev").Channel.ID
+	asked, err := r.store.Post(t.Context(), keyed(person("jane"), requested("k-ask")), room,
+		chatlet.NewMessage{Body: "@dev and can you also bump the version?", Mentions: []string{"dev"}})
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	r.drain()
+	engine := chatlet.Actor{Handle: "sessions", Kind: chatlet.AuthorSystem, TurnID: "turn-1"}
+	take := func(as chatlet.Taken) {
+		t.Helper()
+		if _, err := r.store.TakeReceipt(t.Context(), engine, room, asked.Message.ID, "dev", as); err != nil {
+			t.Fatalf("take dev's receipt as %s: %v", as, err)
+		}
+		r.drain()
+	}
+	take(chatlet.TakenJoined)
+	take(chatlet.TakenHandedBack)
+	take(chatlet.TakenJoined)
+	r.peerRecord(peerTake(t, room, asked.Message.ID, chatlet.TakenJoined))
+	view := readOne(t, r, room, asked.Message.ID)
+	if view.Delivery != chatlet.DeliveryWaiting || len(view.Taken) != 1 || view.Taken[0].As != chatlet.TakenHandedBack {
+		t.Fatalf("after dev's running turn handed it back the message reads %q taken %+v, want waiting and "+
+			"handed back", view.Delivery, view.Taken)
+	}
+	if _, err := r.store.Reply(t.Context(), keyed(seat("dev", "run-2"), requested("k-reply")),
+		room, asked.Message.ID, chatlet.NewMessage{Body: "bumped to 1.4"}); err != nil {
+		t.Fatalf("reply: %v", err)
+	}
+	r.drain()
+	if view = readOne(t, r, room, asked.Message.ID); view.Delivery != chatlet.DeliveryAnswered || len(view.Taken) != 0 {
+		t.Errorf("after its own turn answered the message reads %q taken %+v, want answered", view.Delivery,
+			view.Taken)
+	}
+}
+
+// A TAKE NEVER LANDS OVER AN ANSWER. A seat answered a message its running turn
+// never took; a peer's join or hand-back of it, decided on rows from before the
+// answer, leaves the receipt answered and untaken.
+//
+// Mutation: drop applyTake's answer guard, and the answered receipt reads taken.
+func TestATakeNeverLandsOverAnAnswer(t *testing.T) {
+	t.Parallel()
+	r := newWriteRound(t, agents().withPeople("jane").withRank("dev"))
+	room := r.room(person("jane"), "engineering", "dev").Channel.ID
+	asked, err := r.store.Post(t.Context(), keyed(person("jane"), requested("k-ask")), room,
+		chatlet.NewMessage{Body: "@dev is the release out?", Mentions: []string{"dev"}})
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	r.drain()
+	if _, err := r.store.Reply(t.Context(), keyed(seat("dev", "run-2"), requested("k-reply")),
+		room, asked.Message.ID, chatlet.NewMessage{Body: "yes, this morning"}); err != nil {
+		t.Fatalf("reply: %v", err)
+	}
+	r.drain()
+	for _, as := range []chatlet.Taken{chatlet.TakenJoined, chatlet.TakenHandedBack} {
+		r.peerRecord(peerTake(t, room, asked.Message.ID, as))
+		if got := r.count(`SELECT COUNT(*) FROM chat_receipts WHERE message_id = ? AND handle = ? AND taken != ''`,
+			asked.Message.ID, "dev"); got != 0 {
+			t.Errorf("a peer's %s take landed over dev's answer (%d receipts taken)", as, got)
+		}
+	}
+	if view := readOne(t, r, room, asked.Message.ID); view.Delivery != chatlet.DeliveryAnswered || len(view.Taken) != 0 {
+		t.Errorf("the answered message reads %q taken %+v, want answered", view.Delivery, view.Taken)
+	}
+}
+
+// peerTake is the engine's take of dev's receipt for message as another node
+// wrote it, decided on rows this node's writer never saw.
+func peerTake(t *testing.T, room, message string, as chatlet.Taken) chatlet.MutationRecord {
+	t.Helper()
+	return chatlet.MutationRecord{
+		RecordEnvelope: chatlet.RecordEnvelope{V: chatlet.RecordVersion, OpID: uuid.Must(uuid.NewV7()).String(),
+			Op: chatlet.OpTake, Subject: chatlet.MessageSubject(room), Scope: chatlet.ScopeSet{Subject: true},
+			CreatedAt: time.Now().UTC(), Writer: "node-b"},
+		Mutation: mustJSON(t, chatlet.ReceiptTake{V: chatlet.DocumentVersion, MessageID: message,
+			Handle: "dev", As: as}),
+		Actor: "sessions", ActorKind: chatlet.AuthorSystem,
 	}
 }

@@ -91,14 +91,9 @@ func codingSandbox(boxes, shim string) string {
 // that member (its harness has no in-box runner) to take this one. What the entry
 // decides is what the runner is handed — its harness, its model, its cell.
 func codingEntry(key, stateDir string) string {
-	return codingEntryOn(key, stateDir, codingModel)
-}
-
-// codingEntryOn is [codingEntry] on model.
-func codingEntryOn(key, stateDir, model string) string {
 	return fmt.Sprintf(`    %s:
       harness: claude-code
       model: %s
       state_dir: %q
-`, key, model, stateDir)
+`, key, codingModel, stateDir)
 }

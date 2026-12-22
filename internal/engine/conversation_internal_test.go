@@ -1185,7 +1185,7 @@ func TestAnUnreadableConversationIsLessContextNotAFailedTurn(t *testing.T) {
 // before its first round (at the delegation cap) ends in its own frame with no
 // run, and its end is recorded on the executor log under its conversation,
 // failed and naming the guard, so the next turn is told. A turn of no
-// conversation refused the same way (an agent-to-agent ask) leaves no row: no
+// conversation refused the same way (a scheduled fire) leaves no row: no
 // later turn would read it.
 //
 // Mutation: record an end only for a turn that launched, and the conversation's
@@ -1302,3 +1302,16 @@ func TestAnEndingTellsTheNextTurnAnUnkeptCaptureOnlyWhereItIsNewerThanTheRowsPla
 // unmeasuredFleet is the fleet's time no beat has measured: this node's own
 // clock, which a run store built here judges a row's hold on.
 func unmeasuredFleet() fleettime.Clock { return fleettime.New(time.Now, nil) }
+
+// A TURN'S ENDING IS TOLD WITH EVERY SURFACE ITS REPLY WAS OWED ON, as the
+// session row holds them.
+//
+// Mutation: leave DeliveredAlso off the told ending, and this goes red.
+func TestATurnsEndingIsToldWithEverySurfaceItOwed(t *testing.T) {
+	t.Parallel()
+	told := turnEndingOf(executordomain.Session{Turn: "t-1", Ending: &executorkeep.Ending{
+		Outcome: executorkeep.OutcomeCompleted, DeliveredTo: "slack", DeliveredAlso: []string{"jira"}}})
+	if told.DeliveredTo != "slack" || !slices.Equal(told.DeliveredAlso, []string{"jira"}) {
+		t.Errorf("the ending is told owing %q and %v, want slack and jira", told.DeliveredTo, told.DeliveredAlso)
+	}
+}

@@ -34,17 +34,29 @@ type WorkSearcher interface {
 
 type searchWorkItems struct{ deps WorkDeps }
 
-var _ tools.SeatCallable = (*searchWorkItems)(nil)
+var (
+	_ tools.SeatCallable   = (*searchWorkItems)(nil)
+	_ tools.DescribedAmong = (*searchWorkItems)(nil)
+)
 
 func (t *searchWorkItems) Name() string { return worklet.SearchWorkItemsTool }
 
-func (t *searchWorkItems) Description() string {
+// Description is [searchWorkItems.DescriptionAmong] for a reader offered
+// nothing beside it.
+func (t *searchWorkItems) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the board's filter and the read of one item named where the reader holds
+// each (ADR-0214).
+func (t *searchWorkItems) DescriptionAmong(offered []string) string {
 	return "Find work items by what they SAY — ranked over every item's title " +
 		"and description, not a substring match. Use this when you remember " +
 		"what a piece of work was about but not which item it is: \"the " +
-		"retry backoff on the payment client\". " + ListWorkItemsTool + " is the other " +
-		"half — it filters a board by assignee, status, project and the rest, " +
-		"and its `text` only matches a key or a title."
+		"retry backoff on the payment client\"." + ifOffered(offered, ListWorkItemsTool, " "+ListWorkItemsTool+
+		" is the other half — it filters a board by assignee, status, project and the rest, "+
+		"and its `text` only matches a key or a title.") + " Exactly one task key in `text` answers that " +
+		"task first" + ifOffered(offered, GetWorkItemTool, ", but "+GetWorkItemTool+" reads a key you already "+
+		"hold whole") + "."
 }
 
 func (t *searchWorkItems) Parameters() map[string]any {
@@ -54,10 +66,7 @@ func (t *searchWorkItems) Parameters() map[string]any {
 			"text": map[string]any{
 				"type": "string",
 				"description": fmt.Sprintf("What the work is about, in plain words "+
-					"— at most %d bytes. Not a query language. Exactly one task "+
-					"key answers that task first, but "+GetWorkItemTool+" reads a "+
-					"key you already hold whole.",
-					knowledge.MaxQueryBytes),
+					"— at most %d bytes. Not a query language.", knowledge.MaxQueryBytes),
 			},
 			"limit": map[string]any{
 				"type": "integer",

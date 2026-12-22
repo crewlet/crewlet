@@ -108,7 +108,7 @@ func TestAProgramWhoseCopyNeverRanLeavesNothingPastTheNextClear(t *testing.T) {
 	if staged, err := os.ReadDir(p.ProgramStaging()); err != nil || len(staged) != 1 {
 		t.Fatalf("the staging holds %v (%v), want the one program's bytes the copy never took", staged, err)
 	}
-	if err := NewPi().ClearArtifacts(t.Context(), box); err != nil {
+	if _, err := NewPi().ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("the next run's clear: %v", err)
 	}
 	if _, err := os.Lstat(p.ProgramStaging()); !errors.Is(err, fs.ErrNotExist) {

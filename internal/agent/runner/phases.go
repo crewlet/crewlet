@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/structured"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -167,6 +168,12 @@ type Config struct {
 	// repository to the running job's row, as no other phase does. Nil offers none.
 	Checkout tools.Callable
 
+	// RepoTrust is the tool the executor's run trusts a checkout's own harness
+	// config through (`trust_repository_config`), offered beside the checkout
+	// for the same reason: it trusts what the running job's box checked out.
+	// Nil offers none, as for a seat no harness of whose chain gates that config.
+	RepoTrust tools.Callable
+
 	// Browser is the tool a browser seat's executor run waits through for a
 	// person to hand its browser back (`wait_for_browser`, ADR-0191), offered
 	// beside the ask: no other phase's run has a browser a person can take.
@@ -179,6 +186,11 @@ type Config struct {
 	// none.
 	Finish tools.Callable
 
+	// HandBack is the tool the executor's run hands a message it was given
+	// back to its writer through (`hand_back_message`), offered beside the ask on every
+	// seat executor run. Nil offers none.
+	HandBack tools.Callable
+
 	// Hold records a call the executor's run makes to a tool at Needs approval as
 	// the question it parks on (internal/agent/builtin's CallHold, ADR-0077),
 	// installed on that run's surface alone. Nil holds none and the surface
@@ -187,9 +199,15 @@ type Config struct {
 
 	// Runs is what the executor's run sees the runs in flight around it with
 	// (ADR-0176): the read its launch's brief lists, and the tools on its
-	// surface (`list_runs`, `message_run`, `wait_for_run`), offered to the run
+	// surface (`list_runs`, `wait_for_run`), offered to the run
 	// where that read found any. Nil reads and offers none.
 	Runs RunsAround
+
+	// Meets is what the executor's run meets colleagues live with
+	// (docs/concepts/meets.md): the meet tools, on every executor surface's
+	// snapshot and offered on every launch, `call_meet` only where
+	// [Meets.MayCall] says. Nil holds and offers none.
+	Meets Meets
 
 	// Steer is where the turn's notes from a person wait (internal/agent/steer):
 	// taken at the opening of every run of the REVIEWER and by the brief of every
@@ -250,6 +268,16 @@ type RunsAround interface {
 
 	// Tools is the tools the run is offered while Around finds any.
 	Tools() []tools.Callable
+}
+
+// Meets is the engine's meet desk as a run's launch reads it.
+type Meets interface {
+	// Entries is the meet tools, with their annotations.
+	Entries() []tools.Entry
+
+	// MayCall reports whether turn's run may call a meet: its depth leaves room
+	// for a call, and the chart lets its seat call some colleague.
+	MayCall(ctx context.Context, turn *turnctx.Turn) bool
 }
 
 // Telling is one late call of the round a job's session is known to hold
@@ -330,10 +358,10 @@ type Resume struct {
 	// continuing relaunch judges its first request by, and, where it continues a
 	// kept capture taken whole in the same box, the count the capture's own is held
 	// beside ([keptCount]). Nil where nothing read the copy, read as a copy that
-	// may compact. CountProvider is the provider of the reply an OpenCode count is
-	// anchored on (sandbox.LaunchRecord.CountProvider), "" for any other.
-	Count         *sandbox.ResumedCount
-	CountProvider string
+	// may compact. CountAnchor is what the count rests on
+	// (sandbox.LaunchRecord.CountAnchor).
+	Count       *sandbox.ResumedCount
+	CountAnchor string
 
 	// BasisRestart is the newest restart of the session the parked job took up, as
 	// its launch knew it (sandbox.LaunchRecord.RestartBasis): "" for none, nil
@@ -432,9 +460,9 @@ type Resume struct {
 	Rotated *Rotated
 
 	// Refused is set when the job's continued session was refused, its request
-	// by its provider or its resume by its harness: the turn carries the round on
-	// once in a fresh session ([Refused]), unless its calls already hold the
-	// submission.
+	// by its provider or its resume by its harness, or no longer fits its model:
+	// the turn carries the round on once in a fresh session ([Refused]), unless
+	// its calls already hold the submission.
 	Refused *Refused
 
 	// Limited is set when the job met its model's usage limit before any work:
@@ -857,8 +885,8 @@ func (r *Runner) executorPrompt(ctx context.Context, notes string,
 func (r *Runner) executorSystem(ctx context.Context, built *tools.Surface) prompts.Prompt {
 	return prompts.BuildExecutor(r.cfg.Seat, prompts.ExecutorInput{
 		AvailableTools: built.Universe().Names(),
+		OfferedTools:   built.Active(),
 		Memory:         r.seatMemory(ctx),
-		AsksHold:       r.asksHold(ctx),
 
 		ThreadContext: r.cfg.Context.ThreadContext,
 		OpenAsks:      r.cfg.Context.OpenAsks,
@@ -995,13 +1023,9 @@ func (r *Runner) finishWork(phaseCtx context.Context, round int, w work) (turn.W
 // the reviewer is also handed the branches and pull requests the run reported
 // delivering, and its rules say what the log cannot hold
 // ([prompts.ReviewHeader]).
-//
-// A rule for some seats only is gated on the seat's surface: `a2a_ask`, named
-// where the registry carries it.
 func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []ledger.Iteration) (_ turn.Review, err error) {
 	defer origin.Stamp(&err)
 	snapshot := r.seatSnapshot()
-	_, offersA2A := snapshot.Lookup(toolname.A2AAsk)
 	submit := structured.New(SubmitReviewTool, submitReviewDescription, reviewSchema, decodeReview)
 	surface, err := r.surfaceWith(phase.Review, round, snapshot, submit, nil)
 	if err != nil {
@@ -1024,7 +1048,6 @@ func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []l
 		RefusedReplies:    refusedReplies(w.RefusedReplies),
 		Delivered:         prompts.DeliveredRefs(w.Refs, w.RefsElided),
 		EarlierIterations: r.priorWork(history),
-		OffersA2A:         offersA2A,
 		// THE SKILLS AN OPERATOR SCOPED TO REVIEW (`phases: [review]`).
 		Skills: offer.Catalogue(),
 		// The servers the seat's registry holds, not the reviewer's own surface (its
@@ -1371,6 +1394,19 @@ func (r *Runner) surfaceWith(ph phase.Phase, round int,
 			}
 		}
 	}
+	// AND THE MEET TOOLS, on every executor surface's snapshot for the same
+	// reason; which are ACTIVE is the launch's ([Runner.meetTools]).
+	if ph == phase.Execute && r.cfg.Meets != nil {
+		for _, entry := range r.cfg.Meets.Entries() {
+			if _, held := snapshot.Lookup(entry.Name()); held {
+				continue
+			}
+			var err error
+			if snapshot, err = snapshot.With(entry); err != nil {
+				return nil, fmt.Errorf("runner: %s: %w", ph, err)
+			}
+		}
+	}
 	// AND ITS CHECKOUT, in the same funnel: a collection's rebuilt surface holds
 	// the tool its run called.
 	if ph == phase.Execute && r.cfg.Checkout != nil {
@@ -1380,6 +1416,15 @@ func (r *Runner) surfaceWith(ph phase.Phase, round int,
 			return nil, fmt.Errorf("runner: %s: %w", ph, err)
 		}
 		active = append(active, r.cfg.Checkout.Name())
+	}
+	// AND ITS TRUST IN A CHECKOUT'S CONFIG, for the same reason.
+	if ph == phase.Execute && r.cfg.RepoTrust != nil {
+		var err error
+		snapshot, err = snapshot.With(tools.Entry{Tool: r.cfg.RepoTrust, Origin: tools.OriginBuiltin})
+		if err != nil {
+			return nil, fmt.Errorf("runner: %s: %w", ph, err)
+		}
+		active = append(active, r.cfg.RepoTrust.Name())
 	}
 	// AND ITS WAIT FOR A PERSON TO HAND ITS BROWSER BACK, for the same reason.
 	if ph == phase.Execute && r.cfg.Browser != nil {
@@ -1398,6 +1443,15 @@ func (r *Runner) surfaceWith(ph phase.Phase, round int,
 			return nil, fmt.Errorf("runner: %s: %w", ph, err)
 		}
 		active = append(active, r.cfg.Finish.Name())
+	}
+	// AND WHAT IT HANDS BACK, for the same reason.
+	if ph == phase.Execute && r.cfg.HandBack != nil {
+		var err error
+		snapshot, err = snapshot.With(tools.Entry{Tool: r.cfg.HandBack, Origin: tools.OriginBuiltin})
+		if err != nil {
+			return nil, fmt.Errorf("runner: %s: %w", ph, err)
+		}
+		active = append(active, r.cfg.HandBack.Name())
 	}
 
 	var surface *tools.Surface

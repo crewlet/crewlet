@@ -6,14 +6,14 @@ paths:
   - "**/*.test.ts"
   - "{Makefile,.golangci.yml,.github/workflows/ci.yml}"
   - "internal/{skipgate,solo,fixedwait,e2e}/**"
-  - "scripts/check-signoff*"
+  - "scripts/check-*"
   - ".claude/worktrees/*/**/*_test.go"
   - ".claude/worktrees/*/**/*test/*.go"
   - ".claude/worktrees/*/**/testdata/**"
   - ".claude/worktrees/*/**/*.test.ts"
   - ".claude/worktrees/*/{Makefile,.golangci.yml,.github/workflows/ci.yml}"
   - ".claude/worktrees/*/internal/{skipgate,solo,fixedwait,e2e}/**"
-  - ".claude/worktrees/*/scripts/check-signoff*"
+  - ".claude/worktrees/*/scripts/check-*"
 ---
 
 # Gates and Tests
@@ -22,14 +22,14 @@ paths:
 ## What `make check` runs
 - `gofmt -l` over `go run ./internal/sourcetree/gofiles`, and `golangci-lint run`'s stricter `gofmt` (with `simplify`) and `goimports`: a redundant composite-literal type passes the first and fails the second (`CLAUDE.md` says how to repair both)
 - `go mod tidy -diff` (`make tidy` applies it)
-- `scripts/check-signoff.sh` and its suite `scripts/check-signoff_test.sh`
-- `scripts/git-pin_test.sh` (`make git-test`), `scripts/chromium-pin_test.sh` (`make chromium-test`), `scripts/node-pin_test.sh` (`make node-test`) and `scripts/sherpa-pin_test.sh` (`make speech-pin-test`): the recipes' and weekly pin checks' suites, offline, building nothing; git's and Node's need GnuPG and `xz`, Chromium's `zip` and `unzip`
+- `scripts/check-signoff.sh`, and the suites `check-signoff_test.sh`, `check-adr-numbers_test.sh` (that gate is CI's: it needs the PR's number), `release-commit_test.sh` and `docs-changed_test.sh`
+- `scripts/git-pin_test.sh` (`make git-test`), `scripts/chromium-pin_test.sh` (`make chromium-test`), `scripts/node-pin_test.sh` (`make node-test`) and `scripts/sherpa-pin_test.sh` (`make speech-pin-test`): the recipes' and weekly pin checks' suites, offline; git's and Node's need GnuPG and `xz`, Chromium's `zip` and `unzip`
 - `scripts/playwright-tree_test.sh` (`make playwright-tree-test`): the Playwright tree recipe's suite, against a stand-in registry and reading no network; it needs `node` and an npm of `MinNPMMajor` or newer
 - `go vet ./...`, the only vet (both test targets run `go test -vet=off`)
-- `golangci-lint run`, a prebuilt release: one built with a Go whose language version is older than `go.mod`'s refuses the module
+- `golangci-lint run`, a prebuilt release (`CLAUDE.md` says which Go)
 - `go build ./...`, and a cross-compile of every release target
-- the dashboard's `dashboard-lint` (`npm run format:check`), `dashboard-check` (rebuild and diff the committed bundle) and `dashboard-test` (`npm run typecheck && npm test && npm run test:layout`, the last in a headless browser)
-- `make git`, `make chromium`, `make node` and `make playwright-tree`: the pinned gits (built), Chromiums (fetched: the newest and the floor, `internal/browser.MinChromiumMajor`) and floor Node with its npm (fetched: the newest release of Node `internal/browser/boxhelper.MinNodeMajor`), once per machine, and the Playwright tree (installed with npm from `internal/browser/boxhelper/tree`'s lock, once per lock). Both test targets depend on them, so no gate runs the machine's own git or Chrome, nor hands the box helper's cases the newest Node alone
+- the dashboard's `dashboard-lint` (`npm run format:check`), `dashboard-check` (rebuild and diff `static/artifacts`) and `dashboard-test` (`npm run typecheck && npm test && npm run test:layout`, the last in a headless browser)
+- `make git`, `make chromium`, `make node` and `make playwright-tree`: the pinned gits (built), Chromiums (fetched: the newest and the floor, `internal/browser.MinChromiumMajor`) and floor Node with its npm (fetched: the newest release of Node `internal/browser/boxhelper.MinNodeMajor`), once per machine, and the Playwright tree (installed with npm from `internal/browser/boxhelper/tree`'s lock, once per lock), and the dashboard (npm) where it changed. Both test targets depend on them, so no gate runs the machine's own git or Chrome, nor hands the box helper's cases the newest Node alone
 - `make test`, then `make test-solo`
 
 `-count=1` keeps a cached pass from answering for a change; `make test-norace` is a faster loop, not a gate.
@@ -45,7 +45,7 @@ In CI, `test plan` sizes every sharded suite from main's measurement and deals e
 `python3` runs the executor's Hermes plugin and carry-script cases (standard library, `make test`).
 
 ## Writing tests
-- Test files sit beside what they cover, non-Go ones too (the Vitest suites in `dashboard/src`, `internal/e2e/replay.mjs`, `internal/sandbox/executor/opencode_*_probe.mjs`, `internal/browser/boxhelper/boxhelper_probe.mjs`). There is no top-level `tests/` tree
+- Test files sit beside what they cover, non-Go ones too (the Vitest suites in `dashboard/src`, `internal/e2e/replay.mjs`, the `*_probe.mjs` probes). There is no top-level `tests/` tree
 - **A program or directory the suite needs is found through `internal/prereqtest`** (`OnPath`, or `Named` or `NamedDir` for one a variable names): it fails the case under the make targets (`CREWLET_REQUIRE_PREREQUISITES=1`) and skips it only in a bare `go test`. Never a skip, `skipgate` entry or requirement variable of your own. A program no make target requires (a container runtime) keeps its `Environment` entry
 - **A contract with more than one implementation gets ONE suite** (`queuetest`, `coordtest`, `storetest`, `scheduletest`, `sandboxtest`), which every backend runs, the memory twins included
 - **A store on a fresh path starts from the migrated image**: `storetest.OpenNode`, `storetest.OpenEstate`, or `storetest.Seed` before an engine boots on it. Only a test whose subject is migration opens a fresh file with `store.OpenNode`

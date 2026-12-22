@@ -283,37 +283,37 @@ func TestGoldenNoActionOnAnAwaitedTurnIsRefusedInsideTheRound(t *testing.T) {
 	}
 }
 
-// asksColleagues registers a2a_ask as the engine's builtin is registered: a
+// callsMeets registers call_meet as the engine's builtin is registered: a
 // first-party tool annotated open-world and not read-only, which delivers
 // nothing and acts all the same.
-func asksColleagues(t *testing.T, reg *tools.Registry) {
+func callsMeets(t *testing.T, reg *tools.Registry) {
 	t.Helper()
-	if err := reg.RegisterWith(stubTool{name: toolname.A2AAsk, out: "asked"}, tools.OriginBuiltin,
+	if err := reg.RegisterWith(stubTool{name: toolname.CallMeet, out: "called"}, tools.OriginBuiltin,
 		tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.Yes}); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 }
 
-// A NO_ACTION AFTER A COLLEAGUE ASK IS REFUSED INSIDE THE ROUND: "nobody was
-// asking" would leave the ask unreported, so the run's own submission is
-// refused, naming the ask, and the run reports in the same round rather than
+// A NO_ACTION AFTER A MEET'S CALL IS REFUSED INSIDE THE ROUND: "nobody was
+// asking" would leave the call unreported, so the run's own submission is
+// refused, naming the call, and the run reports in the same round rather than
 // the check sending the round back for a fresh run. The annotation travels
 // from the registry through the run's surface to the submission tool, which
 // no piece shows alone.
 //
 // Mutation: the launch back to decodeWork, and the no_action is accepted,
 // leaving no refusal for the run to see.
-func TestGoldenANoActionAfterAColleagueAskIsRefusedInsideTheRound(t *testing.T) {
+func TestGoldenANoActionAfterAMeetsCallIsRefusedInsideTheRound(t *testing.T) {
 	t.Parallel()
 	prov := &scriptedProvider{
 		review: []llmtest.Response{submitCall(t, runner.SubmitReviewTool, `{"decision":"done"}`)},
 	}
 	res, plays := goldenTurn(t, []phase.Entry{{Key: "default", Provider: prov}},
-		buildOpts{reply: turn.NoReply(), register: asksColleagues}, turn.NoReply(),
+		buildOpts{reply: turn.NoReply(), register: callsMeets}, turn.NoReply(),
 		run{calls: []llm.ToolCall{
-			{ID: "a", Name: toolname.A2AAsk, Arguments: map[string]any{"to": "cto", "question": "is this yours?"}},
+			{ID: "a", Name: toolname.CallMeet, Arguments: map[string]any{"colleagues": []any{map[string]any{"handle": "cto"}}}},
 			call(t, runner.SubmitWorkTool, `{"outcome":"no_action","summary":"not mine"}`),
-			call(t, runner.SubmitWorkTool, `{"outcome":"delivered","summary":"asked the CTO whether it is theirs"}`),
+			call(t, runner.SubmitWorkTool, `{"outcome":"delivered","summary":"called the CTO to ask whether it is theirs"}`),
 		}})
 	if res.Decision != phase.Done {
 		t.Fatalf("decision = %s (breach %+v)", res.Decision, res.Breach)
@@ -325,18 +325,18 @@ func TestGoldenANoActionAfterAColleagueAskIsRefusedInsideTheRound(t *testing.T) 
 		t.Errorf("the reviewer ran %d times, want once", n)
 	}
 	if len(plays) != 1 || len(plays[0].bridged) < 2 || !plays[0].bridged[1].Failed {
-		t.Fatal("the run's no_action after its ask was not refused")
+		t.Fatal("the run's no_action after its call was not refused")
 	}
-	if !sawResult(plays, `called "a2a_ask"`) {
-		t.Error("the refusal did not name the ask the run made")
+	if !sawResult(plays, `called "call_meet"`) {
+		t.Error("the refusal did not name the call the run made")
 	}
 }
 
 // A NO_ACTION MADE BEFORE THE RUN ACTED IS CORRECTED BY THE CHECK. Accepted
-// when made, as it was true then, and followed by a colleague ask: the
+// when made, as it was true then, and followed by a meet's call: the
 // collection's replay against the round's calls must take it as the run's own
 // account (refused there, the round would be rescued as one that submitted
-// nothing), and turn.Check corrects it from the same record, naming the ask,
+// nothing), and turn.Check corrects it from the same record, naming the call,
 // so the next run reports what the turn did.
 //
 // Mutation: refuse the no_action in decodeWork rather than at the live
@@ -348,13 +348,13 @@ func TestGoldenANoActionMadeBeforeTheRunActedIsCorrectedByTheCheck(t *testing.T)
 		review: []llmtest.Response{submitCall(t, runner.SubmitReviewTool, `{"decision":"done"}`)},
 	}
 	res, plays := goldenTurn(t, []phase.Entry{{Key: "default", Provider: prov}},
-		buildOpts{reply: turn.NoReply(), register: asksColleagues}, turn.NoReply(),
+		buildOpts{reply: turn.NoReply(), register: callsMeets}, turn.NoReply(),
 		run{calls: []llm.ToolCall{
 			call(t, runner.SubmitWorkTool, `{"outcome":"no_action","summary":"not mine"}`),
-			{ID: "a", Name: toolname.A2AAsk, Arguments: map[string]any{"to": "cto", "question": "is this yours?"}},
+			{ID: "a", Name: toolname.CallMeet, Arguments: map[string]any{"colleagues": []any{map[string]any{"handle": "cto"}}}},
 		}},
 		run{calls: []llm.ToolCall{
-			call(t, runner.SubmitWorkTool, `{"outcome":"delivered","summary":"asked the CTO whether it is theirs"}`),
+			call(t, runner.SubmitWorkTool, `{"outcome":"delivered","summary":"called the CTO to ask whether it is theirs"}`),
 		}})
 	if len(plays) != 2 {
 		t.Fatalf("%d runs were launched, want two: the check sends round one back", len(plays))
@@ -362,7 +362,7 @@ func TestGoldenANoActionMadeBeforeTheRunActedIsCorrectedByTheCheck(t *testing.T)
 	if plays[0].bridged[0].Failed {
 		t.Fatalf("the run's no_action, made before it acted, was refused: %s", plays[0].bridged[0].Result)
 	}
-	if !strings.Contains(plays[1].req.Brief, `called "a2a_ask"`) {
+	if !strings.Contains(plays[1].req.Brief, `called "call_meet"`) {
 		t.Errorf("the second run was not told what the first called:\n%s", plays[1].req.Brief)
 	}
 	if n := len(prov.requestsFor("review")); n != 1 {

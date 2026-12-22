@@ -57,7 +57,7 @@ func passesOver(t *testing.T, rig *coordRig, run PendingRun, over PassOutcome, w
 }
 
 // AN ENDING WAITS IN FINISHING FOR ITS PASSES, AND GOES ON AT THEIR END
-// (ADR-0214). The turn resumes on its answer while the harness runs its passes;
+// (ADR-2865). The turn resumes on its answer while the harness runs its passes;
 // its end moves the run to finishing, holding no slot and keeping its keys,
 // with nothing of the launch published yet; their end's announcement collects
 // them and the ending deletes the record, giving the keys back.
@@ -92,7 +92,7 @@ func TestAnEndingWaitsInFinishingForItsPassesAndGoesOnAtTheirEnd(t *testing.T) {
 }
 
 // THE COLLECTION AT OVER CHARGES ONLY PAST THE ANSWER, AND PUBLISHES THE LAUNCH
-// ONCE WITH THE WHOLE JOB'S SPEND (ADR-0214). The answer's read charges what it
+// ONCE WITH THE WHOLE JOB'S SPEND (ADR-2865). The answer's read charges what it
 // found and records it on the claimed row before the turn resumes; the read of
 // the whole box charges the rest, never the answer's share again.
 //
@@ -121,7 +121,7 @@ func TestTheCollectionAtOverChargesOnlyPastTheAnswer(t *testing.T) {
 	}
 }
 
-// PASSES LOST WITH THEIR HOST PUBLISH THE ANSWER'S SPEND (ADR-0214). A verdict
+// PASSES LOST WITH THEIR HOST PUBLISH THE ANSWER'S SPEND (ADR-2865). A verdict
 // of lost is taken as the row holds it, with no read of a box that is gone; the
 // launch's record says what the answer's read found, a lower bound, and
 // charges nothing more.
@@ -152,7 +152,7 @@ func TestPassesLostWithTheirHostPublishTheAnswersSpend(t *testing.T) {
 	}
 }
 
-// AN ANNOUNCING ENDING CUTS THE PASSES IN ITS OWN READ (ADR-0214). A loss never
+// AN ANNOUNCING ENDING CUTS THE PASSES IN ITS OWN READ (ADR-2865). A loss never
 // waits in finishing: it records the passes cut, asks the job to end so its
 // script packs what they wrote, reads the box whole and publishes the launch
 // once, then ends the run.
@@ -226,7 +226,7 @@ func (s *passesSpy) ended() []PassOutcome {
 	return slices.Clone(s.ends)
 }
 
-// A RELAUNCH WAITS FOR ITS TURN'S PASSES AND COLLECTS THEM (ADR-0214). The
+// A RELAUNCH WAITS FOR ITS TURN'S PASSES AND COLLECTS THEM (ADR-2865). The
 // store refuses to launch over a job whose passes run; the frame waits on the
 // row, collects them once their verdict is there or they are past their bound
 // (charged and published), or records them lost where their box's host does
@@ -325,7 +325,7 @@ func TestARelaunchWaitsForItsTurnsPassesAndCollectsThem(t *testing.T) {
 	}
 }
 
-// A RETIRED SEAT'S RUN HAS ITS PASSES CUT (ADR-0214). The retirement reclaims
+// A RETIRED SEAT'S RUN HAS ITS PASSES CUT (ADR-2865). The retirement reclaims
 // the box before its ending, so the ending records the passes cut, finds the
 // box gone and publishes what the answer's read found; nothing waits in
 // finishing for passes no box runs any more.
@@ -391,7 +391,7 @@ func TestAJobItsBoxSaysIsFinishingIsRecordedInItsPassesThenAnswered(t *testing.T
 }
 
 // A FRAME'S COLLECTION AND AN ENDING DECIDED UNDER IT CHARGE AND PUBLISH ONCE
-// (ADR-0214). The frame reads the box, charges and publishes, and its write
+// (ADR-2865). The frame reads the box, charges and publishes, and its write
 // finds an ending decided since: the charge and the record land all the same,
 // and the ending's own collection charges nothing more and publishes nothing
 // again.
@@ -455,7 +455,7 @@ func (s *endingRace) CollectPasses(ctx context.Context, turnID string, c PassCol
 }
 
 // TWO NODES COLLECTING ONE JOB'S PASSES CHARGE AND PUBLISH THEM ONCE
-// (ADR-0214): a frame reading the box with no ending named, and an ending
+// (ADR-2865): a frame reading the box with no ending named, and an ending
 // another node decided and finishes meanwhile, which reads the row before the
 // frame's write lands. One collects at a time, recorded on the row; the other
 // is busy, and its retry finds the job charged and published.
@@ -518,7 +518,7 @@ func (s *peerEnding) CollectPasses(ctx context.Context, turnID string, c PassCol
 	return s.PendingStore.CollectPasses(ctx, turnID, c)
 }
 
-// A BOX ITS HARNESS'S PASSES RUN IN IS NOT ITS HOST'S TO RECLAIM (ADR-0214),
+// A BOX ITS HARNESS'S PASSES RUN IN IS NOT ITS HOST'S TO RECLAIM (ADR-2865),
 // even under an ending decided to reclaim it, until their collection reads it.
 //
 // Mutation: drop the passes from the host's sweep, and the box is killed
@@ -571,7 +571,7 @@ func passesOverPublished(r *recorder) int {
 }
 
 // PASSES WHOSE HOST IS GONE ARE RECORDED LOST AND THEIR END ANNOUNCED
-// (ADR-0214): a finishing run whose launch node stays away for the host grace
+// (ADR-2865): a finishing run whose launch node stays away for the host grace
 // has its passes' verdict written lost, and their end goes out so the ending
 // waiting on them goes on; never before the grace.
 //
@@ -603,7 +603,7 @@ func TestPassesWhoseHostIsGoneAreRecordedLostAndAnnounced(t *testing.T) {
 	}
 }
 
-// THE PASSES' POLL WRITES THEIR VERDICT, THEN ANNOUNCES THEIR END (ADR-0214):
+// THE PASSES' POLL WRITES THEIR VERDICT, THEN ANNOUNCES THEIR END (ADR-2865):
 // done once the job ends, cut at their bound or the turn's deadline, each on
 // the row before executor_passes_over goes out; passes still within both are
 // left running and nothing is announced, and a verdict the store refused is
@@ -673,7 +673,7 @@ func (endPassesFails) EndPasses(context.Context, string, string, PassOutcome, st
 }
 
 // AN ANSWER READ WHOSE RECORD FAILS HANDS ITS CHARGE BACK WITH THE CLAIM
-// (ADR-0214): the read charged the answer, and the claim's release carries that
+// (ADR-2865): the read charged the answer, and the claim's release carries that
 // charge, so the next claim charges nothing again.
 //
 // Mutation: release the claim without its charge, and the answer is charged
@@ -716,7 +716,7 @@ func (s *answerReadFails) RecordAnswerRead(ctx context.Context, turnID, launch s
 }
 
 // A PASSES COLLECTION WHOSE RECORD FAILS HANDS ITS CHARGE BACK WITH ITS CLAIM
-// (ADR-0214): the read charged the passes past the answer and published the
+// (ADR-2865): the read charged the passes past the answer and published the
 // launch's record, and the claim's release carries both, so the next
 // collection charges and publishes nothing again.
 //
@@ -771,7 +771,7 @@ func (s *collectPassesFails) CollectPasses(ctx context.Context, turnID string, c
 	return s.PendingStore.CollectPasses(ctx, turnID, c)
 }
 
-// A COLLECTION WHOSE CLAIM A NEWER LEASE TOOK OVER IS BUSY (ADR-0214): the
+// A COLLECTION WHOSE CLAIM A NEWER LEASE TOOK OVER IS BUSY (ADR-2865): the
 // passes are the new holder's to collect, so its caller neither keeps nor
 // reclaims the box under that read, and what it charged and published goes
 // back on the row for the new holder to count past.

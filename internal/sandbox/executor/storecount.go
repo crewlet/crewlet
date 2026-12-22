@@ -35,19 +35,19 @@ var errStoreAnswer = errors.New("executor: the run's session store does not read
 // ([sandbox.ControlTimeout]) a count.
 const storeCountWait = sandbox.FailureReadWait
 
-// storeCountBounded is cmd, a count asked of the box, ending IN THE BOX at
-// wait with every process it started: an exec's timeout stops only the
-// engine's wait ([sandbox.Sandbox.Exec]), and a count stuck on a pipe put in a
-// record's place would pile up a process a tick until the box ends. A watcher
-// KILLs the shell's process group at wait; a count ending first TERMs it, and
-// its trap KILLs its sleep (`$!`): a TERM landing before the sleep's exec is
-// caught by the handler it inherits, and lost. Neither waits on the other:
-// busybox ash's wait can miss a child's end there. `-$$` is the shell's own group in every cell: a
-// direct exec is detached into one, a container's or a pod's leads its session
-// (runc; local_box.go's containerBox.StartBackground), and where a runtime
-// leads none the kill finds no such group, since a live shell's pid names one
-// only it leads. Its stdio is /dev/null, so no exec waits on the watcher.
-func storeCountBounded(cmd string, wait time.Duration) string {
+// boundedInBox is cmd, a question asked of the box, ending IN THE BOX at wait
+// with every process it started: an exec's timeout stops only the engine's wait
+// ([sandbox.Sandbox.Exec]), and a count stuck on a pipe put in a record's place
+// would pile up a process a tick until the box ends. A watcher KILLs the
+// shell's process group at wait; a cmd ending first TERMs it, and its trap
+// KILLs its sleep (`$!`): a TERM landing before the sleep's exec is caught by
+// the handler it inherits, and lost. Neither waits on the other: busybox ash's
+// wait can miss a child's end there. `-$$` is the shell's own group in every
+// cell: a direct exec is detached into one, a container's or a pod's leads its
+// session (runc; local_box.go's containerBox.StartBackground), and where a
+// runtime leads none the kill finds no such group, since a live shell's pid
+// names one only it leads. Its stdio is /dev/null, so no exec waits on it.
+func boundedInBox(cmd string, wait time.Duration) string {
 	return fmt.Sprintf("( trap 'kill -s KILL $! 2> /dev/null; exit 0' TERM; sleep %d & wait $!; "+
 		"kill -s KILL -- -$$ ) > /dev/null 2>&1 < /dev/null & crw=$!\n( %s\n)\ncrx=$?; kill $crw 2> /dev/null; "+
 		"exit $crx\n",
@@ -86,13 +86,14 @@ func (c *storeCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.Req
 // holds for the run's session tree past where the run began
 // ([Paths.HermesRunStart], hermes_carry.py's requests): its assistant rows, a
 // delegated subagent's child session's among them (0.23.3's code), but the
-// notes Hermes writes as one. Measured on 0.23.3: as many as the requests
-// answered, a capped run's summary included, each within 0.35 s; a request an
-// end cuts off leaves no row. ONE EXEC A READ: a capped run costs its box one a
+// notes Hermes writes as one, each response once by its message_uid, which an
+// in-place compaction's copies keep (a copy of an earlier launch's counts
+// not). Measured on 0.23.3: as many as the main loop's calls, a capped run's
+// summary included, each within 0.35 s; a request an end cuts off leaves no
+// row. ONE EXEC A READ: a capped run costs its box one a
 // tick. NOT COUNTED, only at the cap's own stop: the first of a summary asked
 // twice for an empty answer, and both of a summary that fails (Hermes's code).
-// Added: the auxiliary calls the plugin's record names, a compression's
-// summary among them, which leave no row (hermes_carry.py's aux_requests).
+// Nor an auxiliary call (a compression's summary, a title), which is spend.
 func (Hermes) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths) (int, bool, error) {
 	raw, err := box.ReadFile(ctx, paths.HermesRunStart())
 	if err != nil {
@@ -108,8 +109,8 @@ func (Hermes) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Path
 			firstLine(string(raw), transcriptDetailLimit), errStoreAnswer)
 	}
 	q := shellword.Quote
-	res, err := box.Exec(ctx, storeCountBounded(hermesCarryRun(paths)+fmt.Sprintf("hcarry requests %s %s %d %s",
-		q(paths.HermesStateDB()), q(session), after, q(paths.HermesRecord())), storeCountWait),
+	res, err := box.Exec(ctx, boundedInBox(hermesCarryRun(paths)+fmt.Sprintf("hcarry requests %s %s %d",
+		q(paths.HermesStateDB()), q(session), after), storeCountWait),
 		sandbox.ExecOptions{TimeoutSec: storeCountWait.Seconds()})
 	if err != nil {
 		return 0, false, fmt.Errorf("executor: counting the run's requests in its Hermes session: %w", err)

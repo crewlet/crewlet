@@ -310,6 +310,10 @@ type RunEnding struct {
 	// continued ([resumeRefused]): the resume carries its round on once in a
 	// fresh session, as a refused request's.
 	ResumeRefused bool
+	// ContextExhausted says the session the run continued no longer fits its
+	// model's context ([outgrewItsModel]): where the run ended on it before any
+	// work, the resume carries its round on once in a fresh session too.
+	ContextExhausted bool
 	// At is when the ending was FIRST read back from its box
 	// ([LaunchRecord.CollectedAt]): the instant a vendor reset named as a time of
 	// day ("resets 4:30pm") is the next occurrence after. The first, because a
@@ -488,8 +492,7 @@ type CoordinatorOptions struct {
 
 	// CloseStopped ends the turn of a run a person stopped ([Coordinator.StopSeat])
 	// and answers how it ended for the executor log ([Coordinator.publishEnd]):
-	// by whom and why, whether its reply reached anybody ([RunCalls]), and the
-	// answer to the colleague whose ask the turn took up ([PendingRun.ColleagueAsk]).
+	// by whom and why, and whether its reply reached anybody ([RunCalls]).
 	// A turn PARKED on the run is also closed on the record
 	// ([types.AgentTurnStopped], [RunStop.Collected]). The engine implements it:
 	// only the agent layer reads [PendingRun.ExecuteState]. EVERY STOP, PARKED OR
@@ -501,15 +504,12 @@ type CoordinatorOptions struct {
 	CloseStopped func(ctx context.Context, run PendingRun, calls RunCalls) (executorkeep.Ending, error)
 
 	// TurnLost is handed every run whose decided ending is a LOSS
-	// ([PendingRun.lost]), to settle what the parked turn still owed outside the
-	// run: the colleague whose a2a_ask woke it ([PendingRun.ColleagueAsk]) is told
-	// it was lost, and how the turn ended is recorded ([Coordinator.publishEnd],
-	// [RunCalls]). THE ONE TERMINAL OF A PARKED TURN NO TURN FRAME ENDS (a resume
-	// ends a collected run's, [CoordinatorOptions.CloseStopped] a stop's); without
-	// it the ask waited for the idle sweep. A STEP OF THE ENDING, after the
-	// announcement and before the record is deleted, decided ONCE
-	// ([PendingRun.OwedEnd]); BEST EFFORT toward the asker, whose refusal must not
-	// hold the seat's inbox. Nil does nothing.
+	// ([PendingRun.lost]), to record how the parked turn ended
+	// ([Coordinator.publishEnd], [RunCalls]). THE ONE TERMINAL OF A PARKED TURN
+	// NO TURN FRAME ENDS (a resume ends a collected run's,
+	// [CoordinatorOptions.CloseStopped] a stop's). A STEP OF THE ENDING, after
+	// the announcement and before the record is deleted, decided ONCE
+	// ([PendingRun.OwedEnd]). Nil does nothing.
 	TurnLost func(ctx context.Context, run PendingRun, calls RunCalls) executorkeep.Ending
 
 	// SteersEnded publishes what became of every note a person sent the run's
@@ -517,13 +517,28 @@ type CoordinatorOptions struct {
 	// (told again by a later launch's brief), UNCONFIRMED (handed to a harness,
 	// never confirmed), MISSED (a take whose answer was lost recorded them read,
 	// no later job told them), EXPIRED (still WAITING, [RunSteer], or first read
-	// by a job that never started). The engine implements it: only it opens a
-	// note's seal. A STEP OF THE ENDING like CloseStopped, repeated after a crash
+	// by a job that never started). And what became of every wake the record
+	// holds, a run holding wakes alone included. The engine implements it: only
+	// it opens a note's seal. A STEP OF THE ENDING like CloseStopped, repeated after a crash
 	// under identities from the run, ending and note ([RecordedEnding.ID],
 	// [RecordedEnding.At]); an error keeps the ending for retry. A note filed once
 	// the ending is decided is refused ([PendingStore.FileNote]). Nil publishes
 	// nothing.
 	SteersEnded func(ctx context.Context, run PendingRun) error
+
+	// MeetsLeft takes an ending run out of every meet its row names
+	// ([PendingRun.Meets]): the engine records its seat left each, with how
+	// the run ended, and tells the rest. A STEP OF THE ENDING like
+	// SteersEnded, from the row alone, made before the record is deleted and
+	// repeated by a later attempt; it answers nothing, since a meet's word is
+	// best effort and never holds an ending. Nil leaves none.
+	MeetsLeft func(ctx context.Context, run PendingRun)
+
+	// FreshSession tells whom the run talks with live (the engine: its meets)
+	// that the job launch opened on turnID's row continues no session of the
+	// run's own ([LaunchRecord.NotContinued]): once, by the launch that decided
+	// it, once its job is recorded. Best effort; nil tells nobody.
+	FreshSession func(ctx context.Context, turnID, launch string)
 
 	// SteersConfirmed publishes, as delivered, every note and wake item a hook's
 	// serve to the run's job is recorded as having handed over ([readByServeOf]),
@@ -853,6 +868,10 @@ type Coordinator struct {
 	steersEnded     func(ctx context.Context, run PendingRun) error
 	steersConfirmed func(ctx context.Context, run PendingRun, notes []RunNote)
 	wakesEnded      func(ctx context.Context, run PendingRun, wakes []RunNote)
+	// meetsLeft is [CoordinatorOptions.MeetsLeft].
+	meetsLeft func(ctx context.Context, run PendingRun)
+	// onFreshSession is [CoordinatorOptions.FreshSession].
+	onFreshSession func(ctx context.Context, turnID, launch string)
 	// served is [CoordinatorOptions.Served].
 	served func(ctx context.Context, run PendingRun) []string
 	// seatCap is [CoordinatorOptions.SeatCap].
@@ -979,6 +998,9 @@ type Coordinator struct {
 	// conversations (seatcap.go). Under mu.
 	reserved map[string]int
 	heldRuns map[string]heldRun
+	// claims are the meets' claims this node holds, by claim id, each one of
+	// reserved's slots (meetclaim.go). Under mu.
+	claims map[uuid.UUID]*meetClaim
 	// waitingRuns is each run parked by `wait_for_run` this node counts, by
 	// turn: out of [Holding], its keys stay held while it waits, so its mail
 	// waits aside behind it (ADR-0176's amendment). Under mu.
@@ -1207,6 +1229,8 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		steersEnded:        opts.SteersEnded,
 		steersConfirmed:    opts.SteersConfirmed,
 		wakesEnded:         opts.WakesEnded,
+		meetsLeft:          opts.MeetsLeft,
+		onFreshSession:     opts.FreshSession,
 		served:             opts.Served,
 		seatCap:            opts.SeatCap,
 		readings:           opts.Readings,
@@ -1253,6 +1277,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		runs:         map[string]seatRuns{},
 		reserved:     map[string]int{},
 		heldRuns:     map[string]heldRun{},
+		claims:       map[uuid.UUID]*meetClaim{},
 		waitingRuns:  map[string]heldRun{},
 		freed:        map[string][]freedKey{},
 		asideFull:    map[string]bool{},
@@ -1959,7 +1984,8 @@ func (c *Coordinator) completeAdmitted(adm admitted, ev types.ExecutorFinished,
 		SpendGap: result.SpendGap,
 		Ended: RunEnding{Text: result.Text, Error: result.Error, Event: result.Event,
 			Limits: result.Limits, NoLimitExit: result.NoLimitExit, Success: result.Success, At: run.Launch.CollectedAt,
-			Refused: requestRefused(run, result), ResumeRefused: resumeRefused(run, result)},
+			Refused: requestRefused(run, result), ResumeRefused: resumeRefused(run, result),
+			ContextExhausted: outgrewItsModel(run, result)},
 	}, seen)
 	return err
 }
@@ -2064,16 +2090,16 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	// the claim was read before that write, and the resume on this claim (a round
 	// a replaced sign-in carries on in the box) reads it here. The same for the
 	// newest request's size ([LaunchRecord.Context]), the harness's count, its
-	// provider and release ([LaunchRecord.counted]: what the copy may have
+	// anchor and release ([LaunchRecord.counted]: what the copy may have
 	// compacted away) and its next-request estimate ([LaunchRecord.nextRequested]),
 	// each by the rule its record follows.
 	run.Launch.HarnessEnd = run.Launch.HarnessEnd.after(result.HarnessEnd)
 	// And why its box fell back, as the read recorded it too, for the verdict
 	// its turn's end says ([PendingRun.launchVerdict]): only ever set.
-	run.Launch.FellBackRefused = run.Launch.FellBackRefused || result.FellBackRefused
+	run.Launch.FellBackRefusal = cmp.Or(run.Launch.FellBackRefusal, result.FellBackRefusal)
 	run.Launch.Context = run.Launch.measured(result.LastRequest, run.LaunchID)
-	run.Launch.ResumedCount, run.Launch.CountProvider, run.Launch.CountRelease = run.Launch.counted(
-		result.ResumedCount, result.CountProvider, result.HarnessVersion)
+	run.Launch.ResumedCount, run.Launch.CountAnchor, run.Launch.CountRelease = run.Launch.counted(
+		result.ResumedCount, result.CountAnchor, result.HarnessVersion)
 	run.Launch.setNextRequest(run.Launch.nextRequested(result.NextRequest))
 	run.Charge = c.charge(ctx, run, result)
 	if run.passesRunning() {
@@ -2505,15 +2531,15 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// retired by the same collection.
 	at.spent = sessionSpent(asCollected(run, result, ended))
 	// THE JOB'S MAIN THREAD, read once on the box's host before the take
-	// (mainthread.go): the harness's count of the session and its provider (an
-	// OpenCode count's reply), and its next-request estimate, kept on the result
-	// and written with how the harness ended after the take; and the receipts of
+	// (mainthread.go): the harness's count of the session with its anchor, and
+	// its next-request estimate, kept on the result and written with how the
+	// harness ended after the take; and the receipts of
 	// its hooks' serves, settled BEFORE the take, a verdict the store does not
 	// answer handing the read back box-answered ([boxAnsweredError]).
 	asked := c.asksSummary(runner)
 	reading := c.readMainThread(ctx, run, box, runner, read, at, result, asked)
 	countWithheld(c.collectMeter, reading.Withheld)
-	result.ResumedCount, result.CountProvider, result.NextRequest = reading.Count, reading.Provider, reading.Next
+	result.ResumedCount, result.CountAnchor, result.NextRequest = reading.Count, reading.Anchor, reading.Next
 	if err := c.settleReceipts(ctx, run, reading.Receipts, read); err != nil {
 		return Result{}, false, &boxAnsweredError{err: err, end: at.harnessEnd()}
 	}
@@ -2538,8 +2564,8 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// and release, its next-request estimate and why its box fell back, in the
 	// same write.
 	c.markHarnessEnd(ctx, run, EndRead{End: result.HarnessEnd, Request: result.LastRequest,
-		Count: result.ResumedCount, CountProvider: result.CountProvider, CountRelease: result.HarnessVersion,
-		Next: result.NextRequest, FellBackRefused: result.FellBackRefused})
+		Count: result.ResumedCount, CountAnchor: result.CountAnchor, CountRelease: result.HarnessVersion,
+		Next: result.NextRequest, FellBackRefusal: result.FellBackRefusal})
 	if read == BoxReadPasses {
 		// NOTHING PAUSED: the ending keeps or reclaims the box, or the turn's
 		// next launch continues in it.
@@ -2734,8 +2760,8 @@ func cutShort(result Result, why, asked string) Result {
 // worded as the wall-clock cap: the two endings are told apart.
 func endedAtTurnCap(result Result, turnCap int, asked string) Result {
 	result.TurnCapExceeded, result.RoundCapped = true, false
-	return cutShort(result, fmt.Sprintf("the engine ended the run at its turn cap of %d model requests: while it "+
-		"worked, the engine's count of its record showed more requests than the cap allows, or the record held "+
+	return cutShort(result, fmt.Sprintf("the engine ended the run at its turn cap of %d agent steps: while it "+
+		"worked, the engine's count of its record showed more steps than the cap allows, or the record held "+
 		"lines too long to read that could hide them; what it had done by then is collected", turnCap), asked)
 }
 
@@ -2969,7 +2995,7 @@ func (c *Coordinator) publishLaunch(ctx context.Context, run PendingRun, result 
 			"turn_id", run.TurnID, "launch_id", run.LaunchID)
 		return run.Launch
 	}
-	rec := collectedRecord(run, facts, result, c.pinnedWindow(run.Harness, facts.Model), c.now())
+	rec := collectedRecord(run, facts, result, c.now())
 	rec.SpendDays = launchDays(c.spendDay(run), result)
 	ev := events.New(rec, events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID})
 	ev.Source = run.Role
@@ -3030,8 +3056,7 @@ func (c *Coordinator) meterGap(ctx context.Context, run PendingRun, result Resul
 // which is on the resumed phase record, so the two never sum past the turn's
 // spend. Its clock is the store's instant for the launch and this node's for the
 // collection, so DURATION includes the waiter's poll interval.
-func collectedRecord(run PendingRun, facts LaunchRecord, result Result, pinned int,
-	collected time.Time) types.ExecutorCollected {
+func collectedRecord(run PendingRun, facts LaunchRecord, result Result, collected time.Time) types.ExecutorCollected {
 	// THE SESSION AND RELEASE THE BOX NAMED are held to the shapes a harness gives
 	// them, whatever the runner or host made of them: each is the box's word, and
 	// one of any other shape is none, never cut (a shortened id names another).
@@ -3113,9 +3138,8 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, pinned i
 		}
 		rec.PassesUnread = p.Unread
 	}
-	// The window the run was pinned to, as its runner pins the model its launch
-	// recorded ([windowPinner]), none for a runner that pins none.
-	rec.ContextWindowTokens = pinned
+	// The window its harness said it held the run to, none where it said none.
+	rec.ContextWindowTokens = int(result.ReportedWindow)
 	if kept := result.Kept; kept != nil {
 		rec.SessionTakenBytes = kept.Bytes
 		// AND WHY IT WAS NOT KEPT, at the executor log's bound for the reason: it
@@ -5105,7 +5129,7 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 		run, rowRead = current, true
 	}
 	var handed []string
-	reclaimed, announced, withdrawn, ended, named := false, false, false, false, false
+	reclaimed, announced, withdrawn, ended, named, leftMeets := false, false, false, false, false, false
 	for range endingRounds {
 		if run.answerOwed() {
 			owing, err := c.letGoAnswer(ctx, run)
@@ -5262,6 +5286,13 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 					"recorded: %w", run.TurnID, err)
 			}
 			ended = true
+		}
+		// THE MEETS ITS ROW STILL NAMES are left, the rest told how it ended:
+		// best effort, as a colleague's answer is, so a meet's record never
+		// holds the run's ending. Once each attempt, harmless repeated.
+		if !leftMeets && c.meetsLeft != nil && len(run.Meets) > 0 {
+			c.meetsLeft(ctx, run)
+			leftMeets = true
 		}
 		if len(run.OwedEnd) > 0 {
 			if !mayAsk && c.keepsSessions() {
@@ -6473,6 +6504,7 @@ func (c *Coordinator) ReleaseSeat(handle string) {
 	maps.DeleteFunc(c.writing, func(_ string, w *runWrites) bool { return w.handle == handle })
 	// AND ITS SLOTS AND HELD RUNS with them: a recovery here counts afresh.
 	delete(c.reserved, handle)
+	c.dropMeetClaimsLocked(handle)
 	delete(c.freed, handle)
 	delete(c.asideFull, handle)
 	maps.DeleteFunc(c.heldRuns, func(_ string, r heldRun) bool { return r.handle == handle })
@@ -6546,6 +6578,7 @@ func runReport(run PendingRun, result Result) string {
 	if len(result.ShellsStopped) > 0 {
 		lines = append(lines, shellsStoppedText(result))
 	}
+	lines = append(lines, harnessLeftText(result)...)
 	switch {
 	case len(result.DeliveredRefs) > 0:
 		delivered := "Delivered: " + strings.Join(result.DeliveredRefs, ", ")
@@ -6646,6 +6679,10 @@ type AskedRun struct {
 	// having asked nothing else (waitover.go), never a person's answer.
 	Called        []types.CallReturned
 	CallsReturned bool
+
+	// Meet is what carried a run parked on a meet on ([PendingRun.MeetWait]):
+	// the message heard there, still sealed, or other mail; nil otherwise.
+	Meet *MeetHeard
 
 	// Refused is set where the question's outcome is no answer but the REFUSAL of a
 	// reply too large to be one ([PendingRun.AnswerRefusal]): what the run is told

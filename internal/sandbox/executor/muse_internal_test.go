@@ -25,7 +25,6 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/boxhelper"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/prereqtest"
-	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 	"github.com/crewlet/crewlet/internal/sourcetree"
@@ -367,19 +366,19 @@ func TestAMuseRunIsStartedOnItsPosture(t *testing.T) {
 	req := sandbox.RunRequest{Model: "muse-1", Effort: "high", Limits: sandbox.Limits{MaxTurns: 7}, System: "SEAT-TEXT",
 		MCPServers: map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://e/mcp",
 			Headers: map[string]string{"Authorization": "Bearer sekret-token"}}}}
-	cmd := (Muse{}).Command(req, Session{ID: "0b5e0000-0000-4000-8000-0000000000a1"}, p, p.MuseSettings())
+	cmd := (Muse{}).Script(req, Session{ID: "0b5e0000-0000-4000-8000-0000000000a1"}, p, p.MuseSettings())
 	for _, want := range []string{"muse exec --json --yolo", `--session-id "$s"`, "--disable-reminders",
 		"--disable-request-user-input", "--allow-workspace-switch",
-		"--model '\\''muse-1'\\''", "--reasoning-effort '\\''high'\\''", "--max-model-steps 7",
+		"--model 'muse-1'", "--reasoning-effort 'high'", "--max-model-steps 7",
 		museLayer + ` --prompt-file "$p"`, "at 1 4 25"} {
 		if !strings.Contains(cmd, want) {
-			t.Errorf("the command lacks %q:\n%s", want, cmd)
+			t.Errorf("the script lacks %q:\n%s", want, cmd)
 		}
 	}
 	if strings.Contains(cmd, "sekret-token") || strings.Contains(cmd, "SEAT-TEXT") {
-		t.Errorf("the command line carries the bridge's header or the standing instructions:\n%s", cmd)
+		t.Errorf("the script carries the bridge's header or the standing instructions:\n%s", cmd)
 	}
-	if strings.Contains((Muse{}).Command(sandbox.RunRequest{}, Session{ID: "x"}, p, ""), "--max-model-steps") {
+	if strings.Contains((Muse{}).Script(sandbox.RunRequest{}, Session{ID: "x"}, p, ""), "--max-model-steps") {
 		t.Error("a run with no cap is capped")
 	}
 }
@@ -800,7 +799,7 @@ func TestAMuseRunsArtifactsAreItsOwnFiles(t *testing.T) {
 	files, dirs := (Muse{}).artifactFiles(p), (Muse{}).artifactDirs(p)
 	if !slices.Equal(files, []string{p.MuseChildLines(), p.MuseChildRecords(), p.MuseChildRecords() + ".next", p.MuseHeldOpen(), p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
 		p.MuseNotesInstall(), p.MuseCheckoutLaunch(), p.MuseCheckoutSections(), p.MuseForeignRules(),
-		p.MuseHomeRulesOwn()}) ||
+		p.MuseHomeRulesOwn(), p.MusePluginOff(), p.MuseWiringError()}) ||
 		!slices.Equal(dirs, []string{p.MuseServers(), p.MuseServersFresh(), p.MuseNotesPlugin()}) {
 		t.Fatalf("artifacts = %v %v", files, dirs)
 	}
@@ -815,15 +814,19 @@ func TestAMuseRunsArtifactsAreItsOwnFiles(t *testing.T) {
 	}
 }
 
-// A MUSE SESSION IS JUDGED ON THE SAFE SIDE: its record holds no window, so a
-// relaunch hands the summarized telling, thins nothing, and counts a brief's
-// byte as a token.
+// A MUSE SESSION IS JUDGED ON THE SAFE SIDE: its record holds no window and its
+// box says no point, so a relaunch hands the summarized telling, thins nothing,
+// and counts a brief's byte as a token.
 //
-// Mutation: judge it by a window.
+// Mutation: charge its brief at 4, or give it a point reader.
 func TestAMuseSessionIsJudgedOnTheSafeSide(t *testing.T) {
 	got := SessionTraits(MuseName)
-	if got.FirstRequest != harnessprofile.FirstRequestBox || got.CallKeying != sandbox.CallKeyingNone || got.Charge != 1 {
+	if got.CallKeying != sandbox.CallKeyingNone || got.Charge != 1 {
 		t.Fatalf("traits = %+v", got)
+	}
+	point, err := NewMuse().ReadBoxPoint(t.Context(), sandbox.NewFakeSandbox("b"), sandbox.PointAsk{})
+	if err != nil || point.Mark != sandbox.PointUnread {
+		t.Fatalf("the box's point = %+v (%v), want unread, so it never proves a session whole", point, err)
 	}
 }
 
@@ -1075,16 +1078,17 @@ func TestAMuseRunsRequestsAreItsSessionsTracesAlone(t *testing.T) {
 	}
 }
 
-// EVERY COMPACTION'S SUMMARY IS CHARGED AND COUNTED ONCE: Muse makes it outside
-// the run's loop, so `run.usage` and the traces leave it out, and its
-// candidate's summary_call_metrics states it; the installed event's
-// summarizer_usage repeats it without its cache and is not read, live or at
-// collection. The fixture's three compactions (1.4.25, a stand-in) prompted
-// 11422, 11731 and 11714 tokens, 400 cached each, and answered 50 each.
+// EVERY COMPACTION'S SUMMARY IS CHARGED ONCE AND IS NO AGENT STEP: Muse makes
+// it outside the run's loop, so `run.usage` and the traces leave it out, and
+// its candidate's summary_call_metrics states it; the installed event's
+// summarizer_usage repeats it without its cache and is not read. The cap
+// counts the traces alone, live and at collection. The fixture's three
+// compactions (1.4.25, a stand-in) prompted 11422, 11731 and 11714 tokens,
+// 400 cached each, and answered 50 each.
 //
 // Mutation: leave the candidates out of the script, charge a summary twice,
-// or skip the provider calls in the count — the case fails.
-func TestEveryMuseCompactionSummaryIsChargedAndCountedOnce(t *testing.T) {
+// or count its provider calls as steps — the case fails.
+func TestEveryMuseCompactionSummaryIsChargedOnceAndIsNoStep(t *testing.T) {
 	const session = "0b5e0000-0000-4000-8000-000000000036"
 	main := "/.local/share/muse/sessions/2026/11/22/" + session + "/session.jsonl"
 	p := museScriptHome(t, map[string]string{main: "{}\n"})
@@ -1111,17 +1115,17 @@ func TestEveryMuseCompactionSummaryIsChargedAndCountedOnce(t *testing.T) {
 		charged.OutputTokens != 200+3*50 {
 		t.Errorf("charged %+v (stated %v), want the loop's usage and each summary's once", charged, stated)
 	}
-	if got := dec.Requests(); got != 4+3 {
-		t.Errorf("requests = %d, want the 4 traces and the 3 summaries", got)
+	if got := dec.Requests(); got != 4 {
+		t.Errorf("steps = %d, want the 4 traces alone", got)
 	}
 	// The live count reads the session's lines raw, the installed events among
-	// them: the 3 summaries, the fixture holding no trace.
+	// them: none, the fixture holding no trace.
 	live := &museTraceCount{}
 	for l := range bytes.SplitSeq(bytes.TrimSpace(museFixture(t, "compacted.session.jsonl")), []byte("\n")) {
 		live.Line(l)
 	}
-	if live.requests() != 3 {
-		t.Errorf("the live count read %d requests, want the 3 summaries", live.requests())
+	if live.requests() != 0 {
+		t.Errorf("the live count read %d steps, want none of the 3 summaries", live.requests())
 	}
 	if gap, why := dec.spendGap(); gap != "" {
 		t.Errorf("every summary read marks the run (%q, %q), want unmarked", gap, why)
@@ -1129,8 +1133,8 @@ func TestEveryMuseCompactionSummaryIsChargedAndCountedOnce(t *testing.T) {
 }
 
 // A COMPACTION WHOSE METRICS DID NOT READ MARKS THE RUN'S SPEND SHORT: its
-// candidate names a summary no figure states, so it is neither charged nor
-// counted, and the run says its figure is a lower bound.
+// candidate names a summary no figure states, so it is not charged, and the
+// run says its figure is a lower bound.
 //
 // Mutation: leave such a candidate unmarked, or mark a candidate whose metrics
 // read — the case fails.
@@ -1142,13 +1146,13 @@ func TestAMuseCompactionWithNoMetricsMarksItsRun(t *testing.T) {
 	}
 	var read museCompactions
 	read.line(candidate(`{"reason":"` + museSummaryMetrics + `","message":"{\"provider_calls\":1,\"input_tokens\":5}"}`))
-	if read.unread || read.calls != 1 {
-		t.Fatalf("a candidate whose metrics read left (unread %v, calls %d), want read, 1 call", read.unread, read.calls)
+	if read.unread || read.spent.InputTokens != 5 {
+		t.Fatalf("a candidate whose metrics read left (unread %v, spent %+v), want read, 5 in", read.unread, read.spent)
 	}
 	var none museCompactions
 	none.line(candidate(`{"reason":"other","message":"x"}`))
-	if !none.unread || none.calls != 0 {
-		t.Fatalf("a candidate with no metrics left (unread %v, calls %d), want unread, no call", none.unread, none.calls)
+	if !none.unread || none.spent != (museUsage{}) {
+		t.Fatalf("a candidate with no metrics left (unread %v, spent %+v), want unread, none", none.unread, none.spent)
 	}
 	dec := &museEvents{compactions: none}
 	if gap, why := dec.spendGap(); gap != types.SpendUnknown || why != types.SpendWhyCompactionUnread {

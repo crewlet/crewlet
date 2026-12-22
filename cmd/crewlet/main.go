@@ -50,6 +50,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/mcprelay"
+	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/research"
@@ -202,6 +203,8 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		return validateConfigs(rest, stdout, stderr)
 	case "schema":
 		return emitSchema(rest, stdout, stderr)
+	case "reference":
+		return emitReference(rest, stdout, stderr)
 	case "secrets":
 		return runSecrets(environ, rest, stdout, stderr)
 	case "config":
@@ -271,7 +274,9 @@ Usage:
   crewlet validate [flags]    Check both config tiers, or one document (a repository's
                               .crewlet/checks.yaml among them), without starting anything
   crewlet schema [tier]       Print a tier's JSON Schema (company by default),
-                              or the issue report catalogue
+                              or the issue report or insights catalogue
+  crewlet reference [page]    Print a reference page this build generates (every
+                              metric, every alarm), or list the pages
   crewlet migrate [config]    Apply pending schema migrations (-check reports only)
   crewlet budgets show        Show the durable token counters: each scope's day,
                               week and month, its ceiling and its state
@@ -2056,10 +2061,10 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// agreed with the fleet, through the reader the collector's duty
 			// resumes from, so one left by a move of the files is none here.
 			Objects: e.Backends(),
-			// The fleet's agent-to-agent authorization record, not this node's:
-			// a channel is opened by the node owning the requester's seat, so
-			// a per-node read would differ by answerer.
-			Channels: e.Backends().Fleet,
+			// The fleet's meet record, not this node's: a meet is written by
+			// whichever node holds the seat that moves it, so a per-node read
+			// would differ by answerer.
+			Meets: meet.NewStore(e.Backends().Fleet),
 			// The fleet's record of the operating insights it shares (ADR-0119).
 			Insights: e.Backends().Fleet,
 			// The company's limits record, whose notices every member reads.

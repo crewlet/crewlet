@@ -17,7 +17,6 @@
 claude-code:
   executor:
     runner: true
-    first_request: window
     series: "2.1"
     refuses_root: "--permission-mode bypassPermissions"
     temp_env: CLAUDE_CODE_TMPDIR
@@ -434,12 +433,16 @@ claude-code:
     - ".claude/shell-snapshots"
     - ".claude/telemetry"
   host_credential_paths: [".claude/.credentials.json"]
-  # .credentials.json is a login file, seeded whole. A refresh carries back its
-  # tokens and their expiry alone. NO identity_keys: it names no account, only
-  # claudeAiOauth's tokens, expiry, scopes and plan (measured on 2.1.330); the
-  # account is in .claude.json's oauthAccount, which is pruned, not a login.
+  # .credentials.json is a login file, seeded whole. A refresh rewrites
+  # claudeAiOauth whole from the token answer and the profile (measured on
+  # 2.1.330 and 2.1.353, harnessprofile/testdata/claude-code/refresh.measured.txt):
+  # its tokens, expiry, scopes (the answer's grant, which the next run acts on)
+  # and rate-limit tier, so each is carried back. It keeps subscriptionType and
+  # writes no other key. NO identity_keys: it names no account; the account is
+  # in .claude.json's oauthAccount, which is pruned, not a login.
   refresh_keys:
-    .credentials.json: [claudeAiOauth.accessToken, claudeAiOauth.refreshToken, claudeAiOauth.expiresAt]
+    .credentials.json: [claudeAiOauth.accessToken, claudeAiOauth.refreshToken, claudeAiOauth.expiresAt,
+      claudeAiOauth.scopes, claudeAiOauth.rateLimitTier]
   token_env: "CLAUDE_CODE_OAUTH_TOKEN"
   api_key_env: "ANTHROPIC_API_KEY"
   # How each credential begins: the hint a stored one shows, and what tells
@@ -674,7 +677,6 @@ claude-code:
 codex:
   executor:
     runner: true
-    first_request: window
     # The release the runner was measured on (the app-server's unix socket,
     # `turn/steer`, `exec --remote`): older is refused by the run's script and
     # `crewlet llm doctor`, newer runs with fresh sessions only. And the
@@ -1218,7 +1220,6 @@ qwen-code:
   # agent's tool batches (qwenDenied).
   executor:
     runner: true
-    first_request: box
     floor: "0.28.4"
   binary: qwen
   written_for: "Qwen Code 0.28.x, measured on 0.28.4 (`qwen --version`)"
@@ -1496,21 +1497,26 @@ qwen-code:
   #
   # The login is 0.28's "Qwen Account with Subscription" (Plus or Pro),
   # `--auth-type qwen-subscription`, made with the harness by hand and
-  # adopted: its tokens in subscription_credentials.json in the home's .qwen
-  # (baseUrl, clientId, tokens {access_token, refresh_token, expiresAt},
-  # models), its endpoint a constant of the bundle that no variable moves. Read from
-  # 0.28.4's bundle and Qwen Code's docs, NOT MEASURED against Qwen's service. Free Qwen
-  # OAuth stays refused by the harness itself ("Qwen OAuth free tier was
-  # discontinued on 2026-04-15").
+  # adopted: subscription_credentials.json in the home's .qwen (revision,
+  # baseUrl, clientId, models, tokens), its endpoints constants of the bundle
+  # that no variable moves. Measured against a stand-in on 0.28.4 and 0.30.9
+  # (harnessprofile/testdata/qwen-code/refresh.measured.txt), NOT against
+  # Qwen's service. Free Qwen OAuth stays refused by the harness itself ("Qwen
+  # OAuth free tier was discontinued on 2026-04-15").
   key_args: ["--auth-type", "openai"]
   subscription_args: ["--auth-type", "qwen-subscription"]
   credential_paths: [".qwen/subscription_credentials.json"]
-  # A login file, seeded whole. A refresh carries back its tokens and expiry
-  # alone, never its baseUrl, clientId or model list (the 0.28.4 schema,
-  # measured against stubs). It names no account; where its access token is a
-  # JWT, its subject is held (not measured).
+  # A login file, seeded whole. A refresh rewrites tokens whole from the token
+  # answer and nothing else (measured, the record above), so its tokens,
+  # expiry and scope (the grant of the token beside it) are carried back. Not
+  # token_type, which the harness refuses unless "Bearer"; nor baseUrl, which
+  # a refresh never writes, no call goes to, and which is no login unless it
+  # is the bundle's; nor models, which only 0.28.4 rewrites, from /models on
+  # every call. It names no account; where its access token is a JWT, its
+  # subject is held (not measured).
   refresh_keys:
-    subscription_credentials.json: [tokens.access_token, tokens.refresh_token, tokens.expiresAt, tokens.expires_in]
+    subscription_credentials.json: [tokens.access_token, tokens.refresh_token, tokens.expiresAt, tokens.expires_in,
+      tokens.scope]
   identity_keys:
     subscription_credentials.json: [tokens.access_token.@subject]
   api_key_env: "OPENAI_API_KEY"
@@ -1554,7 +1560,6 @@ qwen-code:
 opencode:
   executor:
     runner: true
-    first_request: box
     floor: "2.3.2"
   binary: opencode
   # OPENCODE 2 ONLY — the `@opencode/cli` package. 1.x (npm's `opencode-ai`)
@@ -2016,18 +2021,17 @@ opencode:
     - sentinel: "provider.auth"
 
 copilot:
-  # The in-box runner (internal/sandbox/executor's copilot.go), on 1.0.114, the
-  # release supported. No refuses_root: 1.0.114 ran --yolo as uid 0 and ran its tools
-  # (measured in a node:24-bookworm container). The run's script refuses a
-  # release below 1.0.114.
+  # The in-box runner (internal/sandbox/executor's copilot.go), on 1.0.129, the
+  # release supported. No refuses_root: 1.0.129 ran --yolo as uid 0 and ran its
+  # tools (measured in a root container). The run's script refuses a release
+  # below 1.0.129.
   executor:
     runner: true
-    first_request: box
-    floor: "1.0.114"
+    floor: "1.0.129"
   binary: copilot
-  written_for: "GitHub Copilot CLI 1.0.114 (`copilot --version`)"
+  written_for: "GitHub Copilot CLI 1.0.129 (`copilot --version`)"
   version_args: ["--version"]
-  # EVERY FLAG BELOW KEEPS THE HARNESS TO ITS CALL. Measured on 1.0.114 through
+  # EVERY FLAG BELOW KEEPS THE HARNESS TO ITS CALL. Measured on 1.0.129 through
   # the engine's own code path, on a custom provider (COPILOT_PROVIDER_BASE_URL
   # at a local stand-in), with the state directory inside a git checkout and
   # every level above the call holding an AGENTS.md, CLAUDE.md, GEMINI.md,
@@ -2037,9 +2041,10 @@ copilot:
   # tool offered.
   #
   #   -s                          stdout is the answer and nothing else.
-  #                               Without it the harness prints a "Disabled
-  #                               tools" line, a line per tool call and a
-  #                               usage footer around the answer.
+  #                               Without it stdout carries a "Disabled
+  #                               tools" line and a line per tool call
+  #                               around the answer, and stderr a usage
+  #                               footer.
   #   --disable-client-telemetry  no connection but the call's own: without
   #                               it a call looked up api.github.com, which
   #                               is not the provider; with it, none, and
@@ -2047,16 +2052,16 @@ copilot:
   #   --available-tools           the tools that EXIST for the call: the web
   #                               tools. The deny list alone does not get
   #                               there — with shell, write and read denied,
-  #                               21 tools were still offered (view, grep,
+  #                               22 tools were still offered (view, grep,
   #                               glob, task, sql among them), refused only
   #                               once called — and the allowlist also takes
   #                               the skill and custom-agent listings out of
-  #                               the system prompt (7.7k characters of
+  #                               the system prompt (8.6k characters of
   #                               vendor prompt instead of 21.6k). It fails
   #                               closed: a name that matches no tool adds
   #                               nothing. web_fetch is the harness's own fetch;
   #                               web_search does not exist on a custom
-  #                               provider, and the 1.0.114 bundle lists it
+  #                               provider, and the 1.0.129 bundle lists it
   #                               among the tools of the built-in GitHub MCP
   #                               server on a GitHub sign-in, which is why
   #                               that server is left on (not measured: no
@@ -2081,11 +2086,11 @@ copilot:
   # so a value standing alone after one would be read into it.
   #
   # The `.git` file the engine writes into the call's directory ends the
-  # walk for instruction files, hooks and repository settings there. The
-  # harness's custom-agent discovery walks past it to the enclosing repository's
-  # root and opens every .github/agents and .claude/agents file on the way;
-  # none reaches a request, because the task tool that lists them is not
-  # among the available tools.
+  # walk for instruction files, hooks and repository settings there
+  # (measured on 1.0.129). The harness's custom-agent discovery walks past
+  # it to the enclosing repository's root and opens every .github/agents and
+  # .claude/agents file on the way; none reaches a request, because the task
+  # tool that lists them is not among the available tools.
   #
   # NOT --no-custom-instructions: it switches off the AGENTS.md this
   # profile's append channel writes. Memory is off in prompt mode unless
@@ -2108,13 +2113,15 @@ copilot:
     - "read"
   local_tools: denied
   # WEB OFF: the web tools out of --available-tools and no URL allowed, nothing
-  # left to --deny-tool. Measured on 1.0.114: with --allow-all-urls,
+  # left to --deny-tool. Measured on 1.0.129: with --allow-all-urls,
   # --allow-url, COPILOT_ALLOW_ALL=true and a home allowedUrls all set, a
   # web_fetch call was answered "Tool 'web_fetch' does not exist", with the
   # crewlet server and without. `crewlet` keeps the allowlist where a call has
-  # no server: an empty --available-tools is no allowlist (all 21 tools were
-  # offered), and a name matching no tool adds nothing.
-  web_tools_note: "web_fetch and web_search left out of --available-tools, no URL allowed; measured: web_fetch does not exist on 1.0.114"
+  # no server, as a name matching no tool adds nothing. An empty
+  # --available-tools offered no tool either, but naming the engine's own
+  # server keeps the denial off how a release reads an empty value, and the
+  # list is the one the server's arguments extend.
+  web_tools_note: "web_fetch and web_search left out of --available-tools, no URL allowed; measured: web_fetch does not exist on 1.0.129"
   web_denial:
     complete_args:
       - "-s"
@@ -2128,7 +2135,7 @@ copilot:
       - "--deny-tool"
       - "read"
   model_args: ["--model", "{model}"]
-  # Measured on 1.0.114: clap refuses any other value, and a model that refuses
+  # Measured on 1.0.129: clap refuses any other value, and a model that refuses
   # the effort fails the call (a stand-in answering 400: exit 1, the
   # provider's message on stderr).
   effort:
@@ -2141,15 +2148,15 @@ copilot:
   #
   # The append channel is an AGENTS.md in the call's own directory, which the
   # harness reads on every run with nothing on argv asking for it. Measured on
-  # 1.0.114: its text lands inside the system prompt as a
+  # 1.0.129: its text lands inside the system prompt as a
   # <custom_instruction> block, after the vendor's identity ("You are the
   # GitHub Copilot CLI, a terminal assistant built by GitHub. You are running
-  # in non-interactive mode…"), its tool guidance and its environment block,
-  # and before a session block; about 7,800 characters of vendor prompt with
-  # the tools above, 5,850 of them before the engine's text. A 128 KB text
-  # arrived whole. The environment block names the call's directory, so
-  # per-call bytes precede the engine's text and nothing about this channel
-  # is a cacheable prefix.
+  # in non-interactive mode…"), its tool guidance, its environment block and
+  # its tool notes, and before a notifications and a session block; about
+  # 8,550 characters of vendor prompt with the tools above, 6,170 of them
+  # before the engine's text. A 138 KB text arrived whole. The environment
+  # block names the call's directory, so per-call bytes precede the engine's
+  # text and nothing about this channel is a cacheable prefix.
   append_system_prompt:
     file:
       name: "AGENTS.md"
@@ -2169,8 +2176,10 @@ copilot:
   # so the cached reads are reported and not added again
   # (input_includes_cache). Its cache writes are inside it too: a reply
   # reporting cache_write_tokens 11 of its 1,000 was recorded as
-  # cacheWriteTokens 11 and inputTokens 1000 (measured on 1.0.114, against a
+  # cacheWriteTokens 11 and inputTokens 1000 (measured on 1.0.129, against a
   # stand-in). One entry per model the call used; every measured call used one.
+  # The report's modelMetrics and agentMetrics are keyed by name; the
+  # providerModelMetrics list is what is read.
   usage_file_args: ["--usage-output-file", "{usage_file}"]
   usage:
     input: [["providerModelMetrics", "0", "metrics", "usage", "inputTokens"]]
@@ -2180,7 +2189,7 @@ copilot:
     input_includes_cache: true
   # NO SERVER OF THE HOME'S OWN: the harness starts every server its home's
   # mcp-config.json names on every run, beside any --additional-mcp-config —
-  # measured on 1.0.114, a server planted there started — and nothing in its
+  # measured on 1.0.129, a server planted there started — and nothing in its
   # help or settings keeps that file out, so the profile writes it, empty,
   # every generation.
   seed_files:
@@ -2189,7 +2198,7 @@ copilot:
   # THE SEAT'S TOOLS: one stdio server in a configuration file in the call's
   # own directory, added with --additional-mcp-config, made available beside
   # the web tools (--available-tools) and allowed (--allow-tool) by the
-  # server's name, which covers every tool it lists. Measured on 1.0.114 through the engine's own code path on a
+  # server's name, which covers every tool it lists. Measured on 1.0.129 through the engine's own code path on a
   # custom provider against a local stand-in, the state directory inside a
   # checkout holding an .mcp.json, .github/mcp.json, .vscode/mcp.json,
   # .copilot/mcp-config.json and every other harness's MCP configuration at each
@@ -2218,14 +2227,14 @@ copilot:
   # prose and the calls it asked for, each written before the calls run. The
   # harness hands the server each call's toolCallId in its `_meta`, as
   # `com.github.copilot/toolCallId`, so a call is joined to its request by id
-  # (measured on 1.0.114); the server's tools are spelled `crewlet-<name>`.
+  # (measured on 1.0.129); the server's tools are spelled `crewlet-<name>`.
   #
   # The session's directory is named by an id the harness mints — --session-id
   # takes a UUID only, which the engine's session id is not — so the file is
   # told by its first line, whose session.start names the call's working
   # directory (owner).
   #
-  # Measured on 1.0.114: each request's counts in the file before its calls
+  # Measured on 1.0.129: each request's counts in the file before its calls
   # had returned, their sum equal to the usage report's.
   requests:
     source: file
@@ -2256,14 +2265,14 @@ copilot:
   env:
     # Auto-update is on by default for a standalone install, and it would
     # download a newer harness into each seat's own cache and run that instead
-    # of the one installed. Read from `copilot help environment` on 1.0.114;
+    # of the one installed. Read from `copilot help environment` on 1.0.129;
     # no measured call attempted an update.
     COPILOT_AUTO_UPDATE: "false"
   # THE LOGIN IS THE SYSTEM KEYCHAIN'S, or this file's. `copilot login` keeps
   # its token in the keychain — the Secret Service on Linux — and where none
   # answers, as on a headless engine host, asks "Store token in plaintext
   # config file? (y/N)" and, told yes, writes it under `copilotTokens` in
-  # .copilot/config.json (read from the 1.0.114 bundle and its runtime
+  # .copilot/config.json (read from the 1.0.129 bundle and its runtime
   # addon; `.copilot/hosts.json`, which this list named before, appears in
   # neither). A login kept in a keychain is out of a seat's reach: sign the
   # entry in with `crewlet llm login`, answering yes, or give it a token
@@ -2278,18 +2287,19 @@ copilot:
   # <login>": "<token>"}`) it adds the same token under `authTokens`
   # (`{"https://github.com:<login>:github": {"token": "<token>"}}`), and signs
   # in from `authTokens` alone, `copilotTokens` empty or absent (measured on
-  # 1.0.114, offline, with a stand-in login).
+  # 1.0.129 with a stand-in login GitHub refused; offline, where it signs in
+  # to nothing, it adds nothing).
   credential_paths: [".copilot/config.json"]
   login_keys:
     config.json: ["copilotTokens", "authTokens", "lastLoggedInUser", "loggedInUsers"]
-  # The file opens with two `//` lines (measured on 1.0.114), read set aside.
+  # The file opens with two `//` lines (measured on 1.0.129), read set aside.
   comment_lines: ["config.json"]
-  # What a call leaves in the seat's home, measured on 1.0.114: a session
+  # What a call leaves in the seat's home, measured on 1.0.129: a session
   # directory holding the call's events, the session database every session
-  # is indexed in (which the harness's own session_store_sql tool queries)
-  # with its write-ahead log and shared memory, an empty installed-plugins
-  # directory and an empty settings.json.lock, all outliving the call.
-  # The standalone binary also unpacks its 282 MB package under
+  # is indexed in (which the harness's own session_store_sql tool queries),
+  # with its write-ahead log and shared memory while the call runs, an empty
+  # installed-plugins directory and an empty settings.json.lock.
+  # The standalone binary also unpacks its 381 MB package under
   # XDG_CACHE_HOME/copilot/pkg on its first run, once per seat: the cache
   # is the seat's own, and nothing in a profile can point it elsewhere.
   volatile_paths:
@@ -2304,21 +2314,21 @@ copilot:
   # `-from-host` keeps an adopted file under its file name and a seat is
   # seeded only with the names credential_paths gives, so gh's file was
   # adopted as `hosts.yml`, reported as the login found, and read by no
-  # seat. Nor does this harness read that file: the 1.0.98 bundle reaches a gh
-  # sign-in by RUNNING `gh auth token` (which may answer from a keyring), and
-  # handing every seat gh's own token, with gh's scopes, is not this
-  # profile's decision — COPILOT_GITHUB_TOKEN below is the way to give a seat
-  # a GitHub token.
+  # seat. Nor is that file how this harness signs in to gh: the 1.0.129
+  # bundle reaches a gh sign-in by RUNNING `gh auth token` (which may answer
+  # from a keyring), and handing every seat gh's own token, with gh's scopes,
+  # is not this profile's decision — COPILOT_GITHUB_TOKEN below is the way to
+  # give a seat a GitHub token.
   host_credential_paths: [".copilot/config.json"]
   # The account a login is: lastLoggedInUser and loggedInUsers, the host and
   # login it signed in as. The first use of a login adds its token under
-  # authTokens and keeps both (measured on 1.0.114), and its bundle holds no
+  # authTokens and keeps both (measured on 1.0.129), and its bundle holds no
   # refresh (read), so a copy naming another user is no refresh.
   identity_keys:
     config.json: ["lastLoggedInUser", "loggedInUsers"]
   # Copilot authenticates with a GitHub token, read from COPILOT_GITHUB_TOKEN,
   # then GH_TOKEN, then GITHUB_TOKEN, ALL THREE ABOVE ITS OWN LOGIN. Measured on
-  # 1.0.114 (--log-level debug): its sign-in tries Hmac, ApiKey and
+  # 1.0.129 (--log-level debug): its sign-in tries Hmac, ApiKey and
   # CopilotApiToken, then GitHubToken (these variables), and only then
   # UserToken (the login config.json or a keychain holds) and GhCli; a GitHub
   # App installation token (ghs_) in GITHUB_TOKEN is taken as GitHubToken.
@@ -2335,14 +2345,14 @@ copilot:
   sign_in_env: ["GH_TOKEN", "GITHUB_TOKEN"]
   # Which endpoint a call reaches where an entry's env names a provider of its
   # own, and the GitHub host its sign-in and API requests go to (`copilot help
-  # environment`, 1.0.114), none of it a credential: two entries that differ
+  # environment`, 1.0.129), none of it a credential: two entries that differ
   # here are two sign-ins, and a session one ran is not continued under the
   # other. COPILOT_PROVIDERS_CONFIG is a file's path, which is all the entry
   # names: the providers in the file are the box's.
   identity_env: ["COPILOT_PROVIDERS_CONFIG", "COPILOT_PROVIDER_BASE_URL", "COPILOT_PROVIDER_TYPE",
     "COPILOT_PROVIDER_WIRE_API", "COPILOT_GH_HOST", "GH_HOST"]
   login_args: ["login"]
-  # No logout_args: 1.0.114 has no logout command (`copilot logout` exits 1 on
+  # No logout_args: 1.0.129 has no logout command (`copilot logout` exits 1 on
   # "Invalid command format", and `copilot --help` lists none, measured);
   # `/logout` is a slash command. A logout removes the login's files.
   # NOT MEASURED, the limit markers below: generic phrases rather than this
@@ -2354,12 +2364,12 @@ copilot:
   limit_markers:
     - sentinel: "usage limit"
     - sentinel: "rate limit"
-  # The harness's own report, measured on 1.0.114 against a stand-in model
+  # The harness's own report, measured on 1.0.129 against a stand-in model
   # through COPILOT_PROVIDER_* (BYOK), NOT against GitHub's service: a 429,
   # retried five times, ends the run on a `session.error` of errorType
   # `rate_limit`, exit 1, in the session's events.jsonl (`in: record`) and on an
   # executor's stream, whose "Rate limit" no sentinel above matches. `quota` is
-  # the other limit type session-events.d.ts declares. No said_path: the whole
+  # the other limit type the 1.0.129 session-events.d.ts declares. No said_path: the whole
   # line is what is shown, so the service's errorCode (user_weekly_rate_limited,
   # quota_exceeded, ...) is kept beside the sentence.
   limit_events:
@@ -2371,11 +2381,12 @@ copilot:
       match:
         - {path: ["type"], equals: "session.error"}
         - {path: ["data", "errorType"], equals: "quota"}
-  # The harness's own words. Signed out, 1.0.114 exits 1 on "Error: No
+  # The harness's own words. Signed out, 1.0.129 exits 1 on "Error: No
   # authentication information found." (measured); a credential the service
-  # refuses is "Authentication failed for this account. Sign in again with
-  # /login, then retry." or "Authentication failed: <reason>" (read from the
-  # 1.0.114 bundle).
+  # refuses is "Error: Authentication failed (Request ID: …)" (measured, a
+  # placeholder ghs_ token in GITHUB_TOKEN), "Authentication failed for this
+  # account. Sign in again with /login, then retry." or "Authentication
+  # failed: <reason>" (read from the 1.0.129 bundle).
   auth_markers:
     - sentinel: "No authentication information found"
     - sentinel: "Authentication failed"
@@ -2385,7 +2396,6 @@ grok:
   # release is refused, a newer one runs sessions of its own only.
   executor:
     runner: true
-    first_request: box
     floor: "2.0.15"
   binary: grok
   # xAI'S OWN HARNESS (installed from x.ai/cli/unified, whose 2.0 runs Cursor's
@@ -2583,9 +2593,10 @@ grok:
   # stopped at that line and fails, rather than passing off what it had
   # written as an answer.
   failure_markers: ["a headless run cannot ask for approval"]
-  # The login file 2.0.15's binary names; `grok login --device-auth` signs in
-  # through Cursor's site, and no account completed one here, so where it
-  # writes is unverified on 2.0.15 (docs/concepts/llm-backends.md).
+  # The login file: `grok login` signs in through Cursor's site and writes it
+  # and nothing else of the login (measured on 2.0.25 against a stand-in, the
+  # record below). Bare, so the harness picks its route: --device-auth and
+  # --oauth signed in the same way there, with a terminal or without one.
   credential_paths: [".grok/auth.json"]
   # What a call leaves in the seat's home, measured on 2.0.15: agent-host/
   # (the daemon's state, every session's store, transcripts, leases, logs),
@@ -2636,13 +2647,15 @@ grok:
     - ".bashrc"
   host_credential_paths: [".grok/auth.json"]
   # A login file, seeded whole. A refresh carries back each entry's token,
-  # refresh token and expiry alone, never its issuer, client or mode. The
-  # account it is: each entry's user_id, the entries keyed
-  # `<issuer>::<client_id>` (so `*`: the key holds dots), and the subject of
-  # its token where that is a JWT. Measured on 1.0; 2.0.15 signs in through
-  # Cursor's site, and its file is unverified.
+  # refresh token, expiry, creation time and team links (which only a refresh
+  # or a sign-in rewrites, and the next run reads), never its issuer, origin or
+  # mode. The account it is: each entry's user_id and its token's subject. The
+  # entries are keyed `<issuer>::<client_id>` on 1.0 and `cursor::session` for
+  # 2.0.25's sign-in through Cursor (so `*`: the key holds dots). Measured on
+  # 1.0 and 2.0.25, harnessprofile/testdata/grok/refresh.measured.txt.
   refresh_keys:
-    auth.json: ["*.key", "*.refresh_token", "*.expires_at"]
+    auth.json: ["*.key", "*.refresh_token", "*.expires_at", "*.create_time", "*.linked_xai_team_id",
+      "*.cursor_team_id"]
   identity_keys:
     auth.json: ["*.user_id", "*.key.@subject"]
   # THE HARNESS'S OWN WORD: signed out, 2.0.15 says "set the XAI_API_KEY
@@ -2652,6 +2665,25 @@ grok:
   # Where the key is sent, and the models list fetched from (measured on
   # 2.0.15: each call asks the base's /v1/api-key first).
   identity_env: ["GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL"]
+  # `grok login`, which writes credential_paths' file (above).
+  login_args: ["login"]
+  # `grok whoami` exits 0 signed in AND signed out, so its JSON's
+  # isAuthenticated is the answer; a refresh refused or not reaching Cursor
+  # exits 1 with no such field and the reason as message (measured on 2.0.25).
+  # It names no account: its GetMe answer was not measured.
+  status_args: ["whoami", "--format", "json"]
+  status_text_args: ["whoami"]
+  status_fields:
+    signed_in: [["isAuthenticated"]]
+    detail: [["message"]]
+  # `grok logout` ends the session at Cursor (POST /auth/logout with each
+  # token) and empties auth.json, exiting 0 even when a sign-out failed (a
+  # 404, a 500 or no answer to either, or 401s to both), which it says on
+  # stderr with the marker below. A 401 for one token beside a 200 for the
+  # other it does not report, so that token may stay live unseen (measured on
+  # 2.0.25).
+  logout_args: ["logout"]
+  logout_failure_markers: ["The server sign-out could not be confirmed"]
   # The harness's own framing of what the API refused, measured on 2.0.15
   # with the API at a local stand-in: a 402 reads "Internal error: {"message":
   # "API error (status 402 Payment Required): …", and a 429 is relayed as the
@@ -2678,7 +2710,6 @@ muse-code:
   # container, as uid 0).
   executor:
     runner: true
-    first_request: box
     floor: "1.4.25"
   binary: muse
   # Meta's own family, and the field is an open set for exactly this case:
@@ -3077,7 +3108,6 @@ kimi-code:
   # release below 2.7.2.
   executor:
     runner: true
-    first_request: box
     floor: "2.7.2"
   binary: kimi
   # MOONSHOT'S OWN HARNESS, `@moonshot-ai/kimi-code` — NOT the unscoped `kimi-code`
@@ -3590,13 +3620,17 @@ kimi-code:
   # those tables alone, a box with the file whole, as a person's own home
   # holds it, and nothing of it is carried back. Which login it is: the provider and
   # services, where its token is sent. A run refreshes only kimi-code.json, a
-  # login file seeded whole whose tokens and expiry alone a refresh carries
-  # back; it names no account, and where its access token is a JWT its
-  # subject is held (not measured).
+  # login file seeded whole, rewriting it whole from the token answer
+  # (measured on 2.10.1, harnessprofile/testdata/kimi-code/refresh.measured.txt):
+  # its tokens, expiry and scope (the grant of the token beside it) are
+  # carried back, not token_type, which no call acts on. It names no account;
+  # its access token, a JWT (read from the bundle), is held by its subject, so
+  # a refused refresh, which empties the tokens, reads as another login and
+  # carries nothing.
   login_keys:
     config.toml: [default_model, default_provider, models, providers, services, thinking]
   refresh_keys:
-    kimi-code.json: [access_token, refresh_token, expires_at, expires_in]
+    kimi-code.json: [access_token, refresh_token, expires_at, expires_in, scope]
   identity_keys:
     config.toml: [default_provider, providers, services]
     kimi-code.json: [access_token.@subject]
@@ -3682,7 +3716,6 @@ kimi-code:
 hermes:
   executor:
     runner: true
-    first_request: box
     # The one release the runner was measured on (`chat --format stream-json`,
     # the gateway's session.steer, its plugin hooks and its session store):
     # older is refused by the run's script and `crewlet llm doctor`, newer runs
@@ -3998,12 +4031,15 @@ hermes:
     - ".hermes/auth.json"
     - ".hermes/shared/nous_auth.json"
   # auth.json (the provider choice, the Nous login and the pool) and its
-  # shared copy are login files, seeded whole; a refresh carries back the Nous
-  # login's tokens and expiry alone, never a portal or inference URL, the TLS
-  # settings, the provider choice or the pool, which the harness reseeds from
-  # the Nous login on loading it (0.23.3's persist_nous_credentials and
-  # load_pool, read). Which account: the Nous login's user_id where it has
-  # one, and its access token's subject, a JWT (measured against stubs).
+  # shared copy are login files, seeded whole. A refresh rewrites the Nous
+  # login's tokens, expiry, scope and refresh horizon (refresh_expires_at),
+  # all carried back: the next refresh asks for that scope, and the horizon
+  # says when the sign-in dies. Never a portal or inference URL (a refresh
+  # sets the latter from the answer, else the default), the TLS settings, the
+  # provider choice, the agent key or the pool, which the next run derives
+  # from the login again (measured on 1.0.8, 1.0.3 and 0.23.3,
+  # harnessprofile/testdata/hermes/refresh.measured.txt). Which account: the
+  # Nous login's user_id where it has one, and its access token's subject, a JWT.
   # .env is a MIXED FILE: it is every variable the harness
   # starts with, base URLs and tool settings beside the keys, so a home is
   # seeded with, and a refresh carries back, only the provider API keys: each
@@ -4014,8 +4050,9 @@ hermes:
   # entry on one gives it through its env (env_sign_in).
   refresh_keys:
     auth.json: [providers.nous.access_token, providers.nous.refresh_token, providers.nous.obtained_at,
-      providers.nous.expires_at, providers.nous.expires_in]
-    nous_auth.json: [access_token, refresh_token, obtained_at, expires_at]
+      providers.nous.expires_at, providers.nous.expires_in, providers.nous.scope,
+      providers.nous.refresh_expires_at]
+    nous_auth.json: [access_token, refresh_token, obtained_at, expires_at, scope, refresh_expires_at]
   login_keys:
     .env: &hermes_env_keys [
       ACTUAL_API_KEY, AI_GATEWAY_API_KEY, ALIBABA_CODING_PLAN_API_KEY,
@@ -4139,7 +4176,6 @@ pi:
   # node:24-bookworm container).
   executor:
     runner: true
-    first_request: box
     floor: "1.6.0"
   binary: pi
   # `@earendil-works/pi-coding-agent`. The project moved from Mario Zechner's
@@ -4514,7 +4550,6 @@ pi:
 antigravity-cli:
   executor:
     runner: true
-    first_request: box
     floor: "1.5.30"
   binary: agy
   # Moving to another release measures again every builtin it declares: the

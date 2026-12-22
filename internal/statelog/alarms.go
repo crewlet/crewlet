@@ -659,6 +659,11 @@ type Reading struct {
 	CodeMaintenanceRefused                        int
 	CodeMaintenanceLargest, CodeMaintenanceBudget int64
 
+	// NodeMemory is how this node divided its memory when it started, which
+	// [KindCodeMaintenanceRefused]'s remedy ends with. Zero on a node serving no
+	// git.
+	NodeMemory NodeMemory
+
 	// CodeCompactionBehind is how many repositories this node maintains (as
 	// their MAINTAINER, the Gitlet node that merges packs and publishes layers)
 	// its compactor found at the most live packs allowed, so pushes carrying a
@@ -1060,6 +1065,10 @@ type rule struct {
 	stays func(Reading) (string, bool)
 	// remedy is what an operator does about it.
 	remedy string
+	// onNode, where set, ends an alarm's remedy with figures of the node it
+	// fires on. [AlarmReference] and [Describe], which speak of no node, print
+	// remedy alone, so remedy names each figure in words.
+	onNode func(Reading) string
 	// title and person are what a company owner reads ([Alarm.Title],
 	// [Alarm.Person]), declared on the row so no kind ships without them.
 	title, person string
@@ -1962,20 +1971,20 @@ var table = []rule{
 		// the node holds what it sized.
 		kind:  KindReadingCountsOver,
 		local: true,
-		title: "Counting agents' requests outgrows a server's memory",
-		person: "Counting the requests of agents with large request caps holds more memory than this " +
-			"server set aside. Give it more memory, or lower the caps.",
+		title: "Counting capped runs outgrows a server's memory",
+		person: "Counting steps or requests of agents with large turn caps holds more memory than this " +
+			"server set aside. Give it more, or lower the caps.",
 		fires: func(r Reading) (string, bool) {
 			return fmt.Sprintf("the counts of %d capped run(s) hold %s, past the %s budget of this node's "+
 					"readings of its runs", r.ReadingCounts, bytesHuman(r.ReadingCountsHeld),
 					bytesHuman(r.ReadingBudget)),
 				r.ReadingBudget > 0 && r.ReadingCountsHeld > r.ReadingBudget
 		},
-		remedy: "A capped run's request count is never let go while it runs: past the budget, the node " +
+		remedy: "A capped run's count is never let go while it runs: past the budget, the node " +
 			"lets go of its runs' readings and keeps each capped run's count alone, which is charged about " +
-			"76 bytes a request it counted on a base of about 68 KB, bounded by the run's cap. Give the node " +
+			"76 bytes a step or request it counted on a base of about 68 KB, bounded by the run's cap. Give the node " +
 			"more memory (the readings' budget is sized with its memory lines) and restart it, or lower " +
-			"the round caps of the seats it runs (role.sandbox.max_turns, " +
+			"the turn caps of the seats it runs (role.sandbox.max_turns, " +
 			"providers.sandbox.default_max_turns). Each crossing is counted on " +
 			"crewlet.executor.readings.counts_over_budget and logged as " +
 			"sandbox_reading_counts_over_budget. See docs/concepts/code-sandbox.md, What ends a run.",
@@ -2019,29 +2028,21 @@ var table = []rule{
 			"its new limit within ten seconds, without a restart. Or, where " +
 			"gitlet.max_transfers is set, give it fewer transfers. What the node " +
 			"keeps is fixed when it boots: first the Go runtime's share for the " +
-			"executor's pools it runs and its object store's buffers (167 MiB of " +
-			"transcript reads and buffers, 2 255 MiB on " +
-			"a node running seats, and 38 MiB for each further set of stage " +
-			"buffers and 20 MiB for each further reading its memory backs past " +
-			"its floors) and the answers in flight (284 MiB), the store's page " +
-			"cache (a sixteenth of its memory) and its read lane (128 MiB a " +
-			"core), and on a node whose boxes " +
-			"run harnesses on its host the line it keeps for them, at least one " +
-			"run, which takes what Gitlet's cores leave (docs/guides/deployment.md, " +
-			"The boxes' line), then of " +
-			"the memory they leave 224 MiB for every transfer its git " +
-			"lane admits, whatever it serves, and 896 MiB for each core its " +
-			"memory backs at 2 GiB a core, less what keeps the background work its " +
-			"floor, 375 MiB (one compaction of a repository of 100 000 objects). " +
-			"An unset gitlet.max_transfers is sized to that memory, no more than " +
-			"one for every 512 MiB, and leaves the background work 256 MiB for " +
-			"each backed core, or the floor where that is more. A node that " +
+			"executor's pools it runs, its object store's buffers and the answers " +
+			"in flight, the store's page cache and its read lane, and on a node " +
+			"whose boxes run harnesses on its host the line it keeps for them, at " +
+			"least one run, which takes what Gitlet's cores leave " +
+			"(docs/guides/deployment.md, The boxes' line), then of the memory they " +
+			"leave a share for every transfer its git lane admits, whatever it " +
+			"serves, and one for each core its memory backs, less what keeps the " +
+			"background work its floor (one compaction of a repository of 100 000 " +
+			"objects). An unset gitlet.max_transfers is sized to that memory. A node that " +
 			"cannot keep the floor beside its lines and its transfers is refused " +
 			"at boot, a gitlet.max_transfers set by hand past the most that keep " +
 			"it naming that most, so a budget short of the floor is a memory " +
 			"lowered after the node booted: the serving share gives way first, and " +
 			"the budget falls short of the floor once the memory is less than the " +
-			"node's lines, its transfers' 224 MiB each and the floor, and to " +
+			"node's lines, its transfers' shares and the floor, and to " +
 			"nothing once it is less than the lines and the transfers. The node " +
 			"then logs `code_cache_memory_short` once, naming the " +
 			"`memory_needed` that holds its floor. It clears when the node is " +
@@ -2049,6 +2050,7 @@ var table = []rule{
 			"lowered memory sizes an unset gitlet.max_transfers to it, and refuses " +
 			"one set by hand that it no longer holds. See " +
 			"docs/concepts/gitlet.md.",
+		onNode: func(r Reading) string { return r.NodeMemory.said() },
 	},
 	{
 		// The threshold is the push decide's (ADR-0015): the most live packs a
@@ -2885,7 +2887,7 @@ func (rule rule) judge(r Reading) (Alarm, bool) {
 	if !firing {
 		return Alarm{}, false
 	}
-	return rule.alarm(detail), true
+	return rule.alarm(r, detail), true
 }
 
 // evaluateEntries is a per-entry rule over every row it judges, model entries
@@ -2923,14 +2925,18 @@ func (rule rule) evaluateEntries(r Reading) (Alarm, bool) {
 			lead = e
 		}
 	}
-	alarm := rule.alarm(lead.Detail)
+	alarm := rule.alarm(r, lead.Detail)
 	alarm.Entries = entries
 	return alarm, true
 }
 
-// alarm is the rule's alarm with its detail, in the table's words.
-func (rule rule) alarm(detail string) Alarm {
-	return Alarm{Kind: rule.kind, Title: rule.title, Person: rule.person, Detail: detail, Remedy: rule.remedy}
+// alarm is the rule's alarm over r with its detail, in the table's words.
+func (rule rule) alarm(r Reading, detail string) Alarm {
+	remedy := rule.remedy
+	if rule.onNode != nil {
+		remedy += prefixed(" ", rule.onNode(r))
+	}
+	return Alarm{Kind: rule.kind, Title: rule.title, Person: rule.person, Detail: detail, Remedy: remedy}
 }
 
 // AlarmRef names the instances of a per-entry kind an evaluation could not

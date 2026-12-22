@@ -17,19 +17,18 @@ import (
 )
 
 // WHETHER A PARK HOLDS A SEAT'S INBOX, asked of the node holding the seat: the
-// idle sweep's last question before it closes a quiet channel ([colleagueOwed]).
+// atlas wake's last question before it wakes a seat ([Engine.seatTakesWork]).
 // A park is a hold in the holder's queue client and an alarm in its memory
-// (seatpark.go), so only the holder can say it holds one. The sweep runs on
-// whichever node has the maintenance duty, whose recount sees neither a budget
-// park on a launch floor above the static one in a window with room for the
-// static floor (budgetpark.go) nor a provider park (providerpark.go), and would
-// close an ask under the reply still coming. So the lease's incarnation is asked
-// ([topics.HeldPark]), as relaunchtarget.go does. UNKNOWN IS NEVER "NOT OWED":
-// an unreadable lease or a silent holder is an error, sparing the channel for
-// the tick, since closing cannot be undone. A seat no node holds is in no park:
-// its next holder decides afresh from the shared counters ([Engine.budgetParked]).
+// (seatpark.go), so only the holder can say it holds one. The asker may be any
+// node, whose recount sees neither a budget park on a launch floor above the
+// static one in a window with room for the static floor (budgetpark.go) nor a
+// provider park (providerpark.go). So the lease's incarnation is asked
+// ([topics.HeldPark]), as relaunchtarget.go does. UNKNOWN IS NEVER "NOT
+// PARKED": an unreadable lease or a silent holder is an error. A seat no node
+// holds is in no park: its next holder decides afresh from the shared counters
+// ([Engine.budgetParked]).
 
-// heldParkBudget bounds the sweep's wait for the holder's answer: the fleet
+// heldParkBudget bounds the asker's wait for the holder's answer: the fleet
 // read budget every scatter here answers inside ([eventfan.FleetReadBudget]),
 // for a broker round trip a healthy holder answers in milliseconds.
 const heldParkBudget = eventfan.FleetReadBudget
@@ -39,7 +38,7 @@ const heldParkBudget = eventfan.FleetReadBudget
 // dropped on decode, which a rolling upgrade needs and nothing more.
 const heldParkWireVersion = 1
 
-// heldParkAsk is the sweep's question, addressed to the incarnation the seat's
+// heldParkAsk is the asker's question, addressed to the incarnation the seat's
 // lease named: only that process answers, so a holder that restarted since —
 // whose parks went with the process — is silent rather than answered for by
 // its successor.
@@ -64,15 +63,6 @@ var errHeldParkNotAddressed = errors.New("engine: the park question is addressed
 
 // errHeldParkUnanswered is a holder that said nothing within the budget.
 var errHeldParkUnanswered = errors.New("engine: the node holding the seat did not say whether a park holds its inbox")
-
-// inboxParks is the one question [colleagueOwed] asks of the node holding a
-// seat: whether one of its parks holds the seat's inbox. [heldParks] is the
-// implementation.
-type inboxParks interface {
-	parked(ctx context.Context, seat uuid.UUID) (bool, error)
-}
-
-var _ inboxParks = heldParks{}
 
 // heldParks is this node as it asks, and answers, whether a park holds a seat's
 // inbox: owner is this process's incarnation, which a seat's lease names; local

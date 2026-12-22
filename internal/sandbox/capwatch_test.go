@@ -248,7 +248,7 @@ func TestARunItsWatchEndedIsCollectedAsPastItsTurnCap(t *testing.T) {
 			}
 			answer := calls[0].Answer
 			if calls[0].Success || !strings.Contains(answer, "turn cap of 3") ||
-				!strings.Contains(answer, "while it worked, the engine's count of its record showed more requests "+
+				!strings.Contains(answer, "while it worked, the engine's count of its record showed more steps "+
 					"than the cap allows, or the record held lines too long to read that could hide them") ||
 				strings.Contains(answer, "wall-clock") || !strings.Contains(answer, "It had asked: which branch?") {
 				t.Errorf("the resume reads success %v and %q; want the turn cap's ending for either cause, the "+
@@ -266,7 +266,7 @@ func TestARunItsWatchEndedIsCollectedAsPastItsTurnCap(t *testing.T) {
 	}
 }
 
-// A JOB IN ITS PASSES AFTER THE TURN IS HELD TO ITS TURN CAP (ADR-0214): what
+// A JOB IN ITS PASSES AFTER THE TURN IS HELD TO ITS TURN CAP (ADR-2865): what
 // they make counts on the job's stream, and past the cap the watch cuts them as
 // the row's verdict, leaving the turn's answer its own: running, claimed (its
 // turn resumed on its answer, where a marker's job spends most of its passes)

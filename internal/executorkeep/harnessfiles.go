@@ -204,8 +204,10 @@ func FileDigest(content string) string {
 // [Format] its entries are merged by. Executable is whether the turn left it
 // with its owner's executable bit, the one part of a file's mode a set keeps:
 // a skill's script the harness runs by its path runs only with it. Unloaded
-// is a file its harness keeps and never loads (Hermes's archived skills): the
-// writer gives the set's room to every loaded file of the turn first.
+// is a file its harness keeps and never loads (Hermes's archived skills,
+// Grok's observations): the writer gives the set's room to every loaded file
+// of the turn first, and a full set's to a newer file over the oldest stored
+// unloaded one ([LeftEvicted]).
 type FileChange struct {
 	Path       string
 	Kind       FileKind
@@ -344,8 +346,15 @@ const (
 	LeftOverSet LeftOutReason = "over_set"
 
 	// LeftNoRoom is a change the record had no room for with every file's
-	// content in an object: its entries and paths alone filled it.
+	// content in an object: its entries and paths alone filled it. The file
+	// stays as stored, less any entry naming a file the change made gone; where
+	// that copy has no room either, it stays whole, and each file it names
+	// stays too, its removal left out for the same reason.
 	LeftNoRoom LeftOutReason = "no_room"
+
+	// LeftEvicted is a stored file its harness never loads, the oldest
+	// written, taken out of a full set for a newer file of the turn.
+	LeftEvicted LeftOutReason = "evicted"
 
 	// LeftDelivered is a file the harness wrote at a path its launch
 	// delivered (a tool skill, a setup file, a file the engine keeps in
@@ -376,14 +385,16 @@ const (
 	LeftStillRunning LeftOutReason = "still_running"
 
 	// LeftUnkeyed is a memory directory its harness names after the box's
-	// working directory, by a rule measured for characters that directory's
-	// path does not hold all of: the directory the harness used is not
-	// known, so it is neither restored nor taken, and the stored copy stands.
+	// working directory, by a rule measured for characters, a length or
+	// releases that directory's path or the box's harness does not keep to:
+	// the directory the harness used is not known, so it is neither restored
+	// nor taken, and the stored copy stands.
 	LeftUnkeyed LeftOutReason = "unkeyed"
 
 	// LeftOtherKey is a memory directory its harness named after a working
 	// directory other than the box's own: not the one the seat's memory is
-	// restored into, so not the seat's.
+	// restored into, so not the seat's. Where the scope is left out too, as
+	// unkeyed say, which of them is the box's own is not known.
 	LeftOtherKey LeftOutReason = "other_key"
 
 	// LeftInCheckout is a memory directory inside a repository's checkout:
@@ -405,12 +416,50 @@ const (
 	// box reads: at a launch it is neither restored nor taken, at a take the
 	// files the listing did reach are taken, and no file is read as deleted.
 	LeftUnlisted LeftOutReason = "unlisted"
+
+	// LeftOutsideHome is a memory directory a person's setting moved outside
+	// the box's home: a mount or a place they chose, maybe shared with more
+	// than the seat, which the seat's set, kept by paths under the home, does
+	// not name. It is neither restored nor taken, and the stored copy stands.
+	LeftOutsideHome LeftOutReason = "outside_home"
+
+	// LeftHoldsHarnessFiles is a memory directory a person's setting put at
+	// or around the harness's other files (the home, its configuration
+	// directory, its sessions, credentials or settings, or another scope the
+	// seat carries): carrying it would carry them, so it is neither restored
+	// nor taken.
+	LeftHoldsHarnessFiles LeftOutReason = "holds_harness_files"
+
+	// LeftPlaceUnchecked is a memory directory its harness did not say where
+	// it kept: taken where its launch placed it, which the harness may have
+	// moved by a setting the box could not read.
+	LeftPlaceUnchecked LeftOutReason = "place_unchecked"
+
+	// LeftPlaceUnusable is a memory directory a launch could not use: one
+	// reached through a link or below a file, or one it could not empty or
+	// make. Where it is the place the box's harness last said it kept
+	// the memory, the memory is restored where the launch places it alone;
+	// where it is the launch's own, it is neither restored nor taken.
+	LeftPlaceUnusable LeftOutReason = "place_unusable"
+
+	// LeftHeldBySeat is a note a run changed where its harness kept the
+	// memory but the launch restored nowhere (a box's first run there): the
+	// run never saw the seat's copy, so its change is not taken and the
+	// seat's version stands. What the run added is taken.
+	LeftHeldBySeat LeftOutReason = "held_by_seat"
+
+	// LeftPlaceUntimed is a memory directory a box's first run wrote where
+	// its harness kept it, in a box with no `stat`: the run's notes there
+	// cannot be told from the box's own by when they changed, so none is
+	// taken.
+	LeftPlaceUntimed LeftOutReason = "place_untimed"
 )
 
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
-	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted}
+	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted, LeftOutsideHome,
+	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }

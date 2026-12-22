@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -28,6 +30,9 @@ var wakeItemCases = []struct {
 	{"AWakeItemIsServedOnlyWholeAsItsServerReadIt", testAWakeItemIsServedOnlyWholeAsItsServerReadIt},
 	{"AJobsWakesCrowdOutNoLateCall", testAJobsWakesCrowdOutNoLateCall},
 	{"APersonCannotFileAWake", testAPersonCannotFileAWake},
+	{"AJobHandsBackOnlyAWakeItWasServed", testAJobHandsBackOnlyAWakeItWasServed},
+	{"AMeetsMessageMovesTheRunsMeetsInItsOwnWrite", testAMeetsMessageMovesTheRunsMeetsInItsOwnWrite},
+	{"ARunJoinsAMeetOnceAndNoPastItsBound", testARunJoinsAMeetOnceAndNoPastItsBound},
 }
 
 // sealedWake is a wake as the engine hands the store one: its id and size
@@ -427,5 +432,180 @@ func testAJobsWakesCrowdOutNoLateCall(t *testing.T, s sandbox.PendingStore) {
 	if got := lateItems(t, s, turn); len(got) != sandbox.MaxJobItems {
 		t.Errorf("the job holding %d wake items is handed late calls %v, want all %d", sandbox.MaxJobWakes,
 			itemCalls(got), sandbox.MaxJobItems)
+	}
+}
+
+// A JOB HANDS BACK ONLY A WAKE IT WAS SERVED, all or nothing: never one nothing
+// served it, a wake of another job's (a job before a park among them, whose
+// delivery the park let go of), nor for a job the
+// record no longer names, nor once the run's ending is decided. A hand-back
+// marks the wake with its job, and one made again changes nothing. The run as
+// a read holds it refuses each the same way (PendingRun.HandBackRefused).
+//
+// Mutation: hand back a wake whichever job it was filed for, and the next job
+// hands back the one its predecessor was served; answer a decided ending's
+// refusal as it is, and the last case goes red.
+func testAJobHandsBackOnlyAWakeItWasServed(t *testing.T, s sandbox.PendingStore) {
+	const turn = "t-wake-hand-back"
+	ctx := t.Context()
+	job := mustLaunched(t, s, run(turn))
+	served := fileWake(t, s, turn, job, sealedWake("w-served", 64))
+	if _, err := s.ServeHook(ctx, turn, hookServeOf(t, s, turn, job, "take-1", served.ID)); err != nil {
+		t.Fatal(err)
+	}
+	fileWake(t, s, turn, job, sealedWake("w-unserved", 64))
+	var refused *sandbox.WakeRefused
+	_, err := s.HandBackWakes(ctx, turn, job, []string{"w-served", "w-unserved", "w-none"})
+	if !errors.As(err, &refused) || len(refused.Wakes) != 2 || refused.Wakes["w-unserved"] != sandbox.HandBackNotHanded ||
+		refused.Wakes["w-none"] != sandbox.HandBackNotHanded {
+		t.Fatalf("a hand-back of a served wake beside two it was never handed = %v, want those two refused", err)
+	}
+	if handedBack(t, s, turn, "w-served") != nil {
+		t.Fatal("a refused hand-back marked the wake it could have handed back")
+	}
+	read := mustGet(t, s, turn).HandBackRefused(job, []string{"w-served", "w-unserved", "w-none"})
+	if !errors.As(read, &refused) || len(refused.Wakes) != 2 {
+		t.Errorf("the read refuses the same hand-back with %v, want the store's two", read)
+	}
+	if _, err = s.HandBackWakes(ctx, turn, "job-other", []string{"w-served"}); !errors.Is(err, sandbox.ErrWakeClosed) {
+		t.Errorf("a hand-back for a job the record does not name = %v, want ErrWakeClosed", err)
+	}
+	items, err := s.HandBackWakes(ctx, turn, job, []string{"w-served"})
+	if err != nil || len(items) != 1 || items[0].ID != served.ID {
+		t.Fatalf("a hand-back of the served wake = %+v, %v, want its item", items, err)
+	}
+	first := handedBack(t, s, turn, "w-served")
+	if first == nil || first.Launch != job {
+		t.Fatalf("the served wake is marked %+v, want handed back by job %s", first, job)
+	}
+	if _, err = s.HandBackWakes(ctx, turn, job, []string{"w-served"}); err != nil {
+		t.Fatalf("a hand-back made again = %v", err)
+	}
+	if again := handedBack(t, s, turn, "w-served"); again == nil || !again.At.Equal(first.At) {
+		t.Errorf("a hand-back made again moved the mark to %+v", again)
+	}
+	settled, err := s.SettleHook(ctx, turn, sandbox.HookSettle{Launch: job, Held: []string{"take-1"}})
+	if err != nil || len(settled) == 0 {
+		t.Fatalf("SettleHook = %v, %v", settled, err)
+	}
+	next := run(turn)
+	next.Continues = true
+	opened, err := s.BeginLaunch(ctx, next, sandbox.Fence{})
+	if err != nil {
+		t.Fatalf("relaunch: %v", err)
+	}
+	if _, err := s.HandBackWakes(ctx, turn, opened.LaunchID, []string{"w-served"}); !errors.As(err, &refused) ||
+		refused.Wakes["w-served"] != sandbox.HandBackNotHanded {
+		t.Errorf("the next job's hand-back of a wake its predecessor read = %v, want it refused", err)
+	}
+	decide(t, s, turn, everyJob(sandbox.Fence{}, sandbox.Active))
+	if _, err := s.HandBackWakes(ctx, turn, opened.LaunchID, []string{"w-served"}); !errors.Is(err,
+		sandbox.ErrWakeClosed) {
+		t.Errorf("a hand-back once the ending is decided = %v, want ErrWakeClosed", err)
+	}
+	if err := mustGet(t, s, turn).HandBackRefused(opened.LaunchID, []string{"w-served"}); !errors.Is(err,
+		sandbox.ErrWakeClosed) {
+		t.Errorf("the read refuses a hand-back once the ending is decided with %v, want ErrWakeClosed", err)
+	}
+}
+
+// handedBack is the mark on wake id of turnID's record, nil for none.
+func handedBack(t *testing.T, s sandbox.PendingStore, turnID, id string) *sandbox.WakeHandBack {
+	t.Helper()
+	for _, n := range mustGet(t, s, turnID).Steer.Notes {
+		if !n.IsWake() {
+			continue
+		}
+		for _, w := range n.Wake.Wakes {
+			if w.ID == id {
+				return w.HandedBack
+			}
+		}
+	}
+	t.Fatalf("no wake %s on run %s's record", id, turnID)
+	return nil
+}
+
+// A MEET'S MESSAGE MOVES THE RUN'S MEETS IN ITS OWN WRITE: filed with a join,
+// the run is in the meet once the note is on its record, and a retry of it
+// changes nothing; filed as the meet's closing word, the run is out of it;
+// a join past [sandbox.MaxRunMeets] files nothing and leaves the list whole.
+//
+// Mutation: apply the move only to a new item, apply it after a refusal, or
+// file the wake when the join is refused, and this goes red.
+func testAMeetsMessageMovesTheRunsMeetsInItsOwnWrite(t *testing.T, s sandbox.PendingStore) {
+	const turn = "t-wake-meet"
+	ctx := t.Context()
+	job := mustLaunched(t, s, run(turn))
+	meet := uuid.New()
+	join := sandbox.WakeFiling{Launch: job, Wake: sealedWake("m-1", 64), Meet: sandbox.MeetMove{ID: meet, Join: true}}
+	for range 2 {
+		if _, err := s.FileWake(ctx, turn, join); err != nil {
+			t.Fatalf("a meet's message filed with a join: %v", err)
+		}
+	}
+	if got := mustGet(t, s, turn).Meets; !slices.Equal(got, []uuid.UUID{meet}) {
+		t.Errorf("after a joining message, filed twice, the run is in %v, want the meet once", got)
+	}
+	if _, err := s.FileWake(ctx, turn, sandbox.WakeFiling{Launch: job, Wake: sealedWake("m-2", 64),
+		Meet: sandbox.MeetMove{ID: meet, Leave: true}}); err != nil {
+		t.Fatalf("the meet's closing word: %v", err)
+	}
+	if got := mustGet(t, s, turn).Meets; len(got) != 0 {
+		t.Errorf("after the meet's closing word the run is in %v, want none", got)
+	}
+	if _, err := s.FileWake(ctx, turn, sandbox.WakeFiling{Launch: job, Wake: sealedWake("m-3", 64),
+		Meet: sandbox.MeetMove{ID: meet, Join: true, Leave: true}}); err == nil {
+		t.Error("a message that both joins and leaves its meet was filed")
+	}
+	busy := run("t-wake-meets-full")
+	for range sandbox.MaxRunMeets {
+		busy.Meets = append(busy.Meets, uuid.New())
+	}
+	busyJob := mustLaunched(t, s, busy)
+	if _, err := s.FileWake(ctx, busy.TurnID, sandbox.WakeFiling{Launch: busyJob, Wake: sealedWake("m-4", 64),
+		Meet: sandbox.MeetMove{ID: meet, Join: true}}); !errors.Is(err, sandbox.ErrRunMeetsFull) {
+		t.Errorf("a join past the run's meets answered %v, want ErrRunMeetsFull", err)
+	}
+	if got := mustGet(t, s, busy.TurnID); !slices.Equal(got.Meets, busy.Meets) || len(wakesIn(t, s, busy.TurnID)) != 0 {
+		t.Errorf("a refused join left meets %v and wakes %v, want the list whole and nothing filed", got.Meets,
+			wakesIn(t, s, busy.TurnID))
+	}
+}
+
+// A RUN JOINS A MEET ONCE, AND NO PAST ITS BOUND. A join the meet's record
+// already names writes the run's row once, a second join is no change, a run
+// with no row writes nothing, and a join past [sandbox.MaxRunMeets] is refused
+// with the list whole.
+//
+// Mutation: append the meet whatever the list holds (join-twice), and this
+// goes red.
+func testARunJoinsAMeetOnceAndNoPastItsBound(t *testing.T, s sandbox.PendingStore) {
+	const turn = "t-join-meet"
+	ctx := t.Context()
+	mustLaunched(t, s, run(turn))
+	meet := uuid.New()
+	for i, want := range []bool{true, false} {
+		wrote, err := s.JoinMeet(ctx, turn, meet)
+		if err != nil || wrote != want {
+			t.Errorf("join %d wrote %v (%v), want %v", i+1, wrote, err, want)
+		}
+	}
+	if got := mustGet(t, s, turn).Meets; !slices.Equal(got, []uuid.UUID{meet}) {
+		t.Errorf("after two joins the run is in %v, want the meet once", got)
+	}
+	if wrote, err := s.JoinMeet(ctx, "t-join-no-row", meet); wrote || err != nil {
+		t.Errorf("a join for a run with no row wrote %v (%v), want nothing", wrote, err)
+	}
+	busy := run("t-join-meets-full")
+	for range sandbox.MaxRunMeets {
+		busy.Meets = append(busy.Meets, uuid.New())
+	}
+	mustLaunched(t, s, busy)
+	if _, err := s.JoinMeet(ctx, busy.TurnID, meet); !errors.Is(err, sandbox.ErrRunMeetsFull) {
+		t.Errorf("a join past the run's meets answered %v, want ErrRunMeetsFull", err)
+	}
+	if got := mustGet(t, s, busy.TurnID).Meets; !slices.Equal(got, busy.Meets) {
+		t.Errorf("a refused join left the run in %v, want the list whole", got)
 	}
 }

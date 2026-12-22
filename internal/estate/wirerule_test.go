@@ -137,6 +137,32 @@ func TestABaselineToldRecordCrossesTheWireAsItself(t *testing.T) {
 	}
 }
 
+// A TURN'S BASE HOLDING A KEY A BUILD DOES NOT DECLARE IS REFUSED, NAMING IT: an
+// older data node reads no base entry short of what its writer kept beside the
+// digest, so it runs nothing of the turn, and the capture is asked of the next
+// node. The same turn this build declares reads whole.
+//
+// Mutation: decode the arguments leniently (RejectUnknownMembers off), or name
+// only a request's own members, and the entry's key goes unnamed.
+func TestATurnsBaseEntryHoldingAKeyABuildDoesNotDeclareIsRefused(t *testing.T) {
+	t.Parallel()
+	raw, err := encodeInput(executorHarnessTurnArgs{Turn: harnessTurnOf("qwen-code")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, unknown, err := opExecutorApplyHarnessTurn.spec.decode(raw); err != nil || len(unknown) != 0 {
+		t.Fatalf("a turn this build declares was read as (%q, %v), want it whole", unknown, err)
+	}
+	newer := bytes.Replace(raw, []byte(`"text":`), []byte(`"kept_later":`), 1)
+	if bytes.Equal(newer, raw) {
+		t.Fatalf("the turn crosses without its base entry's text: %s", raw)
+	}
+	_, unknown, err := opExecutorApplyHarnessTurn.spec.decode(newer)
+	if want := []string{"Turn.Files[].Base.entries[].kept_later"}; err != nil || !slices.Equal(unknown, want) {
+		t.Errorf("a base entry holding a newer build's key was read as (%q, %v), want %q refused", unknown, err, want)
+	}
+}
+
 // A DATA NODE RUNS NOTHING OF A REQUEST ITS BUILD CANNOT READ WHOLE: keys its
 // types do not declare, in the arguments or the actor, are refused before the
 // tracker is asked, as an ErrUnknownKeys naming each under its request member

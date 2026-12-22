@@ -87,6 +87,11 @@ const AskAndWait = "ask_and_wait"
 // row. The builtins implement it, and the engine's question to the run names it.
 const FinishRun = "finish_run"
 
+// HandBack hands a message an executor's run was given while it works back to
+// its writer, to run as a turn of its own: offered on every seat executor
+// run's surface beside [AskAndWait] and named by no authority row.
+const HandBack = "hand_back_message"
+
 // The executor run's tools for the runs around it (ADR-0176): offered on the
 // run's surface of its own, beside [AskAndWait], while its seat holds other
 // runs, and named by no authority row. The engine hands them to the runner,
@@ -95,10 +100,29 @@ const FinishRun = "finish_run"
 const (
 	// ListRuns lists the other runs in flight around the caller's.
 	ListRuns = "list_runs"
-	// MessageRun sends one of them a message, read at its next step.
-	MessageRun = "message_run"
 	// WaitForRun parks the caller's run until one of them leaves its seat.
 	WaitForRun = "wait_for_run"
+)
+
+// The executor run's tools for meeting colleagues live (docs/concepts/meets.md):
+// offered on the run's surface of its own, beside [AskAndWait], and named by
+// no authority row. The engine hands them to the runner, and the executor's
+// contract and the engine's messages in a meet name them.
+const (
+	// CallMeet calls a meet with colleagues, answered at once for each.
+	CallMeet = "call_meet"
+	// SpeakInMeet sends a message to the meet, optionally holding for the next.
+	SpeakInMeet = "speak_in_meet"
+	// WaitInMeet holds, or parks, the run for the meet's next message.
+	WaitInMeet = "wait_in_meet"
+	// LeaveMeet takes the caller's seat out of a meet.
+	LeaveMeet = "leave_meet"
+	// CloseMeet closes a meet with its outcome.
+	CloseMeet = "close_meet"
+	// AnswerMeetOutcome confirms, or objects to, a closed meet's outcome.
+	AnswerMeetOutcome = "answer_meet_outcome"
+	// ReadMeet reads a meet's messages in order.
+	ReadMeet = "read_meet"
 )
 
 // WaitForBrowser waits, within one call, for a person who took a browser
@@ -109,11 +133,12 @@ const (
 // it.
 const WaitForBrowser = "wait_for_browser"
 
-// A2AAsk asks a colleague agent one question. The builtins implement it, the
-// authority table names its row,
-// and the review prompt tells a reviewer the next round can reach a colleague
-// with it.
-const A2AAsk = "a2a_ask"
+// TrustRepositoryConfig records that a seat trusts a checkout's own harness
+// config at one digest, or withdraws that trust (internal/repoconfig): offered
+// on the executor run's surface beside [AskAndWait], and named by no authority
+// row, since a seat decides only its own trust. The builtins implement it, and
+// the engine hands it to the runner.
+const TrustRepositoryConfig = "trust_repository_config"
 
 // ReadSession reads a page of one of the calling seat's own kept executor
 // sessions. The builtins implement it; the authority table names its row, and

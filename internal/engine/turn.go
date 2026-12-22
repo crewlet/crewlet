@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
 	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -130,6 +131,13 @@ type Dispatcher struct {
 	Beside    func(ctx context.Context, handle string, evs []*events.Event) (besideAnswer, error)
 	SetAside  func(ctx context.Context, handle string, at besideAnswer, evs []*events.Event)
 	HoldAside func(ctx context.Context, handle string)
+
+	// Meet decides a delivery of a meet's message by the meet's delivery
+	// order, before the screening acts on it: decided with the result for
+	// every rule but the turn the order starts, which the dispatch then runs
+	// as any other. Not decided for every other delivery. Nil decides none.
+	Meet func(ctx context.Context, handle string, evs []*events.Event, c inbox.Conditions,
+		screening inbox.Screening) (queue.Result, bool)
 
 	// Budget parks the seat when one of its capped token windows is
 	// refusing, or leaves less room than the delivery's launch needs, and
@@ -304,9 +312,9 @@ type Request struct {
 	ConversationKey string
 
 	// Depth is the delegation depth this turn inherited: zero for a turn a
-	// person or a schedule started, higher for one a colleague asked for.
-	// Carried so an A2A ask can refuse past the cap
-	// rather than discovering the loop at runtime.
+	// person or a schedule started, higher for one a colleague's call started.
+	// Carried so a meet's call can refuse past the cap rather than
+	// discovering the loop at runtime.
 	Depth int
 
 	// TimeoutSeconds is the wall-clock cap this turn's trigger carried, zero
@@ -532,6 +540,19 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	screening := inbox.Screen(conditions, evs)
 	if screening.NoteDeferred && d.NoteDeferred != nil {
 		d.NoteDeferred(handle)
+	}
+	// A MEET'S MESSAGE IS DECIDED BEFORE THE SCREENING ACTS: a pause would
+	// park it and a seat at its cap defer it, and the meet's delivery order
+	// queues nothing ([Dispatcher.Meet]).
+	if d.Meet != nil {
+		if result, decided := d.Meet(ctx, handle, evs, conditions, screening); decided {
+			if result.Outcome == queue.OutcomeDefer && d.NoteDeferred != nil {
+				// The deferral quiesces the seat's consumer: noted, the next
+				// lease renew resumes it, which nothing else would.
+				d.NoteDeferred(handle)
+			}
+			return result
+		}
 	}
 	switch screening.Action {
 	case inbox.ActionDrop, inbox.ActionDefer:
@@ -973,7 +994,7 @@ func (d *Dispatcher) parkOn(ctx context.Context, handle, what string,
 // abandon stops redelivering a trigger whose turn must not run again.
 //
 // THE REDELIVERY IS THE HARM, not the failure: only the two writes [workkey]
-// guards are safe to replay; every MCP write, chat post, `a2a_ask` and
+// guards are safe to replay; every MCP write, chat post, meet's call and
 // executor launch is unkeyed, so a deterministic failure replayed them for the
 // broker's whole budget (twenty-five attempts, about ten minutes of backoff).
 // So the trigger is recorded and acked, which LOSES the rest of the turn and
@@ -1016,6 +1037,7 @@ func (d *Dispatcher) recordUnrun(ctx context.Context, handle string, evs []*even
 				"error", err, "detail", "the trigger may be redelivered and run")
 		}
 	}
+	d.handedBackWorked(ctx, handle, evs, d.now())
 }
 
 // errConversationHeld is why a held conversation's wake was settled unrun.
@@ -1063,6 +1085,7 @@ func (d *Dispatcher) stopped(ctx context.Context, handle string, req Request, ca
 						"turn a person stopped once the seat is resumed")
 			}
 		}
+		d.handedBackWorked(ctx, handle, req.Events, now)
 	}
 	if d.Observe != nil {
 		var role, agentID string
@@ -1470,42 +1493,92 @@ func (d *Dispatcher) dropWorked(ctx context.Context, handle string, evs []*event
 	if len(worked) == 0 && d.SeenThrough == nil {
 		return evs, nil
 	}
-	marked := d.markedOf(ctx, handle, evs, worked)
-	out := make([]*events.Event, 0, len(evs))
-	var skipped map[uuid.UUID]skipCause
-	skip := func(id uuid.UUID, cause skipCause) {
-		if skipped == nil {
-			skipped = map[uuid.UUID]skipCause{}
-		}
-		skipped[id] = cause
-	}
-	marks := map[string]statelog.Position{}
+	// WHY EACH WOULD BE DROPPED, before the marks that may keep it: a dispatch
+	// that drops nothing reads no mark.
+	drops, marks := map[uuid.UUID]skipCause{}, map[string]statelog.Position{}
 	for _, ev := range evs {
 		if !d.ledgered(ev.Type) {
-			out = append(out, ev)
 			continue
 		}
 		chat, edit, isChat := chatKeyOf(ev)
 		switch {
-		case marked[joinedKey(ev.ID.String())]:
-			skip(ev.ID, skipJoined)
-		case marked[steeredKey(ev.ID.String())]:
-			skip(ev.ID, skipSteered)
-		case marked[absorbedKey(ev.ID.String())]:
-			skip(ev.ID, skipTriaged)
 		case worked[workkey.Derive([]string{ev.ID.String()})]:
-			skip(ev.ID, skipWorked)
+			drops[ev.ID] = skipWorked
 		case isChat && edit && worked[chat]:
-			skip(ev.ID, skipEditInThread)
+			drops[ev.ID] = skipEditInThread
 		case isChat && worked[chat]:
-			skip(ev.ID, skipInThread)
+			drops[ev.ID] = skipInThread
 		case d.absorbed(ctx, handle, ev, marks):
-			skip(ev.ID, skipAbsorbed)
-		default:
+			drops[ev.ID] = skipAbsorbed
+		}
+	}
+	if len(drops) == 0 {
+		return evs, nil
+	}
+	marked, err := d.markedOf(ctx, handle, drops)
+	if err != nil {
+		// NONE IS DROPPED ON AN UNREAD MARK: one a run handed back, or may yet,
+		// has no other turn to answer it.
+		log.WarnContext(ctx, "delivery_marks_unreadable", "seat", handle, "deliveries", len(drops), "error", err,
+			"detail", "whether a running run handed them back is not known, so each runs, a second time at worst")
+		return evs, nil
+	}
+	isMarked := func(key string) bool { _, ok := marked[key]; return ok }
+	out := make([]*events.Event, 0, len(evs))
+	skipped := map[uuid.UUID]skipCause{}
+	for _, ev := range evs {
+		cause, dropped := drops[ev.ID]
+		id := ev.ID.String()
+		switch {
+		case !dropped:
 			out = append(out, ev)
+		// HANDED BACK BY THE RUN THAT WAS HANDED IT, FIRST: whichever key would
+		// drop it, the delivery is its own turn's until that turn records it.
+		case wasHandedBack(marked, id) && !isMarked(handedBackWorkedKey(id)):
+			out = append(out, ev)
+		case wasHandedBack(marked, id):
+			skipped[ev.ID] = skipWorked
+		case isMarked(joinedKey(id)) && !d.dropJoined(ctx, handle, id, marked):
+			// HANDED BACK AS IT WAS BEING DROPPED: its own turn's after all.
+			out = append(out, ev)
+		case isMarked(joinedKey(id)):
+			skipped[ev.ID] = skipJoined
+		case isMarked(steeredKey(id)):
+			skipped[ev.ID] = skipSteered
+		case isMarked(absorbedKey(id)):
+			skipped[ev.ID] = skipTriaged
+		default:
+			skipped[ev.ID] = cause
 		}
 	}
 	return out, skipped
+}
+
+// dropJoined records that trigger's delivery, joined to a run, is dropped, and
+// reports whether it may be: false where that run's hand-back was recorded first
+// ([handedBackKey]). The run may still be working (the inbox flows below the
+// seat's cap), and a hand-back after the drop would start no turn, so it is
+// refused by this mark ([runSteers.deliveryGone]). A mark the ledger did not
+// take, or does not show, drops nothing: the message runs twice at worst.
+func (d *Dispatcher) dropJoined(ctx context.Context, handle, trigger string, marked map[string]string) bool {
+	key := handedBackKey(trigger)
+	if marked[key] == droppedAsJoined {
+		return true
+	}
+	if err := d.Completions.Record(ctx, handle, key, droppedAsJoined, d.now()); err != nil {
+		log.WarnContext(ctx, "joined_drop_not_recorded", "seat", handle, "trigger", trigger, "error", err,
+			"detail", "a message a running run read also runs as a turn of its own, since the ledger could "+
+				"not record its delivery dropped")
+		return false
+	}
+	by, err := d.Completions.WorkedBy(ctx, handle, []string{key})
+	if err != nil {
+		log.WarnContext(ctx, "joined_drop_not_recorded", "seat", handle, "trigger", trigger, "error", err,
+			"detail", "a message a running run read also runs as a turn of its own, since the ledger could "+
+				"not be read to show its delivery dropped")
+		return false
+	}
+	return by[key] == droppedAsJoined
 }
 
 // deliveryKeys is every completion-ledger key that drops ev's delivery
@@ -1520,23 +1593,25 @@ func deliveryKeys(ev *events.Event) []string {
 	return keys
 }
 
-// markedOf is which of evs a running turn took while its run held the seat, by
-// the mark it recorded: read as a wake ([joinedKey]), filed as its lead's steer
-// note ([steeredKey]), or absorbed by its triage ([absorbedKey]). Asked only of
-// those whose own key is worked, so a dispatch no turn worked any trigger of
-// reads the ledger no more than it did.
-func (d *Dispatcher) markedOf(ctx context.Context, handle string, evs []*events.Event,
-	worked map[string]bool) map[string]bool {
-	var keys []string
-	for _, ev := range evs {
-		if id := ev.ID.String(); d.ledgered(ev.Type) && worked[workkey.Derive([]string{id})] {
-			keys = append(keys, joinedKey(id), steeredKey(id), absorbedKey(id))
-		}
+// markedOf is which of the deliveries drops names a running turn took while its
+// run held the seat, by the mark it recorded: read as a wake ([joinedKey]),
+// filed as its lead's steer note ([steeredKey]), or absorbed by its triage
+// ([absorbedKey]); and which it handed back, and whether the turn of its own
+// worked it since ([handedBackKey], [handedBackWorkedKey]). Each with its
+// detail. OF EVERY DELIVERY ABOUT TO BE DROPPED, whichever key drops it: one
+// handed back before its read was confirmed has no key of its own recorded.
+func (d *Dispatcher) markedOf(ctx context.Context, handle string,
+	drops map[uuid.UUID]skipCause) (map[string]string, error) {
+	if d.Completions == nil {
+		return nil, nil
 	}
-	if len(keys) == 0 || d.Completions == nil {
-		return nil
+	keys := make([]string, 0, 5*len(drops))
+	for ev := range drops {
+		id := ev.String()
+		keys = append(keys, joinedKey(id), steeredKey(id), absorbedKey(id), handedBackKey(id),
+			handedBackWorkedKey(id))
 	}
-	return d.Completions.Worked(ctx, handle, keys)
+	return d.Completions.WorkedBy(ctx, handle, keys)
 }
 
 // recordWorked writes the completion ledger after a turn.
@@ -1570,8 +1645,43 @@ func (d *Dispatcher) recordWorked(ctx context.Context, handle string, req Reques
 				break
 			}
 		}
+		d.handedBackWorked(ctx, handle, req.Events, now)
 	}
 	d.advanceSeen(ctx, handle, req.Events)
+}
+
+// handedBackWorked records each of evs a running run handed back
+// ([handedBackKey]) worked by the turn that settles it, its own
+// ([handedBackWorkedKey]): its own key was recorded by the run's read, so
+// without this a redelivery would run it again. One ledger read, and a write
+// only for those handed back. FAILS OPEN, like every completion write.
+func (d *Dispatcher) handedBackWorked(ctx context.Context, handle string, evs []*events.Event, now time.Time) {
+	var keys []string
+	for _, ev := range evs {
+		if ev != nil && d.ledgered(ev.Type) {
+			keys = append(keys, handedBackKey(ev.ID.String()))
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	by, err := d.Completions.WorkedBy(ctx, handle, keys)
+	if err != nil {
+		log.WarnContext(ctx, "completion_not_recorded", "seat", handle, "error", err,
+			"detail", "which of the turn's messages a running run handed back could not be read, so one that "+
+				"was may run its own turn again if redelivered")
+		return
+	}
+	for _, ev := range evs {
+		if ev == nil || !wasHandedBack(by, ev.ID.String()) {
+			continue
+		}
+		if err := d.Completions.Record(ctx, handle, handedBackWorkedKey(ev.ID.String()), "", now); err != nil {
+			log.WarnContext(ctx, "completion_not_recorded", "seat", handle, "error", err,
+				"detail", "a message a running run handed back may run its own turn again if redelivered")
+			return
+		}
+	}
 }
 
 func (d *Dispatcher) conditions(handle string) inbox.Conditions {
@@ -1629,7 +1739,7 @@ func partitionKeyOf(evs []*events.Event) string { return notify.KeyOfAll(evs) }
 // surrounds them (a display name) is neutralised ([provenance.Rekey]); no
 // token keeps the wake's. A parked run's answer is no reader of the trigger
 // ([replyWords]). EVERY OTHER WAKE is rendered here under the turn's fence: a
-// colleague's words inside one ([fencedBriefer]), every other brief (a
+// colleague's words inside one ([fencedBriefer], [prompts.MeetBrief]), every other brief (a
 // schedule's task) neutralised whole, as the company's own instruction.
 func DescribeTrigger(evs []*events.Event, fence provenance.Boundary) string {
 	var parts []string
@@ -1643,6 +1753,11 @@ func DescribeTrigger(evs []*events.Event, fence provenance.Boundary) string {
 				parts = append(parts, b)
 				continue
 			}
+		}
+		// A MEET'S MESSAGE reads as a running turn's note of it does.
+		if msg, ok := events.DataAs[*types.MeetMessage](ev); ok && msg != nil {
+			parts = append(parts, prompts.MeetBrief(*msg, fence))
+			continue
 		}
 		if brief, ok := ev.Data.(fencedBriefer); ok {
 			if b := strings.TrimSpace(brief.FencedBrief(fence)); b != "" {
@@ -1887,7 +2002,12 @@ func (d *Dispatcher) markedBy(ctx context.Context, handle string, all []*events.
 	if len(keys) == 0 || d.Completions == nil {
 		return nil
 	}
-	return d.Completions.WorkedBy(ctx, handle, keys)
+	by, err := d.Completions.WorkedBy(ctx, handle, keys)
+	if err != nil {
+		log.WarnContext(ctx, "completion_ledger_unreadable", "seat", handle, "error", err,
+			"detail", "the skipped deliveries' records do not name the running turn that took them")
+	}
+	return by
 }
 
 // joinedReason is a joined skip's reason, naming the turn it joined where the
@@ -1927,7 +2047,7 @@ func notificationSourceOf(evs []*events.Event) string {
 // root says something it did not react to.
 //
 // An empty result is ordinary rather than exceptional: an event its publisher
-// gave no trace context (an A2A wake, an operator's answer to a parked run)
+// gave no trace context (an operator's answer to a parked run)
 // carries no ids, and WithRemote turns that into a fresh root.
 func triggerTrace(evs []*events.Event) events.TraceContext {
 	for _, ev := range evs {
@@ -1945,14 +2065,13 @@ func triggerTrace(evs []*events.Event) events.TraceContext {
 // get an answer.
 //
 // DERIVED FROM THE TRIGGER, not from the model's say: a declared `skip` on a
-// direct @mention read like the message never arriving. STRONGEST WINS across a coalesced partition, in any arrival order, so a
-// merge cannot launder an obligation: [turn.ReplyTool] beats [turn.ReplyEngine]
-// beats [turn.ReplyNone]. A tool obligation is the one the engine ENFORCES
-// ([turn.Check], [turn.OverrideDone]); an A2A ask is answered from the
-// artifact either way, and engine would let the turn end in text a tool-side
-// requester never sees. The inbox builds no such partition today
+// direct @mention read like the message never arriving. STRONGEST WINS across
+// a coalesced partition, in any arrival order, so a merge cannot launder an
+// obligation, and every tool answer owed is held ([turn.Reply.With]). The inbox
+// builds no such partition today
 // ([inbox.Route]); the ranking is a contract. The default [turn.ReplyNone] is
-// the safe half: a seat wrongly told somebody waits must post on every broadcast.
+// the safe half: a seat wrongly told somebody waits must post on every
+// broadcast.
 func ReplyFor(evs []*events.Event) turn.Reply {
 	out := turn.NoReply()
 	for _, ev := range evs {
@@ -1961,14 +2080,6 @@ func ReplyFor(evs []*events.Event) turn.Reply {
 		}
 		var owed turn.Reply
 		switch ev.Type {
-		case types.A2ARequestType:
-			// A colleague asked, and the ENGINE answers: engine/a2a.go
-			// returns the turn's artifact on the channel the ask opened.
-			// Nothing here calls a tool to deliver, so demanding one
-			// for the ask alone would loop every colleague exchange to
-			// exhaustion.
-			owed = turn.EngineReply()
-
 		case types.TaskAssigned{}.EventType():
 			// Work was assigned to this seat. The answer lives wherever
 			// the tracker is, and only a tool puts it there.
@@ -2014,35 +2125,23 @@ func ReplyFor(evs []*events.Event) turn.Reply {
 				owed = turn.ToolReply(cmp.Or(n.Owes, n.NotificationSource))
 			}
 
-			// types.A2AMessageType is deliberately absent: that hop wakes
-			// the REQUESTER with an answer it asked for, on a channel that
-			// is already closed. Nobody is waiting on what this turn does
-			// with it.
+		case types.MeetStartType:
+			// A COLLEAGUE CALLED THE SEAT INTO A MEET and waits on it there:
+			// answered in the meet, never on a surface ([turn.ReplyMeet]).
+			owed = turn.MeetReply()
+
+		case types.MeetMessageType:
+			// A COLLEAGUE'S QUESTION IN A MEET: a message reaches only the
+			// seats it addresses ([meetAddressees]), so one that asks for an
+			// answer asks this seat. The engine's word, a close among them
+			// ([meet.Meet.Send]), asks nothing.
+			if m, ok := events.DataAs[*types.MeetMessage](ev); ok && m != nil && m.From != "" && m.AsksAnswer {
+				owed = turn.MeetReply()
+			}
 		}
-		out = strongerReply(out, owed)
+		out = out.With(owed)
 	}
 	return out
-}
-
-// strongerReply is out with owed merged in as [ReplyFor] merges a partition's:
-// a stronger kind wins, and A PICKUP'S ITEM SURVIVES A MERGE with another tool
-// obligation, the typed answer it owes being the stricter; otherwise out
-// stands. Also how a wake a run read joins its turn's (ADR-0167).
-func strongerReply(out, owed turn.Reply) turn.Reply {
-	if replyRank[owed.Kind] > replyRank[out.Kind] ||
-		owed.Kind == out.Kind && out.Item == "" && owed.Item != "" {
-		return owed
-	}
-	return out
-}
-
-// replyRank orders the obligations for [ReplyFor]: the one the engine
-// enforces outranks the one it answers itself, and both outrank none. A
-// value not in the map ranks zero, below every real obligation.
-var replyRank = map[turn.ReplyKind]int{
-	turn.ReplyNone:   1,
-	turn.ReplyEngine: 2,
-	turn.ReplyTool:   3,
 }
 
 // accessReviewsOnly reports a delivery made only of access reviews.

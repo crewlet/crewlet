@@ -91,16 +91,13 @@ var refAsks = map[named.Kind]refAsk{
 			}
 			return "", false
 		}},
-	named.Channel: {question: "a2a_channels",
-		params: func(string) (map[string]any, bool) { return map[string]any{"state": "all"}, true },
-		list: func(answer any, id string) (string, bool) {
-			rows, _ := lookup(answer, "channels").([]any)
-			for _, row := range rows {
-				if c, _ := row.(map[string]any); c["id"] == id {
-					return "", true
-				}
-			}
-			return "", false
+	// A MEET'S RECORD IS PURGED BEFORE ITS ROWS, and the page still draws
+	// them; a reference opens only while the record holds the meet.
+	named.Meet: {question: "meet", params: byParam("id"),
+		list: func(answer any, _ string) (string, bool) {
+			m, _ := lookup(answer, "meet").(map[string]any)
+			title, _ := m["summary"].(string)
+			return title, m != nil
 		}},
 }
 

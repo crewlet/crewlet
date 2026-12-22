@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodememory"
@@ -224,8 +225,9 @@ func TestEveryNodeCountsItsObjectStoresBuffers(t *testing.T) {
 
 // A NODE KEEPS THE EXECUTOR'S POOLS IT RUNS BEFORE GITLET'S SHARES: a node
 // running seats gives its background work what one without them gives on the
-// same memory left once each has kept its own pools, and less than one without
-// seats of its memory. The transfer lane is pinned, so no budget moves with it.
+// same memory left once each has kept its own pools, and the node running
+// seats its stores' rebuilds, and less than one without seats of its memory.
+// The transfer lane is pinned, so no budget moves with it.
 //
 // Mutation: pass no reserve, and the budget is the whole memory's.
 func TestANodeKeepsTheExecutorsPoolsBeforeGitlet(t *testing.T) {
@@ -251,8 +253,9 @@ func TestANodeKeepsTheExecutorsPoolsBeforeGitlet(t *testing.T) {
 	seats, seatsPools := sized(nil, memory)
 	alone, alonePools := sized(withoutSeats, memory)
 	// A node without seats of the memory a node running seats sizes Gitlet
-	// by once its own pools are kept: the same budget, had both kept theirs.
-	left, _ := sized(withoutSeats, memory-seatsPools+alonePools)
+	// by once its own pools and rebuilds are kept: the same budget, had both
+	// kept theirs.
+	left, _ := sized(withoutSeats, memory-seatsPools-executorkeep.StoreRoomMemoryBytes+alonePools)
 	if seats != left || alone <= seats || alonePools == 0 || seatsPools <= alonePools {
 		t.Errorf("a %d-byte node running seats gives its background work %d, keeping %d; want %d, what a "+
 			"node without seats keeping %d gives on the same memory left, and less than its %d",

@@ -16,23 +16,16 @@
  * the wire cannot keep, and it fails EMPTY, which is the one way a panel
  * cannot say it is broken.
  *
- * Six types were named here that way. The three A2A audit records were the
- * loudest, because the "What else it did" band advertised "colleagues" on
- * their behalf and an A2A ask had never once appeared under it. The rest
- * carried the same defect quietly: `task_assigned` is the SCHEDULER's cron
- * fire, published before the turn it wakes exists, and `turn_trigger_skipped`
- * and `notification_skipped` are both records that NO turn ran.
- *
- * THE THREE A2A RECORDS WERE FIXED IN THE ENGINE rather than written off here,
- * and they are back: `internal/a2a/service.go` now stamps the publishing turn
- * on all three. The three still absent describe no single turn, which no
- * change to a payload can alter.
+ * Three types stay out for that reason: `task_assigned` is the SCHEDULER's
+ * cron fire, published before the turn it wakes exists, and
+ * `turn_trigger_skipped` and `notification_skipped` are both records that NO
+ * turn ran. They describe no single turn, which no change to a payload can
+ * alter.
  *
  * `internal/events/types/turnbands_client_test.go` holds these sets against the
  * frozen wire contract, in both directions — so a band entry that can never
  * fill fails the build, and so does a kept-out type that GAINS a `turn_id` and
- * is therefore ready to come back. The second direction is what made this
- * repair land in one change instead of being noticed a release later.
+ * is therefore ready to come back.
  *
  * AND A THIRD: every type this build stores with a `turn_id` is placed here,
  * in a band or in ABSORBED. The residual band is for a type a NEWER build
@@ -136,22 +129,7 @@ export const GIVEN: ReadonlySet<string> = new Set([
 
 /**
  * Work the turn did that is not a phase: an executor's launch, a delegation, a tool,
- * and asking a colleague.
- *
- * THE COLLEAGUE ROWS ARE BACK, and what changed is the wire rather than this
- * set. The three A2A audit records were named here for as long as this file
- * has existed while carrying no `turn_id`, so an ask was never once drawn
- * under this heading; they now carry the turn that published them
- * (`internal/a2a/service.go`), which is what puts them in `EventLog.Turn`'s
- * answer. One ask draws three rows — the channel, the brief, and the close —
- * and that is the exchange rather than noise: the brief is the question this
- * turn asked, and the close is the answer having arrived.
- *
- * A CLOSE WITH NO TURN BEHIND IT IS NOT ONE OF THESE. `a2a_channel_closed` has
- * a second producer — the maintenance sweep reaping a channel nobody answered
- * — which carries an empty turn id and therefore cannot be in any turn's
- * answer. That is the band working rather than a hole in it: a swept close is
- * precisely the statement that no turn finished.
+ * and meeting colleagues.
  *
  * `executor_answered` is here beside the question it answers: a parked
  * executor's answer is work that happened to this turn between its two segments,
@@ -159,7 +137,7 @@ export const GIVEN: ReadonlySet<string> = new Set([
  *
  * `executor_passes_over` is here beside the completion it follows: the
  * harness's own passes after the turn (its memory, its skills) ended, and
- * what they spent is in the launch's record (ADR-0214).
+ * what they spent is in the launch's record (ADR-2865).
  *
  * `executor_stopped` is here beside the completion it stands in for, and
  * NOT in WENT_WRONG: an executor a person stopped by pausing its seat ended because
@@ -169,6 +147,10 @@ export const GIVEN: ReadonlySet<string> = new Set([
  * `task_assigned` was named here too and is a different mistake: it is the
  * SCHEDULER's cron fire — the wake that starts a turn — rather than work a
  * turn did. The trigger is already on the Turn screen, as the brief.
+ *
+ * A MEET'S ROWS are here because each records a change a turn made to a meet
+ * it was in (its call, a join, a decline, a leave, a message, the close, a
+ * verdict), stamped with that turn's id.
  *
  * `knowledge_read` is here for every one of its ways in, the two the ENGINE
  * chose (`prefetch`, `skill_injected`) as well as the three the model did. The
@@ -186,7 +168,11 @@ export const DID: ReadonlySet<string> = new Set([
   "executor_stopped",
   "skill_used",
   "knowledge_read",
-  "a2a_channel_opened",
-  "a2a_message_sent",
-  "a2a_channel_closed",
+  "meet_called",
+  "meet_joined",
+  "meet_declined",
+  "meet_left",
+  "meet_message_sent",
+  "meet_closed",
+  "meet_confirmed",
 ]);

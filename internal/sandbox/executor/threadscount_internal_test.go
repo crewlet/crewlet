@@ -152,15 +152,16 @@ func TestAKimiRunIsCountedWithItsSubAgentsRequests(t *testing.T) {
 
 // KIMI'S DRIVER, ITS LIVE WATCH AND ITS COLLECTION COUNT ONE COUNT
 // ([kimiRequests]): each agent's steps, the larger of its stream's and its
-// record's, then its compactions, which no step holds, and every sub-agent's
-// request. The driver, its records written as the session works, says its cap
+// record's, and every sub-agent's; never a compaction's request, which is
+// spend. The driver, its records written as the session works, says its cap
 // as the count reaches it and not one request sooner. A record behind its
-// stream (a compacted run's, its last step's beginning cut off) still adds its
-// compaction to the steps the stream shows.
+// stream (a compacted run's, its last step's beginning cut off) counts the
+// steps the stream shows, and nothing for its compaction. The run's Turns, the
+// calls its tokens are spread over, count every agent's compactions beside.
 //
-// Mutation: count a compaction inside the max at any end, leave the stream's
-// steps out of the live count, or leave the sub-agents out of the driver's, and
-// a case goes red.
+// Mutation: count a compaction at any end, a sub-agent's too, leave the
+// stream's steps out of the live count, the sub-agents out of the driver's, or
+// a compaction, a sub-agent's too, out of the Turns, and a case goes red.
 func TestKimisDriverWatchAndCollectionCountAlike(t *testing.T) {
 	t.Parallel()
 	behind, stream := kimiRecordBehind(t)
@@ -169,18 +170,28 @@ func TestKimisDriverWatchAndCollectionCountAlike(t *testing.T) {
 		records map[string][]byte
 		stream  []byte
 		want    int
+		turns   int
 	}{
 		{"sub-agents", map[string][]byte{kimiMain: threadsFixture(t, "kimi/2.7.2/subagents", "two.main.wire.jsonl"),
 			"agent-0": threadsFixture(t, "kimi/2.7.2/subagents", "two.agent-0.wire.jsonl"),
 			"agent-1": threadsFixture(t, "kimi/2.7.2/subagents", "two.agent-1.wire.jsonl")},
-			threadsFixture(t, "kimi/2.7.2/subagents", "two.stream.jsonl"), 14},
-		{"a compaction, its record behind its stream", map[string][]byte{kimiMain: behind}, stream, 3},
+			threadsFixture(t, "kimi/2.7.2/subagents", "two.stream.jsonl"), 14, 14},
+		{"a compaction, its record behind its stream", map[string][]byte{kimiMain: behind}, stream, 2, 3},
+		{"sub-agents, one of them compacting", map[string][]byte{
+			kimiMain: threadsFixture(t, "kimi/2.7.2/subagents", "two.main.wire.jsonl"),
+			"agent-0": append(threadsFixture(t, "kimi/2.7.2/subagents", "two.agent-0.wire.jsonl"),
+				[]byte(kimiSubAgentCompaction)...),
+			"agent-1": threadsFixture(t, "kimi/2.7.2/subagents", "two.agent-1.wire.jsonl")},
+			threadsFixture(t, "kimi/2.7.2/subagents", "two.stream.jsonl"), 14, 15},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			dec, live := kimiCounted(t, c.records, c.stream, nil)
 			if dec.Requests() != c.want || live.Requests != c.want {
 				t.Errorf("collection counts %d, live %+v; want %d", dec.Requests(), live, c.want)
+			}
+			if turns := dec.Result().Turns; turns != c.turns {
+				t.Errorf("the run's Turns are %d; want its %d calls, every compaction among them", turns, c.turns)
 			}
 			grown := map[string]string{}
 			for agent, body := range c.records {
@@ -261,7 +272,7 @@ func TestAContinuedKimiRunCountsNoEarlierRunsRequests(t *testing.T) {
 		held := half(records)
 		for path, body := range records {
 			for _, line := range bytes.Split(body, []byte("\n"))[:held[path]] {
-				if kimiRequest(line) {
+				if kimiStepBegun(line) {
 					before++
 				}
 			}
@@ -271,16 +282,23 @@ func TestAContinuedKimiRunCountsNoEarlierRunsRequests(t *testing.T) {
 	if before == 0 {
 		t.Fatal("the premise: the earlier lines hold no request")
 	}
-	if got, want := dec.made+dec.compacted+dec.spawned, 14-before; got != want || live.Requests != want {
+	if got, want := dec.made+dec.spawned, 14-before; got != want || live.Requests != want {
 		t.Errorf("the records show %d at collection, live %+v; want the %d this run made", got, live, want)
 	}
 }
 
-// A KIMI COMPACTION'S REQUEST COUNTS ONCE, off the usage its record writes: no
-// step holds it. A line of another kind naming a step in its text is none.
+// kimiSubAgentCompaction is a compaction's usage on a sub-agent's record, as
+// the main agent's is written (compacted.wire.jsonl): spend, never a step.
+const kimiSubAgentCompaction = `{"type":"usage.record","agentId":"agent-0","model":"__kimi_env_model__",` +
+	`"usage":{"inputOther":900,"output":3,"inputCacheRead":0,"inputCacheCreation":0},"usageScope":"session",` +
+	`"time":1795325855064}` + "\n"
+
+// A KIMI RECORD COUNTS ITS STEPS ALONE: a compaction's usage is spend, never
+// a step, and a line of another kind naming a step in its text is none.
 //
-// Mutation: count steps alone, or any line holding the words, and it goes red.
-func TestAKimiRecordCountsStepsAndCompactions(t *testing.T) {
+// Mutation: count a compaction's usage, or any line holding the words, and it
+// goes red.
+func TestAKimiRecordCountsItsStepsAlone(t *testing.T) {
 	t.Parallel()
 	c := &kimiWireCount{}
 	for line := range bytes.SplitSeq(kimiFixture(t, kimiSupported(), "compacted.wire.jsonl"), []byte("\n")) {
@@ -288,8 +306,8 @@ func TestAKimiRecordCountsStepsAndCompactions(t *testing.T) {
 	}
 	c.Line([]byte(`{"type":"context.append_message","agentId":"main","message":{"content":"` +
 		strings.ReplaceAll(kimiStepNeedle, `"`, `\"`) + `"}}`))
-	if c.requests() != 3 {
-		t.Errorf("a record of two steps and a compaction counts %d, want 3", c.requests())
+	if c.requests() != 2 {
+		t.Errorf("a record of two steps and a compaction counts %d, want the 2 steps", c.requests())
 	}
 }
 
@@ -457,12 +475,13 @@ func TestAContinuedClaudeRunCountsNoEarlierRunsReplies(t *testing.T) {
 }
 
 // A CLAUDE CODE SUB-AGENT'S TRANSCRIPT IS COUNTED BY THE STREAM'S RULE: an id
-// once however many lines repeat it, a compaction once, Claude Code's own
-// `<synthetic>` message never, a reply too long to decode by the id its line
-// opens with, and one whose opening names none as undecided.
+// once however many lines repeat it, a compaction never (its summary is spend,
+// not a step), nor Claude Code's own `<synthetic>` message, a reply too long to
+// decode by the id its line opens with, and one whose opening names none as
+// undecided.
 //
-// Mutation: count lines, count a synthetic one, or pass over a long one, and it
-// goes red.
+// Mutation: count lines, a compaction or a synthetic one, or pass over a long
+// one, and it goes red.
 func TestAClaudeSubAgentsTranscriptCountsAsTheStreamDoes(t *testing.T) {
 	t.Parallel()
 	reply := func(id, model string) string {
@@ -475,19 +494,20 @@ func TestAClaudeSubAgentsTranscriptCountsAsTheStreamDoes(t *testing.T) {
 		`{"isSidechain":true,"type":"system","subtype":"compact_boundary"}`} {
 		c.Line([]byte(line))
 	}
-	if c.requests() != 3 || c.undecided() != 0 {
-		t.Fatalf("two replies and a compaction count %d, %d undecided", c.requests(), c.undecided())
+	if c.requests() != 2 || c.undecided() != 0 {
+		t.Fatalf("two replies and a compaction count %d, %d undecided; want the replies alone", c.requests(),
+			c.undecided())
 	}
 	for _, head := range []string{reply("msg_2", "m"), reply("msg_4", claudeSynthetic), `{"message":{"role":"user","content":"`} {
 		c.Skipped(LongLine{Size: 1 << 30, Bound: 1, Head: []byte(head)})
-		if c.requests() != 3 || c.undecided() != 0 {
+		if c.requests() != 2 || c.undecided() != 0 {
 			t.Fatalf("a long line opening %.60q counts %d, %d undecided; want no new request", head, c.requests(), c.undecided())
 		}
 	}
 	c.Skipped(LongLine{Size: 1 << 30, Bound: 1, Head: []byte(reply("msg_3", "m"))})
 	c.Skipped(LongLine{Size: 1 << 30, Bound: 1, Head: []byte(`{"message":{"type":"message","role":"assistant","content":"`)})
-	if c.requests() != 4 || c.undecided() != 1 {
-		t.Errorf("a long reply and one naming no id count %d, %d undecided; want 4 and 1", c.requests(), c.undecided())
+	if c.requests() != 3 || c.undecided() != 1 {
+		t.Errorf("a long reply and one naming no id count %d, %d undecided; want 3 and 1", c.requests(), c.undecided())
 	}
 }
 

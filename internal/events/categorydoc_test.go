@@ -131,9 +131,9 @@ func looksLikeEventType(s string) bool {
 		switch {
 		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '_', r == '.':
 		default:
-			// Digits are in the set because a2a_* is a real prefix.
-			// Leaving them out is how the first version of this guard
-			// passed while the table named a type that does not exist.
+			// Digits are in the set because the wire grammar allows
+			// them: leaving them out is how a guard passes while the
+			// table names a type that does not exist.
 			return false
 		}
 	}
@@ -142,7 +142,7 @@ func looksLikeEventType(s string) bool {
 	// section bound already excludes them — but naming them here keeps the
 	// guard honest if that paragraph ever moves.
 	return !slices.Contains([]string{
-		"event_type", "agent_id", "agent_role", "task_id", "channel_id", "trace_id",
+		"event_type", "agent_id", "agent_role", "task_id", "trace_id",
 	}, s)
 }
 

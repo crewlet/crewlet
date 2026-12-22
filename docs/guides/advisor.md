@@ -216,7 +216,7 @@ Only what your company stands behind is listed: a service an agent reported that
 
 ## Access an agent asks for
 
-An agent that needs more access asks with `request_access`, naming one grant from a closed list: watching the engine's health, or any permission its own GitHub App can hold, at any level the Agents tab offers (`grant-github-<permission>-<read|write>`, for example `grant-github-workflows-write`). The list is derived from what the Agents tab offers. Workflows at Read and write brings Contents at Read and write with it, which a workflow change needs, and the grant says so.
+An agent that needs more access asks with `request_access` (where its company runs Worklet; elsewhere it asks an administrator in a message), naming one grant from a closed list: watching the engine's health, or any permission its own GitHub App can hold, at any level the Agents tab offers (`grant-github-<permission>-<read|write>`, for example `grant-github-workflows-write`). The list is derived from what the Agents tab offers. Workflows at Read and write brings Contents at Read and write with it, which a workflow change needs, and the grant says so.
 
 A role, level or scope at another integration is not on the list, because there it replaces the agent's role at that vendor rather than adding to it; the agent asks in words, naming the integration's Agents tab under Settings, Integrations, where you set it. One permission beside its level at an integration that takes grants (Cloudflare) is asked for with the tool's second form and granted on that Agents tab: see [Giving one agent one more permission](../integrations/cloudflare.md#giving-one-agent-one-more-permission).
 

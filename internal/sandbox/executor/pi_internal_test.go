@@ -661,7 +661,7 @@ func TestAReusedPiBoxKeepsTheHomesAgentDirectoryLessItsBin(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := NewPi().ClearArtifacts(t.Context(), b); err != nil {
+	if _, err := NewPi().ClearArtifacts(t.Context(), b); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := (Pi{}).WriteConfig(t.Context(), b, sandbox.RunRequest{}, Session{}, p); err != nil {

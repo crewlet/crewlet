@@ -156,7 +156,7 @@ func TestAPhasesRecordHoldsNoSecretItsWordsCarried(t *testing.T) {
 				"the prose":            {Phase: phase.Review, Result: toolloop.Result{Narration: []toolloop.Narration{{Round: 1, Content: said}}}},
 				"a builtin's answer":   call("read_file", tools.OriginBuiltin, false),
 				"an MCP tool's answer": call("search_issues", "mcp:github", false),
-				"an agent's answer":    call("a2a_ask", tools.OriginBuiltin, false),
+				"a meet's answer":      call("call_meet", tools.OriginBuiltin, false),
 				"a failed call":        call("post_message", "mcp:slack", true),
 				"a call's arguments": {Phase: phase.Review, Result: toolloop.Result{Executions: []toolloop.Execution{{
 					Round: 1, Name: "run_command", Output: "ok",

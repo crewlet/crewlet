@@ -41,16 +41,19 @@ import (
 // package static), and two copies of one drawing drift silently.
 //
 // Read at the first page that shows it, for [githubAppPage]'s reason.
-var brandMark = sync.OnceValue(func() template.URL {
-	svg, err := fs.ReadFile(static.FS(), "dashboard/crewlet-icon.svg")
+var brandMark = sync.OnceValue(func() template.URL { return markFrom(static.FS()) })
+
+// markFrom is the mark in tree, or empty where the tree holds no dashboard
+// build: an engine built from a checkout without one (package static) shows
+// the page without its mark rather than failing to show it.
+func markFrom(tree fs.FS) template.URL {
+	svg, err := fs.ReadFile(tree, "dashboard/crewlet-icon.svg")
 	if err != nil {
-		// The file is embedded into this binary, so a failure is a
-		// defect of the build, not a condition to serve around.
-		panic("webhooks: the embedded dashboard has no crewlet-icon.svg: " + err.Error())
+		return ""
 	}
 	// A trusted value: the bytes are this binary's own, never a request's.
 	return template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(svg))
-})
+}
 
 // githubAppPage is the page and its Content-Security-Policy
 // ([githubAppPolicyViews]).
@@ -76,7 +79,7 @@ const githubAppTemplate = `<!doctype html>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Crewlet: {{.Heading}}</title>
-    <link rel="icon" href="{{mark}}">
+    {{with mark}}<link rel="icon" href="{{.}}">{{end}}
     <style>
       /* The dashboard's own dark palette, restated rather than imported: this
          page is served by the webhook mux to a browser arriving from GitHub,
@@ -162,7 +165,7 @@ const githubAppTemplate = `<!doctype html>
   </head>
   <body>
     <div class="wrap">
-      <img class="mark" src="{{mark}}" alt="Crewlet">
+      {{with mark}}<img class="mark" src="{{.}}" alt="Crewlet">{{end}}
       <h1>{{.Heading}}{{if .Seat}} <span class="seat">{{.Seat}}</span>{{end}}</h1>
       <div class="card">
         <div class="row">

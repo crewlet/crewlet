@@ -519,18 +519,22 @@ type SessionTake struct {
 }
 
 // SessionSpool is the room a take's scrub spools in ([SessionTake.Spool]): a
-// directory of the process's own, so the sweep that removes a crashed
-// process's spools removes the scrub's too; Take, which takes n bytes of the
-// take's room before the spool writes them and refuses past it, and Give,
-// which gives them back as they leave the disk, to the TAKE's room, never the
-// node's, so the take's sealed spools write into what its second reading
-// drained; and Spooled, told once the first reading has written all it keeps
-// (again for a take that falls back to a trimmed archive, [CarryFellBack]).
-// Every byte is given back before the take's body ends.
+// directory of the process's own, so the sweep that removes a crashed process's
+// spools removes the scrub's too; Take, which takes n bytes of the take's room
+// before the spool writes them and refuses past it, and Give, which gives them
+// back as they leave the disk, to the TAKE's room, never the node's, so the
+// take's sealed spools write into what its second reading drained; Rebuild,
+// which reserves of the node's rebuild room what a session store of n bytes
+// with its log, set aside by the first reading, takes to rebuild, waiting
+// within ctx, and returns what gives it back; and Spooled, told once the first
+// reading has written all it keeps (again for a take that falls back to a
+// trimmed archive, [CarryFellBack]). Every byte is given back before the take's
+// body ends.
 type SessionSpool struct {
 	Dir     string
 	Take    func(n int64) error
 	Give    func(n int64)
+	Rebuild func(ctx context.Context, n int64) (release func(), err error)
 	Spooled func()
 }
 
@@ -587,11 +591,11 @@ type TakenSession struct {
 	// nil count from it is none.
 	Count func() *ResumedCount
 
-	// CountProvider is the provider of the reply an OpenCode count is
-	// anchored on, off the same read, once Body has been read to its end
-	// ([SessionCapture.CountProvider]): "" for a Claude Code count and where
-	// no reply anchored one. Nil from a taker that names none.
-	CountProvider func() string
+	// CountAnchor is what the reply the count rests on was made under, off the
+	// same read, once Body has been read to its end
+	// ([SessionCapture.CountAnchor]): "" where it needs none or none was read.
+	// Nil from a taker that names none.
+	CountAnchor func() string
 
 	// RunLines is the run start's line count ([RunStart.Lines]) once Body has
 	// been read to its end: Archive.Prefix's Lines where the archive's chat

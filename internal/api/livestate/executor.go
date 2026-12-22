@@ -88,7 +88,7 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) runEnd {
 	switch env.Type {
 	case "executor_finished", "executor_failed", "executor_stopped", "executor_passes_over":
 		// A TURN THAT ENDED WHILE ITS HARNESS RUNS ITS PASSES after it keeps
-		// its entry, finishing, until their end is announced (ADR-0214).
+		// its entry, finishing, until their end is announced (ADR-2865).
 		if env.Type == "executor_finished" && flag(payload, "finishing") {
 			if held := s.executors[turnID]; held != nil && held.entry.LaunchID == str(payload, "launch_id") {
 				held.entry.Status, held.seen = ExecutorFinishing, s.clock()

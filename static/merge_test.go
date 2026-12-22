@@ -7,10 +7,10 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 )
 
-// GIT MUST NEVER TEXT-MERGE THE COMMITTED DASHBOARD, NOR THE ARTIFACT TREE.
+// GIT MUST NEVER TEXT-MERGE THE ARTIFACT TREE, the build output commits carry.
 //
-// Two branches rebuilding the content-hashed trees would have git text-merge
-// minified JavaScript, splicing conflict markers into bundles; `.gitattributes`
+// Two branches rebuilding it would have git text-merge minified JavaScript,
+// splicing conflict markers into the runtime and the kit; `.gitattributes`
 // turns that off. ASSERTED AS AN EFFECT through `git check-attr`, never as a
 // substring: text PASSES a commented-out directive or a later `merge=union`,
 // and FAILS a leading slash or a broader `static/** -merge`. A GO TEST:
@@ -19,21 +19,15 @@ import (
 // checkout by ModuleCheckout (an unreadable tree fails, never skips).
 // RE-MUTATING: deleting the file is no mutation (`check-attr` falls back to the
 // index); use a `#`, an overriding rule, a wrong glob or `git rm --cached`.
-func TestGitWillNotTextMergeTheEmbeddedTrees(t *testing.T) {
+func TestGitWillNotTextMergeTheArtifactTree(t *testing.T) {
 	t.Parallel()
 	git, root := gittest.NewClient(t).ModuleCheckout(t)
 
 	// SHAPES, NOT TODAY'S NAMES. `check-attr` resolves a path STRING against
 	// the attribute stack and never stats it, so naming a file that cannot
-	// exist is not only safe, it is what stops this gate rotting: every real
-	// name under assets/ carries a hash that `make dashboard` changes.
+	// exist is not only safe, it is what stops this gate rotting: the
+	// directories are named by versions a bump moves.
 	governed := []string{
-		"static/dashboard/index.html",
-		"static/dashboard/assets/index-0000000000.js",
-		"static/dashboard/assets/index-0000000000.css",
-		"static/dashboard/assets/react-0000000000.js",
-		"static/protocol/protocol.js",
-		"static/dashboard/fonts/geist-latin.woff2",
 		"static/artifacts/runtime/1.0.0/runtime.js",
 		"static/artifacts/runtime/1.0.0/THIRD_PARTY_NOTICES.txt",
 		"static/artifacts/kit/0.18.0/kit.js",
@@ -43,9 +37,8 @@ func TestGitWillNotTextMergeTheEmbeddedTrees(t *testing.T) {
 		if got := mergeAttr(t, git, root, path); got != "unset" {
 			t.Errorf("git check-attr merge %s = %q, want \"unset\"\n"+
 				"a text merge of this path writes conflict markers into a "+
-				"generated file; `static/dashboard/** -merge`, `static/artifacts/** -merge` "+
-				"and `static/protocol/** -merge` in .gitattributes are what stop it, "+
-				"and the only correct resolution is `make dashboard`", path, got)
+				"generated file; `static/artifacts/** -merge` in .gitattributes is what "+
+				"stops it, and the only correct resolution is `make dashboard`", path, got)
 		}
 	}
 
@@ -72,7 +65,7 @@ func TestGitWillNotTextMergeTheEmbeddedTrees(t *testing.T) {
 // FROM THE REPOSITORY ROOT, explicitly. `check-attr` resolves its arguments
 // against the CURRENT DIRECTORY and `go test` runs a package binary in the
 // package's own directory — so without this the gate would ask about
-// `static/static/dashboard/...` and read `unspecified` for everything, failing
+// `static/static/artifacts/...` and read `unspecified` for everything, failing
 // for a reason that has nothing to do with the attribute.
 func mergeAttr(t *testing.T, git *gittest.Client, root, path string) string {
 	t.Helper()

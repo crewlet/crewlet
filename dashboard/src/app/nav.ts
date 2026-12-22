@@ -22,7 +22,7 @@
  * how it writes), Runtime
  * (Models, MCP & tools, Secrets, Limits), Spend (the readings, never the
  * ceilings), Access (People, Service accounts, API tokens, Sign-in policy,
- * Delegated decisions, Audit log) and Engine (Nodes, Configuration, Backups &
+ * Delegated decisions, Repository configs, Audit log) and Engine (Nodes, Configuration, Backups &
  * retention, File storage). It lists only what lives in it: a row that left
  * for Company is found there, by the sidebar and the palette, and never again
  * as a second row here leading out.
@@ -1175,11 +1175,12 @@ export const WORKSPACES: WorkspaceRow[] = [
         hint: "Every executor in its box, live and finished",
       },
       {
-        key: "a2a",
-        label: "Agent-to-agent",
-        icon: "link",
-        path: ["live", "a2a"],
-        hint: "The private channels seats opened with each other",
+        key: "meets",
+        label: "Meets",
+        icon: "messages-square",
+        path: ["live", "meets"],
+        hint: "Seats talking live, and what they settled",
+        // THE COMPANY-WIDE TRAIL is admin's, as the event log is.
         grants: ["admin"],
       },
       {
@@ -1368,6 +1369,18 @@ export const WORKSPACES: WorkspaceRow[] = [
         hint: "What agent seats decide in a person's place, by which rules, and what they decided",
         keywords: ["delegate", "delegation", "approvals", "escalation", "spot-check", "digest"],
         group: "Access",
+      },
+      {
+        // WHAT EACH SEAT LETS A REPOSITORY RUN IN ITS BOX (ADR-0215): the
+        // repository configs seats trust, each revoked here.
+        key: "repo-configs",
+        label: "Repository configs",
+        icon: "git-branch",
+        path: ["settings", "repo-configs"],
+        hint: "The repositories whose own harness config each agent trusts",
+        keywords: ["trust", "repository", "hooks", "agents", "antigravity", "revoke"],
+        group: "Access",
+        grants: ["admin"],
       },
       {
         key: "audit",
@@ -1594,7 +1607,7 @@ export const RESERVED_SEGMENTS: string[] = [
   "seats",
   "turns",
   "executors",
-  "a2a",
+  "meets",
   "traces",
   "events",
   "pages",

@@ -247,11 +247,10 @@ func TestAClosedCallIsComparedAsAParkKeepsIt(t *testing.T) {
 }
 
 // THE SUMMARIZED TELLING IS NEVER THE SHORTER WITH CLOSED CALLS LISTED AGAIN.
-// The kept path hands a Claude Code relaunch whose session may be summarized
-// the telling of every call from the round's start, claiming it is never the
-// shorter (keptTellings.led). Closed calls alike a told call are listed again
-// in both, so the summarized one's are a superset and its brief never the
-// shorter.
+// The kept path hands beside the held telling the one of every call from the
+// round's start, claiming it is never the shorter (keptTellings.led). Closed
+// calls alike a told call are listed again in both, so the summarized one's are
+// a superset and its brief never the shorter.
 //
 // Mutation: list closed calls again only in the held telling, and the
 // summarized brief is the shorter.
@@ -263,19 +262,18 @@ func TestTheSummarizedTellingIsNeverTheShorterWithClosedCallsListedAgain(t *test
 			Args: map[string]any{"channel": "C1", "text": "the closed round's " + text + " post, in words of its own"}})
 	}
 	history := []ledger.Iteration{{Iteration: 1, Calls: calls}}
-	relaunch := func(count *sandbox.ResumedCount) *runner.SessionContinuation {
-		// RESTARTED NOWHERE since its brief, and its job's copy counted as its
-		// capture is, so the count alone decides which telling is handed.
-		return lostRelaunchOver(t, keptClaude(count, false), history, runner.Resume{BasisRestart: new(""),
-			Count:   count,
-			Bridged: []runner.BridgedCall{heldIssue, latePost("bye", 2)}}).Session
+	// RESTARTED NOWHERE since its brief, so the held telling tells no summary.
+	held := lostRelaunchOver(t, keptClaude(far, false), history, runner.Resume{BasisRestart: new(""), Count: far,
+		Bridged: []runner.BridgedCall{heldIssue, latePost("bye", 2)}}).Session
+	summed := held.Summarized
+	if summed == nil {
+		t.Fatal("the kept path hands no summarized telling beside the held one")
 	}
-	held, summed := relaunch(far), relaunch(near)
 	if !strings.Contains(held.Brief, earlierRound) || strings.Contains(held.Brief, prompts.MayCompactSession) {
 		t.Fatalf("the held telling does not list the closed posts again as one held:\n%s", held.Brief)
 	}
 	if !strings.Contains(summed.Brief, prompts.MayCompactSession) {
-		t.Fatalf("the summarized telling is not handed:\n%s", summed.Brief)
+		t.Fatalf("the telling beside it is not told as a summary:\n%s", summed.Brief)
 	}
 	if len(summed.Brief) < len(held.Brief) || len(summed.Replaced) < len(held.Replaced) {
 		t.Errorf("the summarized telling is the shorter: %d and %d bytes against the held one's %d and %d",

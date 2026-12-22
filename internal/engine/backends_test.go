@@ -654,11 +654,16 @@ func TestTheFleetStoreSurvivesARestartOnLocalCoordination(t *testing.T) {
 	if _, err := first.Fleet.PostCharge(t.Context(), coord.AgentScope("a-1"), 900, windows); err != nil {
 		t.Fatalf("PostCharge: %v", err)
 	}
-	if err := first.Fleet.OpenChannel(t.Context(), coord.Channel{
-		ID: "c1", Requester: "alice", Target: "bob",
-		OpenedAt: time.Now().UTC(), LastAt: time.Now().UTC(),
-	}); err != nil {
-		t.Fatalf("OpenChannel: %v", err)
+	now := time.Now().UTC()
+	open := coord.Meet{ID: uuid.New(), Summary: "settle the release date",
+		Caller: coord.MeetCaller{Seat: "alice", TurnID: "turn-1", LaunchID: "launch-1"}, Depth: 1, Budget: 16,
+		Participants: []coord.MeetParticipant{
+			{Seat: "alice", Needed: true, State: "joined", How: "run", LaunchID: "launch-1", At: now},
+			{Seat: "bob", Needed: true, State: "called", At: now},
+		},
+		OpenedAt: now, LastAt: now}
+	if created, err := first.Fleet.CreateMeet(t.Context(), open); err != nil || !created {
+		t.Fatalf("CreateMeet = %v, %v", created, err)
 	}
 	if _, err := first.Fleet.CreateSandboxRun(t.Context(), "turn-1", []byte(`{"status":"running"}`), nil); err != nil {
 		t.Fatalf("CreateSandboxRun: %v", err)
@@ -673,9 +678,9 @@ func TestTheFleetStoreSurvivesARestartOnLocalCoordination(t *testing.T) {
 			"window's spend belongs to the window, not to the process that charged it",
 			used, err)
 	}
-	if _, found, err := second.Fleet.Channel(t.Context(), "c1"); err != nil || !found {
-		t.Errorf("the open ask did not survive the restart (found=%v err=%v) — "+
-			"its answer would be refused as an unknown channel", found, err)
+	if _, found, err := second.Fleet.Meet(t.Context(), open.ID); err != nil || !found {
+		t.Errorf("the open meet did not survive the restart (found=%v err=%v) — "+
+			"its next message would be refused as one to no meet", found, err)
 	}
 	if _, found, err := second.Fleet.SandboxRun(t.Context(), "turn-1"); err != nil || !found {
 		t.Errorf("the detached run did not survive the restart (found=%v err=%v) — "+

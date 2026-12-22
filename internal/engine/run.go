@@ -59,6 +59,7 @@ import (
 	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -1167,6 +1168,9 @@ type Engine struct {
 	// runWaits is this node's watches over its seats' runs parked by
 	// `wait_for_run` (runwaits.go, ADR-0176).
 	runWaits runWaits
+	// meetListens is this node's held waits in meets, by seat and meet: each
+	// handed the next message for its job's run (meetlisten.go).
+	meetListens meetListens
 
 	// waitsTold is what each wake waiting behind a busy seat was told of why
 	// it waits, so a person is told each reason once (waittold.go).
@@ -1253,6 +1257,15 @@ type Engine struct {
 	// the servers this node runs. Nil without a broker, which is the whole
 	// fleet and tests everything itself (mcpcheck.go).
 	mcpChecks *mcpChecks
+
+	// meets is the fleet's meet records (internal/meet), and meetClaims this
+	// node's half of a meet's call to the seats it holds: nil without a
+	// broker, which is the fleet and decides every seat itself (meetclaim.go).
+	meets      *meet.Store
+	meetClaims *meetClaims
+	// meetHolds takes a seat an inbox hold lands on out of its open meets
+	// (meethold.go): nil until the node is armed.
+	meetHolds *meetHolds
 	// mcpTesting is the tests running here, by [mcpTestKey]: one at a time per
 	// entry and seat.
 	mcpTesting sync.Map
@@ -1813,6 +1826,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		metrics:             opts.Metrics,
 		answerBudget:        queue.NewAnswerBudget(answerMeter{metrics: opts.Metrics}),
 		deadLetterLedger:    newDeadLetterLedger(backends.Queue, backends.Fleet),
+		meets:               meet.NewStore(backends.Fleet),
 		objectives:          newObjectives(opts.Metrics),
 		mode:                mode,
 		incarnation:         process,
@@ -1954,6 +1968,15 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// A test of an MCP server where it runs starts a process or dials as the
 		// company, so it is signed too (mcpcheck.go).
 		if e.mcpChecks, err = newMCPChecks(records, idsHeld(e.metrics)); err != nil {
+			if ownsBackends {
+				backends.Close(ctx)
+			}
+			return nil, err
+		}
+		// A meet's claim takes a seat's slot on its holder, so it is signed
+		// too (meetclaim.go).
+		if e.meetClaims, err = newMeetClaims(records, e.incarnation, e.decideMeetClaim, e.releaseMeetClaims,
+			idsHeld(e.metrics)); err != nil {
 			if ownsBackends {
 				backends.Close(ctx)
 			}
@@ -2357,6 +2380,13 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err = e.armHeldParks(ctx); err != nil {
 		return nil, err
 	}
+	// And a meet's call to the seats it holds, whose room and claims are its
+	// own (meetclaim.go).
+	if err = e.armMeetClaims(ctx); err != nil {
+		return nil, err
+	}
+	// And what a hold on one of them does to its meets (meethold.go).
+	e.startMeetHolds(ctx)
 	// And the boxes on its host, which no other node can reach (sandboxhost.go),
 	// and the asks to seal the ones it keeps (boxarchiveask.go).
 	if err = e.armSandboxHost(ctx); err != nil {
@@ -2569,6 +2599,9 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	}
 	if d.Beside == nil {
 		d.Beside = e.beside
+	}
+	if d.Meet == nil {
+		d.Meet = e.dispatchMeet
 	}
 	if d.SetAside == nil {
 		d.SetAside = e.setAside
@@ -2959,6 +2992,10 @@ func (e *Engine) teardownSignal() context.Context {
 	return e.teardownBegun
 }
 
+// tornDown is why the engine is going down once its teardown has begun, and nil
+// until then.
+func (e *Engine) tornDown() error { return context.Cause(e.teardownSignal()) }
+
 // teardownBegan is the teardown signal's cause: the instant the teardown
 // began, which a bound counted from it reads ([teardownAt]) rather than the
 // moment its watcher was scheduled, later on a loaded node.
@@ -3283,6 +3320,9 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopRelaunchTargets(ctx)
 	// Whether one of its parks holds a seat's inbox, likewise.
 	e.stopHeldParks(ctx)
+	// And a meet's call to them, and what a hold does to their meets.
+	e.stopMeetClaims(ctx)
+	e.stopMeetHolds()
 	e.stopSandboxHost(ctx)
 	e.stopArchiveAsks(ctx)
 	// The bridge's relay, whose exchanges serve sessions this node is about to
@@ -3530,7 +3570,7 @@ func (e *Engine) wakes() queue.EventQueue {
 }
 
 // mailboxConfirmer is what a producer that spends something before it
-// publishes (the scheduler's claim, an agent-to-agent channel) asks first:
+// publishes (the scheduler's claim of a fire) asks first:
 // the node's [node.Node.ConfirmMailbox], so a refusal leaves nothing half
 // done. Nil on an engine with no node, which confirms nothing.
 func (e *Engine) mailboxConfirmer() interface {
@@ -3672,10 +3712,9 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	reply := ReplyFor(req.Events)
 	turnIdentity := tel.runnerTurn(company, req.Depth, req.DelegationChain,
 		task, reply, e.WithheldContacts())
-	// The colleague's ask this turn answers, if one woke it: answered from this
-	// frame where the turn ends here, from its run's record where it parks on
-	// its executor's run (a2a.go).
-	ask := colleagueAskOf(askOf(req.Events))
+	// The meets whose message started it, which name it as the seat's turn in
+	// them from here (meetroute.go).
+	e.joinMeetTurn(ctx, req.Handle, req.RunID, req.Events)
 	// The turn's conversation, read once at dispatch under the turn's token
 	// (conversation.go): how its earlier turns ended, told in every brief as the
 	// runner freezes it, and the head the first launch continues and freezes for
@@ -3687,7 +3726,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// (steer.go). With the events the turn was dispatched for, under which a park
 	// recorded the window an earlier try of this delivery's launch was refused
 	// below its floor in, so this launch alone is held after it ([floorWaits]).
-	launcher := e.agentRunFor(company, req.Handle, turnIdentity.Context, ask, conversation, told,
+	launcher := e.agentRunFor(company, req.Handle, turnIdentity.Context, conversation, told,
 		deliveryOf(req.Events), nil, nil)
 	box := steer.New()
 	r, err := company.RunnerFor(ctx, req.Handle, e.seatRegistry(company, req.Handle), RunnerInput{
@@ -3792,26 +3831,21 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 			working = stillWorking(parked, parkErr)
 		}
 	}
-	// And, if a colleague asked for this turn, the answer they wait for, where the
-	// turn ended here (a parked turn is answered by the frame that ends it).
-	// After the completion event, because the reply wakes another seat and this
-	// turn's record should exist first. Not for a turn whose run a stop ended,
-	// between launch and park or while launching ([stoppedByRun]): that stop's
-	// ending answers the colleague and records the end on the executor log
-	// ([sandbox.CoordinatorOptions.CloseStopped]); answered here too, the two
-	// answers race each other's open check and both reach the asker.
+	// The turn's end, where it ended here (a parked turn's is the frame that ends
+	// it). Not for a turn whose run a stop ended, between launch and park or
+	// while launching ([stoppedByRun]): that stop's ending records the end on the
+	// executor log ([sandbox.CoordinatorOptions.CloseStopped]).
 	if stoppedAtPark || stoppedByRun(err) {
 		e.abandonedLaunches.Delete(req.RunID)
 		return res, err
 	}
-	answered := e.answerColleague(ctx, company, answeringOf(req), ask, res, err)
 	_, abandoned := e.abandonedLaunches.LoadAndDelete(req.RunID)
 	switch {
 	case abandoned && turn.Stopped(err):
 		// A launch the turn's fence refused once its run's record was written: the
 		// launch abandoned the record, so no ending of the run owes the turn's end
 		// and this frame records it, stopped, nothing captured since no job ran.
-		e.endTurnNow(ctx, telTurnEnd(tel, stoppedEnding(res, reply, err, answered)))
+		e.endTurnNow(ctx, telTurnEnd(tel, stoppedEnding(res, reply, err)))
 	case abandoned:
 		// A first launch that failed on its way to its box once its record was
 		// written: abandoned as a stopped one is, and ended here, failed, saying
@@ -3819,7 +3853,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		// froze) ends now and releases that base, and the conversation's next turn
 		// is told how this one ended, instead of both waiting a day for retention
 		// to end it as lost.
-		e.endTurnNow(ctx, telTurnEnd(tel, launchAbandonedEnding(res, reply, answered, err)))
+		e.endTurnNow(ctx, telTurnEnd(tel, launchAbandonedEnding(res, reply, err)))
 	case !res.Suspended && err == nil && req.ConversationKey != "":
 		// A turn of a conversation that never launched its executor and ended here
 		// without error (refused before its first round, at the delegation cap)
@@ -3829,7 +3863,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		// delivery goes back to the dispatcher to be parked or run again as a turn
 		// of its own, and an ending recorded for the attempt would tell that turn
 		// its work had failed.
-		e.endTurnNow(ctx, telTurnEnd(tel, endingOf(res, reply, answered)))
+		e.endTurnNow(ctx, telTurnEnd(tel, endingOf(res, reply)))
 	}
 	return res, err
 }

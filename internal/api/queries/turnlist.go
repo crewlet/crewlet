@@ -256,7 +256,7 @@ func originParam(p Params) (string, error) {
 // decides who is shown it: a work item is the tracker's task, a chat message
 // is a message, a change on Gitlet is Gitlet's change (ADR-0110: which change
 // woke a seat names it, and its repository, to whoever reads the turn), and a
-// schedule or a colleague's ask is the trail's own.
+// schedule or a meet's call is the trail's own.
 func originObject(origin string) authz.ObjectKind {
 	kind, _, _ := strings.Cut(origin, ":")
 	switch kind {

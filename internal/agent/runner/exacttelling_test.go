@@ -385,7 +385,7 @@ func TestAnOpenCodeRelaunchWithNoReadingIsToldAsBefore(t *testing.T) {
 	late := digested(numbered("slack_post", map[string]any{"channel": "C1", "text": "a late post"}, 3, 3))
 	late.Late = true
 	basis := openCodeKept
-	basis.Release, basis.Window, basis.Count = "1.2.3", standard200k, far
+	basis.Release, basis.Count = "1.2.3", far
 	reads := &reading{held: []string{"toolu_02"}}
 	req := lostRelaunchWith(t, buildOpts{reads: reads}, basis, nil, runner.Resume{BasisRestart: new(""),
 		Bridged: []runner.BridgedCall{
@@ -416,7 +416,7 @@ func TestAnOpenCodeRelaunchWithNoReadingIsToldAsBefore(t *testing.T) {
 func TestAContinuedOpenCodeSessionIsToldOnlyTheCallsItsExportLacks(t *testing.T) {
 	t.Parallel()
 	basis := openCodeKept
-	basis.Release, basis.Window, basis.Count = "1.2.3", standard200k, far
+	basis.Release, basis.Count = "1.2.3", far
 	reads := &reading{held: []string{"2"}, byContent: true}
 	req := lostRelaunchWith(t, buildOpts{reads: reads}, basis, nil, runner.Resume{BasisRestart: new(""),
 		Bridged: []runner.BridgedCall{
@@ -433,33 +433,34 @@ func TestAContinuedOpenCodeSessionIsToldOnlyTheCallsItsExportLacks(t *testing.T)
 	}
 }
 
-// NO READING IS ASKED WHERE THE FIRST REQUEST COMPACTS WHATEVER ITS BRIEF: a
-// count that compacts with no brief at all never sends a session whole, so a
-// reading of its history could be used for nothing.
+// NO READING IS ASKED WHERE NO POINT CAN PROVE THE SESSION WHOLE: under a count
+// with no bound its first request may compact whatever its brief, so a reading
+// of its history could be used for nothing.
 //
 // Mutation: ask whatever the verdict before any brief, and this goes red.
 func TestNoReadingIsAskedWhereTheFirstRequestCompactsWhatever(t *testing.T) {
 	t.Parallel()
 	reads := &reading{held: []string{"toolu_02"}}
-	req := relaunchDown(t, guarded{basis: cutOffClaude(near), reads: reads, bridged: []runner.BridgedCall{
-		calledAs("jira_create", map[string]any{"summary": "at the point"}, 1, "toolu_01"),
-		calledAs("jira_create", map[string]any{"summary": "after it"}, 2, "toolu_02"),
-	}}, carriedOn)
+	req := relaunchDown(t, guarded{reads: reads,
+		basis: cutOffClaude(&sandbox.ResumedCount{Mark: sandbox.CountMedia, Restart: new("")}),
+		bridged: []runner.BridgedCall{
+			calledAs("jira_create", map[string]any{"summary": "at the point"}, 1, "toolu_01"),
+			calledAs("jira_create", map[string]any{"summary": "after it"}, 2, "toolu_02"),
+		}}, carriedOn)
 	if n := len(reads.asked()); n != 0 || req.Session == nil || req.Session.Exact != nil {
-		t.Errorf("a session that compacts whatever its brief was read %d times, its continuation %+v", n,
-			req.Session)
+		t.Errorf("a session whose count has no bound was read %d times, its continuation %+v", n, req.Session)
 	}
 }
 
-// ONLY A FIRST REQUEST THIS BUILD JUDGES CARRIES A BRIEF TOLD BY A READING. A
-// cut-off OpenCode capture, under a known window and bounded count, is asked
-// a reading by its calls' places, which a reading of ids holds none of, and
-// told nothing of a summary whatever its count; a Claude Code one, the same
-// in all else, carries one.
+// A READING IS ASKED OF A SESSION'S CALLS BY ITS HARNESS'S OWN KEYS, and a brief
+// told by it rides only where it holds one of them. A cut-off OpenCode capture is
+// asked by its calls' places, which a reading of ids holds none of; a Claude Code
+// or a Codex one, the same in all else, is asked by the ids and carries one. The
+// held telling says nothing of a summary, however large the count.
 //
-// Mutation: judge every harness's first request, or ask OpenCode's calls by
-// their ids, and this goes red.
-func TestOnlyAFirstRequestThisBuildJudgesCarriesABriefToldByAReading(t *testing.T) {
+// Mutation: ask OpenCode's calls by their ids, or tell a session as one that may
+// be a summary by its count's size, and this goes red.
+func TestAReadingIsAskedOfASessionsCallsByItsHarnesssOwnKeys(t *testing.T) {
 	t.Parallel()
 	bridged := []runner.BridgedCall{
 		calledAs("jira_create", map[string]any{"summary": "at the point"}, 1, "toolu_01"),
@@ -471,6 +472,7 @@ func TestOnlyAFirstRequestThisBuildJudgesCarriesABriefToldByAReading(t *testing.
 		asked, exact bool
 	}{
 		"Claude Code":         {harness: "claude-code", count: far, asked: true, exact: true},
+		"Codex":               {harness: "codex", count: far, asked: true, exact: true},
 		"OpenCode":            {harness: "opencode", count: far, asked: true},
 		"OpenCode, near full": {harness: "opencode", count: near, asked: true},
 	} {
@@ -487,8 +489,8 @@ func TestOnlyAFirstRequestThisBuildJudgesCarriesABriefToldByAReading(t *testing.
 		}
 		// Only a session told as a possible summary is told its save point's call.
 		if strings.Contains(req.Session.Replaced, "at the point") {
-			t.Errorf("%s: a session this build judges as sending whole, or does not judge, is told as one that "+
-				"may be a summary:\n%s", name, req.Session.Replaced)
+			t.Errorf("%s: the held telling is told as a session that may be a summary:\n%s", name,
+				req.Session.Replaced)
 		}
 	}
 }
@@ -532,91 +534,6 @@ func captureRunnerLogs(t *testing.T) *lineBuffer {
 	logging.Configure(slog.LevelInfo, logging.FormatJSON, logs)
 	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
 	return logs
-}
-
-// countAt is the largest count of tokens under which standard200k sends
-// brief whole, found by the predicate itself.
-func countAt(brief string) int64 {
-	lo, hi := int64(0), int64(400_000)
-	for lo < hi {
-		mid := (lo + hi + 1) / 2
-		if standard200k.SendsWhole(countOf(mid), brief) {
-			lo = mid
-		} else {
-			hi = mid - 1
-		}
-	}
-	return lo
-}
-
-// A BRIEF TOLD BY A READING IS OFFERED ONLY WHERE ITS OWN FIRST REQUEST SENDS
-// WHOLE, never by the held brief's verdict. A reading that moves a call under
-// a subagent and holds none makes the longer brief: under a count that sends
-// the held brief whole but not it, it is not offered, the held telling is
-// handed, and executor_session_holdings_unused says why. A reading that holds
-// calls makes the shorter: under a count that compacts the held brief but
-// sends it whole, it is offered beside the summary telling, and
-// executor_session_may_compact says it may be handed instead.
-//
-// Mutation: attach it unjudged, judge it on the held brief, or word the
-// may-compact line as before, and a case goes red.
-func TestABriefToldByAReadingIsOfferedOnlyWhereItsOwnFirstRequestSendsWhole(t *testing.T) {
-	logs := captureRunnerLogs(t)
-	bridged := []runner.BridgedCall{calledAs("jira_create", map[string]any{"summary": "at the point"}, 1, "toolu_01")}
-	for n := 2; n <= 6; n++ {
-		bridged = append(bridged, calledAs("jira_create", map[string]any{"summary": fmt.Sprintf("issue %d", n),
-			"body": strings.Repeat(fmt.Sprintf("line %d ", n), 20)}, n, fmt.Sprintf("toolu_%02d", n)))
-	}
-	relaunched := func(count *sandbox.ResumedCount, reads *reading) runner.AgentRunRequest {
-		return relaunchDown(t, guarded{basis: cutOffClaude(count), reads: reads, bridged: bridged}, carriedOn)
-	}
-
-	// LONGER: one call under a subagent, none held.
-	moved := func() *reading {
-		return &reading{under: map[string]string{"toolu_02": "a1b2c3"}, names: map[string]string{"a1b2c3": "survey"}}
-	}
-	probe := relaunched(far, moved())
-	if probe.Session.Exact == nil || len(probe.Session.Exact.Replaced) <= len(probe.Session.Replaced) {
-		t.Fatalf("the brief told by a reading that moves a call under a subagent is not the longer: %+v",
-			probe.Session.Exact)
-	}
-	count := countAt(probe.Session.Exact.Replaced) + 1
-	if !standard200k.SendsWhole(countOf(count), probe.Session.Replaced) {
-		t.Fatalf("no count sends the held brief whole and not the one told by the reading")
-	}
-	// Only the summary telling tells the save point's call.
-	req := relaunched(countOf(count), moved())
-	if req.Session.Exact != nil || strings.Contains(req.Session.Replaced, "at the point") {
-		t.Errorf("a brief told by a reading that may compact is offered, or the held telling is not handed: %+v",
-			req.Session)
-	}
-	unused := logs.lines(t, "executor_session_holdings_unused")
-	if len(unused) != 1 || !strings.Contains(fmt.Sprint(unused[0]["detail"]), "may compact") {
-		t.Errorf("executor_session_holdings_unused = %v, want one line saying its first request may compact",
-			unused)
-	}
-
-	// SHORTER: four calls held.
-	held := func() *reading { return &reading{held: []string{"toolu_02", "toolu_03", "toolu_04", "toolu_05"}} }
-	probe = relaunched(far, held())
-	if probe.Session.Exact == nil || len(probe.Session.Exact.Replaced) >= len(probe.Session.Replaced) {
-		t.Fatalf("the brief told by a reading that holds calls is not the shorter: %+v", probe.Session.Exact)
-	}
-	count = countAt(probe.Session.Replaced) + 1
-	if !standard200k.SendsWhole(countOf(count), probe.Session.Exact.Replaced) {
-		t.Fatalf("no count compacts the held brief and sends the one told by the reading whole")
-	}
-	req = relaunched(countOf(count), held())
-	if req.Session.Exact == nil || !strings.Contains(req.Session.Replaced, "at the point") {
-		t.Errorf("a brief told by a reading that sends whole is not offered beside the telling told as a "+
-			"summary: %+v", req.Session)
-	}
-	compact := logs.lines(t, "executor_session_may_compact")
-	if len(compact) == 0 || !strings.Contains(fmt.Sprint(compact[len(compact)-1]["outcome"]),
-		"unless the launch hands the brief told by its reading") {
-		t.Errorf("executor_session_may_compact = %v, want its outcome to say the brief told by the reading may "+
-			"be handed", compact)
-	}
 }
 
 // A CALL THE READING TELLS UNDER A SUBAGENT IS LISTED UNDER THAT SUBAGENT. A

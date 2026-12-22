@@ -5,29 +5,50 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// A GROK BUILD RUN'S REQUESTS ARE ITS AGENT HOST'S DAEMON LOG LINES
-// ([grokUsagePrefix]), its spend and its count alike: 2.0.15 writes one a
-// request as it is answered, a subagent's (under its own conversation), the
-// session title's and a compaction's included, and none for a request a 429
-// refused (its retry writes one). Measured against a stand-in: 8 for 8, 10 for
-// 10, and the 6 answered before a SIGKILL all there after it. Every grok
-// process writes a log of its own (`daemon-<pid>-<hex>.log`) under
-// [Paths.GrokDaemonLogs], which no setting moves but GROK_HOME (unset for a
-// run), and exits with grok. A box runs one job at a time
+// A GROK BUILD RUN'S REQUESTS ARE ITS AGENT HOST'S DAEMON LOG LINES: 2.0.15
+// writes a usage line ([grokUsagePrefix]) as each request is answered, a
+// subagent's (under its own conversation), the title's, a compaction's and a
+// capture's included, none for one a 429 refused, whose retry writes one
+// (measured: 8 for 8, 10 for 10, 5 for 5 with a capture, the 6 answered before
+// a SIGKILL all there): its spend. Each grok process writes a log,
+// `daemon-<pid>-<hex>.log`, under [Paths.GrokDaemonLogs], which only GROK_HOME
+// (unset for a run) moves. A box runs one job at a time
 // ([sandbox.PriorBox.ContinuesIn]), so every line past the launch's sizes is
-// the run's ([grokDaemonPast]). The stream's `usage` lines miss the title's and
-// a compaction's, and usage.json is written once a turn ends.
+// the run's ([grokDaemonPast]). The stream's `usage` lines miss the title's, a
+// compaction's and a capture's, and usage.json is written once a turn ends. The
+// cap counts agents' steps ([grokStepPrefix]).
 
 // grokUsagePrefix opens a daemon log's line for one answered request, a JSON
 // object after it ([grokDaemonLine]).
 const grokUsagePrefix = "xai-grok-agent-host usage "
+
+// grokStepPrefix opens the daemon log line the turn cap counts
+// ([grokCapLines]), Grok's words, not Crewlet's: 2.0.15 logs one as each
+// agent's step starts its request, the main agent's and a subagent's (its
+// toolName TASK) alike, and none for the title, a compaction or a capture
+// (testdata/grok/2.0.15/turn-cap.measured.txt; every *.daemon-log.txt there,
+// TestGrokCountsEachAgentStepOfEveryRecordedLog). A release that words it
+// otherwise logs none, which the count reads as unknown ([errGrokUnmarked]).
+const grokStepPrefix = "@anysphere/agent: Running step "
+
+// errGrokUnmarked is daemon logs that gained answered requests and no agent's
+// step ([grokStepPrefix]): a release that no longer logs the line, so the
+// run's turn count is unknown, never 0 and never its requests, and a capped
+// run fails, its cap not held ([grokUnmarkedWhat]): --max-turns holds each
+// turn's main agent alone. A run that ends after its title's answer and
+// before its first step reads so too.
+var errGrokUnmarked = fmt.Errorf("executor: the run's Grok Build daemon logs show requests answered and no agent's step: %w",
+	errStoreAnswer)
 
 // grokLostLine and grokLostCall match a daemon log's line for a request that
 // Grok sends again with no status refusing it, its main agent's or a
@@ -86,8 +107,42 @@ func grokRunStart(paths Paths) string {
 // may pass a 32-bit shell's integers.
 func grokDaemonPast(paths Paths) string {
 	q := shellword.Quote
-	return grokDaemonLogs(paths, `grokpast | sed -n -e `+q("/^"+grokUsagePrefix+"/p")+` -e `+q("/^"+unreadRecordMark+"$/p")+` -e `+
+	return grokDaemonLines(paths, `-e `+q("/^"+grokUsagePrefix+"/p")+` -e `+
 		q("s/"+grokLostLine+".*/"+lostRequestMark+"/p")+` -e `+q("s/"+grokLostCall+".*/"+lostRequestMark+"/p"))
+}
+
+// grokDaemonLines is the shell that prints what the sed expressions exprs
+// print of the daemon logs' lines written since the launch ([grokDaemonPast]),
+// and [unreadRecordMark] for each that could not be read.
+func grokDaemonLines(paths Paths, exprs string) string {
+	return grokDaemonLogs(paths, `grokpast | sed -n `+exprs+` -e `+shellword.Quote("/^"+unreadRecordMark+"$/p"))
+}
+
+// grokCapLines is the shell that prints, for the daemon logs' lines written
+// since the launch, s for each agent's step ([grokStepPrefix]), what the turn
+// cap counts, and u for each answered request. A STEP, NOT A REQUEST: the
+// title, a compaction and a capture are spend, never a turn, and --max-turns
+// bounds none (measured at a cap of 3: 3 steps, the title and a capture, 5
+// requests). Counted as it starts, so a step cut off unanswered counts; its
+// line names no request, so one written twice would count twice, which no run
+// showed.
+func grokCapLines(paths Paths) string {
+	q := shellword.Quote
+	return grokDaemonLines(paths, `-e `+q("s/^"+sedLiteral(grokStepPrefix)+".*/s/p")+` -e `+
+		q("s/^"+sedLiteral(grokUsagePrefix)+".*/u/p"))
+}
+
+// sedLiteral is s as a basic regular expression that matches it alone, with
+// sed's address delimiter escaped.
+func sedLiteral(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if strings.ContainsRune(`\/[].*^$`, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // grokDaemonLogs is the shell that runs each, a command, for every daemon log
@@ -114,24 +169,38 @@ func grokDaemonUsage(paths Paths) string {
 		`; else crunread; fi; fi` + "\n" + recordsRead()
 }
 
-// storeRequests implements [storeCounted]: the requests the daemon logs gained
-// since the launch, one an invocation however often written; ok is false
-// until the script has recorded the logs' sizes. A log, or the sizes, the box
-// cannot read, or not within [storeCountWait], is [errStoreAnswer], never a
-// lower count. ONE EXEC A READ, as a box lists no directory.
+// grokUnmarkedWhat is what a capped run's failure says of its record where
+// its steps were unknown ([errGrokUnmarked], [uncountedCapWhat]).
+const grokUnmarkedWhat = "showed answered requests and no agent's step"
+
+// grokUnmarkedNote is what the transcript of a capped run says where its
+// steps were unknown ([errGrokUnmarked]).
+const grokUnmarkedNote = "Grok Build's daemon logs show requests answered and no agent's step, as Grok " +
+	"Build 2.0.15 logs one, so this run's turn count is unknown and its turn cap was not held"
+
+// storeRequests implements [storeCounted]: the agents' steps the turn cap
+// counts in what the daemon logs gained since the launch ([grokCapLines]); ok
+// is false until the script has recorded the logs' sizes. A log, or the sizes,
+// the box cannot read, or not within [storeCountWait], is [errStoreAnswer],
+// never a lower count; answered requests and no step, [errGrokUnmarked]. ONE
+// EXEC A READ, as a box lists no directory.
 func (Grok) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths) (int, bool, error) {
 	q := shellword.Quote
 	start := q(paths.GrokDaemonStart())
-	res, err := box.Exec(ctx, storeCountBounded(unreadRecordShell+`crthere `+start+` || exit 0; if crplain `+start+`; then `+
-		grokDaemonPast(paths)+`; else crunread; fi`+
-		` | awk -v unread=`+q(unreadRecordMark)+` '$0 == unread { u = 1 } match($0, /"invocationId":"[^"]*"/) { k = substr($0, RSTART, RLENGTH); if (!(k in s)) { s[k] = 1; n++ } } END { if (u) print "unread"; else print "requests " n + 0 }'`,
+	res, err := box.Exec(ctx, boundedInBox(unreadRecordShell+`crthere `+start+` || exit 0; if crplain `+start+`; then `+
+		grokCapLines(paths)+`; else crunread; fi`+
+		` | awk -v unread=`+q(unreadRecordMark)+` '$0 == unread { r = 1 } $0 == "s" { n++ } $0 == "u" { a++ } `+
+		`END { if (r) print "unread"; else if (a && !n) print "unmarked"; else print "requests " n + 0 }'`,
 		storeCountWait), sandbox.ExecOptions{TimeoutSec: storeCountWait.Seconds()})
 	if err != nil {
 		return 0, false, fmt.Errorf("executor: counting the run's requests in its Grok Build daemon logs: %w", err)
 	}
 	out := strings.TrimSpace(res.Stdout)
-	if out == "" && res.ExitCode == 0 {
+	switch {
+	case out == "" && res.ExitCode == 0:
 		return 0, false, nil
+	case out == "unmarked" && res.ExitCode == 0:
+		return 0, true, errGrokUnmarked
 	}
 	count, said := strings.CutPrefix(out, "requests ")
 	n, err := strconv.Atoi(count)
@@ -248,27 +317,35 @@ grokturn() { tail -c +"$gls" "$gl" 2> /dev/null | grep -F '"sid":"'"$s"'"' | gre
 // grokOver is [overWatch]'s condition for a Grok Build run, whose stream tags
 // no line with its agent: a background shell was started, since Grok leaves by
 // itself where none runs; its Stop hook does not ask, while the process its
-// mark names runs ([markGone]), Grok resting in the hook; every sub-agent left
-// in the background has ended; and the main agent's latest turn failed or met
-// the turn cap, by Grok's log, or, with no note's beat standing, it answered the
-// last message, by its session's record: GROK WAITS ON A SHELL after either. A
-// block opens no turn, which settles only after its last Stop, so one failed
-// under a beat is the note's own, with no Stop to come (measured on 2.0.15).
-// Unheld, the watch interrupted Grok 2.2 s after the main agent's answer, its
-// hook mid-ask and the engine having answered only `hold` (measured). Or the
-// engine told the run it is over ([Paths.HoldEnded]), as Grok never is itself.
+// mark names runs ([markGone]), Grok resting in the hook; every background
+// sub-agent has ended; and the main agent's latest turn failed or met its own
+// turn cap, by Grok's log, or, with no note's beat standing, it answered the
+// last message, by its session's record, read by the run's helper on the node
+// Grok unpacks: GROK WAITS ON A SHELL after either, and opens a turn on a
+// sub-agent's end at once. Or the engine's hold told the run it is over
+// ([Paths.HoldEnded]), as Grok never is itself. A NATURAL END WAITS ON THE
+// CAPTURE UP TO ITS BOUND ([grokCaptureWait]); AN ORDERED END CUTS IT: a stop,
+// the engine's cap, the deadline or a retire is the end request no watch holds.
 func grokOver(paths Paths) string {
+	// A block opens no turn, which settles only after its last Stop, so one
+	// failed under a beat is the note's own (measured on 2.0.15; unheld, the
+	// watch interrupted Grok 2.2 s after the answer, its hook mid-ask and the
+	// engine having answered only `hold`). HOLD-ENDED IS MARKED ON ANY `end`
+	// WORD, a 401 or 404 for a token the engine no longer knows among them:
+	// harmless, as the engine's own end request, its SIGTERM, wins.
 	// THE ENGINE'S END WAITS ON NO REPORT, unlike Muse's ([museEndGrace]):
 	// Grok writes the turn's answer to its stream before the Stop hook asks,
 	// and nothing more until the interrupt, whose `cancelled` end the stream
 	// takes as the over-marked end; 5 of 5 runs ended so kept their answer
 	// (measured on 2.0.15).
 	q := shellword.Quote
-	return fmt.Sprintf(`[ -s %s ] || { grep -qF '"type":"BackgroundTaskStarted"' %s && %s && ! grokagents | grep -q ' working$' && {
-    grokturn | grep -qF -e '"outcome":"Failed"' -e '"outcome":"MaxStepsReached"' || { %s && {
-    %s    [ -n "$gn" ] && "$gn" --no-warnings %s over %s/"$s"/session.sqlite %s %s 2> /dev/null; }; }; }; }`,
+	return fmt.Sprintf(`{ [ -s %[1]s ] || { grep -qF '"type":"BackgroundTaskStarted"' %[2]s && %[3]s && ! grokagents | grep -q ' working$' && {
+    grokturn | grep -qF -e '"outcome":"Failed"' -e '"outcome":"MaxStepsReached"' || { %[4]s && {
+    %[5]s    [ -n "$gn" ] && "$gn" --no-warnings %[6]s over %[7]s/"$s"/session.sqlite %[8]s %[9]s 2> /dev/null; }; }; }; }; } && {
+    %[5]s    [ -z "$gn" ] || { gwn=$("$gn" --no-warnings %[6]s capturing %[10]s 2> /dev/null); gwc=$?; [ $gwc = 1 ] && gw=; } || { [ $gwc = 3 ] || { [ "$gwn" = "$gwj" ] || gw=; gwj=$gwn; }; gw=${gw:-$(%[12]s)}; crewlet_since gw; [ "$ce" -ge %[11]d ]; }; }`,
 		q(paths.HoldEnded()), q(Grok{}.Output(paths).Stdout), markGone(paths.HoldAsking()), markGone(paths.HoldBeat()),
-		grokNode(paths), q(paths.GrokHelper()), q(paths.GrokSessions()), q(grokSummaryOpen), q(grokFeedbackOpen))
+		grokNode(paths), q(paths.GrokHelper()), q(paths.GrokSessions()), q(grokSummaryOpen), q(grokFeedbackOpen),
+		q(paths.GrokHome()+"/memory-v2"), int(grokCaptureWait/time.Second), openCodeClock)
 }
 
 // markGone is the shell test that the mark at path no longer stands: no file,
@@ -279,6 +356,19 @@ func markGone(path string) string {
 	return `{ [ ! -e ` + q + ` ] || { mg=; read -r mg mgn < ` + q + `; ! kill -0 "$mg"; } 2> /dev/null; }`
 }
 
+// grokCaptureWait is the longest a run's end waits on a capture job still to
+// settle once its main agent is done: 2.0.15 tries a capture twice, each
+// attempt held to 120 s, then leaves the job to a later retry (measured: two
+// timeouts, --memory-flush giving up at 243 s, 3 s of it the turn), so a job
+// unsettled past it is one no wait of the run's saves. A look restarts it
+// where it finds no capture or other jobs (gwj, by job_id), so a later turn's
+// capture waits its own; one whose store does not read (exit 3) changes
+// neither. The interrupt ends a capture still out, unsaved (measured: SIGINT
+// 2 s after the turn under --memory-flush). The wait runs while Grok does, so
+// no bound of the engine's times it: it times a script past its harness
+// ([sandbox.JobEndWait], short of this) and a hold told to end not at all.
+const grokCaptureWait = 2 * 120 * time.Second
+
 // grokAgentsEnded is the part of a run's script that adds the [grokAgentMark]
 // lines, before the daemon lines' mark, after which every line is a log's.
 func grokAgentsEnded() string {
@@ -286,17 +376,128 @@ func grokAgentsEnded() string {
 `, grokAgentMark)
 }
 
+// grokFlushSkipped is the part of a run's script that keeps a turn Grok
+// completed a clean exit where only --memory-flush did not: 2.0.15 then exits 1,
+// its stream ended `end_turn`, its session whole and its error stream's last
+// line one of two (measured). [grokFlushUnfinished]: the capture did not finish
+// (answered unreadably twice, or timed out twice at 120 s), marked
+// [grokUnsavedMark], the job Grok keeps to retry going with the next launch's
+// emptying of memory-v2. [grokFlushOff]: memory was off for the session, by a
+// setting of the box's or its account's or a start in a temporary directory
+// ([grokTempStart]), marked [grokMemoryOffMark] with the launch's word on which.
+// Every other exit 1 stays a failure.
+func grokFlushSkipped(paths Paths) string {
+	q := shellword.Quote
+	return fmt.Sprintf(`if [ "$code" = 1 ] && grokturn | grep -qF '"outcome":"Completed"'; then case "$(tail -n 1 %s 2> /dev/null)" in
+  %s*) code=0; printf '\n%%s\n' %s ;;
+  %s*) code=0; if [ "$(cat %s 2> /dev/null)" = temp ]; then printf '\n%%s\n' %s; else printf '\n%%s\n' %s; fi ;;
+esac; fi
+`, q(paths.Err()), q(grokFlushUnfinished), q(`{"type":"`+grokUnsavedMark+`"}`), q(grokFlushOff),
+		q(paths.GrokMemoryTemp()), q(`{"type":"`+grokMemoryOffMark+`","why":"temp"}`),
+		q(`{"type":"`+grokMemoryOffMark+`"}`))
+}
+
+// grokFlushUnfinished and grokFlushOff open the lines 2.0.15 ends its error
+// stream with where --memory-flush gave up on a turn's capture, and where
+// memory was off for the session (measured).
+const (
+	grokFlushUnfinished = "Error: memory flush skipped: Memory flush did not finish"
+	grokFlushOff        = "Error: memory flush skipped: Memory is turned off for this session"
+)
+
+// grokTempStart reports whether the directory Grok starts in, the box's home
+// (grokScript), is in a temporary directory, the realpath of one of
+// [grokTempDirs] or the box's TMPDIR or under one, where 2.0.15 keeps its
+// memory off whatever turns it on: the start directory decides, not the home
+// (measured: a start under each, one equal to TMPDIR, a link into /tmp; a home
+// under /tmp started elsewhere keeps it on, as does a TMPDIR under the start),
+// TMPDIR the run's own, env laid over the box's as the job's is. The launch
+// records it ([Paths.GrokMemoryTemp]) for the run's note.
+func grokTempStart(ctx context.Context, box sandbox.Sandbox, paths Paths, env map[string]string) (bool, error) {
+	res, err := box.Exec(ctx, grokTempScript(paths.Home, grokTempDirs), sandbox.ExecOptions{Env: env})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	}
+	if err != nil {
+		return false, fmt.Errorf("executor: finding whether Grok Build starts in a temporary directory: %w", err)
+	}
+	return strings.TrimSpace(res.Stdout) == "temp", nil
+}
+
+// grokTempDirs are the temporary directories 2.0.15 keeps memory off under
+// beside TMPDIR (measured; /dev/shm is not one).
+var grokTempDirs = []string{"/tmp", "/var/tmp"}
+
+// grokTempCell reports whether m's boxes keep their homes in a temporary
+// directory: Grok starts in the home, so it keeps its memory off there
+// ([grokTempStart]). Links resolve on the engine host, the view of a direct
+// cell's boxes; a container's or a kubernetes cell's may differ, so for them
+// the prompt's word is the engine's guess and the launch's own reading
+// ([Paths.GrokMemoryTemp]) is what tells the run.
+func grokTempCell(m MemoryMember) bool { return grokTempCellIn(m.Home, m.TempDir, grokTempDirs) }
+
+// grokTempCellIn reports whether home is, or is under, one of dirs or tmpdir,
+// by the rule [grokTempScript] holds a box to: each as written and resolved on
+// the engine host, where a direct cell's boxes live (macOS's /tmp is
+// /private/tmp); a container's home resolves as itself.
+func grokTempCellIn(home, tmpdir string, dirs []string) bool {
+	if home == "" {
+		return false
+	}
+	homes := []string{home, resolvedOnHost(home)}
+	for _, d := range append(slices.Clone(dirs), tmpdir) {
+		if d == "" {
+			continue
+		}
+		for _, t := range []string{d, resolvedOnHost(d)} {
+			for _, h := range homes {
+				if t != "/" && (h == t || strings.HasPrefix(h, t+"/")) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// resolvedOnHost is p with every link of its longest existing ancestor on the
+// engine host resolved, the rest joined on as written.
+func resolvedOnHost(p string) string {
+	rest := ""
+	for at := filepath.Clean(p); ; at = filepath.Dir(at) {
+		if resolved, err := filepath.EvalSymlinks(at); err == nil {
+			return filepath.Join(resolved, rest)
+		}
+		if filepath.Dir(at) == at {
+			return filepath.Clean(p)
+		}
+		rest = filepath.Join(filepath.Base(at), rest)
+	}
+}
+
+// grokTempScript prints `temp` where start's realpath is, or is under, the
+// realpath of one of dirs or of TMPDIR.
+func grokTempScript(start string, dirs []string) string {
+	list := make([]string, len(dirs))
+	for i, d := range dirs {
+		list[i] = shellword.Quote(d)
+	}
+	return fmt.Sprintf(`h=$(cd %s && pwd -P) || exit 1; for t in %s "${TMPDIR:-}"; do [ -n "$t" ] && r=$(cd "$t" 2> /dev/null && pwd -P) || continue; [ "$r" != / ] || continue; case "$h/" in "$r"/*) echo temp; exit 0 ;; esac; done; exit 0`,
+		shellword.Quote(start), strings.Join(list, " "))
+}
+
 // grokMemoryWritten is the part of a run's script that marks its stream
-// ([grokMemoryMark]) where the run wrote under ~/.grok/memory-v2 anyway:
-// `--no-memory` keeps memory-v2 off unless a requirements.toml turns it on,
-// and then its capture requests are in no count, so the run's figure is short
-// ([grokEvents.spendGap]). A file newer than the launch's record of the daemon
-// logs ([grokRunStart]) is the run's; where none was written, any file is,
-// since a figure said to be short when it is whole misleads less than the
-// reverse; so is a directory no find lists, a link or one closed. Before the
-// daemon lines' mark, after which every line is a log's.
+// ([grokMemoryMark]) where a memory-v2 Dream started in the run: the helper
+// finds a Dream's claim in a scope's database (grok_helper.mjs `dreamed`),
+// which a launch starts afresh, so a claim is the run's, one Dream cancelled at
+// the exit or folding only restored notes included. No Dream was measured, so
+// whether the daemon logs its requests as they do capture's is not known and
+// the run's figure is short ([grokEvents.spendGap]). Where the helper cannot
+// say (no node, a store it refuses), the mark too. Before the daemon lines'
+// mark, after which every line is a log's.
 func grokMemoryWritten(paths Paths) string {
 	q := shellword.Quote
-	return fmt.Sprintf(`gm=%[1]s/memory-v2; if [ -d "$gm" ]; then if [ -L "$gm" ]; then gf=$gm; elif [ -f %[2]s ]; then gf=$(find "$gm" -type f -newer %[2]s 2> /dev/null) || gf=$gm; else gf=$(find "$gm" -type f 2> /dev/null) || gf=$gm; fi; [ -z "$gf" ] || printf '\n%%s\n' %[3]s; fi
-`, q(paths.GrokHome()), q(paths.GrokDaemonStart()), q(`{"type":"`+grokMemoryMark+`"}`))
+	return fmt.Sprintf(`gm=%[1]s/memory-v2; if [ -e "$gm" ] || [ -L "$gm" ]; then %[2]sgd=3; [ -z "$gn" ] || { "$gn" --no-warnings %[3]s dreamed "$gm" 2> /dev/null; gd=$?; }; [ "$gd" = 1 ] || printf '\n%%s\n' %[4]s; fi
+`, q(paths.GrokHome()), strings.TrimSuffix(grokNode(paths), "\n")+"; ", q(paths.GrokHelper()),
+		q(`{"type":"`+grokMemoryMark+`"}`))
 }

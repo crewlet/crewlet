@@ -13,7 +13,7 @@ import (
 // pollsPasses reports whether run's job is one whose harness's own passes after
 // its turn this waiter drives to OVER ([RunPasses]): in a box its node launched,
 // not yet collected, and either no ending decided or its ending waiting on them
-// in [StatusFinishing]. Any other ending's own read cuts them (ADR-0214).
+// in [StatusFinishing]. Any other ending's own read cuts them (ADR-2865).
 func (w *Waiter) pollsPasses(run PendingRun) bool {
 	return w.drivesRun(run) && run.passesRunning() && run.SandboxID != "" &&
 		(run.Ending == nil || run.Status == StatusFinishing)

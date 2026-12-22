@@ -353,7 +353,7 @@ type ChangeOpened struct {
 	// 42 — Target the branch it proposes into and Title its title.
 	//
 	// THE BRANCH IS `target_ref`, never `target`: the event store promotes
-	// `target` as an A2A participant's handle (internal/store's tag keys)
+	// `target` as a seat's handle (internal/store's tag keys)
 	// and files the event under whichever seat answers to it.
 	ChangeID string `json:"change_id"`
 	Number   int64  `json:"number"`

@@ -225,7 +225,7 @@ func TestAnExecutorIsTrackedThenDropped(t *testing.T) {
 }
 
 // A RUN WHOSE TURN ENDED WHILE ITS HARNESS RUNS ITS PASSES STAYS, FINISHING,
-// UNTIL THEIR END IS ANNOUNCED (ADR-0214): the turn's end says so, and only the
+// UNTIL THEIR END IS ANNOUNCED (ADR-2865): the turn's end says so, and only the
 // passes' end, for the launch held, drops it; a repeat of either moves nothing.
 //
 // Mutation: drop the turn's end's finishing case, and the run leaves the panel
@@ -256,7 +256,7 @@ func TestAFinishingRunStaysUntilItsPassesEnd(t *testing.T) {
 	}
 }
 
-// A FINISHING RUN LEAVES WITH ITS LAUNCH RECORD (ADR-0214), published as its
+// A FINISHING RUN LEAVES WITH ITS LAUNCH RECORD (ADR-2865), published as its
 // passes are collected, where their end's announcement never came; a running
 // run, or another launch's record, leaves it be.
 //

@@ -2,7 +2,6 @@ package sandbox_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -28,93 +27,6 @@ func launchedRun(t *testing.T, store *sandbox.CoordStore, turnID string) string 
 		t.Fatalf("BeginLaunch %s: %v", turnID, err)
 	}
 	return run.LaunchID
-}
-
-// fileFrom files a wake named id for job on turnID's record, sent by the run
-// from ("" for a wake from the seat's inbox).
-func fileFrom(t *testing.T, store *sandbox.CoordStore, turnID, job, id, from string) (sandbox.RunNote, error) {
-	t.Helper()
-	return store.FileWake(t.Context(), turnID, sandbox.WakeFiling{Launch: job,
-		Wake: sandbox.SealedWake{ID: id, Sealed: []byte(strings.Repeat("s", 64)), From: from}})
-}
-
-// A RUN'S MESSAGE IS AN ITEM OF ITS OWN, WITHIN ITS JOB'S BOUNDS. Another run's
-// message opens an item no wake joins and that joins no wake, so it is handed
-// over whole; a job takes two from other runs, a third refused whatever item
-// room is left, a retry of one held answering its item; and a sender outside
-// the id charset is refused.
-//
-// Mutation: let a message join the newest item (message-joins), or drop the
-// job's bound on messages, and this goes red.
-func TestARunsMessageIsAnItemOfItsOwnWithinItsJobsBounds(t *testing.T) {
-	t.Parallel()
-	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
-	job := launchedRun(t, store, "t1")
-	wake, err := fileFrom(t, store, "t1", job, "w-1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	first, err := fileFrom(t, store, "t1", job, "m-1", "t2")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first.ID == wake.ID || len(first.Wake.Wakes) != 1 {
-		t.Errorf("a run's message joined the wake's item %s: %+v", wake.ID, first.Wake)
-	}
-	next, err := fileFrom(t, store, "t1", job, "w-2", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if next.ID == first.ID {
-		t.Errorf("a wake joined a run's message's item %s", first.ID)
-	}
-	if _, err := fileFrom(t, store, "t1", job, "m-2", "t3"); err != nil {
-		t.Fatal(err)
-	}
-	if again, err := fileFrom(t, store, "t1", job, "m-1", "t2"); err != nil || again.ID != first.ID {
-		t.Errorf("a retry of a message held answered %+v, %v, want its item", again, err)
-	}
-	if _, err := fileFrom(t, store, "t1", job, "m-3", "t2"); !errors.Is(err, sandbox.ErrRunMessagesSpent) {
-		t.Errorf("a job's third message from other runs answered %v, want ErrRunMessagesSpent", err)
-	}
-	if _, err := fileFrom(t, store, "t1", job, "m-4", "t 2"); err == nil {
-		t.Error("a message naming a sender outside the id charset was filed")
-	}
-}
-
-// A JOB'S MESSAGES TO OTHER RUNS ARE COUNTED WITHIN THEIR BOUND. A job sends two;
-// a third is refused, a send given back makes room again and never counts below
-// none, and a job the record no longer names counts nothing.
-//
-// Mutation: count per turn rather than per job, or let the count pass its
-// bound, and this goes red.
-func TestAJobsMessagesToOtherRunsAreCountedWithinTheirBound(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
-	job := launchedRun(t, store, "t1")
-	for range sandbox.MaxJobRunSends {
-		if err := store.CountRunSend(ctx, "t1", job, 1); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := store.CountRunSend(ctx, "t1", job, 1); !errors.Is(err, sandbox.ErrRunSendsSpent) {
-		t.Errorf("a job's third send answered %v, want ErrRunSendsSpent", err)
-	}
-	if err := store.CountRunSend(ctx, "t1", job, -1); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.CountRunSend(ctx, "t1", job, 1); err != nil {
-		t.Errorf("a send given back left no room: %v", err)
-	}
-	if err := store.CountRunSend(ctx, "t1", "job-9", 1); !errors.Is(err, sandbox.ErrWakeClosed) {
-		t.Errorf("a send for a job the record does not name answered %v, want ErrWakeClosed", err)
-	}
-	run, _, err := store.Get(ctx, "t1")
-	if err != nil || run.RunSendsFor != job || run.RunSends != sandbox.MaxJobRunSends {
-		t.Errorf("the record counts %d sends for %q (%v), want %d for the job", run.RunSends, run.RunSendsFor, err,
-			sandbox.MaxJobRunSends)
-	}
 }
 
 // TWO RUNS SHARE A REQUESTER ONLY WHERE THEIR CEILINGS NAME ONE. Whom a run works

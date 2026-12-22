@@ -1141,10 +1141,11 @@ func TestARenameIsToTheTitleTheCheckReads(t *testing.T) {
 	}
 }
 
-// THE PAGE COMMENT TOOL SENDS A PERSON'S QUESTION TO A WORK ITEM: its words say
-// `asks` reaches the agents named and that a person is asked with the work item
-// tool, so an agent following them is never refused for asking a person here.
-func TestThePageCommentToolSendsAPersonsQuestionToAWorkItem(t *testing.T) {
+// THE PAGE COMMENT TOOL SENDS A PERSON'S QUESTION ELSEWHERE: its words say
+// `asks` reaches the agents named and that a person is asked elsewhere, with
+// the work item tool for a reader offered it, so an agent following them is
+// never refused for asking a person here.
+func TestThePageCommentToolSendsAPersonsQuestionElsewhere(t *testing.T) {
 	t.Parallel()
 	kb := newFakeKB()
 	entry, ok := kbRegistry(t, builtin.PageDeps{Reader: kb, Writer: kb}).Lookup(builtin.CommentOnPageTool)
@@ -1152,11 +1153,14 @@ func TestThePageCommentToolSendsAPersonsQuestionToAWorkItem(t *testing.T) {
 		t.Fatal("comment_on_page is not registered")
 	}
 	body := entry.Tool.Parameters()["properties"].(map[string]any)["body"].(map[string]any)["description"].(string)
-	for name, said := range map[string]string{"the tool": entry.Tool.Description(), "body": body} {
-		if !strings.Contains(said, builtin.CommentOnWorkTool) || strings.Contains(said, "anyone you @-mention") ||
-			strings.Contains(said, "colleague by handle") {
-			t.Errorf("%s says %q, want a person asked with %s and no invitation to ask anyone here",
-				name, said, builtin.CommentOnWorkTool)
+	described := tools.DescriptionAmong(entry.Tool, []string{builtin.CommentOnWorkTool})
+	for name, said := range map[string]string{"the tool": described, "body": body} {
+		if !strings.Contains(said, "never asked here") && !strings.Contains(said, "not asked here") ||
+			strings.Contains(said, "anyone you @-mention") || strings.Contains(said, "colleague by handle") {
+			t.Errorf("%s says %q, want a person asked elsewhere and no invitation to ask anyone here", name, said)
 		}
+	}
+	if !strings.Contains(described, builtin.CommentOnWorkTool) {
+		t.Errorf("a reader offered %s is not told to ask a person with it: %q", builtin.CommentOnWorkTool, described)
 	}
 }

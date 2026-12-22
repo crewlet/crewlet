@@ -1,11 +1,13 @@
 package turn_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/turn"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // REGISTERED AS REACHING SOMEBODY. An MCP-served tool counts unless it is
@@ -60,16 +62,16 @@ func TestATurnsOwnMachineryIsNoAct(t *testing.T) {
 	s := turn.Surface{
 		Catalogue: []string{
 			"slack_post", "slack_history", "tracker_do", "submit_work",
-			"set_pins", "a2a_ask", "github_open_pr", "web_search",
+			"set_pins", "call_meet", "github_open_pr", "web_search",
 		},
 		Deliveries:     map[string]string{"slack_post": "test", "tracker_do": "test"},
 		KnownReads:     []string{"slack_history", "web_search"},
-		KnownOpenWorld: []string{"a2a_ask", "github_open_pr", "web_search"},
+		KnownOpenWorld: []string{"call_meet", "github_open_pr", "web_search"},
 	}
 	for name, want := range map[string]bool{
 		"slack_post":     true,  // a declared deliverable reached a person
 		"tracker_do":     true,  // declared a deliverable at registration
-		"a2a_ask":        true,  // a builtin, but it woke a colleague
+		"call_meet":      true,  // a builtin, but it woke a colleague
 		"github_open_pr": true,  // no delivery, but a pull request others see
 		"slack_history":  false, // positively read-only
 		"web_search":     false, // open-world AND positively read-only: a read of the world
@@ -96,12 +98,12 @@ func TestActedIgnoresFailedCalls(t *testing.T) {
 	t.Parallel()
 	s := turn.Surface{
 		Deliveries:     map[string]string{"slack_post": "test"},
-		KnownOpenWorld: []string{"a2a_ask"},
+		KnownOpenWorld: []string{"call_meet"},
 	}
 	if turn.Acted([]ledger.Call{{Name: "slack_post", Failed: true}}, s) {
 		t.Error("a failed post counted as having reached the world")
 	}
-	if turn.Acted([]ledger.Call{{Name: "a2a_ask", Failed: true}}, s) {
+	if turn.Acted([]ledger.Call{{Name: "call_meet", Failed: true}}, s) {
 		t.Error("a failed ask counted as having woken a colleague")
 	}
 	if !turn.Acted([]ledger.Call{{Name: "slack_post", Failed: true}, {Name: "slack_post"}}, s) {
@@ -115,11 +117,11 @@ func TestActedIgnoresFailedCalls(t *testing.T) {
 func TestActedAndDeliveredDisagreeOnPurpose(t *testing.T) {
 	t.Parallel()
 	s := turn.Surface{
-		Catalogue:      []string{"a2a_ask", "tracker_do"},
+		Catalogue:      []string{"call_meet", "tracker_do"},
 		Deliveries:     map[string]string{"tracker_do": "test"},
-		KnownOpenWorld: []string{"a2a_ask"},
+		KnownOpenWorld: []string{"call_meet"},
 	}
-	ask := []ledger.Call{{Name: "a2a_ask"}}
+	ask := []ledger.Call{{Name: "call_meet"}}
 	// An ask is not a DELIVERY: nobody waiting on this turn got an answer,
 	// which is what the delivery gate is for.
 	if turn.Delivered(ask, s) {
@@ -153,7 +155,7 @@ func TestAReadOfTheWorldIsNoActButADeliveryAlwaysIs(t *testing.T) {
 		"web_search":           false, // reads the world
 		"ssh_read":             false, // reads a server
 		"get_work_item":        false, // reads the tracker
-		"a2a_ask":              true,  // wakes a colleague
+		"call_meet":            true,  // wakes a colleague
 		"react_to_message":     true,  // a reaction the room sees
 		"comment_on_work_item": true,  // delivers on the tracker
 		"misfiled_post":        true,  // delivers, however it was annotated
@@ -170,11 +172,12 @@ func TestAReadOfTheWorldIsNoActButADeliveryAlwaysIs(t *testing.T) {
 
 func TestAwaitedIsEveryReplyButNone(t *testing.T) {
 	t.Parallel()
-	for r, want := range map[turn.Reply]bool{
-		turn.NoReply(): false, turn.ToolReply(""): true, turn.EngineReply(): true,
-	} {
-		if got := r.Awaited(); got != want {
-			t.Errorf("%s.Awaited() = %v, want %v", r, got, want)
+	for _, tc := range []struct {
+		r    turn.Reply
+		want bool
+	}{{turn.NoReply(), false}, {turn.ToolReply(""), true}, {turn.MeetReply(), true}} {
+		if got := tc.r.Awaited(); got != tc.want {
+			t.Errorf("%s.Awaited() = %v, want %v", tc.r, got, tc.want)
 		}
 	}
 }
@@ -304,9 +307,9 @@ func TestDeliverersForNamesOnlyTheAwaitedSurface(t *testing.T) {
 func TestAReplyRoundTripsThroughItsStoredForm(t *testing.T) {
 	t.Parallel()
 	for _, want := range []turn.Reply{
-		turn.NoReply(), turn.EngineReply(), turn.ToolReply(""), turn.ToolReply("slack"),
+		turn.NoReply(), turn.ToolReply(""), turn.ToolReply("slack"), turn.MeetReply(),
 	} {
-		if got := turn.ParseReply(want.String()); got != want {
+		if got := turn.ParseReply(want.String()); !got.Equal(want) {
 			t.Errorf("ParseReply(%q) = %+v, want %+v", want.String(), got, want)
 		}
 	}
@@ -317,12 +320,98 @@ func TestAReplyRoundTripsThroughItsStoredForm(t *testing.T) {
 	}
 }
 
+// A REPLY OWING SEVERAL ANSWERS IS STORED SO EVERY BUILD READS ITS HEAD, AND
+// THIS ONE THE REST. Its head keeps the one-answer form a build that knows no
+// further answer reads (ParseReply is that build's reader too), and the
+// further answers ride in a field of their own, which such a build carries
+// unread: written into the head's field, they read there as a surface named
+// "slack tool:jira", a delivery check nothing could pass.
+//
+// Mutation: write the further answers into String, or drop one from
+// AlsoStrings or WithAlso, and this goes red.
+func TestAReplyOwingSeveralAnswersStoresItsHeadAsOneAnswer(t *testing.T) {
+	t.Parallel()
+	want := turn.ToolReply("slack").With(turn.ToolReply("jira")).With(turn.ToolReply("github"))
+	if len(want.Owed()) != 3 {
+		t.Fatalf("a reply owed on three surfaces holds %+v, want three answers", want.Owed())
+	}
+	if got := turn.ParseReply(want.String()); !got.Equal(turn.ToolReply("slack")) {
+		t.Errorf("a build reading only the head field reads %+v from %q, want the head alone", got, want.String())
+	}
+	if got := turn.ParseReply(want.String()).WithAlso(want.AlsoStrings()); !got.Equal(want) || !got.Valid() {
+		t.Errorf("the stored pair %q, %q reads back %+v, want %+v", want.String(), want.AlsoStrings(), got, want)
+	}
+	if got := turn.ToolReply("slack").AlsoStrings(); got != nil {
+		t.Errorf("a reply owing one answer stores further answers %q, want none", got)
+	}
+	// A SURFACE IS ANY NAME A SOURCE GIVES: one holding a space reads back as
+	// one answer, never two.
+	spaced := turn.ToolReply("slack").With(turn.ToolReply("team chat")).With(turn.ToolReply("jira"))
+	if got := turn.ParseReply(spaced.String()).WithAlso(spaced.AlsoStrings()); !got.Equal(spaced) {
+		t.Errorf("a surface holding a space reads back %+v, want %+v", got.Owed(), spaced.Owed())
+	}
+	// A further answer this build does not know leaves the reply invalid, so a
+	// resume refuses it rather than drop an answer somebody waits on.
+	if got := turn.ToolReply("slack").WithAlso([]string{"carrier-pigeon:aviary"}); got.Valid() {
+		t.Errorf("an unknown further answer parsed as valid: %+v", got)
+	}
+}
+
+// A REPLY HOLDS ONE ANSWER PER SURFACE, AND DROPS NONE. Two writers waiting on
+// two surfaces are two answers, each enforced; a second ask on a surface
+// already owed adds nothing; a delivery owed anywhere gives way to one owed on
+// a surface; however many surfaces are asked, each is held. What stores the
+// set bounds it by refusing (internal/sandbox's MaxOwedAnswers), never here.
+//
+// Mutation: keep only the stronger answer in With, or cap it, and this goes red.
+func TestAReplyHoldsOneAnswerPerSurfaceAndDropsNone(t *testing.T) {
+	t.Parallel()
+	two := turn.ToolReply("slack").With(turn.ToolReply("jira"))
+	if owed := two.Owed(); len(owed) != 2 || owed[0].Surface != "slack" || owed[1].Surface != "jira" {
+		t.Errorf("two writers on two surfaces owe %+v, want slack then jira", owed)
+	}
+	if again := two.With(turn.ToolReply("jira")); !again.Equal(two) {
+		t.Errorf("a second ask on jira made %+v, want %+v unchanged", again, two)
+	}
+	if anywhere := turn.ToolReply("").With(turn.ToolReply("jira")); !anywhere.Equal(turn.ToolReply("jira")) {
+		t.Errorf("a delivery owed anywhere, then on jira, owes %+v, want jira alone", anywhere)
+	}
+	const surfaces = 100
+	many := turn.ToolReply("s0")
+	for i := 1; i < surfaces; i++ {
+		many = many.With(turn.ToolReply(fmt.Sprintf("s%d", i)))
+	}
+	if got := len(many.Owed()); got != surfaces {
+		t.Errorf("a reply asked on %d surfaces holds %d answers, want every one", surfaces, got)
+	}
+}
+
+// AN ITEM OWED IS THE REPLY'S HEAD, whenever it was added: a pickup's item
+// joining an answer already owed on a surface moves to the head, the surface
+// kept behind it, so whatever reads the head's item (the pickup's answer, the
+// ending's work item) finds it.
+//
+// Mutation: append the item behind the surface in with, and the head names no
+// item.
+func TestAnItemOwedIsTheRepliesHead(t *testing.T) {
+	t.Parallel()
+	item := turn.Reply{Kind: turn.ReplyTool, Item: "w-1"}
+	got := turn.ToolReply("slack").With(item)
+	owed := got.Owed()
+	if got.Item != "w-1" || len(owed) != 2 || owed[1].Surface != "slack" || owed[1].Item != "" {
+		t.Errorf("slack then the item owe %+v, want the item at the head and slack behind it", owed)
+	}
+	second := turn.Reply{Kind: turn.ReplyTool, Item: "w-2"}
+	if both := got.With(second).Owed(); len(both) != 3 || both[0].Item != "w-1" || both[2].Item != "w-2" {
+		t.Errorf("a second item owes %+v, want the first item kept at the head and the second behind", both)
+	}
+}
+
 // ONLY A TOOL OBLIGATION IS A QUESTION ABOUT TOOL CALLS. The ledger asks
-// whether the asker has this turn's answer, and for two of the three
-// obligations the tool record cannot say: an A2A ask is answered by the engine
-// on the channel it opened, and an unprompted turn has nobody to answer at
-// all. Reading the record on all three filed both as "this never reached
-// anyone" — the same false record the Unsent field exists to prevent, pointed
+// whether the asker has this turn's answer, and for an unprompted turn the
+// tool record cannot say: it has nobody to answer at all. Reading the record
+// on both obligations filed it as "this never reached anyone" — the same false
+// record the Unsent field exists to prevent, pointed
 // the other way, and it broke a resumed coding turn's history.
 func TestAnsweredOnlyConsultsTheRecordWhenAToolOwesTheAnswer(t *testing.T) {
 	t.Parallel()
@@ -331,9 +420,6 @@ func TestAnsweredOnlyConsultsTheRecordWhenAToolOwesTheAnswer(t *testing.T) {
 
 	if !turn.Answered(nothing, s, turn.NoReply()) {
 		t.Error("a turn nobody asked for was recorded as having failed to reply")
-	}
-	if !turn.Answered(nothing, s, turn.EngineReply()) {
-		t.Error("an A2A answer the engine itself carries back was recorded as unsent")
 	}
 	// The one case the record CAN settle, in both directions.
 	if turn.Answered(nothing, s, turn.ToolReply("slack")) {
@@ -366,9 +452,9 @@ func trackerSurface() turn.Surface {
 // delivery; and the tracker's writes open-world as well as delivering.
 func worldSurface() turn.Surface {
 	s := trackerSurface()
-	s.Catalogue = append(s.Catalogue, "web_search", "ssh_read", "a2a_ask", "react_to_message")
+	s.Catalogue = append(s.Catalogue, "web_search", "ssh_read", "call_meet", "react_to_message")
 	s.KnownReads = append(s.KnownReads, "web_search", "ssh_read")
-	s.KnownOpenWorld = []string{"web_search", "ssh_read", "a2a_ask", "react_to_message",
+	s.KnownOpenWorld = []string{"web_search", "ssh_read", "call_meet", "react_to_message",
 		"comment_on_work_item", "update_work_item"}
 	return s
 }
@@ -503,11 +589,11 @@ func TestANoActionAfterAnActIsCorrectedNotSkipped(t *testing.T) {
 		earlier []ledger.Iteration
 		named   string
 	}{
-		"it asked a colleague":    {calls: []ledger.Call{{Name: "a2a_ask"}}, named: "a2a_ask"},
+		"it asked a colleague":    {calls: []ledger.Call{{Name: "call_meet"}}, named: "call_meet"},
 		"it reacted to a message": {calls: []ledger.Call{{Name: "react_to_message"}}, named: "react_to_message"},
 		"an earlier round asked instead": {
-			earlier: []ledger.Iteration{{Iteration: 1, Calls: []ledger.Call{{Name: "a2a_ask"}}}},
-			named:   "a2a_ask",
+			earlier: []ledger.Iteration{{Iteration: 1, Calls: []ledger.Call{{Name: "call_meet"}}}},
+			named:   "call_meet",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -547,9 +633,9 @@ func TestActedWithNamesEachActingToolOnceAndCountsTheRest(t *testing.T) {
 		want  string
 	}{
 		"each acting tool once, in name order": {
-			calls: []ledger.Call{{Name: "react_to_message"}, {Name: "a2a_ask"}, {Name: "web_search"},
-				{Name: "a2a_ask"}, {Name: "comment_on_work_item", Failed: true}, {Name: "set_pins"}},
-			want: `"a2a_ask" and "react_to_message"`,
+			calls: []ledger.Call{{Name: "react_to_message"}, {Name: "call_meet"}, {Name: "web_search"},
+				{Name: "call_meet"}, {Name: "comment_on_work_item", Failed: true}, {Name: "set_pins"}},
+			want: `"call_meet" and "react_to_message"`,
 		},
 		"a record of reads":        {calls: []ledger.Call{{Name: "web_search"}, {Name: "get_work_item"}}, want: ""},
 		"nothing at all":           {want: ""},
@@ -603,14 +689,14 @@ func TestANoActionAfterAPresumedWriteIsToldWhyTheCallCounts(t *testing.T) {
 				`servers do not mark read-only, so the engine cannot tell them from writes`,
 		},
 		"an ask and a search": {
-			calls: []ledger.Call{{Name: "jira_search_issues"}, {Name: "a2a_ask"}},
-			want: `this turn already acted outside the engine — it called "a2a_ask" — and it ` +
+			calls: []ledger.Call{{Name: "jira_search_issues"}, {Name: "call_meet"}},
+			want: `this turn already acted outside the engine — it called "call_meet" — and it ` +
 				`called "jira_search_issues", which its server does not mark read-only, so the ` +
 				`engine cannot tell it from a write`,
 		},
 		"an ask alone": {
-			calls: []ledger.Call{{Name: "a2a_ask"}},
-			want:  `this turn already acted outside the engine — it called "a2a_ask"`,
+			calls: []ledger.Call{{Name: "call_meet"}},
+			want:  `this turn already acted outside the engine — it called "call_meet"`,
 		},
 		"a read of the world":  {calls: []ledger.Call{{Name: "web_search"}}, want: ""},
 		"a search that failed": {calls: []ledger.Call{{Name: "jira_search_issues", Failed: true}}, want: ""},
@@ -688,11 +774,11 @@ func TestADeliveryClaimThatOnlyActedIsToldWhatItCalled(t *testing.T) {
 		return turn.Work{Outcome: turn.OutcomeDelivered, Summary: "handled it",
 			Calls: []ledger.Call{{Name: call}}}
 	}
-	asked := []ledger.Iteration{{Iteration: 1, Calls: []ledger.Call{{Name: "a2a_ask"}}}}
+	asked := []ledger.Iteration{{Iteration: 1, Calls: []ledger.Call{{Name: "call_meet"}}}}
 	const where = "on `work`, which is where this was asked"
 	for _, reply := range []turn.Reply{turn.ToolReply("work"), turn.ToolReply("")} {
-		v := turn.Check(claim("a2a_ask"), nil, reply, s)
-		if !strings.Contains(v.Correction, `called "a2a_ask"`) ||
+		v := turn.Check(claim("call_meet"), nil, reply, s)
+		if !strings.Contains(v.Correction, `called "call_meet"`) ||
 			strings.Contains(v.Correction, "no tool that acts outside the engine") {
 			t.Errorf("%s: correction = %q, want it to name the colleague ask and not deny an act",
 				reply, v.Correction)
@@ -707,7 +793,7 @@ func TestADeliveryClaimThatOnlyActedIsToldWhatItCalled(t *testing.T) {
 				reply, read.Correction)
 		}
 		closed := turn.Check(turn.Work{Outcome: turn.OutcomeDelivered, Summary: "handled it"}, asked, reply, s)
-		if !strings.Contains(closed.Correction, `called "a2a_ask"`) ||
+		if !strings.Contains(closed.Correction, `called "call_meet"`) ||
 			strings.Contains(closed.Correction, "no tool that acts outside the engine") {
 			t.Errorf("%s: correction = %q, want it to name the colleague ask a closed round made",
 				reply, closed.Correction)
@@ -730,28 +816,28 @@ func TestAnOverturnedDoneSaysWhatAnUndeliveredTurnCalled(t *testing.T) {
 	t.Parallel()
 	s := worldSurface()
 	blocked := turn.Work{Outcome: turn.OutcomeBlocked, Summary: "asked the lead",
-		Evidence: "waiting on the lead", Calls: []ledger.Call{{Name: "a2a_ask"}}}
+		Evidence: "waiting on the lead", Calls: []ledger.Call{{Name: "call_meet"}}}
 
 	override, unnamed := turn.OverrideDone(blocked, nil, turn.ToolReply(""), s)
-	if !override || !strings.Contains(unnamed, `called "a2a_ask"`) ||
+	if !override || !strings.Contains(unnamed, `called "call_meet"`) ||
 		!strings.Contains(unnamed, "the requester will never see it") ||
 		strings.Contains(unnamed, "no tool that acts outside the engine") {
 		t.Errorf("override = %v, correction = %q; want it to name the ask the turn made", override, unnamed)
 	}
 	override, named := turn.OverrideDone(blocked, nil, turn.ToolReply("work"), s)
-	if !override || !strings.Contains(named, `called "a2a_ask"`) ||
+	if !override || !strings.Contains(named, `called "call_meet"`) ||
 		!strings.Contains(named, "Nothing in this turn reached the person waiting") ||
 		strings.Contains(named, "reached somebody") {
 		t.Errorf("override = %v, correction = %q; want it to name the ask and say nobody waiting "+
 			"was reached", override, named)
 	}
 
-	asked := []ledger.Iteration{{Iteration: 1, Calls: []ledger.Call{{Name: "a2a_ask"}}}}
+	asked := []ledger.Iteration{{Iteration: 1, Calls: []ledger.Call{{Name: "call_meet"}}}}
 	waiting := turn.Work{Outcome: turn.OutcomeBlocked, Summary: "waiting on the lead",
 		Evidence: "the lead has not answered"}
 	for _, reply := range []turn.Reply{turn.ToolReply("work"), turn.ToolReply("")} {
 		overturned, closed := turn.OverrideDone(waiting, asked, reply, s)
-		if !overturned || !strings.Contains(closed, `called "a2a_ask"`) ||
+		if !overturned || !strings.Contains(closed, `called "call_meet"`) ||
 			strings.Contains(closed, "no tool that acts outside the engine") {
 			t.Errorf("%s: override = %v, correction = %q; want it to name the ask a closed round made",
 				reply, overturned, closed)
@@ -777,7 +863,7 @@ func TestANoActionAfterOnlyReadingTheWorldIsStillASkip(t *testing.T) {
 	t.Parallel()
 	quiet := turn.Work{Outcome: turn.OutcomeNoAction, Summary: "nothing for me here",
 		Calls: []ledger.Call{{Name: "web_search"}, {Name: "ssh_read"}, {Name: "get_work_item"},
-			{Name: "a2a_ask", Failed: true}}}
+			{Name: "call_meet", Failed: true}}}
 	if v := turn.Check(quiet, nil, turn.NoReply(), worldSurface()); !v.Skip || v.Correction != "" {
 		t.Errorf("Check = %+v, want a skip: the turn only read", v)
 	}
@@ -799,7 +885,7 @@ func TestAnActIsNotCalledADeliveryElsewhere(t *testing.T) {
 		return turn.Work{Outcome: turn.OutcomeDelivered, Summary: "handled it",
 			Calls: []ledger.Call{{Name: call}}}
 	}
-	if v := turn.Check(claim("a2a_ask"), nil, asked, s); v.Correction == "" ||
+	if v := turn.Check(claim("call_meet"), nil, asked, s); v.Correction == "" ||
 		strings.Contains(v.Correction, "somewhere else") {
 		t.Errorf("Check = %+v, want a correction that does not say the turn filed the work "+
 			"elsewhere: it only asked a colleague", v)
@@ -943,5 +1029,43 @@ func TestAFailedPostElsewhereIsNoWriteElsewhere(t *testing.T) {
 		strings.Contains(c, "reached somebody") {
 		t.Errorf("override = %v, correction = %q; want the done overturned without saying "+
 			"the turn reached somebody", override, c)
+	}
+}
+
+// A MEET'S ANSWER IS A MEET TOOL'S CALL, NEVER A DELIVERY. A turn a colleague
+// in a meet waits on is recorded as answered once it put its words in the
+// meet (a message, a leave, a close, an answer to the outcome), never by a
+// wait, a read, a failed call or a delivery elsewhere; and speak_in_meet, an
+// act, delivers no assignment beside it.
+//
+// Mutation: count a wait or a read as the meet's answer, count a meet tool as
+// a delivery, or answer a meet's turn by construction, and this goes red.
+func TestAMeetsAnswerIsAMeetToolsCallNeverADelivery(t *testing.T) {
+	t.Parallel()
+	s := turn.Surface{Deliveries: map[string]string{"comment_on_work_item": "work"},
+		KnownOpenWorld: []string{toolname.SpeakInMeet, toolname.LeaveMeet, toolname.CloseMeet,
+			toolname.AnswerMeetOutcome}}
+	for _, name := range []string{toolname.SpeakInMeet, toolname.LeaveMeet, toolname.CloseMeet,
+		toolname.AnswerMeetOutcome} {
+		if !turn.Answered([]ledger.Call{{Name: name}}, s, turn.MeetReply()) {
+			t.Errorf("a turn that called %s was recorded as not having answered the meet", name)
+		}
+	}
+	for _, calls := range [][]ledger.Call{
+		nil,
+		{{Name: toolname.WaitInMeet}, {Name: toolname.ReadMeet}},
+		{{Name: toolname.SpeakInMeet, Failed: true}},
+		{{Name: "comment_on_work_item"}},
+	} {
+		if turn.Answered(calls, s, turn.MeetReply()) {
+			t.Errorf("%+v was recorded as the meet's answer", calls)
+		}
+	}
+	spoke := []ledger.Call{{Name: toolname.SpeakInMeet}}
+	if !turn.Acted(spoke, s) {
+		t.Fatal("setup: speak_in_meet is not an act on this surface")
+	}
+	if turn.DeliveredTo(spoke, s, turn.ToolReply("")) || turn.Answered(spoke, s, turn.ToolReply("")) {
+		t.Error("speak_in_meet delivered an assignment")
 	}
 }

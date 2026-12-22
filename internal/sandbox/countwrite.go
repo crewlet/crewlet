@@ -111,7 +111,9 @@ func (c *Coordinator) writingCountLocked(run PendingRun, from, to string) *count
 		writes.conversation = run.ConversationKey
 	}
 	writes.waits = keepsKeys(run, to)
-	if w.slot && w.handle != "" {
+	// A MEET'S CLAIM BOUND TO THE RUN is the slot this write takes over,
+	// counted once (meetclaim.go).
+	if w.slot && w.handle != "" && !c.takeMeetClaimLocked(w.handle, w.turn) {
 		c.reserved[w.handle]++
 	}
 	w.entry = writes

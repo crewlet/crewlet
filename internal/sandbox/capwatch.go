@@ -149,7 +149,7 @@ type capWatch struct {
 // passes after the turn with no verdict on them yet, whatever its turn did
 // since. THE CAP HOLDS THE PASSES TOO: their requests are the job's, and a
 // marker its agent wrote must not take a working job out of the watch
-// (ADR-0214).
+// (ADR-2865).
 func (w *Waiter) watchable(run PendingRun, fleet fleettime.Clock) bool {
 	if !w.drivesRun(run) || run.SandboxID == "" || run.Launch.TurnCap <= 0 {
 		return false

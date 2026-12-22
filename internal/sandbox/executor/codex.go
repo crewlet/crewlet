@@ -22,7 +22,7 @@ const CodexName = "codex"
 
 // Codex drives OpenAI's Codex CLI headless: one `codex app-server` per run on
 // a unix socket of the run's own, holding all of the run's configuration, and
-// `codex exec --remote` against it with the brief ([Codex.Command]). Through
+// `codex exec --remote` against it with the brief ([Codex.Script]). Through
 // the server and not `exec` alone, because the server is what takes a note
 // into the running turn (`turn/steer`), which the note helper the script
 // starts beside it sends ([Paths.CodexNoteHelper]). Codex mints its own
@@ -100,10 +100,10 @@ func codexRunTimes() codexTimes {
 	return codexTimes{listen: codexListenWait, stop: sandbox.JobStopGrace, clock: openCodeClock}
 }
 
-// Command is the run's script ([codexScript]), run under sh as every runner's
+// Script is the run's script ([codexScript]), run under sh as every runner's
 // is, so the wrapper's redirections reach every step.
-func (Codex) Command(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
-	return "sh -c " + shellword.Quote(codexScript(req, session, paths, codexRunTimes()))
+func (Codex) Script(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
+	return codexScript(req, session, paths, codexRunTimes())
 }
 
 // codexReleaseRead reads the box's `codex --version` once, as v.
@@ -131,7 +131,7 @@ at %[2]s || { echo "crewlet: this box runs Codex $v; the codex runner drives %[1
 `, floor, floorArgs(floor))
 }
 
-// codexScript is a Codex run's script ([Codex.Command]): the end protocol
+// codexScript is a Codex run's script ([Codex.Script]): the end protocol
 // (end.go); the release, refused below [codexFloor]; the session settled, its
 // configuration installed ([codexSessionGate], [codexFreshRoutes]) and
 // recorded; the app-server on [Paths.CodexSocket], its output off the stream;
@@ -246,6 +246,9 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 
 	if len(crewletServers(req.MCPServers)) > 0 {
 		b.WriteString(codexBridgeCheck(req, paths))
+	}
+	if session.Continues {
+		b.WriteString(codexResume(paths, session.ID))
 	}
 
 	// AND ONCE THE THREAD IS KNOWN, ITS ROLLOUT, named for the live count
@@ -419,22 +422,44 @@ func codexBridgeCheck(req sandbox.RunRequest, paths Paths) string {
 		}
 		bridges = append(bridges, b)
 	}
-	config, _ := json.Marshal(map[string]any{"socket": paths.CodexSocket(),
-		"wait_seconds": waitSeconds(codexBridgeCheckWait), "bridges": bridges}) // strings and ints cannot fail to encode
-	q := shellword.Quote
-	return fmt.Sprintf(`printf '%%s\n' %s > "$rr/bridge.json" || exit 1
-"$rh" -adapter codex-bridge -config "$rr/bridge.json" < /dev/null &
-cpid=$!
-while kill -0 "$cpid" 2> /dev/null; do [ -z "$endasked" ] || { end "$cpid"; endbefore; }; sleep 0.1; done
-wait "$cpid" || { echo 'crewlet: the run does not start: Codex would not hand its model the engine'"'"'s own tools under their own names, or that could not be checked (above)' >&2; exit 1; }
-`, q(string(config)))
+	return codexAsk("codex-bridge", map[string]any{"socket": paths.CodexSocket(),
+		"wait_seconds": waitSeconds(codexAskWait), "bridges": bridges},
+		"Codex would not hand its model the engine's own tools under their own names, or that could not be checked")
 }
 
-// codexBridgeCheckWait bounds each answer the bridge check waits for: the
-// listing starts every MCP server, the bridge under its own startup bound
-// ([codexMCPStartupWait]), past which the run would fail anyway, so that and
-// the helper's own thirty-second bound on an answer.
-const codexBridgeCheckWait = codexMCPStartupWait + 30*time.Second
+// codexResume is the part of a continued run's script that has the note
+// helper's codex-resume load the session's thread on this launch's model and
+// effort before `exec --remote … resume` joins it (internal/notehelper): Codex
+// resumes a thread on the ones its last turn recorded, so an entry the operator
+// moved to another model, or the next entry of a chain, would run on the
+// earlier one. A run that cannot is not started, never run on the earlier one.
+func codexResume(paths Paths, thread string) string {
+	return `if [ "$k" = yes ]; then
+` + codexAsk("codex-resume", map[string]any{"socket": paths.CodexSocket(), "wait_seconds": waitSeconds(codexAskWait),
+		"thread": thread}, "Codex would not resume the session on this launch's model") + `fi
+`
+}
+
+// codexAsk is the part of a Codex run's script that has the note helper's
+// adapter, handed config, ask the app-server before the thread starts: in the
+// background, so an end request is taken while it waits. The run does not
+// start unless it exits 0, why after the helper's own words.
+func codexAsk(adapter string, config map[string]any, why string) string {
+	raw, _ := json.Marshal(config) // strings and ints cannot fail to encode
+	q := shellword.Quote
+	return fmt.Sprintf(`printf '%%s\n' %[1]s > "$rr/%[2]s.json" || exit 1
+"$rh" -adapter %[2]s -config "$rr/%[2]s.json" < /dev/null &
+cpid=$!
+while kill -0 "$cpid" 2> /dev/null; do [ -z "$endasked" ] || { end "$cpid"; endbefore; }; sleep 0.1; done
+wait "$cpid" || { echo %[3]s >&2; exit 1; }
+`, q(string(raw)), adapter, q("crewlet: the run does not start: "+why+" (above)"))
+}
+
+// codexAskWait bounds each answer [codexAsk] waits for: a tool listing, or a
+// thread's load, starts every MCP server, the bridge under its own startup
+// bound ([codexMCPStartupWait]), past which the run would fail anyway, so that
+// and the helper's own thirty-second bound on an answer.
+const codexAskWait = codexMCPStartupWait + 30*time.Second
 
 // sha256Hex is the SHA-256 of s in hex.
 func sha256Hex(s string) string {
@@ -524,12 +549,13 @@ const (
 // codexRolloutKinds matches a rollout line of a kind a run's result reads, as
 // Codex 0.171.0 opens one (its envelope's time, ordinal and type, and an
 // event's own type first in its payload): a turn's context or spend, a token
-// count or an aborted turn. Matched at the line's head, never anywhere in it,
-// so no other line that quotes one in its text reaches the result's
-// whole-line read ([readCodexRollout]): an MCP call's end whose structured
-// content names one runs past its bound beside an image.
-const codexRolloutKinds = `^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"(turn_context|token_usage_record|` +
-	`event_msg","payload":[{]"type":"(token_count|turn_aborted))"`
+// count, an aborted turn, or a turn's end with an error, by that key of its own
+// (a text that quotes one has its quotes escaped). Matched at the line's head,
+// never anywhere in it, so no other line that quotes one in its text reaches the
+// result's whole-line read ([readCodexRollout]): an MCP call's end whose
+// structured content names one runs past its bound beside an image.
+const codexRolloutKinds = `^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"(turn_context"|token_usage_record"|` +
+	`event_msg","payload":[{]"type":"(token_count"|turn_aborted"|task_complete".*,"error":[{]))`
 
 // codexStep prints `step` and the turn for each line the core logs
 // ([codexRetryLog]) as a request of a turn is over and did not fail, its reply
@@ -665,13 +691,20 @@ func (Codex) Parse(stdout []byte) sandbox.Result { return decodeAll(&codexEvents
 // artifactFiles is what a Codex run leaves in its box beside the session it
 // continues: its staged configurations with their tokens (config.toml is the
 // home's, put back as the run ends), the socket, the thread, the helper, its
-// routes and its renew config, the server's output. No directory: its skills
-// sit in CODEX_HOME's own skill root beside the home's, and the next Codex run
-// removes the run's ([writeCodexSkills]).
+// routes and its renew config, the server's output.
 func (Codex) artifactFiles(p Paths) []string {
 	return []string{p.CodexConfig(), p.CodexConfigFresh(), p.CodexSocket(),
 		p.CodexCapFired(), p.CodexHelperLost(), p.CodexHelperEnded(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
 		p.CodexThread(), p.CodexThread() + ".next", p.CodexSettled(), p.CodexSettled() + ".next", p.CodexUndelivered(), p.CodexUndelivered() + ".next", p.CodexFollowUp(), p.CodexHeld(), p.CodexHeld() + ".next", p.CodexNote(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords() + ".next", p.CodexNoteHelper(), p.CodexNotesURL(),
 		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(),
-		p.CodexServerLog()}
+		p.CodexServerLog(), p.CodexGuardConfig(), p.CodexGuardSaid(), p.CodexCheckoutLaunch(),
+		// Where the last run began is the next run's to write once it knows its
+		// thread: until then a take of a continued session reads none, never
+		// the earlier run's start ([codexRunFrom]).
+		p.CodexRunStart(), p.CodexRunStart() + ".next"}
 }
+
+// artifactDirs is the directory a Codex run's launch leaves in its box. Never
+// its skills': they sit in CODEX_HOME's own skill root beside the home's, and
+// the next Codex run removes the run's ([writeCodexSkills]).
+func (Codex) artifactDirs(p Paths) []string { return []string{p.CodexPoint()} }

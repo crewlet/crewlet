@@ -710,8 +710,8 @@
 //     its harness was killed writing) is redacted as text, as a transcript's
 //     torn line is; an export read on internal/jsonscan holds none of its
 //     strings.
-//   - A DATABASE (`.db`, `.sqlite`): as text, each marker at the length it
-//     replaces ([rewriteStore]), since its pages place records by offset.
+//   - A STORE (`.db`, `.sqlite`), with its `-wal`: rebuilt through the
+//     driver, each value scrubbed at its length ([storeAside]).
 //   - ANYTHING ELSE, as text, scrubbed and redacted as it streams, so a rule
 //     that reads across lines sees them all.
 //
@@ -915,6 +915,11 @@
 // of the line; the second's ([cutFilter]) copies the line less the elements
 // cut and their commas.
 //
+// # Where a run compacts is its harness's to say
+//
+// No run is pinned to a window; its harness is asked, in its box (ADR-2950;
+// claudepoint.go, codexpoint.go, opencodepoint.go).
+//
 // # An OpenCode continuation's first request, judged in its box
 //
 // OpenCode compacts a session before a request where its count of it reaches
@@ -1028,10 +1033,9 @@
 // half up, before the elements are summed, so a list of short texts charges
 // less than their summed length would ([estimateUnits]).
 //
-// AT BOTH RATES ([threadEstimate]): the harness reads four characters a token
-// for exactly fourteen older models and three for every other (2.1.322's F_
-// @286842850, 2.1.310's ry @240809635), and which model counts is the reader's
-// to say, so the facts hold the two sums.
+// AT THREE CHARACTERS A TOKEN WHATEVER THE MODEL ([threadEstimate]): the harness
+// reads some older models at four (2.1.322's F_ @286842850, 2.1.310's ry
+// @240809635), whose estimate here is then the larger, the floor's safe side.
 //
 // IN THE LINE'S ONE PASS, HOLDING NO TEXT (claudelineestimatescan.go): each
 // length is the scanner's count as the value passes ([jsonscan.Scanner.Units]
@@ -1079,10 +1083,6 @@
 //     anchors after the boundary the figure holds no system prompt and no
 //     tool definitions, which only a reply's input counts, so it is short of
 //     the request by those: a residual the floor carries.
-//
-// AT BOTH RATES the harness counts text at ([threadEstimate]), since which
-// model the next request goes to is the launch's to pick
-// ([sandbox.NextRequest.At]); the anchor's counts are the same at both.
 //
 // NO FIGURE, where the thread was not read whole (a line the layer refused, a
 // walk ended on an error, no chained line), where a reply's usage does not read
@@ -1201,10 +1201,10 @@
 // A refused launch keeps its session, which a relaunch would resume and the
 // store keeps. The extension SDK has no delete, so the run's extension calls
 // sessions.bulkDelete through a second client on the internal
-// `_internalConnection` (copilot_steer.js); a refusal costs 4.4 s on 1.0.114,
-// 65 s on 1.0.115. Extensions off refuse only a run whose notes or cap need
-// it; one needing it for checkouts alone runs but is not relaunched. A release
-// moved re-measures the client, the warningType, the store's tables.
+// `_internalConnection` (copilot_steer.js); a refusal costs about 2 s on
+// 1.0.129. Extensions off refuse only a run whose notes or cap need it; one
+// needing it for checkouts alone runs but is not relaunched. A release moved
+// re-measures the client, the warningType, the store's tables.
 //
 // # A box's release is pinned
 //
@@ -1214,7 +1214,7 @@
 // the run runs, so:
 //   - Every read runs under its launch's switches ([releaseAsk]): the unsets
 //     and pins of the harness's [Harness.Output] and [Harness.Pins], never a
-//     list kept beside them. Copilot 1.0.114 with auto-update on runs a newer
+//     list kept beside them. Copilot 1.0.129 with auto-update on runs a newer
 //     cached package (measured). No pin a request moves (a model, an
 //     endpoint) picks a release.
 //   - No release changes under a session: Claude Code updates itself in the
@@ -1250,17 +1250,20 @@ import (
 // relocated result file paired with a default-home done marker polls forever,
 // and a local backend runs many boxes on one filesystem — a shared
 // /home/user/.crewlet would have every run reading its neighbour's marker.
-type Paths struct{ Home string }
+// Box is the box's id ([sandbox.Sandbox.ID]), naming its entry in a shared
+// hold ([holdHomeAt]), since its home's path is every container's alike.
+type Paths struct{ Home, Box string }
 
 // PathsFor returns the artefact paths for a box.
 func PathsFor(box sandbox.Sandbox) Paths {
-	home := sandbox.DefaultHome
+	home, id := sandbox.DefaultHome, ""
 	if box != nil {
 		if h := strings.TrimRight(box.Home(), "/"); h != "" {
 			home = h
 		}
+		id = box.ID()
 	}
-	return Paths{Home: home}
+	return Paths{Home: home, Box: id}
 }
 
 // WorkDir is the side directory for the detached artefacts.
@@ -1474,6 +1477,39 @@ const saveTagBytes = 16
 // box's.
 func (p Paths) SessionDigests() string { return p.WorkDir() + "/session-digests" }
 
+// JobClaim is taken by a launch's job as its wrapper begins, or by the
+// launch's put-back where the start failed ([jobClaim]), whichever is first:
+// the other then stops, so a home is never put back under a running harness.
+// Removed by the clear before every run.
+func (p Paths) JobClaim() string { return p.WorkDir() + "/job-claim" }
+
+// JobRefused is made by a launch's put-back, before it reads [Paths.JobScript],
+// where its job took the claim though the start failed ([Runner.endBegun]). A
+// run's script reads it once it has published itself there ([endPrologue]) and
+// ends where it stands: so either the put-back finds the script and ends it, or
+// the script finds it was refused, however late it began. Removed by the clear
+// before every run.
+func (p Paths) JobRefused() string { return p.WorkDir() + "/job-refused" }
+
+// Launch is where the run's wrapper is written for the box's login shell to
+// source ([Runner.Start]): handed as an argument it would be held to the one
+// Linux takes (MAX_ARG_STRLEN, 128 KiB), which a launch under a long home
+// passes. A later launch's write replaces it by rename, so a wrapper still
+// reading this one reads it whole; removed by the clear before every run.
+func (p Paths) Launch() string { return p.WorkDir() + "/launch.sh" }
+
+// HarnessScript is where the harness's own script ([Harness.Script]) is
+// written for the wrapper to run as a file, `sh <path>`, for [Paths.Launch]'s
+// reason: it is nearly the whole launch. Written, replaced and cleared as
+// [Paths.Launch] is.
+func (p Paths) HarnessScript() string { return p.WorkDir() + "/harness.sh" }
+
+// ClearScript is where the clear before a launch writes each step that names
+// the home's paths for the box's shell to source ([sourced]), for
+// [Paths.Launch]'s reason. Its last, the removal of a prior run's files,
+// removes it too, its shell having it open.
+func (p Paths) ClearScript() string { return p.WorkDir() + "/clear.sh" }
+
 // Brief is where the brief is written for a harness that reads it on stdin
 // ([Output.BriefOnStdin]) rather than on its argv.
 func (p Paths) Brief() string { return p.WorkDir() + "/brief.md" }
@@ -1485,8 +1521,8 @@ func (p Paths) Brief() string { return p.WorkDir() + "/brief.md" }
 // session is never handed a brief written for a model that remembers.
 func (p Paths) FreshBrief() string { return p.WorkDir() + "/brief-fresh.md" }
 
-// RefusedBrief is where a run whose script refuses a session its harness would
-// not load has the fresh brief told under that refusal written
+// RefusedBrief is where a run whose script refuses to resume a session has the
+// fresh brief told under that refusal's loss written
 // ([sandbox.RunRequest.RefusedBrief]): its script hands it in [Paths.FreshBrief]'s
 // place on that verdict alone.
 func (p Paths) RefusedBrief() string { return p.WorkDir() + "/brief-refused.md" }
@@ -1636,3 +1672,7 @@ func (p Paths) GitHooks() string { return p.CommitAttribution() + "/hooks" }
 // treats its presence as the success signal. Under WorkDir for the same reason
 // the rest is.
 func (p Paths) Findings() string { return p.WorkDir() + "/findings.md" }
+
+// HomeStaged is where the engine stages a home file it writes through a link
+// for the box's shell to copy ([writeHome]).
+func (p Paths) HomeStaged() string { return p.WorkDir() + "/home-staged" }

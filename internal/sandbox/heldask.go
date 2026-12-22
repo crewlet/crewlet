@@ -143,7 +143,7 @@ func (r *PendingRun) takeHeldAnswer(at time.Time) {
 	answer.TakenAt = at
 	r.Answer = &answer
 	r.Question, r.QuestionContext, r.Decision, r.Audience = "", "", nil, ""
-	r.WaitsFor, r.AudienceHandles, r.AudienceFallback = nil, nil, false
+	r.WaitsFor, r.MeetWait, r.AudienceHandles, r.AudienceFallback = nil, nil, nil, false
 }
 
 // TakeHeldAnswer records that the agent of the job a claim collects was given
@@ -178,7 +178,7 @@ func (s *CoordStore) WithdrawQuestion(ctx context.Context, turnID, launch string
 
 // asksAnything reports whether the run holds anything a park would wait on.
 func (r PendingRun) asksAnything() bool {
-	return r.asked() || r.HeldCall != nil || r.WaitsFor != nil || len(r.ParkedCalls) > 0
+	return r.asked() || r.HeldCall != nil || r.WaitsFor != nil || r.MeetWait != nil || len(r.ParkedCalls) > 0
 }
 
 // withdrawQuestion clears what the run asks ([withoutQuestion]), marking its
@@ -317,6 +317,7 @@ func (r *PendingRun) askAgain() {
 		return
 	}
 	r.Question, r.QuestionContext, r.Decision, r.Audience, r.WaitsFor = "", "", nil, "", nil
+	r.MeetWait = nil
 	h.Open = h.Open && h.Why != WhyAnswered
 	h.PutAt, h.Put, h.Answered, h.AnswerSaid, h.AnswerTaken = coord.Stored[coord.InRuns]{}, false, false, 0, false
 	r.Hold = &h

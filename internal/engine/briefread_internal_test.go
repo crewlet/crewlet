@@ -78,7 +78,7 @@ func TestAResumeHandsTheRunnerTheCountItsReadSaw(t *testing.T) {
 // only the first late. The next relaunch, in the carried-on job's box, is told
 // the question once under the late calls' words and the approved call never
 // there: once where its harness was cut off, not at all where it ended its own
-// run (the copy holds the brief that told it; [collectedFarBelow]).
+// run (the copy holds the brief that told it; [collectedWhole]).
 //
 // Mutation: drop the read from the resume or the launch, mark the approved call
 // late, drop the late mark a resume hands the runner, read a late call as one a
@@ -95,14 +95,14 @@ func TestACallLandingWhileARelaunchIsReadiedIsToldToTheNextContinuation(t *testi
 			const turnID = "t-landed-while-readied"
 			read := newHeldTool("read_page")
 			close(read.release)
-			asked := newHeldTool("a2a_ask")
+			asked := newHeldTool("call_meet")
 			asking := bridgedRig(t, turnID, read, asked).launch(t, nil)
 			asking.call(t, "read_page")
 			// THE ASKING JOB'S QUESTION, still running as the answer is claimed.
 			landed := make(chan struct{})
 			go func() {
 				defer close(landed)
-				asking.call(t, "a2a_ask")
+				asking.call(t, "call_meet")
 			}()
 			<-asked.entered
 			launch := asking.row(t, turnID).LaunchID
@@ -140,7 +140,7 @@ func TestACallLandingWhileARelaunchIsReadiedIsToldToTheNextContinuation(t *testi
 			for _, call := range next.Calls {
 				listed[call.Name] = call
 			}
-			if len(next.Calls) != 3 || listed["read_page"].Late || !listed["a2a_ask"].Late ||
+			if len(next.Calls) != 3 || listed["read_page"].Late || !listed["call_meet"].Late ||
 				listed["vendor_post"].Late || !listed["vendor_post"].Approved {
 				t.Fatalf("the round's log lists %+v, want the call the read saw as it was, the colleague question "+
 					"late and the approved call not", next.Calls)
@@ -150,14 +150,14 @@ func TestACallLandingWhileARelaunchIsReadiedIsToldToTheNextContinuation(t *testi
 			// carried-on job's own box.
 			row := carried.row(t, turnID)
 			row.Launch.HarnessEnd = end
-			collectedFarBelow(&row.Launch)
+			collectedWhole(&row.Launch)
 			brief := relaunchedInPlace(t, carried, runnerResume(resumeInput{Run: row, Bridged: next,
 				BridgedRead: next.Read(), State: execstate.State{Version: execstate.Version, Round: 1},
 				Asked: &sandbox.AskedRun{Question: "which branch?", Answer: "use main", By: "founder",
 					SessionID: "sess-carried", BoxKept: true}}, nil, nil, nil))
 			const lateHeading = "## Calls the run that made them stopped waiting for, or whose outcome is unknown"
 			at := strings.Index(brief, lateHeading)
-			if at < 0 || !strings.Contains(brief[at:], "- a2a_ask(") || strings.Count(brief, "- a2a_ask(") != 1 {
+			if at < 0 || !strings.Contains(brief[at:], "- call_meet(") || strings.Count(brief, "- call_meet(") != 1 {
 				t.Errorf("the next continuation is not told the colleague question once, under the late calls' "+
 					"words:\n%s", brief)
 			}
@@ -204,10 +204,8 @@ func parkedOnAHeldCall(t *testing.T, store sandbox.PendingStore, turnID, launch 
 
 // relaunchedInPlace is the brief a relaunch built from resume hands the session
 // copy its job's box holds ([runner.Continuation.Brief]), through the runner b's
-// company builds and a launcher that launches nothing. Its probe answers with a
-// claude-sonnet-4-5 member's window, one this build knows (the rig's model is
-// not), so a copy recorded far below its threshold is judged by its harness's
-// end alone ([collectedFarBelow]).
+// company builds and a launcher that launches nothing: the held telling, which
+// that box is handed where its own point proves the session whole.
 func relaunchedInPlace(t *testing.T, b bridgedRun, resume *runner.Resume) string {
 	t.Helper()
 	return relaunchedContinuation(t, b, resume).Brief
@@ -217,8 +215,7 @@ func relaunchedInPlace(t *testing.T, b bridgedRun, resume *runner.Resume) string
 // case that launches it.
 func relaunchedContinuation(t *testing.T, b bridgedRun, resume *runner.Resume) *runner.Continuation {
 	t.Helper()
-	recorder := &probingRecorder{basis: runner.SessionBasis{
-		Window: claudeWindowOf("claude-sonnet-4-5")}}
+	recorder := &probingRecorder{}
 	r, err := b.launcher.company.RunnerFor(t.Context(), b.handle, tools.NewRegistry(), RunnerInput{Fleet: fleettime.New(nil, nil),
 		Task: "fix the failing test", Reply: turn.ToolReply(""), Launcher: recorder,
 		Sessions: testSessions(t), Resume: resume,
@@ -237,13 +234,12 @@ func relaunchedContinuation(t *testing.T, b bridgedRun, resume *runner.Resume) *
 	return handed.Continue
 }
 
-// collectedFarBelow records on l the count a collection writes of a Claude Code
-// copy far below its threshold under [relaunchedInPlace]'s window, its thread
-// restarting nowhere (sandbox.LaunchRecord.ResumedCount, BasisRestart). Without
-// a count a copy is told as a cut-off one whatever its harness's end
-// (internal/agent/runner's sessionHolds), so a case about an own run's copy
-// records it.
-func collectedFarBelow(l *sandbox.LaunchRecord) {
+// collectedWhole records on l the count a collection writes of a copy it counted
+// whole, its thread restarting nowhere (sandbox.LaunchRecord.ResumedCount,
+// BasisRestart). Without a count a copy is told as a cut-off one whatever its
+// harness's end (internal/agent/runner's sessionHolds), so a case about an own
+// run's copy records it.
+func collectedWhole(l *sandbox.LaunchRecord) {
 	l.BasisRestart = new("")
 	l.ResumedCount = &sandbox.ResumedCount{Tokens: 10_000, Restart: new("")}
 }

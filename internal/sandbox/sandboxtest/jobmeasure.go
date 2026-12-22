@@ -134,7 +134,7 @@ func testAJobsCountIsItsOwnReadsAndNeverCarried(t *testing.T, s sandbox.PendingS
 	const turn = "t-count-own"
 	launch := mustLaunched(t, s, run(turn))
 	claimed := mustClaim(t, s, turn)
-	bound := &sandbox.ResumedCount{Tokens: 42_000, Window: 200_000, Restart: new("u-1")}
+	bound := &sandbox.ResumedCount{Tokens: 42_000, Restart: new("u-1")}
 	long := strings.Repeat("u", sandbox.RestartIDMaxBytes+1)
 	mark := func(read *sandbox.ResumedCount) {
 		t.Helper()
@@ -218,7 +218,7 @@ func testTheNextRequestIsNeverCarried(t *testing.T, s sandbox.PendingStore) {
 	const turn = "t-next-own"
 	launch := mustLaunched(t, s, run(turn))
 	claimed := mustClaim(t, s, turn)
-	estimate := sandbox.NextRequest{Tokens: 42_000, OlderTokens: 31_500}
+	estimate := sandbox.NextRequest{Tokens: 42_000}
 	mark := func(read sandbox.NextRequest) {
 		t.Helper()
 		if _, err := s.MarkHarnessEnd(t.Context(), turn, launch, sandbox.EndRead{End: sandbox.HarnessEndOwnRun,
@@ -264,7 +264,7 @@ func testAHarnessEndWritesTheNextRequest(t *testing.T, s sandbox.PendingStore) {
 		!ok {
 		t.Fatalf("the first read's record = %v, %v", ok, err)
 	}
-	for _, estimate := range []sandbox.NextRequest{{Tokens: 42_000, OlderTokens: 31_500}, {Tokens: 43_000}} {
+	for _, estimate := range []sandbox.NextRequest{{Tokens: 42_000}, {Tokens: 43_000}} {
 		read := sandbox.EndRead{End: sandbox.HarnessEndCutOff, Next: estimate}
 		if ok, err := s.MarkHarnessEnd(t.Context(), turn, launch, read); err != nil || !ok {
 			t.Fatalf("a read bringing the estimate %+v beside the end recorded = %v, %v, want it written",
@@ -279,29 +279,29 @@ func testAHarnessEndWritesTheNextRequest(t *testing.T, s sandbox.PendingStore) {
 	}
 }
 
-// A HARNESS END WRITES THE COUNT'S PROVIDER AND WRITER: a read that brings an
-// OpenCode count whose figure is already on the job's record, anchored on
-// another provider's reply or read off a copy another release wrote, is a
-// change to record beside the end, since a figure is the report of the provider
-// and the release beside it; and the same read again writes nothing.
+// A HARNESS END WRITES THE COUNT'S ANCHOR AND WRITER: a read that brings a
+// count whose figure is already on the job's record, resting on another anchor
+// or read off a copy another release wrote, is a change to record beside the
+// end, since a figure holds only under the anchor and the release beside it;
+// and the same read again writes nothing.
 //
-// Mutation: leave the provider or the writer out of the write's test of a
+// Mutation: leave the anchor or the writer out of the write's test of a
 // change, and this goes red.
-func testAHarnessEndWritesTheCountsProvider(t *testing.T, s sandbox.PendingStore) {
-	const turn = "t-provider-after-end"
+func testAHarnessEndWritesTheCountsAnchor(t *testing.T, s sandbox.PendingStore) {
+	const turn = "t-anchor-after-end"
 	launch := mustLaunched(t, s, run(turn))
 	mustClaim(t, s, turn)
 	count := &sandbox.ResumedCount{Tokens: 42_000, Restart: new("msg_c")}
-	for _, said := range []struct{ provider, release string }{{"stub", "2.3.2"}, {"openrouter", "2.3.2"},
+	for _, said := range []struct{ anchor, release string }{{"stub", "2.3.2"}, {"openrouter", "2.3.2"},
 		{"openrouter", "2.4.0"}} {
-		read := sandbox.EndRead{End: sandbox.HarnessEndOwnRun, Count: count, CountProvider: said.provider,
+		read := sandbox.EndRead{End: sandbox.HarnessEndOwnRun, Count: count, CountAnchor: said.anchor,
 			CountRelease: said.release}
 		if ok, err := s.MarkHarnessEnd(t.Context(), turn, launch, read); err != nil || !ok {
 			t.Fatalf("a read bringing %+v beside the count recorded = %v, %v, want it written", said, ok, err)
 		}
-		if got := mustGet(t, s, turn).Launch; got.CountProvider != said.provider ||
+		if got := mustGet(t, s, turn).Launch; got.CountAnchor != said.anchor ||
 			got.CountRelease != said.release {
-			t.Errorf("the job's record names the provider %q written by %q, want %+v", got.CountProvider,
+			t.Errorf("the job's record names the anchor %q written by %q, want %+v", got.CountAnchor,
 				got.CountRelease, said)
 		}
 		if ok, err := s.MarkHarnessEnd(t.Context(), turn, launch, read); err != nil || ok {
@@ -324,7 +324,7 @@ func testTheCopysWriterIsHandedToTheRelaunchAndNeverCarried(t *testing.T, s sand
 	claimed := mustClaim(t, s, turn)
 	count := &sandbox.ResumedCount{Tokens: 42_000, Restart: new("msg_c")}
 	for _, read := range []sandbox.EndRead{
-		{End: sandbox.HarnessEndOwnRun, Count: count, CountProvider: "stub", CountRelease: "2.3.2"},
+		{End: sandbox.HarnessEndOwnRun, Count: count, CountAnchor: "stub", CountRelease: "2.3.2"},
 		{End: sandbox.HarnessEndOwnRun},
 	} {
 		if _, err := s.MarkHarnessEnd(t.Context(), turn, launch, read); err != nil {
@@ -359,7 +359,7 @@ func sameCount(a, b *sandbox.ResumedCount) bool {
 	case a.Restart != nil && *a.Restart != *b.Restart:
 		return false
 	}
-	return a.Tokens == b.Tokens && a.Mark == b.Mark && a.Window == b.Window
+	return a.Tokens == b.Tokens && a.Mark == b.Mark
 }
 
 // sameMeasure reports whether a and b say the same of a session's measure: its

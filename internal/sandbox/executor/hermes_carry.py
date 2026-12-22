@@ -1078,15 +1078,18 @@ def tree(db, title):
     return ids
 
 
-def requests(db_path, title, after, record):
-    """The model responses the store holds for the run's session tree ([tree]) past message id after: its
-    assistant rows but the notes Hermes writes as one (an interrupt's, a failed turn's), which carry a display_kind
-    or display_metadata no response carries (measured on 0.23.3: a capped run's summary row included). A request
-    an end cuts off before its answer leaves no row (measured). And the auxiliary calls the run's plugin recorded
-    (record's lines naming an aux_task: a compression's summary, a title), which leave no row either. `unread` and
-    why where either is there and cannot be read: a count without it would be short."""
+def requests(db_path, title, after):
+    """The run's agent steps: the model responses the store holds for the run's session tree ([tree]) past message
+    id after, its assistant rows but the notes Hermes writes as one (an interrupt's, a failed turn's), which carry a
+    display_kind or display_metadata no response carries (measured on 0.23.3: a capped run's summary row included),
+    each response once by its message_uid. An in-place compaction writes the messages it keeps again under new ids
+    with the same message_uid (measured: session-compacted.jsonl holds 12 such rows for its 9 responses, as many
+    as its session_model_usage calls), so a uid already held at or before after is an earlier launch's response
+    and counts not at all. A request an end cuts off before its answer leaves no row (measured). Never an auxiliary
+    call (a compression's summary, a title), which is spend. `unread` and why where the store is there and cannot
+    be read: a count without it would be short."""
     try:
-        return "ok %d" % (loop_requests(db_path, title, after) + aux_requests(record))
+        return "ok %d" % loop_requests(db_path, title, after)
     except (Unread, OSError, sqlite3.Error) as err:
         return "unread %s" % " ".join(str(err).split())
 
@@ -1102,28 +1105,12 @@ def loop_requests(db_path, title, after):
     ids = tree(db, title)
     if not ids:
         return 0
-    return db.execute("select count(*) from messages where session_id in (%s) and id > ? and role = "
-                      "'assistant' and display_kind is null and display_metadata is null"
-                      % ",".join("?" * len(ids)), ids + [int(after)]).fetchone()[0]
-
-
-def aux_requests(record):
-    """The plugin record's auxiliary calls, one a line naming an aux_task; a line torn mid-write is none yet."""
-    if not there(record):
-        return 0
-    # Judged again on what was opened, which waits for no writer: something else may stand there by now.
-    fd = os.open(record, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-    with open(fd, encoding="utf-8", errors="replace") as f:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise Unread("%s is not a regular file" % record)
-        lines = f.readlines()
-    n = 0
-    for line in lines:
-        try:
-            n += bool(json.loads(line).get("aux_task"))
-        except (ValueError, AttributeError):
-            pass
-    return n
+    tree_ids = ",".join("?" * len(ids))
+    return db.execute("select count(distinct coalesce(message_uid, 'row ' || id)) from messages where session_id "
+                      "in (%s) and id > ? and role = 'assistant' and display_kind is null and display_metadata is "
+                      "null and (message_uid is null or message_uid not in (select message_uid from messages where "
+                      "session_id in (%s) and id <= ? and message_uid is not null))" % (tree_ids, tree_ids),
+                      ids + [int(after)] + ids + [int(after)]).fetchone()[0]
 
 
 def configured_model(model):
@@ -1912,14 +1899,14 @@ def guard(plugin, servers, skills):
 
 COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "reseat": (reseat, 5),
             "search": (search, 5), "overlay": (overlay, 3),
-            "top": (top, 1), "requests": (requests, 4), "route": (route, 3), "live": (live, 3), "servers": (servers, 2),
+            "top": (top, 1), "requests": (requests, 3), "route": (route, 3), "live": (live, 3), "servers": (servers, 2),
             "guard": (guard, 3), "plugoff": (plugoff, 1), "gate": (gate, 4)}
 
 if __name__ == "__main__":
     command = COMMANDS.get(sys.argv[1] if len(sys.argv) > 1 else "")
     if command is None or len(sys.argv) != command[1] + 2:
         sys.stderr.write("usage: hermes_carry.py dump DB TITLE POLICY OUT | trim SRC DST | renew DB TITLE SYSTEM | "
-                         "restore MEMBER DB POLICY TITLE | reseat MEMBER DB POLICY TITLE HELD | search DB TITLE ARCHIVES HELD OUT | overlay STAGED MANAGED HOSTS | top DB | requests DB TITLE AFTER RECORD | "
+                         "restore MEMBER DB POLICY TITLE | reseat MEMBER DB POLICY TITLE HELD | search DB TITLE ARCHIVES HELD OUT | overlay STAGED MANAGED HOSTS | top DB | requests DB TITLE AFTER | "
                          "route DB TITLE MODEL | live DB TITLE LIMIT | "
                          "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugoff PLUGIN | "
                          "gate PEEK OUT MODEL BOUND\n")

@@ -271,6 +271,7 @@ func (s *sitePages) serve(w http.ResponseWriter, r *http.Request) {
 // world is a product on a company whose seat `growth-lead` is on at level with
 // two sites, a URL prefix and a domain.
 type world struct {
+	level   growth.Level
 	p       *searchconsole.Product
 	f       *fakeGoogle
 	tokens  *fakeTokens
@@ -327,15 +328,24 @@ roles:
 		&http.Client{Transport: httpxtest.Rewrite(t, pages)})
 	self := googleauth.AccountEmail(googleauth.GrowthAccountID("Acme", "growth-lead"), "acme-crewlet-id")
 	tokens.account = self
-	return &world{p: p, f: f, tokens: tokens, audit: audit, self: self, company: company, pages: site}
+	return &world{level: growth.Level(level), p: p, f: f, tokens: tokens, audit: audit, self: self,
+		company: company, pages: site}
 }
 
 // call makes tool's call as the framework does (internal/agent/builtin): a
 // read is run; any other call is prepared, its class held to its tool's and
-// its binding to a digest, and applied on that binding.
+// its binding to a digest, and applied on that binding. It carries the tools
+// the seat's level is offered, as a seat's surface hands its call.
 func (w *world) call(t *testing.T, tool string, args map[string]any) (any, error) {
 	t.Helper()
-	call := growth.Call{ID: "call-1", Handle: "growth-lead", Turn: "turn-1", Tool: tool, Args: args}
+	var offered []string
+	for _, def := range w.p.Catalog().Tools {
+		if w.level.Allows(def.Class) {
+			offered = append(offered, def.Name)
+		}
+	}
+	call := growth.Call{ID: "call-1", Handle: "growth-lead", Turn: "turn-1", Tool: tool, Args: args,
+		Offered: offered}
 	def, ok := w.p.Catalog().Tool(tool)
 	if !ok {
 		t.Fatalf("no tool %s", tool)
