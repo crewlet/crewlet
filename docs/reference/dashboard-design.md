@@ -5056,7 +5056,11 @@ asks for nobody. **Tested** is a time, "Not yet", or a warning with its reason u
 the row: "Failed", "No room", "Not run", or "Overdue" once the node calls its
 backups unproven, which is what the Advisor sends a person here for. One backup that
 failed says that another is taken and tested by itself; what keeps that from
-happening is said instead of it.
+happening is said instead of it. **Copied** is when the newest backup in the node's
+bucket was taken, "Copying now", "Not yet", "No bucket", or a warning with the
+bucket's own words under the row: "Failed", or "Overdue" once the node says one has
+waited more than a day. A **Bucket** column names the place, only where some node has
+one.
 
 **Backup policy** has **Backups that count**, the `backup_floor` policy in words
 ("Any node's verified copy" or "Copies an operator confirmed"), and **Backup

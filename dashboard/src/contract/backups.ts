@@ -1,10 +1,10 @@
 /**
  * `backups`: what this fleet has backed up — each node's newest point and the
  * operator's newest acknowledgement of each log, as the fleet's register holds
- * them and marked by the policy the trim takes; where each node's own schedule
- * and its test restores stand, from its status record; and every backup a schedule
- * or a person had a node take and every test restore of one, from the event log
- * each node keeps, failures included.
+ * them and marked by the policy the trim takes; where each node's own schedule,
+ * its test restores and its copies in a bucket stand, from its status record; and
+ * every backup a schedule or a person had a node take and every test restore of one,
+ * from the event log each node keeps, failures included.
  *
  * EXACTLY WHAT `internal/api/queries` SENDS — held there by
  * `TestTheBackupsScreenReadsWhatTheAnswerSends` in both directions, the unions
@@ -66,6 +66,8 @@ export interface BackupScheduleRow {
   needs: number;
   free: number;
   test: BackupTestRow;
+  /** Null on a node that copies its backups to no bucket. */
+  copies: BackupCopiesRow | null;
 }
 
 /** Where one node's test restores of its backups stand: the newest is read back
@@ -87,6 +89,26 @@ interface BackupTestRow {
    *  failed, or none has passed for a day since one was due. The Advisor's finding
    *  goes by it, and sends a person to this page. */
   unproven: boolean;
+}
+
+/** Where one node's copies of its backups in a bucket stand. */
+interface BackupCopiesRow {
+  /** The node's part of the bucket: `s3://<bucket>/<prefix>/<node id>/`. */
+  where: string;
+  /** How many finished ones are there. */
+  kept: number;
+  /** When the backup began that the last of them is of, null where there is none. */
+  newest: string | null;
+  /** When the backup on its way there began, null while none is. */
+  copying: string | null;
+  /** When the node first had a backup newer than any there, null where it has none. */
+  since: string | null;
+  /** Why the last try to copy it did not, the bucket's own answer in it, empty where
+   *  none has failed. */
+  failure: string;
+  /** The node's word that one has waited too long. The Advisor's finding goes by it,
+   *  and sends a person to this page. */
+  overdue: boolean;
 }
 
 /** One live node that holds the company's data. */
