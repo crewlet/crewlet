@@ -2442,8 +2442,9 @@ func boundTake(take sandbox.MemoryTake, given map[string]string) sandbox.MemoryT
 }
 
 // withinSet parts changes into those a set may hold, in their own order, and
-// the written files past it: the files their harness loads first, then those it
-// only keeps, each in path order, as the log's writer ranks them, up to
+// the written files past it: the stores first, which name what the other files
+// are of, then the files their harness loads, then those it only keeps, each in
+// path order, as the log's writer ranks them, up to
 // [executorkeep.HarnessSetMaxBytes] of text and [executorkeep.HarnessSetMaxFiles]
 // files. A removal frees room, so every one is kept and none counted; a store's
 // bytes are bounded as it is rebuilt ([storeTake.keep]).
@@ -2455,13 +2456,7 @@ func withinSet(changes []executorkeep.FileChange) (kept, over []executorkeep.Fil
 		}
 	}
 	slices.SortFunc(written, func(a, b executorkeep.FileChange) int {
-		switch {
-		case a.Unloaded == b.Unloaded:
-			return strings.Compare(a.Path, b.Path)
-		case b.Unloaded:
-			return -1
-		}
-		return 1
+		return cmp.Or(executorkeep.FileRank(a.Binary, a.Unloaded)-executorkeep.FileRank(b.Binary, b.Unloaded), strings.Compare(a.Path, b.Path))
 	})
 	past := map[string]bool{}
 	size, files := int64(0), 0

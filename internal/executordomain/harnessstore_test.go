@@ -386,3 +386,31 @@ func TestASetsStoresAreBoundedTogetherApartFromItsText(t *testing.T) {
 		t.Errorf("the set counts %d bytes of stores and %d of text", set.StoreBytes(), set.Bytes())
 	}
 }
+
+// A FULL SET KEEPS ITS STORE'S CHANGE BEFORE ANY OTHER FILE'S, since the store
+// names what those are of: a new note that sorts before it is the one left out.
+//
+// Mutation, red: fill the set in path order alone.
+func TestAFullSetKeepsItsStoresChangeFirst(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	const path = "memory/z.sqlite"
+	one, two := storeBytes(1<<10), storeBytes(2<<10)
+	full := []executorkeep.FileChange{storeChange(path, one, sealStore(t, objects, path, one))}
+	for i := range executorkeep.HarnessSetMaxFiles - 1 {
+		full = append(full, memory(fmt.Sprintf("memory/b%04d.md", i), nil, some("note")))
+	}
+	if res := applyTurn(t, w, turnOf(newTurnID(), full...)); !res.LeftOut.Empty() {
+		t.Fatalf("a set of the most files left out %+v", res.LeftOut)
+	}
+	changed := storeChange(path, two, sealStore(t, objects, path, two))
+	changed.Base = storeBase(one)
+	res := applyTurn(t, w, turnOf(newTurnID(), memory("memory/a.md", nil, some("new")), changed))
+	if f, _ := fileIn(harnessSet(t, n), path); f.Digest != executorkeep.FileDigest(string(two)) ||
+		!slices.Equal(res.LeftOut.Files, []executorkeep.LeftOut{{Path: "memory/a.md", Why: executorkeep.LeftOverSet}}) {
+		t.Errorf("the full set holds the store %s and left out %+v; want its change kept and the note named", f.Digest,
+			res.LeftOut.Files)
+	}
+}

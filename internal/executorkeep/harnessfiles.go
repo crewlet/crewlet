@@ -592,6 +592,19 @@ var leftOutHolds = map[LeftOutReason]bool{
 	LeftPlaceUntimed:      false,
 }
 
+// FileRank is a file's place among a set's as the set's bounds are filled: a
+// store first, since it names what other files are of, then what its harness
+// loads, then what it only keeps ([FileChange]'s Binary and Unloaded).
+func FileRank(store, unloaded bool) int {
+	switch {
+	case store:
+		return 0
+	case !unloaded:
+		return 1
+	}
+	return 2
+}
+
 // LeftFor is why c, not kept for why, is named: a state file for being one,
 // whatever for, since nothing the turn removed waits for it.
 func (c FileChange) LeftFor(why LeftOutReason) LeftOutReason {

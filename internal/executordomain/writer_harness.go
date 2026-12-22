@@ -1501,8 +1501,8 @@ func (p *harnessPlanner) removeEntry(path, key string) error {
 
 // bound leaves out each planned file the set's bounds have no room for once
 // every removal has freed its own ([executorkeep.LeftOverSet]), filling with
-// the change's files its harness loads first, then those it only keeps
-// ([executorkeep.FileChange]'s Unloaded), each in path order. A file the set
+// the change's stores first, then the files its harness loads, then those it
+// only keeps ([executorkeep.FileRank]), each in path order. A file the set
 // has no room for takes the room of the stored files its harness never loads,
 // oldest written first, each removed and named ([executorkeep.LeftEvicted]),
 // where that makes room: a set ages as the harness's own home does, its oldest
@@ -1541,13 +1541,7 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 	})
 	ranked := slices.Clone(p.puts)
 	slices.SortStableFunc(ranked, func(a, b plannedPut) int {
-		switch {
-		case a.unloaded == b.unloaded:
-			return 0
-		case b.unloaded:
-			return -1
-		}
-		return 1
+		return executorkeep.FileRank(a.store != nil, a.unloaded) - executorkeep.FileRank(b.store != nil, b.unloaded)
 	})
 	// over reports whether a file of cost and n keyed entries is past the
 	// set's bounds once the first evicted of evictable have gone: a store's
