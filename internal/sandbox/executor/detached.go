@@ -1453,25 +1453,6 @@ func harnessSwitches(out Output, pins []Pinned) (string, error) {
 	return b.String(), nil
 }
 
-// boxExports is the shell setting again, after the login shell's profile, what
-// env says of the box's own workspace and its Gitlet: the clone commands and
-// git's credential helper go by them, and a profile a run or a seat's file left
-// in the box would otherwise answer for the engine. One env lacks is unset, a
-// run with no Gitlet access having none to name. Quoted for the shell alone,
-// since a direct box's home may hold any character. A login shell the harness
-// starts itself reads the profile again.
-func boxExports(env map[string]string) string {
-	var b strings.Builder
-	for _, name := range []string{sandbox.WorkspaceVar, sandbox.GitURLVar, sandbox.GitAccessFileVar} {
-		if value, set := env[name]; set {
-			b.WriteString("export " + name + "=" + shellword.Quote(value) + "; ")
-		} else {
-			b.WriteString("unset " + name + "; ")
-		}
-	}
-	return b.String()
-}
-
 // releaseAsk is h's version command (version) run in a box as h's launch runs
 // h, under [unrequestedSwitches]: a read of the release precedes any run and
 // no pin a request moves picks the release (package doc, "A box's release is
