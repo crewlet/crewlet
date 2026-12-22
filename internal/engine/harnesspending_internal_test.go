@@ -165,6 +165,41 @@ func TestWhatNoNodeAppliedIsAppliedInOrderLater(t *testing.T) {
 	}
 }
 
+// WHAT ANOTHER NODE MAY STILL APPLY WAITS FOR IT: a capture of a format a newer
+// build knows, and one whose database this node's object store does not hold yet,
+// wait at the take and after every drain that meets the same refusal, and land
+// once a node can apply them. Mutations, each red: end the take at such a refusal;
+// drop the entry at one.
+func TestWhatAnotherNodeMayApplyWaitsForIt(t *testing.T) {
+	t.Parallel()
+	for name, refuse := range map[string]error{
+		"a format of a newer build":  fmt.Errorf("%w: file %q", executordomain.ErrUnknownFormat, "t1.md"),
+		"an object not in the store": fmt.Errorf("%w: object %s", executordomain.ErrObjectNotHeld, "k"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newPendingRig(t)
+			c := r.run("t1")
+			r.log.refuse = refuse
+			r.take(c)
+			if err := r.drains(); !errors.Is(err, refuse) {
+				t.Fatalf("the drain answered %v, want the refusal it met", err)
+			}
+			if said := r.says("t1"); said["t1.md"] != executorkeep.LeftPending || len(r.heads()) != 1 {
+				t.Fatalf("its run says %v with %d waiting, want it to wait and one", said, len(r.heads()))
+			}
+			r.log.refuse = nil
+			if err := r.drains(); err != nil {
+				t.Fatal(err)
+			}
+			if said := r.says("t1"); len(said) != 0 || len(r.heads()) != 0 {
+				t.Errorf("once a node applies it its run says %v with %d waiting, want nothing and none", said,
+					len(r.heads()))
+			}
+		})
+	}
+}
+
 // A TAKE APPLIES WHAT WAITS BEFORE ITS OWN CHANGES. Mutation: apply its own
 // first.
 func TestATakeAppliesWhatWaitsBeforeItsOwn(t *testing.T) {
