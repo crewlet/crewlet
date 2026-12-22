@@ -214,7 +214,10 @@ func (s *runSteers) wakeKeyUnknown(n sandbox.RunNote) bool {
 
 // fileWake seals w for job, the job turnID's run works as, and files it on the
 // run's record ([sandbox.PendingStore.FileWake]): what the engine's router
-// files a wake through. A refusal the store names ([sandbox.ErrWakeClosed],
+// files a wake through. A requester's, a lead's and a meet's may fill the room
+// kept from everybody else ([sandbox.WakeFiling.Kept]): a meet's message comes
+// here once its delivery is acknowledged, so no turn of its own follows a
+// refusal. A refusal the store names ([sandbox.ErrWakeClosed],
 // [sandbox.ErrWakesSpent], [sandbox.ErrWakeTooLarge]) leaves the wake to a
 // turn of its own.
 func (s *runSteers) fileWake(ctx context.Context, turnID, job string, w steer.Wake) error {
@@ -222,7 +225,8 @@ func (s *runSteers) fileWake(ctx context.Context, turnID, job string, w steer.Wa
 	if err != nil {
 		return err
 	}
-	_, err = s.store.FileWake(ctx, turnID, sandbox.WakeFiling{Launch: job, Wake: sealed})
+	_, err = s.store.FileWake(ctx, turnID, sandbox.WakeFiling{Launch: job, Wake: sealed,
+		Kept: w.InAMeet() || w.Relation == steer.RelationRequester || w.Relation == steer.RelationLead})
 	return err
 }
 

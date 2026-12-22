@@ -1198,7 +1198,8 @@ func TestAMessageGivenBackAgainTellsOfTheFirstRunAndTheLast(t *testing.T) {
 // chatletPost is a post of sender's that asks the seat.
 func chatletPost(sender, body string) *events.Event {
 	return events.New(types.ExternalNotification{NotificationSource: "chatlet", SourceEventType: "post",
-		Sender: sender, Body: body, Addressed: true}, events.TraceContext{})
+		Sender: sender, Body: body, Addressed: true,
+		Comment: &types.NotificationComment{}}, events.TraceContext{})
 }
 
 // WHAT A TURN IS TOLD OF AN EARLIER RUN REACHES IT: from the ledger to the

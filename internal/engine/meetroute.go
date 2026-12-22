@@ -499,7 +499,8 @@ func (e *Engine) fileMeetNote(ctx context.Context, msg *types.MeetMessage,
 		return err
 	}
 	_, err = e.runSteers.store.FileWake(ctx, v.run.TurnID, sandbox.WakeFiling{Launch: v.run.LaunchID,
-		Wake: sealed, Meet: sandbox.MeetMove{ID: msg.MeetID, Join: v.joins, Leave: msg.Closing}})
+		Wake: sealed, Kept: true,
+		Meet: sandbox.MeetMove{ID: msg.MeetID, Join: v.joins, Leave: msg.Closing}})
 	return err
 }
 

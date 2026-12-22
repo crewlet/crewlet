@@ -454,7 +454,7 @@ func TestAnIntakeIsToldWhoWroteTheWorkAndWhatIsLeftOfEachBudget(t *testing.T) {
 	}
 	from := func(who string) *events.Event {
 		return events.New(types.ExternalNotification{NotificationSource: "chatlet", SourceEventType: "post",
-			Sender: who, Body: "please look", Addressed: true,
+			Sender: who, Body: "please look", Addressed: true, Comment: &types.NotificationComment{},
 			Writer: &types.NotificationWriter{Kind: iam.ActorHuman, Seat: who}}, events.TraceContext{})
 	}
 	in := r.e.workIntake(ctx, company, "swe", []*events.Event{from("boss"), from("ceo"),

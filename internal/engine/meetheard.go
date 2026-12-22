@@ -50,12 +50,12 @@ func (e *Engine) hearInMeet(ctx context.Context, handle string, run sandbox.Pend
 
 // mailCarriesOn carries every run of listed parked in a meet, and not yet
 // carried on, on with the mail evs: each run whose conversation evs are of, or
-// which one of evs relates to ([Engine.relatedRun]). Other mail ends a wait in
+// which one of evs relates to ([Engine.relatedRuns], over work, what each of listed worked on). Other mail ends a wait in
 // a meet, held or parked; the mail itself waits aside for the job that carries
 // the run on, whose router files it as a note. It answers the parked run it
 // carried on that the mail waits behind, if there is one.
 func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sandbox.PendingRun,
-	conversation string, evs []*events.Event) (sandbox.PendingRun, bool) {
+	conversation string, evs []*events.Event, work map[string]runWork) (sandbox.PendingRun, bool) {
 
 	parked := slices.DeleteFunc(slices.Clone(listed), func(run sandbox.PendingRun) bool {
 		return run.MeetWait == nil || run.MeetWait.Over() || !run.WaitsOnRuns()
@@ -69,11 +69,15 @@ func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sand
 			carried = append(carried, run)
 		}
 	}
-	if wrote, ok := e.writtenOf(ctx, handle, parked); ok {
-		for _, ev := range evs {
-			if run, related := e.relatedRun(ctx, handle, parked, ev, wrote); related &&
-				!slices.ContainsFunc(carried, func(c sandbox.PendingRun) bool { return c.TurnID == run.TurnID }) {
-				carried = append(carried, run)
+	is := func(turn string) func(sandbox.PendingRun) bool {
+		return func(run sandbox.PendingRun) bool { return run.TurnID == turn }
+	}
+	for _, ev := range evs {
+		// OVER THE WHOLE LISTING, so mail about another run's work is not
+		// read as a lead's word to the one parked here.
+		for _, at := range e.relatedRuns(ctx, handle, listed, ev, work) {
+			if slices.ContainsFunc(parked, is(at.run.TurnID)) && !slices.ContainsFunc(carried, is(at.run.TurnID)) {
+				carried = append(carried, at.run)
 			}
 		}
 	}

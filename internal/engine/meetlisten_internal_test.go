@@ -193,7 +193,7 @@ func TestOtherMailCarriesOnARunParkedInAMeet(t *testing.T) {
 	other := w.launchOn(t, "run-o", "swe", "ana", "", "chatlet:c2")
 	w.parkInMeet(t, "run-o", other, meet)
 
-	behind, carried := w.e.mailCarriesOn(ctx, "swe", w.listed(t), "chatlet:c1", nil)
+	behind, carried := w.e.mailCarriesOn(ctx, "swe", w.listed(t), "chatlet:c1", nil, nil)
 	if !carried || behind.TurnID != "run-m" {
 		t.Fatalf("mail of run-m's conversation waits behind %q, %v; want run-m, carried on", behind.TurnID,
 			carried)

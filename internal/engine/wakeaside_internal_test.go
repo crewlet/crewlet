@@ -71,7 +71,8 @@ func newBesideDispatcher(conds inbox.Conditions,
 // personsMessage is a person's chat message to swe in conversation.
 func personsMessage(conversation string) *events.Event {
 	ev := events.New(types.ExternalNotification{NotificationSource: "chatlet", SourceEventType: "post",
-		Sender: "ana", Body: "can you look at this", Addressed: true}, events.TraceContext{})
+		Sender: "ana", Body: "can you look at this", Addressed: true,
+		Comment: &types.NotificationComment{}}, events.TraceContext{})
 	ev.Payload = map[string]any{notify.ConversationField: conversation, notify.PartitionField: conversation}
 	return ev
 }
@@ -288,22 +289,22 @@ func TestABusySeatsWakeIsRoutedSetAsideAndReadmittedAsTheRunLeaves(t *testing.T)
 
 // A WAKE ABOUT A RECORD A RUN WROTE WAITS ASIDE ON THAT RUN; THE SAME WAKE BEFORE
 // THE RUN WROTE IT STARTS BESIDE IT. The screen reads each run's written set as
-// the seat router does ([Engine.writtenOf]): the requester's review of a change
+// the seat router does ([Engine.workOf]): the requester's comment on a change
 // run-1 opened, in the change's conversation and about no item of the run's, is
 // filed for the run's job and set aside under its key until the run leaves, then
-// runs unread; the review before the run opened the change relates to none of
+// runs unread; the comment before the run opened the change relates to none of
 // its work and starts at once.
 //
-// Mutation: hand relatedRun no written set, and the second review starts beside.
+// Mutation: hand relatedRuns no written set, and the second comment starts beside.
 func TestAWakeAboutWhatARunWroteWaitsAsideOnIt(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r, coordinator := besideRig(t)
 	ran := subscribeBeside(t, r)
 
-	before := r.reviewOf(t, "lead", "c-1", "rename the flag before it merges", 7)
+	before := r.commentOn(t, "lead", "c-1", "rename the flag before it merges", 7)
 	if got := ran(); len(got) != 1 || !slices.Equal(got[0], []string{before.ID.String()}) {
-		t.Fatalf("turns ran on %v, want the review of a change the run never wrote, beside it", got)
+		t.Fatalf("turns ran on %v, want the comment on a change the run never wrote, beside it", got)
 	}
 
 	row := mustRow(t, r.store, "run-1")
@@ -316,17 +317,17 @@ func TestAWakeAboutWhatARunWroteWaitsAsideOnIt(t *testing.T) {
 		t.Fatalf("record the call that opened the change: %v", err)
 	}
 
-	after := r.reviewOf(t, "lead", "c-1", "and drop the old flag with it", 8)
+	after := r.commentOn(t, "lead", "c-1", "and drop the old flag with it", 8)
 	if got := ran(); len(got) != 1 {
-		t.Fatalf("turns ran on %v, want the review of the change the run opened waiting aside on it", got)
+		t.Fatalf("turns ran on %v, want the comment on the change the run opened waiting aside on it", got)
 	}
 	if got := r.filed(t); !slices.Contains(got, after.ID.String()) {
-		t.Fatalf("the run's record holds wakes %v, want the review of the change it opened", got)
+		t.Fatalf("the run's record holds wakes %v, want the comment on the change it opened", got)
 	}
 
 	runLeaves(t, r, coordinator)
 	if got := ran(); len(got) != 2 || !slices.Equal(got[1], []string{after.ID.String()}) {
-		t.Fatalf("after the run left, turns ran on %v, want the review it never read, readmitted", got)
+		t.Fatalf("after the run left, turns ran on %v, want the comment it never read, readmitted", got)
 	}
 }
 

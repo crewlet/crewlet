@@ -55,22 +55,22 @@ func TestAWakeIsAboutWhatARunWroteByExactIdentity(t *testing.T) {
 
 // A WAKE ABOUT A RECORD THE RUN WROTE REACHES THE RUNNING RUN INSTEAD OF
 // WAITING, WHOEVER WROTE IT. Before the run opens the change, the requester's
-// review of it waits as every wake about other work does; once the run's
+// comment on it waits as every wake about other work does; once the run's
 // bridged call that opened it is recorded (the ledger handing its log the
-// record), a fresh read files the review on the run's record for its job, and a
-// colleague's review of the change with it. A review of a change the run never
+// record), a fresh read files the comment on the run's record for its job, and a
+// colleague's comment on the change with it. A comment on a change the run never
 // wrote waits.
 //
 // Mutation: hand the store no Wrote from the ledger, read no written set in
-// routeSeat, or file the requester's review alone, and this goes red.
+// routeSeat, or file the requester's comment alone, and this goes red.
 func TestAWakeAboutARecordTheRunWroteReachesTheRunningRun(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r := newChartRig(t)
-	review := r.reviewOf(t, "lead", "c-1", "rename the flag before it merges", 7)
+	first := r.commentOn(t, "lead", "c-1", "rename the flag before it merges", 7)
 	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
 	if got := r.filed(t); len(got) != 0 {
-		t.Fatalf("before the run wrote the change, the record holds wakes %v, want the review waiting", got)
+		t.Fatalf("before the run wrote the change, the record holds wakes %v, want the comment waiting", got)
 	}
 
 	row := mustRow(t, r.store, "run-1")
@@ -83,23 +83,23 @@ func TestAWakeAboutARecordTheRunWroteReachesTheRunningRun(t *testing.T) {
 		t.Fatalf("record the call that opened the change: %v", err)
 	}
 
-	other := r.reviewOf(t, "ceo", "c-1", "the migration also needs a down step", 8)
-	unrelated := r.reviewOf(t, "ceo", "c-2", "looks good", 9)
+	other := r.commentOn(t, "ceo", "c-1", "the migration also needs a down step", 8)
+	unrelated := r.commentOn(t, "ceo", "c-2", "looks good", 9)
 	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
-	if got, want := r.filed(t), []string{review.ID.String(), other.ID.String()}; !slices.Equal(got, want) {
-		t.Fatalf("after the run opened the change, the record holds wakes %v, want the requester's review and "+
-			"the colleague's %v, and never the one of another change, %s", got, want, unrelated.ID)
+	if got, want := r.filed(t), []string{first.ID.String(), other.ID.String()}; !slices.Equal(got, want) {
+		t.Fatalf("after the run opened the change, the record holds wakes %v, want the requester's comment "+
+			"and the colleague's %v, and never the one of another change, %s", got, want, unrelated.ID)
 	}
 }
 
-// reviewOf publishes to swe's inbox seat's review of Gitlet change id as a
-// person, asking for changes, from the code log's record at seq, stamped with
-// the change's conversation as every code wake is.
-func (r *routerRig) reviewOf(t *testing.T, seat, change, words string, seq uint64) *events.Event {
+// commentOn publishes to swe's inbox seat's comment on Gitlet change id as a
+// person, from the code log's record at seq, stamped with the change's
+// conversation as every code wake is.
+func (r *routerRig) commentOn(t *testing.T, seat, change, words string, seq uint64) *events.Event {
 	t.Helper()
-	ev := events.New(types.ExternalNotification{NotificationSource: gitlet.Source, SourceEventType: "review",
-		Sender: seat, Body: words, Addressed: true,
-		Metadata: map[string]string{gitlet.MetaChangeID: change, gitlet.MetaVia: string(gitlet.ReasonChangesRequested)},
+	ev := events.New(types.ExternalNotification{NotificationSource: gitlet.Source, SourceEventType: "comment",
+		Sender: seat, Body: words, Addressed: true, Comment: &types.NotificationComment{},
+		Metadata: map[string]string{gitlet.MetaChangeID: change, gitlet.MetaVia: string(gitlet.ReasonThread)},
 		Writer:   &types.NotificationWriter{Kind: iam.ActorHuman, Seat: seat}}, events.TraceContext{})
 	conversation := gitlet.ChangeConversation(change)
 	ev.Payload = map[string]any{notify.ConversationField: conversation, notify.PartitionField: conversation,

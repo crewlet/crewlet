@@ -49,8 +49,9 @@ func TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt(t *testing.T) {
 	woken := sandbox.PendingRun{TurnID: "run-1", Requester: "lead", ConversationKey: "chat:C1", WorkItem: item}
 	unwoken := woken
 	unwoken.Requester = ""
-	written := map[string][]types.WrittenRecord{"run-1": {types.ConversationWritten(change)}}
-	wake := &events.Event{Type: types.ExternalNotification{}.EventType()}
+	worked := map[string]runWork{"run-1": {wrote: []types.WrittenRecord{types.ConversationWritten(change)},
+		served: []string{"chat:C7"}}}
+	wake := events.New(types.ExternalNotification{Comment: &types.NotificationComment{}}, events.TraceContext{})
 	for writer, o := range map[string]wakeOrigin{
 		"the requester":        {requester: "lead"},
 		"a colleague":          {requester: "ceo"},
@@ -67,6 +68,7 @@ func TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt(t *testing.T) {
 			rule         routeRule
 		}{
 			"its conversation":              {"chat:C1", nil, ruleConversation},
+			"one it read a message of":      {"chat:C7", nil, ruleConversation},
 			"its item":                      {"chat:C2", &types.WorkItem{Backend: item.Backend, ID: item.ID}, ruleWorkItem},
 			"a record it wrote":             {change, nil, ruleWrote},
 			"its conversation and its item": {"chat:C1", item, ruleConversation},
@@ -76,7 +78,7 @@ func TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt(t *testing.T) {
 			for _, run := range []sandbox.PendingRun{woken, unwoken} {
 				o := o
 				o.conversation, o.item = tc.conversation, tc.item
-				to, why := routeOf([]sandbox.PendingRun{run}, wake, o, false, written, noLead)
+				to, why := routeOf([]sandbox.PendingRun{run}, wake, o, false, worked, noLead)
 				switch {
 				case tc.rule == ruleNone && (len(to) != 0 || why != stayOtherWork):
 					t.Errorf("%s about %s is for %+v (%q), want none, %q", writer, about, to, why, stayOtherWork)
@@ -105,6 +107,10 @@ func TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt(t *testing.T) {
 			&events.Event{Type: types.TaskAssigned{}.EventType()}, wakeOrigin{conversation: "schedule/nightly"},
 			false, stayScheduled},
 		{"a wake the ledger worked", woken, wake, here, true, stayWorked},
+		{"an event that is no comment", woken, events.New(types.ExternalNotification{Body: "closed"},
+			events.TraceContext{}), here, false, stayNoComment},
+		{"an assignment", woken, events.New(types.TaskAssigned{TaskID: "t-1"}, events.TraceContext{}), here, false,
+			stayNoComment},
 		{"no item on either side", bare, wake, wakeOrigin{conversation: "chat:C2"}, false, stayOtherWork},
 		{"an empty item on either side", sandbox.PendingRun{TurnID: "run-1", WorkItem: &types.WorkItem{}}, wake,
 			wakeOrigin{conversation: "chat:C2", item: &types.WorkItem{}}, false, stayOtherWork},
@@ -139,7 +145,8 @@ func TestALeadsMessageJoinsTheRunItWasMeantForOrNone(t *testing.T) {
 	one, two, three := inRoom("run-1", "slack:C1:171"), inRoom("run-2", "slack:C2:172"), inRoom("run-3", "slack:C1:173")
 	said := func(addressed bool) *events.Event {
 		return events.New(types.ExternalNotification{NotificationSource: "slack", SourceEventType: "message",
-			Sender: "boss", Body: "stop, roll it back", Addressed: addressed}, events.TraceContext{})
+			Sender: "boss", Body: "stop, roll it back", Addressed: addressed,
+			Comment: &types.NotificationComment{}}, events.TraceContext{})
 	}
 	assigned := events.New(types.TaskAssigned{TaskID: "t-9", Description: "the next task"}, events.TraceContext{})
 	for _, tc := range []struct {
@@ -172,10 +179,14 @@ func TestALeadsMessageJoinsTheRunItWasMeantForOrNone(t *testing.T) {
 		{"a colleague's message from elsewhere", []sandbox.PendingRun{one}, said(true),
 			wakeOrigin{conversation: "slack:C9:1", room: "slack:C9"}, noLead, "", ruleNone},
 	} {
+		stays := stayOtherWork
+		if tc.ev == assigned {
+			stays = stayNoComment
+		}
 		to, why := routeOf(tc.runs, tc.ev, tc.o, false, nil, tc.lead)
 		switch {
-		case tc.want == "" && (len(to) != 0 || why != stayOtherWork):
-			t.Errorf("%s: for %+v (%q), want none", tc.name, to, why)
+		case tc.want == "" && (len(to) != 0 || why != stays):
+			t.Errorf("%s: for %+v (%q), want none, %q", tc.name, to, why, stays)
 		case tc.want != "" && (len(to) != 1 || to[0].run.TurnID != tc.want || to[0].rule != tc.rule):
 			t.Errorf("%s: for %+v (%q), want %s by %q", tc.name, to, why, tc.want, tc.rule)
 		}
@@ -381,7 +392,7 @@ func (r *routerRig) publish(t *testing.T, seat, conversation, words string, seq 
 	addressed bool) *events.Event {
 	t.Helper()
 	ev := events.New(types.ExternalNotification{NotificationSource: "chatlet", SourceEventType: "post",
-		Sender: seat, Body: words, Addressed: addressed,
+		Sender: seat, Body: words, Addressed: addressed, Comment: &types.NotificationComment{},
 		Writer: &types.NotificationWriter{Kind: iam.ActorHuman, Seat: seat}}, events.TraceContext{})
 	ev.Payload = map[string]any{notify.ConversationField: conversation, notify.PartitionField: conversation,
 		notify.TriggerField: statelog.Position{Stream: "chat", Generation: 1, Seq: seq}.String()}

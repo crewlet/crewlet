@@ -258,7 +258,7 @@ func TestEachWriterOfABurstIsStatedWithTheirOwnRelation(t *testing.T) {
 
 	merged := newRouterRig(t)
 	ev := events.New(types.ExternalNotification{NotificationSource: "chatlet", SourceEventType: "post",
-		Sender: "lead", Body: "and also this", Addressed: true,
+		Sender: "lead", Body: "and also this", Addressed: true, Comment: &types.NotificationComment{},
 		Writer: &types.NotificationWriter{Kind: iam.ActorHuman, Seat: "lead"},
 		Messages: []types.CoalescedMessage{
 			{Sender: "lead", Body: "please keep the EU region", SourceEventType: "post",

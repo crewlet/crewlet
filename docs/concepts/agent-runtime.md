@@ -271,7 +271,7 @@ A message somebody writes about a seat's running executor run, and that is hande
 
 - **Who wrote it.** A seat is named by its label on the chart, never by a name in the message, and a credential by its login. A writer outside the company is named by platform and account id. The display name they chose follows, as what the account shows. A name or account its writer may have chosen is always quoted, with any quote inside it escaped, any character with nothing to show (a format or private-use one) shown as `�`, and an account with nothing left to show named as unnamed. The seat's own record is named as this seat's, and one the engine wrote as the engine's.
 - **Their relation to the turn**, the first that holds:
-  - `self`: the seat's own action, or its outcome, such as a failed check of its own push;
+  - `self`: the seat's own action or its outcome;
   - `engine`: a record the engine wrote as no actor, never a person's or a colleague's;
   - `requester`: whom the turn works for, or a seat or credential writing for them under this run's permissions, which the header says wrote it for them, told apart from them by identity, never by the names shown;
   - `lead`: a seat the chart puts above this one, a person's or an agent's, never an administrator or a credential;
