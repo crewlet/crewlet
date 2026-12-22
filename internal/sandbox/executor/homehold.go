@@ -70,10 +70,9 @@ const (
 // ([heldReap]): it no longer keeps the person's own from going back, nor
 // another text from a skill's name ([heldLeaseReap]). A minute costs a box one
 // touch per held file; three ride out one missed touch plus the loop's own
-// drift (60 sleeps of a second and its work run past the minute). No clocks need
-// agree: now is the file system's own time too ([heldReapBy]). A run's life has
-// no bound to lease by instead: a turn has a wall-clock cap only where a
-// schedule's timeout_seconds sets one.
+// drift. No clocks need agree: now is the file system's own time too
+// ([heldReapBy]). A run's life has no bound to lease by instead: a turn has a
+// wall-clock cap only where a schedule's timeout_seconds sets one.
 const (
 	heldRefreshSeconds = 60
 	heldLapseSeconds   = 3 * heldRefreshSeconds
@@ -378,16 +377,21 @@ func (p Paths) HeldRefresh() string { return p.WorkDir() + "/held-refresh" }
 // script, and the next job's clear, which ends one whose script still answers
 // ([heldRefreshStop]), would pass it over. One that dies first ends the read.
 func heldRefresh(paths Paths) string {
+	// A MINUTE BY THE CLOCK, read each second, never sixty sleeps: those stand
+	// still with a machine that sleeps, whose lease is then renewed in its first
+	// second awake. A clock set back renews it too, and where none is read the
+	// sleeps are counted.
 	loop := fmt.Sprintf(`hm=$2 hx=$4 hs=$5 hw=$6; trap '[ "$(cat "$hm" 2> /dev/null)" != "$$ $hx" ] || rm -f "$hm"' EXIT; `+
 		`trap 'exit 0' HUP INT TERM; echo "$$" >&3; exec 3>&-; `+
-		`hrn=0; while kill -0 "$hs" 2> /dev/null; do if [ "$hrn" -le 0 ]; then hrn=%[1]d; for hrr in "$hw"/*%[2]s; do `+
+		`hrn=0 hrl=; while kill -0 "$hs" 2> /dev/null; do hrw=$(date +%%s) || hrw=; hra=$hrl; %[7]s; `+
+		`if [ "$hrn" -le 0 ] || [ "$hrg" -ge %[1]d ] || [ "$hrg" -lt 0 ]; then hrn=%[1]d hrl=$hrw; for hrr in "$hw"/*%[2]s; do `+
 		`hrc=${hrr%%%[2]s}; [ -f "$hrr" ] && [ ! -L "$hrr" ] && [ -f "$hrc%[3]s" ] && [ ! -L "$hrc%[3]s" ] || continue; `+
 		`hre=$(cat "$hrc%[3]s")%[4]s.d/$(cat "$hrr"); touch -c -- "$hre" 2> /dev/null; `+
 		`[ ! -e "$hre" ] && [ -f "$hrc%[6]s" ] && [ ! -L "$hrc%[6]s" ] || continue; `+
 		`{ IFS= read -r hrp; IFS= read -r hrq; } < "$hrc%[6]s" && "$hrp" -adapter copies-retake -config "$hrq" || :; done; `+
 		`for hrr in "$hw"/*%[5]s; do [ -f "$hrr" ] && [ ! -L "$hrr" ] || continue; touch -c -- "$(cat "$hrr")" 2> /dev/null; done; `+
 		`fi; hrn=$((hrn-1)); sleep 1 || exit 0; done`,
-		heldRefreshSeconds, heldToken, heldTarget, heldShared, stagingRecord, copyRetake)
+		heldRefreshSeconds, heldToken, heldTarget, heldShared, stagingRecord, copyRetake, heldAge)
 	q := shellword.Quote
 	m := q(paths.HeldRefresh())
 	return `hrx=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); if [ -n "$hrx" ]; then hrp=$({ sh -c ` + q(loop) +

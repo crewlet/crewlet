@@ -3,6 +3,7 @@ package executor
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -129,4 +130,74 @@ func TestNoBoxsClockTakesALiveRunsCopy(t *testing.T) {
 	if _, err := os.Stat(entry); err != nil || want == "" || readAt(copied) != want {
 		t.Errorf("the live run's entry is gone or its copy changed: %v, %q, want %q", err, readAt(copied), want)
 	}
+}
+
+// refresherUnder is one Copilot run holding a home file, its script's start with
+// its refresher run by the shell argv names, as a box's `sh`, and stands put
+// before the refresher's loop, and the entry it renews.
+func refresherUnder(t *testing.T, argv []string, stands string) (p Paths, entry, script string) {
+	t.Helper()
+	s := newSharedBoxes(t, 1, `{"theme":"dark"}`)
+	s.hold(0)
+	bin := t.TempDir()
+	if err := os.Symlink(argv[0], bin+"/sh"); err != nil {
+		t.Fatal(err)
+	}
+	const begins = `hrn=0 hrl=; `
+	script = heldRefresh(s.paths[0])
+	if strings.Count(script, begins) != 1 {
+		t.Fatal("the refresher's loop begins some other way, so the case stands nothing in for it")
+	}
+	return s.paths[0], s.entries()[0], "PATH=" + shellword.Quote(bin) + `:"$PATH"; ` +
+		strings.Replace(script, begins, begins+stands, 1)
+}
+
+// A RUN RENEWS ITS LEASE BY THE CLOCK, UNDER EVERY SHELL A BOX MAY RUN: once a
+// minute has passed on it, however few sleeps did, as where its machine slept, and
+// once it was set back. Where no minute has passed, or no clock is read, sixty
+// sleeps renew it.
+//
+// Mutations, each red: count the sleeps alone; go by the clock alone; pass over a
+// clock set back.
+func TestARunRenewsItsLeaseByTheClock(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		for name, tc := range map[string]struct {
+			first, then string // what `date` answers, "" for a failure: at first, and past the third sleep
+			renewed     string // the sleep that first finds the entry touched since
+		}{
+			"a minute on":             {"1800000000", "1800000060", "4"},
+			"an hour on":              {"1800000000", "1800003600", "4"},
+			"set back":                {"1800000000", "1799999990", "4"},
+			"a second under a minute": {"1800000000", "1800000059", "61"},
+			"read no more":            {"1800000000", "", "61"},
+			"never read":              {"", "", "61"},
+			"no number":               {"1800000000", "noon", "61"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				putAt(t, dir+"/first", tc.first)
+				putAt(t, dir+"/then", tc.then)
+				putAt(t, dir+"/old", "")
+				aged(t, dir+"/old", time.Hour)
+				// THE THIRD SLEEP IS THE LONG ONE: past it the entry was last touched
+				// years ago and the clock answers anew.
+				_, entry, script := refresherUnder(t, argv, `hst=0 hsn=first; `+
+					`date() { hsd=; read -r hsd < "DIR/$hsn"; [ -n "$hsd" ] && echo "$hsd"; }; `+
+					`sleep() { hst=$((hst+1)); if [ "$hst" = 3 ]; then touch -t 200001010000 "ENTRY"; hsn=then; `+
+					`elif [ "$hst" -gt 3 ] && [ "ENTRY" -nt "DIR/old" ]; then echo "$hst" > "DIR/next"; mv "DIR/next" "DIR/renewed"; `+
+					`kill "$$"; fi; }; `)
+				script = strings.NewReplacer("DIR", dir, "ENTRY", entry).Replace(script)
+				code, _, said := saidUnder(t, argv, "", script+`i=0; until [ -e `+shellword.Quote(dir+"/renewed")+
+					` ] || [ "$i" -ge 600 ]; do sleep 0.1; i=$((i+1)); done`)
+				if code != 0 || said != "" {
+					t.Fatalf("the script ended %d saying %q", code, said)
+				}
+				if got := strings.TrimSpace(readAt(dir + "/renewed")); got != tc.renewed {
+					t.Errorf("the lease was found renewed at sleep %q, want %s", got, tc.renewed)
+				}
+			})
+		}
+	})
 }
