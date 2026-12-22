@@ -32,13 +32,13 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// THE CALL, ON THE CALLER'S NODE (meetclaim.go for the holder's half). The
-// guards that need no holder come first, and refuse the call before anybody
-// is asked: the depth cap and the chart. The seats that decide what they take on
-// are then asked whether they stay out (meetintake.go), and after them each
-// holder once, at once, for the seats it holds. A needed seat declined, or
-// nobody able to join, gives every claim back and writes nothing; otherwise the
-// meet is written and each claimed seat started on its control topic.
+// THE CALL, ON THE CALLER'S NODE (meetclaim.go for the holder's half). What needs
+// no holder is answered first: the depth cap, the chart, and a run of the caller's
+// own seat. While the call can still start, the seats that decide what they take
+// on are asked whether they stay out (meetintake.go). Each holder is then asked
+// once, at once, for its seats. A needed seat declined, or nobody able to join,
+// gives every claim back and writes nothing; otherwise the meet is written and
+// each claimed seat started on its control topic.
 
 // meetInvite is one seat a call asks into the meet, or one run of the
 // caller's own seat (Run, its turn id), and whether the meet needs it: a
@@ -462,7 +462,9 @@ func (c standingCall) called(m *meet.Meet) meetCalled {
 // standingCall is the call in as it stands now, with nobody asked and stayOut the
 // seats that chose to stay out of it. It is refused where its run ended or is in
 // as many meets as it may be, and where it names a run it may not
-// ([errMeetRunRefused]).
+// ([errMeetRunRefused]). A seat nothing here answers is asked WHATEVER THE OTHERS'
+// ANSWERS SAY OF THE CALL: a caller told somebody it needs cannot join chooses its
+// next step by who else can.
 func (e *Engine) standingCall(ctx context.Context, in meetCalling,
 	stayOut map[string]meetSeatAnswer) (standingCall, error) {
 
@@ -483,26 +485,21 @@ func (e *Engine) standingCall(ctx context.Context, in meetCalling,
 	if err = e.meetRunAnswers(ctx, caller, invites, c.answers); err != nil {
 		return standingCall{}, err
 	}
-	if !c.proceeds() {
-		return c, nil
-	}
 	var rest []string
 	for _, inv := range invites {
 		if _, decided := c.answers[inv.key()]; !decided {
 			rest = append(rest, inv.Seat)
 		}
 	}
-	if asked := e.meetHolders(ctx, rest, c.answers); c.proceeds() {
-		c.asked = asked
-	}
+	c.asked = e.meetHolders(ctx, rest, c.answers)
 	return c, nil
 }
 
 // claimedCall is the call in with every seat and run it asks answered, each seat
-// that is to start a turn claimed for meet id, and the node of each claim. The
-// seats that decide what they take on are asked first (meetintake.go), and the
-// call then READ AGAIN, up to [meetDecideBudget] later: its run may have ended,
-// and a seat moved to another node.
+// that is to start a turn claimed for meet id, and the node of each claim. While
+// the call can go on, the seats that decide what they take on are asked first
+// (meetintake.go), and it is then READ AGAIN, up to [meetDecideBudget] later: its
+// run may have ended, and a seat moved to another node.
 func (e *Engine) claimedCall(ctx context.Context, id uuid.UUID, in meetCalling) (standingCall,
 	map[string]string, error) {
 
@@ -510,7 +507,7 @@ func (e *Engine) claimedCall(ctx context.Context, id uuid.UUID, in meetCalling) 
 	if err != nil {
 		return standingCall{}, nil, err
 	}
-	if deciding := e.decidingSeats(c.asked); len(deciding) > 0 {
+	if deciding := e.decidingSeats(c.asked); len(deciding) > 0 && c.proceeds() {
 		// The holders are told the title as the record will hold it, redacted;
 		// [meet.Open] redacts the caller's own words again as it writes them.
 		stayOut, _ := e.askMeetHolders(ctx, c.caller, meetClaimAsk{Meet: id, CallerTurn: c.caller.TurnID,

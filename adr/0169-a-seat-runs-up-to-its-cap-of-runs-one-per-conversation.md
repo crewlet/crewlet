@@ -41,6 +41,7 @@
   - `internal/engine.TestACallWhoseRunEndedWhileASeatDecidedStartsNothing`
   - `internal/engine.TestAStartOfASeatHeldSinceItsCallRunsNoTurn`
   - `internal/engine.TestASeatThatSaidItJoinsIsNotAskedAgain`
+  - `internal/engine.TestACallThatCannotStartStillAnswersForEverySeat`
 - **Cost-when-tried:** before this record a seat whose executor run held it took no other work for the run's hours, an unrelated person's ask included, and the rule lived in several places (node admission, the coordinator's hold, the owed resume's wait), each assuming one; nothing let an operator give a seat room for two.
 - **Tag-status:** unreleased
 
@@ -102,7 +103,7 @@ A meet's call is answered at once for each seat it calls, and starts nothing whe
 
 **A call is not kept.** Work a seat puts off is weighed again later; a call is answered while its caller waits, and what the caller still needs then reaches the seat in writing, as new work. A call kept for later would be the waiting meet the claim exists to avoid.
 
-**Every seat that decides is asked before any seat's slot is claimed, for thirty seconds.** A claim keeps a slot and a conversation from other work, and one taken first, or beside the question, would do so through a model's answer, for a call that may not go on. So the caller asks those seats first, all at once, since its run sits through the wait, and one that has not decided in time joins, as `fixed` does. Then it reads its call again, its own run included, and claims as if nobody had been asked, in the same few seconds and for the same life.
+**Every seat that decides is asked before any seat's slot is claimed, for thirty seconds.** A claim keeps a slot and a conversation from other work, and one taken first, or beside the question, would do so through a model's answer, for a call that may not go on. So the caller asks those seats first, all at once, since its run sits through the wait, and one that has not decided in time joins, as `fixed` does. Then it reads its call again, its own run included, and claims as if nobody had been asked, in the same few seconds and for the same life. A call that already cannot start, since a seat it needs may not be called or is held by no node, is put to nobody to decide: the rest are asked for their room alone, which is what the caller goes by next.
 
 **A seat that says it joins is answered as it stands at the claim.** A pause or a hold on the company that came while any seat decided keeps it out, and a run of it that took up the caller's work meanwhile joins in place of a second one. A pause or a hold that comes after the claim, before the start's turn runs, keeps the turn from running, and the seat leaves the meet for it.
 

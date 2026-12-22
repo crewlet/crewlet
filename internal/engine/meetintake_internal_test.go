@@ -374,6 +374,54 @@ func TestACalledSeatIsAnsweredAsItStandsOnceItDecided(t *testing.T) {
 	}
 }
 
+// A CALL THAT CANNOT START STILL ANSWERS FOR EVERY SEAT: told that one it needs
+// cannot join, the caller goes by who else can, so the rest are asked too, and
+// what they claimed is given back. A seat that decides is asked for its room
+// alone once the call cannot start: a decision would be spent on nothing.
+//
+// Mutation: ask nobody once the call cannot start, and the rest are answered by no
+// name; or put such a call to the seats that decide.
+func TestACallThatCannotStartStillAnswersForEverySeat(t *testing.T) {
+	t.Parallel()
+	for what, tc := range map[string]struct {
+		needed meetInvite
+		why    meet.Reason
+		other  string
+		asked  int
+	}{
+		"a seat that stays out":          {meetInvite{Seat: "swe"}, meet.ReasonFinishingWork, "qa", 1},
+		"a seat the caller may not call": {meetInvite{Seat: "nobody"}, meet.ReasonNotReachable, "swe", 0},
+		"a run that takes no message":    {meetInvite{Seat: "lead", Run: "lead-2"}, meet.ReasonBusyOnWork, "swe", 0},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			model := &llmtest.Script{Runs: []llmtest.Run{intakeRun(intakeFinishFirst)}}
+			r := newDecidingMeetRig(t, model)
+			r.works(t, "swe", "t1", "boss")
+			if _, err := r.rt.pending.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "lead-2",
+				AgentHandle: "lead", Role: "Lead", Harness: "reads-no-notes", ConversationKey: "chatlet:c2",
+				CreatedAt: time.Now().UTC()}, sandbox.Fence{}); err != nil {
+				t.Fatalf("BeginLaunch lead-2: %v", err)
+			}
+			tc.needed.Needed = true
+			got := r.call(t, tc.needed, meetInvite{Seat: tc.other}, meetInvite{Seat: "dev"})
+			if got.Meet != nil || len(got.Seats) != 3 || got.Seats[0] != declined(tc.needed.key(), tc.why) {
+				t.Fatalf("the call opened %v, its seats answering %+v, want no meet and %s declined %s", got.Meet,
+					got.Seats, tc.needed.key(), tc.why)
+			}
+			for i, seat := range []string{tc.other, "dev"} {
+				if said := got.Seats[i+1]; said.Seat != seat || said.State != meet.StateCalled || r.reserved(seat) != 0 {
+					t.Errorf("%s answered %+v holding %d slots, want room for a run and none held", seat, said,
+						r.reserved(seat))
+				}
+			}
+			if asked := len(intakesAsked(model)); asked != tc.asked {
+				t.Errorf("the seats were asked for %d decisions, want %d", asked, tc.asked)
+			}
+		})
+	}
+}
+
 // together answers nobody until want calls wait at once, or a call's context
 // ends.
 type together struct {
