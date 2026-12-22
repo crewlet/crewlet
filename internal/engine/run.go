@@ -1105,8 +1105,10 @@ type Engine struct {
 	turns int
 	// cores is GOMAXPROCS, which follows the container's CPU limit, read once
 	// at boot: what bounds the sets of stage buffers and the restores its
-	// memory lines may keep ([Engine.budgetNode]), so a later change of the
-	// runtime's leaves them where the budget counted them.
+	// memory lines may keep, and where store.max_open_conns is unset the
+	// connections they count its page cache shared by ([Engine.budgetNode]). So a
+	// later change of the runtime's leaves all three where the budget counted
+	// them, as it leaves the connections the store opened at boot.
 	cores int
 	// stageSets are the sets its live readings redact through, made once
 	// with its memory lines and as many as they count

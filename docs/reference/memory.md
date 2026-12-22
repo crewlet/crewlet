@@ -17,8 +17,8 @@ share are the engine's heap, and the rest is held outside it.
 The lines are kept in an order. First the floors: every line at the least the
 node runs with. Then, on a Gitlet node, its git lanes. Then what is left goes to
 more readings, sets of stage buffers and restores, one of each in turn, and what
-those leave to the boxes or to Gitlet's background work. So a node's lanes are
-the same whatever it keeps past its floors.
+those leave to the boxes or to Gitlet: its serving share, then its background
+work. So a node's lanes are the same whatever it keeps past its floors.
 [The boxes' line](../guides/deployment.md#the-boxes-line) and
 [Gitlet's memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node) say why each
 is there and what gives way for it.
@@ -26,7 +26,7 @@ is there and what gives way for it.
 ## How to read the tables
 
 The figures are this version's own, computed by the functions a node sizes itself
-with. The other pages name a line and link here rather than repeat its figure.
+with.
 
 A shape in a table is an example, not a list of what is supported: find the
 nearest one below yours. A node logs its own division as it boots:

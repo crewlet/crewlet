@@ -376,8 +376,8 @@ const MaintenanceMemoryPerCore int64 = 256 << 20
 // WHAT gitproc.CoreMemory LEAVES, 896 MiB, after the transfer lane's default
 // share and MaintenanceMemoryPerCore: a node with CoreMemory a core gives
 // maintenance exactly MaintenanceMemoryPerCore, a larger one everything past
-// this (docs/concepts/gitlet.md works the sizes through, held by
-// TestTheConceptPageSizesAGitletNodeByTheCachesOwnFigures), and one short of
+// this (docs/reference/memory.md works the sizes through, held by
+// TestTheReferenceDividesAGitletNodesMemoryAsItsPoolAndCacheDo), and one short of
 // memory keeps it only for the cores its memory backs. Derived, not measured:
 // nothing that shares it is held to a figure of its own.
 const ServingMemoryPerCore = gitproc.CoreMemory - gitproc.TransfersPerProcess*gitproc.TransferMemory -

@@ -2224,10 +2224,11 @@ it, and refuses one set by hand that it no longer holds. A node whose memory
 cannot be read refuses to serve git rather than guess it.
 
 [Memory lines](../reference/memory.md#every-line) works this through at the
-default lanes for nodes of ordinary sizes, with and without seats beside Gitlet
-and on each object store: every line, the transfers and the most
+default lanes for nodes of ordinary sizes, with and without seats beside Gitlet:
+on the `nats` object store every line, the transfers and the most
 `gitlet.max_transfers`, the background budget, and the largest repository it
-maintains, writes a bitmap of and indexes without one. The `s3` store's buffers are larger than those of `nats`, and a node
+maintains, writes a bitmap of and indexes without one; on `s3` the transfers and
+their most. The `s3` store's buffers are larger than those of `nats`, and a node
 running seats on it seals and restores boxes too, so the same node may run a
 transfer fewer there. A node running seats keeps its pools and its stores'
 rebuilds ahead of Gitlet, and at least one transfer, so a small one is refused at

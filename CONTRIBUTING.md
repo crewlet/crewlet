@@ -2073,8 +2073,8 @@ go, a marker
 (`<!-- crewlet reference metrics -->`) with a sentence saying where to read them.
 The docs site's build replaces that paragraph with what `crewlet reference
 metrics` prints for the version, so a new metric or alarm, or a memory figure that
-moves, touches only Go. Prose names a memory line by its term in `memory.md` and
-never states its figure. Link the page or a heading it commits:
+moves, touches only Go. New prose names a memory line by its term in `memory.md`
+and links it rather than stating its figure. Link the page or a heading it commits:
 `internal/docsgate` refuses a
 link into the generated part.
 
