@@ -265,6 +265,8 @@ func writeFailed(w http.ResponseWriter, r *http.Request, key, verb string, err e
 		failClient(httpjson.CodeCapabilityUnknown)
 	case errors.Is(err, artifactupload.ErrContractUnknown):
 		failClient(httpjson.CodeContractUnknown)
+	case errors.Is(err, artifactupload.ErrRuntimeMissing):
+		fail(http.StatusConflict, httpjson.CodeArtifactRuntimeMissing)
 	case errors.Is(err, artifactupload.ErrUploadNotFound):
 		fail(http.StatusNotFound, httpjson.CodeUploadNotFound)
 	case errors.Is(err, artifactupload.ErrUploadExpired):

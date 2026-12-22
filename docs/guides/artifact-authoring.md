@@ -143,6 +143,14 @@ pin. Never include the runtime yourself; the engine serves it from
 `/_crewlet/runtime/<contract>/` on the artifact's origin and it installs
 `window.crewlet`. See the [runtime reference](../reference/artifact-runtime.md).
 
+Every page and design runs on it, whatever it declares, so an engine that
+doesn't hold the contract refuses to publish one, or to restore a version pinned
+to it, storing nothing, and refuses to open one already published until it does.
+The refusal says whether the engine was
+[built without the runtime](../getting-started/installation.md) or is older than
+the page. Docs, decks, sheets and dashboards need no runtime and are published
+and opened all the same.
+
 **The kit.** The artifact kit is the company's design system for pages:
 `kit.css` (tokens and a bare base that follow the reader's theme),
 `content.css` (the design system's look for the plain HTML a page writes

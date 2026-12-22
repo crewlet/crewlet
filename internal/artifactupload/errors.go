@@ -68,9 +68,16 @@ var (
 	// (422 `capability_unknown`).
 	ErrCapabilityUnknown = errors.New("artifactupload: the capability is not one this build serves")
 
-	// ErrContractUnknown reports a runtime contract this build does not
-	// serve (422 `contract_unknown`).
+	// ErrContractUnknown reports a publish naming a runtime contract this
+	// build does not serve (422 `contract_unknown`): another request lands.
 	ErrContractUnknown = errors.New("artifactupload: the runtime contract is not one this build serves")
+
+	// ErrRuntimeMissing reports a page whose runtime this engine's binary
+	// does not hold, whatever the publish named: an engine built without its
+	// runtime, or a node older than the artifact's contract (409
+	// `artifact_runtime_missing`). No other request lands until an operator
+	// acts.
+	ErrRuntimeMissing = errors.New("artifactupload: the page can't be published here")
 
 	// ErrCredential reports a credential shape in what an agent publishes
 	// (422 `credential_refused`): never silently redacted, which would
