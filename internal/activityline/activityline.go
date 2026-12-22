@@ -84,16 +84,28 @@ type Line struct {
 	Took Took
 }
 
+// Redacted is a call's subject, or why it failed, with no secret left in it and
+// trimmed. A TYPE, so every text is redacted ONCE and WHOLE before any part of
+// it is cut or digested, and all its parts say the same: a token cut first
+// survives as a fragment no rule recognises.
+type Redacted string
+
+// Redact is s as [Redacted] holds it.
+func Redact(s string) Redacted { return Redacted(strings.TrimSpace(redact.Secrets(s))) }
+
+// First is the text's first line within limit bytes, markers included: "…"
+// where the line is cut, a count of the lines after it.
+func (r Redacted) First(limit int) string { return cut(string(r), limit) }
+
 // Call is a call's lines: its header and, where the preview does not hold the
-// subject whole, the subject a line at a time within [InputLimit]. REDACTED
-// ONCE, before either is cut, so the preview and the input say the same.
-func Call(seq int, tool, subject string) []string {
-	subject = strings.TrimSpace(redact.Secrets(subject))
+// subject whole, the subject a line at a time within [InputLimit].
+func Call(seq int, tool string, given Redacted) []string {
+	subject := string(given)
 	head := tag(TagCall, seq, Took{}) + " " + tool
 	if subject == "" {
 		return []string{head}
 	}
-	preview := cut(subject, DetailLimit)
+	preview := given.First(DetailLimit)
 	lines := []string{head + ": " + preview}
 	if !strings.Contains(subject, "\n") && preview == subject {
 		return lines
@@ -118,11 +130,11 @@ func Call(seq int, tool, subject string) []string {
 func OK(seq int, took Took) string { return tag(TagOK, seq, took) }
 
 // Failed is a call's result line for a call that failed, with the first line
-// of why, redacted and bounded as a preview is.
-func Failed(seq int, why string, took Took) string {
+// of why, bounded as a preview is.
+func Failed(seq int, why Redacted, took Took) string {
 	line := tag(TagFailed, seq, took)
-	if why = Preview(why, DetailLimit); why != "" {
-		line += " " + why
+	if first := why.First(DetailLimit); first != "" {
+		line += " " + first
 	}
 	return line
 }
@@ -130,10 +142,9 @@ func Failed(seq int, why string, took Took) string {
 // Words is a line of tag t and text: a steer, an error or a note.
 func Words(t Tag, text string) string { return "[" + string(t) + "] " + text }
 
-// Preview is s's first line, REDACTED WHOLE BEFORE IT IS CUT (a token cut first
-// survives as a fragment no rule recognises), within limit bytes, markers
-// included: "…" where the line is cut, a count of the lines after it.
-func Preview(s string, limit int) string { return cut(strings.TrimSpace(redact.Secrets(s)), limit) }
+// Preview is the first line of s, redacted, within limit bytes
+// ([Redacted.First]).
+func Preview(s string, limit int) string { return Redact(s).First(limit) }
 
 func cut(s string, limit int) string {
 	line, rest, more := strings.Cut(s, "\n")

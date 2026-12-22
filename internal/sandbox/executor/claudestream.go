@@ -550,10 +550,7 @@ func (d *claudeEvents) Line(line []byte) {
 			case "tool_use":
 				d.seq++
 				d.unsaid = d.unsaid || slices.Contains(claudeAskingTools, block.Name)
-				for _, l := range activityline.Call(d.seq, firstNonBlank(block.Name, "tool"),
-					claudeToolSubject(block)) {
-					d.transcript.add(l)
-				}
+				d.transcript.call(d.seq, firstNonBlank(block.Name, "tool"), claudeToolSubject(block))
 				if block.ID != "" {
 					d.calls.put(block.ID, claudeCall{seq: d.seq, at: claudeStamp(ev.Timestamp),
 						command: claudeShellCommand(block), stops: claudeStops(block)})
@@ -575,9 +572,9 @@ func (d *claudeEvents) Line(line []byte) {
 			call, _ := d.calls.take(block.ToolUseID)
 			took := call.took(claudeStamp(ev.Timestamp))
 			if block.IsError {
-				d.transcript.add(activityline.Failed(call.seq, claudeResultText(block.Content), took))
+				d.transcript.failed(call.seq, claudeResultText(block.Content), took)
 			} else {
-				d.transcript.add(activityline.OK(call.seq, took))
+				d.transcript.ok(call.seq, took)
 			}
 			return nil
 		})
@@ -793,7 +790,7 @@ func (d *claudeEvents) task(ev claudeEventWire) {
 
 func (d *claudeEvents) Result() sandbox.Result {
 	var r sandbox.Result
-	r.Transcript, r.TranscriptElidedLines, r.TranscriptElidedBytes = d.transcript.result()
+	d.transcript.hand(&r)
 	return r
 }
 

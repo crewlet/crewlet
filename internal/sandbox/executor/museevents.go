@@ -509,9 +509,7 @@ func (d *museEvents) started(task, tool string) {
 	if d.tasks.len() < maxPendingCalls {
 		d.tasks.put(task, museCall{seq: d.seq, tool: tool})
 	}
-	for _, l := range activityline.Call(d.seq, tool, "") {
-		d.transcript.add(l)
-	}
+	d.transcript.call(d.seq, tool, "")
 }
 
 // result adds a call's end: `tool.result`'s outcome, its text the reason of
@@ -523,10 +521,10 @@ func (d *museEvents) result(p musePayload) {
 		call = museCall{seq: d.seq, tool: firstNonBlank(p.Facts.ToolName, "tool")}
 	}
 	if p.Facts.Outcome == "" || p.Facts.Outcome == "success" {
-		d.transcript.add(activityline.OK(call.seq, activityline.Took{}))
+		d.transcript.ok(call.seq, activityline.Took{})
 		return
 	}
-	d.transcript.add(activityline.Failed(call.seq, firstNonBlank(p.Text, p.Facts.Outcome), activityline.Took{}))
+	d.transcript.failed(call.seq, firstNonBlank(p.Text, p.Facts.Outcome), activityline.Took{})
 }
 
 // spend adds u to the run's spend.
@@ -691,7 +689,7 @@ func (d *museEvents) Result() sandbox.Result {
 	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.requests,
 		SubagentGap: d.subagentGap()}
 	res = d.shells.on(res)
-	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	d.transcript.hand(&res)
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
 	}

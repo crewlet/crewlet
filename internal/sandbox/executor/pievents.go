@@ -390,9 +390,7 @@ func (d *piEvents) started(ev piLine) {
 	if d.calls.len() < maxPendingCalls {
 		d.calls.put(ev.ToolCallID, d.seq)
 	}
-	for _, l := range activityline.Call(d.seq, firstNonBlank(ev.ToolName, "tool"), piSubject(ev.Args)) {
-		d.transcript.add(l)
-	}
+	d.transcript.call(d.seq, firstNonBlank(ev.ToolName, "tool"), piSubject(ev.Args))
 }
 
 // completed adds a call's end.
@@ -403,15 +401,14 @@ func (d *piEvents) completed(ev piLine) {
 		seq = d.seq
 	}
 	if !ev.IsError {
-		d.transcript.add(activityline.OK(seq, activityline.Took{}))
+		d.transcript.ok(seq, activityline.Took{})
 		return
 	}
 	var result struct {
 		Content json.RawMessage `json:"content"`
 	}
 	_ = json.Unmarshal(ev.Result, &result)
-	d.transcript.add(activityline.Failed(seq, firstNonBlank(firstLine(piText(result.Content), transcriptDetailLimit),
-		"failed"), activityline.Took{}))
+	d.transcript.failed(seq, firstNonBlank(piText(result.Content), "failed"), activityline.Took{})
 }
 
 // piSubject is a call's input as a transcript names it: the field that says
@@ -542,7 +539,7 @@ func (d *piEvents) Result() sandbox.Result {
 	}
 	text := strings.TrimSpace(d.answer)
 	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.requests}
-	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	d.transcript.hand(&res)
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
 	}

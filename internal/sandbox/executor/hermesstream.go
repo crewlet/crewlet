@@ -180,9 +180,7 @@ func (d *hermesEvents) Line(line []byte) {
 		d.sayWords()
 		d.seq++
 		d.calls.put(ev.CallID, d.seq)
-		for _, l := range activityline.Call(d.seq, ev.Name, compactInput(ev.Input)) {
-			d.transcript.add(l)
-		}
+		d.transcript.call(d.seq, ev.Name, compactInput(ev.Input))
 	case "tool_result":
 		if d.subagentAtWork(ev.CallID) {
 			interrupted, limited := hermesEnded(ev.Output)
@@ -193,15 +191,13 @@ func (d *hermesEvents) Line(line []byte) {
 		if !known {
 			d.seq++
 			seq = d.seq
-			for _, l := range activityline.Call(seq, ev.Name, "") {
-				d.transcript.add(l)
-			}
+			d.transcript.call(seq, ev.Name, "")
 		}
 		if ev.IsError {
-			d.transcript.add(activityline.Failed(seq, firstNonBlank(ev.Output, "failed"), activityline.Took{}))
+			d.transcript.failed(seq, firstNonBlank(ev.Output, "failed"), activityline.Took{})
 			return
 		}
-		d.transcript.add(activityline.OK(seq, activityline.Took{}))
+		d.transcript.ok(seq, activityline.Took{})
 	case "result":
 		if strings.TrimSpace(ev.Text) != "" {
 			d.mainAnswered()
@@ -364,7 +360,7 @@ func (d *hermesEvents) Result() sandbox.Result {
 	}
 	res.Success = d.done && d.exitCode == 0 && d.failure == "" && d.answer != "" && !d.roundCapped()
 	res.ResumeRefused = !res.Success && d.record.requests == 0 && d.failure == hermesDisconnected
-	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	d.transcript.hand(&res)
 	if !res.Success {
 		switch {
 		case d.roundCapped():

@@ -2191,9 +2191,7 @@ func (d *openCodeEvents) Line(line []byte) {
 			d.subagentStarted(id)
 		}
 		d.seq++
-		for _, l := range toolLines(d.seq, ev) {
-			d.transcript.add(l)
-		}
+		d.tool(d.seq, ev)
 	case "error":
 		d.ended = true
 		d.errText = errorText(ev.Error)
@@ -2556,7 +2554,7 @@ func (d *openCodeEvents) Result() sandbox.Result {
 		Success:       success,
 		DeliveredRefs: deliveredRefs(body),
 	}
-	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	d.transcript.hand(&res)
 	if d.usage != nil {
 		res = d.ownSpend().on(res)
 		res.SessionID = d.usage.Data.ID
@@ -2600,10 +2598,10 @@ func openCodeContextOverflow(raw json.RawMessage) bool {
 	return json.Unmarshal(raw, &named) == nil && named.Name == openCodeOverflowError
 }
 
-// toolLines is one tool event's lines ([activityline]): call, input and result
-// at once, as OpenCode reports a call once it has ended. Never the tool's output,
+// tool adds one tool event's lines ([activityline]): call, input and result at
+// once, as OpenCode reports a call once it has ended. Never the tool's output,
 // only a failed call's first line.
-func toolLines(seq int, ev openCodeEvent) []string {
+func (d *openCodeEvents) tool(seq int, ev openCodeEvent) {
 	name := firstNonBlank(ev.Part.Tool, ev.Tool, ev.Name, "tool")
 	raw := ev.Part.State.Input
 	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
@@ -2616,7 +2614,7 @@ func toolLines(seq int, ev openCodeEvent) []string {
 	if subject == "" {
 		subject = compactInput(raw)
 	}
-	lines := activityline.Call(seq, name, subject)
+	d.transcript.call(seq, name, subject)
 
 	state := ev.Part.State
 	var took activityline.Took
@@ -2629,11 +2627,10 @@ func toolLines(seq int, ev openCodeEvent) []string {
 	}
 	switch {
 	case failure != "":
-		lines = append(lines, activityline.Failed(seq, failure, took))
+		d.transcript.failed(seq, failure, took)
 	case state.Status == "completed":
-		lines = append(lines, activityline.OK(seq, took))
+		d.transcript.ok(seq, took)
 	}
-	return lines
 }
 
 // compactInput is a tool's input as compact JSON, for a tool with no subject

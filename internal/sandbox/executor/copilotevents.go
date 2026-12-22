@@ -629,9 +629,7 @@ func (d *copilotEvents) started(data copilotData) {
 		d.calls.put(data.ToolCallID, copilotCall{seq: d.seq, tool: tool, seat: seat, command: copilotShellCommand(data),
 			given: copilotCallAgents(data, "write_agent"), read: copilotCallAgents(data, "read_agent")})
 	}
-	for _, l := range activityline.Call(d.seq, tool, copilotSubject(data.Arguments)) {
-		d.transcript.add(l)
-	}
+	d.transcript.call(d.seq, tool, copilotSubject(data.Arguments))
 }
 
 // completed adds a call's end, and notes a seat tool a hook refused.
@@ -654,7 +652,7 @@ func (d *copilotEvents) completed(data copilotData, root bool) {
 				d.subagentStarted(id)
 			}
 		}
-		d.transcript.add(activityline.OK(call.seq, activityline.Took{}))
+		d.transcript.ok(call.seq, activityline.Took{})
 		return
 	}
 	var failed struct {
@@ -663,7 +661,7 @@ func (d *copilotEvents) completed(data copilotData, root bool) {
 	}
 	_ = json.Unmarshal(data.Error, &failed)
 	why := firstNonBlank(failed.Message, errorText(data.Error), "failed")
-	d.transcript.add(activityline.Failed(call.seq, why, activityline.Took{}))
+	d.transcript.failed(call.seq, why, activityline.Took{})
 	if !call.seat || failed.Code != copilotDenied || !strings.HasPrefix(failed.Message, copilotDeniedBy) {
 		return
 	}
@@ -819,7 +817,7 @@ func (d *copilotEvents) Result() sandbox.Result {
 	}
 	text := strings.TrimSpace(d.answer)
 	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.Requests()}
-	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	d.transcript.hand(&res)
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
 	}

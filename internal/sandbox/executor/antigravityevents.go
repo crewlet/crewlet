@@ -307,14 +307,14 @@ func (d *agyEvents) tool(s *agyStep) {
 			d.calls.take(s.Index)
 		}
 		if s.State == agyDone {
-			d.transcript.add(activityline.OK(call.seq, activityline.Took{}))
+			d.transcript.ok(call.seq, activityline.Took{})
 			return
 		}
 		why := "the call failed"
 		if s.Tool.Error != nil {
 			why = firstNonBlank(s.Tool.Error.Message, why)
 		}
-		d.transcript.add(activityline.Failed(call.seq, why, activityline.Took{}))
+		d.transcript.failed(call.seq, why, activityline.Took{})
 	}
 }
 
@@ -344,9 +344,7 @@ func (d *agyEvents) started(index int, name string, params json.RawMessage) muse
 	if d.calls.len() < maxPendingCalls {
 		d.calls.put(index, call)
 	}
-	for _, l := range activityline.Call(d.seq, tool, subject) {
-		d.transcript.add(l)
-	}
+	d.transcript.call(d.seq, tool, subject)
 	return call
 }
 
@@ -452,7 +450,7 @@ func (d *agyEvents) Result() sandbox.Result {
 	}
 	text := d.answer
 	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.requests}
-	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	d.transcript.hand(&res)
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
 	}

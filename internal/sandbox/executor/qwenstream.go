@@ -467,13 +467,12 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 		case "completed":
 			d.flushSaid()
 			d.opened(call, nil)
-			d.transcript.add(activityline.OK(call.seq, qwenTook(meta.DurationMs)))
+			d.transcript.ok(call.seq, qwenTook(meta.DurationMs))
 			d.calls.take(looseString(u.ToolCallID))
 		case "failed":
 			d.flushSaid()
 			d.opened(call, nil)
-			d.transcript.add(activityline.Failed(call.seq, firstNonBlank(qwenContentText(u.Content), "failed"),
-				qwenTook(meta.DurationMs)))
+			d.transcript.failed(call.seq, firstNonBlank(qwenContentText(u.Content), "failed"), qwenTook(meta.DurationMs))
 			d.calls.take(looseString(u.ToolCallID))
 		}
 	}
@@ -515,9 +514,7 @@ func (d *qwenEvents) opened(call *qwenCall, input json.RawMessage) {
 	}
 	d.seq++
 	call.seq = d.seq
-	for _, l := range activityline.Call(call.seq, call.tool, qwenToolSubject(input)) {
-		d.transcript.add(l)
-	}
+	d.transcript.call(call.seq, call.tool, qwenToolSubject(input))
 	if call.tool == qwenStopTool || call.tool == qwenSendTool {
 		var asked struct {
 			Task json.RawMessage `json:"task_id"`
@@ -683,7 +680,7 @@ func (d *qwenEvents) Result() sandbox.Result {
 	}
 	res := sandbox.Result{Text: text, Success: success, SessionID: d.session,
 		DeliveredRefs: deliveredRefs(text), Turns: d.requests}
-	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	d.transcript.hand(&res)
 	res.Scheduled, res.ScheduledMore = sandbox.BoundShells(d.scheduled)
 	res.NotesKept, res.NotesKeptMore = sandbox.BoundShells(d.kept)
 	res.Folded, res.FoldedMore = sandbox.BoundShells(d.firesFolded)

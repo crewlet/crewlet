@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/activityline"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/runstep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -378,6 +379,43 @@ type transcriptLines struct {
 	skipped      int
 	skippedBytes int64
 	skippedBound int
+
+	// steps counts the calls the lines tell ([transcriptLines.call]), every one
+	// of them whatever the record's bound leaves out of the text.
+	steps runstep.Tally
+}
+
+// call adds the lines of the call numbered seq, of tool with subject, and counts
+// it among the run's steps. A live reading, which counts requests alone, counts
+// no step.
+func (t *transcriptLines) call(seq int, tool, subject string) {
+	given := activityline.Redact(subject)
+	for _, l := range activityline.Call(seq, tool, given) {
+		t.add(l)
+	}
+	if !t.live {
+		t.steps.Call(seq, tool, given)
+	}
+}
+
+// ok adds the result of the call numbered seq, which went well.
+func (t *transcriptLines) ok(seq int, took activityline.Took) {
+	t.add(activityline.OK(seq, took))
+	t.steps.OK(seq)
+}
+
+// failed adds the result of the call numbered seq, which failed, why whole.
+func (t *transcriptLines) failed(seq int, why string, took activityline.Took) {
+	said := activityline.Redact(why)
+	t.add(activityline.Failed(seq, said, took))
+	t.steps.Failed(seq, said)
+}
+
+// hand puts on res what the run's record keeps of the transcript, how much of
+// it was left out, and the steps its lines told.
+func (t *transcriptLines) hand(res *sandbox.Result) {
+	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = t.result()
+	res.Steps, res.StepsDropped = t.steps.Steps()
 }
 
 // add adds entry in its own words, trimmed. One with NO WORDS IS NONE: it

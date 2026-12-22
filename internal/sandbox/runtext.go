@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/runstep"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
@@ -252,8 +253,8 @@ const MaxFailureBytes = MaxRunTextBytes - failureReserve
 func fitResult(result Result) Result { return fitText(boundBox(result)) }
 
 // boundBox is the half of [fitResult] that reads no model: the
-// transcript and the delivered refs held to their bounds, what was left out
-// counted. Applied ONCE, where the box is read: a second pass counts nothing.
+// transcript, the delivered refs and the steps held to their bounds, what was
+// left out counted. Applied ONCE, where the box is read: a second pass counts nothing.
 // The transcript's counts are ADDED to a runner's, which counted what it left
 // out as it read the transcript: that one is within the bound, so this keeps
 // it whole and adds nothing. A count below zero is no count.
@@ -263,6 +264,7 @@ func boundBox(result Result) Result {
 	result.TranscriptElidedLines = max(result.TranscriptElidedLines, 0) + lines
 	result.TranscriptElidedBytes = max(result.TranscriptElidedBytes, 0) + bytes
 	result.DeliveredRefs, result.DeliveredRefsElided = boundRefs(result.DeliveredRefs)
+	result.Steps, result.StepsDropped = runstep.Bound(result.Steps, result.StepsDropped)
 	if len(result.Event) > MaxRunEventBytes {
 		// DROPPED WHOLE, never cut: a cut event is no JSON, and the one
 		// reader it has classifies a decoded document or nothing.

@@ -656,9 +656,7 @@ func (d *kimiEvents) started(it kimiItem) {
 	if d.calls.len() < maxPendingCalls {
 		d.calls.put(it.ItemID, d.seq)
 	}
-	for _, l := range activityline.Call(d.seq, firstNonBlank(it.Name, "tool"), kimiSubject(it.Input)) {
-		d.transcript.add(l)
-	}
+	d.transcript.call(d.seq, firstNonBlank(it.Name, "tool"), kimiSubject(it.Input))
 }
 
 // completed adds a call's end, its start's line first where none was read.
@@ -670,14 +668,14 @@ func (d *kimiEvents) completed(it kimiItem) {
 	}
 	d.calls.take(it.ItemID)
 	if it.Outcome != "failed" {
-		d.transcript.add(activityline.OK(seq, activityline.Took{}))
+		d.transcript.ok(seq, activityline.Took{})
 		return
 	}
 	var why string
 	if json.Unmarshal(it.Error, &why) != nil {
 		why = errorText(it.Error)
 	}
-	d.transcript.add(activityline.Failed(seq, firstNonBlank(why, "failed"), activityline.Took{}))
+	d.transcript.failed(seq, firstNonBlank(why, "failed"), activityline.Took{})
 }
 
 // kimiSubject is a call's input as a transcript names it: the field that says
@@ -777,7 +775,7 @@ func (d *kimiEvents) Result() sandbox.Result {
 	}
 	text := strings.TrimSpace(d.answer)
 	res := sandbox.Result{Text: text, DeliveredRefs: deliveredRefs(text), Turns: d.modelCalls()}
-	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	d.transcript.hand(&res)
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
 	}

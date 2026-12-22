@@ -524,9 +524,7 @@ func (d *grokEvents) started(e grokEvent) {
 	if d.calls.len() < maxPendingCalls {
 		d.calls.put(e.ToolCallID, museCall{seq: d.seq, tool: tool})
 	}
-	for _, l := range activityline.Call(d.seq, tool, subject) {
-		d.transcript.add(l)
-	}
+	d.transcript.call(d.seq, tool, subject)
 }
 
 // shell notes the background shell a call's update says it started.
@@ -578,14 +576,14 @@ func (d *grokEvents) updated(e grokEvent) {
 	switch *e.Status {
 	case "completed":
 		d.calls.take(e.ToolCallID)
-		d.transcript.add(activityline.OK(call.seq, activityline.Took{}))
+		d.transcript.ok(call.seq, activityline.Took{})
 	case "failed":
 		d.calls.take(e.ToolCallID)
 		var why string
 		for _, c := range e.Content {
 			why = firstNonBlank(why, c.Content.Text)
 		}
-		d.transcript.add(activityline.Failed(call.seq, firstNonBlank(why, "the call failed"), activityline.Took{}))
+		d.transcript.failed(call.seq, firstNonBlank(why, "the call failed"), activityline.Took{})
 	}
 }
 
@@ -672,7 +670,7 @@ func (d *grokEvents) Result() sandbox.Result {
 	// alone.
 	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text),
 		Turns: d.Requests()}
-	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	d.transcript.hand(&res)
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
 	}

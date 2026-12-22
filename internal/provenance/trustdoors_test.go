@@ -281,6 +281,11 @@ var trustDoors = map[string]trustDoor{
 		"internal/agent/prompts.TestASummarysOwnFenceIsDefused",
 		"internal/agent/runner.TestABriefTellsTheSessionItDoesNotContinue",
 	}},
+	// THE STEPS OF A RUN ITS ROUND'S REVIEWER IS TOLD: what its commands were
+	// and printed, a kept session's words (ExecutorSession), at the least trust.
+	"internal/agent/prompts/review.go:RunSteps": {vendor, []string{
+		"internal/agent/prompts.TestAStepsWordsStayInsideTheirFence",
+	}},
 	"internal/agent/runner/asked.go:waited": {vendor, []string{
 		"internal/agent/runner.TestAWaitedRunsAccountIsToldInItsFence",
 	}},
