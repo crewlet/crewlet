@@ -436,9 +436,6 @@ func (s *Schedule) skipped(ctx context.Context, why Skip, retry time.Duration, m
 // failed notes a backup that ended in an error, every time since it is owed,
 // and answers how long until the next try.
 func (s *Schedule) failed(ctx context.Context, err error) time.Duration {
-	if ctx.Err() != nil {
-		return 0
-	}
 	s.failures++
 	retry := backoff.Doubling(s.failures, retryFirst, retryMost)
 	s.retry, s.said = s.opts.Now().Add(retry), ""
