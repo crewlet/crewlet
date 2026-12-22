@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisor/modelpass"
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/api/configapi"
@@ -622,6 +623,10 @@ type Sources struct {
 	// of the process), so `backups` marks exactly the points the trim
 	// counts. Empty reads as the default, `engine`.
 	BackupFloor config.BackupFloor
+
+	// GoneNodes is the data nodes the fleet still counts that are not there
+	// ([engine.Engine.GoneNodes]). Nil leaves the Advisor's source of them unread.
+	GoneNodes func(ctx context.Context) ([]advisor.GoneNode, error)
 
 	// NodeID names this node in the fleet answer, so a reader can tell
 	// which row is the one they are talking to. The RESOLVED id
