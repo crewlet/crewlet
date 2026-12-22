@@ -185,8 +185,8 @@ func TestTheReportInstructionForThisBoxIsAStandingInstruction(t *testing.T) {
 // Mutation: leave either record, or the file beside it, out of the clear, and
 // its row goes red. Join the removal of every save's files, or of every pack's
 // staging directory, to the statement before it by `&&`, or leave the work
-// directory either names unquoted, and the clear no longer holds the removals
-// as statements of their own.
+// directory either names unquoted, and the clear no longer ends with the two
+// removals as statements of their own.
 func TestStartClearsThePriorRunsArtefacts(t *testing.T) {
 	t.Parallel()
 	runner := executor.NewClaudeCode()
@@ -249,8 +249,8 @@ func TestStartClearsThePriorRunsArtefacts(t *testing.T) {
 	packs := "; rm -rf " + shellword.Quote(p.WorkDir()) + "/session-pack-staging.*"
 	marks := "; rm -rf " + shellword.Quote(p.WorkDir()) + "/.hold-ended-*"
 	calls := "; rm -rf " + shellword.Quote(p.WorkDir()) + "/opencode-call-*"
-	if !strings.Contains(cleared, saves+packs+marks+calls+"\n") {
-		t.Fatalf("the clear holds no line ending with %q, every save's files, every pack's, every end mark's leftover "+
+	if !strings.HasSuffix(cleared, saves+packs+marks+calls) {
+		t.Fatalf("the clear does not end with %q, every save's files, every pack's, every end mark's leftover "+
 			"and every OpenCode call's marker removed: %s", saves+packs+marks+calls, cleared)
 	}
 	// The CHECKOUT is left alone (that disk state is why a box is reused), and
