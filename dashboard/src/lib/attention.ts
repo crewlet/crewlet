@@ -372,6 +372,34 @@ function alarmRow(kind: string, n: AdvisorNoticesAnswer["notices"][number]): Att
   };
 }
 
+/**
+ * A notice no finding or alarm stands behind, in the words the engine gave it: an API version
+ * a connected product's vendor is retiring, or a server's clock that vendor refuses. NO CLASS IS
+ * NAMED HERE, so one a later engine words is said rather than dropped, which is how these two
+ * reached nobody.
+ */
+function wordedRow(title: string, n: AdvisorNoticesAnswer["notices"][number]): Attention {
+  const name = n.subject.name ?? "";
+  // AN INTEGRATION'S SUBJECT IS ITS KIND, a version of it after a slash.
+  const product = n.subject.kind === "integration" ? name.split("/")[0] : "";
+  const opens: Destination = product
+    ? { path: ["company", "integrations", product], action: "Open the integration" }
+    : {};
+  return {
+    id: `notice-${n.class}${name ? `-${name}` : ""}`,
+    severity: "caution",
+    subject: "setup",
+    icon: "plug",
+    title,
+    detail: n.person ?? "",
+    ...(n.nodes?.length ? { technical: `Standing on ${n.nodes.join(", ")}.` } : {}),
+    ...opens,
+    clears: "Clears on its own once the engine no longer finds it.",
+    spread: n.nodes?.length ?? 0,
+    ...(n.since ? { at: n.since } : {}),
+  };
+}
+
 const ORDER: Record<Severity, number> = { critical: 0, caution: 1, info: 2 };
 
 const BUDGET_CLEARS = "Clears on its own when the window resets, or once the limit is raised.";
@@ -664,9 +692,11 @@ export function attentionQueue(input: AttentionInput): Attention[] {
     }
     const f = n.finding;
     // AN ALARM'S FINDING THIS ANSWER COULD NOT RAISE (its node has not evaluated
-    // yet) is still said, in the alarm's words.
+    // yet) is still said, in the alarm's words, and a notice no finding or alarm
+    // stands behind in the engine's own.
     if (!f) {
       if (n.alarm) out.push(alarmRow(n.alarm, n));
+      else if (n.title) out.push(wordedRow(n.title, n));
       continue;
     }
     if ((PAUSED_SEAT_CLASSES as readonly string[]).includes(n.class)) pauseNotices.push(n);

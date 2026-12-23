@@ -86,9 +86,11 @@ type Notice struct {
 	// Alarm is the alarm kind that raised a finding's notice, so a reader
 	// without the finding can still say what stands; empty otherwise.
 	Alarm string `json:"alarm,omitempty"`
-	// Title and Person are the raising alarm's words for a company owner
-	// ([statelog.Alarm.Title]); empty for a notice no alarm raised, and for
-	// a kind this build does not raise.
+	// Title and Person are the notice in words for a company owner: the raising
+	// alarm's ([statelog.Alarm.Title]), or this package's for what a growth
+	// product met and a moved redirect. Empty on a finding's notice, which
+	// carries its own, a held conversation's, and an alarm of a kind this build
+	// does not raise.
 	Title  string `json:"title,omitempty"`
 	Person string `json:"person,omitempty"`
 	// Finding is the Advisor's finding whose fix ends the notice, nil where
