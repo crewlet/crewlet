@@ -19,7 +19,9 @@ func (c *Coordinator) BoxBudget() *BoxBudget { return c.boxBudget }
 // admitBox holds the room req's run needs on the node, waiting in arrival order
 // where it does not fit, the row marked as waiting meanwhile. The admission is
 // given back unbound by its caller's release where the launch gets no box
-// ([BoxAdmission.Release]).
+// ([BoxAdmission.Release]). A PERSON'S STOP OF THE RUN ENDS THE WAIT, as its
+// caller's end does, and is its error: the launch would else hold its turn and
+// its place in the line for as long as other runs hold the room.
 func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest) (*BoxAdmission, error) {
 	if req.BoxRoom.Memory <= 0 || !c.boxBudget.keeps() {
 		return &BoxAdmission{}, nil
@@ -38,14 +40,37 @@ func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest) (*BoxAdmi
 				"turn, and a run gives its room back once its job is over")
 		c.markRoomWait(ctx, req)
 	}
-	admission, err := c.boxBudget.Admit(ctx, req.BoxRoom, waiting)
+	waitCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	defer c.launchWaits(req.Turn.TurnID, stop)()
+	admission, err := c.boxBudget.Admit(waitCtx, req.BoxRoom, waiting)
 	if waited {
 		c.roomWaits.done(req.Turn.TurnID)
 	}
 	if err != nil {
+		if over := c.launchOver(ctx, req); over != nil {
+			return nil, over
+		}
 		return nil, fmt.Errorf("sandbox: waiting for room on the node for the run's box: %w", err)
 	}
 	return admission, nil
+}
+
+// launchWaits lets a person's stop of turn's run end its launch's wait through
+// stop ([Coordinator.noteLaunchStop]), one kept already at once, until the func
+// it answers is called.
+func (c *Coordinator) launchWaits(turn string, stop context.CancelFunc) func() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.roomStops[turn] = stop
+	if _, stopped := c.launchStops[turn]; stopped {
+		stop()
+	}
+	return func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		delete(c.roomStops, turn)
+	}
 }
 
 // RoomWaits is what this node says of the launches waiting for room on it now:
