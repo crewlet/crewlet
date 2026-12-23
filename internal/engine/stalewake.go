@@ -69,6 +69,18 @@ func staleWakes(ctx context.Context, tasks taskReader, now time.Time, handle str
 	return left, ends
 }
 
+// tellsOwnEnd reports whether ev is a state notice that a task the seat held is over
+// ([worklet.TellsAnEnd]). A task it FILED or was mentioned on, finished, is no such
+// notice: that asks it to check the outcome, or to answer.
+func tellsOwnEnd(ev *events.Event) bool {
+	n, ok := events.DataAs[*types.ExternalNotification](ev)
+	if !ok {
+		return false
+	}
+	reason, state := worklet.StateNotice(n)
+	return state && reason.Held() && worklet.TellsAnEnd(n)
+}
+
 // noteStale logs ev, a wake about item under reason, dropped as why.
 func noteStale(ctx context.Context, handle string, ev *events.Event, item string, reason worklet.Reason, why string) {
 	log.InfoContext(ctx, "work_wake_stale", "seat", handle, "event", ev.ID.String(),
