@@ -4,58 +4,101 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// WHAT MEANS NOTHING WITHOUT ITS STORE IS NOT KEPT WITHOUT IT: where the store
-// the take names cannot be sealed, or an earlier capture that waits changes it,
-// neither its files nor its removals go on the log, each named for that reason;
-// sealed, all do.
+// THE STORE A TAKE MEANS NOTHING WITHOUT REACHES THE LOG'S WRITER, which alone
+// decides by it, however the take gets there: applied at once, its store sealed
+// or left out; or after a wait, its store copied to a fresh key, gone, or never
+// filed since an earlier take's waits. A take that waited is of a record version
+// a build that would drop the field leaves waiting.
 //
-// Mutation: keep the files of a store that was not, for either reason.
-func TestATakeOfOneStoreIsKeptWithItOrNotAtAll(t *testing.T) {
+// Mutations, each red: leave it off the apply, out of the waiting record, or off
+// what a record opens to; or file it under version 1.
+func TestTheStoreATakeIsKeptWithReachesTheWriter(t *testing.T) {
 	t.Parallel()
-	const at, content, note = "db/state.sqlite", "a store's bytes", "words"
-	text := note
-	changes := []executorkeep.FileChange{
-		{Path: at, Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(),
-			Digest: executorkeep.FileDigest(content), Size: int64(len(content)), Binary: true},
-		{Path: "notes/a.md", Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(),
-			Digest: executorkeep.FileDigest(note), Size: int64(len(note)), Captured: &text},
-		{Path: "notes/b.md", Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(),
-			Base: &executorkeep.FileBase{Digest: executorkeep.FileDigest("gone")}}}
-	c := sandbox.MemoryCapture{Handle: "swe", Harness: "codex", State: executorkeep.TakeFinal, Changes: changes,
-		Together: at, Stores: map[string]*sandbox.HarnessStore{at: {Size: int64(len(content)),
-			Digest: changes[0].Digest, Open: func(context.Context) (io.ReadCloser, error) {
-				return io.NopCloser(strings.NewReader(content)), nil
-			}}}}
-	for name, refuse := range map[string]error{"sealed": nil, "refused": errors.New("the object store is full")} {
-		log := &harnessLog{}
-		left, _, _ := writesOver(log, &harnessSeals{refuse: refuse}, true).ApplyMemory(t.Context(), c)
-		kept := 0
-		for _, turn := range log.turns {
-			kept += len(turn.Files)
-		}
-		if want := len(changes); refuse == nil && (kept != want || !left.Empty()) ||
-			refuse != nil && (kept != 0 || len(left.Files) != want) {
-			t.Errorf("%s: %d of %d changes went on the log, %+v left out", name, kept, want, left)
-		}
+	const at, content = "db/state.sqlite", "a store's bytes"
+	kept := []executorkeep.Together{{Path: at, Digest: executorkeep.FileDigest(content), With: []string{"t1.md"}},
+		{Path: "db/other.sqlite", With: []string{"other"}}}
+	take := func(r *pendingRig, turn string) sandbox.MemoryCapture {
+		c := r.run(turn)
+		digest := executorkeep.FileDigest(content)
+		c.Changes = append(c.Changes, executorkeep.FileChange{Path: at, Kind: executorkeep.FileMemory,
+			Format: executorkeep.WholeFile.Name(), Digest: digest, Size: int64(len(content)), Binary: true})
+		c.Together = kept
+		c.Stores = map[string]*sandbox.HarnessStore{at: {Size: int64(len(content)), Digest: digest,
+			Open: func(context.Context) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(content)), nil }}}
+		return c
 	}
-
-	ahead := []coord.HarnessPendingHead{{Databases: []coord.HarnessPendingDatabase{{Path: at}}}}
-	got := writesOver(&harnessLog{}, &harnessSeals{}, true).sealStores(t.Context(), c, ahead)
-	if len(got.Changes) != 0 || len(got.LeftOut.Files) != len(changes) {
-		t.Errorf("behind a capture that changes its store, a take keeps %+v and leaves out %+v; want nothing kept "+
-			"and all %d named", got.Changes, got.LeftOut, len(changes))
-	}
-	for _, f := range got.LeftOut.Files {
-		if f.Why != executorkeep.LeftChangedMeanwhile {
-			t.Errorf("%s is left out as %q, want the store's own reason %q", f.Path, f.Why, executorkeep.LeftChangedMeanwhile)
-		}
+	for name, c := range map[string]struct {
+		refuse, lost error // the store's sealing, and its object once it waited
+		waits, ahead bool
+		why          executorkeep.LeftOutReason // the store's, "" where it is applied
+	}{
+		"applied at once":        {},
+		"its store not sealed":   {refuse: errors.New("the object store is full"), why: executorkeep.LeftNoRoom},
+		"waited":                 {waits: true},
+		"waited, its store gone": {waits: true, lost: executordomain.ErrUnreadable, why: executorkeep.LeftUnapplied},
+		"behind another's":       {waits: true, ahead: true, why: executorkeep.LeftChangedMeanwhile},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newPendingRig(t)
+			r.seals.refuse = c.refuse
+			minted := r.now
+			r.seals.now = func() time.Time { return minted }
+			if c.waits {
+				r.log.err = errNoNodeServes
+			}
+			if c.ahead {
+				r.take(take(r, "t0"))
+			}
+			r.take(take(r, "t1"))
+			if c.waits {
+				for _, h := range r.heads() {
+					if h.V != coord.HarnessPendingVersion || h.V < 2 {
+						t.Errorf("it waits as a record of version %d, which a build with no word of its store reads", h.V)
+					}
+				}
+				if c.lost != nil {
+					r.now = r.now.Add(harnessPendingRekey + time.Minute)
+				}
+				r.log.err, r.log.turns, r.seals.lost = nil, nil, c.lost
+				if err := r.drains(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(r.log.turns) == 0 {
+				t.Fatal("the log was told nothing")
+			}
+			turn := r.log.turns[len(r.log.turns)-1]
+			if !reflect.DeepEqual(turn.Together, kept) {
+				t.Errorf("the writer is told the turn is kept with %+v, want %+v", turn.Together, kept)
+			}
+			files, left := map[string]bool{}, map[string]executorkeep.LeftOutReason{}
+			for _, f := range turn.Files {
+				files[f.Path] = true
+			}
+			for _, f := range turn.LeftOut.Files {
+				left[f.Path] = f.Why
+			}
+			wantFiles, wantLeft := map[string]bool{"t1.md": true, at: true}, map[string]executorkeep.LeftOutReason{}
+			if c.why != "" {
+				delete(wantFiles, at)
+				wantLeft[at] = c.why
+			}
+			if !maps.Equal(files, wantFiles) || !maps.Equal(left, wantLeft) {
+				t.Errorf("the writer is handed %v with %v left out, want %v with %v", files, left, wantFiles, wantLeft)
+			}
+		})
 	}
 }

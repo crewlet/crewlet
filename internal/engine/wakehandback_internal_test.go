@@ -714,7 +714,7 @@ func asideOf(ev *events.Event) steer.Wake {
 // unjoinedDrops is every way dispatch drops a delivery no run's read joined: its
 // conversation read past it by a claim of a later message, its own key recorded
 // by its own turn or by the run it answered, its chat message answered in its
-// thread by a later turn, and either mark of a running turn's triage.
+// thread by a later turn.
 var unjoinedDrops = map[string]func(*testing.T, *routerRig, *events.Event){
 	"its conversation read past it": func(t *testing.T, r *routerRig, _ *events.Event) {
 		later := asideOf(r.publish(t, "lead", "chat:C1", "and one more thing", 8, false))
@@ -736,16 +736,6 @@ var unjoinedDrops = map[string]func(*testing.T, *routerRig, *events.Event){
 			t.Fatalf("the message has keys %v, want its delivery's and its chat identity", keys)
 		}
 		if err := r.ledger.Record(t.Context(), "swe", keys[1], "", time.Now().UTC()); err != nil {
-			t.Fatal(err)
-		}
-	},
-	"filed as a steer note": func(t *testing.T, r *routerRig, ev *events.Event) {
-		if err := r.runs.took(t.Context(), "swe", "run-2", steeredKey, asideOf(ev)); err != nil {
-			t.Fatal(err)
-		}
-	},
-	"absorbed by triage": func(t *testing.T, r *routerRig, ev *events.Event) {
-		if err := r.runs.took(t.Context(), "swe", "run-2", absorbedKey, asideOf(ev)); err != nil {
 			t.Fatal(err)
 		}
 	},

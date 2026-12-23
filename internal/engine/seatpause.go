@@ -406,6 +406,7 @@ func (e *Engine) adoptSeatPauses(ctx context.Context, next map[uuid.UUID]coord.S
 	// lifted while it was not listening. A seat still paused is re-checked
 	// and waits again.
 	e.readmitResumes(waitPause)
+	e.nudgeRouters()
 	log.InfoContext(ctx, "seat_pauses_read", "paused", len(next))
 }
 
@@ -435,6 +436,9 @@ func (e *Engine) applySeatPause(ctx context.Context, u coord.SeatPauseUpdate) {
 		} else {
 			e.readmitResumes(waitPause)
 		}
+		// AND THE MAIL ABOUT THE WORK A RUN IS ON reaches it now, in order
+		// ([Engine.mailHeld]).
+		e.nudgeRouters()
 		return
 	}
 	e.pauses.mu.Lock()

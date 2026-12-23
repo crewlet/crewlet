@@ -369,6 +369,47 @@ func TestAnAnsweredWakeRendersTheChoice(t *testing.T) {
 	}
 }
 
+// A COMMENT THAT DECIDES SOMETHING IS NOT DECLARED ONE: a question put as a decision,
+// and an answer that chooses an option or that the asker promised to report, do
+// more than their words say. An answer in prose is a comment.
+//
+// Mutation: declare every comment one, and this goes red.
+func TestACommentThatDecidesIsNotDeclaredOne(t *testing.T) {
+	t.Parallel()
+	asks := "c-ask"
+	task := worklet.Task{ID: "t-1", Key: "ENG-1", Project: "ENG", Title: "release", Assignee: "cy"}
+	said := worklet.Comment{ID: "c-1", Task: "t-1", Author: "ana", AuthorKind: worklet.AuthorHuman, Body: "the audit first"}
+	question, chosen, prose := said, said, said
+	question.Ask, question.Decision = "cy", decisionFixture()
+	chosen.Answers, chosen.Choice = &asks, "hold"
+	prose.Answers = &asks
+	promised := decisionFixture()
+	promised.Inform = &decision.Inform{Surface: decision.InformSlack, Channel: "releases"}
+	for _, tc := range []struct {
+		name    string
+		comment worklet.Comment
+		asked   *decision.Decision
+		is      bool
+	}{
+		{"a question put as a decision", question, nil, false},
+		{"an answer that chooses", chosen, decisionFixture(), false},
+		{"an answer to be reported", prose, promised, false},
+		{"an answer in prose", prose, decisionFixture(), true},
+	} {
+		record := askRecord(t, worklet.TaskPatch{Comment: &tc.comment}, worklet.Wake{Kind: worklet.ChangeComment,
+			After: task, Comment: &tc.comment, AnswersDecision: tc.asked,
+			Thread: worklet.ThreadParties{AnsweredAuthor: "cy"}})
+		routed, err := worklet.NewParser(worklet.ParserOptions{}).Parse(t.Context(), delivery(t, record),
+			registry(t, "ana", "cy"))
+		if err != nil || len(routed) == 0 {
+			t.Fatalf("%s wakes %d seats, %v", tc.name, len(routed), err)
+		}
+		if got := routed[0].Comment != nil; got != tc.is {
+			t.Errorf("%s is declared a comment %v, want %v", tc.name, got, tc.is)
+		}
+	}
+}
+
 // askRecord is a comment record as the writer publishes it: the patch as its
 // payload, and the notification its wake builds.
 func askRecord(t *testing.T, patch worklet.TaskPatch, wake worklet.Wake) worklet.MutationRecord {

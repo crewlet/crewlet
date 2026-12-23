@@ -54,7 +54,7 @@ func TestEveryChargeAndReadCutsTheWindowTheFleetIsIn(t *testing.T) {
 			}
 			c.Models = registry
 			seam, _ := e.seamFor(c)
-			member, err := seamMember(seam, &answeringProvider{in: 30, out: 12}, lead, turnUse)
+			member, err := seamMember(seam, &answeringProvider{in: 30, out: 12}, lead, intakeUse)
 			if err != nil {
 				return err
 			}

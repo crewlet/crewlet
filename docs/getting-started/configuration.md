@@ -176,11 +176,11 @@ Per-role model for the side call:
 roles:
   - name: Engineer
     llm: sonnet                         # the seat's own model — what the executor runs on
-    llm_triage: haiku                   # cheap/fast model for a busy seat's wake triage and intake
+    llm_triage: haiku                   # cheap/fast model for what a busy seat takes on
 ```
 
-It names a `providers.llm` key (see [Providers](#providers)). The triage runs
-under a fixed deadline and pays a harness launch each call, which is why it
+It names a `providers.llm` key (see [Providers](#providers)). It is asked only on a seat set to
+`sandbox.concurrency: auto`, runs under a fixed deadline and pays a harness launch each call, which is why it
 wants a fast model rather than the seat's own — see
 [Auxiliary work and latency](../concepts/llm-backends.md#auxiliary-work-and-latency).
 An executor run is its harness's own loop, uncapped unless
@@ -1869,7 +1869,7 @@ units:
 | `backstory` | string | no | Personality, background, expertise |
 | `llm` | string or dict | no | Named LLM provider key: **the executor's**, so the seat's own model. Dict form adds `default`, `review`, `triage` keys for the [per-phase model split](../concepts/turn-engine.md#per-phase-llm-models); there is no `execute` key (`llm` is it) and no `sandbox` key (the executor's run is the seat's code work). Only `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` and `antigravity-cli` entries can run the executor: a seat whose chain holds none of them is refused at its `llm` (a seat naming no `llm`, at the fallback entry's `agent`), naming both remedies. A chain mixing one with another harness validates with an advisory warning: a launch skips the other harness, which still serves the reviewer and side passes |
 | `llm_review` | string | no | Per-phase override (alternative to the dict-shaped `llm`) |
-| `llm_triage` | string | no | Cheap/fast model for the [triage](../concepts/turn-engine.md#per-phase-llm-models) of a wake that reaches the seat while its run works, from somebody other than the run's requester ([ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)), and, with `sandbox.concurrency: auto`, for [what the seat takes on while it works](../concepts/code-sandbox.md#a-seat-can-decide-what-it-takes-on); falls back to `llm` |
+| `llm_triage` | string | no | Cheap/fast model that decides, with `sandbox.concurrency: auto`, [what the seat takes on while it works](../concepts/code-sandbox.md#a-seat-can-decide-what-it-takes-on); falls back to `llm` |
 | `token_budget` | dict | no | This seat's own token ceilings per calendar window (`day`, `week`, `month`, each optional), on top of the company's. See [Token budgets](#token-budgets) |
 | `handle` | string | no | Custom identity slug (default: auto-derived) |
 | `email` | string | no | Seat email address. **No two seats may declare the same one**: the party registry keys on it and the first seat wins, so the others stop being findable by address and mail resolves to the wrong person. Compared case-insensitively |

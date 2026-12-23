@@ -45,6 +45,16 @@ type BoxUse struct {
 //
 // A KUBERNETES BOX IS NOT AMONG THEM: its pod is on a machine of the cluster's.
 func MachineUse(ctx context.Context, m *Manager) (own *procgroup.Use, boxes []BoxUse, _ error) {
+	return machineUse(ctx, m, boxTally)
+}
+
+// teller is what a [procgroup.Tally] tells.
+type teller interface {
+	Uses(ctx context.Context, values map[string]bool) (own procgroup.Use, by map[string]procgroup.Use, err error)
+}
+
+// machineUse is [MachineUse] with the direct boxes' processes as tally tells them.
+func machineUse(ctx context.Context, m *Manager, tally teller) (own *procgroup.Use, boxes []BoxUse, _ error) {
 	var failed []error
 	cells := m.here()
 	boxes = []BoxUse{}
@@ -77,7 +87,9 @@ func MachineUse(ctx context.Context, m *Manager) (own *procgroup.Use, boxes []Bo
 	failed = append(failed, err)
 	// LAST, since a runtime may take seconds, and a rate between two of these goes
 	// by when they were answered.
-	used, by, err := boxTally.Uses(ctx, direct)
+	counting, cancel := context.WithTimeout(ctx, useWait)
+	defer cancel()
+	used, by, err := tally.Uses(counting, direct)
 	switch {
 	case err == nil:
 		own = &used
@@ -114,10 +126,11 @@ func (m *Manager) here() []*Local {
 // what a container uses
 // ---------------------------------------------------------------------
 
-// containerUseWait is how long the container runtime is given to say what every
-// box uses, in all: a third of the pace a machine is read at, since one that does
-// not answer holds up the rest of the reading.
-const containerUseWait = 5 * time.Second
+// useWait is how long the container runtime is given to say what every box uses, in
+// all, and after it the count of the direct boxes' processes, which waits for a child
+// that has ended to be counted: each a third of the pace a machine is read at, since
+// one that does not answer holds up the rest of the reading.
+const useWait = 5 * time.Second
 
 // containersAsked is how many boxes are asked at once what they use.
 const containersAsked = 4
@@ -126,7 +139,7 @@ const containersAsked = 4
 // of cells have it: nothing where none has a container of it, which is not made yet
 // or is gone, and nil where that could not be told.
 func containerUses(ctx context.Context, cells []*Local, boxes []string) (map[string]*procgroup.Use, error) {
-	ctx, cancel := context.WithTimeout(ctx, containerUseWait)
+	ctx, cancel := context.WithTimeout(ctx, useWait)
 	defer cancel()
 	told, asked := map[string]*procgroup.Use{}, false
 	var failed []error

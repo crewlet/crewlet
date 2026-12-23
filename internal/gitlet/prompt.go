@@ -54,7 +54,7 @@ func (Prompt) ConversationIdentity(metadata map[string]string, _ string) string 
 // is stamped: its identity ([Prompt.ConversationIdentity]) namespaced by this
 // source ([notify.Prompts.Conversation]). A turn's write to the change records
 // it so (internal/agent/builtin), and a running run's router finds a wake
-// about the change by it, exactly (ADR-0167).
+// about the change by it, exactly (ADR-3065).
 func ChangeConversation(id string) string {
 	if id == "" {
 		return ""

@@ -8,7 +8,7 @@
 //
 // Two records are made at rates no broker should be asked to keep pace with,
 // and a node's usage day counts both: what auxiliary calls spend
-// (internal/auxspend: a busy seat's wake triage, an Ask Crewlet answer) and
+// (internal/auxspend: a busy seat's intake, an Ask Crewlet answer) and
 // who read a `visibility: unit` repository (internal/gitlet/readaudit: a CI
 // token fetching on every build, a seat reading a file a line range at a
 // time). Each owner says what its records are — the key, how a bucket becomes
@@ -201,49 +201,13 @@ func (l *Ledger[K, B]) Add(k K, fold func(b *B, fresh bool)) {
 // be published is kept for the next flush, and one past [MaxPending] is
 // dropped and said. Nil-safe.
 func (l *Ledger[K, B]) Flush(ctx context.Context) {
-	l.flush(ctx, nil, true)
-}
-
-// FlushWhere publishes now the open buckets whose key pick chooses, and
-// nothing else — no other bucket, and none of the backlog, which waits for the
-// timer like every bucket pick leaves: an owner's own moment, such as a turn's
-// end publishing that turn's records before the event that makes a reader ask
-// for them. Nil-safe.
-func (l *Ledger[K, B]) FlushWhere(ctx context.Context, pick func(K) bool) {
-	l.flush(ctx, pick, false)
-}
-
-// seal is key k's record with its instant fixed: Seal's, or Mint's where it
-// names none.
-func (l *Ledger[K, B]) seal(k K, b *B) *events.Event {
-	ev := l.records.Seal(k, b)
-	if ev == nil || !ev.Timestamp.IsZero() {
-		return ev
-	}
-	if l.records.Mint == nil {
-		ev.Timestamp = fleettime.New(nil, nil).Started().Shown()
-	} else {
-		ev.Timestamp = l.records.Mint().Shown()
-	}
-	return ev
-}
-
-// flush seals the buckets pick chooses — every one, for a nil pick — and,
-// where retry, takes the backlog with them, then publishes them in the order
-// they were sealed.
-func (l *Ledger[K, B]) flush(ctx context.Context, pick func(K) bool, retry bool) {
 	if l == nil || l.pub == nil {
 		return
 	}
 	l.mu.Lock()
-	var out []sealed[B]
-	if retry {
-		out, l.pending = l.pending, nil
-	}
+	out := l.pending
+	l.pending = nil
 	for k, b := range l.open {
-		if pick != nil && !pick(k) {
-			continue
-		}
 		l.seq++
 		out = append(out, sealed[B]{seq: l.seq, ev: l.seal(k, b), bucket: b})
 		delete(l.open, k)
@@ -269,16 +233,26 @@ func (l *Ledger[K, B]) flush(ctx context.Context, pick func(K) bool, retry bool)
 	}
 }
 
+// seal is key k's record with its instant fixed: Seal's, or Mint's where it
+// names none.
+func (l *Ledger[K, B]) seal(k K, b *B) *events.Event {
+	ev := l.records.Seal(k, b)
+	if ev == nil || !ev.Timestamp.IsZero() {
+		return ev
+	}
+	if l.records.Mint == nil {
+		ev.Timestamp = fleettime.New(nil, nil).Started().Shown()
+	} else {
+		ev.Timestamp = l.records.Mint().Shown()
+	}
+	return ev
+}
+
 // keep puts records a publish refused back in the backlog IN THE ORDER THEY
 // WERE SEALED, and drops the oldest past the ledger's bound ([MaxPending]).
 //
-// MERGED BY SEAL ORDER rather than put in front or behind, because neither
-// place is right for every refused flush. A full flush takes the backlog with
-// it, so what it hands back is the oldest there is; a chosen flush
-// ([Ledger.FlushWhere]) hands back records newer than everything waiting, and
-// put in front the bound's trim would drop them as "the oldest" while an
-// hour-old backlog stayed, and the retry would publish newest first. Two
-// flushes refused at once interleave either way. failed and the backlog are
+// MERGED BY SEAL ORDER rather than put in front or behind: the timer's flush and
+// the stop's may be refused at once and interleave. failed and the backlog are
 // each in seal order, so one merge keeps the whole so.
 func (l *Ledger[K, B]) keep(ctx context.Context, failed []sealed[B]) {
 	l.mu.Lock()

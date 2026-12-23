@@ -5,7 +5,6 @@ package procgroup
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -36,37 +35,32 @@ func (t *Tally) uses(ctx context.Context, values map[string]bool) (Use, map[stri
 	return t.usesOf(ctx, sys, values)
 }
 
-// takes is how often a reading is taken at most while processes end as it is, each a
-// longer pause after the one before, 31 ms of them in all: a reading takes a few
-// milliseconds, and in a build of many short processes one ends in each.
-const takes = 6
+// settleWait is how long a reading is taken again for while processes below this
+// one's children end as it is, and the longest pause before the next: a reading takes
+// a few milliseconds, so one taken again and again costs a tenth of a processor.
+const settleWait = 50 * time.Millisecond
 
-// saidWithin is how long a child of this process that has ended is given to be told of
-// by its wait: that takes microseconds, or as long as a machine with no processor to
-// spare needs to run the goroutine that waits, unless a process the child started holds
-// its output open. A machine is read four times a minute, so this ends before the next.
-const saidWithin = 5 * time.Second
-
-var errHeldOpen = errors.New("procgroup: a child of this process has ended and its wait has not said what it " +
-	"had: a process it started may hold its output open")
-
-// usesOf is [Tally.Uses] on sys. A READING IS SHORT BY WHAT ENDED AS IT WAS TAKEN and
-// never long, so it is taken again where something did, and the last of takes stands.
+// usesOf is [Tally.Uses] on sys. Where processes ended through every reading of
+// settleWait, as in a build of many short ones, the last stands and is SHORT, never
+// long, by what ended as it was taken. One a child of this process ended in never
+// stands: that child's time may be in it twice, or as this process's own.
 //
-// HOW MANY ENDED AND HOW LONG A READING TOOK ARE NO FAILURE. One is a child that is not
-// told of ([Tally.settled]): what it had is in this process's own count by then, and
-// nothing says how much that is.
+// SO IT WAITS UNTIL SUCH A CHILD'S OWN WAIT HAS SAID WHAT IT HAD, a goroutine's turn
+// away. ctx IS THE ONE BOUND OF THAT, AND NEEDS A DEADLINE: a child that runs on where
+// /proc hides it (hidepid, for one that became another user's) reads as one that has
+// ended, and says nothing until it does.
 func (t *Tally) usesOf(ctx context.Context, sys processes, values map[string]bool) (Use, map[string]Use, error) {
-	for taken, pause := 1, time.Millisecond; ; taken, pause = taken+1, 2*pause {
+	until := time.Now().Add(settleWait)
+	for pause := time.Millisecond; ; pause = min(2*pause, settleWait) {
 		so := t.standing()
 		procs, marked, err := sys.marked(t.name, values)
 		if err != nil {
 			return Use{}, nil, err
 		}
 		// One that has exited and is not waited for yet has no environment left.
-		for pid, child := range so.waiting {
-			if values[child.value] {
-				marked[pid] = child.value
+		for pid, value := range so.waiting {
+			if values[value] {
+				marked[pid] = value
 			}
 		}
 		whose := procs.whose(t.self, marked)
@@ -74,16 +68,25 @@ func (t *Tally) usesOf(ctx context.Context, sys processes, values map[string]boo
 		if err != nil {
 			return Use{}, nil, err
 		}
-		since, err := t.settled(ctx, sys)
-		if err != nil {
+		none, said, err := t.noneEndedSince(sys, so)
+		switch {
+		case err != nil:
 			return Use{}, nil, err
-		}
-		if all && since.ended == so.ended || taken == takes {
-			// What a child had that ended meanwhile may be in this process's count.
-			so.all = since.all
+		case none && (all || time.Now().After(until)):
 			return sum(sys, whose, had, so, values)
 		}
-		time.Sleep(pause)
+		var again <-chan time.Time
+		if said == nil {
+			again = time.After(pause)
+		}
+		select {
+		case <-said:
+		case <-again:
+		case <-ctx.Done():
+			return Use{}, nil, fmt.Errorf("procgroup: what processes use could not be read in time: a child of "+
+				"this process had ended each time and was not counted yet, or runs where /proc hides it "+
+				"(hidepid): %w", ctx.Err())
+		}
 	}
 }
 
@@ -107,10 +110,10 @@ func cpuOf(sys processes, procs scanned, whose map[int]string) (map[int]time.Dur
 	return had, all, nil
 }
 
-// standing is a [Tally] as it stood: each child it waits for, by pid, and what those
-// it has waited for had.
+// standing is a [Tally] as it stood: the value of each child it waits for, by pid,
+// and what those it has waited for had.
 type standing struct {
-	waiting map[int]awaited
+	waiting map[int]string
 	ended   int
 	all     time.Duration
 	spent   map[string]time.Duration
@@ -119,36 +122,34 @@ type standing struct {
 func (t *Tally) standing() standing {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	so := standing{waiting: make(map[int]awaited, len(t.waiting)), ended: t.ended, all: t.all, spent: maps.Clone(t.spent)}
-	for process, child := range t.waiting {
-		so.waiting[process.Pid] = child
+	so := standing{waiting: make(map[int]string, len(t.waiting)), ended: t.ended, all: t.all, spent: maps.Clone(t.spent)}
+	for child, value := range t.waiting {
+		so.waiting[child.Pid] = value
 	}
 	return so
 }
 
-// settled is the tally once every child that has ended by now is told of by its wait:
-// whatever this process's own count held of a child before the call is then in it.
-// errHeldOpen is one that is not within saidWithin of being found ended.
-func (t *Tally) settled(ctx context.Context, sys processes) (standing, error) {
-	var ended []awaited
-	for pid, child := range t.standing().waiting {
-		switch _, there, err := sys.inspect(pid); {
+// noneEndedSince is whether no child has ended since the tally stood so: each is
+// then in the count of a process still there or in so, never in both or neither.
+// Where one has and its wait is yet to say what it had, said is closed once one does.
+func (t *Tally) noneEndedSince(sys processes, so standing) (none bool, said <-chan struct{}, err error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.ended != so.ended {
+		return false, nil, nil
+	}
+	for child := range t.waiting {
+		switch _, there, err := sys.inspect(child.Pid); {
 		case err != nil:
-			return standing{}, err
+			return false, nil, err
 		case !there:
-			ended = append(ended, child)
+			if t.said == nil {
+				t.said = make(chan struct{})
+			}
+			return false, t.said, nil
 		}
 	}
-	ctx, cancel := context.WithTimeoutCause(ctx, saidWithin, errHeldOpen)
-	defer cancel()
-	for _, child := range ended {
-		select {
-		case <-child.said:
-		case <-ctx.Done():
-			return standing{}, context.Cause(ctx)
-		}
-	}
-	return t.standing(), nil
+	return true, nil, nil
 }
 
 // sum is what the processes of whose use, had their CPU time, and what the

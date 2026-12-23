@@ -171,6 +171,9 @@ func (s *SessionStore) OpenHarnessFile(ctx context.Context, f HarnessFile) (stri
 	return string(plain), nil
 }
 
+// HarnessKeyID is the keyring key a harness file is sealed under now.
+func (s *SessionStore) HarnessKeyID() string { return s.sealer.ActiveKeyID() }
+
 // HoldsHarnessObject reports whether this node's object store holds anything
 // under key, unread. An error is a store that did not say.
 func (s *SessionStore) HoldsHarnessObject(ctx context.Context, key objstore.Key) (bool, error) {

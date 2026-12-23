@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
-	"math"
 	"os"
 	"os/exec"
 	"slices"
@@ -141,29 +140,53 @@ func TestAYearOfCPUTimeIsCounted(t *testing.T) {
 
 // aChildEnding is a system of one child, started for "a", that ends as a reading of
 // it goes on: this process waits for it at the reading's step reaped, which puts
-// its CPU time in this process's own, and its wait says so at the step said, or as many
-// milliseconds after it is found ended as there are steps to that one.
+// its CPU time in this process's own, and its wait says so at the step said. Where
+// another ends as each reading begins, others is how many yet do.
 type aChildEnding struct {
 	tally        *Tally
 	child        *os.Process
 	step         int
 	reaped, said int
+	over         bool // It has been said.
+	others       int
+}
+
+// aChildEndingAt is one the tally waits for.
+func aChildEndingAt(reaped, said int) *aChildEnding {
+	e := &aChildEnding{tally: NewTally("BOX"), child: &os.Process{Pid: 11}, reaped: reaped, said: said}
+	e.tally.self = 10
+	e.tally.waitsFor(e.child, "a")
+	return e
+}
+
+func (e *aChildEnding) read(ctx context.Context) (own, child time.Duration, err error) {
+	self, by, err := e.tally.usesOf(ctx, e, map[string]bool{"a": true})
+	return self.CPU, by["a"].CPU, err
 }
 
 const ofItsOwn, ofTheChild = 5 * time.Second, 7 * time.Second
 
-// never is the step of a wait that does not say what its child had.
-const never = math.MaxInt
-
 func (e *aChildEnding) next() {
 	if e.step == e.said {
-		e.tally.waited(e.child, ofTheChild)
+		e.say()
 	}
 	e.step++
 }
 
+// say is its wait saying what it had, once.
+func (e *aChildEnding) say() {
+	if !e.over {
+		e.over = true
+		e.tally.waited(e.child, ofTheChild)
+	}
+}
+
 func (e *aChildEnding) marked(string, map[string]bool) (scanned, map[int]string, error) {
 	defer e.next()
+	if e.others > 0 {
+		e.others--
+		e.tally.waited(&os.Process{Pid: 12}, 0)
+	}
 	procs, marked := scanned{1: {}, 10: {Parent: 1}}, map[int]string{}
 	if e.step < e.reaped {
 		procs[11], marked[11] = Process{Parent: 10}, "a"
@@ -186,130 +209,71 @@ func (e *aChildEnding) cpu(pid int) (time.Duration, bool, error) {
 
 func (e *aChildEnding) memory(int) (int64, error) { return 0, nil }
 
-func (e *aChildEnding) inspect(int) (Process, bool, error) {
-	defer e.next()
-	if e.step < e.reaped {
-		return Process{}, true, nil
-	}
-	if late := e.said - e.step; late > 0 && e.said != never {
-		e.said = never // By its step: the clock says it.
-		time.AfterFunc(time.Duration(late)*time.Millisecond, func() { e.tally.waited(e.child, ofTheChild) })
-	}
-	return Process{}, false, nil
-}
+func (e *aChildEnding) inspect(int) (Process, bool, error) { return Process{}, e.step < e.reaped, nil }
+
+// aReading is how many steps one reading takes of [aChildEnding]: the table, this
+// process and the child.
+const aReading = 3
 
 // A CHILD COUNTS ONCE WHENEVER IT ENDS, for what it was started for: with every
-// step of a reading as the one it is waited for at, and every later one as the one
-// its wait says so at. And where its wait never does, nothing is said for it, once it
-// has had its time or the caller gives up.
+// step of a reading as the one it is waited for at, and every later one of it as the
+// one its wait says so at, or its wait saying so only an hour after.
 //
 // Mutation: take what is kept without asking whether a child has ended since, or
-// whether each not waited for is still there; or read this process's own last.
+// whether each not waited for is still there; or read this process's own last; or
+// give up on a wait that is slow to say.
 func TestAChildThatEndsDuringAReadingCountsOnce(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		read := func(ctx context.Context, reaped, said int) (Use, map[string]Use, error) {
-			e := &aChildEnding{tally: NewTally("BOX"), child: &os.Process{Pid: 11}, reaped: reaped, said: said}
-			e.tally.self = 10
-			e.tally.waitsFor(e.child, "a")
-			return e.tally.usesOf(ctx, e, map[string]bool{"a": true})
-		}
-		for reaped := range 8 {
-			for said := reaped; said < 12; said++ {
-				own, by, err := read(t.Context(), reaped, said)
-				if err != nil || own.CPU != ofItsOwn || by["a"].CPU != ofTheChild {
+		for reaped := range 2 * aReading {
+			for said := reaped; said <= max(reaped, aReading); said++ {
+				e := aChildEndingAt(reaped, said)
+				late := time.AfterFunc(time.Hour, e.say)
+				own, child, err := e.read(t.Context())
+				late.Stop()
+				if err != nil || own != ofItsOwn || child != ofTheChild {
 					t.Errorf("waited for at step %d and said at %d: %v of its own, %v for the child, %v; want %v and %v",
-						reaped, said, own.CPU, by["a"].CPU, err, ofItsOwn, ofTheChild)
+						reaped, said, own, child, err, ofItsOwn, ofTheChild)
 				}
 			}
-		}
-		if own, by, err := read(t.Context(), 1, never); !errors.Is(err, errHeldOpen) {
-			t.Errorf("a wait that never says read %v and %v, %v; want errHeldOpen", own, by, err)
-		}
-		stopped, stop := context.WithTimeout(t.Context(), saidWithin/2)
-		defer stop()
-		if own, by, err := read(stopped, 1, never); !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("a caller that gives up read %v and %v, %v; want its own end", own, by, err)
 		}
 	})
 }
 
-// childrenEnding is a system in which a child, started for "a", ends in every reading:
-// as its table is read, or, where late, once this process's own count is, and the next
-// starts. Each reading takes twice saidWithin, and a child is told of half of it after it
-// ended.
-type childrenEnding struct {
-	tally *Tally
-	late  bool
-	ended int // Each with its CPU time in this process's own count.
-	child *os.Process
-}
-
-func (e *childrenEnding) starts() {
-	e.child = &os.Process{Pid: 11 + e.ended}
-	e.tally.waitsFor(e.child, "a")
-}
-
-func (e *childrenEnding) ends() {
-	ended := e.child
-	time.AfterFunc(saidWithin/2, func() { e.tally.waited(ended, ofTheChild) })
-	e.ended++
-	e.starts()
-}
-
-func (e *childrenEnding) marked(string, map[string]bool) (scanned, map[int]string, error) {
-	time.Sleep(2 * saidWithin)
-	pid := e.child.Pid
-	if !e.late {
-		e.ends()
-	}
-	return scanned{1: {}, 10: {Parent: 1}, pid: {Parent: 10}}, map[int]string{pid: "a"}, nil
-}
-
-func (e *childrenEnding) cpu(pid int) (time.Duration, bool, error) {
-	if pid != 10 {
-		return 0, false, nil
-	}
-	had := ofItsOwn + time.Duration(e.ended)*ofTheChild
-	if e.late {
-		e.ends()
-	}
-	return had, true, nil
-}
-
-func (e *childrenEnding) memory(int) (int64, error) { return 0, nil }
-
-func (e *childrenEnding) inspect(pid int) (Process, bool, error) {
-	return Process{}, pid >= e.child.Pid, nil
-}
-
-// CHILDREN THAT END ONE AFTER ANOTHER ARE NO FAILURE, nor is a slow reading: where one
-// ends in every reading, the last stands, short by that child and never long. A machine
-// with no processor to spare would say nothing of what it uses otherwise.
+// A READING THAT WAITS FOR A CHILD'S WAIT ENDS WITH ITS CONTEXT, telling nothing: a
+// node that stops waits for none.
 //
-// Mutation: limit the readings by the clock, or the wait for a child from the reading's
-// start; or take what the children had from before the last reading.
-func TestChildrenEndingThroughEveryReadingAreNoFailure(t *testing.T) {
+// Mutation: wait for the word alone, and this never ends.
+func TestAReadingCalledOffTellsNothing(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		late bool
-		own  time.Duration
-	}{
-		{late: false, own: ofItsOwn},
-		// This process's count was read before the last child was in it.
-		{late: true, own: max(0, ofItsOwn-ofTheChild)},
-	} {
-		synctest.Test(t, func(t *testing.T) {
-			e := &childrenEnding{tally: NewTally("BOX"), late: tc.late}
-			e.tally.self = 10
-			e.starts()
-			own, by, err := e.tally.usesOf(t.Context(), e, map[string]bool{"a": true})
-			if want := (takes - 1) * ofTheChild; err != nil || e.ended != takes || own.CPU != tc.own || by["a"].CPU != want {
-				t.Errorf("late %v: with %d ended it read %v of its own and %v for the children, %v; want %d ended, %v and %v",
-					tc.late, e.ended, own.CPU, by["a"].CPU, err, takes, tc.own, want)
-			}
-		})
-	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+		defer cancel()
+		if own, child, err := aChildEndingAt(1, aReading).read(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("read %v of its own and %v for a child nothing is said of, %v; want the context's end", own, child, err)
+		}
+	})
+}
+
+// HOWEVER MANY CHILDREN END AS IT IS READ, a reading is taken again until none does: a
+// node that runs one short command after another is read all the same.
+//
+// Mutation: give up, or take what was read, once [settleWait] has passed.
+func TestAReadingOutlastsChildrenThatKeepEnding(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const many = 100
+		e := aChildEndingAt(many*aReading+1, many*aReading+1)
+		e.others = many
+		began := time.Now()
+		own, child, err := e.read(t.Context())
+		if err != nil || own != ofItsOwn || child != ofTheChild {
+			t.Errorf("read %v of its own and %v for the child, %v; want %v and %v", own, child, err, ofItsOwn, ofTheChild)
+		}
+		if took := time.Since(began); e.others != 0 || took > many*settleWait {
+			t.Errorf("it took %v with %d still to end, want every one outlasted, %v at most apart", took, e.others, settleWait)
+		}
+	})
 }
 
 // aGrandchildEnding is a system of one child, started for "a", whose own child ends as
@@ -348,8 +312,8 @@ func (e *aGrandchildEnding) memory(int) (int64, error) { return 0, nil }
 func (e *aGrandchildEnding) inspect(int) (Process, bool, error) { return Process{}, true, nil }
 
 // WHAT ENDS BELOW A CHILD COUNTS ONCE TOO, with every step of a reading as the one it
-// is waited for at. Where one ends through every reading, what is read is short of it
-// and has it never twice.
+// is waited for at. Where one ends through every reading there is time for, what is
+// read is short of it and has it never twice.
 //
 // Mutation: read a child before its parent, and one waited for between the two counts
 // twice; or keep a reading one was gone from, and it is in neither.
@@ -373,6 +337,21 @@ func TestAGrandchildThatEndsDuringAReadingCountsOnce(t *testing.T) {
 	})
 }
 
+// spend has this process use a processor for long enough that its record, in ticks of
+// 10 ms on Linux, user's and system's apart, says it did: a case run alone may not have.
+func spend(t *testing.T) {
+	t.Helper()
+	for {
+		var had unix.Rusage
+		if err := unix.Getrusage(unix.RUSAGE_SELF, &had); err != nil {
+			t.Fatal(err)
+		}
+		if had.Utime.Nano()+had.Stime.Nano() > int64(40*time.Millisecond) {
+			return
+		}
+	}
+}
+
 // readings counts how often a system is read.
 type readings struct {
 	processes
@@ -384,15 +363,16 @@ func (r *readings) marked(name string, values map[string]bool) (scanned, map[int
 	return r.processes.marked(name, values)
 }
 
-// ONE THAT HAS EXITED AND IS WAITED FOR BY NOBODY IS NO REASON TO READ AGAIN: beside a
-// box's program that waits for none of its children, each reading would be taken as often
-// as one may be.
+// ONE THAT HAS EXITED AND IS WAITED FOR BY NOBODY IS NO REASON TO READ AGAIN: a box's
+// program that waits for none of its children would take each reading as long as one may
+// be.
 //
 // Mutation: ask macOS what it counts of one that has exited, or skip its record on
 // Linux as one that is gone.
 //
 // NOT PARALLEL: another case's child ending is a reason to.
 func TestAProcessNobodyWaitsForIsReadOnce(t *testing.T) {
+	spend(t)
 	cmd := exec.CommandContext(t.Context(), "/usr/bin/true")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -404,8 +384,7 @@ func TestAProcessNobodyWaitsForIsReadOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := &readings{processes: sys}
-	own, _, err := NewTally("CREWLET_PROCGROUP_NOBODY").usesOf(t.Context(), read, nil)
-	if err != nil || own.CPU <= 0 || read.n != 1 {
+	if own, _, err := NewTally("CREWLET_PROCGROUP_NOBODY").usesOf(t.Context(), read, nil); err != nil || own.CPU <= 0 || read.n != 1 {
 		t.Errorf("read %d times as %+v, %v; want this process once", read.n, own, err)
 	}
 }
@@ -437,6 +416,7 @@ func TestNothingIsKeptForAValueForgotten(t *testing.T) {
 //
 // NOT PARALLEL: another case's work would be in this process's own.
 func TestWhatIsUsedForAValueIsWhatItsReapReports(t *testing.T) {
+	spend(t)
 	const name = "CREWLET_PROCGROUP_USES"
 	value := strconv.Itoa(unix.Getpid())
 	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c",
@@ -444,9 +424,11 @@ func TestWhatIsUsedForAValueIsWhatItsReapReports(t *testing.T) {
 	cmd.Env = []string{name + "=" + value}
 	// OPEN UNTIL ITS END, so the shell stays, and stays a shell: as another program it
 	// would have none of the loop's time on macOS.
-	if _, err := cmd.StdinPipe(); err != nil {
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = stdin.Close() })
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -454,7 +436,7 @@ func TestWhatIsUsedForAValueIsWhatItsReapReports(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	t.Cleanup(func() { _, _ = cmd.Process.Kill(), stdout.Close() })
 	line := make([]byte, 16)
 	if n, err := stdout.Read(line); err != nil || strings.TrimSpace(string(line[:n])) != "spent" {
 		t.Fatalf("waiting for the loop to end: %q, %v", line[:n], err)
@@ -474,9 +456,12 @@ func TestWhatIsUsedForAValueIsWhatItsReapReports(t *testing.T) {
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	_ = tally.Wait(cmd, value)
+	state, err := tally.Wait(cmd.Process, value)
+	if err != nil {
+		t.Fatal(err)
+	}
 	after, kept := uses()
-	reaped := cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime()
+	reaped := state.UserTime() + state.SystemTime()
 	t.Logf("read %+v beside this process's %+v; the reap reported %v", read, own, reaped)
 	if reaped < 50*time.Millisecond {
 		t.Fatalf("the loop spent %v, too little for a unit taken wrong to show", reaped)

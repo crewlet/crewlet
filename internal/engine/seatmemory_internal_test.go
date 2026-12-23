@@ -24,14 +24,14 @@ type memoryLog struct {
 	outcome statelog.Outcome
 	calls   []executordomain.Call
 	keys    []string
-	with    []string
+	with    [][]string
 	files   []string
 	readErr error
 	kept    []string
 }
 
 func (l *memoryLog) RemoveHarnessFile(_ context.Context, c executordomain.Call,
-	_, _, _, with string) (executordomain.HarnessResult, error) {
+	_, _, _ string, with []string) (executordomain.HarnessResult, error) {
 	l.with = append(l.with, with)
 	return l.answer(c, "")
 }
@@ -66,8 +66,8 @@ func (l *memoryLog) HarnessSet(_ context.Context, handle, harness string,
 // memoryDelete is a delete over log, every reader past the harness record, its
 // announcements kept in announced.
 func memoryDelete(log *memoryLog, announced *[]types.SeatMemoryDeleted) seatMemoryDelete {
-	return seatMemoryDelete{writes: log, reads: log, with: func(harness, path string) string {
-		return map[string]string{"codex/threads.sqlite": "threads"}[harness+"/"+path]
+	return seatMemoryDelete{writes: log, reads: log, with: func(harness, path string) []string {
+		return map[string][]string{"codex/threads.sqlite": {"threads", "marks"}}[harness+"/"+path]
 	},
 		now:     func() time.Time { return time.Date(2031, 4, 7, 9, 0, 0, 0, time.UTC) },
 		readers: func(context.Context) string { return "" },
@@ -137,13 +137,13 @@ func TestADatabaseIsDeletedWithTheFilesItNames(t *testing.T) {
 	database, entry := notesDelete("key-1"), notesDelete("key-2")
 	database.Harness, database.Path = "codex", "threads.sqlite"
 	entry.Harness, entry.Path, entry.Entry = "codex", "threads.sqlite", "intro"
-	for i, want := range []string{"threads", "", ""} {
+	for i, want := range [][]string{{"threads", "marks"}, nil, nil} {
 		done, err := d.remove(t.Context(), memoryAsker, []builtin.SeatMemoryTarget{database, notesDelete("key-3"), entry}[i])
-		if err != nil || done.With != want {
+		if err != nil || !slices.Equal(done.With, want) {
 			t.Errorf("delete %d says %q went with it (%v), want %q", i, done.With, err, want)
 		}
 	}
-	if !slices.Equal(log.with, []string{"threads", ""}) {
+	if len(log.with) != 2 || !slices.Equal(log.with[0], []string{"threads", "marks"}) || len(log.with[1]) != 0 {
 		t.Errorf("the log was asked to delete %q with the files, want the database's alone", log.with)
 	}
 }
