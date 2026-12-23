@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
-	"strings"
 
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/org"
@@ -17,59 +17,42 @@ import (
 // A RUN SIGNS IN ONLY AT THE ADDRESS THAT SIGN-IN WAS CONFIGURED WITH. An agent
 // may set where its harness's calls go, what signs them in, or both; its entry
 // (providers.llm) has its own of each. WHETHER THE AGENT SIGNS IN ITSELF IS
-// DECIDED BY WHAT IT DECLARES, never by what resolved ([ownSignIns]), and a
-// launch keeps to one revision's settings ([Engine.agentSignInNow]).
+// DECIDED BY WHAT IT DECLARES, never by what resolved, and where it does nothing
+// its entry signs in by reaches the box: no variable, header or login. Which
+// variable is an address and what signs in there is the harness's own table
+// ([harnessprofile.Profile.SignInRoutes]), and a launch keeps to one revision's
+// settings ([Engine.agentSignInNow]).
 
 // notThere stands for the value of a name the agent declares and nothing
 // resolved, wherever names are judged. It never reaches a box.
 const notThere = "${}"
 
-// ownSignIns is the names among declared, an agent's variables each to its text
-// or its value, that sign entry's harness in as the agent itself, sorted: those
-// the harness signs in by for that entry ([harness.Provider.CredentialEnvNames]).
-// A harness that signs in by any credential-named variable
-// ([harnessprofile.Profile.EnvSignIn]) names no list, and a tool's token (npm's)
-// is no sign-in, so there it is also each one of a vendor the agent sets an
-// address of ([addressed]). A blank one signs nothing in.
-func ownSignIns(entry *harness.Provider, declared map[string]string) []string {
+// readSignIns is declared, an agent's variables each to its text or its value, read
+// against how entry's harness signs in.
+func readSignIns(entry *harness.Provider, declared map[string]string) harnessprofile.SignIns {
 	profile := entry.Profile()
-	names, routes := entry.CredentialEnvNames(), profile.RouteEnv(declared)
-	return slices.DeleteFunc(slices.Sorted(maps.Keys(declared)), func(name string) bool {
-		return strings.TrimSpace(declared[name]) == "" || !slices.Contains(names, name) &&
-			(!profile.EnvSignIn || !harnessprofile.IsCredentialName(name) || !addressed(&profile, routes, name))
-	})
-}
-
-// addressed reports whether one of routes, the addresses an agent sets, is one
-// its credential name is sent to: any of them, or, for a harness of many vendors
-// ([harnessprofile.Profile.EnvSignIn]), one of the same vendor, by the word both
-// names begin with (OPENAI_API_KEY and OPENAI_BASE_URL).
-func addressed(profile *harnessprofile.Profile, routes []string, name string) bool {
-	return slices.ContainsFunc(routes, func(route string) bool {
-		return !profile.EnvSignIn || vendorWord(route) == vendorWord(name)
-	})
-}
-
-// vendorWord is the word a variable's name begins with.
-func vendorWord(name string) string {
-	word, _, _ := strings.Cut(name, "_")
-	return word
+	return profile.SignIns(declared, entry.SandboxEnv(), entry.ModelArgument())
 }
 
 // agentSignIn is an agent's own part of how a run on entry signs in.
 type agentSignIn struct {
 	entry    *harness.Provider
+	profile  harnessprofile.Profile
 	declared map[string]string
-	routes   []string
+	uses     harnessprofile.SignIns
 
-	// own is the names the agent signs the harness in by ([ownSignIns]), and
-	// lacking what it declares of them and of their addresses that resolved to
-	// nothing.
+	// own is the names the agent signs the harness in by
+	// ([harnessprofile.SignIns.Own]), and lacking what it declares of them and of
+	// their addresses that resolved to nothing.
 	own, lacking []string
 
-	// unsigned is whether the run starts with no sign-in: every one of own
-	// resolved to nothing, or the address they are for did.
-	unsigned bool
+	// withheld is those of own the run is not given: the address each is for is
+	// absent, and the entry's is not where the agent configured it.
+	withheld []string
+
+	// unsigned is whether the run starts with no sign-in, and entrys whether the
+	// entry's is the one it starts with.
+	unsigned, entrys bool
 }
 
 // agentSignInOf judges values, what an agent's variables resolved to, and
@@ -78,63 +61,141 @@ type agentSignIn struct {
 // is used in its place, unless the agent sets the address it is for: that
 // address is never the entry's sign-in's.
 func agentSignInOf(entry *harness.Provider, values map[string]string, absent map[string]bool) agentSignIn {
-	profile := entry.Profile()
-	s := agentSignIn{entry: entry, declared: map[string]string{}}
+	s := agentSignIn{entry: entry, profile: entry.Profile(), declared: map[string]string{}}
 	maps.Copy(s.declared, values)
 	for name, optional := range absent {
 		if !optional {
 			s.declared[name] = notThere
 		}
 	}
-	s.routes = profile.RouteEnv(s.declared)
-	for name, optional := range absent {
-		if optional && len(profile.RouteEnv(map[string]string{name: notThere})) == 0 &&
-			addressed(&profile, s.routes, name) {
+	s.uses = readSignIns(entry, s.declared)
+	for _, name := range slices.Sorted(maps.Keys(absent)) {
+		if absent[name] && !s.profile.IsAddress(name) && len(s.uses.AddressesOf(name)) > 0 {
 			s.declared[name] = notThere
 		}
 	}
-	s.own = ownSignIns(entry, s.declared)
-	signed := false
+	s.own = s.uses.Own()
 	for _, name := range s.own {
 		if s.declared[name] == notThere {
 			s.lacking = append(s.lacking, name)
-		} else {
-			signed = true
+		}
+		for _, address := range s.uses.AddressesOf(name) {
+			if s.declared[address] == notThere {
+				s.lacking, s.withheld = append(s.lacking, address), append(s.withheld, name)
+			}
 		}
 	}
-	s.unsigned = len(s.own) > 0 && !signed
-	for _, route := range s.routes {
-		if s.declared[route] == notThere && !slices.Contains(s.lacking, route) &&
-			slices.ContainsFunc(s.own, func(name string) bool {
-				return addressed(&profile, []string{route}, name)
-			}) {
-			s.lacking, s.unsigned = append(s.lacking, route), true
-		}
+	slices.Sort(s.lacking)
+	s.lacking, s.withheld = slices.Compact(s.lacking), slices.Compact(s.withheld)
+	if s.profile.EnvSignIn {
+		s.judgeProvider()
+		return s
+	}
+	// ONE VENDOR: any sign-in of the agent's is the run's, and one that only an
+	// address makes a sign-in (a header) stands for none beside a key.
+	certain := slices.DeleteFunc(slices.Clone(s.own), func(name string) bool { return !s.uses.Certain(name) })
+	if len(certain) == 0 {
+		certain = s.own
+	}
+	s.entrys = len(s.own) == 0
+	s.unsigned = !s.entrys && (len(s.withheld) > 0 || !slices.ContainsFunc(certain, s.there))
+	if s.unsigned {
+		s.withheld = s.own
 	}
 	return s
 }
 
+// there reports whether name, one of own, is a sign-in the run has.
+func (s agentSignIn) there(name string) bool {
+	return s.declared[name] != notThere && !slices.Contains(s.withheld, name)
+}
+
+// judgeProvider judges the run's sign-in on a harness of many providers BY THE
+// ONE ITS MODEL IS ON: an absent key of another's leaves the entry's for that
+// model. Where nothing the engine reads names it, a run with any other sign-in of
+// the entry's is not taken for one with none, and none with one of the agent's
+// for the entry's, which its refusal would then be held against.
+func (s *agentSignIn) judgeProvider() {
+	judged, left := s.own, false
+	if s.uses.ProviderKnown() {
+		judged = slices.DeleteFunc(slices.Clone(s.own), func(name string) bool { return !s.uses.SignsProvider(name) })
+	} else {
+		left = slices.ContainsFunc(slices.Collect(maps.Keys(s.entry.SandboxEnv())), func(name string) bool {
+			return !s.profile.IsAddress(name) && signInName(&s.profile, name) && !s.replaces(name)
+		})
+	}
+	s.entrys = len(judged) == 0
+	s.unsigned = !s.entrys && !left && !slices.ContainsFunc(judged, s.there)
+}
+
 // replaces reports whether name, of the entry's env, is a sign-in the agent's own
-// stands in place of, there or not. AS ONE UNIT where a harness ranks several
-// (ANTHROPIC_API_KEY outranks a plan token, so the company's metered key would
-// displace the agent's plan): every one the harness signs in by and, where its
-// profile lists sign-ins beyond token and key, every credential
-// ([entrySignInName]). By vendor for a harness of many, whose other keys are for
-// other models. And any credential the agent declares under the same name.
+// stands in place of, there or not. AS ONE UNIT for a harness of one vendor, which
+// may rank several (ANTHROPIC_API_KEY outranks a plan token, so the company's
+// metered key would displace the agent's plan): every one it signs in by and,
+// where it signs in to clouds, every credential ([signInName]), but the switch of
+// a route the agent signs in on. By provider for a harness of many, whose other
+// keys are for other models. And any credential the agent declares under the same
+// name.
 func (s agentSignIn) replaces(name string) bool {
-	profile := s.entry.Profile()
-	if !entrySignInName(s.entry, name) {
+	if s.profile.IsAddress(name) || !signInName(&s.profile, name) {
 		return false
 	}
 	if s.declared[name] == notThere || slices.Contains(s.own, name) {
 		return true
 	}
-	if profile.EnvSignIn {
-		return slices.ContainsFunc(s.own, func(own string) bool {
-			return vendorWord(own) == vendorWord(name) && addressed(&profile, s.routes, own)
-		})
+	if s.profile.EnvSignIn {
+		return s.uses.SameRoute(name, s.own)
 	}
-	return len(s.own) > 0 && (len(profile.SignInEnv) > 0 || slices.Contains(s.entry.CredentialEnvNames(), name))
+	return len(s.own) > 0 && (len(s.profile.SignInEnv) > 0 || s.profile.IsSignIn(name)) &&
+		(s.unsigned || !s.uses.KeepsSwitch(name, s.own))
+}
+
+// replacesLogin reports whether the agent's own sign-in stands in place of the
+// login its entry keeps, which is then kept out of the box: a harness that ranks
+// it over the environment would send it to the agent's address, as the entry's
+// own calls on a key are given none ([harness.Provider.SandboxCredentials]). For
+// a harness of many providers only where the agent sets that provider's address:
+// elsewhere the login may be the one its model needs.
+func (s agentSignIn) replacesLogin() bool {
+	return s.unsigned || len(s.own) > 0 && !s.profile.EnvSignIn || len(s.addressedOwn()) > 0
+}
+
+// addressedOwn is each of the agent's own sign-ins that it also sets the address
+// of, with those addresses.
+func (s agentSignIn) addressedOwn() []string {
+	var names []string
+	for _, name := range s.own {
+		if at := s.uses.AddressesOf(name); len(at) > 0 {
+			names = append(append(names, name), at...)
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// logLoginLeftOut says that seat's run is not handed a login its entry keeps, on
+// a harness whose one login may be of another vendor than the agent's sign-in, so
+// its model may be left with none. Elsewhere the agent's sign-in is the run's,
+// and a run with none is said already (sandbox_run_not_signed_in).
+func (s agentSignIn) logLoginLeftOut(ctx context.Context, seat string) {
+	if s.unsigned || !s.profile.EnvSignIn || !s.replacesLogin() || !keepsLogin(s.entry) {
+		return
+	}
+	log.WarnContext(ctx, "sandbox_entry_login_left_out", "seat", seat, "provider_key", s.entry.Key(),
+		"variables", s.addressedOwn(),
+		"detail", "the agent sets these variables, an address of a model provider and its own sign-in there, so "+
+			"the run is not handed the login its entry keeps, which may be used at that address; if the run's "+
+			"model needs that login, take the address out of the agent's settings, or put the model's key in "+
+			"the entry's env")
+}
+
+// keepsLogin reports whether entry's box login ([newExecutorRun]) is there: its
+// files are named whether or not anybody has signed in.
+func keepsLogin(entry *harness.Provider) bool {
+	return slices.ContainsFunc(slices.Collect(maps.Values(newExecutorRun(entry).files())), func(source string) bool {
+		_, err := os.Stat(source)
+		return err == nil
+	})
 }
 
 // agentSignInNow is declared, the layers a launch of seat under c on agent sets
@@ -167,7 +228,7 @@ func (e *Engine) agentSignInNow(ctx context.Context, c, now *Company, seat *org.
 	held := maps.Clone(declared)
 	maps.DeleteFunc(held, func(name string, _ declaredLayer) bool { _, part := before[name]; return part })
 	with := "the entry's sign-in, at the entry's address"
-	if len(ownSignIns(agent, layerTexts(after))) > 0 {
+	if len(readSignIns(agent, layerTexts(after)).Own()) > 0 {
 		maps.Copy(held, after)
 		with = "the agent's own address and sign-in as they are now"
 	}
@@ -178,9 +239,8 @@ func (e *Engine) agentSignInNow(ctx context.Context, c, now *Company, seat *org.
 }
 
 // signInLayers is what of layers, the ones handle's agent sets under c, says
-// where its harness's calls go or signs it in: its address variables
-// ([harnessprofile.Profile.RouteEnv]) and [ownSignIns], less any that hands a
-// tool one of the agent's own vendor credentials, never a sign-in.
+// where its harness's calls go or signs it in ([harnessprofile.SignIns]), less any
+// that hands a tool one of the agent's own vendor credentials, never a sign-in.
 func signInLayers(c *Company, handle string, agent *harness.Provider,
 	layers map[string]declaredLayer) map[string]declaredLayer {
 
@@ -190,9 +250,8 @@ func signInLayers(c *Company, handle string, agent *harness.Provider,
 	}
 	own := maps.Clone(layers)
 	maps.DeleteFunc(own, func(_ string, l declaredLayer) bool { return l.fact || namesAny(l.value, tools) })
-	texts := layerTexts(own)
-	profile := agent.Profile()
-	names := append(profile.RouteEnv(texts), ownSignIns(agent, texts)...)
+	uses := readSignIns(agent, layerTexts(own))
+	names := append(uses.Addresses(), uses.Own()...)
 	maps.DeleteFunc(own, func(name string, _ declaredLayer) bool { return !slices.Contains(names, name) })
 	return own
 }

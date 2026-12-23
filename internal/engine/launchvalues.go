@@ -45,12 +45,9 @@ type launchValues struct {
 // WHICH NAMES IS c'S TO SAY, the company the rest of the launch was built from,
 // or its instructions would name a server its box lacks. WHAT EACH HOLDS IS THE
 // RUNNING COMPANY'S: a token is issued as that company connects the seat, and a
-// variable the seat's launch would no longer read under it was withdrawn during
-// the wait, and is withheld.
-//
-// THE CREDENTIALS IT ISSUES ARE ISSUED HERE, side by side and within
-// [launchReadBound], so every later read of the resolution finds them settled
-// and none is asked for under that bound's end.
+// variable the seat no longer reads under it was withdrawn, and is withheld.
+// ISSUED HERE, side by side within [launchReadBound], so every later read finds
+// them settled.
 func (e *Engine) launchValues(ctx context.Context, c, now *Company, seat *org.Role, settings *org.RoleSandbox,
 	defaults []sandbox.SetupStep, boxDefaults []seataccess.BoxDefault,
 	declared map[string]declaredLayer) launchValues {
@@ -198,14 +195,11 @@ func (n namesRead) Lookup(name string) (string, bool) {
 // ONE TAKEN OUT OR RE-ROUTED MEANWHILE ENDS THE LAUNCH before its box
 // ([harness.Provider.SameEntry]): a new key belongs to a route this launch's
 // model, login and session were not chosen for. Nothing is misconfigured, so no
-// [sandbox.Why] classes it: the next attempt picks from the new entries.
-//
-// NOT A RESUMED TURN'S RELAUNCH, which goes on under agent whole: failing past
-// its record, it would end the run and a person's answer the turn holds. A run
-// refused on the old key is carried on under the entry as it is then
-// ([Engine.signInReplaced]). A key of the agent's own whose VALUE alone was
-// replaced for the new route goes to the old one: nothing keeps a value to
-// compare, and its settings read the same.
+// [sandbox.Why] classes it. NOT A RESUMED TURN'S RELAUNCH, which goes on under
+// agent whole: failing past its record, it would end the run and a person's
+// answer the turn holds, and a run refused on the old key is carried on under
+// the entry as it is then ([Engine.signInReplaced]). A key of the agent's own
+// whose VALUE alone was replaced is not seen: its settings read the same.
 func entryNow(ctx context.Context, c, now *Company, agent *harness.Provider,
 	resumed bool) (*harness.Provider, error) {
 
@@ -272,13 +266,16 @@ func (e *Engine) launchGiven(ctx context.Context, c *Company, seat *org.Role, ag
 				"credentials are not put there: run the seat's executor on an entry that signs in by another name")
 	}
 	signIn := string(entry.SignInID())
-	if run.signIn.unsigned {
+	if !run.signIn.entrys {
 		signIn = sandbox.NoSignIn
+	}
+	if run.signIn.unsigned {
 		log.WarnContext(ctx, "sandbox_run_not_signed_in", "seat", handle, "provider_key", entry.Key(),
 			"variables", run.signIn.lacking,
 			"detail", "the agent sets its own model sign-in in role.sandbox and these variables of it resolved to "+
 				"nothing, so the run starts signed in to no model; the entry's own sign-in is not used in its place")
 	}
+	run.signIn.logLoginLeftOut(ctx, handle)
 	// THE SEAT'S OWN SERVERS, which the bridge joins once the job has a name:
 	// a scoped MCP server is a credential the box holds, and the bridge is the
 	// seat's engine-side surface (its colleagues, its channels, its memory,
@@ -294,5 +291,6 @@ func (e *Engine) launchGiven(ctx context.Context, c *Company, seat *org.Role, ag
 		Secrets: launchSecrets(entry, own, run.env),
 		// AND WHAT THE RUN SIGNS IN AS, of the entry whose credentials these are.
 		SignInID: signIn,
+		NoLogin:  run.signIn.replacesLogin(),
 	}, nil
 }

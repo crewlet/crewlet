@@ -70,7 +70,7 @@ var plainName = regexp.MustCompile(`^[A-Za-z0-9._/~+-]+$`)
 // configuration defines custom:<name>. A region is no such name: it is the
 // cloud's own word, always a plain name, so any other value is a mistake.
 var chosenNames = []string{"AWS_PROFILE", "ANTHROPIC_VERTEX_PROJECT_ID", "VERTEX_PROJECT_ID",
-	"GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "HERMES_INFERENCE_PROVIDER"}
+	"GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "GOOGLE_VERTEX_PROJECT", "GCP_PROJECT", "HERMES_INFERENCE_PROVIDER"}
 
 // credentialPrefixes is how the registered runners' credentials begin where no
 // profile declares it (token_prefix, api_key_prefix): Anthropic's, OpenAI's and

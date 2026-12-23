@@ -31,6 +31,18 @@ func TestASignInOrLimitFieldTheEngineCannotUseIsRefused(t *testing.T) {
 			overrides: map[string]any{"sign_in_env": []any{"MY-TOKEN"}},
 			want:      "not an environment variable name",
 		},
+		"two sign-in routes of one id": {
+			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a"}, map[string]any{"id": "a"}}},
+			want:      "sign_in_routes[1] needs an id of its own",
+		},
+		"a sign-in route's name outside the grammar": {
+			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a", "address": []any{"MY-URL"}}}},
+			want:      `sign_in_routes[0] "MY-URL"`,
+		},
+		"a provider named on a harness of one": {
+			overrides: map[string]any{"provider_named_by": "model"},
+			want:      "provider_named_by is set without env_sign_in",
+		},
 		"overlapping prefixes": {
 			overrides: map[string]any{"token_prefix": "sk-ant-", "api_key_prefix": "sk-ant-api03-"},
 			want:      "overlap",

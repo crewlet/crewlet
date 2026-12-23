@@ -4359,6 +4359,10 @@ type executorRun struct {
 	// back by, kept together so neither is ever handed without the other
 	// ([executorRun.files], [executorRun.fileRules]).
 	logins map[string]boxLogin
+
+	// loginPaths is every path the harness keeps a login at in a box
+	// ([sandbox.Spec.LoginPaths]), whether or not the entry has one.
+	loginPaths []string
 }
 
 // newExecutorRun is the [executorRun] of a box run on agent, the executor-chain
@@ -4379,6 +4383,10 @@ func newExecutorRun(agent *harness.Provider) executorRun {
 		effort:    agent.Effort(),
 		webDenied: profile.EffectiveWebTools() == harnessprofile.WebToolsDenied,
 		workflows: agent.Workflows(),
+	}
+	run.loginPaths = slices.Clone(profile.CredentialPaths)
+	if profile.CredentialStore != nil {
+		run.loginPaths = append(run.loginPaths, executor.CredentialDocument)
 	}
 	rules := agent.SandboxCredentialRules()
 	for rel, source := range agent.SandboxCredentials() {
@@ -4426,11 +4434,8 @@ func newExecutorEnv(agent *harness.Provider, seat runEnv) executorEnv {
 	signIn := agentSignInOf(agent, own, seat.absent)
 	entry := entryEnv(signIn)
 	ours := maps.Clone(seat.env)
-	if signIn.unsigned {
-		// NOR THE AGENT'S OWN SIGN-IN WHERE THE ADDRESS IT IS FOR IS ABSENT.
-		for _, name := range signIn.own {
-			delete(ours, name)
-		}
+	for _, name := range signIn.withheld {
+		delete(ours, name)
 	}
 	// THE INTEGRATIONS' BOX DEFAULTS LOWEST OF ALL, beneath the entry's env
 	// too, and out of every sign-in judgment: a cloud CLI's region or token
@@ -4522,9 +4527,9 @@ func integrationsOwn(agent *harness.Provider, vars map[string]string) map[string
 // scrubbed by value each was lost from every kept transcript that named it.
 func launchSecrets(agent *harness.Provider, run runEnv, env map[string]string) []string {
 	secrets := slices.Clone(run.secrets)
-	signIn := agent.CredentialEnvNames()
+	profile := agent.Profile()
 	for _, key := range slices.Sorted(maps.Keys(env)) {
-		if harnessprofile.IsCredentialName(key) || slices.Contains(signIn, key) {
+		if signInName(&profile, key) {
 			secrets = append(secrets, env[key])
 		}
 	}
@@ -4558,19 +4563,16 @@ func entryEnv(signIn agentSignIn) map[string]string {
 	return env
 }
 
-// entrySignInName reports whether name is part of an entry's sign-in, which a
-// seat signing the harness in itself replaces ([agentSignIn.replaces]): a name the
-// harness signs in by, its profile's token and key variables (which an override may
-// have renamed) and its sign_in_env, such as Claude Code's gateway bearer token
-// and its cloud toggles ([harness.Provider.CredentialEnvNames]); and any
-// credential-named variable
-// ([harnessprofile.IsCredentialName]), such as a cloud sign-in's own key (Bedrock's
-// AWS_BEARER_TOKEN_BEDROCK or the AWS key pair), which with the entry's toggle
-// gone no request of the run reads, and which would sit in a box whose agent
-// runs with every permission as a company credential the seat's run never
-// uses.
-func entrySignInName(agent *harness.Provider, name string) bool {
-	return slices.Contains(agent.CredentialEnvNames(), name) || harnessprofile.IsCredentialName(name)
+// signInName reports whether name is part of a sign-in of profile's harness,
+// which a seat signing it in itself replaces ([agentSignIn.replaces]): a name it
+// signs in by ([harnessprofile.Profile.IsSignIn]), its cloud switches and headers
+// among them, and any credential-named variable
+// ([harnessprofile.IsCredentialName]), such as a cloud sign-in's own key, which
+// with the entry's switch gone no request of the run reads, and which would sit
+// in a box whose agent runs with every permission as a company credential the
+// seat's run never uses.
+func signInName(profile *harnessprofile.Profile, name string) bool {
+	return profile.IsSignIn(name) || harnessprofile.IsCredentialName(name)
 }
 
 // underlay adds defaults to env WITHOUT overwriting what is already there.

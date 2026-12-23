@@ -2,6 +2,8 @@ package engine
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -100,86 +102,297 @@ func TestAnAgentsAddressAndSignInAreOneRevisionsAtALaunch(t *testing.T) {
 					t.Errorf("the relaunch is given %s=%q, of the settings it no longer has", name, value)
 				}
 			}
-			if given.SignInID == sandbox.NoSignIn {
-				t.Error("the relaunch starts with no sign-in")
+			entrys := tc.want["ANTHROPIC_AUTH_TOKEN"] == "entry-now"
+			if given.NoLogin == entrys || (given.SignInID == sandbox.NoSignIn) == entrys {
+				t.Errorf("the relaunch is kept from the entry's login: %v, and recorded under %q, though the "+
+					"entry signs it in: %v", given.NoLogin, given.SignInID, entrys)
 			}
 		})
 	}
 }
 
+// addressOf is the variable that says where each harness sends the key it is
+// tested with; one that reads none is left out.
+var addressOf = map[string]string{"claude-code": "ANTHROPIC_BASE_URL", "qwen-code": "OPENAI_BASE_URL",
+	"copilot": "COPILOT_GH_HOST", "grok": "GROK_XAI_API_BASE_URL", "kimi-code": "KIMI_MODEL_BASE_URL",
+	"hermes": "OPENAI_BASE_URL", "antigravity-cli": "GOOGLE_GEMINI_BASE_URL"}
+
 // WHETHER AN AGENT SIGNS IN ITSELF IS WHAT IT DECLARES, NOT WHAT RESOLVED, on
-// every harness: with its own sign-in absent the run is given none of the
-// entry's, and starts signed in to nothing. One it may go without
-// (optional_keys) leaves the entry's in its place, at the entry's address alone;
-// an agent that sets only an address gets the entry's key there, as configured;
-// and its own key is not sent to the entry's address where its own is absent.
+// every harness, its entry on a key or on a login. Where it does, the run has
+// neither, its own sign-in there or absent; one it may go without leaves the
+// entry's, at the entry's address alone; an address alone gets the entry's.
 //
-// Mutations, each red: judge by the values that resolved; judge by name alone;
-// count an optional one as declared; let one stand at the agent's address; lay
-// the agent's key at the entry's address.
+// Mutations, each red: judge by the values that resolved; by name alone; count
+// an optional one as declared; lay the agent's key at the entry's address; keep
+// the login beside the agent's key, or out wherever there is one.
 func TestAnAgentThatSignsInItselfIsNeverGivenItsEntrysSignIn(t *testing.T) {
+	t.Parallel()
+	for _, name := range harnessprofile.ExecutorRunners() {
+		for _, onLogin := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s on a login %v", name, onLogin), func(t *testing.T) {
+				t.Parallel()
+				profile, ok := harnessprofile.Builtin(name)
+				if !ok {
+					t.Fatalf("no profile %q", name)
+				}
+				cfg := harness.Config{Key: "plan", Harness: name, Model: "some-model", StateDir: t.TempDir(), Timeout: time.Minute}
+				key, entrys := profile.APIKeyEnv, "company-key"
+				if profile.EnvSignIn {
+					key, cfg.Model = "OPENAI_API_KEY", "openai/some-model"
+				}
+				switch {
+				case onLogin:
+					entrys = ""
+				case profile.EnvSignIn:
+					cfg.Env = map[string]string{key: entrys}
+				default:
+					cfg.Auth = harness.Auth{Mode: harness.AuthAPIKey, APIKey: entrys}
+				}
+				entry, err := harness.New(cfg)
+				if err != nil {
+					t.Fatalf("harness.New: %v", err)
+				}
+				address := addressOf[name]
+				// A KEY NOTHING TIES TO THE RUN'S MODEL is a tool's: Hermes's
+				// model names no provider, and its entry has no key of that name.
+				tools := onLogin && profile.EnvSignIn && profile.ProviderNamedBy != harnessprofile.ProviderNamedByModel
+				for _, tc := range []struct {
+					what      string
+					values    map[string]string
+					absent    map[string]bool
+					addressed bool
+					// key is what the run has, and own whether the agent signs in.
+					key string
+					own bool
+				}{
+					{what: "a key that is absent", absent: map[string]bool{key: false}, own: !tools},
+					{what: "its address, and a key that is absent", addressed: true, own: true,
+						values: map[string]string{address: agentURL}, absent: map[string]bool{key: false}},
+					{what: "its address, and an optional key that is absent", addressed: true, own: true,
+						values: map[string]string{address: agentURL}, absent: map[string]bool{key: true}},
+					{what: "an optional key that is absent", absent: map[string]bool{key: true}, key: entrys},
+					{what: "its address alone", addressed: true, values: map[string]string{address: agentURL}, key: entrys},
+					{what: "a key of its own", values: map[string]string{key: "agents-key"}, key: "agents-key", own: !tools},
+					{what: "its address, and a key of its own", addressed: true, own: true,
+						values: map[string]string{address: agentURL, key: "agents-key"}, key: "agents-key"},
+					{what: "a key, and an address that is absent", addressed: true, own: true,
+						values: map[string]string{key: "agents-key"}, absent: map[string]bool{address: false}},
+				} {
+					if tc.addressed && address == "" {
+						continue
+					}
+					run := newExecutorEnv(entry, runEnv{env: tc.values, absent: tc.absent})
+					unsigned := tc.own && tc.key == ""
+					if got := run.env[key]; got != tc.key || run.signIn.unsigned != unsigned || run.signIn.entrys == tc.own {
+						t.Errorf("an agent that sets %s: the run has the key %q, unsigned %v, on the entry's %v; "+
+							"want %q, %v, %v", tc.what, got, run.signIn.unsigned, run.signIn.entrys, tc.key, unsigned, !tc.own)
+					}
+					// For a harness of many providers its login may be another
+					// one's, and stays unless the agent sets that address.
+					login := !tc.own || profile.EnvSignIn && !unsigned && !tc.addressed
+					if run.signIn.replacesLogin() == login {
+						t.Errorf("an agent that sets %s: the entry's login is in its box: %v, want %v",
+							tc.what, !login, login)
+					}
+					if tc.own && strings.Contains(fmt.Sprint(run.env), "company-key") {
+						t.Errorf("an agent that sets %s was given the entry's key: %v", tc.what, run.env)
+					}
+					if _, held := run.env["AGY_ADC_AUTH"]; held && tc.own {
+						t.Errorf("an agent that sets %s: the run is told to use a login it is not given", tc.what)
+					}
+					if want := tc.values[address]; address != "" && run.env[address] != want {
+						t.Errorf("an agent that sets %s: the run's address is %q, want %q", tc.what, run.env[address], want)
+					}
+				}
+			})
+		}
+	}
+}
+
+// NOTHING AN ENTRY SIGNS IN BY IS LEFT BESIDE AN AGENT'S OWN SIGN-IN at an
+// address of its own: every variable of the harness's table, headers and second
+// keys among them, the agent's there or absent.
+//
+// Mutations, each red: go by the credential-named variables alone; pair a key
+// with an address by how their names begin; drop a name from a profile's table.
+func TestNothingAnEntrySignsInByIsLeftBesideAnAgentsOwn(t *testing.T) {
 	t.Parallel()
 	for _, name := range harnessprofile.ExecutorRunners() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			profile, ok := harnessprofile.Builtin(name)
-			if !ok {
-				t.Fatalf("no profile %q", name)
-			}
-			cfg := harness.Config{Key: "plan", Harness: name, Model: "some-model", StateDir: t.TempDir(), Timeout: time.Minute}
-			key := profile.APIKeyEnv
-			if profile.EnvSignIn {
-				key, cfg.Model = "OPENAI_API_KEY", "openai/some-model"
-				cfg.Env = map[string]string{key: "company-key"}
-			} else {
-				cfg.Auth = harness.Auth{Mode: harness.AuthAPIKey, APIKey: "company-key"}
-			}
-			entry, err := harness.New(cfg)
-			if err != nil {
-				t.Fatalf("harness.New: %v", err)
-			}
-			// The address that key is sent to, where the harness reads one.
-			var address string
-			for _, route := range profile.IdentityEnv {
-				if strings.HasSuffix(route, "_BASE_URL") && (!profile.EnvSignIn || route == "OPENAI_BASE_URL") {
-					address = route
-					break
-				}
-			}
-			for _, tc := range []struct {
-				what      string
-				values    map[string]string
-				absent    map[string]bool
-				addressed bool
-				key       string
-			}{
-				{what: "a key that is absent", absent: map[string]bool{key: false}},
-				{what: "its address, and a key that is absent", addressed: true,
-					values: map[string]string{address: agentURL}, absent: map[string]bool{key: false}},
-				{what: "its address, and an optional key that is absent", addressed: true,
-					values: map[string]string{address: agentURL}, absent: map[string]bool{key: true}},
-				{what: "an optional key that is absent", absent: map[string]bool{key: true}, key: "company-key"},
-				{what: "its address alone", addressed: true, values: map[string]string{address: agentURL}, key: "company-key"},
-				{what: "a key of its own", values: map[string]string{key: "agents-key"}, key: "agents-key"},
-				{what: "a key, and an address that is absent", addressed: true,
-					values: map[string]string{key: "agents-key"}, absent: map[string]bool{address: false}},
-			} {
-				if tc.addressed && address == "" {
+			profile, _ := harnessprofile.Builtin(name)
+			for _, route := range profile.SignInRoutes {
+				at := slices.Concat(route.Address, route.Place)
+				names := slices.Concat(route.Signs, route.MaySign)
+				if len(at) == 0 {
 					continue
 				}
-				run := newExecutorEnv(entry, runEnv{env: tc.values, absent: tc.absent})
-				if got := run.env[key]; got != tc.key || run.signIn.unsigned != (tc.key == "") {
-					t.Errorf("an agent that sets %s: the run has the key %q and unsigned %v, want %q",
-						tc.what, got, run.signIn.unsigned, tc.key)
-				}
-				if tc.key == "" && strings.Contains(fmt.Sprint(run.env), "company-key") {
-					t.Errorf("an agent that sets %s was given the entry's key: %v", tc.what, run.env)
-				}
-				if want := tc.values[address]; address != "" && run.env[address] != want {
-					t.Errorf("an agent that sets %s: the run's address is %q, want %q", tc.what, run.env[address], want)
+				for _, entrys := range names {
+					cfg := harness.Config{Key: "plan", Harness: name, Model: route.ID + "/some-model",
+						StateDir: t.TempDir(), Timeout: time.Minute, Env: map[string]string{}}
+					switch entrys {
+					case profile.APIKeyEnv:
+						cfg.Auth = harness.Auth{Mode: harness.AuthAPIKey, APIKey: "company-key"}
+					case profile.TokenEnv:
+						cfg.Auth = harness.Auth{Token: "company-key"}
+					default:
+						cfg.Env[entrys] = "company-key"
+					}
+					if _, subscription := profile.SubscriptionEnv[route.Switch]; route.Switch != "" && !subscription {
+						cfg.Env[route.Switch] = "true"
+					}
+					entry, err := harness.New(cfg)
+					if err != nil {
+						t.Fatalf("harness.New: %v", err)
+					}
+					if !strings.Contains(fmt.Sprint(entry.SandboxEnv()), "company-key") {
+						t.Fatalf("%s: the entry's %s is not in its env", route.ID, entrys)
+					}
+					for _, own := range names {
+						for _, there := range []bool{true, false} {
+							seat := runEnv{env: map[string]string{at[0]: agentURL}, absent: map[string]bool{}}
+							if there {
+								seat.env[own] = "agents-key"
+							} else {
+								seat.absent[own] = false
+							}
+							run := newExecutorEnv(entry, seat)
+							if strings.Contains(fmt.Sprint(run.env), "company-key") || run.signIn.entrys ||
+								!run.signIn.replacesLogin() || run.signIn.unsigned == there {
+								t.Errorf("%s: the agent sets %s, and %s there %v: beside the entry's %s the run has %v, "+
+									"unsigned %v, on the entry's %v, its login left out %v", route.ID, at[0], own, there,
+									entrys, run.env, run.signIn.unsigned, run.signIn.entrys, run.signIn.replacesLogin())
+							}
+						}
+					}
 				}
 			}
 		})
+	}
+}
+
+// WHAT COUNTS AS AN AGENT'S ADDRESS OR SIGN-IN: a cloud's region, set for its
+// own tools, only where that cloud is on; a provider's own key, whichever other
+// sign-in the harness has; and, on a harness of many providers, an absent key for
+// the provider the model is on alone.
+//
+// Mutations, each red: count a region wherever it is set; judge an absent key
+// whatever the model's provider; leave the login's switch beside a key; take out
+// the switch of the route the agent signs in on; count a header as the sign-in of a
+// run whose key is absent, or leave it there.
+func TestWhatCountsAsAnAgentsOwnSignIn(t *testing.T) {
+	t.Parallel()
+	bedrock := map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_BEARER_TOKEN_BEDROCK": "company-key"}
+	for name, tc := range map[string]struct {
+		harness, model string
+		entry          map[string]string
+		auth           harness.Auth
+		values         map[string]string
+		absent         []string
+		want           map[string]string
+		gone           []string
+		unsigned       bool
+		entrys, login  bool
+	}{
+		"a region for a cloud's own tools": {harness: "claude-code", values: map[string]string{"ANTHROPIC_API_KEY": "agents-key"},
+			absent: []string{"AWS_REGION"}, want: map[string]string{"ANTHROPIC_API_KEY": "agents-key"}},
+		"the same beside an entry on that cloud": {harness: "claude-code", entry: bedrock, auth: harness.Auth{Mode: harness.AuthEnv},
+			values: map[string]string{"ANTHROPIC_API_KEY": "agents-key", "AWS_ACCESS_KEY_ID": "tool"},
+			absent: []string{"AWS_REGION"}, want: map[string]string{"ANTHROPIC_API_KEY": "agents-key"},
+			gone: []string{"CLAUDE_CODE_USE_BEDROCK", "AWS_BEARER_TOKEN_BEDROCK"}},
+		"a region where the agent turns the cloud on": {harness: "claude-code", unsigned: true,
+			values: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_BEARER_TOKEN_BEDROCK": "agents-key"},
+			absent: []string{"AWS_REGION"}, gone: []string{"CLAUDE_CODE_USE_BEDROCK", "AWS_BEARER_TOKEN_BEDROCK"}},
+		"a header beside a key that is absent": {harness: "claude-code", unsigned: true,
+			values: map[string]string{"ANTHROPIC_BASE_URL": agentURL, "ANTHROPIC_CUSTOM_HEADERS": "x-agent: one"},
+			absent: []string{"ANTHROPIC_AUTH_TOKEN"}, want: map[string]string{"ANTHROPIC_BASE_URL": agentURL},
+			gone: []string{"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS"}},
+		"a cloud's keys for its tools": {harness: "claude-code", entry: bedrock, auth: harness.Auth{Mode: harness.AuthEnv},
+			values: map[string]string{"AWS_ACCESS_KEY_ID": "tool"}, entrys: true, login: true, want: bedrock},
+		"its own keys on the entry's cloud": {harness: "claude-code", entry: bedrock, auth: harness.Auth{Mode: harness.AuthEnv},
+			values: map[string]string{"ANTHROPIC_BEDROCK_BASE_URL": agentURL, "AWS_ACCESS_KEY_ID": "agents-key"},
+			want:   map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_ACCESS_KEY_ID": "agents-key"},
+			gone:   []string{"AWS_BEARER_TOKEN_BEDROCK"}},
+		"a provider's key whose address is absent": {harness: "copilot", unsigned: true,
+			entry:  map[string]string{"COPILOT_PROVIDER_BASE_URL": entryURL, "COPILOT_PROVIDER_API_KEY": "company-key"},
+			values: map[string]string{"COPILOT_PROVIDER_API_KEY": "agents-key"}, absent: []string{"COPILOT_PROVIDER_BASE_URL"},
+			gone: []string{"COPILOT_PROVIDER_API_KEY"}},
+		"a key where the entry has a login": {harness: "antigravity-cli", values: map[string]string{"GEMINI_API_KEY": "agents-key"},
+			want: map[string]string{"GEMINI_API_KEY": "agents-key"}, gone: []string{"AGY_ADC_AUTH"}},
+		"its own login file": {harness: "antigravity-cli", values: map[string]string{"GOOGLE_APPLICATION_CREDENTIALS": "/home/agent/own.json"},
+			want: map[string]string{"AGY_ADC_AUTH": "true", "GOOGLE_APPLICATION_CREDENTIALS": "/home/agent/own.json"}},
+		"another provider's key that is absent": {harness: "opencode", model: "openai/some-model", entrys: true, login: true,
+			entry:  map[string]string{"OPENAI_API_KEY": "company-key", "ANTHROPIC_API_KEY": "company-other"},
+			absent: []string{"ANTHROPIC_API_KEY"}, want: map[string]string{"OPENAI_API_KEY": "company-key"},
+			gone: []string{"ANTHROPIC_API_KEY"}},
+		"the model's provider's key that is absent": {harness: "opencode", model: "openai/some-model", unsigned: true,
+			entry:  map[string]string{"OPENAI_API_KEY": "company-key", "ANTHROPIC_API_KEY": "company-other"},
+			absent: []string{"OPENAI_API_KEY"}, gone: []string{"OPENAI_API_KEY"}},
+		"an absent key where nothing names the provider": {harness: "hermes", login: true,
+			entry:  map[string]string{"OPENAI_API_KEY": "company-key", "ANTHROPIC_API_KEY": "company-other"},
+			absent: []string{"ANTHROPIC_API_KEY"}, want: map[string]string{"OPENAI_API_KEY": "company-key"}},
+		"the provider a variable names": {harness: "hermes", entrys: true, login: true,
+			entry:  map[string]string{"HERMES_INFERENCE_PROVIDER": "openai-api", "OPENAI_API_KEY": "company-key", "ANTHROPIC_API_KEY": "company-other"},
+			absent: []string{"ANTHROPIC_API_KEY"}, want: map[string]string{"OPENAI_API_KEY": "company-key"}},
+		"another name of one provider": {harness: "hermes",
+			entry:  map[string]string{"ANTHROPIC_API_KEY": "company-key", "OPENAI_API_KEY": "company-other"},
+			values: map[string]string{"ANTHROPIC_BASE_URL": agentURL, "CLAUDE_CODE_OAUTH_TOKEN": "agents-plan"},
+			want:   map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "agents-plan", "OPENAI_API_KEY": "company-other"},
+			gone:   []string{"ANTHROPIC_API_KEY"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			model := tc.model
+			if model == "" {
+				model = "some-model"
+			}
+			entry, err := harness.New(harness.Config{Key: "plan", Harness: tc.harness, Model: model, Env: tc.entry,
+				Auth: tc.auth, StateDir: t.TempDir(), Timeout: time.Minute})
+			if err != nil {
+				t.Fatalf("harness.New: %v", err)
+			}
+			absent := map[string]bool{}
+			for _, name := range tc.absent {
+				absent[name] = false
+			}
+			run := newExecutorEnv(entry, runEnv{env: tc.values, absent: absent})
+			if !holdsPairs(run.env, tc.want) {
+				t.Errorf("the run has %v, want %v", run.env, tc.want)
+			}
+			for _, name := range tc.gone {
+				if value, held := run.env[name]; held {
+					t.Errorf("the run has %s=%q", name, value)
+				}
+			}
+			if s := run.signIn; s.unsigned != tc.unsigned || s.entrys != tc.entrys || s.replacesLogin() == tc.login {
+				t.Errorf("the run is unsigned %v, on the entry's sign-in %v, its login left out %v; want %v, %v, %v",
+					s.unsigned, s.entrys, s.replacesLogin(), tc.unsigned, tc.entrys, !tc.login)
+			}
+		})
+	}
+}
+
+// A RUN ON ITS AGENT'S OWN KEY IS NOT ITS ENTRY'S: its record names no sign-in of
+// the entry's, so a refusal of that key marks the entry for nobody.
+//
+// Mutation: record a run that is signed in under its entry's sign-in, and this
+// fails.
+func TestARunOnItsAgentsOwnKeyIsNotItsEntrys(t *testing.T) {
+	t.Parallel()
+	c, seat, agent := signInCompany(t, "company-key",
+		map[string]string{"ANTHROPIC_BASE_URL": agentURL, "ANTHROPIC_AUTH_TOKEN": "agents-key"})
+	e := &Engine{issuers: []seatIssuer{}, environ: config.MapSource{}}
+	e.epoch.current.Store(c)
+	given := givenNow(t, e, c, seat, agent)
+	if given.Env["ANTHROPIC_AUTH_TOKEN"] != "agents-key" || given.SignInID != sandbox.NoSignIn || !given.NoLogin {
+		t.Errorf("the run is given %+v, want the agent's key and no sign-in of the entry's", given)
+	}
+	e.noteRunEnded(t.Context(), c, sandbox.PendingRun{TurnID: "t1", AgentHandle: seat.Handle(),
+		Launch: sandbox.LaunchRecord{ProviderKey: "plan", SignInID: given.SignInID}},
+		sandbox.RunEnding{Text: "Failed to authenticate. API Error: 401 {\"type\":\"error\"}",
+			Error: "Failed to authenticate. API Error: 401", At: time.Now()})
+	if err := planOf(t, c).Unready(t.Context()); err != nil || planOf(t, c).Plan().State(time.Now()).LastFailure != nil {
+		t.Errorf("the entry is blamed for a key of its agent's: %v", err)
 	}
 }
 
@@ -199,7 +412,7 @@ func TestARunWithoutItsAgentsOwnSignInIsNotItsEntrys(t *testing.T) {
 	e.epoch.current.Store(c)
 	given := givenNow(t, e, c, seat, agent)
 	if _, held := given.Env["ANTHROPIC_AUTH_TOKEN"]; held || given.Env["ANTHROPIC_BASE_URL"] != agentURL ||
-		slices.Contains(given.Secrets, "company-key") || given.SignInID != sandbox.NoSignIn {
+		slices.Contains(given.Secrets, "company-key") || given.SignInID != sandbox.NoSignIn || !given.NoLogin {
 		t.Errorf("the run is given %+v, want the agent's address and no sign-in", given)
 	}
 	for _, event := range []string{"sandbox_env_unresolved", "sandbox_run_not_signed_in"} {
@@ -221,6 +434,63 @@ func TestARunWithoutItsAgentsOwnSignInIsNotItsEntrys(t *testing.T) {
 	}
 	if carried := e.signInReplaced(t.Context(), c, resumeInput{Run: run, Ended: refused}); carried != nil {
 		t.Errorf("the run is carried on as %+v, though no sign-in was replaced", carried)
+	}
+}
+
+// A LOGIN LEFT OUT FOR ONE PROVIDER'S KEY IS SAID, since the run's model may be
+// another's: the line names the agent's settings behind it. One nobody has signed
+// in to is no line, and nor is one the box is handed.
+//
+// Not parallel: it reads the process-wide logger. Mutations, each red: say
+// nothing; say it of a login that is not there; name every
+// address the agent sets.
+func TestALoginLeftOutForAnAgentsOwnKeyIsSaid(t *testing.T) {
+	both := map[string]string{"OPENAI_BASE_URL": agentURL, "OPENAI_API_KEY": "agents-key", "MODE": "strict",
+		"GEMINI_BASE_URL": agentURL}
+	for name, tc := range map[string]struct {
+		settings map[string]string
+		login    bool
+		said     bool
+	}{
+		"a provider's address and key":      {settings: both, login: true, said: true},
+		"with no login kept":                {settings: both},
+		"the address alone":                 {settings: map[string]string{"OPENAI_BASE_URL": agentURL}, login: true},
+		"another provider's address, a key": {settings: map[string]string{"GEMINI_BASE_URL": agentURL, "OPENAI_API_KEY": "agents-key"}, login: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureEngineLogs(t)
+			entry, err := harness.New(harness.Config{Key: "plan", Harness: "hermes", Model: "some-model",
+				StateDir: t.TempDir(), Timeout: time.Minute})
+			if err != nil {
+				t.Fatalf("harness.New: %v", err)
+			}
+			if tc.login {
+				for _, source := range entry.SandboxCredentials() {
+					if err := os.MkdirAll(filepath.Dir(source), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(source, []byte("{}"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			newExecutorEnv(entry, runEnv{env: tc.settings}).signIn.logLoginLeftOut(t.Context(), "builder")
+			told := logs.records("sandbox_entry_login_left_out", "builder")
+			if !tc.said {
+				if len(told) != 0 {
+					t.Errorf("the log says %v, want nothing", told)
+				}
+				return
+			}
+			if len(told) != 1 {
+				t.Fatalf("the log says %v, want one line", told)
+			}
+			line := fmt.Sprint(told[0])
+			if !strings.Contains(line, "OPENAI_API_KEY") || !strings.Contains(line, "OPENAI_BASE_URL") ||
+				strings.Contains(line, "MODE") || strings.Contains(line, "GEMINI") || strings.Contains(line, "agents-key") || strings.Contains(line, agentURL) {
+				t.Errorf("the line is %s, want the two settings named and no value", line)
+			}
+		})
 	}
 }
 

@@ -80,16 +80,16 @@ func TestACarriedSessionContinuesOnlyUnderTheEntryItRanUnder(t *testing.T) {
 }
 
 // EVERY ENDPOINT A RUNNER DECLARES IS ITS ENTRY'S ROUTE. An entry's identity
-// is built from the variables its profile declares a route
-// (harnessprofile.Profile.RouteEnv), so an endpoint missing there lets an
-// entry whose endpoint moved keep it. Every runner declares, with its role,
-// each variable that moves, signs or shapes its requests ([router]): every
-// endpoint is in the route, every role valid, and every pin that hands the run
-// a value of the entry's env hands its own declared variable's.
+// is built from its profile's route (harnessprofile.Profile.RouteEnv), so an
+// endpoint missing there lets an entry whose endpoint moved keep it: every one a
+// runner declares ([router]) is in it, every role is valid, and every pin that
+// hands the run a value of the entry's env hands its own declared variable's.
 //
-// Mutation: drop a runner's declaration (Muse's), an endpoint from identity_env
-// (Grok's GROK_MODELS_BASE_URL, Copilot's GH_HOST) or a pinned one from its
-// runner's declaration (Qwen's), or pin one variable from another's: red.
+// AND EVERY SIGNING NAME ONE DECLARES IS A SIGN-IN OF ITS PROFILE'S, or a launch
+// could not tell whose it is.
+//
+// Mutation: drop a signing name from sign_in_routes, a runner's declaration, an
+// endpoint from identity_env or a pinned one from its runner's: red.
 func TestEveryEndpointARunnerDeclaresIsItsEntrysRoute(t *testing.T) {
 	t.Parallel()
 	for _, h := range Registered() {
@@ -137,9 +137,32 @@ func TestEveryEndpointARunnerDeclaresIsItsEntrysRoute(t *testing.T) {
 				switch {
 				case !v.Role.Valid():
 					t.Errorf("%s declares %s with the role %q, which is none", h.Name(), v.Name, v.Role)
-				case v.Role == roleEndpoint && !slices.Contains(route, v.Name):
+				case v.Role == roleEndpoint && !slices.Contains(route, v.Name) &&
+					(!harnessprofile.IsCredentialName(v.Name) || !profile.IsAddress(v.Name)):
+					// ONE NAMED LIKE A CREDENTIAL (pi's KIMI_OAUTH_HOST) is in its
+					// sign_in_routes alone: identity_env takes none.
 					t.Errorf("%s declares %s an endpoint, and its profile's route (identity_env, the "+
 						"sign_in_env switches) leaves it out: add it to identity_env", h.Name(), v.Name)
+				case v.Role == roleSigns && !profile.IsSignIn(v.Name) && !profile.IsAddress(v.Name):
+					t.Errorf("%s declares %s to sign its requests, and its profile's sign_in_routes leave "+
+						"it out, so a launch can't tell whose sign-in it is: add it to its route", h.Name(), v.Name)
+				}
+			}
+			// AND EACH ADDRESS IS OF A ROUTE that says what signs in there.
+			for _, name := range profile.IdentityEnv {
+				routed := name == profile.ProviderNamedBy ||
+					slices.ContainsFunc(profile.SignInRoutes, func(r harnessprofile.SignInRoute) bool {
+						return slices.Contains(r.Address, name) || slices.Contains(r.Place, name)
+					})
+				if !routed {
+					t.Errorf("%s's identity_env holds %s, and no route of its sign_in_routes does", h.Name(), name)
+				}
+			}
+			for _, r := range profile.SignInRoutes {
+				for _, name := range slices.Concat(r.Address, r.Place) {
+					if !slices.Contains(profile.IdentityEnv, name) && !harnessprofile.IsCredentialName(name) {
+						t.Errorf("%s's route %s has the address %s, and identity_env leaves it out", h.Name(), r.ID, name)
+					}
 				}
 			}
 		})
@@ -177,6 +200,41 @@ func TestAHermesRunsRouteIsWhatItsReleaseReads(t *testing.T) {
 	if got := slices.Sorted(slices.Values(routeNames(Hermes{}.routing()))); !slices.Equal(got,
 		slices.Sorted(slices.Values(read))) {
 		t.Errorf("the Hermes runner declares %v, and 0.23.3 reads %v", got, read)
+	}
+}
+
+// A HERMES KEY GOES TO THE ADDRESS ITS RELEASE SENDS IT TO: 0.23.3's
+// PROVIDER_REGISTRY rows, each address with the keys tried there, kept as read,
+// for those the two names' beginnings don't pair.
+//
+// Mutation: drop ZAI_API_KEY from the zai route, and the test goes red.
+func TestAHermesKeyGoesWhereItsReleaseSendsIt(t *testing.T) {
+	t.Parallel()
+	profile, ok := harnessprofile.Builtin("hermes")
+	if !ok {
+		t.Fatal("no built-in hermes profile")
+	}
+	for address, keys := range map[string][]string{
+		"GLM_BASE_URL":                     {"GLM_API_KEY", "ZAI_API_KEY", "Z_AI_API_KEY"},
+		"ARCEE_BASE_URL":                   {"ARCEEAI_API_KEY"},
+		"ANTHROPIC_BASE_URL":               {"ANTHROPIC_API_KEY", "ANTHROPIC_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"},
+		"GEMINI_BASE_URL":                  {"GOOGLE_API_KEY", "GEMINI_API_KEY"},
+		"ALIBABA_CODING_PLAN_BASE_URL":     {"ALIBABA_CODING_PLAN_API_KEY", "DASHSCOPE_API_KEY"},
+		"ALIBABA_TOKEN_PLAN_CN_BASE_URL":   {"ALIBABA_TOKEN_PLAN_CN_API_KEY", "ALIBABA_TOKEN_PLAN_API_KEY"},
+		"META_BASE_URL":                    {"MODEL_API_KEY", "META_API_KEY", "META_MODEL_API_KEY"},
+		"HF_BASE_URL":                      {"HF_TOKEN"},
+		"RAMP_ROUTER_BASE_URL":             {"RAMP_ROUTER_API_KEY", "ROUTER_API_KEY"},
+		"AWS_ENDPOINT_URL_BEDROCK_RUNTIME": {"AWS_BEARER_TOKEN_BEDROCK", "AWS_ACCESS_KEY_ID"},
+	} {
+		uses := profile.SignIns(map[string]string{address: "https://agent.example.com/v1"}, nil, "")
+		for _, key := range keys {
+			if at := uses.AddressesOf(key); !slices.Equal(at, []string{address}) {
+				t.Errorf("%s is sent to %v, want %s", key, at, address)
+			}
+		}
+		if at := uses.AddressesOf("XAI_API_KEY"); len(at) != 0 {
+			t.Errorf("XAI_API_KEY is sent to %v", at)
+		}
 	}
 }
 
