@@ -27,6 +27,21 @@ import (
 // it to the box: every file whole, at its path under the runner's root.
 type HarnessMemory struct {
 	Files []HarnessMemoryFile
+
+	// Note is what the run's brief says of this memory, "" for nothing: the
+	// project it is laid for, which the seat's prompt, the same for every run,
+	// cannot say. Added as the brief is handed over, so the prompt a run's
+	// record carries, published before the memory is read, does not show it.
+	Note string
+}
+
+// noted is brief, one a launch hands its run, with what it says of memory; an
+// empty one, which the launch does not hand, stays empty.
+func (m *HarnessMemory) noted(brief string) string {
+	if m == nil || m.Note == "" || brief == "" {
+		return brief
+	}
+	return brief + "\n\n" + m.Note
 }
 
 // HarnessMemoryFile is one stored file of a [HarnessMemory].
@@ -36,6 +51,10 @@ type HarnessMemoryFile struct {
 
 	// Executable is whether the box is given it with its executable bit.
 	Executable bool
+
+	// Stored is the digest of the copy the set holds, where Content is that
+	// copy laid in another order for the run; "" where Content is the copy.
+	Stored string
 
 	// Store is set for a store the harness's row declares, a SQLite file:
 	// Content is then empty, and its bytes are streamed into the box, never

@@ -1463,9 +1463,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	memoryRoom := memorySpool{c: c}
 	handle, err := runner.Start(ctx, box, RunRequest{
 		System:       buildSystem(req, Workspace(box.Home()), browserOut),
-		Brief:        continued.brief,
-		FreshBrief:   continued.fresh,
-		RefusedBrief: continued.refused,
+		Brief:        memory.noted(continued.brief),
+		FreshBrief:   memory.noted(continued.fresh),
+		RefusedBrief: memory.noted(continued.refused),
 		FreshWiring:  freshWiring,
 		Resume:       continued.session,
 		Carried:      continued.carried,

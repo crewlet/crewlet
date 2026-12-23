@@ -454,7 +454,7 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		// what the run then saves of it (harnessmemory.go). Read by the launch
 		// itself, once its turn's previous job has saved its own.
 		Memory: func(ctx context.Context) *sandbox.HarnessMemory {
-			return e.launchMemory(ctx, handle, agent.Harness())
+			return e.launchMemory(ctx, handle, agent.Harness(), workOf(company, l.seat, l.turn))
 		},
 		MemoryAuthors: memoryAuthors(l.turn),
 		// AND ITS TRUST IN REPOSITORIES' OWN CONFIG FOR THAT HARNESS, the
