@@ -43,6 +43,9 @@ type Executor struct {
 	// ProbeArgs is a command whose success shows the harness has what its
 	// runner starts beyond its release; none for a runner that needs no probe.
 	ProbeArgs []string `yaml:"probe_args,omitempty"`
+	// ProbeCause is the likely cause where ProbeArgs fails and what to do about
+	// it, for a harness whose release is not it; "" where an older release is.
+	ProbeCause string `yaml:"probe_cause,omitempty"`
 }
 
 // ErrExecutorOverride marks an `overrides` that sets `executor`: which
