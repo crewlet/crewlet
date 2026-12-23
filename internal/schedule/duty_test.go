@@ -201,7 +201,7 @@ func (f faultyBackend) Now(context.Context, coord.Class) (time.Time, error) {
 func (f faultyBackend) WatchLive(context.Context, coord.Class) (<-chan coord.LeaseWrite, error) {
 	return nil, f.err
 }
-func (f faultyBackend) PreferredResources(context.Context, coord.Class, string) (map[string]struct{}, error) {
+func (f faultyBackend) PreferredNodes(context.Context, coord.Class) (map[string]string, error) {
 	return nil, f.err
 }
 func (f faultyBackend) FleetProtocolFloor(context.Context) (int, bool, error) {

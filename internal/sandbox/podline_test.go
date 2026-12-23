@@ -79,12 +79,6 @@ func podLine(t *testing.T, memory, pods int64, seats map[string]SeatStart) (*coo
 	return rig, holds, cell
 }
 
-// later moves the rig's clock on a minute, once the line has been judged on all that moved.
-func later(rig *coordRig) {
-	synctest.Wait()
-	rig.now = rig.now.Add(time.Minute)
-}
-
 // A MESSAGE WHOSE RUN'S BOX HAS NO ROOM IN THE QUOTA WAITS FOR SOME, on a node that keeps
 // none of its own too: the quota is read again every [podRoomEvery], since no other node
 // says when a box of its own ended, and no more once nobody waits.
@@ -117,6 +111,28 @@ func TestAMessageWaitsUntilTheQuotaHasRoomForItsBox(t *testing.T) {
 		time.Sleep(4 * podRoomEvery)
 		if again := cell.read(); again != read {
 			t.Errorf("the quota was read %d times with nobody waiting for it", again-read)
+		}
+	})
+}
+
+// THE QUOTA IS READ FOR WHO WAITS FOR IT ALONE, each reading being a call to the cluster:
+// not for an agent that waits for the node's machine.
+//
+// Mutation: read it whoever waits.
+func TestTheQuotaIsReadForWhoWaitsForItAlone(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		rig, _, cell := podLine(t, 4, 9, map[string]SeatStart{"host": {}})
+		runsIn(t, rig, "swe", "box-1", 3)
+		if claim, _ := asksRoom(t, rig, "host", "w1", 3); claim != nil {
+			t.Fatal("a run was given more than the machine has left")
+		}
+		for range 4 {
+			rig.coordinator.kickRoomLine()
+			time.Sleep(podRoomEvery)
+		}
+		if read := cell.read(); read != 0 {
+			t.Errorf("the quota was read %d times for an agent that waits for the machine", read)
 		}
 	})
 }
@@ -233,7 +249,7 @@ func TestTheMachinesLineAndTheQuotasDoNotHoldEachOtherBack(t *testing.T) {
 		rig, holds, cell := podLine(t, 4, 0, map[string]SeatStart{"swe": {}, "host": {}, "pod": podSeat})
 		runsIn(t, rig, "swe", "box-1", 3)
 		asksRoom(t, rig, "host", "w1", 3)
-		later(rig)
+		later(rig, time.Minute)
 		asks(t, rig, "pod", "w2", podRun)
 		if got := calledSeats(holds); len(got) != 0 {
 			t.Fatalf("%v called with room in neither place, want nobody", got)
@@ -352,15 +368,15 @@ func TestAQuotaThatCouldNotBeReadIsNoFullOne(t *testing.T) {
 func TestAMessageWhoseBoxTheQuotaRefusedKeepsItsPlace(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		rig, holds, cell := podLine(t, 4, 0, map[string]SeatStart{"qa": podSeat, "pm": podSeat, "host": {}})
+		rig, holds, cell := podLine(t, 4, 0, map[string]SeatStart{"qa": podSeat, "pm": podSeat, "host": {Needs: hostRoom(1)}})
 		c, began := rig.coordinator, rig.now
 		asks(t, rig, "qa", "w1", podRun)
-		later(rig)
+		later(rig, time.Minute)
 		cell.has(1)
 		qa, _ := asks(t, rig, "qa", "w1", podRun)
 		cell.has(0)
 		asks(t, rig, "pm", "w2", podRun)
-		later(rig)
+		later(rig, time.Minute)
 		qa.KeepPlace()
 		qa.Release()
 		if waits := c.PodWaits(); waits.Agents != 2 || waits.Seat != "qa" || !waits.Since.Equal(began) {
@@ -373,6 +389,11 @@ func TestAMessageWhoseBoxTheQuotaRefusedKeepsItsPlace(t *testing.T) {
 			t.Errorf("%v called with room for one, want the message that was refused", got)
 		}
 
+		runsIn(t, rig, "swe", "box-1", 4)
+		if claim, _ := asksRoom(t, rig, "host", "w3", 1); claim != nil {
+			t.Fatal("a run was given more than the machine has left")
+		}
+		runOver(rig, "swe", "box-1")
 		host, _ := asksRoom(t, rig, "host", "w3", 1)
 		host.KeepPlace()
 		host.Release()
@@ -477,15 +498,15 @@ func TestASeatWhoseBoxesMovedWaitsWhereTheyAreMade(t *testing.T) {
 func TestAnAgentWaitingForTheQuotaIsCountedApart(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		rig, _, cell := podLine(t, 4, 0, map[string]SeatStart{"swe": podSeat, "qa": podSeat, "pm": podSeat, "host": {}})
+		rig, _, _ := podLine(t, 4, 0, map[string]SeatStart{"swe": podSeat, "qa": podSeat, "pm": podSeat, "host": {}})
 		c := rig.coordinator
 		runsIn(t, rig, "swe", "box-1", 3)
 		asks(t, rig, "swe", "w0", podRun)
-		later(rig)
+		later(rig, time.Minute)
 		began := rig.now
 		for _, ask := range [][2]string{{"qa", "w1"}, {"pm", "w2"}, {"qa", "w3"}} {
 			asks(t, rig, ask[0], ask[1], podRun)
-			later(rig)
+			later(rig, time.Minute)
 		}
 		asksRoom(t, rig, "host", "w4", 3)
 		synctest.Wait()
@@ -496,13 +517,11 @@ func TestAnAgentWaitingForTheQuotaIsCountedApart(t *testing.T) {
 		if got := c.RoomWaits(); got.Agents != 1 || got.Seat != "host" || got.QuotaShort != "" {
 			t.Errorf("one waiting for the node reads %+v, want host alone", got)
 		}
-		cell.has(9)
-		time.Sleep(podRoomEvery)
-		for _, ask := range [][2]string{{"qa", "w1"}, {"pm", "w2"}, {"qa", "w3"}} {
-			asks(t, rig, ask[0], ask[1], podRun)
+		for _, gone := range [][2]string{{"qa", "w1"}, {"pm", "w2"}, {"qa", "w3"}} {
+			c.LeaveRoomLine(gone[0], []string{gone[1]})
 		}
 		if got := c.PodWaits(); got != (RoomWaits{}) {
-			t.Errorf("once each was given its room %+v wait", got)
+			t.Errorf("once no idle agent waits, on a quota as full, it reads %+v", got)
 		}
 	})
 }
@@ -556,9 +575,9 @@ func TestATurnsWaitForTheQuotaIsMeasured(t *testing.T) {
 		told := &waitedPods{}
 		rig.coordinator.boxBudget.meter = told
 		asks(t, rig, "qa", "w1", podRun)
-		later(rig)
+		later(rig, time.Minute)
 		asks(t, rig, "qa", "w1", podRun)
-		later(rig)
+		later(rig, time.Minute)
 		cell.has(2)
 		asks(t, rig, "qa", "w1", podRun)
 		asks(t, rig, "swe", "w2", podRun)

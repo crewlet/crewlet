@@ -107,6 +107,12 @@ type Config struct {
 	// Profile is what this node is: its roles and labels.
 	Profile placement.NodeProfile
 
+	// Loads is what each seat uses of a node on average, and Room what this node
+	// has for them: what the seats are spread over the nodes by, see
+	// [seat.Config].Loads and Room. Nil spreads them by number.
+	Loads func(context.Context) (map[uuid.UUID]placement.Load, error)
+	Room  func() placement.Load
+
 	// Status is what this node is DOING, advertised to peers on the
 	// presence heartbeat. Nil publishes none, which reads as "did not
 	// say" rather than as an idle node.
@@ -339,6 +345,8 @@ func New(cfg Config) (*Node, error) {
 		Serviceable:       cfg.SeatsServiceable,
 		AtWork:            n.atWork,
 		Profile:           cfg.Profile,
+		Loads:             cfg.Loads,
+		Room:              cfg.Room,
 		Status:            cfg.Status,
 		GitBackground:     cfg.GitBackground,
 		PresenceClaimed:   cfg.PresenceClaimed,

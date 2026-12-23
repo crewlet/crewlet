@@ -317,9 +317,6 @@ type keptState struct {
 	keeping map[string]bool
 	// kick asks the watch for a pass now; one waiting pass covers every kick.
 	kick chan struct{}
-	// taking counts this node's launches under way that may take a kept box, by
-	// turn ([Coordinator.launchTakes]).
-	taking map[string]int
 	// parked is the bytes of each box a run's row holds at rest on this node,
 	// parked on a question or waiting for its ending to keep it, measured once
 	// while its row says so ([Coordinator.parkedBytes]): boxes inside the kept
@@ -345,21 +342,6 @@ type keptState struct {
 type restingBox struct {
 	box     string
 	settled bool
-}
-
-// launchTakes says turn's launch is under way here until the answer is called:
-// a box it takes is being readied, so no ask may seal it ([Coordinator.ownTake]).
-func (c *Coordinator) launchTakes(turn string) (done func()) {
-	c.kept.mu.Lock()
-	defer c.kept.mu.Unlock()
-	c.kept.taking[turn]++
-	return func() {
-		c.kept.mu.Lock()
-		defer c.kept.mu.Unlock()
-		if c.kept.taking[turn]--; c.kept.taking[turn] == 0 {
-			delete(c.kept.taking, turn)
-		}
-	}
 }
 
 // keeperOf is the cell placement names as one that keeps boxes, nil for none.

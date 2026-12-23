@@ -35,6 +35,7 @@ func TestHermesEntriesOnTwoRoutesShareNoSignInAndNoSession(t *testing.T) {
 		"AWS_DEFAULT_PROFILE":              {"Prod Team", "prod team"},
 		"AWS_CONFIG_FILE":                  {"/etc/aws/prod", "/etc/aws/prod team"},
 		"AWS_ENDPOINT_URL":                 {"https://aws-a.example.com", "https://aws-b.example.com"},
+		"AWS_ENDPOINT_URL_BEDROCK":         {"https://models-a.example.com", "https://models-b.example.com"},
 		"AWS_ENDPOINT_URL_BEDROCK_RUNTIME": {"https://bedrock-a.example.com", "https://bedrock-b.example.com"},
 		"VERTEX_PROJECT_ID":                {"acme-prod", "example.com:acme-prod"},
 		"VERTEX_REGION":                    {"global", "us-east5"},
