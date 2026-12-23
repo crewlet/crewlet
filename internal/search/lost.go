@@ -216,7 +216,7 @@ func (e *Embedder) olderRows(ctx context.Context, generation uint32, dim int) ([
 					var model string
 					var width int
 					var written int64
-					if err := rows.Scan(&row.subject.ID, &model, &width, &row.version, &written); err != nil {
+					if err = rows.Scan(&row.subject.ID, &model, &width, &row.version, &written); err != nil {
 						return err
 					}
 					held[logSubject(row.subject)] = true
