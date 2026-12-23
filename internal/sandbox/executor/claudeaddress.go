@@ -2,6 +2,7 @@ package executor
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -10,15 +11,15 @@ import (
 )
 
 // A CLAUDE CODE RUN SIGNS IN AT ITS ENTRY'S ADDRESS, whatever a settings file
-// names. Claude Code assigns every settings source's `env` over the environment
-// it was started with, and the run's `--settings` after a home's, a
-// repository's and the local file's ([claudeSettingsPin]), so the script writes
-// there, as the harness starts, where that environment sends its calls: an
-// image's address holds as the entry's and `role.sandbox.env`'s do, which the
-// engine alone could not tell. ONLY WHERE THE LAUNCH BRINGS A SIGN-IN: a run
-// signed in by what stands in its home keeps the home's address. A cloud's
-// region and project, a proxy, a certificate and a header stay the file's.
-// Measured on 2.1.112, 2.1.310 and 2.1.357.
+// names but a managed one, its operator's policy. Claude Code assigns every settings
+// source's `env` over the environment it was started with, and the run's `--settings`
+// after a home's, a repository's and the local file's ([claudeSettingsPin]), so the
+// script writes there, as the harness starts, where that environment sends its calls:
+// an image's address holds as the entry's and `role.sandbox.env`'s do, which the
+// engine alone could not tell. ONLY WHERE THE LAUNCH BRINGS A SIGN-IN: a run signed in
+// by what stands in its home keeps the home's address. A cloud's region and project, a
+// proxy, a certificate and a header stay the file's. Measured on 2.1.112, 2.1.310 and
+// 2.1.357.
 
 // claudeAddressHolder is the key that stands in a settings file's `env` for the
 // addresses the script writes in its place ([claudeAddressPin]). It sorts before
@@ -31,17 +32,30 @@ const claudeAddressHolder = "@CREWLET_ADDRESSES@"
 // of Anthropic's SDKs takes a blank for an address and calls nothing.
 const claudeOwnAddress = "https://api.anthropic.com"
 
+// AWS's SDKs read a service's own endpoint before AWS_ENDPOINT_URL, and that before a
+// configuration file's; a blank one is read as none, so a service's is never written
+// blank where its address is known (measured on 2.1.357). [claudeAWSKey] is what
+// marks a route its SDKs sign in, by keys or by [claudeAWSIdentity], a file exchanged
+// for keys at AWS's token service.
+const (
+	claudeAWSEndpoint = "AWS_ENDPOINT_URL"
+	claudeAWSToken    = claudeAWSEndpoint + "_STS"
+	claudeAWSKey      = "AWS_ACCESS_KEY_ID"
+	claudeAWSIdentity = "AWS_WEB_IDENTITY_TOKEN_FILE"
+)
+
 // claudeAddresses defines, for a run's script, `claddr`, which prints the
 // addresses as members of a JSON object, a line each, its first argument after
 // the last, and nothing where the launch brings no sign-in. seeded is a launch
-// that put its entry's login into the box's home, a sign-in no variable shows.
+// that put its entry's login into the box's home, a sign-in no variable shows, and
+// configDir the run's configuration directory.
 //
 // EVERY NAME IS THE PROFILE'S ([harnessprofile.Profile.SignInRoutes]), so a new
 // route is held as it is declared. Every route's switch is pinned; an address,
-// only while its route is on, since no other is read. What signs a route behind
-// a switch counts while the route is on or its address is set, as it does to the
-// engine: a cloud's keys are other tools' too.
-func claudeAddresses(seeded bool) string {
+// only while its route is on, since no other is read, AWS's by [claudeAWSPins].
+// What signs a route behind a switch counts while the route is on or its address is
+// set, as it does to the engine: a cloud's keys are other tools' too.
+func claudeAddresses(configDir string, seeded bool) string {
 	signed := ""
 	if seeded {
 		signed = "1"
@@ -50,7 +64,7 @@ func claudeAddresses(seeded bool) string {
 caon() { caval "$1"; case $cv in ''|0|[Ff][Aa][Ll][Ss][Ee]|[Nn][Oo]|[Oo][Ff][Ff]) return 1 ;; esac; }
 caany() { for cn; do caval "$cn"; [ -z "$cv" ] || return 0; done; return 1; }
 capin() { caval "$1"; cv=$(printf '%s' "${cv:-$2}" | tr -d '\000-\037\177' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'); printf '"%s": "%s"%s\n' "$1" "$cv" "$3"; }
-claddr() { casig=` + signed + "\n" + claudeRoutes() + "}\n"
+` + claudeAWSRegion(configDir) + `claddr() { casig=` + signed + "\n" + claudeRoutes() + "}\n"
 }
 
 // claudeRoutes is the body of `claddr`: whether the launch signs the run in, by
@@ -81,6 +95,9 @@ var claudeRoutes = sync.OnceValue(func() string {
 		}
 		fmt.Fprintf(&signs, "if { caon %s || caany %s; } && caany %s %s; then casig=1; fi\n",
 			r.Switch, list(r.Address), list(r.Signs), list(r.MaySign))
+		if slices.Contains(r.MaySign, claudeAWSKey) {
+			fmt.Fprintf(&signs, "if caon %s && caany %s; then casig=1; fi\n", r.Switch, claudeAWSIdentity)
+		}
 		fmt.Fprintf(&pins, "capin %s '' ,\n", r.Switch)
 		for _, name := range r.Address {
 			if !always[name] {
@@ -88,8 +105,74 @@ var claudeRoutes = sync.OnceValue(func() string {
 			}
 		}
 	}
-	return signs.String() + "[ -n \"$casig\" ] || return 0\n" + pins.String() + own.String()
+	return signs.String() + "[ -n \"$casig\" ] || return 0\n" + pins.String() +
+		claudeAWSPins(profile.SignInRoutes) + own.String()
 })
+
+// claudeAWSRegion defines `caregion`, which leaves the region the run calls in $cr and
+// the end of its services' hosts in $ch, empty for one whose hosts are not known
+// ([harnessprofile.AWSPartitions]). THE REGION IS CLAUDE CODE'S OWN: AWS_REGION, else
+// AWS_DEFAULT_REGION, each as the last settings file to name it has it, blank too,
+// else as the environment does; a checkout's file counts whether or not it is trusted
+// (measured on 2.1.357). Another region's address would have it call a model by a
+// profile the run's region does not know.
+func claudeAWSRegion(configDir string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `caregion() { cr=; for cn in AWS_DEFAULT_REGION AWS_REGION; do caval "$cn"
+for cf in %s "$PWD/.claude/settings.json" "$PWD/.claude/settings.local.json" %s; do [ -f "$cf" ] || continue
+cx=$({ tr '\n' ' ' < "$cf"; echo; } 2> /dev/null | sed -n 's/.*"'"$cn"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/=\1/p')
+[ -z "$cx" ] || cv=${cx#=}; done
+[ -z "$cv" ] || cr=$(printf '%%s' "$cv" | tr -d '[:space:]'); done; ch=
+`, shellword.Quote(configDir+"/settings.json"), strings.Join(claudeManagedSettings, " "))
+	for _, p := range harnessprofile.AWSPartitions() {
+		fmt.Fprintf(&b, "if printf '%%s\\n' \"$cr\" | grep -qE %s; then ch=%s; fi\n", shellword.Quote(p.Regions), p.Domain)
+	}
+	return b.String() + "}\n"
+}
+
+// claudeAWSPins writes, while a route of AWS's is on, each endpoint of a service it
+// calls or signs in at, its token service among them: the environment's own, else its
+// AWS_ENDPOINT_URL, else the address of the run's region. AWS_ENDPOINT_URL is the
+// agent's tools' and left alone, but where no region whose address is known is named:
+// then all are as the environment has them.
+func claudeAWSPins(routes []harnessprofile.SignInRoute) string {
+	var services, aws []string
+	on := map[string][]string{} // the switches of the routes that call each
+	for _, r := range routes {
+		var ends []string
+		for _, name := range r.Endpoint {
+			if strings.HasPrefix(name, claudeAWSEndpoint+"_") {
+				ends = append(ends, name)
+			}
+		}
+		if slices.Contains(r.MaySign, claudeAWSKey) && !slices.Contains(ends, claudeAWSToken) {
+			ends = append(ends, claudeAWSToken)
+		}
+		if r.Switch == "" || len(ends) == 0 {
+			continue
+		}
+		aws = append(aws, "caon "+r.Switch)
+		for _, name := range ends {
+			if on[name] == nil {
+				services = append(services, name)
+			}
+			on[name] = append(on[name], "caon "+r.Switch)
+		}
+	}
+	if len(aws) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, `if %s; then caregion; caval %s; cg=$cv
+[ -n "$ch" ] || capin %[2]s '' ,
+`, strings.Join(aws, " || "), claudeAWSEndpoint)
+	for _, name := range services {
+		service := strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(name, claudeAWSEndpoint+"_")), "_", "-")
+		fmt.Fprintf(&b, `if %s; then if [ -n "$ch" ]; then capin %s "${cg:-https://%s.$cr.$ch}" ,; else capin %[2]s '' ,; fi; fi
+`, strings.Join(on[name], " || "), name, service)
+	}
+	return b.String() + "fi\n"
+}
 
 // claudeAddressPin is the script's step, before Claude Code starts, that writes
 // the addresses ([claudeAddresses]) over [claudeAddressHolder]'s line in the
@@ -97,9 +180,9 @@ var claudeRoutes = sync.OnceValue(func() string {
 // block goes too, so such a run is handed no `env`. [claudeSettings] puts the block
 // before another field, so its last line ends in a comma. A copy that cannot be
 // written refuses the run.
-func claudeAddressPin(seeded bool) string {
+func claudeAddressPin(configDir string, seeded bool) string {
 	h := shellword.Quote(claudeAddressHolder)
-	return claudeAddresses(seeded) + `if grep -qF ` + h + ` "$cs"; then case $(grep -F ` + h + ` "$cs") in *,) ca=, ;; *) ca= ;; esac
+	return claudeAddresses(configDir, seeded) + `if grep -qF ` + h + ` "$cs"; then case $(grep -F ` + h + ` "$cs") in *,) ca=, ;; *) ca= ;; esac
 ( umask 077; { sed '/` + claudeAddressHolder + `/,$d' "$cs" && claddr "$ca" && sed '1,/` + claudeAddressHolder + `/d' "$cs"; } > "$cs.ad" && sed -e '/^  "env": {$/{' -e N -e '/\n  },$/d' -e '}' "$cs.ad" > "$cs.ae" && mv -f "$cs.ae" "$cs" && rm -f "$cs.ad" ) || { echo 'crewlet: the run'"'"'s Claude Code settings could not be given its entry'"'"'s address, so the run does not start' >&2; exit 1; }
 fi
 `

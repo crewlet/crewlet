@@ -928,3 +928,6 @@ func MuseThreads(p Paths, session string) string {
 // ClaudeAddressPin is the step of a Claude Code run's script that writes its
 // addresses into the settings named by $cs.
 var ClaudeAddressPin = claudeAddressPin
+
+// ClaudeAWSPins is what that step writes of AWS's endpoints for routes.
+var ClaudeAWSPins = claudeAWSPins

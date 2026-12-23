@@ -666,9 +666,8 @@ func TestAClaudeRunStartsWithItsWorkflowsOff(t *testing.T) {
 // CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP (past 5 MiB reads the transcript by a
 // rule that can hand the model other records) and CLAUDE_CODE_REMOTE. A
 // repository's settings could set the first two again, so 2.1.310's pinned
-// settings name both, blank; 2.1.309, below the pin's floor, gets no `env`
-// block, or its run's addresses alone where the launch signs it in, and still
-// resumes, held only by the script's unset.
+// settings name both, blank; 2.1.309, below the pin's floor, gets at most its
+// run's addresses, and still resumes, held only by the script's unset.
 //
 // Mutation: drop either switch from the unsets, or unset them only on a fresh
 // start or only where the pin applies, and a resumed harness starts with it;

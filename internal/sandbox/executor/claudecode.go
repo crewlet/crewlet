@@ -247,7 +247,7 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	// After every gate that chooses cs.
 	b.WriteString(claudePinGate(paths, req.Steer.Set(), guarded))
 	// AND WHERE THE RUN SIGNS IN, in whichever file was chosen ([claudeAddressPin]).
-	b.WriteString(claudeAddressPin(req.SeededLogin))
+	b.WriteString(claudeAddressPin(paths.ClaudeConfigDir(), req.SeededLogin))
 	b.WriteString(claudeNoProxyMerge(paths, directHosts(req)))
 	b.WriteString(claudeManagedNoProxy(paths, directHosts(req), claudeManagedSettings))
 	line(`set -- "$@" --settings "$cs"`)

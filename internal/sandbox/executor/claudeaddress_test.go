@@ -37,9 +37,10 @@ func claudeSwitches(t *testing.T, over map[string]string) map[string]string {
 	return out
 }
 
-// pinnedAddresses runs the script's step under sh and env over settings, and
-// returns the `env` of the file it leaves, nil for a file with none.
-func pinnedAddresses(t *testing.T, sh boxShell, seeded bool, env map[string]string, settings string) map[string]string {
+// pinnedAddresses runs the script's step under sh and env over settings, for a run
+// whose home and checkout are dir's, and returns the `env` of the file it leaves, nil
+// for a file with none.
+func pinnedAddresses(t *testing.T, sh boxShell, dir string, seeded bool, env map[string]string, settings string) map[string]string {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "claude settings.json")
 	if err := os.WriteFile(file, []byte(settings), 0o600); err != nil {
@@ -50,7 +51,8 @@ func pinnedAddresses(t *testing.T, sh boxShell, seeded bool, env map[string]stri
 		argv = []string{"sh"}
 	}
 	cmd := exec.CommandContext(t.Context(), argv[0], append(slices.Clone(argv[1:]), "-c",
-		sh.prelude+executor.ClaudeAddressPin(seeded))...)
+		sh.prelude+executor.ClaudeAddressPin(dir+"/home", seeded))...)
+	cmd.Dir = dir
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "cs=" + file}
 	for name, value := range env {
 		cmd.Env = append(cmd.Env, name+"="+value)
@@ -75,11 +77,14 @@ func pinnedAddresses(t *testing.T, sh boxShell, seeded bool, env map[string]stri
 // LAUNCH'S ENVIRONMENT HOLDS THEM: its own address, Anthropic's where it names
 // none; every cloud's switch; and the address of a cloud that is on. A launch
 // that brings no sign-in names none of them, so the home's address stands, and a
-// cloud's keys that sign no route in are its tools'. Under every sh a box may have.
+// cloud's keys that sign no route in are its tools'. While a route of AWS's is on, its
+// SDKs' endpoints are the launch's too: its own, else its AWS_ENDPOINT_URL, else its
+// region's, not blank. An empty block goes. Under every sh a box may have.
 //
-// Mutations, each red: leave an empty block; pin whatever the launch brings; leave out a seeded login;
-// count a cloud's keys with its switch off; leave a switch or an on cloud's
-// address out; write a value unescaped.
+// Mutations, each red: leave out the service's endpoint, or its token service's;
+// write either blank; take a web identity for no sign-in; leave an empty block; pin
+// whatever the launch brings; leave out a seeded login; count a cloud's keys with its
+// switch off; leave a switch or an on cloud's address out; write a value unescaped.
 func TestAClaudeRunsSettingsHoldTheAddressItsLaunchSignsInAt(t *testing.T) {
 	t.Parallel()
 	const gateway = "https://gateway.example.com"
@@ -87,6 +92,11 @@ func TestAClaudeRunsSettingsHoldTheAddressItsLaunchSignsInAt(t *testing.T) {
 		want := claudeSwitches(t, over)
 		want["ANTHROPIC_BASE_URL"] = address
 		return want
+	}
+	bedrock := func(over map[string]string) map[string]string {
+		want := map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "ANTHROPIC_BEDROCK_BASE_URL": ""}
+		maps.Copy(want, over)
+		return own(anthropics, want)
 	}
 	cases := []struct {
 		name   string
@@ -107,10 +117,38 @@ func TestAClaudeRunsSettingsHoldTheAddressItsLaunchSignsInAt(t *testing.T) {
 			"ANTHROPIC_BASE_URL": gateway + `/a"b\c&d|e%s` + "\n"}, want: own(gateway+`/a"b\c&d|e%s`, nil)},
 		{name: "a cloud at its own address", env: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1",
 			"AWS_BEARER_TOKEN_BEDROCK": "b", "ANTHROPIC_BEDROCK_BASE_URL": gateway},
-			want: own(anthropics, map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "ANTHROPIC_BEDROCK_BASE_URL": gateway})},
+			want: bedrock(map[string]string{"ANTHROPIC_BEDROCK_BASE_URL": gateway, "AWS_ENDPOINT_URL": "",
+				"AWS_ENDPOINT_URL_BEDROCK": "", "AWS_ENDPOINT_URL_STS": ""})},
+		{name: "a cloud in a region", env: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1",
+			"AWS_BEARER_TOKEN_BEDROCK": "b", "AWS_REGION": "eu-west-1", "AWS_DEFAULT_REGION": "us-east-1"},
+			want: bedrock(map[string]string{"AWS_ENDPOINT_URL_BEDROCK": "https://bedrock.eu-west-1.amazonaws.com",
+				"AWS_ENDPOINT_URL_STS": "https://sts.eu-west-1.amazonaws.com"})},
+		{name: "a cloud in a region of China's", env: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1",
+			"AWS_ACCESS_KEY_ID": "a", "AWS_DEFAULT_REGION": "cn-north-1"},
+			want: bedrock(map[string]string{"AWS_ENDPOINT_URL_BEDROCK": "https://bedrock.cn-north-1.amazonaws.com.cn",
+				"AWS_ENDPOINT_URL_STS": "https://sts.cn-north-1.amazonaws.com.cn"})},
+		{name: "a cloud in a region whose hosts are not known", env: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1",
+			"AWS_BEARER_TOKEN_BEDROCK": "b", "AWS_REGION": "us-iso-east-1", "AWS_ENDPOINT_URL": gateway},
+			want: bedrock(map[string]string{"AWS_ENDPOINT_URL": gateway, "AWS_ENDPOINT_URL_BEDROCK": "",
+				"AWS_ENDPOINT_URL_STS": ""})},
+		{name: "a cloud at endpoints of its own", env: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1",
+			"AWS_BEARER_TOKEN_BEDROCK": "b", "AWS_REGION": "eu-west-1", "AWS_ENDPOINT_URL": gateway,
+			"AWS_ENDPOINT_URL_STS": gateway + "/sts"},
+			want: bedrock(map[string]string{"AWS_ENDPOINT_URL_BEDROCK": gateway, "AWS_ENDPOINT_URL_STS": gateway + "/sts"})},
+		{name: "a web identity", env: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "eu-west-1",
+			"AWS_WEB_IDENTITY_TOKEN_FILE": "/token"},
+			want: bedrock(map[string]string{"AWS_ENDPOINT_URL_BEDROCK": "https://bedrock.eu-west-1.amazonaws.com",
+				"AWS_ENDPOINT_URL_STS": "https://sts.eu-west-1.amazonaws.com"})},
+		{name: "a web identity on another route of AWS's", env: map[string]string{"CLAUDE_CODE_USE_MANTLE": "1",
+			"AWS_REGION": "eu-west-1", "AWS_WEB_IDENTITY_TOKEN_FILE": "/token"},
+			want: own(anthropics, map[string]string{"CLAUDE_CODE_USE_MANTLE": "1", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL": "",
+				"AWS_ENDPOINT_URL_STS": "https://sts.eu-west-1.amazonaws.com"})},
+		{name: "a web identity for its tools", env: map[string]string{"AWS_REGION": "eu-west-1",
+			"AWS_WEB_IDENTITY_TOKEN_FILE": "/token"}},
 		{name: "a cloud with no address", env: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "true",
 			"AWS_ACCESS_KEY_ID": "a"}, want: own(anthropics, map[string]string{"CLAUDE_CODE_USE_BEDROCK": "true",
-			"ANTHROPIC_BEDROCK_BASE_URL": ""})},
+			"ANTHROPIC_BEDROCK_BASE_URL": "", "AWS_ENDPOINT_URL": "", "AWS_ENDPOINT_URL_BEDROCK": "",
+			"AWS_ENDPOINT_URL_STS": ""})},
 		{name: "a cloud's keys for its tools, with a key", env: map[string]string{"ANTHROPIC_API_KEY": "k",
 			"AWS_ACCESS_KEY_ID": "a", "AWS_ENDPOINT_URL": "http://localhost:4566"}, want: own(anthropics, nil)},
 		{name: "nothing"},
@@ -134,7 +172,7 @@ func TestAClaudeRunsSettingsHoldTheAddressItsLaunchSignsInAt(t *testing.T) {
 				want := map[string]string{}
 				maps.Copy(want, tc.want)
 				maps.Copy(want, rest)
-				got := pinnedAddresses(t, sh, tc.seeded, tc.env, string(raw))
+				got := pinnedAddresses(t, sh, t.TempDir(), tc.seeded, tc.env, string(raw))
 				if !maps.Equal(got, want) || (got == nil) != (len(want) == 0) {
 					t.Errorf("%s, beside %v: the settings hold %#v, want %v, and no block for none", tc.name, rest, got, want)
 				}
@@ -161,11 +199,11 @@ func TestEveryRouteOfClaudeCodesIsHeldToItsLaunchsAddress(t *testing.T) {
 			if r.Switch != "" {
 				want[r.Switch] = "1"
 			}
-			for _, name := range r.Address {
+			for _, name := range slices.Concat(r.Address, r.Endpoint) {
 				want[name] = "https://" + strings.ToLower(name) + ".example.com"
 			}
 			maps.Copy(env, want)
-			got := pinnedAddresses(t, boxShell{}, false, env,
+			got := pinnedAddresses(t, boxShell{}, t.TempDir(), false, env,
 				"{\n  \"env\": {\n    \""+executor.ClaudeAddressHolder+"\": \"\"\n  }\n}")
 			for name, value := range want {
 				if got[name] != value {
@@ -173,6 +211,88 @@ func TestEveryRouteOfClaudeCodesIsHeldToItsLaunchsAddress(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// AWS'S ENDPOINTS ARE THOSE OF THE REGION THE RUN CALLS, as Claude Code finds it: the
+// last of the home's settings, the checkout's and the checkout's local ones to name
+// it, before the environment, AWS_REGION before AWS_DEFAULT_REGION wherever each is
+// named. One it cannot tell leaves all as the environment has them. Under every sh.
+//
+// Mutations, each red: read the environment alone; the first file; AWS_DEFAULT_REGION
+// first; take a blank for no name.
+func TestAWSsEndpointsAreTheRegionsARunCalls(t *testing.T) {
+	t.Parallel()
+	const home, project, local = "home/settings.json", ".claude/settings.json", ".claude/settings.local.json"
+	names := func(name, region string) string {
+		return `{"model": "opus", "env": {"` + name + `": "` + region + `", "OTHER": "x"}}`
+	}
+	cases := []struct {
+		name  string
+		env   map[string]string
+		files map[string]string
+		want  string
+	}{
+		{name: "the home's", files: map[string]string{home: names("AWS_REGION", "eu-west-1")}, want: "eu-west-1"},
+		{name: "the checkout's over it", files: map[string]string{home: names("AWS_REGION", "eu-west-1"),
+			project: "{\n  \"env\": {\n    \"AWS_REGION\":\n      \"ap-southeast-1\"\n  }\n}\n"}, want: "ap-southeast-1"},
+		{name: "the local one over both", files: map[string]string{home: names("AWS_REGION", "ap-southeast-1"),
+			project: names("AWS_REGION", "ap-southeast-2"), local: names("AWS_REGION", "eu-west-1")}, want: "eu-west-1"},
+		{name: "a file's default under the environment's", files: map[string]string{
+			local: names("AWS_DEFAULT_REGION", "eu-west-1")}, want: "us-east-1"},
+		{name: "a file's over the environment's default", env: map[string]string{"AWS_DEFAULT_REGION": "us-east-1"},
+			files: map[string]string{home: names("AWS_REGION", "eu-west-1")}, want: "eu-west-1"},
+		{name: "a blank and a default", files: map[string]string{
+			home: `{"env":{"AWS_REGION":"","AWS_DEFAULT_REGION":"eu-west-1"}}`}, want: "eu-west-1"},
+		{name: "no file names one", files: map[string]string{home: `{"env":{"OTHER":"AWS_REGION"}}`}, want: "us-east-1"},
+		{name: "a region whose hosts are not known", files: map[string]string{home: names("AWS_REGION", "x.example.com/")}},
+	}
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		for _, tc := range cases {
+			dir := t.TempDir()
+			for rel, content := range tc.files {
+				if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, rel)), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, rel), []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			env := map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_BEARER_TOKEN_BEDROCK": "b"}
+			if tc.env == nil {
+				tc.env = map[string]string{"AWS_REGION": "us-east-1"}
+			}
+			maps.Copy(env, tc.env)
+			got := pinnedAddresses(t, sh, dir, false, env,
+				"{\n  \"env\": {\n    \""+executor.ClaudeAddressHolder+"\": \"\"\n  }\n}")
+			for service, name := range map[string]string{"bedrock": "AWS_ENDPOINT_URL_BEDROCK", "sts": "AWS_ENDPOINT_URL_STS"} {
+				want := ""
+				if tc.want != "" {
+					want = "https://" + service + "." + tc.want + ".amazonaws.com"
+				}
+				if value, set := got[name]; !set || value != want {
+					t.Errorf("%s: the settings hold %s %q (set %v), want %q", tc.name, name, value, set, want)
+				}
+			}
+		}
+	})
+}
+
+// A ROUTE AWS'S KEYS MAY SIGN HAS ITS TOKEN SERVICE WRITTEN, known by what signs it in
+// and by no name, so one a profile declares later has it too; one they don't sign has
+// nothing of AWS's.
+//
+// Mutation: go by the routes there are today, or by the endpoints a route declares.
+func TestARouteAWSsKeysSignHasItsTokenServiceWritten(t *testing.T) {
+	t.Parallel()
+	pins := executor.ClaudeAWSPins([]harnessprofile.SignInRoute{
+		{ID: "later", Switch: "USE_LATER", MaySign: []string{"AWS_ACCESS_KEY_ID"}},
+		{ID: "other", Switch: "USE_OTHER", MaySign: []string{"SOME_KEY"}}})
+	if !strings.Contains(pins, "if caon USE_LATER; then if [ -n \"$ch\" ]; then capin AWS_ENDPOINT_URL_STS ") {
+		t.Errorf("a route AWS's keys may sign has no token service written:\n%s", pins)
+	}
+	if strings.Contains(pins, "USE_OTHER") {
+		t.Errorf("a route they do not sign has AWS's endpoints written:\n%s", pins)
 	}
 }
 

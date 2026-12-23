@@ -109,7 +109,7 @@ for n in %s; do eval "x=\${$n:-}"; [ -z "$x" ] || echo "%s$n"; done
 printf '%%s\n' %s %s | claude -p --input-format stream-json --output-format stream-json --verbose --settings %s"$(claddr '')"%s `+
 		`--strict-mcp-config --no-session-persistence --tools '' --system-prompt crewlet%s
 `,
-		q(paths.BinDir()), claudeStateLink(paths), claudeAddresses(ask.SeededLogin), switches,
+		q(paths.BinDir()), claudeStateLink(paths), claudeAddresses(paths.ClaudeConfigDir(), ask.SeededLogin), switches,
 		strings.Join(claudePointMoves, " "), claudePointMoved,
 		request(claudeUsageAsk, "get_context_usage"), request(claudeSettingsAsk, "get_settings"),
 		q(fmt.Sprintf(`{"cleanupPeriodDays":%d,"disableAllHooks":true,"env":{`, claudeRetentionDays)), q("}}"), named), nil
