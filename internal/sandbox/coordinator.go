@@ -5313,21 +5313,19 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 				return fmt.Errorf("sandbox: ending run %s, whose lost job's box is not read yet: %w",
 					run.TurnID, err)
 			}
-			if run.asksReceipts() {
-				// THE ROW AGAIN, holding the verdict the read wrote, which step 8
-				// reports from.
-				readCtx, readDone := c.endingRead(ctx)
-				current, found, err := c.pending.Get(readCtx, run.TurnID)
-				readDone()
-				switch {
-				case err != nil:
-					return fmt.Errorf("sandbox: ending run %s, whose row could not be read again after its "+
-						"lost job's box: %w", run.TurnID, err)
-				case !found || current.Ending == nil || current.Ending.ID != run.Ending.ID:
-					return nil
-				}
-				run, rowRead = current, true
+			// THE ROW AGAIN, holding what the read wrote there: the verdict on its
+			// served notes, and whether its model answered, which its end says.
+			readCtx, readDone := c.endingRead(ctx)
+			current, found, err := c.pending.Get(readCtx, run.TurnID)
+			readDone()
+			switch {
+			case err != nil:
+				return fmt.Errorf("sandbox: ending run %s, whose row could not be read again after its "+
+					"lost job's box: %w", run.TurnID, err)
+			case !found || current.Ending == nil || current.Ending.ID != run.Ending.ID:
+				return nil
 			}
+			run, rowRead = current, true
 		}
 		if run.passesRunning() {
 			// THE JOB'S HARNESS STILL RUNS ITS PASSES after the turn, in the

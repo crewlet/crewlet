@@ -181,10 +181,10 @@ func (c *Coordinator) markStart(ctx context.Context, run PendingRun, result Resu
 	return run, nil
 }
 
-// asksAnswer reports whether a read of the row's job no collection follows, a
-// loss's or a save's, has to say whether its model answered: beside a session set
-// aside, where the answer decides whether its session is kept, and in one with
-// runs counted against it, which the answer clears.
+// asksAnswer reports whether a read of the row's job outside its collection, a
+// loss's, a stop's or a save's, has to say whether its model answered: beside a
+// session set aside, where the answer decides whether its own is kept, and in one
+// with runs counted against it, which the answer clears.
 func (r PendingRun) asksAnswer() bool {
 	if r.besideSetAside() {
 		return !r.Unstarted.Answered

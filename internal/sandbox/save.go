@@ -220,8 +220,8 @@ type saveOutcome struct {
 	pacedUntil time.Time
 	// unplaced names the step a failure came at before the save's place was
 	// asked ("handed", [saveUnanswered], "pack", "scrub", "take"), "ledger" for
-	// a seat whose save ledger a newer build owns, which takes no save until it is gone,
-	// "room" for a box that lacked the room to pack ([ErrSaveNoRoom]), or
+	// a seat whose save ledger a newer build owns, which takes no save until it
+	// is gone, "room" for a box that lacked the room to pack ([ErrSaveNoRoom]), or
 	// "spool" for a node whose spools filled their room ([spoolRoomBytes]):
 	// what no stamp's line logs. "" for every other outcome.
 	unplaced string

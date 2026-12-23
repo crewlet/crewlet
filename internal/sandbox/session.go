@@ -3246,9 +3246,10 @@ func (c *Coordinator) readLostHere(ctx context.Context, run PendingRun) error {
 // attached, never woken; its job ended where it still works
 // ([Coordinator.endJob]); the release that ran it collected, for the verdict,
 // and whether its model answered, for the keep ([keepsNothing]); its served
-// notes settled off its main thread (mainthread.go); its harness's memory taken; and, for a company that keeps sessions, its
-// session. The verdict's [ErrStoreSilent], or the memory's, is returned before
-// the takes; nothing else of the box is read.
+// notes settled off its main thread (mainthread.go); its harness's memory
+// taken; and, for a company that keeps sessions, its session. The verdict's
+// [ErrStoreSilent], or the memory's, is returned before the takes; nothing else
+// of the box is read.
 func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCapture, *SessionKept, error) {
 	manager := c.mgr()
 	if manager == nil {
@@ -3273,7 +3274,17 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 		handle.Reading = c.takeReading(run)
 		collected, collectErr := runner.Collect(ctx, box, handle, c.answerBudget)
 		countWithheld(c.collectMeter, collected.Withheld)
-		if collectErr == nil {
+		if collectErr != nil {
+			detail := "the lost job's stream could not be read, so its served notes are not confirmed off it"
+			if run.asksAnswer() {
+				detail += ", nor whether its model answered: the runs counted against its session stand"
+				if run.besideSetAside() {
+					detail += ", and nothing of the fresh run is kept"
+				}
+			}
+			log.WarnContext(ctx, "sandbox_lost_run_unread", "turn_id", run.TurnID, "agent", run.AgentHandle,
+				"launch_id", run.LaunchID, "error", collectErr.Error(), "detail", detail)
+		} else {
 			result.HarnessVersion = collected.HarnessVersion
 			if run, err = c.markAnswered(ctx, run, collected); err != nil {
 				return nil, nil, storeSilent(ctx, err)
