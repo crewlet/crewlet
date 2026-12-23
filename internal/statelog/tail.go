@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"slices"
 	"time"
 )
 
@@ -114,31 +113,33 @@ func UnheldTail(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, l
 	return nil, nil
 }
 
-// VoidedTail walks a log back from last to the first opener of the generations in lost, and
-// answers the newest record written in one of them, an opener itself where there is no later
-// one, or nil where the log holds none: what a reanchor done again makes void, lost being
-// the numbers whose records of this node's the log lost ([Repeat.Lost]).
-//
-// BY THE GENERATION A RECORD SAYS, NEVER ITS PLACE: one that a node which had not learned
-// of that opener wrote after it, in a lower one, is the history these rows go on along.
-// Where that opener was a restored log's its writer may have been told it was overtaken.
-// A retry under the operation's id still lands once: one written in the opener's generation
-// is void here, and a later one finds the first in the ledger.
-func VoidedTail(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log StandingLog,
-	lost []uint32, last uint64) (*TailRecord, error) {
+// RepeatVoids is which records of a log a reanchor done again makes void: those of a generation
+// strictly between From and Opens ([reanchorRow]) standing past After, up to Last.
+type RepeatVoids struct {
+	From, Opens uint32
+	After, Last uint64
 
-	first := uint64(0)
-	for _, gen := range lost {
-		opener, _, err := generationAt(ctx, d, spec, enc, log, gen)
-		if err != nil {
-			return nil, err
-		}
-		if opener.seq > 0 && (first == 0 || opener.seq < first) {
-			first = opener.seq
-		}
-	}
-	for seq := last; first > 0 && seq >= first; seq-- {
-		_, payload, storedAt, ok, err := log.At(ctx, seq)
+	// Node is the node re-anchoring, and Evicted whether the fleet evicted a peer, nil
+	// where the domain evicts nobody.
+	Node    string
+	Evicted func(ctx context.Context, node string) (bool, error)
+}
+
+// VoidedTail walks a log back over v and answers the newest record a reanchor done again
+// ([Repeat]) would make void with nobody asked, nil where it holds none.
+//
+// EVERY GENERATION THE REANCHOR'S ROW VOIDS, not the lost numbers alone, whether or not
+// its opener is on the log: another node may have opened one in between, and works in it
+// over a restore that took the later one. By what a record SAYS, never its place: one in
+// a lower generation is history these rows go on along. Two kinds go unnamed: an evicted
+// node's, whose generation is abandoned ([ReanchorInputs.Abandoned]), and an opener of
+// this node's own, which no other node's rows rest on.
+func VoidedTail(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log VerifiedReader,
+	v RepeatVoids) (*TailRecord, error) {
+
+	evicted := map[string]bool{}
+	for seq := v.Last; seq > v.After; seq-- {
+		subject, payload, storedAt, ok, err := log.At(ctx, seq)
 		if err != nil {
 			return nil, fmt.Errorf("statelog: read %s's record at %d: %w", spec.Name, seq, err)
 		}
@@ -150,7 +151,21 @@ func VoidedTail(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEn
 			return nil, fmt.Errorf("statelog: %s's record at %d does not decode, so which "+
 				"generation it was written in cannot be told: %w", spec.Name, seq, err)
 		}
-		if frameworkRecord(env.Subject.Kind) || !slices.Contains(lost, env.Gen) {
+		if frameworkRecord(env.Subject.Kind) || env.Gen <= v.From || env.Gen >= v.Opens {
+			continue
+		}
+		if opener, _ := enc.GenerationSubject(env.Gen); env.Writer == v.Node && subject == wireSubject(spec.SubjectPrefix, opener) {
+			continue
+		}
+		gone, asked := evicted[env.Writer]
+		if !asked && env.Writer != "" && v.Evicted != nil {
+			if gone, err = v.Evicted(ctx, env.Writer); err != nil {
+				return nil, fmt.Errorf("statelog: read whether %s, which wrote %s's record at %d, is evicted: %w",
+					env.Writer, spec.Name, seq, err)
+			}
+			evicted[env.Writer] = gone
+		}
+		if gone {
 			continue
 		}
 		return &TailRecord{Seq: seq, Kind: env.Kind, Subject: env.Subject.String(), Writer: env.Writer,

@@ -296,16 +296,15 @@ func TestAReanchorIsRepeatedOnlyWhereTheRowsCanGoOn(t *testing.T) {
 		"no reanchor placed it": {cp(func(c *statelog.Checkpoint) { c.Opener = statelog.Opener{} }), 1, 35, false, false},
 	} {
 		got := statelog.RepeatOf(tc.cp, nil, statelog.LogEnds{First: tc.first, Last: tc.last}, tc.another)
-		if (got != nil) != tc.repeats || got != nil && (got.From != 1 || !slices.Equal(got.Lost, []uint32{2})) {
+		if (got != nil) != tc.repeats || got != nil && got.From != 1 {
 			t.Errorf("%s: RepeatOf = %+v, want one: %v", name, got, tc.repeats)
 		}
 	}
 	// THE EARLIER ONES LOST ALONG WITH IT are done again too, from before the first.
 	twice := cp(func(c *statelog.Checkpoint) { c.At.Generation, c.Opener.Generation, c.Opener.From = 6, 6, 4 })
 	with := []statelog.Opener{{Generation: 4, Seq: 36, From: 1}}
-	if got := statelog.RepeatOf(twice, with, statelog.LogEnds{First: 1, Last: 35}, false); got == nil || got.From != 1 ||
-		!slices.Equal(got.Lost, []uint32{6, 4}) {
-		t.Errorf("over two lost reanchors RepeatOf = %+v, want both, from before the first", got)
+	if got := statelog.RepeatOf(twice, with, statelog.LogEnds{First: 1, Last: 35}, false); got == nil || got.From != 1 {
+		t.Errorf("over two lost reanchors RepeatOf = %+v, want it from before the first", got)
 	}
 	with[0].Restored = true
 	if got := statelog.RepeatOf(twice, with, statelog.LogEnds{First: 1, Last: 35}, false); got != nil {
@@ -320,7 +319,7 @@ func repeatedInputs() statelog.ReanchorInputs {
 	in.KeyedTo = reanchorCreated.Truncate(time.Microsecond)
 	in.FirstSeq, in.LastSeq, in.Position, in.Highest = 1, 45, 30, 30
 	in.Generation, in.Opener, in.Diverged = 2, 40, true
-	in.Repeats = &statelog.Repeat{From: 1, Lost: []uint32{2}}
+	in.Repeats = &statelog.Repeat{From: 1}
 	return in
 }
 
@@ -380,73 +379,102 @@ func TestARepeatedReanchorGoesOnFromTheRowsOwnCheckpoint(t *testing.T) {
 	}
 }
 
+// writtenIn lands an ordinary record writer wrote in generation gen.
+func writtenIn(t *testing.T, f *reanchorFixture, gen uint32, writer string) uint64 {
+	t.Helper()
+	seq := f.log.seq + 1
+	e := env(seq, "edit", "c", "op-"+string(rune('a'+seq)), 1)
+	e.Gen, e.Writer = gen, writer
+	body, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f.log.put("probe.object.c", e.OpID, body)
+}
+
+// openedBy lands the record with which writer opened generation gen.
+func openedBy(t *testing.T, f *reanchorFixture, gen uint32, writer string) uint64 {
+	t.Helper()
+	rec, _, err := probeGeneration{keeps: true}.GenerationRecord(statelog.GenerationFacts{Generation: gen, Writer: writer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f.log.put(probePrefix+"."+rec.Subject.String(), rec.OpID, rec.Payload)
+}
+
 // voidedLog is a log another node re-anchored at sequence 2 under generation 2: a record
 // before its opener, then what each generation given after it wrote, from node-c.
 func voidedLog(t *testing.T, f *reanchorFixture, after ...uint32) {
 	t.Helper()
-	write := func(gen uint32) {
-		seq := f.log.seq + 1
-		e := env(seq, "edit", "c", "op-"+string(rune('a'+seq)), 1)
-		e.Gen, e.Writer = gen, "node-c"
-		body, err := json.Marshal(e)
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.log.put("probe.object.c", e.OpID, body)
-	}
-	write(1)
-	rec, _, err := probeGeneration{keeps: true}.GenerationRecord(statelog.GenerationFacts{Generation: 2, Writer: "node-b"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.log.put(probePrefix+"."+rec.Subject.String(), rec.OpID, rec.Payload)
+	writtenIn(t, f, 1, "node-c")
+	openedBy(t, f, 2, "node-b")
 	for _, gen := range after {
-		write(gen)
+		writtenIn(t, f, gen, "node-c")
 	}
 }
 
-// WHAT A REPEATED REANCHOR MAKES VOID IS THE LOST NUMBER'S GENERATION, by what each record
-// says and not by where it stands: one a node wrote in the generation before, right past
-// the other opener, is history these rows go on along. The opener counts, since writing it
-// is all another node may have done.
+// A REPEATED REANCHOR NAMES THE NEWEST RECORD ITS ROW MAKES VOID, by what each record says
+// and not by where it stands: one a node wrote in the generation before, right past
+// another's opener, is history these rows go on along. Another node's opener counts, since
+// writing it is all that node may have done. A generation between the lost number and the
+// one before it is asked about like the lost one, and so is one whose opener isn't on the
+// log. An evicted node's records and this node's own openers are not.
 //
-// Mutations: name whatever stands past the opener; take no generation but a later one;
-// skip the opener; walk on below it; ask for the first lost number alone.
-func TestTheRecordsARepeatedReanchorVoidsAreNamedByTheirGeneration(t *testing.T) {
+// Mutations: name whatever stands past the opener; ask about the lost number alone; start
+// at an opener; skip another's opener; walk past the checkpoint; name an evicted node's, or
+// this node's opener; take this node's own ordinary record for one.
+func TestARepeatedReanchorNamesTheNewestRecordItsRowMakesVoid(t *testing.T) {
 	t.Parallel()
+	evicted := func(_ context.Context, node string) (bool, error) { return node == "node-x", nil }
 	for name, tc := range map[string]struct {
-		after []uint32
-		last  uint64
+		write func(*testing.T, *reanchorFixture)
+		opens uint32
+		after uint64
 		want  uint64
 	}{
-		"nothing past the opener":              {nil, 2, 2},
-		"the older generation's past it":       {[]uint32{1}, 3, 2},
-		"the lost number's right past it":      {[]uint32{2, 1}, 4, 3},
-		"a later generation's":                 {[]uint32{2, 5}, 4, 3},
-		"only what stands below where it asks": {[]uint32{2, 2}, 3, 3},
+		"nothing past the opener":                 {func(t *testing.T, f *reanchorFixture) { voidedLog(t, f) }, 3, 0, 2},
+		"the older generation's past it":          {func(t *testing.T, f *reanchorFixture) { voidedLog(t, f, 1) }, 3, 0, 2},
+		"the lost number's below it":              {func(t *testing.T, f *reanchorFixture) { voidedLog(t, f, 2, 1) }, 3, 0, 3},
+		"past every number it skips":              {func(t *testing.T, f *reanchorFixture) { voidedLog(t, f, 2, 3, 5) }, 3, 0, 3},
+		"a number between, its opener on the log": {func(t *testing.T, f *reanchorFixture) { voidedLog(t, f, 2) }, 4, 0, 3},
+		"no opener on the log": {func(t *testing.T, f *reanchorFixture) {
+			writtenIn(t, f, 1, "node-c")
+			writtenIn(t, f, 2, "node-d")
+			writtenIn(t, f, 1, "node-c")
+		}, 3, 0, 2},
+		"at the rows' own checkpoint": {func(t *testing.T, f *reanchorFixture) { voidedLog(t, f, 2, 1) }, 3, 3, 0},
+		"right past it":               {func(t *testing.T, f *reanchorFixture) { voidedLog(t, f, 2, 1) }, 3, 2, 3},
+		"an evicted node's alone": {func(t *testing.T, f *reanchorFixture) {
+			openedBy(t, f, 2, "node-x")
+			writtenIn(t, f, 2, "node-x")
+		}, 3, 0, 0},
+		"below an evicted node's": {func(t *testing.T, f *reanchorFixture) {
+			writtenIn(t, f, 2, "node-c")
+			writtenIn(t, f, 2, "node-x")
+		}, 3, 0, 1},
+		"this node's own opener": {func(t *testing.T, f *reanchorFixture) { openedBy(t, f, 2, "node-a") }, 3, 0, 0},
+		"this node's own record": {func(t *testing.T, f *reanchorFixture) { writtenIn(t, f, 2, "node-a") }, 3, 0, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newReanchorFixture(t)
-			voidedLog(t, f, tc.after...)
-			got, err := statelog.VoidedTail(t.Context(), probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true},
-				f.log, []uint32{2}, tc.last)
-			if err != nil || got == nil || got.Seq != tc.want {
-				t.Fatalf("VoidedTail = %+v (%v), want the record at %d", got, err, tc.want)
+			tc.write(t, f)
+			got, err := statelog.VoidedTail(t.Context(), probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true}, f.log,
+				statelog.RepeatVoids{From: 1, Opens: tc.opens, After: tc.after, Last: f.log.seq, Node: "node-a", Evicted: evicted})
+			if err != nil || (got == nil) != (tc.want == 0) || got != nil && got.Seq != tc.want {
+				t.Fatalf("VoidedTail = %+v (%v), want the record at %d (none for 0)", got, err, tc.want)
 			}
 		})
 	}
+
+	// WHO IS EVICTED UNREAD is no answer: neither named nor passed over.
 	f := newReanchorFixture(t)
-	voidedLog(t, f, 2)
-	if got, err := statelog.VoidedTail(t.Context(), probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true},
-		f.log, []uint32{4}, 3); err != nil || got != nil {
-		t.Errorf("under a number no node opened = %+v (%v), want none", got, err)
-	}
-	several := newReanchorFixture(t)
-	voidedLog(t, several, 2, 5, 1)
-	if got, err := statelog.VoidedTail(t.Context(), probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true},
-		several.log, []uint32{5, 2}, 5); err != nil || got == nil || got.Seq != 4 {
-		t.Errorf("of two lost numbers the newest record is %+v (%v), want the one at 4", got, err)
+	writtenIn(t, f, 2, "node-c")
+	unread := errors.New("no answer")
+	if _, err := statelog.VoidedTail(t.Context(), probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true}, f.log,
+		statelog.RepeatVoids{From: 1, Opens: 3, Last: 1, Node: "node-a",
+			Evicted: func(context.Context, string) (bool, error) { return false, unread }}); !errors.Is(err, unread) {
+		t.Errorf("with the evictions unread = %v, want that said", err)
 	}
 }
 
@@ -456,7 +484,8 @@ func TestTheRecordsARepeatedReanchorVoidsAreNamedByTheirGeneration(t *testing.T)
 // the append is asked about too.
 //
 // Mutations: put the checkpoint below its own record; void lower generations past it, as a
-// restored one does; skip the second walk; finish without the word.
+// restored one does; skip the second walk; finish without the word; walk on from where a
+// log since cut short no longer reaches; forget what the first walk named.
 func TestARepeatedReanchorsTransitionKeepsTheCheckpoint(t *testing.T) {
 	t.Parallel()
 	stage := func(t *testing.T) (*reanchorFixture, statelog.ReanchorInputs) {
@@ -478,6 +507,35 @@ func TestARepeatedReanchorsTransitionKeepsTheCheckpoint(t *testing.T) {
 		}
 		if at, _ := cursorOf(t, f.estate, probeStream); at.Generation != 2 || len(f.consumer.after) != 0 {
 			t.Fatalf("a refused reanchor moved the checkpoint to %s and the consumer to %v", at, f.consumer.after)
+		}
+	})
+
+	// THE LOG CAME BACK SHORTER between the reading and the append, so what stands on it
+	// now is not what the reading asked about.
+	t.Run("cut short since", func(t *testing.T) {
+		t.Parallel()
+		f, in := stage(t)
+		in.LastSeq = 9
+		in.Opener = 12
+		if _, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, confirmed()); !errors.Is(err, statelog.ErrReanchorRefused) ||
+			!strings.Contains(err.Error(), "at sequence 3") {
+			t.Fatalf("over a log cut short since the reading = %v, want the record at 3 named", err)
+		}
+	})
+
+	// AN ATTEMPT THAT STOPPED AFTER ITS RECORD is finished by the next, whose reading
+	// asked about all below that record already.
+	t.Run("finished by a later run", func(t *testing.T) {
+		t.Parallel()
+		f, in := stage(t)
+		in.Opened = openedBy(t, f, 3, "node-a")
+		in.LastSeq, in.Opener = in.Opened, 12
+		in.Unheld = &statelog.TailRecord{Seq: 3, Kind: "edit", Subject: "object.c", Writer: "node-c", OpID: "op-lost"}
+		guard := confirmed()
+		guard.Discard = true
+		plan, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, guard)
+		if err != nil || plan.Generation != 3 || plan.Discarded == nil || plan.Discarded.Seq != 3 {
+			t.Fatalf("Reanchor = %+v (%v), want it finished into 3, discarding the record at 3", plan, err)
 		}
 	})
 
@@ -529,7 +587,7 @@ func TestAReanchorKeepsWhatTheOnesBeforeItMadeVoid(t *testing.T) {
 	repeats := func(t *testing.T, f *reanchorFixture, gen, from uint32, last uint64) {
 		t.Helper()
 		in := repeatedInputs()
-		in.Generation, in.Repeats = gen, &statelog.Repeat{From: from, Lost: []uint32{gen}}
+		in.Generation, in.Repeats = gen, &statelog.Repeat{From: from}
 		in.Position, in.Highest, in.LastSeq, in.Opener = 10, 10, last, last+5
 		f.log.seq = last
 		if plan, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, confirmed()); err != nil ||

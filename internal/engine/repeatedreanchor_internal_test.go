@@ -2,8 +2,8 @@ package engine
 
 import (
 	"database/sql"
+	"errors"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -71,7 +71,7 @@ func reanchorsAndEnds(t *testing.T, node *config.Bootstrap, cfg *config.Company,
 			Domain: running.domain, Spec: running.spec, Stream: reanchorStreamOf(running), Record: record,
 			Consumer: running.consumer, Runner: endsHere{}, Evicted: running.evicted, DB: s.estate(),
 			By: reanchorOperator.Name, ByKind: reanchorOperator.Kind, OperatorID: reanchorOperator.OperatorID,
-			NodeID: node.Node.ID,
+			NodeID: node.Node.ID, PeerEvicted: running.evictedPeer(s),
 		}, in, statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(in.StreamCreatedAt), Discard: true}); err != nil {
 			t.Fatalf("re-anchor %s: %v", running.spec.Name, err)
 		}
@@ -107,6 +107,22 @@ func thirdNodesCopy(t *testing.T, d divergedBroker) (config.Bootstrap, string) {
 	return c, copied
 }
 
+// refusesUnasked holds a reanchor of e's tracker to refusing without the word, and to
+// naming id's record where one is given; it answers what the status said before.
+func refusesUnasked(t *testing.T, e *Engine, id string) ReanchorView {
+	t.Helper()
+	stream := findsItsTrackerElsewhere(t, e).spec.Name
+	view, err := e.ReanchorStatus(t.Context(), stream)
+	if err != nil || (id != "") != (view.Discards != nil) || id != "" && !strings.Contains(view.Discards.OpID, id) {
+		t.Fatalf("ReanchorStatus = %+v (%v), want it to discard %q", view, err, id)
+	}
+	if _, err = e.Reanchor(t.Context(), ReanchorRequest{Stream: stream, Confirm: statelog.ConfirmationOf(view.CreatedAt),
+		By: reanchorOperator}); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), id) {
+		t.Fatalf("unasked, the reanchor = %v, want it to refuse over %q", err, id)
+	}
+	return view
+}
+
 // holdsExactly holds e to those of the staged tasks named, and to none of the others.
 func holdsExactly(t *testing.T, e *Engine, ids ...string) {
 	t.Helper()
@@ -114,7 +130,7 @@ func holdsExactly(t *testing.T, e *Engine, ids ...string) {
 	for _, id := range ids {
 		want[id] = 1
 	}
-	for _, id := range []string{onlyOnB, "t-a", "t-c", "t-c-later"} {
+	for _, id := range []string{onlyOnB, "t-a", "t-a-later", "t-c", "t-c-later"} {
 		if got := countRows(t, e, `SELECT COUNT(*) FROM tracker_tasks WHERE id = ?`, id); got != want[id] {
 			t.Errorf("at %s the rows hold %s %d time(s), want %d", trackerStands(e), id, got, want[id])
 		}
@@ -208,6 +224,55 @@ func TestAReanchorLostToASecondRestoreIsDoneAgain(t *testing.T) {
 			keepsItsRows(t, &d.a, d.cfg, offeredB, statelog.StopUndecided, "t-a", "on A since")
 		})
 	}
+}
+
+// A NUMBER BETWEEN: A opens 1 where B's lost reanchor had opened it, B does its own again
+// into 2, and a second restore keeps A's record and loses B's. A finds nothing wrong and
+// goes on writing in 1, which B's next reanchor, into 3, would make void. B names A's
+// newest and refuses, though 1 isn't the number it lost.
+//
+// Mutations: ask about the lost number alone.
+func TestARepeatedReanchorAsksAboutANumberBetween(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredBroker(t)
+	loseAlarmsOfA(t, d)
+	alone := d.b
+	restoreBroker(t, d.a.Stream.StoreDir, &alone)
+	keepsATaskAlone(t, &alone, d.cfg, 0)
+	_, copied := thirdNodesCopy(t, d)
+
+	restoreBroker(t, copied, &d.b)
+	reanchorsAndEnds(t, &d.b, d.cfg, 1)
+
+	restoreBroker(t, copied, &d.a, &d.b)
+	ea, backA := bootNode(t, &d.a, d.cfg)
+	findsItsTrackerElsewhere(t, ea)
+	reanchorWhatItIsAheadOn(t, ea)
+	addsATask(t, ea, "t-a", "NEW", "on A since")
+	stopNode(ea, backA)
+	withA := filepath.Join(brokertest.TempDir(t), "copy-with-a")
+	copyStoppedBroker(t, withA, d.a.Stream.StoreDir)
+
+	reanchorsAndEnds(t, &d.b, d.cfg, 2)
+
+	restoreBroker(t, withA, &d.a, &d.b)
+	ea, backA = bootNode(t, &d.a, d.cfg)
+	waitUntil(t, 20*time.Second, "A to admit seats", hydrated(t, ea))
+	addsATask(t, ea, "t-a-later", "NEW", "on A after the second restore")
+	stopNode(ea, backA)
+
+	eb, _ := bootNode(t, &d.b, d.cfg)
+	if view := refusesUnasked(t, eb, "t-a-later"); view.Case != statelog.ReanchorRepeated {
+		t.Errorf("the case is %q, want it repeated", view.Case)
+	}
+	holdsExactly(t, eb, onlyOnB)
+	reanchorWhatItIsAheadOn(t, eb)
+	tracker := eb.core.Load().log.Domain(worklet.Domain{}.Name())
+	waitUntil(t, 20*time.Second, "B to follow the log to its end", func() bool {
+		stats, err := tracker.log.Stats(t.Context())
+		return err == nil && trackerStands(eb).Generation == 3 && trackerStands(eb).Seq >= stats.LastSeq
+	})
+	holdsExactly(t, eb, onlyOnB, "t-c")
 }
 
 // THE SECOND RESTORE LOSES THE RECORD AND NOBODY WRITES IN ITS PLACE. The log ends where, or
@@ -320,14 +385,14 @@ func TestAReanchorDoesEveryLostOneAgain(t *testing.T) {
 	exec(`INSERT INTO statelog_reanchored (stream, generation, from_generation, stale_after, opener_seq, opener_stored_at)
 		VALUES (?, 3, 1, 0, ?, ?), (?, 5, 3, 0, ?, ?)`, stream, int64(last), store.EncodeTime(storedAt(last)),
 		stream, int64(last+1), store.EncodeTime(storedAt(last)))
-	repeats := func(from uint32, lost ...uint32) {
+	repeats := func(from uint32) {
 		t.Helper()
 		in, err := e.reanchorInputs(t.Context(), tracker)
-		if err != nil || in.Repeats == nil || in.Repeats.From != from || !slices.Equal(in.Repeats.Lost, lost) {
-			t.Fatalf("the reanchor would rest on %+v (%v), want one from %d, over the lost %v", in.Repeats, err, from, lost)
+		if err != nil || in.Repeats == nil || in.Repeats.From != from {
+			t.Fatalf("the reanchor would rest on %+v (%v), want one from %d", in.Repeats, err, from)
 		}
 	}
-	repeats(3, 5)
+	repeats(3)
 	exec(`UPDATE statelog_reanchored SET opener_stored_at = opener_stored_at + 1000000 WHERE generation = 3`)
-	repeats(1, 5, 3)
+	repeats(1)
 }

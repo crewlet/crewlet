@@ -384,11 +384,9 @@ const (
 )
 
 // Repeat is what a reanchor done again takes over from the ones a restore undid: From is the
-// generation the rows stood at before the first of them ([Opener.From]), and Lost the
-// numbers they had opened, the newest first.
+// generation the rows stood at before the first of them ([Opener.From]).
 type Repeat struct {
 	From uint32
-	Lost []uint32
 }
 
 // RepeatOf is whether the rows at checkpoint cp can go on from where they stand once the
@@ -410,7 +408,7 @@ func RepeatOf(cp Checkpoint, with []Opener, ends LogEnds, another bool) *Repeat 
 		if lost.Restored {
 			return nil
 		}
-		repeat.From, repeat.Lost = lost.From, append(repeat.Lost, lost.Generation)
+		repeat.From = lost.From
 	}
 	return repeat
 }
@@ -542,8 +540,8 @@ func (in ReanchorInputs) reach() uint64 { return max(in.Position, in.Opener) }
 // Discarding is the refusal a reanchor of these facts makes unless the operator
 // accepts discarding what it names ([ReanchorGuard.Discard]), and nil when it
 // discards nothing: the restored case over a log holding records these rows do
-// not, and the repeated one over what another node's reanchor under the same number
-// brought ([ReanchorInputs.Unheld]). A method of the facts, like
+// not, and the repeated one over what other nodes wrote in the generations it skips
+// ([ReanchorInputs.Unheld]). A method of the facts, like
 // [ReanchorInputs.Case], so the status and the transition agree.
 func (in ReanchorInputs) Discarding() error {
 	// ONLY THESE TWO DISCARD; Case reports its own refusal.
@@ -553,12 +551,12 @@ func (in ReanchorInputs) Discarding() error {
 	}
 	if which == ReanchorRepeated {
 		return refuseReanchor("%s was restored from a copy older than this node's reanchor of "+
-			"it, and another node has re-anchored it since. The newest record written after that "+
-			"is %s, stored at %s. What was written in that node's generation doesn't fit this "+
-			"node's rows, so a reanchor here applies it on no node, and it is lost to whoever it was "+
-			"acknowledged to. Keep it instead by not re-anchoring this node: replace its rows with "+
-			"that node's (stop it, "+MoveAside+" and start it again), which gives up what only this "+
-			"node's rows hold. Or keep this node's rows: re-run with the discard flag", in.Stream,
+			"it, and holds records written in a generation another node opened. The newest is %s, "+
+			"stored at %s. They don't fit this node's rows, so a reanchor here applies them on no "+
+			"node, and what they wrote is lost to whoever it was acknowledged to. Keep them instead "+
+			"by not re-anchoring this node: replace its rows with those of a node in that generation "+
+			"(stop it, "+MoveAside+" and start it again), which gives up what only this node's rows "+
+			"hold. Or keep this node's rows: re-run with the discard flag", in.Stream,
 			*in.Unheld, in.Unheld.StoredAt.UTC().Format(time.RFC3339Nano))
 	}
 	return refuseReanchor("%s was restored from an older copy and holds records "+
@@ -854,6 +852,10 @@ type ReanchorDeps struct {
 	// asks, so the reanchor refuses on exactly what a write would.
 	Evicted func(ctx context.Context) (bool, error)
 
+	// PeerEvicted reports whether the fleet evicted a node from the domain, nil for a
+	// domain with no eviction gate ([RepeatVoids.Evicted]).
+	PeerEvicted func(ctx context.Context, node string) (bool, error)
+
 	// DB is the replicated estate, which holds the checkpoint.
 	DB Estate
 
@@ -1062,23 +1064,34 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 		}
 	}
 	if keeps && plan.Case == ReanchorRepeated {
-		// WALKED AGAIN FOR THE SAME REASON: the other node writes in its generation until
-		// it learns of this one.
-		voided, walkErr := VoidedTail(post, d.Domain, spec, d.Record, d.Stream, in.Repeats.Lost, opened-1)
+		// WALKED ON FOR THE SAME REASON: another node writes in its generation until it
+		// learns of this one. From where the first walk began, which asked about all below,
+		// unless the log came back shorter since.
+		walk := RepeatVoids{From: plan.From, Opens: gen, After: in.LastSeq, Last: opened - 1, Node: d.NodeID,
+			Evicted: d.PeerEvicted}
+		if in.Opened > 0 {
+			walk.After = in.Opened - 1
+		}
+		if walk.After > walk.Last {
+			walk.After = plan.Cursor
+		}
+		voided, walkErr := VoidedTail(post, d.Domain, spec, d.Record, d.Stream, walk)
 		if walkErr != nil {
 			return ReanchorPlan{}, stoppedReanchor(walkErr, "%s's generation %d is open at sequence %d, "+
 				"and this node couldn't read what the records below it that it makes void are. Nothing "+
 				"else is committed; re-run the reanchor", d.Domain.Name(), gen, opened)
 		}
 		if voided != nil && !guard.Discard {
-			return ReanchorPlan{}, refuseReanchor("%s's generation %d is open at sequence %d, and another "+
-				"node's generation, which it makes void, was written to after the log was read. The newest "+
-				"record is %s. Nothing else is committed. Re-run with the discard flag to finish "+
-				"re-anchoring and apply them on no node; or keep them by replacing this node's rows with "+
-				"that node's, and evict this node (crewlet retention evict), which abandons the generation "+
+			return ReanchorPlan{}, refuseReanchor("%s's generation %d is open at sequence %d, and records it "+
+				"makes void landed below it after the log was read. The newest is %s. Nothing else is "+
+				"committed. Re-run with the discard flag to finish re-anchoring and apply them on no node; "+
+				"or keep them by replacing this node's rows with those of a node in that record's "+
+				"generation, and evict this node (crewlet retention evict), which abandons the generation "+
 				"it opened", d.Domain.Name(), gen, opened, *voided)
 		}
-		plan.Discarded = voided
+		if voided != nil {
+			plan.Discarded = voided
+		}
 	}
 
 	// THIS NODE'S CONSUMER, BEFORE THE CHECKPOINT, so one that cannot be
@@ -1182,8 +1195,8 @@ func reanchoredDetail(c ReanchorCase, claimsIdentity bool) string {
 	if c == ReanchorRepeated {
 		return "the log was restored from a copy older than this node's last reanchor of " +
 			"it, before the rows had read that one's record: this domain follows it from " +
-			"its own checkpoint again, and the records another node wrote in the generation " +
-			"it opened since are void here" + common + "; every other node adopts this " +
+			"its own checkpoint again, and the records written in every generation between " +
+			"the one they stood at then and this one are void here" + common + "; every other node adopts this " +
 			"node's snapshot"
 	}
 	return "the log was recreated: this domain follows it from the first " +

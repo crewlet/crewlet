@@ -49,7 +49,7 @@ func generationReason(f statelog.GenerationFacts) string {
 			"of the log, before these rows had read its record; the log is followed from their " +
 			"checkpoint again"
 		if f.Discarded != nil {
-			reason += fmt.Sprintf(", and what another node wrote in the generation it opened since "+
+			reason += fmt.Sprintf(", and what other nodes wrote in the generations it skips "+
 				"is void on the operator's word, the newest being %s", *f.Discarded)
 		}
 		return reason

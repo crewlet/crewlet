@@ -62,6 +62,15 @@ func (s *stateLog) evictedOn(ctx context.Context, domain statelog.Domain,
 	return out, nil
 }
 
+// evictedPeer is [stateLog.evictedOn] of one node, as a reanchor asks it of a record's
+// writer ([statelog.RepeatVoids.Evicted]).
+func (l *runningLog) evictedPeer(s *stateLog) func(context.Context, string) (bool, error) {
+	return func(ctx context.Context, node string) (bool, error) {
+		out, err := s.evictedOn(ctx, l.domain, l.spec, l.standing(), []string{node})
+		return out[node], err
+	}
+}
+
 // fleetGenerations is the generation the FLEET is on for each domain, for a
 // node whose own rows cannot say or may have been left behind: the MAXIMUM of
 // every live node's published position and the trim's published floor. Either

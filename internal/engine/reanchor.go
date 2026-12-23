@@ -120,6 +120,8 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (statelog.Re
 		Runner:   running.runner,
 		Evicted:  running.evicted,
 		DB:       s.estate(),
+
+		PeerEvicted: running.evictedPeer(s),
 		// The operator in the three columns every write carries, in the
 		// actor vocabulary every domain's generation record reads.
 		By: req.By.Name, ByKind: req.By.Kind, OperatorID: req.By.OperatorID,
@@ -463,9 +465,10 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, c *core,
 	}
 	if which == statelog.ReanchorRepeated {
 		in.Unheld, err = statelog.VoidedTail(ctx, running.domain, running.spec, enc, running.standing(),
-			in.Repeats.Lost, bound)
+			statelog.RepeatVoids{From: in.Repeats.From, Opens: next, After: in.Position, Last: bound, Node: c.nodeID,
+				Evicted: running.evictedPeer(c.log)})
 		if err != nil {
-			return reanchorUnread(err, "what another node wrote to %s in the generation this reanchor would "+
+			return reanchorUnread(err, "what other nodes wrote to %s in the generations this reanchor would "+
 				"make void couldn't be read. Check the broker and re-run", stream)
 		}
 		return nil

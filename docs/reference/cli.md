@@ -2544,7 +2544,7 @@ The four cases are where the log is followed **from**:
 - **repeated**: it is the same stream, restored from a copy older than this
   node's own last reanchor of it, before its rows had read that one's record.
   It is followed from this node's own checkpoint again, as that reanchor had it.
-  What another node wrote in the generation it opened since is void, so the verb
+  What other nodes wrote in the generations it skips is void, so the verb
   names the newest such record and refuses unless you pass `-discard`. After a
   *restored* reanchor the case is *restored* again.
 
