@@ -492,6 +492,38 @@ func asksOfFolders(cmd string) bool {
 	return ok && strings.Contains(readAt(strings.Trim(script, "'")), "printf 'shared")
 }
 
+// A START THAT STALLED UNDER THE FILE'S LOCK WRITES NOTHING ONCE ANOTHER RUN HAS IT:
+// it looks for its own lock right before its write, leaves that run's, and decides
+// anew from what that run wrote.
+//
+// Mutation: write without that look, and it is red.
+func TestAnUnhelpedStartWhoseLockAnotherTookWritesNothing(t *testing.T) {
+	t.Parallel()
+	launch, file, reads := unhelped(t)
+	lock, asked, kept := file+heldShared+".lock", 0, false
+	err := launch(func(cmd string) string {
+		switch {
+		case strings.Contains(cmd, "echo lost") && asked == 1: // it stalled past its lock's life
+			putAt(t, lock, "another")
+			putAt(t, file, reads("refreshed", true))
+		case asksOfFolders(cmd):
+			if asked++; asked == 2 {
+				kept = readAt(lock) == "another"
+				if err := os.Remove(lock); err != nil {
+					t.Errorf("the other run's lock: %v", err)
+				}
+			}
+		}
+		return cmd
+	})
+	if err != nil || asked != 2 || !kept {
+		t.Errorf("the start answered %v after deciding %d times, the other run's lock kept: %t; want it done at its second", err, asked, kept)
+	}
+	if got, want := readAt(file), reads("refreshed", false); got != want {
+		t.Errorf("the file reads %s, want %s", got, want)
+	}
+}
+
 // A SIGN-IN REFRESHED AS A START WITH NO NOTE HELPER DECIDES ITS FOLDERS IS KEPT: the
 // start reads the file again and decides anew, five times at most, and then fails
 // naming the file, which still holds the newest sign-in. No lock is left.

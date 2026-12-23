@@ -143,6 +143,8 @@ func copilotTrustUnhelped(ctx context.Context, box sandbox.Sandbox, paths Paths,
 // lock ([copilotTrustLock]) from its last look to its write; where it no longer
 // reads as was, it is left, and is now. THE LOCK IS HELD BY NO PROCESS, each step
 // being an exec of its own: one whose engine died is passed as any dead holder's.
+// So is one whose engine stalled, which looks for its lock again before it writes,
+// as the helper does, and leaves the file where another has it.
 func copilotTrustWrite(ctx context.Context, box sandbox.Sandbox, file string, was, next []byte) (now []byte, written bool, err error) {
 	at := homeTarget(shellword.Quote(file), "crt") + `; [ -n "$crt" ] || { echo "crewlet: its links could not be followed" >&2; exit 1; }; ` +
 		`set -- "$crt` + heldShared + `"; `
@@ -164,6 +166,12 @@ func copilotTrustWrite(ctx context.Context, box sandbox.Sandbox, file string, wa
 	}()
 	if now, err = box.ReadFile(ctx, file); err != nil || !bytes.Equal(now, was) {
 		return now, false, err
+	}
+	if token != "-" { // `-` is no lock to make ([copilotTrustLock])
+		held, lookErr := box.Exec(ctx, at+`[ "$(cat "$1.lock" 2> /dev/null)" = `+shellword.Quote(token)+` ] || echo lost`, sandbox.ExecOptions{})
+		if lookErr != nil || strings.TrimSpace(held.Stdout) == "lost" {
+			return now, false, lookErr
+		}
 	}
 	return nil, true, box.WriteFile(ctx, file, next)
 }
