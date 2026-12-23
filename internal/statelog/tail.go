@@ -14,11 +14,11 @@ import (
 // log and the question is its NEWEST row-writing record. Framework records
 // (barriers; trimmed records, ADR-0080) write no domain row and carry no
 // operation id, so they are stepped over. "Held": the ledger, which travels in
-// snapshots ([Domain.OpsTable]) so a donor's applies count, has the operation,
-// position AND broker instant ([tables.appliedRecord]), or a retained record
-// matches. A "no" may be false (lost ledger rows, [TailRecord.LedgerLostBefore];
-// a gate dropped the record), costing a refusal the operator overrides
-// ([ReanchorGuard.Discard]); no answer skips a record unsaid.
+// snapshots ([Domain.OpsTable]) so a donor's applies count, or a retained record
+// matches it at any generation up to the rows' ([logRecord.heldBy]). A "no" may be
+// false (lost ledger rows, [TailRecord.LedgerLostBefore]; a gate dropped the
+// record), costing a refusal the operator overrides ([ReanchorGuard.Discard]); no
+// answer skips a record unsaid.
 
 // TailRecord is one record on a log, as a restored reanchor names it: the
 // newest record that writes rows and that this node's rows do not hold.
@@ -79,15 +79,15 @@ func UnheldTail(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, l
 		if frameworkRecord(env.Subject.Kind) {
 			continue
 		}
-		at := Position{Stream: t.stream, Generation: gen, Seq: seq}
+		record := logRecord{opID: env.OpID, seq: seq, storedAt: storedAt}
 		held := false
 		var lostBefore time.Time
 		if err := db.Read(ctx, func(tx *sql.Tx) error {
 			var readErr error
-			if held, readErr = t.appliedRecord(ctx, tx, env.OpID, at, storedAt); readErr != nil || held {
+			if held, readErr = t.appliedRecord(ctx, tx, record, gen); readErr != nil || held {
 				return readErr
 			}
-			if held, readErr = t.retainedRecord(ctx, tx, at, storedAt); readErr != nil || held {
+			if held, readErr = t.retainedRecord(ctx, tx, record, gen); readErr != nil || held {
 				return readErr
 			}
 			// NOT HELD; the watermark, read in the ledger's transaction so

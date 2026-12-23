@@ -670,3 +670,35 @@ func TestWhatATrimRemovedIsSaidOfItsOwnStreamAlone(t *testing.T) {
 		t.Errorf("a copy was weighed against a row nobody could read (%v)", err)
 	}
 }
+
+// A RECORD THAT LANDS BETWEEN A BEAT'S TWO READS IS NO RESTORE. The checkpoint is held to
+// the log's end as it was read before it, so a busy log costs no beat a search for what its
+// rows lack. A context that has ended lets no read answer, which would keep the old finding.
+//
+// Mutation: hold the end to the checkpoint as it is now.
+func TestARecordLandingWithinABeatIsNoRestore(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	running := s.Domain(usage.Domain{}.Name())
+	stats, err := running.log.Stats(t.Context())
+	if err != nil {
+		t.Fatalf("read the usage log: %v", err)
+	}
+	usageCheckpoint(t, e, 1)
+	waitUntil(t, 10*time.Second, "the checkpoint to pass the end as it was read", func() bool {
+		return running.runner.Committed().Seq > stats.LastSeq
+	})
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	at := running.runner.Committed()
+	running.lacksSince.Store(true)
+	if !s.observeLacking(ended, running, at, stats) {
+		t.Fatal("a checkpoint past the end asked nothing: the premise fails")
+	}
+	at.Seq = stats.LastSeq
+	if s.observeLacking(ended, running, at, stats) {
+		t.Error("a log that ends at the checkpoint as it was read is taken for another history")
+	}
+}

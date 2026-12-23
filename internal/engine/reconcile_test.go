@@ -2350,12 +2350,28 @@ func TestAPeerConvergesOnARevisionItHasNeverSeen(t *testing.T) {
 	}
 }
 
-// The nudge, end to end. The reconcile interval is fifteen seconds and a
-// config change must land in milliseconds: only a node hearing the activation
-// and ticking early makes that true.
+// The nudge, end to end. A config change must land in milliseconds, not at
+// the next poll: only a node hearing the activation and ticking early makes
+// that true. The poll is set past any run, so only a nudge can start a tick,
+// and a slow runner makes this case slower, never red.
+//
+// THE LOOP ASKING FOR ITS DELAY IS THE SIGNAL: once as it starts to wait, its
+// subscription made, and again after each tick. A loop no nudge wakes never
+// asks again, and the case hangs until the suite's timeout names it.
+//
+// Mutation: drop the loop's nudged case, or the send that fills it.
 func TestAnActivationNudgeWakesTheLoop(t *testing.T) {
 	t.Parallel()
-	p := newPlane(t)
+	waiting := make(chan struct{}, 1+configplane.MaxApplyAttempts)
+	heard := &attachOutcome{}
+	p := newPlane(t, func(o *engine.ReconcilerOptions) {
+		heard.Nudger = o.Queue
+		o.Queue = heard
+		o.Delay = func() time.Duration {
+			waiting <- struct{}{}
+			return neverPolls
+		}
+	})
 	if err := p.engine.Backends().Queue.Start(t.Context()); err != nil {
 		t.Fatalf("queue start: %v", err)
 	}
@@ -2365,26 +2381,50 @@ func TestAnActivationNudgeWakesTheLoop(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); p.recon.Run(ctx) }()
 
-	// Activated AFTER the loop runs, so only the nudge can make it converge
-	// in the window below; a poll is a full interval away.
+	// Published once the subscription exists: a broadcast consumer starts
+	// at the next message, so an earlier publish would reach nobody.
+	<-waiting
+	if heard.err != nil {
+		t.Fatalf("the loop could not subscribe to activations: %v", heard.err)
+	}
 	epoch := p.activate(t.Context(), t, grownCompanyDoc)
 	ev := events.New(types.ConfigRevisionActivated{RevisionID: "any", RevisionSummary: "x"},
 		events.NewTrace())
-	// Half the reconcile interval: no poll lands inside it.
-	deadline := time.Now().Add(configplane.ReconcileInterval / 2)
-	for p.recon.Applied() != epoch {
-		if time.Now().After(deadline) {
-			t.Fatal("the node did not converge before its next poll could have " +
-				"run — the nudge is not waking the loop")
+	// NUDGED AGAIN WHERE A TICK DID NOT CONVERGE, as the next poll would
+	// retry it, for as many ticks as the loop attempts an apply.
+	for range configplane.MaxApplyAttempts {
+		if err := p.engine.Backends().Queue.Publish(ctx, topics.ConfigRevisionActivated, ev); err != nil {
+			t.Fatalf("publish the activation: %v", err)
 		}
-		// Republished each round: the loop subscribes inside Run, so a
-		// single publish racing the attach would flake.
-		_ = p.engine.Backends().Queue.Publish(ctx, topics.ConfigRevisionActivated, ev)
-		time.Sleep(10 * time.Millisecond)
+		<-waiting
+		if p.recon.Applied() == epoch {
+			break
+		}
+	}
+	if got := p.recon.Applied(); got != epoch {
+		t.Errorf("the nudged ticks left the node on epoch %d, want %d", got, epoch)
 	}
 
 	cancel()
 	<-done
+}
+
+// neverPolls is a reconcile interval no test run reaches.
+const neverPolls = time.Duration(1<<63 - 1)
+
+// attachOutcome keeps how the loop's activation subscription went, which the
+// loop itself only logs: a node that cannot hear nudges converges by its poll.
+type attachOutcome struct {
+	engine.Nudger
+	err error
+}
+
+func (a *attachOutcome) SubscribeStream(ctx context.Context, pattern string, h queue.StreamHandler,
+	opts ...queue.StreamOption,
+) (queue.Unsubscribe, error) {
+	unsubscribe, err := a.Nudger.SubscribeStream(ctx, pattern, h, opts...)
+	a.err = err
+	return unsubscribe, err
 }
 
 // --- the admission gate ---------------------------------------------------

@@ -203,10 +203,11 @@ func TestSayableHoldsAReasonAgainstEveryCredential(t *testing.T) {
 	for _, c := range []struct{ reason, want string }{
 		{"key fake-a is unknown", ""},
 		{"key fake-b is unknown", ""},
+		{`{"key":"fake\/c\u0026d"} is unknown`, ""},
 		{strings.Repeat("word ", 60), ""},
 		{"  Forbidden\n ", "Forbidden"},
 	} {
-		if got := setup.Sayable(c.reason, "fake-a", " fake-b ", ""); got != c.want {
+		if got := setup.Sayable(c.reason, "fake-a", " fake-b ", "fake/c&d", ""); got != c.want {
 			t.Errorf("Sayable(%q) = %q, want %q", c.reason, got, c.want)
 		}
 	}

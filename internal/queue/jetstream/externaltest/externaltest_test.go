@@ -2,6 +2,8 @@ package externaltest_test
 
 import (
 	"errors"
+	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,8 +24,8 @@ import (
 // the server is up would leave a case a client holding the old limit.
 //
 // Mutation: a new store turns the stream row red; returning without waiting
-// for the client turns the limit row red; reading an unset limit as zero
-// rather than nats-server's default turns the last red.
+// for the client turns the limit row red; keeping the last limit where the
+// restart states none turns the last red.
 func TestARestartChangesTheLimitAndKeepsTheStreams(t *testing.T) {
 	t.Parallel()
 	const before, after = 8 << 20, 2 << 20
@@ -63,6 +65,117 @@ func TestARestartChangesTheLimitAndKeepsTheStreams(t *testing.T) {
 		t.Errorf("a restart with no limit of its own reads %d, want nats-server's "+
 			"default %d", got, server.MAX_PAYLOAD_SIZE)
 	}
+}
+
+// A RESTART WAITS FOR A CLIENT THAT HEARS LATE THAT ITS SERVER IS GONE.
+//
+// Until its read loop meets the closed socket a client says it is connected, at
+// the limit it last read. A Restart to the same limit that asked it only that
+// came back on the old connection, and the case's next request was lost with
+// it. Staged by a socket that holds the close back until the restarted server,
+// up only once the old one is gone, answers another client with its account's
+// limit, the last thing Restart states before it waits. The late client then
+// dials at the library's own two seconds, long after one that heard at once.
+//
+// Mutation: wait until a client says it is connected and reads the limit, and
+// the first row goes red; wait for the first client alone, and the second does.
+func TestARestartWaitsForAClientThatHearsLateItsServerIsGone(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		beside bool
+	}{
+		{"the only client", false},
+		{"beside one that hears at once", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv := externaltest.Start(t, 0)
+			gone := make(chan struct{})
+			hear := sync.OnceFunc(func() { close(gone) })
+			late := client(t, srv, nats.SetCustomDialer(dialFunc(func(network, address string) (net.Conn, error) {
+				conn, err := (&net.Dialer{}).DialContext(t.Context(), network, address)
+				if err != nil {
+					return nil, err
+				}
+				return &lateConn{Conn: conn, gone: gone}, nil
+			})))
+			t.Cleanup(hear)
+			clients := []*nats.Conn{late}
+			if tc.beside {
+				clients = []*nats.Conn{client(t, srv, nats.ReconnectWait(20*time.Millisecond)), late}
+			}
+
+			url := srv.URL()
+			var up sync.WaitGroup
+			t.Cleanup(up.Wait)
+			srv.RestartAfter(0, func(string) {
+				up.Go(func() {
+					defer hear()
+					awaitLimited(t, url)
+				})
+			}, clients[0], clients[1:]...)
+			for i, nc := range clients {
+				if nc.Stats().Reconnects == 0 {
+					t.Errorf("the restart came back with client %d of %d still on the "+
+						"connection the old server closed", i+1, len(clients))
+				}
+			}
+		})
+	}
+}
+
+// client is a client of srv.
+func client(t *testing.T, srv *externaltest.Server, opts ...nats.Option) *nats.Conn {
+	t.Helper()
+	nc, err := nats.Connect(srv.URL(), append(opts, nats.Token(externaltest.Token))...)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(nc.Close)
+	return nc
+}
+
+// awaitLimited returns once the server at url, down as it is called, answers
+// that its account is limited, or the case is over.
+func awaitLimited(t *testing.T, url string) {
+	nc, err := nats.Connect(url, nats.Token(externaltest.Token), nats.RetryOnFailedConnect(true),
+		nats.ReconnectWait(20*time.Millisecond), nats.MaxReconnects(-1))
+	if err != nil {
+		t.Errorf("connect to the restarted server: %v", err)
+		return
+	}
+	defer nc.Close()
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Errorf("jetstream: %v", err)
+		return
+	}
+	for t.Context().Err() == nil {
+		info, err := js.AccountInfo(t.Context())
+		if err == nil && info.Limits.MaxStore == brokertest.StoreMaxBytes {
+			return
+		}
+	}
+}
+
+// dialFunc is a nats.CustomDialer that is a function.
+type dialFunc func(network, address string) (net.Conn, error)
+
+func (d dialFunc) Dial(network, address string) (net.Conn, error) { return d(network, address) }
+
+// lateConn tells its reader the socket failed only once gone is closed.
+type lateConn struct {
+	net.Conn
+	gone <-chan struct{}
+}
+
+func (c *lateConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if err != nil {
+		<-c.gone
+	}
+	return n, err
 }
 
 // A RELOAD CHANGES THE RUNNING SERVER AND LEAVES ITS CLIENTS WHERE THEY ARE.

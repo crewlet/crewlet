@@ -17,6 +17,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/crewlet/crewlet/internal/httpx"
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // WHY A SERVER FAILED, in the classes a person tells apart by what fixes them.
@@ -119,6 +120,33 @@ type classedFailure struct {
 
 func (c *classedFailure) Error() string { return c.err.Error() }
 func (c *classedFailure) Unwrap() error { return c.err }
+
+// saidFailure is an error that quotes a server, worded as a test's report words it
+// ([said]); its type and its class are still the cause's.
+type saidFailure struct {
+	said string
+	err  error
+}
+
+func (f *saidFailure) Error() string { return f.said }
+func (f *saidFailure) Unwrap() error { return f.err }
+
+// withholding is err, which can quote what the server answered, with what the
+// server was handed withheld from its words: they go to the node's log and the
+// fleet's status record.
+func (c *client) withholding(err error) error {
+	return &saidFailure{said: c.said(err.Error()), err: err}
+}
+
+// said is [said] of the client's server, with the access tokens its requests
+// carried withheld too.
+func (c *client) said(s string) string {
+	s = said(s, c.spec)
+	if c.ident == nil {
+		return s
+	}
+	return redact.Withhold(s, "[withheld]", slices.DeleteFunc(c.ident.carried(), tooShortToWithhold)...)
+}
 
 // Classed is err with class, for a layer outside this package that decided it
 // where the facts were: the engine issuing a server's access token, whose

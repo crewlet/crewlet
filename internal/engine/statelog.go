@@ -336,7 +336,7 @@ type stateLog struct {
 	// donor) run under, and stop ends them. Held rather than re-derived: a
 	// goroutine started under the caller's context is one stop cannot end,
 	// and the wait then blocks for ever (package doc, "The core runtime").
-	// done is every one of them but the snapshot loop ([Engine.snapshots]).
+	// done is every one of them but the snapshot loop ([Engine.storeCopies]).
 	run  context.Context
 	stop context.CancelFunc
 	done sync.WaitGroup
@@ -774,7 +774,7 @@ func (s *stateLog) startLog(ctx, consumerCtx context.Context, host domainHost,
 }
 
 // Stop ends every loop this node started and waits for them, but for the
-// snapshot loop, which [Engine.waitSnapshots] joins. The appliers are
+// snapshot loop, which [Engine.waitCopies] joins. The appliers are
 // halted last, after [stateLog.done] drains: a runtime rejoin is in that group
 // and relaunches them on its way out ([Engine.rejoin]), so halting first let a
 // Stop mid-rejoin return with a relaunched set running against a store its
@@ -2856,11 +2856,14 @@ func (s *stateLog) restoredFrom(ctx context.Context, running *runningLog, cp sta
 
 // observeLacking keeps [runningLog.lacksSince]: whether this node's rows, on a log that
 // came back from an older copy, lack records the trim removed since. Asked only while the
-// log is another history than the rows, and unread it stays as it was.
-func (s *stateLog) observeLacking(ctx context.Context, running *runningLog, stats jetstream.LogStats) bool {
+// log is another history than the rows, and unread it stays as it was. at is the checkpoint
+// as it was read before stats, or a busy log's next record makes it look past the end.
+func (s *stateLog) observeLacking(ctx context.Context, running *runningLog, at statelog.Position,
+	stats jetstream.LogStats) bool {
+
 	lacks := false
 	if !running.domain.ClaimsIdentity() &&
-		(running.runner.Diverged() || running.runner.Committed().Seq > stats.LastSeq) {
+		(running.runner.Diverged() || at.Seq > stats.LastSeq) {
 		cp, _, err := statelog.CheckpointOf(ctx, s.estate(), running.spec.Name)
 		var from restoredStart
 		if err == nil && statelog.IdentityOf(cp.KeyedTo, stats.CreatedAt, true) == statelog.StreamSame {
@@ -3345,34 +3348,9 @@ func (e *Engine) startSnapshots(ctx context.Context, boot *config.Bootstrap, s *
 	if snapErr != nil {
 		return
 	}
-	e.snapshots.Go(func() {
+	e.storeCopies.Go(func() {
 		e.snapshotLoop(s, snapshotter, root, snapshotWaitsFor(interval))
 	})
-}
-
-// waitSnapshots returns once the snapshot loop, which the state log's stop
-// ended, has returned. The store cannot cut a copy, so that is as long as the
-// copy it is in takes: it says so as often as the store's close does.
-func (e *Engine) waitSnapshots(ctx context.Context) {
-	ended := make(chan struct{})
-	go func() {
-		defer close(ended)
-		e.snapshots.Wait()
-	}()
-	began := time.Now()
-	tick := time.NewTicker(store.CloseWaitReport)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ended:
-			return
-		case <-tick.C:
-			log.WarnContext(ctx, "statelog_snapshot_stop_waiting",
-				"waited", time.Since(began).String(),
-				"detail", "the stop goes on once the snapshot still copying the "+
-					"replicated estate has ended; a node killed now loses only that copy")
-		}
-	}
 }
 
 // donorDeps is this node's donor: it answers every request with its newest
@@ -3626,9 +3604,9 @@ func reportForSkip(reason, reported statelog.SkipReason, holds bool) noSnapshotR
 			Reason: reason,
 			Detail: "this node is the only member the fleet counts, so there " +
 				"is nobody to donate a snapshot to and none is taken; a single " +
-				"node is recovered from a backup (retention.backup_owner) " +
-				"rather than a donor snapshot, and this ends when a second node " +
-				"joins",
+				"node is recovered from a backup, which it takes of itself " +
+				"(`backup`), rather than a donor snapshot, and this ends when a " +
+				"second node joins",
 		}
 	}
 	return noSnapshotReport{
@@ -4040,7 +4018,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 			// exactly to its checkpoint), a stopped one, and a broker
 			// restored between the loop's moments. One direct read a beat.
 			s.verifyCheckpoint(ctx, name, running.runner)
-			if s.observeLacking(ctx, running, stats) {
+			if s.observeLacking(ctx, running, at, stats) {
 				below = true
 			}
 			// Whether a peer's rows hold records this log lost, which refuses

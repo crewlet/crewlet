@@ -219,6 +219,10 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	line(`cput() { %s; %s; }; trap cput EXIT`, Copilot{}.checkoutHome(paths).saySkipped(), Copilot{}.homeRestore(paths))
 	b.WriteString(endPrologue(paths, stop))
 	b.WriteString(copilotEndHarness(paths))
+	// A TEARDOWN'S SIGNAL ends copilot first, then puts the home back: dash and
+	// busybox run no EXIT trap on one.
+	line(`copilotquit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; cput; exit "$1"; }`)
+	line(`trap 'copilotquit 143' TERM; trap 'copilotquit 130' INT; trap 'copilotquit 129' HUP`)
 	b.WriteString(copilotRelease)
 	line(`if ! at %s; then printf 'crewlet: this box runs GitHub Copilot CLI %%s, older than %s, the oldest a run is started on\n' "$n" >&2; exit 1; fi`,
 		floorArgs(copilotFloor()), copilotFloor())

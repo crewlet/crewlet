@@ -576,6 +576,91 @@
         "null"
       ]
     },
+    "Backup": {
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "anyOf": [
+            {
+              "maxLength": 932
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "Directory this node's scheduled backups go under, as <dir>/<node id>/<time>. Relative paths are resolved against store.path's directory. Empty is <dir of store.path>/backups, on the disk the node itself uses; another disk survives losing that one.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "enabled": {
+          "anyOf": [
+            {
+              "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$"
+            }
+          ],
+          "description": "Whether this node backs itself up on a schedule. Unset = true on a node with the data role; a node without it holds nothing to back up.",
+          "type": [
+            "boolean",
+            "string",
+            "null"
+          ]
+        },
+        "interval": {
+          "description": "How old this node's newest scheduled backup may be before it takes another (30m..360h). Unset = 6h, or half of stream.tracker_retention.backup_max_age where that is shorter; never more than that half, so one missed run is no late backup.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "keep_daily": {
+          "anyOf": [
+            {
+              "maximum": 366,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ],
+          "description": "Of how many days (UTC) the last scheduled backup is kept beside keep_last, counting only days that have one. Unset = 3; 0 keeps none beside keep_last."
+        },
+        "keep_last": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ],
+          "description": "How many of its newest scheduled backups this node keeps. 0 = 2. A disk running short keeps fewer, and always the newest."
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "Coordination": {
       "additionalProperties": false,
       "properties": {
@@ -802,7 +887,7 @@
               "type": "string"
             }
           ],
-          "description": "The cache's byte budget; unset is derived at boot from the room the cache can use: the volume's free space plus what the cache already holds, less what an embedded broker storing its streams on the same volume may still write under its limit (stream.store_max_bytes, or its own derivation), the request spools' allowance and the revision facts' patch spools (512 MiB). Half of that room when the volume also holds the store, the replicated estate, the snapshots or the broker's streams; seven eighths of a volume of its own. Never more, and never raised to a minimum: a volume that leaves no room at all refuses Gitlet on the node, naming what to change."
+          "description": "The cache's byte budget; unset is derived at boot from the room the cache can use: the volume's free space plus what the cache and this node's own scheduled backups already hold, less what an embedded broker storing its streams on the same volume may still write under its limit (stream.store_max_bytes, or its own derivation), the request spools' allowance and the revision facts' patch spools (512 MiB). Half of that room when the volume also holds the store, the replicated estate, the snapshots, the scheduled backups or the broker's streams; seven eighths of a volume of its own. Never more, and never raised to a minimum: a volume that leaves no room at all refuses Gitlet on the node, naming what to change."
         },
         "import_allow_private": {
           "anyOf": [
@@ -1401,7 +1486,7 @@
       "additionalProperties": false,
       "properties": {
         "backup_owner": {
-          "description": "Who owns this deployment's backups — a person, a team, a scheduler. Warned about when unset.",
+          "description": "Who answers for this deployment's backups: a person, a team, a scheduler. Warned about when unset where a person owes one: the node's own schedule (backup) is off, or backup_floor is operator.",
           "type": [
             "string",
             "number",
@@ -1880,7 +1965,7 @@
               "type": "string"
             }
           ],
-          "description": "Byte ceiling on the advisor log, where the Advisor's findings, runs, reports and alarm episodes are kept with their history; unset takes 64 MiB, 64 MiB..64 GiB."
+          "description": "Byte ceiling on the advisor log, where the Advisor's findings, runs, reports and alarm episodes are kept with their history, and what each node's machine did; unset takes 512 MiB, scaled down to 64 MiB where the broker is short, 64 MiB..64 GiB."
         },
         "artifact_data_log_max_bytes": {
           "anyOf": [
@@ -2123,7 +2208,7 @@
               "type": "string"
             }
           ],
-          "description": "How much of store_dir's volume the EMBEDDED broker may hold; unset lets it take three quarters of that volume's free space at boot. Divide it when several engines share one filesystem."
+          "description": "How much of store_dir's volume the EMBEDDED broker may hold; unset lets it take three quarters of that volume's free space at boot, this node's own scheduled backups counted as free. Divide it when several engines share one filesystem."
         },
         "sync": {
           "description": "always (default) fsyncs every write before acknowledging it; a duration (30s) declines the fsync and names the window an acknowledged write may be behind the disk. A duration is refused for type: nats and on a leaf, which have no file store of this node's to configure.",
@@ -2709,6 +2794,9 @@
     },
     "artifacts": {
       "$ref": "#/$defs/Artifacts"
+    },
+    "backup": {
+      "$ref": "#/$defs/Backup"
     },
     "coordination": {
       "$ref": "#/$defs/Coordination"

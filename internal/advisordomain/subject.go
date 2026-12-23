@@ -39,6 +39,10 @@ const (
 	// KindAlarm is one alarm series, by [AlarmSeriesID]: its episodes.
 	KindAlarm ObjectKind = "alarm"
 
+	// KindMachines is what the fleet's machines did in one minute, or a part of
+	// them ([MachinesSubject]).
+	KindMachines ObjectKind = "machines"
+
 	// KindRetention is one UTC day's expiry, by the day ([Day]).
 	KindRetention ObjectKind = "retention"
 
@@ -62,8 +66,8 @@ const (
 // sequence (a finding opened, the run that found it recorded, the week's
 // report written).
 var ObjectKinds = []ObjectKind{
-	KindFinding, KindRun, KindReport, KindAlarm, KindRetention, KindEviction, KindGeneration,
-	KindBarrier, KindTrimmed,
+	KindFinding, KindRun, KindReport, KindAlarm, KindMachines, KindRetention, KindEviction,
+	KindGeneration, KindBarrier, KindTrimmed,
 }
 
 // Valid reports whether a kind off the wire is one this build knows.
@@ -116,6 +120,14 @@ func ReportSubject(week string) Subject { return Subject{Kind: KindReport, ID: w
 // AlarmSubject names one alarm series.
 func AlarmSubject(node, kind, instance string) Subject {
 	return Subject{Kind: KindAlarm, ID: AlarmSeriesID(node, kind, instance)}
+}
+
+// machinesLayout is a minute as a machines' record names it, with no dot.
+const machinesLayout = "20060102T1504Z"
+
+// MachinesSubject names one part of what the machines did in minute.
+func MachinesSubject(minute time.Time, part int) Subject {
+	return Subject{Kind: KindMachines, ID: minute.UTC().Format(machinesLayout) + "-" + strconv.Itoa(part)}
 }
 
 // RetentionSubject names the expiry of the UTC day day falls in.

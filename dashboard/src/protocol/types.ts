@@ -55,7 +55,7 @@ import type { LogPosition } from "./session.ts";
 import type { BUDGET_WINDOWS } from "../contract/config.ts";
 import type { SettingRange } from "../contract/limits.ts";
 import type { GrowthChangesAnswer } from "../contract/growth.ts";
-import type { OBJECT_FINDINGS, OBJECTS_STATES } from "../contract/fleet.ts";
+import type { MACHINE_HOLDINGS, OBJECT_FINDINGS, OBJECTS_STATES } from "../contract/fleet.ts";
 import type { BudgetState, GROUPS } from "../contract/spend.ts";
 import type { EXECUTOR_TAIL_OUTCOMES } from "../contract/executor.ts";
 import type {
@@ -2421,6 +2421,126 @@ export interface FleetNode {
    * empty list is a node that looked and found nothing.
    */
   alarms?: FleetNodeAlarm[];
+  /**
+   * What the machine under this node is doing, as the node measured it within
+   * the last minute. ABSENT from a node that is not saying: one that has just
+   * started, or whose record could not be read.
+   */
+  machine?: MachineReading;
+}
+
+/**
+ * What a node's machine is doing: `machine.Reading`. A figure the machine does
+ * not give is ABSENT, never zero.
+ */
+export interface MachineReading {
+  /** When the node measured it, by the node's own clock. */
+  at: string;
+  cpu?: MachineCPU;
+  memory?: MachineMemory;
+  volumes?: MachineVolume[];
+  network?: MachineNetwork;
+  pressure?: MachinePressure;
+  crewlet?: MachineCrewlet;
+  system?: MachineSystem;
+}
+
+/** The processors the node may use, and how many of them were busy. */
+export interface MachineCPU {
+  /** A fraction where a quota on the node makes it one. */
+  cores: number;
+  /** Whether that is less than what the machine has. */
+  limited: boolean;
+  used?: number;
+  /** Shares of their time, 0 to 1: idle for a disk, and taken by their host. None under a quota. */
+  iowait?: number;
+  steal?: number;
+  /** Over 1, 5 and 15 minutes. The machine's alone. */
+  load_average?: [number, number, number];
+}
+
+/** The memory the node may use, in bytes. */
+export interface MachineMemory {
+  total_bytes: number;
+  /** A file cache the kernel can drop is not in it. */
+  used_bytes: number;
+  /** What the node may still take: less than the rest where others have taken some of its limit. */
+  available_bytes: number;
+  /** Whether the total is a limit rather than what the machine has. */
+  limited: boolean;
+  /** 0 on a machine with no swap. */
+  swap_total_bytes?: number;
+  swap_used_bytes?: number;
+}
+
+/** What a node keeps on a volume. */
+export type MachineHolding = (typeof MACHINE_HOLDINGS)[number];
+
+/** One filesystem the node writes to. */
+export interface MachineVolume {
+  /** Where it is mounted, or the directory on it held to a quota of its own. */
+  mount: string;
+  /** What the node keeps on it; a newer build's may name one this build does not. */
+  holds: (MachineHolding | string)[];
+  total_bytes: number;
+  used_bytes: number;
+  /** What the node may still write: less than the rest where some is kept for root. */
+  free_bytes: number;
+  /** By everything on its disk. */
+  read_bytes_per_second?: number;
+  written_bytes_per_second?: number;
+}
+
+/** What crossed the machine's network, loopback left out. */
+export interface MachineNetwork {
+  in_bytes_per_second: number;
+  out_bytes_per_second: number;
+}
+
+/** The share of the time, 0 to 1, some work stood waiting for each. */
+export interface MachinePressure {
+  cpu?: number;
+  memory?: number;
+  io?: number;
+}
+
+/** How much of the machine something uses. */
+export interface MachineShare {
+  /** How many processors it kept busy. */
+  cores?: number;
+  /** The memory it alone holds, file cache not in it. */
+  memory_bytes?: number;
+}
+
+/** What Crewlet itself uses of the machine. */
+export interface MachineCrewlet {
+  engine?: MachineShare;
+  /**
+   * The boxes its agents' runs work in together, and those a change is checked
+   * in. ABSENT where the node could not list them, never none.
+   */
+  runs?: MachineShare & { count: number };
+  checks?: MachineShare & { count: number };
+  /** The boxes that hold the most memory, that one first: fewer than the two counts say, on a node with many. */
+  boxes?: MachineBox[];
+}
+
+/** One box on the machine with something running in it. */
+export interface MachineBox extends MachineShare {
+  box: string;
+  /** The seat whose run works in it, by its handle, and that run's turn. */
+  agent?: string;
+  turn_id?: string;
+  /** The name of the check it is for, where it is no run's. */
+  check?: string;
+}
+
+/** What the machine runs, and since when it has been up. */
+export interface MachineSystem {
+  os?: string;
+  kernel?: string;
+  arch?: string;
+  booted_at?: string;
 }
 
 /** One alarm firing on a node, as the fleet's node row carries it. */
@@ -2841,7 +2961,7 @@ export interface RetentionAlarm {
  * One measurement an alarm stands on, and the logs it was taken on:
  * `statelog.AlarmDomain`. ONE LOG where a term is set, since a held trim's
  * instant and count are its own; EVERY LOG MEASURED IN THE SAME WORDS
- * otherwise, so a young fleet's missing backup arrives once, naming every log,
+ * otherwise, so a missing backup arrives once, naming every log,
  * and is drawn once.
  */
 export interface RetentionAlarmDomain {
@@ -2912,6 +3032,16 @@ export interface RetentionGateDomain {
   hint?: string;
 }
 
+/** What a seat's last runs used, a figure read of none of them absent. */
+export interface SeatLastRuns {
+  /** How many: at most ten, none older than seven days. */
+  count: number;
+  /** What one kept busy on average. */
+  cores?: number;
+  most_cores?: number;
+  most_memory_bytes?: number;
+}
+
 export interface FleetSeatLease {
   handle: string;
   /** The node holding it. `owner` beside it is the fencing token, not an id. */
@@ -2924,6 +3054,8 @@ export interface FleetSeatLease {
    * coordination store's clock), which a renewal does not move.
    */
   acquired_at: string;
+  /** Absent where nothing was measured of any. */
+  last_runs?: SeatLastRuns;
 }
 
 export interface FleetDutyLease {

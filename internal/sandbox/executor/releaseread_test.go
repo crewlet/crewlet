@@ -18,9 +18,9 @@ type releaseTeller interface {
 }
 
 // releaseReadBox is a real box whose stand-in for h's binary (named binary)
-// answers `--version` with printed, and `-p` (Claude Code's point question)
-// with nothing, keeping the environment either was asked in at
-// [releaseReadEnv]; anything else it is asked exits 0 saying nothing. Its
+// answers `--version` with printed, and a point question (Claude Code's `-p`,
+// Qwen Code's `--acp`) with nothing, keeping the environment either was asked
+// in at [releaseReadEnv]; anything else it is asked exits 0 saying nothing. Its
 // profile sets every name h's launch unsets or pins to a value of its own, as an
 // image or a seat's profile may.
 func releaseReadBox(t *testing.T, h releaseTeller, binary, printed string) (*executor.Runner, sandbox.Sandbox) {
@@ -28,8 +28,11 @@ func releaseReadBox(t *testing.T, h releaseTeller, binary, printed string) (*exe
 	_, box := realBox(t)
 	p := executor.PathsFor(box)
 	writeBoxStandIn(t, box, p.BinDir()+"/"+binary, "#!/bin/sh\n"+
-		`case "$1" in --version | -p) env > "$HOME/`+releaseReadEnv+`" ;; esac`+"\n"+
+		`case "$1" in --version | -p | --acp) env > "$HOME/`+releaseReadEnv+`" ;; esac`+"\n"+
 		`[ "$1" != --version ] || echo `+shellword.Quote(printed)+"\nexit 0\n")
+	if binary == "qwen" {
+		realNodeIn(t, box) // its point question runs under it
+	}
 	names := slices.Clone(h.Output(p).Unset)
 	for _, pin := range h.Pins(t.Context(), sandbox.RunRequest{}, p) {
 		names = append(names, pin.Name)
@@ -49,18 +52,18 @@ func releaseReadBox(t *testing.T, h releaseTeller, binary, printed string) (*exe
 }
 
 // releaseReadEnv is the file under the box's home a stand-in keeps the
-// environment of its `--version` or `-p` in ([releaseReadBox]).
+// environment of its `--version` or point question in ([releaseReadBox]).
 const releaseReadEnv = "release-read.env"
 
 // EVERY READ OF A BOX'S RELEASE RUNS UNDER ITS LAUNCH'S SWITCHES, for every
 // runner: the carry check's, the copy-continue check's and, for a harness whose
 // point its box says, the point read's, asked with no release in hand (Claude
-// Code's asks for its point, never its release). Each sees every pin the launch
-// sets at the launch's value and none of the names the launch unsets, over a
-// profile that sets them all; taken from the runner's own Pins and Output, so a
-// switch added to a launch is held here too. A row for a read its runner does
-// not make passes by asking nothing, and goes red if a read the runner says it
-// made asked the box nothing.
+// Code's and Qwen Code's ask for the point itself). Each sees every pin the
+// launch sets at the launch's value and none of the names the launch unsets,
+// over a profile that sets them all; taken from the runner's own Pins and
+// Output, so a switch added to a launch is held here too. A row for a read its
+// runner does not make passes by asking nothing, and goes red if a read the
+// runner says it made asked the box nothing.
 //
 // Mutation: run the version command bare in any read (as it ran before), or
 // take the pins without the unsets, and that runner's row goes red.
@@ -113,8 +116,14 @@ func TestEveryReleaseReadRunsUnderItsLaunchsSwitches(t *testing.T) {
 				pinned := map[string]bool{}
 				for _, pin := range h.Pins(t.Context(), sandbox.RunRequest{}, p) {
 					pinned[pin.Name] = true
-					if got, ok := env[pin.Name]; !ok || got != pin.Value {
-						t.Errorf("the %s ran with %s=%q, want the launch's pin %q", read, pin.Name, got, pin.Value)
+					want := pin.Value
+					if pin.Name == "QWEN_SYSTEM_IDENTITY_MD" && read == "point read" {
+						// Asked before the run's files are written, and a
+						// missing identity file is refused.
+						want = "false"
+					}
+					if got, ok := env[pin.Name]; !ok || got != want {
+						t.Errorf("the %s ran with %s=%q, want the launch's %q", read, pin.Name, got, want)
 					}
 				}
 				for _, name := range h.Output(p).Unset {

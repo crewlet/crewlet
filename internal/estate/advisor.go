@@ -70,6 +70,7 @@ type AdvisorWriter interface {
 	RaiseAlarm(ctx context.Context, c advisordomain.Call, a advisordomain.AlarmRaise) (statelog.Result, error)
 	ClearAlarm(ctx context.Context, c advisordomain.Call, node, kind, instance string,
 		a advisordomain.AlarmClear) (statelog.Result, error)
+	RecordMachines(ctx context.Context, c advisordomain.Call, m advisordomain.Machines) (statelog.Result, error)
 	Expire(ctx context.Context, c advisordomain.Call, day time.Time, e advisordomain.Expiry) (statelog.Result, error)
 }
 
@@ -475,6 +476,16 @@ var opAdvisorClearAlarm = advisorWrite("advisor.clear_alarm",
 		return w.ClearAlarm(ctx, a.Call, a.Node, a.Kind, a.Instance, a.Clear)
 	})
 
+type advisorMachinesArgs struct {
+	Call     advisordomain.Call
+	Machines advisordomain.Machines
+}
+
+var opAdvisorRecordMachines = advisorWrite("advisor.record_machines",
+	func(ctx context.Context, w AdvisorWriter, a advisorMachinesArgs) (statelog.Result, error) {
+		return w.RecordMachines(ctx, a.Call, a.Machines)
+	})
+
 type advisorExpireArgs struct {
 	Call   advisordomain.Call
 	Day    time.Time
@@ -751,6 +762,12 @@ func (x AdvisorWrites) ClearAlarm(ctx context.Context, c advisordomain.Call, nod
 	a advisordomain.AlarmClear) (statelog.Result, error) {
 	return call(ctx, x.r, opAdvisorClearAlarm, nil, advisorClearArgs{Call: c, Node: node, Kind: kind,
 		Instance: instance, Clear: a})
+}
+
+// RecordMachines writes what some machines did in one minute.
+func (x AdvisorWrites) RecordMachines(ctx context.Context, c advisordomain.Call,
+	m advisordomain.Machines) (statelog.Result, error) {
+	return call(ctx, x.r, opAdvisorRecordMachines, nil, advisorMachinesArgs{Call: c, Machines: m})
 }
 
 // Expire writes one day's expiry.

@@ -320,7 +320,7 @@ node:
 | `gitlet` | Serves the company's git repositories, where the company sets [`code.backend: gitlet`](../concepts/gitlet.md): a disposable [cache](../concepts/gitlet.md#the-cache-on-a-gitlet-node) of them on this node's disk, sized by its Tier A [`gitlet` block](../concepts/configuration.md#gitlet), and git itself run for their clones, fetches and pushes. Needs `ingress`, whose listener its routes are served on — and so, in this release, `data` too. Does nothing for a company that hosts no code |
 | `ingress` | Serves the HTTP API: webhooks from every integration, the dashboard, the REST endpoints, and the tool bridge (`/mcp/{token}`) every seat's executor reaches its tools through from its box, which relays each call to the node holding the run's seat — served where the node is given `CREWLET_MCP_BRIDGE_URL`, or, for its own `direct` boxes alone, where it runs `seats` too (see [What a fleet needs](#what-a-fleet-needs)). A node without it serves the network only its [probes](../reference/api-endpoints.md#probes-on-a-node-without-ingress) on `api.port` |
 | `seats` | Claims seat leases, spawns the agents, consumes their inboxes, runs turns. Answers its own seats' executor runs' tool calls — relayed to it over the broker by whichever `ingress` node a box's call reached, or, for a `direct` box, taken on its own listener on loopback, which a node without `ingress` serves on `api.port` to its own host alone — because a bridged session lives in the process holding the seat |
-| `workers` | The company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state-log trim, the embedding duty, the object store's collector, the storage count, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the delegated decisions sweep, the launch-node watch, the integration reconcile loop, the atlas collect duty, and the atlas wake duty on one lease |
+| `workers` | The company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state-log trim, the embedding duty, the object store's collector, the storage count, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history, the delegated decisions sweep, the launch-node watch, the integration reconcile loop, the atlas collect duty, and the atlas wake duty on one lease |
 
 Roles decide what a node serves and which duties it holds. Only `data` decides
 **which state logs it applies**: a data node applies all eleven (the tracker,
@@ -910,13 +910,49 @@ error` has refused the revision rather than lagged it: it runs the revision its
 `config_serving_revision_id` names, and
 [Reading a stuck node](../concepts/control-plane.md#reading-a-stuck-node) tells
 the revision's fault from the node's.
+
+### What each machine is doing
+
+Every node measures the machine it runs on every 15 seconds: its processors and
+memory, the volumes it writes to, its network, and how much of the time work
+waited for any of them, and what Crewlet itself uses of it. **Settings › Nodes**
+shows CPU, memory and disk for every node and the rest on a node's own page, with
+what is using the machine listed under it. `GET /fleet` carries every figure
+([`machine`](../reference/api-endpoints.md#get-fleet)), `fleet_health` reads them
+to an assistant or an agent, and each node exports its own as `crewlet.node.*`
+[metrics](../reference/metrics.md).
+
+- **A node held to less CPU or memory than its machine has is measured against
+  that**: a container's limit, a service's, or the processors it is pinned to. On
+  Kubernetes this needs no metrics server. A box that runs as a pod of its own is
+  not in its node's figures.
+- **What uses the machine is told apart**: the engine, each box a run or a change's
+  check works in, by whose it is, and everything else there. A box's figures count
+  all that was started in it, and the engine's count none of that. On macOS its
+  processors can read low: once a program replaces itself with another, the kernel
+  forgets what the commands it ran had used. A box kept for its conversation's next
+  turn uses nothing until one runs in it.
+- **Memory in use leaves out the file cache**, which the kernel gives back when
+  asked. What the node may still take can be less than the rest of its limit,
+  where others on the machine have taken part of that.
+- **A volume is listed once**, by where it is mounted, however many things the
+  node keeps on it, and its reads and writes are its whole disk's. A directory held
+  to a quota of its own is listed apart, by its path. A network mount whose server
+  is gone is left out until it answers, and costs no other figure.
+- **A figure the machine does not give is not measured, never zero.** macOS counts
+  neither pressure nor a disk's traffic, a Linux kernel can have pressure switched
+  off, a node held to a CPU quota is not told how long its machine waited for a
+  disk, and a paused container on another kernel than the node's (Docker Desktop's)
+  cannot say what it holds. A figure that ought to read and does not is on that
+  node's `machine_unread` log line.
+
 ### The health tools
 
 Two read-only tools give an assistant or agent the same view:
 
 | Tool | What it answers |
 |---|---|
-| `fleet_health` | Every live node as its heartbeat states it (roles, broker participation, running turns, draining, config posture, seats held) and every alarm its own table has firing, by kind and since, longest first. A node with no table it evaluated says `alarms_evaluated: false`, never an empty list. Nodes by id, paged (`limit` 1 to 100, 25 by default; `next` back as `cursor`), a page cut whole-row where it would outgrow one tool answer. `firing`: only nodes with an alarm firing, plus a count of nodes that cannot say (`unevaluated`) instead of their rows. `node`: that one node. |
+| `fleet_health` | Every live node as its heartbeat states it (roles, broker participation, running turns, draining, config posture, seats held), every alarm its own table has firing, by kind and since, longest first, and [what its machine is doing](#what-each-machine-is-doing): the processors, memory and disk it has and uses in a listing, every figure with `node`. A node with no table it evaluated says `alarms_evaluated: false`, never an empty list. Nodes by id, paged (`limit` 1 to 100, 25 by default; `next` back as `cursor`), a page cut whole-row where it would outgrow one tool answer. `firing`: only nodes with an alarm firing, plus a count of nodes that cannot say (`unevaluated`) instead of their rows. `node`: that one node. |
 | `code_status` | The Gitlet nodes, each as it states itself: cache bytes against budget, repositories held, copies evicted and repaired over the last hour and day, and the fleet's hottest repositories (each node's own count served and its copy there; the hottest twenty of the hour and of the day). `repo`: one repository on every Gitlet node. Paged by node id as `fleet_health` is (`limit` 1 to 100, 25 by default; `next` back as `cursor`); the hot list rides the first page alone; with `node`, the answer is that Gitlet node with its own hot list. A page asks only its own Gitlet nodes (read off the presence leases) and waits only for them; the first page asks every Gitlet node, for the hot list. A node that does not answer holds up only the pages that list it. A page's `coverage` names each of its nodes that did not answer inside the fleet read budget; `complete` says whether every node it lists answered (on the first page, every Gitlet node). A fleet whose presence cannot be read is refused `unavailable`, as `fleet_health` refuses it. Offered where the company hosts code. |
 
 **They set no thresholds.** What is wrong is the [alarm table's](../reference/alarms.md) to say: `fleet_health` reports each node's alarms as the node raised them, beside its heartbeat facts, and judges nothing else (many turns or draining with nothing firing is reported with nothing firing). `code_status` reports what nodes counted; a cache past its budget is two numbers, never a flag.
@@ -977,7 +1013,7 @@ It is logged once per change of reason, not per retry: its appearing means the a
 
 It concerns the artefact the node **holds**, not what this process has taken, so a restart is silent: a node that snapshotted yesterday and restarted skips for `recent`, still holds a copy a peer can adopt, and has nothing to report.
 
-A **single node** is not a warning. It skips for `sole_node` and says so once, at info, as **`statelog_snapshot_sole_node`**. Nothing is wrong: a solo deployment's recovery artefact is [`crewlet backup`](backup.md), and the skip ends when a second node joins.
+A **single node** is not a warning. It skips for `sole_node` and says so once, at info, as **`statelog_snapshot_sole_node`**. Nothing is wrong: a solo deployment's recovery artefact is its [backup](backup.md), and the skip ends when a second node joins.
 
 ## See also
 

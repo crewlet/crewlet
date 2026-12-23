@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
 // WHAT THIS NODE KNOWS ABOUT ITS MODELS, as its status record publishes it: one
@@ -91,10 +92,17 @@ func sitOutFor(state harness.PlanState, model string, now time.Time) *coord.Mode
 			continue
 		}
 		return &coord.ModelSitOut{Until: out.Until, ResetsAt: out.ResetsAt, Since: out.Since,
-			Left: out.Until.Sub(now), Window: string(out.Window), Said: out.Said}
+			Left: out.Until.Sub(now), Window: string(out.Window), Of: out.Of, Said: out.Said}
 	}
 	return nil
 }
+
+// EVERY WINDOW A SIGN-IN KEEPS FITS ITS ROW, the name of the models it is of
+// whole, or this does not compile.
+const (
+	_ = uint(coord.MaxModelLimits - harness.MaxLimits)
+	_ = uint(coord.MaxModelLimitModelBytes - harnessprofile.MaxLimitModelBytes)
+)
 
 // limitsAt is a plan's windows on the wire as of now, the state's instant:
 // each reading's age and what is left of its window then, which every reader

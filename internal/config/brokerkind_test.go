@@ -423,9 +423,8 @@ func TestALeafDeclinesNoFsync(t *testing.T) {
 // estate runs the trim: it reads the estate's own eviction rows, so a node
 // without `data` never arms it and reads `stream.tracker_retention` for
 // nothing else. Warning a stateless node that its floor stops the trim
-// described the members' trim from a value they never see. The backup owner
-// is a different question — who owns the deployment's backups — and is asked
-// of every node, so it stays.
+// described the members' trim from a value they never see. The owner of the
+// acknowledgements that floor waits for is asked of the same nodes.
 func TestOnlyANodeThatRunsTheTrimIsWarnedAboutItsFloor(t *testing.T) {
 	t.Parallel()
 	const (
@@ -451,9 +450,9 @@ func TestOnlyANodeThatRunsTheTrimIsWarnedAboutItsFloor(t *testing.T) {
 		{"a data node on an external cluster", data + operator(brokerStreams[placement.BrokerClient]),
 			[]string{floor, owner}},
 		{"a stateless leaf", seats + operator(brokerStreams[placement.BrokerLeaf]),
-			[]string{owner}},
+			nil},
 		{"a stateless node on an external cluster", seats + operator(brokerStreams[placement.BrokerClient]),
-			[]string{owner}},
+			nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

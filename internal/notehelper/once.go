@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // THE ONE-SHOT CORE: a hook of the harness's own runs the helper once per
@@ -47,6 +49,8 @@ var oneShots = map[string]oneShot{
 	"codex-resume":      {run: runCodexResume, config: true},
 	"codex-remember":    {run: runCodexRemember, config: true},
 	"codex-materialize": {run: runCodexMaterialize},
+	"codex-memories":    {run: runCodexMemories, config: true},
+	"codex-end-work":    {run: runCodexEndWork},
 	"codex-settle":      {run: runCodexSettle},
 	"codex-sign-in":     {run: runCodexSignIn, config: true},
 	"codex-hold":        {run: runCodexHold},
@@ -277,7 +281,7 @@ func scrubURL(err error, secret, name string) error {
 	if errors.As(err, &u) {
 		err = u.Err
 	}
-	return errors.New(strings.ReplaceAll(err.Error(), secret, name))
+	return errors.New(redact.Withhold(err.Error(), name, secret))
 }
 
 // mcpClient is the least of an MCP client over streamable HTTP a take needs:

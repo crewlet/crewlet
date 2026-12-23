@@ -1,9 +1,14 @@
 /**
- * Taking a backup: `POST /backup?dir=` on the node serving this page.
+ * Taking a backup: `POST /backup` on the node serving this page.
  *
  * THE DIRECTORY IS ON THE ENGINE'S HOST, and the dialog says which host before
  * anything else — nothing is downloaded, and a path typed as if it were this
  * machine's lands somewhere else entirely.
+ *
+ * ON A NODE WITH A SCHEDULE IT MAY BE LEFT OUT, and the backup then joins the
+ * scheduled ones, which let it go as newer ones come. The request then carries no
+ * `dir` at all: the engine refuses an empty one, which is what a script with an
+ * unset variable sends.
  *
  * CLOSING DOES NOT CANCEL IT. The engine finishes a copy it has begun whether
  * or not anybody waits (the route runs detached from the request), so the
@@ -30,12 +35,15 @@ import {
 
 export function TakeBackupDialog({
   node,
+  scheduled,
   suggested,
   onClose,
   onTaken,
 }: {
   /** The node serving this page — whose disk the copy lands on. */
   node: string | undefined;
+  /** Where that node's own schedule keeps its backups, undefined where none runs. */
+  scheduled: string | undefined;
   /** A directory to start from, or "" to leave the choice blank. */
   suggested: string;
   onClose: () => void;
@@ -59,16 +67,18 @@ export function TakeBackupDialog({
     };
   }, []);
   const host = node ?? "this node";
-  const absolute = isAbsoluteDir(dir);
+  const typed = dir.trim();
+  const usable = typed === "" ? scheduled !== undefined : isAbsoluteDir(typed);
 
   async function take() {
-    const target = dir.trim();
-    if (busy || !isAbsoluteDir(target)) return;
+    if (busy || !usable) return;
+    // WHERE IT WAS TO GO, for a notice that outlives the dialog.
+    const target = typed ? ` to ${typed}` : "";
     setBusy(true);
     setError(null);
     try {
       const answer = await rest.request("POST", "/backup", {
-        query: { dir: target },
+        ...(typed ? { query: { dir: typed } } : {}),
         body: {},
         timeoutMs: BACKUP_WAIT_MS,
       });
@@ -76,7 +86,7 @@ export function TakeBackupDialog({
       toast.show({
         variant: "success",
         title: `Backup written on ${manifest.node_id || host}`,
-        message: `${target}: ${fmtBytes(takenBytes(manifest))} in ${fmtDuration(
+        message: `${manifest.dir}: ${fmtBytes(takenBytes(manifest))} in ${fmtDuration(
           Date.parse(manifest.finished_at) - Date.parse(manifest.taken_at),
         )}.`,
       });
@@ -91,12 +101,12 @@ export function TakeBackupDialog({
         // NOBODY CAN SAY IT WAS NOT WRITTEN: the copy may still finish.
         toast.show({
           variant: "warning",
-          title: `Couldn’t confirm a backup to ${target}`,
+          title: `Couldn’t confirm a backup${target}`,
           message: refusal.message,
           duration: 0,
         });
       } else {
-        toast.failed(refusal.message, { title: `No backup was written to ${target}` });
+        toast.failed(refusal.message, { title: `No backup was written${target}` });
       }
     } finally {
       if (open.current) setBusy(false);
@@ -117,7 +127,7 @@ export function TakeBackupDialog({
           <Button variant="ghost" onClick={onClose}>
             {busy ? "Leave it copying" : "Cancel"}
           </Button>
-          <Button type="submit" variant="primary" disabled={busy || !absolute}>
+          <Button type="submit" variant="primary" disabled={busy || !usable}>
             {busy ? "Copying…" : "Take backup"}
           </Button>
         </>
@@ -135,17 +145,21 @@ export function TakeBackupDialog({
           if (error?.field) setError(null);
         }}
         autoFocus
-        required
+        required={scheduled === undefined}
         disabled={busy}
-        placeholder="e.g. /var/backups/crewlet-20260930"
+        placeholder={scheduled ?? "e.g. /var/backups/crewlet-20260930"}
         error={withProblems(
           error?.field
             ? error.message
-            : dir.trim() !== "" && !absolute
+            : typed !== "" && !usable
               ? "Use an absolute path on the engine’s host."
               : undefined,
         )}
-        help="An absolute, empty path on the engine’s host."
+        help={
+          scheduled === undefined
+            ? "An absolute, empty path on the engine’s host."
+            : "Blank, it goes with this node’s scheduled backups and is removed as newer ones come. To keep it, name an absolute, empty path on the engine’s host."
+        }
       />
       {busy && (
         <Callout variant="neutral" role="status">

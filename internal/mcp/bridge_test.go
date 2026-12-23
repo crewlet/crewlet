@@ -680,7 +680,7 @@ func TestStderrTailIsReachableThroughTheBridge(t *testing.T) {
 	t.Parallel()
 	b := newTestBridge(t)
 	spec := helperSpec(t, "chatty", "serve", map[string]string{
-		helperStderrEnv: "warming up\nready",
+		helperStderrEnv: stderrWords("warming up\nready"),
 	})
 	if _, err := b.Add(t.Context(), spec); err != nil {
 		t.Fatalf("Add: %v", err)
