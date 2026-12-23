@@ -496,7 +496,8 @@ func asksOfFolders(cmd string) bool {
 // it looks for its own lock right before its write, leaves that run's, and decides
 // anew from what that run wrote.
 //
-// Mutation: write without that look, and it is red.
+// Mutations, each red: write without that look; decide anew from what was read
+// before it.
 func TestAnUnhelpedStartWhoseLockAnotherTookWritesNothing(t *testing.T) {
 	t.Parallel()
 	launch, file, reads := unhelped(t)

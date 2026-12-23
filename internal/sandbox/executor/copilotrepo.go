@@ -169,8 +169,12 @@ func copilotTrustWrite(ctx context.Context, box sandbox.Sandbox, file string, wa
 	}
 	if token != "-" { // `-` is no lock to make ([copilotTrustLock])
 		held, lookErr := box.Exec(ctx, at+`[ "$(cat "$1.lock" 2> /dev/null)" = `+shellword.Quote(token)+` ] || echo lost`, sandbox.ExecOptions{})
-		if lookErr != nil || strings.TrimSpace(held.Stdout) == "lost" {
+		if lookErr != nil {
 			return now, false, lookErr
+		}
+		if strings.TrimSpace(held.Stdout) == "lost" {
+			now, err = box.ReadFile(ctx, file) // as the run that has the lock wrote it since
+			return now, false, err
 		}
 	}
 	return nil, true, box.WriteFile(ctx, file, next)
