@@ -871,6 +871,17 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 		return statelog.Position{}, fmt.Errorf("read the log's clock: %w", err)
 	}
 	generation := running.runner.Committed().Generation
+	if keyed := running.runner.KeyedTo(); running.domain.ClaimsIdentity() &&
+		statelog.IdentityOf(keyed, stats.CreatedAt, true) == statelog.StreamRecreated {
+		// A FLOOR AT THIS NODE'S GENERATION WOULD NAME THE LIVE STREAM, whose numbers
+		// started again: where these rows stood higher, every node on it would read a
+		// fleet ahead of it and refuse its own rows. Such a node gives the duty back
+		// ([dutyDecline]), so a node on that stream trims it; this is the tick that
+		// began on a verdict from before the log was built again.
+		return statelog.Position{}, fmt.Errorf("this node's rows are of the stream created %s and the log's "+
+			"was created %s, so it neither publishes a floor there nor purges until it is on that one",
+			statelog.ConfirmationOf(keyed), statelog.ConfirmationOf(stats.CreatedAt))
+	}
 
 	in := statelog.TrimInputs{
 		Generation: generation,

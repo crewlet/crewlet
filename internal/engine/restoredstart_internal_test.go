@@ -262,7 +262,8 @@ func putVector(t *testing.T, e *Engine, page, text string, rev uint64) uint64 {
 	if err != nil {
 		t.Fatalf("read %s's envelope: %v", page, err)
 	}
-	res, err := e.core.Load().log.Domain(search.Domain{}.Name()).publisher.Publish(t.Context(), statelog.Request{
+	running := e.core.Load().log.Domain(search.Domain{}.Name())
+	res, err := running.publisher.Publish(t.Context(), statelog.Request{
 		Subject: env.Subject, Scope: env.Scope, OpID: rec.OpID, Pattern: statelog.PatternAdditive,
 		Decide: func(_ *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			stamped := rec
@@ -271,10 +272,7 @@ func putVector(t *testing.T, e *Engine, page, text string, rev uint64) uint64 {
 			return statelog.Decision{Payload: payload}, err
 		},
 	})
-	if err != nil || res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("publish %s's vector: %+v, %v", page, res, err)
-	}
-	return res.Position.Seq
+	return requireApplied(t, running, fmt.Sprintf("publish %s's vector", page), res, err).Position.Seq
 }
 
 // holdsSince waits for e to hold what was written since the restore beside its own rows

@@ -1,7 +1,8 @@
 /**
  * An issue for Crewlet's own tracker, about a step a review marked as a likely
- * bug in Crewlet or about one the engine found in itself: the text a person
- * starts from, and the link that opens it in GitHub's form (ADR-2996).
+ * bug in Crewlet, one the engine found in itself, or a finding the Advisor's model
+ * put down to one: the text a person starts from, and the link that opens it in
+ * GitHub's form (ADR-2996).
  *
  * NOTHING HERE SENDS IT. The tracker is public and a step's words are a tool's:
  * a path, a host, somebody's message. No filter tells which of them are private,
@@ -120,6 +121,41 @@ export function defectDraft({
     body:
       "## What happened\n\nCrewlet found this bug in its own code. Its report of it, which holds " +
       `nothing of the company that runs it:\n\n${fenced(["{", ...lines, "}"], "json")}\n`,
+  };
+}
+
+/** A finding the Advisor's model looked into, in what an issue may say of it. */
+export interface LookedFinding {
+  /** Its class's sentence, the same for every company. */
+  title: string;
+  /** The engine's own name for what it is about, an error's, "" where it has none. */
+  named: string;
+  /** Its numbers, each with what it counts. */
+  counted: readonly string[];
+  /** What the model said causes it. */
+  cause: string;
+}
+
+/**
+ * The issue about a finding the Advisor's model put down to a bug in Crewlet: what the
+ * engine found, how often, and what the model made of it. WHOSE IT IS STAYS OUT, the
+ * seats, the servers and the records it names among it; the cause can name one, being a
+ * model's words, so it stands with the text a person is told to read first.
+ */
+export function lookDraft(
+  { title, named, counted, cause }: LookedFinding,
+  { version }: { version: string },
+): IssueText {
+  const what = [title.replace(/\.$/, ""), named].filter(Boolean).join(": ");
+  const found = [`Found: ${what}`, ...counted, ...(cause ? [`Cause: ${cause}`] : [])];
+  const sections = [
+    "## What happened\n\nCrewlet's Advisor found this on a running engine, and its model " +
+      `looked into what causes it:\n\n${fenced(found)}`,
+    ...(version ? [`## Environment\n\n- Crewlet version: ${version}, when this was drafted`] : []),
+  ];
+  return {
+    title: cut([named, cause || title].filter(Boolean).join(": "), DRAFT_TITLE),
+    body: `${sections.join("\n\n")}\n`,
   };
 }
 

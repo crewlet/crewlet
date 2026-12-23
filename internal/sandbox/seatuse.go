@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,6 +30,13 @@ const (
 	// useAhead is how far past this node's clock a use may be dated and still
 	// count: two nodes' clocks differ by up to twice the assumed skew.
 	useAhead = 2 * objstore.AssumedClockSkew
+	// loadHalfLife is how long it takes a run to count for half in what its seat's
+	// runs come to: the same week, so one day is about a tenth of an agent's average,
+	// and a single heavy one moves no agent to another node by itself.
+	loadHalfLife = useHorizon
+	// loadOver is the least time a seat's runs are averaged over: a day, so an
+	// agent's first run is not taken for how it always works.
+	loadOver = 24 * time.Hour
 )
 
 // useCounts reports whether a use dated at speaks for a box at now: within the
@@ -74,14 +82,55 @@ func mostOf(a, b coord.BoxUse) coord.BoxUse {
 	return coord.BoxUse{CPUMillicores: max(a.CPUMillicores, b.CPUMillicores), MemoryMiB: max(a.MemoryMiB, b.MemoryMiB)}
 }
 
-// KeepSeatUse adds used to what uses keeps of seat, as of now. The record is read
-// and written whole, so of two at once one is lost: a caller with several of a
-// seat's boxes ending together keeps them in turn.
-func KeepSeatUse(ctx context.Context, uses SeatUses, seat uuid.UUID, used coord.BoxUse) error {
+// RunSpent is what one run on a node's own machine used of it: the processor time it
+// had, in seconds, and the MiB it held times the seconds it held them.
+type RunSpent struct{ CPUSeconds, MemoryMiBSeconds float64 }
+
+// runsAfter is kept, what a seat's runs come to, with spent added at now.
+func runsAfter(kept coord.RunsUse, spent RunSpent, now time.Time) coord.RunsUse {
+	if spent == (RunSpent{}) {
+		return kept
+	}
+	if kept.Since.IsZero() || kept.At.Sub(now) > useAhead {
+		kept = coord.RunsUse{Since: now, At: now}
+	}
+	left := loadLeft(now.Sub(kept.At))
+	return coord.RunsUse{CPUSeconds: kept.CPUSeconds*left + spent.CPUSeconds,
+		MemoryMiBSeconds: kept.MemoryMiBSeconds*left + spent.MemoryMiBSeconds, Since: kept.Since, At: now}
+}
+
+// loadLeft is how much a run that has been over for age still counts for.
+func loadLeft(age time.Duration) float64 {
+	return math.Exp2(-max(0, age).Hours() / loadHalfLife.Hours())
+}
+
+// SeatLoad is how much of a node's own machine a seat's runs keep busy on average as
+// of now, their absence averaged in: thousandths of a processor, and MiB. It is what
+// the seats are spread over the nodes by (internal/seat/placement), and nothing of a
+// seat whose runs are none of a node's machine.
+//
+// What runs came to is divided by what one unit used all along would have come to, so
+// a seat counted for two days and one counted for a year compare.
+func SeatLoad(runs coord.RunsUse, now time.Time) (cpuMillicores, memoryMiB int64) {
+	if runs.Since.IsZero() || runs.At.Sub(now) > useAhead {
+		return 0, 0
+	}
+	over := max(loadOver, now.Sub(runs.Since))
+	unit := loadHalfLife.Seconds() / math.Ln2 * (1 - loadLeft(over))
+	left := loadLeft(now.Sub(runs.At))
+	return int64(math.Round(runs.CPUSeconds * left / unit * 1000)), int64(math.Round(runs.MemoryMiBSeconds * left / unit))
+}
+
+// KeepSeatUse adds a run that is over to what uses keeps of seat, as of now: the most
+// its box used, and what it spent of a node's own machine, nothing of one elsewhere.
+// The record is read and written whole, so of two at once one is lost: a caller with
+// several of a seat's boxes ending together keeps them in turn.
+func KeepSeatUse(ctx context.Context, uses SeatUses, seat uuid.UUID, used coord.BoxUse, spent RunSpent) error {
 	used.At = time.Now().UTC()
 	kept, _, err := uses.SeatBoxUse(ctx, seat)
 	if err != nil {
 		return err
 	}
-	return uses.PutSeatBoxUse(ctx, coord.SeatBoxUse{Seat: seat, Boxes: usesAfter(kept.Boxes, used)})
+	return uses.PutSeatBoxUse(ctx, coord.SeatBoxUse{Seat: seat, Boxes: usesAfter(kept.Boxes, used),
+		Runs: runsAfter(kept.Runs, spent, used.At)})
 }

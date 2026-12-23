@@ -123,9 +123,10 @@ type HarnessResult struct {
 }
 
 // harnessRounds is how many plans a write makes before [ErrConflict]: a
-// round is lost only to another write of the set landing, and a seat's two
-// concurrent runs (sandbox.max_concurrent_runs' default) and a person's
-// delete are three others; four rounds outlast each landing once.
+// round is lost only to another write of the set landing, so four outlast three:
+// two other runs of the seat ending at that moment, and a person's delete. Where
+// more end at once, a run's last capture that loses every round waits for the
+// next launch or sweep to apply it (internal/engine's harnessPending).
 const harnessRounds = 4
 
 // errHarnessReplan is a decide's answer to a snapshot that is not the one its

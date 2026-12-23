@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -25,7 +26,7 @@ func TestTheDeepRunAsksAsTheAdvisor(t *testing.T) {
 	t.Parallel()
 	var asked iam.Principal
 	var how iam.Resolution
-	reads := deepReads{ask: func(ctx context.Context, _ string, _ Params) (any, error) {
+	reads := advisorAsks{ask: func(ctx context.Context, _ string, _ Params) (any, error) {
 		asked, how = iam.From(ctx)
 		return map[string]any{}, nil
 	}}
@@ -42,7 +43,7 @@ func TestTheDeepRunAsksAsTheAdvisor(t *testing.T) {
 // error as asked, and the sentence carries "queries: bad parameters".
 func TestARefusedReadSaysItsOwnSentence(t *testing.T) {
 	t.Parallel()
-	reads := deepReads{ask: func(context.Context, string, Params) (any, error) {
+	reads := advisorAsks{ask: func(context.Context, string, Params) (any, error) {
 		return nil, fmt.Errorf("%w: %q is not one of the four status groups", ErrBadParams, "open")
 	}}
 	_, err := reads.Answer(t.Context(), "work_items", map[string]any{"status_group": "open"})
@@ -228,20 +229,57 @@ func TestTheLatestRunPrefersNewerTruthOverAStaleLiveRun(t *testing.T) {
 	}
 }
 
-// AN INTERRUPTED RUN READS AS INTERRUPTED, SAYING WHY: its status as recorded,
-// its reason, and no budget, since it kept no measure of what it spent.
-// Mutation: answer its budget, and the page says it spent nothing of none.
+// AN INTERRUPTED RUN READS AS INTERRUPTED, SAYING WHY and what it had spent by
+// its newest checkpoint, with no budget where it left none. Mutations: answer no
+// budget, and the page says nothing of tokens the company paid for; answer one
+// where nothing was kept, and it says the run spent nothing of none.
 func TestAnInterruptedRunReadsAsInterruptedSayingWhy(t *testing.T) {
 	t.Parallel()
-	model, err := json.Marshal(map[string]any{"status": advisor.PassFailed, "reason": duty.InterruptedSaid})
+	stood, err := json.Marshal(modelpass.Checkpoint{SoFar: modelpass.Spent{Tokens: 1_200_000, Minutes: 12.2, Rounds: 30,
+		Bounds: modelpass.DefaultDeepBounds}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := runSummary(advisordomain.RunRow{ID: "orphan", Status: advisordomain.RunInterrupted,
-		Kind: advisordomain.RunKindDeep, Trigger: advisordomain.TriggerSchedule, Model: model})
-	if err != nil || got.Status != string(advisordomain.RunInterrupted) || got.Model == nil ||
-		got.Model.Reason != duty.InterruptedSaid || got.Budget != nil {
-		t.Errorf("summary = %+v (%v), want interrupted, saying why, with no budget", got, err)
+	for name, tc := range map[string]struct {
+		checkpoint json.RawMessage
+		budget     *AdvisorRunBudget
+	}{
+		"it left a checkpoint": {stood, &AdvisorRunBudget{Tokens: 1_200_000, TokensCeiling: 2_000_000, Minutes: 13,
+			MinutesCeiling: 20}},
+		"it left none": {},
+	} {
+		said := duty.SpentBy(tc.checkpoint)
+		said["status"], said["reason"] = advisor.PassFailed, duty.InterruptedSaid
+		model, err := json.Marshal(said)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := runSummary(advisordomain.RunRow{ID: "orphan", Status: advisordomain.RunInterrupted,
+			Kind: advisordomain.RunKindDeep, Trigger: advisordomain.TriggerSchedule, Model: model})
+		if err != nil || got.Status != string(advisordomain.RunInterrupted) || got.Model == nil ||
+			got.Model.Reason != duty.InterruptedSaid || !reflect.DeepEqual(got.Budget, tc.budget) {
+			t.Errorf("%s: summary = %+v with the budget %+v (%v), want it interrupted, saying why, with %+v", name, got,
+				got.Budget, err, tc.budget)
+		}
+	}
+}
+
+// WHAT A RUN SPENT COUNTS THE RUNS IT WENT ON FROM, in its model's tokens and in
+// its budget alike, since one bound holds them all. Mutation: count its own
+// alone, and a run three servers shared reads as a third of what it cost.
+func TestARunTakenOverCountsWhatTheRunsBeforeItSpent(t *testing.T) {
+	t.Parallel()
+	model, err := json.Marshal(modelpass.DeepRun{Pass: advisor.Pass{Status: advisor.PassDone, InputTokens: 300_000,
+		OutputTokens: 10_000}, TokensBefore: 1_200_000, Minutes: 14, Bounds: modelpass.DefaultDeepBounds,
+		StoppedBy: modelpass.StoppedDone}.Kept())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := runSummary(advisordomain.RunRow{ID: "r", Status: advisordomain.RunDone, Kind: advisordomain.RunKindDeep,
+		Model: model})
+	if err != nil || got.Model.Tokens != 1_510_000 || got.Budget == nil || got.Budget.Tokens != 1_510_000 ||
+		got.Budget.Minutes != 14 {
+		t.Errorf("summary = %+v with the budget %+v (%v), want both to count 1510000 tokens", got.Model, got.Budget, err)
 	}
 }
 
@@ -373,7 +411,8 @@ func TestAPressesRunSaysWhyItsDeepPartDidNotRun(t *testing.T) {
 		got.Model.Dropped[advisor.DropWrongFact] != 1 {
 		t.Errorf("model = %+v, want what was mended beside what was dropped", got.Model)
 	}
-	ran, err := json.Marshal(modelpass.DeepRun{Pass: advisor.Pass{Status: advisor.PassDone}, StoppedBy: "done"}.Kept())
+	ran, err := json.Marshal(modelpass.DeepRun{Pass: advisor.Pass{Status: advisor.PassDone}, StoppedBy: "done",
+		Bounds: modelpass.DefaultDeepBounds}.Kept())
 	if err != nil {
 		t.Fatal(err)
 	}

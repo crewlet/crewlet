@@ -72,7 +72,9 @@ func TestEveryFindingLeadsWithOneShortLine(t *testing.T) {
 	for _, s := range reviewWords {
 		fs = append(fs, words(ClassReviewIdle, s))
 	}
-	fs = append(fs, words(ClassWorkConcentrated, said{stallWords[ClassWorkConcentrated].title, concentratedWhyAt(12)}))
+	for _, why := range []string{concentratedWhyAt(12, true), concentratedWhyAt(0, false)} {
+		fs = append(fs, words(ClassWorkConcentrated, said{stallWords[ClassWorkConcentrated].title, why}))
+	}
 	for _, d := range atlasDetectors() {
 		for _, n := range []int{1, 1200} {
 			title, why := d.words(n)

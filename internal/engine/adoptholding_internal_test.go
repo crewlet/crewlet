@@ -7,12 +7,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -32,7 +34,7 @@ func stopNode(e *Engine, back *Backends) {
 // retitle writes one acknowledged edit of task on e.
 func retitle(t *testing.T, e *Engine, op, task, title string) {
 	t.Helper()
-	mustApply(t, "the edit "+title, func() (worklet.WriteResult, error) {
+	mustApply(t, e, "the edit "+title, func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.UpdateTask(t.Context(), op, task, "ENG", worklet.NoIfMatch,
 			worklet.TaskPatch{Title: &title}, worklet.ChangeFields, nil)
 	})
@@ -143,13 +145,13 @@ func TestANodeThatWroteOnAnEmptyBrokerKeepsItsRows(t *testing.T) {
 	eb, backB := bootNode(t, &fresh, d.cfg)
 	waitUntil(t, 20*time.Second, "B to admit seats", hydrated(t, eb))
 	at := time.Now().UTC()
-	mustApply(t, "B's project", func() (worklet.WriteResult, error) {
+	mustApply(t, eb, "B's project", func() (worklet.WriteResult, error) {
 		return eb.native.Load().writer.WriteDocument(t.Context(), "op-b-project", worklet.ProjectSubject("ENG"), "",
 			worklet.Project{V: worklet.DocumentVersion, Key: "ENG", Name: "Engineering", CreatedAt: at, UpdatedAt: at},
 			worklet.ChangeProjectCreated, nil)
 	})
 	const only = "acknowledged on the empty broker"
-	mustApply(t, "B's task", func() (worklet.WriteResult, error) {
+	mustApply(t, eb, "B's task", func() (worklet.WriteResult, error) {
 		return eb.native.Load().writer.CreateTask(t.Context(), "op-b-create", worklet.Task{V: worklet.DocumentVersion,
 			ID: "t-only-b", Project: "ENG", Type: "task", Title: only, Status: worklet.StatusTodo,
 			StatusGroup: worklet.GroupNotStarted, Priority: worklet.PriorityNormal, CreatedAt: at, UpdatedAt: at}, nil)
@@ -201,7 +203,7 @@ func TestARestoredEvictionDoesNotGiveUpAReadmittedNodesRows(t *testing.T) {
 
 	e, back := bootNode(t, &left, d.cfg)
 	waitUntil(t, 20*time.Second, "A to admit seats", hydrated(t, e))
-	mustApply(t, "B's eviction", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "B's eviction", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.EvictNode(t.Context(), "op-evict-b", d.b.Node.ID)
 	})
 	stopNode(e, back)
@@ -209,7 +211,7 @@ func TestARestoredEvictionDoesNotGiveUpAReadmittedNodesRows(t *testing.T) {
 
 	e, back = bootNode(t, &left, d.cfg)
 	waitUntil(t, 20*time.Second, "A to admit seats", hydrated(t, e))
-	mustApply(t, "B's readmission", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "B's readmission", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.ReadmitNode(t.Context(), "op-readmit-b", d.b.Node.ID)
 	})
 	retitle(t, e, "op-a-after", "t-1", "after the readmission")
@@ -258,7 +260,12 @@ func TestAnOrdinaryRestoreNeedsNobody(t *testing.T) {
 	e, back := bootNode(t, &left, d.cfg)
 	waitUntil(t, 20*time.Second, "A to admit seats", hydrated(t, e))
 	quietHeartbeat(e.core.Load().log)
-	swept := 0
+	// A RECORD OF ITS OWN ON A SECOND LOG, before that log's barrier: what a node writes by
+	// itself comes when it comes.
+	if _, _, err := e.native.Load().pages.EnsureContainer(t.Context(), testActivation, "BOTH", "On both", "held by A and B"); err != nil {
+		t.Fatalf("write to the knowledge base: %v", err)
+	}
+	var swept []string
 	for _, running := range e.core.Load().log.running() {
 		if !running.domain.ClaimsIdentity() {
 			continue
@@ -287,11 +294,12 @@ func TestAnOrdinaryRestoreNeedsNobody(t *testing.T) {
 			t.Fatalf("read %s's newest name: %v", running.spec.Name, err)
 		}
 		if found && newest.Seq < at.Seq {
-			swept++
+			swept = append(swept, running.domain.Name())
 		}
 	}
-	if swept < 2 {
-		t.Fatalf("%d logs name a record below a barrier at their end, want the tracker's and another: the premise fails", swept)
+	if !slices.Contains(swept, worklet.Domain{}.Name()) || !slices.Contains(swept, doclet.Domain{}.Name()) {
+		t.Fatalf("%v name a record below a barrier at their end, want the tracker and the knowledge base among them: "+
+			"the premise fails", swept)
 	}
 	was := trackerStands(e)
 	stopNode(e, back)

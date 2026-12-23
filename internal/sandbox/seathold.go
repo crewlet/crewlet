@@ -61,6 +61,8 @@ func (c *Coordinator) HoldSeat(ctx context.Context, handle string) {
 // reconcile in progress marks the seat dirty and leaves, and the one in
 // progress goes round again.
 func (c *Coordinator) reconcileHold(ctx context.Context, handle string) {
+	// WHAT MOVES A SEAT'S HOLD moves its place in line for room too (roomline.go).
+	c.kickRoomLine()
 	if c.hold == nil || handle == "" {
 		return
 	}

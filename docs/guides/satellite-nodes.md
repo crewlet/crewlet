@@ -321,7 +321,8 @@ A satellite without `data` runs no state log, so it evaluates only the
 [alarms](../reference/alarms.md#how-an-alarm-reaches-you) it measures of
 itself: `objective_burn` (its seats' runs carrying their sessions, and their
 artifact publishes), `volume_low`, `wal_large` and `pool_starved` (its scratch
-store), `box_line_short` and `box_room_held` (its room for boxes), and
+store), `box_line_short` and `box_room_held` (its room for boxes),
+`box_quota_held` (its agents waiting for the quota of boxes on Kubernetes), and
 `run_hold_turned_away` (a run held open whose reports no node takes). Each reaches you from the satellite: its own `alarm_raised` line and
 `crewlet.alarm.active` gauge, its row on **Settings › Nodes** and `GET /fleet`,
 and the administrators' notices. `/health` counts them, and no alarm makes a
@@ -540,15 +541,12 @@ It is a full engine process with roles subtracted. Before choosing a host:
 widen a selector to keep a seat running. When the satellite is down, that
 agent is down, and the fleet says so (`seats_unplaceable`) rather than running
 it somewhere it does not belong. If that is not acceptable, run **two**
-satellites carrying the same label: the seat moves between them. The fair
-share is computed per placement group, so the pinned seat does not eat into
-anything else's capacity and nothing eats into its: a satellite's share of
-unpinned seats is a separate bound from its share of its own, so it keeps room
-for the seat it exists for and claims it first. A seat whose teardown failed
-on the satellite is charged against the unpinned seats before the pinned one.
+satellites carrying the same label: the seat moves between them. Nothing else
+takes its place: a satellite takes the seat it exists for
+[however full it is](../concepts/seat-ownership.md#placement).
 
-**A satellite is eligible for unpinned seats too.** It takes its share of the
-seats nobody pinned, on top of its pinned seat and never instead of it, and
+**A satellite is eligible for unpinned seats too.** Seats nobody pinned fall to
+it as they do to any node, on top of its pinned seat and never instead of it, and
 those seats' MCP servers may not work in a restricted network. There is no
 "only take pinned seats" switch. To keep general work off it, pin the general
 work to the core: one label and a YAML anchor rather than a block per role:

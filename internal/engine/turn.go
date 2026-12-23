@@ -139,6 +139,12 @@ type Dispatcher struct {
 	SetAside  func(ctx context.Context, handle string, at besideAnswer, evs []*events.Event) error
 	HoldAside func(ctx context.Context, handle string, full func() bool) bool
 
+	// Room takes what the run of a delivery's turn needs of the node, once nothing
+	// else keeps the turn from starting, held until the turn's launch takes it, or
+	// answers what the delivery waits aside under until the node has it
+	// (turnroom.go). Nil asks for none.
+	Room func(ctx context.Context, handle string, evs []*events.Event) (*sandbox.RoomClaim, besideAnswer)
+
 	// Intake is asked last, of a delivery about to start a turn: whether a
 	// seat that decides what it takes on starts it now, an answer naming no
 	// key, or lets it wait aside for its running runs (intake.go). Started is
@@ -150,9 +156,10 @@ type Dispatcher struct {
 	// Meet decides a delivery of a meet's message by the meet's delivery
 	// order, before the screening acts on it: decided with the result for
 	// every rule but the turn the order starts, which the dispatch then runs
-	// as any other. Not decided for every other delivery. Nil decides none.
+	// as any other, in the room it was given. Not decided for every other
+	// delivery. Nil decides none.
 	Meet func(ctx context.Context, handle string, evs []*events.Event, c inbox.Conditions,
-		screening inbox.Screening) (queue.Result, bool)
+		screening inbox.Screening) (*sandbox.RoomClaim, queue.Result, bool)
 
 	// Budget parks the seat when one of its capped token windows is
 	// refusing, or leaves less room than the delivery's launch needs, and
@@ -562,6 +569,11 @@ type holding struct {
 	// answering it, as the last pass of the gates read them: what the turn
 	// it starts is told ([Request.EarlierRuns]).
 	earlier map[uuid.UUID][]steer.EarlierRun
+
+	// room is what the turn's run was given, nil for none: a meet's message by the
+	// last pass of the gates ([Dispatcher.Meet]), any other once, after the first
+	// ([Dispatcher.Room]).
+	room *sandbox.RoomClaim
 }
 
 // gates passes evs through every gate that can keep a turn from starting on
@@ -585,8 +597,10 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 	// A MEET'S MESSAGE IS DECIDED BEFORE THE SCREENING ACTS: a pause would
 	// park it and a seat at its cap defer it, and the meet's delivery order
 	// queues nothing ([Dispatcher.Meet]).
-	if d.Meet != nil {
-		if result, decided := d.Meet(ctx, handle, evs, conditions, screening); decided {
+	if d.Meet != nil && calledIntoMeet(evs) {
+		held.room.Release() // An earlier pass's: this one asks as if it held none.
+		room, result, decided := d.Meet(ctx, handle, evs, conditions, screening)
+		if held.room = room; decided {
 			if result.Outcome == queue.OutcomeDefer && d.NoteDeferred != nil {
 				// The deferral quiesces the seat's consumer: noted, the next
 				// lease renew resumes it, which nothing else would.
@@ -695,17 +709,19 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 		}
 		d.narrow(ctx, handle, held, surviving)
 	}
-	// ENDS ARE THE NOTICES THAT THEIR ITEM IS OVER: no answer and no turn's work,
-	// and a run at work on the item hears them ([Dispatcher.waitBeside]). So they
-	// stay in the delivery to there, and asks is what it holds besides.
+	// ENDS ARE THE NOTICES THAT THEIR ITEM IS OVER and start no turn; a run at work
+	// on the item hears them ([Dispatcher.waitBeside]), so they stay in the delivery to
+	// there. asks is what is not the notice of an end at all: one that starts a turn
+	// for another role of the seat is nobody's answer either.
 	var ends []*events.Event
 	if d.StaleWakes != nil {
 		if surviving, ends = d.StaleWakes(ctx, handle, surviving); len(surviving) == 0 {
 			return nil, queue.Ack(), true
 		}
+		ends = append(ends, d.readPastEnds(ctx, handle, surviving)...)
 		d.narrow(ctx, handle, held, surviving)
 	}
-	asks := without(surviving, ends)
+	asks := slices.DeleteFunc(slices.Clone(surviving), tellsOwnEnd)
 
 	// THE ANSWER IS CLAIMED BEFORE ANYTHING ELSE EATS IT. A run parked on a
 	// question does not hold its seat, so the reply reaches here on the ordinary
@@ -725,13 +741,12 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 			// the run, the coordinator owns its resume from here, and no
 			// turn runs on it here.
 			d.SpendAnswer(ctx, handle, asks)
-			if len(ends) == 0 {
-				return nil, queue.Ack(), true
-			}
 			// THE RUN CARRIES ON, and an end told beside its answer is news to
 			// it: that notice goes on alone, and the ledger holds the answer if
 			// the delivery comes back.
-			surviving, asks = ends, nil
+			if surviving = without(surviving, asks); len(surviving) == 0 {
+				return nil, queue.Ack(), true
+			}
 			d.narrow(ctx, handle, held, surviving)
 		case sandbox.AnswerDeferred:
 			// STILL OWED TO A RUN and not recorded against it (its runs
@@ -785,7 +800,7 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 	// NO RUN IS AT WORK ON WHAT ENDED, so its notice is let go of: it starts no turn.
 	if len(ends) > 0 {
 		noteUnheard(ctx, handle, ends)
-		if surviving = asks; len(surviving) == 0 {
+		if surviving = without(surviving, ends); len(surviving) == 0 {
 			return nil, queue.Ack(), true
 		}
 		d.narrow(ctx, handle, held, surviving)
@@ -840,9 +855,21 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	if len(evs) == 0 {
 		return queue.Ack()
 	}
+	// THE ROOM ITS RUN WAS GIVEN goes back however this ends, unless its launch
+	// took it.
+	defer func() { held.room.Release() }()
 	surviving, outcome, settled := d.gates(ctx, handle, evs, held)
 	if settled {
 		return outcome
+	}
+	// ROOM FOR ITS RUN, held for the turn until its launch takes it: before the
+	// seat is asked, so that what it takes on has room to start. A meet's turn was
+	// given its own as it was decided, and never stands in line.
+	if d.Room != nil && !calledIntoMeet(surviving) {
+		var at besideAnswer
+		if held.room, at = d.Room(ctx, handle, surviving); at.Key != "" {
+			return d.waitAside(ctx, handle, surviving, at, "there is no room for its run yet")
+		}
 	}
 	// WHETHER THE SEAT TAKES IT ON NOW, last: once nothing else keeps a turn
 	// from starting here, so no model is asked about work that would start none.
@@ -960,6 +987,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	// Held from the mint, before anything below can publish under it — the
 	// turn's own start is the first thing that does. See [holding].
 	held.runID = req.RunID
+	held.room.Bind(req.RunID)
 	// THE PARTITION, not the identity: this records that N events were
 	// MERGED, and merging is what the partition key decides. The two differ
 	// for a direct message's thread reply, where the record would otherwise
@@ -1065,6 +1093,12 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 						"run_id", req.RunID, "work_key", req.WorkKey, "error", err.Error())
 					return result
 				}
+			}
+			// AND A QUOTA ANOTHER NODE'S BOX FILLED FIRST: what this turn
+			// started on keeps the wait it had in the line for room, where
+			// its redelivery asks again.
+			if errors.Is(err, sandbox.ErrNoRoom) {
+				held.room.KeepPlace()
 			}
 			// Nothing this turn did can be proven to have left the
 			// engine, and nothing about the failure says it will recur,
@@ -1688,7 +1722,7 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 			drops[ev.ID] = skipInThread
 		case hasShown && worked[shown]:
 			drops[ev.ID] = skipShown
-		case d.absorbed(ctx, handle, ev, marks):
+		case d.absorbed(ctx, handle, ev, marks) && !d.tellsEnd(ctx, handle, ev):
 			drops[ev.ID] = skipAbsorbed
 		}
 	}

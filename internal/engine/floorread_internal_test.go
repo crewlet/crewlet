@@ -21,7 +21,6 @@ import (
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/sourcetree"
-	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -376,10 +375,8 @@ func TestAWriteAtZeroLandsWhileTheRegistersListingsAreHeld(t *testing.T) {
 			"listing of the register held: %v", err)
 	}
 	res, err := native.writer.EvictNode(markedWrite(ctx, "tracker write"), "op-held", "node-held")
-	if err != nil || res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("a tracker write at an expectation of zero answered %+v, %v with "+
-			"every listing of the register held, want applied", res, err)
-	}
+	requireApplied(t, e.core.Load().log.Domain(worklet.Domain{}.Name()),
+		"a tracker write at an expectation of zero, every listing of the register held", res.Result, err)
 	for write, domain := range map[string]string{
 		"page create":   doclet.Domain{}.Name(),
 		"tracker write": worklet.Domain{}.Name(),

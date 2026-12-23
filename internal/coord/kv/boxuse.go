@@ -26,11 +26,8 @@ func (f *FleetStore) SeatBoxUse(ctx context.Context, seat uuid.UUID) (coord.Seat
 	case err != nil:
 		return coord.SeatBoxUse{}, false, unavailable("read the box use of "+seat.String(), err)
 	}
-	var u coord.SeatBoxUse
-	if err := json.Unmarshal(entry.Value(), &u); err != nil {
-		return coord.SeatBoxUse{}, false, fmt.Errorf("coord/kv: decode the box use %s: %w", entry.Key(), err)
-	}
-	return u, true, nil
+	u, kept := f.boxUseOf(ctx, entry)
+	return u, kept, nil
 }
 
 // ListSeatBoxUses is every seat's record.
@@ -38,17 +35,35 @@ func (f *FleetStore) ListSeatBoxUses(ctx context.Context) ([]coord.SeatBoxUse, e
 	var out []coord.SeatBoxUse
 	err := f.eachUnder(ctx, f.positions, coord.BoxUsesFilter(), "the box uses",
 		func(kve jetstream.KeyValueEntry) error {
-			var u coord.SeatBoxUse
-			if err := json.Unmarshal(kve.Value(), &u); err != nil {
-				return fmt.Errorf("coord/kv: decode the box use %s: %w", kve.Key(), err)
+			if u, kept := f.boxUseOf(ctx, kve); kept {
+				out = append(out, u)
 			}
-			out = append(out, u)
 			return nil
 		})
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+// boxUseOf is the record kve holds, false under a key that names no seat.
+//
+// ONE THAT DOES NOT DECODE IS ITS SEAT'S WITH NOTHING IN IT, loudly: the seat's next run
+// writes it anew on top of what is read here, so an error would keep it damaged for good, and
+// in a listing would take every other seat's with it.
+func (f *FleetStore) boxUseOf(ctx context.Context, kve jetstream.KeyValueEntry) (coord.SeatBoxUse, bool) {
+	var u coord.SeatBoxUse
+	err := json.Unmarshal(kve.Value(), &u)
+	if err == nil {
+		return u, true
+	}
+	log.WarnContext(ctx, "coord_kv_undecodable_record", "bucket", f.positions.Bucket(), "key", kve.Key(), "error", err.Error())
+	segments, ours := coord.DocumentSegments(kve.Key())
+	if !ours {
+		return coord.SeatBoxUse{}, false
+	}
+	seat, err := uuid.Parse(segments[len(segments)-1])
+	return coord.SeatBoxUse{Seat: seat}, err == nil
 }
 
 // PutSeatBoxUse keeps u, replacing the seat's record.

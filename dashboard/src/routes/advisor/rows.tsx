@@ -43,7 +43,14 @@ import { marked } from "~/ui/Problems.tsx";
 import type { AdvisorKeptFinding, AdvisorRecordRef } from "~/protocol/advisorFindings.ts";
 import type { DismissReason } from "./decisions.tsx";
 import { figure } from "./Numbers.tsx";
-import { REASSIGN, findingView, rowActions, type ViewAction, type ViewStat } from "./view.ts";
+import {
+  REASSIGN,
+  findingView,
+  pageActions,
+  rowActions,
+  type ViewAction,
+  type ViewStat,
+} from "./view.ts";
 import { toneOf } from "./words.ts";
 
 /** A cited record's page and how a list names it; null for one that has no page. */
@@ -272,7 +279,8 @@ function menuEntry(
  * The row's menu: what a person answers a finding with besides its fix. `name`
  * is what the menu is for, where the finding's title is not enough to tell it
  * from its neighbours (a subject inside a row of one class). In a list `row`,
- * a press that only opens a page leads it ([rowActions]).
+ * a press that only opens a page leads it ([rowActions]); on the finding's own
+ * page, one that opens that page is left out ([pageActions]).
  */
 export function FindingMenu({
   f,
@@ -288,8 +296,8 @@ export function FindingMenu({
   row?: boolean;
 }) {
   if (f.state !== "open") return null;
-  const view = findingView(f).actions;
-  const others = (row ? rowActions(view) : view).secondary
+  const view = findingView(f);
+  const others = (row ? rowActions(view.actions) : pageActions(view)).secondary
     .map((a, i) => menuEntry(f, a, actions, i))
     .filter((e): e is MenuEntry => e !== null);
   const items: MenuEntry[] = [
@@ -344,22 +352,35 @@ export interface OpenApply {
 /** What draws the open Apply: the page's own [ApplyPanel]. */
 export type ApplyFor = (f: AdvisorKeptFinding, option: number) => ReactNode;
 
+/** What a list says of a finding beside its numbers: what became of it, and a cause found for it. */
+function rowMarks(f: AdvisorKeptFinding, now: number): string[] {
+  const found = f.look !== null && f.look.cause !== "" && f.look.outcome !== "unclear";
+  return [...marks(f, now), ...(found ? [`cause found ${ago(f.look!.at, now)}`] : [])];
+}
+
 /** The row's one line of numbers and what became of it. */
 function statLine(f: AdvisorKeptFinding, now: number) {
-  const items = [...findingView(f).stats.map(statWords), ...marks(f, now)];
+  const items = [...findingView(f).stats.map(statWords), ...rowMarks(f, now)];
   return items.length > 0 ? [{ items }] : undefined;
 }
 
-/** What Details opens: the model's words, the records, and when it was found and checked. */
+/**
+ * What Details opens: the model's words, the records, and when it was found and checked. A
+ * cause its look found is said in place of its explanation, which only retells the numbers.
+ */
 function Details({ f, now }: { f: AdvisorKeptFinding; now: number }) {
   const view = findingView(f);
+  const cause = f.look ? [f.look.cause, f.look.advice].filter(Boolean).join(" ") : "";
+  const words = cause || f.explanation;
   return (
     <div className="col gap-1">
       {view.why !== f.why ? <Text as="p">{marked(f.why)}</Text> : null}
-      {f.explanation ? (
+      {words ? (
         <Text as="p">
-          <span className="advisor-said">The Advisor's model explains: </span>
-          {marked(f.explanation)}
+          <span className="advisor-said">
+            The Advisor's model {cause ? "looked into it" : "explains"}:{" "}
+          </span>
+          {marked(words)}
         </Text>
       ) : null}
       <Text as="p">{marked(f.fix.sentence)}</Text>
@@ -522,7 +543,7 @@ export function groupItem(
           const primary = rowActions(findingView(f).actions).primary;
           // A HEADLINE ALREADY SAYS ITS NUMBERS.
           const stats = apart ? findingView(f).stats.map(statWords) : [];
-          const line = [...stats, ...marks(f, now)].join(" · ");
+          const line = [...stats, ...rowMarks(f, now)].join(" · ");
           return (
             <li key={f.id} className="advisor-group__row">
               <span className="col">

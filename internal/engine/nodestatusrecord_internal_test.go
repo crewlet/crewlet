@@ -14,6 +14,9 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/machine"
+	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/procgroup"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
@@ -202,6 +205,89 @@ func (w *writes) made() ([]time.Time, []writtenAs) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return slices.Clone(w.at), slices.Clone(w.got)
+}
+
+// WHAT A NODE READS FOR THE FIRST TIME IS SAID AS IT IS READ, never a renew period
+// later: its machine, however long the meter's first reading took, and what the boxes on
+// Kubernetes use together. That is withdrawn at once too, since the node the duty went to
+// says its own. A later reading is written at the record's own pace, once.
+//
+// Mutation: wake the writer for no first reading, for no withdrawal, or for every
+// reading, and this is red.
+func TestWhatANodeReadsFirstIsSaidAsItIsRead(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		const takes = 3 * time.Second
+		store := &writes{Fleet: coordmemory.NewFleet()}
+		e := &Engine{boot: &config.Bootstrap{Store: config.Store{Path: filepath.Join(dir, "crewlet.db")}}}
+		e.mcp = mcp.NewBridge(nil, e.sharedSupervision())
+		defer func() { _, _ = e.mcp.StopAll(context.Background()) }()
+		e.statusRecords.writer = newStatusRecordWriter(store, "node-a", func() (int64, bool) { return 3, true },
+			e.statusRecordRows, 14*time.Second, time.Now)
+		ctx, cancel := context.WithCancel(t.Context())
+		ended := make(chan struct{})
+		go func() {
+			defer close(ended)
+			e.statusRecords.writer.run(ctx)
+		}()
+		defer func() {
+			cancel()
+			<-ended
+		}()
+		began := time.Now()
+		// said is how long after the node started each row of class was written.
+		said := func(class coord.NodeStatusClass) (after []time.Duration) {
+			at, got := store.made()
+			for i := range at {
+				if got[i].class == class {
+					after = append(after, at[i].Sub(began))
+				}
+			}
+			return after
+		}
+		defer e.stopMachineMeter()
+		e.measureWith(t.Context(), machine.NewMeter(e.machineDirs, func(context.Context) (machine.Counted, error) {
+			time.Sleep(takes)
+			return machine.Counted{Engine: &procgroup.Use{Memory: 1 << 20}}, nil
+		}))
+		time.Sleep(takes)
+		synctest.Wait()
+		if got := said(coord.NodeStatusMachine); !slices.Equal(got, []time.Duration{takes}) {
+			t.Errorf("a first reading %s into the node's start is written %v into it, want as it was taken", takes, got)
+		}
+		// The second is taken 18 s later, and what the first one's row is due meanwhile is
+		// its rewrite, a reconcile interval after it was written.
+		time.Sleep(coord.ReconcileInterval + takes)
+		synctest.Wait()
+		if got := e.machine.latest.Load().At.Sub(began); got != coord.ReconcileInterval+2*takes {
+			t.Fatalf("premise: the newest reading was taken %s into the node's start, not at its second", got)
+		}
+		if got := said(coord.NodeStatusMachine); !slices.Equal(got, []time.Duration{takes, takes + coord.ReconcileInterval}) {
+			t.Errorf("as the second reading was taken the machine's row had been written %v into the node's start, "+
+				"want its first reading's write and that one's rewrite", got)
+		}
+
+		boxes := func(pods *coord.BoxPods) []time.Duration {
+			e.sayBoxPods(pods)
+			synctest.Wait()
+			return said(coord.NodeStatusBoxPods)
+		}
+		first := time.Since(began)
+		if got := boxes(&coord.BoxPods{Runs: 2}); !slices.Equal(got, []time.Duration{first}) {
+			t.Errorf("the boxes on Kubernetes, first read at %s, are said at %v", first, got)
+		}
+		time.Sleep(time.Second)
+		if got := boxes(&coord.BoxPods{Runs: 3}); len(got) != 1 {
+			t.Errorf("a second reading of them within the record's pace was written at once: %v", got)
+		}
+		boxes(nil)
+		read, err := store.NodeStatusRecords(t.Context(), everyPart)
+		if err != nil || len(read) != 1 || read[0].Machine == nil || read[0].BoxPods != nil {
+			t.Errorf("once this node reads them no longer the fleet reads %+v (%v), want its machine and no boxes",
+				read, err)
+		}
+	})
 }
 
 // A NODE'S STATUS RECORD FOLLOWS WHAT IT SAYS, ROW BY ROW, AND NEVER AGES OUT

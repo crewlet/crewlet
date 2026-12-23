@@ -258,7 +258,14 @@ type Health struct {
 	// checkpoint.
 	LogDiverged bool
 
-	// Identity is the sentence the three flags above were read from
+	// OpenerLost is a log that ends below the generation record of the reanchor that
+	// placed this node's checkpoint, though not below the checkpoint
+	// ([IdentityReading.OpenerLost]): the half of [Health.AheadOfLog] the position does
+	// not show. From the runner's own reading of a live end, since the ends a health is
+	// served from memory can be from before that record was appended.
+	OpenerLost bool
+
+	// Identity is the sentence the flags above were read from
 	// ([Runner.Identity], one reading): never nil while any of them holds,
 	// so a refusal names the finding its flag is about.
 	Identity error
@@ -317,10 +324,11 @@ func (h Health) Refusal(now time.Time) ReadRefusal {
 // AheadOfLog reports a checkpoint past the stream's own last sequence: a
 // position on another stream (recreated, or a broker restored from an older
 // copy) that nothing can reconcile, so it refuses on every path rather than
-// reading as a clamped lag of zero. The write path refuses on the same fact
+// reading as a clamped lag of zero, or one past it by the record the rows follow the log
+// to ([Health.OpenerLost]). The write path refuses on the same fact
 // with the same word ([Runner.ObserveEnd], [ZeroFence]).
 func (h Health) AheadOfLog() bool {
-	return h.LastSeq != nil && pastEnd(h.Position.Seq, *h.LastSeq)
+	return h.OpenerLost || h.LastSeq != nil && pastEnd(h.Position.Seq, *h.LastSeq)
 }
 
 // Healthy reports whether this copy of the domain's log is SOUND — one its

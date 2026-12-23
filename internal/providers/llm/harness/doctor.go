@@ -537,12 +537,19 @@ func (p *Provider) diagnose(ctx context.Context, opts DiagnoseOptions, refused [
 				"if it lives somewhere unusual", p.profile.Binary))
 	default:
 		c.set(CheckBinary, path)
-		version, probeErr := p.probeVersion(ctx)
+		version, failed, probeErr := p.probeVersion(ctx)
 		c.set(CheckVersion, version)
 		switch {
 		case probeErr != nil:
 			c.fail(CheckVersion, llm.KindFatal.String(), fmt.Sprintf(
 				"the version probe could not be started: %v", probeErr))
+		case failed != "":
+			c.fail(CheckVersion, CheckKindConfig, fmt.Sprintf(
+				"which release %s is could not be read: %s", path, failed))
+		case len(p.profile.VersionArgs) == 0:
+			c.fail(CheckVersion, CheckKindConfig, fmt.Sprintf(
+				"which release %s is was not asked: the %q profile names no version command; "+
+					"declare it under providers.llm.%s.overrides.version_args", path, p.harness, p.key))
 		case version == "":
 			c.fail(CheckVersion, CheckKindConfig, fmt.Sprintf(
 				"%s %s printed no version — the profile may not match this build; "+
@@ -1093,48 +1100,48 @@ func reportsCurrentClock(text string, now time.Time) bool {
 }
 
 // probeVersion runs the harness's own version command, and returns the first
-// line it printed, or the error that kept it from starting.
+// line it printed, how a command that did not end well failed and what it said,
+// or the error that kept it from starting.
 //
-// THROUGH run, like every other child here: cmd.Output waits for the output
-// pipes to reach EOF, and a harness's forked helper inherits them, so a helper
-// holding a pipe open kept Wait blocked past probeTimeout.
+// ASKED AGAIN IN A HOME THAT WAS PREPARED, where the command failed and the
+// harness answers only in one ([harnessprofile.Profile.PrepareArgs]): the first
+// probe from a state_dir runs in a home the harness has never started in. What
+// that start downloaded goes with the volatile paths once it is done.
 //
-// run reports a non-zero exit as (res, nil), so an empty version is a probe
-// that produced nothing, not one that failed to start. Nothing is read from a
-// probe not seen to its end: a cut stream's first line may not be a version.
-// AN ERROR IS A PROBE THAT NEVER RAN (no captures directory, no room on
-// state_dir's volume): a host fault "printed no version" would hide.
-func (p *Provider) probeVersion(ctx context.Context) (string, error) {
+// Nothing is read from a probe not seen to its end: a cut stream's first line
+// may not be a version. AN ERROR IS A PROBE THAT NEVER RAN (no captures
+// directory, no room on state_dir's volume): a host fault, not the harness's.
+func (p *Provider) probeVersion(ctx context.Context) (version, failed string, err error) {
 	if len(p.profile.VersionArgs) == 0 {
-		return "", nil
+		return "", "", nil
 	}
-	// MADE WHEN IT IS MISSING: the doctor may be the first command to run
-	// the harness from this state_dir at all.
-	captures, err := p.ws.capturesDir()
-	if err != nil {
-		return "", err
+	ask := func(args []string, limit time.Duration) (res *rawResult, how string, err error) {
+		if res, err = p.probe(ctx, args, limit); err != nil {
+			return nil, "", err
+		}
+		if how = probeFailed(res, limit); how != "" {
+			how = fmt.Sprintf("`%s %s` %s (it said: %s)", p.profile.Binary, strings.Join(args, " "), how,
+				lastLines(res.stderr, probeSaidLines))
+		}
+		return res, how, nil
 	}
-	res, err := run(ctx, invocation{
-		binary: p.profile.Binary,
-		args:   p.profile.VersionArgs,
-		// THE SAME ALLOWLISTED ENVIRONMENT A REAL CALL GETS. Omitting it
-		// does not run the probe with no environment — it runs it with
-		// the ENGINE's, see [Provider.probeEnv].
-		env:     p.probeEnv(),
-		timeout: probeTimeout,
-		grace:   p.termGrace,
-		outDir:  captures,
-		setting: p.stateSetting(),
-		hooks:   p.hooks,
-		janitor: &p.janitor,
-	})
-	if err != nil {
-		return "", err
+	res, failed, err := ask(p.profile.VersionArgs, probeTimeout)
+	if failed != "" && len(p.profile.PrepareArgs) > 0 {
+		if _, failed, err = ask(p.profile.PrepareArgs, p.startLimit(probeTimeout)); err != nil {
+			return "", "", err
+		}
+		if failed != "" {
+			return "", "it says none in a home it has not prepared, and preparing one failed: " + failed, nil
+		}
+		// Best effort: a helper the start left may still be writing there, and
+		// what stays costs disk alone.
+		_ = p.ws.prune(p.probeHome())
+		res, failed, err = ask(p.profile.VersionArgs, probeTimeout)
 	}
-	if res.exitCode != 0 || res.unfinished() != "" {
-		return "", nil
+	if err != nil || failed != "" {
+		return "", failed, err
 	}
-	return strings.TrimSpace(strings.SplitN(res.stdout, "\n", 2)[0]), nil
+	return strings.TrimSpace(strings.SplitN(res.stdout, "\n", 2)[0]), "", nil
 }
 
 // smokeTest runs a REAL completion with a REAL tool, served the way a seat's
