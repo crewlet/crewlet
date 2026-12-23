@@ -306,6 +306,7 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"a harness take's row dropped":    seek(harnessLeftKey, dropLeftOutStatement, seat, "claude-code", "op-1"),
 		"a harness set's unmerged texts":  inOrder(harnessUnmergedKey, harnessUnmergedStatement, seat, "claude-code"),
 		"an unmerged text":                seek(harnessUnmergedKey, harnessUnmergedTextStatement, seat, "claude-code", "a.md", "d1"),
+		"a set's texts a launch shows":    inOrder(harnessUnmergedKey, harnessOpenStatement, seat, "claude-code", 3),
 		"a seat's next harness unmerged":  inOrder(harnessUnmergedKey, harnessNextUnmergedStatement, seat, ""),
 		"an unmerged text shown": seek(harnessUnmergedKey, showHarnessUnmergedStatement, 1, seat, "claude-code", "a.md",
 			"d1", 1),

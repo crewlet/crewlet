@@ -176,6 +176,81 @@ func TestARunShownATextAndLeavingItIsCounted(t *testing.T) {
 						u.Shown, counted)
 				}
 			}
+			// WHAT A LAUNCH SHOWS is every text not shown to enough runs, its words with it.
+			open, err := n.reader().HarnessOpen(t.Context(), "ana", "claude-code", stale)
+			if err != nil {
+				t.Fatal(err)
+			}
+			shows := slices.ContainsFunc(open.Texts, func(u executordomain.HarnessUnmerged) bool {
+				return u.Path == paths[0] && u.Content == "left"
+			})
+			if shows != (want < executorkeep.HarnessUnmergedRuns) || !open.Complete {
+				t.Errorf("after run %d (still running: %t) a launch shows %+v", run, running, open.Texts)
+			}
 		}
+	}
+}
+
+// A NOTE A PERSON DELETED CAN BE WRITTEN AGAIN by a job that was told of it, with the
+// very text it had saved; one that was not told leaves it deleted.
+//
+// Mutation: judge the note written again against the copy saved before the delete.
+func TestANoteDeletedMeanwhileIsWrittenAgainOnceTheJobWasTold(t *testing.T) {
+	t.Parallel()
+	const path = "memory/a.md"
+	for _, told := range []bool{false, true} {
+		t.Run(fmt.Sprintf("told %t", told), func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			turn := newTurnID()
+			applyTurn(t, w, savedBy("l1", turn, true, memory(path, nil, some("needed"))))
+			applyTurn(t, w, turnOf(newTurnID(), memory(path, some("needed"), nil)))
+			again := savedBy("l1", turn, true, memory(path, nil, some("needed")))
+			if told {
+				again.Job.Handed = map[string]executordomain.HandedText{path: {Merged: true}}
+			}
+			applyTurn(t, w, again)
+			if got := len(harnessSet(t, n).Files); (got == 1) != told {
+				t.Errorf("the set holds %d files", got)
+			}
+		})
+	}
+}
+
+// AN INDEX THE JOB LEFT THAT NO LONGER SPLITS TAKES THE PLACE OF THE ONE IT SAVED,
+// though the two differ: what is stored keeps its own order, and nobody wrote it
+// since. Where another run did, the job's is left out.
+//
+// Mutation: judge it by what the box held at the save, and it is always left out.
+func TestAnIndexThatNoLongerSplitsReplacesTheOneItsJobSaved(t *testing.T) {
+	t.Parallel()
+	const a, b, c = "- [A](a.md)\n", "- [B](b.md)\n", "- [C](c.md)\n"
+	entry := func(base, captured string) executorkeep.FileChange {
+		return change("MEMORY.md", executorkeep.ClaudeMemoryIndex, some(base), some(captured))
+	}
+	for _, another := range []bool{false, true} {
+		t.Run(fmt.Sprintf("another wrote since %t", another), func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			applyTurn(t, w, turnOf(newTurnID(), change("MEMORY.md", executorkeep.ClaudeMemoryIndex, nil, some(a+b))))
+			turn := newTurnID()
+			applyTurn(t, w, savedBy("l1", turn, true, entry(b+a, b+a+c))) // the box's own order
+			if got := harnessSet(t, n).Files[0].Digest; got == executorkeep.FileDigest(b+a+c) {
+				t.Fatal("the case's stored index is in the box's order, so it holds nothing")
+			}
+			if another {
+				applyTurn(t, w, turnOf(newTurnID(), entry(a+b+c, a+b+c+"- [D](d.md)\n")))
+			}
+			last := b + a + c + a
+			res := applyTurn(t, w, savedBy("l1", turn, true, entry(b+a, last)))
+			if took := harnessSet(t, n).Files[0].Digest == executorkeep.FileDigest(last); took == another ||
+				res.LeftOut.Empty() == another {
+				t.Errorf("the job's index was taken: %t, leaving out %+v", took, res.LeftOut)
+			}
+		})
 	}
 }

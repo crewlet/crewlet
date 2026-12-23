@@ -207,9 +207,18 @@ func (p *harnessPlanner) asSaved(t HarnessTurn) (HarnessTurn, error) {
 		if !told && saved && asSavedLast(f, row.Base) {
 			continue
 		}
-		// AN UNSPLIT COPY MERGES WHOLE, by its digest: where nobody wrote the set's
-		// since the save, that one is the base, though the box's reads otherwise.
-		if told || saved && was != nil && !was.Binary && row.Base != nil && row.Base.Unsplit && was.Digest == row.Stored {
+		// A COPY THAT DOES NOT SPLIT MERGES WHOLE, by its digest, the one saved or the
+		// one now: where nobody wrote the set's since the save, that one is the base,
+		// though the box's reads otherwise.
+		whole := false
+		if !told && saved && was != nil && !was.Binary && row.Base != nil && was.Digest == row.Stored {
+			now, err := p.captured(t, f)
+			if err != nil {
+				return HarnessTurn{}, err
+			}
+			whole = row.Base.Unsplit || now != nil && executorkeep.BaseOf(p.format(f.Format), *now).Unsplit
+		}
+		if told || whole {
 			text, err := p.content(was)
 			if err != nil {
 				return HarnessTurn{}, err

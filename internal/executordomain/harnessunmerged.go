@@ -81,6 +81,11 @@ const (
 		FROM executor_harness_unmerged INDEXED BY ` + harnessUnmergedKey + `
 		WHERE agent_handle = ? AND harness = ? AND path = ? AND digest = ?`
 
+	// harnessOpenStatement is each a launch still shows, contents included.
+	harnessOpenStatement = `SELECT path, digest, kind, size, content, turn_id, kept_at, shown, version
+		FROM executor_harness_unmerged INDEXED BY ` + harnessUnmergedKey + `
+		WHERE agent_handle = ? AND harness = ? AND shown < ? ORDER BY path, digest`
+
 	// harnessNextUnmergedStatement is [harnessNextStatement] over them: a set
 	// whose files a person deleted may keep a text alone.
 	harnessNextUnmergedStatement = `SELECT harness FROM executor_harness_unmerged INDEXED BY ` + harnessUnmergedKey + `
@@ -107,7 +112,11 @@ func scanHarnessUnmerged(row rowScanner) (unmergedRow, error) {
 // readHarnessUnmerged is a set's unmerged texts in tx, their contents left out,
 // empty and never nil for none.
 func readHarnessUnmerged(ctx context.Context, tx *sql.Tx, handle, harness string) ([]unmergedRow, error) {
-	rows, err := tx.QueryContext(ctx, harnessUnmergedStatement, handle, harness)
+	return queryHarnessUnmerged(ctx, tx, harnessUnmergedStatement, handle, harness)
+}
+
+func queryHarnessUnmerged(ctx context.Context, tx *sql.Tx, statement string, args ...any) ([]unmergedRow, error) {
+	rows, err := tx.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -183,6 +192,42 @@ func (r *Reader) HarnessUnmerged(ctx context.Context, handle, harness, path, dig
 	case !found:
 		return HarnessUnmerged{}, fmt.Errorf("%w: %s's %s file %q, text %s", ErrNotFound, handle, harness, path, digest)
 	}
+	return out, nil
+}
+
+// HarnessOpenTexts is each text kept beside a set that a launch still shows its
+// agent, contents included. Complete is false where a record this node cannot read
+// may have left or merged one.
+type HarnessOpenTexts struct {
+	Texts    []HarnessUnmerged
+	Complete bool
+}
+
+// HarnessOpen reads the texts kept beside a seat's set for harness that fewer than
+// [executorkeep.HarnessUnmergedRuns] runs were shown, at the level fresh asks for:
+// what its next launch hands its agent to merge. A READ OF ITS OWN, as
+// [HarnessInstants] is: the set's answer at its caps has no room for them.
+func (r *Reader) HarnessOpen(ctx context.Context, handle, harness string, fresh statelog.Freshness) (HarnessOpenTexts,
+	error) {
+
+	if err := checkHarness(handle, harness); err != nil {
+		return HarnessOpenTexts{}, err
+	}
+	var out HarnessOpenTexts
+	answer, err := r.log.Read(ctx, fresh.Query(SeatScope(handle), true), func(tx *sql.Tx) error {
+		rows, err := queryHarnessUnmerged(ctx, tx, harnessOpenStatement, handle, harness,
+			executorkeep.HarnessUnmergedRuns)
+		out.Texts = make([]HarnessUnmerged, len(rows))
+		for i, u := range rows {
+			out.Texts[i] = u.HarnessUnmerged
+		}
+		return err
+	})
+	if err != nil {
+		return HarnessOpenTexts{}, fmt.Errorf("executordomain: read the texts %s's %s runs left to merge: %w", handle,
+			harness, err)
+	}
+	out.Complete = answer.Complete
 	return out, nil
 }
 
