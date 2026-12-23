@@ -17,8 +17,8 @@ import (
 // snapshots ([Domain.OpsTable]) so a donor's applies count, or a retained record
 // matches it at any generation up to the rows' ([logRecord.heldBy]). A "no" may be
 // false (lost ledger rows, [TailRecord.LedgerLostBefore]; a gate dropped the
-// record), costing a refusal the operator overrides ([ReanchorGuard.Discard]); no
-// answer skips a record unsaid.
+// record), costing a refusal the operator overrides ([ReanchorGuard.Discard]). A
+// record that cannot be read ends the walk in an error, never in a "yes".
 
 // TailRecord is one record on a log, as a restored reanchor names it: the
 // newest record that writes rows and that this node's rows do not hold.
@@ -53,7 +53,10 @@ func (r TailRecord) String() string {
 // one record is the whole question.
 //
 // A record whose envelope does not decode is an error: whether it writes rows
-// cannot be told, and a reanchor refuses rather than guesses. log is a
+// cannot be told, and a reanchor refuses rather than guesses. So is a sequence that
+// holds none: first and last are the ends of a log that keeps every record between
+// them ([ReplayStrict], as every domain that claims an identity keeps its own), so the
+// broker lost that one, or a trim took it since the ends were read. log is a
 // [VerifiedLog], since the broker holds signed frames that decode as nothing.
 func UnheldTail(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, log VerifiedReader,
 	gen uint32, first, last uint64) (*TailRecord, error) {
@@ -68,8 +71,9 @@ func UnheldTail(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, l
 			return nil, fmt.Errorf("statelog: read %s's record at %d: %w", t.stream, seq, readErr)
 		}
 		if !ok {
-			// A HOLE: nothing at this sequence writes anything.
-			continue
+			return nil, fmt.Errorf("statelog: %s holds no record at %d, between its ends when "+
+				"they were read (%d and %d), so whether one there writes rows cannot be told: "+
+				"a trim removed it since, or the broker lost it", t.stream, seq, first, last)
 		}
 		env, decodeErr := d.Envelope(payload)
 		if decodeErr != nil {

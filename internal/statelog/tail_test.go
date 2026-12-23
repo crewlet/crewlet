@@ -222,6 +222,23 @@ func TestARecordWhoseEnvelopeDoesNotDecodeIsAnError(t *testing.T) {
 	}
 }
 
+// A SEQUENCE THAT HOLDS NONE IS AN ERROR, NEVER A RECORD THE ROWS HOLD: the log keeps
+// every record between its ends, so the broker lost that one or could not read it, and
+// a reanchor that stepped over it would apply it on no node and say nothing.
+//
+// Mutation: step over it, and the walk ends at the record below, which the rows hold.
+func TestASequenceThatHoldsNoneIsAnError(t *testing.T) {
+	t.Parallel()
+	h := appliedThrough(t, 3)
+	barrier(h, 5, otherHistory)
+	got, err := statelog.UnheldTail(t.Context(), probeDomain{}, specOf(probeDomain{}), h.estate,
+		statelog.VerifiedLog{Log: h.fetch, Verifier: testVerifier(t, probeDomain{})},
+		h.runner.Committed().Generation, 1, 5)
+	if err == nil || got != nil || !strings.Contains(err.Error(), "holds no record at 4") {
+		t.Fatalf("UnheldTail over a log with nothing at 4 = %v, %v, want an error naming it", got, err)
+	}
+}
+
 // A RESTORED REANCHOR OVER RECORDS THE ROWS DO NOT HOLD RUNS ONLY ON THE
 // OPERATOR'S WORD — AND NO OTHER CASE ASKS FOR IT.
 //
