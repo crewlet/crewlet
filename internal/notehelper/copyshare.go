@@ -366,8 +366,11 @@ func (h *heldCopies) land(ctx context.Context, built, name string, list copyList
 			return fmt.Errorf("the runs that use the copy of %s could not be read: %w", name, err)
 		}
 		if used {
-			return fmt.Errorf("another run in this home uses another version of %s, so this run's was not copied; "+
-				"the next run after it ends gets its own", name)
+			uses := "another version of " + name
+			if at.there != otherCopy {
+				uses = "the copy of " + name + ", a file of which was changed since"
+			}
+			return fmt.Errorf("another run in this home uses %s, so this run's was not copied; the next run after it ends gets its own", uses)
 		}
 		if at.there == otherCopy {
 			if err = h.gone(ctx, name); err == nil {

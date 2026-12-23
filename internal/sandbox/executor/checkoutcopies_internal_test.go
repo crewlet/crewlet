@@ -172,14 +172,14 @@ func TestASharedCopyOfAnotherVersionLeavesTheRunsOut(t *testing.T) {
 // its list names goes without its copy while another uses the changed one,
 // rather than work from text its repository does not hold.
 //
-// Mutation: go by the list's version without reading what landed, and it goes
-// red.
+// Mutations, each red: go by the list's version without reading what landed; say it
+// is another version.
 func TestASharedCopySomebodyChangedIsNotJoined(t *testing.T) {
 	t.Parallel()
 	shared, runs := copyRuns(t, "ONE", "ONE")
 	runs[0].start(t)
 	putAt(t, shared+"/repo:s/sub/data", "CHANGED")
-	if said := runs[1].start(t); !strings.Contains(said, "another run in this home uses another version of repo:s") {
+	if said := runs[1].start(t); !strings.Contains(said, "another run in this home uses the copy of repo:s, a file of which was changed since") {
 		t.Errorf("the second run's launch said %q, want its copy left out", said)
 	}
 	if got := readAt(shared + "/repo:s/sub/data"); got != "CHANGED" {
