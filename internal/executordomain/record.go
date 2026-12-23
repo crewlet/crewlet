@@ -224,9 +224,10 @@ const (
 const unstartedVersion = 28
 
 // harnessUnmergedVersion stamps a record that keeps a text its take left out, or
-// drops one ([HarnessFiles.Unmerged], [HarnessFiles.UnmergedGone]). An older build
-// retains it: applied without it, its rows would lack the text for good, and no run
-// or person would be handed it there. Gated as [HarnessRecordVersion] is.
+// loses again or drops one it kept ([HarnessFiles.Unmerged],
+// [HarnessFiles.UnmergedAgain], [HarnessFiles.UnmergedGone]). An older build retains
+// it: applied without it, its rows would lack the text for good, and no run or person
+// would be handed it there. Gated as [HarnessRecordVersion] is.
 const harnessUnmergedVersion = 29
 
 // harnessSavedVersion stamps a record that says what its job saved
@@ -345,6 +346,8 @@ var versionedFields = statelog.RecordFields{
 	{Name: "HarnessFiles.Wide", Since: harnessWideVersion, Path: []string{"mutation", "wide"}},
 	{Name: "HarnessFiles.Unmerged", Since: harnessUnmergedVersion, Op: string(OpHarnessApply),
 		Path: []string{"mutation", "unmerged"}},
+	{Name: "HarnessFiles.UnmergedAgain", Since: harnessUnmergedVersion, Op: string(OpHarnessApply),
+		Path: []string{"mutation", "unmerged_again"}},
 	{Name: "HarnessFiles.Saved", Since: harnessSavedVersion, Op: string(OpHarnessApply),
 		Path: []string{"mutation", "saved"}},
 	{Name: "HarnessFiles.UnmergedGone", Since: harnessUnmergedVersion,

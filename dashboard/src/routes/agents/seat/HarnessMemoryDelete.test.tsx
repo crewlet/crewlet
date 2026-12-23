@@ -132,7 +132,7 @@ test("deleting a text not merged yet sends its digest and says the file stays", 
   mount(<DeleteMemoryButton target={target} />);
   fireEvent.click(screen.getByRole("button", { name: "Delete turn t1's text of a.md" }));
   const dialog = await screen.findByRole("dialog");
-  expect(dialog.textContent).toContain("a.md stays as it is");
+  expect(dialog.textContent).toContain("still has the file a.md, it stays as it is");
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]!.body.args).toEqual({

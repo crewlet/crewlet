@@ -655,6 +655,11 @@ const (
 	// ([LeftChangedMeanwhile]), the oldest kept, dropped for a newer one past what a
 	// set keeps of them ([HarnessUnmergedMax]).
 	LeftUnmergedEvicted LeftOutReason = "unmerged_evicted"
+
+	// LeftChangedUnkept is [LeftChangedMeanwhile] of a text that is kept nowhere: it
+	// is past what a record holds, or its turn lost more such texts than one take or
+	// a set keeps.
+	LeftChangedUnkept LeftOutReason = "changed_unkept"
 )
 
 // leftOutHolds answers, for each reason, whether a file left out for it is one
@@ -671,6 +676,7 @@ var leftOutHolds = map[LeftOutReason]bool{
 	LeftDelivered:        true,
 	LeftHeldBySeat:       true,
 	LeftChangedMeanwhile: true,
+	LeftChangedUnkept:    true,
 
 	// Of these no change of the take lands, a removal included.
 	LeftUnbased:      true,
@@ -754,7 +760,8 @@ var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, Lef
 	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted, LeftOutsideHome,
 	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed,
 	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile, LeftRemovalHeld, LeftStateFile,
-	LeftRebuilt, LeftUntaken, LeftUnanswered, LeftUnmergedEvicted}
+	LeftRebuilt, LeftUntaken, LeftUnanswered, LeftUnmergedEvicted,
+	LeftChangedUnkept}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }

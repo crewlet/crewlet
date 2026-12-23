@@ -1,6 +1,7 @@
 package executordomain
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/hex"
@@ -39,9 +40,9 @@ type HarnessUnmerged struct {
 	// kept, and the take's left-out files alone name it. Empty in a listing.
 	Content string `json:"content,omitempty" untrusted:"fence"`
 
-	// Turn is the turn whose text it is, Provenance what it had read and KeptAt
-	// the log's instant of it: a row's, never a record's, which names its turn
-	// once ([HarnessFiles.Turn]).
+	// Turn is the turn whose text it is, the record's own or one the set keeps the
+	// provenance of. Provenance is what that turn had read and KeptAt the log's
+	// instant of the text: a row's alone.
 	Turn       string                       `json:"turn,omitempty"`
 	Provenance *executorkeep.TurnProvenance `json:"provenance,omitempty"`
 	KeptAt     time.Time                    `json:"kept_at,omitzero"`
@@ -51,8 +52,8 @@ type HarnessUnmerged struct {
 	Shown int `json:"shown,omitempty"`
 }
 
-// unmergedRow is a text's row and the position that wrote it, which no reader is
-// answered.
+// unmergedRow is a text's row and the position of the last record that lost it, by
+// which the oldest goes first and which no reader is answered.
 type unmergedRow struct {
 	HarnessUnmerged
 	version int64
@@ -235,68 +236,76 @@ func (r *Reader) HarnessOpen(ctx context.Context, handle, harness string, fresh 
 // meanwhile stands in the place of, once the rest of t is planned.
 //
 // NOT A FILE ITS HARNESS WRITES AGAIN or that goes with a store
-// ([executorkeep.Together]), nor one of its state, whose text is no note; and not
-// an index a later line stands in, which names notes and says nothing of its own.
-// WHAT NO RECORD OR SET HAS ROOM FOR is named among the left-out files alone, as
-// each kept one is too: a text past [HarnessInlineMaxBytes], and, in path order,
-// those past what one take keeps. The oldest rows give their room to newer ones,
-// each named [executorkeep.LeftUnmergedEvicted].
+// ([executorkeep.Together]), nor one of its state, whose text is no note; not an
+// index a later line stands in, which names notes and says nothing of its own; and
+// not a text the turn was given and left as it was. A text the set keeps already is
+// as new as this turn. WHAT NO RECORD OR SET HAS ROOM FOR, in path order, is not
+// kept ([executorkeep.LeftChangedUnkept]): a turn past a bound loses those texts
+// and never its other changes.
 func (p *harnessPlanner) keepUnmerged(t HarnessTurn) error {
-	held := map[HarnessUnmergedText]bool{}
-	stay := make([]unmergedRow, 0, len(p.snap.unmerged))
+	held := map[HarnessUnmergedText]unmergedRow{}
 	for _, u := range p.snap.unmerged {
 		// SAID BY THE FILE ITSELF NOW: nothing of it is left to merge.
 		if p.digestAfter(u.Path) == u.Digest || p.landed(t, u.key()) {
 			p.unmergedGone = append(p.unmergedGone, u.key())
 			continue
 		}
-		held[u.key()], stay = true, append(stay, u)
+		held[u.key()] = u
 	}
-	files := slices.SortedFunc(maps.Values(p.changes), func(a, b executorkeep.FileChange) int {
-		return strings.Compare(a.Path, b.Path)
-	})
-	encoded, size := 0, int64(0)
-	for _, f := range files {
-		if !p.isOvertaken(f.Path) || f.Removed() || f.Binary ||
+	var lost []HarnessUnmerged
+	size := int64(0)
+	for _, f := range p.changes {
+		if !p.isOvertaken(f.Path) || f.Removed() || f.Binary || f.Base != nil && f.Base.Digest == f.Digest ||
+			p.digestAfter(f.Path) == f.Digest ||
 			slices.ContainsFunc(t.Together, func(at executorkeep.Together) bool { return at.Holds(f.Path) }) {
 			continue
 		}
-		u := HarnessUnmerged{Path: f.Path, Kind: f.Kind, Digest: f.Digest, Size: f.Size}
-		if held[u.key()] || p.digestAfter(f.Path) == f.Digest || f.Size > HarnessInlineMaxBytes {
+		u := HarnessUnmerged{Path: f.Path, Kind: f.Kind, Digest: f.Digest, Size: f.Size, Turn: t.Provenance.Turn}
+		if _, ok := held[u.key()]; ok {
+			p.unmergedAgain, size = append(p.unmergedAgain, u.key()), size+u.Size
+			delete(held, u.key())
 			continue
 		}
-		text, err := p.captured(t, f)
+		lost = append(lost, u)
+	}
+	slices.SortFunc(p.unmergedAgain, func(a, b HarnessUnmergedText) int { return strings.Compare(a.Path, b.Path) })
+	slices.SortFunc(lost, func(a, b HarnessUnmerged) int { return strings.Compare(a.Path, b.Path) })
+	p.unmergedStay = slices.SortedFunc(maps.Values(held), func(a, b unmergedRow) int {
+		return cmp.Or(cmp.Compare(a.version, b.version), strings.Compare(a.Path, b.Path))
+	})
+	encoded := 0
+	for _, u := range lost {
+		if u.Size > HarnessInlineMaxBytes || size+u.Size > executorkeep.HarnessUnmergedMaxBytes ||
+			len(p.unmergedAgain)+len(p.unmerged) == executorkeep.HarnessUnmergedMax {
+			p.unkept = append(p.unkept, u)
+			continue
+		}
+		text, err := p.captured(t, p.changes[u.Path])
 		if err != nil {
 			return err
 		}
-		n := 0
-		if text != nil {
-			n = encodedLen(*text)
+		switch {
+		case text == nil || *text == "":
+		case !utf8.ValidString(*text) || encoded+encodedLen(*text) > HarnessInlineMaxBytes:
+			p.unkept = append(p.unkept, u)
+		default:
+			u.Content = *text
+			encoded, size = encoded+encodedLen(*text), size+u.Size
+			p.unmerged = append(p.unmerged, u)
 		}
-		if text == nil || *text == "" || !utf8.ValidString(*text) || encoded+n > HarnessInlineMaxBytes {
-			continue
-		}
-		u.Content = *text
-		encoded, size = encoded+n, size+u.Size
-		p.unmerged = append(p.unmerged, u)
 	}
 	for _, u := range p.replaced {
-		if n := encodedLen(u.Content); !held[u.key()] && !p.lostHere(u.Path) && encoded+n <= HarnessInlineMaxBytes {
+		if _, ok := held[u.key()]; ok || p.lostHere(u.Path) {
+			continue
+		}
+		if n := encodedLen(u.Content); encoded+n <= HarnessInlineMaxBytes &&
+			size+u.Size <= executorkeep.HarnessUnmergedMaxBytes &&
+			len(p.unmergedAgain)+len(p.unmerged) < executorkeep.HarnessUnmergedMax {
 			encoded, size = encoded+n, size+u.Size
 			p.unmerged = append(p.unmerged, u)
-		} else if !held[u.key()] && !p.lostHere(u.Path) {
-			p.leaveSized(u.Path, executorkeep.LeftUnmergedEvicted, u.Size)
+			continue
 		}
-	}
-	slices.SortFunc(stay, func(a, b unmergedRow) int { return int(a.version - b.version) })
-	for _, u := range stay {
-		size += u.Size
-	}
-	for len(stay) > 0 && (len(stay)+len(p.unmerged) > executorkeep.HarnessUnmergedMax ||
-		size > executorkeep.HarnessUnmergedMaxBytes) {
-		p.unmergedGone = append(p.unmergedGone, stay[0].key())
-		p.leftOut.AddSized(stay[0].Path, executorkeep.LeftUnmergedEvicted, stay[0].Size)
-		size, stay = size-stay[0].Size, stay[1:]
+		p.unkept = append(p.unkept, u)
 	}
 	return nil
 }
@@ -317,6 +326,49 @@ func (p *harnessPlanner) lostHere(path string) bool {
 // and that one is in the set after this plan.
 func (p *harnessPlanner) landed(t HarnessTurn, k HarnessUnmergedText) bool {
 	return t.Job != nil && slices.Contains(t.Job.Past, k) && !p.lostHere(k.Path)
+}
+
+// roomForUnmerged is what the record that carries of the turn's new texts drops of
+// those the set keeps, and what it left out: the oldest of them give their room to
+// THE TEXTS THE RECORD REALLY CARRIES, each named [executorkeep.LeftUnmergedEvicted],
+// and a text of the turn's it does not carry is named one kept nowhere, before those
+// that are, whose text a reader finds beside the set.
+func (p *harnessPlanner) roomForUnmerged(carries []HarnessUnmerged) ([]HarnessUnmergedText, executorkeep.LeftOuts) {
+	gone, left, stay := slices.Clone(p.unmergedGone), p.leftOut, p.unmergedStay
+	left.Files = slices.Clone(left.Files)
+	kept, size := map[string]bool{}, int64(0)
+	for _, u := range carries {
+		kept[u.Path], size = true, size+u.Size
+	}
+	for _, u := range p.snap.unmerged {
+		if !slices.Contains(p.unmergedGone, u.key()) {
+			size += u.Size
+		}
+	}
+	unkept := slices.Clone(p.unkept)
+	for _, u := range p.unmerged {
+		if !kept[u.Path] {
+			unkept = append(unkept, u)
+		}
+	}
+	for _, u := range unkept {
+		at := slices.IndexFunc(left.Files, func(f executorkeep.LeftOut) bool { return f.Path == u.Path })
+		if at < 0 { // counted alone
+			at = slices.IndexFunc(left.Files, func(f executorkeep.LeftOut) bool {
+				return f.Why == executorkeep.LeftChangedMeanwhile && kept[f.Path]
+			})
+		}
+		if at >= 0 {
+			left.Files[at] = executorkeep.LeftOut{Path: u.Path, Why: executorkeep.LeftChangedUnkept, Size: u.Size}
+		}
+	}
+	for len(stay) > 0 && (len(stay)+len(p.unmergedAgain)+len(carries) > executorkeep.HarnessUnmergedMax ||
+		size > executorkeep.HarnessUnmergedMaxBytes) {
+		gone = append(gone, stay[0].key())
+		left.AddSized(stay[0].Path, executorkeep.LeftUnmergedEvicted, stay[0].Size)
+		size, stay = size-stay[0].Size, stay[1:]
+	}
+	return gone, left
 }
 
 // dropUnmerged plans the going of every unmerged text whose path at answers true
@@ -364,16 +416,14 @@ func largestUnmerged(texts []HarnessUnmerged) int {
 
 // unmergedWellFormed refuses texts no writer keeps: past what a take may, one at
 // no path or that is not what its digest names, one named twice, or one both kept
-// and gone.
+// and gone, or of no turn.
 func (p HarnessFiles) unmergedWellFormed(op OpKind) error {
-	if len(p.Unmerged) > 0 && op != OpHarnessApply {
+	if len(p.Unmerged)+len(p.UnmergedAgain) > 0 && op != OpHarnessApply {
 		return invalid("only an apply keeps a text no run has merged")
 	}
-	if len(p.Unmerged) > 0 && p.Turn == nil {
-		return invalid("the record keeps a text no run has merged and names no turn it is of")
-	}
-	if len(p.Unmerged) > executorkeep.HarnessUnmergedMax || len(p.UnmergedGone) > executorkeep.HarnessUnmergedMax {
-		return invalid("the record keeps %d unmerged texts and drops %d, past the %d a set holds", len(p.Unmerged),
+	if n := len(p.Unmerged) + len(p.UnmergedAgain); n > executorkeep.HarnessUnmergedMax ||
+		len(p.UnmergedGone) > executorkeep.HarnessUnmergedMax {
+		return invalid("the record keeps %d unmerged texts and drops %d, past the %d a set holds", n,
 			len(p.UnmergedGone), executorkeep.HarnessUnmergedMax)
 	}
 	named := map[HarnessUnmergedText]bool{}
@@ -387,7 +437,7 @@ func (p HarnessFiles) unmergedWellFormed(op OpKind) error {
 		named[k] = true
 		return nil
 	}
-	for _, k := range p.UnmergedGone {
+	for _, k := range slices.Concat(p.UnmergedGone, p.UnmergedAgain) {
 		if err := check(k); err != nil {
 			return err
 		}
@@ -399,6 +449,9 @@ func (p HarnessFiles) unmergedWellFormed(op OpKind) error {
 		if !u.Kind.Valid() {
 			return invalid("the unmerged text of %q is of kind %q, not one of %s", u.Path, u.Kind,
 				words.Or(executorkeep.FileKinds))
+		}
+		if u.Turn == "" || len(u.Turn) > executorkeep.TurnIDMaxBytes {
+			return invalid("the unmerged text of %q names turn %q as the one whose text it is", u.Path, u.Turn)
 		}
 		if u.Content == "" || u.Size != int64(len(u.Content)) || executorkeep.FileDigest(u.Content) != u.Digest ||
 			!utf8.ValidString(u.Content) || encodedLen(u.Content) > HarnessInlineMaxBytes {

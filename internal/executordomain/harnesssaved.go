@@ -1,6 +1,7 @@
 package executordomain
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/hex"
@@ -233,7 +234,7 @@ func (p *harnessPlanner) asSaved(t HarnessTurn) (HarnessTurn, error) {
 			f.Base = &base
 			if told && !handed.Merged && f.Digest != was.Digest {
 				p.replaced = append(p.replaced, HarnessUnmerged{Path: f.Path, Kind: was.Kind, Digest: was.Digest,
-					Size: was.Size, Content: *text})
+					Size: was.Size, Content: *text, Turn: cmp.Or(whoseText(was), t.Provenance.Turn)})
 			}
 		}
 		if t.Job.Cut {
@@ -243,6 +244,18 @@ func (p *harnessPlanner) asSaved(t HarnessTurn) (HarnessTurn, error) {
 	}
 	t.Files = files
 	return t, nil
+}
+
+// whoseText is the turn f's text is of: of several, one that read somebody outside
+// or the web, so what it read is never lost with the file. "" for a person's.
+func whoseText(f *HarnessFile) string {
+	turn := ""
+	for _, e := range f.Entries {
+		if e.Turn != "" && (turn == "" || e.Provenance != nil && (e.Provenance.Outside || e.Provenance.Web)) {
+			turn = e.Turn
+		}
+	}
+	return turn
 }
 
 // withoutLostLines is the base of f less each line f lost of a note that stands, so

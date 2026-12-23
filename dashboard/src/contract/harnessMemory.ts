@@ -110,7 +110,8 @@ export type HarnessLeftOutWhy =
   | "rebuilt"
   | "untaken"
   | "unanswered"
-  | "unmerged_evicted";
+  | "unmerged_evicted"
+  | "changed_unkept";
 
 /** One file a set's takes left out, by why, however many of them did: `size` is
  *  a store's bytes, those of any file `changed_meanwhile`, or the disk space of

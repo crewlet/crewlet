@@ -315,6 +315,8 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"a dead job's copies forgotten": seek(harnessSavedKey, forgetHarnessSavedStatement, seat, "claude-code", int64(9)),
 		"an unmerged text dropped": seek(harnessUnmergedKey, dropHarnessUnmergedStatement, seat, "claude-code", "a.md",
 			"d1", int64(9)),
+		"an unmerged text lost again": seek(harnessUnmergedKey, lostAgainHarnessUnmergedStatement, int64(9), seat,
+			"claude-code", "a.md", "d1", int64(9)),
 	}
 	// THE COLLECTOR'S, THE AUDIT'S AND THE BACKUP'S, as the object store
 	// builds them from the table's declaration: the row naming a key, and a

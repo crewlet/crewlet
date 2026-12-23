@@ -49,7 +49,10 @@ export function deleteMemoryWords(t: MemoryTarget): string {
     "A job running now keeps what its harness already loaded until its next launch. " +
     "Nothing brings it back.";
   if (t.unmerged) {
-    return `${t.path} stays as it is. Only this text of it, which is not merged yet, is deleted. Nothing brings it back.`;
+    return (
+      `Only this text, which is not merged yet, is deleted. If ${t.handle} still has the file ` +
+      `${t.path}, it stays as it is. Nothing brings the text back.`
+    );
   }
   if (t.skill) {
     const record = t.records?.length

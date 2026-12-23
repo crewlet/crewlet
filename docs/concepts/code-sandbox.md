@@ -2105,11 +2105,11 @@ A harness keeps what a seat learns in files of its own — Claude Code's memory 
 
 #### A text two runs changed
 
-Two runs of a seat can change the same note, and only one of the two texts can be the file. The other is kept beside it, with the turn that wrote it, what that turn had read and when, and the seat's **Memory** lists it under **Not merged yet**, to be read next to the file. No launch restores it, and it takes none of the seat's room. It goes when the file comes to say the same, when a person deletes it or its file, and with the seat.
+Two runs of a seat can change the same note, and only one of the two texts can be the file. The other is kept beside it, with the turn that wrote it, what that turn had read and when, and the seat's **Memory** lists it under **Not merged yet**, to be read next to the file. No launch restores it, and it takes none of the seat's room. It goes when the file comes to say the same, when a person deletes it, its file or its skill, and with the seat. A text lost again is as new as the run that lost it last.
 
 **The seat's next run is handed it** where its harness [saves its notes as it works](#notes-saved-while-a-run-works), and it goes once that run has merged it. After three runs that were shown it and left it, no further run is, and it waits on the page.
 
-This covers every harness's text: a memory note, a skill's file, an instruction file. Not kept is a removal, a line of an index, a database or a file its harness makes from one, and a text past the 96 KiB a record holds: those are named as left out alone (`changed_meanwhile`). A seat keeps the newest 32 such texts of one harness, 256 KiB in all; the oldest goes for a newer one and is named (`unmerged_evicted`).
+This covers every harness's text: a memory note, a skill's file, an instruction file. Not kept is a removal, a line of an index, and a database or a file its harness makes from one: those are named as left out alone (`changed_meanwhile`). One run keeps at most 96 KiB of such texts in all, less where its other changes fill the record, and a seat the newest 32 of one harness, 256 KiB in all. A run's text past that is kept nowhere and named (`changed_unkept`), and the run's other changes land all the same; an older text that goes for a newer one is named too (`unmerged_evicted`).
 
 #### Notes saved while a run works
 
