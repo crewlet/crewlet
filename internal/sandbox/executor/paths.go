@@ -1244,7 +1244,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strconv"
-	"strings"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -1261,14 +1260,11 @@ type Paths struct{ Home, Box string }
 
 // PathsFor returns the artefact paths for a box.
 func PathsFor(box sandbox.Sandbox) Paths {
-	home, id := sandbox.DefaultHome, ""
+	id := ""
 	if box != nil {
-		if h := strings.TrimRight(box.Home(), "/"); h != "" {
-			home = h
-		}
 		id = box.ID()
 	}
-	return Paths{Home: home, Box: id}
+	return Paths{Home: sandbox.BoxHome(box), Box: id}
 }
 
 // WorkDir is the side directory for the detached artefacts.
@@ -1278,7 +1274,7 @@ func (p Paths) WorkDir() string { return p.Home + "/" + workDirName }
 
 // workDirName is [Paths.WorkDir]'s name under the box's home, never memory
 // ([memoryStore.neverCarried]).
-const workDirName = ".crewlet"
+const workDirName = sandbox.WorkDirName
 
 // Result is where the agent's RESULT is read from whole: its stdout, for a
 // harness whose stdout is its result or its event stream; the stream's last line,
@@ -1693,7 +1689,3 @@ func (p Paths) GitHooks() string { return p.CommitAttribution() + "/hooks" }
 // treats its presence as the success signal. Under WorkDir for the same reason
 // the rest is.
 func (p Paths) Findings() string { return p.WorkDir() + "/findings.md" }
-
-// HomeStaged is where the engine stages a home file it writes through a link
-// for the box's shell to copy ([writeHome]).
-func (p Paths) HomeStaged() string { return p.WorkDir() + "/home-staged" }

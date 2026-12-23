@@ -44,7 +44,7 @@ func (h EngineHost) Address(raw string) string { return rehost(raw, string(h)) }
 
 // engineHostOf is the name the engine host answers to inside box.
 func engineHostOf(box Sandbox) EngineHost {
-	if aliased, ok := box.(engineHostAlias); ok {
+	if aliased, ok := Inner(box).(engineHostAlias); ok {
 		return EngineHost(aliased.EngineHost())
 	}
 	return ""

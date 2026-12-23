@@ -199,6 +199,13 @@ type End struct {
 
 	Ending executorkeep.Ending `json:"ending"`
 
+	// WorkItem is the reference of the work item the turn was charged to, ""
+	// for none, and WorkedFor whom it worked for, nil where its end could not
+	// say. A run of the seat carried on later is told of the turn by either
+	// ([Reader.EndedSince]). Record version 30 ([workedForVersion]).
+	WorkItem  string                  `json:"work_item,omitempty"`
+	WorkedFor *executorkeep.WorkedFor `json:"worked_for,omitempty"`
+
 	// Served is every OTHER conversation the turn served, by key: each whose
 	// wake its run read (ADR-3065), at most [MaxServed], none twice, never the
 	// turn's own. Each then reads the turn's row as a turn of its own that
@@ -414,10 +421,11 @@ type PlansReset struct {
 }
 
 // FollowUpSet is a follow-up a seat scheduled of its own seat (package doc, "A
-// seat's follow-ups"), on the seat's subject, at [FollowUpRecordVersion]. The
-// seat is the record's actor. Next is the first fire as the writer computed it
-// from At or the cron in Timezone ("" is UTC), since the applier reads no zone
-// database; Until ends a recurrence.
+// seat's follow-ups"), on the seat's subject, at [FollowUpRecordVersion], or at
+// [FollowUpItemRecordVersion] where it names its work item. The seat is the
+// record's actor. Next is the first fire as the writer computed it from At or
+// the cron in Timezone ("" is UTC), since the applier reads no zone database;
+// Until ends a recurrence.
 type FollowUpSet struct {
 	V               int    `json:"v"`
 	Handle          string `json:"handle"`
@@ -432,7 +440,9 @@ type FollowUpSet struct {
 	Timezone   string            `json:"timezone,omitempty"`
 	Until      time.Time         `json:"until"`
 	WorkingFor *types.WorkingFor `json:"working_for,omitempty"`
-	Next       time.Time         `json:"next"`
+	// WorkItem is the work item the scheduling turn was on, nil for none.
+	WorkItem *types.WorkItem `json:"work_item,omitempty"`
+	Next     time.Time       `json:"next"`
 }
 
 // FollowUpCancel takes one of a seat's pending follow-ups off, on the seat's

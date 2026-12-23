@@ -219,7 +219,7 @@ func agyLost(paths Paths) (before, after string) {
 	q := shellword.Quote
 	logs := q(paths.AgyLogs())
 	before = `al=" $(ls ` + logs + ` 2> /dev/null | tr '\n' ' ')"` + "\n"
-	after = unreadRecordShell + lostRequestShell + `{ ! crrecords ` + logs + ` || for f in ` + logs + `/cli-*.log; do case $al in *" ${f##*/} "*) continue;; esac; ` +
+	after = unreadRecordShell + lostRequestShell + `{ ! crroot ` + logs + ` || for f in ` + logs + `/cli-*.log; do case $al in *" ${f##*/} "*) continue;; esac; ` +
 		`! crrecord "$f" || crpast 0 "$f"; done; } | crlost ` + q(agyLostLine) + ` ` + q(agyRefusedLine) + "\n"
 	return before, after
 }
@@ -728,6 +728,7 @@ func agyAgent(name string) []byte {
 // one's place, each one `stream-json` input line ([agyBriefLine]).
 func (a AntigravityCLI) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest,
 	session Session, paths Paths) (string, error) {
+	box = homeFiles(box)
 
 	nonce, err := agyNonce()
 	if err != nil {

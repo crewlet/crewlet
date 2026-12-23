@@ -137,6 +137,11 @@ type EndRecord struct {
 
 	Ending executorkeep.Ending
 
+	// WorkItem and WorkedFor are [TurnEnd]'s, none while a node applying the
+	// log does not read them ([SessionPolicy.WorkedForRead]).
+	WorkItem  string
+	WorkedFor *executorkeep.WorkedFor
+
 	// Served is [TurnEnd.Served].
 	Served []string
 }
@@ -289,6 +294,13 @@ type SessionPolicy struct {
 	// another node from none kept ([executorkeep.BoxUnknownHost]). It lasts
 	// only a rolling upgrade.
 	KeptOnRead bool
+
+	// WorkedForRead says every node applying the executor log reads an end
+	// naming its turn's work item and whom it worked for
+	// (executordomain.WorkedForEndVersion), read in the same pass: until then
+	// an end names neither, and a run carried on is told that whom such a turn
+	// worked for is not recorded.
+	WorkedForRead bool
 
 	// BoxArchiveRead says every node applying the executor log reads a sealed
 	// box's records (executordomain.BoxArchiveVersion), read in the same pass:
@@ -3432,7 +3444,7 @@ func (c *Coordinator) scrubValues(ctx context.Context, run PendingRun, box Sandb
 	}
 	values := slices.Clone(handed.Values)
 	for _, rel := range slices.Sorted(maps.Keys(handed.Logins)) {
-		inBox, err := box.ReadFile(ctx, boxLoginPath(box, rel))
+		inBox, err := ReadHomeFile(ctx, box, boxLoginPath(box, rel))
 		if err != nil {
 			return nil, fmt.Errorf("%w: the login the box was seeded with at %s could not be read "+
 				"again in the box: %w", ErrHandedUnknown, rel, err)
@@ -4540,6 +4552,11 @@ type TurnEnd struct {
 
 	Ending executorkeep.Ending
 
+	// WorkItem is the reference of the item the turn is charged to, "" for
+	// none, and WorkedFor whom it worked for ([WorkedOn]).
+	WorkItem  string
+	WorkedFor *executorkeep.WorkedFor
+
 	// Facts is what the turn's frame knows of its end for the run's record,
 	// where there is one after all; the log keeps none of it.
 	Facts EndFacts
@@ -4555,6 +4572,7 @@ type TurnEnd struct {
 func (c *Coordinator) turnEndOf(ctx context.Context, run PendingRun, ending executorkeep.Ending) TurnEnd {
 	end := TurnEnd{Handle: run.AgentHandle, TurnID: run.TurnID, ConversationKey: run.ConversationKey,
 		WorkKey: run.WorkKey, WorkSince: run.WorkSince, Ask: run.TaskDescription, Ending: ending}
+	end.WorkItem, end.WorkedFor = WorkedOn(run)
 	if c.served != nil {
 		end.Served = c.served(ctx, run)
 	}
@@ -4734,6 +4752,12 @@ func (c *Coordinator) recordEnd(ctx context.Context, end TurnEnd) error {
 		return nil
 	}
 	end.Ending.Failure = executorkeep.Excerpt(end.Ending.Failure, executorkeep.FailureMaxBytes)
+	var left int
+	if end.Ending, left = end.Ending.NameableSessions(); left > 0 {
+		log.WarnContext(ctx, "executor_turn_end_sessions_unnamed", "turn_id", end.TurnID, "sessions", left,
+			"detail", "the end leaves out each session whose id is not letters, digits, - and _ within its bound, "+
+				"since the executor log would refuse the whole end")
+	}
 	minted, err := c.keep.MintedAt(ctx, end.TurnID, end.WorkKey, end.WorkSince)
 	if err != nil {
 		return fmt.Errorf("sandbox: the operations of turn %s could not be minted to record its end: %w",
@@ -4741,6 +4765,9 @@ func (c *Coordinator) recordEnd(ctx context.Context, end TurnEnd) error {
 	}
 	record := EndRecord{Handle: end.Handle, Turn: end.TurnID, ConversationKey: end.ConversationKey,
 		WorkKey: end.WorkKey, Minted: minted, Ask: end.Ask, Ending: end.Ending, Served: end.Served}
+	if c.logReads(ctx, func(p SessionPolicy) bool { return p.WorkedForRead }) {
+		record.WorkItem, record.WorkedFor = end.WorkItem, end.WorkedFor
+	}
 	var lastErr error
 	ended := false
 	c.askRecord(ctx, "end", end.TurnID, c.recordBudget, func(ctx context.Context) (bool, error) {

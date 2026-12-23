@@ -1508,14 +1508,15 @@ func TestAWaiterNeedsItsCollaborators(t *testing.T) {
 	}
 }
 
-// A WAITER THAT REFRESHES THE BOXES IT POLLS RECORDS EACH TOKEN FIRST, or is
-// not built: a token its refresh wrote into a box that nothing recorded beside
-// the job's row would be a live secret no capture of the job's session is
-// scrubbed of ([WaiterOptions.Record]).
+// A WAITER THAT REFRESHES THE BOXES IT POLLS RECORDS EACH TOKEN FIRST AND HOLDS
+// THE BOX MEANWHILE, or is not built: a token its refresh wrote into a box that
+// nothing recorded beside the job's row would be a live secret no capture of
+// the job's session is scrubbed of ([WaiterOptions.Record]), and one written
+// unheld could land beside the box's next launch ([WaiterOptions.Hold]).
 //
-// Mutation: build a waiter that refreshes with nothing to record in, or refuse
-// one that has both, and a check below goes red.
-func TestAWaiterThatRefreshesIsRefusedWithoutARecorder(t *testing.T) {
+// Mutation: build a waiter that refreshes without either, or refuse one that
+// has both, and a check below goes red.
+func TestAWaiterThatRefreshesIsRefusedWithoutARecorderOrAHold(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
 	opts := WaiterOptions{
@@ -1527,8 +1528,12 @@ func TestAWaiterThatRefreshesIsRefusedWithoutARecorder(t *testing.T) {
 		t.Error("a waiter that refreshes the boxes it polls was built with nothing to record each token in")
 	}
 	opts.Record = func(context.Context, PendingRun, string, time.Time) error { return nil }
+	if _, err := NewWaiter(opts); err == nil {
+		t.Error("a waiter that refreshes the boxes it polls was built with nothing to hold each by meanwhile")
+	}
+	opts.Hold = func(string) (func(), bool) { return func() {}, true }
 	if _, err := NewWaiter(opts); err != nil {
-		t.Errorf("a waiter that refreshes and records was refused: %v", err)
+		t.Errorf("a waiter that refreshes, records and holds was refused: %v", err)
 	}
 }
 
@@ -1571,6 +1576,7 @@ func TestEveryPollHandsTheRunningBoxToTheRefresh(t *testing.T) {
 		mu     sync.Mutex
 		handed []string
 	)
+	rig.waiter.hold = new(boxClaims).try
 	rig.waiter.refresh = func(_ context.Context, manager *Manager, run PendingRun, box Sandbox, _ RecordHanded) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -1592,6 +1598,7 @@ func TestEveryPollHandsTheRunningBoxToTheRefresh(t *testing.T) {
 
 	moved := newWaiterRig(t)
 	calls := 0
+	moved.waiter.hold = new(boxClaims).try
 	moved.waiter.refresh = func(context.Context, *Manager, PendingRun, Sandbox, RecordHanded) { calls++ }
 	listed := moved.launch("t2")
 	moved.runner.Finish(Result{Text: "done", Success: true})

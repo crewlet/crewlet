@@ -114,6 +114,9 @@ type FollowUpFire struct {
 	// from the directory as it holds it now and is held to no more than it
 	// (ADR-0109, [WorkingFor.Grants]); nothing in Task widens it.
 	WorkingFor *WorkingFor `json:"working_for,omitempty"`
+	// WorkItem is the work item the scheduling turn was on, which the woken
+	// turn is charged to (ADR-0022), nil for none.
+	WorkItem *WorkItem `json:"work_item,omitempty"`
 }
 
 // WorkPickup hands an idle agent seat its next ready work item (ADR-0112). A

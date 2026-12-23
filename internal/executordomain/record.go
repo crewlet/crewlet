@@ -18,7 +18,7 @@ import (
 // that table, exactly to its highest version. A record above it is RETAINED
 // rather than skipped (the framework's deferral contract), so a rolling upgrade
 // reduces coverage rather than causing an outage.
-const RecordVersion = harnessUnmergedVersion
+const RecordVersion = workedForVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -230,9 +230,33 @@ const unstartedVersion = 28
 // would be handed it there. Gated as [HarnessRecordVersion] is.
 const harnessUnmergedVersion = 29
 
-// FollowUpRecordVersion is what every follow-up record is stamped at, exported
-// for the gate that writes one only once every reader reads it.
+// followUpItemVersion stamps a follow-up naming the work item its scheduling
+// turn was on ([FollowUpSet.WorkItem]), which the apply keeps on its row. An
+// older build retains it: applied without it, its row would say the follow-up is
+// about no work, and a fire read from that row would be charged to none. Named
+// only once every node applying the log reads it (statelog.Readers,
+// internal/engine's follow-up port), so a rolling upgrade defers none of a
+// seat's records.
+const followUpItemVersion = 30
+
+// workedForVersion stamps an end naming the work item its turn was charged to
+// ([End.WorkItem]) or whom it worked for ([End.WorkedFor]), which the apply
+// keeps on the turn's row. An older build retains it: applied without them, its
+// row would be missing from the turns ended on that item, and say that whom the
+// turn worked for is not recorded. Nearly every end carries both, so they are
+// written only once every node applying the log reads them (internal/sandbox's
+// SessionPolicy.WorkedForRead, from statelog.Readers), and a rolling upgrade
+// defers no end.
+const workedForVersion = 31
+
+// FollowUpRecordVersion is what every follow-up record is stamped at but one
+// naming its work item, exported for the gate that writes one only once every
+// reader reads it.
 const FollowUpRecordVersion = followUpVersion
+
+// FollowUpItemRecordVersion is what a follow-up naming its work item is stamped
+// at, exported for the gate that names it only once every reader reads it.
+const FollowUpItemRecordVersion = followUpItemVersion
 
 // PlanResetRecordVersion is what a plan reset is stamped at, exported for the
 // gate that writes one only once every reader reads it.
@@ -243,6 +267,11 @@ const PlanResetRecordVersion = planResetVersion
 // record's digest, that field's ([boxArchiveMemoryVersion]). Exported for the
 // gate that archives a box only once every reader reads them all.
 const BoxArchiveVersion = max(boxArchiveVersion, boxArchiveMemoryVersion)
+
+// WorkedForEndVersion is what an end naming its turn's work item or whom it
+// worked for is stamped at, exported for the gate that writes them only once
+// every reader reads them.
+const WorkedForEndVersion = workedForVersion
 
 // KeptOnEndVersion is what an end naming the node that kept its box is stamped
 // at, exported for the gate that writes the field only once every reader reads
@@ -315,6 +344,8 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "ending", "kept_on"}},
 	{Name: "End.Ending.DeliveredAlso", Since: deliveredAlsoVersion, Op: string(OpEnd),
 		Path: []string{"mutation", "ending", "delivered_also"}},
+	{Name: "End.WorkItem", Since: workedForVersion, Op: string(OpEnd), Path: []string{"mutation", "work_item"}},
+	{Name: "End.WorkedFor", Since: workedForVersion, Op: string(OpEnd), Path: []string{"mutation", "worked_for"}},
 	{Name: "RecordEnvelope.Op harness_apply", Since: harnessVersion, Path: []string{"op"},
 		Equals: string(OpHarnessApply)},
 	{Name: "RecordEnvelope.Op harness_remove", Since: harnessVersion, Path: []string{"op"},
@@ -352,6 +383,8 @@ var versionedFields = statelog.RecordFields{
 		Equals: string(OpFollowUpCancel)},
 	{Name: "RecordEnvelope.Op followup_fired", Since: followUpVersion, Path: []string{"op"},
 		Equals: string(OpFollowUpFired)},
+	{Name: "FollowUpSet.WorkItem", Since: followUpItemVersion, Op: string(OpFollowUpSet),
+		Path: []string{"mutation", "work_item"}},
 }
 
 // OpKind is what a record does.

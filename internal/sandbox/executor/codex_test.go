@@ -1029,7 +1029,7 @@ func TestNoCodexCommandLineCarriesTheBridgesToken(t *testing.T) {
 	// the digest of the file as written, on the helper's command line, which
 	// the runner fixes before the model runs, never in a file the model can
 	// write.
-	skill := boxFile(t, box, p.CodexSkills()+"/crewlet:deploy/SKILL.md")
+	skill := hostFile(t, filepath.Join(record, "skills", "crewlet:deploy", "SKILL.md"))
 	if !strings.Contains(skill, "Run make deploy.") {
 		t.Errorf("the run's skill was not written: %q", skill)
 	}

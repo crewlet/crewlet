@@ -327,7 +327,8 @@ func TestAChatGPTPlansCodexLimitsHaveOneWindow(t *testing.T) {
 }
 
 // THE LOCATOR FINDS A THREAD'S ROLLOUT BY THE NAME A RESUME LOOKS FOR, under
-// sessions/, and names no path for an id a pattern could misread.
+// sessions/, entered where the person keeps it as a link (-H), and names no path for
+// an id a pattern could misread.
 //
 // Mutation: look under another directory or pattern, or pass an id with a glob
 // character, and a carried session is not found.
@@ -335,7 +336,7 @@ func TestTheCodexLocatorFindsTheNameAResumeLooksFor(t *testing.T) {
 	t.Parallel()
 	p := Paths{Home: "/home/user"}
 	id := "01a1ff62-fbda-7aa2-af57-6c0abeb8e50b"
-	want := `find '/home/user/.codex/sessions' -type f -name 'rollout-*-` + id + `.jsonl'`
+	want := `find -H '/home/user/.codex/sessions' -type f -name 'rollout-*-` + id + `.jsonl'`
 	if got := codexRolloutPath(p, id); !strings.HasPrefix(got, want) {
 		t.Errorf("the locator is %q, want it to begin %q", got, want)
 	}

@@ -938,6 +938,8 @@ type Coordinator struct {
 	taker *takerLease
 	// refresh is [CoordinatorOptions.Refresh].
 	refresh RefreshFunc
+	// boxClaims are the boxes this node's launches and polls write in now (boxhold.go).
+	boxClaims boxClaims
 	// sessions and keep are [CoordinatorOptions.Sessions] and Keep. Every wait of
 	// the coordinator is a field so a case sets its own: sessionRetry is the
 	// first wait between attempts at a record ([sessionRetryBase]), recordBudget
@@ -1140,10 +1142,6 @@ type Coordinator struct {
 	// LAUNCHING, by turn id, for the launching frame to take
 	// ([Coordinator.LaunchStopped]). Under mu.
 	launchStops map[string]launchStop
-
-	// roomStops ends the wait for room on the node of each launch in one,
-	// by turn id ([Coordinator.launchWaits]). Under mu.
-	roomStops map[string]context.CancelFunc
 
 	// finishing are the turns an attempt here is finishing the ending of
 	// ([Coordinator.finishOnce]); frames counts the turns whose resumed frame
@@ -1372,7 +1370,6 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		signals:      map[signal]uint64{},
 		stops:        map[string]seatStops{},
 		launchStops:  map[string]launchStop{},
-		roomStops:    map[string]context.CancelFunc{},
 		finishing:    map[string]bool{},
 		frames:       map[string]int{},
 		recovering:   map[string]*seatRecovery{},

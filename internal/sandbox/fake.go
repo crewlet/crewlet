@@ -228,6 +228,8 @@ func (s *FakeSandbox) Exec(ctx context.Context, cmd string, opts ExecOptions) (E
 		return s.dropRecord(opts.Env), nil
 	case homeClearScript:
 		return s.clearStaged(opts.Env), nil
+	case homeWritableScript:
+		return s.homeWritable(opts.Env), nil
 	}
 	if s.ExecFunc != nil && opts.Stdin != nil {
 		return fakeExecFed(ctx, cmd, opts, s.ExecFunc)
@@ -390,6 +392,22 @@ func (s *FakeSandbox) WriteStreamStaged(ctx context.Context, p string, content i
 	return s.writeStream(ctx, p, content, true)
 }
 
+// ReplaceFileStaged is [FakeSandbox.WriteFile] through the staged name stage,
+// refused where stage is taken ([stagedWrites]).
+func (s *FakeSandbox) ReplaceFileStaged(ctx context.Context, p string, content []byte, stage string) error {
+	if err := stagedBeside(p, p, stage); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	_, link := s.links[path.Clean(stage)]
+	taken := link || s.existsLocked(stage)
+	s.mu.Unlock()
+	if taken {
+		return fmt.Errorf("sandbox: %s is taken, so a write of %s cannot stage there", stage, p)
+	}
+	return s.writeStream(ctx, p, bytes.NewReader(content), false)
+}
+
 // WriteStream stores what content yields, read whole BEFORE the box's lock is
 // taken (a source is the caller's and may be slow), so a source that fails part
 // way leaves the file as it was, as every real backend's staged write does
@@ -403,7 +421,7 @@ func (s *FakeSandbox) WriteStream(ctx context.Context, p string, content io.Read
 // taking the box's own otherwise.
 func (s *FakeSandbox) writeStream(ctx context.Context, p string, content io.Reader, keep bool) error {
 	s.mu.Lock()
-	_, refused := s.landLocked(p, true)
+	_, refused := s.stageLocked(p)
 	s.mu.Unlock()
 	if refused != nil {
 		return refused
@@ -420,7 +438,7 @@ func (s *FakeSandbox) writeStream(ctx context.Context, p string, content io.Read
 	if s.closed {
 		return errors.New("sandbox: box is closed")
 	}
-	at, err := s.landLocked(p, true)
+	at, err := s.stageLocked(p)
 	if err != nil {
 		return err
 	}
@@ -465,13 +483,30 @@ func (s *FakeSandbox) openWhole(p string, land fakeLand) (io.ReadCloser, int64, 
 }
 
 // OpenFile streams the file whole, as every real backend does: a machine
-// stream is never refused for its size.
+// stream is never refused for its size, and reads to the end the file has
+// when the read gets there ([fakeGrowing]).
 func (s *FakeSandbox) OpenFile(ctx context.Context, p string) (io.ReadCloser, error) {
-	content, at, err := s.content(p)
+	return s.openGrowing(p, s.landLocked)
+}
+
+// openGrowing is a stream of p as land reaches it, front to back, through
+// [FakeSandbox.Streams] when a test set it ([fakeGrowing]).
+func (s *FakeSandbox) openGrowing(p string, land fakeLand) (io.ReadCloser, error) {
+	content, at, err := s.contentBy(p, land)
 	if err != nil {
 		return nil, err
 	}
-	return s.body(at, content, 0, int64(len(content))), nil
+	at = path.Clean(at)
+	s.mu.Lock()
+	_, there := s.files[at]
+	inode, edits, wrap := s.inodes[at], s.edits[at], s.Streams
+	s.mu.Unlock()
+	var r io.Reader = &fakeGrowing{box: s, path: at, inode: inode, last: content}
+	if wrap != nil {
+		r = wrap(at, r)
+	}
+	return fakeBody{Reader: s.delivering(r), box: s, path: at, absent: !there, inode: inode, edits: edits,
+		opened: content, n: int64(len(content))}, nil
 }
 
 // ReadTail answers the file's last n bytes and its whole size.

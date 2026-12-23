@@ -232,6 +232,19 @@ var coordinatorEntries = map[string][]entryDrive{
 			}
 		},
 	}},
+	"HoldBox": {{
+		// THIS NODE'S MEMORY OF WHO WRITES IN THE BOX, no store read or
+		// written: it cannot move a run.
+		name: "a poll holding the run's box for its refresh",
+		call: func(t *testing.T, rig *coordRig) {
+			run, _, _ := rig.pending.Get(t.Context(), "t1")
+			release, ok := rig.coordinator.HoldBox(run.SandboxID)
+			if !ok {
+				t.Fatalf("the box %q is held though nothing writes in it", run.SandboxID)
+			}
+			release()
+		},
+	}},
 	"AnswerByTurn": {
 		{
 			name: "a person's answer naming the run by its turn",
@@ -652,7 +665,9 @@ var coordinatorEntries = map[string][]entryDrive{
 	}},
 	"KeptBoxOf": {{
 		name: "a next turn's launch reading the box its last turn left",
-		call: func(t *testing.T, rig *coordRig) { _, _, _ = rig.coordinator.KeptBoxOf(t.Context(), "t1", "") },
+		call: func(t *testing.T, rig *coordRig) {
+			_, _, _ = rig.coordinator.KeptBoxOf(t.Context(), "t1", "", HomeReader{})
+		},
 	}},
 	// A read of the log moves no run, so neither drive can stop one: the
 	// property holds trivially, sealing off or naming a box.

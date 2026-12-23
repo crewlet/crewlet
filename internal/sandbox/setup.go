@@ -161,7 +161,8 @@ const exitTempFail = 75
 // ApplySetup applies every step to a box, files then commands, in order: a
 // fresh box's provisioning, or a check box's git floor and checkout
 // ([Manager.AcquireBox]). Commands run WITH env, the harness's run env, so a
-// recipe can use the engine's identity facts and its own tokens.
+// recipe can use the engine's identity facts and its own tokens; a file is
+// written through the links the person keeps it by ([ReplaceHomeFile]).
 //
 // It returns a [SetupError] on the first failure so the caller tears the box
 // down: the harness's brief promises this environment, so a partial
@@ -172,7 +173,7 @@ func ApplySetup(ctx context.Context, box Sandbox, steps []SetupStep, env map[str
 		// the directory another created, and map iteration is randomised.
 		paths := slices.Sorted(maps.Keys(step.Files))
 		for _, path := range paths {
-			if err := box.WriteFile(ctx, path, []byte(step.Files[path])); err != nil {
+			if err := ReplaceHomeFile(ctx, box, path, []byte(step.Files[path])); err != nil {
 				return &SetupError{Step: step.Name, File: path, Detail: err.Error(), Err: err}
 			}
 		}

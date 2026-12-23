@@ -11,7 +11,11 @@
   - `internal/notehelper.TestALaunchAddsOnlyTheCheckoutsItsSeatTrustsAtTheirDigest`
   - `internal/notehelper.TestALaunchWhoseTrustsWereNotReadAddsNoCheckout`
   - `internal/notehelper.TestACopilotRunStartsInItsFirstCheckoutTrustedAsItsSeatSaysNow`
+  - `internal/notehelper.TestACopilotStartLeavesALinkedFilesFoldersToTheirOwners`
+  - `internal/notehelper.TestACopilotRunIsRefusedAWorkspaceItsFileTrustsWithConfigOfItsOwn`
   - `internal/copilottrust.TestAStartKeepsOnlyTheEntriesItsSeatTrustsNow`
+  - `internal/copilottrust.TestAStartEditsOnlyItsWorkspacesEntriesOfAFileNotItsOwn`
+  - `internal/sandbox/executor.TestACopilotRunTakesOutTheFolderItAddedToALinkedConfig`
   - `internal/sandbox/executor.TestACopilotRunIsPinnedToItsHomeAndTrustsByNoSwitch`
   - `internal/engine.TestATrustLoadsUnderTheKeyItWasFiledUnder`
   - `internal/engine.TestEverySpellingOfThisCompanysGitletIsRedirectedToItsName`
@@ -62,11 +66,19 @@ config its trust gates is what Copilot loads there only in a trusted folder
 (`repoconfig.Roots`), its hooks and `.mcp.json` servers among it; the
 instructions, skills and agents Copilot reads there load either way. Its gate
 is the folder's own entry in Copilot's `trustedFolders`, a list every start
-sets to exactly what the seat's trust says then, whoever wrote it. A start
+sets to exactly what the seat's trust says then, whoever wrote it, where the
+file lies in the box's own home. In a file not known to lie there, which a
+person or another box may use too, a start decides the entries at or below its
+workspace alone, and its run takes out the folder it added; where an entry it
+leaves trusts the checkout and the seat does not, the run starts in the
+workspace, and where one trusts the workspace itself, outside a `direct` box,
+and that holds config of its own, the run is refused. A start
 that is a link to the workspace or a folder above it is trusted in no box,
 since every checkout would be trusted with it. On a `direct` box, whose risk
 is the person's, the entries outside the workspace and the start's own folder
-stay beside it, and one above the workspace is honoured. No other checkout's config loads.
+stay beside it, and one above the workspace is honoured. Boxes that share a
+mounted Copilot directory share the folders it trusts. No other checkout's
+config loads.
 
 **The run is told whose config did not load, and why.** An untrusted
 checkout's instructions and skills are text, and still reach the run: handed

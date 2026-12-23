@@ -321,8 +321,8 @@ func TestASessionsEarlierRunsComeOffEveryFigureOfItsUsageLine(t *testing.T) {
 	chat.Line([]byte(`{"type":"system",` + qwenResponseHead + `,"input_token_count":100,` +
 		`"cached_content_token_count":60,"output_token_count":7}}}`))
 	chat.Skipped(LongLine{Head: []byte(`{"type":"system",` + qwenErrorHead + `,"error_message":"`)})
-	whole := qwenUsageLines([]byte(`{"models":{"m":{"requests":4,"inputTokens":350,"outputTokens":27,` +
-		`"cachedTokens":210}}}` + "\n"))
+	whole := qwenUsageLines([]byte(`{"models":{"m":{"requests":4,"inputTokens":350,"outputTokens":27,`+
+		`"cachedTokens":210}}}`+"\n"), recordHomes{inside: true})
 	got := whole.past(chat.recordSpend())
 	want := usageTotal{requests: 2, spend: runSpend{input: 100, cacheRead: 150, output: 20}}
 	if got != want {

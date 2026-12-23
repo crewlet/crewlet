@@ -307,6 +307,7 @@ func (QwenCode) artifactDirs(p Paths) []string { return []string{p.QwenSkills()}
 // finds its settings by a variable, and the helper hands it no MCP servers.
 func (q QwenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,
 	paths Paths) (string, error) {
+	box = homeFiles(box)
 	system := req.System
 	if req.Steer.Set() {
 		system = withNoteInstruction(system, q.NoteInstruction())

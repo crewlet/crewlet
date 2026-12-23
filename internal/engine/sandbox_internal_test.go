@@ -31,6 +31,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
@@ -1176,6 +1177,7 @@ func TestTheEnginesCoordinatorCountsOnlyTheRunsOwnFailures(t *testing.T) {
 		"a store write on a full disk": {err: fmt.Errorf("store: the volume holding /data is full: %w",
 			errors.Join(syscall.ENOSPC, errors.New("turso: error: I/O error (pwritev): no storage space"))),
 			nodes: true},
+		"a resume this node's drain refused":  {err: fmt.Errorf("runner: %w", node.ErrDraining), nodes: true},
 		"a resume that ran past its deadline": {err: fmt.Errorf("runner: %w", context.DeadlineExceeded)},
 		"the run's own":                       {err: errors.New("the turn could not be re-entered")},
 	} {

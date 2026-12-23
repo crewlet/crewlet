@@ -119,12 +119,12 @@
 // full and the turn's brief told are carried on the turn's begin and its
 // captures, and the turn's end absorbs exactly them. So every ended row a
 // conversation holds is one no ended turn was shown, and the next read shows
-// every one of them, whether it ended before the head or after it: a turn
+// all of them, whether ended before the head or after it: a turn
 // parked on a person's answer, beside which a later turn read the conversation
 // and ended, ends after that turn, and is told and offered to the turn after
 // both beside the head the later one left. A read bounded at [MaxEndings]
-// leaves the oldest out, for the turn after it, never absorbed by an end not
-// shown them.
+// leaves the oldest out, never absorbed by an end not shown them;
+// [keepEnded] keeps an absorbed one.
 //
 // # The head is the turn that read the conversation last
 //
@@ -321,9 +321,10 @@
 // # A seat's follow-ups
 //
 // A seat schedules turns of its own ([Writer.SetFollowUp], ADR-0212), a row
-// each while pending, every record on the SEAT's subject: its cap is decided
-// in one snapshot. The scheduler's duty fires the due ones and records each
-// fire ([Writer.FollowUpFired]): a one-shot goes, a recurrence moves to the
-// next fire its writer computed (an applier reads no zones). A cancel, by the
-// seat or a person, or the seat's removal takes one off.
+// each while pending, with the work item its turn was on, every record on the
+// SEAT's subject: its cap is decided in one snapshot. The scheduler's duty
+// fires the due ones and records each fire ([Writer.FollowUpFired]): a one-shot
+// goes, a recurrence moves to the next fire its writer computed (an applier
+// reads no zones). A cancel, by the seat or a person, or the seat's removal
+// takes one off.
 package executordomain

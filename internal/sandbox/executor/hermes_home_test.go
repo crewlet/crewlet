@@ -12,24 +12,26 @@ import (
 )
 
 // hermesLoadsStandIn is the `hermes` a Hermes run's row runs: it answers the
-// release and the plugin's enabling as the carry script's `plugon` would, writes the run's overlay as the carry
-// script's `overlay` would, answers the checkout gate and what its gateway
-// connects with none, and for `chat` records its argv, environment and brief
-// with the overlay it was handed, then answers as a finished run.
+// release and the plugin's enabling as the carry script's `plugon` would, writes
+// the run's overlay as its `overlay` would, answers the checkout gate and what
+// its gateway connects with none, and for `chat` records its argv, environment
+// and brief with the overlay and the skills it was handed, then answers as a
+// finished run.
 const hermesLoadsStandIn = "#!/bin/sh\n" +
 	"case \"$1\" in --version) echo 'Hermes Agent v0.23.3 (2026.9.24)'; exit 0;; chat) ;;\n" +
 	"--run-module) shift 4; [ \"$2\" != connects ] || { echo 'crewlet-carry none'; exit 0; }; [ \"$2\" != gate ] || { echo '{}' > \"$4\"; echo 'crewlet-carry ok'; exit 0; }; [ \"$2\" != plugon ] || { echo 'crewlet-carry ok'; exit 0; }; [ \"$2\" = overlay ] || exit 0; mkdir -p \"$4\" && cp \"$3\" \"$4/config.yaml\" && " +
 	"echo 'crewlet-carry ok'; exit 0;;\n" +
 	"*) exit 0;; esac\n" +
-	"cp \"$HERMES_MANAGED_DIR/config.yaml\" \"$HOME/observed.overlay\"\n" + observedRun
+	"cp \"$HERMES_MANAGED_DIR/config.yaml\" \"$HOME/observed.overlay\"\n" +
+	"cp -RL \"$HERMES_HOME/skills\" \"$HOME/observed.skills\" 2> /dev/null\n" + observedRun
 
 // hermesLoads is the Hermes Agent row of TestEveryRunLoadsWhatAPersonsSessionLoads.
 // The box home holds a person's Hermes home (config.yaml with its own MCP
 // server, .env, SOUL.md, memories, skills, a plugin, hooks, cron) and the
 // start directory its instructions: as `hermes chat` starts, every file is as
 // the home wrote it, HERMES_HOME is the home's own, the run's settings are an
-// overlay naming the bridge, and the run's skill and plugin sit beside the
-// home's. Mutations, each red: pin HERMES_HOME elsewhere; write the run's
+// overlay naming the bridge, and the run's plugin sits beside the home's, as
+// its skill does while Hermes runs. Mutations, each red: pin HERMES_HOME elsewhere; write the run's
 // settings into the home's config.yaml; clear the home's skills or plugins.
 func hermesLoads(t *testing.T) {
 	c := homeCase{kept: []string{".hermes/config.yaml", ".hermes/.env", ".hermes/SOUL.md",
@@ -49,10 +51,14 @@ func hermesLoads(t *testing.T) {
 	if overlay := boxFile(t, box, box.Home()+"/observed.overlay"); !strings.Contains(overlay, codexBridgeURL) {
 		t.Errorf("the run's overlay names no bridge:\n%s", overlay)
 	}
-	for _, own := range []string{p.HermesSkills() + "/crewlet:deploy/SKILL.md", p.HermesPlugin()} {
+	for _, own := range []string{box.Home() + "/observed.skills/crewlet:deploy/SKILL.md",
+		box.Home() + "/observed.skills/kept/SKILL.md", p.HermesPlugin()} {
 		if _, err := os.Stat(own); err != nil {
-			t.Errorf("the run's own %s is not beside the home's: %v", filepath.Base(own), err)
+			t.Errorf("the run's own %s is not beside the home's: %v", own, err)
 		}
+	}
+	if left, err := os.ReadDir(p.HermesSkills()); err != nil || len(left) != 1 {
+		t.Errorf("after the run the home's skills are %v (%v), want its own alone", left, err)
 	}
 }
 

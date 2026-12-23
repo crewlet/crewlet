@@ -416,6 +416,8 @@ func TestMuseWriteConfigWritesItsSettingsAndServers(t *testing.T) {
 	nonce := sessionNonce("s")
 	box := sandbox.NewFakeSandbox("b")
 	p := PathsFor(box)
+	held := [2]string{p.MuseSettings(), p.MuseHeldSettings()}
+	answersHolds(box, held)
 	home := `{"schema_version":1,"run":{"toolset":["shell"],"system_prompt_append":"HOME"},` +
 		`"mcpServers":{"home":{"type":"stdio","command":"h"}}}`
 	if err := box.WriteFile(t.Context(), p.MuseSettings(), []byte(home)); err != nil {
@@ -455,6 +457,7 @@ func TestMuseWriteConfigWritesItsSettingsAndServers(t *testing.T) {
 		t.Errorf("the brief file holds %q", brief)
 	}
 	bare := sandbox.NewFakeSandbox("c")
+	answersHolds(bare, held)
 	if _, err := (Muse{}).WriteConfig(t.Context(), bare, sandbox.RunRequest{System: "SEAT"}, Session{ID: "s"}, p); err != nil {
 		t.Fatal(err)
 	}
@@ -463,6 +466,7 @@ func TestMuseWriteConfigWritesItsSettingsAndServers(t *testing.T) {
 		t.Errorf("a home with no settings got %v", got)
 	}
 	untouched := sandbox.NewFakeSandbox("d")
+	answersHolds(untouched, held)
 	if err := untouched.WriteFile(t.Context(), p.MuseSettings(), []byte(home)); err != nil {
 		t.Fatal(err)
 	}
@@ -514,6 +518,7 @@ func TestAMuseRunPastItsSystemLimitIsRefused(t *testing.T) {
 	home := `{"run":{"system_prompt_append":"` + strings.Repeat("h", 65530) + `"}}`
 	for system, refused := range map[string]bool{"xxxx": false, "xxxxx": true} {
 		held := sandbox.NewFakeSandbox("h")
+		answersHolds(held, [2]string{p.MuseSettings(), p.MuseHeldSettings()})
 		if err := held.WriteFile(t.Context(), p.MuseSettings(), []byte(home)); err != nil {
 			t.Fatal(err)
 		}
@@ -808,19 +813,19 @@ func TestAMuseArchiveReadsAsTheSessionsTranscript(t *testing.T) {
 // the servers it added, which the next clear takes them out by.
 //
 // Mutation: list the settings, a skill directory, the plugins, the login, the
-// sessions directory or the servers' record.
+// sessions directory or the held settings.
 func TestAMuseRunsArtifactsAreItsOwnFiles(t *testing.T) {
 	p := Paths{Home: "/h"}
 	files, dirs := (Muse{}).artifactFiles(p), (Muse{}).artifactDirs(p)
-	if !slices.Equal(files, []string{p.MuseChildLines(), p.MuseChildRecords(), p.MuseChildRecords() + ".next", p.MuseHeldOpen(), p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
+	if !slices.Equal(files, []string{p.LaunchedSettings(), p.LaunchedSettings() + ".none", p.MuseChildLines(), p.MuseChildRecords(), p.MuseChildRecords() + ".next", p.MuseHeldOpen(), p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
 		p.MuseNotesInstall(), p.MuseCheckoutLaunch(), p.MuseCheckoutSections(), p.MuseForeignRules(),
-		p.MuseHomeRulesOwn(), p.MusePluginOff(), p.MuseWiringError()}) ||
+		p.MuseHomeRulesOwn(), p.MusePluginOff(), p.MuseWiringError(), p.MuseServersAdded()}) ||
 		!slices.Equal(dirs, []string{p.MuseServers(), p.MuseServersFresh(), p.MuseNotesPlugin()}) {
 		t.Fatalf("artifacts = %v %v", files, dirs)
 	}
 	for _, kept := range []string{p.MuseSettings(), p.MuseConfig() + "/auth.json", p.MuseSessions(),
 		p.MuseConfig() + "/AGENTS.md", p.MuseSkills() + "/home", p.MuseConfig() + "/skills/home",
-		p.Home + "/.local/share/muse/plugins/installed.json", p.MuseServersAdded(), p.MuseHomeRules()} {
+		p.Home + "/.local/share/muse/plugins/installed.json", p.MuseHeldSettings(), p.MuseHomeRules()} {
 		if slices.ContainsFunc(append(files, dirs...), func(gone string) bool {
 			return kept == gone || strings.HasPrefix(kept, gone+"/")
 		}) {
@@ -947,29 +952,6 @@ func TestAMuseServerNameStaysWholeUpTo19Characters(t *testing.T) {
 	}
 }
 
-// A KILLED MUSE RUN'S PLUGIN RECORDS COME BACK AS THE HOME HELD THEM: the
-// script's remove and install drop a person's reject of the nested hook, which
-// the run left out; the clear puts the home's own
-// `plugin:crewlet-notes:*` capabilities back from the held settings, the run's
-// approvals gone, and leaves every other capability as the file holds it.
-//
-// Mutation: skip the capabilities at the clear, or replace them all.
-func TestAKilledMuseRunsPluginRecordsComeBack(t *testing.T) {
-	home := []byte(`{"runtime_capabilities":{"plugin:crewlet-notes:hook:posttooluse-checkouts":{"enabled":false},` +
-		`"plugin:other:hook:x":{"enabled":false}}}`)
-	settings := map[string]json.RawMessage{"runtime_capabilities": json.RawMessage(
-		`{"plugin:crewlet-notes:hook:stop":{"enabled":true},"plugin:other:hook:y":{"enabled":true}}`)}
-	if err := museCapabilitiesBack(settings, home, "/h/settings.json"); err != nil {
-		t.Fatal(err)
-	}
-	var got map[string]json.RawMessage
-	_ = json.Unmarshal(settings["runtime_capabilities"], &got)
-	if want := []string{"plugin:crewlet-notes:hook:posttooluse-checkouts", "plugin:other:hook:y"}; !slices.Equal(
-		slices.Sorted(maps.Keys(got)), want) {
-		t.Errorf("the capabilities after the clear are %v, want %v", slices.Sorted(maps.Keys(got)), want)
-	}
-}
-
 // A MUSE COPY IS CHECKED AGAINST EVERY SKILL DIRECTORY MUSE WOULD LIST BESIDE
 // IT (measured, rows so1-so6): ~/.config/muse/skills and the start
 // directory's three beside ~/.agents/skills (the run's skills, which the
@@ -1012,43 +994,34 @@ func TestAMuseCopyIsCheckedAgainstTheSkillsMuseListsBesideIt(t *testing.T) {
 	}
 }
 
-// A RUN THAT REINSTALLS THE PLUGIN HOLDS THE SETTINGS A NESTED REJECT IS IN,
-// AND ONLY SUCH A RUN: with skill loads alone, and no standing text,
-// the reinstall drops a person's reject of the nested hook, so the launch
-// holds the home's settings for the script to put back whole; with neither
-// notes nor loads the plugin is left alone and nothing is held. Either way the
-// hook is left out of the plugin and the skip log is handed the line.
+// A RUN LEAVES OUT THE NESTED HOOK THE HOME'S OWN SETTINGS REJECT, read from
+// the held bytes, whether or not its skill loads reinstall the plugin (the
+// whole put-back brings the person's reject back): the hook is left out of the
+// plugin and the skip log is handed the line.
 //
-// Mutation: hold only where there is standing text, hold for every run, or
-// install the hook.
-func TestAMuseRunHoldsTheNestedRejectWhereItReinstallsThePlugin(t *testing.T) {
+// Mutation: read the reject from the live file, or install the hook.
+func TestAMuseRunLeavesOutTheNestedHookTheHomeRejects(t *testing.T) {
 	const settings = `{"schema_version":1,"runtime_capabilities":{"plugin:crewlet-notes:hook:posttooluse-checkouts":` +
 		`{"enabled":false}}}`
 	for _, loads := range []bool{true, false} {
 		box := sandbox.NewFakeSandbox("b")
 		box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-			if cmd == noteHelperUname {
+			switch p := PathsFor(box); cmd {
+			case noteHelperUname:
 				return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
+			case holdHomeShell(p.MuseSettings(), p.MuseHeldSettings(), p.Box):
+				box.Put(p.MuseHeldSettings(), settings)
+				return sandbox.ExecResult{Stdout: "h"}, nil
 			}
 			return sandbox.ExecResult{}, nil
 		}
 		p := PathsFor(box)
-		if err := box.WriteFile(t.Context(), p.MuseSettings(), []byte(settings)); err != nil {
-			t.Fatal(err)
-		}
 		req := sandbox.RunRequest{Brief: "x"}
 		if loads {
 			req.SkillLoads = sandbox.SkillWiring{Server: "crewlet", Tool: "skill_loaded", URL: "http://127.0.0.1:7/mcp/t/skill"}
 		}
 		if _, err := (Muse{}).WriteConfig(t.Context(), box, req, Session{ID: "s"}, p); err != nil {
 			t.Fatalf("loads %v: WriteConfig: %v", loads, err)
-		}
-		want := ""
-		if loads {
-			want = settings
-		}
-		if held, _ := box.ReadFile(t.Context(), p.MuseHeldSettings()); string(held) != want {
-			t.Errorf("loads %v: the home's settings were held as %q, want %q", loads, held, want)
 		}
 		if manifest, _ := box.ReadFile(t.Context(), p.MuseNotesPlugin()+"/.muse-plugin/plugin.json"); strings.Contains(
 			string(manifest), "muse-nested") {

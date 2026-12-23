@@ -468,6 +468,22 @@ func hermesCarryAlone(paths Paths) string {
 		shellword.Quote(paths.HermesRunHome())) + hermesCarryRun(paths)
 }
 
+// hermesCarryAsk runs args of `hcarry` as an exec of its own, on the Hermes the
+// run was launched with: in a login shell, whose profile may name the one an
+// installer put in the home, the box's own bin directory first ([withBoxBin]),
+// and under the run's own home ([hermesCarryAlone]). An exec's own PATH may hold
+// none, or another. [hermesCarryAnswer] reads it.
+func hermesCarryAsk(paths Paths, args string) string {
+	return "sh -lc " + shellword.Quote("PATH="+shellword.Quote(paths.BinDir())+`:"$PATH"; export PATH`+"\n"+
+		hermesCarryAlone(paths)+"hcarry "+args)
+}
+
+// hermesCarryAnswer is what [hermesCarryAsk] answered: its last line, since the
+// profile a login shell reads may print before it.
+func hermesCarryAnswer(res sandbox.ExecResult) string {
+	return string(lastLine([]byte(strings.TrimSpace(res.Stdout))))
+}
+
 // meter is the take's meter of a Hermes archive ([carrier.meter]): no figure.
 // This build reads no count or estimate of a Hermes session's next request off
 // its archive, as for Kimi Code ([Kimi.meter]); a Hermes run's window is read
