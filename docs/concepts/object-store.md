@@ -308,7 +308,9 @@ On `nats` a finished file looks the same to a broker member that lost its closin
 - **the bucket holds the object made of a later upload's messages**: the first one failed and was tried again;
 - **nothing names the object**, judged exactly as a deletion judges it: the logs caught up, every record applied, nothing [this build cannot see](#what-a-build-cannot-see), and the [jobs' records](#named-by-a-jobs-record) read.
 
-One that cannot be judged stays, and so does one that is still named: `sweep_error` counts both and names the first five of the latter, each by its object and its upload (the last part of its messages' subject, `$O.crewlet_files.C.<upload>`). If the audit reports those files missing as well, the member leading `OBJ_crewlet_files` has probably lost part of its copy. An upload whose messages have no such header is judged by the day's grace alone.
+One that cannot be judged stays, and so does one that is still named, or whose header this build cannot read, as a newer build may write it. `sweep_error` counts each kind and names the first five of the last two by upload (the last part of its messages' subject, `$O.crewlet_files.C.<upload>`), a named one by its object too. An upload whose messages have no such header is judged by the day's grace alone.
+
+If the audit reports the named ones missing as well, the member leading `OBJ_crewlet_files` has probably lost part of its copy. Another member may still hold those files whole, and they read again once a whole member leads: move the lead with `nats stream cluster step-down OBJ_crewlet_files` (on an embedded fleet with the [operator key](../guides/deployment.md#reaching-an-embedded-fleets-broker-with-the-nats-tool)), again if the next leader is short too.
 
 ### Why a deletion needs no lock
 
