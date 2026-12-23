@@ -1941,10 +1941,11 @@ func (p *harnessPlanner) removeEntry(path, key string) error {
 // again, of those a harness does ([executorkeep.WrittenAgain]), oldest first and
 // each named ([executorkeep.LeftEvicted]), where that makes room: a set ages as
 // the harness's own home does. No other loaded file is displaced, nor one whose
-// removal is held, nor by a late turn one changed since that was filed: in order it
-// had come after. A FILE THE TURN CHANGED KEEPS ITS STORED COPY'S ROOM until its
-// own place, or a new file before it takes it and the change is lost for a file
-// with no room itself. Turn is the turn's changes.
+// removal is held, nor one written since a late turn's filing by a file its harness
+// never loads: in order it had come after. A loaded one takes that room last of the
+// unloaded files', as in order it had kept its own. A FILE THE TURN CHANGED KEEPS ITS
+// STORED COPY'S ROOM until its own place, or a new file before it takes it and the
+// change is lost for a file with no room itself. Turn is the turn's changes.
 func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 	kept, stores, files, keyed := int64(0), int64(0), 0, 0
 	removed := map[string]bool{}
@@ -1969,21 +1970,24 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 		kept, keyed = kept+int64(by)*f.KeptBytes, keyed+by*keyedOf(f.Entries)
 	}
 	again := func(path string) bool { return executorkeep.WrittenAgain(p.kept, path) }
-	since := map[string]bool{} // changed after a late turn was filed ([harnessPlanner.since])
-	if !p.filedAt.IsZero() {
-		for _, v := range p.snap.basis.versions {
-			since[v.path] = v.asOf >= store.EncodeTime(p.filedAt)
-		}
+	// since reports whether a turn filed after a late one wrote f, or a person did: BY
+	// ITS WRITER, never by when it landed, which for one that waited too is later.
+	since := func(f *HarnessFile) bool {
+		by := p.since(f.Path)
+		return by != nil && (len(f.Entries) == 0 ||
+			slices.ContainsFunc(f.Entries, func(e HarnessEntry) bool { return by(e.Key) }))
 	}
-	var evictable, rewritten []HarnessFile
+	var evictable, newer, rewritten []HarnessFile
 	for _, f := range p.snap.set.Files {
 		if removed[f.Path] {
 			continue
 		}
 		room(&f, 1)
 		switch {
-		case f.Binary, planned[f.Path], p.pins[f.Path], heldRemoval[f.Path], since[f.Path]:
+		case f.Binary, planned[f.Path], p.pins[f.Path], heldRemoval[f.Path]:
 			// A STORE IS NEVER EVICTED: its harness loads it.
+		case f.Unloaded && since(&f):
+			newer = append(newer, f)
 		case f.Unloaded:
 			evictable = append(evictable, f)
 		case again(f.Path):
@@ -1994,6 +1998,7 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 		return cmp.Or(a.WrittenAt.Compare(b.WrittenAt), strings.Compare(a.Path, b.Path))
 	}
 	slices.SortStableFunc(evictable, oldest)
+	slices.SortStableFunc(newer, oldest)
 	slices.SortStableFunc(rewritten, oldest)
 	ranked := slices.Clone(p.puts)
 	slices.SortStableFunc(ranked, func(a, b plannedPut) int {
@@ -2032,10 +2037,14 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 		if over(cost, n, nil, store) {
 			// EVICTED ONLY WHERE THAT MAKES ROOM: a file past what every one
 			// it may displace frees stays out, and they all stay.
-			displaced := evictable
-			if !put.unloaded && !again(put.path) {
-				displaced = slices.Concat(evictable, rewritten)
+			displaced := slices.Clone(evictable)
+			if !put.unloaded {
+				displaced = append(displaced, newer...)
 			}
+			if !put.unloaded && !again(put.path) {
+				displaced = append(displaced, rewritten...)
+			}
+			displaced = slices.DeleteFunc(displaced, func(f HarnessFile) bool { return left[f.Path] })
 			at := 1
 			for at < len(displaced) && over(cost, n, displaced[:at], store) {
 				at++
@@ -2046,9 +2055,8 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 					p.removes = append(p.removes, f.Path)
 					p.goneMark(f.Path)
 					p.leave(f.Path, executorkeep.LeftEvicted)
+					left[f.Path] = true
 				}
-				unloaded := min(at, len(evictable))
-				evictable, rewritten = evictable[unloaded:], rewritten[at-unloaded:]
 			}
 		}
 		if over(cost, n, nil, store) {
