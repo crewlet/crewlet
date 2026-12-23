@@ -497,8 +497,8 @@ func TestAnExhaustedLookupLeavesTheCreateItsWholeBudget(t *testing.T) {
 type existingOnCreateJS struct {
 	jetstream.JetStream
 
-	// streamErr is what reading the stream's first sequence answers; nil
-	// answers a stream whose first survivor is 1.
+	// streamErr is what reading the stream answers; nil answers one whose
+	// first survivor is 1.
 	streamErr error
 
 	creates, deletes int
@@ -561,18 +561,18 @@ func (s firstSurvivorStream) CachedInfo() *jetstream.StreamInfo {
 // node that lost its rows asks for exactly the old configuration, so this is
 // the path its consumer returns by, and taken as fresh it is never rebuilt.
 //
-// The stream's first sequence refines, never gates: unread, the consumer is
-// judged on raw positions and still rebuilt (a rebuild is always correct), and
-// the warning stays a warning, saying it may be a node below the trim floor
-// rather than rows that went backwards.
+// What the stream holds refines, never gates: unread, the consumer is judged on
+// raw positions and still rebuilt (a rebuild is always correct), and the warning
+// stays a warning, saying it may be records the log no longer holds rather than
+// rows that went backwards.
 func TestACreateAnsweredWithAnExistingConsumerIsJudged(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		streamErr error
 	}{
-		{"the stream's first sequence read", nil},
-		{"the stream's first sequence unreadable", errors.New("stream info refused")},
+		{"what the stream holds read", nil},
+		{"what the stream holds unreadable", errors.New("stream info refused")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -607,11 +607,11 @@ func TestACreateAnsweredWithAnExistingConsumerIsJudged(t *testing.T) {
 					"below a warning — the one drift that says the rows went "+
 					"backwards: %s", line)
 			}
-			unread := strings.Contains(line, "first sequence could not be read")
+			unread := strings.Contains(line, "still holds there could not be read")
 			if unread != (tc.streamErr != nil) {
-				t.Errorf("the rebuild's detail says the first sequence could not "+
-					"be read: %t, want %t — unread, an acknowledged-past may be a "+
-					"node below the trim floor rather than a database that went "+
+				t.Errorf("the rebuild's detail says what the log holds could not "+
+					"be read: %t, want %t — unread, an acknowledged-past may be "+
+					"records no longer held rather than a database that went "+
 					"backwards, and the operator is told so: %s",
 					unread, tc.streamErr != nil, line)
 			}
@@ -995,9 +995,9 @@ func TestAResetsDeleteIsReAskedOnADeadlineOfItsOwn(t *testing.T) {
 	})
 }
 
-// firstReadJS holds one consumer the last run left, and records how the
-// stream's first sequence was asked for; its first request is DROPPED, as an
-// unsettled metadata group drops it.
+// firstReadJS holds one consumer the last run left, and records how what the
+// stream holds was asked for; its first request is DROPPED, as an unsettled
+// metadata group drops it.
 type firstReadJS struct {
 	jetstream.JetStream
 	held *jetstream.ConsumerInfo
@@ -1035,16 +1035,16 @@ func (f *firstReadJS) CreateConsumer(_ context.Context, _ string,
 	return reportingConsumer{info: &jetstream.ConsumerInfo{Config: cfg}}, nil
 }
 
-// THE STREAM'S FIRST SEQUENCE IS A READ: asked only where it can change the
-// answer, re-asked when nobody replies, and bounded by the lookup ceiling,
-// never the provisioning budget, which a dropped request would spend stalling
-// its domain. Deliveries in flight for a stopped process, the commonest
-// disagreement, are one no first sequence changes, so they skip the read.
+// THE FIRST RECORD HELD IS A READ: asked only where it can change the answer,
+// re-asked when nobody replies, and bounded by the lookup ceiling, never the
+// provisioning budget, which a dropped request would spend stalling its domain.
+// Deliveries in flight for a stopped process, the commonest disagreement, are
+// one no first record changes, so they skip the read.
 //
 // Staged twice: a consumer the broker placed at a trimmed stream's first
 // survivor, kept once its dropped first read is re-asked; and one holding
 // deliveries in flight at its checkpoint, rebuilt without the read.
-func TestTheFirstSequenceIsAReadAskedOnlyWhereItCounts(t *testing.T) {
+func TestTheFirstRecordHeldIsAReadAskedOnlyWhereItCounts(t *testing.T) {
 	t.Parallel()
 	// A LOOKUP CEILING FAR BELOW THE PROVISIONING BUDGET, so the deadline
 	// shows which bounded the read; every other duration is production's.
@@ -1068,7 +1068,7 @@ func TestTheFirstSequenceIsAReadAskedOnlyWhereItCounts(t *testing.T) {
 				t.Fatalf("open: %v", err)
 			}
 			if js.reads != 2 {
-				t.Fatalf("the first sequence was asked for %d time(s), want 2 — a "+
+				t.Fatalf("the stream was asked for %d time(s), want 2 — a "+
 					"dropped request asked again rather than being the whole answer",
 					js.reads)
 			}
@@ -1092,7 +1092,7 @@ func TestTheFirstSequenceIsAReadAskedOnlyWhereItCounts(t *testing.T) {
 			}
 			if js.deletes != 0 {
 				t.Fatal("a consumer the broker placed at the first survivor was " +
-					"rebuilt once its first sequence had been read")
+					"rebuilt once the first record held had been read")
 			}
 		})
 	})
@@ -1109,8 +1109,8 @@ func TestTheFirstSequenceIsAReadAskedOnlyWhereItCounts(t *testing.T) {
 			t.Fatalf("open: %v", err)
 		}
 		if js.reads != 0 {
-			t.Errorf("the first sequence was asked for %d time(s) for a consumer "+
-				"holding deliveries at its checkpoint, which no first sequence "+
+			t.Errorf("the stream was asked for %d time(s) for a consumer "+
+				"holding deliveries at its checkpoint, which no first record "+
 				"changes", js.reads)
 		}
 		if js.deletes != 1 {
