@@ -174,18 +174,8 @@ type probeFetch struct {
 	// [probeFetch.awaitAnswered] fails at once rather than at its bound.
 	stopped func() error
 
-	// released counts the deliveries the loop handed back unconsumed, by
-	// sequence ([statelog.Message.Release]); redeliver is what the next
-	// fetch owes for them ahead of the queue, as a broker answers a negative
-	// acknowledgement: the record the log holds at each sequence NOW, which
-	// a restore may have replaced.
-	released  map[uint64]int
-	redeliver []statelog.Message
-
-	// behind has what is handed back arrive after everything queued, as a broker's
-	// does where a request already took the newer records; unplaced is how many
-	// placements of the consumer ([statelog.Fetcher]) still fail.
-	behind   bool
+	// unplaced is how many placements of the consumer ([statelog.Fetcher]) still
+	// fail.
 	unplaced int
 
 	// placed is every position the loop put its reader back at, the start of a
@@ -240,8 +230,7 @@ func (f *probeFetch) afterFetch(n int, hook func()) {
 }
 
 func newProbeFetch() *probeFetch {
-	return &probeFetch{acked: map[uint64]int{}, released: map[uint64]int{},
-		log: map[uint64]statelog.Message{}}
+	return &probeFetch{acked: map[uint64]int{}, log: map[uint64]statelog.Message{}}
 }
 
 // probeStoredAt is the broker instant the probe log stamps the record at seq
@@ -297,23 +286,6 @@ func (f *probeFetch) record(seq uint64, storedAt time.Time, env statelog.Envelop
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			f.acked[seq]++
-			return nil
-		},
-		Release: func() error {
-			f.mu.Lock()
-			defer f.mu.Unlock()
-			f.released[seq]++
-			now, held := f.log[seq]
-			if !held {
-				return nil
-			}
-			// ONCE: a record already owed the next fetch is not owed twice.
-			for _, owed := range slices.Concat(f.redeliver, f.queue) {
-				if owed.Seq == seq {
-					return nil
-				}
-			}
-			f.redeliver = append(f.redeliver, now)
 			return nil
 		},
 	}
@@ -421,14 +393,6 @@ func (f *probeFetch) Fetch(ctx context.Context, maxMessages, maxBytes int, wait 
 			f.mu.Unlock()
 			return nil, errors.New("the probe broker did not answer")
 		}
-		// WHAT WAS HANDED BACK COMES FIRST, ahead of the undelivered.
-		if len(f.redeliver) > 0 {
-			if f.behind {
-				f.queue, f.redeliver = slices.Concat(f.queue, f.redeliver), nil
-			} else {
-				f.queue, f.redeliver = slices.Concat(f.redeliver, f.queue), nil
-			}
-		}
 		if deliverable := len(f.queue) - f.withhold; deliverable > 0 {
 			n := min(deliverable, maxMessages)
 			out := f.queue[:n]
@@ -467,7 +431,7 @@ func (f *probeFetch) ResumeAt(_ context.Context, after uint64) error {
 		return errors.New("the probe broker did not place the consumer")
 	}
 	f.placed = append(f.placed, after)
-	f.queue, f.redeliver = nil, nil
+	f.queue = nil
 	for _, seq := range slices.Sorted(maps.Keys(f.log)) {
 		if seq > after {
 			f.queue = append(f.queue, f.log[seq])
@@ -479,15 +443,7 @@ func (f *probeFetch) ResumeAt(_ context.Context, after uint64) error {
 func (f *probeFetch) Pending(context.Context) (uint64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return uint64(len(f.redeliver) + len(f.queue)), nil
-}
-
-// releaseCount is how many times the delivery at seq was handed back
-// unconsumed.
-func (f *probeFetch) releaseCount(seq uint64) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.released[seq]
+	return uint64(len(f.queue)), nil
 }
 
 // placements is every position the loop put its reader back at.

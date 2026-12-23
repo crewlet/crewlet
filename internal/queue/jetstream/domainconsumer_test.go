@@ -1445,7 +1445,7 @@ func TestAPullEndedAsAFailureReportsIt(t *testing.T) {
 	}
 }
 
-// A PULL THAT FAILS HANDS BACK WHAT IT HELD, never to the fetch after it.
+// A PULL THAT FAILS DROPS WHAT IT HELD, never handing it to the fetch after it.
 //
 // The applier reads a failed fetch as the point after which the log may be another
 // history (a broker restored under a running node ends its pulls); a record the pull's
@@ -1456,7 +1456,7 @@ func TestAPullEndedAsAFailureReportsIt(t *testing.T) {
 // Mutations: leave what the failed fetch held for the next, and that hands over the
 // record from before; record no failure from a refusing status, and the pull is never
 // told.
-func TestAFailedPullHandsBackWhatItHeld(t *testing.T) {
+func TestAFailedPullDropsWhatItHeld(t *testing.T) {
 	t.Parallel()
 	const stream = "CREWLET_HANDBACK_LOG"
 	q, log := openDomain(t, stream, "crewlet.handback.log")
@@ -1539,10 +1539,12 @@ func TestAFailedPullHandsBackWhatItHeld(t *testing.T) {
 		t.Fatalf("the first fetch from a consumer made anew under its reader answered %v and %v, "+
 			"want it refused", seqsOf(got), err)
 	}
-	// IN ANY ORDER: what that fetch was handed went back, and may come behind the rest.
-	again := seqsOf(fetchAll(t, cons, 2))
-	if slices.Sort(again); !slices.Equal(again, []uint64{1, 2}) {
-		t.Fatalf("the new consumer handed over %v, want each of 1 and 2 once", again)
+	// PUT BACK, as the loop puts it before it fetches again: both are delivered as they are now.
+	if err := cons.ResumeAt(t.Context(), 0); err != nil {
+		t.Fatalf("ResumeAt: %v", err)
+	}
+	if again := seqsOf(fetchAll(t, cons, 2)); !slices.Equal(again, []uint64{1, 2}) {
+		t.Fatalf("a reader put back at the start was handed %v, want 1 and 2", again)
 	}
 }
 
@@ -1660,8 +1662,8 @@ func TestAGroupCreatedFromAStartBeginsThereAndAnExistingOneWhereItStands(t *test
 }
 
 // A READER PUT BACK AT ITS CHECKPOINT HANDS OVER EVERYTHING PAST IT IN LOG ORDER, though
-// some of it was delivered, held and handed back while a request already had the newer
-// records. One never read from since it was placed is left alone.
+// some of it was delivered and held while a request already had the newer records. One
+// never read from since it was placed is left alone.
 //
 // Mutations: the consumer kept as it is, and the records come back behind 5; the
 // placement always rebuilt, and every boot pays a delete and a create a log.
@@ -1681,7 +1683,7 @@ func TestAReaderPutBackHandsOverInLogOrder(t *testing.T) {
 		t.Fatalf("a consumer nobody read was rebuilt %d time(s) where it stood", n)
 	}
 
-	held := fetchUnacked(t, cons, 3)
+	fetchUnacked(t, cons, 3)
 	short, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	if got, fetchErr := cons.Fetch(short, 10, 0, 20*time.Second); len(got) != 0 {
@@ -1697,11 +1699,6 @@ func TestAReaderPutBackHandsOverInLogOrder(t *testing.T) {
 		defer p.mu.Unlock()
 		return len(p.buffered) == 2
 	})
-	for _, m := range held[1:] {
-		if err := m.Release(); err != nil {
-			t.Fatalf("hand %d back: %v", m.Seq, err)
-		}
-	}
 	if err := cons.ResumeAt(t.Context(), 1); err != nil {
 		t.Fatalf("ResumeAt: %v", err)
 	}

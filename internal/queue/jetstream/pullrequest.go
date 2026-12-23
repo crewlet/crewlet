@@ -28,7 +28,7 @@ import (
 // runs, and needs a Stop nothing on the applier's side calls. Here only a fetch
 // sends a request, one at a time, and the buffer is the handle's, so the next
 // runner over it takes what the last left. A handle given up for good is
-// released ([puller.release]); a failed pull hands its buffer back with the
+// released ([puller.release]); a failed pull drops its buffer with the
 // failure ([puller.fetch]); a status ends the request whose own reply subject
 // (`<inbox>.<n>`) it arrived on, never the oldest ([puller.deliver]).
 
@@ -90,7 +90,7 @@ type puller struct {
 	// gone ([puller.emptiedAfter]).
 	emptied uint64
 	// failure is a status that ended a request as a failure, for the next
-	// fetch to report — handing back what the buffer held with it.
+	// fetch to report, dropping what the buffer held.
 	failure error
 	// released is the handle having been given up ([puller.release]): no
 	// fetch will run again, and a record the inbox still hands over is
@@ -238,10 +238,9 @@ func (p *puller) release() {
 // handBack negatively acknowledges records no reader will take, which the
 // broker redelivers at once to whichever request of the consumer is waiting.
 //
-// A failed hand-back leaves the record in flight until the ack window, thirty
-// seconds of a strict log standing still, so it is logged: ONCE FOR THE CALL,
-// naming how many and the first, since a failed pull hands back everything
-// over the connection that just failed.
+// A failed hand-back leaves the record in flight until the ack window, so it is
+// logged: ONCE FOR THE CALL, naming how many and the first, since a handle closed
+// as its connection fails hands everything back over that connection.
 func (p *puller) handBack(msgs []*nats.Msg) {
 	failed, seq := 0, uint64(0)
 	var first error
@@ -410,15 +409,14 @@ func (p *puller) fetch(ctx context.Context, maxMessages, maxBytes int,
 		now := time.Now()
 		p.mu.Lock()
 		if failure := p.failure; failure != nil {
-			// WHAT THE PULL HELD GOES BACK WITH THE FAILURE, never to the
-			// next fetch: the applier reads a failure as the point after which
-			// the broker may be another history (a restore under a running
-			// node), so a record kept from before it would arrive as though
-			// delivered after. Handed back, the broker redelivers it as it is.
-			held := p.buffered
+			// WHAT THE PULL HELD GOES WITH THE FAILURE, never to the next
+			// fetch: the applier reads a failure as the point after which the
+			// broker may be another history (a restore under a running node),
+			// so a record kept from before it would arrive as though delivered
+			// after. The reader goes back to its checkpoint before it fetches
+			// again ([DomainConsumer.ResumeAt]), and is handed it as it is now.
 			p.buffered, p.failure = nil, nil
 			p.mu.Unlock()
-			p.handBack(held)
 			return nil, failure
 		}
 		for len(p.requests) > 0 && now.After(p.requests[0].until) {

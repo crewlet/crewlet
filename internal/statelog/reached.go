@@ -64,8 +64,8 @@ func reachedOver(reached Position, run []Record, arbitrated []string) Position {
 // own transaction ([checkpoints.settle]) or [Runner.unwind]. It verifies
 // nothing: the loop settles a doubt with none in flight
 // ([Runner.verifyBeforeApplying]). Durability is the loop's ([Runner.applyRun]):
-// an uncommitted barrier stays unacknowledged, and goes back when the loop ends
-// ([FetchMessages] bounds them); a failure takes the loop's regime too.
+// an uncommitted barrier stays unacknowledged ([FetchMessages] bounds them); a
+// failure takes the loop's regime too.
 type checkpoints struct {
 	r *Runner
 
@@ -107,7 +107,7 @@ func (c *checkpoints) offer(ctx context.Context, w *store.Writer, run []Record) 
 
 // drain commits what is pending, one transaction at a time, until nothing is,
 // the loop wants the writer, a transaction fails, or an unsettled doubt covers
-// it ([Runner.mayCommitBeside]), which the loop gives back ([Runner.unwind]).
+// it ([Runner.mayCommitBeside]), which the loop drops ([Runner.unwind]).
 func (c *checkpoints) drain(ctx context.Context, w *store.Writer, done chan struct{}) {
 	defer close(done)
 	for {
@@ -227,39 +227,4 @@ func (r *Runner) unwind(ctx context.Context, beside *checkpoints, held []Record,
 		unplaced = fmt.Errorf("statelog: put %s's reader back at %s: %w", r.spec.Name, at, err)
 	}
 	return failed, unplaced
-}
-
-// giveBack hands each record back to the broker unconsumed ([Message.Release]). NOT on
-// a compacted log, whose next loop places its consumer at the checkpoint instead
-// ([Runner.unwind]).
-//
-// A FAILED HAND-BACK IS A REDELIVERY AT THE ACK WINDOW, waited out behind the
-// hole it leaves on a strict log: one line naming how many, never a stop, never
-// a line a record, since it fails when the connection that failed a fetch is
-// still down, which is every record at once.
-func (r *Runner) giveBack(ctx context.Context, records []Record) {
-	if r.spec.Replay == ReplayCompacted {
-		return
-	}
-	failed := 0
-	var first error
-	var at Position
-	for _, rec := range records {
-		if rec.release == nil {
-			continue
-		}
-		if err := rec.release(); err != nil {
-			if failed++; first == nil {
-				first, at = err, rec.Position
-			}
-		}
-	}
-	if first != nil {
-		r.logger.WarnContext(ctx, "statelog_release_failed",
-			"domain", r.domain.Name(), "stream", r.spec.Name, "records", failed,
-			"position", at.String(), "error", first.Error(),
-			"detail", "records given back to the broker unapplied could not be "+
-				"handed back, so it delivers them again only once their "+
-				"acknowledgement window passes; position is the first of them")
-	}
 }

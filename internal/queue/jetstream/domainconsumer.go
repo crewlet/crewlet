@@ -825,9 +825,6 @@ func (c *DomainConsumer) Fetch(ctx context.Context, maxMessages, maxBytes int,
 			StoredAt: meta.Timestamp,
 			Payload:  msg.Data,
 			Ack:      func() error { return msg.Ack() },
-			// A nak is redelivered at once; an unacknowledged delivery
-			// waits out the ack window.
-			Release: func() error { return msg.Nak() },
 		})
 	}
 	return out, nil
