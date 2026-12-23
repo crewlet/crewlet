@@ -17,10 +17,11 @@ import (
 // QwenUsageRecord is Qwen Code's own usage file: one line a process, written
 // as it exits cleanly or on SIGTERM, never on a kill -9, naming per model the
 // requests it made and their tokens, its managed memory's recall selector
-// among them, which the chat file has no line for (measured on 0.28.4). A
-// CONTINUED SESSION'S LINE COUNTS ITS EARLIER RUNS TOO: the resume replays the
-// chat file's requests, answered and failed, into the same counters (measured
-// on 0.28.4, 7 runs of 7), so the run's own are what is past those.
+// among them, which the session's records have no line for (measured on 0.28.4).
+// A CONTINUED SESSION'S LINE MAY COUNT ITS EARLIER RUNS TOO: 0.28.4's resume
+// replays the chat file's requests, answered and failed, into the same counters
+// (measured, 7 runs of 7), so the run's own are what is past those. A line that
+// says it is `runScoped`, as 0.31.0's does (measured), counts the run's alone.
 func (p Paths) QwenUsageRecord() string { return p.QwenDir() + "/usage_record.jsonl" }
 
 // QwenUsageBefore is the usage file's size in bytes as the run began
@@ -53,12 +54,13 @@ func qwenUsageBefore(paths Paths) string {
 // usageTotal is what a harness's own total of the run's usage says: its spend
 // and requests, or why it could not be read whole (why is "" where it was).
 // unwritten is a total the harness never wrote, as a kill -9 leaves it, rather
-// than one that does not read: its run is marked so ([markTotal]).
+// than one that does not read: its run is marked so ([markTotal]). own is one
+// that says it counts the run alone, past which nothing is taken off.
 type usageTotal struct {
-	spend     runSpend
-	requests  int
-	why       string
-	unwritten bool
+	spend          runSpend
+	requests       int
+	why            string
+	unwritten, own bool
 }
 
 // usageTotalled is a harness that keeps a total of each run's usage beside
@@ -74,7 +76,8 @@ type usageTotalled interface {
 // launch's size is what keeps an earlier run's lines out, never a fresh home.
 // A file the box refuses ([refusedRecord]) or that is not there is a total
 // unread, the run charged its record; only a box that did not answer is an error.
-// The total is the run's own, past the session's earlier runs' ([usageTotal.past]).
+// The total is the run's own: as the lines say, or past the session's earlier
+// runs' ([usageTotal.past]).
 func (QwenCode) usageTotal(ctx context.Context, box sandbox.Sandbox, paths Paths, earlier *recordSpend) (
 	usageTotal, error) {
 	raw, err := box.ReadFile(ctx, paths.QwenUsageBefore())
@@ -109,7 +112,7 @@ func (QwenCode) usageTotal(ctx context.Context, box sandbox.Sandbox, paths Paths
 		return usageTotal{why: fmt.Sprintf("the run's usage lines pass %d bytes", qwenUsageMaxBytes)}, nil
 	}
 	total := qwenUsageLines(body)
-	if total.why != "" {
+	if total.why != "" || total.own {
 		return total, nil
 	}
 	if earlier == nil {
@@ -162,9 +165,9 @@ func (t usageTotal) past(earlier recordSpend) usageTotal {
 	return t
 }
 
-// qwenUsageLines totals a run's usage lines. A line that does not read, a
-// line the file has not ended, or more lines than a run writes leave no
-// total: a total missing a process's counters is no total.
+// qwenUsageLines totals a run's usage lines, its own where every one says it is.
+// A line that does not read, a line the file has not ended, or more lines than a
+// run writes leave no total: a total missing a process's counters is no total.
 func qwenUsageLines(body []byte) usageTotal {
 	if !bytes.HasSuffix(body, []byte("\n")) {
 		return usageTotal{why: "the usage file ends inside a line"}
@@ -173,10 +176,11 @@ func qwenUsageLines(body []byte) usageTotal {
 	if len(lines) > qwenUsageMaxLines {
 		return usageTotal{why: fmt.Sprintf("the run's part of the usage file holds more than %d lines", qwenUsageMaxLines)}
 	}
-	var total usageTotal
+	total := usageTotal{own: true}
 	for _, line := range lines {
 		var rec struct {
-			Models map[string]struct {
+			RunScoped bool `json:"runScoped"`
+			Models    map[string]struct {
 				Requests     json.Number `json:"requests"`
 				InputTokens  json.Number `json:"inputTokens"`
 				OutputTokens json.Number `json:"outputTokens"`
@@ -186,6 +190,7 @@ func qwenUsageLines(body []byte) usageTotal {
 		if json.Unmarshal(line, &rec) != nil || rec.Models == nil {
 			return usageTotal{why: "a usage line does not read"}
 		}
+		total.own = total.own && rec.RunScoped
 		for _, m := range rec.Models {
 			req, okR := usageCount(m.Requests)
 			in, okI := usageCount(m.InputTokens)
