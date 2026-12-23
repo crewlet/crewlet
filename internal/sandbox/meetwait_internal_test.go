@@ -104,8 +104,8 @@ func TestAWaitInAMeetIsCarriedOnByWhatItsDeliveryWrote(t *testing.T) {
 			if calls := rig.resumer.calls(); len(calls) != 0 {
 				t.Fatalf("the run was resumed %+v before anything came in its meet", calls)
 			}
-			launch := rig.get("t1").LaunchID
-			got, err := rig.pending.HearInMeet(t.Context(), "t1", Hearing{Launch: launch, Meet: meet,
+			parked := rig.get("t1") // the resumed turn ends the run
+			got, err := rig.pending.HearInMeet(t.Context(), "t1", Hearing{Launch: parked.LaunchID, Meet: meet,
 				Wake: wake})
 			if err != nil || got != HeardNow {
 				t.Fatalf("HearInMeet = %q, %v", got, err)
@@ -132,7 +132,7 @@ func TestAWaitInAMeetIsCarriedOnByWhatItsDeliveryWrote(t *testing.T) {
 			}
 			spent := rig.spentDeliveries()
 			if wake == nil && len(spent) != 0 || wake != nil && (len(spent) != 1 || spent[0].id != wake.ID ||
-				spent[0].handle != rig.get("t1").AgentHandle) {
+				spent[0].handle != parked.AgentHandle) {
 				t.Fatalf("recorded worked: %+v; want the message heard, once, and nothing for mail", spent)
 			}
 		})
