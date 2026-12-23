@@ -15,8 +15,8 @@ import (
 const refusedID = "22222222-2222-4222-8222-222222222222"
 
 // collectContinued is what runner's collection makes of a job that continued
-// refusedID or, continued `no`, began a session of its own, left stream and stderr
-// and exited with exit.
+// refusedID or, continued `no`, began a session of its own, launched its harness, left
+// stream and stderr and exited with exit.
 func collectContinued(t *testing.T, runner *executor.Runner, output func(executor.Paths) executor.Output,
 	continued, stream, stderr, exit string,
 ) sandbox.Result {
@@ -26,7 +26,7 @@ func collectContinued(t *testing.T, runner *executor.Runner, output func(executo
 }
 
 // collectRecorded is what runner's collection makes of a job that left record as its
-// session's, stream and stderr, and exited with exit.
+// session's, launched its harness, left stream and stderr, and exited with exit.
 func collectRecorded(t *testing.T, runner *executor.Runner, output func(executor.Paths) executor.Output,
 	record, stream, stderr, exit string,
 ) sandbox.Result {
@@ -36,6 +36,7 @@ func collectRecorded(t *testing.T, runner *executor.Runner, output func(executor
 	b.Put(output(p).Stdout, stream)
 	b.Put(p.Err(), stderr)
 	b.Put(p.ExitCode(), exit)
+	b.Put(p.SessionAsked(), "asked\n")
 	b.Put(p.SessionRecord(), record)
 	res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
 	if err != nil {

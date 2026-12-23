@@ -24,12 +24,12 @@ func neverStarted(continued bool) Result {
 // TWO RUNS IN A ROW THAT DO NOT START IN A SESSION TRY A FRESH ONE, AND ONLY A
 // FRESH ONE ITS MODEL ANSWERS COSTS THE SESSION. Each letter is one job, over as
 // many turns as they take: u ended before its turn began, with no cause; k on a
-// known cause; l its turn begun and its request refused, as an outage ends; r its
-// model answered; R and U as r and u, on another entry. A job after two in a row
+// known cause; o its own script refused it; l its turn begun and its request refused,
+// as an outage ends; r its model answered; R and U as r and u, on another entry. A job after two in a row
 // runs in a fresh session, in the same turn. want is where each ran: S the
 // session, f a fresh one.
 //
-// Mutation: count a known cause or let it clear, drop the count from the end of a
+// Mutation: count a known cause or a script's own refusal, or let one clear, drop the count from the end of a
 // turn that learned nothing, keep it past a run its model answered, retire on the
 // second, on a fresh run that did not start or on another entry's, or count a
 // collection asked again twice, and a row goes red.
@@ -52,6 +52,10 @@ func TestASessionNoRunStartsInIsGivenUpOnlyForAFreshOneItsModelAnswers(t *testin
 		"a known cause of the fresh one":        {"uuk", "SSf", 2, false},
 		"which is tried in the session next":    {"uukur", "SSfSf", 0, true},
 		"or cleared by it":                      {"uukr", "SSfS", 0, false},
+		"our script's refusals alone":           {"oooo", "SSSS", 0, false},
+		"one between the two":                   {"uour", "SSSf", 0, true},
+		"one of the fresh one":                  {"uuo", "SSf", 2, false},
+		"which is tried in the session after":   {"uuour", "SSfSf", 0, true},
 		"a fresh one on another entry":          {"uuR", "SSf", 2, false},
 		"and one that did not start there":      {"uuU", "SSf", 2, false},
 		"a refused request between the two":     {"ulur", "SSSf", 0, true},
@@ -84,6 +88,7 @@ func TestASessionNoRunStartsInIsGivenUpOnlyForAFreshOneItsModelAnswers(t *testin
 					result = Result{Success: true, Turns: 1, Continued: passed == ""}
 				}
 				known := job == 'k'
+				result.SessionUnasked = job == 'o'
 				if job == 'l' {
 					result.NotStarted, result.Turns = false, 1
 				}
@@ -144,6 +149,31 @@ func TestOnlyAFailureNothingAccountsForDidNotStart(t *testing.T) {
 	} {
 		if didNotStart(tc.run, tc.result) {
 			t.Errorf("a job %s reads as one that did not start", name)
+		}
+	}
+}
+
+// A SESSION OUR SCRIPT NEVER HAD ITS HARNESS OPEN IS NOT KEPT where the run was to
+// begin it, though the refusal counts against none: it holds nothing. One the run
+// was to continue stays the conversation's.
+//
+// Mutation: say such a run is not known not to have started, and it goes red.
+func TestARunItsScriptRefusedKeepsNoSessionOfItsOwn(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		run       PendingRun
+		continued bool
+		want      bool
+	}{
+		"one of its own":         {want: true},
+		"one it was to continue": {continued: true},
+		"one beside a set-aside one": {run: PendingRun{SessionID: "s-fresh", Unstarted: &UnstartedMark{
+			Unstarted: executorkeep.Unstarted{Session: "s-1", Times: 2}, Aside: true}}, want: true},
+	} {
+		result := neverStarted(tc.continued)
+		result.SessionUnasked = true
+		if got := keepsNothing(tc.run, result); got != tc.want {
+			t.Errorf("%s: nothing is kept: %v, want %v", name, got, tc.want)
 		}
 	}
 }
