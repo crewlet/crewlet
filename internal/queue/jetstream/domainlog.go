@@ -352,6 +352,7 @@ func (l *DomainLog) At(ctx context.Context, seq uint64) (subject string,
 	payload []byte, storedAt time.Time, ok bool, err error) {
 
 	arrival := l.arrival
+	unfound := func(ctx context.Context) (jsapi.Message, error) { return l.leader.At(ctx, ">", seq) }
 	if l.copies != nil {
 		at, atErr := l.copies.at(ctx, seq)
 		switch {
@@ -367,6 +368,7 @@ func (l *DomainLog) At(ctx context.Context, seq uint64) (subject string,
 			return msg.subject, msg.data, msg.time, held, nil
 		}
 		arrival = l.replyArrival(at.bytes)
+		unfound = func(ctx context.Context) (jsapi.Message, error) { return l.copies.byReply(ctx, seq, at) }
 	}
 	timing := l.q.provisioning().Arriving(arrival)
 	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
@@ -376,7 +378,7 @@ func (l *DomainLog) At(ctx context.Context, seq uint64) (subject string,
 			return l.stream.GetMsg(ctx, seq)
 		}, nil)
 	if errors.Is(err, jetstream.ErrMsgNotFound) {
-		held, heldErr := l.leader.At(ctx, ">", seq)
+		held, heldErr := unfound(ctx)
 		if errors.Is(heldErr, jsapi.ErrNoMessage) {
 			return "", nil, time.Time{}, false, nil
 		}

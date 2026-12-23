@@ -278,6 +278,24 @@ func (c *copyRead) message(ctx context.Context, seq uint64, at copyAt) (stored, 
 	return stored{}, false, nil
 }
 
+// carrying is the stream leader's read of a message of messageBytes on this
+// connection: presumed lost only once its reply has had time to arrive across it
+// at its pace ([jsapi.Leader.Carrying], [link.pace]).
+func (c *copyRead) carrying(messageBytes int) *jsapi.Leader {
+	return c.leader.Carrying(messageBytes, c.q.link.pace)
+}
+
+// byReply is the message at seq in the leader's reply, where a probe
+// ([copyRead.at]) found one whose reply the link carries. Where the leader finds
+// none the sequence is PROBED AGAIN: what follows it may be of any size
+// ([jsapi.Leader.AtWhere]).
+func (c *copyRead) byReply(ctx context.Context, seq uint64, at copyAt) (jsapi.Message, error) {
+	return c.carrying(at.bytes).AtWhere(ctx, seq, func(ctx context.Context) (bool, error) {
+		again, err := c.at(ctx, seq)
+		return again.held, err
+	})
+}
+
 // crossing is how long a message of messageBytes takes to cross this
 // connection raw at its pace ([jsapi.Sending], [link.pace]): what a read of
 // it waits for beside the ceiling ([copyRead.bounded]).

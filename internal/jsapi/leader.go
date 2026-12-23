@@ -495,7 +495,8 @@ func (l *Leader) Confirm(read, held func() (bool, error)) (bool, error) {
 // NO INDEX NAMES A SEQUENCE, so where the read finds nothing the leader is asked
 // what follows from seq on filter ([Leader.Next]): a later message, or none, says
 // that seq holds none, since a server looking for the next one stops at a file it
-// cannot open and never steps over it (nats-server v2.15.3, LoadNextMsg).
+// cannot open and never steps over it (nats-server v2.15.3, LoadNextMsg). One
+// damaged record in a file that opens it does step over, and that reads as none.
 func (l *Leader) At(ctx context.Context, filter string, seq uint64) (Message, error) {
 	ctx, cancel := l.within(ctx)
 	defer cancel()
@@ -508,6 +509,13 @@ func (l *Leader) At(ctx context.Context, filter string, seq uint64) (Message, er
 		return Message{}, ErrNoMessage
 	}
 	return next, err
+}
+
+// AtWhere is [Leader.At] with held, whether seq holds a message, in place of the
+// question what follows it: that is answered with a whole message of any size, and
+// one whose reply is past the transport closes a leaf's link ([ReplyBytes]).
+func (l *Leader) AtWhere(ctx context.Context, seq uint64, held func(context.Context) (bool, error)) (Message, error) {
+	return l.confirmed(ctx, server.JSApiMsgGetRequest{Seq: seq}, held)
 }
 
 // Since answers the oldest message stored at or after the instant at, on whatever
