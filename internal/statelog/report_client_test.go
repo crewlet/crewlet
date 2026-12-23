@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -60,6 +61,27 @@ func TestTheDashboardCountsTheDonorsTheSnapshotFloorRequires(t *testing.T) {
 		t.Errorf("the dashboard requires %q snapshot donors and the engine %d: change "+
 			"SNAPSHOT_DONORS_REQUIRED in dashboard/src/contract/retention.ts to the engine's figure",
 			raw, statelog.SnapshotDonorsRequired)
+	}
+}
+
+// THE SPANS A PAGE PROMISES ARE THE ENGINE'S: how long an alarm stands before it reaches an
+// Inbox, and how long it stays clear before its finding closes.
+//
+// Mutation: change either on one side.
+func TestTheDashboardSaysTheAlarmsOwnSpans(t *testing.T) {
+	t.Parallel()
+	for name, engine := range map[string]time.Duration{
+		"NOTICE_AFTER_MINUTES": statelog.DeferralGrace,
+		"CLOSES_AFTER_MINUTES": statelog.RelapseWindow,
+	} {
+		raw, err := clientsource.Scalar(clientsource.Tree(t), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if client, err := strconv.Atoi(raw); err != nil || time.Duration(client)*time.Minute != engine {
+			t.Errorf("%s is %s in dashboard/src/contract/alarms.ts and %v in the engine, whose figure it is",
+				name, raw, engine)
+		}
 	}
 }
 

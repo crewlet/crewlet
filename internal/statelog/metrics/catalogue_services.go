@@ -373,28 +373,19 @@ func serviceInstruments() []Instrument {
 			Attributes: nil,
 			Shows: "Bytes of this node's box line its boxes' harness runs hold: " +
 				"each run's measured peak at the session it resumes, from its " +
-				"admission until its box is gone, paused boxes included until " +
-				"their pause TTL or a waiting launch reclaims them. At the line " +
-				"for long, with `crewlet.executor.box_memory.wait` counting, is " +
-				"a node short of memory for its runs.",
+				"admission until its job is over. A paused box holds none. At " +
+				"the line for long, with `crewlet.executor.box_memory.wait` " +
+				"counting, is a node short of memory for its runs.",
 		},
 		{
 			Name: ExecutorBoxMemoryCorrectedBytes, Kind: KindCounter, Unit: UnitBytes,
 			Attributes: nil,
 			Shows: "Bytes a recount of this node's box budget from its runs' " +
-				"records corrected: a box torn down without its weight given " +
-				"back, or one held that the budget had missed, logged as " +
-				"`sandbox_box_budget_corrected`. Above zero is a teardown path " +
-				"that misses its release: report it with the log line.",
-		},
-		{
-			Name: ExecutorBoxMemoryReclaimed, Kind: KindCounter, Unit: UnitCount,
-			Attributes: nil,
-			Shows: "Paused boxes this node reclaimed before their pause TTL for " +
-				"a launch waiting for its box line, each one whose session was " +
-				"already kept, so its answer's run continues it in a fresh box " +
-				"(`sandbox_pause_reclaimed_for_memory`). Steadily above zero " +
-				"is a node whose paused boxes crowd its running ones out.",
+				"records corrected: a weight held for a job no record " +
+				"names, or none for one at work, logged as " +
+				"`sandbox_box_budget_corrected`. Above zero is a job whose " +
+				"end missed giving its weight back: report it with the log " +
+				"line.",
 		},
 		{
 			Name: ExecutorReadingsDropped, Kind: KindCounter, Unit: UnitCount,

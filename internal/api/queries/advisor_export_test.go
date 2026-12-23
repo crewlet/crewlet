@@ -13,7 +13,7 @@ import (
 
 // AdvisorSignature is the Advisor duty's signature, read as its
 // tick reads it.
-func (s Sources) AdvisorSignature(ctx context.Context) (string, error) {
+func (s Sources) AdvisorSignature(ctx context.Context) (duty.Signature, error) {
 	return advisorObserver{s: s}.Signature(ctx)
 }
 

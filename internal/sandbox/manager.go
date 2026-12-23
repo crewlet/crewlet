@@ -33,9 +33,9 @@ const provisionRefresh = DefaultPollInterval
 
 // DefaultPauseTTL bounds a box PAUSED on a clarification.
 //
-// A paused box holds its directory on its launching node's box root and its
-// RAM (a stopped process tree, a paused container), and the keepalive skips
-// it, so without this one unanswered question strands it forever. 1800s is
+// A paused box holds its directory on its launching node's box root and the
+// memory of what its setup left running, and the keepalive skips it, so
+// without this one unanswered question strands it forever. 1800s is
 // when a person is evidently not answering promptly; expiry loses nothing,
 // since the work re-seeds from the pushed branch.
 const DefaultPauseTTL = 1800 * time.Second

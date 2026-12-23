@@ -3158,6 +3158,9 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// And each piece its reads of a box refused or did not show, counted
 		// by why. See collectmeter.go.
 		Collects: collectMeter{metrics: e.metrics},
+		// And each release a harness's runs report, a new one of which is said to
+		// have changed what this node runs on. See nodechanges.go.
+		Releases: harnessReleases{engine: e},
 		// And each turn's conversation told what its runs' sessions lost, on the
 		// engine's own chat. See conversationnotice.go.
 		Conversations: conversationNotice{engine: e},
@@ -3295,7 +3298,7 @@ func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration
 		// check interval, read at each judgement as its answers' is (runhold.go).
 		HoldCheck: func(handle string) time.Duration { return holdCheckOf(e.Company(), handle) },
 		// AND EVERY PASS RECOUNTS THE NODE'S BOX BUDGET from the runs it lists,
-		// and reclaims paused boxes for a launch that waits on it.
+		// which a job found over gives its memory back to (boxbudget.go there).
 		Boxes: rt.coordinator,
 		// AND EVERY RUN IT FINDS WORKING HAS ITS READING ADVANCED, so its
 		// collection goes on from it (executortail.go).

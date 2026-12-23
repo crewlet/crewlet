@@ -146,7 +146,11 @@ func TestAHarnessThatNeverSaysWhereItCompactsEndsInTheBox(t *testing.T) {
 	}{
 		"claude": {NewClaudeCode(), claudePointWithin},
 		"codex":  {NewCodex(), codexPointWithin},
-		"qwen":   {NewQwenCode(), qwenPointWithin},
+		"copilot": {NewCopilot(), func(ctx context.Context, box sandbox.Sandbox, ask sandbox.PointAsk,
+			wait time.Duration) (sandbox.BoxPoint, error) {
+			return copilotPointWithin(ctx, box, ask, wait, copilotPointAnswerWait)
+		}},
+		"qwen": {NewQwenCode(), qwenPointWithin},
 	} {
 		t.Run(program, func(t *testing.T) {
 			t.Parallel()
