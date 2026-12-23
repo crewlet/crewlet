@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,4 +72,62 @@ func TestTheNewestOfEverySubjectIsReadInOneWalk(t *testing.T) {
 	if got, err := log.Newest(ctx); err != nil || len(got) != 0 {
 		t.Fatalf("an emptied log holds %v (%v), want nothing", got, err)
 	}
+}
+
+// A SUBJECT WRITTEN AGAIN DURING THE WALK IS IN IT, at its new sequence: its old record is
+// gone before the walk gets there, and left out it reads as one the log lost. A member that
+// stays behind the leader fails the walk instead.
+//
+// Mutations: end where the log ended as the walk began; end with the iterator's own pending
+// count alone.
+func TestTheNewestOfASubjectWrittenAgainDuringTheWalk(t *testing.T) {
+	t.Parallel()
+	behind := func(newest uint64) func(context.Context, uint64, time.Time) (uint64, bool, error) {
+		return func(_ context.Context, seq uint64, _ time.Time) (uint64, bool, error) {
+			return newest, newest > seq, nil
+		}
+	}
+	// The log held a, b and c at 1 to 3 as the walk began. Then b was written again, at 4.
+	first, last := walkedMsg{subject: "a", seq: 1, pending: 1}, walkedMsg{subject: "c", seq: 3}
+	newest := map[string]uint64{}
+	records := &walkedRecords{msgs: []walkedMsg{first, last, {subject: "b", seq: 4}}}
+	if err := walkNewest(t.Context(), records, newest, 3, time.Minute, behind(4)); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]uint64{"a": 1, "b": 4, "c": 3}; !maps.Equal(newest, want) {
+		t.Errorf("the walk found %v, want %v", newest, want)
+	}
+
+	records = &walkedRecords{msgs: []walkedMsg{first, last}}
+	err := walkNewest(t.Context(), records, map[string]uint64{}, 3, time.Millisecond, behind(4))
+	if err == nil || !strings.Contains(err.Error(), "past 3") || !strings.Contains(err.Error(), "goes on to 4") {
+		t.Errorf("the walk on a member behind its leader ends with %v, want what it lacks named", err)
+	}
+}
+
+// walkedRecords delivers msgs and then nothing.
+type walkedRecords struct {
+	jetstream.MessagesContext
+	msgs []walkedMsg
+}
+
+func (r *walkedRecords) Next(...jetstream.NextOpt) (jetstream.Msg, error) {
+	if len(r.msgs) == 0 {
+		return nil, context.DeadlineExceeded
+	}
+	msg := r.msgs[0]
+	r.msgs = r.msgs[1:]
+	return msg, nil
+}
+
+type walkedMsg struct {
+	jetstream.Msg
+	subject      string
+	seq, pending uint64
+}
+
+func (m walkedMsg) Subject() string { return m.subject }
+
+func (m walkedMsg) Metadata() (*jetstream.MsgMetadata, error) {
+	return &jetstream.MsgMetadata{Sequence: jetstream.SequencePair{Stream: m.seq}, NumPending: m.pending}, nil
 }

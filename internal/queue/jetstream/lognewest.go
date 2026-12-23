@@ -19,9 +19,10 @@ const newestWait = 30 * time.Second
 // the whole log's headers. For a log that keeps one record a subject: 110,000 of
 // them took 1.3 s, where asking subject by subject is a round trip each.
 //
-// HELD TO WHAT THE LEADER HOLDS: the broker places the read on any member that stores
-// the stream, and one that is behind would leave out records the log holds. A walk that
-// ends before the leader's newest record fails, for the caller to ask again.
+// HELD TO WHAT THE LEADER HOLDS WHEN IT ENDS, not to where the log ended when it began: a
+// subject written again meanwhile has its old record gone and its new one past there. And
+// the broker places the read on any member that stores the stream, where one that stays
+// behind would leave records out: that walk fails, for the caller to ask again.
 func (l *DomainLog) Newest(ctx context.Context) (map[string]uint64, error) {
 	first, last, err := l.Bounds(ctx)
 	if err != nil {
@@ -52,37 +53,43 @@ func (l *DomainLog) Newest(ctx context.Context) (map[string]uint64, error) {
 		return nil, fmt.Errorf("jetstream: read the subjects of %q: %w", l.name, err)
 	}
 	defer records.Stop()
-	for at := uint64(0); at < last; {
-		msg, err := nextWithin(ctx, records, newestWait)
+	if err := walkNewest(ctx, records, newest, last, newestWait, l.after); err != nil {
+		return nil, fmt.Errorf("jetstream: read the subjects of %q: %w", l.name, err)
+	}
+	return newest, nil
+}
+
+// walkNewest reads records into newest until after knows none past the last one read.
+// ahead is the newest record known of, which an iterator that delivers nothing for wait
+// has not reached.
+func walkNewest(ctx context.Context, records jetstream.MessagesContext, newest map[string]uint64, ahead uint64,
+	wait time.Duration, after func(ctx context.Context, seq uint64, at time.Time) (uint64, bool, error)) error {
+	for at := uint64(0); ; {
+		msg, err := nextWithin(ctx, records, wait)
 		switch {
 		case ctx.Err() != nil:
-			return nil, ctx.Err()
+			return ctx.Err()
 		case errors.Is(err, context.DeadlineExceeded):
-			return nil, fmt.Errorf("jetstream: the broker delivered nothing of %q past %d for %s, "+
-				"and the log ends at %d", l.name, at, newestWait, last)
+			return fmt.Errorf("the broker delivered nothing past %d for %s, and the log goes on to %d: "+
+				"the member it was read from is behind, or the rest was removed meanwhile", at, wait, ahead)
 		case err != nil:
-			return nil, fmt.Errorf("jetstream: read the subjects of %q: %w", l.name, err)
+			return err
 		}
 		meta, err := msg.Metadata()
 		if err != nil {
-			return nil, fmt.Errorf("jetstream: place a record of %q: %w", l.name, err)
+			return fmt.Errorf("place a record: %w", err)
 		}
 		at = meta.Sequence.Stream
 		newest[msg.Subject()] = at
-		if meta.NumPending > 0 || at >= last {
+		if meta.NumPending > 0 {
 			continue
 		}
-		next, more, err := l.after(ctx, at, meta.Timestamp)
-		switch {
-		case err != nil:
-			return nil, err
-		case more:
-			return nil, fmt.Errorf("jetstream: the read of %q ended at %d, and its leader holds %d "+
-				"too: the member it was read from is behind", l.name, at, next)
+		next, more, err := after(ctx, at, meta.Timestamp)
+		if err != nil || !more {
+			return err
 		}
-		return newest, nil
+		ahead = next
 	}
-	return newest, nil
 }
 
 // after is the oldest record the leader holds past the one at seq, stored at the instant
