@@ -364,11 +364,9 @@ func logReaderGate(t *testing.T, needs []string, got func(sandbox.SessionPolicy)
 // read term for each round trip. The records of what the nodes read count one:
 // few enough are read at once ([saidReadsAtOnce]) that none is asked for twice.
 // The log's evictions are this node's own rows. A second at least stays spare,
-// and the figure is MediaReadersRoom's doc's. That the register is listed once is
-// [mediaFleet]'s to hold.
+// and the figure is MediaReadersRoom's doc's. [mediaFleet] holds the one listing.
 //
-// Mutation: drop a part, raise coord.MaxReadFields to 96, or
-// ask for every counted node's record at once.
+// Mutation: drop a part, raise coord.MaxReadFields to 96, or ask for every record at once.
 func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 	t.Parallel()
 	widest := map[string]int{}

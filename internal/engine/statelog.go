@@ -1532,8 +1532,7 @@ func (s *stateLog) floorOf(domain statelog.Domain) func(context.Context, uint32)
 	}
 }
 
-// floorFor is the floor's arithmetic over one domain's key, apart from the
-// register so every branch is table-tested:
+// floorFor is the floor's arithmetic over one domain's key, table-tested apart:
 //
 //   - No record: the trim has licensed nothing. Zero.
 //   - A record at a lower generation names a dead number space. Zero: the
