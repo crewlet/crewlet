@@ -215,6 +215,7 @@ func TestARowsGivenUpAreThatNodesAndNoFurther(t *testing.T) {
 		"earlier than known":     {given, "node-b", at(1, 5, consumedInstant(5)), true},
 		"another node's":         {given, "node-c", at(1, 7, consumedInstant(7)), false},
 		"further on":             {given, "node-b", at(1, 8, consumedInstant(8)), false},
+		"further on, no later":   {given, "node-b", at(1, 8, consumedInstant(7)), false}, // the broker's clock was set back
 		"another generation's":   {given, "node-b", at(0, 7, consumedInstant(7)), false},
 		"written later in place": {given, "node-b", at(1, 6, consumedInstant(9)), false},
 		"at no known instant":    {given, "node-b", at(1, 7, time.Time{}), false},
