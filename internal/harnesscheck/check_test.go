@@ -115,11 +115,11 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		}
 	})
 	c.fact(t, "meet", func(f *fact) {
-		switch heard := "[heard 1 lead] The word is " + meetWord + "."; {
+		switch heard := saidLines(meetWord); {
 		case run.printed(meetWord) == "":
 			f.broke("the model asked to wait in a meet and never read what was said there: %s", c.model.why(meetWord))
 		case !strings.Contains(run.Transcript, heard):
-			f.broke("the run heard a colleague in a meet and its transcript has no line %q: %.2000s", heard, run.Transcript)
+			f.broke("the run heard a colleague in a meet and its transcript does not say %q: %.2000s", heard, run.Transcript)
 		}
 	})
 	c.fact(t, "spend", func(f *fact) { f.charged(run) })
@@ -159,7 +159,7 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	})
 
 	c.fact(t, "message", func(f *fact) {
-		switch heard := "[heard 1 lead] The word is " + spokeWord + "."; {
+		switch heard := saidLines(spokeWord); {
 		case !c.runner.ReadsNotes():
 			f.declined("its runner takes no messages")
 		case !told.held(spokeWord):
@@ -168,7 +168,7 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		case c.rig.handsUnseen:
 			f.declined("its stream says nothing of a message handed to a run at work, so the run's transcript cannot")
 		default:
-			f.broke("the run was handed a colleague's message and its transcript has no line %q: %.2000s", heard,
+			f.broke("the run was handed a colleague's message and its transcript does not say %q: %.2000s", heard,
 				told.Transcript)
 		}
 	})

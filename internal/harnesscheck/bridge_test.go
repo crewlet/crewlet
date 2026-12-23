@@ -106,12 +106,20 @@ const (
 	spokeWord = "sanderling-in-the-message"
 )
 
+// saidWords is what lead says in the meet, word in it, and saidLines how the transcript
+// of a run that heard it first shows it, its empty line too.
+func saidWords(word string) string { return "Keep the flag.\n\nThe word is " + word + "." }
+
+func saidLines(word string) string {
+	return "[heard 1 lead] Keep the flag.\n[heard 1 lead]\n[heard 1 lead] The word is " + word + "."
+}
+
 // meetDesk is a meet in which lead has spoken by the time the run waits in it.
 type meetDesk struct{ builtin.MeetDesk }
 
 func (meetDesk) Wait(context.Context, *turnctx.Turn, string, uuid.UUID, bool, time.Duration) (builtin.MeetHeard, error) {
 	return builtin.MeetHeard{Ended: builtin.MeetHeardMessages, Messages: []builtin.MeetMessage{
-		{Seq: 2, From: "lead", Text: "Keep the flag.\nThe word is " + meetWord + ".", At: time.Now().UTC()}}}, nil
+		{Seq: 2, From: "lead", Text: saidWords(meetWord), At: time.Now().UTC()}}}, nil
 }
 
 // spokeText is what lead says in the meet to the run at work, as the engine hands a
@@ -120,7 +128,7 @@ var spokeText = prompts.WakeMessage(steer.Wake{ID: spokeID, By: "lead", ByKind: 
 	Relation: steer.RelationColleague, Meet: checkMeet, Seq: 3, Label: provenance.Label{
 		Source: provenance.SourceMeetMessage, Trust: provenance.TrustColleague,
 		Authors: []provenance.Author{{Kind: iam.ActorAgent, Seat: "lead"}}},
-	At: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC), Text: "Keep the flag.\nThe word is " + spokeWord + "."},
+	At: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC), Text: saidWords(spokeWord)},
 	provenance.NewBoundary(), "")
 
 // checkTool is a tool of the seat's, whose answer is a word the model was never
