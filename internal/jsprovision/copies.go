@@ -9,12 +9,17 @@ import "strconv"
 // member that lowered it is gone.
 const RefillCopies = "crewlet.refill_copies"
 
+// mostCopies is nats-server's StreamMaxReplicas, which this package doesn't link.
+const mostCopies = 5
+
 // Copies is how many copies a stream promises to keep: its replica count, or the
 // one it goes back to ([RefillCopies]). A node that judged the lowered count
-// would refuse to start for the second it stands.
+// would refuse to start for the second it stands, and one that believed a mark no
+// server could keep would refuse a healthy stream.
 func Copies(replicas int, metadata map[string]string) int {
-	if back, err := strconv.Atoi(metadata[RefillCopies]); err == nil {
-		return max(replicas, back)
+	back, err := strconv.ParseInt(metadata[RefillCopies], 10, 32)
+	if err != nil || back < 1 || back > mostCopies {
+		return replicas
 	}
-	return replicas
+	return max(replicas, int(back))
 }
