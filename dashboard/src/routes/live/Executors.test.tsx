@@ -1400,12 +1400,16 @@ test("an executor closed by a reply too long to take is not drawn as answered", 
  * Mutation: read the status alone, and the board says "Setting up the box."
  */
 test("a launch waiting for room on its node says so", () => {
-  const row = (room_wait_since: string) =>
-    ({ status: "launching", room_wait_since }) as unknown as ExecutorRow;
-  expect(doingLine(row("2026-12-09T10:00:00Z"))).toMatch(
-    /^Waiting since .+ for room on its node, which other runs hold\.$/,
-  );
-  expect(doingLine(row(""))).toBe("Setting up the box.");
+  const row = (status: string, room_wait_since: string) =>
+    ({ status, room_wait_since }) as unknown as ExecutorRow;
+  // A RESUMED TURN'S NEXT JOB waits with its run still resumed.
+  for (const status of ["launching", "resumed"]) {
+    expect(doingLine(row(status, "2026-12-09T10:00:00Z"))).toMatch(
+      /^Waiting since .+ for room on its node, which other runs hold\.$/,
+    );
+  }
+  expect(doingLine(row("launching", ""))).toBe("Setting up the box.");
+  expect(doingLine(row("resumed", ""))).toBe("Resuming after an answer.");
 });
 
 /** A held SSH command, put to its delegate first (ADR-0125); `escalated` once it reached people. */
