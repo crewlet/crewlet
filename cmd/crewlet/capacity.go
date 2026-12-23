@@ -877,7 +877,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		if status.Splitting != "" {
 			// NOR ONE NO FLAG LETS THROUGH.
 			fmt.Fprintf(stdout, "%s\n", status.Splitting)
-			return errors.New("another node already re-anchored a log")
+			return errors.New("another node's rows come first")
 		}
 		reanchorStandings(ctx, client, stdout)
 		flags := ""
