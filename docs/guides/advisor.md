@@ -88,7 +88,7 @@ The advisor reads the same checks `crewlet validate`, every `/config` write and 
 
 | Finding | When | The change it offers |
 |---|---|---|
-| No agent watches the engine's own alarms (`grant.health_unheld`) | No agent seat holds `health_tools`, so an alarm on a server wakes nobody. Evidence counts the agents (`agents`). | Give one agent `health_tools`: one option per seat, in the chart's order. No other access is given. |
+| No agent watches the engine's own alarms (`grant.health_unheld`) | No agent seat holds `health_tools`, so an alarm on a server wakes nobody, and the Advisor has no model to [look into it](#looking-into-a-finding). Evidence counts the agents (`agents`). | Give one agent `health_tools`: one option per seat, in the chart's order. No other access is given. |
 | Schedules run 12 or more times a day (`schedule.frequent`), one finding with every such schedule inside | Each fire starts a turn whether or not anything changed. The headline gives the schedule count and fires a day; evidence counts, over 7 days, fires (`fires`) and fires that moved work (`moved`). A check waiting on an event, such as a deploy or merge, is better as a work item dated for when to look. | Run each once a day at 09:00 on the days it runs now, or remove them, all at once: one change per seat or unit, since a change sets its whole schedule list. Their tasks stay as written. |
 
 A fix changing several seats is **one action of several changes** (each option's `change` and its `also`): Apply re-checks all, previews each, sends them in turn (the re-check's `sends`), and the finding is applied only once every one holds.

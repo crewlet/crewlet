@@ -21,8 +21,8 @@ import (
 type AdvisoryClass string
 
 const (
-	// ClassHealthUnheld is a company with agent seats none of which holds
-	// `health_tools`, so an alarm wakes nobody.
+	// ClassHealthUnheld is a company whose Advisor has no model and whose agent
+	// seats none hold `health_tools`, so nobody looks into an alarm.
 	ClassHealthUnheld AdvisoryClass = "grant.health_unheld"
 	// ClassScheduleFrequent is a schedule that fires
 	// [FrequentScheduleFires] or more times in a day.
@@ -76,9 +76,16 @@ var (
 // grant (internal/alarmwake), so with none it reaches nobody until a person
 // happens to open the dashboard.
 //
+// NOT WHERE THE ADVISOR HAS A MODEL ([Company.AdvisorModel]), which looks into
+// an alarm that stays by itself: an agent told to watch as well would spend its
+// own turns on the same one.
+//
 // AT THE FIRST AGENT SEAT'S `health_tools`, the field the fix sets, though
 // any agent seat may be the one; the advisor offers every one of them.
 func (c *Company) healthWarnings() []Warning {
+	if _, err := c.AdvisorModel(); err == nil {
+		return nil
+	}
 	var first Path
 	for role, path := range c.EachRole() {
 		if role.Kind == org.KindHuman {
