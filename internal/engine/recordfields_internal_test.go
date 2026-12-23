@@ -123,6 +123,7 @@ var fieldsRead = map[string][]string{
 		"End.Ending.Summary",
 		"End.Ending.Summary.Place",
 		"End.Ending.Unkept.Loss",
+		"End.Ending.Unstarted",
 		"End.Ending.WentOn",
 		"End.Served",
 		"HarnessFiles.AsOf",
@@ -130,6 +131,7 @@ var fieldsRead = map[string][]string{
 		"HarnessFiles.Put.Binary",
 		"HarnessFiles.Put.Executable",
 		"HarnessFiles.Put.Unloaded",
+		"HarnessFiles.Wide",
 		"RecordEnvelope.Op begin",
 		"RecordEnvelope.Op box_archive",
 		"RecordEnvelope.Op followup_cancel",
@@ -221,7 +223,10 @@ var fieldsRead = map[string][]string{
 		"Turns.BusyMS",
 		"Turns.WorkingMS",
 	},
-	"vectors": {},
+	"vectors": {
+		"MeasureRecord.Name",
+		"ReassignRecord.Name",
+	},
 }
 
 // nearMaxReadFields is where a table is near its bound: past it there is still

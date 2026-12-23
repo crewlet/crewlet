@@ -64,7 +64,7 @@ export const BANDS = [
 export const PHASE_BANDS = {
   execute: "execute",
   review: "review",
-  triage: "auxiliary",
+  intake: "auxiliary",
 } as const;
 
 /**

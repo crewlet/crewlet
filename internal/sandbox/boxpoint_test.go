@@ -213,9 +213,9 @@ func TestAnOpenCodeContinuationThatMayCompactIsHandedTheSummarizedBrief(t *testi
 				got.brief, got.told, got.decision().Summarized)
 		}
 		asks := rig.runner.PointAsks()
-		if len(asks) != 1 || asks[0].Writer != "2.3.2" || asks[0].Release != "" {
+		if len(asks) != 1 || asks[0].Writer != "2.3.2" || asks[0].Release != "" || asks[0].Anchor != "stub" {
 			t.Errorf("the copy's box was asked %+v, want one ask of the writer the job before's record "+
-				"names, in its box, its release asked", asks)
+				"names, under its count's anchor, in its box, its release asked", asks)
 		}
 		if lines := mayCompactLines(logs); len(lines) != 1 || !strings.Contains(lines[0], "path=in_place") {
 			t.Errorf("the launch logged %q, want one may-compact line naming the in-place path", lines)
@@ -230,9 +230,10 @@ func sameTold(a, b BriefTold) bool { return reflect.DeepEqual(a, b) }
 // is continued without asking the box whether it carries the session
 // ([SessionRestorer.CheckCarry]), but its first request is judged all the
 // same: the box is asked its point, its release asked with it, and the
-// writer's release beside the ask.
+// writer's release and what the session's count was made under beside the ask.
 //
-// Mutation: read the point only after CheckCarry, and a case goes red.
+// Mutation: read the point only after CheckCarry, or ask it without the
+// count's anchor, and a case goes red.
 func TestTheOwnCopyIsReadToo(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -257,9 +258,9 @@ func TestTheOwnCopyIsReadToo(t *testing.T) {
 				t.Fatalf("the box was asked its point %d times, want once", len(asks))
 			}
 			ask := asks[0]
-			if ask.Release != tc.release || ask.Writer != "2.1.310" || ask.Model != "stub/model" {
-				t.Errorf("the box was asked %+v, want release %q of writer 2.1.310 for stub/model", ask,
-					tc.release)
+			if ask.Release != tc.release || ask.Writer != "2.1.310" || ask.Model != "stub/model" || ask.Anchor != "stub" {
+				t.Errorf("the box was asked %+v, want release %q of writer 2.1.310 for stub/model, under the "+
+					"count's anchor", ask, tc.release)
 			}
 		})
 	}

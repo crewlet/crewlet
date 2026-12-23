@@ -451,10 +451,10 @@ func TestTheGraceOutlastsTheLongestUnrecordedUpload(t *testing.T) {
 		// before the first went: the session and every media object one
 		// capture names.
 		{"executorkeep.KeptSealedMaxBytes", executorkeep.KeptSealedMaxBytes, 1 + executorkeep.MediaMaxCount},
-		// A WRITE OF A SEAT'S HARNESS FILES, over every plan it makes: an
-		// object one plan uploaded is reused by the next only for the same
-		// file and digest; and the set's stores, which the capture seals
-		// once before any plan, at their bound together.
+		// A WRITE OF A SEAT'S HARNESS FILES, over every plan it makes: what
+		// the writer counts to, three sets' files and three sets' text; and the
+		// set's stores at their bound together, once, since the capture seals
+		// them before any plan and none uploads one again.
 		{"executordomain.HarnessWriteSealedMaxBytes", executordomain.HarnessWriteSealedMaxBytes,
 			executordomain.HarnessWriteMaxObjects},
 		// A SEALED BOX, streamed as it is made under a key minted first.

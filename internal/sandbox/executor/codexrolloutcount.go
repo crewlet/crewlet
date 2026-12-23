@@ -352,20 +352,11 @@ func (c *codexCounting) count(marks countMarks) *sandbox.ResumedCount {
 	case c.items.media:
 		marks = marks.with(sandbox.CountMedia)
 	}
-	restart := c.restart
-	out := &sandbox.ResumedCount{Restart: &restart}
-	switch mark := marks.first(); mark {
-	case "":
-		out.Tokens = c.base + c.items.tail
-		if !c.reasoned {
-			out.Tokens += c.items.older
-		}
-	case sandbox.CountUnread, sandbox.CountRelease:
-		out.Mark, out.Restart = mark, nil
-	default:
-		out.Mark = mark
+	tokens := c.base + c.items.tail
+	if !c.reasoned {
+		tokens += c.items.older
 	}
-	return out
+	return marks.counted(tokens, c.restart)
 }
 
 // errCodexArchive is an archive that holds no one Codex rollout.

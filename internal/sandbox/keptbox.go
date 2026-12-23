@@ -550,7 +550,7 @@ func (c *Coordinator) keepBox(ctx context.Context, run PendingRun) bool {
 		c.notKept(ctx, run, fmt.Errorf("its record could not be written: %w", err))
 		return false
 	}
-	// A STOPPED BOX HOLDS NO MEMORY: its weight goes back to the node's line.
+	// A STOPPED BOX HOLDS NOTHING of the node: its room is given back.
 	c.boxBudget.Release(run.SandboxID)
 	log.InfoContext(ctx, "sandbox_box_kept", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
 		"placement", run.Placement, "bytes", facts.Bytes, "removed", len(facts.Removed),
@@ -946,7 +946,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		// THE TURN'S OWN SESSION OR BOX goes on instead ([Coordinator.continueBase]).
 		return keptTake{reason: executorkeep.BoxUnkept}
 	}
-	steps, rest := splitCredentials(req.Setup)
+	steps, rest := splitCredentials(req.given.Setup)
 	key, prefix, keyErr := keeper.SetupKey(ctx, req.Spec, rest)
 	if keyErr == nil {
 		made := launchKey{key: key}

@@ -131,11 +131,11 @@ type SandboxProvider struct {
 	// DefaultPauseTTLSeconds is how long a sandbox blocked on a human's answer
 	// stays paused before it is reaped and the work re-seeds from the pushed
 	// branch. A paused box holds its directory on the launching node's box
-	// root and RAM (a stopped process tree, or a paused container), and
-	// nothing else reclaims it while the run waits, so expiring it is the
-	// engine's job. 0 means never pause: the box is torn down as soon as it
-	// blocks and re-seeds. A negative value is refused, never "no expiry"; a
-	// seat wanting the default omits role.sandbox.pause_ttl_seconds.
+	// root and the memory of what its setup left running, and nothing else
+	// reclaims it while the run waits, so expiring it is the engine's job. 0
+	// means never pause: the box is torn down as soon as it blocks and
+	// re-seeds. A negative value is refused, never "no expiry"; a seat wanting
+	// the default omits role.sandbox.pause_ttl_seconds.
 	//
 	// A POINTER, because 0 is a valid SETTING, not an absent field: unset takes
 	// the 1800s default, and a plain float64 cannot tell them apart.

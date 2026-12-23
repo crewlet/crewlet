@@ -1550,7 +1550,7 @@ func (c *Company) validateExecutors() error {
 				"this seat's executor runs on fleet %s, whose members are %s, and none of them "+
 					"can run the executor: a seat's executor is its harness's own run, which "+
 					"only %s have. Point `llm` at a fleet or an entry on %s, and keep this fleet "+
-					"for the reviewer and side passes with llm_review or llm_triage",
+					"for the reviewer and side passes with llm_review or llm_intake",
 				seat.fleet, c.describeChain(seat.chain), words.And(ExecutorHarnesses()),
 				words.Or(ExecutorHarnesses()))
 			continue
@@ -1561,7 +1561,7 @@ func (c *Company) validateExecutors() error {
 					"executor: a seat's executor is its harness's own run, which "+
 					"only %s have. Point `llm` at an entry with harness: %s "+
 					"(and keep these entries for the reviewer and side passes "+
-					"with llm_review or llm_triage), or move one of them to %s",
+					"with llm_review or llm_intake), or move one of them to %s",
 				c.describeChain(seat.chain), words.And(ExecutorHarnesses()), words.Or(ExecutorHarnesses()),
 				words.Or(ExecutorHarnesses()))
 			continue

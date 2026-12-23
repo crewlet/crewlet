@@ -100,7 +100,7 @@ Role (a SEAT: can live at root level OR inside a unit)
 ├── TokenBudget TokenCeilings          (this seat's own ceiling per window, on
 │                                       top of the company's; absent = uncapped)
 ├── LLM, LLMReview,
-│   LLMTriage ProviderKeys             (the executor's chain and the per-phase
+│   LLMIntake ProviderKeys             (the executor's chain and the per-phase
 │                                       satellites; see Turn Engine)
 ├── Sandbox *RoleSandbox               (role.sandbox: what the seat's executor
 │                                       box reads: setup, env, optional_keys, mcp,

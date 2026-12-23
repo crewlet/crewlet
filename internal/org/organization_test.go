@@ -1141,7 +1141,7 @@ units:
         handle: chief
         token_budget: {day: 100000, month: 2000000}
         llm: [claude-sonnet, gpt-4o]
-        llm_triage: claude-haiku
+        llm_intake: claude-haiku
         placement:
           node: node-a
           labels:
@@ -1176,8 +1176,8 @@ units:
 	if got := ceo.Handle(); got != "chief" {
 		t.Errorf("handle = %q, want chief", got)
 	}
-	if !slices.Equal(ceo.LLM, ProviderKeys{"claude-sonnet", "gpt-4o"}) || !slices.Equal(ceo.LLMTriage, ProviderKeys{"claude-haiku"}) {
-		t.Errorf("llm = %v, llm_triage = %v", ceo.LLM, ceo.LLMTriage)
+	if !slices.Equal(ceo.LLM, ProviderKeys{"claude-sonnet", "gpt-4o"}) || !slices.Equal(ceo.LLMIntake, ProviderKeys{"claude-haiku"}) {
+		t.Errorf("llm = %v, llm_intake = %v", ceo.LLM, ceo.LLMIntake)
 	}
 	if want := (TokenCeilings{period.Day: 100000, period.Month: 2000000}); !maps.Equal(ceo.TokenBudget, want) {
 		t.Errorf("token_budget = %v", ceo.TokenBudget)

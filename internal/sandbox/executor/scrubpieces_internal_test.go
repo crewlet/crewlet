@@ -123,9 +123,14 @@ func TestAValueStreamWritesTheSameHoweverTheTextIsCut(t *testing.T) {
 			}
 		}
 	}
-	// A value right after a backslash of the text's own, which stays a pair.
+	// A value right after a backslash of the text's own, which stays a pair, at
+	// every distance from where a step ends: the text is many steps long.
 	s := newScrubber([]string{"&abcdefgh"})
-	const paired, want = `C:\\\u0026abcdefgh, D:\\\u0026abcdefgh`, `C:\\` + scrubMarker + `, D:\\` + scrubMarker
+	var paired, want string
+	for i := range 64 {
+		path := strings.Repeat("x", i%11) + `:\\`
+		paired, want = paired+path+`\u0026abcdefgh, `, want+path+scrubMarker+", "
+	}
 	for _, at := range cuttings(r, len(paired)) {
 		if got := streamValues(t, s, paired, at); got != want {
 			t.Fatalf("%q cut at %v: wrote %q, want %q", paired, at, got, want)

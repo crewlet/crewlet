@@ -732,6 +732,10 @@ type fleetInputs struct {
 	backups   []coord.BackupPoint
 	previous  map[string]coord.TrimFloor
 
+	// upTo is the latest generation a backup of each log can be of
+	// ([retention.presentGenerations]).
+	upTo map[string]uint32
+
 	// floorsUnread is every domain whose published floor could not be read,
 	// and why — a domain whose trim this tick neither publishes nor purges,
 	// since the floor it carries forward is the row it could not read.
@@ -814,6 +818,9 @@ func (r *retention) read(ctx context.Context) (fleetInputs, error) {
 		}
 	}
 	in.gone = statelog.EvictedFromAll(r.evictions(ctx))
+	if r.state != nil {
+		_, in.upTo = r.presentGenerations(ctx, r.state.running(), in.positions, floors)
+	}
 	return in, nil
 }
 
@@ -886,7 +893,7 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 	in.Counted = shared.counted(running, clock, tombs)
 	in.Holds = holdsFor(shared.holds, shared.silent, running.spec.Name)
 	in.BackupFloor, in.BackupAt, in.BackupFloorGen, in.HasBackupFloor =
-		r.backupTerm(shared.backups, running.spec.Name)
+		r.backupTerm(shared.backups, running.spec.Name, shared.upTo[name], in.EachOwn)
 	in.FeedAckFloor, in.HasFeed, in.FeedReadable = r.feedTerm(ctx, running)
 	in.AgeFloor, err = firstSince(ctx, running.log, stats, clock.At().Add(-r.cfg.MinAge()))
 	if err != nil {
@@ -1368,10 +1375,10 @@ func holdsFor(holds []coord.TrimHold, silent map[string]time.Duration, stream st
 // follows the copies this fleet's own nodes wrote and verified, `operator`
 // follows the acknowledgement a person gave once the copy left the host — a
 // fact the engine cannot see for itself.
-func (r *retention) backupTerm(points []coord.BackupPoint, stream string) (
+func (r *retention) backupTerm(points []coord.BackupPoint, stream string, present uint32, eachOwn bool) (
 	seq uint64, at fleettime.Proved, generation uint32, have bool) {
 
-	newest, ok := r.newestCounted(points, stream)
+	newest, ok := r.newestCounted(points, stream, present, eachOwn)
 	if !ok {
 		// NO COUNTED BACKUP COVERS THIS LOG, which is not a backup at
 		// sequence zero — it is no backup of this domain at all, which
@@ -1394,9 +1401,11 @@ func (r *retention) backupTerm(points []coord.BackupPoint, stream string) (
 // did not: under `backup_floor: operator` an acknowledgement names one log, so
 // the newest one covered the log acknowledged last and every other log's trim
 // stopped, while the alarm aged that newest row and stayed green.
-func (r *retention) newestCounted(points []coord.BackupPoint, stream string) (coord.BackupPoint, bool) {
+func (r *retention) newestCounted(points []coord.BackupPoint, stream string, present uint32,
+	eachOwn bool) (coord.BackupPoint, bool) {
+
 	return coord.NewestBackupOf(coord.CountedBackups(points,
-		r.cfg.Floor() == config.BackupFloorOperator), stream)
+		r.cfg.Floor() == config.BackupFloorOperator), stream, present, eachOwn)
 }
 
 // feedTerm is how far this domain's wake feed has acknowledged.

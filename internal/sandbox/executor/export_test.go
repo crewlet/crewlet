@@ -679,6 +679,15 @@ const (
 	RecallLogMissingMark = recallLogMissingMark
 )
 
+// QwenNamed is the parts of Qwen Code's script that name the file session's
+// requests are recorded in ([qwenPointer]), from what the session holds as its
+// harness starts ("yes" to continued where it goes on in one) to its end.
+func QwenNamed(p Paths, session, continued string) (before, after string) {
+	start, stop := qwenPointer(p)
+	return "s=" + shellword.Quote(session) + " k=" + continued + "\n" + qwenOwn(p) + "\n" + chatRunStartFrom() + "\n" + qwenRequestsFrom() +
+		start, stop
+}
+
 // QwenRecallParts are the parts of Qwen Code's script that keep its debug log and
 // read it with the session's chat file.
 func QwenRecallParts(p Paths) (start, read string) {
@@ -751,7 +760,7 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 		tracesBefore, traces := museTraces(p)
 		return s + childrenBefore + tracesBefore, traces + children
 	case QwenCodeName:
-		return s + qwenOwn(p) + "\n" + chatRunStartFrom() + "\n", qwenOwn(p) + "\n" + qwenLost()
+		return s + qwenOwn(p) + "\n" + chatRunStartFrom() + "\n" + qwenRequestsFrom(), qwenOwn(p) + "\n" + qwenLost()
 	}
 	t.Fatalf("%s reads no record by its script", h.Name())
 	return "", ""
@@ -792,6 +801,10 @@ func GrokCaptureJob(t *testing.T, p Paths, runtime, status string) {
 		"INSERT INTO capture_sessions(session_id, safe_session) VALUES ('s', 's')", "INSERT INTO capture_jobs(job_id, session_id, "+
 			"from_turn, through_turn, status) VALUES ('cap_1', 's', 0, 0, '"+status+"')")
 }
+
+// PutOnSignal is a script's traps for a signal before its harness's
+// ([putOnSignal]).
+func PutOnSignal(put string) string { return putOnSignal(put) }
 
 // OverScript is a script that runs harness as a runner's does, ended under
 // [overWatch] once over holds, its status and what the watch made of it printed.
@@ -881,6 +894,13 @@ func QwenScript(p Paths, session string) string {
 func ClaudeThreads(p Paths, session string) (define, start, stop string) {
 	start, stop = threadsWatch()
 	return "s=" + session + "\n" + claudeThreads(p), start, stop
+}
+
+// KimiThreads is the part of a Kimi Code run's script that names the agents of
+// session, which it continues, for the live count: its `crthreads`
+// ([kimiThreads]), after the lines each held already ([kimiLinesBefore]).
+func KimiThreads(p Paths, session string) string {
+	return "s=" + session + "\n" + kimiLinesBefore(p) + kimiThreads(p)
 }
 
 // MuseThreads is the part of a Muse Code run's script that names the subagents

@@ -2204,6 +2204,7 @@ evict node-4 (operation 01a0cd85-735a-7294-9d3e-38998abd698c.evict-node-4)
   atlas: applied at CREWLET_ATLAS_LOG 310
   advisor: applied at CREWLET_ADVISOR_LOG 5140
   node-4 stays COUNTED for about a minute, so a live node is certain to have read its own tombstone before the trim passes it.
+  Rows only that node holds can be lost: it keeps them until it takes another node's snapshot, which replaces them.
   tracker trim floor 918100000 → 918100000
   pages trim floor 4100 → 4100
   iam trim floor 57000 → 57000
@@ -2766,7 +2767,7 @@ report a corpus of nothing.
 $ crewlet search eval -store /var/backups/crewlet/2026-09-01/store-replicated.db
 corpus       118432 sources, text-embedding-3-large at 3072 dimensions
 measured     25 queries at depth 150 from 1200 candidates
-first stage  the semantic index: 128 of 1024 lists probed (generation 1099511744562)
+first stage  the semantic index: 128 of 1024 lists probed (index 116786-1f2e3d4c5b6a)
 index        measured on 118432 sources: 0.9812 against a 0.9800 floor in its worst shape (container:task), 0 head miss(es)
 recall       0.9761  (floor 0.9312 for this corpus size)
 worst query  0.9467

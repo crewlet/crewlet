@@ -2,6 +2,8 @@ package executor
 
 import (
 	"cmp"
+	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -137,6 +139,62 @@ func TestARunWhoseThreadsWereNotReadKeepsNothingMadeFromThem(t *testing.T) {
 			}
 			threadsRefused(t, take, c.why, map[string]executorkeep.LeftOutReason{
 				codexSummariesDir + "/a.md": executorkeep.LeftUntaken})
+		})
+	}
+}
+
+// mutedBox is a box that stops answering commands once muted.
+type mutedBox struct {
+	sandbox.Sandbox
+	muted bool
+}
+
+func (b *mutedBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	if b.muted {
+		return sandbox.ExecResult{}, errors.New("the box did not answer")
+	}
+	return b.Sandbox.Exec(ctx, cmd, opts)
+}
+
+// WHAT NOTHING ANSWERED IS NEITHER KEPT NOR REFUSED: a box that stops answering
+// once its files were taken, or a node with no room left to read the run's database
+// in, leaves it unanswered, and asked again it is kept.
+//
+// Mutations, each red: take either for Codex's refusal.
+func TestAMemoryNothingAnsweredForIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	body := threadsDatabase(t)
+	for _, silent := range []string{"box", "room"} {
+		t.Run(silent, func(t *testing.T) {
+			t.Parallel()
+			r, inner, _ := memoryBox(t)
+			box, paths := &mutedBox{Sandbox: inner}, PathsFor(inner)
+			free, full := (&storeRoom{}).memoryRoom(t.TempDir()), false
+			room := func(ctx context.Context) (sandbox.SessionSpool, error) {
+				if full {
+					return sandbox.SessionSpool{}, errors.New("the node's spools are full")
+				}
+				return free(ctx)
+			}
+			launchThreads(t, r, inner, body, room)
+			put(t, filepath.Dir(paths.codexRememberedAnswer()), filepath.Base(paths.codexRememberedAnswer()),
+				`{"threads":1,"answered":1,"whole":true}`)
+			put(t, paths.CodexHome(), codexMemoryDatabase, madeStore(t, codexOutputsTable, codexJobsTable,
+				codexConsolidated(1796198500, ""), `INSERT INTO stage1_outputs
+				(thread_id, source_updated_at, raw_memory, rollout_summary, generated_at, selected_for_phase2)
+				VALUES ('`+rememberedA+`', 1796112000, 'words', '', 1, 1)`))
+			take, err := r.takeRow(t.Context(), box, nil, room, threadsRow)
+			if err != nil || len(take.Stores) != 1 {
+				t.Fatalf("the take came to %+v (%v), want one that changed the database", take, err)
+			}
+			box.muted, full = silent == "box", silent == "room"
+			if asked, err := take.Asked(t.Context()); !errors.Is(err, sandbox.ErrMemoryUnanswered) {
+				t.Errorf("asked while the %s does not answer, the take came to %+v (%v), want no answer", silent, asked, err)
+			}
+			box.muted, full = false, false
+			if asked, err := take.Asked(t.Context()); err != nil || len(asked.Stores) != 1 {
+				t.Errorf("asked again, the take came to %+v (%v), want its database kept", asked, err)
+			}
 		})
 	}
 }

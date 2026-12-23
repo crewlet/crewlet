@@ -2166,8 +2166,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// What the fleet has backed up: each node's newest announced point
 			// and the operator's newest acknowledgement per log, marked by the
 			// trim's policy (Tier A, fixed for this process).
-			Backups:     e.Backends().Fleet,
-			BackupFloor: boot.Stream.TrackerRetention.Floor(),
+			Backups:        e.Backends().Fleet,
+			BackupFloor:    boot.Stream.TrackerRetention.Floor(),
+			LogGenerations: e.LogGenerations,
 			// Whom the logs and the broker still count that is not there, for the Advisor.
 			GoneNodes:   e.GoneNodes,
 			NodeID:      nodeID,

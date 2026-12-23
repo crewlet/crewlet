@@ -11,7 +11,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/objstore"
-	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -22,10 +21,9 @@ import (
 // (TestTheOverlayIsWhatTheDrainStores). Nothing is written, uploaded or published.
 type HarnessOverlay struct {
 	harnessPlans
-	objects    HarnessObjects
-	contentKey string
-	snap       harnessSnap
-	at         time.Time // when the last landed
+	objects HarnessObjects
+	snap    harnessSnap
+	at      time.Time // when the last landed
 }
 
 // ErrHarnessMoved is a set and its instants that show two states of it: it was
@@ -33,9 +31,8 @@ type HarnessOverlay struct {
 var ErrHarnessMoved = errors.New("executordomain: the set was changed between its read and its instants'")
 
 // NewHarnessOverlay is an overlay of set with nothing laid yet, judged by instants,
-// its files opened from objects, at now. ContentKey is the keyring key a write
-// would seal under, whose name counts to a record's size.
-func NewHarnessOverlay(set HarnessSet, instants HarnessInstants, objects HarnessObjects, contentKey string,
+// its files opened from objects, at now.
+func NewHarnessOverlay(set HarnessSet, instants HarnessInstants, objects HarnessObjects,
 	now time.Time) (*HarnessOverlay, error) {
 
 	snap := harnessSnap{set: set, removedAt: instants.SeatRemovedAt, basis: harnessBasis{
@@ -54,7 +51,7 @@ func NewHarnessOverlay(set HarnessSet, instants HarnessInstants, objects Harness
 			asOf: store.EncodeTime(instants.Files[f.Path])})
 	}
 	return &HarnessOverlay{harnessPlans: harnessPlans{now: func() time.Time { return now },
-		formats: executorkeep.BuiltinFormats()}, objects: objects, contentKey: contentKey, snap: snap, at: at}, nil
+		formats: executorkeep.BuiltinFormats()}, objects: objects, snap: snap, at: at}, nil
 }
 
 // Set is the set with what was laid. A file whose content an object of the log's
@@ -84,15 +81,16 @@ func (o *HarnessOverlay) Lay(ctx context.Context, c Call, t HarnessTurn) (execut
 		at = t.FiledAt.Add(time.Millisecond)
 	}
 	sealed := capturedObjects(t)
-	kept := &overlayObjects{HarnessObjects: o.objects, contentKey: o.contentKey, at: at, contents: map[string]string{}}
+	kept := &overlayObjects{HarnessObjects: o.objects, at: at, contents: map[string]string{}}
 	turn := t.Provenance
 	_, record, err := o.planHarness(ctx, c, harnessPlanner{ctx: ctx, objects: kept, formats: o.formats, snap: o.snap,
 		turn: &turn, op: OpHarnessApply, filedAt: t.FiledAt},
-		func(p *harnessPlanner) error { return p.applyTurn(t) }, maps.Clone(sealed))
+		func(p *harnessPlanner) error { return p.applyTurn(t) },
+		&harnessUploads{sealed: maps.Clone(sealed.sealed), text: sealed.text})
 	if err != nil {
 		return none, err
 	}
-	if err = storesHeld(ctx, o.objects, record, sealed, map[objstore.Key]bool{}); err != nil {
+	if err = storesHeld(ctx, o.objects, record, sealed.sealed, map[objstore.Key]bool{}); err != nil {
 		return none, err
 	}
 	if err = harnessWellFormed(OpHarnessApply, record); err != nil {
@@ -110,17 +108,17 @@ func (o *HarnessOverlay) Lay(ctx context.Context, c Call, t HarnessTurn) (execut
 // memory, by the key it names it under, and reads the rest from the log's own.
 type overlayObjects struct {
 	HarnessObjects
-	contentKey string
-	at         time.Time
-	contents   map[string]string
+	at       time.Time
+	contents map[string]string
 }
 
 // PutHarnessFile keeps content and names it as its upload would be.
 func (o *overlayObjects) PutHarnessFile(_ context.Context, _, _, _, content string) (executorkeep.SealedObject, error) {
 	key := objstore.KeyAt(o.at)
 	o.contents[key.String()] = content
-	return executorkeep.SealedObject{ContentKey: o.contentKey, Object: objstore.Object{Key: key,
-		Hash: objstore.HashOf([]byte(content)), Size: secrets.SealedStreamSize(int64(len(content)), o.contentKey)}}, nil
+	contentKey, sealed := o.HarnessFileSealed(int64(len(content)))
+	return executorkeep.SealedObject{ContentKey: contentKey, Object: objstore.Object{Key: key,
+		Hash: objstore.HashOf([]byte(content)), Size: sealed}}, nil
 }
 
 // after is s once record has landed at the instant at, as [applyHarness] writes it,

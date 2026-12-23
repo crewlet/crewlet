@@ -42,33 +42,42 @@ func agyAlone(t *testing.T, run func(p executor.Paths) string) (p executor.Paths
 // AN AGY RUN STOPPED BEFORE ITS AGY STARTS LEAVES NOTHING, under every sh a box
 // may have: neither its run directory, which holds the run's server settings,
 // nor the file of its roots, which a directory other boxes share would keep.
-// The script signals itself where it has written the second.
+// The script signals itself as it makes the first, and where it has written the
+// second.
 //
-// Mutation: leave the signals to the EXIT trap, and dash and busybox leave both.
+// Mutations, each red: leave the signals to the EXIT trap, and dash and busybox
+// leave both; set them once the run directory is made, and every sh leaves it.
 func TestAnAgyRunStoppedBeforeItsAgyStartsLeavesNothing(t *testing.T) {
 	t.Parallel()
-	forEachShell(t, func(t *testing.T, sh boxShell) {
-		for signal, code := range map[string]int{"TERM": 143, "INT": 130, "HUP": 129} {
-			t.Run(signal, func(t *testing.T) {
-				t.Parallel()
-				p, script := agyAlone(t, func(p executor.Paths) string { return ": > " + shellword.Quote(p.Home) + "/started\n" })
-				const written = ` && cat "$ch/roots" > "$gn"`
-				run := startPieces(t, sh, cutInto(t, script, cut{written, written + " && kill -s " + signal + " $$"})).wait()
-				if run.code != code {
-					t.Errorf("the script exited %d, want %d:\n%s", run.code, code, run.stderr)
-				}
-				if _, err := os.Stat(filepath.Join(p.Home, "started")); !os.IsNotExist(err) {
-					t.Fatalf("agy started (%v), so the signal came too late to test anything", err)
-				}
-				if _, err := os.Stat(filepath.Join(p.Home, "crewlet-agy-run")); !os.IsNotExist(err) {
-					t.Errorf("the run directory is left (%v)", err)
-				}
-				if left, err := os.ReadDir(p.AgyGiven()); err != nil || len(left) != 0 {
-					t.Errorf("the roots left are %v (%v), want none", left, err)
+	for when, stopsAt := range map[string]string{
+		"its run directory made": `mkdir -m 700 "$rd"`,
+		"its roots written":      ` && cat "$ch/roots" > "$gn"`,
+	} {
+		t.Run(when, func(t *testing.T) {
+			t.Parallel()
+			forEachShell(t, func(t *testing.T, sh boxShell) {
+				for signal, code := range map[string]int{"TERM": 143, "INT": 130, "HUP": 129} {
+					t.Run(signal, func(t *testing.T) {
+						t.Parallel()
+						p, script := agyAlone(t, func(p executor.Paths) string { return ": > " + shellword.Quote(p.Home) + "/started\n" })
+						run := startPieces(t, sh, cutInto(t, script, cut{stopsAt, stopsAt + " && kill -s " + signal + " $$"})).wait()
+						if run.code != code {
+							t.Errorf("the script exited %d, want %d:\n%s", run.code, code, run.stderr)
+						}
+						if _, err := os.Stat(filepath.Join(p.Home, "started")); !os.IsNotExist(err) {
+							t.Fatalf("agy started (%v), so the signal came too late to test anything", err)
+						}
+						if _, err := os.Stat(filepath.Join(p.Home, "crewlet-agy-run")); !os.IsNotExist(err) {
+							t.Errorf("the run directory is left (%v)", err)
+						}
+						if left, err := os.ReadDir(p.AgyGiven()); err != nil && !os.IsNotExist(err) || len(left) != 0 {
+							t.Errorf("the roots left are %v (%v), want none", left, err)
+						}
+					})
 				}
 			})
-		}
-	})
+		})
+	}
 }
 
 // signalsRecorded is a `kill` that notes, in $FAKE_DIR, each loop beside a
@@ -131,7 +140,7 @@ func TestAScriptSignalsNoLoopItHasReaped(t *testing.T) {
 				chats := shellword.Quote(p.QwenDir() + "/projects/-p/chats")
 				return aloneIn(t, p.Home, map[string]string{
 					"qwen": "#!/bin/sh\necho " + qwenCapturedRelease + "\n",
-					"node": "#!/bin/sh\n[ \"$2\" = run ] || exit 0\nmkdir -p " + chats + "\necho '{}' > " + chats + "/" + session + ".jsonl\n" +
+					"node": "#!/bin/sh\n[ \"$2\" = run ] || exit 0\nmkdir -p " + chats + "\necho '{\"subtype\":\"ui_telemetry\"}' > " + chats + "/" + session + ".jsonl\n" +
 						untilLoopsSettle(p.CountRecord()),
 				}) + executor.QwenScript(p, session)
 			}, 1},
@@ -206,6 +215,36 @@ func TestARunsLastNamingStandsOverAKilledWatchers(t *testing.T) {
 	})
 }
 
+// liveNaming is how a runner's script names a session's sub-agents for the live
+// count: where agent's record is, the shell that counts the lines each holds as
+// the run begins and defines the naming, the naming, and the file it writes.
+type liveNaming struct {
+	at                  func(agent string) string
+	define, name, names string
+}
+
+// liveNamings is the naming of every runner whose script has one, of a session
+// it continues in p's box.
+var liveNamings = map[string]func(t *testing.T, p executor.Paths) liveNaming{
+	executor.ClaudeCodeName: func(_ *testing.T, p executor.Paths) liveNaming {
+		define, _, _ := executor.ClaudeThreads(p, namedSession)
+		return liveNaming{func(agent string) string {
+			return p.ClaudeConfigDir() + "/projects/-a b/" + namedSession + "/subagents/" + agent + ".jsonl"
+		}, define, "crthreads", p.ClaudeAgentRecords()}
+	},
+	executor.KimiName: func(_ *testing.T, p executor.Paths) liveNaming {
+		return liveNaming{func(agent string) string {
+			return p.KimiSessions() + "/wd_a b/session_" + namedSession + "/agents/" + agent + "/wire.jsonl"
+		}, executor.KimiThreads(p, "session_"+namedSession), "crthreads", p.KimiAgentRecords()}
+	},
+	executor.MuseName: func(t *testing.T, p executor.Paths) liveNaming {
+		session := p.MuseSessions() + "/2026/12/22/" + namedSession
+		plantFile(t, session+"/session.jsonl", "{}\n")
+		return liveNaming{func(agent string) string { return session + "/subagent/" + agent + "/session.jsonl" },
+			executor.MuseThreads(p, namedSession), "musechildren " + shellword.Quote(session), p.MuseChildRecords()}
+	},
+}
+
 // EACH SUB-AGENT IS NAMED WITH THE LINES IT HELD ITSELF AS THE RUN BEGAN, one
 // that began since with none and one gone since not at all, IN ONE PASS over
 // both lists: the watcher names them each second, and a session keeps every
@@ -216,24 +255,14 @@ func TestARunsLastNamingStandsOverAKilledWatchers(t *testing.T) {
 func TestEverySubAgentIsNamedWithItsOwnLinesInOnePass(t *testing.T) {
 	t.Parallel()
 	const agents = 60
-	for harness, records := range map[string]func(p executor.Paths) (dir, record, define, name, names string){
-		"claude code": func(p executor.Paths) (dir, record, define, name, names string) {
-			define, _, _ = executor.ClaudeThreads(p, namedSession)
-			return p.ClaudeConfigDir() + "/projects/-a b/" + namedSession + "/subagents/", ".jsonl", define, "crthreads", p.ClaudeAgentRecords()
-		},
-		"muse code": func(p executor.Paths) (dir, record, define, name, names string) {
-			session := p.MuseSessions() + "/2026/12/22/" + namedSession
-			plantFile(t, session+"/session.jsonl", "{}\n")
-			return session + "/subagent/", "/session.jsonl", executor.MuseThreads(p, namedSession), "musechildren " + shellword.Quote(session), p.MuseChildRecords()
-		},
-	} {
+	for harness, naming := range liveNamings {
 		t.Run(harness, func(t *testing.T) {
 			t.Parallel()
 			forEachShell(t, func(t *testing.T, sh boxShell) {
 				p := executor.Paths{Home: t.TempDir()}
 				plantFile(t, p.JobScript(), "")
-				dir, record, define, name, names := records(p)
-				at := func(agent string) string { return dir + agent + record }
+				named := naming(t, p)
+				at := named.at
 				late := []string{at("agent-7x"), at("agent-3x")}
 				want := []string{"0 " + late[0], "0 " + late[1]}
 				for i := range agents {
@@ -245,20 +274,78 @@ func TestEverySubAgentIsNamedWithItsOwnLinesInOnePass(t *testing.T) {
 				}
 				slices.SortFunc(want, func(a, b string) int { return strings.Compare(a[strings.Index(a, "/"):], b[strings.Index(b, "/"):]) })
 				q := shellword.Quote
-				run := startPieces(t, sh, define+"rm "+q(at("agent-7"))+"\nfor f in "+q(late[0])+" "+q(late[1])+`; do mkdir -p "${f%/*}"; : > "$f"; done
+				run := startPieces(t, sh, named.define+"rm "+q(at("agent-7"))+"\nfor f in "+q(late[0])+" "+q(late[1])+`; do mkdir -p "${f%/*}"; : > "$f"; done
 read() { echo read >> looks; command read "$@"; }
 sed() { echo sed >> looks; command sed "$@"; }
-`+name+"\n").wait()
-				if got := strings.Split(strings.TrimSpace(readIn(t, "", names)), "\n"); run.code != 0 || !slices.Equal(got, want) {
+`+named.name+"\n").wait()
+				if got := strings.Split(strings.TrimSpace(readIn(t, "", named.names)), "\n"); run.code != 0 || !slices.Equal(got, want) {
 					t.Errorf("exit %d, the list reads\n%s\nwant\n%s\nthe script said:\n%s", run.code, strings.Join(got, "\n"),
 						strings.Join(want, "\n"), run.stderr)
 				}
-				// EACH LIST GOES THROUGH ONE sed, and each line of both is read once.
+				// EACH LIST GOES THROUGH ONE sed, and each line of both is read once,
+				// beside a line of neither (a glob nothing matched, `wc`'s total), the
+				// mark that both came whole and the end.
 				looks := readIn(t, run.dir, "looks")
-				if seds, reads := strings.Count(looks, "sed\n"), strings.Count(looks, "read\n"); reads == 0 || reads > 2*agents+3 || seds > 2 {
+				if seds, reads := strings.Count(looks, "sed\n"), strings.Count(looks, "read\n"); reads == 0 || reads > 2*agents+4 || seds > 2 {
 					t.Errorf("one naming of %d sub-agents ran sed %d times and read %d lines, want each list read once", agents, seds, reads)
 				}
 			})
 		})
+	}
+}
+
+// A NAMING THAT WAS NOT WHOLE LEAVES THE LAST GOOD NAMES, and none where there
+// are none yet, saying it failed: the count takes a record's lines before once,
+// as it is first named, so one named with none would count an earlier run's
+// requests as this one's for good. The next naming writes them all. Kimi Code's
+// main agent, named apart, is held to the same.
+//
+// Mutations, each red: go on where the lines before were not read; or take a list
+// unread, a sort cut short or a name unwritten for the whole.
+func TestANamingThatWasNotWholeLeavesTheLastGoodNames(t *testing.T) {
+	t.Parallel()
+	const sed, sort = `sed() { if [ -n "$broken" ] && `, `sort() { if [ -n "$broken" ]; then `
+	for how, stands := range map[string]string{
+		"the lines before unread":       sed + `[ "$1" = -n ]; then return 1; fi; command sed "$@"; }`,
+		"the lines before read in part": sed + `[ "$1" = -n ]; then command sed "$@" | head -n 1; return 1; fi; command sed "$@"; }`,
+		"the list unread":               sed + `[ "$1" != -n ]; then return 1; fi; command sed "$@"; }`,
+		"unsorted":                      sort + `cat > /dev/null; return 1; fi; command sort "$@"; }`,
+		"sorted in part":                sort + `command sort "$@" | head -n 2; return 1; fi; command sort "$@"; }`,
+		"a name unwritten":              `printf() { if [ -n "$broken" ] && [ "$1" = '%s %s\n' ]; then return 1; fi; command printf "$@"; }`,
+	} {
+		for harness, naming := range liveNamings {
+			t.Run(harness+"/"+how, func(t *testing.T) {
+				t.Parallel()
+				forEachShell(t, func(t *testing.T, sh boxShell) {
+					p := executor.Paths{Home: t.TempDir()}
+					plantFile(t, p.JobScript(), "")
+					named := naming(t, p)
+					earlier := []string{"agent-b", "agent-c"}
+					main := ""
+					if harness == executor.KimiName {
+						earlier = append(earlier, "main")
+						main = named.at("main") + "\n3\n"
+					}
+					for i, agent := range earlier {
+						plantFile(t, named.at(agent), strings.Repeat("{}\n", i+1))
+					}
+					q := shellword.Quote
+					late := named.at("agent-d")
+					run := startPieces(t, sh, named.define+stands+`
+names() { broken=$1; if `+named.name+`; then echo whole; else echo failed; fi; broken=
+for f in `+q(named.names)+" "+q(p.CountRecord())+`; do [ ! -e "$f" ] || cat "$f"; done; }
+names 1; names ""
+mkdir -p `+q(filepath.Dir(late))+" && : > "+q(late)+`
+names 1; names ""
+`).wait()
+					good := "1 " + named.at("agent-b") + "\n2 " + named.at("agent-c") + "\n"
+					want := "failed\nwhole\n" + good + main + "failed\n" + good + main + "whole\n" + good + "0 " + late + "\n" + main
+					if run.code != 0 || run.stdout != want {
+						t.Errorf("exit %d, the namings and what each left:\n%s\nwant\n%s\nthe script said:\n%s", run.code,
+							run.stdout, want, run.stderr)
+					}
+				})
+			})
+		}
 	}
 }

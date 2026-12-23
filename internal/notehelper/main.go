@@ -94,13 +94,14 @@
 // Codex run on an API key runs it as codex-sign-in first (codexsignin.go), and
 // codex-memories waits for Codex's memory (codexmemories.go).
 //
-// # Checkouts below the working directory
+// # Checkouts in the workspace
 //
-// A harness started in a run's working directory W does not load what a session
-// started in a repository checked out below it would, so the helper hands each
-// checkout directly under W (a directory or a link to one, holding .git, its
-// name with no leading dot or control character) its instructions and skills
-// once its clone has finished (checkoutclone.go; checkout.go) and its skills
+// Every clone goes into the box's workspace W, wherever the run's harness
+// starts, and none loads of it all that a session started in it would, so the
+// helper hands each checkout directly under W (a directory or a link to one,
+// holding .git, its name with no leading dot or control character) its
+// instructions and skills once its clone has finished (checkoutclone.go;
+// checkout.go) and its skills
 // and the names of its files left out fit what the firing has left, else at a
 // later firing. Its logic names no harness; a runner gives it a spec:
 //   - `instructions`: slots, in order, within `limit`, the harness's own bound
@@ -180,9 +181,9 @@
 //     checkout's name lower-cased, a byte outside [a-z0-9] a hyphen, `-2`,
 //     `-3`... where taken.
 //
-// checkout-launch runs once, in W, before the harness: its -config is the spec
-// with `state` (the run's checkout state, remade per run), `agents` (the file
-// it replaces with a section per checkout, "for `<name>` with root <path>" and
+// checkout-launch runs once, before the harness: its -config is the spec with
+// `workdir` (W), `state` (the run's checkout state, remade per run), `agents`
+// (the file it replaces with a section per checkout, "for `<name>` with root <path>" and
 // its instructions, which the runner places where its harness reads them) and
 // `first` (the repositories the run pushes to, handed first; the rest by name),
 // and `nestedSkillsOnly` for a nested adapter that hands no instructions (its

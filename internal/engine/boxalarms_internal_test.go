@@ -2,6 +2,7 @@ package engine
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,15 +13,23 @@ import (
 )
 
 // boxCompanyDoc is a company whose one seat runs Claude Code in a box placed
-// in runIn, with local.run_args extra; a direct box reads no image.
+// in runIn, with local.run_args extra; a direct box reads no image, and a kubernetes
+// one signs in with a key.
 func boxCompanyDoc(runIn, runArgs string) string {
-	local := "{}"
-	if runIn == "container" {
-		local = "{image: img" + runArgs + "}"
+	backend, signIn := "local: {}", ""
+	switch runIn {
+	case "container":
+		backend = "local: {image: img" + runArgs + "}"
+	case "kubernetes":
+		backend = "kubernetes: {namespace: acme-box, image: \"registry.example/box@sha256:" +
+			strings.Repeat("01234567", 8) + "\", runtime_class: gvisor, " +
+			"default_size: {cpu_millicores: 500, memory_mib: 1024}, " +
+			"ceiling: {cpu_millicores: 2000, memory_mib: 4096}, max_run_seconds: 21600}"
+		signIn = "      auth: {mode: api-key, api_key: \"${BOX_KEY}\"}\n"
 	}
 	return "name: Acme\nproviders:\n  sandbox:\n" +
-		"    local: " + local + "\n    default_run_in: " + runIn + "\n" +
-		"  llm:\n    main:\n      model: claude-golden\n" +
+		"    " + backend + "\n    default_run_in: " + runIn + "\n" +
+		"  llm:\n    main:\n      model: claude-golden\n" + signIn +
 		"roles:\n  - name: SWE\n    llm: [main]\n"
 }
 
@@ -29,24 +38,24 @@ func raisedOn(r statelog.Reading, kind statelog.Kind) bool {
 	return slices.ContainsFunc(statelog.EvaluateLocal(r), func(a statelog.Alarm) bool { return a.Kind == kind })
 }
 
-// BOX_LINE_SHORT NAMES THE HOST HARNESS WHOSE LARGEST RESUMED SESSION THE LINE
-// CANNOT HOLD, judged on the company the node runs now against the line it
+// BOX_LINE_SHORT NAMES THE HOST HARNESS WHOSE LARGEST RESUMED SESSION THE NODE HAS
+// NO ROOM FOR, judged on the company the node runs now against the room it
 // kept at its start: it names the harness, its peak, and the largest session
-// the line resumes. A node whose boxes hold none of its memory (a container
-// with memory of its own) never raises it, nor does one keeping no line, and
-// a revision moving the heavy harness off the host clears it. Claude Code
-// resumes its largest session at 2,737 MiB and a direct job's supervisor
-// beside it; the line is 2 GiB.
+// that room resumes. A container whose own limit the room holds never raises it,
+// since more memory on the node would resume no more there; one whose limit is past
+// the room does. Nor does a node keeping no room, and a revision moving the heavy
+// harness off the host clears it. Claude Code resumes its largest session at 2,737
+// MiB and a direct job's supervisor beside it; the room is 2 GiB.
 //
-// Mutations, each red: judge a bounded container's harness, judge a node
-// keeping no line, read the company the node started with, or name the
-// largest session past what the line holds.
+// Mutations, each red: judge a container's run by its peak alone, judge a node
+// keeping no room, read the company the node started with, or name the
+// largest session past what the room holds.
 func TestBoxLineShortNamesTheHostHarnessTheLineCannotResume(t *testing.T) {
 	t.Parallel()
 	const line = int64(2 << 30)
 	claude, _ := executor.ResidentPeakOn(executor.ClaudeCodeName, sandbox.Direct)
 	e := &Engine{}
-	e.boxMemory.Store(&boxMemory{line: line})
+	e.boxMemory.Store(&boxMemory{room: sandbox.BoxRoom{Memory: line}})
 	read := func(doc string) statelog.Reading {
 		e.epoch.current.Store(&Company{Config: parseCompany(t, doc)})
 		var r statelog.Reading
@@ -56,15 +65,23 @@ func TestBoxLineShortNamesTheHostHarnessTheLineCannotResume(t *testing.T) {
 	r := read(boxCompanyDoc("direct", ""))
 	if !raisedOn(r, statelog.KindBoxLineShort) || r.BoxLineHarness != executor.ClaudeCodeName ||
 		r.BoxLine != line || r.BoxLineMost != claude.MostResumed() || r.BoxLineResumes != claude.LargestWithin(line) {
-		t.Fatalf("a direct Claude Code box beside a 2 GiB line reads %+v, want it raised naming claude-code "+
+		t.Fatalf("a direct Claude Code box in 2 GiB of room reads %+v, want it raised naming claude-code "+
 			"at %d MiB, resuming up to %d bytes", r, claude.MostResumed()>>20, claude.LargestWithin(line))
 	}
-	if r := read(boxCompanyDoc("container", `, run_args: ["--memory", "4g"]`)); raisedOn(r, statelog.KindBoxLineShort) {
-		t.Errorf("the revision moving the harness into containers with memory of their own still raises %+v", r)
+	if r := read(boxCompanyDoc("container", `, run_args: ["--memory", "2g"]`)); raisedOn(r, statelog.KindBoxLineShort) {
+		t.Errorf("containers held to no more than the room raise %+v", r)
+	}
+	bare, _ := executor.ResidentPeakOn(executor.ClaudeCodeName, sandbox.Container)
+	if r := read(boxCompanyDoc("container", `, run_args: ["--memory", "8g"]`)); !raisedOn(r, statelog.KindBoxLineShort) ||
+		r.BoxLineMost != bare.MostResumed() {
+		t.Errorf("containers held to more than the room read %+v, want them raised at %d MiB", r, bare.MostResumed()>>20)
+	}
+	if r := read(boxCompanyDoc("kubernetes", "")); raisedOn(r, statelog.KindBoxLineShort) {
+		t.Errorf("the revision moving the harness onto Kubernetes still raises %+v", r)
 	}
 	e.boxMemory.Store(&boxMemory{})
 	if r := read(boxCompanyDoc("direct", "")); raisedOn(r, statelog.KindBoxLineShort) {
-		t.Errorf("a node keeping no line raises %+v", r)
+		t.Errorf("a node keeping no room raises %+v", r)
 	}
 }
 
@@ -94,25 +111,30 @@ func TestBoxLineShortNamesTheHarnessFurthestPastTheLine(t *testing.T) {
 	}
 }
 
-// BOX_MEMORY_HELD READS THE LAUNCHES WAITING NOW: how many, the seat waiting
-// longest and for how long at the reading's instant; nothing where none waits.
+// BOX_ROOM_HELD READS THE RUNS WAITING NOW, a launch's and those an agent with none has
+// mail waiting for alike: how many, the seat waiting longest and for how long at the
+// reading's instant, and what the first in line is short of; nothing where none waits.
 //
-// Mutation: measure the wait from the reading's start, or fill a reading where
-// none waits.
-func TestBoxMemoryHeldReadsTheLaunchesWaitingNow(t *testing.T) {
+// Mutations, each red: count the launches alone, or the agents; measure the wait from
+// the reading's start; leave out what is short; fill a reading where none waits.
+func TestBoxRoomHeldReadsTheRunsWaitingNow(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
-	var r statelog.Reading
-	boxMemoryHeld(sandbox.MemoryWaits{Launches: 2, Seat: "qa", Since: now.Add(-25 * time.Minute)}, now, &r)
-	if r.BoxMemoryHeld != 2 || r.BoxMemoryHeldSeat != "qa" || r.BoxMemoryHeldFor != 25*time.Minute ||
-		!raisedOn(r, statelog.KindBoxMemoryHeld) {
-		t.Errorf("two launches, qa's waiting 25m, read %+v, want them raised", r)
+	for _, waits := range []sandbox.RoomWaits{{Launches: 2}, {Agents: 2}, {Launches: 1, Agents: 1}} {
+		waits.Seat, waits.Since = "qa", now.Add(-25*time.Minute)
+		waits.Short = sandbox.BoxRoom{Memory: 1 << 30, CPU: 250}
+		var r statelog.Reading
+		boxRoomHeld(waits, now, &r)
+		if r.BoxRoomHeld != 2 || r.BoxRoomHeldSeat != "qa" || r.BoxRoomHeldFor != 25*time.Minute ||
+			r.BoxRoomLacksMemory != 1<<30 || r.BoxRoomLacksCPU != 250 || !raisedOn(r, statelog.KindBoxRoomHeld) {
+			t.Errorf("%+v, qa's waiting 25m, read %+v, want two runs raised", waits, r)
+		}
 	}
 	var none statelog.Reading
-	boxMemoryHeld(sandbox.MemoryWaits{}, now, &none)
-	if none.BoxMemoryHeld != 0 || none.BoxMemoryHeldSeat != "" || none.BoxMemoryHeldFor != 0 {
-		t.Errorf("no waiting launch filled %d, %q, %s", none.BoxMemoryHeld, none.BoxMemoryHeldSeat,
-			none.BoxMemoryHeldFor)
+	boxRoomHeld(sandbox.RoomWaits{}, now, &none)
+	if none.BoxRoomHeld != 0 || none.BoxRoomHeldSeat != "" || none.BoxRoomHeldFor != 0 || none.BoxRoomLacksMemory != 0 {
+		t.Errorf("no waiting run filled %d, %q, %s", none.BoxRoomHeld, none.BoxRoomHeldSeat,
+			none.BoxRoomHeldFor)
 	}
 }
 

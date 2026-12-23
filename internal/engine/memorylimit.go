@@ -106,8 +106,8 @@ func (e *Engine) limitMemory(boot *config.Bootstrap, git *gitletMemory) error {
 	if err != nil {
 		return err
 	}
-	e.boxMemory.Store(&boxMemory{memory: m.Bytes, engine: f.engine, line: lines.Boxes, from: m.From,
-		gitlet: git != nil})
+	e.boxMemory.Store(&boxMemory{memory: m.Bytes, engine: f.engine, from: m.From, gitlet: git != nil,
+		room: e.runsRoom(boot, lines.Boxes)})
 	e.keepLiveAdvances(boot, m, &lines)
 	e.keepRestores(boot, &lines)
 	limit := nodebudget.Limit(m.Bytes, outside)

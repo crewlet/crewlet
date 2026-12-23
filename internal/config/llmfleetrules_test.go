@@ -141,9 +141,9 @@ func TestAFleetReferenceIsAcceptedWhereOneKeyIsAndRefusedInAList(t *testing.T) {
 		{name: "llm in a mapping", role: "    llm: {default: fleet:claude-opus, review: fleet:default-fleet}"},
 		{name: "each phase in the mapping", role: "    llm:\n      default: claude-max\n" +
 			"      review: fleet:claude-opus\n" +
-			"      triage: fleet:claude-opus"},
+			"      intake: fleet:claude-opus"},
 		{name: "each flat phase", role: "    llm_review: fleet:claude-opus\n" +
-			"    llm_triage: fleet:claude-opus"},
+			"    llm_intake: fleet:claude-opus"},
 		{name: "default-fleet, synthesised", role: "    llm: fleet:default-fleet"},
 		{name: "assistant.model", rest: "assistant: {model: fleet:claude-opus}"},
 		{name: "advisor.model", rest: "advisor: {model: fleet:default-fleet}"},
@@ -198,7 +198,7 @@ func TestAFleetReferenceIsHeldWithNoModels(t *testing.T) {
 func TestAJobOnAnEmptyFleetIsAWarningOnly(t *testing.T) {
 	t.Parallel()
 	c := parseFleetDoc(t, "    claude-opus: {name: Claude Opus, members: [claude-max]}",
-		"    llm: fleet:default-fleet\n    llm_review: fleet:default-fleet\n    llm_triage: fleet:claude-opus",
+		"    llm: fleet:default-fleet\n    llm_review: fleet:default-fleet\n    llm_intake: fleet:claude-opus",
 		"assistant: {model: fleet:default-fleet}")
 	if err := c.Validate(); err != nil {
 		t.Fatalf("a seat on an empty fleet was refused: %v", err)

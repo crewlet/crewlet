@@ -69,7 +69,6 @@ scan:
 	waiting := b.held[len(ready):]
 	b.bytes = payloadBytes(waiting)
 	if b.bytes > ReorderBufferBytes {
-		// THE READY ONES STAY HELD TOO: the loop is ending and gives back what is held.
 		return nil, stopFor(StopHole, fmt.Errorf("%w: %d bytes of records above sequence %d are "+
 			"waiting for a record that has not arrived, past the %d-byte reorder "+
 			"bound — a hole this wide in an ordered log is a stream that is not "+
@@ -93,10 +92,9 @@ func payloadBytes(held []Record) int {
 }
 
 // dedupe keeps ONE record per position and CHAINS the acks of the copies it
-// drops, and their releases for [Runner.Run]'s unwind. Both copies applied write
-// a record over its own rows, above the checkpoint where the loop's skip cannot
-// catch it; but each copy is a separate delivery, and one never acknowledged is
-// redelivered for ever.
+// drops. Both copies applied write a record over its own rows, above the
+// checkpoint where the loop's skip cannot catch it; but each copy is a separate
+// delivery, and one never acknowledged is redelivered for ever.
 func dedupe(held []Record) []Record {
 	if len(held) < 2 {
 		return held
@@ -109,7 +107,6 @@ func dedupe(held []Record) []Record {
 			continue
 		}
 		last.ack = chain(last.ack, rec.ack)
-		last.release = chain(last.release, rec.release)
 	}
 	return out
 }

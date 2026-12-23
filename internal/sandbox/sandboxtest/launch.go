@@ -40,7 +40,8 @@ func testASecondLaunchKeepsTheBoxItWillReattachTo(t *testing.T, s sandbox.Pendin
 		}
 		time.Sleep(time.Second)
 		if err := s.AttachSandbox(t.Context(), "t1",
-			sandbox.BoxRef{SandboxID: "box-9", CommandID: "c-1", SessionID: "s-1", Harness: "claude-code"},
+			sandbox.BoxRef{SandboxID: "box-9", CommandID: "c-1", SessionID: "s-1", Harness: "claude-code",
+				SignInID: "sign-in-1"},
 			sandbox.Fence{}); err != nil {
 			t.Fatalf("attach: %v", err)
 		}
@@ -82,7 +83,8 @@ func testASecondLaunchKeepsTheBoxItWillReattachTo(t *testing.T, s sandbox.Pendin
 			t.Errorf("the relaunch's record names entry %q, want its own", got.Launch.Entry)
 		}
 		want := sandbox.PriorBox{SandboxID: "box-9", Placement: "direct",
-			Harness: "claude-code", Status: sandbox.StatusRunning, LaunchNode: "node-a", Entry: "entry-primary"}
+			Harness: "claude-code", Status: sandbox.StatusRunning, LaunchNode: "node-a", Entry: "entry-primary",
+			SignInID: "sign-in-1"}
 		prior := opened.Prior
 		since := prior.Since
 		prior.Since = coord.Stored[coord.InRuns]{}
@@ -381,41 +383,61 @@ func testAttachingABoxClearsThePauseStamp(t *testing.T, s sandbox.PendingStore) 
 	}
 }
 
-// A LAUNCH WAITS FOR ITS NODE'S MEMORY UNTIL ITS BOX IS ATTACHED: the stamp
+// A LAUNCH WAITS FOR ROOM ON ITS NODE UNTIL ITS BOX IS ATTACHED: the stamp
 // marks a launching run, the attach naming its box clears it and writes the
-// box's weight, an attach that is not a launch's keeps that weight, and a run
-// past launching takes no stamp.
-func testALaunchWaitsForMemoryUntilItsBoxIsAttached(t *testing.T, s sandbox.PendingStore) {
+// room the box holds, the attach of its job keeps that, another box holds only
+// what its own attach says, a relaunch's row holds none until its own attach,
+// though it names the last job's box, and a run past launching takes no stamp.
+func testALaunchWaitsForRoomUntilItsBoxIsAttached(t *testing.T, s sandbox.PendingStore) {
 	ctx := t.Context()
 	mustBeginLaunch(t, s, run("t1"))
-	if err := s.MarkMemoryWait(ctx, "t1", base); err != nil {
+	if err := s.MarkRoomWait(ctx, "t1", base); err != nil {
 		t.Fatalf("mark the wait: %v", err)
 	}
-	if got := mustGet(t, s, "t1"); !got.MemoryWaitSince.Equal(base) {
-		t.Fatalf("a launching run's wait reads %s, want %s", got.MemoryWaitSince, base)
+	if got := mustGet(t, s, "t1"); !got.RoomWaitSince.Equal(base) {
+		t.Fatalf("a launching run's wait reads %s, want %s", got.RoomWaitSince, base)
 	}
-	if err := s.AttachSandbox(ctx, "t1", sandbox.BoxRef{SandboxID: "box-1", BoxWeight: 512 << 20},
+	holds := sandbox.BoxRoom{Memory: 512 << 20, CPU: 750}
+	if err := s.AttachSandbox(ctx, "t1", sandbox.BoxRef{SandboxID: "box-1", BoxRoom: holds},
 		sandbox.Fence{}); err != nil {
 		t.Fatalf("attach: %v", err)
 	}
 	got := mustGet(t, s, "t1")
-	if !got.MemoryWaitSince.IsZero() || got.BoxWeight != 512<<20 {
-		t.Fatalf("after the attach the run waits since %s and its box weighs %d, want no wait and 512 MiB",
-			got.MemoryWaitSince, got.BoxWeight)
+	if !got.RoomWaitSince.IsZero() || got.BoxRoom != holds {
+		t.Fatalf("after the attach the run waits since %s and its box holds %+v, want no wait and %+v",
+			got.RoomWaitSince, got.BoxRoom, holds)
 	}
 	if err := s.AttachSandbox(ctx, "t1", sandbox.BoxRef{SandboxID: "box-1", CommandID: "c-1"},
 		sandbox.Fence{}); err != nil {
 		t.Fatalf("attach the command: %v", err)
 	}
-	if got := mustGet(t, s, "t1"); got.BoxWeight != 512<<20 {
-		t.Errorf("an attach naming no weight left the box weighing %d, want its 512 MiB", got.BoxWeight)
+	if got := mustGet(t, s, "t1"); got.BoxRoom != holds {
+		t.Errorf("an attach naming no room left the box holding %+v, want its %+v", got.BoxRoom, holds)
+	}
+	if again := mustBeginLaunch(t, s, run("t1")); again == "" {
+		t.Fatal("the relaunch names no job")
+	}
+	if got := mustGet(t, s, "t1"); got.SandboxID != "box-1" || got.BoxRoom != (sandbox.BoxRoom{}) {
+		t.Errorf("a relaunch's row names box %q holding %+v before its attach, want the last job's box and no room",
+			got.SandboxID, got.BoxRoom)
+	}
+	if err := s.AttachSandbox(ctx, "t1", sandbox.BoxRef{SandboxID: "box-1", BoxRoom: holds},
+		sandbox.Fence{}); err != nil {
+		t.Fatalf("attach the relaunch: %v", err)
+	}
+	if err := s.AttachSandbox(ctx, "t1", sandbox.BoxRef{SandboxID: "box-2", Placement: "kubernetes"},
+		sandbox.Fence{}); err != nil {
+		t.Fatalf("attach a box on Kubernetes: %v", err)
+	}
+	if got := mustGet(t, s, "t1"); got.BoxRoom != (sandbox.BoxRoom{}) {
+		t.Errorf("a box off the node's machine holds %+v of it, the room of the box before it", got.BoxRoom)
 	}
 	mustLaunched(t, s, run("t2"))
-	if err := s.MarkMemoryWait(ctx, "t2", base); err != nil {
+	if err := s.MarkRoomWait(ctx, "t2", base); err != nil {
 		t.Fatalf("mark a running run's wait: %v", err)
 	}
-	if got := mustGet(t, s, "t2"); !got.MemoryWaitSince.IsZero() {
-		t.Errorf("a run past launching was stamped waiting since %s", got.MemoryWaitSince)
+	if got := mustGet(t, s, "t2"); !got.RoomWaitSince.IsZero() {
+		t.Errorf("a run past launching was stamped waiting since %s", got.RoomWaitSince)
 	}
 }
 

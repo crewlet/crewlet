@@ -79,8 +79,8 @@ roles:
 		}
 		// A phase the mapping did not name stays unset, so the runtime
 		// falls back to the default chain rather than to a fabricated one.
-		if seat.LLMTriage != nil {
-			t.Fatalf("triage = %v", seat.LLMTriage)
+		if seat.LLMIntake != nil {
+			t.Fatalf("intake = %v", seat.LLMIntake)
 		}
 	})
 
@@ -92,13 +92,13 @@ roles:
   - name: CEO
     llm: {default: fast, review: from-mapping}
     llm_review: from-flat
-    llm_triage: triage-flat
+    llm_intake: intake-flat
 `).Roles[0].Seat()
 		if !slices.Equal(seat.LLMReview, org.ProviderKeys{"from-flat"}) {
 			t.Fatalf("review = %v", seat.LLMReview)
 		}
-		if !slices.Equal(seat.LLMTriage, org.ProviderKeys{"triage-flat"}) {
-			t.Fatalf("triage = %v", seat.LLMTriage)
+		if !slices.Equal(seat.LLMIntake, org.ProviderKeys{"intake-flat"}) {
+			t.Fatalf("intake = %v", seat.LLMIntake)
 		}
 	})
 }
@@ -171,7 +171,7 @@ roles:
 	if n := seat.Sandbox.HoldCheckSeconds; n == nil || *n != 900 {
 		t.Fatalf("the runtime seat's hold check = %v, want the 900 the document names", n)
 	}
-	if got := seat.Sandbox.ConcurrentRuns(); got != 3 {
+	if got, limited := seat.Sandbox.ConcurrentRuns(); got != 3 || !limited {
 		t.Fatalf("the seat's run cap = %d, want the 3 it names: the engine reads the runtime seat, "+
 			"so a cap the conversion drops is one no admission enforces", got)
 	}

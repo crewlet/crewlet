@@ -267,14 +267,14 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 	// window of the seat's budget can ever carry is not continued, its run
 	// starting a session of its own on its fresh brief
 	// ([agentLauncher.continuedFloor]).
-	// A SESSION WHOSE RUN NO RELEASE OF THE NODE'S BOX LINE WOULD ADMIT is
-	// dropped first, so the floor is reckoned for what the launch still offers
+	// A SESSION WHOSE RUN COULD NEVER HAVE THE MEMORY IT TAKES HERE is dropped
+	// first, so the floor is reckoned for what the launch still offers
 	// ([agentLauncher.tooHeavy]).
 	req = l.tooHeavy(ctx, req, company.Config, agent, cell, inBox)
 	req, floor := l.continuedFloor(ctx, req, agent, inBox)
-	// AND WHAT ITS RUN HOLDS OF THE LINE, for what the launch still offers
-	// once both have judged it ([agentLauncher.boxWeight]).
-	weight := l.boxWeight(req, company.Config, agent, cell, inBox)
+	// AND THE ROOM ITS RUN NEEDS ON THE NODE, for what the launch still offers
+	// once both have judged it ([agentLauncher.needs]).
+	needs := l.needs(ctx, req, company, agent, cell, inBox)
 	floor.beside = e.besideFloor(company, handle, l.turn.RunID)
 	if err = executorHeadroom(ctx, e.remainingFor(company, handle), floor); err != nil {
 		return runner.Launched{}, err
@@ -353,33 +353,7 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 	}
 
 	settings := seatSandbox(company, handle)
-	// A RUN ENVIRONMENT THAT DOES NOT RESOLVE IS SAID AND NOT REFUSED. This
-	// run is the turn's executor itself: refused, the phase fails and the
-	// turn with it (internal/agent/turn), so every message the seat could
-	// answer through its bridge would fail for a code-host token a pass may
-	// mint in a minute — the reason a seat's mailbox does not wait for a
-	// tool server held back for its credential (toolcredentials.go). The
-	// run starts without what is missing, and the line says why it is.
-	runEnv := e.runEnvironment(ctx, company, l.seat, settings, manager.DefaultSetup(),
-		e.boxDefaults(company.Config, handle))
-	runEnv.logGap(ctx, handle, "the run starts without them")
-	runEnv.logFacts(ctx, handle)
-	// THE SEAT'S OWN SERVERS, and the bridge beside them once the job has a
-	// name (below). Both, because they answer different questions: a scoped
-	// MCP server is a credential the box holds, and the bridge is the seat's
-	// engine-side surface — its colleagues, its channels, its memory, its
-	// submission.
-	var servers map[string]sandbox.MCPServer
-	if settings != nil {
-		servers = e.boxServers(ctx, company, l.seat, settings)
-	}
-
-	run := newExecutorRun(agent, runEnv)
-	if len(run.withheld) > 0 {
-		log.WarnContext(ctx, "sandbox_credential_withheld", "seat", handle, "variables", run.withheld,
-			"detail", "the run's harness signs in by these names, so the agent's own integration "+
-				"credentials are not put there: run the seat's executor on an entry that signs in by another name")
-	}
+	run := newExecutorRun(agent)
 	// THE RUN'S MODEL ON ITS SESSION, before the session opens: see
 	// [mcpbridge.Session.Model].
 	session.Model = run.model
@@ -388,9 +362,9 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		Harness:         agent.Harness(),
 		PauseTTL:        pauseTTL(settings),
 		MaxTurns:        maxTurnsFor(settings),
-		Env:             run.env,
 		CredentialFiles: run.files(),
 		CredentialRules: run.fileRules(),
+		LoginPaths:      run.loginPaths,
 	})
 	// THE TURN'S NOTES, sealed for the record the launch opens: the seat a
 	// person's authority is decided on, and what the brief carries, read by
@@ -451,7 +425,7 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 	// grants a repository on the row, which Gitlet's box admission
 	// reads on every request. Its environment is the launch's own, over the
 	// run environment just assembled, never the spec's or the row's.
-	boxGit := e.launchBoxGit(l.seat, l.turn.RunID, run.env)
+	boxGit := e.launchBoxGit(l.seat, l.turn.RunID)
 
 	holds := launchHolds(l.turn.Holding(), pending, l.turn.RunID)
 	var (
@@ -462,18 +436,15 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		bridgeFrom int
 	)
 	result, err := coordinator.Launch(ctx, manager, withRunsOwn(req, pick, sandbox.LaunchRequest{
-		Turn:       ref,
-		BoxWeight:  weight,
-		ReadBox:    e.boxUnread(ctx, company, handle, cell),
-		Spec:       spec,
-		Setup:      runEnv.setup,
-		MCPServers: servers,
-		// WHAT OF ITS ENVIRONMENT IS A CREDENTIAL, which only this side can
-		// tell, for its session's scrub.
-		Secrets: launchSecrets(agent, runEnv, run.env),
-		// AND THE PATHS ITS BOX FILES ARE NAMED BY, under the box's home,
-		// joined onto the box's own once the launch has one.
-		HomePaths: run.homePaths,
+		Turn:    ref,
+		BoxRoom: needs,
+		ReadBox: e.boxUnread(ctx, company, handle, cell),
+		Spec:    spec,
+		// WHAT THE BOX IS GIVEN, read by the launch itself right before its box
+		// is made: a credential issued now could be over by then.
+		Given: func(ctx context.Context) (sandbox.Given, error) {
+			return e.launchGiven(ctx, company, l.seat, agent, req.Surface, l.resumed())
+		},
 		Skills:    req.Skills.Box(),
 		Model:     run.model,
 		Effort:    run.effort,
@@ -494,9 +465,6 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		GitHubMirrors: mirrors,
 		Browser:       browserLaunch(company, settings, cell),
 		ProviderKey:   member.Key,
-		// THE SIGN-IN THE JOB'S HARNESS IS HANDED, on the job's record: what
-		// its collection compares the entry's against ([Engine.signInReplaced]).
-		SignInID: string(agent.SignInID()),
 		// AND THE ENTRY IT RUNS UNDER, which every session the launch would
 		// continue is held to ([sandbox.EntryContinues]).
 		Entry:  agent.EntryID(),
@@ -864,6 +832,10 @@ func (l *agentLauncher) droppedAlone(ctx context.Context, s *runner.SessionConti
 	return without
 }
 
+// resumed reports whether a resumed segment makes l's launches, by the window
+// only its launcher holds ([agentLauncher.relaunchRefusedIn]).
+func (l *agentLauncher) resumed() bool { return l.relaunchRefusedIn != nil }
+
 // refusedIn is every window an earlier try of this launcher's work was refused
 // below its floor in, none where none is known: on a resumed segment, the one
 // its job's record names ([agentLauncher.relaunchRefusedIn]); on a dispatched
@@ -877,7 +849,7 @@ func (l *agentLauncher) droppedAlone(ctx context.Context, s *runner.SessionConti
 // ([Dispatcher.Gone]), so a try refused for anything but its floor (a chain at
 // its limit included) leaves the next try held as it was.
 func (l *agentLauncher) refusedIn() []sandbox.BudgetWindow {
-	if l.relaunchRefusedIn != nil {
+	if l.resumed() {
 		return []sandbox.BudgetWindow{*l.relaunchRefusedIn}
 	}
 	if len(l.delivery) == 0 || l.company == nil || l.company.Org == nil {
@@ -1144,8 +1116,7 @@ func bridgeOpening(endpoint string, s *mcpbridge.Session, steered bool, wait tim
 }
 
 // withRunsOwn is out with what req says of the run itself beside the launch's
-// decisions: an LLM fleet's decision record of the member it took; how many
-// tools the box's own servers list ([boxServersListed]); the leads its fresh
+// decisions: an LLM fleet's decision record of the member it took; the leads its fresh
 // brief opened with, which the launch keeps for its job; and the read
 // its briefs were built from ([sandbox.LaunchRequest.BriefRead]). Set beside
 // [agentLauncher.launch]'s literal rather than in it, since that literal is the
@@ -1155,7 +1126,6 @@ func withRunsOwn(req runner.AgentRunRequest, pick *fleet.Pick, out sandbox.Launc
 	if pick != nil {
 		out.Fleet = runner.FleetDecision([]*fleet.Pick{pick}, pick.Key)
 	}
-	out.MCPTools = boxServersListed(req.Surface, out.MCPServers)
 	out.FreshOwn = req.FreshOwn
 	out.BriefRead = req.BriefRead
 	// AND HOW ITS FRESH BRIEF IS TOLD AGAIN under a verdict the launch decides
@@ -1166,7 +1136,7 @@ func withRunsOwn(req runner.AgentRunRequest, pick *fleet.Pick, out sandbox.Launc
 }
 
 // boxServersListed is how many tools servers, the box's own, list its harness,
-// as surface's universe holds them ([sandbox.LaunchRequest.MCPTools]): every
+// as surface's universe holds them ([sandbox.Given.MCPTools]): every
 // tool of each, since the launch hands a box a server only whole
 // ([sandboxMCP]), and the bridge offers none of them, so a run's own servers
 // are the bridge's and these. Counted from the seat's tools rather than asked
@@ -1272,7 +1242,7 @@ func (l *agentLauncher) SeatMemory(context.Context) prompts.SeatMemory {
 // vendorMemory is the harness of each of agents, members of seat's executor
 // chain, whose run is offered a memory its vendor keeps
 // ([executor.OffersVendorMemory]), judged on the model and the env that run
-// gets: [Engine.declaredRun], composed by [newExecutorRun].
+// gets: [Engine.declaredRun], composed by [newExecutorEnv].
 func (e *Engine) vendorMemory(c *Company, seat *org.Role, agents []*harness.Provider) []string {
 	if c == nil || c.catalogue == nil || len(agents) == 0 {
 		return nil
@@ -1280,8 +1250,8 @@ func (e *Engine) vendorMemory(c *Company, seat *org.Role, agents []*harness.Prov
 	declared := e.declaredRun(c, seat)
 	var vendor []string
 	for _, agent := range agents {
-		run := newExecutorRun(agent, declared)
-		if executor.OffersVendorMemory(agent.Harness(), run.env, run.model) {
+		env := newExecutorEnv(agent, declared).env
+		if executor.OffersVendorMemory(agent.Harness(), env, agent.ModelArgument()) {
 			vendor = append(vendor, agent.Harness())
 		}
 	}
@@ -1289,7 +1259,7 @@ func (e *Engine) vendorMemory(c *Company, seat *org.Role, agents []*harness.Prov
 }
 
 // declaredRun is the env a run of seat gets before its member's own
-// composition, which [newExecutorRun] lays over it: the seat's own layers as
+// composition, which [newExecutorEnv] lays over it: the seat's own layers as
 // the launch merges them ([declaredEnv]), so whatever role.sandbox.env or a
 // setup step sets counts, each resolved as the launch resolves it
 // ([resolvedValues]), on the base resolver, which issues nothing: a name that
@@ -1297,8 +1267,8 @@ func (e *Engine) vendorMemory(c *Company, seat *org.Role, agents []*harness.Prov
 // is never a provider's URL, a model or a TMPDIR. The integrations' box
 // settings and credentials are left out: they set none of those.
 func (e *Engine) declaredRun(c *Company, seat *org.Role) runEnv {
-	return runEnv{env: resolvedValues(e.resolver(), declaredEnv(seat, seat.Sandbox, c.catalogue.DefaultSetup(),
-		e.boxDefaults(c.Config, seat.Handle())))}
+	values, absent := resolvedValues(e.resolver(), e.declaredNow(c, seat))
+	return runEnv{env: values, absent: absent}
 }
 
 // chainMemory is each member of the seat's executor chain as its memory is
@@ -1323,7 +1293,7 @@ func (l *agentLauncher) chainMemory() []executor.MemoryMember {
 		if agent, ok := m.Provider.(*harness.Provider); ok {
 			out = append(out, executor.MemoryMember{Runner: agent.Harness(),
 				Home:    manager.BoxHome(memberCell(l.company, manager, m.Key)),
-				TempDir: newExecutorRun(agent, declared).env["TMPDIR"]})
+				TempDir: newExecutorEnv(agent, declared).env["TMPDIR"]})
 		}
 	}
 	return out

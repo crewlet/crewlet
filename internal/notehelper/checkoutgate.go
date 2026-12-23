@@ -18,7 +18,7 @@ import (
 // first. The core claims, copies and logs as for any harness, never reading a
 // gated checkout's instructions or walking its skills itself; checkout-launch's
 // `budget` and hermes-nested's -room bound the answer (hermesrepo.go). The
-// package doc's "Checkouts below the working directory" has the rest.
+// package doc's "Checkouts in the workspace" has the rest.
 
 // checkoutGate is the harness's own answer for the checkouts a firing may
 // claim, keyed by root as the firing names one (the working directory joined

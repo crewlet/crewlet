@@ -1,16 +1,21 @@
 package doclet_test
 
 import (
+	"bytes"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/providers/embeddings"
 	"github.com/crewlet/crewlet/internal/search"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
@@ -40,6 +45,15 @@ func searchStore(t *testing.T, docs map[string][2]string) (*doclet.Searcher, *st
 			t.Fatalf("insert page %s: %v", id, err)
 		}
 	}
+	return doclet.NewSearcher(doclet.SearcherOptions{
+		Index: sweptIndex(t, db), SkillsContainer: func() string { return "SKILLS" },
+	}), db
+}
+
+// sweptIndex is an index over db that has finished its first pass, before which a
+// search covers nothing.
+func sweptIndex(t *testing.T, db *store.DB) *search.Indexer {
+	t.Helper()
 	x := search.NewIndexer(db, db.Replicated().Reader())
 	for quiet := 0; quiet < 2; {
 		worked, err := x.Sweep(t.Context())
@@ -52,9 +66,7 @@ func searchStore(t *testing.T, docs map[string][2]string) (*doclet.Searcher, *st
 			quiet++
 		}
 	}
-	return doclet.NewSearcher(doclet.SearcherOptions{
-		Index: x, SkillsContainer: func() string { return "SKILLS" },
-	}), db
+	return x
 }
 
 // A TOOL-SKILL PAGE COSTS THE ANSWER THAT PAGE AND NEVER A PLACE: a search walks
@@ -81,6 +93,55 @@ func TestAToolSkillPageCostsTheAnswerNoPlace(t *testing.T) {
 		if hit.Container != "ENG" {
 			t.Errorf("a %s page was returned: %+v", hit.Container, hit)
 		}
+	}
+}
+
+// A VECTOR WHOSE PAGE IS GONE ANSWERS NOTHING, and costs the page behind it no place:
+// a vectors' log restored from an older copy can bring one back after its withdrawal.
+//
+// Mutation: hand back a candidate the index could not read, and the answer is an empty hit.
+func TestAVectorOfAPageThatIsGoneAnswersNothing(t *testing.T) {
+	t.Parallel()
+	const model, dim = "suite-embed", 8
+	_, db := searchStore(t, map[string][2]string{"here": {"ENG", "Release notes"}})
+	t.Cleanup(func() { _ = db.Close() })
+	applier := search.NewApplier()
+	if err := db.Replicated().Tx(t.Context(), func(tx *sql.Tx) error {
+		for i, id := range []string{"gone", "here"} {
+			subject := search.Subject{Source: search.SourcePage, ID: id}
+			payload, err := search.VectorRecord{
+				RecordEnvelope: search.RecordEnvelope{
+					Subject: subject, Op: search.OpEmbed, Gen: 1, CreatedAt: time.Now().UTC(),
+					Scope: statelog.ScopeSet{Paths: []string{search.ScopePath("ENG", subject)}},
+				},
+				Container: "ENG", Model: model, Dim: dim,
+				Embedding: bytes.Repeat([]byte{0, 0, 128, 63}, dim),
+			}.Encode()
+			if err != nil {
+				return err
+			}
+			if _, err := applier.Apply(t.Context(), tx, statelog.Record{
+				Position: statelog.Position{Stream: "S", Generation: 1, Seq: uint64(i) + 1}, Payload: payload,
+			}, statelog.ApplyOptions{}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("apply the vectors: %v", err)
+	}
+	s := doclet.NewSearcher(doclet.SearcherOptions{
+		Index: sweptIndex(t, db),
+		Vectors: search.NewQueryVectors(func() (embeddings.Embedder, string, bool) {
+			return embeddings.NewFake(dim), model, true
+		}),
+	})
+	answer := s.Search(t.Context(), knowledge.Query{Text: "what shipped", Mode: knowledge.ModeSemantic, Limit: 1})
+	if answer.Outcome.Degraded != knowledge.NotDegraded || answer.Outcome.Coverage.BucketsMissing != 0 {
+		t.Fatalf("the search by meaning did not run: %+v", answer.Outcome)
+	}
+	if len(answer.Hits) != 1 || answer.Hits[0].PageID != "here" {
+		t.Errorf("answered %+v, want the one page there is", answer.Hits)
 	}
 }
 

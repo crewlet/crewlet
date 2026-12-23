@@ -219,7 +219,7 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAHermesRun(t *testing.T) {
 		t.Errorf("clone: a subagent's call or a later one was handed %q, %q", deref(nested["subagent"]), deref(nested["main-2"]))
 	}
 	if got, want := deref(nested["main-1"]), "cloned\n\n"+label("late")+"## AGENTS.md\n\nLATE-INSTRUCTIONS\n\n"+
-		"# Left out of the repositories below the working directory\n\n- "+lateLine; got != want {
+		"# Left out of the repositories in the workspace\n\n- "+lateLine; got != want {
 		t.Errorf("clone: the main loop's next result was\n%q\nwant\n%q", got, want)
 	}
 	// No copy outlives the run.
@@ -339,7 +339,7 @@ func TestAHermesWhoseReadCodeMovedStartsWithoutItsCheckouts(t *testing.T) {
 		t.Fatal(err)
 	}
 	errs := boxFile(t, box, p.Err())
-	for _, line := range []string{"crewlet: no repository below the working directory is handed its instructions and " +
+	for _, line := range []string{"crewlet: no repository in the workspace is handed its instructions and " +
 		"skills: Hermes Agent 0.23.3 moved what the runner reads of its code " +
 		"(agent.prompt_builder.discover_context_files is gone)",
 		"crewlet: " + work + "/repo is not handed its instructions and skills, since the run hands no checkout after " +
@@ -473,7 +473,7 @@ func TestATrustedCloneDuringAHermesRunBringsItsSkills(t *testing.T) {
 	want := "cloned\n\nfor `late` with root " + real + "/late\n\n## AGENTS.md\n\nLATE-INSTRUCTIONS\n\n# Skills of " + real +
 		"/late\n\nEach is a set of local instructions to follow, stored in its `SKILL.md` file; to use one, read that " +
 		"file.\n- late:fix: Does fix. (file: " + p.HermesSkills() + "/late:fix/SKILL.md)\n\n# Left out of the " +
-		"repositories below the working directory\n\n- " + quarantined
+		"repositories in the workspace\n\n- " + quarantined
 	if got := deref(nested["main-1"]); got != want {
 		t.Errorf("the main loop's next result was\n%q\nwant\n%q", got, want)
 	}

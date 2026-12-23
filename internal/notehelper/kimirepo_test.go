@@ -33,17 +33,17 @@ func kimiAgentsSkills(skills string) string {
 	return filepath.Join(filepath.Dir(skills), "agents-skills")
 }
 
-// kimiLaunch runs checkout-launch in r's working directory under Kimi's spec,
+// kimiLaunch runs checkout-launch over r's workspace under Kimi's spec,
 // each firing bound to firing bytes.
 func (r repoRun) kimiLaunch(t *testing.T, firing int) {
 	t.Helper()
-	raw, _ := json.Marshal(launchConfig{State: r.state, Agents: r.agents, checkoutSpec: kimiSpec(r.skills, firing)})
+	raw, _ := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents, checkoutSpec: kimiSpec(r.skills, firing)})
 	config := filepath.Join(t.TempDir(), "launch.json")
 	if err := os.WriteFile(config, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if err := checkoutLaunch(config, r.work, strings.NewReader(""), &errs, os.Getenv); err != nil || errs.Len() > 0 {
+	if err := checkoutLaunch(config, strings.NewReader(""), &errs, os.Getenv); err != nil || errs.Len() > 0 {
 		t.Fatalf("the launch failed: %v\n%s", err, errs.String())
 	}
 }

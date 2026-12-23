@@ -6,7 +6,7 @@
  * THREE CATEGORIES, THREE FIELDS. The engine resolves a seat's three jobs from
  * three fields (`SEAT_JOB_FIELDS`, held to the engine by a Go gate), and the
  * page offers each as a category: Coding is `llm`; Reviewing is `llm_review`;
- * Routines is `llm_triage`. Ask Crewlet and
+ * Routines is `llm_intake`. Ask Crewlet and
  * the Advisor are the company's, not a seat's: `assistant.model` and
  * `advisor.model`, with no seats.
  *
@@ -51,17 +51,17 @@ export const CATEGORY_ORDER: readonly JobCategory[] = ["coding", "reviews", "rou
 export const CATEGORY_JOBS: Readonly<Record<JobCategory, readonly SeatJob[]>> = {
   coding: ["executor"],
   reviews: ["review"],
-  routines: ["triage"],
+  routines: ["intake"],
 };
 
 /** The category each seat job belongs to. */
 export const CATEGORY_OF: Readonly<Record<SeatJob, JobCategory>> = {
   executor: "coding",
   review: "reviews",
-  triage: "routines",
+  intake: "routines",
 };
 
-/** The fields a category writes, as its tooltip names them: "llm_triage". */
+/** The fields a category writes, as its tooltip names them: "llm_intake". */
 export function categoryFields(category: JobCategory): string[] {
   return CATEGORY_JOBS[category].map((j) => SEAT_JOB_FIELDS[j]);
 }

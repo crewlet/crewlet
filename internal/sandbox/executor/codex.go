@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -158,6 +159,10 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 
+	// THE HOME'S OWN CONFIGURATION, held before the script began, back on an exit
+	// or a signal ahead of the traps below that end the server first.
+	line(`cxput() { %s; }; trap cxput EXIT`, codexRestoreHome(paths))
+	b.WriteString(putOnSignal("cxput"))
 	b.WriteString(endPrologue(paths, times.stop))
 	b.WriteString(endHarness(""))
 	line(`command -v codex > /dev/null || { echo 'crewlet: no codex on the box PATH' >&2; exit 127; }`)
@@ -167,9 +172,8 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`mkdir -p %s %s && chmod 700 %s || exit 1`, q(paths.CodexHome()), q(paths.CodexSessions()),
 		q(paths.CodexHome()))
 	line(`apid= hpid= tpid= gpid= tid= before=0 r=`)
-	watch, unwatch := watcher("tpid", `while kill -0 $$ 2> /dev/null; do thread && break; sleep 0.1; done; while kill -0 $$ 2> /dev/null; do rollout && break; sleep 0.1; done; `+
-		`while kill -0 $$ 2> /dev/null; do spawned; `+watcherPoll+`; done`)
-	b.WriteString(goneFunction)
+	watch, unwatch := watcher("tpid", `while ! gone $$; do thread && break; sleep 0.1; done; while ! gone $$; do rollout && break; sleep 0.1; done; `+
+		`while ! gone $$; do spawned; `+watcherPoll+`; done`)
 	// stop: the watcher, the helper, then the app-server, TERM again on each
 	// probe: on TERM it finishes the running turn first, and a second TERM
 	// ends it at once (measured on 0.171.0), all within the job's grace.
@@ -425,7 +429,7 @@ func codexStartHelper(req sandbox.RunRequest, session Session, paths Paths) stri
 	// The helper is executable: the repository gate made it so ([checkoutHome.gate]).
 	return named + fmt.Sprintf(`%[1]s%[2]s%[3]s < /dev/null > /dev/null &
 hpid=$!
-( while kill -0 $$ 2> /dev/null && ! gone "$hpid"; do sleep %[4]s; done; kill -0 $$ 2> /dev/null || exit 0; look=; while %[6]s < /dev/null > /dev/null 2>&1; [ $? = %[7]d ]; do if [ -S %[9]s ] || gone "$apid"; then : > %[8]s; exit 0; fi; [ -z "$look" ] || break; look=1; sleep %[4]s; done; : > %[5]s; [ -S %[9]s ] && %[2]s -interrupt-once < /dev/null > /dev/null || end "$apid" again ) &
+( while ! gone $$ && ! gone "$hpid"; do sleep %[4]s; done; ! gone $$ || exit 0; look=; while %[6]s < /dev/null > /dev/null 2>&1; [ $? = %[7]d ]; do if [ -S %[9]s ] || gone "$apid"; then : > %[8]s; exit 0; fi; [ -z "$look" ] || break; look=1; sleep %[4]s; done; : > %[5]s; [ -S %[9]s ] && %[2]s -interrupt-once < /dev/null > /dev/null || end "$apid" again ) &
 gpid=$!
 `, env, base, flags, codexGuardPoll, q(paths.CodexHelperLost()), codexAlive(paths), codexHoldLost, q(paths.CodexHelperEnded()), sock) + joined
 }
@@ -753,10 +757,18 @@ func (Codex) Output(paths Paths) Output {
 	return Output{Stdout: paths.Result(), Events: true, BriefOnStdin: true}
 }
 
-// routing answers [router] with the key alone: a Codex run's calls go to its
-// built-in provider, and OPENAI_BASE_URL in its env moved no request (measured
-// on 0.171.0, stand-ins at both routes: neither was reached).
-func (Codex) routing() []routeVar { return routes(roleSigns, codexKeyEnv) }
+// routing answers [router] with the key, the access token, a workload's identity
+// (any one of its five selects it over every other sign-in), where a login's
+// refresh and sign-out go, and where an access token is asked whose it is or an
+// agent identity's run is registered (0.180.0's login crate). A Codex run's calls
+// go to its built-in provider: OPENAI_BASE_URL in its env moved no request
+// (measured on 0.171.0, stand-ins at both routes: neither was reached).
+func (Codex) routing() []routeVar {
+	return slices.Concat(routes(roleSigns, codexKeyEnv, "CODEX_ACCESS_TOKEN", "OPENAI_FEDERATION_RULE_ID",
+		"OPENAI_IDENTITY_TOKEN_FILE", "OPENAI_IDENTITY_TOKEN_SOURCE", "OPENAI_SPIFFE_AUDIENCE", "OPENAI_SPIFFE_ID"),
+		routes(roleEndpoint, "CODEX_REFRESH_TOKEN_URL_OVERRIDE", "CODEX_REVOKE_TOKEN_URL_OVERRIDE",
+			"CODEX_AUTHAPI_BASE_URL", "CODEX_AGENT_IDENTITY_AUTHAPI_BASE_URL"))
+}
 
 // Pins is CODEX_HOME, the box's own [Paths.CodexHome], where the run's
 // configuration, login, sessions and skills are, whatever a profile sets.

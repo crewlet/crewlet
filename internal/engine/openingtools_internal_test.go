@@ -3,7 +3,6 @@ package engine
 import (
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -81,11 +80,10 @@ func TestALaunchCountsTheToolsOfTheServersItsBoxIsHanded(t *testing.T) {
 	surface := tools.NewSurface("execute", reg.Snapshot(), []string{"read_page", "list_tickets"})
 	box := map[string]sandbox.MCPServer{"github": {Name: "github", Transport: sandbox.TransportStdio,
 		Command: "github-mcp"}}
-	req := runner.AgentRunRequest{Surface: surface}
-	if got := withRunsOwn(req, nil, sandbox.LaunchRequest{MCPServers: box}).MCPTools; got != 3 {
+	if got := boxServersListed(surface, box); got != 3 {
 		t.Errorf("a launch handing its box github says its servers list %d tools, want github's 3", got)
 	}
-	if got := withRunsOwn(req, nil, sandbox.LaunchRequest{}).MCPTools; got != 0 {
+	if got := boxServersListed(surface, nil); got != 0 {
 		t.Errorf("a launch handing its box no server says its servers list %d tools, want none", got)
 	}
 }

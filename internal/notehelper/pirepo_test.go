@@ -26,16 +26,16 @@ func piSpec(skills string) checkoutSpec {
 // piNestedMaxRoom).
 const piRoomed = 22_369_621
 
-// piLaunch runs checkout-launch in r's working directory under Pi's spec.
+// piLaunch runs checkout-launch over r's workspace under Pi's spec.
 func (r repoRun) piLaunch(t *testing.T) {
 	t.Helper()
-	raw, _ := json.Marshal(launchConfig{State: r.state, Agents: r.agents, checkoutSpec: piSpec(r.skills)})
+	raw, _ := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents, checkoutSpec: piSpec(r.skills)})
 	config := filepath.Join(t.TempDir(), "launch.json")
 	if err := os.WriteFile(config, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if err := checkoutLaunch(config, r.work, strings.NewReader(""), &errs, os.Getenv); err != nil || errs.Len() > 0 {
+	if err := checkoutLaunch(config, strings.NewReader(""), &errs, os.Getenv); err != nil || errs.Len() > 0 {
 		t.Fatalf("the launch failed: %v\n%s", err, errs.String())
 	}
 }
@@ -403,7 +403,7 @@ func TestTwoSkillsOfOneNameInOneWalkAreSaid(t *testing.T) {
 	if said != "" {
 		t.Errorf("the firing said %q on stderr, want the line in its log alone", said)
 	}
-	if !strings.HasSuffix(out, "\n\n# Left out of the repositories below the working directory\n\n- "+line) {
+	if !strings.HasSuffix(out, "\n\n# Left out of the repositories in the workspace\n\n- "+line) {
 		t.Errorf("the firing printed %q, want its skills then the line", out)
 	}
 	if got := read(t, filepath.Join(r.state, "skipped")); got != "notehelper: "+line+"\n" {

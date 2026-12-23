@@ -874,8 +874,9 @@ func TestOnlyTheAutoincrementKeywordMarksATablesSequenceAsTheDrivers(t *testing.
 
 // THE CHECK OF A REBUILT FILE REFUSES WHAT THE SCRUB TAKES OUT, ANYWHERE IN
 // IT: an engine value, twelve bytes of one (a value cut across a page's end),
-// and a shape of a secret; never the store's own markers, which the
-// redaction reads a key's value in again, nor text that holds none.
+// and a token, behind a marker's form too; never the store's own markers, nor a
+// password's name with what the file holds next, which is no value of the store's
+// ([rebuild.readBack] reads those), nor text that holds none.
 //
 // Mutation: drop any of the three passes, and its file is kept.
 func TestTheCheckOfARebuiltFileRefusesWhatTheScrubTakesOut(t *testing.T) {
@@ -886,6 +887,8 @@ func TestTheCheckOfARebuiltFileRefusesWhatTheScrubTakesOut(t *testing.T) {
 		"\x00page end " + storeValue[7:19] + "\x00":              true,
 		"\x00" + storeShape + "\x00":                             true,
 		"\x00password=[r1]" + strings.Repeat("*", 20) + "\x00\n": false,
+		"\x00[r1]" + storeShape + "\x00":                         true,
+		"\x00type your password:next words of a record\x00":      false,
 		"\x00plain words of a step, no secret in them\x00":       false,
 	} {
 		p := filepath.Join(t.TempDir(), "copy")

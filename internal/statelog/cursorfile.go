@@ -157,6 +157,12 @@ type Checkpoint struct {
 	// the position, zero for unknown. A record at or below the position that is
 	// newer was written after the log was restored from an older copy.
 	NewestAt time.Time
+
+	// FollowedFrom is the first sequence read after a reanchor, or an adoption, last
+	// placed the checkpoint, zero for unknown. Only the vectors' log reads it, and there
+	// these rows consumed or retained every record below it. On a log that claims an
+	// identity a reanchor may have discarded some of them.
+	FollowedFrom uint64
 }
 
 // CheckpointOf reads ONE stream's committed checkpoint row, whole, out of the
@@ -167,12 +173,12 @@ type Checkpoint struct {
 // ([CheckpointDiverged]): a sequence from one read paired with the instant of
 // another's names no record this node ever consumed.
 func CheckpointOf(ctx context.Context, db ReadEstate, stream string) (Checkpoint, bool, error) {
-	var generation, seq, created, storedAt, newest int64
+	var generation, seq, created, storedAt, newest, followed int64
 	err := db.Read(ctx, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(ctx, `
-			SELECT generation, seq, stream_created_at, stored_at, newest_stored_at
+			SELECT generation, seq, stream_created_at, stored_at, newest_stored_at, followed_from
 			FROM statelog_cursor WHERE stream = ?`,
-			stream).Scan(&generation, &seq, &created, &storedAt, &newest)
+			stream).Scan(&generation, &seq, &created, &storedAt, &newest, &followed)
 	})
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -185,5 +191,7 @@ func CheckpointOf(ctx context.Context, db ReadEstate, stream string) (Checkpoint
 		KeyedTo:  store.DecodeTime(created),
 		StoredAt: decodeInstant(storedAt),
 		NewestAt: decodeInstant(newest),
+
+		FollowedFrom: uint64(followed),
 	}, true, nil
 }

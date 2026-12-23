@@ -29,7 +29,8 @@ import (
 // IndexHead is the semantic index's row, without the centroids: what is
 // installed, in which embedding space, and what its latest measurement found.
 type IndexHead struct {
-	// Generation is the packed position of the record that installed it.
+	// Generation is the packed position this node applied the record that
+	// installed it at.
 	Generation int64
 	// Log is the vector log it was trained for.
 	Log   string
@@ -55,6 +56,10 @@ type IndexHead struct {
 	// measurement, which an older one never replaces.
 	measuredBy int64
 }
+
+// Name is what a record says it is about this index by, the same on every node
+// ([indexName]). Generation is this node's own, and only orders its rows.
+func (h IndexHead) Name() string { return indexName(h.Generation, h.Digest) }
 
 // InSpace reports whether the head is about the given embedding space — an
 // index there, or a verdict about it.
@@ -470,7 +475,7 @@ func (a Applier) install(ctx context.Context, tx *sql.Tx, vec VectorRecord, at s
 func (a Applier) measure(ctx context.Context, tx *sql.Tx, vec VectorRecord, at statelog.Position) (int, error) {
 	rec := *vec.Measure
 	head, ok, err := readIndexHead(ctx, tx)
-	if err != nil || !ok || head.Lists == 0 || head.Generation != rec.Index ||
+	if err != nil || !ok || head.Lists == 0 || head.Name() != rec.Name ||
 		at.Packed() <= head.measuredBy {
 		return 0, err
 	}
@@ -489,7 +494,7 @@ func (a Applier) measure(ctx context.Context, tx *sql.Tx, vec VectorRecord, at s
 
 // reassign re-files one batch of the installed index's rollout.
 //
-// A BATCH FOR ANY OTHER GENERATION APPLIES NOTHING: its index has been
+// A BATCH FOR ANY OTHER INDEX APPLIES NOTHING: its index has been
 // replaced, and the rollout of the one that replaced it covers the same rows.
 // Every holder applies the same batch at the same position, reads its range
 // from the same rollout table, and a row's list is a function of its own code
@@ -497,7 +502,7 @@ func (a Applier) measure(ctx context.Context, tx *sql.Tx, vec VectorRecord, at s
 // same lists.
 func (a Applier) reassign(ctx context.Context, tx *sql.Tx, batch ReassignRecord) (int, error) {
 	head, ok, err := readIndexHead(ctx, tx)
-	if err != nil || !ok || head.Lists == 0 || head.Generation != batch.Index {
+	if err != nil || !ok || head.Lists == 0 || head.Name() != batch.Name {
 		return 0, err
 	}
 	var r RolloutRange
@@ -508,8 +513,8 @@ func (a Applier) reassign(ctx context.Context, tx *sql.Tx, batch ReassignRecord)
 	if errors.Is(err, sql.ErrNoRows) {
 		// A BATCH THE INDEX'S OWN ROLLOUT DOES NOT HAVE is a writer fault:
 		// the one writer publishes batches of the rollout it installed.
-		return 0, fmt.Errorf("search: reassign batch %d of index %d, whose "+
-			"rollout has no such batch", batch.Batch, batch.Index)
+		return 0, fmt.Errorf("search: reassign batch %d of index %s, whose "+
+			"rollout has no such batch", batch.Batch, batch.Name)
 	}
 	if err != nil {
 		return 0, fmt.Errorf("search: read reassign batch %d's range: %w", batch.Batch, err)

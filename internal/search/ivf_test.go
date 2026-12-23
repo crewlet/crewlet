@@ -204,18 +204,18 @@ func TestEveryHolderBuildsTheSameIndex(t *testing.T) {
 		applyAll(t, live, log[applied:])
 		applied = len(log)
 	}
-	train := func() int64 {
+	train := func() string {
 		t.Helper()
 		catchUp()
 		index := trainedIndex(t, live, model, dim, batch)
 		add(index)
 		catchUp()
-		generation := statelog.Position{Stream: "S", Generation: 1, Seq: seq}.Packed()
+		name := search.IndexNameAt(statelog.Position{Stream: "S", Generation: 1, Seq: seq}.Packed(), index)
 		for n := range index.Index.Rollout {
-			add(reassignRecord(generation, n, len(index.Index.Rollout)))
+			add(reassignRecord(name, n, len(index.Index.Rollout)))
 		}
 		catchUp()
-		return generation
+		return name
 	}
 
 	for i := range 130 {
@@ -234,6 +234,7 @@ func TestEveryHolderBuildsTheSameIndex(t *testing.T) {
 		embed(search.SourceTask, fmt.Sprintf("n%05d", i))
 	}
 	current := train()
+	installedAt := indexOf(t, live).generation
 	add(measureRecord(current, 3))
 	// SIXTY written after the second index, which the applier files as it
 	// writes them rather than by a reassign — the path the popcount check
@@ -256,10 +257,10 @@ func TestEveryHolderBuildsTheSameIndex(t *testing.T) {
 	applyAll(t, replayed, compacted(log))
 
 	want := indexOf(t, live)
-	if want.generation != current || want.lists == 0 || want.probes != 3 {
-		t.Fatalf("the live holder installed generation %d with %d lists probing "+
-			"%d, and the log's second index is %d, measured at 3 probes",
-			want.generation, want.lists, want.probes, current)
+	if nameOf(t, live) != current || want.lists == 0 || want.probes != 3 {
+		t.Fatalf("the live holder installed %s with %d lists probing "+
+			"%d, and the log's second index is %s, measured at 3 probes",
+			nameOf(t, live), want.lists, want.probes, current)
 	}
 	for name, holder := range map[string]*store.DB{
 		"a holder applying the same log":       again,
@@ -294,10 +295,10 @@ func TestEveryHolderBuildsTheSameIndex(t *testing.T) {
 	// list. The rollout converged: nothing predates it any more.
 	centroids := decodeCentroids(want.centroids, dim, want.lists)
 	for _, row := range rowsWithCodes(t, live, dim) {
-		if row.generation != current {
+		if row.generation != installedAt {
 			t.Fatalf("%s is filed under generation %d after the rollout of %d "+
 				"applied — the rollout left a row behind", row.key, row.generation,
-				current)
+				installedAt)
 		}
 		if nearest := nearestByPopcount(row.code, centroids); row.list != nearest {
 			t.Fatalf("%s is filed in list %d and its nearest centroid by "+
@@ -362,18 +363,19 @@ func TestAPartialRepublicationStillFilesEveryRow(t *testing.T) {
 	applyAll(t, live, log)
 	older := trainedIndex(t, live, model, dim, batch)
 	add(older)
-	olderGeneration := statelog.Position{Stream: "S", Generation: 1, Seq: seq}.Packed()
+	olderName := search.IndexNameAt(statelog.Position{Stream: "S", Generation: 1, Seq: seq}.Packed(), older)
 	applyAll(t, live, log[len(log)-1:])
 	index := trainedIndex(t, live, model, dim, batch)
 	index.Index.Seed++ // another training, so another index
 	add(index)
 	generation := statelog.Position{Stream: "S", Generation: 1, Seq: seq}.Packed()
+	name := search.IndexNameAt(generation, index)
 	batches := len(index.Index.Rollout)
 	if batches < 3 {
 		t.Fatalf("the rollout has %d batches; the case needs several", batches)
 	}
 	for n := range batches {
-		add(reassignRecord(generation, n, batches))
+		add(reassignRecord(name, n, batches))
 	}
 	for i := range batch {
 		add(embedRecord(search.SourcePage, fmt.Sprintf("p%05d", i), model,
@@ -382,9 +384,9 @@ func TestAPartialRepublicationStillFilesEveryRow(t *testing.T) {
 			topicalEmbedding(rng, topics, 0.3)))
 	}
 	// THE PARTIAL RE-PUBLICATION, and a batch of the replaced index.
-	add(reassignRecord(generation, 0, batches))
-	add(reassignRecord(generation, 1, batches))
-	add(reassignRecord(olderGeneration, 2, len(older.Index.Rollout)))
+	add(reassignRecord(name, 0, batches))
+	add(reassignRecord(name, 1, batches))
+	add(reassignRecord(olderName, 2, len(older.Index.Rollout)))
 
 	replayed := openReplicated(t)
 	applyAll(t, replayed, compacted(log))
@@ -419,7 +421,7 @@ func TestAPartialRepublicationStillFilesEveryRow(t *testing.T) {
 func TestTheProbeIsThePoolTheTrainingMeasured(t *testing.T) {
 	t.Parallel()
 	const dim, model = 32, "probe-embed"
-	db, generation := indexedStore(t, model, dim, 1600)
+	db, _ := indexedStore(t, model, dim, 1600)
 	c, keys := corpusAndKeys(t, db, model, dim)
 	head := indexOf(t, db)
 	index, err := search.DecodeIVF(dim, head.lists, head.centroids)
@@ -473,7 +475,7 @@ func TestTheProbeIsThePoolTheTrainingMeasured(t *testing.T) {
 						"and the SQL first stage reports %+v", q, shape.name,
 						probes, report)
 				case lists > 0 && (report.Method != search.Stage1IVF ||
-					report.IVFGeneration != generation || report.Probed != lists ||
+					report.Index != nameOf(t, db) || report.Probed != lists ||
 					report.Stale):
 					t.Fatalf("query %d, %s, at %d probes: the training read %d "+
 						"lists and the SQL first stage reports %+v", q,
@@ -576,9 +578,14 @@ func TestAnOlderIndexNeverReplacesANewerOne(t *testing.T) {
 			"it (now %d)", generation, got.generation)
 	}
 
-	applyAt(t, db, measureRecord(generation, 2), 1<<30)
-	applyAt(t, db, measureRecord(generation, 5), 1<<29)   // older
-	applyAt(t, db, measureRecord(generation-1, 7), 1<<31) // another index
+	applyAt(t, db, measureRecord(nameOf(t, db), 2), 1<<30)
+	applyAt(t, db, measureRecord(nameOf(t, db), 5), 1<<29) // older
+	// ANOTHER INDEX AT THE SAME SEQUENCE, as a log restored from an older copy
+	// can hold one: only its centroids tell the two apart.
+	other := older
+	other.Index = &search.IndexRecord{Centroids: bytes.Clone(older.Index.Centroids)}
+	other.Index.Centroids[0] ^= 1
+	applyAt(t, db, measureRecord(search.IndexNameAt(generation, other), 7), 1<<31)
 	if got := indexOf(t, db); got.probes != 2 || got.generation != generation {
 		t.Fatalf("after a measurement at 2 probes, an older one at 5 and one of "+
 			"another index at 7, the index probes %d (generation %d)",
@@ -592,6 +599,59 @@ func TestAnOlderIndexNeverReplacesANewerOne(t *testing.T) {
 			t.Fatalf("a measurement re-filed %s under %d — it changes how the "+
 				"index is read and never a row", row.key, row.generation)
 		}
+	}
+}
+
+// AN INDEX HAS ONE NAME, WHATEVER GENERATION A NODE APPLIED IT UNDER.
+//
+// Each data node re-anchors its own copy of the vector log, so after a restore one
+// record lands under two generations in one fleet. The duty's node names the index
+// in every batch and measurement it publishes: named by its own generation, they
+// applied nothing on the other node, whose rows then stayed unfiled for good and
+// were read in full by every search. Checked with the duty on either node.
+// Mutation: name the index by its packed position.
+func TestAnIndexIsNamedAlikeAcrossGenerations(t *testing.T) {
+	t.Parallel()
+	const dim, model, batch = 32, "named-embed", 100
+	rng := rand.New(rand.NewPCG(5, 17))
+	topics := topicCentres(rng, 4, dim)
+	for name, duty := range map[string]int{"the duty never re-anchored": 0, "the duty re-anchored": 1} {
+		t.Run(name, func(t *testing.T) {
+			holders := []*store.DB{openReplicated(t), openReplicated(t)}
+			seq := uint64(0)
+			// apply appends one record: the second holder has re-anchored.
+			apply := func(rec search.VectorRecord) {
+				t.Helper()
+				seq++
+				for i, db := range holders {
+					applyAll(t, db, []logged{{seq: seq, rec: rec, gen: uint32(i + 1)}})
+				}
+			}
+			for i := range 3 * batch {
+				apply(embedRecord(search.SourceTask, fmt.Sprintf("t%05d", i), model,
+					topicalEmbedding(rng, topics, 0.3)))
+			}
+			index := trainedIndex(t, holders[duty], model, dim, batch)
+			apply(index)
+			published := nameOf(t, holders[duty])
+			for n := range index.Index.Rollout {
+				apply(reassignRecord(published, n, len(index.Index.Rollout)))
+			}
+			apply(measureRecord(published, 3))
+			for i, db := range holders {
+				head := indexOf(t, db)
+				if got := nameOf(t, db); got != published || head.probes != 3 {
+					t.Errorf("holder %d has index %s at %d probes, want %s at the 3 measured",
+						i, got, head.probes, published)
+				}
+				for _, row := range rowsWithCodes(t, db, dim) {
+					if row.generation != head.generation {
+						t.Fatalf("holder %d left %s filed under %d, want its index's %d: "+
+							"the batches re-filed nothing there", i, row.key, row.generation, head.generation)
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -1151,6 +1211,8 @@ func sourceSuffix(source search.Source) string {
 type logged struct {
 	seq uint64
 	rec search.VectorRecord
+	// gen is the generation the holder applies it under, 1 where unset.
+	gen uint32
 }
 
 // compacted is what a compacted stream keeps of log: the newest record of
@@ -1193,26 +1255,26 @@ func forgetRecord(source search.Source, id string) search.VectorRecord {
 	}}
 }
 
-func reassignRecord(generation int64, batch, batches int) search.VectorRecord {
-	subject := search.ReassignSubject(generation, batch)
+func reassignRecord(index string, batch, batches int) search.VectorRecord {
+	subject := search.ReassignSubject(index, batch)
 	return search.VectorRecord{
 		RecordEnvelope: search.RecordEnvelope{
 			Subject: subject, Op: search.OpReassign, Gen: 1,
 			Scope: statelog.ScopeSet{Paths: []string{search.IndexScopePath(subject)}},
 		},
-		Reassign: &search.ReassignRecord{Index: generation, Batch: batch, Batches: batches},
+		Reassign: &search.ReassignRecord{Name: index, Batch: batch, Batches: batches},
 	}
 }
 
-func measureRecord(generation int64, probes int) search.VectorRecord {
-	subject := search.MeasureSubject(generation)
+func measureRecord(index string, probes int) search.VectorRecord {
+	subject := search.MeasureSubject(index)
 	return search.VectorRecord{
 		RecordEnvelope: search.RecordEnvelope{
 			Subject: subject, Op: search.OpMeasure, Gen: 1,
 			CreatedAt: time.Unix(1_700_000_000, 0).UTC(),
 			Scope:     statelog.ScopeSet{Paths: []string{search.IndexScopePath(subject)}},
 		},
-		Measure: &search.MeasureRecord{Index: generation, Probes: probes,
+		Measure: &search.MeasureRecord{Name: index, Probes: probes,
 			Measurement: search.Measurement{Sources: 1, Recall: 0.99, Floor: 0.98,
 				Shape: search.ShapeAll}},
 	}
@@ -1314,7 +1376,7 @@ func indexedStore(t *testing.T, model string, dim, n int) (*store.DB, int64) {
 	generation := statelog.Position{Stream: "S", Generation: 1, Seq: seq}.Packed()
 	for n := range index.Index.Rollout {
 		seq++
-		applyAt(t, db, reassignRecord(generation, n, len(index.Index.Rollout)), seq)
+		applyAt(t, db, reassignRecord(nameOf(t, db), n, len(index.Index.Rollout)), seq)
 	}
 	return db, generation
 }
@@ -1338,7 +1400,7 @@ func applyAll(t *testing.T, db *store.DB, entries []logged) {
 				return fmt.Errorf("encode the record at %d: %w", entry.seq, err)
 			}
 			if _, err := applier.Apply(t.Context(), tx, statelog.Record{
-				Position: statelog.Position{Stream: "S", Generation: 1, Seq: entry.seq},
+				Position: statelog.Position{Stream: "S", Generation: max(1, entry.gen), Seq: entry.seq},
 				Payload:  payload,
 			}, statelog.ApplyOptions{}); err != nil {
 				return fmt.Errorf("apply the record at %d: %w", entry.seq, err)
@@ -1369,6 +1431,19 @@ func indexOf(t *testing.T, db *store.DB) installed {
 		t.Fatalf("read the installed index: %v", err)
 	}
 	return out
+}
+
+// nameOf is what db's installed index is named in a record.
+func nameOf(t testing.TB, db *store.DB) string {
+	t.Helper()
+	var head search.IndexHead
+	if err := db.Replicated().Read(t.Context(), func(tx *sql.Tx) (err error) {
+		head, _, err = search.ReadIndex(t.Context(), tx)
+		return err
+	}); err != nil {
+		t.Fatalf("read the installed index: %v", err)
+	}
+	return head.Name()
 }
 
 // filedRows is every row's key and where it is filed, in key order.

@@ -83,6 +83,12 @@ type heldSeat struct {
 	// the seat's teardown and its lease — would otherwise run on beside the
 	// subsystems a stop tears down after the drain.
 	settled chan struct{}
+
+	// leaving is why this node is giving the seat up while a turn of its is still at
+	// work here: it starts no other from then ([Host.MayStart]), its lease is renewed,
+	// and the pass that finds none left releases it ([Host.Release]). Empty while the
+	// seat stays.
+	leaving ReleaseReason
 }
 
 // cutCause is why an establishing seat's acquire hook was cut.
@@ -285,6 +291,12 @@ type Config struct {
 	// Nil keeps every seat. It runs on the sweep path and must not block.
 	Serviceable func(ctx context.Context) (bool, string)
 
+	// AtWork reports whether a turn of the seat's is at work on this node: started
+	// and not over. A voluntary release waits for it ([Host.Release]). It must count
+	// a turn before that turn last asks [Host.MayStart], and must not block. Nil:
+	// none ever is.
+	AtWork func(handle string) bool
+
 	TTL               time.Duration
 	HeartbeatInterval time.Duration
 	SweepInterval     time.Duration
@@ -315,8 +327,10 @@ type Host struct {
 	ready   func(ctx context.Context) bool
 	// serviceable is Config.Serviceable — whether held seats may stay.
 	serviceable func(ctx context.Context) (bool, string)
-	profile     placement.NodeProfile
-	status      func(context.Context) (coord.NodeStatus, error)
+	// atWork is Config.AtWork; nil finds no turn at work.
+	atWork  func(handle string) bool
+	profile placement.NodeProfile
+	status  func(context.Context) (coord.NodeStatus, error)
 	// gitBackground is Config.GitBackground; nil on a node without the gitlet
 	// role.
 	gitBackground func() int64
@@ -438,6 +452,7 @@ func New(cfg Config) (*Host, error) {
 		seats:           cfg.Seats,
 		ready:           cfg.Ready,
 		serviceable:     cfg.Serviceable,
+		atWork:          cfg.AtWork,
 		profile:         profile,
 		status:          cfg.Status,
 		gitBackground:   cfg.GitBackground,
@@ -575,10 +590,11 @@ func (h *Host) WithHeldSeat(handle string, fn func(lease coord.Lease) error) (bo
 // store-unavailable grace keeps the seat for in-flight work. Renews go out a
 // beat inside the window ([Host.renewPeriod]); widening it would admit on an
 // older proof. An OPTIMIZATION: correctness comes from epoch-fenced writes.
+// Nor does a turn start on a seat this node is giving up ([heldSeat.leaving]).
 func (h *Host) MayStart(handle string) (int64, bool) {
 	h.mu.Lock()
 	held := h.held[handle]
-	if held == nil || held.establishing {
+	if held == nil || held.establishing || held.leaving != "" {
 		h.mu.Unlock()
 		return 0, false
 	}
@@ -636,9 +652,9 @@ func (h *Host) EpochFor(handle string) (int64, bool) {
 // older than the admission window, a batch defers, and nothing resumes the
 // queue: the admission signal is edge-triggered and the deferral never
 // entered the set, so the next renew reports "still admitted" and never
-// calls the resume hook. Not inside MayStart: the in-turn fence calls that
-// too, where a refusal stops no consumer. No hook fires here; this records
-// the edge so the RESUME fires on the next renew.
+// calls the resume hook. Not inside MayStart: a waiting answer's resume and a
+// meet's call ask that too, where a refusal stops no consumer. No hook fires
+// here; this records the edge so the RESUME fires on the next renew.
 func (h *Host) NoteDeliveryDeferred(handle string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -1030,7 +1046,8 @@ func (h *Host) Stop(ctx context.Context) {
 	log.InfoContext(ctx, "seat_host_stopped", "node", h.nodeID)
 }
 
-// ReleaseAll hands every seat back, all at once.
+// ReleaseAll hands every seat back, all at once, whatever is at work: a stop, whose
+// drain has waited for the node's turns.
 //
 // Concurrently: a teardown takes time (the MCP shutdown ladder), so
 // in sequence the last seat stays dark for the whole procession. Together the
@@ -1049,24 +1066,88 @@ func (h *Host) ReleaseAll(ctx context.Context, reason ReleaseReason) {
 	var wg sync.WaitGroup
 	for _, handle := range handles {
 		wg.Go(func() {
-			h.Release(ctx, handle, reason)
+			unlock := h.lockSeat(handle)
+			defer unlock()
+			h.releaseLocked(ctx, handle, reason)
 		})
 	}
 	wg.Wait()
 }
 
-// Release tears one seat down and gives up its lease, reporting whether the
-// lease was PROVEN released.
+// Release tears one seat down and gives up its lease, reporting whether the lease
+// was PROVEN released.
 //
-// False means one of three things and the caller must not read it as "the
-// seat moved": the seat was not held here, teardown could not be proven (so
-// the lease is deliberately kept — see [Host.Unproven]), or the store
-// could not be reached to give the row back, in which case the seat is torn
-// down locally and the row simply lapses on its own.
+// A VOLUNTARY ONE LETS THE SEAT'S TURNS END FIRST: it starts none from here, and while
+// one is at work ([Config.AtWork]) it is kept, for the pass that finds none to give up.
+// A turn torn down under is started over by the next holder, or dropped where it had
+// already written outside the engine. Never waited for here: it can have many minutes to go.
+//
+// False is never "the seat moved": a turn of it is at work, it was not held here, its
+// teardown could not be proven (the lease is kept, [Host.Unproven]), or the store could
+// not be reached to give the row back, which then lapses on its own.
 func (h *Host) Release(ctx context.Context, handle string, reason ReleaseReason) bool {
 	unlock := h.lockSeat(handle)
 	defer unlock()
+	if !reason.Fenced() && h.closeForItsTurns(ctx, handle, reason) {
+		return false
+	}
 	return h.releaseLocked(ctx, handle, reason)
+}
+
+// closeForItsTurns closes a seat this node is giving up for reason to new turns, and
+// reports whether one is still at work on it. The caller holds the seat's lock.
+//
+// CLOSED FIRST, THEN COUNTED, where a turn that starts is counted first and asks
+// [Host.MayStart] last: whichever comes second sees the other, so none starts on a seat
+// as it is handed on.
+func (h *Host) closeForItsTurns(ctx context.Context, handle string, reason ReleaseReason) bool {
+	h.mu.Lock()
+	entry := h.held[handle]
+	if entry == nil {
+		h.mu.Unlock()
+		return false
+	}
+	closed := entry.leaving != ""
+	entry.leaving = reason
+	h.mu.Unlock()
+	if h.atWork == nil || !h.atWork(handle) {
+		return false
+	}
+	if !closed {
+		log.InfoContext(ctx, "seat_leaves_after_its_turn", "seat", handle, "reason", reason.String(),
+			"hint", "a turn of this agent is at work here: the node starts no other, and gives "+
+				"the seat up once that one is over")
+		h.noteAdmission(ctx, entry.seat, false)
+	}
+	return true
+}
+
+// leavingFor is why this node is giving a seat up with a turn of it still at work, and
+// empty for one that stays or that this node does not hold.
+func (h *Host) leavingFor(handle string) ReleaseReason {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if held := h.held[handle]; held != nil {
+		return held.leaving
+	}
+	return ""
+}
+
+// keepAllBut lets every held seat but those going take turns again: what one was
+// leaving for has passed while its turn was at work (a selector widened again, a peer
+// that joined and left). Its mailbox resumes at the seat's next renew, as after a stretch
+// its ownership could not be proven.
+//
+// A SEAT THAT COULD NOT BE PREPARED STAYS CLOSED: no pass finds that reason, and only the
+// next holder's acquisition prepares it.
+func (h *Host) keepAllBut(going map[string]struct{}) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for handle, entry := range h.held {
+		if _, goes := going[handle]; !goes && entry.leaving != ReasonUnprepared {
+			entry.leaving = ""
+		}
+	}
 }
 
 // releaseLocked tears the seat down, then gives up the lease — in that
@@ -1257,12 +1338,16 @@ func (h *Host) notifyRelease(ctx context.Context, seat placement.Seat, lease coo
 // not one per heartbeat, so the consumer is stopped once and resumed once. A
 // hook failure is logged and swallowed — it cannot be allowed to abort the
 // heartbeat, which is what keeps every OTHER seat on this node alive.
+//
+// NO RENEW READMITS A SEAT THIS NODE IS GIVING UP ([heldSeat.leaving]).
 func (h *Host) noteAdmission(ctx context.Context, seat placement.Seat, admitted bool) {
 	handle := seat.Handle
 	h.mu.Lock()
 	_, wasUnproven := h.unprovenAdmission[handle]
+	held := h.held[handle]
+	leaving := held != nil && held.leaving != ""
 	switch {
-	case admitted && !wasUnproven, !admitted && wasUnproven:
+	case admitted && (!wasUnproven || leaving), !admitted && wasUnproven:
 		h.mu.Unlock()
 		return
 	case admitted:

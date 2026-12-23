@@ -490,13 +490,13 @@ var coordinatorEntries = map[string][]entryDrive{
 		// IT ENDS NOTHING: a meet's claim reserves a slot in the
 		// coordinator's memory, and reads and writes no run's row.
 		name: "a meet's call claiming one of the seat's slots",
-		call: func(_ *testing.T, rig *coordRig) { _, _ = rig.coordinator.ClaimMeet("swe", "c-meet", uuid.New()) },
+		call: func(t *testing.T, rig *coordRig) { _, _ = rig.coordinator.ClaimMeet(t.Context(), meetAsk("c-meet")) },
 	}},
 	"BindMeetClaim": {{
 		// IT ENDS NOTHING: the bind names the turn the start runs, in memory.
 		name: "a meet's start binding its claim to its turn",
-		call: func(_ *testing.T, rig *coordRig) {
-			id, err := rig.coordinator.ClaimMeet("swe", "c-meet", uuid.New())
+		call: func(t *testing.T, rig *coordRig) {
+			id, err := rig.coordinator.ClaimMeet(t.Context(), meetAsk("c-meet"))
 			if err != nil {
 				return
 			}
@@ -508,8 +508,8 @@ var coordinatorEntries = map[string][]entryDrive{
 	"ReleaseMeetClaim": {{
 		// IT ENDS NOTHING: an unbound claim is given back in memory.
 		name: "a call giving back a claim no start bound",
-		call: func(_ *testing.T, rig *coordRig) {
-			if id, err := rig.coordinator.ClaimMeet("swe", "c-meet", uuid.New()); err == nil {
+		call: func(t *testing.T, rig *coordRig) {
+			if id, err := rig.coordinator.ClaimMeet(t.Context(), meetAsk("c-meet")); err == nil {
 				rig.coordinator.ReleaseMeetClaim(id)
 			}
 		},
@@ -573,33 +573,51 @@ var coordinatorEntries = map[string][]entryDrive{
 		name: "the budget the waiter recounts",
 		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.BoxBudget() },
 	}},
-	"MemoryWaits": {{
-		name: "the launches waiting for the box line, read for an alarm",
-		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.MemoryWaits() },
+	"RoomWaits": {{
+		name: "the launches and agents waiting for room on the node, read for an alarm",
+		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.RoomWaits() },
+	}},
+	"ClaimRoom": {{
+		// IT ENDS NOTHING: a turn's room is held in the coordinator's memory, and a
+		// turn refused it waits on the seat's inbox.
+		name:    "a turn about to start asking for its run's room",
+		arrange: func(_ *testing.T, rig *coordRig) { rig.coordinator.boxBudget = NewBoxBudget(memoryRoom(4), nil) },
+		call: func(t *testing.T, rig *coordRig) {
+			claim, _, _ := rig.coordinator.ClaimRoom(t.Context(),
+				RoomAsk{Handle: "swe", Wakes: []string{"w1"}, Needs: memoryRoom(4)})
+			claim.Release()
+		},
+	}},
+	"RoomNow": {{
+		// IT ENDS NOTHING, as ClaimRoom does not: refused, the turn is its caller's to
+		// answer for.
+		name:    "a meet's turn asking for its run's room",
+		arrange: func(_ *testing.T, rig *coordRig) { rig.coordinator.boxBudget = NewBoxBudget(memoryRoom(4), nil) },
+		call: func(t *testing.T, rig *coordRig) {
+			claim, _ := rig.coordinator.RoomNow(t.Context(), "swe", "t-meet", memoryRoom(4))
+			claim.Release()
+		},
+	}},
+	"LetRoomGo": {{
+		name: "a meet's start giving its room back before it waits for one of the node's turns",
+		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.LetRoomGo("t1") },
+	}},
+	"HasRoom": {{
+		name:    "whether a turn of the seat would be given room",
+		arrange: func(_ *testing.T, rig *coordRig) { rig.coordinator.boxBudget = NewBoxBudget(memoryRoom(4), nil) },
+		call:    func(_ *testing.T, rig *coordRig) { rig.coordinator.HasRoom("swe", memoryRoom(4)) },
+	}},
+	"LeaveRoomLine": {{
+		name: "mail of the seat that waits for room no more",
+		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.LeaveRoomLine("swe", []string{"w1"}) },
 	}},
 	"BoxPass": {{
-		// A pass reclaims a paused box only through the pause reaper's own
-		// flip (reapPause), so a refused flip leaves the run as it was.
-		name: "a launch waiting on the node's memory this run's box holds",
-		arrange: func(t *testing.T, rig *coordRig) {
-			run, _, _ := rig.pending.Get(t.Context(), "t1")
-			budget := NewBoxBudget(4, nil)
-			rig.coordinator.boxBudget = budget
-			held, err := budget.Admit(t.Context(), "", 4, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if run.SandboxID != "" {
-				held.Bind(run.SandboxID)
-			}
-			queued := make(chan struct{})
-			go func() { _, _ = budget.Admit(t.Context(), "", 4, func() { close(queued) }) }()
-			<-queued
-		},
+		// A recount reads the rows it is handed and moves none of them.
+		name:    "a pass recounting what this run's box holds",
+		arrange: func(_ *testing.T, rig *coordRig) { rig.coordinator.boxBudget = NewBoxBudget(memoryRoom(4), nil) },
 		call: func(t *testing.T, rig *coordRig) {
 			run, _, _ := rig.pending.Get(t.Context(), "t1")
-			run.BoxWeight = 4
-			run.Capture = &SessionCapture{LaunchSeq: run.LaunchSeq, Final: true, State: CaptureLanded}
+			run.BoxRoom = memoryRoom(4)
 			budget := rig.coordinator.BoxBudget()
 			rig.coordinator.BoxPass(t.Context(), budget.Mark(), []PendingRun{run})
 		},
@@ -1342,11 +1360,11 @@ func (s *refusingStore) MarkBoxPaused(ctx context.Context, turnID string, at tim
 	return s.inner.MarkBoxPaused(ctx, turnID, at)
 }
 
-func (s *refusingStore) MarkMemoryWait(ctx context.Context, turnID string, at time.Time) error {
-	if s.called("MarkMemoryWait") {
+func (s *refusingStore) MarkRoomWait(ctx context.Context, turnID string, at time.Time) error {
+	if s.called("MarkRoomWait") {
 		return errRefusedCall
 	}
-	return s.inner.MarkMemoryWait(ctx, turnID, at)
+	return s.inner.MarkRoomWait(ctx, turnID, at)
 }
 
 func (s *refusingStore) ReleaseBox(ctx context.Context, turnID string) error {
@@ -1914,6 +1932,13 @@ func (s *refusingStore) StandDown(ctx context.Context, turnID string, standby Se
 	return s.inner.StandDown(ctx, turnID, standby)
 }
 
+func (s *refusingStore) MarkUnstarted(ctx context.Context, turnID string, mark UnstartedMark) error {
+	if s.called("MarkUnstarted") {
+		return errRefusedCall
+	}
+	return s.inner.MarkUnstarted(ctx, turnID, mark)
+}
+
 func (s *refusingStore) RetireSessions(ctx context.Context, turnID string, loss executorkeep.Loss,
 	sessions []string) error {
 	if s.called("RetireSessions") {
@@ -1961,11 +1986,12 @@ func (s *refusingStore) MoveToFinishing(ctx context.Context, turnID, ending stri
 	return s.inner.MoveToFinishing(ctx, turnID, ending)
 }
 
-func (s *refusingStore) HastenPasses(ctx context.Context, turnID, launch string, within time.Duration) (bool, error) {
+func (s *refusingStore) HastenPasses(ctx context.Context, turnID, launch string, why PassHaste,
+	within time.Duration) (bool, error) {
 	if s.called("HastenPasses") {
 		return false, errRefusedCall
 	}
-	return s.inner.HastenPasses(ctx, turnID, launch, within)
+	return s.inner.HastenPasses(ctx, turnID, launch, why, within)
 }
 
 func (s *refusingStore) EndPasses(ctx context.Context, turnID, launch string, outcome PassOutcome,

@@ -637,6 +637,10 @@ type Sources struct {
 	// counts. Empty reads as the default, `engine`.
 	BackupFloor config.BackupFloor
 
+	// LogGenerations is the generation each log is at, by stream, which chooses its
+	// newest backup ([coord.NewestBackupOf]). A log not in it goes by time alone.
+	LogGenerations func(ctx context.Context) map[string]uint32
+
 	// GoneNodes is the data nodes the fleet still counts that are not there
 	// ([engine.Engine.GoneNodes]). Nil leaves the Advisor's source of them unread.
 	GoneNodes func(ctx context.Context) ([]advisor.GoneNode, error)

@@ -136,13 +136,13 @@ func TestEveryPhaseReadsItsOwnField(t *testing.T) {
 	r := reg(t, "default", "r", "t")
 	role := &org.Role{
 		Name: "CTO", LLM: org.ProviderKeys{"default"},
-		LLMReview: org.ProviderKeys{"r"}, LLMTriage: org.ProviderKeys{"t"},
+		LLMReview: org.ProviderKeys{"r"}, LLMIntake: org.ProviderKeys{"t"},
 	}
 	// The executor has no field of its own: `llm` IS its chain, so it must
 	// resolve to the role default here rather than to any satellite's key.
 	want := map[phase.Phase]string{
 		phase.Execute: "default", phase.Review: "r",
-		phase.Triage: "t",
+		phase.Intake: "t",
 	}
 	if len(want) != len(phase.All) {
 		t.Fatalf("this test covers %d phases, phase.All has %d — a new phase "+
@@ -204,7 +204,7 @@ func TestANilRegistryIsTheCompanyWithNoModels(t *testing.T) {
 		"Chain": func() error { _, err := r.Chain(role, phase.Execute); return err },
 		"Head":  func() error { _, err := r.Head(role, phase.Execute); return err },
 		"Head behind an interface": func() error {
-			_, err := models.Head(role, phase.Triage)
+			_, err := models.Head(role, phase.Intake)
 			return err
 		},
 	} {
@@ -272,9 +272,9 @@ func TestResolveIsTheChainATurnRunsOn(t *testing.T) {
 	t.Parallel()
 	roles := []*org.Role{
 		{Name: "per-phase", LLM: org.ProviderKeys{"alpha"}, LLMReview: org.ProviderKeys{"beta", "alpha"},
-			LLMTriage: org.ProviderKeys{"typo"}},
+			LLMIntake: org.ProviderKeys{"typo"}},
 		{Name: "unknown and repeated", LLM: org.ProviderKeys{"alpha"},
-			LLMTriage: org.ProviderKeys{"typo", "beta", "beta"}},
+			LLMIntake: org.ProviderKeys{"typo", "beta", "beta"}},
 		{Name: "names nothing"},
 		{Name: "only unknown", LLM: org.ProviderKeys{"typo"}},
 	}
@@ -327,11 +327,11 @@ func TestResolveNamesTheLevelThatDecided(t *testing.T) {
 			[]string{"beta"}, phase.SourceSeat},
 		{"the executor's own llm", seat, phase.Execute, []string{"default", "alpha", "beta"},
 			[]string{"alpha"}, phase.SourceSeat},
-		// THE TRIAGE OF A BUSY SEAT'S WAKE falls to the seat's llm, then
+		// THE INTAKE OF A BUSY SEAT'S WAKE falls to the seat's llm, then
 		// the default entry, as llm_review does (ADR-3065).
-		{"a triage that names nothing falls to llm", seat, phase.Triage, []string{"default", "alpha"},
+		{"an intake that names nothing falls to llm", seat, phase.Intake, []string{"default", "alpha"},
 			[]string{"alpha"}, phase.SourceExecutor},
-		{"a triage on a seat naming nothing takes the default entry", &org.Role{Name: "none"}, phase.Triage,
+		{"an intake on a seat naming nothing takes the default entry", &org.Role{Name: "none"}, phase.Intake,
 			[]string{"alpha", "default"}, []string{"default"}, phase.SourceDefaultEntry},
 		// A per-phase field that misses does NOT fall to llm: it lands
 		// on the company's fallback, as Chain does.

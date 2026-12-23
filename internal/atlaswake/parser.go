@@ -66,6 +66,8 @@ func (Parser) Parse(_ context.Context, w types.RawWebhook, reg *notify.Registry)
 				ChangesField: strings.Join(changes, ","),
 				DayField:     r.Day,
 			},
+			// NOTHING STATED (Happened): each drift asks the seat to re-check an
+			// entry, work of its own, never news about work a run is on.
 			Writer: notify.FirstPartyWriter(iam.ActorSystem, "", nil, nil),
 		},
 		To:     notify.Recipient{Handle: r.Handle},

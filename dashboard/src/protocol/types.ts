@@ -871,7 +871,7 @@ export interface Overlay {
   last_error?: ErrorInfo | null;
   budget?: BudgetMeter | null;
   /** The turns the seat is on, oldest first by start, `[]` when it is on none:
-   *  up to its `sandbox.max_concurrent_runs` at once, two by default. Always
+   *  up to its `sandbox.max_concurrent_runs` at once, where it has one. Always
    *  present, for `stopped_reason`'s reason. */
   turns?: LiveTurn[];
   /** The newest turn the seat ended, or null while none is known. */
@@ -1102,9 +1102,9 @@ export interface ExecutorRow {
   box_exists: boolean;
   paused_at: string;
   pause_ttl_seconds: number;
-  /** When the launch began waiting for its node's memory for its box's
-   *  harness run, which other runs hold; empty on every other row. */
-  memory_wait_since?: string;
+  /** When the launch began waiting for the memory and processors its run
+   *  needs on its node, which other runs hold; empty on every other row. */
+  room_wait_since?: string;
   /** What the run is held open for; null for one that is not, and absent on a
    *  live entry whose durable row has not been read yet. */
   hold?: RunHold | null;
@@ -1725,7 +1725,7 @@ export interface ConfigRole {
   token_budget?: TokenBudget;
   llm?: PhaseLLM;
   llm_review?: ProviderKeys;
-  llm_triage?: ProviderKeys;
+  llm_intake?: ProviderKeys;
   /** A human seat's identities: one per surface, keyed by [HumanContactKey]. */
   contact?: Record<string, string>;
   availability?: string;
@@ -1956,7 +1956,7 @@ export interface WriteResult {
  *
  *      llm: fast                        one provider for every phase
  *      llm: [fast, backup]              a fallback chain for every phase
- *      llm: {default: fast, triage: tiny} a chain per phase
+ *      llm: {default: fast, intake: tiny} a chain per phase
  *
  *  A phase left unset in the mapping form falls back to `default`. */
 export type ProviderKeys = string | string[];
@@ -1965,7 +1965,7 @@ export type PhaseLLM =
   | {
       default?: ProviderKeys;
       review?: ProviderKeys;
-      triage?: ProviderKeys;
+      intake?: ProviderKeys;
     };
 
 /**

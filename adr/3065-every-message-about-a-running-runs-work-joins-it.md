@@ -1,4 +1,4 @@
-# ADR-3065: Every comment on a running run's work joins it, and the engine says who wrote it
+# ADR-3065: Every comment and stated event about a running run's work joins it, and the engine says who wrote it
 
 - **Status:** accepted
 - **Authority:** `internal/engine`
@@ -10,7 +10,7 @@
   - `internal/engine.TestOnlyACapOrAHoldKeepsAWakeAboutItsWorkFromARun`
   - `internal/engine.TestAnOutsidersWordsNeverChangeWhoTheEngineSaysWroteThem`
   - `internal/engine.TestARequestersFollowUpJoinsTheRunOnceAndItsDeliveryIsSkippedNamingTheTurn`
-  - `internal/engine.TestAWakeTheRunReadBindsItsTurnAndReadsItsConversationThrough`
+  - `internal/engine.TestAWakeTheRunReadBindsItsTurnAndSpeaksForNoOther`
   - `internal/engine.TestAnUnreadOrRefusedWakeRunsAsATurnOfItsOwn`
   - `internal/engine.TestAWakeIsClaimedByTheKeysItsDeliveryIsDroppedBy`
   - `internal/engine.TestARouterLivesWhileItsSeatIsBusyAndEndsWithTheEngine`
@@ -87,14 +87,14 @@
   - `internal/engine.TestAMessageAboutTwoRunsWorkJoinsOneOfThem`
   - `internal/engine.TestAMessageHeldPastItsRunsEndRunsAfterTheResume`
   - `internal/engine.TestAWakeScreenedAsItsSeatIsPausedReachesItsRunAtTheResume`
-  - `internal/engine.TestAFailedCheckOnARunsOwnChangeRunsAsItsOwnTurn`
+  - `internal/engine.TestAFailedCheckOnARunsOwnChangeReachesTheRun`
   - `internal/engine.TestAnotherWritersCommentReachesTheRunWithItsWriterStated`
   - `internal/chatlet.TestATakeThisBuildDoesNotKnowStaysAValue`
-  - `internal/notify.TestEverySourceSaysWhetherItsWakesCanBeComments`
+  - `internal/notify.TestEverySourceSaysWhatARunIsToldOfItsWakes`
   - `internal/engine.TestACommentOnARunThatTakesNothingNowIsKeptForIt`
   - `internal/engine.TestAMessageARunReadIsHandedToNoOther`
   - `internal/engine.TestACommentTheRecordDidNotAnswerForIsOfferedAgain`
-  - `internal/engine.TestAnEventAboutARunsWorkThatIsNoCommentWaitsOnIt`
+  - `internal/engine.TestAnEventAboutARunsWorkWaitsOnItAndIsHandedOverWhereStated`
   - `internal/engine.TestACommentInAConversationARunAlreadyReadJoinsIt`
   - `internal/engine.TestAPersonWhoseCommentDoesNotReachItsRunIsToldWhyOnce`
   - `internal/engine.TestWhatACommentIsOnIsShownApartFromItsWords`
@@ -125,14 +125,32 @@
   - `internal/engine.TestALeaveTheMeetsRecordDidNotTakeIsTriedAgainBehindTheMail`
   - `internal/engine.TestAMessageTheRunsRowDidNotAnswerForArrivesOnce`
   - `internal/engine.TestALastMessageBehindTheCloseReachesTheNextJob`
+  - `internal/agent/prompts.TestAnEventIsToldAsWhatHappenedAndAsNobodysWords`
+  - `internal/notify.TestWhatAnEventStatesIsBoundedAndCountsWhatItLeavesOut`
+  - `internal/github.TestAnEventStatesWhatHappened`
+  - `internal/gitlet.TestEveryReasonStatesWhatHappenedToItsChange`
+  - `internal/artifactsdomain.TestAThreadsEndIsStatedAndItsRemarksAreNot`
+  - `internal/engine.TestAnEventRefusedForRoomRunsThoughALaterWordWasRead`
+  - `internal/engine.TestAFiledEventNobodyReadRunsThoughALaterMessageWasRead`
+  - `internal/engine.TestARunIsToldWhatItsTurnOwes`
+  - `internal/engine.TestAMootStateNoticeJoinsNoRun`
+  - `internal/engine.TestAMessageLeftToTheDispatcherIsToldItWaitsOnlyAtTheCap`
+  - `internal/github.TestSomebodyWhoOnlyTakesPartIsNotToldTheItemIsTheirs`
+  - `internal/gitlab.TestAParticipantIsNotToldTheClosedIssueWasTheirs`
+  - `internal/events/types.TestAJoinedEventsRecordSaysWhatHappened`
+  - `internal/engine.TestBelowTheCapARunHearsThatItsTaskEnded`
+  - `internal/engine.TestTheNoticeOfAnEndIsNobodysAnswer`
+  - `internal/engine.TestARunToldItsTaskIsOverMayStop`
 - **Cost-when-tried:** two narrower rules ran before this one. With the requester's messages alone joining, a colleague's fact about the running work ("the customer is on the EU region"), a lead's "stop, roll back" and an outsider's correction all waited for the run to end: it worked on without them, and each then started a turn over a finished result. With a small model weighing the rest, every such message cost a model call, a wrong label dropped it or left it waiting, and anybody who was neither the requester nor a lead still waited.
 - **Tag-status:** unreleased
 
 ## The decision
 
-**While one of a seat's executor runs works, every comment on that run's work joins the run, whoever wrote it, and the run's agent decides what to do with it.** The agent holds the task, the files and the conversation, so it is the one reader that can tell a fact from a request; the engine's part is to hand the words over and say whose they are.
+**While one of a seat's executor runs works, every comment on that run's work joins the run, whoever wrote it, as does every event about it that its source states, and the run's agent decides what to do with it.** The agent holds the task, the files and the conversation, so it is the one reader that can tell a fact from a request; the engine's part is to hand the words over and say whose they are.
 
-**A comment is what its source declares one** (`ExternalNotification.Comment`): words just written by the actor who sent them, and nothing more that happened. An assignment, a closed issue, a review's verdict, a failed check, an answered decision, a deletion, or an edit, which may be somebody else's, says more than its words, and a run is handed words alone: each runs as a turn of its own, whose prompt says what happened. The router never guesses: a wake its source declares nothing about is no comment. Gitlet declares a change's comments, not its reviews, whose verdict "comment" is still a verdict. The declaration also names the part of the item a comment is on, a line of a diff or a slide, or says its source does not name it.
+**A comment is what its source declares one** (`ExternalNotification.Comment`): words just written by the actor who sent them, and nothing more that happened. The declaration also names the part of the item a comment is on, a line of a diff or a slide, or says its source does not name it, and the run is told it.
+
+**An event joins as what happened, never as somebody's words.** An assignment, a closed issue, a review's verdict or a failed check says more than any words it carries, so its source states it (`ExternalNotification.Happened`): one sentence of the engine's own, holding nothing anybody else chose, and what it names (the item, its link, and what else the source says of it) as quoted facts. On GitHub and GitLab it says whether the item is the seat's own or one it only takes part in. The turn's prompt opens on the same sentence, so each source writes it once. The run is told it from the engine, with who did it, and any words it carries inside their fence. A wake its source neither declares nor states runs as a turn of its own, whose prompt says all of it: a mention in a description, a question put for a decision, and an answer that picks an option. The router never guesses.
 
 **About the run's work is an identity, never a likeness.** A wake is about a run when it was written in the run's own conversation (`conversation`), about the work item the run is charged to (`work_item`), in another conversation it read a message of (`read`), or about a record its calls created or wrote (`wrote`). A likeness, a model's or a matcher's, would let a wake's own words claim a run's work. A run nobody woke is joined as any other.
 
@@ -142,11 +160,11 @@
 
 **The run keeps its own requester's permissions** ([ADR-0109](0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)). A message is information that may also be a request; one that needs its writer's own authority is handed back and runs as their turn.
 
-**Only two things keep a wake about its work from a run.** The run's record takes no more: the job has ended (`record_closed`), the job's or the turn's wakes are spent (`wakes_spent`), part of that room being kept for the run's requester and the seat's leads and, while the run is in a meet, one item more for the meet's messages, which never take the last kept one, or the wake is too large (`wake_too_large`); it then runs as a turn of its own. A meet's message runs none: its writer is told it was not delivered, and one with nobody to tell, the engine's own word or a member's last before the close, waits for the run's next job or its next wait in a meet. Or the seat's mail is held (`paused`): a person paused the seat, the whole company is held, or this node has not read which yet. The running work goes on and is handed nothing new, the mail keeps its order, and the lift has it read at once; if the run ends first, the mail runs as turns after the lift. `crewlet.seat.wakes.routed` names each.
+**Only two things keep a wake about its work from a run.** The run's record takes no more: the job has ended (`record_closed`), the job's or the turn's wakes are spent (`wakes_spent`), part of that room being kept for the words of the run's requester and the seat's leads, never for an event (one push can fail ten checks), and, while the run is in a meet, one item more for the meet's messages, which never take the last kept one, or the wake is too large (`wake_too_large`); it then runs as a turn of its own. A meet's message runs none: its writer is told it was not delivered, and one with nobody to tell, the engine's own word or a member's last before the close, waits for the run's next job or its next wait in a meet. Or the seat's mail is held (`paused`): a person paused the seat, the whole company is held, or this node has not read which yet. The running work goes on and is handed nothing new, the mail keeps its order, and the lift has it read at once; if the run ends first, the mail runs as turns after the lift. `crewlet.seat.wakes.routed` names each.
 
-**What is no comment on the work stays out**: a type the completion ledger does not key, a delegated review and a meet's wakes (each answered on a channel of its own), a schedule's fire (an instance of its own), a wake already worked, and one with no words. The seat's own comments wake nobody.
+**What stays out**: a type the completion ledger does not key, a delegated review and a meet's wakes (each answered on a channel of its own), a schedule's fire (an instance of its own), a wake already worked, one with no words, and a state notice of a task that asks nothing of the seat any more ([ADR-0162](0162-an-item-in-progress-says-why-it-is-not-moving.md)), except the one that tells its end, which a run at work on the task is told, and which asks for no answer and starts no turn. The seat's own comments wake nobody.
 
-**No model is asked.** Below its cap a message about none of the seat's runs' work starts beside them, or is put to the seat's intake decision ([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)), the only use of the `llm_triage` chain.
+**No model is asked.** Below its cap a message about none of the seat's runs' work starts beside them, or is put to the seat's intake decision ([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)), the only use of the `llm_intake` chain.
 
 ## How a wake is handed over
 
@@ -173,9 +191,9 @@ Of several equally close, the first listed takes it, and the next only where the
 
 **A wake is filed as an item on the run's record**, sealed, keyed by exactly the keys its delivery is dropped by. The store dedupes by wake id, so a read made again files nothing twice. A read claims every wake of its item, so wakes share one only while all of them can be shown together, and an item with the requester's or a lead's word is handed over before the others.
 
-**The claim is the read.** Once a step of the run is shown to have read the wake, its keys are recorded worked by the run's turn, its delivery is skipped `joined`, naming that turn, and the seat's seen-through mark for its thread moves to it ([ADR-0120](0120-a-wake-a-completed-turn-already-read-past-starts-no-turn.md)). A wake filed and never read runs as a turn of its own.
+**The claim is the read.** Once a step of the run is shown to have read the wake, its keys are recorded worked by the run's turn, and its delivery is skipped `joined`, naming that turn. The read speaks for that wake alone: it moves no seen-through mark, which only a completed turn moves ([ADR-0120](0120-a-wake-a-completed-turn-already-read-past-starts-no-turn.md)), since a wake the run's record had no room for can stand below the one it read. A wake filed and never read, or refused, runs as a turn of its own.
 
-**A read wake binds the turn as its own trigger would**: every answer it owes, one per surface or item, is held by the delivery check and the review.
+**A read wake binds the turn as its own trigger would**: every answer it owes, one per surface or item, is held by the delivery check and the review. The run is told so of each: an assignment it read and did nothing about still runs as a turn of its own.
 
 **A waiting person is told why, once per message**, on the conversation's queued line: that the seat is on other work, that the run takes no more messages, or that the seat is paused. At the cap, whoever writes to a parked run is told the first, the person who answers its question included: the run needs a slot to go on. A person's message a run took says so on its Chatlet receipt (`joined`, `handed_back`, `stopped`).
 
@@ -193,7 +211,7 @@ Of several equally close, the first listed takes it, and the next only where the
 
 ## Why the obvious alternatives are wrong
 
-**Joining every event about the work.** A run told of a closed issue by its closing comment's words alone would work on, not knowing what it was not told.
+**Handing a run an event's words alone.** Told of a closed issue by the description it carries, it would work on, not knowing what it was not told.
 
 **Joining the requester's messages alone.** Whose permissions a run holds and whose facts it may read are two questions. Handing a colleague's words over gives them no reach: the run acts under its requester's ceiling, and says so on each message.
 

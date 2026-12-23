@@ -658,11 +658,15 @@ type copilotNoteLine struct {
 	whole, typed bool
 	// summary, where a read asks one, is the data's summaryContent.
 	summary *summaryText
+	// figures, on the count's walk, is what the count alone reads of the line
+	// ([copilotCounting]).
+	figures *copilotFigures
 }
 
 // read reads one line's members.
 func (l *copilotNoteLine) read(w *lineWalk) error {
-	*l = copilotNoteLine{whole: true, typed: true, bareHook: true, summary: l.summary}
+	*l = copilotNoteLine{whole: true, typed: true, bareHook: true, summary: l.summary, figures: l.figures}
+	l.figures.reset()
 	if l.summary != nil {
 		l.summary.reset()
 	}
@@ -679,6 +683,7 @@ func (l *copilotNoteLine) read(w *lineWalk) error {
 			l.Timestamp, ok, err = w.wordField(k)
 		case "data":
 			l.Data, l.bareHook = copilotNoteLine{}.Data, true
+			l.figures.resetData()
 			if l.summary != nil {
 				l.summary.reset()
 			}
@@ -687,7 +692,7 @@ func (l *copilotNoteLine) read(w *lineWalk) error {
 				return l.data(w, name, k)
 			})
 		default:
-			return w.scan.Skip()
+			return l.figures.member(w, name, k)
 		}
 		l.whole = l.whole && ok
 		return err
@@ -704,10 +709,10 @@ func (l *copilotNoteLine) data(w *lineWalk, name string, k jsonscan.Kind) error 
 	case "delivery":
 		l.Data.Delivery, ok, err = w.wordField(k)
 	case "success":
-		l.Data.Failed, ok, err = k == jsonscan.False, true, w.scan.Skip()
+		l.Data.Failed, ok, err = k == jsonscan.False, true, w.skip(k)
 	case "summaryContent":
 		if l.summary == nil {
-			return w.scan.Skip()
+			return w.skip(k)
 		}
 		_, err = l.summary.read(w, k)
 		return err
@@ -716,6 +721,7 @@ func (l *copilotNoteLine) data(w *lineWalk, name string, k jsonscan.Kind) error 
 		l.Data.RetainedInputMessages, ok, err = looseInt(raw), true, rawErr
 	case "usage":
 		l.Data.Usage.InteractionType, l.Data.Usage.Duration = "", nil
+		l.figures.resetUsage()
 		ok, err = w.objectField(k, func(name string, k jsonscan.Kind) error {
 			var took bool
 			var fieldErr error
@@ -727,13 +733,13 @@ func (l *copilotNoteLine) data(w *lineWalk, name string, k jsonscan.Kind) error 
 				raw, fieldErr = w.numberAsWritten(k)
 				l.Data.Usage.Duration, took = slices.Clone(raw), true
 			default:
-				return w.scan.Skip()
+				return l.figures.usage(w, name, k)
 			}
 			l.whole = l.whole && took
 			return fieldErr
 		})
 	default:
-		return w.scan.Skip()
+		return l.figures.data(w, l.Type, name, k)
 	}
 	l.whole = l.whole && ok
 	return err
@@ -747,9 +753,11 @@ func (l *copilotNoteLine) data(w *lineWalk, name string, k jsonscan.Kind) error 
 func (l *copilotNoteLine) decoded(line noteLine) bool {
 	switch {
 	case line.past, !line.object, !l.typed:
-		*l = copilotNoteLine{summary: l.summary}
+		*l = copilotNoteLine{summary: l.summary, figures: l.figures}
+		l.figures.reset()
 	case !l.whole:
-		*l = copilotNoteLine{Type: l.Type, summary: l.summary}
+		*l = copilotNoteLine{Type: l.Type, summary: l.summary, figures: l.figures}
+		l.figures.reset()
 	case l.Type != "hook.end":
 		l.bareHook = false
 	}
@@ -813,26 +821,48 @@ func (Copilot) summaryWhy(ask sandbox.MainThreadAsk) string {
 // record is the one walk that reads it.
 func (c Copilot) recordSummary(ask sandbox.MainThreadAsk) bool { return c.summaryWhy(ask) == "" }
 
-// readMainThread reads the newest summary on the main thread of ask's session
-// in box, off the box's copy of its record ([Copilot.notesHeld]), on the
-// release its summary was read on alone. Its receipts are its record's
-// ([recordConfirmer]).
-func (c Copilot) readMainThread(ctx context.Context, box sandbox.Sandbox, _ Paths,
+// readMainThread reads the box's copy of ask's session in one walk: what
+// Copilot counts it at where ask asks ([copilotCounting]), the newest summary
+// beside it, or the summary alone ([Copilot.notesHeld]), on the release that
+// was read on. Its receipts are its record's ([recordConfirmer]).
+func (c Copilot) readMainThread(ctx context.Context, box sandbox.Sandbox, paths Paths,
 	ask sandbox.MainThreadAsk) sandbox.MainThreadReading {
 
-	if !ask.Summary {
-		return sandbox.MainThreadReading{}
-	}
-	if why := c.summaryWhy(ask); why != "" {
-		return sandbox.MainThreadReading{Summary: summaryUnread(why)}
-	}
+	var reading sandbox.MainThreadReading
 	var large passBudget
 	defer large.release()
-	summary := summaryRead{claim: newSummaryClaim(ctx, &large)}
-	_, err := c.notesHeld(ctx, box, Session{ID: ask.Session}, nil, &summary)
-	return sandbox.MainThreadReading{Summary: summary.reading(), Withheld: recordChanged(err)}
+	var summary *summaryRead
+	if ask.Summary {
+		if why := c.summaryWhy(ask); why != "" {
+			reading.Summary = summaryUnread(why)
+		} else {
+			summary = &summaryRead{claim: newSummaryClaim(ctx, &large)}
+		}
+	}
+	var err error
+	switch {
+	case ask.Count:
+		var journal string
+		if sandbox.ValidSessionID(ask.Session) {
+			journal = paths.CopilotSessionDir(ask.Session) + "/events.jsonl"
+		}
+		counting := newCopilotCounting(summary)
+		reading.Count, err = chatCopyCount(ctx, box, journal, counting, ask.Release, ask.Release, &large)
+		reading.Anchor, err = counting.anchor(), summary.failedBy(err)
+	case summary != nil:
+		_, err = c.notesHeld(ctx, box, Session{ID: ask.Session}, nil, summary)
+	}
+	if summary != nil {
+		reading.Summary = summary.reading()
+	}
+	reading.Withheld = recordChanged(err)
+	return reading
 }
 
-// threadTraits is what Copilot's main-thread read settles: the newest summary
-// alone, its record's receipts added by [Runner.ThreadTraits].
-func (Copilot) threadTraits() sandbox.ThreadTraits { return sandbox.ThreadTraits{Summaries: true} }
+// threadTraits is what Copilot's main-thread read settles: its copy's count, a
+// run cut off counted as any other, since its journal is written as it goes
+// and is all a resume reads; and the newest summary. Its record's receipts are
+// added by [Runner.ThreadTraits].
+func (Copilot) threadTraits() sandbox.ThreadTraits {
+	return sandbox.ThreadTraits{Reads: true, CountsCutOff: true, Summaries: true}
+}

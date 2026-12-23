@@ -280,15 +280,19 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	line(`case "$n" in %s) set -- "$@" --debug-file %s; export CLAUDE_CODE_DEBUG_LOG_LEVEL=warn;; esac`,
 		strings.Join(lostReleases[ClaudeCodeName], "|"), shellword.Quote(paths.ClaudeDebugLog()))
 	// EVERY SUB-AGENT'S TRANSCRIPT NAMED for the count ([claudeThreads]) as
-	// the run goes, and once more when its harness is gone, for its collection.
+	// the run goes, and once more when its harness is gone, for its collection,
+	// which counts those named alone: a last naming that failed is said, among
+	// the marks, as a transcript unread is.
 	watched, unwatched := threadsWatch()
 	b.WriteString(claudeThreads(paths) + watched + claudeMemoryWatch())
 	b.WriteString(guardBefore)
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
-	b.WriteString(unwatched + "crthreads\n" + unwatch + claudeOverLine(paths))
+	b.WriteString(unwatched + "crthreads || crunread >> " + shellword.Quote(paths.ClaudeMarks()) + "\n" +
+		unwatch + claudeOverLine(paths))
 	b.WriteString(guardAfter)
 	line(`lost`)
 	b.WriteString(claudeCapture(paths))
+	line(`chome; trap - EXIT TERM INT HUP`)
 	line(`exit "$code"`)
 	return b.String()
 }
@@ -1087,11 +1091,12 @@ func (ClaudeCode) Output(paths Paths) Output {
 }
 
 // routing answers [router] with what moves, signs or shapes a Claude Code
-// run's requests from the entry's env (2.1.330's binary names each): its
+// run's requests from the entry's env (2.1.356's binary names each): its
 // profile's route (a gateway's or a cloud's address, ANTHROPIC_BASE_URL
 // measured; the cloud switches and the region, profile, project and resource
-// each picks), and the gateway's token, the key, the headers and the switches
-// that skip a cloud's own signing, which decide how a request is signed.
+// each picks), and the gateway's and the clouds' tokens and keys, a workload's
+// identity, the headers and the switches that skip a cloud's own signing, which
+// decide how a request is signed.
 func (ClaudeCode) routing() []routeVar {
 	return slices.Concat(routes(roleEndpoint, "ANTHROPIC_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL",
 		"ANTHROPIC_VERTEX_BASE_URL", "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_FOUNDRY_RESOURCE",
@@ -1100,9 +1105,14 @@ func (ClaudeCode) routing() []routeVar {
 		"ANTHROPIC_AWS_BASE_URL", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL", "ANTHROPIC_GOOGLE_CLOUD_BASE_URL",
 		"ANTHROPIC_BEDROCK_REGION", "ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION", "CLAUDE_CODE_USE_ANTHROPIC_AWS",
 		"CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_GATEWAY",
-		"VERTEX_REGION_CLAUDE_*"),
+		"ANTHROPIC_AWS_WORKSPACE_ID", "ANTHROPIC_GOOGLE_CLOUD_PROJECT", "ANTHROPIC_GOOGLE_CLOUD_LOCATION",
+		"ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID", "AWS_DEFAULT_REGION", "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
+		"AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_BEDROCK", "AWS_ENDPOINT_URL_STS", "VERTEX_REGION_CLAUDE_*"),
 		routes(roleSigns, "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
-			"ANTHROPIC_CUSTOM_HEADERS",
+			"ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+			"ANTHROPIC_AWS_API_KEY", "AWS_BEARER_TOKEN_BEDROCK", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
+			"AWS_SESSION_TOKEN", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_IDENTITY_TOKEN",
+			"ANTHROPIC_IDENTITY_TOKEN_FILE",
 			"CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH", "CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH",
 			"CLAUDE_CODE_SKIP_BEDROCK_AUTH", "CLAUDE_CODE_SKIP_FOUNDRY_AUTH", "CLAUDE_CODE_SKIP_MANTLE_AUTH",
 			"CLAUDE_CODE_SKIP_VERTEX_AUTH"))

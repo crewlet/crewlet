@@ -86,7 +86,8 @@ type MemoryTake struct {
 
 	// Check asks what the harness itself left whether the take's stores may be
 	// kept, with what is kept with them (Together), nil for one with nothing to
-	// ask: words for the log (Unheard), or why none of that is. CALLED BY THE
+	// ask: words for the log (Unheard), or why none of that is, unless nothing
+	// answered ([ErrMemoryUnanswered]). CALLED BY THE
 	// TAKE'S READER ([MemoryTake.Asked]), once the box's record is known for the
 	// launch's own (Launch), which the asking goes by.
 	Check func(ctx context.Context) (string, error)
@@ -99,11 +100,14 @@ type MemoryTake struct {
 // Empty reports whether the take carries nothing to apply or name.
 func (t MemoryTake) Empty() bool { return len(t.Changes) == 0 && t.LeftOut.Empty() }
 
-// Asked is t once its harness was asked (Check): where that refuses it, less each
-// change of a store other files are kept with and of those, each named for what
-// became of the store, else [executorkeep.LeftUntaken]. THE REST STAYS: a note a
-// person asked for is in no store, and the run's copy is the only one. An error is
-// ctx's end, before there was an answer.
+// ErrMemoryUnanswered is a [MemoryTake]'s Check that nothing answered: its box or
+// this node did not, so what the harness left is neither good nor refused.
+var ErrMemoryUnanswered = errors.New("sandbox: nothing answered what the harness left of its memory")
+
+// Asked is t once its harness was asked (Check): where that refuses it, less what
+// is kept with a store ([MemoryTake.withoutStores]), named
+// [executorkeep.LeftUntaken]. An error is no answer, ctx's end or
+// [ErrMemoryUnanswered], and says nothing of the take.
 func (t MemoryTake) Asked(ctx context.Context) (MemoryTake, error) {
 	if t.Check == nil {
 		return t, nil
@@ -113,10 +117,18 @@ func (t MemoryTake) Asked(ctx context.Context) (MemoryTake, error) {
 	case err == nil:
 		t.Unheard = said
 		return t, nil
-	case ctx.Err() != nil:
+	case ctx.Err() != nil, errors.Is(err, ErrMemoryUnanswered):
 		return MemoryTake{}, err
 	}
-	t.Unheard = err.Error()
+	return t.withoutStores(executorkeep.LeftUntaken, err), nil
+}
+
+// withoutStores is t less each change of a store other files are kept with and of
+// those, for cause, each named for what became of the store, else why. THE REST
+// STAYS: a note a person asked for is in no store, and the run's copy is the only
+// one, where the stored copy of a store stands.
+func (t MemoryTake) withoutStores(why executorkeep.LeftOutReason, cause error) MemoryTake {
+	t.Unheard = cause.Error()
 	left := executorkeep.LeftOuts{}
 	left.Join(t.LeftOut)
 	kept, stores := make([]executorkeep.FileChange, 0, len(t.Changes)), maps.Clone(t.Stores)
@@ -128,17 +140,17 @@ func (t MemoryTake) Asked(ctx context.Context) (MemoryTake, error) {
 			kept = append(kept, f)
 			continue
 		}
-		why := executorkeep.LeftUntaken
+		named := why
 		for _, l := range t.LeftOut.Files {
 			if l.Path == t.Together[of].Path {
-				why = l.Why.ForWith()
+				named = l.Why.ForWith()
 			}
 		}
-		LeaveOut(&left, f, why, nil)
+		LeaveOut(&left, f, named, nil)
 		delete(stores, f.Path)
 	}
 	t.Changes, t.LeftOut, t.Stores = kept, left, stores
-	return t, nil
+	return t
 }
 
 // MemoryOutcome is what came of a take, as the run's record keeps it
@@ -474,10 +486,55 @@ func (c *Coordinator) readMemory(ctx context.Context, due *memoryDue, box Sandbo
 	case !over:
 		return take.leftAll(executorkeep.LeftStillRunning), executorkeep.TakeStillRunning, nil
 	}
-	if take, err = take.Asked(ctx); err != nil {
+	if take, err = c.askedOfMemory(ctx, take); err != nil {
 		return MemoryTake{}, "", err
 	}
 	return take, executorkeep.TakeFinal, nil
+}
+
+// memoryAsks is how often a take's harness is asked at most where nothing answers:
+// three times, three seconds of waits at [sessionRetryBase], which a box's short
+// silence ends within.
+const memoryAsks = 3
+
+// askedOfMemory is take once its harness was asked ([MemoryTake.Asked]), asked again
+// where nothing answered. THE LAST SILENCE IS TAKEN AS FINAL: a read that got this
+// far is made again only where its own answer is lost, which it cannot know, so what
+// it left for a next read, a note among it, would be lost. Only what is kept with a
+// store is given up, named [executorkeep.LeftUnanswered].
+//
+// ALL ITS ASKS HAVE HALF OF WHAT THE TAKE HAS LEFT, and its end is the last silence
+// too: a box that hangs holds one for [ControlTimeout], and three of them would spend
+// the time the rest is applied in. Only the take's own end is an error.
+func (c *Coordinator) askedOfMemory(ctx context.Context, take MemoryTake) (MemoryTake, error) {
+	asking, cancel := halfLeft(ctx)
+	defer cancel()
+	for attempt := 1; ; attempt++ {
+		asked, err := take.Asked(asking)
+		switch {
+		case err == nil:
+			return asked, nil
+		case ctx.Err() != nil:
+			return MemoryTake{}, err
+		case attempt == memoryAsks, asking.Err() != nil:
+			return take.withoutStores(executorkeep.LeftUnanswered, err), nil
+		}
+		wait := time.NewTimer(backoff.Doubling(attempt, c.sessionRetry, sessionRetryCeiling))
+		select {
+		case <-asking.Done():
+			wait.Stop()
+		case <-wait.C:
+		}
+	}
+}
+
+// halfLeft is ctx ended once half of what it has left is over, or as ctx itself
+// where it has no deadline.
+func halfLeft(ctx context.Context) (context.Context, context.CancelFunc) {
+	if by, ok := ctx.Deadline(); ok {
+		return context.WithTimeout(ctx, time.Until(by)/2)
+	}
+	return context.WithCancel(ctx)
 }
 
 // capture is take as the engine applies it. A take naming files left out is

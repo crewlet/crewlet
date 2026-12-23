@@ -109,8 +109,8 @@ const (
 	MaxHarnessPendingCaptures = 32
 
 	// MaxHarnessPendingSeatBytes is the most those captures store together:
-	// the widest one (4.4 MB) beside a day of the usual, 31 of 84 KiB (Claude
-	// Code's full index and a 4 KB note, sealed), is 7.1 MB.
+	// the widest one (4.7 MB) beside a day of the usual, 31 of 84 KiB (Claude
+	// Code's full index and a 4 KB note, sealed), is 7.4 MB.
 	MaxHarnessPendingSeatBytes = 8 << 20
 
 	// HarnessPendingMaxBytes is the queue's ceiling, reserved whole on every
@@ -120,8 +120,8 @@ const (
 	HarnessPendingMaxBytes = 256 << 20
 
 	// MaxHarnessPendingBytes is the most one record stores, head and body
-	// together. The widest is about 4.4 MB: a set at its two mebibytes sealed
-	// and encoded, 512 changes and the base each was made from, every path
+	// together. The widest is about 4.7 MB: a set at its two mebibytes sealed
+	// and encoded, 640 changes and the base each was made from, every path
 	// escaped sixfold (coordtest's WidestHarnessPending). The rest is room for
 	// fields. Under [MaxValueBytes], so a leaf's read carries it back.
 	MaxHarnessPendingBytes = 5 << 20

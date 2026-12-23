@@ -213,19 +213,21 @@ func (c childCounter) read(ctx context.Context, box sandbox.Sandbox, stream sand
 // root matches in [Paths.CountRecord], once ("" for none), and every other in
 // names, each with the lines it held as the run began off the file lines
 // (`<lines> <path>`, one not listed holding none). Nothing is named where lines
-// was not written: an earlier run's requests are never counted as this one's.
+// was not written: an earlier run's requests are never counted as this one's. A
+// NAMING THAT WAS NOT WHOLE FAILS and leaves names as it stood, for the next to
+// write: the count takes a record's lines once, as it is first named.
 // INTO A FILE OF ITS OWN, any there unlinked: what a watcher killed past its
 // grace left running writes on into that.
 func threadsNamed(paths Paths, list, root, lines, names string) string {
 	q := shellword.Quote
 	pointer, lines, names := q(paths.CountRecord()), q(lines), q(names)
-	name := `printf '%s %s\n' "${n:-0}" "$f"`
+	name := `printf '%s %s\n' "${n:-0}" "$f" || break`
 	if root != "" {
 		name = `case "$f" in ` + root + `) [ -s ` + pointer + ` ] || { printf '%s\n%s\n' "$f" "${n:-0}" > ` + pointer +
 			`.next && mv -f ` + pointer + `.next ` + pointer + `; } ;; *) ` + name + ` ;; esac`
 	}
-	return `crthreads() { crplain ` + lines + ` || return 0; rm -f ` + names + `.next; ` +
-		eachWithLines(list, lines, `crplain "$f" || continue; `+name) + ` > ` + names + `.next && mv -f ` + names + `.next ` + names + `; }
+	return `crthreads() { crplain ` + lines + ` || return; rm -f ` + names + `.next; ` +
+		eachWithLines(list, lines, `crplain "$f" || continue; `+name, "false") + ` > ` + names + `.next && mv -f ` + names + `.next ` + names + `; }
 `
 }
 
@@ -233,18 +235,23 @@ func threadsNamed(paths Paths, list, root, lines, names string) string {
 // as f, with n the lines the file lines holds for it (`<lines> <path>`), "" for
 // none. IN ONE PASS over both, sorted together as `<path>/<lines>` and
 // `<path>/L`, a path's lines just before it: a watcher names a run's agents each
-// second, and a session keeps those of all its runs.
-func eachWithLines(list, lines, do string) string {
-	return `{ { LC_ALL=C sed 's|^ *\([0-9][0-9]*\) \(.*\)$|\2/\1|' ` + lines + `; { ` + list + `; } | LC_ALL=C sed 's|$|/L|'; } | LC_ALL=C sort | ` +
-		`{ a= b=; while IFS= read -r f; do n=${f##*/}; f=${f%/*}; [ "$n" = L ] || { a=$n b=$f; continue; }; ` +
-		`n=; [ "$f" != "$b" ] || n=$a; ` + do + `; done; }; }`
+// second, and a session keeps those of all its runs. WHERE IT WAS NOT WHOLE it
+// runs fail, and its status is fail's: a `!`, sorted ahead of every path, stops
+// it where lines was not read, before a path is taken for one that held none,
+// and only a `~`, sorted past them all, says every path was reached.
+func eachWithLines(list, lines, do, fail string) string {
+	return `{ { LC_ALL=C sed -n 's|^ *\([0-9][0-9]*\) \(.*\)$|\2/\1|p' ` + lines + ` || echo '!'; ` +
+		`{ ` + list + `; } | LC_ALL=C sed 's|$|/L|' && echo '~'; } | LC_ALL=C sort | ` +
+		`{ a= b= e=; while IFS= read -r f; do case $f in '!') break;; '~') e=1; continue;; esac; ` +
+		`n=${f##*/}; f=${f%/*}; [ "$n" = L ] || { a=$n b=$f; continue; }; ` +
+		`n=; [ "$f" != "$b" ] || n=$a; ` + do + `; done; [ -n "$e" ] || ` + fail + `; }; }`
 }
 
 // threadsWatch is the two parts of a run's script around its harness that keep
 // `crthreads` ([threadsNamed]) named for the live count: a [watcher] started
 // before the launch, every [spawnedRecordsPoll] seconds, and its stop.
 func threadsWatch() (start, stop string) {
-	return watcher("ctp", `while kill -0 $$ 2> /dev/null; do crthreads; `+watcherPoll+`; done`)
+	return watcher("ctp", `while ! gone $$; do crthreads; `+watcherPoll+`; done`)
 }
 
 // KIMI CODE.

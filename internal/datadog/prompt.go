@@ -105,6 +105,19 @@ func (Prompt) Provenance(notify.Inbound, notify.Parties) notify.Provenance {
 	return notify.Provenance{Source: provenance.SourceAlert}
 }
 
+// happened is what a transition is: the sentence its prompt opens on, and what a
+// run already working on the monitor is told ([notify.Happening]). The state is
+// the template's word, so it is named beneath and never in it.
+func happened(transition string) string {
+	switch {
+	case isRecovery(transition):
+		return "A Datadog monitor has recovered."
+	case transition != "":
+		return "A Datadog monitor changed state."
+	}
+	return "A Datadog monitor fired."
+}
+
 // Build implements [notify.Prompt].
 func (Prompt) Build(n notify.Inbound, _ notify.Parties) string {
 	var b strings.Builder
@@ -112,22 +125,13 @@ func (Prompt) Build(n notify.Inbound, _ notify.Parties) string {
 	transition := n.Metadata[TransitionField]
 	recovered := isRecovery(transition)
 
-	b.WriteString("A Datadog monitor ")
-	switch {
-	case recovered:
-		b.WriteString("has recovered")
-	case transition != "":
-		b.WriteString("changed state (")
-		b.WriteString(transition)
-		b.WriteString(")")
-	default:
-		b.WriteString("fired")
+	b.WriteString(happened(transition) + "\n\n")
+	if transition != "" {
+		b.WriteString("State: " + transition + "\n")
 	}
 	if priority := n.Metadata[PriorityField]; priority != "" {
-		b.WriteString(" at priority P")
-		b.WriteString(priority)
+		b.WriteString("Priority: P" + priority + "\n")
 	}
-	b.WriteString(".\n\n")
 
 	b.WriteString("Monitor: ")
 	b.WriteString(n.Subject)

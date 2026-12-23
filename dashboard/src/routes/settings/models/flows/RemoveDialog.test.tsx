@@ -97,8 +97,8 @@ afterEach(() => {
 /**
  * The dialog on `sonnet`, Ask Crewlet's model, with `big` one a helper can run
  * on or not. Every place already runs on `big` somewhere: the Backend Engineer
- * reviews on it, QA triages on it, and the Advisor explains with it, so it is
- * the one model a removal may move all of them to unasked.
+ * reviews on it, QA decides its intake on it, and the Advisor explains with it,
+ * so it is the one model a removal may move all of them to unasked.
  */
 function open(bigRunsAHelper: boolean) {
   const data = modelsData({
@@ -109,7 +109,7 @@ function open(bigRunsAHelper: boolean) {
         helper_problem: bigRunsAHelper ? null : "Its tool runs with tools Crewlet cannot turn off.",
         used_by: [
           ...runs("backend-engineer", "review"),
-          ...runs("qa", "triage"),
+          ...runs("qa", "intake"),
           { advisor: "findings", position: 0 },
         ],
       }),
@@ -296,7 +296,7 @@ test("a seat that runs on the model for more than one job is told apart by the p
     { at: { seat: "qa", job: "executor" }, segments: ["roles", 1, "llm"], chain: ["sonnet"] },
     { at: { seat: "qa", job: "review" }, segments: ["roles", 1, "llm_review"], chain: ["sonnet"] },
     { at: { seat: "pm", job: "review" }, segments: ["roles", 2, "llm_review"], chain: ["sonnet"] },
-    { at: { seat: "ds", job: "triage" }, segments: ["roles", 3, "llm_triage"], chain: ["sonnet"] },
+    { at: { seat: "ds", job: "intake" }, segments: ["roles", 3, "llm_intake"], chain: ["sonnet"] },
     { at: { seat: "ds", job: "executor" }, segments: ["roles", 3, "llm"], chain: ["sonnet"] },
     { at: { seat: "ops", job: "review" }, segments: ["roles", 4, "llm_review"], chain: ["sonnet"] },
     REFS[2]!,

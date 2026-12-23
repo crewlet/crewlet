@@ -29,10 +29,12 @@ const jobScriptProtocol = 1
 // though its parent has not reaped it yet, which `kill -0` takes for running.
 // It reads the process's stat as internal/procgroup does: over (X), or a
 // zombie with no thread left, is gone; a zombie whose main thread alone has
-// exited is not. With no /proc, a darwin host's direct box, ps's state: a
-// zombie is gone. No box without /proc runs busybox, whose ps reads /proc
-// itself and would say nothing, which leaves `kill -0`'s answer.
-const goneFunction = `gone() { ! kill -0 "$1" 2> /dev/null || if [ -r /proc/self/stat ]; then { read -r _gone_st < /proc/"$1"/stat; } 2> /dev/null || return 0; set -- ${_gone_st##*) }; case "$1" in [Xx]) true;; Z) case "${18}" in 0|1) true;; *) false;; esac;; *) false;; esac; else case "$(ps -o stat= -p "$1" 2> /dev/null)" in Z*) true;; *) false;; esac; fi; }
+// exited is not. Where it reads none, `kill -0` is asked again: the process went
+// in between, or it is live and cannot be read there, which is never gone. With
+// no /proc, a darwin host's direct box, ps's state: a zombie is gone. No box
+// without /proc runs busybox, whose ps reads /proc itself and would say nothing,
+// which leaves `kill -0`'s answer.
+const goneFunction = `gone() { ! kill -0 "$1" 2> /dev/null || if [ -r /proc/self/stat ]; then { read -r _gone_st < /proc/"$1"/stat; } 2> /dev/null || { ! kill -0 "$1" 2> /dev/null; return; }; set -- ${_gone_st##*) }; case "$1" in [Xx]) true;; Z) case "${18}" in 0|1) true;; *) false;; esac;; *) false;; esac; else case "$(ps -o stat= -p "$1" 2> /dev/null)" in Z*) true;; *) false;; esac; fi; }
 `
 
 // endFunction defines the script's `end PID [again]`: SIGTERM, up to stop for
@@ -74,7 +76,7 @@ func watcher(pid, loop string) (start, stop string) {
 const watcherPoll = "sleep " + spawnedRecordsPoll + " & wait $!"
 
 // watcherIdle is what a [watcher]'s loop does once it has written all it is for.
-const watcherIdle = "while kill -0 $$ 2> /dev/null; do " + watcherPoll + "; done"
+const watcherIdle = "while ! gone $$; do " + watcherPoll + "; done"
 
 // endPrologue opens every run's script: the protocol's variables — endasked (a
 // request came), endhalted (the harness's end is under way), harness (its pid
@@ -84,7 +86,7 @@ const watcherIdle = "while kill -0 $$ 2> /dev/null; do " + watcherPoll + "; done
 // `endharness`), the trap, and only then the pid published as `1 <pid>`
 // ([Paths.JobScript]), moved into place whole. Published after the trap, a
 // request sent through the file always meets the handler, never SIGUSR1's
-// default, which kills. Then [startRefused], [heldRefresh] and [heldStands].
+// default, which kills. Then [startRefused], [heldRefresh], [heldStands] and `gone`.
 //
 // Every name is the protocol's own, apart from the one-letter variables the
 // scripts already keep (s, k, w, h, d, a, b, c, i, z, v).
@@ -95,7 +97,16 @@ func endPrologue(paths Paths, stop time.Duration) string {
 trap endask USR1
 ` + fmt.Sprintf(`printf '%d %%s\n' "$$" > %s && mv -f %s %s
 `, jobScriptProtocol, next, next, shellword.Quote(paths.JobScript())) + startRefused(paths) +
-		heldRefresh(paths) + heldStands(paths)
+		heldRefresh(paths) + heldStands(paths) + goneFunction
+}
+
+// putOnSignal is the shell by which a teardown's signal runs put, a function the
+// script's EXIT trap runs, until the script traps signals to end its harness
+// first. BY NAME, never through that trap: dash and busybox, killed by a signal,
+// run no EXIT trap, and mksh, exiting on one, runs it and exits 0.
+func putOnSignal(put string) string {
+	return fmt.Sprintf("trap 'trap - EXIT; %[1]s; exit 143' TERM; trap 'trap - EXIT; %[1]s; exit 130' INT; "+
+		"trap 'trap - EXIT; %[1]s; exit 129' HUP\n", put)
 }
 
 // startRefused is the shell ending a script whose start failed and put the

@@ -714,9 +714,9 @@ func TestTheAdvisorIsHandedWhichAlarmsStay(t *testing.T) {
 func TestEveryAlarmHasOneWayToItsOwner(t *testing.T) {
 	t.Parallel()
 	elsewhere := map[statelog.Kind]advisor.Class{
-		statelog.KindBackupAge:     advisor.ClassNoVerifiedBackup,
-		statelog.KindPoolStarved:   advisor.ClassPoolWaits,
-		statelog.KindBoxMemoryHeld: advisor.ClassBoxMemoryHeld,
+		statelog.KindBackupAge:   advisor.ClassNoVerifiedBackup,
+		statelog.KindPoolStarved: advisor.ClassPoolWaits,
+		statelog.KindBoxRoomHeld: advisor.ClassBoxRoomHeld,
 	}
 	for _, kind := range statelog.Kinds() {
 		alarms := standing([]nodeAlarms{{node: "data-0", said: true,

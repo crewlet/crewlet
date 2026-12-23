@@ -12,44 +12,53 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// THE WHOLE-LINE COUNTS OF A CHAT FILE (Qwen Code's) are the oracles the
-// counts on the walk are held to (chatcountscan_internal_test.go): the reads
-// this build made before it, each line held to its bound and decoded whole,
-// with what the walk decides applied where it decides it: a line trimmed of
-// white space JSON takes no blank for is unread; a restart past
+// THE WHOLE-LINE COUNTS OF A CHAT FILE (Qwen Code's, and Copilot CLI's
+// journal) are the oracles the counts on the walk are held to
+// (chatcountscan_internal_test.go): each line held to its bound and decoded
+// whole, with what the walk decides applied where it decides it: a line trimmed
+// of white space JSON takes no blank for is unread; a restart past
 // [sandbox.RestartIDMaxBytes] leaves its count unread; a Qwen Code message of
 // more calls and answers than [qwenCountIDs], or more calls open, is unread. A
-// key written twice in a member a count reads leaves the walk's count unread,
-// which no oracle applies: a test of its own holds it.
+// key written twice in a member Qwen Code's count reads leaves the walk's count
+// unread, which no oracle applies: a test of its own holds it.
 
-// countWhole is a count's whole-line read: it takes a line, and counts.
+// countWhole is a count's whole-line read: it takes a line, size its bytes with
+// its break, and counts; keepsTorn as [chatCounter]'s.
 type countWhole interface {
-	line(raw []byte)
+	line(raw []byte, size int64)
 	count(marks countMarks, taken int64) *sandbox.ResumedCount
 	unread()
+	keepsTorn() bool
 }
 
 func (c *qwenCountingWhole) unread() { c.marks = c.marks.with(sandbox.CountUnread) }
 
+func (*qwenCountingWhole) keepsTorn() bool { return false }
+
 // chatFileLinesWhole hands c each line of r, one chat file, held whole to
 // [codexRolloutLineMaxBytes] and trimmed ([codexLines]), a blank one passed
-// over, a torn last one never read, one past the bound failing the read; a
-// line with white space about it that JSON takes no blank for is unread, as
-// the walk's scanner refuses it.
+// over, a torn last one read only where c keeps it and it is one JSON object,
+// one past the bound failing the read; a line with white space about it that
+// JSON takes no blank for is unread, as the walk's scanner refuses it.
 func chatFileLinesWhole(ctx context.Context, r io.Reader, c countWhole) error {
 	br := bufio.NewReaderSize(r, 64<<10)
 	for n := 1; ; n++ {
 		line, past, err := codexRolloutLine(br)
+		torn := errors.Is(err, io.EOF)
 		switch {
-		case errors.Is(err, io.EOF):
-			return nil
-		case err != nil:
+		case err != nil && !torn:
 			return fmt.Errorf("executor: reading chat file line %d: %w", n, err)
+		case torn && (!c.keepsTorn() || !past && (!wireObject(bytes.Trim(line, " \t\r")) || !json.Valid(line))):
+			return nil
 		case past:
 			return fmt.Errorf("%w: line %d", errChatLine, n)
 		}
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		size := int64(len(line))
+		if torn {
+			size++
 		}
 		body := bytes.TrimSpace(line)
 		switch {
@@ -57,7 +66,10 @@ func chatFileLinesWhole(ctx context.Context, r io.Reader, c countWhole) error {
 		case !bytes.Equal(body, bytes.Trim(line, " \t\r\n")):
 			c.unread()
 		default:
-			c.line(body)
+			c.line(body, size)
+		}
+		if torn {
+			return nil
 		}
 	}
 }
@@ -111,7 +123,7 @@ type qwenCountUsageWhole struct {
 
 // line reads one record: a compression restarts the count at its new size; a
 // reply with a figure anchors it again; every other message adds its bytes.
-func (c *qwenCountingWhole) line(raw []byte) {
+func (c *qwenCountingWhole) line(raw []byte, _ int64) {
 	var w qwenCountLineWhole
 	var kind, subtype string
 	if !wireObject(raw) || wireAlias(raw, &w) != nil || wireDecode(w.Type, &kind) != nil {
@@ -319,6 +331,176 @@ func (c *qwenCountingWhole) count(marks countMarks, taken int64) *sandbox.Resume
 	switch mark := marks.first(); mark {
 	case "":
 		out.Tokens = c.base + c.tail + taken + int64(len(c.open))*qwenSyntheticFailureBytes
+	case sandbox.CountUnread, sandbox.CountRelease:
+		out.Mark, out.Restart = mark, nil
+	default:
+		out.Mark = mark
+	}
+	return out
+}
+
+// copilotCountingWhole is one walk's account of a Copilot journal for its
+// count ([copilotCounting]), each line decoded whole.
+type copilotCountingWhole struct {
+	stated, compacted, prompted, image, restarted, cut, cutting bool
+	base, tail, tools, open                                     int64
+	restart, model, tier                                        string
+	marks                                                       countMarks
+}
+
+// anchor is what the count was made under ([copilotCounting.anchor]).
+func (c *copilotCountingWhole) anchor() string { return copilotAnchor(c.tier, c.model) }
+
+func (c *copilotCountingWhole) unread() { c.marks = c.marks.with(sandbox.CountUnread) }
+
+func (*copilotCountingWhole) keepsTorn() bool { return true }
+
+// copilotCountLineWhole is one record as the count reads it, and
+// copilotCountDataWhole its data.
+type copilotCountLineWhole struct {
+	ID        json.RawMessage `json:"id"`
+	Type      json.RawMessage `json:"type"`
+	Agent     json.RawMessage `json:"agentId"`
+	Timestamp json.RawMessage `json:"timestamp"`
+	Data      json.RawMessage `json:"data"`
+}
+
+type copilotCountDataWhole struct {
+	ClientTurn   json.RawMessage `json:"clientTurnId"`
+	Delivery     json.RawMessage `json:"delivery"`
+	Success      json.RawMessage `json:"success"`
+	Attempt      json.RawMessage `json:"compactionAttemptId"`
+	Selected     json.RawMessage `json:"selectedModel"`
+	New          json.RawMessage `json:"newModel"`
+	Tier         json.RawMessage `json:"contextTier"`
+	System       json.RawMessage `json:"systemTokens"`
+	Conversation json.RawMessage `json:"conversationTokens"`
+	Requests     json.RawMessage `json:"toolRequests"`
+	Attachments  json.RawMessage `json:"attachments"`
+	Result       json.RawMessage `json:"result"`
+	Usage        json.RawMessage `json:"usage"`
+}
+
+// line reads one record, size its bytes with its break: a shutdown or an
+// applied compaction stating the session's size restarts the count there; any
+// other of the main agent's that may be a message adds its bytes.
+func (c *copilotCountingWhole) line(raw []byte, size int64) {
+	var l copilotCountLineWhole
+	var d copilotCountDataWhole
+	var u struct {
+		Interaction json.RawMessage `json:"interactionType"`
+		Tools       json.RawMessage `json:"toolTokenCount"`
+	}
+	var kind, agent, interaction, word string
+	object := func(raw json.RawMessage, v any) bool {
+		return absent(raw) || wireObject(raw) && wireAlias(raw, v) == nil
+	}
+	text := func(raw json.RawMessage, v *string) bool { return absent(raw) || wireDecode(raw, v) == nil }
+	if !wireObject(raw) || wireAlias(raw, &l) != nil || !text(l.Type, &kind) || wordWhole(kind) == "" || !text(l.Agent, &agent) ||
+		!text(l.Timestamp, &word) || !object(l.Data, &d) || !text(d.ClientTurn, &word) || !text(d.Delivery, &word) ||
+		!object(d.Usage, &u) || !text(u.Interaction, &interaction) {
+		c.unread()
+		return
+	}
+	if agent != "" {
+		return
+	}
+	interaction = wordWhole(interaction)
+	stated := looseInt(d.System) > 0 && looseInt(d.Conversation) > 0 && !c.cutting
+	state := func() {
+		c.stated, c.compacted, c.image, c.cut = true, false, false, false
+		c.base, c.tail = looseInt(d.System)+looseInt(d.Conversation), 0
+	}
+	restart := func(id json.RawMessage) {
+		c.restart, c.restarted = "", true
+		_ = wireDecode(id, &c.restart)
+	}
+	switch {
+	case kind == "session.compaction_complete" && string(d.Success) != "false":
+		if restart(d.Attempt); stated {
+			state()
+		}
+		c.compacted = !stated
+		return
+	case kind == "session.shutdown" && stated:
+		state()
+		return
+	case kind == "session.start", kind == "session.resume", kind == "session.model_change":
+		c.model, c.tier = "", ""
+		_, _, _ = wireDecode(d.Selected, &c.model), wireDecode(d.New, &c.model), wireDecode(d.Tier, &c.tier)
+		c.cutting = c.cutting && kind == "session.model_change"
+	case kind == "session.context_cleared", kind == "session.truncation", kind == "session.snapshot_rewind":
+		restart(l.ID)
+		c.cut, c.cutting = c.cut || kind == "session.truncation", c.cutting || kind == "session.truncation"
+	case kind == "session.usage_record" && interaction == copilotMainRequest:
+		c.tools = max(c.tools, looseInt(u.Tools))
+	case kind == "system.message":
+		c.prompted = true
+	case kind == "assistant.message":
+		c.open += elementsWhole(d.Requests)
+	case kind == "tool.execution_complete":
+		c.open = max(0, c.open-1)
+	}
+	var result struct {
+		Images json.RawMessage `json:"binaryResultsForLlm"`
+	}
+	if wireObject(d.Result) {
+		_ = wireAlias(d.Result, &result)
+	}
+	c.image = c.image || kind == copilotAsset || elementsWhole(d.Attachments)+elementsWhole(result.Images) > 0
+	switch kind {
+	case "hook.start", "assistant.turn_start", "assistant.turn_end", "tool.execution_start", "session.start",
+		"session.permissions_changed", "session.permission_grants_recorded", "session.tool_baseline",
+		"session.usage_record", "session.info":
+		return
+	case "hook.end":
+		bare := true
+		if wireObject(l.Data) {
+			_ = eachKeyInPlace(l.Data, func(name []byte, _ json.RawMessage) error {
+				bare = bare && (string(name) == "hookInvocationId" || string(name) == "hookType" || string(name) == "success")
+				return nil
+			})
+		}
+		if bare {
+			return
+		}
+	}
+	c.tail += size
+}
+
+// elementsWhole is how many elements the list raw holds, 0 where it is none.
+func elementsWhole(raw json.RawMessage) int64 {
+	var list []json.RawMessage
+	if absent(raw) || wireDecode(raw, &list) != nil {
+		return 0
+	}
+	return int64(len(list))
+}
+
+// count is the count c read, under marks the read set before the walk, with
+// taken bytes put back ([copilotCounting.count]).
+func (c *copilotCountingWhole) count(marks countMarks, taken int64) *sandbox.ResumedCount {
+	marks |= c.marks
+	if c.restarted && (c.restart == "" || len(c.restart) > sandbox.RestartIDMaxBytes) {
+		marks = marks.with(sandbox.CountUnread)
+	}
+	if c.compacted {
+		marks = marks.with(sandbox.CountCompacted)
+	}
+	if c.tools == 0 || !c.stated && !c.prompted {
+		marks = marks.with(sandbox.CountUsage)
+	}
+	if c.cut {
+		marks = marks.with(sandbox.CountCleared)
+	}
+	if c.image {
+		marks = marks.with(sandbox.CountMedia)
+	}
+	restart := c.restart
+	out := &sandbox.ResumedCount{Restart: &restart}
+	switch mark := marks.first(); mark {
+	case "":
+		out.Tokens = c.base + c.tail + c.tools + c.open*copilotInterruptedBytes + taken
 	case sandbox.CountUnread, sandbox.CountRelease:
 		out.Mark, out.Restart = mark, nil
 	default:

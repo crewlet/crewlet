@@ -788,12 +788,12 @@ func TestTheMediaGateAgesAnEvictionOnTheExecutorLogsClock(t *testing.T) {
 // executordomain.HarnessRecordVersion reads them; one that said a lower
 // version is below, named; one that has not said is unknown, never below, so
 // its take's files are named for what was not known rather than for an older
-// node that is not there. A late apply's is asked apart, at
-// executordomain.HarnessLateRecordVersion: a reader between the two holds back that
-// alone.
+// node that is not there. A late apply's is asked at
+// executordomain.HarnessLateRecordVersion, the same while a record of either may be
+// wide: a reader between the two, where there is one, holds back that alone.
 //
-// Mutation: read a reader at zero as below, answer reads past one below, or ask
-// one version of both, and a case goes red.
+// Mutation: read a reader at zero as below, or answer reads past one below, and a
+// case goes red.
 func TestTheHarnessGateTellsBelowFromUnknown(t *testing.T) {
 	t.Parallel()
 	v, late := executordomain.HarnessRecordVersion, executordomain.HarnessLateRecordVersion
@@ -805,8 +805,8 @@ func TestTheHarnessGateTellsBelowFromUnknown(t *testing.T) {
 	}{
 		"every log reader at the late version": {rows: []coord.NodePositions{mediaRow("data-a", late),
 			mediaRow("data-b", late+1)}, reads: true, lateReads: true},
-		"a log reader below the late version alone": {rows: []coord.NodePositions{mediaRow("data-a", late),
-			mediaRow("data-b", v)}, reads: true},
+		"a log reader at no late record's version": {rows: []coord.NodePositions{mediaRow("data-a", late),
+			mediaRow("data-b", v)}, reads: true, lateReads: v >= late},
 		"a log reader below it": {rows: []coord.NodePositions{mediaRow("data-a", v),
 			mediaRow("data-b", v-1)}, below: true},
 		"a log reader that has not said": {rows: []coord.NodePositions{mediaRow("data-a", late)}, unread: true},

@@ -157,11 +157,12 @@ func pointAnswer(ctx context.Context, box sandbox.Sandbox, file string) ([]byte,
 }
 
 // clearPointAnswers removes a read's answers from the box: OpenCode's config.get
-// answers a document's `{env:…}` and `{file:…}` references resolved, and Codex's
-// config/read the credentials its layers hold, which the box's agent should not
-// find left lying in the work directory. A
-// teardown, so on a context of its own ([context.WithoutCancel]); a removal
-// that fails leaves them to the next read's, which starts by removing them.
+// answers a document's `{env:…}` and `{file:…}` references resolved, Codex's
+// config/read the credentials its layers hold, and Copilot's home holds its
+// sign-in, which the box's agent should not find left lying in the work
+// directory. A teardown, so on a context of its own ([context.WithoutCancel]);
+// a removal that fails leaves them to the next read's, which starts by removing
+// them.
 func clearPointAnswers(ctx context.Context, box sandbox.Sandbox, dir string) {
 	_, _ = box.Exec(context.WithoutCancel(ctx), clearLaunchFiles(PathsFor(box).WorkDir(), dir),
 		sandbox.ExecOptions{TimeoutSec: pointCleanupWait.Seconds()})

@@ -114,7 +114,7 @@ var stallWords = map[Class]said{
 	ClassBudgetStopped: {"Agents stopped on their token budget while holding open work.",
 		"That work waits until the budget window resets, however pressing it is. A seat whose budget " +
 			"is spent takes no turn until then."},
-	ClassWorkConcentrated: {"One agent holds most of the open work.", concentratedWhyAt(1)},
+	ClassWorkConcentrated: {"One agent holds most of the open work.", concentratedWhyAt(1, true)},
 	ClassWorkBottleneck: {"Open work waits on one item.",
 		"Nothing that waits on it, directly or through other items, moves until it does. It is the " +
 			"company's critical path."},
@@ -164,9 +164,9 @@ var stallWords = map[Class]said{
 		"It came back five times or more within an hour, so it isn't passing by itself. Something a " +
 			"server relies on may be failing, such as its disk, its network or a service it calls. " +
 			"What Crewlet was doing when it logged the error isn't done until that is fixed."},
-	ClassBoxMemoryHeld: {"Agents waited for a node's memory before they could start.",
-		"Their work waited with them. Other agents' runs held the memory the node keeps for its " +
-			"agents' runs, so each launch queued until one ended."},
+	ClassBoxRoomHeld: {"Agents waited for room on a node before they could start.",
+		"Their work waited with them. Other agents' runs, or something else on the machine, held the " +
+			"memory or the processors theirs needed, so each waited until enough was free."},
 	ClassMergeNoChecks: {"Merges a delegate allowed still went to a person.",
 		"Every merge into this repository waits on a person. A delegate's allow stands only where the " +
 			"code host shows the change passed CI."},
@@ -496,15 +496,19 @@ func workConcentrated(c *config.Company, ev Evidence) []Finding {
 func concentratedWhy(c *config.Company, seat string) string {
 	role, _ := roleOf(c, seat)
 	if role == nil {
-		return concentratedWhyAt(1)
+		return concentratedWhyAt(1, true)
 	}
 	return concentratedWhyAt(role.Seat().Sandbox.ConcurrentRuns())
 }
 
-// concentratedWhyAt is the why for an agent that runs runs turns at once.
-func concentratedWhyAt(runs int) string {
+// concentratedWhyAt is the why for an agent that runs runs turns at once, or as many
+// as it takes on where nothing limits them.
+func concentratedWhyAt(runs int, limited bool) string {
 	const lead = "Its work waits in line while other agents have little to do."
-	if runs <= 1 {
+	switch {
+	case !limited:
+		return lead + " This agent decides for itself how many turns it takes at once."
+	case runs <= 1:
 		return lead + " An agent takes one turn at a time."
 	}
 	return fmt.Sprintf("%s This agent takes at most %d turns at once (its sandbox.max_concurrent_runs).", lead, runs)

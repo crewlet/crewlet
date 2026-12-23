@@ -218,7 +218,7 @@ func describeStage1(r search.EvalReport) string {
 	s := r.Stage1
 	if s.Method == search.Stage1IVF {
 		out := fmt.Sprintf("the semantic index: %d of %d lists probed "+
-			"(generation %d)", s.Probed, s.Lists, s.IVFGeneration)
+			"(index %s)", s.Probed, s.Lists, s.Index)
 		if s.Stale {
 			out += ", mid-rollout, so rows not yet re-filed read in full"
 		}

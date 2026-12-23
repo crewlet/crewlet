@@ -711,7 +711,9 @@
 //     torn line is; an export read on internal/jsonscan holds none of its
 //     strings.
 //   - A STORE (`.db`, `.sqlite`), with its `-wal`: rebuilt through the
-//     driver, each value scrubbed at its length ([storeAside]).
+//     driver, each value scrubbed at its length ([storeAside]); the child
+//     answers for each value of the copy, the engine for the values handed
+//     in and the file's tokens.
 //   - ANYTHING ELSE, as text, scrubbed and redacted as it streams, so a rule
 //     that reads across lines sees them all.
 //
@@ -730,15 +732,13 @@
 // names are read WITH THE KEY'S SEPARATORS DROPPED, since each format joins a
 // name's words its own way: `aws_session_token`, `SessionToken` and
 // `sessionToken` are one key, and AWS's `X-Amz-Security-Token` header is read
-// by its security token; spelled out per separator, the names miss every
-// header's. Never `token`, `key` or `auth` at large: a transcript counts its
-// tokens and names its sessions in keys of its own (`input_tokens`,
+// by its security token. Never `token`, `key` or `auth` at large: a transcript
+// counts its tokens and names its sessions in keys of its own (`input_tokens`,
 // `sessionId`), an access key's id is no secret (`AccessKeyId`), and a
 // commit's author and a server's OAuth settings are no credential (`author`,
 // `oauth_provider`); an ID token's `id` is read only as a word of its own,
-// since `paid_tokens` spells it. The rule has ONE implementation,
-// [keyReading], handed a key's decoded text a piece at a time, its state
-// never growing with the key; [credentialKey] hands it the whole key.
+// since `paid_tokens` spells it. Its ONE implementation, [keyReading], is
+// handed a key's text a piece at a time, its state never growing with it.
 //
 // # The scrub holds no value whole
 //

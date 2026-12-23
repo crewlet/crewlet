@@ -74,8 +74,8 @@ func TestAPutBackBesideAnotherRunsHoldSaysNothing(t *testing.T) {
 		if err := os.Remove(own); err != nil {
 			t.Fatal(err)
 		}
-		if code, said := back(0); code != 0 || !strings.Contains(said, "was no longer held by the run") {
-			t.Errorf("the put-back of a run whose entry went exited %d saying %q, want it said", code, said)
+		if code, said := back(0); code != 0 || !strings.Contains(said, "was no longer held by the run") || strings.Contains(said, "lapsed") {
+			t.Errorf("the put-back of a run whose entry went exited %d saying %q, want it said, and no reason it cannot know", code, said)
 		}
 	})
 }

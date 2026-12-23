@@ -125,7 +125,8 @@ const grokWebOff = "--disable-web-search"
 // grokRouting is every variable measured to move or sign a Grok run's
 // requests, which reaches `grok` as the box or the entry sets it
 // (TestAGrokRunsRequestsGoWhereAPersonsWould).
-var grokRouting = slices.Concat(routes(roleEndpoint, "GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL"),
+var grokRouting = slices.Concat(routes(roleEndpoint, "GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL",
+	"CURSOR_API_ENDPOINT"),
 	routes(roleSigns, "GROK_CODE_XAI_API_KEY", "GROK_AUTH_PROVIDER_COMMAND"))
 
 // routing answers [router] with [grokRouting].
@@ -176,8 +177,21 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	// THE BOX'S OWN SETTINGS, which the launch wrote the run's over
+	// ([grokRestoreConfig]), AND ~/.grok/AGENTS.md BACK, the checkouts' copies gone
+	// and what a firing left out said, however the script exits, each whatever
+	// came of the others ([everyStep]); a run killed outright leaves the put-back
+	// to the next run's clear ([homeKeeper]) and the settings to the next run,
+	// which starts from the box's own kept copy.
+	home := Grok{}.checkoutHome(paths)
+	line(`grokput() { %s; }; trap grokput EXIT`, everyStep(home.restore(), home.saySkipped(),
+		strings.TrimSuffix(grokRestoreConfig(paths), "\n")))
+	b.WriteString(putOnSignal("grokput"))
 	b.WriteString(endPrologue(paths, stop))
 	b.WriteString(endHarness(""))
+	// A TEARDOWN'S SIGNAL ends grok first, then puts the home back.
+	line(`grokquit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; grokput; exit "$1"; }`)
+	line(`trap 'grokquit 143' TERM; trap 'grokquit 130' INT; trap 'grokquit 129' HUP`)
 	b.WriteString(grokRelease)
 	line(`if [ -z "$n" ] || ! at %s; then printf 'crewlet: this box runs Grok Build %%s, and this runner runs Grok Build %s or newer (a release it cannot read counts as older): install Grok Build %s\n' "${r:-that prints no release}" >&2; exit 1; fi`,
 		floorArgs(grokSupported()), grokSupported(), grokSupported())
@@ -198,22 +212,10 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	}
 	// IN THE BOX HOME, the run's working directory.
 	line(`cd %s || { echo 'crewlet: the box home could not be entered' >&2; exit 1; }`, q(paths.Home))
-	// THE GUARD, in the run's directory and environment, before Grok starts: a
-	// refused run puts the box's settings back as an ended one does.
+	// THE GUARD, in the run's directory and environment, before Grok starts.
 	b.WriteString(grokGuard(paths))
-	b.WriteString(`grokguard || { ` + strings.TrimSuffix(grokRestoreConfig(paths), "\n") + "; exit 1; }\n")
-	// THE CHECKOUTS BELOW THE START DIRECTORY ([Grok.checkoutHome]), and once
-	// grok has stopped, on a failure before and on a teardown's signal,
-	// ~/.grok/AGENTS.md back, the copies gone, what a firing left out said
-	// and the box's own settings back ([grokRestoreConfig]), each whatever
-	// came of the others ([everyStep]); a run killed outright leaves the
-	// put-back to the next run's clear ([homeKeeper]) and the settings to the
-	// next run, which starts from the box's own kept copy.
-	home := Grok{}.checkoutHome(paths)
-	line(`grokput() { %s; }`, everyStep(home.restore(), home.saySkipped(),
-		strings.TrimSuffix(grokRestoreConfig(paths), "\n")))
-	line(`grokquit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; grokput; exit "$1"; }`)
-	line(`trap grokput EXIT; trap 'grokquit 143' TERM; trap 'grokquit 130' INT; trap 'grokquit 129' HUP`)
+	line(`grokguard || exit 1`)
+	// THE CHECKOUTS IN THE WORKSPACE ([Grok.checkoutHome]).
 	line(`mkdir -p %s || exit 1`, q(paths.GrokHome()))
 	b.WriteString(home.gate())
 	b.WriteString(grokNestedOff())
@@ -1253,7 +1255,7 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		return "", fmt.Errorf("executor: recording the Grok Build run's own MCP servers: %w", err)
 	}
 	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, which hands
-	// the checkouts below the start directory theirs ([Grok.checkoutHome]),
+	// the checkouts in the workspace theirs ([Grok.checkoutHome]),
 	// with the nested hook; a box with none starts without them, its gate
 	// saying so, unless notes or loads need it.
 	nested := true
@@ -1263,7 +1265,7 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	} else if err != nil {
 		return "", err
 	}
-	launch := g.checkoutHome(paths).launchConfig(grokCheckouts(paths), req.ReportedRepos)
+	launch := g.checkoutHome(paths).launchConfig(paths, grokCheckouts(paths), req.ReportedRepos)
 	if err = box.WriteFile(ctx, paths.GrokCheckoutLaunch(), launch); err != nil {
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}

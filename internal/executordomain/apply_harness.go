@@ -147,7 +147,12 @@ func applyHarness(ctx context.Context, tx *sql.Tx, c applyContext, payload any) 
 	if !ok {
 		return 0, fmt.Errorf("executordomain: the %s record at %s carries a %T", c.record.Op, c.position, payload)
 	}
-	if !c.on(HarnessSubject(p.Handle, p.Harness)) || !harnessAdmitted(c.record.Op, p) {
+	if err := harnessRefused(c, p); err != nil {
+		// NEVER SILENT: its writer refuses such a record too, so one on the log came
+		// from a build that holds others, and the rows of the two part here.
+		log.WarnContext(ctx, "executor_harness_record_skipped",
+			"position", c.position.String(), "op", string(c.record.Op), "subject", c.record.Subject.String(),
+			"why", err.Error(), "detail", "the record writes no rows; find the writer that recorded it at this position")
 		return 0, nil
 	}
 	if len(c.record.Actor) > executorkeep.ActorMaxBytes {
@@ -526,9 +531,15 @@ func harnessTurnsStand(ctx context.Context, tx *sql.Tx, p HarnessFiles) (bool, e
 	return true, nil
 }
 
-// harnessAdmitted reports whether the apply writes a record: one
-// [harnessWellFormed] refuses writes nothing, by rule 2 of the applier.
-func harnessAdmitted(op OpKind, p HarnessFiles) bool { return harnessWellFormed(op, p) == nil }
+// harnessRefused is why the apply writes nothing for a record, by rule 2 of the
+// applier, nil where it writes it: it names another set than its subject, or
+// [harnessWellFormed] refuses it.
+func harnessRefused(c applyContext, p HarnessFiles) error {
+	if !c.on(HarnessSubject(p.Handle, p.Harness)) {
+		return invalid("%q's harness %q is not the set its subject names", p.Handle, p.Harness)
+	}
+	return harnessWellFormed(c.record.Op, p)
+}
 
 // harnessWellFormed refuses a record its writer could not have decided: each
 // refusal names the field, as [Writer] refuses the same before publishing.
@@ -577,6 +588,10 @@ func harnessWellFormed(op OpKind, p HarnessFiles) error {
 	if keyed > executorkeep.HarnessSetMaxEntries {
 		return invalid("the record's files hold %d keyed entries, past the %d a set holds", keyed,
 			executorkeep.HarnessSetMaxEntries)
+	}
+	if p.Wide != p.isWide() {
+		return invalid("the record writes %d files, removes %d and holds %d keyed entries, and says wide: %t",
+			len(p.Put), len(p.Remove), keyed, p.Wide)
 	}
 	return nil
 }

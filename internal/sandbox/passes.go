@@ -145,9 +145,9 @@ type RunPasses struct {
 	Since coord.Stored[coord.InRuns] `json:"since,omitzero"`
 	Until coord.Stored[coord.InRuns] `json:"until,omitzero"`
 
-	// ForMail says Until was brought forward for a message waiting on the run
-	// ([PendingStore.HastenPasses]), so an end at it is said as that.
-	ForMail bool `json:"for_mail,omitempty"`
+	// Hastened is what Until was brought forward for ([PendingStore.HastenPasses]),
+	// so an end at it is said as that; empty for the bound their harness gave.
+	Hastened PassHaste `json:"hastened,omitempty"`
 
 	// Over is how the passes ended, the row's verdict: done by themselves, or
 	// ended by the engine (their bound, a stop, a loss), with Why its sentence
@@ -184,12 +184,42 @@ type RunPasses struct {
 }
 
 // pastBound is the engine's sentence for passes cut at Until: the bound their
-// harness gave them, or the time a waiting message left them.
+// harness gave them, or the time what they were hastened for left them.
 func (p RunPasses) pastBound() string {
-	if p.ForMail {
+	switch p.Hastened {
+	case HasteForMail:
 		return passesForMail
+	case HasteForRoom:
+		return passesForRoom
 	}
 	return passesPastBound
+}
+
+// PassHaste is what a job's passes are brought forward for
+// ([PendingStore.HastenPasses]).
+type PassHaste string
+
+const (
+	// HasteForMail is a message waiting on a run whose turn is over, or whose
+	// frame waits on the passes.
+	HasteForMail PassHaste = "mail"
+	// HasteForRoom is a launch waiting for room on the node while the turn's
+	// answer goes unclaimed ([Waiter.hastenForRoom]).
+	HasteForRoom PassHaste = "room"
+)
+
+// Valid reports whether h is a reason this build names.
+func (h PassHaste) Valid() bool { return h == HasteForMail || h == HasteForRoom }
+
+// hastens reports whether run is one whose passes h brings forward.
+func (h PassHaste) hastens(run *PendingRun) bool {
+	switch h {
+	case HasteForMail:
+		return run.Status == StatusFinishing || run.Status == StatusResumed
+	case HasteForRoom:
+		return run.Status == StatusRunning && run.Ending == nil
+	}
+	return false
 }
 
 // PassCollector is a collection's claim on a job's passes: the coordinator

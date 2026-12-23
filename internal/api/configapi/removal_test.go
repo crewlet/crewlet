@@ -52,7 +52,7 @@ roles:
     handle: backend
     llm:
       default: sonnet
-      triage: house-review
+      intake: house-review
 assistant:
   model: aux
 `
@@ -90,7 +90,7 @@ func TestARemovalNamesEveryDependantItLeavesUnanswered(t *testing.T) {
 	}
 	refs, _ := body["references"].([]any)
 	if len(refs) != 2 {
-		t.Fatalf("references = %v, want qa's reviewing and backend's triage", refs)
+		t.Fatalf("references = %v, want qa's reviewing and backend's intake", refs)
 	}
 	first, _ := refs[0].(map[string]any)
 	if at, _ := first["at"].(map[string]any); at["seat"] != "qa" || at["job"] != "review" {
@@ -135,7 +135,7 @@ func TestAModelsReferencesAreReadWithNoWriteAsked(t *testing.T) {
 	}
 	refs, _ := body["references"].([]any)
 	if len(refs) != 2 {
-		t.Fatalf("references = %v, want qa's reviewing and backend's triage", refs)
+		t.Fatalf("references = %v, want qa's reviewing and backend's intake", refs)
 	}
 	// THE SAME LIST the dry run's refusal names, reference for reference.
 	_, refused := removeModel(t, s, "house-review", "?dry_run=true", "", nil)
@@ -191,7 +191,7 @@ func TestARemovalRepointsEveryDependantInOneRevision(t *testing.T) {
 	s.seed(t, removalDoc)
 	body := `{"repoint": [
 		{"at": {"seat": "qa", "job": "review"}, "to": "sonnet"},
-		{"at": {"seat": "backend", "job": "triage"}, "to": null}]}`
+		{"at": {"seat": "backend", "job": "intake"}, "to": null}]}`
 
 	code, checked := removeModel(t, s, "house-review", "?dry_run=true", body, nil)
 	if code != http.StatusOK || checked["valid"] != true {
@@ -220,8 +220,8 @@ func TestARemovalRepointsEveryDependantInOneRevision(t *testing.T) {
 				t.Errorf("qa's review = %v, want sonnet where house-review stood", role.LLMReview)
 			}
 		case "backend":
-			if len(role.LLM.Triage) != 0 || !slices.Equal(role.LLM.Default, config.ProviderKeys{"sonnet"}) {
-				t.Errorf("backend's llm = %+v, want the triage field cleared and the rest kept", role.LLM)
+			if len(role.LLM.Intake) != 0 || !slices.Equal(role.LLM.Default, config.ProviderKeys{"sonnet"}) {
+				t.Errorf("backend's llm = %+v, want the intake field cleared and the rest kept", role.LLM)
 			}
 		}
 	}
@@ -253,14 +253,14 @@ func TestARemovalSaysWhereAnUnwrittenJobMoves(t *testing.T) {
 		if row["introduced"] != true {
 			t.Errorf("%v is not marked introduced", row)
 		}
-		if row["seat"] == "pm" && row["ref"] == "triage" &&
+		if row["seat"] == "pm" && row["ref"] == "intake" &&
 			row["message"] != "pm's deciding what a busy seat takes on will run on sonnet" {
 			t.Errorf("message = %q", row["message"])
 		}
 	}
 	slices.Sort(moved)
-	want := []string{"pm/executor:default>sonnet", "pm/review:default>sonnet",
-		"pm/triage:default>sonnet"}
+	want := []string{"pm/executor:default>sonnet", "pm/intake:default>sonnet",
+		"pm/review:default>sonnet"}
 	if !slices.Equal(moved, want) {
 		t.Errorf("moves = %v, want %v (qa and backend write their own)", moved, want)
 	}
@@ -376,7 +376,7 @@ func TestARemovalRefusesARepointTheCompanyCannotRun(t *testing.T) {
 
 	code, body := removeModel(t, s, "house-review", "?dry_run=true", `{"repoint": [
 		{"at": {"seat": "qa", "job": "review"}, "to": null},
-		{"at": {"seat": "backend", "job": "triage"}, "to": null},
+		{"at": {"seat": "backend", "job": "intake"}, "to": null},
 		{"at": {"seat": "pm", "job": "executor"}, "to": "aux"}]}`, nil)
 	if code != http.StatusUnprocessableEntity {
 		t.Fatalf("a repoint answering nothing = %d %v", code, body)
@@ -391,7 +391,7 @@ func TestARemovalRefusesARepointTheCompanyCannotRun(t *testing.T) {
 	// A FIELD MOVED ONTO THE ENTRY THIS WRITE REMOVES is refused at the field.
 	code, body = removeModel(t, s, "house-review", "?dry_run=true", `{"repoint": [
 		{"at": {"seat": "qa", "job": "review"}, "to": "house-review"},
-		{"at": {"seat": "backend", "job": "triage"}, "to": null}]}`, nil)
+		{"at": {"seat": "backend", "job": "intake"}, "to": null}]}`, nil)
 	problems, _ := body["problems"].([]any)
 	if code != http.StatusUnprocessableEntity || len(problems) != 1 ||
 		problems[0].(map[string]any)["kind"] != "invalid" ||
@@ -425,7 +425,7 @@ func TestARemovalIsAWriteLikeAnyOther(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t, removalDoc)
 	body := `{"repoint": [{"at": {"seat": "qa", "job": "review"}, "to": null},
-		{"at": {"seat": "backend", "job": "triage"}, "to": null}]}`
+		{"at": {"seat": "backend", "job": "intake"}, "to": null}]}`
 
 	// SAID AS NOTHING TO REMOVE: the entity routes' 404 tells a PUT to send
 	// If-None-Match: * to add what it named, which no removal wants.
@@ -461,7 +461,7 @@ func TestARemovalTakesItsSummaryInTheBody(t *testing.T) {
 	s.seed(t, removalDoc)
 	body := `{"_summary": "remove house-review", "repoint": [
 		{"at": {"seat": "qa", "job": "review"}, "to": null},
-		{"at": {"seat": "backend", "job": "triage"}, "to": null}]}`
+		{"at": {"seat": "backend", "job": "intake"}, "to": null}]}`
 	if code, got := removeModel(t, s, "house-review", "?dry_run=true", body, nil); code != http.StatusOK ||
 		got["valid"] != true {
 		t.Fatalf("a dry run with _summary = %d %v", code, got)
@@ -489,7 +489,7 @@ func TestARemovalRefusesAFieldAnsweredTwice(t *testing.T) {
 	s.seed(t, removalDoc)
 	body := `{"repoint": [
 		{"at": {"seat": "qa", "job": "review"}, "to": "sonnet"},
-		{"at": {"seat": "backend", "job": "triage"}, "to": null},
+		{"at": {"seat": "backend", "job": "intake"}, "to": null},
 		{"at": {"seat": "qa", "job": "review"}, "to": null}]}`
 	code, got := removeModel(t, s, "house-review", "", body,
 		map[string]string{"X-Summary": "remove house-review"})

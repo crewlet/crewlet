@@ -144,8 +144,8 @@ type runSteers struct {
 	// recorded worked in ([runSteers.claim]); nil records nothing.
 	completions ledgerstore.Completions
 
-	// seen is the seen-through marks a wake a step read moves ([runSteers.seeThrough]);
-	// nil moves none.
+	// seen is the seen-through marks a hand-back reads for a delivery dispatch
+	// absorbed ([runSteers.seenPast]); nil reads none.
 	seen *ledgerstore.SeenThrough
 
 	// handedOver is told, for a seat, the wakes one of its running turns took
@@ -269,8 +269,8 @@ func (s *runSteers) claimingIn(completions ledgerstore.Completions) *runSteers {
 	return s
 }
 
-// seeingThrough is s moving the seat's seen-through marks in seen for every
-// wake its runs read ([runSteers.seeThrough]).
+// seeingThrough is s reading the seat's seen-through marks in seen
+// ([runSteers.seenPast]).
 func (s *runSteers) seeingThrough(seen *ledgerstore.SeenThrough) *runSteers {
 	s.seen = seen
 	return s

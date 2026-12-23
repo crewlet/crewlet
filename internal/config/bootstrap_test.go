@@ -39,6 +39,9 @@ func TestBootstrapValidatorRejections(t *testing.T) {
 
 		{"no store path", "store:\n  path: \"\"\n", "store.path", ErrMissing},
 		{"negative pool", "store:\n  max_open_conns: -1\n", "store.max_open_conns", ErrOutOfRange},
+		{"negative cores for boxes", "node:\n  boxes: {max_cores: -0.5}\n", "node.boxes.max_cores", ErrOutOfRange},
+		{"negative memory for boxes", "node:\n  boxes: {max_memory_mib: -1}\n", "node.boxes.max_memory_mib",
+			ErrOutOfRange},
 
 		{"unknown stream type", "stream:\n  type: kafka\n", "stream.type", ErrUnknownValue},
 		// A CLUSTER BLOCK WITHOUT A NAME CONFIGURES NOTHING: the embedded

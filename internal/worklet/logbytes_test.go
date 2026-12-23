@@ -74,6 +74,10 @@ const (
 	referenceCIReads          = 10 * 60 * 24
 )
 
+// consumedNameBytes is what a code log record's name takes of a node's rows, as
+// internal/statelog's TestANameTakesItsMeasuredBytes measures it.
+const consumedNameBytes = 77
+
 // A CHANGE'S RECORDS, as internal/gitlet's
 // TestAChangesRecordsCostTheLogWhatTheCodeLogsDayPricesThemAt holds them (its
 // changeRecordBytes): each formed by this build's writers at the reference
@@ -182,6 +186,9 @@ type codeLogTerm struct {
 	// figure was measured on.
 	shape       string
 	least, most float64
+	// records is how many a day at the most each leave a name in every data
+	// node's rows (statelog_consumed). None for the barriers, which leave none.
+	records float64
 }
 
 // codeLogDay is the code log's day, a term for each shape of record it prices:
@@ -289,7 +296,7 @@ func codeLogDay() []codeLogTerm {
 		if t.onlyMost {
 			least = 0
 		}
-		day = append(day, codeLogTerm{op: t.op, shape: t.shape, least: least, most: bytes})
+		day = append(day, codeLogTerm{op: t.op, shape: t.shape, least: least, most: bytes, records: t.records})
 	}
 	return day
 }
@@ -1481,10 +1488,11 @@ func TestTheDocsPrintTheMeasuredDay(t *testing.T) {
 	publications.most -= compactions
 	readBarriers := codeLogOp(terms, gitlet.OpBarrier)
 	gitLeast, gitMost := readBarriers.least, readBarriers.most
-	var codeLeastBytes, codeMostBytes, changeLeast, changeMost float64
+	var codeLeastBytes, codeMostBytes, changeLeast, changeMost, named float64
 	for _, term := range terms {
 		codeLeastBytes += term.least
 		codeMostBytes += term.most
+		named += term.records
 		switch term.op {
 		case gitlet.OpPush, gitlet.OpCompact, gitlet.OpRetireSweep, gitlet.OpBarrier:
 		default:
@@ -1616,6 +1624,9 @@ func TestTheDocsPrintTheMeasuredDay(t *testing.T) {
 				"created at 4 GiB in about a year", day*365/1e9),
 			fmt.Sprintf("at %d bytes a barrier in its signed frame (about %s a day at the 1 GiB floor "+
 				"and the default seven days)", gitlet.BarrierRecordBytes, gitCensus),
+			fmt.Sprintf("about %d bytes, until the trim removes the record. At the most a company working "+
+				"through changes writes, %s a day, that is about %.0f MB over the default seven days",
+				consumedNameBytes, count(math.Round(named/100)*100), window*named*consumedNameBytes/1e6),
 		},
 		"internal/worklet/subject.go": {
 			fmt.Sprintf("a task filed: %s bytes, in two records", spaced(int64(whole.create))),

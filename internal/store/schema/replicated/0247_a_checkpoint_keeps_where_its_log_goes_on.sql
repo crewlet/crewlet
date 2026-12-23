@@ -1,0 +1,18 @@
+-- A checkpoint keeps where a reanchor, or a placed copy, had its log go on from.
+--
+-- # What was missing
+--
+-- After a restore a node follows the vectors' log from the first record written
+-- since, and its checkpoint moves on from there. So nothing said any more which of
+-- the log's records were its own history before the restore: one it holds no row of
+-- may be a vector it withdrew into the records the log lost, or one a peer has just
+-- published. The embedding duty withdraws the first again (internal/search).
+--
+-- followed_from is the first sequence read after the last such placement. Every
+-- record below it is of the history these rows consumed.
+--
+-- # Why zero
+--
+-- Zero is UNKNOWN: no reanchor placed this checkpoint, or one did before this
+-- column. Nothing is withdrawn by it. An ordinary commit leaves it alone.
+ALTER TABLE statelog_cursor ADD COLUMN followed_from INTEGER NOT NULL DEFAULT 0;

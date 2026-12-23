@@ -359,7 +359,7 @@
 // ([runSteers.turnReply]); an unread one runs on its own. A waiting person is
 // told why once ([Engine.tellWaiting]). Runs see each other (ADR-0176).
 //
-// A seat set to `sandbox.concurrency: auto` decides, by one call on its `triage`
+// A seat set to `sandbox.concurrency: auto` decides, by one call on its `intake`
 // chain, whether new work starts beside its runs ([Engine.intake]) and whether
 // it stays out of a meet ([Engine.whoStaysOut]).
 package engine

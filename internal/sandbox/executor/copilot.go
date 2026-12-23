@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"time"
@@ -212,6 +211,7 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	b.WriteString(putOnSignal("cput"))
 	// THE HOME'S OWN SETTINGS AND INSTRUCTIONS BACK however the script exits;
 	// a run killed first leaves them to the next run's clear ([homeKeeper]).
 	// AND WHAT THE RUN'S HANDING LEFT OUT SAID first ([checkoutHome.saySkipped]),
@@ -252,7 +252,7 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	// ([Copilot.liveRecord]).
 	line(`printf '%%s\n%%s\n' "$ev" "$el" > %s.next && mv -f %s.next %s`, q(paths.CountRecord()),
 		q(paths.CountRecord()), q(paths.CountRecord()))
-	// THE CHECKOUTS BELOW THE START DIRECTORY ([Copilot.checkoutHome]), beside the
+	// THE CHECKOUTS IN THE WORKSPACE ([Copilot.checkoutHome]), beside the
 	// person's own instruction directories (pi, ps).
 	line(`pi=${COPILOT_CUSTOM_INSTRUCTIONS_DIRS-}; ps=${COPILOT_CUSTOM_INSTRUCTIONS_DIRS+1}`)
 	b.WriteString(Copilot{}.checkoutHome(paths).prepare())
@@ -260,6 +260,9 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	b.WriteString(copilotAttempts(paths, strings.Join(parts, " "), req.GitHubMirrors))
 	b.WriteString(copilotUsage())
 	b.WriteString(copilotCapture(paths))
+	// THE HOME'S BACK BEFORE THE SCRIPT EXITS, not by its EXIT trap: in one,
+	// busybox runs no trap of the put-back's own ([heldFree]).
+	line(`cput; trap - EXIT TERM INT HUP`)
 	line(`exit "$code"`)
 	return b.String()
 }
@@ -295,9 +298,11 @@ var copilotProviders = slices.Concat(
 )
 
 // copilotHosts is where Copilot's GitHub sign-in and API requests go
-// (`copilot help environment`, 1.0.129), left as the box or the entry sets
-// them: the agent's gh reads GH_HOST too.
-var copilotHosts = routes(roleEndpoint, "COPILOT_GH_HOST", "GH_HOST")
+// (`copilot help environment`, 1.0.129, and two API addresses that help leaves
+// out, measured), left as the box or the entry sets them: the agent's gh reads
+// GH_HOST too.
+var copilotHosts = routes(roleEndpoint, "COPILOT_GH_HOST", "GH_HOST", "COPILOT_API_URL",
+	"COPILOT_DEBUG_GITHUB_API_URL")
 
 // routing answers [router] with [copilotProviders] and [copilotHosts].
 func (Copilot) routing() []routeVar { return slices.Concat(copilotProviders, copilotHosts) }
@@ -318,8 +323,8 @@ func copilotProviderOff(env map[string]string) []string {
 	return off
 }
 
-// copilotRunEnv is the part of a run's script, and of its guard's asks
-// ([copilotAskPrologue]), that sets the environment Copilot starts in: each
+// copilotRunEnv is the part of a run's script, and of every ask of the box's
+// Copilot ([copilotAskEnv]), that sets the environment Copilot starts in: each
 // provider variable the run's own does not set unset ([copilotProviderOff]),
 // then its sign-in ([copilotSignIn]).
 func copilotRunEnv(req sandbox.RunRequest) string {
@@ -532,9 +537,6 @@ func (Copilot) VersionCommand() string { return "copilot --version" }
 // layout is a Copilot archive's: a gzipped tar of the session's files.
 func (Copilot) layout() archiveLayout { return archiveTar }
 
-// charges is false: its meter counts nothing ([carrier.charges]).
-func (Copilot) charges(string, string) bool { return false }
-
 // Continues reports whether a session written by Copilot release writer can be
 // continued in a box whose Copilot is release box ([carrier]): only where both
 // are [copilotFloor], the one release supported. Any other pair, a release
@@ -573,14 +575,6 @@ func (Copilot) ContinuesWriter(writer string) (bool, string) {
 			"%s wrote continues, the release supported", writer, copilotFloor())
 	}
 	return true, ""
-}
-
-// meter is the take's meter of a Copilot archive ([carrier.meter]): no figure.
-// This build reads no count or estimate of a Copilot session's next request
-// off its archive. The archive is left to the caller, which drains it
-// ([startMeter]).
-func (Copilot) meter(context.Context, io.Reader, string, string, *passBudget) (meterReading, error) {
-	return meterReading{}, nil
 }
 
 // sameRelease reports whether version is release, false where it cannot be read.
@@ -774,7 +768,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 			return "", err
 		}
 	}
-	launch := c.checkoutHome(paths).launchConfig(copilotCheckouts(copilotRepoConfig(req, paths)), req.ReportedRepos)
+	launch := c.checkoutHome(paths).launchConfig(paths, copilotCheckouts(copilotRepoConfig(req, paths)), req.ReportedRepos)
 	if err = box.WriteFile(ctx, paths.CopilotCheckoutLaunch(), launch); err != nil {
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}
@@ -1000,10 +994,11 @@ func (c Copilot) homeRestore(p Paths) string {
 
 // artifactDirs is the run's own notes extension ([Paths.CopilotExtension]),
 // which a later run with neither notes nor a cap must not find, the home's
-// other extensions staying beside it; and the guard's scratch home, left only
-// where its ask was killed ([Paths.CopilotGuardDir]).
+// other extensions staying beside it; and the guard's scratch home and the
+// question's, each left only where its ask was killed
+// ([Paths.CopilotGuardDir], [Paths.CopilotPoint]).
 func (Copilot) artifactDirs(p Paths) []string {
-	return []string{p.CopilotExtension(), p.CopilotGuardDir(), p.CopilotMirror()}
+	return []string{p.CopilotExtension(), p.CopilotGuardDir(), p.CopilotPoint(), p.CopilotMirror()}
 }
 
 // notesOffWhy is what switches Copilot's reading of notes off once the guard
@@ -1019,16 +1014,14 @@ func (Copilot) notesOffWhy() string {
 }
 
 // copilotChargeBytes is the fewest bytes a Copilot session's brief is counted
-// at a token: one, the most tokens any estimate can make of n bytes, since
-// Copilot's own estimate was not read.
+// at a token: one, some four times what 1.0.129's own estimate makes of plain
+// words (60,000 bytes at 13,830 tokens, measured). What it leaves over covers
+// what the launch renders anew, the system prompt and the tools, which the
+// session's count has as they stood.
 const copilotChargeBytes sandbox.Charge = 1
 
-// sessionTraits is how a relaunch judges a Copilot session, each value the one
-// that never under-counts its next request, since Copilot compacts at a share
-// of a model window this build cannot read (its catalogue's, behind a
-// sign-in). Its box says no point ([Runner.ReadBoxPoint] marks it unread) and
-// nothing counts the session, so the relaunch always hands the summarized
-// telling, retelling the round's calls from its start.
+// sessionTraits is how a relaunch judges a Copilot session: at the point the
+// launch's box says ([Copilot.readBoxPoint]).
 //   - CallKeyingNone: no reading of the session thins a telling, so every
 //     call after the save point is told;
 //   - [copilotChargeBytes].

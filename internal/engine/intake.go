@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -26,14 +27,15 @@ import (
 
 // A seat set to `sandbox.concurrency: auto` decides what it takes on while it
 // works (ADR-0169). A delivery that would start a turn beside its working runs,
-// related to none of them ([Engine.beside]), is put to the seat's `triage`
+// related to none of them ([Engine.beside]), is put to the seat's `intake`
 // chain as one closed decision: start it now, finish first, or keep what is
 // left of its usage for the running work. One that waits is set aside under
 // [sandbox.AnyRunKey] and weighed again each time a run stops working, until
 // every run that worked when it was first weighed has: then it starts. A
-// decision that cannot be made starts it, as `fixed` does. The engine words
-// what a waiting person is told; the model's reason reaches a log line alone.
-// A meet's call is the same question (meetintake.go).
+// decision that cannot be made goes by the count of the seat's runs, as `fixed`
+// does ([undecidedFits]). The engine words what a waiting person is told; the
+// model's reason reaches a log line alone. A meet's call is the same question
+// (meetintake.go).
 
 // intakeDecision is what a seat decides of new work, the one closed enum its
 // submission takes.
@@ -113,7 +115,7 @@ func (e *Engine) takesOn(ctx context.Context, handle string, evs []*events.Event
 	if count.Holding == 0 || !decidesIntake(company, handle) || calledIntoMeet(evs) {
 		return besideAnswer{Rule: ruleNone}
 	}
-	return e.weighIntake(ctx, company, handle, evs, count.Cap)
+	return e.weighIntake(ctx, company, handle, evs)
 }
 
 // decidesIntake reports whether handle's seat of company decides for itself
@@ -136,8 +138,8 @@ func calledIntoMeet(evs []*events.Event) bool {
 
 // weighIntake is what handle's working seat, of company, does with evs: asked
 // only where nothing it decided before settles it.
-func (e *Engine) weighIntake(ctx context.Context, company *Company, handle string, evs []*events.Event,
-	room int) besideAnswer {
+func (e *Engine) weighIntake(ctx context.Context, company *Company, handle string,
+	evs []*events.Event) besideAnswer {
 
 	runs, err := e.workingRuns(ctx, handle)
 	ids, partition, working := wakeIDsOf(evs), notify.KeyOf(evs[0]), turnsOf(runs)
@@ -159,15 +161,30 @@ func (e *Engine) weighIntake(ctx context.Context, company *Company, handle strin
 	case intakeSpent:
 		return e.putOff(handle, ruleIntakeSpent)
 	}
-	decision, reason, err := e.askIntake(ctx, handle, e.workIntake(ctx, company, handle, evs, runs, room))
+	decision, reason, err := e.askIntake(ctx, handle, e.workIntake(ctx, company, handle, evs, runs))
 	e.noteIntake(ctx, handle, slog.Any("wake_ids", ids), working, decision, reason, err)
-	at := besideAnswer{Rule: decision.rule()}
-	if err == nil && decision != intakeNow {
+	at, starts := besideAnswer{Rule: decision.rule()}, decision == intakeNow
+	if err != nil {
+		starts = undecidedFits(company, handle, len(working))
+	}
+	if !starts {
 		e.intakes.wait(handle, ids, partition, working)
 		at = e.putOff(handle, decision.rule())
 	}
 	at.Asked = true
 	return at
+}
+
+// undecidedFits reports whether handle's seat of company, at work on working runs,
+// takes on what nobody decided about: as one at [org.ConcurrencyFixed] would, up to
+// the number it names, else the default. So a model that is down leaves a seat no
+// number limits at two runs, never at whatever its node has room for.
+func undecidedFits(company *Company, handle string, working int) bool {
+	runs, limited := company.Org.AgentSeatByHandle(handle).Sandbox.ConcurrentRuns()
+	if !limited {
+		runs = org.DefaultMaxConcurrentRuns
+	}
+	return working < runs
 }
 
 // putOff is the answer for work just recorded as waiting by the choice of
@@ -235,25 +252,26 @@ func (e *Engine) askIntake(ctx context.Context, handle string, in prompts.Intake
 // before what is put to it. EVERY RUNNING TASK'S WORDS are in it, whoever they
 // are from: they reach one call whose only answer is a closed decision, so none
 // of one requester's words can reach another (ADR-0109).
-func (e *Engine) intakeOf(ctx context.Context, company *Company, handle string, runs []sandbox.PendingRun,
-	room int) prompts.Intake {
+func (e *Engine) intakeOf(ctx context.Context, company *Company, handle string,
+	runs []sandbox.PendingRun) prompts.Intake {
 
-	now := e.now()
-	in := prompts.Intake{Seat: handle, Room: room}
+	now, seat := e.now(), company.Org.AgentSeatByHandle(handle)
+	atOnce, _ := seat.Sandbox.ConcurrentRuns()
+	in := prompts.Intake{Seat: handle, AtOnce: atOnce}
 	for _, run := range runs {
 		in.Runs = append(in.Runs, prompts.IntakeRun{Task: textcut.Ellipsis(run.TaskDescription, maxIntakeWords),
 			Age: spokenAge(run.CreatedAt, now), For: cmp.Or(run.Requester, run.RequesterLogin), Item: itemOf(run)})
 	}
 	in.Budgets, in.BudgetsUnread = e.intakeBudgets(ctx, company, handle, now)
-	in.Plans = intakePlans(chainAgents(company, company.Org.AgentSeatByHandle(handle)), now)
+	in.Plans = intakePlans(chainAgents(company, seat), now)
 	return in
 }
 
 // workIntake is what the decision on evs is made from.
 func (e *Engine) workIntake(ctx context.Context, company *Company, handle string, evs []*events.Event,
-	runs []sandbox.PendingRun, room int) prompts.Intake {
+	runs []sandbox.PendingRun) prompts.Intake {
 
-	in, now := e.intakeOf(ctx, company, handle, runs, room), e.now()
+	in, now := e.intakeOf(ctx, company, handle, runs), e.now()
 	in.Earlier = max(len(evs)-maxIntakeWork, 0)
 	for _, ev := range evs[in.Earlier:] {
 		in.New = append(in.New, e.intakeWork(ctx, handle, ev, now))
@@ -387,15 +405,14 @@ func spokenLeft(ends, now time.Time) string {
 }
 
 // noteIntake says one decision of what was put to the seat
-// (seat_intake_decided), at WARN for one nobody made: the seat then takes it
-// on, as with `fixed`.
+// (seat_intake_decided), at WARN for one nobody made ([undecidedFits]).
 func (e *Engine) noteIntake(ctx context.Context, handle string, what slog.Attr, working []string,
 	decision intakeDecision, reason string, err error) {
 
 	if err != nil {
 		log.WarnContext(ctx, "seat_intake_decided", "seat", handle, what, "working", working,
 			"decision", "", "error", err.Error(), "detail", "whether the seat takes this on could not be "+
-				"decided, so it starts beside its runs, as with concurrency fixed")
+				"decided, so it goes by how many runs it has, as with concurrency fixed")
 		return
 	}
 	log.InfoContext(ctx, "seat_intake_decided", "seat", handle, what, "working", working,

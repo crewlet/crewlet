@@ -61,6 +61,10 @@ func TestEveryIndexServesARegisteredQuery(t *testing.T) {
 		"the embed duty's page coverage":            of(search.PageCoverageCount(model, dim)),
 		"the embed duty's read of the vectors it restamps": {
 			search.StoredVectorStatement, []any{"page", "s00001", model, dim}},
+		"the comparison's walk of a source after a restore": {
+			search.OlderRowsStatement, []any{"page"}},
+		"the comparison's read of a vector it publishes again": {
+			search.StoredRowStatement, []any{"page", "s00001", 1}},
 		"the index duty's count of the space": {search.SpaceCountStatement,
 			[]any{model, dim}},
 		"the training's codes": {search.TrainingCodesStatement, []any{model, dim}},

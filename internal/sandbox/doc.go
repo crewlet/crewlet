@@ -1,7 +1,7 @@
 // Package sandbox is the executor runtime: every agent seat's executor is its
 // harness's own run, in a box in one of the catalogue's cells. See
 // docs/concepts/code-sandbox.md; kubernetes: ADR-0192, ADR-0194, ADR-0197;
-// a harness's passes: ADR-2865.
+// a harness's passes: ADR-2865; a node's room for runs: ADR-3163.
 //
 // A run is DETACHED: the launch starts it, the turn suspends, and the engine
 // resumes it with the run's report, on any node, across restarts. No goroutine
@@ -192,8 +192,8 @@
 // zero, and the inbox hold follows at the transition.
 // A seat holds up to its cap of runs in [Holding], one per conversation
 // (ADR-0169): a launch or an answer's resume reserves its slot with its write,
-// under the lock, or waits ([SeatFull], [ConversationBusy]). Mail waiting on a
-// run waits aside, readmitted as the run leaves ([Coordinator.readmitFreed]).
+// or waits ([SeatFull], [ConversationBusy]). Mail waiting on a run waits aside,
+// readmitted as it leaves ([Coordinator.readmitFreed]).
 //
 // # Recounting a seat
 //

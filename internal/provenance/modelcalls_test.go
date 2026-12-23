@@ -235,6 +235,10 @@ var modelCalls = map[string]modelCall{
 		none: "it builds a request of the launch's model and environment alone, only to " +
 			"take the pins the launch starts Qwen Code with for the question of where it " +
 			"compacts, which runs no model and hands it no words"},
+	"internal/sandbox/executor/copilotpoint.go:copilotPointScript": {
+		none: "it builds a request of the launch's model and environment alone, only to " +
+			"take the pins the launch starts Copilot with for the question of where it " +
+			"compacts, a session opened and sent no message, which runs no model"},
 	// The summary of a conversation's earlier messages: the cards they showed
 	// read fenced under the call's token, and the summary defused.
 	"internal/assistant/summary.go:summaryRequest": {tests: []string{

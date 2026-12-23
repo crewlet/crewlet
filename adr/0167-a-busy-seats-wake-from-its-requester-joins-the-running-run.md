@@ -5,7 +5,7 @@
 - **Authority:** `internal/engine`
 - **Enforced-by:**
   - `internal/engine.TestARequestersFollowUpJoinsTheRunOnceAndItsDeliveryIsSkippedNamingTheTurn`
-  - `internal/engine.TestAWakeTheRunReadBindsItsTurnAndReadsItsConversationThrough`
+  - `internal/engine.TestAWakeTheRunReadBindsItsTurnAndSpeaksForNoOther`
   - `internal/engine.TestAnUnreadOrRefusedWakeRunsAsATurnOfItsOwn`
   - `internal/engine.TestAWakeIsClaimedByTheKeysItsDeliveryIsDroppedBy`
   - `internal/engine.TestARouterLivesWhileItsSeatIsBusyAndEndsWithTheEngine`

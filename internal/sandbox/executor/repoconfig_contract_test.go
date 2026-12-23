@@ -26,9 +26,7 @@ type trustRow struct {
 	addsEvery bool
 	starts    bool
 	harness   repoconfig.Harness
-	// under is where in the box's home the checkouts are, the home where unset.
-	under  string
-	trusts func(t *testing.T, box sandbox.Sandbox, run trustObserved) []string
+	trusts    func(t *testing.T, box sandbox.Sandbox, run trustObserved) []string
 }
 
 // trustObserved is what the harness's stand-in saw of its own start: every
@@ -77,7 +75,7 @@ var trustRows = map[string]trustRow{
 	executor.CodexName:      {},
 	// Copilot trusts the folders its config.json lists, and the directory it
 	// starts in under COPILOT_ALLOW_ALL=true or a prompt-mode switch.
-	executor.CopilotName: {starts: true, harness: repoconfig.Copilot, under: sandbox.WorkspaceSubdir, trusts: func(t *testing.T, box sandbox.Sandbox,
+	executor.CopilotName: {starts: true, harness: repoconfig.Copilot, trusts: func(t *testing.T, box sandbox.Sandbox,
 		run trustObserved) []string {
 		folders, err := copilottrust.Folders([]byte(boxFile(t, box, executor.PathsFor(box).CopilotConfig())))
 		if err != nil {
@@ -114,13 +112,13 @@ while [ -n "$p" ] && [ "$p" -gt 1 ]; do tr '\0' '\n' < /proc/$p/cmdline >> "$HOM
 `
 
 // A RUN ADDS ONLY CHECKOUTS ITS SEAT TRUSTS (ADR-0215): for every runner, a
-// real box's home holds a checkout trusted at its digest, a granted Gitlet
-// one trusted under its grant's key, one trusted at another digest and one
-// not trusted, each with config under every root. Every checkout a run hands
-// its harness, as an argument of its own or a process's above it, is trusted
-// at its digest, and so is every one its harness's own trust holds after the
-// run. Where the gate is a root the run adds, the two sets are equal. A
-// runner without a row is named.
+// real box's workspace, where every clone goes, holds a checkout trusted at its
+// digest, a granted Gitlet one trusted under its grant's key, one trusted at
+// another digest and one not trusted, each with config under every root. Every
+// checkout a run hands its harness, as an argument of its own or a process's
+// above it, is trusted at its digest, and so is every one its harness's own
+// trust holds after the run. Where the gate is a root the run adds, the two sets
+// are equal. A runner without a row is named.
 //
 // Mutations, each red: add every checkout (agy's old glob); let a digest that
 // does not match through; key a granted checkout by its remote; add none.
@@ -141,7 +139,8 @@ func TestARunAddsOnlyCheckoutsItsSeatTrusts(t *testing.T) {
 			t.Parallel()
 			runner, box := boxed(t)
 			harness := cmp.Or(row.harness, repoconfig.AntigravityCLI)
-			trustedOnes, req := plantTrustCheckouts(t, filepath.Join(box.Home(), row.under), harness)
+			workspace := sandbox.Workspace(box.Home())
+			trustedOnes, req := plantTrustCheckouts(t, workspace, harness)
 			if err := box.WriteFile(t.Context(), box.Home()+"/scenario.sh", []byte(trustScenario)); err != nil {
 				t.Fatalf("write the scenario: %v", err)
 			}
@@ -152,7 +151,7 @@ func TestARunAddsOnlyCheckoutsItsSeatTrusts(t *testing.T) {
 			awaitOver(t, runner, box, handle, time.Minute, "a stand-in that records its start takes a second")
 			run := observeTrust(t, box)
 			checkouts := []string{"trusted", "granted", "changed", "untrusted"}
-			added := checkoutsNamed(t, filepath.Join(box.Home(), row.under), checkouts, run.argv)
+			added := checkoutsNamed(t, workspace, checkouts, run.argv)
 			for _, c := range added {
 				if !slices.Contains(trustedOnes, c) {
 					t.Errorf("the run hands its harness the checkout %s, which its seat does not trust at its digest", c)
@@ -164,7 +163,7 @@ func TestARunAddsOnlyCheckoutsItsSeatTrusts(t *testing.T) {
 			if row.trusts == nil {
 				return
 			}
-			trusts := checkoutsNamed(t, filepath.Join(box.Home(), row.under), checkouts, row.trusts(t, box, run))
+			trusts := checkoutsNamed(t, workspace, checkouts, row.trusts(t, box, run))
 			if row.starts && (!slices.Equal(trusts, []string{"granted"}) || filepath.Base(run.cwd) != "granted") {
 				t.Errorf("the run starts in %s and its harness trusts %q, want the first checkout, granted, alone",
 					run.cwd, trusts)

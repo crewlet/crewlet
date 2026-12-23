@@ -41,7 +41,7 @@ type ProviderKeys = org.ProviderKeys
 type PhaseLLM struct {
 	Default ProviderKeys `yaml:"default,omitempty" json:"default,omitzero"`
 	Review  ProviderKeys `yaml:"review,omitempty" json:"review,omitzero"`
-	Triage  ProviderKeys `yaml:"triage,omitempty" json:"triage,omitzero"`
+	Intake  ProviderKeys `yaml:"intake,omitempty" json:"intake,omitzero"`
 }
 
 // phaseLLMFields decodes the mapping form without re-entering PhaseLLM's
@@ -145,7 +145,7 @@ func (p PhaseLLM) MarshalJSON() ([]byte, error) {
 // phases lists every chain in the order a per-phase mapping declares them,
 // so IsZero, the fallback resolution and the schema all read one list.
 func (p *PhaseLLM) phases() []ProviderKeys {
-	return []ProviderKeys{p.Default, p.Review, p.Triage}
+	return []ProviderKeys{p.Default, p.Review, p.Intake}
 }
 
 // IsZero reports that nothing was configured, which is what lets both

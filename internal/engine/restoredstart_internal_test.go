@@ -233,13 +233,11 @@ func stoppedCheckpoint(t *testing.T, b *config.Bootstrap, stream string) statelo
 	return cursors[stream].Position
 }
 
-// putVector publishes one page's vector as the embedding duty does, and answers its
-// sequence.
-func putVector(t *testing.T, e *Engine, page, text string, rev uint64) uint64 {
-	t.Helper()
+// vectorOf is one page's vector as the embedding duty records it.
+func vectorOf(e *Engine, page, text string, rev uint64) search.VectorRecord {
 	const dim = 8
 	subject := search.Subject{Source: search.SourcePage, ID: page}
-	rec := search.VectorRecord{
+	return search.VectorRecord{
 		RecordEnvelope: search.RecordEnvelope{
 			V: search.Domain{}.RecordVersion(), OpID: fmt.Sprintf("op-%s-%s", page, text),
 			Subject: subject, Op: search.OpEmbed, CreatedAt: time.Now().UTC(),
@@ -249,6 +247,13 @@ func putVector(t *testing.T, e *Engine, page, text string, rev uint64) uint64 {
 		Container: "ENG", Model: "suite-embed", Dim: dim, SourceRev: rev, TextSHA: text,
 		Embedding: bytes.Repeat([]byte{0, 0, 128, 63}, dim),
 	}
+}
+
+// putVector publishes one page's vector as the embedding duty does, and answers its
+// sequence.
+func putVector(t *testing.T, e *Engine, page, text string, rev uint64) uint64 {
+	t.Helper()
+	rec := vectorOf(e, page, text, rev)
 	body, err := rec.Encode()
 	if err != nil {
 		t.Fatalf("encode %s's vector: %v", page, err)

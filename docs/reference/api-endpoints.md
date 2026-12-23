@@ -1751,7 +1751,7 @@ A model is named by every seat field and Ask Crewlet field that runs on it, so r
 }
 ```
 
-- `job` is `executor`, `review` or `triage`. A seat that writes one job twice (`llm_review` and `llm.review`) has both fields answered by its one `repoint`. Each `at` is answered once: a body naming one twice is `400 invalid_body`, naming both rows.
+- `job` is `executor`, `review` or `intake`. A seat that writes one job twice (`llm_review` and `llm.review`) has both fields answered by its one `repoint`. Each `at` is answered once: a body naming one twice is `400 invalid_body`, naming both rows.
 - **`to: <key>`** replaces the entry in that field's chain where it stood, each key once; `to` naming the entry being removed is refused at the field (`kind: "invalid"`). **`to: null`** removes it; a chain left empty clears the field, so the job resolves as an unset one does. `{"assistant": "chat"}` with `null` clears `assistant.model`, turning Ask Crewlet off in the same revision; `{"advisor": "findings"}` with `null` clears `advisor.model`, so the Advisor's checks run with no model. `{"fleet": "<key>"}` answers the model's place in that fleet's `members`: `null` drops it from the fleet, an entry key replaces it there. An `at` names one place: a seat and its job, Ask Crewlet, the Advisor or a fleet.
 - The entry leaves `providers.llm` and `providers.llm_order`.
 - **`delete_secrets`** names values in the [credential store](#secrets--the-companys-credentials-auth-gated) the model read, to delete once the removal is written, each once. A name the model never read is a problem at `segments: ["delete_secrets", i]` (`kind: "unknown_value"`).
@@ -2147,7 +2147,7 @@ same words; `reading` says which was asked.
   home steer its pick, so neither is guessed.
 - `target` is `{"fleet": key}` or `{"pinned": entry}`, `""` where nothing is
   set and the company's fallback runs it. A seat always carries `jobs`, by the
-  engine's job names (`executor`, `review`, `triage`); its own
+  engine's job names (`executor`, `review`, `intake`); its own
   fields are its executor's. Helpers are `assistant` and
   `advisor`.
 
@@ -4664,7 +4664,7 @@ Every reference in it is an **identity, not a display name**: a seat's `manages`
           "avatar": {"character": "hexlet", "color": "cyan"},
           "llm": {
             "execute": ["fast", "backup"], "review": ["big", "fast"],
-            "triage": ["cheap"]
+            "intake": ["cheap"]
           },
           "tool_sources": ["builtin", "mcp:search", "mcp:github"]
         }
@@ -4732,7 +4732,7 @@ A `backend` the document leaves empty resolves as the engine resolves it: the ve
 **A seat's `avatar`, `llm` and `tool_sources` are RESOLVED**, since a client would get the rule wrong. All three are absent on a human seat, which runs neither. `avatar` is published to everybody; `llm` and `tool_sources` **only to a reader holding `admin`**, being computed from seat configuration no other reader is shown.
 
 - **`avatar`** is how the agent seat is drawn: its `character` and `color`, each as the seat's `avatar` block writes it, else the default (`crewlet` and `purple`), so every agent seat carries both. A value a newer engine admitted that this dashboard does not draw arrives as written; the dashboard draws that part as the default.
-- **`llm`** is every phase's provider chain exactly as a turn resolves it, keyed by phase (`execute`, `review`, `triage`): the first key is the model that phase runs on, every later one a fallback in the order tried. A flat `llm_<phase>` field wins over the same phase inside the `llm` mapping, a phase naming nothing takes the seat's `llm`, and a seat naming nothing lands on the company's `default` provider or, without one, the first provider declared. Values are provider KEYS, the labels `providers.llm` gives its entries; the model, endpoint and credentials stay guarded. Absent when the company configures no provider.
+- **`llm`** is every phase's provider chain exactly as a turn resolves it, keyed by phase (`execute`, `review`, `intake`): the first key is the model that phase runs on, every later one a fallback in the order tried. A flat `llm_<phase>` field wins over the same phase inside the `llm` mapping, a phase naming nothing takes the seat's `llm`, and a seat naming nothing lands on the company's `default` provider or, without one, the first provider declared. Values are provider KEYS, the labels `providers.llm` gives its entries; the model, endpoint and credentials stay guarded. Absent when the company configures no provider.
 - **`tool_sources`** is where the seat's tools come from, in the tool registry's origin grammar: `builtin` first, then `mcp:<server>` for each granted server in the order `mcp_servers` declares them. A server is granted by its entry's `access` (every agent seat where it has none), or, for one reading each agent's own vendor credential, by the integration lane the seat is on ([Tools and MCP › Choosing which agents get a server](../guides/tools-and-mcp.md#choosing-which-agents-get-a-server)); never by a seat's `mcp_env` block, which holds values. It is the GRANT, not what is running: a server that failed to start is still listed; the node status record's MCP report says it failed.
 
 **What it never carries.** A seat's `contact` identities, `email`, `unit` reference, `mcp_env`, `sandbox`, `placement`, `integrations` and `schedules`, and its authored `llm` / `llm_*` fields (their effect is the resolved `llm`); a unit's `mcp_env`, `integrations` and `schedules`; and every company block outside the charter and its budget (providers, MCP servers, integrations, the knowledge and tracker blocks beyond the resolved `services`, notification settings). Those are read through the `admin`-gated `config` query or [`GET /config`](#config--live-config-management-auth-gated), which masks credentials. Schedules have their own read surface under the same posture as `/org`: [`GET /schedules`](#routes) answers every configured schedule with its task and next run.
@@ -7721,8 +7721,10 @@ page handed out. Also served as the `executor_sessions` query.
     place holds it after all (the log took its record although the run's own
     record held it refused) and is sent without `went_on`.
   - `spent_sessions`: the sessions a launch spent, each its `session` id and its
-    `loss` (`context_exhausted`, `request_refused` or `resume_refused`); no
-    launch continues them.
+    `loss` (`context_exhausted`, `request_refused`, `resume_refused` or
+    `resume_unstarted`); no launch continues them.
+  - `unstarted`: how many runs in a row (`times`) ended in `session`
+    before their turn began, with nothing to say why, up to 2; 0 clears the count.
 
   The prose among them, and `ask_excerpt` (the first kibibyte of what the turn
   was asked), are a model's or a person's words, **redacted at this read**,

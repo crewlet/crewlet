@@ -13,11 +13,12 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// WHAT A QWEN CODE CONTINUATION'S FIRST REQUEST CARRIES, read off the one
-// chat file a capture's archive holds, or a job's box at its collection, a
-// line at a time (qwencount.go): an upper bound of the figure the harness
-// compares with its point before the brief, judged in the box the launch gets
-// (qwenpoint.go).
+// WHAT A CONTINUATION'S FIRST REQUEST CARRIES, of a harness whose session is
+// one file of lines, Qwen Code's chat file or Copilot CLI's journal: read off
+// the one a capture's archive holds, or a job's box at its collection, a line
+// at a time (qwencount.go, copilotcount.go). An upper bound of the figure the
+// harness compares with its point before the brief, judged in the box the
+// launch gets (qwenpoint.go, copilotpoint.go).
 
 // errChatArchive is an archive that holds no one chat file the meter reads.
 var errChatArchive = errors.New("executor: the archive holds no one chat file")
@@ -64,12 +65,12 @@ func chatMemberLines(ctx context.Context, r io.Reader, member func(string) bool,
 
 // chatFileLines walks r, one chat file, into c a line at a time on the notes
 // walk ([lineWalk.setupNotes]), holding no line: a blank line passed over, a
-// torn last one passed over as the gate cuts it before a resume
-// ([chatSessionGate]), and one past [codexRolloutLineMaxBytes] failing the
-// read, as the whole-line read took each ([codexLines]). ONCE C KEEPS MORE
-// THAN ITS BASE it holds large's slot to the walk's end, waiting within ctx
-// ([errLargeWait] where the wait ends), as a collection's pass keeping a
-// thread's records does ([walkThread]).
+// torn last one too but where its harness takes it up ([chatCounter.keepsTorn]),
+// and one past [codexRolloutLineMaxBytes] failing the read, as the whole-line
+// read took each ([codexLines]). ONCE C KEEPS MORE THAN ITS BASE it holds
+// large's slot to the walk's end, waiting within ctx ([errLargeWait] where the
+// wait ends), as a collection's pass keeping a thread's records does
+// ([walkThread]).
 func chatFileLines(ctx context.Context, r io.Reader, c chatCounter, large *passBudget) (err error) {
 	held := false
 	defer func() {
@@ -89,7 +90,7 @@ func chatFileLines(ctx context.Context, r io.Reader, c chatCounter, large *passB
 			return ctx.Err()
 		case err != nil:
 			return fmt.Errorf("executor: reading chat file line %d: %w", n, err)
-		case line.none, line.torn:
+		case line.none, line.torn && (!c.keepsTorn() || !line.object && !line.past):
 			return nil
 		case line.past:
 			return fmt.Errorf("%w: line %d", errChatLine, n)
@@ -109,9 +110,9 @@ func chatFileLines(ctx context.Context, r io.Reader, c chatCounter, large *passB
 }
 
 // chatCounter is a harness's count of its chat file, a line at a time on the
-// walk ([chatFileLines]; [qwenCounting]): under marks, with taken bytes a
-// take's scrub took out of the file put back where its rules read a size
-// ([meterReading.unscrubbed]), 0 for a file as its box holds it.
+// walk ([chatFileLines]; [qwenCounting], [copilotCounting]): under marks, with
+// taken bytes a take's scrub took out of the file put back where its rules
+// read a size ([meterReading.unscrubbed]), 0 for a file as its box holds it.
 type chatCounter interface {
 	// tee is what the walk writes each line's bytes to, trim among them.
 	tee(trim *lineTrim) io.Writer
@@ -123,6 +124,10 @@ type chatCounter interface {
 	// line takes the line just read, no blank one: object says it is one
 	// JSON object, read whole.
 	line(object bool)
+	// keepsTorn reports whether a resume takes up a last line that lacks its
+	// break alone, one JSON object all the same, where a gate cuts any torn one
+	// away ([tornCut]).
+	keepsTorn() bool
 	// pastBase reports whether the count keeps more than a read at its base
 	// may hold ([meterBaseHeldBytes], [baseTierReadBytes]).
 	pastBase() bool
@@ -130,7 +135,7 @@ type chatCounter interface {
 }
 
 // chatMeter is the take's meter of a chat archive r: c's count of the one
-// chat file member names, by the rules of measured alone ([countChat]), under
+// chat file member names, by the rules of measured ([countChat]), under
 // the take's large, and its count again with what the take's scrub took out
 // ([meterReading.recount]).
 func chatMeter(ctx context.Context, c chatCounter, r io.Reader, member func(string) bool,
@@ -148,9 +153,11 @@ type chatRecount struct {
 }
 
 // countChat walks a chat file into its counter with walk and is the marks of
-// its count, by the rules of measured, the one release it was read in, alone:
-// [sandbox.CountRelease] for a chat file release wrote, [sandbox.CountUnread]
-// with walk's error where it did not read every line (ctx's end among them).
+// its count, by the rules of measured, the one release they were read in, or
+// release itself for a counter that reads a file by its figures alone
+// ([copilotCounting]): [sandbox.CountRelease] for a chat file another release
+// wrote, [sandbox.CountUnread] with walk's error where it did not read every
+// line (ctx's end among them).
 func countChat(release, measured string, walk func() error) (countMarks, error) {
 	var marks countMarks
 	if release != measured {
@@ -169,10 +176,11 @@ func countChat(release, measured string, walk func() error) (countMarks, error) 
 // whose job continues it in place resumes that file, unscrubbed, so a relaunch
 // continuing the copy, or a capture of it taken whole, is judged by this count
 // ([sandbox.LaunchRecord.ResumedCount]); a release but measured counts
-// nothing. err is why it did not read the file to its end, which leaves a
-// summary c reads on the same walk unread ([qwenCounting.summary]). large is
-// the read's pass budget, whose large slot the count and the summary's words
-// share ([summaryClaim]).
+// nothing, nor does a file written to while it was read ([unchangedRecord]).
+// err is why it did not read the file to its end, which leaves a summary c
+// reads on the same walk unread ([summaryRead.failedBy]). large is the read's
+// pass budget, whose large slot the count and the summary's words share
+// ([summaryClaim]).
 func chatCopyCount(ctx context.Context, box sandbox.Sandbox, file string, c chatCounter,
 	release, measured string, large *passBudget) (count *sandbox.ResumedCount, err error) {
 
@@ -189,6 +197,9 @@ func chatCopyCount(ctx context.Context, box sandbox.Sandbox, file string, c chat
 	}
 	defer func() { _ = r.Close() }()
 	marks, err := countChat(release, measured, func() error { return chatFileLines(ctx, r, c, large) })
+	if err = unchangedRecord(r, "the session's chat file", err); err != nil {
+		marks = marks.with(sandbox.CountUnread)
+	}
 	return c.count(marks, 0), err
 }
 

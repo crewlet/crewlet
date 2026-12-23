@@ -174,3 +174,28 @@ func TestRolesAnywhereRefusalsAreReadAndNotRetried(t *testing.T) {
 		t.Fatal("the refusal lost its code")
 	}
 }
+
+// AN ISSUE CUT OFF WHILE IT WAITS TO ASK AGAIN SAYS WHAT AWS LAST ANSWERED, and
+// that its time ran out: the answer alone reads as AWS's last word, the end alone
+// as nothing asked.
+//
+// Mutation: answer the context's end alone, and it goes red.
+func TestASessionCutOffBetweenAttemptsKeepsWhatAWSAnswered(t *testing.T) {
+	t.Parallel()
+	conn := mustConnection(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	ra := newRolesAnywhere(srv.Client(), "us-east-2")
+	ra.endpoint = func(string) string { return srv.URL }
+	ra.wait = func(int) time.Duration {
+		cancel()
+		return time.Hour
+	}
+	_, err := ra.createSession(ctx, conn.CA, "crewlet-acme-provisioner", testProvProfile, testProv, testAnchor)
+	if !errors.Is(err, context.Canceled) || Status(err) != http.StatusServiceUnavailable {
+		t.Errorf("the session failed with %v, want its end and AWS's 503", err)
+	}
+}

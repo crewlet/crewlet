@@ -94,11 +94,11 @@ func (p Paths) OpenCodeSkillsPlugin() string { return p.WorkDir() + "/opencode-s
 func (p Paths) OpenCodeRenewExport() string { return p.WorkDir() + "/opencode-renew-export.json" }
 
 // OpenCodeCheckouts is the DIRECTORY of what an OpenCode run hands the
-// checkouts below its working directory with ([OpenCode.checkoutHome]): the
-// note helper, its launch config, the sections file and skills directory the
-// run's configuration names, and the checkouts' state. Under WorkDir, removed
-// whole before every run ([OpenCode.artifactDirs]), so no run's copies or
-// sections outlive the next run's clear.
+// checkouts in the workspace with ([OpenCode.checkoutHome]): the note helper,
+// its launch config, the sections file and skills directory the run's
+// configuration names, and the checkouts' state. Under WorkDir, removed whole
+// before every run ([OpenCode.artifactDirs]), so no run's copies or sections
+// outlive the next run's clear.
 func (p Paths) OpenCodeCheckouts() string { return p.WorkDir() + "/opencode-checkouts" }
 
 // OpenCodeNoteHelper is the note helper an OpenCode run writes at every

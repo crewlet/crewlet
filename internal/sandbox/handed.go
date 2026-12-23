@@ -128,7 +128,7 @@ const (
 )
 
 // handedSecrets is what req hands its box out of a credential position: what
-// [LaunchRequest.Secrets] names (every `${...}` it resolved, every variable whose
+// [Given.Secrets] names (every `${...}` it resolved, every variable whose
 // name says credential, the entry's sign-in, and the Gitlet credential the launch
 // writes into the box, [LaunchEnv.GitAccess]), every MCP server's env, headers and
 // resolved references, the strings of each seeded login, and the run's export
@@ -146,12 +146,12 @@ func handedSecrets(req LaunchRequest, env map[string]string) HandedSecrets {
 			}
 		}
 	}
-	add(req.Secrets...)
+	add(req.given.Secrets...)
 	if _, token, ok := strings.Cut(env[otelBoxEndpointVar], otelTokenPath); ok {
 		add(token)
 	}
-	for _, name := range slices.Sorted(maps.Keys(req.MCPServers)) {
-		server := req.MCPServers[name]
+	for _, name := range slices.Sorted(maps.Keys(req.given.MCPServers)) {
+		server := req.given.MCPServers[name]
 		for _, key := range slices.Sorted(maps.Keys(server.Env)) {
 			add(server.Env[key])
 		}
@@ -170,7 +170,7 @@ func handedSecrets(req LaunchRequest, env map[string]string) HandedSecrets {
 			add(loginValues(raw)...)
 		}
 	}
-	handed.Values = dedupe(withoutServerNames(values, req.MCPServers))
+	handed.Values = dedupe(withoutServerNames(values, req.given.MCPServers))
 	return handed
 }
 
@@ -386,21 +386,24 @@ func boxLoginPath(box Sandbox, rel string) string {
 // [handedLapse] dropped. A job continuing in its turn's kept box (continues)
 // runs no setup and resumes the previous job's session, which holds that job's
 // lines, so it also carries what prior's job and those before it handed the box
-// ([PriorBox.Handed]). It is "" where none can be kept: a company that keeps no
-// session ([Coordinator.capturing]) of a harness whose memory is not taken
-// either ([Coordinator.takesMemory]), or, logged and refusing every capture of the
-// job rather than one scrubbed of less, a continued box whose record says nothing
-// of its set or holds a seal this node cannot open, secrets past
-// [MaxHandedBytes], or a keyring that cannot seal.
+// ([PriorBox.Handed]), and what the login taken out of that box held (dropped).
+// It is "" where none can be kept: a company that keeps no session
+// ([Coordinator.capturing]) of a harness whose memory is not taken either
+// ([Coordinator.takesMemory]), or, logged and refusing every capture of the job,
+// a continued box whose set is not known or cannot be opened, a login taken out
+// of it unread, secrets past [MaxHandedBytes], or a keyring that cannot seal.
 func (c *Coordinator) sealHanded(ctx context.Context, req LaunchRequest, env map[string]string,
-	prior PriorBox, continues bool, renewed HandedSecrets) string {
+	prior PriorBox, continues bool, renewed HandedSecrets, dropped droppedLogin) string {
 
 	if !c.capturing() && !c.takesMemory(req.Spec.Harness) {
 		return ""
 	}
+	for _, value := range dropped.values {
+		renewed.record(value, time.Time{})
+	}
 	handed := handedSecrets(req, env).union(renewed)
-	var err error
-	if continues {
+	err := dropped.unread
+	if err == nil && continues {
 		handed, err = c.carryHanded(req.Turn.TurnID, handed, prior.Handed)
 	}
 	var raw []byte

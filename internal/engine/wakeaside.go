@@ -160,7 +160,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 			if len(about) == 0 {
 				continue
 			}
-			if comments(ev) {
+			if tells(ev) {
 				read, _ := e.routeWake(ctx, handle, listed, ev, nil, false, route.memo, work)
 				answered = read && answered
 			}
@@ -210,7 +210,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 }
 
 // relatedRuns is the runs of runs, every one the seat has listed, ev relates to
-// ([aboutRuns]), WHETHER OR NOT IT CAN JOIN THEM: an event that is no comment, or
+// ([aboutRuns]), WHETHER OR NOT IT CAN JOIN THEM: an event its source does not state, or
 // about a run that takes no message now, still never starts a second turn on
 // work a run is on. work is what each run worked on, by turn ([Engine.workOf]).
 func (e *Engine) relatedRuns(ctx context.Context, handle string, runs []sandbox.PendingRun,
@@ -266,7 +266,8 @@ func (e *Engine) noteStarted(ctx context.Context, handle string, evs []*events.E
 // reason told before, since it may choose again for another ([intakeDecision]).
 func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, evs []*events.Event) error {
 	if at.Finishing != "" && e.runSteers != nil {
-		hastened, err := e.runSteers.store.HastenPasses(ctx, at.Run, at.Finishing, sandbox.PassesMailWait)
+		hastened, err := e.runSteers.store.HastenPasses(ctx, at.Run, at.Finishing, sandbox.HasteForMail,
+			sandbox.PassesMailWait)
 		if err != nil {
 			return err
 		}
@@ -276,6 +277,9 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 				"detail", "a message waits on the run, which waits on its harness's own passes; they "+
 					"are cut then, unless they end sooner")
 		}
+	}
+	if at.Key != sandbox.RoomKey {
+		e.leaveRoomLine(handle, evs)
 	}
 	if at.Again {
 		return nil
@@ -292,6 +296,8 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 		why = asideWaitLine
 	case at.Rule == ruleConversation:
 		why = asideLine
+	case at.Rule == ruleRoom:
+		why, news = asideRoomLine, e.waitsTold.tell
 	case at.Rule == ruleIntakeSaveUsage:
 		why, news = savesUsageLine, e.waitsTold.tell
 	case at.Key == sandbox.AnyRunKey:

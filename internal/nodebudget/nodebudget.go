@@ -25,16 +25,19 @@
 //
 // # The boxes' harness runs
 //
-// A run in a `direct` box, or a `container` box held to no memory of its own,
-// is its harness's whole runtime in the node's memory beside the engine. A run
-// is weighed at least at the largest one-turn peak among the runs its company
-// places there (config.Company.HostRuns): its harness's
+// A run in a `direct` or `container` box is its harness's whole runtime, with
+// all it starts, in the node's memory beside the engine. The node's line for them
+// is what the memory leaves past the engine's lines and Gitlet's own shape, never
+// below one run ([Node.Of]'s order of keeping): the largest one-turn peak among
+// the runs its company places there (config.Company.HostRuns), its harness's
 // (internal/sandbox/executor's ResidentPeak) with what its cell holds for a job
-// beside it, a `direct` one's supervisor (internal/sandbox's JobMemory). The node's line for them is node.max_box_runs
-// such runs where set, else what the memory
-// leaves past the engine's lines and Gitlet's own shape, never below one run
-// ([Node.Of]'s order of keeping). Each launch is admitted against it by the
-// weight of the session it resumes (#1771).
+// beside it, a `direct` one's supervisor (internal/sandbox's JobMemory), and never
+// past a container's own limit. Each launch is admitted against it by what its run
+// may hold (internal/sandbox's BoxBudget).
+//
+// node.boxes.max_memory_mib IS NOT READ HERE. It admits less than the line holds
+// (internal/engine), on a machine that runs something else too, so no share of the
+// engine's may count on what it leaves.
 //
 // # The readings of its runs
 //
@@ -42,7 +45,7 @@
 // LiveFeeds): its live view, and the checkpoint its collection goes on from
 // rather than reading the run's event stream from its first byte. They are
 // the engine's heap, so a term of the runtime's line
-// (executor.NodeWork.ReadingBudget), never of a run's weight in the box line,
+// (executor.NodeWork.ReadingBudget), never of what a run holds of the box line,
 // which the runtime's limit does not see. A BUDGET OF BYTES, each reading
 // charged what it holds after each read; past it, the readings least recently
 // advanced are let go and their collections read from the first byte.
@@ -77,17 +80,16 @@
 // Readings past the floor, a typical one each, and the sets of stage buffers
 // past the first (executor.NodeWork.LiveAdvances) are concurrency, and come
 // only from what the memory leaves past the floors ([Node.WithSets], the one
-// place it is spent): on a node whose box line the memory sizes, the line
-// past its floor; elsewhere what is left past the other lines and the
-// engine's share where Gitlet serves none, or, where it serves, past its
-// lanes as they resolved and its background's floor beside them. Each is
+// place it is spent): on a node keeping a box line, the line past its floor;
+// elsewhere what is left past the other lines and the engine's share where Gitlet
+// serves none, or, where it serves, past its lanes as they resolved and its
+// background's floor beside them. Each is
 // held to its own count: a set to [Node.LiveAdvancesAtMost]; a reading to a
-// run the node may hold at once, which a box line counts (node.max_box_runs
-// where set, else what is left of the line over the lightest base among its
-// harnesses), and which, with no box line, nothing on the node bounds below
-// the turns it runs at once (executor.ReadingBudgetCeiling): node.max_box_runs
-// sizes only a line, and node.max_concurrent bounds a turn's segments, which a
-// parked run leaves while its box goes on. The two take turns, one of each
+// run the node may hold at once, which a box line counts (what is left of the
+// line over the lightest base among its harnesses), and which, with no box line,
+// nothing on the node bounds below the turns it runs at once
+// (executor.ReadingBudgetCeiling): node.max_concurrent bounds a turn's segments,
+// which a parked run leaves while its box goes on. The two take turns, one of each
 // ([keptOrder]), so on no node is one held at its floor while the other takes
 // what is left; a run's reading is counted against the line before the sets
 // past the first take theirs, so a run the line admits never lacks one.
@@ -188,10 +190,9 @@ type Lines struct {
 	// serves, that share is already kept), so the two move together. Zero on
 	// a node hosting no box runs, whose runtime keeps the slack as before.
 	Serving int64
-	// Boxes is the boxes' harness runs, outside the runtime: [Node.BoxRuns]
-	// runs at the largest one-turn peak, or what the memory leaves past the
-	// other lines and Gitlet's own shape, never below [Node.BoxFloor]; zero on
-	// a node hosting none of its company's boxes on its own host.
+	// Boxes is the boxes' runs, outside the runtime: what the memory leaves past
+	// the other lines and Gitlet's own shape, never below [Node.BoxFloor]; zero
+	// on a node hosting none of its company's boxes on its own host.
 	Boxes int64
 	// Rebuild is its session stores' rebuilds, processes of their own outside
 	// the runtime: the memory they share (executorkeep.StoreRoomMemoryBytes),
@@ -276,10 +277,6 @@ type Node struct {
 	// Runs are the kinds of run its company makes in boxes on the node's own
 	// host (config.Company.HostRuns).
 	Runs []config.HostRun
-	// BoxRuns is node.max_box_runs: the runs its box line is sized for, at
-	// the largest one-turn peak among Runs; zero sizes the line by what
-	// the node's memory leaves ([Node.Of]).
-	BoxRuns int
 	// LiveAdvancesAtMost is the most reads of its live readings may redact at
 	// once, and LiveAdvancesAtMostBy what bounds it
 	// (executor.LiveAdvancesAtMost); [Node.WithSets] keeps as many as its
@@ -294,10 +291,10 @@ type Node struct {
 	RestoresAtMostBy string
 }
 
-// BoxFloor is the least n keeps for its boxes' harness runs, and the harness
-// that sets it: [Node.BoxRuns] runs, or one where that is unset, at the
-// largest one-turn peak among [Node.Runs] (executor.ResidentPeakOn's Base);
-// zero and "" where it hosts no boxes or none on its own host.
+// BoxFloor is the least n keeps for its boxes' runs, and the harness that sets
+// it: one run at the largest one-turn peak among [Node.Runs]
+// (executor.ResidentPeakOn's Base), held to its box's own limit; zero and "" where
+// it hosts no boxes or none on its own host.
 func (n Node) BoxFloor() (int64, string) {
 	if !n.Work.Boxes {
 		return 0, ""
@@ -305,12 +302,21 @@ func (n Node) BoxFloor() (int64, string) {
 	var most int64
 	var by string
 	for _, run := range n.Runs {
-		peak, ok := executor.ResidentPeakOn(run.Harness, sandbox.Placement(run.Cell))
-		if ok && peak.Base() > most {
-			most, by = peak.Base(), run.Harness
+		if base := oneTurn(run); base > most {
+			most, by = base, run.Harness
 		}
 	}
-	return int64(max(1, n.BoxRuns)) * most, by
+	return most, by
+}
+
+// oneTurn is what run holds of the node's memory at its harness's one-turn peak,
+// zero where nothing declares one.
+func oneTurn(run config.HostRun) int64 {
+	peak, ok := executor.ResidentPeakOn(run.Harness, sandbox.Placement(run.Cell))
+	if !ok {
+		return 0
+	}
+	return run.Holds(peak.Base())
 }
 
 // boxes is n's box line on a node of memory bytes keeping engine of it, with
@@ -322,13 +328,12 @@ func (n Node) BoxFloor() (int64, string) {
 // background's floor (gitproc.TransferMemory, cache.MaintenanceFloor: a node
 // is refused at boot without them), then the readings and sets past their
 // floors, of the line past its floor ([Node.WithSets]), then the boxes the
-// rest. A set [Node.BoxRuns] is the line exactly, the rest Gitlet's. Each
-// figure is Gitlet's own, so no share is invented; a node short of the floor
-// keeps it all the same and is refused at boot (internal/engine).
+// rest. Each figure is Gitlet's own, so no share is invented; a node short of the
+// floor keeps it all the same and is refused at boot (internal/engine).
 func (n Node) boxes(memory, engine int64, readSlots int) int64 {
 	floor, _ := n.BoxFloor()
-	if floor == 0 || n.BoxRuns > 0 {
-		return floor
+	if floor == 0 {
+		return 0
 	}
 	var gitlet int64
 	if readSlots > 0 {
@@ -477,10 +482,6 @@ func (n Node) readsMore(readings int, line int64) string {
 	runs := 2 + readings
 	floor, _ := n.BoxFloor()
 	switch {
-	case n.BoxRuns > 0:
-		if runs > n.BoxRuns {
-			return "runs"
-		}
 	case floor > 0:
 		if least := n.lightestBase(); least <= 0 || int64(runs) > line/least {
 			return "runs"
@@ -492,12 +493,12 @@ func (n Node) readsMore(readings int, line int64) string {
 }
 
 // pastFloors is what a node of memory bytes leaves past its floors, given its
-// lines l at its floors: the box line past its floor where the memory sizes
-// the line (Gitlet's shape is kept ahead of it, [Node.boxes]), else what is
+// lines l at its floors: the box line past its floor where it keeps one
+// (Gitlet's shape is kept ahead of it, [Node.boxes]), else what is
 // left past l and lanes where Gitlet serves, or past l and the engine's share
 // where it serves none ([cache.ServingMemoryPerCore]).
 func (n Node) pastFloors(memory int64, readSlots int, lanes int64, l Lines) int64 {
-	if floor, _ := n.BoxFloor(); floor > 0 && n.BoxRuns == 0 {
+	if floor, _ := n.BoxFloor(); floor > 0 {
 		return l.Boxes - floor
 	}
 	left := memory - l.Kept()
@@ -520,13 +521,13 @@ func (n Node) UnsizedReadingBudget() int64 {
 	return executor.ReadingBudgetCeiling(n.Work.Turns)
 }
 
-// lightestBase is the smallest one-turn base among n's runs
-// (executor.ResidentPeakOn), zero where none declares one.
+// lightestBase is the smallest one-turn base among n's runs ([oneTurn]), zero
+// where none declares one.
 func (n Node) lightestBase() int64 {
 	var least int64
 	for _, run := range n.Runs {
-		if peak, ok := executor.ResidentPeakOn(run.Harness, sandbox.Placement(run.Cell)); ok && peak.Base() > 0 && (least == 0 || peak.Base() < least) {
-			least = peak.Base()
+		if base := oneTurn(run); base > 0 && (least == 0 || base < least) {
+			least = base
 		}
 	}
 	return least

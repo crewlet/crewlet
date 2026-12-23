@@ -35,7 +35,7 @@ func TestARunsTrustsReachTheHelperInTheShapeItReads(t *testing.T) {
 		var config struct {
 			RepoConfig json.RawMessage `json:"repoConfig"`
 		}
-		if err := json.Unmarshal(AntigravityCLI{}.checkoutHome(p).launchConfig(spec, nil), &config); err != nil {
+		if err := json.Unmarshal(AntigravityCLI{}.checkoutHome(p).launchConfig(p, spec, nil), &config); err != nil {
 			t.Fatal(err)
 		}
 		return string(config.RepoConfig)

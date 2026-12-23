@@ -825,7 +825,7 @@ var usedByPhases = []struct {
 }{
 	{phase.Execute, config.JobExecutor},
 	{phase.Review, config.JobReview},
-	{phase.Triage, config.JobTriage},
+	{phase.Intake, config.JobIntake},
 }
 
 // usedBy is every job the entry key runs, or is a fallback in the chain of:

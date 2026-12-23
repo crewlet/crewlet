@@ -218,7 +218,7 @@ func (n *KeptHomesNode) Take(t *testing.T, base, turn string, spec Spec, setup .
 
 	t.Helper()
 	req := launchReq(turn)
-	req.Spec, req.Setup = spec, setup
+	req.Spec, req.given.Setup = spec, setup
 	req.Spec.Harness = "claude-code"
 	req.Session = &SessionContinuation{Base: true, Brief: leadWords["Brief"], Replaced: leadWords["Replaced"]}
 	opened := PendingRun{TurnID: turn, AgentHandle: "swe",

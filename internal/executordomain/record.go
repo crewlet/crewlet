@@ -18,7 +18,7 @@ import (
 // that table, exactly to its highest version. A record above it is RETAINED
 // rather than skipped (the framework's deferral contract), so a rolling upgrade
 // reduces coverage rather than causing an outage.
-const RecordVersion = harnessAsOfVersion
+const RecordVersion = unstartedVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -109,19 +109,20 @@ const harnessVersion = 16
 
 // HarnessRecordVersion is the highest version a record of a seat's harness
 // files applied in order is stamped at: the op's own ([harnessVersion]) or, where
-// it writes an executable, an unloaded or a binary file or sizes one left out,
-// that field's ([harnessExecutableVersion], [harnessUnloadedVersion],
-// [harnessBinaryVersion]). A late apply's is [HarnessLateRecordVersion].
+// it writes an executable, an unloaded or a binary file, sizes one left out or is
+// wide, that field's ([harnessExecutableVersion], [harnessUnloadedVersion],
+// [harnessBinaryVersion], [harnessWideVersion]). A late apply's is
+// [HarnessLateRecordVersion].
 // Exported for the gate that writes any of them only once every node applying the
 // log reads them all (statelog.Readers), so a rolling upgrade defers none of a
 // seat's records behind one.
 const HarnessRecordVersion = max(harnessVersion, harnessExecutableVersion, harnessUnloadedVersion,
-	harnessBinaryVersion)
+	harnessBinaryVersion, harnessWideVersion)
 
-// HarnessLateRecordVersion is what a late apply's record is stamped at, apart
-// from [HarnessRecordVersion] so that beside a node reading only that one a take
-// still lands as its job ends, and what already waits goes on waiting.
-const HarnessLateRecordVersion = harnessAsOfVersion
+// HarnessLateRecordVersion is the highest version a late apply's record is stamped
+// at: any other apply's, since it may write whatever one writes, or its own field's
+// ([harnessAsOfVersion]).
+const HarnessLateRecordVersion = max(HarnessRecordVersion, harnessAsOfVersion)
 
 // boxArchiveVersion stamps every record of a sealed box ([OpBoxArchive],
 // [BoxArchive]). An older build retains it: applied without it, its estate
@@ -200,6 +201,27 @@ const harnessBinaryVersion = 25
 // [HarnessLateRecordVersion].
 const harnessAsOfVersion = 26
 
+// harnessWideVersion stamps a record of more files or entries than the builds before
+// it hold in a set ([HarnessFiles.Wide]). Each of those refuses such a record as it
+// applies it and writes no row, so its rows would part from the others' for good: it
+// retains the record instead. Gated as [HarnessRecordVersion] is.
+const harnessWideVersion = 27
+
+// harnessNarrowFiles and harnessNarrowEntries are the most files a record writes, or
+// removes, and the most keyed entries it holds, that a build before
+// [harnessWideVersion] applies. THEY NEVER MOVE with a set's bounds: raised again,
+// those take a field and a version of their own.
+const (
+	harnessNarrowFiles   = 256
+	harnessNarrowEntries = 512
+)
+
+// unstartedVersion stamps an end that says how many runs in a row could not
+// start in a session ([executorkeep.Ending.Unstarted]), which the conversation's
+// next turn reads off the row. An older build retains it: applied without it,
+// a session no run can start in would fail every turn there.
+const unstartedVersion = 28
+
 // FollowUpRecordVersion is what every follow-up record is stamped at, exported
 // for the gate that writes one only once every reader reads it.
 const FollowUpRecordVersion = followUpVersion
@@ -269,6 +291,8 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "ending", "not_continued"}},
 	{Name: "End.Ending.SpentSessions", Since: spentSessionsVersion, Op: string(OpEnd),
 		Path: []string{"mutation", "ending", "spent_sessions"}},
+	{Name: "End.Ending.Unstarted", Since: unstartedVersion, Op: string(OpEnd),
+		Path: []string{"mutation", "ending", "unstarted"}},
 	{Name: "Capture.Media", Since: mediaVersion, Op: string(OpCapture), Path: []string{"mutation", "media"}},
 	{Name: "Capture.Trimmed", Since: trimmedVersion, Op: string(OpCapture), Path: []string{"mutation", "trimmed"}},
 	{Name: "End.Ending.Summary", Since: summaryVersion, Op: string(OpEnd),
@@ -305,6 +329,7 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "left_out", "files", "size"}},
 	{Name: "HarnessFiles.AsOf", Since: harnessAsOfVersion, Op: string(OpHarnessApply),
 		Path: []string{"mutation", "as_of"}},
+	{Name: "HarnessFiles.Wide", Since: harnessWideVersion, Path: []string{"mutation", "wide"}},
 	{Name: "BoxArchive.MemoryLaunch", Since: boxArchiveMemoryVersion, Op: string(OpBoxArchive),
 		Path: []string{"mutation", "memory_launch"}},
 	{Name: "RecordEnvelope.Op followup_set", Since: followUpVersion, Path: []string{"op"},

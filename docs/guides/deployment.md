@@ -834,6 +834,8 @@ Each attempt gets **5 seconds** to connect and 5 more for TLS and the NATS hands
 
 **The servers must wait as long for a node's CONNECT.** A NATS server cuts a connection whose CONNECT has not arrived within its authorization timeout (2 seconds by default, counted from when it took the connection). The CONNECT follows the server's INFO across the link, so behind a deep queue it arrives later and a node whose connection dropped there is cut before it can authenticate, every time. Set `authorization { timeout: 5 }` in every server's configuration.
 
+**Run NATS server 2.14 or newer.** An older one doesn't know the request that moves a data node's reader back to its checkpoint after a lost delivery: the node waits 1.5 seconds for its answer each time, then deletes the reader and creates it again, which needs the cluster's metadata leader ([what moves a reader](replication.md#a-node-resumes-from-its-rows-never-from-its-reader)).
+
 **Nothing on the way may terminate TCP.** The node reads its own sockets to tell a link still carrying a large message from one carrying nothing (what it read, and what the server's kernel acknowledged), so a buffering proxy between node and servers, a service mesh's sidecar among them, acknowledges for the servers and hides which. Exclude the servers' client port from mesh capture, as a [satellite's leaf link](satellite-nodes.md#what-a-satellite-still-needs) does.
 
 **A connection the client gives up on is a node restart.** Reconnecting for ever covers a server that goes away and comes back, not the cases where the NATS client closes the connection *for good*:
@@ -1226,12 +1228,13 @@ container where the working tree is worth keeping.
 
 A `direct` box is a process tree in the engine's own
 container or systemd unit, so its harness and everything it builds count
-against the engine's memory; so does a `container` box that `run_args` give no
-memory of its own. The node keeps a line of its memory for their harness runs
-([The boxes' line](#the-boxes-line)). Size it for the rest too: its host-run
-harness calls (each `providers.llm` entry's `max_concurrent` of them, at
-120–630 MiB a call) and the builds its runs start, which no line counts (see
-[Replica count](#replica-count)). A `container` box can be bounded
+against the engine's memory; a `container` box's count against the machine's. The
+node starts a run only where it has room for what the runs before it used
+([How many runs a node takes](#how-many-runs-a-node-takes)). Size it for the rest
+too: its host-run harness calls (each `providers.llm` entry's `max_concurrent` of
+them, at 120–630 MiB a call) and a build larger than its agent's last runs made (see
+[Replica count](#replica-count)). What those take holds the next run back, and stops
+none already at work. A `container` box can be bounded
 with `run_args: ["--memory", "4g"]`; one that outgrows it is
 killed inside its container and nowhere else. A browser seat's box holds
 its browser beside the harness, 300 to 600 MiB as measured
@@ -1311,7 +1314,7 @@ others: one **set of stage buffers** for the reads of its
 **readings' floor**: one reading of a run at its bound and one
 typical ([The boxes' line](#the-boxes-line)). A node whose boxes run on its
 own host and whose memory cannot hold them beside its boxes' floor, or one
-whose boxes have memory of their own and whose memory cannot hold the engine's
+whose boxes are on Kubernetes and whose memory cannot hold the engine's
 lines with them, is refused at boot, naming the shortfall. Past those floors
 it keeps further readings and further sets, one of each in turn, each up to its
 own count (the readings one for each run it holds, the
@@ -1372,20 +1375,20 @@ anything
 
 ### The boxes' line
 
-A node whose company runs seats' harnesses in `direct` boxes, or in `container`
-boxes `run_args` give no memory of their own, keeps a line of its memory for
-those runs, the [boxes' line](../reference/memory.md#every-line), each weighed
-at least at the largest one-turn peak among them: its
-harness's ([Each runner's memory](../concepts/code-sandbox.md#each-runners-memory))
-with, in a `direct` box on Linux or macOS, the supervisor its job runs under.
-With `node.max_box_runs` set, the line is that many such runs. Unset, it is what
-the memory leaves, in this order of keeping:
+A node whose company runs seats' harnesses in `direct` or `container` boxes keeps
+a line of its memory for those runs, the [boxes'
+line](../reference/memory.md#every-line): what the memory leaves, in this order of
+keeping:
 
 1. the engine's lines above;
 2. on a node serving no Gitlet, the engine's own share for its broker, its heap
    past the pools and the store past its page cache: the serving share Gitlet
    keeps for those holders on each core it serves;
-3. one run at that peak, the least a node running seats exists for;
+3. one run, the least a node running seats exists for, at the largest one-turn
+   peak among its company's harnesses
+   ([Each runner's memory](../concepts/code-sandbox.md#each-runners-memory)) with,
+   in a `direct` box on Linux or macOS, the supervisor its job runs under, and never
+   past a container's own `--memory`;
 4. on a Gitlet node, a core's memory for each core the rest backs whole, and
    never less than the one transfer it always runs and its background's floor
    beside it
@@ -1395,7 +1398,7 @@ the memory leaves, in this order of keeping:
    its own count ([The engine's memory limit](#the-engines-memory-limit));
 6. the boxes, everything left.
 
-A node hosting no such runs keeps no line, and sizes everything as before.
+A node whose boxes are all on Kubernetes keeps no such line.
 
 A node hosting boxes also keeps, in the runtime's line, a **reading** of each
 run its boxes hold: the run's live view and the point its collection goes on
@@ -1410,11 +1413,10 @@ line may hold that redaction turns into markers end to end), and a typical
 one (measured at 10.1 MiB, a Codex run of fifty thousand requests, the heaviest
 runner's), kept with the heap's room and the limit's tenth. Past the floor it
 keeps a typical reading for each
-further run it holds at once, of what is past its floors: with
-`node.max_box_runs` set, that many runs; unset, as many as its boxes' line
-holds at the lightest one-turn peak among its harnesses; with no such line
-(`container` boxes with a memory of their own), a reading for each turn it runs
-at once (`node.max_concurrent`), which a node of modest memory already reaches.
+further run it holds at once, of what is past its floors: as many as its boxes'
+line holds at the lightest one-turn peak among its harnesses; with no such line, a
+reading for each turn it runs at once (`node.max_concurrent`), which a node of
+modest memory already reaches.
 [Memory lines](../reference/memory.md#every-line) gives the budget at several
 sizes of memory. After
 each charge the readings least recently advanced are let go until the rest fit,
@@ -1429,34 +1431,18 @@ about 68 KB, so below a cap of about 162 000 a count is charged less than a typi
 reading. Counts alone past the budget raise `reading_counts_over_budget`: give
 the node more memory, or lower the caps.
 
-Each launch into such a cell waits, in arrival order, until its run fits in the
-line beside the runs already holding it, each weighed at the session it resumes.
-Every box holds its weight until it is gone, a paused one too. A waiting
-launch reclaims paused boxes whose session is already kept; a paused box whose
-take was refused keeps its weight until `pause_ttl_seconds`, which is how long
-a launch behind it can wait. A session too heavy for the whole line starts
-fresh instead ([A launch waits for its node's memory](../concepts/code-sandbox.md#a-launch-waits-for-its-nodes-memory)).
-`crewlet.executor.box_memory.wait` and `.held_bytes` show how full the line runs.
-A launch waiting past ten minutes raises `box_memory_held`, naming the seat
-waiting longest; a node whose launches keep waiting is the Advisor's
-`sandbox.box_memory_held`. A harness whose largest resumed session the line
-cannot hold raises `box_line_short`, naming the largest session the line
-resumes and the memory to add ([Alarms](../reference/alarms.md)).
-
 A node whose memory cannot hold the engine's lines, the readings' floor and
-the first set among them, and one run (or the set line) does not start; nor
-does one hosting boxes with no line of its own (`container` boxes with a
-memory of their own) whose memory cannot hold the engine's lines ([Memory
+the first set among them, and one run does not start; nor does one whose boxes are
+on Kubernetes and whose memory cannot hold the engine's lines ([Memory
 lines](../reference/memory.md#every-line) gives the least such a node boots at).
 It needs more where its objects are in a bucket (`store.objects.backend: s3`),
 so it seals and restores its kept boxes. Its error names its memory and what
 bound it (the
 container's or EngineClass's limit, `memory.max`, where that is the least,
 else the machine's own memory, MemTotal), what the engine keeps and
-the readings' floor among it, the runs and the harness, the shortfall, and
+the readings' floor among it, the run and its harness, the shortfall, and
 what to change, each with the most that fits: more memory, a lower
-`node.max_concurrent`, a lower `node.max_box_runs` where it is set, or fewer
-Gitlet processes. The line is sized once, from
+`node.max_concurrent`, or fewer Gitlet processes. The line is sized once, from
 the node's first company, as the git lanes are. A later revision whose
 harnesses no longer fit beside the engine's lines is refused; one that only
 needs more than the node kept is applied, and `node_box_memory_reserved_short`
@@ -1467,6 +1453,46 @@ Set `GOMEMLIMIT` yourself, `off` included, and the engine keeps it, logging
 memory cannot be read sets none (`engine_memory_limit_unset`, a warning). A
 container resized in place keeps the limit it started with until a restart, as
 the git lanes do.
+
+### How many runs a node takes
+
+No setting names a number of runs. A node starts a run in a box on its own machine
+where it has room for it, in memory and in processors, beside the runs at work
+there and whatever else the machine is doing; the message for one that does not fit
+waits on its agent's inbox. Each run is counted by what its agent's last runs used
+([A message waits for room on its
+node](../concepts/code-sandbox.md#a-message-waits-for-room-on-its-node)).
+
+The room is all the engine leaves. The node sees by itself what another program
+takes now; to keep some for what one may take later, give the agents' runs less of
+the machine, in Tier A:
+
+| Setting | The most the runs are given at once | Unset |
+|---|---|---|
+| `node.boxes.max_memory_mib` | Memory, in MiB | the [boxes' line](#the-boxes-line) |
+| `node.boxes.max_cores` | Cores, a fraction allowed | every core the node may use: its container's limit, or the machine's |
+
+- **Each is a maximum, not a reservation.** One past what the node has changes
+  nothing, and nothing else of the engine's grows into what a lower one leaves.
+- **They decide when a run starts, and stop none that grows.** What holds a running
+  box is the kernel: a `container` box's own `--memory` and `--cpus`, or the limit on
+  the engine's container or unit for `direct` boxes.
+- **A check of a change is not one of the runs.** `gitlet.max_checks` says how many of
+  those go at once ([What a check costs](../concepts/gitlet.md#what-a-check-costs)),
+  and what they use counts as any other program's does.
+- **Boxes on Kubernetes are not counted.** They run on the cluster's nodes, within
+  their namespace's quota ([Kubernetes boxes](../concepts/code-sandbox.md#kubernetes-boxes)).
+- A node whose `max_memory_mib` is less than one run takes does not start, and
+  refuses a later revision that needs more, naming the least that would do. The room
+  is measured once, as the node starts.
+
+`crewlet.executor.box_room.memory_bytes` and `.cores` show how much is held, and
+`.wait` how long runs waited to start. One waiting past ten minutes raises
+`box_room_held`, naming the seat waiting longest and what the first in line is short
+of; a node whose agents keep waiting is the Advisor's `sandbox.box_room_held`. A
+harness whose largest resumed session the node has no room for raises
+`box_line_short`, naming the largest session it resumes there and the memory to add
+([Alarms](../reference/alarms.md)).
 
 ### Probes
 
@@ -1697,9 +1723,8 @@ engine handles many concurrent turns (agent handlers are
 goroutines), so the practical ceiling is your model plans' and keys' rate
 limits and host memory. Every model call is a harness process of 120–630 MiB:
 the reviewer's and the side passes', up to each `providers.llm`
-entry's `max_concurrent` (4) at once, and beside them one executor run per seat
-at work, on the engine host itself for a `direct` cell, which no
-`max_concurrent` counts. One node is the
+entry's `max_concurrent` (4) at once, and beside them the executor runs, as many
+as the node [has room for](#how-many-runs-a-node-takes). One node is the
 design's degenerate case, not a lesser path: it holds every lease, and
 everything a fleet does works the same way.
 

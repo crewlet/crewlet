@@ -185,16 +185,17 @@ func serviceInstruments() []Instrument {
 				"wake to the run, `refused` when the run's record took no " +
 				"more, and `left_queued` when it waits on the inbox; and " +
 				"below the seat's cap, `waited` for each " +
-				"wake set aside behind the run it relates to, or by a " +
-				"seat that decides what it takes on (whatever else was counted " +
+				"wake set aside behind the run it relates to, by a " +
+				"seat that decides what it takes on, or until the node has room " +
+				"for its run (whatever else was counted " +
 				"of it, and again each time the seat weighs it and lets it wait), " +
 				"and `started` for each related to no " +
 				"run, which starts a turn beside them. `rule` names what decided: " +
-				"for a comment on the run's work, whoever wrote it, its " +
+				"for a comment on the run's work or an event about it, whoever caused it, its " +
 				"`conversation`, `work_item` or `wrote` (a " +
 				"record the run created or wrote); `lead` for a message a lead of " +
-				"the seat put to it about none of its runs' work; what kept such a " +
-				"comment from the run: `paused` while the seat or its " +
+				"the seat put to it about none of its runs' work; what kept either " +
+				"from the run: `paused` while the seat or its " +
 				"company is, `record_closed` for a job that had ended, `wakes_spent` " +
 				"past the wakes a job and a turn take, or `wake_too_large`; `run` " +
 				"for a wake waiting on a run other than " +
@@ -205,9 +206,11 @@ func serviceInstruments() []Instrument {
 				"started because every run it waited on has stopped, or that " +
 				"came back once let start, and " +
 				"`intake_spent` for work left waiting unasked past sixteen " +
-				"decisions beside the same runs; or `none`. `wakes_spent` climbing " +
+				"decisions beside the same runs; `room` for a wake waiting for " +
+				"room on the node, where the seat may have no run at all; or " +
+				"`none`. `wakes_spent` climbing " +
 				"is a seat whose runs are written to faster than they read, and " +
-				"`intake_failed` climbing one whose `triage` chain is failing. The " +
+				"`intake_failed` climbing one whose `intake` chain is failing. The " +
 				"`seat_wake_left_queued`, `seat_wake_aside` and `seat_intake_decided` " +
 				"lines name the reason.",
 		},
@@ -352,47 +355,49 @@ func serviceInstruments() []Instrument {
 				"refused as `no_spool_room` too, and is not a wait here.",
 		},
 		{
-			Name: ExecutorBoxMemoryWait, Kind: KindHistogram, Unit: UnitMilliseconds,
+			Name: ExecutorBoxRoomWait, Kind: KindHistogram, Unit: UnitMilliseconds,
 			Attributes: []string{"outcome"},
-			Shows: "How long each executor launch on this node waited for its " +
-				"run's share of the node's memory kept for its boxes' harness " +
-				"runs (`node.max_box_runs`, deployment's \"The boxes' line\"), " +
-				"by `outcome`: `admitted`, at once where it fit; `ended`, the " +
-				"launch was stopped or the node stopped while it waited. A " +
-				"launch in a cell that holds none of the node's memory is not " +
-				"counted. A long `admitted` tail is a node whose box runs " +
-				"outgrow its line: give it more memory, or move runs to a cell " +
-				"with memory of its own; the waiting run's record says " +
-				"`memory_wait_since` meanwhile, logged as " +
-				"`sandbox_launch_waits_for_memory`.",
+			Shows: "How long each run on this node waited for the memory and " +
+				"processors it needs (deployment's \"The boxes' line\"), by " +
+				"`outcome`: `admitted`, from the message it starts on, at once " +
+				"where it fit; `ended`, the launch was stopped or the node " +
+				"stopped while it waited. A turn that launches again, or needs " +
+				"more than it was given, is counted once more for that launch. " +
+				"A run whose box is not on the node's machine is not counted. " +
+				"A long `admitted` tail is a node with more work than room: " +
+				"give it more memory or processors, raise `node.boxes` where " +
+				"that sets less than it has, or add a node. A message that " +
+				"waits is logged as `sandbox_turn_waits_for_room` and a launch " +
+				"as `sandbox_launch_waits_for_room`, with what the run needs, " +
+				"what is held and the room there is.",
 		},
 		{
-			Name: ExecutorBoxMemoryHeldBytes, Kind: KindGauge, Unit: UnitBytes,
+			Name: ExecutorBoxRoomMemory, Kind: KindGauge, Unit: UnitBytes,
 			Attributes: nil,
-			Shows: "Bytes of this node's box line its boxes' harness runs hold: " +
-				"each run's measured peak at the session it resumes, from its " +
-				"admission until its box is gone, paused boxes included until " +
-				"their pause TTL or a waiting launch reclaims them. At the line " +
-				"for long, with `crewlet.executor.box_memory.wait` counting, is " +
-				"a node short of memory for its runs.",
+			Shows: "Bytes of memory held for the runs in boxes on this node's " +
+				"machine, each what it may need at most, from its turn's start " +
+				"until its job is over. A paused box holds none. At the room " +
+				"the node has (logged as `engine_box_room` when it starts) for " +
+				"long, with `crewlet.executor.box_room.wait` counting, is a " +
+				"node short of memory for its runs.",
 		},
 		{
-			Name: ExecutorBoxMemoryCorrectedBytes, Kind: KindCounter, Unit: UnitBytes,
+			Name: ExecutorBoxRoomCores, Kind: KindGauge, Unit: UnitCount,
+			Attributes: nil,
+			Shows: "Processors held for the runs in boxes on this node's " +
+				"machine, each what its agent's last runs used on average, for " +
+				"as long as it holds its memory. At the room the node has for " +
+				"long, with `crewlet.executor.box_room.wait` counting, is a " +
+				"node short of processors for its runs.",
+		},
+		{
+			Name: ExecutorBoxRoomCorrected, Kind: KindCounter, Unit: UnitBytes,
 			Attributes: nil,
 			Shows: "Bytes a recount of this node's box budget from its runs' " +
-				"records corrected: a box torn down without its weight given " +
-				"back, or one held that the budget had missed, logged as " +
-				"`sandbox_box_budget_corrected`. Above zero is a teardown path " +
-				"that misses its release: report it with the log line.",
-		},
-		{
-			Name: ExecutorBoxMemoryReclaimed, Kind: KindCounter, Unit: UnitCount,
-			Attributes: nil,
-			Shows: "Paused boxes this node reclaimed before their pause TTL for " +
-				"a launch waiting for its box line, each one whose session was " +
-				"already kept, so its answer's run continues it in a fresh box " +
-				"(`sandbox_pause_reclaimed_for_memory`). Steadily above zero " +
-				"is a node whose paused boxes crowd its running ones out.",
+				"records corrected: room held for a job no record names, or " +
+				"none for one at work, logged as " +
+				"`sandbox_box_budget_corrected`. Above zero is a job whose " +
+				"end missed giving its room back: report it with the log line.",
 		},
 		{
 			Name: ExecutorReadingsDropped, Kind: KindCounter, Unit: UnitCount,
@@ -522,6 +527,7 @@ func serviceInstruments() []Instrument {
 				"`capture_late`, `release_floor`, `box_refused`, " +
 				"`restore_failed`, `box_lost`, `unstated`, and the deliberate " +
 				"`context_exhausted`, `request_refused`, `resume_refused`, " +
+				"`resume_unstarted`, " +
 				"`roots_withheld`, `history_too_large`, " +
 				"`harness_changed`, `budget_floor`, `entry_changed`, `node_memory`), " +
 				"`instead` " +
@@ -532,7 +538,7 @@ func serviceInstruments() []Instrument {
 				"`unread`, kept and not read, which the launch's " +
 				"`executor_session_summary_unhanded` line says why of). Every launch that had a session " +
 				"to continue is also an event of the `session_carry` " +
-				"objective, bad for every reason but the deliberate nine. A " +
+				"objective, bad for every reason but the deliberate ones. A " +
 				"rising fault is read beside the launch's " +
 				"`executor_session_not_continued` and the capture's " +
 				"`executor_session_not_kept` lines, which name it.",

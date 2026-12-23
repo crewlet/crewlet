@@ -3,6 +3,7 @@ package harness
 import (
 	"context"
 	"fmt"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,15 +43,18 @@ func (p *Provider) executorRelease(ctx context.Context, opts DiagnoseOptions, ve
 			"providers.llm.%s", p.profile.Binary, version, runner.Floor, p.key)
 	}
 	if len(runner.ProbeArgs) > 0 {
-		exit, err := p.probeExit(ctx, runner.ProbeArgs)
+		res, err := p.probe(ctx, runner.ProbeArgs)
 		said := string(p.profile.Binary) + " " + strings.Join(runner.ProbeArgs, " ")
-		switch {
-		case err != nil:
+		if err != nil {
 			return "release: " + version, fmt.Sprintf("`%s` could not be started: %v", said, err)
-		case exit != 0:
-			return "release: " + version, fmt.Sprintf("`%s` exited %d: this host's %s lacks what its "+
+		}
+		switch failed := probeFailed(res); {
+		case failed != "" && runner.ProbeCause != "":
+			return "release: " + version, "`" + said + "` " + failed + probeMeans(res, p.binaryPath(), p.key, runner.ProbeCause)
+		case failed != "":
+			return "release: " + version, fmt.Sprintf("`%s` %s: this host's %s lacks what its "+
 				"executor runner starts, so a direct box's runs on providers.llm.%s would fail; install a "+
-				"release at or past %s", said, exit, p.profile.Binary, p.key, orNone(runner.Floor))
+				"release at or past %s", said, failed, p.profile.Binary, p.key, orNone(runner.Floor))
 		}
 	}
 	if runner.Floor != "" && !releaseAtLeast(runner.Floor, version) {
@@ -62,24 +66,73 @@ func (p *Provider) executorRelease(ctx context.Context, opts DiagnoseOptions, ve
 	return fmt.Sprintf("release: %s, the runner's %s", version, orNone(runner.Floor)), ""
 }
 
-// probeExit runs the harness with args as the version probe runs it
-// ([Provider.probeVersion]) and answers its exit status.
-func (p *Provider) probeExit(ctx context.Context, args []string) (int, error) {
+// probeMeans is what follows how a probe failed ([probeFailed]) where its
+// profile states the likely cause. THE PROGRAM BY ITS PATH: the doctor's PATH is its
+// shell's, a run's the engine's or a configured one, so the two may find different
+// ones. ONE OUT OF ITS TIME REFUSED NOTHING, as the right program on a slow host may
+// be, so of it only the likely cause is said.
+func probeMeans(res *rawResult, path, key, cause string) string {
+	so := "would be refused"
+	if res.timedOut {
+		so = "may be refused, which this could not tell"
+	}
+	return fmt.Sprintf(" (asked of %s, the one this command finds; it said: %s), so a direct box's runs on "+
+		"providers.llm.%s %s: %s", path, lastLines(res.stderr, probeSaidLines), key, so, cause)
+}
+
+// probeFailed is how a probe failed, or "" for one that ended well. ONE THAT RAN
+// OUT OF ITS TIME FAILED TOO, and is said so: a virtual environment's own hermes
+// took up to 8.9 s to refuse, its launcher 0.32 s at most to answer (measured).
+func probeFailed(res *rawResult) string {
+	switch {
+	case res.timedOut:
+		return fmt.Sprintf("did not finish within %s", probeTimeout)
+	case res.unfinished() != "":
+		return "did not finish: " + res.unfinished()
+	case res.exitCode != 0:
+		return fmt.Sprintf("exited %d", res.exitCode)
+	}
+	return ""
+}
+
+// probeSaidLines is how many of a failed probe's last lines its problem quotes:
+// Hermes's whole refusal of a command it does not know, or a traceback's error.
+const probeSaidLines = 3
+
+// lastLines is text's last n lines that are not blank, as one.
+func lastLines(text string, n int) string {
+	var lines []string
+	for line := range strings.Lines(text) {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) == 0 {
+		return "nothing"
+	}
+	return strings.Join(lines[max(0, len(lines)-n):], " ")
+}
+
+// binaryPath is the program this process finds for the harness, its name where
+// none is found.
+func (p *Provider) binaryPath() string {
+	if path, err := exec.LookPath(string(p.profile.Binary)); err == nil {
+		return path
+	}
+	return string(p.profile.Binary)
+}
+
+// probe runs the harness with args as the version probe runs it
+// ([Provider.probeVersion]), to its end or the limit it has.
+func (p *Provider) probe(ctx context.Context, args []string) (*rawResult, error) {
 	captures, err := p.ws.capturesDir()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	res, err := run(ctx, invocation{
+	return run(ctx, invocation{
 		binary: p.profile.Binary, args: args, env: p.probeEnv(), timeout: probeTimeout,
 		grace: p.termGrace, outDir: captures, setting: p.stateSetting(), hooks: p.hooks, janitor: &p.janitor,
 	})
-	if err != nil {
-		return 0, err
-	}
-	if why := res.unfinished(); why != "" {
-		return 0, fmt.Errorf("it did not finish: %s", why)
-	}
-	return res.exitCode, nil
 }
 
 // releaseAtLeast reports whether version, as a harness printed it, is at or

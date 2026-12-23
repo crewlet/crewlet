@@ -52,6 +52,22 @@ const judge = () => {
 afterEach(judge);
 afterAll(judge);
 
+// A LINK A CASE FOLLOWED MOVES THE ADDRESS IN THAT CASE. jsdom follows a
+// clicked link on a later turn of the event loop, which a run of cases that
+// await nothing never gives it, so the move landed in whichever case waited
+// first, under the screen it had mounted. Each case ends with that turn, and
+// the address goes back to where the suite's own hooks left it.
+//
+// The loop's own `setImmediate`, which jsdom queues on, taken before any case
+// can install a fake one.
+const nextTurn = globalThis.setImmediate.bind(globalThis);
+afterEach(async () => {
+  if (typeof location === "undefined") return;
+  const left = location.href;
+  await new Promise<void>((resolve) => void nextTurn(resolve));
+  if (location.href !== left) history.replaceState(null, "", left);
+});
+
 // jsdom implements neither. Both are read at module scope by layout-aware
 // components, so their absence is a throw rather than a wrong answer.
 //

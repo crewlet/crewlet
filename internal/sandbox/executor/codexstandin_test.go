@@ -71,6 +71,12 @@ func standInNote(record, name string, line []byte) {
 // app-server finishes the turn in flight on the first (measured on 0.171.0),
 // then records `server` in record/order and ends with 0.
 func serveCodexStandIn(socket, record string) int {
+	// Codex refuses a socket in a directory another account may write (0.171.0).
+	if parent, err := os.Stat(filepath.Dir(socket)); err == nil && parent.Mode().Perm()&0o022 != 0 {
+		fmt.Fprintln(os.Stderr, "Error: socket parent must be owned by the user or root and prevent "+
+			"other users from replacing socket entries")
+		return 1
+	}
 	ln, err := net.Listen("unix", socket)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "stand-in app-server:", err)

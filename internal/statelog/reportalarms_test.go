@@ -170,7 +170,7 @@ func TestAHoldTheMissingBackupExplainsIsListedUnderTheBackupAlarm(t *testing.T) 
 //
 // The backup is aged per log, so `backup_age` firing on one log says nothing
 // about another log the backup term holds while its own backup is inside the
-// policy (a copy taken on an earlier generation of that log). Folded into an
+// policy (one that counts records that log lost). Folded into an
 // alarm that does not name it, that hold would be named nowhere.
 //
 // AND ONLY A HOLD THAT RAISES ITS OWN `trim_blocked` IS FOLDED: a log whose

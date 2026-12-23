@@ -407,7 +407,7 @@ const memoryListingMaxFiles = 1 << 16
 const memoryAloneMaxFiles = 4096
 
 // memoryLaterMaxFiles is what a scope leaves of [memoryListingMaxFiles] for each
-// directory after it, however many files it holds itself: sixteen times what a seat
+// directory after it, however many files it holds itself: twelve times what a seat
 // may keep ([executorkeep.HarnessSetMaxFiles]), so a scope that uses its room up
 // never keeps the memory in another from being taken. A fixed room, not the
 // equal shares bytes have ([shareListing]): how many files each scope holds is

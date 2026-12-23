@@ -311,7 +311,7 @@ roles:
     llm:
       default: claude-sonnet   # the executor
       review: claude-haiku
-      triage: claude-haiku     # what a busy seat takes on, with sandbox.concurrency: auto
+      intake: claude-haiku     # what a busy seat takes on, with sandbox.concurrency: auto
 ```
 
 Or the shorthand string form (everything runs on one model):
@@ -322,9 +322,9 @@ roles:
     llm: claude-sonnet
 ```
 
-Resolution order for a satellite (`phase.Registry.Chain`): the role's per-phase chain, which is the flat `role.llm_<phase>` field (`llm_review`, `llm_triage`) or else the same key inside the `llm` mapping → the role's own `llm` chain (the mapping's `default`, or the plain string or list) → the provider keyed `"default"` → the first provider configured. The flat field wins over the mapping key, so a seat can take a shared mapping and override one phase.
+Resolution order for a satellite (`phase.Registry.Chain`): the role's per-phase chain, which is the flat `role.llm_<phase>` field (`llm_review`, `llm_intake`) or else the same key inside the `llm` mapping → the role's own `llm` chain (the mapping's `default`, or the plain string or list) → the provider keyed `"default"` → the first provider configured. The flat field wins over the mapping key, so a seat can take a shared mapping and override one phase.
 
-`triage` is asked only on a seat set to `sandbox.concurrency: auto`: in one call it answers whether new work starts beside its running runs or waits, and whether the seat joins a [meet](meets.md) it is called to ([A seat can decide what it takes on](code-sandbox.md#a-seat-can-decide-what-it-takes-on)).
+`intake` is asked only on a seat set to `sandbox.concurrency: auto`: in one call it answers whether new work starts beside its running runs or waits, and whether the seat joins a [meet](meets.md) it is called to ([A seat can decide what it takes on](code-sandbox.md#a-seat-can-decide-what-it-takes-on)).
 
 ---
 
@@ -435,9 +435,10 @@ Every invariant is enforced in code, not in prompts (`internal/agent/turn/guards
    - A relaunch whose run starts its own session starts with an empty guard, as does a launch that found it could not continue the session after all.
    - A run whose box finds only as it starts that it cannot restore the session (an archive that does not unpack, an import OpenCode refuses) starts its own session and says so by the bridge token its harness dials, before its first call, so its guard is reset to empty. Every later rebuild (the collection's, a relaunch, a node taking over) reads what the box said off the run's record, holding the skills the launch armed only where the box took the session up, and none where it said nothing ([Which session the box started](code-sandbox.md#which-session-the-box-started)).
 9. **A busy seat queues, it never drops.** A seat's inbox is one pull consumer that fetches again only after its handler returns, so a trigger arriving during a long turn waits on the broker. Erroring would NAK it into bounded redelivery (25 deliveries, then the dead-letter topic) and spend that budget on events whose only problem is timing.
-   - **Executor runs working** (potentially hours; `sandbox.Coordinator.SeatCount`): the inbox is **held** (`inbox.HoldSandbox`) by the sandbox coordinator while the seat's runs hold every slot of its cap (`sandbox.max_concurrent_runs`, two by default), or its inbox holds as many deliveries aside as it keeps (64), taken at the transition that makes the run hold it (including the recovery a new owner runs before the mailbox opens) and lifted at the one that ends it. The consumer fetches nothing; mail waits on the broker in order, against no ack window.
+   - **Executor runs working** (potentially hours; `sandbox.Coordinator.SeatCount`): the inbox is **held** (`inbox.HoldSandbox`) by the sandbox coordinator while the seat's runs hold every slot of its cap (`sandbox.max_concurrent_runs`), or its inbox holds as many deliveries aside as it keeps (64), taken at the transition that makes the run hold it (including the recovery a new owner runs before the mailbox opens) and lifted at the one that ends it. The consumer fetches nothing; mail waits on the broker in order, against no ack window.
    - A delivery reaching a held seat anyway (it raced the hold, or the queue refused it) asks for the hold again and is deferred at the head of the inbox (`inbox.ActionHoldAndDefer`), never requeued: a republish lands back on the inbox the consumer is still reading.
    - Below the cap a delivery that waits on one of the seat's runs (of a conversation one works, about its work whoever wrote it, or a lead's to the seat) is **set aside** in flight (`queue.OutcomeAside`), a comment handed to the run first, the mail behind it flowing; the coordinator readmits it at the head of the inbox as that run's next job opens or the run leaves. Any other delivery starts a turn beside the runs, or, on a seat that [decides what it takes on](code-sandbox.md#a-seat-can-decide-what-it-takes-on), waits aside until one of them stops.
+   - A delivery whose run its node has [no room for](code-sandbox.md#a-message-waits-for-room-on-its-node) is set aside until there is, whether or not a run of the seat works. The turn that starts holds that room until its launch takes it.
    - A seat at its cap takes no other work, a person's answer to another of its runs included, and no conversation runs two turns at once ([Code Sandbox](code-sandbox.md)). A chat reply waits with its mail and is offered when the run settles or parks. An answer by turn travels on the seat's control topic, so it is recorded at once and its resume waits for the run, then runs ahead of the held mail.
    - A seat runs up to its cap of turns on its node, one per conversation, whichever road the turn arrives by (`node.ErrSeatFull`, `node.ErrConversationBusy`): a mailbox delivery finding no room waits for it, a completion is handed back, a recorded answer's resume waits.
    - A run waiting on an answer holds nothing, so its seat keeps working and every delivery is first offered to that match. The offer answers: **consumed** (answer recorded on the run, which owns its resume), **still owed** to a run because the answer could not be recorded, or **nobody's**, so it becomes an ordinary turn.
@@ -615,7 +616,8 @@ sequenceDiagram
 steering.** Whoever writes in the run's conversation, about its work item, or
 about a record the run created or wrote (a review of the change it opened), the
 seat's router hands their message over from the inbox as a wake, rendered as
-that writer's message rather than a note, and so it does a lead's message to the
+that writer's message rather than a note. So it does what happens to that work (a
+failed check, a review, a closed issue), told as the engine's statement, and a lead's message to the
 seat wherever it was written. The engine says who wrote it and whose permissions
 the run holds; the agent folds it into the work or hands it back to run as its
 writer's own turn ([Who reaches a running run](code-sandbox.md#who-reaches-a-running-run),

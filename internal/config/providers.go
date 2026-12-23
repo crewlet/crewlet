@@ -284,8 +284,8 @@ type LLMProvider struct {
 	// what an API key allows, so more mostly buys rate-limit errors.
 	//
 	// THE PHASES ON THIS HOST ONLY, like timeout_seconds: an executor run is a
-	// process in its own box, whose memory node.max_box_runs sizes.
-	MaxConcurrent int `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty" js:"min=0" desc:"Concurrent harness processes on this host; each holds 120 to 630 MiB on one turn. Executor runs are not counted: node.max_box_runs sizes their memory."`
+	// process in its own box, which its node's cores and memory bound.
+	MaxConcurrent int `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty" js:"min=0" desc:"Concurrent harness processes on this host; each holds 120 to 630 MiB on one turn. Executor runs are not counted: the node's cores and memory bound those, node.boxes at most."`
 
 	// Env is extra environment for every invocation, ${VAR}-resolved. The
 	// child gets an ALLOWLISTED environment, not the engine's, so anything the

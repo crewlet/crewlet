@@ -14,9 +14,11 @@ import (
 	"syscall"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/crewlet/crewlet/internal/repoconfig"
 )
 
-// repoRun is a Codex run's working directory, its checkout state, the
+// repoRun is a Codex run's workspace, its checkout state, the
 // instruction file its launch writes and its skills directory, as
 // checkout-launch and codex-nested find them.
 type repoRun struct {
@@ -31,7 +33,7 @@ func codexSpec(skills string) checkoutSpec {
 		Copied: filepath.Join(filepath.Dir(skills), "copied"), Reserved: []string{"crewlet"}}
 }
 
-// newRepoRun is a repoRun whose working directory holds files, by path
+// newRepoRun is a repoRun whose workspace holds files, by path
 // relative to it (a path ending in "/" a directory), and nothing else yet.
 func newRepoRun(t *testing.T, files map[string]string) repoRun {
 	t.Helper()
@@ -47,18 +49,18 @@ func newRepoRun(t *testing.T, files map[string]string) repoRun {
 	return r
 }
 
-// launchWith runs checkout-launch in r's working directory under spec, its
+// launchWith runs checkout-launch over r's workspace under spec, its
 // nested adapter handing skills alone where skillsOnly.
 func (r repoRun) launchWith(t *testing.T, spec checkoutSpec, skillsOnly bool) {
 	t.Helper()
-	raw, _ := json.Marshal(launchConfig{State: r.state, Agents: r.agents, NestedSkillsOnly: skillsOnly,
+	raw, _ := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents, NestedSkillsOnly: skillsOnly,
 		checkoutSpec: spec})
 	config := filepath.Join(t.TempDir(), "launch.json")
 	if err := os.WriteFile(config, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if err := checkoutLaunch(config, r.work, strings.NewReader(""), &errs, os.Getenv); err != nil || errs.Len() > 0 {
+	if err := checkoutLaunch(config, strings.NewReader(""), &errs, os.Getenv); err != nil || errs.Len() > 0 {
 		t.Fatalf("the launch failed: %v\n%s", err, errs.String())
 	}
 }
@@ -86,7 +88,7 @@ func (r repoRun) fireAs(t *testing.T, adapter func(context.Context, flags, io.Re
 	return answer.HookSpecificOutput.HookEventName, answer.HookSpecificOutput.AdditionalContext
 }
 
-// add writes files under the working directory, as newRepoRun does: a path
+// add writes files in the workspace, as newRepoRun does: a path
 // ending in "/.git/" a finished clone's git directory ([finishedGit]).
 func (r repoRun) add(t *testing.T, files map[string]string) {
 	t.Helper()
@@ -111,19 +113,19 @@ func (r repoRun) add(t *testing.T, files map[string]string) {
 	}
 }
 
-// launch runs checkout-launch in the working directory with first, under
+// launch runs checkout-launch over the workspace with first, under
 // Codex's spec with limit (nil for none).
 func (r repoRun) launch(t *testing.T, limit *int, first ...string) {
 	t.Helper()
 	spec := codexSpec(r.skills)
 	spec.Limit = limit
-	raw, _ := json.Marshal(launchConfig{State: r.state, Agents: r.agents, First: first, checkoutSpec: spec})
+	raw, _ := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents, First: first, checkoutSpec: spec})
 	config := filepath.Join(t.TempDir(), "launch.json")
 	if err := os.WriteFile(config, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if err := checkoutLaunch(config, r.work, strings.NewReader(""), &errs, os.Getenv); err != nil || errs.Len() > 0 {
+	if err := checkoutLaunch(config, strings.NewReader(""), &errs, os.Getenv); err != nil || errs.Len() > 0 {
 		t.Fatalf("the launch failed: %v\n%s", err, errs.String())
 	}
 }
@@ -201,7 +203,7 @@ func read(t *testing.T, path string) string {
 	return string(raw)
 }
 
-// workdir is the working directory as the launch resolves it.
+// workdir is the workspace as the launch resolves it.
 func (r repoRun) workdir(t *testing.T) string {
 	t.Helper()
 	real, err := filepath.EvalSymlinks(r.work)
@@ -212,10 +214,10 @@ func (r repoRun) workdir(t *testing.T) string {
 }
 
 // THE LAUNCH HANDS EACH CHECKOUT'S ROOT INSTRUCTIONS, THE REPOSITORIES THE RUN
-// PUSHES TO FIRST: each repository checked out directly under the working
-// directory hands its AGENTS.override.md, else AGENTS.md, labelled with its
+// PUSHES TO FIRST: each repository checked out directly in the workspace
+// hands its AGENTS.override.md, else AGENTS.md, labelled with its
 // root, those first names in their order, the rest by name; a directory with
-// no .git, a checkout under a dot-name and the working directory's own
+// no .git, a checkout under a dot-name and the workspace's own
 // AGENTS.md (which Codex reads itself) hand nothing and are not handed. An
 // earlier run's AGENTS.md is replaced.
 //
@@ -251,7 +253,66 @@ func TestTheLaunchHandsEachCheckoutsInstructionsTheReposItPushesToFirst(t *testi
 		t.Errorf("the checkouts handed are %q, want zeta, alpha, bare and beta in that order", got)
 	}
 	if got := read(t, filepath.Join(r.state, "nested.json")); !strings.Contains(got, `"workdir":"`+work+`"`) {
-		t.Errorf("the nested hook's config is %s, want the working directory %s", got, work)
+		t.Errorf("the nested hook's config is %s, want the workspace %s", got, work)
+	}
+}
+
+// THE WORKSPACE THE CONFIG NAMES IS SEARCHED, never the directory the helper
+// stands in: a run's script may stand elsewhere (Grok Build's in the home), and
+// a search there finds none of its repositories and says nothing. A config that
+// names no workspace is refused, by each adapter that reads a launch's.
+//
+// Mutation: search the helper's own directory, in any of the three.
+func TestTheWorkspaceTheConfigNamesIsSearched(t *testing.T) {
+	r, stands := newCopilotRig(t, "repo"), newCopilotRig(t, "decoy")
+	t.Chdir(stands.work)
+	root := r.workdir(t) + "/repo"
+	trusted := []launchTrust{r.trust(t, "repo"), stands.trust(t, "decoy")}
+	for name, adapter := range map[string]struct {
+		search func(config string) (string, error)
+		want   string
+	}{
+		"checkout-launch": {func(config string) (string, error) {
+			err := checkoutLaunch(config, strings.NewReader(""), io.Discard, os.Getenv)
+			return read(t, filepath.Join(r.state, "handed")), err
+		}, "repo\n"},
+		"hermes-peek": {func(config string) (string, error) {
+			roots, err := hermesPeek(config)
+			return strings.Join(roots, " "), err
+		}, root},
+		"checkout-start": {func(config string) (string, error) { return loadedStart(config, "", io.Discard) }, root},
+	} {
+		for _, named := range []string{r.work, ""} {
+			if err := os.RemoveAll(r.state); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(r.state, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(r.state, "handed"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			c := launchConfig{Workdir: named, State: r.state, Agents: r.agents, checkoutSpec: codexSpec(r.skills)}
+			if name == "checkout-start" {
+				c.RepoConfig = &launchRepoConfig{Harness: repoconfig.Copilot, Trusted: trusted, RuleMax: 4096,
+					Trusts: &launchTrusts{File: r.config}}
+			}
+			raw, err := json.Marshal(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			config := filepath.Join(t.TempDir(), "launch.json")
+			if err = os.WriteFile(config, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := adapter.search(config)
+			switch {
+			case named != "" && (err != nil || got != adapter.want):
+				t.Errorf("%s: a launch naming its workspace finds %q (%v), want %q", name, got, err, adapter.want)
+			case named == "" && (err == nil || !strings.Contains(err.Error(), "names no workdir") || got != ""):
+				t.Errorf("%s: a launch naming no workspace finds %q (%v), want it refused", name, got, err)
+			}
+		}
 	}
 }
 
@@ -519,13 +580,13 @@ func TestACopiedSkillIsRenamedAndNothingElse(t *testing.T) {
 // is what it said on stderr.
 func (r repoRun) launchSaying(t *testing.T) string {
 	t.Helper()
-	raw, _ := json.Marshal(launchConfig{State: r.state, Agents: r.agents, checkoutSpec: codexSpec(r.skills)})
+	raw, _ := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents, checkoutSpec: codexSpec(r.skills)})
 	config := filepath.Join(t.TempDir(), "launch.json")
 	if err := os.WriteFile(config, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if err := checkoutLaunch(config, r.work, strings.NewReader(""), &errs, os.Getenv); err != nil {
+	if err := checkoutLaunch(config, strings.NewReader(""), &errs, os.Getenv); err != nil {
 		t.Fatalf("the launch failed: %v\n%s", err, errs.String())
 	}
 	return errs.String()
@@ -671,13 +732,13 @@ func TestANestedAdapterThatHandsSkillsAloneIsGivenNoInstructionToRead(t *testing
 		limit := 100
 		spec := codexSpec(r.skills)
 		spec.Limit = &limit
-		raw, _ := json.Marshal(launchConfig{State: r.state, Agents: r.agents, NestedSkillsOnly: only, checkoutSpec: spec})
+		raw, _ := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents, NestedSkillsOnly: only, checkoutSpec: spec})
 		config := filepath.Join(t.TempDir(), "launch.json")
 		if err := os.WriteFile(config, raw, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		var errs bytes.Buffer
-		if err := checkoutLaunch(config, r.work, strings.NewReader(""), &errs, os.Getenv); err != nil {
+		if err := checkoutLaunch(config, strings.NewReader(""), &errs, os.Getenv); err != nil {
 			t.Fatalf("the launch: %v\n%s", err, errs.String())
 		}
 		c, err := readNested(filepath.Join(r.state, "nested.json"))
@@ -1601,7 +1662,7 @@ func TestAClaudeCodeFiringNamesWhatItLeftOut(t *testing.T) {
 		} `json:"hookSpecificOutput"`
 	}
 	if err := json.Unmarshal(out.Bytes(), &answer); err != nil ||
-		!strings.Contains(answer.HookSpecificOutput.AdditionalContext, "# Left out of the repositories below the working directory\n\n- "+line) {
+		!strings.Contains(answer.HookSpecificOutput.AdditionalContext, "# Left out of the repositories in the workspace\n\n- "+line) {
 		t.Errorf("the firing answered %q (%v), want the left-out line\n%s", out.String(), err, line)
 	}
 	if got := read(t, filepath.Join(r.state, skippedLog)); !strings.Contains(got, line) {

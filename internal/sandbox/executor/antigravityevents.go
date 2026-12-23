@@ -270,7 +270,7 @@ func (d *agyEvents) step(s *agyStep) {
 		d.spend(s.Usage)
 		text := strings.TrimSpace(s.Text)
 		if text != "" {
-			d.transcript.add(text)
+			d.transcript.said(text)
 		}
 		if !d.following {
 			d.answer = text

@@ -198,16 +198,18 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"the write-ahead log beside crewlet-replicated.db is 2.0 GiB, held there for 7m by a " +
 				"copy to /var/lib/crewlet/snapshots/snapshot.part.db, which folds it back in when it ends",
 		},
-		"a harness whose largest resumed session the box line cannot hold": {
+		"a harness whose largest resumed session the node has no room for": {
 			statelog.KindBoxLineShort,
 			statelog.Reading{BoxLineHarness: "claude-code", BoxLine: 2 << 30, BoxLineMost: 2737 << 20,
 				BoxLineResumes: 180 << 20},
 			"claude-code resumes a session at up to 2.7 GiB",
 		},
-		"a launch waiting past the box line's threshold": {
-			statelog.KindBoxMemoryHeld,
-			statelog.Reading{BoxMemoryHeld: 2, BoxMemoryHeldSeat: "swe", BoxMemoryHeldFor: 25 * time.Minute},
-			"2 launch(es) wait for this node's box line, swe's for 25m",
+		"a run waiting past the threshold for memory and processors": {
+			statelog.KindBoxRoomHeld,
+			statelog.Reading{BoxRoomHeld: 2, BoxRoomHeldSeat: "swe", BoxRoomHeldFor: 25 * time.Minute,
+				BoxRoomLacksMemory: 3 << 29, BoxRoomLacksCPU: 251},
+			"2 run(s) wait for room on this node, swe's for 25m, past 10m: the first in line is short of " +
+				"1.5 GiB of memory and 0.26 cores",
 		},
 		"a held run's reports turned away for a check interval": {
 			statelog.KindRunHoldTurnedAway,
@@ -390,6 +392,19 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 				t.Errorf("one condition raised %v", kindsOf(got))
 			}
 		})
+	}
+}
+
+// A LAUNCH SHORT OF PROCESSORS ALONE NAMES NOTHING ELSE, and one core as one: the table
+// above holds that a detail says a thing, never where it ends.
+//
+// Mutations, each red: say "1 cores"; name the memory it is not short of.
+func TestALaunchShortOfOneCoreSaysSo(t *testing.T) {
+	t.Parallel()
+	alarm, _ := find(statelog.Evaluate(statelog.Reading{BoxRoomHeld: 1, BoxRoomHeldSeat: "qa",
+		BoxRoomHeldFor: time.Hour, BoxRoomLacksCPU: 1000}), statelog.KindBoxRoomHeld)
+	if !strings.HasSuffix(alarm.Detail, "past 10m: the first in line is short of 1 core") {
+		t.Errorf("detail = %q, want it to end with the one core the launch is short of", alarm.Detail)
 	}
 }
 
@@ -2203,10 +2218,10 @@ func TestTheBoxAlarmsAreDecidedAtTheirLine(t *testing.T) {
 			BoxLineMost: 1 << 30}, false},
 		{statelog.KindBoxLineShort, statelog.Reading{BoxLineHarness: "codex", BoxLine: 1 << 30,
 			BoxLineMost: 1<<30 + 1}, true},
-		{statelog.KindBoxMemoryHeld, statelog.Reading{BoxMemoryHeld: 1, BoxMemoryHeldSeat: "swe",
-			BoxMemoryHeldFor: statelog.BoxMemoryHeldAlarm}, false},
-		{statelog.KindBoxMemoryHeld, statelog.Reading{BoxMemoryHeld: 1, BoxMemoryHeldSeat: "swe",
-			BoxMemoryHeldFor: statelog.BoxMemoryHeldAlarm + time.Nanosecond}, true},
+		{statelog.KindBoxRoomHeld, statelog.Reading{BoxRoomHeld: 1, BoxRoomHeldSeat: "swe",
+			BoxRoomHeldFor: statelog.BoxRoomHeldAlarm}, false},
+		{statelog.KindBoxRoomHeld, statelog.Reading{BoxRoomHeld: 1, BoxRoomHeldSeat: "swe",
+			BoxRoomHeldFor: statelog.BoxRoomHeldAlarm + time.Nanosecond}, true},
 		{statelog.KindReadingCountsOver, statelog.Reading{ReadingCounts: 2, ReadingCountsHeld: 100,
 			ReadingBudget: 100}, false},
 		{statelog.KindReadingCountsOver, statelog.Reading{ReadingCounts: 2, ReadingCountsHeld: 101,

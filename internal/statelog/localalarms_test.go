@@ -20,7 +20,7 @@ func ownMeasuresAlarming() statelog.Reading {
 		WALBytes: 2 << 30, WALFile: "node.db",
 		PoolWaitP95:    time.Second,
 		BoxLineHarness: "claude-code", BoxLine: 2 << 30, BoxLineMost: 2737 << 20, BoxLineResumes: 180 << 20,
-		BoxMemoryHeld: 1, BoxMemoryHeldSeat: "swe", BoxMemoryHeldFor: time.Hour,
+		BoxRoomHeld: 1, BoxRoomHeldSeat: "swe", BoxRoomHeldFor: time.Hour,
 		HoldsTurnedAway: 1, HoldsTurnedAwaySeat: "swe", HoldsTurnedAwayFor: 2 * time.Hour,
 		ReadingCounts: 3, ReadingCountsHeld: 180 << 20, ReadingBudget: 100 << 20,
 		SpendUnread: 1, SpendUnreadUnknown: 1, SpendUnreadSeat: "swe", SpendUnreadAgo: time.Hour,
@@ -42,7 +42,7 @@ func ownMeasuresAlarming() statelog.Reading {
 func TestEveryLocalRuleFiresFromTheNodesOwnMeasuresAlone(t *testing.T) {
 	t.Parallel()
 	want := []statelog.Kind{statelog.KindVolumeLow, statelog.KindWALLarge, statelog.KindPoolStarved,
-		statelog.KindObjectiveBurn, statelog.KindBoxLineShort, statelog.KindBoxMemoryHeld,
+		statelog.KindObjectiveBurn, statelog.KindBoxLineShort, statelog.KindBoxRoomHeld,
 		statelog.KindRunHoldTurnedAway,
 		statelog.KindSpendUnread, statelog.KindReadingCountsOver, statelog.KindClockSkew}
 	slices.Sort(want)

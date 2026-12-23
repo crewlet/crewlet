@@ -91,15 +91,16 @@ func sharedStands(target string) string {
 
 // heldLock is the shell taking the lock of the shared hold "$k" names
 // ([heldShared]), made holding the take's token ([heldPut]) and released as
-// its subshell ends while it still holds that token. A lock whose content X
-// (one empty, unread or no name: "-") stood [heldLockBreak] polls is broken by
-// one waiter alone: it claims the break by making "$k.lock.X", holding "<token>
-// <date>" (past a claim C dated as long ago, its claimer killed, "$CLAIM.C":
-// each name new) and renames its token over the lock while it still holds X,
-// so the lock is never absent and a stale breaker finds X gone. A claim no
-// date reads is passed when seen so twice, a break apart. A take whose token
-// is not written (a full disk) fails at once where no lock stands, naming the
-// write, as one not had in [heldLockGiveUp] polls does, saying failed.
+// its subshell ends while it still holds that token ([heldFree]). A lock
+// whose content X (one empty, unread or no name: "-") stood [heldLockBreak]
+// polls is broken by one waiter alone: it claims the break by making
+// "$k.lock.X", holding "<token> <date>" (past a claim C dated as long ago,
+// its claimer killed, "$CLAIM.C": each name new) and renames its token over
+// the lock while it still holds X, so the lock is never absent and a stale
+// breaker finds X gone. A claim no date reads is passed when seen so twice,
+// a break apart. A take whose token is not written (a full disk) fails at
+// once where no lock stands, naming the write, as one not had in
+// [heldLockGiveUp] polls does, saying failed.
 func heldLock(failed string) string {
 	// THE WINDOW the 30 s rule already assumes away: a holder stalled 30 s that
 	// releases between a breaker's check of X and its rename has the next
@@ -125,8 +126,7 @@ func heldLock(failed string) string {
 		`printf '%%s' "$hln" > "$k.lockn.$hln" && mv -f "$k.lockn.$hln" "$k.lock" && hlh=1; rm -f "$hlt" "$k.lockn.$hln"; fi; `+
 		`hls= hlb=0; continue; fi; `+
 		`[ "$hlc" -lt %[2]d ] || { echo "crewlet: %[4]s: $k.lock stayed taken" >&2; exit 1; }; `+
-		`sleep %[3]s; hlc=$((hlc+1)) hlb=$((hlb+1)); done; rm -f "$k.lock".?* "$k.lockn".?*; `+
-		`trap '[ "$(cat "$k.lock" 2> /dev/null)" != "$hln" ] || rm -f "$k.lock"' EXIT; trap 'exit 1' HUP INT TERM`,
+		`sleep %[3]s; hlc=$((hlc+1)) hlb=$((hlb+1)); done; rm -f "$k.lock".?* "$k.lockn".?*`,
 		heldLockBreak, heldLockGiveUp, heldLockPoll, failed, heldAge, heldLockBreak/10)
 }
 
@@ -146,7 +146,19 @@ const heldPut = `hlput() { hlu=; [ ! -d "$1" ] || return 1; { printf '%s' "$2" >
 	`if ln "$k.lockn.$hln" "$1" 2> /dev/null || [ "$(cat "$1" 2> /dev/null)" = "$2" ]; then rm -f "$k.lockn.$hln"; return 0; fi; ` +
 	`hlx=; [ -e "$1" ] || ln "$k.lockn.$hln" "$k.lockn.$hln.l" 2> /dev/null || ` +
 	`[ -e "$k.lockn.$hln.l" ] || [ ! -e "$k.lockn.$hln" ] || hlx=1; rm -f "$k.lockn.$hln" "$k.lockn.$hln.l"; ` +
-	`[ -n "$hlx" ] && ( set -C; printf '%s' "$2" > "$1" ) 2> /dev/null && [ "$(cat "$1" 2> /dev/null)" = "$2" ]; }; `
+	`[ -n "$hlx" ] && ( set -C; printf '%s' "$2" > "$1" ) 2> /dev/null && [ "$(cat "$1" 2> /dev/null)" = "$2" ]; }; ` + heldFree
+
+// heldFree is the shell function `hlfree`, removing the lock while it holds the
+// take's token, and the traps running it however the subshell ends, set before
+// the take: a signal between the two would leave the lock. A signal runs it by
+// name, again where it came during a release: one to the whole job kills the
+// `cat` too, and an unread lock passes for another's. A SUBSHELL STARTED IN A
+// SCRIPT'S EXIT TRAP CALLS IT AS A STEP ([sharedRelease]): there busybox runs no
+// EXIT trap of its own, nor does bash inside a signal's trap, and mksh exits by
+// that trap's status.
+const heldFree = `hln=; hlfree() { trap - EXIT; ` +
+	`[ -z "$hln" ] || [ "$(cat "$k.lock" 2> /dev/null)" != "$hln" ] || rm -f "$k.lock"; }; ` +
+	`trap hlfree EXIT; trap 'hlfree; exit 1' HUP INT TERM; `
 
 // heldOurs is the shell stopping a hold under [heldLock] whose lock no longer
 // holds its token (a waiter broke it, the hold stalled past [heldLockBreak]
@@ -258,9 +270,9 @@ func (p Paths) HeldRefresh() string { return p.WorkDir() + "/held-refresh" }
 // next job's clear, which ends one whose script's id still answers
 // ([heldRefreshStop]), would pass it over. One that dies first ends the read.
 func heldRefresh(paths Paths) string {
-	loop := fmt.Sprintf(`hm=$2 hx=$4 hs=$5 hw=$6; trap '[ "$(cat "$hm" 2> /dev/null)" != "$$ $hx" ] || rm -f "$hm"' EXIT; `+
+	loop := goneFunction + fmt.Sprintf(`hm=$2 hx=$4 hs=$5 hw=$6; trap '[ "$(cat "$hm" 2> /dev/null)" != "$$ $hx" ] || rm -f "$hm"' EXIT; `+
 		`trap 'exit 0' HUP INT TERM; echo "$$" >&3; exec 3>&-; `+
-		`hrn=0; while kill -0 "$hs" 2> /dev/null; do if [ "$hrn" -le 0 ]; then hrn=%[1]d; for hrr in "$hw"/*%[2]s; do `+
+		`hrn=0; while ! gone "$hs"; do if [ "$hrn" -le 0 ]; then hrn=%[1]d; for hrr in "$hw"/*%[2]s; do `+
 		`hrc=${hrr%%%[2]s}; [ -f "$hrr" ] && [ ! -L "$hrr" ] && [ -f "$hrc%[3]s" ] && [ ! -L "$hrc%[3]s" ] || continue; `+
 		`touch -c -- "$(cat "$hrc%[3]s")%[4]s.d/$(cat "$hrr")" 2> /dev/null; done; fi; hrn=$((hrn-1)); sleep 1 || exit 0; done`,
 		heldRefreshSeconds, heldToken, heldTarget, heldShared)
@@ -399,8 +411,8 @@ func putBackHomeAt(live, held, box string, kind sandbox.HomeLeftKind) string {
 // file where its record is not a file. A RUN WHOSE OWN ENTRY IS GONE (the one
 // its token names, else the one naming its box and held path) changes nothing,
 // saying so where a record of its own stands: a host that dropped it as lapsed,
-// a box paused past the lease, may have put the person's own back since. A
-// subshell, for the lock's trap; the records go last, for a rerun.
+// or this run, stopped before its records went, may have put the person's own
+// back since. A subshell, for the lock's trap; the records go last, for a rerun.
 func sharedRelease(restore bool) string {
 	failed, gone, lost, back := "$crt was not released", `"$cro" "$crt"`, "", ""
 	if restore {
@@ -412,16 +424,19 @@ func sharedRelease(restore bool) string {
 		"STANDS", sharedStands(`"$t"`), "NONE", heldNone, "SHARED", heldShared,
 		"TARGET", homeTarget(`"$crl"`, "t"), "LAPSED", `crr=; for f in "$crh" "$crn" "$crt" "$cro"; do `+
 			`{ [ ! -e "$f" ] && [ ! -L "$f" ]; } || crr=1; done; [ -z "$crr" ] || echo "crewlet: $crl was no longer held `+
-			`by the run, its entry gone (dropped as lapsed), so nothing was written back" >&2`).Replace(
+			`by the run, its entry gone, so nothing was written back" >&2`).Replace(
 		`( t=; if [ -f "$crt" ] && [ ! -L "$crt" ]; then t=$(cat "$crt") || t=; fi; [ -n "$t" ] || TARGET; ` +
 			`o=; if [ -f "$cro" ] && [ ! -L "$cro" ]; then o=$(cat "$cro") || o=; fi; ` +
-			`if [ -n "$t" ] && STANDS; then k=$tSHARED; LOCK; mo=; if [ -n "$o" ]; then ` +
+			// ITS STEPS IN A SUBSHELL OF THEIR OWN, so the lock goes however they
+			// end, in a script's EXIT trap too ([heldFree]).
+			`if [ -n "$t" ] && STANDS; then k=$tSHARED; LOCK; hly=0; ( mo=; if [ -n "$o" ]; then ` +
 			`{ [ -e "$k.d/$o" ] || [ -L "$k.d/$o" ]; } && mo=1; elif [ -n "$crb" ]; then for f in "$k.d"/*; do ` +
 			`[ -f "$f" ] && [ ! -L "$f" ] || continue; eh= ep= eb=; { IFS= read -r eh; IFS= read -r ep; IFS= read -r eb; } < "$f" || :; ` +
 			`if [ "$eb" = "$crb" ] && [ "$ep" = "$crh" ]; then o=${f##*/} mo=1; break; fi; done; fi; ` +
 			`if [ -z "$mo" ]; then LAPSED; else ` + lost + `REAP; if [ -z "$b" ]; then OURS; ` + back +
 			`for f in "$k" "$kNONE"; do GONE; done; fi; rm -f "$k.d/$o"; ` +
-			`[ -n "$b" ] || rmdir "$k.d" 2> /dev/null; fi; elif [ -n "$o" ]; then LAPSED; fi; for f in ` + gone + `; do GONE; done )`)
+			`[ -n "$b" ] || rmdir "$k.d" 2> /dev/null; fi; : ) || hly=$?; hlfree; [ "$hly" = 0 ] || exit "$hly"; ` +
+			`elif [ -n "$o" ]; then LAPSED; fi; for f in ` + gone + `; do GONE; done )`)
 }
 
 // homeLeftMark begins the line a put-back under the clear prints for what of

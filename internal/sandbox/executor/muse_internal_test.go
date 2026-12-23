@@ -334,13 +334,19 @@ func recordsAdded(t *testing.T, out []byte) []byte {
 
 // THE SCRIPT ADDS ONLY THIS RUN'S SUBAGENT REQUESTS: lines a subagent's record
 // held before the harness started are an earlier run's, and only the records
-// after them follow the mark.
+// after them follow the mark, whatever characters the record's path holds.
 //
-// Mutation: drop the count kept before the launch, and the earlier run's
-// request is charged again.
+// Mutation: drop the count kept before the launch, or look a record up in it by
+// a pattern of its path, and the earlier run's request is charged again.
 func TestTheMuseScriptAddsOnlyThisRunsSubagentRequests(t *testing.T) {
+	for _, agent := range []string{"t1", `t*[1]\| $x`} {
+		t.Run(agent, func(t *testing.T) { museAddsOnlyThisRunsRequests(t, agent) })
+	}
+}
+
+func museAddsOnlyThisRunsRequests(t *testing.T, agent string) {
 	const session = "0b5e0000-0000-4000-8000-000000000005"
-	child := "/.local/share/muse/sessions/2026/11/22/" + session + "/subagent/t1/session.jsonl"
+	child := "/.local/share/muse/sessions/2026/11/22/" + session + "/subagent/" + agent + "/session.jsonl"
 	lines := bytes.SplitAfter(museFixture(t, "subagent.child.jsonl"), []byte("\n"))
 	first := slices.IndexFunc(lines, func(l []byte) bool { return bytes.Contains(l, []byte(`"kind":"model_completed"`)) })
 	if first < 0 {
@@ -997,7 +1003,7 @@ func TestAMuseCopyIsCheckedAgainstTheSkillsMuseListsBesideIt(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Errorf("foreign skills %v: the copies are checked against %q, want %q", foreign, got, want)
 		}
-		launch := Muse{}.checkoutHome(p).launchConfig(museCheckouts(p, foreign), nil)
+		launch := Muse{}.checkoutHome(p).launchConfig(p, museCheckouts(p, foreign), nil)
 		if !strings.Contains(string(launch), `"listedAs":"muse"`) {
 			t.Errorf("foreign skills %v: the launch names no Muse listing rule, so no home skill is read: %s", foreign, launch)
 		}

@@ -19,7 +19,7 @@ import (
 // content inline up to what a record carries of it as JSON encodes it (every
 // byte `<`, escaped six times), its path, writer, format and harness at their
 // caps of the byte JSON escapes most where they may hold it, and `entries`
-// entries, each naming a turn whose provenance names TurnAuthorsMax authors
+// keyed entries and the one no key names, each naming a turn whose provenance names TurnAuthorsMax authors
 // of the longest handle.
 func harnessFileAtCaps(path string, entries int) executordomain.HarnessFile {
 	long := func(c string, n int) string { return strings.Repeat(c, n) }
@@ -32,10 +32,13 @@ func harnessFileAtCaps(path string, entries int) executordomain.HarnessFile {
 		Digest: long("d", 64), Size: executorkeep.HarnessFileMaxBytes, KeptBytes: executorkeep.HarnessFileMaxBytes,
 		Executable: true, Inline: true, Content: long("<", executordomain.HarnessInlineMaxBytes/6),
 		Object:     objstore.Object{Key: objstore.Key(uuid.Max), Hash: objstore.Hash(long("a", 64)), Size: 1 << 40},
-		ContentKey: long("k", 64), WrittenBy: long("<", executorkeep.ActorMaxBytes),
+		ContentKey: long("k", executordomain.ContentKeyMaxBytes), WrittenBy: long("<", executorkeep.ActorMaxBytes),
 		WrittenAt: time.Date(2026, 12, 14, 23, 59, 59, 999_999_999, time.UTC)}
-	for i := range entries {
+	for i := range entries + 1 {
 		key := fmt.Sprintf("%0*d", executorkeep.EntryKeyMaxBytes, i)
+		if i == entries {
+			key = "" // what no key names of the file
+		}
 		turn := fmt.Sprintf("%0*d", executorkeep.TurnIDMaxBytes, i)
 		f.Entries = append(f.Entries, executordomain.HarnessEntry{Key: key, Turn: turn,
 			Provenance: &executorkeep.TurnProvenance{Turn: turn, Authors: authors, MoreAuthors: 1 << 40,
@@ -58,7 +61,8 @@ func crossesTheRouter(t *testing.T, spec *opSpec, result any) int {
 		t.Fatalf("%s at its caps did not cross as a result: %+v", spec.name, decoded.Err)
 	}
 	if len(raw) > statelog.AnswerBytes {
-		t.Errorf("%s at its caps is %d bytes sealed, past the %d of one read's answer", spec.name, len(raw),
+		t.Errorf("%s at its caps is %d bytes sealed, past the %d of one read's answer: for a field added to a file or "+
+			"an entry lower executorkeep's HarnessSetMaxFiles or HarnessSetMaxEntries", spec.name, len(raw),
 			statelog.AnswerBytes)
 	}
 	return len(raw)

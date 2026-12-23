@@ -62,9 +62,10 @@ const MeetIntakeSystem = "You decide for one seat of a company of AI agents whet
 
 // Intake is what a working seat weighs: new work, or a meet's call.
 type Intake struct {
-	// Seat is the seat's handle, and Room how many runs it may hold at once.
-	Seat string
-	Room int
+	// Seat is the seat's handle, and AtOnce how many runs it may hold at once, 0
+	// where no number limits them.
+	Seat   string
+	AtOnce int
 
 	// Meet is the call, nil where new work is weighed.
 	Meet *IntakeMeet
@@ -182,8 +183,13 @@ func BuildIntake(fence provenance.Boundary, in Intake) string {
 		b.WriteString(intakeWork(fence, w) + "\n")
 	}
 	b.WriteString("\n## What the seat is working on\n")
-	b.WriteString("It may hold " + words.Count(in.Room, "run", "runs") + " at once, and " +
-		strconv.Itoa(len(in.Runs)) + " of them " + plural(len(in.Runs), "works", "work") + " now.\n")
+	working := plural(len(in.Runs), "works", "work") + " now.\n"
+	if in.AtOnce > 0 {
+		b.WriteString("It may hold " + words.Count(in.AtOnce, "run", "runs") + " at once, and " +
+			strconv.Itoa(len(in.Runs)) + " of them " + working)
+	} else {
+		b.WriteString("No fixed number limits its runs, and " + strconv.Itoa(len(in.Runs)) + " of them " + working)
+	}
 	for _, r := range in.Runs {
 		b.WriteString(intakeRun(fence, in.Seat, r) + "\n")
 	}
@@ -233,6 +239,9 @@ func intakeWork(fence provenance.Boundary, w IntakeWork) string {
 			return line + "\n" + provenance.Neutralise(fence, text)
 		}
 	}
+	if m.Happened != nil {
+		return intakeEvent(fence, *m, w.Age)
+	}
 	line := intakeWriter(fence, *m)
 	if w.Age != "" {
 		line += " It was sent " + w.Age + " ago."
@@ -248,19 +257,51 @@ func intakeWork(fence provenance.Boundary, w IntakeWork) string {
 	return line + "\n" + m.Label.Fence(fence, m.Text)
 }
 
-// intakeWriter is the sentence on who wrote m: what kind of writer they are and
-// how they stand to the seat, the engine's facts.
+// intakeEvent is m, an event ([steer.Wake.Happened]), as [eventMessage] tells a
+// run of one: what happened and what it names in the engine's lines, who did it
+// and how they stand to the seat, and only the words it carries in a fence.
+func intakeEvent(fence provenance.Boundary, m steer.Wake, age string) string {
+	said := eventLines(*m.Happened, fence, "not shown here")
+	line := ""
+	if somebodyDid(m) {
+		line = "Done by " + intakeActor(fence, m) + ". "
+	}
+	if age != "" {
+		line += "It was sent " + age + " ago. "
+	}
+	if m.OwesAnswer {
+		line += "It asks for an answer or an act where it happened."
+	} else {
+		line += "It asks for no answer."
+	}
+	said = append(said, line)
+	if m.Text != "" {
+		said = append(said, eventText(m, fence))
+	}
+	return strings.Join(said, "\n")
+}
+
+// intakeWriter is the sentence on who wrote m, the engine's fact.
 func intakeWriter(fence provenance.Boundary, m steer.Wake) string {
-	writer := WakeWriter(m, fence)
 	switch m.Relation {
 	case steer.RelationSelf:
 		return "It is the seat's own record of something it did."
 	case steer.RelationEngine:
 		return "It is the engine's own record: nobody wrote it."
-	case steer.RelationOutside:
-		return "It is from " + writer + ", who is outside the company."
 	}
-	said := "It is from " + writer
+	return "It is from " + intakeActor(fence, m) + "."
+}
+
+// intakeActor is who wrote m, or did what it tells of: what kind of actor they
+// are and how they stand to the seat.
+func intakeActor(fence provenance.Boundary, m steer.Wake) string {
+	said := wakeActor(m, fence)
+	switch m.Relation {
+	case steer.RelationSelf, steer.RelationEngine:
+		return said
+	case steer.RelationOutside:
+		return said + ", who is outside the company"
+	}
 	switch m.ByKind {
 	case iam.ActorHuman:
 		said += ", a person"
@@ -270,9 +311,9 @@ func intakeWriter(fence provenance.Boundary, m steer.Wake) string {
 		said += ", a credential of the company"
 	}
 	if m.Relation == steer.RelationLead {
-		return said + " who leads the seat."
+		return said + " who leads the seat"
 	}
-	return said + " in the company."
+	return said + " in the company"
 }
 
 // intakeRun is one run the seat is working on, its task in the fence of what a

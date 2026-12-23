@@ -44,7 +44,7 @@ func BoxCredentialWarnings(c *config.Company) []config.Warning {
 			continue
 		}
 		// A NAME THE SEAT'S EXECUTOR SIGNS IN BY is withheld at launch
-		// ([newExecutorRun]), so the agent's tool token never signs its model in.
+		// ([newExecutorEnv]), so the agent's tool token never signs its model in.
 		signs := c.ExecutorSignIns(handle)
 		for _, name := range slices.Sorted(maps.Keys(env)) {
 			key, signsIn := signs[name]

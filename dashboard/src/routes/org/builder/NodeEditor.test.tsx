@@ -946,7 +946,7 @@ describe("seat fields", () => {
     const doc = fixtureCompany();
     Object.assign(doc.units![0]!.roles![1]!, {
       llm_review: ["smart", "fast"],
-      llm_triage: "smart",
+      llm_intake: "smart",
       sandbox: { env: { KEY: "__redacted__" }, max_turns: 40 },
       placement: { labels: { region: "eu" } },
     });
@@ -1045,6 +1045,19 @@ describe("seat fields", () => {
     type("Rounds per run", "lots");
     expect(applyRefuses()).toBe(true);
     expect(errorOf(field("Rounds per run"))?.textContent).toContain("Write a whole number");
+  });
+
+  // WHAT AN EMPTY RUN CAP MEANS FOLLOWS THE CHOICE BESIDE IT: two for a seat that starts
+  // another whenever there is room, no number for an agent that decides.
+  test("an empty run cap says what it means for who starts the seat's next run", () => {
+    edit(keyedState(fixtureCompany()), "seat:dev");
+    tab("Advanced");
+    expect(screen.getByText(/never two in one conversation\. Empty is 2\.$/)).toBeDefined();
+    choose("Starts another run", "When the agent decides to");
+    expect(
+      screen.getByText(/never two in one conversation\. Empty is no fixed number/),
+    ).toBeDefined();
+    expect(screen.queryByText(/Empty is 2\./)).toBeNull();
   });
 
   // A run cap counts runs: 0 would be a seat that never works, refused here as
@@ -1895,7 +1908,7 @@ describe("a seat's model pickers offer the fleets, then the models", () => {
       keyedState(
         seatWith({
           llm: { default: "fleet:claude-opus", review: "smart" },
-          llm_triage: "fleet:claude-opus",
+          llm_intake: "fleet:claude-opus",
         }),
       ),
       "seat:dev",
