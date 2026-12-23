@@ -57,12 +57,33 @@ func (p *purged) got() []string {
 	return slices.Clone(p.names)
 }
 
+// steadyClock is a pass's clock and timer that no machine can slow: each
+// reading is clockTick past the last, so a step counts the same however long
+// it really took, and a pass ends early only where its case stages it. It
+// moves at all so that a pass still waits between steps, where a case ends its
+// context, and one that never finished still meets its budget.
+type steadyClock struct{ at time.Time }
+
+// clockTick is what one reading of a steadyClock takes. A step and its wait
+// are four, so a pass's minute is 1 500 steps: far past any case's.
+const clockTick = 10 * time.Millisecond
+
+func (c *steadyClock) now() time.Time {
+	c.at = c.at.Add(clockTick)
+	return c.at
+}
+
+func (c *steadyClock) sleep(ctx context.Context, d time.Duration) error {
+	c.at = c.at.Add(d)
+	return ctx.Err()
+}
+
 // passOver is a retention pass at the harness's clock handing every purged
-// name to p, under the default scratch policy, with no live turn holding
-// anything and no committer: its cases make no seat branch, and one that does
-// brings its own (expiryPassOn).
+// name to p, paced by a steadyClock, under the default scratch policy, with no
+// live turn holding anything and no committer: its cases make no seat branch,
+// and one that does brings its own (expiryPass).
 func passOver(s *gitlet.Store, r *gitlet.Reader, p *purged) *gitlet.Retention {
-	return &gitlet.Retention{
+	pass := &gitlet.Retention{
 		Store: s, Reader: r,
 		Retention: func() time.Duration { return keep },
 		OnPurged:  p.add,
@@ -72,6 +93,9 @@ func passOver(s *gitlet.Store, r *gitlet.Reader, p *purged) *gitlet.Retention {
 		Node:      "node-a",
 		Now:       func() time.Time { return harnessAt },
 	}
+	clock := &steadyClock{at: harnessAt}
+	gitlet.SetRetentionPace(pass, clock.now, clock.sleep, 0, 0)
+	return pass
 }
 
 // holdsNone is a fleet where no live turn holds anything.
@@ -648,9 +672,10 @@ func TestTheListingIsReadAPageAtATimeInTheOrderItIsStepped(t *testing.T) {
 
 	var p purged
 	r := passOver(s, n.reader, &p)
-	// A BUDGET FAR PAST WHAT FIVE STEPS TAKE, so a pass that listed stuck
-	// again and again ends here rather than in a minute.
-	gitlet.SetRetentionPace(r, nil, nil, 10*time.Second, 1)
+	// A BUDGET OF 25 STEPS, far past the five taken, so a pass that listed
+	// stuck again and again ends there rather than at 1 500.
+	clock := &steadyClock{at: harnessAt}
+	gitlet.SetRetentionPace(r, clock.now, clock.sleep, 100*clockTick, 1)
 	report, err := r.Pass(t.Context())
 	if err != nil {
 		t.Fatalf("Pass: %v", err)

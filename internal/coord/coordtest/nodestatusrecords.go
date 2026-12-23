@@ -243,7 +243,7 @@ func everyPart(node string, epoch int64, at time.Time) coord.NodeStatusRecord {
 				Copying: at.Add(-time.Hour), Since: at.Add(-25 * time.Hour), Failure: "access denied", Overdue: true}},
 		Growth: &coord.GrowthSignals{ClockSkews: []coord.GrowthClockSkew{{Product: "apple", Vendor: "Apple",
 			OffsetSeconds: 300, Since: at}}},
-		HarnessReads: &coord.HarnessReads{Version: 1, Keys: []string{"k1", "k2"}},
+		HarnessReads: &coord.HarnessReads{Version: coord.HarnessPendingVersion, Keys: []string{"k1", "k2"}},
 		Machine: &machine.Reading{At: at, CPU: &machine.CPU{Cores: 1.5, Limited: true, Used: &everyUsed},
 			Memory:  &machine.Memory{Total: 1<<53 + 1, Used: 1<<53 - 1, Available: 2},
 			Volumes: []machine.Volume{{Mount: "/data", Holds: []machine.Holding{machine.HoldsStore}, Total: 3, Free: 1}},

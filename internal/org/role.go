@@ -718,10 +718,10 @@ type Role struct {
 
 	// The per-phase chains. Each falls back to LLM when unset.
 	LLMReview ProviderKeys `yaml:"llm_review,omitempty" json:"llm_review,omitzero"`
-	// LLMTriage decides whether a seat set to `sandbox.concurrency: auto` takes
+	// LLMIntake decides whether a seat set to `sandbox.concurrency: auto` takes
 	// new work on while one of its runs works (ADR-0169): one bounded call that
 	// names a label, so a fast model too.
-	LLMTriage ProviderKeys `yaml:"llm_triage,omitempty" json:"llm_triage,omitzero"`
+	LLMIntake ProviderKeys `yaml:"llm_intake,omitempty" json:"llm_intake,omitzero"`
 
 	MCPEnv MCPEnv `yaml:"mcp_env,omitempty" json:"mcp_env,omitempty"`
 
@@ -920,7 +920,7 @@ func (r *Role) humanForbidden() []string {
 	}{
 		{"llm", len(r.LLM) > 0},
 		{"llm_review", len(r.LLMReview) > 0},
-		{"llm_triage", len(r.LLMTriage) > 0},
+		{"llm_intake", len(r.LLMIntake) > 0},
 		{"sandbox", r.Sandbox != nil},
 		{"token_budget", len(r.TokenBudget) > 0},
 		{"schedules", len(r.Schedules) > 0},
