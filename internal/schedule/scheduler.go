@@ -47,14 +47,7 @@
 // A CLAIM NOBODY ANSWERED MAY HAVE LANDED, so a fire keeps one claim id for as
 // long as it waits ([Run.ClaimID]) and the claim that finds its own id sends the
 // fire. Still at most once: the id is this process's memory, and the answer that
-// grants it ends the wait. After a restart nothing says whether the fire was sent,
-// so the claim is somebody else's and the fire is not sent again.
-//
-// NOR IS IT LOST FROM THE HISTORY. The node keeps each claim in its own ledger
-// from before it is asked for until its answer is recorded ([Ledger], OpenClaim).
-// One left there that no waiting fire asks for is asked about once more
-// ([SharedClaimer.SettleLeft]), on every node, since the duty may have moved: where
-// the fleet holds it, the fire is recorded as skipped.
+// grants it ends the wait. A restart forgets it, and the fire is then not sent.
 //
 // For at most the catchup ceiling, the bound on how late a fire may run: older,
 // it is recorded as missed, once the store can. A node that lost the duty still
@@ -224,9 +217,6 @@ type Options struct {
 	// Ledger is the at-most-once claim. Required — there is no memory
 	// default here on purpose: silently accepting no ledger is how a fleet
 	// ends up firing every schedule once per node.
-	//
-	// One that is a [LeftClaims] too, as the engine's [SharedClaimer] is, also
-	// settles, on every tick, the claims an earlier start of this node left.
 	Ledger Claimer
 
 	// ClaimRetention is how long Ledger remembers a claim: in the engine,
@@ -336,7 +326,6 @@ type Scheduler struct {
 	fleet  fleettime.Clock
 	org    func() *org.Organization
 	ledger Claimer
-	left   LeftClaims // ledger, or nil where it settles none
 	zone   func() *time.Location
 	tick   time.Duration
 	jitter time.Duration
@@ -412,13 +401,11 @@ func New(opts Options) (*Scheduler, error) {
 			"long steps over fires rather than delaying them", ErrTickTooLong, opts.Tick)
 	}
 
-	left, _ := opts.Ledger.(LeftClaims)
 	s := &Scheduler{
 		pub:        opts.Publisher,
 		fleet:      opts.Fleet,
 		org:        opts.Org,
 		ledger:     opts.Ledger,
-		left:       left,
 		zone:       opts.Zone,
 		tick:       durOr(opts.Tick, DefaultTick),
 		jitter:     max(opts.Jitter, 0),
@@ -513,7 +500,6 @@ func (s *Scheduler) Tick(ctx context.Context, at time.Time) int {
 		// because a peer's tick would be wrong: every node enumerates every
 		// schedule, and all but one lose the claim race on every due fire.
 		log.DebugContext(ctx, "scheduler_tick_not_this_node")
-		s.settleLeft(ctx, now().Add(claimBudget))
 		return 0
 	}
 
@@ -545,27 +531,7 @@ func (s *Scheduler) Tick(ctx context.Context, at time.Time) int {
 		// recorded, so one this tick could not send is read again by the next.
 		fired += s.fireFollowUps(ctx, company, at, askBy)
 	}
-	s.settleLeft(ctx, askBy)
 	return fired
-}
-
-// settleLeft settles the claims nobody asks about any more, by askBy: AFTER the
-// tick's own fires, which come first where the store is slow.
-func (s *Scheduler) settleLeft(ctx context.Context, askBy time.Time) {
-	if s.left == nil || !now().Before(askBy) {
-		return
-	}
-	waits := make(map[uuid.UUID]bool, len(s.waiting))
-	for _, f := range s.waiting {
-		waits[f.claim] = true
-	}
-	ctx, cancel := context.WithDeadline(ctx, askBy)
-	defer cancel()
-	if err := s.left.SettleLeft(ctx, waits, s.fleet.Started()); err != nil {
-		log.WarnContext(ctx, "schedule_left_claims_unsettled", "error", err,
-			"detail", "whether a fire this node claimed earlier was ever answered for could not be read, "+
-				"or not recorded; the next tick asks again")
-	}
 }
 
 // dueFire is a fire a tick found due and has not settled (package doc, "A fire
@@ -844,7 +810,7 @@ func (s *Scheduler) fire(ctx context.Context, company *org.Organization, f dueFi
 		}
 	}
 	d := e.dispatch(seat, agentID, e.fireKey(label, handle), f.at, OutcomeFired, "")
-	d.claim, d.askBy, d.leftAs = f.claim, askBy, OutcomeSkippedCatchup
+	d.claim, d.askBy = f.claim, askBy
 	switch s.dispatcher().dispatch(ctx, d).status {
 	case dispatchSent:
 		return fireSent
@@ -908,8 +874,6 @@ type dispatch struct {
 	// claim is the id the claim is made under ([Run.ClaimID]); nil for a
 	// fresh one, where an unanswered claim is not asked again under its own.
 	claim uuid.UUID
-	// leftAs is what the fire is recorded as where its claim is left ([Run.LeftAs]).
-	leftAs Outcome
 	// askBy is when the claim stops waiting for its answer ([claimBudget]);
 	// zero leaves it the store's own bound.
 	askBy time.Time
@@ -978,7 +942,6 @@ func (d dispatcher) dispatch(ctx context.Context, f dispatch) dispatched {
 		ScheduledAt: f.at,
 		FiredAt:     d.fleet.Started(),
 		Outcome:     f.outcome,
-		LeftAs:      f.leftAs,
 		TraceID:     trace.TraceID,
 	})
 	if err != nil {
@@ -1182,7 +1145,6 @@ func (s *Scheduler) recordSkipped(ctx context.Context, f dueFire, askBy time.Tim
 		ScheduledAt: f.at,
 		FiredAt:     s.fleet.Started(),
 		Outcome:     outcome,
-		LeftAs:      outcome,
 	})
 	if err != nil {
 		log.ErrorContext(ctx, "schedule_skip_record_failed", "schedule", key.ScheduleName,

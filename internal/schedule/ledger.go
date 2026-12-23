@@ -26,10 +26,9 @@ const (
 	// OutcomeFired is a run that was dispatched to a runner.
 	OutcomeFired Outcome = "fired"
 
-	// OutcomeSkippedCatchup is a missed run that was deliberately not
-	// backfilled: it fell outside the catchup window, or its claim landed
-	// unanswered and the scheduler restarted ([Run.LeftAs]). Recorded rather
-	// than dropped so an operator asking "why did the 09:00 standup not run
+	// OutcomeSkippedCatchup is a missed run that fell outside the catchup
+	// window and was deliberately not backfilled. Recorded rather than
+	// dropped so an operator asking "why did the 09:00 standup not run
 	// after the restart" gets an answer instead of a silence.
 	OutcomeSkippedCatchup Outcome = "skipped_catchup"
 
@@ -114,14 +113,8 @@ type Run struct {
 	// ClaimID names one claim of the fire, minted by whoever makes it and
 	// kept while its answer is outstanding: a claim whose answer was lost may
 	// have landed, and only its id tells it from somebody else's
-	// ([Claimer.Claim]). No history row keeps it.
+	// ([Claimer.Claim]). It is the fleet's alone; no history row keeps it.
 	ClaimID uuid.UUID
-
-	// LeftAs is what the history says of the fire where the claim landed and
-	// nobody is left to ask for its answer, most often after a restart
-	// ([SharedClaimer.SettleLeft]). Empty leaves nothing to account for: a
-	// follow-up stays due on its own row, and a person is told what their ask did.
-	LeftAs Outcome
 
 	// ScheduledAt is the UTC instant the fire was due — for a catchup run,
 	// the tick being made up rather than the moment it ran.
@@ -185,23 +178,13 @@ type Claimer interface {
 	MinuteClaimed(ctx context.Context, minute FireMinute) (bool, error)
 }
 
-// LeftClaims accounts for the claims that landed and that nobody asks about any
-// more. Apart from [Claimer], since only the tick settles them: a person's ask
-// leaves none.
-type LeftClaims interface {
-	// SettleLeft settles every claim this node asked for that waits does not
-	// name, stamping what it records at at. An error is a claim that stays
-	// open, for the next call.
-	SettleLeft(ctx context.Context, waits map[uuid.UUID]bool, at fleettime.Started) error
-}
-
 // Ledger is the full contract a scheduled-run store must satisfy, and the one
 // certified by internal/schedule/scheduletest.
 //
-// It is wider than [Claimer] by Purge, which the retention sweep calls, and by
-// the open claims, which are [SharedClaimer]'s. Nothing reads a schedule's HISTORY
-// through this contract: [Claimer.MinuteClaimed] answers one yes or no for the
-// catchup pass, and the history is the usage domain's fires (internal/usage), every
+// It is wider than [Claimer] by one call, for the one other caller: the
+// retention sweep calls Purge. Nothing reads a schedule's HISTORY through this
+// contract: [Claimer.MinuteClaimed] answers one yes or no for the catchup
+// pass, and the history is the usage domain's fires (internal/usage), every
 // data node's, derived from this node's `scheduled_runs` rows by the store and
 // joined there with what became of each fire, which this ledger cannot know:
 // it records `fired` when the scheduler sends a fire, and the seat's node
@@ -219,21 +202,10 @@ type Ledger interface {
 	// floor is the catchup window's upper clamp ([Scheduler.RetentionFloor]);
 	// sweeping inside it lets that fire run a second time.
 	//
-	// Dropping a row MUST drop its claim key with it, or the purge refuses a
-	// fire it has no evidence of. An open claim whose fire was due before the
-	// cutoff goes too, counted: the fleet has forgotten whether it landed.
+	// Dropping a row MUST drop its claim key with it, or the purge keeps
+	// silently refusing a fire the store has no evidence of. Likewise a minute
+	// whose every row went reads unclaimed in [Claimer.MinuteClaimed].
 	Purge(ctx context.Context, before time.Time) (int, error)
-
-	// OpenClaim keeps run, by its ClaimID, as a claim about to be asked for.
-	// Kept already, it takes run's LeftAs. It is no claim: it refuses nobody.
-	OpenClaim(ctx context.Context, run Run) error
-
-	// OpenClaims is every claim kept and not closed, oldest fire first: its
-	// identity, ClaimID, ScheduledAt and LeftAs.
-	OpenClaims(ctx context.Context) ([]Run, error)
-
-	// CloseClaim forgets an open claim. One that is not open is no error.
-	CloseClaim(ctx context.Context, claim uuid.UUID) error
 }
 
 // FireLabel renders the identity stamp for a fire: the local wall-clock
@@ -261,19 +233,6 @@ var ErrUnstamped = errors.New("schedule: a fire reached the dispatch ledger with
 func Unstamped(run Run) error {
 	if run.FiredAt.IsZero() {
 		return ErrUnstamped
-	}
-	return nil
-}
-
-// ErrUnopenable is a claim that cannot be kept open.
-var ErrUnopenable = errors.New("schedule: an open claim needs its id (Run.ClaimID) and what is " +
-	"recorded where it is left (Run.LeftAs)")
-
-// Unopenable refuses a claim nobody could account for later, and is what every
-// [Ledger] backend calls before keeping one, as [Unstamped].
-func Unopenable(run Run) error {
-	if run.ClaimID == uuid.Nil || run.LeftAs == "" {
-		return ErrUnopenable
 	}
 	return nil
 }

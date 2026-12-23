@@ -282,9 +282,8 @@ func BodyJobs(b ActivationBodies) []Job {
 //
 // [NodeLocal]. The fleet half of scheduling — "may I start this fire" — moved
 // to coordination, where the bucket's own age is the retention; what is left
-// in `scheduled_runs` is this node's own audit row for the fires it ran, and
-// beside it the claims it never recorded an answer to, which the same purge drops.
-// See internal/schedule/sharedclaim.go for the split and what the old shape cost.
+// in `scheduled_runs` is this node's own audit row for the fires it ran. See
+// internal/schedule/sharedclaim.go for the split and what the old shape cost.
 func ScheduleJobs(l schedule.Ledger) []Job {
 	if l == nil {
 		return nil

@@ -474,15 +474,6 @@ func (h *fleetHarness) claimFireAs(claim uuid.UUID, minute, runner string, at ti
 	return won
 }
 
-func (h *fleetHarness) fireHeldBy(claim uuid.UUID, minute, runner string) bool {
-	h.t.Helper()
-	held, err := h.f.FireHeldBy(h.ctx, minute, runner, claim)
-	if err != nil {
-		h.t.Fatalf("FireHeldBy(%s, %q): %v", minute, runner, err)
-	}
-	return held
-}
-
 func (h *fleetHarness) fireMinuteClaimed(minute string) bool {
 	h.t.Helper()
 	held, err := h.f.FireMinuteClaimed(h.ctx, minute)
@@ -527,29 +518,6 @@ var fireCases = []fleetCase{{
 		}
 		if !h.claimFireAs(mine, minute, "cto-2", h.now()) {
 			h.t.Error("the id is one runner's claim and refused another runner's fire")
-		}
-	},
-}, {
-	// What a scheduler asks after a restart, of a claim nobody answered. It must
-	// claim nothing: a fire nobody holds is still the next tick's to send.
-	name: "a claim reads held by itself alone, and asking takes nothing",
-	fn: func(h *fleetHarness) {
-		minute := "role|cto|standup|20260314T0900"
-		mine := uuid.New()
-		if h.fireHeldBy(mine, minute, "cto") {
-			h.t.Fatal("a fire nobody claimed reads held")
-		}
-		if h.fireMinuteClaimed(minute) || !h.claimFireAs(mine, minute, "cto", h.now()) {
-			h.t.Fatal("asking whose a fire is claimed it")
-		}
-		if !h.fireHeldBy(mine, minute, "cto") {
-			h.t.Error("a claim that landed reads as somebody else's, so its fire leaves the history")
-		}
-		if h.fireHeldBy(uuid.New(), minute, "cto") {
-			h.t.Error("another claim reads as the fire's holder")
-		}
-		if h.fireHeldBy(mine, minute, "") || h.fireHeldBy(mine, minute, "cto-2") {
-			h.t.Error("a claim on one runner's fire reads as holding another's")
 		}
 	},
 }, {
@@ -649,12 +617,6 @@ var fireCases = []fleetCase{{
 	fn: func(h *fleetHarness) {
 		if won, err := h.f.ClaimFire(h.ctx, "role|cto|standup|20260314T0900", "cto", uuid.Nil, h.now()); err == nil || won {
 			h.t.Errorf("a claim with no id = %v, %v; want an error, since every such claim is the same one", won, err)
-		}
-		if held, err := h.f.FireHeldBy(h.ctx, "", "cto", uuid.New()); err == nil || held {
-			h.t.Errorf("FireHeldBy of an empty minute = %v, %v; want an error", held, err)
-		}
-		if held, err := h.f.FireHeldBy(h.ctx, "role|cto|standup|20260314T0900", "cto", uuid.Nil); err == nil || held {
-			h.t.Errorf("FireHeldBy of a claim with no id = %v, %v; want an error", held, err)
 		}
 		won, err := h.f.ClaimFire(h.ctx, "", "cto", uuid.New(), h.now())
 		if err == nil {

@@ -46,8 +46,6 @@
 //     record or a skip alone, of a minute whose neighbours are held, and of
 //     a minute a Purge has just emptied;
 //   - the rows after a Purge, which must not include what was swept;
-//   - an open claim kept twice, closed, closed twice, purged, and beside a
-//     granted row of the same identity;
 //   - concurrent Claims of ONE identity, and concurrent Claims of DISTINCT
 //     identities, both under -race.
 //
@@ -98,8 +96,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/schedule"
@@ -142,7 +138,6 @@ func Run(t *testing.T, open func(t *testing.T) Backend) {
 		{"record", recordCases},
 		{"purge", purgeCases},
 		{"minute", minuteCases},
-		{"open", openCases},
 		{"values", valueCases},
 		{"concurrency", concurrencyCases},
 	}
@@ -241,33 +236,7 @@ func aRun(key schedule.FireKey) schedule.Run {
 	}
 }
 
-// anOpenClaim is a claim on key that is about to be asked for.
-func anOpenClaim(key schedule.FireKey) schedule.Run {
-	return schedule.Run{FireKey: key, ClaimID: uuid.New(), ScheduledAt: scheduledAt,
-		LeftAs: schedule.OutcomeSkippedCatchup}
-}
-
 // --- assertions -----------------------------------------------------------
-
-func (h *harness) open(run schedule.Run) {
-	h.t.Helper()
-	if err := h.l.OpenClaim(h.ctx, run); err != nil {
-		h.t.Fatalf("OpenClaim(%v): %v", run.FireKey, err)
-	}
-}
-
-// wantOpen fails the case unless the ledger's open claims are exactly want, in
-// that order.
-func (h *harness) wantOpen(want ...schedule.Run) {
-	h.t.Helper()
-	got, err := h.l.OpenClaims(h.ctx)
-	if err != nil {
-		h.t.Fatalf("OpenClaims: %v", err)
-	}
-	if !slices.Equal(got, want) {
-		h.t.Fatalf("the open claims are %+v, want %+v", got, want)
-	}
-}
 
 func (h *harness) claimed(run schedule.Run) {
 	h.t.Helper()
@@ -692,72 +661,6 @@ var minuteCases = []testCase{
 }
 
 // --- purge ----------------------------------------------------------------
-
-// openCases is the claims asked for and not answered. They are questions, never
-// claims: one refuses nobody and is no row of the history.
-var openCases = []testCase{
-	{"an_open_claim_is_read_back_whole_and_refuses_nobody", func(h *harness) {
-		first, second := anOpenClaim(aKey()), anOpenClaim(aKey())
-		second.TargetHandle, second.ScheduledAt = "", scheduledAt.Add(-time.Minute)
-		second.LeftAs = schedule.OutcomeSkippedPaused
-		h.open(first)
-		h.open(second)
-		h.wantOpen(second, first)
-		if rows := h.rows(); len(rows) != 0 {
-			h.t.Fatalf("an open claim is in the history as %v", keysOf(rows))
-		}
-		if h.minuteClaimed(aKey().FireMinute) {
-			h.t.Fatal("an open claim holds its minute")
-		}
-		h.claimed(aRun(aKey()))
-		h.wantOpen(second, first)
-	}},
-
-	{"an_open_claim_kept_again_takes_what_it_is_left_as_and_nothing_else", func(h *harness) {
-		run := anOpenClaim(aKey())
-		h.open(run)
-		again := run
-		again.LeftAs, again.ScheduleName = schedule.OutcomeSkippedHeld, "another"
-		h.open(again)
-		run.LeftAs = schedule.OutcomeSkippedHeld
-		h.wantOpen(run)
-	}},
-
-	{"a_closed_claim_is_gone_and_only_that_one", func(h *harness) {
-		first, second := anOpenClaim(aKey()), anOpenClaim(aKey())
-		second.ScheduledAt = scheduledAt.Add(time.Minute)
-		h.open(first)
-		h.open(second)
-		for range 2 {
-			if err := h.l.CloseClaim(h.ctx, first.ClaimID); err != nil {
-				h.t.Fatalf("CloseClaim: %v", err)
-			}
-		}
-		h.wantOpen(second)
-	}},
-
-	{"purge_drops_the_open_claims_on_fires_due_before_the_cutoff", func(h *harness) {
-		older, exact := anOpenClaim(aKey()), anOpenClaim(aKey())
-		older.ScheduledAt = scheduledAt.Add(-time.Second)
-		h.open(older)
-		h.open(exact)
-		if n := h.purge(scheduledAt); n != 1 {
-			h.t.Fatalf("Purge dropped %d, want the one open claim due before the cutoff", n)
-		}
-		h.wantOpen(exact)
-	}},
-
-	{"an_open_claim_nobody_could_account_for_is_refused", func(h *harness) {
-		nameless, silent := anOpenClaim(aKey()), anOpenClaim(aKey())
-		nameless.ClaimID, silent.LeftAs = uuid.Nil, ""
-		for _, run := range []schedule.Run{nameless, silent} {
-			if err := h.l.OpenClaim(h.ctx, run); !errors.Is(err, schedule.ErrUnopenable) {
-				h.t.Errorf("OpenClaim(%v, left as %q) = %v, want ErrUnopenable", run.ClaimID, run.LeftAs, err)
-			}
-		}
-		h.wantOpen()
-	}},
-}
 
 var purgeCases = []testCase{
 	{"purge_drops_only_what_is_strictly_older_than_the_cutoff", func(h *harness) {

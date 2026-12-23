@@ -130,10 +130,6 @@ func (r refusingFleet) FireMinuteClaimed(context.Context, string) (bool, error) 
 	return false, r.err
 }
 
-func (r refusingFleet) FireHeldBy(context.Context, string, string, uuid.UUID) (bool, error) {
-	return false, r.err
-}
-
 // FAILS CLOSED, and the error has to reach the caller as an error. A store
 // that could not be read reported as a lost race would tell the scheduler the
 // fire was handled, and the next tick would skip it too — the schedule would
