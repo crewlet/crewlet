@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/store"
@@ -115,6 +116,29 @@ func TestACopyIsRefusedForAValueItsScrubDidNotWrite(t *testing.T) {
 				t.Errorf("the refusal holds the value: %v", err)
 			}
 		})
+	}
+}
+
+// A VALUE OF A TYPE THE DRIVER IS NOT KNOWN TO HAND OVER REFUSES THE COPY: nothing
+// has looked into it.
+//
+// Mutation: pass every type the check does not know.
+func TestACopyIsRefusedForAValueOfNoKnownType(t *testing.T) {
+	t.Parallel()
+	r := rebuiltCopy(t, "CREATE TABLE t(a TEXT)")
+	for name, c := range map[string]struct {
+		v     any
+		clean bool
+	}{
+		"no value":  {nil, true},
+		"a number":  {int64(7), true},
+		"a real":    {1.5, true},
+		"a time":    {time.Unix(0, 0), false},
+		"a boolean": {true, false},
+	} {
+		if got, err := r.clean(t.Context(), c.v); err != nil || got != c.clean {
+			t.Errorf("%s: clean %v (%v), want %v", name, got, err, c.clean)
+		}
 	}
 }
 
