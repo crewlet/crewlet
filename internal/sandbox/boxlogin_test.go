@@ -703,6 +703,35 @@ func TestABoxWasGivenALoginOnlyWhereOneWasWritten(t *testing.T) {
 	}
 }
 
+// A BOX'S LOGIN IS ASKED OF THE BOX A WRAPPER WRAPS: one reached through its home
+// files is still judged once its steps ran, and still says it was given a login.
+//
+// Mutations, each red: ask the wrapper whether the launch's login is in its box; ask
+// it to judge the login.
+func TestAWrappedBoxAnswersForItsLogin(t *testing.T) {
+	t.Parallel()
+	req := launchReq("t1")
+	req.Spec.CredentialFiles = map[string]string{loginRel: filepath.Join(t.TempDir(), "login.json")}
+	writeFile(t, req.Spec.CredentialFiles[loginRel], firstLogin)
+	box := NewFakeSandbox("box-1")
+	if _, err := box.HoldLogin(t.Context(), req.Spec.CredentialFiles, nil, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	wrapped := ThroughHomeFiles(box)
+	if _, holds := wrapped.(loginHolder); holds {
+		t.Fatal("the premise: the wrapper itself answers for a login")
+	}
+	if !launchSeeded(req, wrapped) {
+		t.Error("the run is not told that its entry's login is in its box")
+	}
+	if _, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, wrapped, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := box.Login().Stepped; got != 1 {
+		t.Errorf("the box's login was judged %d times after its steps, want once", got)
+	}
+}
+
 // A RELAUNCH'S GITLET CREDENTIAL OUTLASTS THE LOGIN'S REMOVAL, which takes the
 // job before's credential with it: the box's file holds the new job's.
 //
