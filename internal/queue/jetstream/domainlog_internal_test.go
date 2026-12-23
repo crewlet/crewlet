@@ -1409,28 +1409,30 @@ func TestADomainLogReadItsLeaderAnswersLateIsAnswered(t *testing.T) {
 // index), so it is the replication factor the broker reports — never Tier A's,
 // which the running stream may exceed — and a re-replication under a running
 // node is seen at the next state read, not the next restart. An answer stating
-// no factor leaves the last one standing; a log nobody has read is one member.
+// no factor leaves the last one standing; a log nobody has read is one member. One
+// lowered while a short copy is refilled counts the member it goes back to.
 func TestALogsMemberCountIsTheStreamsOwnAndEveryStateReadKeepsIt(t *testing.T) {
 	t.Parallel()
-	var replicas atomic.Int32
+	var reported jetstream.StreamConfig
 	l := &DomainLog{name: "CREWLET_CODE_LOG", q: &Queue{timing: shortReads()},
 		info: func(context.Context) (*jetstream.StreamInfo, error) {
-			return &jetstream.StreamInfo{Config: jetstream.StreamConfig{
-				Replicas: int(replicas.Load())}}, nil
+			return &jetstream.StreamInfo{Config: reported}, nil
 		}}
 	if got := l.Members(); got != 1 {
 		t.Fatalf("a log whose state nobody read is stored by %d members, want 1", got)
 	}
 	for _, step := range []struct {
 		name     string
-		reported int32
+		replicas int
+		mark     string
 		want     int
 	}{
-		{"re-replicated to three", 3, 3},
-		{"an answer stating no factor", 0, 3},
-		{"back to one", 1, 1},
+		{"re-replicated to three", 3, "", 3},
+		{"an answer stating no factor", 0, "", 3},
+		{"lowered from five for a refill", 4, "5", 5},
+		{"back to one", 1, "", 1},
 	} {
-		replicas.Store(step.reported)
+		reported.Replicas, reported.Metadata = step.replicas, map[string]string{jsprovision.RefillCopies: step.mark}
 		if _, err := l.stateInfo(t.Context()); err != nil {
 			t.Fatalf("%s: read the log's state: %v", step.name, err)
 		}

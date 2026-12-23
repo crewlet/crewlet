@@ -129,7 +129,7 @@ func (l *DomainLog) Members() int { return int(max(l.members.Load(), 1)) }
 // one.
 func (l *DomainLog) noteMembers(info *jetstream.StreamInfo) {
 	if info != nil && info.Config.Replicas > 0 {
-		l.members.Store(int32(info.Config.Replicas))
+		l.members.Store(int32(jsprovision.Copies(info.Config.Replicas, info.Config.Metadata)))
 	}
 }
 

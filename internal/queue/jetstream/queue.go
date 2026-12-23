@@ -991,13 +991,14 @@ func (q *Queue) observeStream(
 	// compared here directly. Below the configured factor REFUSES ADMISSION
 	// TO NORMAL SERVICE — an R3-configured node against an R1 stream is
 	// proving one copy while reporting healthy — and equal or higher is
-	// fine, so an R1 development node against an R3 stream starts.
-	if got.Replicas < want.Replicas {
+	// fine, so an R1 development node against an R3 stream starts. A stream
+	// lowered while a short copy is refilled keeps its promise.
+	if copies := jsprovision.Copies(got.Replicas, got.Metadata); copies < want.Replicas {
 		return fmt.Errorf(
 			"jetstream: the running stream %q is replicated %dx and this node "+
 				"is configured for %dx: an acknowledged publish would be "+
 				"proving fewer copies than stream.replicas promises",
-			spec.name, got.Replicas, want.Replicas)
+			spec.name, copies, want.Replicas)
 	}
 
 	// CAPACITY: reported, never applied.

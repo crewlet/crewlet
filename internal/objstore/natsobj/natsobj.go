@@ -608,7 +608,7 @@ func open(ctx context.Context, js jetstream.JetStream, cfg Config, timing jsprov
 		}
 		stream, held = bounded, bounded.CachedInfo().Config
 	}
-	if got := held.Replicas; got < replicas {
+	if got := jsprovision.Copies(held.Replicas, held.Metadata); got < replicas {
 		return nil, fmt.Errorf("natsobj: the %s bucket is replicated %dx and this "+
 			"node is configured for %dx (stream.replicas): an upload acknowledged "+
 			"there would prove fewer copies than this node promises — raise the "+
