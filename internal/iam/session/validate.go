@@ -538,6 +538,29 @@ func StandingByName(lineage uuid.UUID, person string, identity Identity, err err
 	return v
 }
 
+// StandingOf is the row one read of the estate puts a PERSON on, for work done
+// for somebody who need not be signed in: whether they are somebody at all, and
+// may act.
+//
+// THE SAME TABLE AGAIN, asked with what the rows hold now, so nothing that ends
+// only a sign-in decides: not the company's session generation, not their own
+// epoch, not a session's row, which the identity may carry and this never
+// reads. since is an identity-log position they are known to have existed at,
+// which tells somebody who is gone from somebody this node has not heard of
+// yet; at 0 whoever this node holds no row for is gone.
+//
+// A serving row comes back with the person filled in.
+func StandingOf(person string, since uint64, identity Identity, err error) Validation {
+	identity.Session = LineageRow{Found: true, Epoch: identity.Person.Epoch}
+	b := Bearer{Person: person, Epoch: identity.Person.Epoch, Generation: identity.Generation,
+		StartPosition: since}
+	v := Standing(b, identity, err)
+	if v.Row == RowValid {
+		v.Person = identity.Person
+	}
+	return v
+}
+
 // served finishes a row that is allowed to serve, re-issuing the cookie once
 // it is staler than [reissueAfter] its idle window.
 //

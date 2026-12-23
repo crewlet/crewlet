@@ -725,35 +725,18 @@ func (d tierASubjects) Resolve(ctx context.Context, lineage, person string) (
 func (s *Sessions) principal(v session.Validation, binding session.Binding,
 	admin iam.AdminPosture, proof proofWindow) iam.Principal {
 
-	person := v.Person
-	p := iam.Principal{
-		// THE PERSON'S OWN ID, parsed from the bearer. A bearer that
-		// reached here verified, so the value is one this engine wrote.
-		ID:    personID(v.Bearer.Person),
-		Login: person.Login,
-		Kind:  iam.KindPerson,
-		// THE SEAT COMES FROM THE BINDING AND NEVER FROM THE ROW,
-		// because the binding is the row's seat as the running
-		// organisation holds it — present and human — and the row
-		// alone says neither.
-		Seat:     binding.Handle(),
-		Position: binding.Seat.Unit,
-		// WHAT THE PERSON WAS GIVEN, under this node's admin posture:
-		// admin expanded into every app and then served or clamped
-		// away, and a name this build does not know dropped. A session
-		// carries no authority of its own: the grants are the person's
-		// row's, so an administrator's edit reaches every session they
-		// hold on its next request.
-		Grants: admin.Effective(person.Grants),
-		Stage:  person.Stage,
-		// AND THROUGH WHAT: this session, by its lineage. The person is
-		// the author of what they write, and the operator column beside
-		// them says which sign-in it came through — it used to repeat
-		// their login, which the author already names, so two browsers
-		// or a tab left open on a shared machine were one name in every
-		// trail. The lineage is verified: the bearer reached here signed.
-		Via: iam.SessionName(v.Bearer.Lineage.String()),
-	}
+	// THE PERSON'S OWN ID, parsed from the bearer. A bearer that reached here
+	// verified, so the value is one this engine wrote. And their own grants: a
+	// session carries no authority of its own, so an administrator's edit
+	// reaches every session they hold on its next request.
+	p := personPrincipal(personID(v.Bearer.Person), v.Person, binding, admin)
+	// AND THROUGH WHAT: this session, by its lineage. The person is the author
+	// of what they write, and the operator column beside them says which
+	// sign-in it came through — it used to repeat their login, which the author
+	// already names, so two browsers or a tab left open on a shared machine
+	// were one name in every trail. The lineage is verified: the bearer reached
+	// here signed.
+	p.Via = iam.SessionName(v.Bearer.Lineage.String())
 	// WHEN THIS SESSION'S PROOF STOPS COUNTING. It used to be read off a
 	// person field nothing ever set, so every session was stale from its
 	// first request and no person could reach a step-up surface at all —

@@ -33,19 +33,17 @@ func (d *Devices) over(ctx context.Context, rec coord.PushDevice, key string) st
 		return "names no session"
 	}
 	identity, err := d.o.Identity.Resolve(ctx, rec.Session.Lineage, rec.Person)
-	bearer := session.Bearer{Lineage: lineage, Person: rec.Person, Epoch: rec.Session.Epoch,
-		Generation: rec.Session.Generation, StartPosition: rec.Session.Start}
 	if rec.Removed {
-		// THE TABLE ASKS THE GENERATION BEFORE THE PERSON, and a removal is
-		// asked about the person alone.
-		bearer.Generation = identity.Generation
+		if v := session.StandingOf(rec.Person, rec.Session.Start, identity, err); v.Row == session.RowGone {
+			return v.Detail
+		}
+		return ""
 	}
-	v := session.Standing(bearer, identity, err)
+	v := session.Standing(session.Bearer{Lineage: lineage, Person: rec.Person, Epoch: rec.Session.Epoch,
+		Generation: rec.Session.Generation, StartPosition: rec.Session.Start}, identity, err)
 	switch {
 	case v.Row == session.RowGone && !v.Person.Found:
 		return v.Detail
-	case rec.Removed:
-		return ""
 	case key != "" && rec.Key != key:
 		return "made for a push key the company no longer has"
 	case v.Row == session.RowEnded:
