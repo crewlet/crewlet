@@ -531,6 +531,14 @@ backup_tested              # a test restore of a node's newest backup (dir),
                            # unrestorable where no restore would take that
                            # backup, and not_run where the test could not be
                            # run, the first of a row alone. STORED, NOT FED
+node_changed               # one thing a node runs on that is not what it was
+                           # (what, name, before, after), said by the node:
+                           # its release, or a setting its own file gives, at
+                           # the start that finds it, and a harness's release
+                           # (with run_in, where its box runs) on the first run
+                           # that reports it. Past 20 settings a start counts
+                           # the rest (more); a credential is said to have
+                           # changed, never what to. STORED, NOT FED
 assistant_conversation_read # an administrator's compliance read of a
                            # person's Ask Crewlet conversation (D06):
                            # the reader, conversation_id, owner_id and the
