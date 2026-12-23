@@ -767,6 +767,22 @@ A refused connection is counted in `crewlet.broker.peer.refusals`, by the listen
 
 **A coding box on a member's host network can read that traffic.** A [container box](../concepts/code-sandbox.md#local-sandboxes) joins the Docker network `providers.sandbox.local.network` names (the runtime's default bridge when unset), from which it reaches the broker's ports like any outside process and is refused. Given the HOST's network (`providers.sandbox.local.network: host`, or a `--network host` run argument) it shares the member's network namespace: with Docker's default capabilities it can read the host's traffic, a route's credential at connect time included, and reach the loopback client listener, which admits only the operator's key. On a fleet node keep coding boxes off the host network. A `direct` box is outside every network rule: it runs as the engine's own user ([Code Sandbox → Security model](../concepts/code-sandbox.md#security-model)).
 
+#### A member whose copy is short
+
+A member can come back from a restart with part of a stream missing: a file of its `store_dir` is gone or can't be read. The broker doesn't notice. It compares how far each copy goes, not what it holds, so it never refills the copy and may elect it the stream's leader. A short leader answers from what it has left: a lease another node holds reads as free, a stored file as missing.
+
+So every member of an embedded cluster compares its number of messages with the other members', at each election it wins and once a minute:
+
+- **A short leader hands the lead to the member that holds more**, usually within milliseconds, and logs `stream_lead_handed_over`. It gives a stream's lead to the same member once a minute at most, so if it's elected again sooner, it leads until the minute is over. If the hand-over fails, it logs `stream_lead_kept_by_short_copy` and tries again in a minute. On an agent's mailbox, and on a stream whose messages are about to expire, copies differ for a moment without any loss, so there the difference has to stand for a minute first.
+- **A copy that stays short for a minute raises [`stream_copy_short`](../reference/alarms.md)** on its node, naming the stream, how many messages it lacks and the member that holds them. The alarm stands until the copy holds as much again.
+
+What this doesn't cover:
+
+- **The copy stays short.** Neither the broker nor the engine refills it. While the alarm stands, keep the member it names running, since it may hold the only whole copy.
+- **The whole copy down, the other two short.** They have nobody to compare with that holds more, so one of them leads, and what both lack reads as never written. Bring the whole member back first.
+- **A restart of all members at once.** If the short one is elected first, it can make a member that was stopped before the last writes as short as itself, before it hands the lead over. The member that was stopped last keeps everything and gets the lead. Restart one member at a time, and none while the alarm stands.
+- **An external cluster.** Its copies are its operator's, and nothing is compared.
+
 ### Reaching an embedded fleet's broker with the nats tool
 
 A few broker gestures have no engine verb, above all resizing every stream and bucket before a raised `stream.replicas` lets a node start ([Replica count](#replica-count)). Make them with the [`nats` tool](https://github.com/nats-io/natscli) on a member's own host, through its loopback client listener, with the operator key:
