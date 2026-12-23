@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/errorcount"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -68,6 +69,12 @@ const (
 	// starts a new run; one raised sooner is dated from its run's first raise,
 	// so a flapping condition reaches a person as a steady one.
 	RelapseWindow = DeferralGrace
+
+	// ExplainsFor is how long after it cleared an alarm still explains the lines at
+	// error it caused ([Explains]): as long as a name counts after its last line, and
+	// five minutes for that line to come after the clear, as a retry gives up. For
+	// less, what the alarm explained would read as a fault of its own once it is gone.
+	ExplainsFor = errorcount.Within + 5*time.Minute
 
 	// FloorCacheStale is how old a cached trim floor may be before the node
 	// stops answering from it: four heartbeats, as every cached coordination
@@ -1136,10 +1143,18 @@ type rule struct {
 	// this reading: its instance is neither raised nor cleared ([Unjudged]).
 	unread func(s MCPServerCondition) bool
 
+	// halts marks a condition under which work stands still until a person ends
+	// it: nothing the engine does will, so it is settled as it is raised.
+	halts bool
+
 	// environment marks a state of the machine or of the fleet's shared parts (a
 	// volume, a pool, a clock, a feed, an applier): while it stands on a node, what
 	// fails there looks like the engine's own fault and is put down to it.
 	environment bool
+
+	// explains is the names of the lines at error this condition is made of, or
+	// logs for as long as it stands, on whichever node logs them ([Explains]).
+	explains []string
 
 	// local marks a node-wide condition judged from what a node measures of
 	// itself alone (its own store, recorder and objective meter), which a
@@ -1178,6 +1193,7 @@ var table = []rule{
 		// ([Runner.Halted]). It takes a halted log out of [KindApplyLag] and of
 		// [KindReadRefusals], so one stop is one alarm.
 		kind:        KindLogStopped,
+		halts:       true,
 		environment: true,
 		title:       "A server stopped applying changes",
 		person: "A server can no longer take in some of the company's changes, so it stopped answering for them. " +
@@ -1201,6 +1217,7 @@ var table = []rule{
 		// lost may be the only data node there is. After the stall's grace, since a
 		// stream member that has not caught up reads the same after an election.
 		kind:        KindLogTruncated,
+		halts:       true,
 		environment: true,
 		title:       "The message broker is missing recent changes",
 		person: "No data was deleted, but the message broker is missing changes a server still has. " +
@@ -1844,8 +1861,9 @@ var table = []rule{
 			"log not yet created.",
 	},
 	{
-		kind:  KindObjectsMissing,
-		title: "Some files cannot be read",
+		kind:     KindObjectsMissing,
+		explains: []string{"artifacts_serve_content_damaged"},
+		title:    "Some files cannot be read",
 		person: "Some company files are missing or damaged in file storage, so they cannot be opened. " +
 			"Restore them from a backup or upload them again.",
 		fires: func(r Reading) (string, bool) {
@@ -1883,8 +1901,9 @@ var table = []rule{
 		// A day old, either bound at four fifths (a seat's own is what one seat
 		// whose memory is not applied meets, the company's what many do), or a
 		// record nobody reads, which no drain ends.
-		kind:  KindHarnessMemoryHeldUp,
-		title: "Saved agent memory is waiting",
+		kind:     KindHarnessMemoryHeldUp,
+		explains: []string{"harness_memory_unread"},
+		title:    "Saved agent memory is waiting",
 		person: "Memory your agents saved has not been stored yet, and some may be lost. Check that every " +
 			"server runs the same version.",
 		fires: func(r Reading) (string, bool) {
@@ -2226,8 +2245,9 @@ var table = []rule{
 		// repository's maintainer, the one node that can act on it and whose
 		// receiver refuses most such pushes before a committer sees them; held
 		// from every pass's listing, so it stands as long as pushes are refused.
-		kind:  KindCodeCompactionBehind,
-		title: "Pushes to a repository are refused",
+		kind:     KindCodeCompactionBehind,
+		explains: []string{"code_compaction_invalid", "code_compaction_rejected"},
+		title:    "Pushes to a repository are refused",
 		person: "A repository's storage upkeep has fallen behind, " +
 			"so pushes to it are refused until it catches up. " +
 			"Check the server's log for the cause.",
@@ -2560,8 +2580,10 @@ var table = []rule{
 		// clears a condition: the give-up never ends it. The sandbox judged each
 		// failure, so the rule fires at any count (ADR-0015). Read fleet-wide off
 		// the heartbeat of the node holding the seat, which may evaluate no table.
-		kind:  KindExecutorResumeBlocked,
-		title: "An agent's finished work is stuck",
+		kind:     KindExecutorResumeBlocked,
+		explains: []string{"sandbox_resume_failed"},
+		halts:    true,
+		title:    "An agent's finished work is stuck",
 		person: "An agent's finished work waits, and the agent takes nothing new, until a server is fixed. " +
 			"Fix that server's disk, file limit, keys or version.",
 		fires: func(r Reading) (string, bool) {
@@ -3187,6 +3209,20 @@ func PerServerKinds() []Kind {
 // shared parts, in table order: what fails beside one may be its doing.
 func EnvironmentKinds() []Kind {
 	return kindsWhere(func(r rule) bool { return r.environment })
+}
+
+// Halts reports whether work stands still under kind until a person ends it.
+func Halts(kind Kind) bool {
+	return slices.Contains(kindsWhere(func(r rule) bool { return r.halts }), kind)
+}
+
+// Explains reports whether the line at error named event is put down to kind while it
+// stands, and for [ExplainsFor] after: any line of the node it stands on (here) for an
+// environment kind, and the lines a kind is made of wherever they are logged.
+func Explains(kind Kind, event string, here bool) bool {
+	return slices.Contains(kindsWhere(func(r rule) bool {
+		return r.environment && here || slices.Contains(r.explains, event)
+	}), kind)
 }
 
 // kindsWhere is the table's kinds whose rule holds, in table order.
