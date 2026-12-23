@@ -2,9 +2,7 @@ package worklet_test
 
 import (
 	"slices"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -39,57 +37,97 @@ func besideCy() worklet.Task {
 		StatusGroup: worklet.StatusTodo.Group(), Assignee: "cy", Collaborators: []string{"bo"}}
 }
 
-// A LATER TURN STANDS FOR A CHANGE ONLY WHERE ITS OWN PROMPT SHOWS IT. For each
-// field a change can move, the wake says so exactly where the prompt of the next
-// comment on the task holds the field's new value: such a wake may be dropped
-// unread (ADR-0120), and any other would be lost.
+// severity is a project's catalogue with the one custom field the moves below set.
+var severity = map[string]worklet.FieldDef{"f-sev": {ID: "f-sev", Slug: "severity", Type: worklet.FieldText}}
+
+// fieldMoves moves one field of a task each, by the name its delta takes: every
+// one [worklet.TaskDeltas] writes ([deltaFields]).
+func fieldMoves() map[string]func(*worklet.Task) {
+	_, to := twoDifferentTasks()
+	moves := map[string]func(*worklet.Task){
+		"title": func(v *worklet.Task) { v.Title = to.Title },
+		"status": func(v *worklet.Task) {
+			v.Status, v.StatusGroup = worklet.StatusInReview, worklet.StatusInReview.Group()
+		},
+		"assignee":      func(v *worklet.Task) { v.Assignee = "di" },
+		"project":       func(v *worklet.Task) { v.Project = to.Project },
+		"priority":      func(v *worklet.Task) { v.Priority = to.Priority },
+		"type":          func(v *worklet.Task) { v.Type = to.Type },
+		"tags":          func(v *worklet.Task) { v.Tags = to.Tags },
+		"due":           func(v *worklet.Task) { v.DueAt = to.DueAt },
+		"due_all_day":   func(v *worklet.Task) { v.DueAllDay = true },
+		"start":         func(v *worklet.Task) { v.StartAt = to.StartAt },
+		"wait_reason":   func(v *worklet.Task) { v.WaitReason = "the vendor's answer" },
+		"estimate":      func(v *worklet.Task) { v.EstimateMinutes = to.EstimateMinutes },
+		"points":        func(v *worklet.Task) { v.Points = to.Points },
+		"blocking":      func(v *worklet.Task) { v.Dependents = to.Dependents },
+		"reporter":      func(v *worklet.Task) { v.Reporter = "di" },
+		"watchers":      func(v *worklet.Task) { v.Watchers = []string{"di"} },
+		"muted":         func(v *worklet.Task) { v.Muted = []string{"di"} },
+		"collaborators": func(v *worklet.Task) { v.Collaborators = []string{"bo", "di"} },
+		"parent":        func(v *worklet.Task) { v.Parent = to.Parent },
+		"routing_unit":  func(v *worklet.Task) { v.RoutingUnit = to.RoutingUnit },
+		"archived":      func(v *worklet.Task) { v.Archived = true },
+		"removed_with":  func(v *worklet.Task) { v.Removed = to.Removed },
+		"checklists":    func(v *worklet.Task) { v.Checklists = to.Checklists },
+		"body":          func(v *worklet.Task) { v.Body = to.Body },
+		"fields":        func(v *worklet.Task) { v.Fields = to.Fields },
+	}
+	for _, kind := range worklet.RelationKinds {
+		moves[string(kind)] = func(v *worklet.Task) {
+			v.Relations = []worklet.Relation{{Kind: kind, Other: "t-9"}}
+		}
+	}
+	return moves
+}
+
+// A LATER TURN STANDS FOR A CHANGE ONLY WHERE ITS OWN PROMPT SHOWS IT. For EVERY
+// field a change can move, the wake says so exactly where moving it changes the
+// prompt of the next comment on the task: such a wake may be dropped unread
+// (ADR-0120), and any other would be lost. A field added later has no move here
+// until somebody gives it one.
 //
 // Mutation: add a field to the header's list and not to the header, or call a
 // change shown because it carries no words, and this goes red.
 func TestAChangeIsShownByAnyTurnOnlyWhereTheHeaderHoldsIt(t *testing.T) {
 	t.Parallel()
-	day := time.Date(2031, 5, 6, 0, 0, 0, 0, time.UTC)
-	shown := 0
-	for field, move := range map[string]func(*worklet.Task){
-		"title": func(v *worklet.Task) { v.Title = "wire the second half" },
-		"status": func(v *worklet.Task) {
-			v.Status, v.StatusGroup = worklet.StatusInReview, worklet.StatusInReview.Group()
-		},
-		"assignee":      func(v *worklet.Task) { v.Assignee = "zoe-okafor" },
-		"project":       func(v *worklet.Task) { v.Project = "OPS" },
-		"priority":      func(v *worklet.Task) { v.Priority = worklet.PriorityUrgent },
-		"type":          func(v *worklet.Task) { v.Type = "incident" },
-		"tags":          func(v *worklet.Task) { v.Tags = []string{"billing"} },
-		"due":           func(v *worklet.Task) { v.DueAt = &day },
-		"start":         func(v *worklet.Task) { v.StartAt = &day },
-		"collaborators": func(v *worklet.Task) { v.Collaborators = []string{"bo", "zoe-okafor"} },
-		"routing_unit":  func(v *worklet.Task) { v.RoutingUnit = "platform" },
-		"body":          func(v *worklet.Task) { v.Body = "the whole plan, rewritten" },
-	} {
+	moves := fieldMoves()
+	names := make([]string, 0, len(moves))
+	for name := range moves {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	if every := deltaFields(t); !slices.Equal(names, every) {
+		t.Fatalf("the moves cover %v and a change can move %v", names, every)
+	}
+	next := func(task worklet.Task) string {
+		return worklet.Prompt{}.Build(toBo(t, worklet.Wake{Kind: worklet.ChangeComment, Before: task, After: task,
+			Comment: &worklet.Comment{ID: "c-1", Body: "ping", Author: "ana", AuthorKind: worklet.AuthorHuman},
+		}.Notify(nil)), nil)
+	}
+	var shown []string
+	for _, field := range names {
 		before, after := besideCy(), besideCy()
-		move(&after)
-		delta, moved := worklet.TaskDeltas(before, after, nil)[field]
-		if !moved {
-			t.Fatalf("the move of %q records no delta of that name", field)
+		moves[field](&after)
+		n := worklet.Wake{Kind: worklet.ChangeFields, Before: before, After: after}.Notify(nil)
+		// As the write states it, the project's own fields named ([Notify.Fields]).
+		n.Fields = worklet.TaskDeltas(before, after, severity)
+		// Named, since a change to who watches the task tells its owners nothing.
+		n.Mentions = []string{"bo"}
+		if _, moved := n.Fields[field]; !moved || len(n.Fields) != 1 {
+			t.Fatalf("the move of %q records %v, want that field alone", field, n.Fields)
 		}
-		value := delta.To
-		if value == "" {
-			value = strings.Join(delta.Added, ", ")
-		}
-		later := toBo(t, worklet.Wake{Kind: worklet.ChangeComment, Before: after, After: after,
-			Comment: &worklet.Comment{ID: "c-1", Body: "ping", Author: "ana", AuthorKind: worklet.AuthorHuman}}.Notify(nil))
-		holds := strings.Contains(worklet.Prompt{}.Build(later, nil), value)
+		holds := next(after) != next(before)
 		if holds {
-			shown++
+			shown = append(shown, field)
 		}
-		if got := shownByAnyTurn(toBo(t, worklet.Wake{Kind: worklet.ChangeFields, Before: before,
-			After: after}.Notify(nil))); got != holds {
-			t.Errorf("a move of %q says any later turn is shown it: %v, and the next prompt holds %q: %v",
-				field, got, value, holds)
+		if got := shownByAnyTurn(toBo(t, n)); got != holds {
+			t.Errorf("a move of %q says any later turn is shown it: %v, and it changes the next prompt: %v",
+				field, got, holds)
 		}
 	}
-	if shown != 4 {
-		t.Errorf("the next prompt held %d of the moves, want the title, status, assignee and project", shown)
+	if want := []string{"assignee", "project", "status", "title"}; !slices.Equal(shown, want) {
+		t.Errorf("the next prompt shows a move of %v, want %v", shown, want)
 	}
 }
 
