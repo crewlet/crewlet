@@ -2113,6 +2113,74 @@ func pidIn(t *testing.T, file string) int {
 	return pid
 }
 
+// dueContext is a context whose deadline passes as due is closed.
+type dueContext struct {
+	context.Context
+	due chan struct{}
+}
+
+func (c dueContext) Done() <-chan struct{} { return c.due }
+
+func (c dueContext) Err() error {
+	select {
+	case <-c.due:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+// A COMMAND ENDS AT ITS TIMEOUT WHOEVER HOLDS ITS OUTPUT, AND SAYS THAT IT TIMED OUT,
+// beside what was said by then: never a success, whose output would read as whole. A
+// process in a session of its own outlives the kill with that output open, and the
+// copy of it ends with the command: its next write is refused.
+//
+// Mutation: wait for the output past the kill, and the command runs for as long as
+// that process does; or leave the pipe open, and the process writes on.
+func TestACommandEndsAtItsTimeoutWhoeverHoldsItsOutput(t *testing.T) {
+	t.Parallel()
+	dir, due := t.TempDir(), make(chan struct{})
+	type answer struct {
+		res ExecResult
+		err error
+	}
+	answered := make(chan answer, 1)
+	go func() {
+		res, err := runHost(dueContext{t.Context(), due}, hostCommand{
+			argv: []string{"/bin/sh", "-c", `echo first; echo why >&2; ` + procgrouptest.Setsid() + ` /bin/sh -c "$HOLDER" &`},
+			env: map[string]string{"PATH": os.Getenv("PATH"), "DIR": dir, "HOLDER": `trap '' PIPE; echo $$ > "$DIR/holder"
+while echo on 2> /dev/null; do sleep 0.05; done
+: > "$DIR/refused"
+sleep 300`},
+			timeout: time.Hour,
+		})
+		answered <- answer{res, err}
+	}()
+	holder := pidIn(t, filepath.Join(dir, "holder"))
+	t.Cleanup(func() { _ = syscall.Kill(-holder, syscall.SIGKILL) })
+	close(due)
+	var got answer
+	waitFor(t, 30*time.Second, func() bool {
+		select {
+		case got = <-answered:
+			return true
+		default:
+			return false
+		}
+	}, "the command did not end at its timeout: it waits for a process that holds its output")
+	if got.err != nil || got.res.ExitCode != 124 || !strings.HasPrefix(got.res.Stdout, "first\n") ||
+		!strings.HasPrefix(got.res.Stderr, "timed out after") || !strings.HasSuffix(got.res.Stderr, "\nwhy") {
+		t.Errorf("answered %+v, %v; want 124, that it timed out and what it had said", got.res, got.err)
+	}
+	if running, err := procgrouptest.Running(holder); err != nil || !running {
+		t.Fatalf("premise: the process that holds the output outlives the kill; running %v, %v", running, err)
+	}
+	waitFor(t, 30*time.Second, func() bool {
+		_, err := os.Stat(filepath.Join(dir, "refused"))
+		return err == nil
+	}, "the process still writes to a command that is over")
+}
+
 func TestControlOutputIsBoundedRatherThanTheEnginesMemory(t *testing.T) {
 	t.Parallel()
 	var c capture

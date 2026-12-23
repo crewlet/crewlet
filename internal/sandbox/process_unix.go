@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/procgroup"
@@ -60,10 +61,16 @@ func runHost(ctx context.Context, cmd hostCommand) (ExecResult, error) {
 	return ExecResult{ExitCode: 124, Stdout: stdout.String(), Stderr: detail}, nil
 }
 
+// killedWait is how long a command killed at ctx's end is waited for: to be
+// reaped, and for the output it had written, which is in its pipes already, to be
+// copied. Both take milliseconds on a node with any time to spare, and a caller
+// whose timeout has passed is owed its answer.
+const killedWait = time.Second
+
 // hostProc runs cmd on the engine host, its output to stdout and stderr, and
 // answers how it exited, once everything it started has let go of that output.
-// Where ctx ends first its whole session is killed and reaped, and it answers no
-// state and ctx's error.
+// Where ctx ends first its whole session is killed, and it answers no state and
+// ctx's error within [killedWait]. A process that left the session lives on.
 //
 // The command gets its own session, as a launched job does, so a kill takes
 // the whole tree: a stuck child of `docker run` outlives a kill of the process
@@ -147,9 +154,19 @@ func hostProc(ctx context.Context, cmd hostCommand, stdout, stderr io.Writer) (*
 	case <-ctx.Done():
 	}
 	logSignal("kill", pid, procgroup.Kill(pid))
-	// Reap it, so the liveness probe does not read a zombie as alive.
-	if err := <-done; err != nil {
-		localLog.Warn("local_sandbox_wait_failed", "pgid", pid, "error", err.Error())
+	select {
+	case err := <-done:
+		if err != nil {
+			localLog.Warn("local_sandbox_wait_failed", "pgid", pid, "error", err.Error())
+		}
+	case <-time.After(killedWait):
+		// THE COPIES END WITH THE COMMAND, not with what holds its output, which is
+		// told that nobody reads; and nothing is written to the caller's after this.
+		_, _ = outPipe.Close(), errPipe.Close()
+		copies.Wait()
+		localLog.Warn("local_sandbox_command_outlived", "pgid", pid, "detail", "the command was killed at its "+
+			"timeout or its caller's cancel, and a process it started runs on in a session of its own with its "+
+			"output open, or it could not be ended itself")
 	}
 	return nil, ctx.Err()
 }
