@@ -169,8 +169,8 @@ func TestATakeIsAppliedWithWhatItsTurnReadAndNeverAgainstAnotherLaunch(t *testin
 // A TAKE'S HARNESS IS ASKED ONLY WHERE THE BOX'S RECORD IS THE LAUNCH'S OWN and
 // the job is over. Where it refuses, no change of the store nor of what is kept with
 // it is, each named, for the store's own reason where the take has one; every other
-// file is kept, and what it says is logged. Where nothing answers it is asked three
-// times, and the last silence is final too, named as unanswered.
+// file is kept, and what it says is logged. Where nothing answers it is asked up to
+// three times, and the last silence is final too, named as unanswered.
 //
 // Mutations, each red: ask of another launch's record, or of a job that runs; apply
 // what it refused; leave the rest out too; let a refused store's reason hold no
@@ -256,6 +256,60 @@ func TestATakesHarnessIsAskedOnlyByItsOwnLaunchsRecord(t *testing.T) {
 			if said := logs.String(); c.says != "" && !strings.Contains(said, c.says) || c.asked == 0 && strings.Contains(said, "one thread went") {
 				t.Errorf("the take's log says %q, want %q", said, c.says)
 			}
+		})
+	}
+}
+
+// A BOX THAT HANGS COSTS THE RUN ITS DATABASE AND NOT ITS NOTES: all asks together
+// have half of what the take has left, so however late they start, the rest is applied
+// in time, and what the box was asked of is named as unanswered.
+//
+// Mutations, each red: ask in the take's whole time; take the end of the asks' time for
+// the take's own.
+func TestABoxThatHangsCostsTheRunItsDatabaseAlone(t *testing.T) {
+	for name, c := range map[string]struct {
+		spent, hangs time.Duration // before the first ask, and at most in each
+		asked        int
+	}{
+		"until its own limit":             {hangs: ControlTimeout, asked: 2},
+		"until its own limit, asked late": {spent: 150 * time.Second, hangs: ControlTimeout, asked: 1},
+		"for as long as it is waited for": {hangs: memoryTakeWait, asked: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				store, writes, asked := NewCoordStore(memory.NewFleet(), fleetOf(time.Now)), &memoryApplies{}, 0
+				run := memoryRun(t, store, "launch-digest", nil)
+				co := &Coordinator{pending: store, memory: writes, life: t.Context(), recordBudget: time.Second,
+					sessionRetry: sessionRetryBase}
+				hang := func(ctx context.Context, d time.Duration) {
+					held, cancel := context.WithTimeout(ctx, d)
+					defer cancel()
+					<-held.Done()
+				}
+				runner := &FakeRunner{Memory: func(ctx context.Context, _ Sandbox, _ MemoryRoom) MemoryTake {
+					hang(ctx, c.spent)
+					return MemoryTake{Harness: "claude-code", Launch: "launch-digest",
+						Changes:  []executorkeep.FileChange{memoryChange("a.md", "a"), memoryChange("of/b.md", "b")},
+						Together: []executorkeep.Together{{Path: "s.sqlite", Digest: executorkeep.FileDigest("s"), With: []string{"of"}}},
+						Check: func(ctx context.Context) (string, error) {
+							asked++
+							hang(ctx, c.hangs)
+							return "", fmt.Errorf("%w: the box did not answer", ErrMemoryUnanswered)
+						}}
+				}}
+				due, err := co.dueMemory(t.Context(), run, nil, runner, errors.New("no box here"))
+				if err != nil || due == nil {
+					t.Fatalf("a take of the run's memory is due as %+v, %v, want one", due, err)
+				}
+				due.untaken = nil // the box answers the take
+				co.takeMemory(t.Context(), due, nil, true)
+				got := writes.applied()
+				if asked != c.asked || len(got) != 1 || len(got[0].Changes) != 1 || got[0].Changes[0].Path != "a.md" ||
+					!slices.Contains(got[0].LeftOut.Files, executorkeep.LeftOut{Path: "of/b.md", Why: executorkeep.LeftUnanswered}) {
+					t.Errorf("the harness was asked %d times and the take handed on as %+v; want %d, a.md kept and of/b.md unanswered",
+						asked, got, c.asked)
+				}
+			})
 		})
 	}
 }

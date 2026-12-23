@@ -492,9 +492,9 @@ func (c *Coordinator) readMemory(ctx context.Context, due *memoryDue, box Sandbo
 	return take, executorkeep.TakeFinal, nil
 }
 
-// memoryAsks is how often a take's harness is asked where nothing answers: three
-// times, three seconds of waits at [sessionRetryBase], which a box's short silence
-// ends within.
+// memoryAsks is how often a take's harness is asked at most where nothing answers:
+// three times, three seconds of waits at [sessionRetryBase], which a box's short
+// silence ends within.
 const memoryAsks = 3
 
 // askedOfMemory is take once its harness was asked ([MemoryTake.Asked]), asked again
@@ -502,23 +502,39 @@ const memoryAsks = 3
 // far is made again only where its own answer is lost, which it cannot know, so what
 // it left for a next read, a note among it, would be lost. Only what is kept with a
 // store is given up, named [executorkeep.LeftUnanswered].
+//
+// ALL ITS ASKS HAVE HALF OF WHAT THE TAKE HAS LEFT, and its end is the last silence
+// too: a box that hangs holds one for [ControlTimeout], and three of them would spend
+// the time the rest is applied in. Only the take's own end is an error.
 func (c *Coordinator) askedOfMemory(ctx context.Context, take MemoryTake) (MemoryTake, error) {
+	asking, cancel := halfLeft(ctx)
+	defer cancel()
 	for attempt := 1; ; attempt++ {
-		asked, err := take.Asked(ctx)
+		asked, err := take.Asked(asking)
 		switch {
-		case !errors.Is(err, ErrMemoryUnanswered) || ctx.Err() != nil:
-			return asked, err
-		case attempt == memoryAsks:
+		case err == nil:
+			return asked, nil
+		case ctx.Err() != nil:
+			return MemoryTake{}, err
+		case attempt == memoryAsks, asking.Err() != nil:
 			return take.withoutStores(executorkeep.LeftUnanswered, err), nil
 		}
 		wait := time.NewTimer(backoff.Doubling(attempt, c.sessionRetry, sessionRetryCeiling))
 		select {
-		case <-ctx.Done():
+		case <-asking.Done():
 			wait.Stop()
-			return MemoryTake{}, err
 		case <-wait.C:
 		}
 	}
+}
+
+// halfLeft is ctx ended once half of what it has left is over, or as ctx itself
+// where it has no deadline.
+func halfLeft(ctx context.Context) (context.Context, context.CancelFunc) {
+	if by, ok := ctx.Deadline(); ok {
+		return context.WithTimeout(ctx, time.Until(by)/2)
+	}
+	return context.WithCancel(ctx)
 }
 
 // capture is take as the engine applies it. A take naming files left out is
