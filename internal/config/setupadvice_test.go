@@ -27,6 +27,7 @@ const setupModels = "providers:\n  llm:\n" +
 	"    big-again:\n      harness: claude-code\n      model: opus\n" +
 	"    small:\n      harness: claude-code\n      model: haiku\n"
 
+// Mutation: advise it whatever the Advisor runs on.
 func TestACompanyWhoseAgentsHoldNoHealthGrantIsAdvised(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -36,6 +37,9 @@ func TestACompanyWhoseAgentsHoldNoHealthGrantIsAdvised(t *testing.T) {
 	}{
 		{"no agent holds it", "name: Acme\nroles:\n  - name: PM\n  - name: SRE\n", 1},
 		{"one agent holds it", "name: Acme\nroles:\n  - name: PM\n  - name: SRE\n    health_tools: true\n", 0},
+		{"the Advisor's model looks into alarms", "name: Acme\n" + setupModels +
+			"advisor:\n  model: small\nroles:\n  - name: PM\n", 0},
+		{"the Advisor has no model", "name: Acme\n" + setupModels + "roles:\n  - name: PM\n    llm: big\n", 1},
 		{"no agent seats at all", "name: Acme\nroles:\n  - name: Founder\n    kind: human\n" +
 			"    contact:\n      slack_user_id: U0FOUNDER\n", 0},
 	} {

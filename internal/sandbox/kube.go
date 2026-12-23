@@ -129,9 +129,12 @@ type KubeBoxes struct {
 	// ungranted is when each seat's learned size was last not granted
 	// ([KubeBoxes.noteUngranted]).
 	ungranted map[uuid.UUID]time.Time
-	// metricsSaid and quotaSaid are how the meter's last read of the resource
-	// metrics API and of the namespace's quota went ([KubeBoxes.sayRead]).
+	// metricsSaid and quotaSaid are how the last read of the resource metrics API
+	// and of the namespace's quotas went ([KubeBoxes.sayRead]).
 	metricsSaid, quotaSaid string
+	// extras is what the cluster gave the last box this node made, or the newest it
+	// found, nil until it knows of one ([KubeBoxes.boxExtras]).
+	extras *podExtras
 	// absent is when the sweep first found each box owner's node gone
 	// from the fleet ([KubeBoxes.sweep]).
 	absent map[string]time.Time
@@ -287,6 +290,7 @@ func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size K
 		}
 		return nil, k.createRefusal(asking, err)
 	}
+	k.noteExtras(made)
 	defer func() {
 		if err != nil {
 			cleanup := context.WithoutCancel(ctx)

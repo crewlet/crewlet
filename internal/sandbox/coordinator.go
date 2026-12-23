@@ -311,6 +311,10 @@ type RunEnding struct {
 	// continued ([resumeRefused]): the resume carries its round on once in a
 	// fresh session, as a refused request's.
 	ResumeRefused bool
+	// Unstarted says the run was the second in a row to end in the session it
+	// continued before its turn began, with nothing to say why ([startMark]): the
+	// resume carries its round on once in a fresh session, this one set aside.
+	Unstarted bool
 	// ContextExhausted says the session the run continued no longer fits its
 	// model's context ([outgrewItsModel]): where the run ended on it before any
 	// work, the resume carries its round on once in a fresh session too.
@@ -462,6 +466,11 @@ type CoordinatorOptions struct {
 	// never failed as one that never connected. Nil settles none.
 	ConnectSettled func(ctx context.Context, turnID string) (unrecorded bool, err error)
 
+	// EndingKnown reports whether how a failed run said it ended names a cause of
+	// its own (a limit, a refused sign-in), which says nothing of the session it
+	// continued (unstarted.go). Nil knows none.
+	EndingKnown func(ctx context.Context, run PendingRun, ended RunEnding) bool
+
 	// Unresumable judges each run parked on a question as its seat is recovered:
 	// non-nil is a run no build will ever resume, ended there rather than left
 	// holding its seat for an answer it cannot take. Nil judges none.
@@ -571,8 +580,15 @@ type CoordinatorOptions struct {
 	// SeatCap is the most runs a seat holds at once, at most one per
 	// conversation (seatcap.go): the engine's, from the seat's
 	// sandbox.max_concurrent_runs, read at every check so an apply moves the
-	// next one. Nil, or an answer below one, is one.
+	// next one, and math.MaxInt for a seat no number limits. Nil, or an answer
+	// below one, is one.
 	SeatCap func(handle string) int
+
+	// SeatStart is what the engine knows of a seat's next turn, asked of each seat
+	// this node holds as the seats waiting for room are judged (roomline.go), and
+	// never under this coordinator's lock. It answers from the node's memory. Nil has
+	// every seat free to start, and none needing room.
+	SeatStart func(handle string) SeatStart
 
 	// Readings is this node's readings of the runs whose boxes it hosts
 	// ([LiveFeeds]): every collection of a run's box here takes the run's,
@@ -863,8 +879,10 @@ type Coordinator struct {
 	recovered func(ctx context.Context, run PendingRun)
 	// connectSettled is [CoordinatorOptions.ConnectSettled].
 	connectSettled func(ctx context.Context, turnID string) (bool, error)
-	stopped        func(ctx context.Context, handle, turnID string)
-	parked         func(ctx context.Context, run PendingRun)
+	// endingKnown is [CoordinatorOptions.EndingKnown].
+	endingKnown func(ctx context.Context, run PendingRun, ended RunEnding) bool
+	stopped     func(ctx context.Context, handle, turnID string)
+	parked      func(ctx context.Context, run PendingRun)
 	// waitedFor is [CoordinatorOptions.WaitedFor].
 	waitedFor func(ctx context.Context, run PendingRun) (types.RunWaited, bool)
 	// unresumable is [CoordinatorOptions.Unresumable].
@@ -887,8 +905,10 @@ type Coordinator struct {
 	// [CoordinatorOptions.GivesBack].
 	served    func(ctx context.Context, run PendingRun) []string
 	givesBack func(run PendingRun) bool
-	// seatCap is [CoordinatorOptions.SeatCap].
-	seatCap func(handle string) int
+	// seatCap and seatStart are [CoordinatorOptions.SeatCap] and
+	// [CoordinatorOptions.SeatStart].
+	seatCap   func(handle string) int
+	seatStart func(handle string) SeatStart
 	// readings is [CoordinatorOptions.Readings].
 	readings ReadingTaker
 	// busy is [CoordinatorOptions.Busy].
@@ -980,8 +1000,10 @@ type Coordinator struct {
 	// kept is the node's kept boxes (keptbox.go).
 	kept keptState
 	// roomWaits is each launch waiting for room now, by turn
-	// ([Coordinator.RoomWaits]).
+	// ([Coordinator.RoomWaits]), and room the seats whose mail waits for it, with
+	// what turns were given as they started (roomline.go), under mu.
 	roomWaits roomWaits
+	room      roomLine
 
 	// mainThreadWait bounds reading a job's main thread at its collection
 	// ([MainThreadReadWait], [Coordinator.readMainThread]); verdictWait and
@@ -1149,7 +1171,10 @@ type Coordinator struct {
 	life     context.Context
 	end      context.CancelFunc
 	inflight sync.WaitGroup
-	closed   bool
+	// loops are what runs for all of life, which Stop waits for as well. APART FROM
+	// inflight, or whoever waits for the work under way would wait for the stop.
+	loops  sync.WaitGroup
+	closed bool
 
 	// lastCalls ends one teardown's grace after the stop ends life, cutting
 	// endLastCalls: life CARRIES it ([stopBoundKey]), so every call work on life
@@ -1242,6 +1267,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		ended:              opts.Ended,
 		recovered:          opts.Recovered,
 		connectSettled:     opts.ConnectSettled,
+		endingKnown:        opts.EndingKnown,
 		unresumable:        opts.Unresumable,
 		stopped:            opts.Stopped,
 		parked:             opts.Parked,
@@ -1256,6 +1282,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		served:             opts.Served,
 		givesBack:          opts.GivesBack,
 		seatCap:            opts.SeatCap,
+		seatStart:          opts.SeatStart,
 		readings:           opts.Readings,
 		busy:               opts.Busy,
 		node:               opts.Node,
@@ -1372,10 +1399,17 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		}
 		return make(chan struct{}, n)
 	})
+	// THE LINE FOR THE NODE'S ROOM, and its caller for the coordinator's life
+	// (roomline.go).
+	c.room = roomLine{seats: map[string]*roomSeat{}, claims: map[*RoomClaim]struct{}{}, kick: make(chan struct{}, 1)}
+	if c.boxBudget.keeps() {
+		c.boxBudget.tell(c.kickRoomLine)
+	}
+	c.loops.Go(func() { c.keepRoomLine(c.life) })
 	if c.kept.heads != nil {
-		c.inflight.Go(func() { c.RunKeptWatch(c.life) })
+		c.loops.Go(func() { c.RunKeptWatch(c.life) })
 		if c.kept.archives != nil {
-			c.inflight.Go(func() { c.runSealer(c.life) })
+			c.loops.Go(func() { c.runSealer(c.life) })
 		}
 	}
 	return c, nil
@@ -1411,6 +1445,8 @@ func (c *Coordinator) Stop() {
 	c.mu.Unlock()
 	c.end()
 	grace := time.AfterFunc(discardGrace, func() { c.endLastCalls(errStopGrace) })
+	// THE LOOPS FIRST: one may still start work.
+	c.loops.Wait()
 	c.inflight.Wait()
 	// Nothing is left to wait for, so the grace ends.
 	grace.Stop()
@@ -2006,12 +2042,19 @@ func (c *Coordinator) completeAdmitted(adm admitted, ev types.ExecutorFinished,
 		InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
 		CacheReadTokens: result.CacheReadTokens, CacheWriteTokens: result.CacheWriteTokens,
 		SpendGap: result.SpendGap,
-		Ended: RunEnding{Text: result.Text, Error: result.Error, Event: result.Event,
-			Limits: result.Limits, NoLimitExit: result.NoLimitExit, Success: result.Success, At: run.Launch.CollectedAt,
-			Refused: requestRefused(run, result), ResumeRefused: resumeRefused(run, result),
-			ContextExhausted: outgrewItsModel(run, result)},
+		Ended:    runEnding(run, result),
 	}, seen)
 	return err
+}
+
+// runEnding is how run's collected job said it ended, as its resume reads it.
+func runEnding(run PendingRun, result Result) RunEnding {
+	return RunEnding{Text: result.Text, Error: result.Error, Event: result.Event,
+		Limits: result.Limits, NoLimitExit: result.NoLimitExit, Success: result.Success, At: run.Launch.CollectedAt,
+		Refused: requestRefused(run, result), ResumeRefused: resumeRefused(run, result),
+		Unstarted: run.Unstarted != nil && run.Unstarted.Aside && !run.Unstarted.Answered &&
+			run.Unstarted.Launch == run.LaunchID,
+		ContextExhausted: outgrewItsModel(run, result)}
 }
 
 // settledConnect is run as a collection reads it, where its row holds no
@@ -2099,6 +2142,9 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 			return run, Result{}, false, c.collectFailed(ctx, run, storeSilent(ctx, err))
 		}
 		run.SpentSessions = withSpent(run.SpentSessions, spent, sessions)
+	}
+	if run, err = c.markStart(ctx, run, result); err != nil {
+		return run, Result{}, false, c.collectFailed(ctx, run, storeSilent(ctx, err))
 	}
 
 	// Carried on the claimed row from here, so a handed-back claim carries every
@@ -2563,7 +2609,9 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// records it ([asCollected]): a run its cap ended drops its parting
 	// question, so judged on the claimed row its session would be kept and then
 	// retired by the same collection.
-	at.spent = sessionSpent(asCollected(run, result, ended))
+	collected, said := asCollected(run, result, ended)
+	at.spent = sessionSpent(collected, said)
+	at.keepsNothing = keepsNothing(collected, said)
 	// THE JOB'S MAIN THREAD, read once on the box's host before the take
 	// (mainthread.go): the harness's count of the session with its anchor, and
 	// its next-request estimate, kept on the result and written with how the
@@ -5291,21 +5339,19 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 				return fmt.Errorf("sandbox: ending run %s, whose lost job's box is not read yet: %w",
 					run.TurnID, err)
 			}
-			if run.asksReceipts() {
-				// THE ROW AGAIN, holding the verdict the read wrote, which step 8
-				// reports from.
-				readCtx, readDone := c.endingRead(ctx)
-				current, found, err := c.pending.Get(readCtx, run.TurnID)
-				readDone()
-				switch {
-				case err != nil:
-					return fmt.Errorf("sandbox: ending run %s, whose row could not be read again after its "+
-						"lost job's box: %w", run.TurnID, err)
-				case !found || current.Ending == nil || current.Ending.ID != run.Ending.ID:
-					return nil
-				}
-				run, rowRead = current, true
+			// THE ROW AGAIN, holding what the read wrote there: the verdict on its
+			// served notes, and whether its model answered, which its end says.
+			readCtx, readDone := c.endingRead(ctx)
+			current, found, err := c.pending.Get(readCtx, run.TurnID)
+			readDone()
+			switch {
+			case err != nil:
+				return fmt.Errorf("sandbox: ending run %s, whose row could not be read again after its "+
+					"lost job's box: %w", run.TurnID, err)
+			case !found || current.Ending == nil || current.Ending.ID != run.Ending.ID:
+				return nil
 			}
+			run, rowRead = current, true
 		}
 		if run.passesRunning() {
 			// THE JOB'S HARNESS STILL RUNS ITS PASSES after the turn, in the
@@ -6625,6 +6671,9 @@ func (c *Coordinator) ReleaseSeat(handle string) {
 	c.dropMeetClaimsLocked(handle)
 	delete(c.freed, handle)
 	delete(c.asideFull, handle)
+	// AND ITS PLACE IN LINE FOR ROOM: its mail is the successor's.
+	delete(c.room.seats, handle)
+	c.kickRoomLine()
 	c.releaseUnreadPassesLocked(handle)
 	maps.DeleteFunc(c.heldRuns, func(_ string, r heldRun) bool { return r.handle == handle })
 	maps.DeleteFunc(c.waitingRuns, func(_ string, r heldRun) bool { return r.handle == handle })

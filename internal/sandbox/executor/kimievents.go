@@ -679,7 +679,7 @@ func (d *kimiEvents) item(turn string, it kimiItem) {
 				d.answer += "\n\n" + it.Text
 			}
 		}
-		d.transcript.add(text)
+		d.transcript.said(text)
 	case "user_message":
 		if strings.HasPrefix(it.ItemID, kimiNotePrefix) {
 			d.transcript.add(activityline.Words(activityline.TagSteer, firstLine(it.Text, transcriptDetailLimit)))

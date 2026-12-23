@@ -212,6 +212,9 @@ func (c *Coordinator) collectStopped(ctx context.Context, run PendingRun, rowRea
 		return PendingRun{}, err
 	}
 	if read {
+		if run, err = c.markAnswered(ctx, run, result); err != nil {
+			return PendingRun{}, err
+		}
 		collection.InputTokens, collection.OutputTokens = result.InputTokens, result.OutputTokens
 		collection.CacheReadTokens, collection.CacheWriteTokens = result.CacheReadTokens, result.CacheWriteTokens
 		collection.SpendGap = result.SpendGap

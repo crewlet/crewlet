@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisor/duty"
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/clocktest"
 	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
@@ -28,8 +29,8 @@ type fakeDeep struct {
 	// wrote, where set, is told each time a run has written its line and
 	// its checkpoint.
 	wrote chan struct{}
-	// late is a further line each run writes, this long after it began.
-	late []time.Duration
+	// late, where set, has a run write a further line and checkpoint once it is told to.
+	late chan struct{}
 }
 
 func (f *fakeDeep) Assigned() bool { return f.assigned }
@@ -42,11 +43,13 @@ func (f *fakeDeep) Deep(ctx context.Context, now time.Time, _, _ []advisor.Store
 	f.mu.Unlock()
 	io.Progress(duty.Line{At: now, Step: advisordomain.ProgressRead, Text: "reading capacity", Detail: "capacity"})
 	io.Checkpoint(now, json.RawMessage(fmt.Sprintf(`{"agenda":[{"id":"A1","verdict":"confirmed"}],"run":%d}`, f.runs)))
-	for _, d := range f.late {
-		io.Progress(duty.Line{At: now.Add(d), Step: advisordomain.ProgressNote, Text: "late " + d.String()})
-	}
 	if f.wrote != nil {
 		f.wrote <- struct{}{}
+	}
+	if f.late != nil {
+		<-f.late
+		io.Progress(duty.Line{At: now, Step: advisordomain.ProgressNote, Text: "late"})
+		io.Checkpoint(now, json.RawMessage(`{"late":true}`))
 	}
 	select {
 	case <-f.release:
@@ -250,27 +253,40 @@ func TestOnePressIsOneRunOfTheChecksAndTheInvestigation(t *testing.T) {
 	}
 }
 
-// A LINE IS WRITTEN ONLY WHILE THIS HOLDER'S OWN CLAIM STANDS: the line's
-// instant and the claim's are both this node's own readings, a judgement it
-// makes of itself (//fleettime:local), so a line within LeaseTTL of the claim
-// is written and one at it, when a peer may hold the lease, is not. Mutation:
-// write every line, or judge the claim's lapse late, and a case goes red.
+// A LINE AND A CHECKPOINT ARE WRITTEN ONLY WHILE THIS HOLDER'S OWN CLAIM STANDS, by this node's
+// own clock as they are written, whatever instant they carry: a claim is as old as the older of
+// that clock's two readings says, since a wall clock set back shortens one and a host's sleep
+// stops the other. Mutations: write each that comes; judge the lapse late, or by the instant a
+// line carries, or on either reading alone.
 func TestALineIsWrittenOnlyWhileThisHoldersOwnClaimStands(t *testing.T) {
 	t.Parallel()
-	l, r, c := &fakeLog{}, &fakeReader{signature: "r1"}, &clock{now: start}
-	d := newDuty(l, r, nil, c)
-	deep := &fakeDeep{assigned: true, release: make(chan struct{}),
-		late: []time.Duration{duty.LeaseTTL - time.Second, duty.LeaseTTL}}
-	d.Deep = deep
-	l.requested = []duty.Request{{Run: "pressed", By: "owner", Kind: advisordomain.RunKindDeep}}
-	d.Claim = func(context.Context) (bool, error) { return true, nil }
-	step(t, d)
-	close(deep.release)
-	d.WaitDeep()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	late := slices.DeleteFunc(slices.Clone(l.progress), func(line string) bool { return !strings.Contains(line, ": late ") })
-	if want := []string{"pressed: late " + (duty.LeaseTTL - time.Second).String()}; !slices.Equal(late, want) {
-		t.Errorf("late lines written %q, want %q: none at the claim's lapse", late, want)
+	for name, tc := range map[string]struct {
+		monotonic, wall time.Duration
+		written         bool
+	}{
+		"within the lease":                   {duty.LeaseTTL - time.Second, duty.LeaseTTL - time.Second, true},
+		"as it runs out":                     {duty.LeaseTTL, duty.LeaseTTL, false},
+		"after the host slept past it":       {0, duty.LeaseTTL, false},
+		"past it with the wall clock back":   {duty.LeaseTTL, -time.Hour, false},
+		"within it with the wall clock back": {time.Second, -time.Hour, true},
+	} {
+		l, c := &fakeLog{}, &clock{now: time.Now()}
+		d := newDuty(l, &fakeReader{signature: "r1"}, nil, c)
+		deep := &fakeDeep{assigned: true, release: make(chan struct{}), wrote: make(chan struct{}, 1), late: make(chan struct{})}
+		d.Deep = deep
+		l.requested = []duty.Request{{Run: "pressed", By: "owner", Kind: advisordomain.RunKindDeep}}
+		d.Claim = func(context.Context) (bool, error) { return true, nil }
+		step(t, d)
+		<-deep.wrote
+		c.now = clocktest.Parted(t, c.now, tc.monotonic, tc.wall)
+		deep.late <- struct{}{}
+		close(deep.release)
+		d.WaitDeep()
+		if got := slices.Contains(l.progress, "pressed: late"); got != tc.written {
+			t.Errorf("%s: the line was written %t, want %t", name, got, tc.written)
+		}
+		if got := string(l.checkpoints["pressed"]) == `{"late":true}`; got != tc.written {
+			t.Errorf("%s: the checkpoint was written %t, want %t", name, got, tc.written)
+		}
 	}
 }

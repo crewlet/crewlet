@@ -125,8 +125,8 @@ func TestTheIntakesDecisionsAreClosedAndItsPromptNamesEach(t *testing.T) {
 // A WORKING SEAT SET TO DECIDE TAKES NEW WORK ON OR LETS IT WAIT, AS IT DECIDES
 // (ADR-0169). `now` starts it beside the running run; either way of waiting
 // sets it aside, its writer told which, and it starts, asked about once, when
-// the run stops working. A decision nobody makes starts it, and so does a seat
-// left at `fixed`, which is asked nothing.
+// the run stops working. A decision nobody makes starts it beside one run, and so
+// does a seat left at `fixed`, which is asked nothing.
 //
 // Mutation: start whatever the seat decides, set it aside where the model
 // decided nothing, or ask a seat at `fixed`, and this goes red.
@@ -168,6 +168,46 @@ func TestAWorkingSeatTakesNewWorkOnOrLetsItWaitAsItDecides(t *testing.T) {
 			}
 			if asked := len(r.model.Seen()); asked != tc.asked {
 				t.Errorf("a seat with nothing working was asked about it again: %d times in all", asked)
+			}
+		})
+	}
+}
+
+// WORK NOBODY DECIDED ON GOES BY THE COUNT OF THE SEAT'S RUNS, as at `fixed`. Beside
+// two at work a seat that names no number lets it wait, its writer told, and is asked
+// again as one stops; one that names three starts it. So a model that is down never has
+// a seat no number limits start whatever its node has room for.
+//
+// Mutation: start whatever nobody decided on, or hold every seat to the default, and
+// this goes red.
+func TestWorkNobodyDecidedOnGoesByTheCountOfTheSeatsRuns(t *testing.T) {
+	t.Parallel()
+	three := 3
+	for name, tc := range map[string]struct {
+		atOnce *int
+		starts bool
+	}{"no number": {nil, false}, "three": {&three, true}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			failed := llmtest.Run{Err: errors.New("the harness failed")}
+			r, coordinator, ran := intakeRig(t, failed, failed)
+			r.e.Company().Org.AgentSeatByHandle("swe").Sandbox.MaxConcurrentRuns = tc.atOnce
+			anotherRun(t, r, coordinator, "run-2", "boss", "chat:C5")
+			ev := r.post(t, "ceo", "chat:C2", "what is the build status", 7)
+			want := []string{ev.ID.String()}
+			if got := ran(); tc.starts && (len(got) != 1 || !slices.Equal(got[0], want)) || !tc.starts && len(got) != 0 {
+				t.Fatalf("beside two runs, turns ran on %v, want started %v", got, tc.starts)
+			}
+			if tc.starts {
+				return
+			}
+			if told := toldOf(r, ev); told != finishesFirstLine {
+				t.Errorf("the writer was told %q, want %q", told, finishesFirstLine)
+			}
+			parks(t, r, coordinator, "run-2")
+			if got := ran(); len(got) != 1 || !slices.Equal(got[0], want) || len(r.model.Seen()) != 2 {
+				t.Fatalf("as one run stopped, turns ran on %v with the seat asked %d times, want the message, asked "+
+					"again", got, len(r.model.Seen()))
 			}
 		})
 	}
@@ -447,7 +487,8 @@ func TestAnIntakeIsToldWhoWroteTheWorkAndWhatIsLeftOfEachBudget(t *testing.T) {
 	ctx := t.Context()
 	r, _, _ := intakeRig(t)
 	company := r.e.Company()
-	seat := company.Org.AgentSeatByHandle("swe")
+	seat, atOnce := company.Org.AgentSeatByHandle("swe"), 3
+	seat.Sandbox.MaxConcurrentRuns = &atOnce
 	seat.TokenBudget = org.TokenCeilings{period.Day: 1000}
 	company.Org.TokenBudget = org.TokenCeilings{period.Month: 9000}
 	runs, err := r.e.workingRuns(ctx, "swe")
@@ -460,7 +501,7 @@ func TestAnIntakeIsToldWhoWroteTheWorkAndWhatIsLeftOfEachBudget(t *testing.T) {
 			Writer: &types.NotificationWriter{Kind: iam.ActorHuman, Seat: who}}, events.TraceContext{})
 	}
 	in := r.e.workIntake(ctx, company, "swe", []*events.Event{from("boss"), from("ceo"),
-		events.New(types.TaskAssigned{Description: "post the standup", Schedule: "standup"}, events.TraceContext{})}, runs, 3)
+		events.New(types.TaskAssigned{Description: "post the standup", Schedule: "standup"}, events.TraceContext{})}, runs)
 	if len(in.New) != 3 || in.New[0].Message == nil || in.New[1].Message == nil {
 		t.Fatalf("the intake was handed %+v, want two messages and a task", in.New)
 	}
@@ -472,8 +513,8 @@ func TestAnIntakeIsToldWhoWroteTheWorkAndWhatIsLeftOfEachBudget(t *testing.T) {
 	if task := in.New[2]; task.Message != nil || !strings.Contains(task.Lead+task.Text, "post the standup") {
 		t.Errorf("a schedule's task is handed as %+v, want its words", task)
 	}
-	if len(in.Runs) != 1 || in.Runs[0].For != "lead" || in.Room != 3 {
-		t.Errorf("the running work is %+v at room %d, want lead's run at three", in.Runs, in.Room)
+	if len(in.Runs) != 1 || in.Runs[0].For != "lead" || in.AtOnce != 3 {
+		t.Errorf("the running work is %+v of %d at once, want lead's run of three", in.Runs, in.AtOnce)
 	}
 	if len(in.Budgets) != 2 || in.Budgets[0].Company || in.Budgets[0].Limit != 1000 || in.Budgets[0].Period != "day" ||
 		!in.Budgets[1].Company || in.Budgets[1].Limit != 9000 || in.Budgets[1].Period != "month" ||
@@ -486,14 +527,14 @@ func TestAnIntakeIsToldWhoWroteTheWorkAndWhatIsLeftOfEachBudget(t *testing.T) {
 	for i := range burst {
 		burst[i] = from("ceo")
 	}
-	if in := r.e.workIntake(ctx, company, "swe", burst, runs, 3); len(in.New) != maxIntakeWork || in.Earlier != 3 {
+	if in := r.e.workIntake(ctx, company, "swe", burst, runs); len(in.New) != maxIntakeWork || in.Earlier != 3 {
 		t.Errorf("a burst is shown as %d messages with %d before them, want the newest %d and 3", len(in.New),
 			in.Earlier, maxIntakeWork)
 	}
 
 	_, company.catalogue = artifactBoxManager(t)
 	r.e.epoch.current.Store(&Company{Org: &org.Organization{Name: "Acme"}})
-	if in := r.e.workIntake(ctx, company, "swe", burst[:1], runs, 3); len(in.Budgets) != 2 {
+	if in := r.e.workIntake(ctx, company, "swe", burst[:1], runs); len(in.Budgets) != 2 {
 		t.Errorf("a seat a revision removed as it was asked is told of the budgets %+v, want those it had", in.Budgets)
 	}
 }
@@ -519,7 +560,7 @@ func TestAnIntakeOnAnEventSaysWhatHappened(t *testing.T) {
 				Sender: "boss", Body: body, Addressed: true,
 				Happened: notify.Happening(did, types.NotificationFact{Label: "Issue", Value: "ENG-7"}),
 				Writer:   &types.NotificationWriter{Kind: iam.ActorHuman, Seat: "boss"}}, events.TraceContext{})
-			in := r.e.workIntake(ctx, r.e.Company(), "swe", []*events.Event{ev}, runs, 3)
+			in := r.e.workIntake(ctx, r.e.Company(), "swe", []*events.Event{ev}, runs)
 			token := provenance.NewBoundary()
 			msg := prompts.BuildIntake(token, in)
 			for _, want := range []string{did + "\n- Issue: \"ENG-7\"\n", "Done by ", "a person who leads the seat."} {

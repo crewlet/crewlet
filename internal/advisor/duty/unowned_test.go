@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -63,6 +64,79 @@ func TestAnOrphanedSlotRunIsRecordedInterruptedOnTheNextTick(t *testing.T) {
 		if assigned && (deep.runs != 1 || deep.resumed[0] != "" || recordOf(l, "run-1") == nil) {
 			t.Errorf("the slot's own run ran %d times, handed %q; want it once, fresh, under a new id",
 				deep.runs, deep.resumed)
+		}
+	}
+}
+
+// awayCheckpoints is the advisor log answering nothing of where a run stood until it is back.
+type awayCheckpoints struct {
+	*fakeLog
+	back atomic.Bool
+}
+
+func (l *awayCheckpoints) Resume(ctx context.Context, run string) (json.RawMessage, error) {
+	if !l.back.Load() {
+		return nil, errAway
+	}
+	return l.fakeLog.Resume(ctx, run)
+}
+
+// stoodAt is a checkpoint of a run that had spent of its bounds.
+const stoodAt = `{"agenda":[],"reads":[],"so_far":{"tokens_before":1200000,"minutes":12.5,"rounds":30,` +
+	`"bounds":{"tokens":2000000,"minutes":20,"rounds":80}}}`
+
+// A RUN NOBODY HOLDS IS CLOSED SAYING WHAT IT HAD SPENT, by the newest checkpoint it left, since
+// the company was charged for it. While the log does not answer for that it is left to a later
+// tick. Mutations: close it without; close it while the log is away.
+func TestARunNobodyHoldsIsClosedSayingWhatItHadSpent(t *testing.T) {
+	t.Parallel()
+	began := time.Date(2030, 1, 6, 3, 0, 0, 0, time.UTC)
+	l := &fakeLog{checkpoints: map[string]json.RawMessage{"orphan": json.RawMessage(stoodAt)}}
+	heardAt(t, l, "orphan", began, began.Add(7*time.Minute))
+	d, away := newDuty(l, &fakeReader{signature: "r1"}, nil, &clock{now: start}), &awayCheckpoints{fakeLog: l}
+	d.Log = away
+	if err := d.Step(t.Context()); !errors.Is(err, errAway) || recordOf(l, "orphan") != nil {
+		t.Fatalf("with the log away: %v, record %+v; want that said and the run left", err, recordOf(l, "orphan"))
+	}
+	away.back.Store(true)
+	step(t, d)
+	got := recordOf(l, "orphan")
+	if got == nil || got.Status != duty.RunInterrupted {
+		t.Fatalf("the orphan's record = %+v, want it interrupted", got)
+	}
+	said, err := json.Marshal(got.Model)
+	want := `{"bounds":{"tokens":2000000,"minutes":20,"rounds":80},"minutes":12.5,"reason":"` + duty.InterruptedSaid +
+		`","status":"failed","tokens_before":1200000}`
+	if err != nil || string(said) != want {
+		t.Errorf("the record says %s (%v), want %s", said, err, want)
+	}
+}
+
+// A TAKEOVER THE LOG DOES NOT ANSWER FAILS, NEVER STARTS OVER, which would spend the run's bounds
+// again; it says what the run before it spent wherever that was read. Mutations: go on without
+// the checkpoint; leave what it says out of the record.
+func TestATakeoverTheLogDoesNotAnswerIsNotStartedOver(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		over func(*fakeLog) duty.Log
+		says bool
+	}{
+		"where the run stood is unread": {func(l *fakeLog) duty.Log { return &awayCheckpoints{fakeLog: l} }, false},
+		"the findings are unread":       {func(l *fakeLog) duty.Log { return &fickleLog{fakeLog: l, away: readFindings} }, true},
+	} {
+		l := &fakeLog{checkpoints: map[string]json.RawMessage{"pressed": json.RawMessage(stoodAt)},
+			requested: []duty.Request{{Run: "pressed", By: "owner", Kind: advisordomain.RunKindDeep}}}
+		d, deep := newDuty(l, &fakeReader{signature: "r1"}, nil, &clock{now: start}), &paidDeep{run: concluded()}
+		d.Log, d.Deep = tc.over(l), deep
+		_ = d.Step(t.Context())
+		d.WaitDeep()
+		got := recordOf(l, "pressed")
+		if deep.runs != 0 || got == nil || got.Status != duty.RunFailed {
+			t.Fatalf("%s: the model ran %d times, recorded as %+v; want it failed without the model", name, deep.runs, got)
+		}
+		model, _ := got.Model.(map[string]any)
+		if _, says := model["tokens_before"]; says != tc.says || model["reason"] == nil {
+			t.Errorf("%s: the record says %v, want why, and what was spent: %t", name, model, tc.says)
 		}
 	}
 }

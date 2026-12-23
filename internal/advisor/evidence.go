@@ -291,6 +291,7 @@ var detectors = []detector{
 	{ClassMergeNoChecks, sourceMerges, mergeNoChecks},
 	{ClassPoolWaits, sourceEpisodes, poolWaits},
 	{ClassBoxRoomHeld, sourceEpisodes, boxRoomHeld},
+	{ClassBoxQuotaHeld, sourceEpisodes, boxQuotaHeld},
 	{ClassFalseAlarm, sourceEpisodes, falseAlarm},
 	{ClassOutsideUnlinked, sourceUnlinked, outsideUnlinked},
 }

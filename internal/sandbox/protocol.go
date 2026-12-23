@@ -827,11 +827,24 @@ type Result struct {
 	// continued, before it made a model request: what every later launch of
 	// that session meets again, so none continues it ([resumeRefused]) and its
 	// record says so (types.ExecutorErrorResumeRefused). Set only by a runner
-	// whose decoder reads the refusal as its release was measured to say it;
-	// today Hermes Agent's (a resume answer past its client's 8 MiB frame) and
-	// Pi's (a session file with no valid header). Read only on a run that did
+	// that reads the refusal as its releases were measured to say it: every one
+	// whose harness refuses rather than start an empty session
+	// (internal/sandbox/executor's resumeRefuser). Read only on a run that did
 	// not succeed, and the box's word, as ContextExhausted is.
 	ResumeRefused bool
+
+	// NotStarted says the run's harness exited on a failure of its own and is
+	// KNOWN to have ended before its turn began: its stream shows nothing past
+	// what comes before one, and its count, read whole, no request. NEVER JUDGED
+	// BY THE REQUESTS ALONE, which most harnesses show only once answered, so an
+	// outage would read as a run that did not start. False where any of it is not
+	// known. What counts against the session it was to run in (unstarted.go).
+	NotStarted bool
+
+	// ModelUnreached says a run that is NotStarted ended because nothing answered at
+	// its model's address, in its harness's measured words
+	// (internal/sandbox/executor's modelUnreacher): no fault of its session.
+	ModelUnreached bool
 
 	// RoundCapped says the run ended on the round cap its launch handed it
 	// before it finished, within it (types.ExecutorErrorMaxTurns): the
@@ -909,6 +922,13 @@ type Result struct {
 	// ([PendingRun.RoundSteps]).
 	Steps        []runstep.Step
 	StepsDropped int
+
+	// ModelAnswered says the run's stream shows its model's own words or a tool
+	// call, its harness's own tools' included: the one sign that it answered where
+	// the run was killed before its harness stated its tokens, as eight of the
+	// eleven do only at their end (unstarted.go). Never the harness's words for a
+	// request that was refused.
+	ModelAnswered bool
 
 	// Withheld is every piece the collection refused or did not show, for
 	// the node that read the box to count ([CoordinatorOptions.Collects]);
@@ -1290,11 +1310,11 @@ type boxPaused struct{ err error }
 func (p boxPaused) Error() string   { return p.err.Error() }
 func (p boxPaused) Unwrap() []error { return []error{p.err, ErrBoxPaused} }
 
-// ErrNoRoom is a [Provider.Create] refused because the cell has no room for
-// another box now: the kubernetes cell's namespace quota full, or closed at a
-// reached ceiling. It waits for a box to end ([WhyProviderUnavailable]), so a
-// caller that can hold its work while it waits, as a check runner does, holds
-// it rather than failing it.
+// ErrNoRoom is a cell with no room for another box now: the node's machine, for a
+// turn that asks before it starts ([Coordinator.ClaimRoom]), or the kubernetes cell's
+// namespace quota, full or closed at a reached ceiling, for a [Provider.Create] it
+// refused ([WhyProviderUnavailable]). It waits for a box to end, so a caller that can
+// hold its work while it waits, as a check runner does, holds it rather than failing it.
 var ErrNoRoom = errors.New("sandbox: the cell has no room for another box now")
 
 // noRoom is a backend's own sentence saying its cell is full, which is also

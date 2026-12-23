@@ -81,6 +81,15 @@
 // Crewlet or Crewlet's own tracker, and neither gets a word until they send it
 // (ADR-2996).
 //
+// # The model looks into what no rule can fix (ADR-3210)
+//
+// A finding whose fix is Ask Crewlet names no change, because its cause is in what the
+// engine logged and in what changed before it. Where the company assigns the Advisor a
+// model, the duty has it look into such a finding soon after it opens ([PlanLooks]) and
+// keeps what it came to ([Looked]), each word of it checked against what it was shown
+// ([Shown.Check]). A look sends nothing: Ask Crewlet still drafts the change, and a person
+// sends it.
+//
 // # What the atlas shows needs a person
 //
 // atlas.go reads five more classes off the company's atlas as its asker reads
