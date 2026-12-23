@@ -500,16 +500,12 @@ type memoryRead struct {
 //
 // A FILE THAT IS GONE, EMPTY OR NOT REACHED SAYS NOTHING OF ITS LINES, however the
 // run ended, and none does of a run that did not end by itself: each line such a
-// file was laid stays while its note does ([executorkeep.KeepClaudeIndex]). A
-// note is gone where the launch restored it and the whole listing lacks it, so
-// one a launch had to leave out keeps its line. Passed is an index the launch laid
-// nothing of where the take reads: a first take's place, a scope not read.
-func (m *memoryRead) leftIndexes(row memoryStore, rec memoryLaunch, ended bool, passed func(index string) bool) {
+// file was laid stays while its note does ([executorkeep.KeepClaudeIndex]), one
+// going only where gone says the take removes it: judged here by itself, a line
+// would go whose note the seat keeps. Passed is an index the launch laid nothing
+// of where the take reads: a first take's place, a scope not read.
+func (m *memoryRead) leftIndexes(row memoryStore, rec memoryLaunch, ended bool, gone, passed func(p string) bool) {
 	listed := m.listed()
-	stands := func(p string) bool {
-		_, restored := rec.Base[p]
-		return listed[p] || !restored || slices.ContainsFunc(m.unlisted, func(s string) bool { return within(p, s) })
-	}
 	for index, first := range rec.First {
 		if passed(index) {
 			continue
@@ -529,7 +525,7 @@ func (m *memoryRead) leftIndexes(row memoryStore, rec memoryLaunch, ended bool, 
 				continue
 			}
 			kept, back := executorkeep.KeepClaudeIndex(content, h.laid, m.files[h.other], func(note string) bool {
-				return stands(path.Join(path.Dir(index), note))
+				return !gone(path.Join(path.Dir(index), note))
 			})
 			if back || whole && !ended {
 				m.files[h.at] = kept
@@ -2536,16 +2532,6 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	if err != nil {
 		return sandbox.MemoryTake{}, err
 	}
-	read.leftIndexes(row, rec, ended, func(index string) bool {
-		scope, _ := row.scopeOf(paths, index)
-		_, placed := scope.inBox(places)
-		return atAlso[scope.Dir].first || skipped[scope.stored()] || !placed
-	})
-	for p := range maps.Clone(fresh) {
-		if index, ok := row.moreOf(p); ok {
-			fresh[index] = true
-		}
-	}
 	// WHAT A CUT LISTING READ IS STILL TAKEN, each file being whole; what it
 	// no longer holds is not told from what it did not reach.
 	for _, p := range read.unlisted {
@@ -2561,6 +2547,36 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	for _, p := range read.inCheckout {
 		skipped[p] = true
 		take.LeftOut.Add(p, executorkeep.LeftInCheckout)
+	}
+	held := keptBehind(read, rec.Base)
+	listed := read.listed()
+	// gone reports whether the run removed p: a file the launch restored that no
+	// listing names where the take would have found it. ONE JUDGEMENT, the
+	// removals' and the index lines' alike, so no line goes without its note.
+	gone := func(p string) bool {
+		if _, restored := rec.Base[p]; !restored || listed[p] {
+			return false
+		}
+		scope, _ := row.scopeOf(paths, p)
+		st, at := atAlso[scope.Dir]
+		// A TAKE AT A STATED PLACE judges removals only among the files the
+		// launch restored there: one it restored where it placed the scope
+		// alone is not missing from where the harness kept it. A first take
+		// there judges none: the launch restored nothing there.
+		return !skipped[scope.stored()] && !held.holds(p) &&
+			(!at || !st.first && slices.Contains(rec.AlsoFiles[scope.Dir], p))
+	}
+	read.leftIndexes(row, rec, ended, gone, func(index string) bool {
+		scope, _ := row.scopeOf(paths, index)
+		s := scope.stored()
+		// A listing cut short read some of its scope, any other skipped one none.
+		return atAlso[scope.Dir].first || skipped[s] && !slices.Contains(read.unlisted, s)
+	})
+	listed = read.listed()
+	for p := range maps.Clone(fresh) {
+		if index, ok := row.moreOf(p); ok {
+			fresh[index] = true
+		}
 	}
 	// THE LAUNCH'S OWN PLACE IS NO OTHER KEY where the take reads the scope
 	// elsewhere or nowhere ([memoryStore.heldToStated]): the launch wrote it.
@@ -2623,7 +2639,6 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			take.LeftOut.Add(p, executorkeep.LeftDelivered)
 		}
 	}
-	held := keptBehind(read, rec.Base)
 	for _, p := range held.named() {
 		// NOT UNLISTED, which holds no removal: what the turn took out of a note
 		// may lie behind the link alone, and the next launch replaces the link.
@@ -2763,18 +2778,11 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		}
 		take.LeftOut.Add(p, executorkeep.LeftNeverCarried)
 	}
-	listed := read.listed()
 	for _, p := range slices.Sorted(maps.Keys(rec.Base)) {
-		scope, _ := row.scopeOf(paths, p)
-		st, at := atAlso[scope.Dir]
-		// A TAKE AT A STATED PLACE judges removals only among the files the
-		// launch restored there: one it restored where it placed the scope
-		// alone is not missing from where the harness kept it. A first take
-		// there judges none: the launch restored nothing there.
-		if listed[p] || skipped[scope.stored()] || held.holds(p) ||
-			(at && (st.first || !slices.Contains(rec.AlsoFiles[scope.Dir], p))) {
+		if !gone(p) {
 			continue
 		}
+		scope, _ := row.scopeOf(paths, p)
 		take.Changes = append(take.Changes, executorkeep.FileChange{Path: p, Kind: scope.Kind,
 			Format: row.formatOf(p), Base: rec.onStored(p, rec.Base[p]), Binary: row.isStore(p), StateFile: row.stateFile(paths, p)})
 	}

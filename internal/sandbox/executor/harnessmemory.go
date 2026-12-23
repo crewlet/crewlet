@@ -623,7 +623,8 @@ var harnessMemory = map[string]memoryStore{
 			"line, by the name the run's brief gives. Leave both out of any other note: it holds everywhere. " +
 			"Each launch sorts `MEMORY.md` itself, wherever a line stood: notes of no project, the run's, the " +
 			"others', each the last changed first. What has no room is in `MEMORY-more.md` beside it: search it " +
-			"too. Keep one line per note and nothing between them, or it is not sorted.",
+			"too. Keep one line per note and nothing between them, or it is not sorted. To drop a note, delete " +
+			"its file: its line goes with it.",
 		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
 			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
 			"policy or the start directory's .claude decides as it would in their own session (read, the " +

@@ -47,7 +47,7 @@ const quotedLineRunes = 120
 // quotedLine is line, one of the seat's own index, as a brief quotes it: in code,
 // one line, cut where it is long.
 func quotedLine(line string) string {
-	line = strings.ReplaceAll(strings.TrimSpace(line), "`", "'")
+	line = strings.ReplaceAll(inline(line), "`", "'")
 	if r := []rune(line); len(r) > quotedLineRunes {
 		line = string(r[:quotedLineRunes]) + "…"
 	}
