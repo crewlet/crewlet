@@ -691,3 +691,63 @@ func TestTurnsThatWaitedLeaveTheSetTheyHadInOrder(t *testing.T) {
 			unloaded.Load(), again.Load())
 	}
 }
+
+// A LATE NOTE GETS ITS ROOM FROM A FILE ITS HARNESS WRITES AGAIN, as in order, also
+// where that was written since the filing and where the turn changed it too, the two
+// merged: what is written again never outranks what nothing writes again.
+//
+// Mutations, each red: hold one written since; hold one the turn changed.
+func TestALateNoteTakesTheRoomOfAFileWrittenAgain(t *testing.T) {
+	t.Parallel()
+	const store, again, note = "memory/state.sqlite", "of/again.md", "notes/new.md"
+	line := func(names ...string) *string {
+		var b strings.Builder
+		for _, name := range names {
+			fmt.Fprintf(&b, "- [%s](%s.md) — said\n", name, name)
+		}
+		return new(b.String())
+	}
+	index := func(base, left *string) executorkeep.FileChange {
+		return change(again, executorkeep.ClaudeMemoryIndex, base, left)
+	}
+	for name, c := range map[string]struct{ since, merged bool }{
+		"written before":                       {},
+		"written before, the turn's too":       {merged: true},
+		"written since":                        {since: true},
+		"written since, and the turn's merged": {since: true, merged: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			kept := storeChange(store, storeBytes(1<<10), sealStore(t, objects, store, storeBytes(1<<10)))
+			full := []executorkeep.FileChange{kept, index(nil, line("given"))}
+			for i := range executorkeep.HarnessSetMaxFiles - len(full) {
+				full = append(full, memory(fmt.Sprintf("notes/n%03d.md", i), nil, some("said")))
+			}
+			if res := applyTurn(t, w, turnOf(newTurnID(), full...)); !res.LeftOut.Empty() {
+				t.Fatalf("the premise: the full set left out %+v", res.LeftOut)
+			}
+			taken := takenNow(t, n)
+			if c.since {
+				applyTurn(t, w, turnOf(newTurnID(), index(line("given"), line("given", "since"))))
+			}
+			late := turnOf(newTurnID(), memory(note, nil, some("said")))
+			if c.merged {
+				late.Files = append(late.Files, index(line("given"), line("given", "late")))
+			}
+			late.Together = []executorkeep.Together{{Path: store, Digest: kept.Digest, With: []string{"of"}, Again: []string{"of"}}}
+			res := applyTurn(t, w, filedAt(late, taken))
+
+			set := harnessSet(t, n)
+			_, noted := fileIn(set, note)
+			_, held := fileIn(set, again)
+			if !noted || held || len(res.LeftOut.Files) != 1 || res.LeftOut.Files[0].Path != again ||
+				res.LeftOut.Files[0].Why != executorkeep.LeftEvicted {
+				t.Errorf("the note is kept %v, the file written again %v, and %+v is named; want the note in its room, and it named",
+					noted, held, res.LeftOut.Files)
+			}
+		})
+	}
+}

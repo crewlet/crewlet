@@ -105,8 +105,8 @@ type Reporter struct {
 	sends   atomic.Bool
 	sending atomic.Bool
 	queue   chan pending
-	// shadow is whether an alarm in [ShadowAlarms] stands in the fleet, and
-	// moving whether it hands seats between nodes by design, both as last
+	// shadow is whether an environment alarm stands in the fleet ([shadowing]),
+	// and moving whether it hands seats between nodes by design, both as last
 	// read: true until a read answers, so an unread fleet counts nothing.
 	shadow atomic.Bool
 	moving atomic.Bool
@@ -191,7 +191,7 @@ type Signal struct {
 	Harness *Harness
 	Facts   map[FactKey]FactValue
 	// Shadowed says an outage of the environment can cause this failure, so
-	// it counts nothing while an alarm in [ShadowAlarms] stands. Never a panic.
+	// it counts nothing while an environment alarm stands. Never a panic.
 	Shadowed bool
 	// Held says the report is kept in the company's own record and never sent:
 	// a defect anybody could raise at will goes through SECURITY.md.

@@ -56,7 +56,7 @@ type harnessObjects interface {
 		digest string) (executorkeep.SealedObject, error)
 	OpenHarnessStore(ctx context.Context, f executordomain.HarnessFile) (io.ReadCloser, error)
 	HoldsHarnessObject(ctx context.Context, key objstore.Key) (bool, error)
-	HarnessKeyID() string
+	HarnessFileSealed(size int64) (contentKey string, sealed int64)
 }
 
 // launchMemory is the seat's stored memory for harness, as its launch hands

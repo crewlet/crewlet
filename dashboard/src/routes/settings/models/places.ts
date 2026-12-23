@@ -19,7 +19,7 @@ import type { Seat } from "~/lib/seats.ts";
 export const JOB_WORDS: Record<ModelJob, string> = {
   executor: "coding",
   review: "reviewing",
-  triage: "deciding what to take on",
+  intake: "deciding what to take on",
   assistant: "Ask Crewlet's chat",
   advisor: "the Advisor's findings",
 };

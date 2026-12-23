@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/secrets"
 )
 
 // A HARNESS FILE'S CONTENT, WHERE ITS RECORD HAD NO ROOM FOR IT: one sealed
@@ -135,6 +136,13 @@ func (s *SessionStore) PutHarnessFile(ctx context.Context, handle, harness, path
 	return executorkeep.SealedObject{Object: object, ContentKey: keyID}, nil
 }
 
+// HarnessFileSealed is the content key [SessionStore.PutHarnessFile] seals a text
+// of size bytes under, and how many bytes its object is.
+func (s *SessionStore) HarnessFileSealed(size int64) (contentKey string, sealed int64) {
+	contentKey = s.sealer.ActiveKeyID()
+	return contentKey, secrets.SealedStreamSize(size, contentKey)
+}
+
 // OpenHarnessFile reads a harness file's content back out of the object its
 // row names, every chunk authenticated against [HarnessAAD] and the whole held
 // to the row's digest. A file kept inline is answered as it is; an object
@@ -170,9 +178,6 @@ func (s *SessionStore) OpenHarnessFile(ctx context.Context, f HarnessFile) (stri
 	}
 	return string(plain), nil
 }
-
-// HarnessKeyID is the keyring key a harness file is sealed under now.
-func (s *SessionStore) HarnessKeyID() string { return s.sealer.ActiveKeyID() }
 
 // HoldsHarnessObject reports whether this node's object store holds anything
 // under key, unread. An error is a store that did not say.

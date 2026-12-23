@@ -8,17 +8,6 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// ShadowAlarms are the environment alarms a shadowed class waits out: each is
-// evaluated from a level the host or the fleet is at (a volume, a pool, a
-// clock, a feed, an applier), so while one stands the failures it causes look
-// like the engine's own and are not counted. A panic class is never shadowed.
-var ShadowAlarms = []statelog.Kind{
-	statelog.KindVolumeLow, statelog.KindWALLarge, statelog.KindPoolStarved,
-	statelog.KindClockSkew, statelog.KindFeedStopped, statelog.KindFloorUnknown,
-	statelog.KindMaintenanceOpen, statelog.KindApplyLag, statelog.KindLogStopped,
-	statelog.KindLogTruncated,
-}
-
 // shadowInterval is how often the fleet is read: the alarm
 // table's own evaluation beat, so a raised alarm shadows within one beat of
 // the node that raised it publishing it.
@@ -27,9 +16,11 @@ const shadowInterval = statelog.AlarmInterval
 // shadowTimeout bounds one read of the fleet, well inside a beat.
 const shadowTimeout = shadowInterval / 2
 
-// shadowing reports whether a standing alarm is one a shadowed class waits out.
+// shadowing reports whether a standing alarm is one a shadowed class waits out: an
+// environment's ([statelog.EnvironmentKinds]), under which the failures it causes look
+// like the engine's own and are not counted. A panic class is never shadowed.
 func shadowing(standing []string) bool {
-	return slices.ContainsFunc(ShadowAlarms, func(k statelog.Kind) bool {
+	return slices.ContainsFunc(statelog.EnvironmentKinds(), func(k statelog.Kind) bool {
 		return slices.Contains(standing, string(k))
 	})
 }

@@ -496,9 +496,10 @@ what may be written for it, so the request says when it was filed to wait
   late capture makes where nothing says when the last one went is as of its
   landing, for the same reason.
 - **What waits stays until an upgrade ends.** A late record has a version of its
-  own (`HarnessLateRecordVersion`), written once every node applying the log reads
-  it. A take applied as its job ends asks the lower one, so beside an older node
-  only what already waited is held back.
+  own (`HarnessLateRecordVersion`), at least any other a take may write, and is
+  written once every node applying the log reads it. The two are the same while
+  either record may hold a set past the older bounds, since a take cannot know
+  before its plan: beside an older node every take waits.
 - **A file a newer index line names stands.** A late turn that removed a file
   whose line another turn wrote after the filing never saw that line, so the file
   stays with it and is named `changed_meanwhile`.

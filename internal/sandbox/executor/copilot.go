@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"time"
@@ -318,8 +317,8 @@ func copilotProviderOff(env map[string]string) []string {
 	return off
 }
 
-// copilotRunEnv is the part of a run's script, and of its guard's asks
-// ([copilotAskPrologue]), that sets the environment Copilot starts in: each
+// copilotRunEnv is the part of a run's script, and of every ask of the box's
+// Copilot ([copilotAskEnv]), that sets the environment Copilot starts in: each
 // provider variable the run's own does not set unset ([copilotProviderOff]),
 // then its sign-in ([copilotSignIn]).
 func copilotRunEnv(req sandbox.RunRequest) string {
@@ -532,9 +531,6 @@ func (Copilot) VersionCommand() string { return "copilot --version" }
 // layout is a Copilot archive's: a gzipped tar of the session's files.
 func (Copilot) layout() archiveLayout { return archiveTar }
 
-// charges is false: its meter counts nothing ([carrier.charges]).
-func (Copilot) charges(string, string) bool { return false }
-
 // Continues reports whether a session written by Copilot release writer can be
 // continued in a box whose Copilot is release box ([carrier]): only where both
 // are [copilotFloor], the one release supported. Any other pair, a release
@@ -573,14 +569,6 @@ func (Copilot) ContinuesWriter(writer string) (bool, string) {
 			"%s wrote continues, the release supported", writer, copilotFloor())
 	}
 	return true, ""
-}
-
-// meter is the take's meter of a Copilot archive ([carrier.meter]): no figure.
-// This build reads no count or estimate of a Copilot session's next request
-// off its archive. The archive is left to the caller, which drains it
-// ([startMeter]).
-func (Copilot) meter(context.Context, io.Reader, string, string, *passBudget) (meterReading, error) {
-	return meterReading{}, nil
 }
 
 // sameRelease reports whether version is release, false where it cannot be read.
@@ -1000,10 +988,11 @@ func (c Copilot) homeRestore(p Paths) string {
 
 // artifactDirs is the run's own notes extension ([Paths.CopilotExtension]),
 // which a later run with neither notes nor a cap must not find, the home's
-// other extensions staying beside it; and the guard's scratch home, left only
-// where its ask was killed ([Paths.CopilotGuardDir]).
+// other extensions staying beside it; and the guard's scratch home and the
+// question's, each left only where its ask was killed
+// ([Paths.CopilotGuardDir], [Paths.CopilotPoint]).
 func (Copilot) artifactDirs(p Paths) []string {
-	return []string{p.CopilotExtension(), p.CopilotGuardDir(), p.CopilotMirror()}
+	return []string{p.CopilotExtension(), p.CopilotGuardDir(), p.CopilotPoint(), p.CopilotMirror()}
 }
 
 // notesOffWhy is what switches Copilot's reading of notes off once the guard
@@ -1019,16 +1008,14 @@ func (Copilot) notesOffWhy() string {
 }
 
 // copilotChargeBytes is the fewest bytes a Copilot session's brief is counted
-// at a token: one, the most tokens any estimate can make of n bytes, since
-// Copilot's own estimate was not read.
+// at a token: one, some four times what 1.0.129's own estimate makes of plain
+// words (60,000 bytes at 13,830 tokens, measured). What it leaves over covers
+// what the launch renders anew, the system prompt and the tools, which the
+// session's count has as they stood.
 const copilotChargeBytes sandbox.Charge = 1
 
-// sessionTraits is how a relaunch judges a Copilot session, each value the one
-// that never under-counts its next request, since Copilot compacts at a share
-// of a model window this build cannot read (its catalogue's, behind a
-// sign-in). Its box says no point ([Runner.ReadBoxPoint] marks it unread) and
-// nothing counts the session, so the relaunch always hands the summarized
-// telling, retelling the round's calls from its start.
+// sessionTraits is how a relaunch judges a Copilot session: at the point the
+// launch's box says ([Copilot.readBoxPoint]).
 //   - CallKeyingNone: no reading of the session thins a telling, so every
 //     call after the save point is told;
 //   - [copilotChargeBytes].

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
@@ -149,7 +150,7 @@ func TestARestartDoesNotReRaiseAStandingAlarm(t *testing.T) {
 		if len(again.said) != 0 {
 			t.Fatalf("the boot handed on %v before reading the listings, want nothing", names(again.said))
 		}
-		marks, _ := again.tracker.Marks()
+		marks, _, _ := again.tracker.Marks()
 		if len(marks) != 1 || marks[0].Kind != string(statelog.KindMCPToolsChanged) || !marks[0].Since.Equal(t0) {
 			t.Fatalf("the marks are %+v, want the change standing since %v", marks, t0)
 		}
@@ -181,9 +182,33 @@ func TestARestartDoesNotReRaiseAStandingAlarm(t *testing.T) {
 			if b != back {
 				observe(t, b, []statelog.Alarm{backup})
 			}
-			marks, _ := b.tracker.Marks()
+			marks, _, _ := b.tracker.Marks()
 			if len(marks) != 1 || !marks[0].Since.Equal(t0) {
 				t.Fatalf("the marks are %+v, want the run's first raise %v", marks, t0)
+			}
+		}
+	})
+
+	// AN ALARM THAT HAD SETTLED IS STILL SAID to have just cleared by the process
+	// that never saw it stand, so a restart is not the end of its run.
+	t.Run("a settled alarm that cleared before a restart", func(t *testing.T) {
+		t.Parallel()
+		db := nodeFile(t)
+		observe(t, start(t, db, t0, false), []statelog.Alarm{backup, trim("pages")})
+		cleared := t0.Add(statelog.SettledAfter)
+		observe(t, start(t, db, cleared, false), nil)
+		for at, want := range map[time.Duration][]coord.AlarmLapse{
+			time.Minute:                          {{Kind: "backup_age", Settled: true}, {Kind: "trim_blocked", Settled: true}},
+			statelog.RelapseWindow - time.Second: {{Kind: "backup_age", Settled: true}, {Kind: "trim_blocked", Settled: true}},
+			statelog.RelapseWindow:               {{Kind: "backup_age"}, {Kind: "trim_blocked"}},
+			statelog.ExplainsFor - time.Second:   {{Kind: "backup_age"}, {Kind: "trim_blocked"}},
+			statelog.ExplainsFor:                 nil,
+		} {
+			b := start(t, db, cleared.Add(at), false)
+			observe(t, b, nil)
+			if marks, lapsed, known := b.tracker.Marks(); !known || len(marks) > 0 || !slices.Equal(lapsed, want) {
+				t.Errorf("%s after the clear a new process says (%v, %v, %v), want none standing and %v just cleared",
+					at, marks, lapsed, known, want)
 			}
 		}
 	})
@@ -197,7 +222,7 @@ func TestARestartDoesNotReRaiseAStandingAlarm(t *testing.T) {
 		late := cleared.Add(statelog.RelapseWindow)
 		again := start(t, db, late, false)
 		observe(t, again, []statelog.Alarm{backup})
-		marks, _ := again.tracker.Marks()
+		marks, _, _ := again.tracker.Marks()
 		if len(marks) != 1 || !marks[0].Since.Equal(late) {
 			t.Fatalf("the marks are %+v, want a new run from %v", marks, late)
 		}

@@ -139,6 +139,10 @@ func TestARecordTheRowsNoLongerAdmitWritesNothing(t *testing.T) {
 	} {
 		e.apply(record(t, idleKey, late.op, "late-"+string(late.op), late.payload), t0)
 	}
+	// A look is kept on a closed episode, and on no episode the key does not hold.
+	stray := lookInto(o, time.Hour)
+	stray.Episode = advisordomain.EpisodeID(starvedKey, t0)
+	e.apply(record(t, idleKey, advisordomain.OpLook, "late-look", stray), t0)
 	if got := e.count(`SELECT COUNT(*) FROM advisor_finding_history`); got != lines {
 		t.Errorf("records about a closed episode wrote %d history lines", got-lines)
 	}

@@ -10,7 +10,7 @@ import (
 )
 
 // Auxiliary spend: what a model call cost for work that is not a phase of a
-// turn: a busy seat's intake (`llm_triage`), the provider park's probe, the
+// turn: a busy seat's intake (`llm_intake`), the provider park's probe, the
 // Advisor's model pass (`advisor.model`) and a person's Dashboard Assistant
 // (`assistant.model`). Those calls reached no event, so spend figures
 // understated them. Not an `agent_phase_completed` with `phase: auxiliary`:

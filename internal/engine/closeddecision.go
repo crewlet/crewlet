@@ -20,7 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// A busy seat's small questions go to its role's `triage` chain as one closed
+// A busy seat's small questions go to its role's `intake` chain as one closed
 // decision each (intake.go): the model is handed one message,
 // holds one tool and reads nothing else, and the tool's enum is all it can
 // answer. Its reason reaches a log line alone.
@@ -108,7 +108,7 @@ func (s *decisionSurface[D]) names() []string {
 }
 
 func (*decisionSurface[D]) AnnotationsOf(string) mcp.Annotations { return mcp.Annotations{} }
-func (*decisionSurface[D]) Phase() string                        { return string(phase.Triage) }
+func (*decisionSurface[D]) Phase() string                        { return string(phase.Intake) }
 
 func (s *decisionSurface[D]) Admit(name string, _ map[string]any) toolloop.Admitted {
 	return func(_ context.Context, call llm.ToolCall) (toolloop.ToolResult, error) {
@@ -142,8 +142,8 @@ func (s *decisionSurface[D]) result() (D, string, error) {
 	return s.decision, s.reason, nil
 }
 
-// decisionDepsFor is what a decision of handle's runs on: its role's `triage`
-// chain ([phase.Triage]), each member recorded in the auxiliary ledger as use;
+// decisionDepsFor is what a decision of handle's runs on: its role's `intake`
+// chain ([phase.Intake]), each member recorded in the auxiliary ledger as use;
 // this process's tool host; the seat's lease fence.
 func (e *Engine) decisionDepsFor(handle string, use auxspend.Use) (decisionDeps, error) {
 	company := e.Company()
@@ -154,7 +154,7 @@ func (e *Engine) decisionDepsFor(handle string, use auxspend.Use) (decisionDeps,
 	if role == nil {
 		return decisionDeps{}, fmt.Errorf("engine: the chart holds no seat %q", handle)
 	}
-	walk, err := company.Models.Walk(role, phase.Triage)
+	walk, err := company.Models.Walk(role, phase.Intake)
 	if err != nil {
 		return decisionDeps{}, err
 	}
@@ -164,7 +164,7 @@ func (e *Engine) decisionDepsFor(handle string, use auxspend.Use) (decisionDeps,
 		return decisionDeps{}, err
 	}
 	provider, err := chain.New(members, chain.Options{Fleet: walk.Picks,
-		Begin: func(key string) func() { return company.Models.Begin(role, phase.Triage, key) }})
+		Begin: func(key string) func() { return company.Models.Begin(role, phase.Intake, key) }})
 	if err != nil {
 		return decisionDeps{}, err
 	}

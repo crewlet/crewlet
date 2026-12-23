@@ -339,8 +339,15 @@ const NOTICE_FIXES: Readonly<
   },
 };
 
-/** A standing alarm's row: where it is fixed, its nodes and since when. */
-function alarmRow(kind: string, n: AdvisorNotice): Attention {
+/** The class of an alarm's notice, and of the Advisor's finding of it. */
+const ENGINE_ALARM = "engine.alarm";
+
+/**
+ * A standing alarm's row: where it is fixed, its nodes and since when. One the Advisor
+ * has found opens its finding, which says where it stands, what it explains and has Ask
+ * Crewlet look for the cause; the others open the section that draws them.
+ */
+function alarmRow(kind: string, n: AdvisorNoticesAnswer["notices"][number]): Attention {
   const home = alarmHome(kind);
   const fix = NOTICE_FIXES[kind];
   return {
@@ -353,9 +360,11 @@ function alarmRow(kind: string, n: AdvisorNotice): Attention {
     ...(n.nodes?.length ? { technical: `Standing on ${n.nodes.join(", ")}.` } : {}),
     ...(fix
       ? { path: fix.path, ...(fix.query ? { query: fix.query } : {}), action: fix.action }
-      : drawnOnBackups(kind)
-        ? { ...alarmsLink(), action: `Open ${home.label}` }
-        : { path: home.path, action: `Open ${home.label}` }),
+      : n.finding
+        ? { path: ["advisor", "findings", n.finding.id], action: "Open the finding" }
+        : drawnOnBackups(kind)
+          ? { ...alarmsLink(), action: `Open ${home.label}` }
+          : { path: home.path, action: `Open ${home.label}` }),
     clears: fix?.clears ?? "Clears when the alarm clears.",
     spread: n.nodes?.length ?? 0,
     alarm: kind,
@@ -602,11 +611,11 @@ export function attentionQueue(input: AttentionInput): Attention[] {
   // --- the platform notices -------------------------------------------------
   // WHAT THE ENGINE SAYS NEEDS AN ADMINISTRATOR, open for as long as it holds.
   // A finding's notice is the finding's own words, its fix previewed on the
-  // advisor; an alarm's opens the section that draws it. An MCP alarm is
-  // drawn per server above, so its notice is not drawn twice.
+  // advisor; an alarm's says the alarm ([alarmRow]). An MCP alarm is drawn per
+  // server above, so its notice is not drawn twice.
   for (const n of notices) {
     const at = n.since ? { at: n.since } : {};
-    if (n.class === "alarm") {
+    if (n.class === ENGINE_ALARM) {
       const kind = n.subject.name ?? "";
       if (kind === "" || kind.startsWith("mcp_")) continue;
       out.push(alarmRow(kind, n));

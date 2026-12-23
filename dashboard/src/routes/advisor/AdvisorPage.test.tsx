@@ -619,6 +619,28 @@ test("findings of one class about the company are each named by their own headli
     expect(within(inside).getByRole("button", { name: `More for ${name}` })).toBeDefined();
 });
 
+// SEVERAL ABOUT ONE THING ARE SO MANY FINDINGS, never so many of the thing: two about one
+// node read as "2 nodes", each under the same name.
+test("findings about one node are counted as findings, each named by its own headline", async () => {
+  const about = (headline: string) =>
+    finding({
+      class: "node.lost_work",
+      title: "A node lost work.",
+      headline,
+      subject: { kind: "node", id: "node-1", name: "node-1", seat: "", unit: "", schedule: "" },
+    });
+  const said = ["node-1 lost 3 runs.", "node-1 lost 5 messages."];
+  const { answer } = engine(said.map(about));
+  mount(answer);
+  fireEvent.click(await screen.findByRole("button", { name: /Details/ }));
+  const inside = await screen.findByRole("list", { name: "Each of the 2 findings" });
+  expect(
+    within(inside)
+      .getAllByRole("link")
+      .map((a) => a.textContent),
+  ).toEqual(said);
+});
+
 // ANOTHER SENTENCE IS ANOTHER CONDITION, whatever its class: agents paused for two reasons
 // read as one row under the first reason.
 test("findings of one class that say something else are rows of their own", async () => {
