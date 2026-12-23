@@ -61,12 +61,13 @@ func (t tally) list() []Waiting {
 }
 
 // waiting counts what waits on the reader ROOM BY ROOM: every room they are
-// in, and every room they may read and are not in where they were named or
-// follow a thread. Each is counted over its own newest [UnreadLimit] messages
-// ([tally.room]), which hold everything above the reader's place there unless
-// all of them are above it, and then the count says it is a floor: read rows
-// elsewhere never push an unread one out. known holds rooms' newest messages
-// a caller already read, which saves reading them again.
+// in, and every room they may read and are not in where they were named,
+// follow a thread or asked for every message. Each is counted over its own
+// newest [UnreadLimit] messages ([tally.room]), which hold everything above
+// the reader's place there unless all of them are above it, and then the
+// count says it is a floor: read rows elsewhere never push an unread one out.
+// known holds rooms' newest messages a caller already read, which saves
+// reading them again.
 func waiting(ctx context.Context, tx *sql.Tx, who string, marks ReaderMarks,
 	known map[string]*MessagePreview) (tally, error) {
 
@@ -148,6 +149,11 @@ func waitingRooms(ctx context.Context, tx *sql.Tx, who string,
 	for _, t := range marks.Following {
 		ids[t.ChannelID] = true
 	}
+	for id, on := range marks.Every {
+		if on {
+			ids[id] = true
+		}
+	}
 	if len(ids) == 0 {
 		return nil, false, nil
 	}
@@ -220,7 +226,8 @@ const roomWaitingStatement = `
 // room counts what waits on the reader in one room, by the rule Activity
 // lists: a message above both its places, not theirs, not taken back, and
 // naming them (or the room they are in), replying in a thread they follow,
-// or posted in their direct conversation. Each message counts once.
+// or posted in their direct conversation or in a room they set to every
+// message. Each message counts once.
 func (t *tally) room(ctx context.Context, tx *sql.Tx, who string, room waitRoom,
 	marks ReaderMarks, follows waitMarks) error {
 
@@ -231,6 +238,7 @@ func (t *tally) room(ctx context.Context, tx *sql.Tx, who string, room waitRoom,
 	}
 	defer func() { _ = rows.Close() }()
 	cursor := marks.Cursors[room.id]
+	everyPost := room.kind.Direct() || marks.Every[room.id]
 	seen, above := 0, 0
 	for rows.Next() {
 		var (
@@ -259,7 +267,7 @@ func (t *tally) room(ctx context.Context, tx *sql.Tx, who string, room waitRoom,
 			t.mentions++
 		case reply:
 			t.replies++
-		case root == "" && room.kind.Direct():
+		case root == "" && everyPost:
 		default:
 			continue
 		}

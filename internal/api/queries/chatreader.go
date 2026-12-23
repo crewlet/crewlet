@@ -45,9 +45,13 @@ func readerMarks(state coord.ChatReadState, measured bool) chatlet.ReaderMarks {
 		return chatlet.ReaderMarks{}
 	}
 	marks := chatlet.ReaderMarks{Known: true, Cursors: state.Cursors,
-		ThreadCursors: state.ThreadCursors, Muted: make(map[string]bool, len(state.Muted))}
+		ThreadCursors: state.ThreadCursors, Muted: make(map[string]bool, len(state.Muted)),
+		Every: make(map[string]bool, len(state.Every))}
 	for _, id := range state.Muted {
 		marks.Muted[id] = true
+	}
+	for _, id := range state.Every {
+		marks.Every[id] = true
 	}
 	for _, m := range state.Threads {
 		ref := chatlet.ThreadRef{ChannelID: m.ChannelID, RootID: m.RootID}

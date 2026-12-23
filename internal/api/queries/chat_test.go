@@ -825,11 +825,13 @@ func TestTheRailMarksTheRoomsThisViewerSilenced(t *testing.T) {
 }
 
 // THE RAIL CARRIES WHAT WAITS ON THE READER, counted by the reader against the
-// whole record (mutes and thread places included) and handed on unchanged, so
-// every badge a screen draws from the rail is the engine's one count.
+// whole record (mutes, rooms set to every message and thread places included)
+// and handed on unchanged, so every badge a screen draws from the rail is the
+// engine's one count.
 //
 // Mutation: drop the mutes from the marks and the muted room is not muted for
-// the count; drop `waiting` from the answer and the sidebar has nothing to draw.
+// the count; drop the rooms set to every message and their posts wait on nobody;
+// drop `waiting` from the answer and the sidebar has nothing to draw.
 func TestTheRailCarriesWhatWaitsOnTheReader(t *testing.T) {
 	t.Parallel()
 	reader := newStubChat()
@@ -839,13 +841,14 @@ func TestTheRailCarriesWhatWaitsOnTheReader(t *testing.T) {
 	reader.listing.WaitingCapped = true
 	reads := chatReadsFor(t, "ana", coord.ChatReadDelta{
 		Cursors: map[string]int64{cEng: 7}, Mute: []string{cOurs},
+		Notify:        map[string]coord.NotifyLevel{cEng: coord.NotifyAll},
 		ThreadCursors: map[string]int64{coordtest.ChatID("root-1"): 9},
 	})
 
 	got := askChatJSON(t, chatSources(t, reader, nil, reads), "chat_channels", nil)
 
 	q := reader.channels
-	if !q.Waiting || !q.Marks.Known || !q.Marks.Muted[cOurs] ||
+	if !q.Waiting || !q.Marks.Known || !q.Marks.Muted[cOurs] || !q.Marks.Every[cEng] ||
 		q.Marks.ThreadCursors[coordtest.ChatID("root-1")] != 9 {
 		t.Errorf("the rail asked %+v, want what waits counted against ana's whole record", q)
 	}

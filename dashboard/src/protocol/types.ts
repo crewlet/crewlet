@@ -5093,10 +5093,11 @@ export interface ChatChannelsAnswer extends ChatServed {
   channels: ChatChannelSummary[];
   /**
    * What waits on the reader, place by place, over every room they may read:
-   * a direct conversation's unread posts, a message naming them or the room,
-   * and a reply in a thread they follow, each once, none in a muted room. The
-   * rows Activity marks unread, so every badge is this one count. Each room is
-   * counted over its newest 100 messages. Empty when `read_state` is false.
+   * the unread posts of a direct conversation or of a room they set to every
+   * message, a message naming them or the room, and a reply in a thread they
+   * follow, each once, none in a muted room: every badge is this one count.
+   * Each room is counted over its newest 100 messages. Empty when
+   * `read_state` is false.
    */
   waiting: ChatWaitingPlace[];
   /** A count in `waiting` stopped at its window, or rooms were left out: a floor. */
