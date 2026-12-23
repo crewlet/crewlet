@@ -1100,9 +1100,15 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 	if keeps {
 		// BY THE BROKER'S INSTANT TOO, since another node's record can land on the very
 		// sequence once a restore has taken this one.
-		_, _, openedAt, ok, readErr := d.Stream.At(post, opened)
+		_, payload, openedAt, ok, readErr := d.Stream.At(post, opened)
 		if readErr == nil && !ok {
 			readErr = errors.New("the log holds no record there")
+		}
+		if readErr == nil {
+			var env Envelope
+			if env, readErr = d.Domain.Envelope(payload); readErr == nil && (env.Gen != gen || env.Writer != d.NodeID) {
+				readErr = fmt.Errorf("the log holds a record of generation %d by %s there", env.Gen, env.Writer)
+			}
 		}
 		if readErr != nil {
 			return ReanchorPlan{}, stoppedReanchor(readErr, "%s's generation %d is open at sequence "+

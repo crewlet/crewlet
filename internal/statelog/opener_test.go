@@ -423,6 +423,34 @@ func TestARestoredReanchorSaysWhichRecordsAreGone(t *testing.T) {
 	}
 }
 
+// swappedLog answers another node's record at the sequence a reanchor appended its own at.
+type swappedLog struct{ *reanchorLog }
+
+func (s swappedLog) At(ctx context.Context, seq uint64) (string, []byte, time.Time, bool, error) {
+	subject, _, stored, ok, err := s.reanchorLog.At(ctx, seq)
+	return subject, []byte(`{"gen":2,"writer":"node-b"}`), stored.Add(time.Hour), ok, err
+}
+
+// THE RECORD READ BACK IS THIS NODE'S, or nothing is committed: a restore between the append
+// and the read lets another node's land on the sequence, and the rows would take it for the
+// one that opened their generation.
+//
+// Mutation: name whatever stands there.
+func TestAReanchorNamesNoOtherNodesRecordAsItsOwn(t *testing.T) {
+	t.Parallel()
+	f := newReanchorFixture(t)
+	seedCursor(t, f.estate, probeStream, statelog.Position{Stream: probeStream, Generation: 1, Seq: 9_000}, reanchorCreated)
+	deps := f.deps(probeDomain{})
+	deps.Stream = swappedLog{f.log}
+	_, err := statelog.Reanchor(t.Context(), deps, reanchorInputs(), confirmed())
+	if said, told := statelog.Tell(err); err == nil || !told || !strings.Contains(said, "re-run the reanchor") {
+		t.Errorf("over another node's record at its sequence = %v, want it to stop and say to re-run", err)
+	}
+	if cp, _, err := statelog.CheckpointOf(t.Context(), f.estate, probeStream); err != nil || cp.At.Generation != 1 {
+		t.Errorf("the checkpoint is %+v (%v), want it where it was", cp, err)
+	}
+}
+
 // writtenIn lands an ordinary record writer wrote in generation gen.
 func writtenIn(t *testing.T, f *reanchorFixture, gen uint32, writer string) uint64 {
 	t.Helper()
