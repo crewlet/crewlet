@@ -85,15 +85,6 @@ const (
 	// harnessUnmergedTurnStatement is whether a text of a set is a turn's.
 	harnessUnmergedTurnStatement = `SELECT 1 FROM executor_harness_unmerged INDEXED BY ` + harnessUnmergedKey + `
 		WHERE agent_handle = ? AND harness = ? AND turn_id = ? LIMIT 1`
-
-	putHarnessUnmergedStatement = `
-		INSERT INTO executor_harness_unmerged (agent_handle, harness, path, digest, kind, size, content, turn_id,
-			kept_at, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (agent_handle, harness, path, digest) DO NOTHING`
-	dropHarnessUnmergedStatement = `DELETE FROM executor_harness_unmerged INDEXED BY ` + harnessUnmergedKey + `
-		WHERE agent_handle = ? AND harness = ? AND path = ? AND digest = ? AND version < ?`
-	seatHarnessUnmergedStatement = `DELETE FROM executor_harness_unmerged WHERE agent_handle = ?`
 )
 
 // scanHarnessUnmerged reads one row in [harnessUnmergedStatement]'s order.
@@ -338,36 +329,6 @@ func (p HarnessFiles) unmergedWellFormed(op OpKind) error {
 			!utf8.ValidString(u.Content) || encodedLen(u.Content) > HarnessInlineMaxBytes {
 			return invalid("the unmerged text of %q is not the %d bytes its digest names, within %d encoded", u.Path,
 				u.Size, HarnessInlineMaxBytes)
-		}
-	}
-	return nil
-}
-
-// unmerged drops and keeps the texts the record names. A DROP MEETS ONLY AN
-// OLDER ROW, so the record applied again takes nothing a later one kept.
-func (w *harnessApply) unmerged() error {
-	for _, k := range w.p.UnmergedGone {
-		u, err := scanHarnessUnmerged(w.tx.QueryRowContext(w.ctx, harnessUnmergedTextStatement, w.p.Handle,
-			w.p.Harness, k.Path, k.Digest))
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if u.version >= w.c.packed {
-			continue
-		}
-		w.unnamed[u.Turn] = true
-		if err = w.exec(dropHarnessUnmergedStatement, w.p.Handle, w.p.Harness, k.Path, k.Digest,
-			w.c.packed); err != nil {
-			return err
-		}
-	}
-	for _, u := range w.p.Unmerged {
-		if err := w.exec(putHarnessUnmergedStatement, w.p.Handle, w.p.Harness, u.Path, u.Digest, string(u.Kind),
-			u.Size, u.Content, w.p.Turn.Turn, w.c.at(), w.c.packed); err != nil {
-			return err
 		}
 	}
 	return nil
