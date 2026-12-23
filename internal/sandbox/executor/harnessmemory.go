@@ -189,6 +189,11 @@ type memoryStore struct {
 	// the box has a session of ([memoryThreads]).
 	Threads *memoryThreads
 
+	// Uses is whether the harness of a box a launch has written its
+	// configuration in uses the row's Optional scopes, and why the launch cannot
+	// tell, which reads as not. Set where the row has such a scope.
+	Uses func(ctx context.Context, box sandbox.Sandbox, paths Paths) (used bool, untold string, err error)
+
 	// Others, where set, names the files a take lists that are not the
 	// seat's though a scope holds them ([memoryOthers]).
 	Others memoryOthers
@@ -394,6 +399,12 @@ type memoryScope struct {
 	// empties nor restores it, and nothing is taken from it
 	// ([executorkeep.LeftInCheckout]).
 	WorkspaceRepo bool
+
+	// Optional is a scope the harness keeps memory in only in some boxes, as the
+	// row's Uses says of one once the launch's configuration is written: in any
+	// other it is neither emptied, restored nor taken, and what the store holds
+	// of it stands ([memoryLaunch.Unused]). Never placed or shared.
+	Optional bool
 }
 
 // memoryPlace is where a placed scope lies in a box, a directory under its
@@ -652,17 +663,22 @@ var harnessMemory = map[string]memoryStore{
 			"two runs by itself, unmarked, if a later release opens it, since the script reads a release " +
 			"past 2.1.330 as 2.1.330"},
 	CodexName: {State: memoryOn, Name: "Codex", Root: Paths.CodexHome,
-		// The second format alone: the directory its consolidation writes, the
-		// database that names the threads it is of, and the baseline's name.
+		// Of each format the directory its consolidation writes, the database
+		// that names the threads it is of, and the baseline's name.
 		Scopes: []memoryScope{{Dir: codexMemoryDir, Kind: executorkeep.FileMemory},
 			{Dir: codexMemoryDatabase, File: true, Kind: executorkeep.FileMemory},
-			{Dir: codexBaselineFile, File: true, Kind: executorkeep.FileMemory}},
+			{Dir: codexBaselineFile, File: true, Kind: executorkeep.FileMemory},
+			{Dir: codexFirstMemoryDir, Kind: executorkeep.FileMemory, Optional: true},
+			{Dir: codexFirstDatabase, File: true, Kind: executorkeep.FileMemory, Optional: true},
+			{Dir: codexFirstBaselineFile, File: true, Kind: executorkeep.FileMemory, Optional: true}},
+		Uses: codexFirstUsed,
 		// Its git baseline, made again from the files ([codexBaseline]), and what
 		// a consolidation writes for its own agent alone.
-		Never:      []string{".codex/" + codexMemoryDir + "/.git", ".codex/" + codexMemoryDir + "/phase2_workspace_diff.md"},
-		Unloaded:   []string{".codex/" + codexBaselineFile},
-		StateFiles: []string{".codex/" + codexBaselineFile},
-		Stores:     []string{codexMemoryDatabase},
+		Never: []string{".codex/" + codexMemoryDir + "/.git", ".codex/" + codexMemoryDir + "/phase2_workspace_diff.md",
+			".codex/" + codexFirstMemoryDir + "/.git", ".codex/" + codexFirstMemoryDir + "/phase2_workspace_diff.md"},
+		Unloaded:   []string{".codex/" + codexBaselineFile, ".codex/" + codexFirstBaselineFile},
+		StateFiles: []string{".codex/" + codexBaselineFile, ".codex/" + codexFirstBaselineFile},
+		Stores:     []string{codexMemoryDatabase, codexFirstDatabase},
 		// Codex leases each job to the process doing it: a cut one's would keep
 		// the next launch from it for up to an hour.
 		Releases: []storeRelease{{Table: "jobs", KindColumn: "kind",
@@ -684,9 +700,9 @@ var harnessMemory = map[string]memoryStore{
 			"no row for is dropped from both, which one thread/read of a session file of it prevents; the " +
 			"lock held while the second works; each request's tokens in the server's log (testdata/codex/0.171.0/" +
 			"memory). Not carried: state_5.sqlite, which Codex makes from the sessions it finds, and its history, " +
-			"goal, log and queue databases, none of which its memory reads; and the first format, memories/ and " +
-			"memories_1.sqlite, which Codex uses in a home that holds that directory or a configuration that " +
-			"chooses it: a take says so (codexSeen). Its tools for the memory are " +
+			"goal, log and queue databases, none of which its memory reads. The first format, memories/ and " +
+			"memories_1.sqlite, only where the box's own Codex uses it (codexFirstFormat): the directory " +
+			"restored would itself choose it. Its tools for the memory are " +
 			"offered only where a person sets memories.dedicated_tools"},
 	CopilotName: {State: memoryVendor,
 		Pins: []memoryPin{{Setting: "--enable-memory", Value: "", Layer: layerCLIFlag,

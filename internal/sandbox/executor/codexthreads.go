@@ -25,33 +25,50 @@ import (
 // the run's own change, so where a take has reason to doubt it keeps neither the
 // database nor what is made from it, and every other file as it would.
 type memoryThreads struct {
-	// Store is the stored path of the database naming the threads, Texts the
-	// stored directory holding a file of each, and File where the launch leaves
-	// the run's script what Ready made of them.
+	// Formats is each form the harness keeps such a memory in, a database and
+	// the files made from it, apart from every other's.
+	Formats []threadsFormat
+
+	// File is where the launch leaves the run's script what Ready made of the
+	// threads.
+	File func(Paths) string
+
+	// Ready is File's content for the set mem, whose databases of formats a
+	// launch restored, and what a take needs of each, by its Store: read in room.
+	Ready func(ctx context.Context, paths Paths, mem *sandbox.HarnessMemory, formats []threadsFormat,
+		room sandbox.MemoryRoom) (string, map[string]memoryHanded, error)
+
+	// Kept is why the harness may have dropped threads nobody removed, nil
+	// where it read them, and what it did not read where it read the others:
+	// words for the log, empty for none.
+	Kept func(ctx context.Context, box sandbox.Sandbox, paths Paths, rec memoryLaunch) (string, error)
+
+	// Chosen is why what the run left of one format, its database read in room,
+	// shows that the harness dropped the threads it was handed, nil where it does
+	// not, and the ones it dropped where it kept others: words for the log, empty
+	// for none.
+	Chosen func(ctx context.Context, box sandbox.Sandbox, paths Paths, handed memoryHanded, left memoryLeft,
+		room sandbox.MemoryRoom) (string, error)
+}
+
+// threadsFormat is one form of a memory of threads.
+type threadsFormat struct {
+	// Store is the stored path of the database naming the threads, and Texts the
+	// stored directory holding a file of each.
 	Store, Texts string
-	File         func(Paths) string
 
 	// With is what of the memory means nothing without Store, Texts within it:
 	// each a file or a directory, stored ([executorkeep.Together]), which the
 	// harness makes from Store, and never one that holds words from elsewhere.
 	// Texts it writes again.
 	With []string
+}
 
-	// Ready is File's content for the set mem, whose database a launch
-	// restored, and what a take needs of it: read in room.
-	Ready func(ctx context.Context, paths Paths, mem *sandbox.HarnessMemory, room sandbox.MemoryRoom) (string,
-		memoryHanded, error)
-
-	// Kept is why the harness may have dropped threads nobody removed, nil
-	// where it read them, and what it did not read where it read the others:
-	// words for the log, empty for none.
-	Kept func(ctx context.Context, box sandbox.Sandbox, paths Paths, handed memoryHanded) (string, error)
-
-	// Chosen is why what the run left, its database read in room, shows that the
-	// harness dropped the threads it was handed, nil where it does not, and the
-	// ones it dropped where it kept others: words for the log, empty for none.
-	Chosen func(ctx context.Context, box sandbox.Sandbox, paths Paths, handed memoryHanded, left memoryLeft,
-		room sandbox.MemoryRoom) (string, error)
+// usedIn is each format the launch rec records restored and takes.
+func (m *memoryThreads) usedIn(rec memoryLaunch) []threadsFormat {
+	return slices.DeleteFunc(slices.Clone(m.Formats), func(f threadsFormat) bool {
+		return slices.Contains(rec.Unused, f.Store)
+	})
 }
 
 // MemoryGoesWith is what of harness's memory means nothing without the file at
@@ -66,20 +83,34 @@ func MemoryGoesWith(harness, path string) []string {
 }
 
 func (row memoryStore) goesWith(path string) []string {
-	if row.Threads == nil || path != row.Threads.Store {
-		return nil
-	}
-	return row.Threads.With
-}
-
-// together is each database files of row's memory mean nothing without, for a take
-// that leaves it of digest: none for most.
-func (row memoryStore) together(digest string) []executorkeep.Together {
 	if row.Threads == nil {
 		return nil
 	}
-	return []executorkeep.Together{{Path: row.Threads.Store, Digest: digest, With: row.Threads.With,
-		Again: []string{row.Threads.Texts}}}
+	for _, f := range row.Threads.Formats {
+		if f.Store == path {
+			return f.With
+		}
+	}
+	return nil
+}
+
+// together is each database files of row's memory mean nothing without, for a take
+// of the launch rec that makes changes: none for most.
+func (row memoryStore) together(rec memoryLaunch, changes []executorkeep.FileChange) []executorkeep.Together {
+	if row.Threads == nil {
+		return nil
+	}
+	var out []executorkeep.Together
+	for _, f := range row.Threads.usedIn(rec) {
+		digest := rec.Base[f.Store].Digest
+		for _, c := range changes {
+			if c.Path == f.Store {
+				digest = c.Digest
+			}
+		}
+		out = append(out, executorkeep.Together{Path: f.Store, Digest: digest, With: f.With, Again: []string{f.Texts}})
+	}
+	return out
 }
 
 // memoryHanded is what a launch handed its run of a memory's threads, as its
@@ -97,7 +128,7 @@ type memoryHanded struct {
 
 // handedThread is one thread handed: its id, the time the harness told its age
 // by AS THE LAUNCH READ IT, in seconds, since a run that uses the memory makes an
-// old thread new; and its file under [memoryThreads.Texts], stored, "" for none.
+// old thread new; and its file under [threadsFormat.Texts], stored, "" for none.
 type handedThread struct {
 	ID   string `json:"id"`
 	Used int64  `json:"used"`
@@ -105,7 +136,7 @@ type handedThread struct {
 }
 
 // memoryLeft is what a run left of a memory of threads: its database, and each
-// file standing under [memoryThreads.Texts] by its stored path, its content
+// file standing under [threadsFormat.Texts] by its stored path, its content
 // where the run wrote it, nil where it is the launch's own.
 type memoryLeft struct {
 	database sandbox.HarnessMemoryFile
@@ -118,23 +149,30 @@ type memoryLeft struct {
 // what is made from them ([memoryLaunch.Unready]). An error is the launch's own end.
 func (m *memoryThreads) ready(ctx context.Context, box sandbox.Sandbox, paths Paths, req sandbox.RunRequest,
 	rec *memoryLaunch) (string, error) {
-	var stored, texts bool
-	for _, f := range req.Memory.Files {
-		stored, texts = stored || f.Path == m.Store, texts || path.Dir(f.Path) == m.Texts
+	var stored []threadsFormat
+	for _, format := range m.usedIn(*rec) {
+		var database, texts bool
+		for _, f := range req.Memory.Files {
+			database, texts = database || f.Path == format.Store, texts || path.Dir(f.Path) == format.Texts
+		}
+		switch _, restored := rec.Base[format.Store]; {
+		case !database && texts:
+			return "the seat's memory holds files of them and no database that names them", nil
+		case database && !restored:
+			return "the database that names them was not restored", nil
+		case database:
+			stored = append(stored, format)
+		}
 	}
 	content := ""
-	switch _, restored := rec.Base[m.Store]; {
-	case !stored && texts:
-		return "the seat's memory holds files of them and no database that names them", nil
-	case stored && !restored:
-		return "the database that names them was not restored", nil
-	case stored && req.MemoryRoom == nil:
-		return "this launch was given no room to read them in", nil
-	case stored:
+	if len(stored) > 0 {
+		if req.MemoryRoom == nil {
+			return "this launch was given no room to read them in", nil
+		}
 		read, cancel := context.WithTimeout(ctx, memoryThreadsWait)
 		defer cancel()
 		var err error
-		if content, rec.Handed, err = m.Ready(read, paths, req.Memory, req.MemoryRoom); err != nil {
+		if content, rec.Handed, err = m.Ready(read, paths, req.Memory, stored, req.MemoryRoom); err != nil {
 			return "they could not be read: " + err.Error(), ctx.Err()
 		}
 	}
@@ -146,40 +184,56 @@ func (m *memoryThreads) ready(ctx context.Context, box sandbox.Sandbox, paths Pa
 
 // check is [sandbox.MemoryTake]'s Check for take, of the job rec launched:
 // whether it was handed the threads, what it said it read, then what the run
-// left. A database the take did not keep, for why in came, would leave files
-// naming threads the next launch hands nobody.
+// left of each format it was given. ONE ANSWER FOR ALL OF THEM: the harness was
+// asked for their threads together.
 func (m *memoryThreads) check(ctx context.Context, box sandbox.Sandbox, paths Paths, rec memoryLaunch,
 	take sandbox.MemoryTake, came map[string]executorkeep.LeftOutReason, room sandbox.MemoryRoom) (string, error) {
 	if rec.Unready != "" {
 		return "", fmt.Errorf("executor: the launch could not hand the harness the threads its memory is of: %s",
 			rec.Unready)
 	}
-	unread, err := m.Kept(ctx, box, paths, rec.Handed)
+	unread, err := m.Kept(ctx, box, paths, rec)
 	if err != nil {
 		return "", fmt.Errorf("executor: %w", err)
 	}
-	left := memoryLeft{database: sandbox.HarnessMemoryFile{Path: m.Store, Store: take.Stores[m.Store]},
+	said := []string{unread}
+	for _, f := range m.usedIn(rec) {
+		dropped, err := m.checkFormat(ctx, box, paths, rec, f, take, came, room)
+		if err != nil {
+			return "", err
+		}
+		said = append(said, dropped)
+	}
+	return strings.Join(slices.DeleteFunc(said, func(s string) bool { return s == "" }), "; "), nil
+}
+
+// checkFormat is check of one format. A database the take did not keep, for why
+// in came, would leave files naming threads the next launch hands nobody.
+func (m *memoryThreads) checkFormat(ctx context.Context, box sandbox.Sandbox, paths Paths, rec memoryLaunch,
+	format threadsFormat, take sandbox.MemoryTake, came map[string]executorkeep.LeftOutReason,
+	room sandbox.MemoryRoom) (string, error) {
+	left := memoryLeft{database: sandbox.HarnessMemoryFile{Path: format.Store, Store: take.Stores[format.Store]},
 		texts: map[string]*string{}}
 	for p := range rec.Base {
-		if path.Dir(p) == m.Texts {
+		if path.Dir(p) == format.Texts {
 			left.texts[p] = nil
 		}
 	}
-	_, had := rec.Base[m.Store]
+	_, had := rec.Base[format.Store]
 	for _, c := range take.Changes {
 		switch {
-		case c.Path == m.Store:
+		case c.Path == format.Store:
 			had = c.Digest != ""
-		case path.Dir(c.Path) != m.Texts:
+		case path.Dir(c.Path) != format.Texts:
 		case c.Digest == "":
 			delete(left.texts, c.Path)
 		default:
 			left.texts[c.Path] = c.Captured
 		}
 	}
-	why, lost := came[m.Store]
+	why, lost := came[format.Store]
 	for _, f := range take.LeftOut.Files {
-		if f.Path == m.Store {
+		if f.Path == format.Store {
 			why, lost = f.Why, true
 		}
 	}
@@ -189,19 +243,20 @@ func (m *memoryThreads) check(ctx context.Context, box sandbox.Sandbox, paths Pa
 		return "", fmt.Errorf("executor: the database of the threads the memory is of was not kept (%s), so nothing "+
 			"made from it is", cmp.Or(why, executorkeep.LeftUntaken))
 	case lost:
-		return unread, nil // it stands as the launch restored it, so the harness consolidated nothing
+		return "", nil // it stands as the launch restored it, so the harness consolidated nothing
 	case len(left.texts) > 0:
 		return "", errors.New("executor: the run left files of the threads its memory is of and no database that " +
 			"names them, so none of those is kept")
 	}
-	if left.database.Store == nil || len(rec.Handed.Threads) == 0 {
-		return unread, nil
+	handed := rec.Handed[format.Store]
+	if left.database.Store == nil || len(handed.Threads) == 0 {
+		return "", nil
 	}
-	dropped, err := m.Chosen(ctx, box, paths, rec.Handed, left, room)
+	dropped, err := m.Chosen(ctx, box, paths, handed, left, room)
 	if err != nil {
 		return "", fmt.Errorf("executor: %w", err)
 	}
-	return strings.Join(slices.DeleteFunc([]string{unread, dropped}, func(s string) bool { return s == "" }), "; "), nil
+	return dropped, nil
 }
 
 // memoryThreadsWait bounds a launch's reading of those threads, its wait for
@@ -211,52 +266,74 @@ func (m *memoryThreads) check(ctx context.Context, box sandbox.Sandbox, paths Pa
 const memoryThreadsWait = 15 * time.Second
 
 // codexMemoryThreads is Codex's ([codexRememberedThread]). With is what its
-// consolidation makes, as 0.171.0's source has it: the summary its agent writes,
-// each thread's own, and the baseline it tells changes by. Not MEMORY.md, which it
-// writes in the first format alone, nor the notes a person asked for
-// (extensions/ad_hoc/notes), which it only reads.
+// consolidation makes, as 0.171.0's source has it: what its agent writes, each
+// thread's own summary, and the baseline it tells changes by; in the first format
+// the agent's notes and skills and the threads' raw notes too. Not the notes a
+// person asked for (extensions/ad_hoc/notes), which it only reads, and all a run
+// is told to write.
 func codexMemoryThreads() *memoryThreads {
-	return &memoryThreads{Store: codexMemoryDatabase, Texts: codexSummariesDir, File: Paths.CodexRemembered,
-		With:  []string{codexMemoryDir + "/memory_summary.md", codexSummariesDir, codexBaselineFile},
-		Ready: codexThreadsReady, Kept: codexThreadsKept, Chosen: codexThreadsChosen}
+	return &memoryThreads{Formats: []threadsFormat{
+		{Store: codexMemoryDatabase, Texts: codexSummariesDir,
+			With: []string{codexMemoryDir + "/memory_summary.md", codexSummariesDir, codexBaselineFile}},
+		{Store: codexFirstDatabase, Texts: codexFirstSummariesDir,
+			With: []string{codexFirstMemoryDir + "/memory_summary.md", codexFirstMemoryDir + "/MEMORY.md",
+				codexFirstMemoryDir + "/raw_memories.md", codexFirstMemoryDir + "/skills", codexFirstSummariesDir,
+				codexFirstBaselineFile}},
+	}, File: Paths.CodexRemembered, Ready: codexThreadsReady, Kept: codexThreadsKept, Chosen: codexThreadsChosen}
 }
 
 // codexSummariesDir holds, under Codex's home, a summary of each thread its
-// memory is of.
-const codexSummariesDir = codexMemoryDir + "/rollout_summaries"
+// memory is of, and codexFirstSummariesDir those of its first format.
+const (
+	codexSummariesDir      = codexMemoryDir + "/rollout_summaries"
+	codexFirstSummariesDir = codexFirstMemoryDir + "/rollout_summaries"
+)
 
-func codexThreadsReady(ctx context.Context, paths Paths, mem *sandbox.HarnessMemory, room sandbox.MemoryRoom) (string,
-	memoryHanded, error) {
+func codexThreadsReady(ctx context.Context, paths Paths, mem *sandbox.HarnessMemory, formats []threadsFormat,
+	room sandbox.MemoryRoom) (string, map[string]memoryHanded, error) {
 	var summaries []string
-	texts := map[string]string{} // each thread's summary, by its stored path
-	var database sandbox.HarnessMemoryFile
-	for _, f := range mem.Files {
-		switch {
-		case f.Path == codexMemoryDatabase:
-			database = f
-		case path.Dir(f.Path) == codexSummariesDir:
-			summaries = append(summaries, f.Content)
-			texts[readCodexSummaryHead(f.Content).thread] = f.Path
+	var all []codexRememberedThread
+	at, out := map[string]int{}, map[string]memoryHanded{}
+	for _, format := range formats {
+		texts := map[string]string{} // each thread's summary, by its stored path
+		var database sandbox.HarnessMemoryFile
+		for _, f := range mem.Files {
+			switch {
+			case f.Path == format.Store:
+				database = f
+			case path.Dir(f.Path) == format.Texts:
+				summaries = append(summaries, f.Content)
+				texts[readCodexSummaryHead(f.Content).thread] = f.Path
+			}
 		}
-	}
-	if database.Store == nil {
-		return "", memoryHanded{}, errors.New("the seat's stored copy of the database is no store")
-	}
-	rows, err := readStore(ctx, database, room, codexRememberedQuery)
-	if err != nil {
-		return "", memoryHanded{}, err
-	}
-	threads, handed := codexRememberedThreads(rows), memoryHanded{}
-	if handed.Unread = len(rows) - len(threads); handed.Unread > 0 && len(threads) == 0 {
-		return "", memoryHanded{}, fmt.Errorf("the database names %d in a form this build does not read", len(rows))
-	}
-	for i, t := range threads {
-		handed.Threads = append(handed.Threads, handedThread{ID: t.id, Used: t.used, Text: texts[t.id]})
-		if i == 0 {
-			handed.Consolidated = t.consolidated
+		if database.Store == nil {
+			return "", nil, errors.New("the seat's stored copy of the database is no store")
 		}
+		rows, err := readStore(ctx, database, room, codexRememberedQuery)
+		if err != nil {
+			return "", nil, err
+		}
+		threads, handed := codexRememberedThreads(rows), memoryHanded{}
+		if handed.Unread = len(rows) - len(threads); handed.Unread > 0 && len(threads) == 0 {
+			return "", nil, fmt.Errorf("the database names %d in a form this build does not read", len(rows))
+		}
+		for i, t := range threads {
+			handed.Threads = append(handed.Threads, handedThread{ID: t.id, Used: t.used, Text: texts[t.id]})
+			if i == 0 {
+				handed.Consolidated = t.consolidated
+			}
+			// A THREAD OF BOTH FORMATS GETS ONE FILE, of the older of the two times:
+			// Codex summarises a thread again whose file is newer than its row, and
+			// the file has nothing to summarise.
+			if j, both := at[t.id]; !both {
+				at[t.id], all = len(all), append(all, t)
+			} else if t.last.Before(all[j].last) {
+				all[j].last = t.last
+			}
+		}
+		out[format.Store] = handed
 	}
-	return codexRemembered(paths, threads, summaries), handed, nil
+	return codexRemembered(paths, all, summaries), out, nil
 }
 
 // codexRememberedAnswer is what the note helper's codex-remember said of the
@@ -284,11 +361,12 @@ type codexAnswered struct {
 }
 
 // codexSeen is what a run's wait for Codex's memory found that its take keeps
-// nothing of ([codexMemoriesWait]), in words: work on a memory in Codex's older
-// format, by the jobs Codex recorded of it, or what it knew nothing of, which is
+// nothing of ([codexMemoriesWait]), in words: work on a memory in Codex's first
+// format, by the jobs Codex recorded of it, where the launch had that one unused, or
+// what it knew nothing of, which is
 // why the run's spend is marked. A run torn down before that is marked cut instead.
 // WORDS FOR THE LOG ALONE, so a box that does not answer costs the memory nothing.
-func codexSeen(ctx context.Context, box sandbox.Sandbox, paths Paths) []string {
+func codexSeen(ctx context.Context, box sandbox.Sandbox, paths Paths, unused []string) []string {
 	raw, err := readIfAny(ctx, box, paths, paths.codexMemorySeen())
 	if err != nil {
 		return []string{"what else codex's memory did in the box could not be read: " + firstLine(err.Error(), transcriptDetailLimit)}
@@ -301,9 +379,9 @@ func codexSeen(ctx context.Context, box sandbox.Sandbox, paths Paths) []string {
 	_ = json.Unmarshal(raw, &seen) // what a run left there that is no report says nothing
 	const cannot = "so the end of codex's memory work could not be told, and the run's spend is marked"
 	var said []string
-	if seen.Older {
-		said = append(said, "the run kept memory in codex's older format, in "+codexMemoryDirs[0]+"/, which stays in "+
-			"its box: only what it keeps in "+codexMemoryDir+"/ is the seat's")
+	if seen.Older && slices.Contains(unused, codexFirstMemoryDir) {
+		said = append(said, "the run kept memory in codex's first format, in "+codexFirstMemoryDir+"/, which its launch "+
+			"had not found it to use, so that stays in its box")
 	}
 	switch {
 	case seen.Store != "":
@@ -322,7 +400,7 @@ func codexSeen(ctx context.Context, box sandbox.Sandbox, paths Paths) []string {
 // thread's, and a memory of threads Codex cannot read must not stand unkept at
 // every run. Never one that refused every file THE LAUNCH wrote: those are no
 // thread's own fault, but a form this Codex does not read, or files gone since.
-func codexThreadsKept(ctx context.Context, box sandbox.Sandbox, paths Paths, handed memoryHanded) (string, error) {
+func codexThreadsKept(ctx context.Context, box sandbox.Sandbox, paths Paths, rec memoryLaunch) (string, error) {
 	said, err := readCodexAnswered(ctx, box, paths, paths.codexRememberedAnswer())
 	if err != nil {
 		return "", err
@@ -351,11 +429,15 @@ func codexThreadsKept(ctx context.Context, box sandbox.Sandbox, paths Paths, han
 			"learned there: %s (the first: %s)", said.Refused, said.Threads, namedThreads(said.RefusedIDs, said.Refused),
 			firstLine(said.Refusal, transcriptDetailLimit)))
 	}
-	if handed.Unread > 0 {
-		lost = append(lost, fmt.Sprintf("the seat's stored database names %d more in a form this build does not read",
-			handed.Unread))
+	unread := 0
+	for _, handed := range rec.Handed {
+		unread += handed.Unread
 	}
-	return strings.Join(append(lost, codexSeen(ctx, box, paths)...), "; "), nil
+	if unread > 0 {
+		lost = append(lost, fmt.Sprintf("the seat's stored database names %d more in a form this build does not read",
+			unread))
+	}
+	return strings.Join(append(lost, codexSeen(ctx, box, paths, rec.Unused)...), "; "), nil
 }
 
 // namedThreads is the first of ids, of many in all, as words.

@@ -119,6 +119,17 @@ func (r codexConfigRead) withOrganization(managed codexConfigRead) codexConfigRe
 		}
 	}
 	settle(func(c codexSettled) json.RawMessage { return c.DocLimit }, func(v json.RawMessage) { result.Config.DocLimit = v })
+	var memories map[string]json.RawMessage
+	if json.Unmarshal(result.Config.Memories, &memories) != nil || memories == nil { // another shape is Codex's to refuse
+		memories = map[string]json.RawMessage{}
+	}
+	for _, key := range []string{codexMemoryVersionKey, codexMemoryDualKey} {
+		settle(func(c codexSettled) json.RawMessage { return codexMemoryKey(c.Memories, key) },
+			func(v json.RawMessage) {
+				memories[key] = v
+				result.Config.Memories, _ = json.Marshal(memories) // raw values Codex sent
+			})
+	}
 	features := maps.Clone(result.Config.Features)
 	if features == nil {
 		features = map[string]json.RawMessage{}

@@ -137,6 +137,9 @@ func storeReadAnswerOf(rows [][]string, err error) storeRebuildAnswer {
 // its home ([memoryStore.Stores]).
 const codexMemoryDatabase = "memories_v2_1.sqlite"
 
+// codexFirstDatabase is that of its first.
+const codexFirstDatabase = "memories_1.sqlite"
+
 // codexRememberedQuery is the threads Codex's memory database holds a memory
 // of and each one's last time in seconds, in the order Codex 0.171.0 chooses
 // what its consolidation keeps (get_phase2_input_selection), as many as a

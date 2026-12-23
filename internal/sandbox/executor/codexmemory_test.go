@@ -98,3 +98,65 @@ func TestASeatsCodexMemoryGoesFromOneRunToTheNext(t *testing.T) {
 		})
 	}
 }
+
+// A SEAT'S MEMORY IN CODEX'S FIRST FORMAT GOES ONLY INTO A BOX WHOSE CODEX USES
+// THAT FORMAT, by its settings in whichever layer or by its directory standing
+// there: a restored directory would choose the format for good. Anywhere else the
+// box is left without one, so Codex chooses its second, and the take changes and
+// removes nothing the seat keeps of the first.
+//
+// Mutations, each red: restore it into every box; restore it into none; or empty the
+// box's own directory away where nothing is stored.
+func TestAFirstFormatMemoryIsRestoredOnlyWhereCodexUsesIt(t *testing.T) {
+	t.Parallel()
+	const note, held = "memories/MEMORY.md", "deploys on Thursday\n"
+	for name, tc := range map[string]struct {
+		settled             string
+		stands, empty, used bool
+	}{
+		"a fresh home, nobody chose":                 {},
+		"a fresh home, the second chosen":            {settled: `"version":"v2"`},
+		"the second chosen over a directory":         {settled: `"version":"v2"`, stands: true},
+		"a version this build does not know":         {settled: `"version":"v9"`, stands: true},
+		"the first chosen":                           {settled: `"version":"v1"`, used: true},
+		"the move to the second refused":             {settled: `"dual_write":false`, used: true},
+		"both written, none chosen":                  {settled: `"dual_write":true`},
+		"its directory in the home":                  {stands: true, used: true},
+		"its directory in the home, nothing carried": {stands: true, empty: true, used: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, record := codexBox(t, "0.180.0")
+			p := executor.PathsFor(box)
+			plantFile(t, filepath.Join(record, "config-read"), `{"id":2,"result":{"config":{"memories":{`+tc.settled+
+				`}},"layers":[{"name":{"type":"user","file":"/h/config.toml"},"config":{}}]}}`+"\n")
+			dir := filepath.Join(p.CodexHome(), "memories")
+			if tc.stands {
+				plantFile(t, filepath.Join(dir, "own.md"), "the box's\n")
+			}
+			var files []sandbox.HarnessMemoryFile
+			if !tc.empty {
+				files = []sandbox.HarnessMemoryFile{{Path: note, Content: held}}
+			}
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MemorySetup: sandbox.MemorySetup{Made: true},
+				Memory: &sandbox.HarnessMemory{Files: files}})
+			if !res.Success {
+				t.Fatalf("the run ended %q\n%s", res.Error, boxFile(t, box, p.Err()))
+			}
+			if _, err := os.Stat(dir); (err == nil) != (tc.used || tc.stands) {
+				t.Errorf("the box's memories/ stands: %v, want %v", err == nil, tc.used || tc.stands)
+			}
+			raw, err := os.ReadFile(filepath.Join(p.CodexHome(), note))
+			if restored := err == nil && string(raw) == held; restored != (tc.used && !tc.empty) {
+				t.Errorf("the box holds the seat's note: %v (%v), want %v", restored, err, tc.used && !tc.empty)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "own.md")); (err == nil) != (tc.stands && !tc.used) {
+				t.Errorf("the box's own file stands: %v, want it left alone where the format is not used", err == nil)
+			}
+			take, err := runner.TakeMemory(t.Context(), box, nil, nil)
+			if err != nil || len(take.Changes) != 0 || len(take.LeftOut.Files) != 0 {
+				t.Errorf("the take came to %+v, leaving out %v (%v), want nothing changed", take.Changes, take.LeftOut.Files, err)
+			}
+		})
+	}
+}

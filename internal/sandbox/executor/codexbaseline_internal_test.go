@@ -183,3 +183,49 @@ func TestCodexIsToldWhatChangedSinceItsBaseline(t *testing.T) {
 		}
 	})
 }
+
+// THE FIRST FORMAT'S BASELINE IS KEPT AND GIVEN BACK AS THE SECOND'S IS, where the
+// box's Codex uses that format, and a box that does not keeps the directory it has
+// as it is, its repository included.
+//
+// Mutations, each red: act on the second format alone; or act on the first in
+// every box.
+func TestTheFirstFormatsBaselineIsKeptOnlyWhereItIsUsed(t *testing.T) {
+	t.Parallel()
+	client := gittest.NewClient(t)
+	env := []string{"PATH=" + filepath.Dir(gittest.Require(t)) + ":" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
+	files := map[string]string{"MEMORY.md": "a note\n", "rollout_summaries/a.md": "words\n"}
+	for _, used := range []string{"true", "false"} {
+		paths := Paths{Home: t.TempDir()}
+		memory, named := filepath.Join(paths.CodexHome(), "memories"), filepath.Join(paths.CodexHome(), codexFirstBaselineFile)
+		put(t, paths.WorkDir(), filepath.Base(paths.CodexRemembered()), "")
+		put(t, paths.WorkDir(), filepath.Base(paths.CodexFirstMemory()), `{"used":`+used+`}`)
+		put(t, memory, "MEMORY.md", "")
+		client.Run(t, memory, "init", "-q")
+		client.Commit(t, memory, files, "a baseline")
+		put(t, memory, ".git/codex-baseline-version", "1\n")
+		tree := strings.TrimSpace(client.Run(t, memory, "rev-parse", "HEAD^{tree}"))
+		baselineShell(t, env, codexBaselineKept(paths))
+		raw, err := os.ReadFile(named)
+		if used == "false" {
+			if err == nil {
+				t.Errorf("a box that does not use the format names its baseline %q", raw)
+			}
+			baselineShell(t, env, codexBaseline(paths))
+			if _, err := os.Stat(filepath.Join(memory, ".git", "HEAD")); err != nil {
+				t.Errorf("a box that does not use the format lost its repository: %v", err)
+			}
+			continue
+		}
+		if strings.TrimSpace(string(raw)) != tree {
+			t.Fatalf("the run's end names the baseline %q (%v), want %s", raw, err, tree)
+		}
+		if err := os.RemoveAll(filepath.Join(memory, ".git")); err != nil {
+			t.Fatal(err)
+		}
+		baselineShell(t, env, codexBaseline(paths))
+		if got := strings.TrimSpace(client.Run(t, memory, "rev-parse", "HEAD^{tree}")); got != tree {
+			t.Errorf("the next launch gives Codex the baseline %s, want %s", got, tree)
+		}
+	}
+}

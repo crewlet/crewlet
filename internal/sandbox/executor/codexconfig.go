@@ -257,6 +257,9 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if guarded.layers.remembers, err = codexRemembers(ctx, box, paths, guarded.layers); err != nil {
 		return "", err
 	}
+	if err = writeCodexFirstMemory(ctx, box, paths, guarded.memory); err != nil {
+		return "", err
+	}
 	// THE RUN'S COPY ONCE THE GUARD HAS READ THE LAYERS, which decide the form
 	// its shell policy is written in ([codexShellPolicyOver]).
 	policy := guarded.layers.commandPolicy(home)

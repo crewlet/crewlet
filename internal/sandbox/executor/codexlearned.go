@@ -49,27 +49,35 @@ WHERE at >= %d GROUP BY id ORDER BY MAX(at) DESC LIMIT %d`, since.Unix(), codexL
 const codexLearnedMax = 4096
 
 // codexLearned is the last time of each thread mem's Codex learned from since
-// since, none where mem holds no such memory.
+// since, none where mem holds no such memory. OF TWO FORMATS IT IS THE ONE THAT
+// LEARNED LAST: which one the next box uses is not known before it stands, and
+// what the other learned is new to the one in use.
 func codexLearned(ctx context.Context, mem *sandbox.HarnessMemory, room sandbox.MemoryRoom,
 	since time.Time) (map[string]time.Time, error) {
 	if mem == nil || room == nil {
 		return nil, nil
 	}
+	var newest time.Time
+	var out map[string]time.Time
 	for _, f := range mem.Files {
-		if f.Path != codexMemoryDatabase || f.Store == nil {
+		if (f.Path != codexMemoryDatabase && f.Path != codexFirstDatabase) || f.Store == nil {
 			continue
 		}
 		rows, err := readStore(ctx, f, room, codexLearnedQuery(since))
 		if err != nil {
 			return nil, err
 		}
-		learned := make(map[string]time.Time, len(rows))
+		learned, last := make(map[string]time.Time, len(rows)), time.Time{}
 		for _, t := range codexRememberedThreads(rows) {
-			learned[t.id] = t.last
+			if learned[t.id] = t.last; t.last.After(last) {
+				last = t.last
+			}
 		}
-		return learned, nil
+		if out == nil || last.After(newest) {
+			newest, out = last, learned
+		}
 	}
-	return nil, nil
+	return out, nil
 }
 
 var (

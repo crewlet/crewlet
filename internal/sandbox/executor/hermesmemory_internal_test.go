@@ -646,6 +646,10 @@ func launchMemory(t *testing.T, r *Runner, box sandbox.Sandbox, mem *sandbox.Har
 	if err != nil {
 		t.Fatal(err)
 	}
+	if r.harness.Name() == CodexName { // a box whose Codex keeps both formats, so every scope of its row is one
+		p := PathsFor(box).CodexFirstMemory()
+		put(t, filepath.Dir(p), filepath.Base(p), `{"used":true}`)
+	}
 	digest, err := r.restoreMemory(t.Context(), box, PathsFor(box), req, setup)
 	if err != nil {
 		t.Fatal(err)

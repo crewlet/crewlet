@@ -18,11 +18,14 @@ import (
 )
 
 // threadsRow is a harness that keeps a note, and Codex's database of what its
-// memory is of, under its root.
+// memory is of, under its root, in either of Codex's formats: a launch that says
+// nothing of the first is one whose box does not use it.
 var threadsRow = memoryStore{State: memoryOn, Root: Paths.CodexHome,
 	Scopes: []memoryScope{{Dir: "memories_v2", Kind: executorkeep.FileMemory},
-		{Dir: codexMemoryDatabase, File: true, Kind: executorkeep.FileMemory}},
-	Stores: []string{codexMemoryDatabase}, Threads: codexMemoryThreads()}
+		{Dir: codexMemoryDatabase, File: true, Kind: executorkeep.FileMemory},
+		{Dir: codexFirstMemoryDir, Kind: executorkeep.FileMemory, Optional: true},
+		{Dir: codexFirstDatabase, File: true, Kind: executorkeep.FileMemory, Optional: true}},
+	Stores: []string{codexMemoryDatabase, codexFirstDatabase}, Threads: codexMemoryThreads(), Uses: codexFirstUsed}
 
 // threadsNote is a note a person asked for, in no database.
 const threadsNote = "memories_v2/extensions/ad_hoc/notes/a.md"
@@ -84,7 +87,7 @@ func threadsDatabase(t *testing.T) string {
 // Mutations, each red: keep a memory nobody was asked about, one whose asking
 // stopped short, one of a Codex that refuses the run's own thread too, or every
 // file the launch wrote; keep none where that thread was answered; name no refused
-// thread, unknown database or state, or work in Codex's older format; or leave the
+// thread, unknown database or state, or work in a first format nobody took up; or leave the
 // note out with the rest.
 func TestARunWhoseThreadsWereNotReadKeepsNothingMadeFromThem(t *testing.T) {
 	t.Parallel()
@@ -98,8 +101,8 @@ func TestARunWhoseThreadsWereNotReadKeepsNothingMadeFromThem(t *testing.T) {
 			unheard: `a memory database this build does not know, "memories_2.sqlite", so the end of codex's memory work`},
 		"a job's state unknown": {answer: whole, seen: `{"state":"resting"}`,
 			unheard: `in a state this build does not know, "resting", so the end of codex's memory work`},
-		"read, beside a memory in the older format": {answer: whole, seen: `{"older":true}`,
-			unheard: "in codex's older format, in memories/, which stays in its box"},
+		"read, beside a memory in the first format": {answer: whole, seen: `{"older":true}`,
+			unheard: "in codex's first format, in memories/, which its launch had not found it to use"},
 		"one refused": {answer: `{"threads":3,"answered":2,"refused":1,"refusal":"gone","refused_ids":["t-2"],"whole":true}`,
 			unheard: "refused 1 of the 3 threads the memory is of, and may drop what it learned there: t-2 (the first: gone)"},
 		"every file the launch wrote refused": {answer: placed, control: `{"threads":1,"answered":1,"whole":true}`,
@@ -526,13 +529,15 @@ func TestTheIDsALaunchRecordedAreCheckedWhereTheyAreReadBack(t *testing.T) {
 func TestADeletedDatabaseNamesTheFilesThatGoWithIt(t *testing.T) {
 	t.Parallel()
 	for path, want := range map[string][]string{codexMemoryDatabase: {"memories_v2/memory_summary.md",
-		"memories_v2/rollout_summaries", "crewlet-memories_v2-baseline"}, threadsNote: nil} {
+		"memories_v2/rollout_summaries", "crewlet-memories_v2-baseline"}, codexFirstDatabase: {"memories/memory_summary.md",
+		"memories/MEMORY.md", "memories/raw_memories.md", "memories/skills", "memories/rollout_summaries",
+		"crewlet-memories-baseline"}, threadsNote: nil} {
 		if got := threadsRow.goesWith(path); !slices.Equal(got, want) {
 			t.Errorf("with %s goes %q, want %q", path, got, want)
 		}
 	}
 	for _, path := range []string{threadsNote, "memories_v2/MEMORY.md"} {
-		if threadsRow.together("")[0].Holds(path) {
+		if threadsRow.together(memoryLaunch{}, nil)[0].Holds(path) {
 			t.Errorf("%s is kept with the database, want it kept for itself", path)
 		}
 	}

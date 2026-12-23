@@ -6,20 +6,26 @@ import "github.com/crewlet/crewlet/internal/shellword"
 // in, by the format of it a person chose; codexMemoryDir is the newer one's,
 // which Codex itself chooses in a home that holds no older one, and the one a
 // seat's memory is carried in.
-var codexMemoryDirs = []string{"memories", codexMemoryDir}
+var codexMemoryDirs = []string{codexFirstMemoryDir, codexMemoryDir}
 
-const codexMemoryDir = "memories_v2"
+const (
+	codexFirstMemoryDir = "memories"
+	codexMemoryDir      = "memories_v2"
+)
 
 // codexBaselineFile is the stored path of the file naming that directory's
 // baseline: the git tree Codex last consolidated, an id and no note's text.
 // BESIDE THE DIRECTORY, never in it, where Codex would take the file for a
 // memory of its own.
-const codexBaselineFile = "crewlet-" + codexMemoryDir + "-baseline"
+const (
+	codexBaselineFile      = "crewlet-" + codexMemoryDir + "-baseline"
+	codexFirstBaselineFile = "crewlet-" + codexFirstMemoryDir + "-baseline"
+)
 
 // codexMemoryStores are the databases Codex keeps the jobs of each in, beside its
 // own state. A NEW ONE IS ADDED AND NONE IS TAKEN OUT: a home keeps the file its
 // Codex used before, and every run there is marked for one missing here.
-var codexMemoryStores = []string{"memories_1.sqlite", codexMemoryDatabase}
+var codexMemoryStores = []string{codexFirstDatabase, codexMemoryDatabase}
 
 // codexBaselineGit is the shell's git over the memory directory $m, for a
 // repository of Codex's own form: none of the box's git settings apply, nor the
@@ -66,13 +72,23 @@ command -v git > /dev/null || exit 0
 `)
 }
 
-// codexInMemory runs script where the box holds the memory directory, m naming
-// it and at its baseline's file, in a shell of its own and saying nothing but its
-// own words, where the launch restored Codex's memory.
+// codexInMemory runs script for each format's memory directory the box holds, m
+// naming it and at its baseline's file, in a shell of its own and saying nothing
+// but its own words, where the launch restored Codex's memory: the first format's
+// only where the launch found it used ([codexFirstFormat]), since its directory
+// is not the seat's otherwise.
 func codexInMemory(paths Paths, script string) string {
-	return `if [ -f ` + shellword.Quote(paths.CodexRemembered()) + ` ]; then (
-m=` + shellword.Quote(paths.CodexHome()+"/"+codexMemoryDir) + ` at=` + shellword.Quote(paths.CodexHome()+"/"+codexBaselineFile) + `
+	each := func(dir, baseline string) string {
+		return `(
+m=` + shellword.Quote(paths.CodexHome()+"/"+dir) + ` at=` + shellword.Quote(paths.CodexHome()+"/"+baseline) + `
 [ -d "$m" ] && [ ! -L "$m" ] || { rm -f "$at"; exit 0; }
-` + script + `) || :; fi
+` + script + `) || :
+`
+	}
+	return `if [ -f ` + shellword.Quote(paths.CodexRemembered()) + ` ]; then
+` + each(codexMemoryDir, codexBaselineFile) +
+		`if grep -q '"used": *true' ` + shellword.Quote(paths.CodexFirstMemory()) + ` 2> /dev/null; then
+` + each(codexFirstMemoryDir, codexFirstBaselineFile) + `fi
+fi
 `
 }

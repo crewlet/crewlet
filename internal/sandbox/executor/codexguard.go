@@ -55,6 +55,9 @@ type codexGuarded struct {
 	// hooksOff is what switches the nested hook off ([codexHooksSwitchedOff]).
 	hooksOff []string
 	layers   codexLayers
+	// memory is what the settings say of the memory's format; the zero value is
+	// settings nobody read.
+	memory codexMemoryChoice
 }
 
 // codexGuard refuses req's run where a layer of Codex's configuration other
@@ -126,6 +129,8 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 	}
 	out.docLimit, out.layers = read.docLimit(), read.layers()
 	out.layers.read = out.layers.read && !unread
+	out.memory = read.memoryChoice()
+	out.memory.read = out.memory.read && out.layers.read
 	out.hooksOff = codexHooksSwitchedOff(read, requirements, paths.CodexHome()+"/config.toml")
 	return out, nil
 }
@@ -316,10 +321,12 @@ type codexConfigLayer struct {
 
 // codexSettled is the settings the guard reads both as one layer has them and
 // as Codex settles them: how much of a repository's instructions it takes, any
-// shape of which decodes, and what can switch the run's nested hook off, the
+// shape of which decodes, the format it keeps its memory in, any shape
+// likewise ([codexMemoryChoice]), and what can switch the run's nested hook off, the
 // two names of the hooks feature and each hook's state.
 type codexSettled struct {
 	DocLimit json.RawMessage            `json:"project_doc_max_bytes"`
+	Memories json.RawMessage            `json:"memories"`
 	Features map[string]json.RawMessage `json:"features"`
 	Hooks    struct {
 		State map[string]struct {
