@@ -105,6 +105,10 @@ const OWNERS = new Set(["iframe", "frame", "object", "embed"])
 // tells (both pins).
 const ENDINGS = Object.freeze(["framenavigated", "framedetached"])
 const INDICATOR = "-webkit-calendar-picker-indicator"
+// SHARED is how Playwright says a frame has no session of its own, being
+// drawn in its parent's process; any other failure to open one is a frame the
+// guard could not ask (Unsettled).
+const SHARED = "it is a part of the parent frame's session"
 
 // FOLLOW answers the element focused under from, a document or a shadow root,
 // through the open shadow roots script sees, or null.
@@ -280,6 +284,11 @@ function text(v) {
   return typeof v === "string" ? v : ""
 }
 
+// Unsettled is a check that could not ask every frame of the page drawn in
+// another process, so it cannot say where the browser has the focus: no key
+// goes on it, nor does a person's word let one.
+class Unsettled extends Error {}
+
 // Guard is one supervisor's guard. pages is the live view's registry, whose
 // boot field ids run in and which draws a new one once they run out; bounds
 // is launch.json's control.
@@ -291,9 +300,14 @@ export class Guard {
     // worlds are the guard's world of each frame a session shows, by
     // session, {loader, context} by frame id, kept while the frame keeps
     // its document; frames are the sessions of a page's frames in another
-    // process, {session, id} by frame, kept while the frame lives.
+    // process, {session, tree} by frame, kept while the frame lives, tree
+    // the frame's as last asked. tabs counts what may have started a Tab
+    // through a page (tabbed), and still is its count as a page's focus last
+    // settled, by page.
     this.worlds = new WeakMap()
     this.frames = new WeakMap()
+    this.tabs = 0
+    this.still = new WeakMap()
     // ids are the ids of unknown fields and documents, by key, the last
     // FIELDS_KEPT used, numbered in boot; overrides the person's words, {job,
     // epoch, boot, ids}, of one hold; endings, by page, {count}, how many of
@@ -314,40 +328,111 @@ export class Guard {
   // a copy reads there (selected), at most copy code points, as copied {text,
   // cut} or {sensitive: true}, unless the field is sensitive. A descent that
   // fails is tried once more on fresh worlds and sessions, then is unknown,
-  // logged without a word of the page.
+  // logged without a word of the page, or, Unsettled, throws.
   async check(record, { copy } = {}) {
     if (record.session === undefined) return this.unknown(record, pageKey(record))
     for (let attempt = 1; ; attempt++) {
       const at = { key: pageKey(record) }
       try {
-        return await this.descend(record, copy, at)
+        return await this.settled(record, copy, at)
       } catch (err) {
         this.forget(record)
         if (attempt > 1) {
           this.log("guard_failed", { error: describe(err) })
+          if (err instanceof Unsettled) throw err
           return this.unknown(record, at.key)
         }
       }
     }
   }
 
-  // descend follows record's focus to the field and classifies it, each
-  // element described at depth 0, which names its shadow roots and its frame,
-  // the deepest element reached kept in at, every object it holds in one
-  // group released after.
-  async descend(record, copy, at) {
+  // settled is the descent's finding once the browser has settled where the
+  // focus of record's page is. The browser hears of a focus crossing into
+  // another process from the processes themselves, and each one's messages
+  // and answers to DevTools keep their order (Chromium's channel-associated
+  // interfaces, both pins), so the page is asked, then its frames in other
+  // processes, then the page again, by the descent: each answer comes after
+  // the word sent before it. A Tab passes on from a frame that holds nothing
+  // to focus, so one that left nothing focused is asked after for as many
+  // rounds as it has frames to pass.
+  async settled(record, copy, at) {
+    const { tabs } = this
+    let tree = await frameTree(record.session)
+    const passes = await this.round(record)
+    let found = await this.descend(record, copy, at, tree)
+    if (at.none && passes > 1 && this.still.get(record) !== tabs) {
+      for (let pass = 1; pass < passes; pass++) {
+        tree = await frameTree(record.session)
+        await this.round(record)
+      }
+      found = await this.descend(record, copy, at, tree)
+    }
+    this.still.set(record, tabs)
+    return found
+  }
+
+  // tabbed says a Tab may be on its way through a page: one a person sends,
+  // or, at a hold's end, any the model sends until the next.
+  tabbed() {
+    this.tabs++
+  }
+
+  // round asks every frame of record's page drawn in another process for its
+  // tree, kept for the descent, and answers in how many rounds a Tab passes
+  // through them all: one a frame, and one more for each inside another, which
+  // passes it back there. One that answers with an error is Unsettled, unless
+  // it is gone; one that never does outlasts the caller's bound.
+  async round(record) {
+    let kept = this.frames.get(record)
+    if (kept === undefined) this.frames.set(record, (kept = new Map()))
+    const main = record.page.mainFrame()
+    const frames = record.page.frames().filter((frame) => frame !== main)
+    for (const [frame, { session }] of kept) {
+      if (frames.includes(frame)) continue
+      kept.delete(frame)
+      session.detach().catch(() => {})
+    }
+    const asked = await Promise.allSettled(frames.map((frame) => this.ask(record, kept, frame)))
+    const failed = asked.find((a) => a.status === "rejected")
+    if (failed !== undefined) throw new Unsettled(`a frame did not say where the focus is: ${describe(failed.reason)}`)
+    const inside = (frame) => {
+      for (let up = frame.parentFrame(); up !== null; up = up.parentFrame()) if (kept.has(up)) return true
+      return false
+    }
+    return kept.size + [...kept.keys()].filter(inside).length
+  }
+
+  // ask reads the tree of record's frame on a session of its own, opened the
+  // first time and kept, or, for one drawn in its parent's process, which has
+  // none, does nothing: a session shows its frames.
+  async ask(record, kept, frame) {
+    try {
+      if (!kept.has(frame)) kept.set(frame, { session: await record.page.context().newCDPSession(frame) })
+      const f = kept.get(frame)
+      f.tree = await frameTree(f.session)
+    } catch (err) {
+      if (!frame.isDetached() && !describe(err).includes(SHARED)) throw err
+    }
+  }
+
+  // descend follows record's focus to the field and classifies it, tree the
+  // page's own frames, each element described at depth 0, which names its
+  // shadow roots and its frame, the deepest element reached kept in at, and
+  // none there whether no element is focused where it ended, every object it
+  // holds in one group released after.
+  async descend(record, copy, at, tree) {
     const group = `crewlet-guard-${++this.checks}`
     const touched = new Set()
     try {
       let session = record.session
       touched.add(session)
-      let tree = await frameTree(session)
       let frameId = tree.root
       let context = await this.world(session, tree, frameId)
       let object = await evaluate(session, context, group)
       let frames = 0
       let roots = 0
       for (;;) {
+        at.none = object === undefined
         if (object === undefined) {
           const found = { class: "safe", named: false, typed: false, inserts: false, picker: "" }
           return { ...found, field: await this.documentId(session, tree, frameId, context, group) }
@@ -375,7 +460,7 @@ export class Guard {
             if (entered === undefined) return this.unknown(record, key)
             session = entered.session
             touched.add(session)
-            tree = entered.tree ?? (await frameTree(session))
+            tree = entered.tree
           }
           frameId = node.frameId
           context = await this.world(session, tree, frameId)
@@ -490,40 +575,15 @@ export class Guard {
     return executionContextId
   }
 
-  // frameSession is {session} of record's frame frameId, drawn in another
-  // process, with its tree where it was just read: a frame of its parent's
-  // process has none of its own, and Playwright opens one for such a frame
-  // alone, so each frame not yet known is tried, its session found by its
-  // frame tree's root, and kept while the frame lives.
+  // frameSession is {session, tree} of record's frame frameId, drawn in
+  // another process, found by its tree's root as last asked, or once all are
+  // asked again, for a frame that came since.
   async frameSession(record, frameId) {
-    let kept = this.frames.get(record)
-    if (kept === undefined) this.frames.set(record, (kept = new Map()))
-    for (const [frame, { session }] of kept) {
-      if (!frame.isDetached()) continue
-      kept.delete(frame)
-      session.detach().catch(() => {})
-    }
-    for (const { session, id } of kept.values()) if (id === frameId) return { session }
-    const context = record.page.context()
-    for (const frame of record.page.frames()) {
-      if (frame === record.page.mainFrame() || kept.has(frame)) continue
-      let session
-      try {
-        session = await context.newCDPSession(frame)
-      } catch {
-        continue
-      }
-      let tree
-      try {
-        tree = await frameTree(session)
-      } catch {
-        session.detach().catch(() => {})
-        continue
-      }
-      kept.set(frame, { session, id: tree.root })
-      if (tree.root === frameId) return { session, tree }
-    }
-    return undefined
+    const find = () => [...this.frames.get(record).values()].find((f) => f.tree?.root === frameId)
+    const known = find()
+    if (known !== undefined) return known
+    await this.round(record)
+    return find()
   }
 
   // forget drops what the guard keeps of record's page, every frame's
@@ -533,6 +593,7 @@ export class Guard {
     this.frames.delete(record)
     for (const { session } of kept?.values() ?? []) session.detach().catch(() => {})
     if (record.session !== undefined) this.worlds.delete(record.session)
+    this.still.delete(record)
   }
 
   // idOf is the id of the field or document key names, letter (f a field's,

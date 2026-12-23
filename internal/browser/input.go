@@ -466,7 +466,8 @@ const (
 	// it began or at any call it made.
 	RefusedNotHeld RefusalReason = "not_held"
 	// RefusedPageUnresponsive is an event the browser did not finish within
-	// the box's bound, which may still take effect.
+	// the box's bound, which may still take effect, or a key, text or copy the
+	// box never sent, as it could not learn in time where the focus is.
 	RefusedPageUnresponsive RefusalReason = "page_unresponsive"
 	// RefusedUndeclared is a batch the box's build cannot read whole: a kind,
 	// a member, a value or a bound it does not know, at its first event.

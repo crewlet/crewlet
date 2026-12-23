@@ -619,6 +619,7 @@ export class Input {
     const keyboard = record.page.keyboard
     const why = await this.modifiers(record, e.modifiers ?? [], key)
     if (why !== undefined) return why
+    if (key === "Tab") this.guard.tabbed()
     if (e.action === "down") return this.call(record, () => keyboard.down(key), { press: { key } })
     if (e.action === "up") return this.call(record, () => keyboard.up(key), { lift: { key } })
     return this.call(record, () => keyboard.press(key))
@@ -827,6 +828,7 @@ export class Input {
   // go, answered once that is done and the batch being applied has stopped,
   // which it does at its next call (holds).
   ended() {
+    this.guard.tabbed()
     return Promise.allSettled([this.release(), this.applying])
   }
 

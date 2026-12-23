@@ -55,6 +55,7 @@ type inputAnswer struct {
 	} `json:"drew"`
 	Touched []bool           `json:"touched"`
 	Logged  []map[string]any `json:"logged"`
+	Tabs    int              `json:"tabs"`
 	Now     int64            `json:"now"`
 }
 

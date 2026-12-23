@@ -511,8 +511,9 @@
 //                                          batch it told the screen drew, each
 //                                          event's word to the prompts that it
 //                                          touched the page, true where it
-//                                          closes a popup, and every log entry
-//                                          so far
+//                                          closes a popup, every log entry so
+//                                          far, and how often it told the guard
+//                                          of a Tab (tabs)
 //   {"op":"input_lists"}                   every kind of event, and each
 //                                          closed list's values, the input
 //                                          reads a batch's events against,
@@ -541,6 +542,25 @@
 //                                          view of that supervisor is at U, or
 //                                          with G true once none is, as
 //                                          Playwright tells the page
+//   {"op":"asking","url":U,"n":N}          answer once that supervisor's guard
+//                                          waits for N answers of the page in
+//                                          view's frame at U
+//   {"op":"focus_passes"}                  what the guard finds on stand-in
+//                                          pages whose frames each have a
+//                                          process of their own, and how often
+//                                          it asked each: a Tab on its way
+//                                          through two frames into a password
+//                                          field of a third (through), or
+//                                          through one and one inside it into
+//                                          a third's (nested); nothing on its
+//                                          way, checked twice and once told of
+//                                          a Tab (still); and one frame drawn
+//                                          in its page's process (shared), or
+//                                          whose session does not open
+//                                          (unopened), answers errors (erring)
+//                                          or went (gone), with what each
+//                                          logged, "" the class of a check that
+//                                          threw (failing)
 //   {"op":"field_ids","next":N}            the guard's ids (guard.mjs) of
 //                                          fields a, b and a again from N,
 //                                          beside a registry of boot
@@ -794,6 +814,11 @@ let holding
 let controlling
 let inputting
 let attachedControl
+// asks is each frame the attached control's guard asked where the focus is
+// and has no answer from, one entry an ask, and looks the asking ops that
+// wait on it.
+const asks = []
+const looks = new Set()
 // gateSays is what the edit op's stand-in gate answers its next call, and
 // flights each count of the calls in flight the probe's edits told it.
 let gateSays
@@ -880,6 +905,17 @@ const attachments = {
       liveView({
         control: (supervisor, view) => {
           attachedControl = control(supervisor, view)
+          const { guard: g } = attachedControl
+          const ask = g.ask.bind(g)
+          g.ask = async (record, kept, frame) => {
+            asks.push(frame)
+            for (const look of [...looks]) look()
+            try {
+              return await ask(record, kept, frame)
+            } finally {
+              asks.splice(asks.indexOf(frame), 1)
+            }
+          }
           return attachedControl
         },
       }).attach(s),
@@ -2187,6 +2223,7 @@ const commands = {
         stall: false,
         hold: undefined,
         dialog: false,
+        tabs: 0,
       }
       n.findings = [{ class: "safe", typed: false, inserts: true, picker: "" }]
       const touch = (kind) => (...a) => {
@@ -2241,6 +2278,7 @@ const commands = {
         byID: (id) => (id === n.view?.id ? n.view : undefined),
       }
       const guarding = new guard.Guard({ pages, log: () => {}, bounds: config.control })
+      guarding.tabbed = () => void n.tabs++
       guarding.check = async (record, options = {}) => {
         const found = n.findings.length > 1 ? n.findings.shift() : n.findings[0]
         await touch("check")(options)
@@ -2308,8 +2346,8 @@ const commands = {
     }
     const answered = call === "new" ? undefined : calls[call](...args)
     await settledChains()
-    const { sent, applied, drew, touched, logged } = n
-    return { answered: answered ?? null, sent, applied, drew, touched, logged, now: clock.now() }
+    const { sent, applied, drew, touched, logged, tabs } = n
+    return { answered: answered ?? null, sent, applied, drew, touched, logged, tabs, now: clock.now() }
   },
   // input_lists is every kind of event, and every value of each closed list,
   // the box reads a batch's events against, and every reason it refuses one
@@ -2367,6 +2405,116 @@ const commands = {
       told()
     })
     return { url }
+  },
+  // asking answers once the guard waits for n answers of the frame at url.
+  async asking({ url, n }) {
+    await new Promise((resolve) => {
+      const look = () => {
+        if (asks.filter((frame) => frame.url() === url).length < n) return
+        looks.delete(look)
+        resolve()
+      }
+      looks.add(look)
+      look()
+    })
+    return { url }
+  },
+  // focus_passes is what guards of their own find on stand-in pages whose
+  // frames each hold a process of their own, as the header says. Such a page
+  // passes a Tab along path, "page" the page itself, one step each time the
+  // process that has it is asked anything, and past one frame only once the
+  // page was asked after: the slowest a browser may be. The last on the path
+  // keeps it, in a password field. asked counts each frame's asks.
+  async focus_passes() {
+    const bounds = (await readConfig(folder)).control
+    const passing = (inside, path, opens = () => {}) => {
+      const asked = {}
+      const logged = []
+      let at = 0
+      let passed = false
+      const hears = (who) => {
+        if (path[at] === who && (who === "page" || !passed)) {
+          at++
+          passed = who !== "page"
+        }
+        if (who === "page") passed = false
+      }
+      const last = path.at(-1)
+      const session = (who) => {
+        const focused = () => at === path.length && last !== "page" && (who === "page" || who === last)
+        const answers = {
+          "Page.getFrameTree": () => ({ frameTree: { frame: { id: who, loaderId: "L1" } } }),
+          "Page.createIsolatedWorld": () => ({ executionContextId: 1 }),
+          "Runtime.evaluate": ({ expression }) =>
+            expression === "document"
+              ? { result: { objectId: "document" } }
+              : { result: focused() ? { objectId: "focused" } : {} },
+          "DOM.describeNode": ({ objectId }) => {
+            if (objectId === "document") return { node: { backendNodeId: 1, localName: "" } }
+            return { node: { backendNodeId: 2, ...(who === "page" ? { localName: "iframe", frameId: last } : { localName: "input" }) } }
+          },
+          "Runtime.callFunctionOn": () => ({ result: { value: { tag: "input", native: "input", type: "password" } } }),
+          "Runtime.releaseObjectGroup": () => ({}),
+        }
+        return {
+          send: async (method, params = {}) => {
+            if (method === "Page.getFrameTree" && who !== "page") asked[who] = (asked[who] ?? 0) + 1
+            hears(who)
+            return answers[method](params)
+          },
+          detach: async () => {},
+        }
+      }
+      const main = { parentFrame: () => null }
+      const frames = {}
+      for (const name of Object.keys(inside)) {
+        frames[name] = { name, parentFrame: () => frames[inside[name]] ?? main, isDetached: () => false }
+      }
+      const page = Object.assign(new EventEmitter(), {
+        frames: () => [main, ...Object.values(frames)],
+        mainFrame: () => main,
+        context: () => ({ newCDPSession: async (frame) => opens(frame) ?? session(frame.name) }),
+      })
+      const pages = new Pages({ boot: "00000000000000f0", newBoot: () => "00000000000000a1", log: () => {}, onChange: () => {} })
+      const g = new guard.Guard({ pages, log: (kind) => logged.push(kind), bounds })
+      const record = { id: "t1", page, session: session("page") }
+      const check = async () => {
+        for (const name of Object.keys(asked)) delete asked[name]
+        try {
+          const found = await g.check(record)
+          return { class: found.class, field: found.field ?? "", asked: { ...asked } }
+        } catch {
+          return { class: "", field: "", asked: { ...asked } }
+        }
+      }
+      return { g, check, logged }
+    }
+    const beside = { A: null, B: null, C: null }
+    const through = await passing(beside, ["page", "A", "page", "B", "page", "C"]).check()
+    const nested = await passing({ A: null, D: "A", B: null }, ["page", "A", "D", "A", "page", "B"]).check()
+    const quiet = passing(beside, ["page"])
+    const still = [await quiet.check(), await quiet.check()]
+    quiet.g.tabbed()
+    still.push(await quiet.check())
+    const ways = {
+      shared: () => {
+        throw new Error("This frame does not have a separate CDP session, it is a part of the parent frame's session")
+      },
+      unopened: () => {
+        throw new Error("the probe opens no session")
+      },
+      erring: () => ({ send: async () => Promise.reject(new Error("the probe's frame answers nothing")), detach: async () => {} }),
+      gone: (frame) => {
+        frame.isDetached = () => true
+        throw new Error("the probe's frame is gone")
+      },
+    }
+    const failing = {}
+    for (const [way, opens] of Object.entries(ways)) {
+      const p = passing({ A: null }, ["page"], opens)
+      failing[way] = { ...(await p.check()), logged: p.logged }
+    }
+    return { through, nested, still, failing }
   },
   // field_ids is the guard's ids of fields a, b and a again from next,
   // beside a registry of boot 00000000000000f0 that draws 00000000000000a1
