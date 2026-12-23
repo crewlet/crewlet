@@ -215,8 +215,7 @@ type KeptHost interface {
 }
 
 // BoxPasser is the node's box budget as each pass of the waiter keeps it: the
-// budget, and the recount and reclaim made from the pass's listing
-// ([Coordinator.BoxPass]).
+// budget, and the recount made from the pass's listing ([Coordinator.BoxPass]).
 type BoxPasser interface {
 	BoxBudget() *BoxBudget
 	BoxPass(ctx context.Context, mark uint64, runs []PendingRun)
@@ -818,6 +817,10 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 	w.keepReading(run, state)
 	switch state {
 	case pollDone, pollGone, pollLostJob, pollLostBox, pollLostBoxMemory, pollCollected:
+		// ITS ROOM GOES BACK ON THE VERDICT, never on the collection: that
+		// takes a turn's slot and the seat's control topic, both of which a
+		// launch waiting for this very room may hold (boxbudget.go).
+		w.budget().JobOver(run.SandboxID, run.LaunchID)
 		// UNREACHED FOR THE GIVE-UP WINDOW, the completion goes out anyway,
 		// so the coordinator frees the seat and settles the run (its
 		// collection fails to reach the box too) instead of it hanging. It
@@ -1320,22 +1323,37 @@ func (w *Waiter) reapOne(ctx context.Context, manager *Manager, run PendingRun) 
 	//
 	// THE FLIP WRITES THE ROW WHOLE, a parked turn's state and all, so it is
 	// given the row's crossing beyond the task's bound ([Waiter.rowContext]).
-	won, killed := reapPause(ctx, manager, run, func() (bool, error) {
-		flip, flipped := w.rowContext(ctx)
-		defer flipped()
-		return w.pending.ExpirePause(flip, run.TurnID)
-	})
-	if !won {
+	flip, flipped := w.rowContext(ctx)
+	won, err := w.pending.ExpirePause(flip, run.TurnID)
+	flipped()
+	if err != nil || !won {
 		return false
-	}
-	if killed {
-		w.budget().Release(run.SandboxID)
 	}
 	// The box record was cleared by the flip itself, so an answer claiming
 	// this run can no longer be told to continue in a checkout that is about
 	// to be destroyed. The id survives only here, in the snapshot the reaper
 	// is acting on.
 	sandboxID := run.SandboxID
+	// THE KILL OUTLIVES THE TASK'S BOUND, a teardown's context of its own: the
+	// flip has released the row, so a kill the task's deadline or a stop cut
+	// short would hold the paused box until its host's sweep came round.
+	killCtx, cancel := detached(ctx)
+	defer cancel()
+	// Kill by id: Connect would auto-resume the box, letting its frozen
+	// processes run again purely to shut them down.
+	killed := false
+	provider, err := manager.Provider(Placement(run.Placement))
+	if err != nil {
+		log.WarnContext(ctx, "sandbox_pause_reap_no_backend",
+			"turn_id", run.TurnID, "placement", run.Placement, "error", err.Error())
+	} else if err := provider.Kill(killCtx, sandboxID); err != nil {
+		// THE ROW IS RELEASED EITHER WAY: the box keeps the record of its run,
+		// which no row names now, so its host's sweep tries again.
+		log.WarnContext(ctx, "sandbox_pause_reap_kill_failed",
+			"turn_id", run.TurnID, "sandbox_id", sandboxID, "error", err.Error())
+	} else {
+		killed = true
+	}
 	heldSince, _ := run.HeldSince()
 	// Said out loud: a reaped pause's box is a checkout an operator will find
 	// gone, now or once its host's sweep kills it, and the pause TTL is the

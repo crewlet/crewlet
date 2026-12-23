@@ -354,6 +354,9 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 			existing.RoundLosses++
 		}
 		existing.Lost = nil
+		// NOR ITS ROOM: the box the row still names holds none of its node's until the
+		// attach says what this job holds ([PendingRun.BoxRoom]).
+		existing.BoxRoom = BoxRoom{}
 		// THE PREVIOUS JOB'S COMMAND AND SESSION ARE NOT THIS JOB'S, nor what its
 		// box was handed: the set beside the row names its job, so it reads as
 		// none here, and the attach writes its own, carrying the old forward
@@ -2253,6 +2256,9 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 			if !box.Since.IsZero() {
 				run.BoxSince = box.Since
 			}
+			// NOR IS IT GIVEN THE ROOM of the one before it: a box on Kubernetes
+			// after one on this node's machine holds none of the node.
+			run.BoxRoom = BoxRoom{}
 		}
 		run.SandboxID = box.SandboxID
 		run.CommandID = box.CommandID
@@ -2319,10 +2325,10 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 		run.Harness = box.Harness
 		run.SessionID = box.SessionID
 		run.PauseTTLSeconds = box.PauseTTLSec
-		if box.BoxWeight > 0 {
-			run.BoxWeight = box.BoxWeight
+		if box.BoxRoom != (BoxRoom{}) {
+			run.BoxRoom = box.BoxRoom
 		}
-		run.MemoryWaitSince = time.Time{}
+		run.RoomWaitSince = time.Time{}
 		// An attached box is RUNNING, so the pause stamp goes: a reused box
 		// still carried paused_at from its collect, which the operator board
 		// draws a held box from, so a live run would show as paused.
@@ -2676,15 +2682,15 @@ func (s *CoordStore) AddHanded(ctx context.Context, run PendingRun,
 	return true, nil
 }
 
-// MarkMemoryWait stamps a launching run as waiting for its node's memory.
-func (s *CoordStore) MarkMemoryWait(ctx context.Context, turnID string, at time.Time) error {
+// MarkRoomWait stamps a launching run as waiting for room on its node.
+func (s *CoordStore) MarkRoomWait(ctx context.Context, turnID string, at time.Time) error {
 	_, _, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
 		// A RELAUNCH'S ROW STILL NAMES THE JOB BEFORE'S BOX while it waits, so
 		// the status alone says the launch has not attached its own.
 		if run.Status != StatusLaunching {
 			return false
 		}
-		run.MemoryWaitSince = at
+		run.RoomWaitSince = at
 		return true
 	})
 	return err

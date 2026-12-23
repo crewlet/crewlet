@@ -12,8 +12,8 @@
 // Run) are written from any node, and the history must outlive any one
 // node's event store. That is the replicated estate, which only this domain's
 // applier writes. Nothing here is a person's words (a finding holds the
-// engine's words, numbers, handles and record ids), so nothing is sealed and
-// nothing is purged.
+// engine's words, numbers, handles and record ids, and the model's own words
+// about them quote nobody), so nothing is sealed and nothing is purged.
 //
 // # Subjects
 //
@@ -21,7 +21,8 @@
 //     key holds `.`, `:` and `/`, so it never goes on the wire itself): every
 //     record about every episode of the key, arbitrated on the key's version,
 //     so a key has at most one non-closed episode.
-//   - `run`, by the run's uuid: a person's request and the pass's record.
+//   - `run`, by the run's uuid: a person's request or the engine's begin, and the
+//     pass's record.
 //   - `report`, by ISO week: the week's report, created once.
 //   - `alarm`, by [AlarmSeriesID] of a node, an alarm's kind and its instance:
 //     its episodes, raised and cleared.
@@ -38,10 +39,11 @@
 // moved: the revision bumps and the history says what moved), `refresh` (facts
 // moved under the same verdict and fix: no bump and no history line), `move`
 // (a state transition), `explain` (the model's words, bound to one verdict
-// digest) and `release` (a person lifts the key's hold). On a run: `request`
-// and `record`, which also moves each class it ran to done. `write` on a
-// report, `raise` and `clear` on an alarm series, `measure` on a minute of the
-// machines, `expire` on a day.
+// digest), `look` (what the model found when it looked into the episode, [Look])
+// and `release` (a person lifts the key's hold). On a run: `request` (a person's),
+// `begin` (the engine's, for a look) and `record`, which also moves each class it
+// ran to done. `write` on a report, `raise` and `clear` on an alarm series,
+// `measure` on a minute of the machines, `expire` on a day.
 //
 // # What a machine did
 //
@@ -67,7 +69,10 @@
 //     instant floored to the microsecond, so the writer and the expiry lift
 //     it only strictly past the stored microsecond. Only the writer reads a
 //     clock.
-//   - `revise`, `refresh` and `explain` on a non-closed episode.
+//   - `revise`, `refresh` and `explain` on a non-closed episode, `look` on any
+//     kept one: a fault often passes while the model reads. A look carries how
+//     long it stands as a span, as a hold does, and an episode of the key opened
+//     within it opens with that look.
 //   - `move`: open to applied; applied to open (`ineffective`, which adds the
 //     fix's digest to the key's ineffective list); open or applied to closed
 //     (`resolved`, `retired`, `expired` or `dismissed`, each with its own
@@ -113,6 +118,7 @@
 // [Reader.Episodes] a key's kept episodes; [Reader.Key] a key's version, hold
 // and ineffective fixes; [Reader.Counts] the open ones by severity; the runs
 // ([Reader.LatestRun], [Reader.Run], [Reader.PendingRequests],
-// [Reader.LastRunOfClasses], and [Reader.Unowned], the runs whose holder
-// stopped mid-run); the reports; and the alarm episodes since a broker instant.
+// [Reader.LastRunOfClasses], [Reader.Unowned], the deep runs whose holder
+// stopped mid-run, and [Reader.Looks], the looks, which the others but Run leave
+// out); the reports; and the alarm episodes since a broker instant.
 package advisordomain

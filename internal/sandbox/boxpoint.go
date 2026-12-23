@@ -38,8 +38,9 @@ const (
 	// `contextManagement` option, which edits the conversation server-side.
 	PointContextManagement PointMark = "contextmanagement"
 	// PointNoModel is a launch that names no model its harness's point can be
-	// read for: none at all on Qwen Code, no `provider/model` on OpenCode, none
-	// in the box's own configuration either on Codex.
+	// read for: none at all on Qwen Code and Copilot, or one Copilot picks for
+	// itself; no `provider/model` on OpenCode; none in the box's own
+	// configuration either on Codex.
 	PointNoModel PointMark = "nomodel"
 	// PointAbsent is a model the box's catalog does not list (its provider's
 	// credential not in the box among the causes).
@@ -47,8 +48,8 @@ const (
 	// PointNative is a model whose compaction is its provider's own.
 	PointNative PointMark = "native"
 	// PointDefaulted is a model whose limit nothing states, so its harness
-	// holds it to a default of its own (OpenCode's 200,000 tokens), which may
-	// not be the server's window.
+	// holds it to a default of its own (OpenCode's 200,000 tokens, Copilot's
+	// 128,000 of a prompt), which may not be the server's window.
 	PointDefaulted PointMark = "defaulted"
 	// PointNoLimit is a model whose limit reads as zero with compaction on:
 	// only the provider's refusal compacts it, at a size nothing here knows.
@@ -84,8 +85,9 @@ type BoxPoint struct {
 	// Anchor is what the count's reply must have been made under for the count
 	// to bound this run's first request ([LaunchRecord.CountAnchor]): the
 	// launch's provider in an OpenCode box, the word its model's compaction
-	// goes by in a Codex one; "" where the count holds whatever continues it,
-	// as on a Codex model with no such word.
+	// goes by in a Codex one, the model and its context size in a Copilot one;
+	// "" where the count holds whatever continues it, as on a Codex model with
+	// no such word.
 	Anchor string
 	// Never says the box's configuration turns compaction off (OpenCode's
 	// `compaction.auto: false`, Claude Code's `autoCompactEnabled`), which
@@ -97,8 +99,8 @@ type BoxPoint struct {
 	// Why says Mark in a sentence, redacted.
 	Why string
 	// BoxBytes is what the box hands over beside the brief before the first
-	// request, in bytes: Qwen Code's dated reminder, a Claude Code turn's
-	// attachments; 0 for OpenCode, whose re-import hands over none.
+	// request, in bytes: Qwen Code's and Copilot's dated reminder, a Claude Code
+	// turn's attachments; 0 for OpenCode, whose re-import hands over none.
 	BoxBytes int64
 	// Plugins is the plugins a box document names, by package, and the
 	// entries of every plugin folder the read listed, by path: never a
@@ -158,6 +160,11 @@ type PointAsk struct {
 	// Writer is the release that wrote the session: a box of any other is
 	// no point ([PointPair]).
 	Writer string
+	// Anchor is what the session's count was made under
+	// ([LaunchRecord.CountAnchor]), "" for none: a harness that keeps a setting
+	// of the session's own as it continues it is asked under that one, as
+	// Copilot keeps its context size whatever the box's settings say by then.
+	Anchor string
 	// Env is the environment the run is handed, but for its telemetry: the
 	// documents and credentials the run's server reads are the ones the read
 	// sees.

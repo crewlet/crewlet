@@ -148,10 +148,12 @@ func (l *fakeLog) WriteReport(_ context.Context, r advisor.Report) error {
 	return nil
 }
 
-// fakeReader observes what it holds, behind a signature a test moves.
+// fakeReader observes what it holds, behind a signature a test moves: signature is its
+// setup's half, and engine the engine's.
 type fakeReader struct {
 	observed  []advisor.Observation
 	signature string
+	engine    string
 	reads     int
 	metrics   []advisor.Metric
 	weeks     []advisor.Span
@@ -175,7 +177,9 @@ func (r *fakeReader) Observe(context.Context, time.Time) (duty.Observed, error) 
 	return duty.Observed{Observations: r.observed, Silent: r.silent, Partial: r.partial}, nil
 }
 
-func (r *fakeReader) Signature(context.Context) (string, error) { return r.signature, nil }
+func (r *fakeReader) Signature(context.Context) (duty.Signature, error) {
+	return duty.Signature{Setup: r.signature, Engine: r.engine}, nil
+}
 
 // Holds answers whether a premise holds by its read's name, holding where unnamed.
 func (r *fakeReader) Holds(_ context.Context, p advisor.Premise) (bool, error) {
@@ -268,6 +272,55 @@ func TestAConfigActivationRunsTheSetupClassesNow(t *testing.T) {
 	if r.reads != 2 || l.runs[len(l.runs)-1].Trigger != duty.TriggerEvent {
 		t.Fatalf("%d reads, last run %+v; want a run on the change", r.reads, l.runs[len(l.runs)-1])
 	}
+}
+
+// WHAT THE ENGINE SAYS OF ITSELF RUNS THE RULES AT MOST EVERY FIVE MINUTES: one fault says
+// it several ways one after another, and each run reads the company's week. It is taken by
+// the next that may run, or by a change to the setup, which waits for nothing; a model's
+// pass alone takes none of it, so what came up beside one is not lost for an hour.
+//
+// Mutations: run on every change; hold the setup to the same; take the signature with a
+// model's pass alone.
+func TestWhatTheEngineSaysRunsTheRulesAtMostEveryFiveMinutes(t *testing.T) {
+	t.Parallel()
+	l, r, m, c := &fakeLog{}, &fakeReader{signature: "r1", engine: "e1"}, &fakeModel{}, &clock{now: start}
+	d := newDuty(l, r, m, c)
+	step(t, d)
+	reads := 1
+	tick := func(after time.Duration, want bool, what string) {
+		t.Helper()
+		c.now = c.now.Add(after)
+		step(t, d)
+		if want {
+			reads++
+		}
+		if r.reads != reads {
+			t.Fatalf("%s: %d reads, want %d", what, r.reads, reads)
+		}
+		if want && l.runs[len(l.runs)-1].Trigger != duty.TriggerEvent {
+			t.Errorf("%s: the run is %q, want an event's", what, l.runs[len(l.runs)-1].Trigger)
+		}
+	}
+	r.engine = "e2"
+	tick(duty.Tick, false, "a minute after the last run")
+	tick(duty.EngineEvery-duty.Tick, true, "five minutes after it")
+	tick(duty.EngineEvery, false, "with nothing new said")
+	r.engine, r.signature = "e3", "r2"
+	tick(duty.EngineEvery, true, "a change to both")
+	r.signature = "r3"
+	tick(duty.Tick, true, "a change to the setup a minute after a run")
+
+	// THE MORNING'S MODEL PASS comes up a minute after a run, beside something new.
+	c.now = start.Add(21*time.Hour - duty.Tick)
+	step(t, d)
+	reads++
+	passes := m.passes
+	r.engine = "e4"
+	tick(2*duty.Tick, false, "beside the model's pass")
+	if m.passes != passes+1 {
+		t.Fatalf("premise: %d model passes, want one more than %d", m.passes, passes)
+	}
+	tick(duty.EngineEvery, true, "after a model's pass alone")
 }
 
 // A PRESS ON ANY NODE IS RUN BY THE HOLDER, everything at once, under the

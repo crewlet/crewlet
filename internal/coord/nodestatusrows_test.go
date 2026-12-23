@@ -107,6 +107,11 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 			Check: long, Share: share})
 	}
 	taken := &coord.QuotaTaken{Used: widest, Hard: widest}
+	var errs []coord.NodeError
+	for range 4 * coord.MaxNodeErrors {
+		errs = append(errs, coord.NodeError{Name: long, Component: long, Lines: math.MaxInt, Since: widestInstant,
+			Last: widestInstant, Said: long})
+	}
 	return coord.NodeStatusRecord{Node: "node-9", Epoch: math.MaxInt64, At: widestInstant,
 		MCP: []coord.MCPServerStatus{mcp}, Models: []coord.ModelStatus{model},
 		Runners: &coord.RunnerStatus{Direct: cell, Container: cell},
@@ -115,6 +120,7 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 		ResumesBlocked: &coord.ResumesBlocked{Runs: math.MaxInt, Seat: long, Kind: long, Since: widestInstant},
 		Growth:         growth,
 		Machine:        reading,
+		Errors:         errs,
 		HarnessReads:   reads,
 		Backups: &coord.BackupSchedule{Dir: long, Interval: math.MaxInt64, Kept: math.MaxInt, Bytes: math.MaxInt64,
 			Newest: widestInstant, Next: widestInstant, Taking: widestInstant, Owed: long,
@@ -132,15 +138,14 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 // widestHarnessKeys is how many of the longest key ids a node's own row says.
 const widestHarnessKeys = coord.MaxHarnessReadsKeyBytes / (secrets.MaxStreamKeyIDBytes + len(`"",`))
 
-// EVERY ROW CLASS'S WIDEST RECORD FITS ITS BOUND, as the store encodes it:
-// a node's own row with every runner cell, infra text and server at what its
-// writer keeps, an MCP row with every count, text and note at its most, a
-// model row likewise, a growth row of two full lists, a machine row of every
-// volume holding every thing and every box it may name, and a row of the boxes on
-// Kubernetes under every bound a quota has, every text stored at exactly its bound.
-// Each row's texts are held to their bounds AS STORED, so the whole row is held
-// to the sum, under coord.MaxNodeStatusRowBytes; an MCP row past it only by its
-// unlisted keys, which are cut by count.
+// EVERY ROW CLASS'S WIDEST RECORD FITS ITS BOUND, as the store encodes it: a node's
+// own row with every runner cell, infra text and server at what its writer keeps, an
+// MCP row with every count, text and note at its most, a model row likewise, a growth
+// row of two full lists, a machine row of every volume holding every thing and every
+// box it may name, a row of the boxes on Kubernetes under every bound a quota has, and
+// an error row of every name it may hold. Each text is at exactly its bound AS STORED,
+// so the whole row is held to the sum, under coord.MaxNodeStatusRowBytes; an MCP row
+// past it only by its unlisted keys, which are cut by count.
 //
 // Mutation: raise MaxGrowthSignals to 35, and the growth row is refused
 // (16,652 bytes).
@@ -177,6 +182,10 @@ func TestEveryNodeStatusRowsWidestRecordFitsItsBound(t *testing.T) {
 		"a box's agent":       {len(read.Machine.Crewlet.Boxes[0].Agent), coord.MaxMachineBoxNameBytes},
 		"a box's turn":        {len(read.Machine.Crewlet.Boxes[0].TurnID), coord.MaxMachineBoxIDBytes},
 		"a backup directory":  {len(read.Backups.Dir), coord.MaxBackupDirBytes},
+		"a copy's bucket":     {len(read.Backups.Copies.Where), coord.MaxBackupWhereBytes},
+		"a copy's failure":    {len(read.Backups.Copies.Failure), coord.MaxBackupCopyFailureBytes},
+		"an error's name":     {len(read.Errors[0].Name), coord.MaxErrorNameBytes},
+		"an error's words":    {len(read.Errors[0].Said), coord.MaxErrorSaidBytes},
 	} {
 		if got[0] != got[1] {
 			t.Errorf("premise: %s is stored as %d bytes, want its bound %d", what, got[0], got[1])
@@ -466,6 +475,7 @@ func TestANodeStatusRowsKeyRoundTripsAndRefusesEveryOtherShape(t *testing.T) {
 		{Class: coord.NodeStatusGrowth, Node: "pod.example.com"},
 		{Class: coord.NodeStatusMachine, Node: "pod.example.com"},
 		{Class: coord.NodeStatusBoxPods, Node: "pod.example.com"},
+		{Class: coord.NodeStatusErrors, Node: "pod.example.com"},
 		{Class: coord.NodeStatusMCP, Node: "n1", Name: "jira.cloud"},
 		{Class: coord.NodeStatusModel, Node: "n1.x", Name: "gpt-5.1"},
 	} {

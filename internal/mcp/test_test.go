@@ -418,31 +418,78 @@ func TestACallsErrorWithholdsTheTokenItWasSentWith(t *testing.T) {
 	}
 }
 
-// A CONNECTION FORGETS A TOKEN NO REQUEST CAN STILL BE OUT WITH, and no other: a
-// server that refuses every token gets a new one with each request.
+// A CALL'S ERROR WITHHOLDS THE TOKEN ITS RETRY CARRIED, which no request had before.
 //
-// Mutation: drop none, or count from when a token was first sent, and it goes red.
+// Mutation: remember a token at a first send alone, and it goes red.
+func TestACallsErrorWithholdsTheTokenItsRetryCarried(t *testing.T) {
+	t.Parallel()
+	const stale, fresh = "at-stale-0123456789", "at-fresh-0123456789"
+	var accept atomic.Pointer[string]
+	accept.Store(new(stale))
+	h := &httpMCPServer{tools: `[]`, refused: "tools/call"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+*accept.Load() {
+			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	spec := httpSpec("vendor", srv.URL)
+	spec.Bearer = &scriptedBearer{token: stale, next: []string{fresh}}
+	c, err := connect(t.Context(), spec, discardLogger())
+	if err != nil {
+		t.Fatalf("connecting: %v", err)
+	}
+	t.Cleanup(func() { _, _ = c.close(context.WithoutCancel(t.Context())) })
+
+	accept.Store(new(fresh))
+	_, err = c.callTool(t.Context(), "search", nil)
+	if err == nil {
+		t.Fatal("the retry's refusal is no error")
+	}
+	if said := err.Error(); strings.Contains(said, fresh) || !strings.Contains(said, "the key [withheld] is not valid at ") {
+		t.Errorf("the error reads %q, want the renewed token withheld", said)
+	}
+}
+
+// A CONNECTION FORGETS A TOKEN NO REQUEST CAN STILL BE OUT WITH, twice the longer of
+// its two budgets after it was last sent, and no other: a server that refuses every
+// token gets a new one with each request.
+//
+// Mutation: drop none, count from when a token was first sent, or keep one for the
+// longer budget once or for either alone, and it goes red.
 func TestAConnectionForgetsATokenOnceNoRequestIsOutWithIt(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		spec := httpSpec("vendor", "http://mcp.example.com/mcp")
-		_, h := newHTTPTransport(spec, discardLogger(), dialing{})
-		send := func(token string) {
-			h.carry(httptest.NewRequestWithContext(t.Context(), http.MethodPost, spec.URL, nil), token)
-		}
-		send("once")
-		send("again")
-		time.Sleep(h.unsentFor)
-		send("again")
-		if got := slices.Sorted(slices.Values(h.carried())); !slices.Equal(got, []string{"again", "once"}) {
-			t.Errorf("remembers %q while a request can still be out with each", got)
-		}
-		time.Sleep(time.Nanosecond)
-		send("new")
-		if got := slices.Sorted(slices.Values(h.carried())); !slices.Equal(got, []string{"again", "new"}) {
-			t.Errorf("remembers %q, want the one last sent too long ago gone", got)
-		}
-	})
+	for name, budgets := range map[string][2]time.Duration{
+		"a call's budget the longer":    {time.Minute, 5 * time.Minute},
+		"the start's budget the longer": {5 * time.Minute, time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				spec := httpSpec("vendor", "http://mcp.example.com/mcp")
+				spec.StartupTimeout, spec.RequestTimeout = budgets[0], budgets[1]
+				_, h := newHTTPTransport(spec, discardLogger(), dialing{})
+				send := func(token string) {
+					h.carry(httptest.NewRequestWithContext(t.Context(), http.MethodPost, spec.URL, nil), token)
+				}
+				send("once")
+				send("again")
+				time.Sleep(10 * time.Minute)
+				send("again")
+				if got := slices.Sorted(slices.Values(h.carried())); !slices.Equal(got, []string{"again", "once"}) {
+					t.Errorf("remembers %q while a request can still be out with each", got)
+				}
+				time.Sleep(time.Nanosecond)
+				send("new")
+				if got := slices.Sorted(slices.Values(h.carried())); !slices.Equal(got, []string{"again", "new"}) {
+					t.Errorf("remembers %q, want the one last sent too long ago gone", got)
+				}
+			})
+		})
+	}
 }
 
 // A TEST STOPPED BEFORE ANYTHING STARTED stops at its first stage, the

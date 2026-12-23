@@ -1225,12 +1225,12 @@ container where the working tree is worth keeping.
 
 A `direct` box is a process tree in the engine's own
 container or systemd unit, so its harness and everything it builds count
-against the engine's memory; so does a `container` box that `run_args` give no
-memory of its own. The node keeps a line of its memory for their harness runs
-([The boxes' line](#the-boxes-line)). Size it for the rest too: its host-run
-harness calls (each `providers.llm` entry's `max_concurrent` of them, at
-120–630 MiB a call) and the builds its runs start, which no line counts (see
-[Replica count](#replica-count)). A `container` box can be bounded
+against the engine's memory; a `container` box's count against the machine's. The
+node starts a run only where it has room for what the runs before it used
+([How many runs a node takes](#how-many-runs-a-node-takes)). Size it for the rest
+too: its host-run harness calls (each `providers.llm` entry's `max_concurrent` of
+them, at 120–630 MiB a call) and a build larger than its agent's last runs made,
+which nothing counts (see [Replica count](#replica-count)). A `container` box can be bounded
 with `run_args: ["--memory", "4g"]`; one that outgrows it is
 killed inside its container and nowhere else. A browser seat's box holds
 its browser beside the harness, 300 to 600 MiB as measured
@@ -1310,7 +1310,7 @@ others: one **set of stage buffers** for the reads of its
 **readings' floor**: one reading of a run at its bound and one
 typical ([The boxes' line](#the-boxes-line)). A node whose boxes run on its
 own host and whose memory cannot hold them beside its boxes' floor, or one
-whose boxes have memory of their own and whose memory cannot hold the engine's
+whose boxes are on Kubernetes and whose memory cannot hold the engine's
 lines with them, is refused at boot, naming the shortfall. Past those floors
 it keeps further readings and further sets, one of each in turn, each up to its
 own count (the readings one for each run it holds, the
@@ -1371,20 +1371,20 @@ anything
 
 ### The boxes' line
 
-A node whose company runs seats' harnesses in `direct` boxes, or in `container`
-boxes `run_args` give no memory of their own, keeps a line of its memory for
-those runs, the [boxes' line](../reference/memory.md#every-line), each weighed
-at least at the largest one-turn peak among them: its
-harness's ([Each runner's memory](../concepts/code-sandbox.md#each-runners-memory))
-with, in a `direct` box on Linux or macOS, the supervisor its job runs under.
-With `node.max_box_runs` set, the line is that many such runs. Unset, it is what
-the memory leaves, in this order of keeping:
+A node whose company runs seats' harnesses in `direct` or `container` boxes keeps
+a line of its memory for those runs, the [boxes'
+line](../reference/memory.md#every-line): what the memory leaves, in this order of
+keeping:
 
 1. the engine's lines above;
 2. on a node serving no Gitlet, the engine's own share for its broker, its heap
    past the pools and the store past its page cache: the serving share Gitlet
    keeps for those holders on each core it serves;
-3. one run at that peak, the least a node running seats exists for;
+3. one run, the least a node running seats exists for, at the largest one-turn
+   peak among its company's harnesses
+   ([Each runner's memory](../concepts/code-sandbox.md#each-runners-memory)) with,
+   in a `direct` box on Linux or macOS, the supervisor its job runs under, and never
+   past a container's own `--memory`;
 4. on a Gitlet node, a core's memory for each core the rest backs whole, and
    never less than the one transfer it always runs and its background's floor
    beside it
@@ -1394,7 +1394,7 @@ the memory leaves, in this order of keeping:
    its own count ([The engine's memory limit](#the-engines-memory-limit));
 6. the boxes, everything left.
 
-A node hosting no such runs keeps no line, and sizes everything as before.
+A node whose boxes are all on Kubernetes keeps no such line.
 
 A node hosting boxes also keeps, in the runtime's line, a **reading** of each
 run its boxes hold: the run's live view and the point its collection goes on
@@ -1409,11 +1409,10 @@ line may hold that redaction turns into markers end to end), and a typical
 one (measured at 10.1 MiB, a Codex run of fifty thousand requests, the heaviest
 runner's), kept with the heap's room and the limit's tenth. Past the floor it
 keeps a typical reading for each
-further run it holds at once, of what is past its floors: with
-`node.max_box_runs` set, that many runs; unset, as many as its boxes' line
-holds at the lightest one-turn peak among its harnesses; with no such line
-(`container` boxes with a memory of their own), a reading for each turn it runs
-at once (`node.max_concurrent`), which a node of modest memory already reaches.
+further run it holds at once, of what is past its floors: as many as its boxes'
+line holds at the lightest one-turn peak among its harnesses; with no such line, a
+reading for each turn it runs at once (`node.max_concurrent`), which a node of
+modest memory already reaches.
 [Memory lines](../reference/memory.md#every-line) gives the budget at several
 sizes of memory. After
 each charge the readings least recently advanced are let go until the rest fit,
@@ -1428,34 +1427,18 @@ about 68 KB, so below a cap of about 162 000 a count is charged less than a typi
 reading. Counts alone past the budget raise `reading_counts_over_budget`: give
 the node more memory, or lower the caps.
 
-Each launch into such a cell waits, in arrival order, until its run fits in the
-line beside the runs already holding it, each weighed at the session it resumes.
-Every box holds its weight until it is gone, a paused one too. A waiting
-launch reclaims paused boxes whose session is already kept; a paused box whose
-take was refused keeps its weight until `pause_ttl_seconds`, which is how long
-a launch behind it can wait. A session too heavy for the whole line starts
-fresh instead ([A launch waits for its node's memory](../concepts/code-sandbox.md#a-launch-waits-for-its-nodes-memory)).
-`crewlet.executor.box_memory.wait` and `.held_bytes` show how full the line runs.
-A launch waiting past ten minutes raises `box_memory_held`, naming the seat
-waiting longest; a node whose launches keep waiting is the Advisor's
-`sandbox.box_memory_held`. A harness whose largest resumed session the line
-cannot hold raises `box_line_short`, naming the largest session the line
-resumes and the memory to add ([Alarms](../reference/alarms.md)).
-
 A node whose memory cannot hold the engine's lines, the readings' floor and
-the first set among them, and one run (or the set line) does not start; nor
-does one hosting boxes with no line of its own (`container` boxes with a
-memory of their own) whose memory cannot hold the engine's lines ([Memory
+the first set among them, and one run does not start; nor does one whose boxes are
+on Kubernetes and whose memory cannot hold the engine's lines ([Memory
 lines](../reference/memory.md#every-line) gives the least such a node boots at).
 It needs more where its objects are in a bucket (`store.objects.backend: s3`),
 so it seals and restores its kept boxes. Its error names its memory and what
 bound it (the
 container's or EngineClass's limit, `memory.max`, where that is the least,
 else the machine's own memory, MemTotal), what the engine keeps and
-the readings' floor among it, the runs and the harness, the shortfall, and
+the readings' floor among it, the run and its harness, the shortfall, and
 what to change, each with the most that fits: more memory, a lower
-`node.max_concurrent`, a lower `node.max_box_runs` where it is set, or fewer
-Gitlet processes. The line is sized once, from
+`node.max_concurrent`, or fewer Gitlet processes. The line is sized once, from
 the node's first company, as the git lanes are. A later revision whose
 harnesses no longer fit beside the engine's lines is refused; one that only
 needs more than the node kept is applied, and `node_box_memory_reserved_short`
@@ -1466,6 +1449,43 @@ Set `GOMEMLIMIT` yourself, `off` included, and the engine keeps it, logging
 memory cannot be read sets none (`engine_memory_limit_unset`, a warning). A
 container resized in place keeps the limit it started with until a restart, as
 the git lanes do.
+
+### How many runs a node takes
+
+No setting names a number of runs. A node starts a run in a box on its own machine
+where it has room for it, in memory and in processors, beside the runs at work
+there; one that does not fit waits its turn. Each is counted by what its agent's
+last runs used ([A launch waits for room on its
+node](../concepts/code-sandbox.md#a-launch-waits-for-room-on-its-node)).
+
+The room is all the engine leaves. Where the machine runs something else too, give
+the agents' runs less of it, in Tier A:
+
+| Setting | The most the runs are given at once | Unset |
+|---|---|---|
+| `node.boxes.max_memory_mib` | Memory, in MiB | the [boxes' line](#the-boxes-line) |
+| `node.boxes.max_cores` | Cores, a fraction allowed | every core the node may use: its container's limit, or the machine's |
+
+- **Each is a maximum, not a reservation.** One past what the node has changes
+  nothing, and nothing else of the engine's grows into what a lower one leaves.
+- **They decide when a run starts, and stop none that grows.** What holds a running
+  box is the kernel: a `container` box's own `--memory` and `--cpus`, or the limit on
+  the engine's container or unit for `direct` boxes.
+- **A check of a change is not counted.** `gitlet.max_checks` says how many of those
+  run at once ([What a check costs](../concepts/gitlet.md#what-a-check-costs)).
+- **Boxes on Kubernetes are not counted.** They run on the cluster's nodes, within
+  their namespace's quota ([Kubernetes boxes](../concepts/code-sandbox.md#kubernetes-boxes)).
+- A node whose `max_memory_mib` is less than one run takes does not start, and
+  refuses a later revision that needs more, naming the least that would do. The room
+  is measured once, as the node starts.
+
+`crewlet.executor.box_room.memory_bytes` and `.cores` show how much is held, and
+`.wait` how long launches waited. One waiting past ten minutes raises
+`box_room_held`, naming the seat waiting longest and what the first in line is short
+of; a node whose launches keep waiting is the Advisor's `sandbox.box_room_held`. A
+harness whose largest resumed session the node has no room for raises
+`box_line_short`, naming the largest session it resumes there and the memory to add
+([Alarms](../reference/alarms.md)).
 
 ### Probes
 
@@ -1696,9 +1716,8 @@ engine handles many concurrent turns (agent handlers are
 goroutines), so the practical ceiling is your model plans' and keys' rate
 limits and host memory. Every model call is a harness process of 120–630 MiB:
 the reviewer's and the side passes', up to each `providers.llm`
-entry's `max_concurrent` (4) at once, and beside them one executor run per seat
-at work, on the engine host itself for a `direct` cell, which no
-`max_concurrent` counts. One node is the
+entry's `max_concurrent` (4) at once, and beside them the executor runs, as many
+as the node [has room for](#how-many-runs-a-node-takes). One node is the
 design's degenerate case, not a lesser path: it holds every lease, and
 everything a fleet does works the same way.
 
@@ -2433,7 +2452,7 @@ from that map — a guard test fails if the two drift.
 |---|---|
 | `auth` | `iam_credential_minted`, `iam_credential_revoked`, `iam_grants_changed`, `iam_invitation_cancelled`, `iam_login_failures`, `iam_mfa_reset`, `iam_password_changed`, `iam_password_reset`, `iam_password_reset_issued`, `iam_recovery_code_used`, `iam_second_factor_throttled`, `iam_session_ended`, `iam_session_generation_bumped`, `iam_session_started`, `iam_stepup_completed`, `statelog_record_tampered`, `statelog_record_unverifiable` |
 | `decision` | `contribution_received`, `contribution_requested`, `decision_requested`, `decision_resolved` |
-| `lifecycle` | `agent_capability_told`, `assistant_conversation_read`, `assistant_turn_completed`, `backup_requested`, `backup_tested`, `config_revision_activated`, `config_revision_applied`, `executor_browser_controlled`, `executor_browser_watched`, `mcp_server_acted`, `model_acted`, `operator_acted`, `org_started`, `own_record_marked`, `org_stopped`, `repo_config_trust_acted`, `scheduled_backup_ended`, `seat_access_drift_restored`, `seat_grant_changed`, `seat_memory_deleted`, `seat_paused`, `seat_resumed`, `session_plans_reset` |
+| `lifecycle` | `agent_capability_told`, `assistant_conversation_read`, `assistant_turn_completed`, `backup_requested`, `backup_tested`, `config_revision_activated`, `config_revision_applied`, `executor_browser_controlled`, `executor_browser_watched`, `mcp_server_acted`, `model_acted`, `node_changed`, `operator_acted`, `org_started`, `own_record_marked`, `org_stopped`, `repo_config_trust_acted`, `scheduled_backup_ended`, `seat_access_drift_restored`, `seat_grant_changed`, `seat_memory_deleted`, `seat_paused`, `seat_resumed`, `session_plans_reset` |
 | `meet` | `meet_called`, `meet_closed`, `meet_confirmed`, `meet_declined`, `meet_joined`, `meet_left`, `meet_message_sent` — one row per change to a meet's record, its words redacted |
 | `notification` | `external_notification`, `notification_skipped`, `notifications_coalesced`, `turn_trigger_skipped`, `wake_held` |
 | `system` | `agent_phase_completed`, `agent_phase_started`, `agent_turn_browser_held`, `agent_turn_completed`, `agent_turn_joined`, `agent_turn_started`, `agent_turn_steered`, `agent_turn_stopped`, `auxiliary_spend`, `budget_exhausted`, `executor_collected`, `change_merged`, `change_opened`, `code_check_finished`, `code_expunged`, `code_fetched`, `code_imported`, `code_mirror_pushed`, `code_queue_ejected`, `code_target_broken`, `llm_fleet_full`, `llm_fleet_moved`, `llm_fleet_room`, `llm_unavailable`, `phase.tool_skill_blocked`, `prompt.size`, `provider_fallback`, `review_submitted`, `seat_placed`, `seat_provider_parked`, `seat_provider_released`, `seat_released`, `turn.guard_breach` |
@@ -2510,6 +2529,7 @@ category.
 | `code_imported` | **An audit, not activity**: where a repository's contents came from — the source it was imported from, the chunks, refs and bytes that landed, and the error where it ended short of its source — published once an import, by the home Gitlet node that ended it ([Gitlet § Mirrors and imports](../concepts/gitlet.md#mirrors-and-imports)). A person's import is already in the feed as that person's `operator_acted`, and a declared one is the company document's. The repository's row keeps only its latest import, so the event log is where every one is kept. |
 | `code_mirror_pushed` | **An audit, not activity**: what a repository's home Gitlet node pushed to its push mirror at another forge — the refs it set and onto what, those it deleted and the protected branches it held back with no green commit, each list its first 16 refs beside the count of all of them — published once a push that moved something ([Gitlet § Mirrors and imports](../concepts/gitlet.md#mirrors-and-imports)). A busy repository's mirror pushes as often as once a minute, each where the repository's settings told it to, and nobody acts on one. A push that failed is no event: it is its home's state, which the mirror alarm ([Alarms](../reference/alarms.md)) raises once it outlasts the mirror's refresh. |
 | `executor_browser_watched` | **An audit, not activity**: one start and one end per person's [watch of an agent's browser](../reference/api-endpoints.md#get-executorsturn_idbrowserframes), opened and closed as fast as a person scrolls past a run's panel, faster than a feed is read. The audit keeps every one, read with every other runtime audit record ([The runtime audit](../reference/api-endpoints.md#the-runtime-audit-sourceoperator)). |
+| `node_changed` | **An audit, not activity**: one thing a node runs on that is not what it was: its release or a setting of its own file, said by the start that finds it, or a harness's release, by the first run that reports it. The feed reaches every member, and what a node's file says is for whoever runs the deployment. The company's administrators read them beside the revisions of its configuration, on the page of an [Advisor finding](advisor.md#what-it-lists) and from `GET /diagnostics/changes`. |
 | `own_record_marked` | **Bookkeeping, not activity**: the runtime audit's record of a call that kept the caller's own bookkeeping, a chat room's read cursor, an inbox's read and snooze marks or their pins (the chat, inbox and pin tools that take no name), which nobody else's work reads. It is the same record as `operator_acted`, field for field, under a type of its own: a person reading their rooms writes one a room, and in the feed they pushed the company's turns, failures and deliveries out of Live's Activity card and the event log. The audit keeps every one ([The runtime audit](../reference/api-endpoints.md#the-runtime-audit-sourceoperator)). |
 | `scheduled_backup_ended` | **An audit, not activity**: a node's own scheduled backup, finished, or the first of a row that failed or had no room ([Backup § Every data node backs itself up](backup.md#every-data-node-backs-itself-up)). Every data node takes several a day with nobody asking. What a person acts on is a backup that is overdue, which an alarm says ([Alarms](../reference/alarms.md)). |
 | `wake_held` | **Counted, not watched**: an agent seat a change told and did not wake, published once per seat and notice under an id derived from the one its wake would have had, so a redelivery collapses onto it and it never shares an id with a wake. Every comment, chat post and page edit that reaches a seat without asking it anything holds one, so in the feed they would push out the turns and failures a reader is watching; a seat's held wakes are read from the turn ledger they are counted into |

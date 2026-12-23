@@ -781,6 +781,10 @@ type CoordinatorOptions struct {
 	// refused or did not show, and why ([CollectMeter]). Nil counts nothing.
 	Collects CollectMeter
 
+	// Releases is told the release each collected launch's harness ran at, once
+	// per launch ([HarnessReleases]). Nil tells nobody.
+	Releases HarnessReleases
+
 	// Conversations is told, once the executor log has a turn's end, the
 	// verdict its conversation is told ([PendingRun.ConversationNotice],
 	// [ConversationTeller]). Nil tells nobody.
@@ -791,9 +795,9 @@ type CoordinatorOptions struct {
 	// payload answers beside. Nil is a budget of this coordinator's own.
 	AnswerBudget *queue.AnswerBudget
 
-	// BoxBudget is the node's box budget, which every launch the engine
-	// weighed is admitted against before it gets a box
-	// ([LaunchRequest.BoxWeight]). Nil admits every launch at once.
+	// BoxBudget is the node's box budget, which every launch whose room the
+	// engine reckoned is admitted against before it gets a box
+	// ([LaunchRequest.BoxRoom]). Nil admits every launch at once.
 	BoxBudget *BoxBudget
 
 	// Heads decides whether a box kept after its turn is continued by anybody
@@ -971,21 +975,22 @@ type Coordinator struct {
 	sessionMeter SessionMeter
 	// collectMeter is [CoordinatorOptions.Collects].
 	collectMeter CollectMeter
+	// harnessReleases is [CoordinatorOptions.Releases].
+	harnessReleases HarnessReleases
 	// conversations is [CoordinatorOptions.Conversations].
 	conversations ConversationTeller
 	// answerBudget is the node's answer budget ([CoordinatorOptions.AnswerBudget]).
 	answerBudget *queue.AnswerBudget
-	// boxBudget is [CoordinatorOptions.BoxBudget]; boxStarted says it was
-	// counted from the store before its first admission
+	// boxBudget is [CoordinatorOptions.BoxBudget], counted from the store before
+	// its first admission by one launch at a time, under boxStart
 	// ([Coordinator.boxesCounted]).
-	boxBudget  *BoxBudget
-	boxStart   sync.Mutex
-	boxStarted bool
+	boxBudget *BoxBudget
+	boxStart  sync.Mutex
 	// kept is the node's kept boxes (keptbox.go).
 	kept keptState
-	// memoryWaits is each launch waiting for the box line now, by turn
-	// ([Coordinator.MemoryWaits]).
-	memoryWaits memoryWaits
+	// roomWaits is each launch waiting for room now, by turn
+	// ([Coordinator.RoomWaits]).
+	roomWaits roomWaits
 
 	// mainThreadWait bounds reading a job's main thread at its collection
 	// ([MainThreadReadWait], [Coordinator.readMainThread]); verdictWait and
@@ -1276,18 +1281,19 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		searches:           opts.Searches,
 		saves: saveState{ledger: opts.Saves, slots: make(chan struct{}, maxConcurrentSaves),
 			memos: map[string]*saveMemo{}},
-		sharedPack:    make(chan struct{}, 1),
-		spoolRoom:     newSpoolRoom(opts.Spools),
-		sessionMeter:  opts.Carries,
-		collectMeter:  opts.Collects,
-		conversations: opts.Conversations,
-		answerBudget:  opts.AnswerBudget,
-		boxBudget:     opts.BoxBudget,
-		relaunchWait:  relaunchAskWait,
-		captureRest:   captureRestFor,
-		holdingsWait:  holdingsReadWait,
-		endWait:       JobEndWait,
-		endPoll:       jobEndPoll,
+		sharedPack:      make(chan struct{}, 1),
+		spoolRoom:       newSpoolRoom(opts.Spools),
+		sessionMeter:    opts.Carries,
+		collectMeter:    opts.Collects,
+		harnessReleases: opts.Releases,
+		conversations:   opts.Conversations,
+		answerBudget:    opts.AnswerBudget,
+		boxBudget:       opts.BoxBudget,
+		relaunchWait:    relaunchAskWait,
+		captureRest:     captureRestFor,
+		holdingsWait:    holdingsReadWait,
+		endWait:         JobEndWait,
+		endPoll:         jobEndPoll,
 
 		// THE ONE WAIT every reading of a job's main thread shares.
 		mainThreadWait: MainThreadReadWait,
@@ -2496,6 +2502,11 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 			_ = c.killJob(ctx, run, box, "")
 		}
 	}
+	if over {
+		// ITS ROOM GOES BACK where no poll said so first: passes this read cut,
+		// or a stopped job.
+		c.boxBudget.JobOver(run.SandboxID, run.LaunchID)
+	}
 	handle := run.Handle()
 	handle.Finishing = read == BoxReadAnswer
 	handle.BridgeHolderChanged = away
@@ -3091,6 +3102,7 @@ func (c *Coordinator) publishLaunch(ctx context.Context, run PendingRun, result 
 	// MEASURED WITH THE RECORD, under its guard: once per launch.
 	if read {
 		c.meterCarry(facts, result, rec.SessionNotContinued)
+		c.tellRelease(ctx, run, rec.HarnessVersion)
 	}
 	c.meterGap(ctx, run, result)
 	c.meterSubagentGap(ctx, run, result)

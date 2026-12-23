@@ -113,7 +113,7 @@ func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.
 		{"SuspendingOpensTheRunToTheTail", testSuspendingOpensTheRunToTheTail},
 		{"OnlyALaunchingRunCanSuspend", testOnlyALaunchingRunCanSuspend},
 		{"AttachingABoxClearsThePauseStamp", testAttachingABoxClearsThePauseStamp},
-		{"ALaunchWaitsForMemoryUntilItsBoxIsAttached", testALaunchWaitsForMemoryUntilItsBoxIsAttached},
+		{"ALaunchWaitsForRoomUntilItsBoxIsAttached", testALaunchWaitsForRoomUntilItsBoxIsAttached},
 		{"ALaunchingRunIsActive", testALaunchingRunIsActive},
 		{"ASeatsRunsAreFoundByItsID", testASeatsRunsAreFoundByItsID},
 		{"TheTailIsClaimedExactlyOnce", testTheTailIsClaimedExactlyOnce},

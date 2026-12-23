@@ -55,8 +55,13 @@ func (w *Waiter) pollPasses(ctx, taskCtx context.Context, manager *Manager, run 
 			run.Passes = &ended
 		}
 	}
-	if over := run.JobPasses().Over; over == PassCut || over == PassStopped {
-		w.askPassesEnd(taskCtx, manager, run)
+	// ITS ROOM GOES BACK HERE, as a job's does on its poll's verdict
+	// ([Waiter.pollBounded]).
+	if over := run.JobPasses().Over; over != "" {
+		w.budget().JobOver(run.SandboxID, run.LaunchID)
+		if over == PassCut || over == PassStopped {
+			w.askPassesEnd(taskCtx, manager, run)
+		}
 	}
 	switch {
 	case run.Status == StatusRunning && run.Ending == nil:

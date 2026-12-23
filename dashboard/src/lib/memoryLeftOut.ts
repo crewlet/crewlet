@@ -53,6 +53,8 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   rebuilt:
     "its harness writes it again from the database kept with it, so the stored copy stands until then",
   untaken: "it was not taken out of the box, so what the run changed there is not kept",
+  unanswered:
+    "nothing answered whether what its harness left of its database may be kept, so the seat's stored copy stands",
 };
 
 /** Why a file was left out, in words, or as it came where a newer build named

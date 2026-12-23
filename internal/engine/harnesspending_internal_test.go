@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -173,6 +174,41 @@ func TestWhatNoNodeAppliedIsAppliedInOrderLater(t *testing.T) {
 	}
 	if left := r.heads(); len(left) != 0 {
 		t.Errorf("%d still wait once applied", len(left))
+	}
+}
+
+// A WRITE OTHERS KEPT LANDING BEFORE WAITS WHOLE, its database's object named by
+// what waits, so the collector keeps it
+// (TestTheCollectorKeepsAWaitingDatabaseWhileItsRecordWaits), and is applied later
+// with every file under that object; its run is told of the wait, then of nothing.
+//
+// Mutations, each red: end the take at a conflict; file it without its database.
+func TestAWriteOthersKeptLandingBeforeWaitsWhole(t *testing.T) {
+	t.Parallel()
+	r := newPendingRig(t)
+	r.log.err = fmt.Errorf("%w: another run kept writing them", executordomain.ErrConflict)
+	c, copied := r.run("t1"), "a database"
+	c.Changes = append(c.Changes, executorkeep.FileChange{Path: "db.sqlite", Binary: true,
+		Digest: executorkeep.FileDigest(copied), Size: int64(len(copied))})
+	c.Stores = map[string]*sandbox.HarnessStore{"db.sqlite": {Size: int64(len(copied)), Digest: executorkeep.FileDigest(copied),
+		Open: func(context.Context) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(copied)), nil }}}
+	r.take(c)
+	want := map[string]executorkeep.LeftOutReason{"t1.md": executorkeep.LeftPending, "db.sqlite": executorkeep.LeftPending}
+	heads := r.heads()
+	if said := r.says("t1"); !maps.Equal(said, want) || len(heads) != 1 || len(heads[0].Databases) != 1 {
+		t.Fatalf("the run says %v and %+v wait, want both its files in one that names the database", said, heads)
+	}
+	r.log.err, r.log.turns = nil, nil
+	if err := r.drains(); err != nil {
+		t.Fatal(err)
+	}
+	files := r.log.turns[0].Files
+	if len(files) != 2 || files[0].Captured == nil || *files[0].Captured != *c.Changes[0].Captured ||
+		files[1].Object == nil || files[1].Object.Object.Key != heads[0].Databases[0].Object {
+		t.Errorf("%+v was applied, want the text and the database in the object that was named", files)
+	}
+	if said := r.says("t1"); len(said) != 0 || len(r.heads()) != 0 {
+		t.Errorf("once applied the run says %v and %d wait", said, len(r.heads()))
 	}
 }
 

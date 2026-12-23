@@ -273,15 +273,13 @@ func setStep() int64     { return (executor.LiveAdvancePoolBytes()*10 + 8) / 9 }
 
 // A NODE SERVING NO GITLET KEEPS THE ENGINE'S OWN SHARE BESIDE ITS BOXES: once
 // Gitlet's serving figure, for the broker, the heap past the pools and the
-// store past its page cache, which the boxes would otherwise take; a set
-// node.max_box_runs is the line exactly; a node with no box runs keeps neither,
-// its lines as before. The smallest node of two cores with OpenCode's boxes
-// that holds its floors keeps one set and one reading's floor, its memory the
-// bound, and the line past its floor what is past the floors.
+// store past its page cache, which the boxes would otherwise take; a node with no
+// box runs keeps neither, its lines as before. The smallest node of two cores with
+// OpenCode's boxes that holds its floors keeps one set and one reading's floor, its
+// memory the bound, and the line past its floor what is past the floors.
 //
 // Mutations, each red: keep no share; keep it on a node hosting no box runs;
-// size a set line by the memory; weigh the runs at the lighter harness; count
-// a set per core whatever the memory.
+// weigh the runs at the lighter harness; count a set per core whatever the memory.
 func TestANodeServingNoGitletKeepsTheEnginesShareBesideItsBoxes(t *testing.T) {
 	t.Parallel()
 	const cores = 2
@@ -307,11 +305,6 @@ func TestANodeServingNoGitletKeepsTheEnginesShareBesideItsBoxes(t *testing.T) {
 	}
 	if floor, by := n.BoxFloor(); floor != baseOf(t, "opencode") || by != "opencode" {
 		t.Errorf("the floor is %d by %s, want one run of the heavier harness, opencode", floor, by)
-	}
-	set := seatsNode(cores, "claude-code")
-	set.BoxRuns = 3
-	if got := set.Of(memory, 0).Boxes; got != 3*baseOf(t, "claude-code") {
-		t.Errorf("node.max_box_runs 3 keeps %d, want three runs at the one-turn peak", got)
 	}
 	none := seatsNode(cores)
 	if got := none.Of(memory, 0); got.Serving != 0 || got.Boxes != 0 ||
@@ -393,8 +386,6 @@ func TestTheSetsPastTheFirstComeFromWhatIsPastTheFloors(t *testing.T) {
 	// Four transfers and the background's floor: what Gitlet's lanes keep
 	// beside the lines of a node of four read slots.
 	lanes := 4*gitproc.TransferMemory + cache.MaintenanceFloor()
-	fixed := seatsNode(4, "opencode")
-	fixed.BoxRuns = 1
 	byTurns := seatsNode(8)
 	byTurns.LiveAdvancesAtMost, byTurns.LiveAdvancesAtMostBy = 3, "turns"
 	unsized := seatsNode(4)
@@ -424,8 +415,7 @@ func TestTheSetsPastTheFirstComeFromWhatIsPastTheFloors(t *testing.T) {
 		want      int
 		by        string
 	}{
-		{"a box line the memory sizes, wide", seatsNode(8, "opencode"), 16 * gib, 0, 0, 8, "cores"},
-		{"a set box line", fixed, 16 * gib, 0, 0, 4, "cores"},
+		{"a box line, wide", seatsNode(8, "opencode"), 16 * gib, 0, 0, 8, "cores"},
 		{"no box line beside Gitlet, past its lanes", seatsNode(4), 16 * gib, 4, lanes, 4, "cores"},
 		{"no box line beside Gitlet, half a step past its lanes", unsized, gitEdge, 4, lanes, 1, "memory"},
 		{"no box line and no Gitlet", seatsNode(4), 2 * gib, 0, 0, 1, "memory"},
@@ -467,7 +457,7 @@ func TestTheSetsPastTheFirstComeFromWhatIsPastTheFloors(t *testing.T) {
 		floor, _ := tc.node.BoxFloor()
 		var ahead int64
 		switch {
-		case floor > 0 && tc.node.BoxRuns == 0:
+		case floor > 0:
 			if got := l.Boxes + spent - floor - l.PastFloors; got < -int64(n+r) || got > int64(n+r) {
 				t.Errorf("%s: the readings and sets took %d bytes more or less than the box line past its floor",
 					tc.name, got)
@@ -481,7 +471,7 @@ func TestTheSetsPastTheFirstComeFromWhatIsPastTheFloors(t *testing.T) {
 			t.Errorf("%s: the readings and sets leave %d MiB, short of the %d MiB kept ahead of them", tc.name,
 				left>>20, ahead>>20)
 		}
-		if l.Boxes < floor || tc.node.BoxRuns > 0 && l.Boxes != floor {
+		if l.Boxes < floor {
 			t.Errorf("%s: the boxes keep %d, past a floor of %d", tc.name, l.Boxes, floor)
 		}
 	}
@@ -492,23 +482,19 @@ func TestTheSetsPastTheFirstComeFromWhatIsPastTheFloors(t *testing.T) {
 }
 
 // THE READINGS PAST THEIR FLOOR ARE ONE FOR EACH RUN THE NODE HOLDS AT ONCE,
-// a typical one each: node.max_box_runs where it is set ("runs"); else as
-// many runs as its memory-sized box line holds at the lightest one-turn base
-// among its harnesses ("runs"); else, with no box line of its own, its turns
-// ("turns"); and never more than what is past the floors backs ("memory").
-// A box line's runs are those it holds before the sets past the first take
-// their turns from it, so a reading is never short of a run the line admits.
+// a typical one each: as many runs as its box line holds at the lightest one-turn
+// base among its harnesses ("runs"); else, with no box line, its turns ("turns");
+// and never more than what is past the floors backs ("memory"). A box line's runs
+// are those it holds before the sets past the first take their turns from it, so a
+// reading is never short of a run the line admits.
 //
-// Mutations, each red: ignore node.max_box_runs; count the runs at the
-// heaviest base or not at all on a box line; count by the turns on a box
-// line; ignore the turns without one; take a reading past what is past the
-// floors.
+// Mutations, each red: count the runs at the heaviest base or not at all on a box
+// line; count by the turns on a box line; ignore the turns without one; take a
+// reading past what is past the floors.
 func TestTheReadingsPastTheirFloorAreOneForEachRunTheNodeHolds(t *testing.T) {
 	t.Parallel()
 	const gib = int64(1) << 30
 	step := readingStep()
-	set := seatsNode(4, "claude-code")
-	set.BoxRuns = 3
 	turns := seatsNode(4)
 	turns.Work.Turns = 4
 	memoryBound := seatsNode(1)
@@ -520,7 +506,6 @@ func TestTheReadingsPastTheirFloorAreOneForEachRunTheNodeHolds(t *testing.T) {
 		want   int
 		by     string
 	}{
-		{"node.max_box_runs 3", set, 16 * gib, 3, "runs"},
 		{"no box line, four turns", turns, 16 * gib, 4, "turns"},
 		{"no box line, two and a half steps past the floors", memoryBound,
 			memoryBound.Of(0, 0).Kept() + cache.ServingMemoryPerCore + 2*step + step/2, 3, "memory"},
@@ -679,12 +664,10 @@ func TestANodeThatSealsItsBoxesKeepsASealAndItsRestoresInTheRuntimesLine(t *test
 
 // A DIRECT RUN IS WEIGHED WITH ITS SUPERVISOR, which the node holds for as long
 // as the run's job does: its floor is the harness's peak with
-// sandbox.JobMemory beside it, for every run node.max_box_runs names, and a
-// harness run in a container sharing the host as well is weighed by the cell
-// that holds more. Nothing is added where the cell adds nothing.
+// sandbox.JobMemory beside it, and a harness run in a container as well is weighed
+// by the cell that holds more. Nothing is added where the cell adds nothing.
 //
-// Mutation: size the line by the harness's peak alone, or by one supervisor
-// whatever the runs.
+// Mutation: size the line by the harness's peak alone.
 func TestADirectRunIsWeighedWithItsSupervisor(t *testing.T) {
 	t.Parallel()
 	bare, _ := executor.ResidentPeakOf("claude-code")
@@ -696,15 +679,46 @@ func TestADirectRunIsWeighedWithItsSupervisor(t *testing.T) {
 		most int64
 	}{
 		"direct":             {[]config.HostRun{direct}, supervised},
-		"a shared container": {[]config.HostRun{shared}, bare.Base()},
+		"a container":        {[]config.HostRun{shared}, bare.Base()},
 		"the same in both":   {[]config.HostRun{shared, direct}, supervised},
 		"both, direct first": {[]config.HostRun{direct, shared}, supervised},
 	} {
 		n := seatsNode(4)
-		n.Runs, n.BoxRuns = tc.runs, 3
-		if floor, by := n.BoxFloor(); floor != 3*tc.most || by != "claude-code" {
-			t.Errorf("%s: three runs keep %d by %q, want %d by claude-code", name, floor, by, 3*tc.most)
+		n.Runs = tc.runs
+		if floor, by := n.BoxFloor(); floor != tc.most || by != "claude-code" {
+			t.Errorf("%s: a run keeps %d by %q, want %d by claude-code", name, floor, by, tc.most)
 		}
+	}
+}
+
+// A CONTAINER HELD TO LESS THAN ITS HARNESS'S ONE TURN IS WEIGHED AT ITS OWN
+// LIMIT, as the kernel holds it: the node keeps that much for a run and counts its
+// readings by it. A limit past the peak changes nothing.
+//
+// Mutations, each red: weigh the floor by the peak alone; weigh the lightest run
+// by it alone.
+func TestAContainersRunIsWeighedWithinItsOwnLimit(t *testing.T) {
+	t.Parallel()
+	const gib = int64(1) << 30
+	peak, ok := executor.ResidentPeakOn("claude-code", sandbox.Container)
+	if !ok {
+		t.Fatal("no runner declares claude-code's peak")
+	}
+	held := func(limit int64) nodebudget.Node {
+		n := seatsNode(8)
+		n.Runs = []config.HostRun{{Harness: "claude-code", Cell: config.PlacementContainer, Limit: limit}}
+		return n
+	}
+	low, high := peak.Base()/2, 2*peak.Base()
+	for limit, want := range map[int64]int64{0: peak.Base(), low: low, high: peak.Base()} {
+		if floor, by := held(limit).BoxFloor(); floor != want || by != "claude-code" {
+			t.Errorf("a container held to %d bytes keeps %d by %q, want %d by claude-code", limit, floor, by, want)
+		}
+	}
+	free, small := held(0).WithSets(8*gib, 0, 0), held(low).WithSets(8*gib, 0, 0)
+	if free.ReadingsBy != "runs" || small.ReadingsBy != "runs" || small.Readings <= free.Readings {
+		t.Errorf("a node keeps %d readings by %q for runs held to half a peak and %d by %q for whole ones, want "+
+			"more for the smaller, each by its runs", small.Readings, small.ReadingsBy, free.Readings, free.ReadingsBy)
 	}
 }
 
@@ -794,7 +808,7 @@ func TestTheReferenceStatesTheReadingsANodeKeeps(t *testing.T) {
 		harnesses []string
 		memories  []int64
 	}{
-		{"with memory of their own", nil, []int64{7, 8, 16}},
+		{"on Kubernetes", nil, []int64{7, 8, 16}},
 		{"`direct`, running Claude Code", []string{"claude-code"}, []int64{8, 16, 32}},
 	} {
 		n := seatsNode(2, of.harnesses...)

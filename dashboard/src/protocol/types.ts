@@ -148,6 +148,8 @@ import type {
 } from "../contract/integrations.ts";
 import type { SetupToolState } from "../contract/setup.ts";
 import type { BackupsAnswer } from "../contract/backups.ts";
+import type { ChangesAnswer } from "../contract/changes.ts";
+import type { EngineErrorsAnswer } from "../contract/engineErrors.ts";
 import type { OperatorNoticesAnswer } from "../contract/operatorNotices.ts";
 import type {
   ExecutorSessionAnswer,
@@ -1100,9 +1102,9 @@ export interface ExecutorRow {
   box_exists: boolean;
   paused_at: string;
   pause_ttl_seconds: number;
-  /** When the launch began waiting for its node's memory for its box's
-   *  harness run, which other runs hold; empty on every other row. */
-  memory_wait_since?: string;
+  /** When the launch began waiting for the memory and processors its run
+   *  needs on its node, which other runs hold; empty on every other row. */
+  room_wait_since?: string;
   /** What the run is held open for; null for one that is not, and absent on a
    *  live entry whose durable row has not been read yet. */
   hold?: RunHold | null;
@@ -9406,6 +9408,8 @@ export interface QueryMap {
   machine_histories: MachineHistoriesAnswer;
   machine_history: MachineHistoryAnswer;
   issue_reports: IssueReportsAnswer;
+  engine_errors: EngineErrorsAnswer;
+  changes: ChangesAnswer;
   go_live_review: GoLiveReviewAnswer;
   turn_outcomes: TurnOutcomesAnswer;
   diagnostics_insights: InsightsAnswer;

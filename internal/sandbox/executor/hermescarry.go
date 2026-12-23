@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -474,6 +475,35 @@ func hermesCarryRun(paths Paths) string {
 		fmt.Sprintf("hcarry() { CREWLET_HERMES_OWN_HOME=\"$hhown\" hermes --run-module cProfile -o /dev/null %s \"$@\" < /dev/null 2> %s | tail -n 1; }\n",
 			shellword.Quote(paths.HermesCarry()), shellword.Quote(paths.HermesCarryErrors()))
 }
+
+// hermesLauncherRefusal is the script's answer to its first call through the
+// launcher failing with no word of the carry script's: it ends the run, naming the
+// `hermes` found, where that one runs no module. An install from a checkout has two,
+// its virtual environment's own and the launcher Hermes writes, and only the second
+// does; `--version` tells them not apart (measured on 0.23.3 and 1.0.8). JUDGED BY
+// RUNNING ONE, `this` for the words no other answer holds, never by a path, and only
+// here, so a launch that goes well starts Hermes no more often. The launcher's folder
+// is named only where one that runs a module is there.
+func hermesLauncherRefusal(paths Paths) string {
+	return `hmodule() { "$1" --run-module this < /dev/null 2> /dev/null | grep -q '^The Zen of Python'; }
+hlauncher() {
+  hf=$(command -v hermes); ! hmodule "$hf" || return 0
+  ht=$(readlink -f "$hf" 2> /dev/null)
+  hd='the folder of the launcher that ` + "`hermes pm install`" + ` writes'
+  for hp in "$hf" "$ht"; do
+    hl="${hp%/*}/../../.hermes/bin"
+    if [ -x "$hl/hermes" ] && hmodule "$hl/hermes"; then hd=$(cd "$hl" && pwd); break; fi
+  done
+  hs=$(tail -n 3 ` + shellword.Quote(paths.HermesCarryErrors()) + ` 2> /dev/null | tr '\n' ' ' | head -c ` + strconv.Itoa(hermesLauncherSaidMax) + `)
+  printf 'crewlet: the first hermes on this box'"'"'s PATH, %s%s, does not run a Python module (--run-module), which a run needs%s. It is likely a virtual environment'"'"'s own, not Hermes Agent'"'"'s launcher: put %s first on PATH. The run was refused before Hermes Agent started.\n' "$hf" "$([ "${ht:-$hf}" = "$hf" ] || printf ' (%s)' "$ht")" "${hs:+ (it said: ${hs% })}" "$hd" >&2
+  exit 1
+}
+`
+}
+
+// hermesLauncherSaidMax bounds what [hermesLauncherRefusal] quotes of Hermes: its
+// three lines on a command it does not know are some hundred and twenty bytes.
+const hermesLauncherSaidMax = 300
 
 // hermesCarryAlone is [hermesCarryRun] for a command outside a run's script, under
 // the Hermes home the box's last run had: one of the box's own is a directory,

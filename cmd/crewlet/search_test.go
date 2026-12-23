@@ -29,7 +29,7 @@ func TestTheEvalVerdictNamesWhichFirstStageFailed(t *testing.T) {
 	measured := &search.Measurement{Sources: 20000, Recall: 0.9859, Floor: 0.98,
 		Shape: search.ShapeSource, ShapeSource: search.SourcePage}
 	probed := search.Stage1Report{Method: search.Stage1IVF, Lists: 256,
-		Probed: 128, IVFGeneration: 4203}
+		Probed: 128, Index: "4203-1f2e3d4c5b6a"}
 	pages := func(recall, scan float64, head int) search.ShapeReport {
 		return search.ShapeReport{Shape: search.ShapeSource, Source: search.SourcePage,
 			Queries: 25, Recall: recall, Floor: 0.98, HeadMisses: head,

@@ -439,6 +439,10 @@ type Engine struct {
 	// published on its status record.
 	machine machineMeter
 
+	// errorCounts is what this node logged at error, by name, over the last hour
+	// (errorcounts.go), published on its status record.
+	errorCounts errorCounts
+
 	// reviews is this node's watched copy of the definitions the fleet's MCP
 	// tools' levels were decided on ([mcpReviews]).
 	reviews mcpReviews
@@ -509,8 +513,8 @@ type Engine struct {
 	// the lines sized from them are ([Engine.holdHostRuns]).
 	hostRuns atomic.Pointer[[]config.HostRun]
 
-	// boxMemory is what the node sized its box line by ([Engine.limitMemory]),
-	// nil until its first company's lines are sized.
+	// boxMemory is the room the node has for its boxes and what it sized it by
+	// ([Engine.limitMemory]), nil until its first company's lines are sized.
 	boxMemory atomic.Pointer[boxMemory]
 	// readingsBudget is the most bytes the readings of its runs hold at
 	// once, sized with its lines ([Engine.limitMemory]); zero until they are.
@@ -646,6 +650,9 @@ type Engine struct {
 	// mcpDown is when each MCP instance this node holds stopped serving, kept
 	// in its own file across a restart ([Engine.keepMCPDown]).
 	mcpDown mcpDown
+	// harnessSeen is held over one run's word on its harness's release, so two runs
+	// ending together say a new one once (nodechanges.go).
+	harnessSeen sync.Mutex
 
 	// fake is the double a `providers.sandbox.fake` company's catalogue is
 	// built over: Options.fakePlay's runs, in boxes every apply's catalogue
@@ -2098,6 +2105,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	}()
 	// The sessions are the engine's from here: the failure path removes them.
 	sessionsHanded = true
+	// What this node logs at error from here on is counted, whatever fails next.
+	e.startErrorCount()
 
 	// The first thing that outlives this call, so the failure path stops it if
 	// the boot goes no further.
@@ -2875,6 +2884,9 @@ func (e *Engine) Start(ctx context.Context) error {
 		e.publishLifecycle(ctx, events.New(
 			types.OrgStarted{OrgName: company.Config.Name}, tracing.TraceOf(ctx)))
 	}
+	// And what of this node is not what its last start found, for whoever reads why
+	// something broke (nodechanges.go).
+	e.sayWhatChanged(ctx)
 	return nil
 }
 
@@ -2887,16 +2899,21 @@ func (e *Engine) publishLifecycle(ctx context.Context, ev *events.Event) {
 	if e.backends == nil || e.backends.Queue == nil {
 		return
 	}
+	if err := e.publishOwn(ctx, ev); err != nil {
+		log.WarnContext(ctx, "lifecycle_event_not_published", "type", ev.Type,
+			"error", err.Error(),
+			"detail", "the audit log has no line for it; the engine log does")
+	}
+}
+
+// publishOwn is [Engine.publishLifecycle] for a caller that acts on whether it landed.
+func (e *Engine) publishOwn(ctx context.Context, ev *events.Event) error {
 	if e.node != nil {
 		ev.Source = e.node.ID()
 	}
 	publishCtx, cancel := lifecycleContext(ctx)
 	defer cancel()
-	if err := e.backends.Queue.Publish(publishCtx, topics.Event(ev.Type), ev); err != nil {
-		log.WarnContext(ctx, "lifecycle_event_not_published", "type", ev.Type,
-			"error", err.Error(),
-			"detail", "the audit log has no line for it; the engine log does")
-	}
+	return e.backends.Queue.Publish(publishCtx, topics.Event(ev.Type), ev)
 }
 
 // lifecyclePublishBudget bounds the publish of one lifecycle event: a node's
@@ -3498,6 +3515,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// Last, once nothing can run a phase: a phase still serving from the
 	// directory would find its socket removed under its harness.
 	e.closeSessions(ctx)
+	e.stopErrorCount()
 }
 
 // closeSessions removes this process's tool-session directory. Nil-safe: a
@@ -4026,7 +4044,7 @@ func (e *Engine) nodeStatus(ctx context.Context) (coord.NodeStatus, error) {
 	// publishes no alarms, which a peer reads as "not saying", not a quiet node
 	// ([coord.NodeStatus.AlarmsEvaluated]).
 	if tracker := e.alarms.Load(); tracker != nil {
-		status.Alarms, status.AlarmsEvaluated = tracker.Marks()
+		status.Alarms, status.AlarmsLapsed, status.AlarmsEvaluated = tracker.Marks()
 	}
 	if fn := e.posture.Load(); fn != nil {
 		// A posture read that did not answer says nothing, however it failed. The

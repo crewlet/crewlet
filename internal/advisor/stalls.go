@@ -160,9 +160,13 @@ var stallWords = map[Class]said{
 	ClassEngineDefect: {"Crewlet hit a bug in its own code.",
 		"The mistake is Crewlet's own, so it takes a new release to fix it. It can come back until one " +
 			"does, and the Crewlet team has not heard of it from your company."},
-	ClassBoxMemoryHeld: {"Agents waited for a node's memory before they could start.",
-		"Their work waited with them. Other agents' runs held the memory the node keeps for its " +
-			"agents' runs, so each launch queued until one ended."},
+	ClassEngineError: {"Crewlet keeps hitting the same error.",
+		"It came back five times or more within an hour, so it isn't passing by itself. Something a " +
+			"server relies on may be failing, such as its disk, its network or a service it calls. " +
+			"What Crewlet was doing when it logged the error isn't done until that is fixed."},
+	ClassBoxRoomHeld: {"Agents waited for room on a node before they could start.",
+		"Their work waited with them. Other agents' runs held the memory or the processors the node has " +
+			"for its agents' runs, so each launch queued until one ended."},
 	ClassMergeNoChecks: {"Merges a delegate allowed still went to a person.",
 		"Every merge into this repository waits on a person. A delegate's allow stands only where the " +
 			"code host shows the change passed CI."},

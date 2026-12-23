@@ -73,7 +73,7 @@ func qwenCountMediaLineMakers(n int) []func() string {
 // chatMediaKB is the size of the media the differentials' lines hold.
 const chatMediaKB = 3 << 10
 
-// A CHAT LINE PAST THE BOUND ON ITS MEDIA IS READ, IT PASSED: Qwen Code's
+// A CHAT LINE PAST THE BOUND ON ITS MEDIA IS READ, IT PASSED: each harness's
 // count, the meter and a collection's read read a line whose media run to 12
 // MiB, past the count's 8 MiB bound, in every place it writes it, and a line
 // of 100 MiB of media to the count, as does its summary's read of a
@@ -93,7 +93,7 @@ func TestAChatLinePastTheBoundOnItsMediaIsReadItPassed(t *testing.T) {
 // [TestAChatLinePastTheBoundOnItsMediaIsReadItPassed].
 func chatLinePastTheBoundOnItsMedia(t *testing.T) {
 	for _, h := range chatCountHarnesses(t) {
-		lines, sized := qwenMediaLines, qwenCountMediaLines
+		lines, sized := h.media, h.sized
 		small := append(lines(1<<10), sized(1<<10)...)
 		for i, line := range append(lines(12<<20), sized(12<<20)...) {
 			record := h.base + "\n" + line + "\n" + h.base + "\n"
@@ -227,12 +227,14 @@ func TestAChatLineWhoseTextOutsideItsMediaPassesTheBoundIsRefused(t *testing.T) 
 	t.Parallel()
 	words := strings.Repeat("w", codexRolloutLineMaxBytes)
 	for _, h := range chatCountHarnesses(t) {
-		line := qwenRecord("user", `{"text":"`+words+`"}`, inlineData("image/png", 1<<20, true))
-		_, err := countChat(h.release, h.release, func() error {
-			return chatFileLines(t.Context(), strings.NewReader(h.base+"\n"+line+"\n"), h.walk(), new(passBudget))
-		})
-		if !errors.Is(err, errChatLine) {
-			t.Errorf("%s: the count reads the line (%v), want it refused", h.name, err)
+		for i, line := range h.media(1 << 20) {
+			line = line[:len(line)-1] + `,"words":"` + words + `"}`
+			_, err := countChat(h.release, h.release, func() error {
+				return chatFileLines(t.Context(), strings.NewReader(h.base+"\n"+line+"\n"), h.walk(), new(passBudget))
+			})
+			if !errors.Is(err, errChatLine) {
+				t.Errorf("%s line %d: the count reads the line (%v), want it refused", h.name, i, err)
+			}
 		}
 	}
 }

@@ -460,6 +460,21 @@ func TestACodexOlderThanItsFloorStartsNothing(t *testing.T) {
 	}
 }
 
+// A CODEX RUN STARTS WHERE THE ENGINE'S UMASK LETS A GROUP WRITE, as an Ubuntu
+// login's does: Codex refuses a socket in a directory another account may
+// write, and the box's work directory is none whatever the umask.
+//
+// Mutation: leave the work directory as the umask makes it, and this goes red.
+func TestACodexRunStartsUnderAUmaskThatLetsAGroupWrite(t *testing.T) {
+	// The umask is the whole process's, so this case runs beside no other.
+	old := syscall.Umask(0o002)
+	t.Cleanup(func() { syscall.Umask(old) })
+	runner, box, _ := codexBox(t, "0.171.0")
+	if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"}); !res.Success {
+		t.Errorf("the run failed: %s", res.Error)
+	}
+}
+
 // A CODEX BOX CONTINUES ITS OWN COPY OF A SESSION ONLY ON THE ONE SUPPORTED
 // RELEASE, as the engine asks it before a relaunch in the box hands the brief
 // that continues the copy: exactly 0.171.0 does; a newer, older or pre-release
