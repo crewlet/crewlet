@@ -2,12 +2,14 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/providers/embeddings"
+	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -91,9 +93,11 @@ func TestTheVectorsARestoredLogLostReachTheOtherNodes(t *testing.T) {
 }
 
 // A RECORD IS JUDGED BY ITS BODY, its signature opened: the frame around it says nothing of
-// a vector or a withdrawal. One this fleet did not sign is no record of its rows: an applier stops at it.
+// a vector or a withdrawal. One this fleet did not sign is no record of its rows: an
+// applier stops at it. One under a key this node dropped says so, for the duty to judge.
 //
-// Mutations: the raw log read in place of the verified one; a record nobody signed an error.
+// Mutations: the raw log read in place of the verified one; a record nobody signed an
+// error; one under a dropped key taken for one nobody signed.
 func TestARecordIsComparedByItsBody(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
@@ -118,6 +122,19 @@ func TestARecordIsComparedByItsBody(t *testing.T) {
 	}
 	if body, there, err := r.Payload(t.Context(), at); err != nil || there {
 		t.Errorf("a record nobody signed is there: %v, %q (%v), want none and no error", there, body, err)
+	}
+
+	signer, err := recordseal.NewSigner(running.domain.Name(), recordseal.OneKey("dropped", "material this node lacks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dropped := search.Subject{Source: search.SourcePage, ID: "dropped"}
+	at, _, err = running.log.Append(t.Context(), running.spec.SubjectPrefix+"."+dropped.String(), "op-dropped", &zero, signer.Seal(body))
+	if err != nil {
+		t.Fatalf("append a record under a dropped key: %v", err)
+	}
+	if _, _, err := r.Payload(t.Context(), at); !errors.Is(err, statelog.ErrRecordUnverified) {
+		t.Errorf("a record under a dropped key answers %v, want it named", err)
 	}
 }
 
