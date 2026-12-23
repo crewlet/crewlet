@@ -167,7 +167,8 @@ func (o advisorObserver) engineSignature(ctx context.Context) (engineSignature, 
 	if err != nil {
 		return engineSignature{}, err
 	}
-	logged, alarms := engineErrorsOf(leases, records), standing(alarmsOf(leases))
+	fleet := o.s.alarmsOf(leases)
+	logged, alarms := engineErrorsOf(leases, fleet, records), standing(fleet)
 	for _, e := range logged.Errors {
 		if e.Recurring && len(e.ExplainedBy) == 0 {
 			sig.Errors = append(sig.Errors, e.Name)

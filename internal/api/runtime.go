@@ -311,6 +311,9 @@ type NodeRuntime interface {
 	LatestAlarms() []statelog.Alarm
 	// AlarmsEvaluated reports whether that evaluation has run at all.
 	AlarmsEvaluated() bool
+	// AlarmMarks is that evaluation as this node's heartbeat gives it to its
+	// peers, false before one has run.
+	AlarmMarks() ([]coord.AlarmMark, []coord.AlarmLapse, bool)
 
 	// MCPChecker tests an MCP server where it runs and checks an address
 	// before one is added (`POST /mcp-servers/{name}/check`,
