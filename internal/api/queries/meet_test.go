@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -154,6 +155,43 @@ func TestAMeetIsReadWholeAcrossTheFleetInItsOwnOrder(t *testing.T) {
 		got.Meet.CloseReason != "outcome" || got.Meet.Status != "closed" {
 		t.Errorf("the record as served: %+v, want eng objecting, qa declined on conversation_held, "+
 			"closed with an outcome", got.Meet)
+	}
+}
+
+// A MEET SAYS WHAT IT IS ABOUT BY THE KEY PEOPLE KNOW, never the id the record
+// keeps: the page draws the words it is given, and links by the id.
+//
+// Mutation: name the work by its id, or name it by the key of an item that is
+// not the meet's work.
+func TestAMeetNamesItsWorkByItsKey(t *testing.T) {
+	t.Parallel()
+	about := func(work meet.Ref, item *types.WorkItem) *named.Ref {
+		records := meet.NewStore(coordmemory.NewFleet())
+		m := recordMeet(t, records, "lead", []string{"eng"}, meetOpened(), func(m *meet.Meet) {
+			m.Work, m.WorkItem = work, item
+		})
+		r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Meets: records})
+		got := askRaw(t, r, "meets", map[string]any{"state": "all"}).(queries.MeetsAnswer)
+		if len(got.Meets) != 1 || got.Meets[0].ID != m.ID.String() {
+			t.Fatalf("listed %+v, want the one meet", got.Meets)
+		}
+		return got.Meets[0].Work
+	}
+	item := &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-7", Project: "ENG"}
+	for name, c := range map[string]struct {
+		work meet.Ref
+		item *types.WorkItem
+		want *named.Ref
+	}{
+		"its item": {meet.Ref{Kind: named.WorkItem, ID: "t-1"}, item,
+			&named.Ref{Kind: named.WorkItem, ID: "t-1", Text: "ENG-7"}},
+		"another object": {meet.Ref{Kind: named.Page, ID: "p-1"}, item,
+			&named.Ref{Kind: named.Page, ID: "p-1", Text: "p-1"}},
+		"nothing": {meet.Ref{}, nil, nil},
+	} {
+		if got := about(c.work, c.item); (got == nil) != (c.want == nil) || got != nil && *got != *c.want {
+			t.Errorf("%s: the meet is about %+v, want %+v", name, got, c.want)
+		}
 	}
 }
 
