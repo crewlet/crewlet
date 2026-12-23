@@ -258,7 +258,7 @@ func releaseRead(command string) string {
 // is refused too, as it cannot be shown not to be older. What follows the
 // numbers is a pre-release's suffix, which comes before its release: so a
 // suffixed supported release is older and refused, and a suffixed later one
-// is newer and runs, on sessions of its own ([releaseRule]).
+// is newer and runs.
 func releaseGate(harness, supported string) string {
 	n, _ := releaseNumbers(supported)
 	say := shellword.Quote("crewlet: this box runs "+harness+" ") + `"${v:-that prints no release}"` +

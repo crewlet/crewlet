@@ -87,12 +87,11 @@ func (Pi) NoteInstruction() string { return PiSteerInstruction }
 // and loads it, measured on 1.6.0), whose loads the extension reports.
 func (Pi) HandsSkills() bool { return true }
 
-// piSupported is the one Pi release this build drives, its profile's executor
-// floor ([runnerFloor]), every behaviour here measured on it (the boundary
-// hooks the notes are handed over at, the extension's MCP registration, the
-// session format): an older release is refused at the run's start, a newer
-// one runs with a new session every time, and a session is continued only
-// between boxes on exactly this release ([Pi.Continues], [piSessionGate]).
+// piSupported is the Pi release this runner is written for, its profile's
+// executor floor ([runnerFloor]), every behaviour here measured on it (the
+// boundary hooks the notes are handed over at, the extension's MCP registration,
+// the session format): an older release is refused at the run's start, a newer
+// one runs, and it is the oldest whose sessions are continued ([Pi.releases]).
 func piSupported() string { return runnerFloor(PiName) }
 
 // Session is the session a Pi run works in ([Harness.Session]): the one it

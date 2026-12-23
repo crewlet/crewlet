@@ -79,12 +79,12 @@ func (Copilot) Resumes() bool { return true }
 // which [Copilot.WriteConfig] writes where the run is wired to them.
 func (Copilot) NoteInstruction() string { return CopilotSteerInstruction }
 
-// copilotFloor is the one Copilot release supported, the newest measured, its
-// profile's executor floor ([runnerFloor]): every behaviour here was measured
-// on it. A run is started on no older one, and a session, the box's own copy
-// as much as a carried one, continues only on exactly it. A release moved to
-// re-reads its loader's environment (sea-loader.js) for every variable that
-// runs other code than the pinned package ([copilotSwitchesOff]).
+// copilotFloor is the Copilot release this runner is written for, the newest
+// measured, its profile's executor floor ([runnerFloor]): every behaviour here
+// was measured on it. A run is started on no older one, and it is the oldest whose
+// sessions are continued ([Copilot.releases]). Whoever moves it reads the new
+// release's loader again (sea-loader.js) for every variable that runs other code
+// than the pinned package ([copilotSwitchesOff]).
 func copilotFloor() string { return runnerFloor(CopilotName) }
 
 // copilotSessionState is the directory under the run's home that Copilot files

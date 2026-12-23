@@ -300,13 +300,10 @@ func (OpenCode) Session(req sandbox.RunRequest) Session {
 	return Session{ID: "ses_" + newOpenCodeSession()}
 }
 
-// openCodeRelease is the one OpenCode release this runner supports, its
-// newest, its profile's executor floor ([runnerFloor]): a box on an older one
-// is refused at the run's start, naming its release ([openCodeScript]); one on
-// a newer runs, a session carried in from another box starting fresh there
-// while the box's own copy continues in place; and a carried session
-// continues only where the box and the writer are both exactly it
-// ([OpenCode.Continues]).
+// openCodeRelease is the OpenCode release this runner is written for, its
+// profile's executor floor ([runnerFloor]): a box on an older one is refused at
+// the run's start, naming its release ([openCodeScript]); a newer one runs; and
+// it is the oldest whose sessions are continued ([OpenCode.releases]).
 func openCodeRelease() string { return runnerFloor(OpenCodeName) }
 
 // openCodeArchiveFormat is the layout an OpenCode run packs its session in: the
