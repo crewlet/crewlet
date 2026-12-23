@@ -32,17 +32,20 @@ func shipped(t *testing.T, agent, model string) *Provider {
 const spentLine = `{"type":"result","subtype":"success","is_error":true,"api_error_status":429,` +
 	`"result":"You've hit your 5-hour limit · resets 4:30pm (America/Vancouver)"}`
 
+// openCodeUnknownEvent is an OpenCode failure of no class its profile names.
+const openCodeUnknownEvent = `{"type":"error","error":{"type":"provider.unknown","message":"boom"}}`
+
 // AN EXECUTOR RUN THAT SPENT THE PLAN SITS ITS ENTRY OUT, ON THE VENDOR'S WORD
 // AND NOTHING ELSE. The run is the harness's own, so no call on this host saw
 // its limit, and the next launch on the entry walked into the same spent plan.
 // It is read through the classification every call takes, by each harness's
 // profile: Claude Code's result line by its status first, then its report where
 // its answer should be or in a failed run's error; OpenCode's typed failure
-// event, collected as the run's error. An answer that merely MENTIONS a limit,
-// and an error that is no limit, bench nothing.
+// event, whatever the run's error says. An answer or an error that merely
+// MENTIONS a limit, and a failure that is no limit, bench nothing.
 //
 // Mutation: hand RunEnded's classification no terminal event, and Claude Code
-// 2.1.312's spent plan benches nothing.
+// 2.1.312's spent plan and OpenCode's bench nothing.
 func TestAnExecutorRunThatSpentThePlanSitsItsEntryOut(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -71,11 +74,15 @@ func TestAnExecutorRunThatSpentThePlanSitsItsEntryOut(t *testing.T) {
 			answer: "Added backoff for when GitHub says Usage limit reached."},
 		{name: "opencode's quota event",
 			agent: "opencode", model: "anthropic/claude-sonnet-5",
-			err: `{"type":"provider.quota","message":"You have exhausted your quota"}`, failed: true,
-			wantBenched: true},
+			err:   `the harness exited with status 1: {"type":"provider.quota"}`,
+			event: openCodeQuotaEvent, failed: true, wantBenched: true},
 		{name: "opencode's own failure that is no limit",
 			agent: "opencode", model: "anthropic/claude-sonnet-5",
-			err: `{"type":"provider.unknown","message":"boom"}`, failed: true},
+			err:   `{"type":"provider.unknown","message":"boom"}`,
+			event: openCodeUnknownEvent, failed: true},
+		{name: "opencode's limit class in an error with no event",
+			agent: "opencode", model: "anthropic/claude-sonnet-5",
+			err: `{"type":"provider.quota","message":"You have exhausted your quota"}`, failed: true},
 		{name: "opencode's limit class spoken in prose",
 			agent: "opencode", model: "anthropic/claude-sonnet-5",
 			answer: `the provider said "provider.quota" earlier`},
@@ -157,8 +164,7 @@ func TestAnEndingReadAgainIsTheSameReport(t *testing.T) {
 		step               int
 	}{
 		{name: "a quota that named no reset", agent: "opencode", model: "anthropic/claude-sonnet-5",
-			end: RunEnd{Failed: true,
-				Error: `{"type":"provider.quota","message":"You have exhausted your quota"}`},
+			end:       RunEnd{Event: openCodeQuotaEvent, Failed: true},
 			collected: time.Date(2026, time.October, 27, 23, 16, 0, 0, time.UTC),
 			window:    limitBackoff[0], next: limitBackoff[1], step: 1},
 		{name: "a reset hours away", agent: "claude-code", model: "sonnet",
