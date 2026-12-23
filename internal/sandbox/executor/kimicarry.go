@@ -136,10 +136,10 @@ func kimiSessionGate(session Session, paths Paths, rewired bool) string {
 	if rewired {
 		// THE NEW SESSION WIRED TO ITS OWN TOKEN, the bridge's and the notes
 		// route's alike, or not started: [claudeSessionGate]'s reason.
-		// Written into the home's file, never moved over it, which may be a
-		// link the home keeps (a dotfiles checkout).
-		line(`  { cat %[1]s > %[2]s && rm -f %[1]s; } || { echo 'crewlet: the new session could not be wired to the tools of its seat, so the run does not start' >&2; exit 1; }`,
-			q(paths.KimiMCPConfigFresh()), q(paths.KimiMCPConfig()))
+		// The servers go into the home's file with the launch's own, by the
+		// script's look at it before its driver starts ([launchedStands]).
+		line(`  mv -f %s %s || { echo 'crewlet: the new session could not be wired to the tools of its seat, so the run does not start' >&2; exit 1; }`,
+			q(paths.KimiMCPConfigFresh()), q(paths.LaunchedSettings()))
 		line(`  mv -f %s %s || { echo 'crewlet: the new session could not be wired to its notes, so the run does not start' >&2; exit 1; }`,
 			q(paths.KimiSettingsFresh()), q(paths.KimiSettings()))
 	}
@@ -151,14 +151,14 @@ func kimiSessionGate(session Session, paths Paths, rewired bool) string {
 // continues its session, how many lines each agent's wire.jsonl held before
 // its driver started ([Paths.KimiLinesBefore]): what an earlier run wrote,
 // which the usage after the run is read past ([kimiUsage]). No file where one
-// could not be counted, or the sessions not listed whole: the usage then reads
-// nothing, and says so ([unreadRecordShell]).
+// could not be counted or its count not written, or the sessions not listed whole:
+// the usage then reads nothing, and says so ([unreadRecordShell]).
 func kimiLinesBefore(paths Paths) string {
 	q := shellword.Quote
 	return unreadRecordShell + `: > ` + q(paths.KimiLinesBefore()) + `; if [ -n "$s" ]; then kf= kh=; for kd in ` + q(paths.KimiSessions()) +
-		`/*/"$s"; do [ ! -d "$kd" ] || { kh=1; crwhole "$kd" || kf=1; }; done; [ -n "$kh" ] || crwhole ` + q(paths.KimiSessions()) +
+		`/*/"$s"; do [ ! -d "$kd" ] || { kh=1; crwhole "$kd" || kf=1; }; done; [ -n "$kh" ] || crrootwhole ` + q(paths.KimiSessions()) +
 		` || kf=1; for w in ` + q(paths.KimiSessions()) + `/*/"$s"/agents/*/wire.jsonl; do [ -f "$w" ] || continue; ` +
-		`kb=$(wc -l < "$w") || kf=1; printf '%s %s\n' "${kb##* }" "$w"; done >> ` + q(paths.KimiLinesBefore()) +
+		`kb=$(wc -l < "$w") && printf '%s %s\n' "${kb##* }" "$w" || kf=1; done >> ` + q(paths.KimiLinesBefore()) +
 		`; [ -z "$kf" ] || rm -f ` + q(paths.KimiLinesBefore()) + `; fi
 `
 }

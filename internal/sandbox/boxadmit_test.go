@@ -3,6 +3,8 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -672,6 +674,7 @@ func TestAStopEndsALaunchsWaitForRoom(t *testing.T) {
 					}
 					stop()
 				}
+				time.Sleep(waitAsksEvery) // The wait asks after its stop once a second.
 				synctest.Wait()
 				select {
 				case err := <-ended:
@@ -851,6 +854,142 @@ func TestTheLongestWaitingLaunchIsTheOneNamed(t *testing.T) {
 	w.done("t3")
 	if got := w.read(); got.Launches != 2 || got.Seat != "qa" {
 		t.Errorf("once pm's launch is admitted the waits read %+v, want two, qa's the longest", got)
+	}
+}
+
+// A LAUNCH'S WAIT FOR ROOM ENDS WITH THE LAUNCH, though the room never comes: at a
+// person's stop of its run, once its seat moved, once its node drains and as its
+// turn's own context ends (a drain cut short), each told as what it is and as no failure of the box's cell. It is waiting nowhere after,
+// makes no box, and the next in line is let in where it alone stood in the way. One
+// that nothing ends waits on for its room and gets it.
+//
+// Mutations, each red: wait under the turn's own context, or under none that ends with
+// it; ask after the stop and the fence alone, or after the drain alone; tell the end as the context's alone; or
+// leave the launch let go in the line.
+func TestALaunchsWaitForRoomEndsWithTheLaunch(t *testing.T) {
+	t.Parallel()
+	moved, drains := errors.New("the seat moved"), errors.New("the node drains")
+	for name, want := range map[string]error{
+		"a person's stop": ErrRunEnding, "its seat moved": moved, "its node drains": drains,
+		"its turn was cut": context.Canceled, "nothing": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				var over atomic.Bool
+				once := func(why error) func() error {
+					return func() error {
+						if errors.Is(want, why) && over.Load() {
+							return why
+						}
+						return nil
+					}
+				}
+				rig, free, cut, ended := waitingForMemoryWith(t, func(req *LaunchRequest) {
+					req.Fence, req.Draining = once(moved), once(drains)
+				}, func() {})
+				budget := rig.coordinator.BoxBudget()
+				// THE NEXT IN LINE FITS beside what is held; the launch before it does not.
+				budget.Recount(budget.Mark(), map[string]BoxHold{
+					"another-box": {Launch: "another-job", Room: memoryRoom(2)}})
+				next := waiting(t, budget, 2)
+
+				over.Store(true)
+				if errors.Is(want, context.Canceled) {
+					cut()
+				}
+				if errors.Is(want, ErrRunEnding) {
+					if err := rig.coordinator.StopSeat(t.Context(), "swe", RunStop{By: "founder"}); err != nil {
+						t.Fatalf("StopSeat: %v", err)
+					}
+				}
+				if want == nil {
+					time.Sleep(time.Minute)
+					if waits := rig.coordinator.RoomWaits(); waits.Launches != 1 {
+						t.Fatalf("after a minute the launch waits %+v, want it still in line", waits)
+					}
+					free()
+				}
+				var err error
+				select {
+				case err = <-ended:
+				case <-time.After(time.Minute):
+					t.Fatal("the launch waits on a minute after it was over")
+				}
+				if want == nil {
+					if err != nil || len(rig.runner.Started()) != 1 {
+						t.Errorf("the launch given its room ended %v with %d jobs started, want one", err,
+							len(rig.runner.Started()))
+					}
+					return
+				}
+				if !errors.Is(err, want) || !errors.Is(err, context.Canceled) ||
+					!strings.Contains(err.Error(), "waiting for room on the node for the run's box") {
+					t.Errorf("the launch ended %v, want its wait for room ended by %q", err, want)
+				}
+				if why, classed := WhyOf(err); classed {
+					t.Errorf("the wait's end is told as its cell's failure, %q", why)
+				}
+				if waits := rig.coordinator.RoomWaits(); waits != (RoomWaits{}) {
+					t.Errorf("the launch is still counted waiting: %+v", waits)
+				}
+				if run, found, readErr := rig.pending.Get(t.Context(), "t1"); readErr != nil || found {
+					t.Errorf("its run is still on record: %+v (%v)", run, readErr)
+				}
+				if rig.provider.Box("box-1") != nil || len(rig.runner.Started()) != 0 {
+					t.Error("a launch that was over made its box")
+				}
+				synctest.Wait()
+				select {
+				case a := <-next:
+					if a == nil || budget.Held() != memoryRoom(4) {
+						t.Errorf("the next in line was handed %v with %+v held, want its room and nothing beside", a, budget.Held())
+					}
+				default:
+					t.Error("the next in line still waits behind a launch that was let go")
+				}
+			})
+		})
+	}
+}
+
+// A LAUNCH ASKS WHETHER ITS WAIT FOR ROOM IS OVER ONLY WHILE IT WAITS: one admitted
+// at once never does, and one that waited stops asking with its room.
+//
+// Mutation: go on asking once the admission is made, and this goes red.
+func TestALaunchAsksAfterItsWaitForRoomOnlyWhileItWaits(t *testing.T) {
+	t.Parallel()
+	for name, waits := range map[string]bool{"admitted at once": false, "after a wait": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				budget := NewBoxBudget(memoryRoom(4), nil)
+				rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = budget })
+				if waits {
+					held, err := budget.Admit(t.Context(), memoryRoom(4), nil, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					time.AfterFunc(time.Minute, held.Release)
+				}
+				var asked atomic.Int64
+				req := launchReq("t1")
+				req.BoxRoom, req.Draining = memoryRoom(4), func() error { asked.Add(1); return nil }
+				admission, err := rig.coordinator.admitBox(t.Context(), req)
+				if err != nil {
+					t.Fatalf("admitBox: %v", err)
+				}
+				defer admission.Release()
+				before := asked.Load()
+				if (before > 0) != waits {
+					t.Errorf("the admission asked %d times whether its wait was over, waited %v", before, waits)
+				}
+				time.Sleep(time.Minute)
+				if after := asked.Load(); after != before {
+					t.Errorf("it asked %d times more once admitted", after-before)
+				}
+			})
+		})
 	}
 }
 

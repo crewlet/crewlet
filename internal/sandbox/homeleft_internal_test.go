@@ -27,9 +27,9 @@ func TestWhatAClearLeftInAHomeReachesTheJobsCollection(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings, servers := HomeLeft{Harness: "muse-code", What: HomeLeftSettings}, HomeLeft{Harness: "kimi-code",
-		What: HomeLeftServers}
-	handed := []HomeLeft{settings, {Harness: "muse-code", What: "unnamed"}, servers, settings, {What: HomeLeftServers},
-		{Harness: strings.Repeat("x", HomeLeftHarnessMaxBytes+1), What: HomeLeftServers}}
+		What: HomeLeftSkills}
+	handed := []HomeLeft{settings, {Harness: "muse-code", What: "unnamed"}, servers, settings, {What: HomeLeftSkills},
+		{Harness: strings.Repeat("x", HomeLeftHarnessMaxBytes+1), What: HomeLeftSkills}}
 	if err := store.AttachSandbox(t.Context(), "t1", BoxRef{SandboxID: "box-1", CommandID: "cmd-1",
 		HomeLeft: handed}, Fence{}); err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestWhatAClearLeftInAHomeFitsItsFigure(t *testing.T) {
 func TestAnOlderBuildsWriteKeepsWhatAClearLeftInAHome(t *testing.T) {
 	t.Parallel()
 	carriedByAnOlderBuild(t, reflect.TypeFor[LaunchRecord](), []string{"home_left"},
-		LaunchRecord{HomeLeft: []HomeLeft{{Harness: "kimi-code", What: HomeLeftServers}}}, func(raw []byte) any {
+		LaunchRecord{HomeLeft: []HomeLeft{{Harness: "kimi-code", What: HomeLeftSettings}}}, func(raw []byte) any {
 			var back LaunchRecord
 			if err := json.Unmarshal(raw, &back); err != nil {
 				t.Fatal(err)

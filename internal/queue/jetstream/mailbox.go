@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -71,10 +72,34 @@ func (m inboxMail) Metadata() (*jetstream.MsgMetadata, error) {
 
 func (m inboxMail) Data() []byte                           { return m.msg.Data }
 func (m inboxMail) Ack() error                             { return m.msg.Ack() }
-func (m inboxMail) Nak() error                             { return m.msg.Nak() }
 func (m inboxMail) NakWithDelay(delay time.Duration) error { return m.msg.NakWithDelay(delay) }
 func (m inboxMail) InProgress() error                      { return m.msg.InProgress() }
 func (m inboxMail) Term() error                            { return m.msg.Term() }
+
+// handBackKept is when a delivery handed back at once is back at the latest,
+// had the broker forgotten its bare Nak ([inboxMail.Nak]). A second: far past
+// the gap between two messages sent back to back, since the broker knows a
+// return by its stream sequence alone, and one landing after the redelivery
+// would hand that over again; and about when a broker first looks over the
+// deliveries it restored, half a second to one and a half.
+const handBackKept = time.Second
+
+// Nak hands the delivery back at once, in two messages, one delivery spent. A
+// bare Nak waits on a redelivery queue the consumer's leader holds in memory
+// alone: a leader that stops or moves before a pull takes the message (a lone
+// node draining, a roll, an inbox held meanwhile) forgets it, and the next
+// restores the delivery as outstanding, unseen for the rest of its ack window.
+// A delayed Nak moves the delivery's stored time, so it goes first, and alone
+// it brings the message back after [handBackKept]; the other order would have
+// it take the bare one back. After a restart, mail never delivered may go out
+// ahead until the broker has looked over what it restored.
+func (m inboxMail) Nak() error {
+	if err := m.msg.NakWithDelay(handBackKept); err != nil {
+		return err
+	}
+	// Respond, not Nak: nats.go refuses a second answer to one delivery.
+	return m.msg.Respond(server.AckNak)
+}
 
 func asMail(msgs []*nats.Msg) []mail {
 	out := make([]mail, len(msgs))

@@ -17,7 +17,7 @@ const maxHookInput = 1 << 20
 // cloned since the last firing, once ([handNested]), as the hook's
 // additional context ([codexNestedContext]), with what it left out. Exit 0 whatever happened, since
 // a hook that fails changes nothing the run needs, its trouble on stderr.
-func runCodexNested(_ context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
+func runCodexNested(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
 	_ func(string) string) int {
 	_, _ = io.Copy(io.Discard, io.LimitReader(stdin, maxHookInput))
 	c, err := readNested(f.config)
@@ -25,7 +25,7 @@ func runCodexNested(_ context.Context, f flags, stdin io.Reader, stdout, stderr 
 		fmt.Fprintf(stderr, "notehelper: the nested config: %v\n", err)
 		return exitDone
 	}
-	handed, skipped, err := handNested(c, stderr)
+	handed, skipped, err := handNested(ctx, c, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: handing a checkout's instructions: %v\n", err)
 	}

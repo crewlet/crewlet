@@ -109,9 +109,8 @@ func TestAMuseRunsPluginAndSkillsCannotBeSwitchedOffUnseen(t *testing.T) {
 // home's settings, the reject among them, back after; each says once, in its
 // skip log, that a repository cloned during it is not handed, naming the
 // record. Mutations, each red: refuse; install the nested hook anyway; say
-// nothing. (Dropping the hold of the settings is
-// TestAMuseRunHoldsTheNestedRejectWhereItReinstallsThePlugin's: a real run
-// always has standing text, whose merge holds the settings anyway.)
+// nothing. (Every Muse run holds the settings first, so dropping the hold
+// is TestAStartThatFailsPastItsHoldPutsTheHomeFileBack's.)
 func TestAMuseRunsNestedHookOffNeverRefusesItAlone(t *testing.T) {
 	t.Parallel()
 	const rejected = `{"schema_version":1,"runtime_capabilities":{"plugin:crewlet-notes:hook:stop":` +

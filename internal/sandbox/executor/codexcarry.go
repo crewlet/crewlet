@@ -145,7 +145,7 @@ func codexPackAt(paths Paths, staged, dest, nothing, compressed string, at trimP
 	in, capture, errs := q(staged+"/in"), q(staged+"/capture"), q(staged+"/error")
 	repack := fmt.Sprintf(`tar -czf %s -C %s %s < /dev/null > /dev/null 2>> %s`, capture, in, member, errs)
 	line(`pf= pm= pn=0 pz= zw=`)
-	line(`case "$sid" in ''|*[!A-Za-z0-9_-]*) ;; *) if command -v find > /dev/null 2>&1; then pz=$(find %s -type f -name "rollout-*-$sid.jsonl.zst" 2> /dev/null | LC_ALL=C sort | head -n 1); if [ -z "$pz" ]; then :; elif [ ! -f %s ]; then zw=%s; elif ! { %s; }; then zw=%s; fi; pf=$(find %s -type f -name "%s$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); else echo 'crewlet: this box has no find, so the session was not packed to be continued in another box' >&2; fi;; esac`,
+	line(`case "$sid" in ''|*[!A-Za-z0-9_-]*) ;; *) if command -v find > /dev/null 2>&1; then pz=$(find -H %s -type f -name "rollout-*-$sid.jsonl.zst" 2> /dev/null | LC_ALL=C sort | head -n 1); if [ -z "$pz" ]; then :; elif [ ! -f %s ]; then zw=%s; elif ! { %s; }; then zw=%s; fi; pf=$(find -H %s -type f -name "%s$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); else echo 'crewlet: this box has no find, so the session was not packed to be continued in another box' >&2; fi;; esac`,
 		q(paths.CodexSessions()), q(paths.CodexNoteHelper()), q(codexCompressedNoHelper),
 		codexMaterialize(paths, `"$sid"`), q(codexCompressedUnread), q(paths.CodexSessions()), codexRolloutHead)
 	line(`if [ -n "$pf" ]; then %s; fi`, codexMemberOf())
@@ -359,7 +359,7 @@ func codexRestore(paths Paths, thread string) string {
 		"pf=" + q(paths.CodexSessions()) + `/"$pm"`,
 		`mkdir -p "${pf%/*}"`,
 		"to=" + codexReal("pf"),
-		shellword.OverFound("find "+q(paths.CodexSessions())+" \\( -type f -o -type l \\) \\( -name "+q("rollout-*-"+thread+".jsonl")+
+		shellword.OverFound("find -H "+q(paths.CodexSessions())+" \\( -type f -o -type l \\) \\( -name "+q("rollout-*-"+thread+".jsonl")+
 			" -o -name "+q("rollout-*-"+thread+".jsonl.zst")+" \\) -print0", "sh -c "+q(codexReplaced)+` _ "$to"`),
 		"mv " + in + `/"$pm" "$pf"`,
 	}, " && ")

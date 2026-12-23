@@ -5,8 +5,10 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -216,4 +218,139 @@ func TestAJobWithNoScriptToAskKeepsItsHold(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "names no script to end") {
 		t.Errorf("the job read as ended (%v), want it said that no script could be asked", err)
 	}
+}
+
+// A PUT-BACK DECIDES ON ONE READING OF THE FILE, through its link, whether the
+// hold is shared or a copy of the run's own (a directory that takes no new
+// file): what the person writes once it was read as unchanged stays, and
+// nothing is held of it.
+//
+// Mutations, each red: write the file back whatever it holds; read it again
+// before writing.
+func TestAPutBackDecidesOnOneReadingOfTheFile(t *testing.T) {
+	t.Parallel()
+	od := prereqtest.OnPath(t, "od", "the case's od runs it", "install coreutils")
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		for how, dir := range map[string]os.FileMode{"held shared": 0o700, "held as a copy of its own": 0o500} {
+			t.Run(how, func(t *testing.T) {
+				t.Parallel()
+				const person, later = `{"theme":"dark"}`, `{"theme":"later"}`
+				s := newSharedBoxes(t, 1, person)
+				if err := os.Chmod(filepath.Dir(s.target), dir); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(filepath.Dir(s.target), 0o700) })
+				s.hold(0)
+				p, bin := s.paths[0], t.TempDir()
+				live := p.CopilotSettings()
+				putAt(t, bin+"/od", "#!/bin/sh\n"+shellword.Quote(od)+` "$@" || exit; for a; do :; done; if [ "$a" -ef `+
+					shellword.Quote(live)+` ]; then echo read >> `+shellword.Quote(bin+"/calls-od")+`; printf %s `+
+					shellword.Quote(later)+` > `+shellword.Quote(s.target)+"; fi\n")
+				if err := os.Chmod(bin+"/od", 0o700); err != nil { //nolint:gosec // a program
+					t.Fatal(err)
+				}
+				code, _, said := saidUnder(t, argv, bin, putBackHome(live, p.CopilotHeldSettings(), p.Box, sandbox.HomeLeftSettings))
+				if code != 0 || said != "" {
+					t.Errorf("the put-back exited %d saying %q, want it quiet", code, said)
+				}
+				if got := readAt(bin + "/calls-od"); got != "read\n" {
+					t.Errorf("the put-back read the file %q, want once", got)
+				}
+				if got := readAt(s.target); got != later {
+					t.Errorf("the file holds %q, want what was written once it was read: %q", got, later)
+				}
+				if left, _ := filepath.Glob(p.CopilotHeldSettings() + "*"); len(left) != 0 || len(sharedLeft(t, s.target)) != 0 {
+					t.Errorf("still held after the put-back: %q", left)
+				}
+			})
+		}
+	})
+}
+
+// AN EDIT TAKEN BACK IS SAID ONLY WHERE THE RUN HOLDING THE FILE IS DEAD, UNDER
+// EVERY SHELL A BOX MAY RUN: by a clear, and by another box's hold that drops
+// the dead holder; a run that ends is alive, and its harness may have written
+// the file last, beside a dead holder too.
+//
+// Mutations, each red: say it at every put-back; at none; at the clear alone; at
+// an end that drops a dead holder.
+func TestAnEditTakenBackIsSaidOnlyForADeadHolder(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		for name, c := range map[string]struct {
+			by     int
+			first  string
+			beside bool // another box's holder, dead
+			told   bool
+		}{"the clear": {0, "chl=1; che=1; ", false, true}, "the run's own end": {0, "", false, false},
+			"another box's hold": {1, "", false, true}, "the clear, beside a dead holder": {0, "chl=1; che=1; ", true, true},
+			"the run's own end, beside a dead holder": {0, "", true, false}} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				const person = `{"theme":"dark"}`
+				s := newSharedBoxes(t, 2, person)
+				s.hold(0)
+				p := s.paths[c.by]
+				cmd := putBackHome(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box, sandbox.HomeLeftSettings)
+				if c.by == 1 {
+					cmd = holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box)
+					if err := os.Remove(s.paths[0].CopilotHeldSettings() + heldToken); err != nil { // or it is known live by it
+						t.Fatal(err)
+					}
+				}
+				if c.beside {
+					s.hold(1)
+					if err := os.Remove(s.paths[1].CopilotHeldSettings() + heldToken); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for _, entry := range s.entries() {
+					aged(t, entry, 2*heldLapseSeconds*time.Second)
+				}
+				putAt(t, s.target, `{"theme":"since"}`)
+				code, _, said := saidUnder(t, argv, "", c.first+cmd)
+				if code != 0 || strings.Contains(said, "changed after the run") != c.told {
+					t.Errorf("exit %d saying %q; want the edit told: %v", code, said, c.told)
+				}
+				if got := readAt(s.target); got != person {
+					t.Errorf("the file holds %q, want the person's own %q", got, person)
+				}
+			})
+		}
+	})
+}
+
+// THE PERSON'S OWN HOME FILE STAYS HELD WHERE IT COULD NOT GO BACK, UNDER EVERY SHELL
+// A BOX MAY RUN: a launch that fails as it gives it back for a dead run, the file
+// emptied for it by then, leaves the shared copy whole, and the next launch gives
+// that back and holds it, never what stands in the file.
+//
+// Mutation: remove the dead run's entry before the person's own is back.
+func TestAPersonsFileThatCouldNotGoBackStaysHeld(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		const person, run = `{"theme":"dark"}`, `{"run":1}`
+		s := newSharedBoxes(t, 2, person)
+		s.hold(0)
+		if err := os.Remove(s.paths[0].CopilotHeldSettings() + heldToken); err != nil { // or it is known live by it
+			t.Fatal(err)
+		}
+		putAt(t, s.target, run)
+		aged(t, s.entries()[0], 2*heldLapseSeconds*time.Second)
+		p := s.paths[1]
+		code, _, said := saidUnder(t, argv, "", `cat() { case $1 in *`+heldShared+`) return 1;; esac; command cat "$@"; }; `+
+			holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box))
+		if code == 0 || !strings.Contains(said, "was not put back") || readAt(s.target) != "" {
+			t.Fatalf("the premise: the hold ended %d saying %q, the file reading %q", code, said, readAt(s.target))
+		}
+		if kept := readAt(s.target + heldShared); kept != person || len(s.entries()) != 1 {
+			t.Errorf("past it the shared copy reads %q beside %d entries, want the person's own and the dead run's entry",
+				kept, len(s.entries()))
+		}
+		s.back(1, true)
+		s.hold(1)
+		if got := readAt(p.CopilotHeldSettings()); got != person || readAt(s.target) != person {
+			t.Errorf("the next launch holds %q, the file reading %q, want the person's own %q", got, readAt(s.target), person)
+		}
+	})
 }

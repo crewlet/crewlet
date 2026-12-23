@@ -35,7 +35,7 @@ func (ClaudeCode) checkoutHome(paths Paths) checkoutHome {
 	return checkoutHome{box: paths.Box, state: paths.ClaudeRepo(), helper: paths.ClaudeNoteHelper(), launch: paths.ClaudeCheckoutLaunch(),
 		agents: []string{paths.ClaudeConfigDir() + "/CLAUDE.md"}, held: paths.ClaudeHomeInstructions(),
 		sections: paths.ClaudeRepoInstructions(), skills: paths.ClaudeConfigDir() + "/skills",
-		copied: paths.ClaudeRepoSkills()}
+		copied: paths.ClaudeRepoSkills(), holdsFrom: claudeCheckoutsFloor}
 }
 
 var _ homeKeeper = ClaudeCode{}
@@ -109,14 +109,14 @@ func writeClaudeCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.
 // the run is not refused for it; the launch still hands what is there,
 // and the skip log says a repository cloned later is not handed its skills.
 // After the skills', notes' and guard's gates, before the pin's
-// ([claudePinGate]). The script's end prints the skip log before it puts the
-// home back ([checkoutHome.saySkipped]), once this gate removed a killed run's.
+// ([claudePinGate]). The script's end prints the skip log
+// ([checkoutHome.ended]) once this gate removed a killed run's.
 func claudeCheckoutsGate(paths Paths) string {
 	q := shellword.Quote
 	h := ClaudeCode{}.checkoutHome(paths)
 	by := q(paths.ClaudeHooksOffBy())
 	return "if at " + floorArgs(claudeCheckoutsFloor) + "; then\nho=$hk\n" + h.gate() +
-		"chome() { " + h.saySkipped() + "; " + h.restore() + "; }\n" +
+		"chome() { " + h.ended(h.restore()) + "; }\n" +
 		`if [ -n "$hk" ] && [ -z "$ho" ] && [ -s ` + by + ` ]; then hk=; printf 'crewlet: checkouts cloned ` +
 		`during the run are not handed their skills: %s, so Claude Code runs no hook of this run\n' ` +
 		`"$(cat ` + by + `)" >> ` + q(h.skipped()) + "; fi\n" +

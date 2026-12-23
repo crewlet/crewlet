@@ -24,7 +24,8 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   other_key: "its harness kept it for another working directory, not the box's",
   in_checkout: "in a repository's checkout, or leading to one, which keeps it",
   never_carried: "its harness's own state or configuration, never carried with the seat",
-  setup_unknown: "shared with the box's setup, which could not be listed",
+  setup_unknown:
+    "shared with the box's setup, which could not be listed, so none of the seat's files were put there or taken from there; a new box gets them again",
   unlisted:
     "could not be read whole: too much in it, a file in its directory's place, or a link or a directory that did not open",
   evicted:

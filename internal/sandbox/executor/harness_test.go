@@ -2,6 +2,8 @@ package executor_test
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -18,6 +20,17 @@ func opencode() executor.Harness { return executor.OpenCode{} }
 // run's start does ([executor.Harness.Session]).
 func scriptFor(h executor.Harness, req sandbox.RunRequest, paths executor.Paths, config string) string {
 	return h.Script(req, h.Session(req), paths, config)
+}
+
+// scriptFile is script in a file, which a case runs a whole run's script from,
+// as the box does: one argument holds 128 KiB at most, less than some.
+func scriptFile(t *testing.T, script string) string {
+	t.Helper()
+	at := filepath.Join(t.TempDir(), "script.sh")
+	if err := os.WriteFile(at, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return at
 }
 
 // ---------------------------------------------------------------------

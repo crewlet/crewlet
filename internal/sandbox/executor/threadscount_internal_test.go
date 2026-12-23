@@ -573,8 +573,14 @@ mkdir -p ` + filepath.Dir(transcript) + `; echo '{"type":"assistant","message":{
 	} {
 		writeHostProgram(t, filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o700)
 	}
-	script := claudeScript(sandbox.RunRequest{Brief: "x"}, Session{ID: claudeThreadsSession}, p, "", sandbox.JobStopGrace)
-	cmd := exec.Command(sh, "-c", script) //nolint:gosec // the script under test
+	// From a file, as a box runs it: one argument holds 128 KiB at most, less
+	// than Claude Code's script under a case's long paths.
+	script := filepath.Join(bin, "script.sh")
+	if err := os.WriteFile(script, []byte(claudeScript(sandbox.RunRequest{Brief: "x"}, Session{ID: claudeThreadsSession}, p, "",
+		sandbox.JobStopGrace)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(sh, script) //nolint:gosec // the script under test
 	cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "HOME=" + p.Home}
 	cmd.Stdin = strings.NewReader("x")
 	out, err := os.Create(filepath.Join(bin, "out"))
@@ -677,5 +683,52 @@ func TestARecordWhoseFirstNamingFailedIsCountedFromTheLinesItHeld(t *testing.T) 
 				}
 			}
 		})
+	}
+}
+
+// WHERE A LAUNCH COULD NOT WRITE HOW MANY LINES A RECORD HELD, as on a full disk,
+// NO RECORD IS NAMED, for a wrong count would charge an earlier run's requests as
+// this one's for good; and the run's usage says a record went unread.
+//
+// Mutation: go on past a count not written, and the names stand, unsaid.
+func TestLinesALaunchCouldNotWriteNameNoRecord(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		session      string
+		at           func(p Paths, agent string) string
+		before       func(p Paths) string
+		after        func(p Paths) string
+		lines, names func(p Paths) string
+	}{
+		ClaudeCodeName: {claudeThreadsSession, func(p Paths, agent string) string {
+			return p.ClaudeConfigDir() + "/projects/" + claudeProjectDir + "/" + claudeThreadsSession + "/subagents/" + agent + ".jsonl"
+		}, claudeThreads, func(Paths) string { return "crthreads || crunread\n" }, Paths.ClaudeThreadLines, Paths.ClaudeAgentRecords},
+		KimiName: {kimiThreadsSession, func(p Paths, agent string) string {
+			return p.KimiSessions() + "/wd_workspace/" + kimiThreadsSession + "/agents/" + agent + "/wire.jsonl"
+		}, func(p Paths) string { return kimiLinesBefore(p) + kimiThreads(p) }, func(p Paths) string {
+			return "crthreads || :\n" + kimiUsage(p)
+		}, Paths.KimiLinesBefore, Paths.KimiAgentRecords},
+	} {
+		for how, full := range map[string]bool{"written": false, "not written": true} {
+			t.Run(name+"/"+how, func(t *testing.T) {
+				t.Parallel()
+				_, p := threadsBox(t)
+				putAt(t, p.SessionReport(), c.session+"\n")
+				for _, agent := range []string{"agent-a1", "agent-a2", "agent-a3"} {
+					putAt(t, c.at(p, agent), "{}\n{}\n{}\n")
+				}
+				script := "s=" + c.session + "\n"
+				if full {
+					script += `printf() { case "$1 $3" in '%s %s\n '*agent-a2*) return 1;; esac; command printf "$@"; }` + "\n"
+				}
+				said := string(runSh(t, script+c.before(p)+"unset -f printf\n"+c.after(p)))
+				_, linesErr := os.Lstat(c.lines(p))
+				_, namesErr := os.Lstat(c.names(p))
+				if os.IsNotExist(linesErr) != full || os.IsNotExist(namesErr) != full || strings.Contains(said, unreadRecordMark) != full {
+					t.Errorf("the lines read %q, the names %q and the usage %q; want no file and a record unread: %v",
+						readAt(c.lines(p)), readAt(c.names(p)), said, full)
+				}
+			})
+		}
 	}
 }

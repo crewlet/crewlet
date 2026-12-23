@@ -245,10 +245,10 @@ type memoryStore struct {
 	// script to find the harness's memory by ([claudeMemorySelected]).
 	Announces string
 
-	// Installs, where set, is what the run's script writes into a scope
-	// after the restore, from its request: each file by stored path, with
-	// its content, in a directory the script replaces whole. A restore
-	// writes nothing in such a directory and a take takes nothing from it.
+	// Installs, where set, is what the launch writes into a scope from its
+	// request, held as a home file is ([writeRunSkills]): each skill's file by
+	// stored path, with its content. A restore writes nothing in such a
+	// directory and a take takes nothing from it.
 	Installs func(req sandbox.RunRequest) (map[string]string, error)
 
 	// Pins are the switches the launch sets to turn the store on, or keep it
@@ -953,11 +953,12 @@ var harnessMemory = map[string]memoryStore{
 }
 
 // neverCarried reports whether rel, a path under the box's home, is one of
-// row's Never or lies under one, a path of row's Carried excepted, or lies
-// under the executor's own directory.
+// row's Never or lies under one, a path of row's Carried excepted, a record
+// of a hold of a skill ([skillRecord]) or under one, or lies under the
+// executor's own directory.
 func (row memoryStore) neverCarried(rel string) bool {
 	names := strings.Split(rel, "/")
-	if names[0] == workDirName {
+	if names[0] == workDirName || slices.ContainsFunc(names, skillRecord) {
 		return true
 	}
 	for k := 1; k <= len(names); k++ {

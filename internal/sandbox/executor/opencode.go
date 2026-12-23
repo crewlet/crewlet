@@ -1336,6 +1336,7 @@ func jsonStringify(s string) string {
 // without it.
 func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,
 	paths Paths) (string, error) {
+	box = homeFiles(box)
 	// So every run's configuration names a path under the work dir.
 	if err := openCodeReferable(paths.WorkDir()); err != nil {
 		return "", fmt.Errorf("executor: this box's home %q cannot be named in an OpenCode "+

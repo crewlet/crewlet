@@ -110,6 +110,12 @@ type Spec struct {
 	// never by a caller.
 	Conversation string
 
+	// SeatEpoch is the epoch of the lease the launch runs under, 0 for none: a
+	// kept home several nodes reach goes to the newest lease's launch of its
+	// turn ([KubeBoxes.ownClaim]). Set by [Coordinator.Launch], never by a
+	// caller.
+	SeatEpoch int64
+
 	// Check is the check attempt a box with no harness is made for, as its
 	// caller spells it (internal/gitlet/checkrun): recorded in the box's own
 	// directory as TurnID is, so the node's check runner tells a box whose
@@ -1591,6 +1597,17 @@ type RunRequest struct {
 	// Effort is the entry's reasoning effort, in its harness's own levels, which
 	// the runner passes its harness its own way. Empty: the harness's default.
 	Effort string
+
+	// Logins is the files of the company's login this run's box is meant to hold
+	// ([Spec.CredentialFiles]), by their paths under its home, sorted: those the
+	// shared login holds as the run starts, whether or not the box took them. A
+	// runner whose harness signs in with another login all the same says so.
+	Logins []string
+
+	// LoginFiles is every file that login's seed writes, named as Logins are and
+	// those among them: a file of settings alone too, since a box takes all of a
+	// login's files or none, so one it refuses costs the run the login.
+	LoginFiles []string
 
 	// Memory is the seat's own memory for the run's harness, restored into
 	// the box before the harness starts (harnessmemory.go), nil where the

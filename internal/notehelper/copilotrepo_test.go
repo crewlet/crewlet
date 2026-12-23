@@ -32,7 +32,7 @@ func copilotLaunchRun(t *testing.T, r repoRun, first ...string) string {
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if err := checkoutLaunch(config, strings.NewReader(""), &errs, os.Getenv); err != nil || errs.Len() > 0 {
+	if err := checkoutLaunch(t.Context(), config, strings.NewReader(""), &errs, os.Getenv); err != nil || errs.Len() > 0 {
 		t.Fatalf("the launch failed: %v\n%s", err, errs.String())
 	}
 	return config

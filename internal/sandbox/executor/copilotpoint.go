@@ -144,9 +144,12 @@ func copilotPointScript(ctx context.Context, paths Paths, ask sandbox.PointAsk, 
 	// ITS SIGN-IN IS IN IT, so the directory is the owner's alone.
 	line(`umask 077; gt=%s; ( %s ) && mkdir -p "$gt/home/extensions/%s" "$gt/cwd" && mkfifo "$gt/in" || exit 70`,
 		q(paths.CopilotPoint()), clearLaunchFiles(paths.WorkDir(), paths.CopilotPoint()), copilotPointExtension)
-	// THE PERSON'S OWN SETTINGS, as held where a run before left them held
-	// ([Copilot.homeRestore]), beside their sign-in and the providers they named.
-	line(`gs=%s; [ -e "$gs" ] || gs=%s`, q(paths.CopilotHeldSettings()), q(paths.CopilotSettings()))
+	// THE PERSON'S OWN SETTINGS, or none where they keep none: as held where a run
+	// before left them held, or while another box's run holds the file they share
+	// ([holdHome]); beside their sign-in and the providers they named.
+	line(`gs=%[1]s; if [ ! -e "$gs" ] && [ ! -e "$gs%[2]s" ]; then %[3]s; gs=%[4]s; `+
+		`if [ -n "$gq" ] && { { [ -f "$gq%[5]s" ] && [ ! -L "$gq%[5]s" ]; } || [ -e "$gq%[5]s%[2]s" ]; }; then gs="$gq%[5]s"; fi; fi`,
+		q(paths.CopilotHeldSettings()), heldNone, homeTarget(q(paths.CopilotSettings()), "gq"), q(paths.CopilotSettings()), heldShared)
 	line(`gk() { [ ! -e "$1" ] || cp -- "$1" "$gt/home/$2"; }`)
 	line(`gf=%s; gk "$gs" settings.json && gk %s config.json && gk "${%s:-$gf}" providers.json || exit 70; unset %[3]s`,
 		q(paths.CopilotHome()+"/providers.json"), q(paths.CopilotConfig()), copilotProvidersFile)

@@ -3444,7 +3444,7 @@ func (c *Coordinator) scrubValues(ctx context.Context, run PendingRun, box Sandb
 	}
 	values := slices.Clone(handed.Values)
 	for _, rel := range slices.Sorted(maps.Keys(handed.Logins)) {
-		inBox, err := box.ReadFile(ctx, boxLoginPath(box, rel))
+		inBox, err := ReadHomeFile(ctx, box, boxLoginPath(box, rel))
 		if err != nil {
 			return nil, fmt.Errorf("%w: the login the box was seeded with at %s could not be read "+
 				"again in the box: %w", ErrHandedUnknown, rel, err)

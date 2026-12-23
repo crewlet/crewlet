@@ -20,9 +20,9 @@ import (
 // file to read (launchConfig.NestedSkillsOnly). A subagent's firing (its input
 // names an agent_id), or one whose input does not read within [maxHookInput],
 // claims nothing. Exit 0 whatever happened, its trouble on stderr.
-func runClaudeNested(_ context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
+func runClaudeNested(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
 	_ func(string) string) int {
-	return runHookNested(f, stdin, stdout, stderr, "PostToolUse", claudeNestedContext)
+	return runHookNested(ctx, f, stdin, stdout, stderr, "PostToolUse", claudeNestedContext)
 }
 
 // runHookNested is one firing of a command hook that hands the checkouts
@@ -30,7 +30,7 @@ func runClaudeNested(_ context.Context, f flags, stdin io.Reader, stdout, stderr
 // in render's shape: Claude Code's and Qwen Code's hooks read one answer alike
 // (measured). A subagent's firing, or one whose input does
 // not read within [maxHookInput], claims nothing ([hookAgent]).
-func runHookNested(f flags, stdin io.Reader, stdout, stderr io.Writer, event string,
+func runHookNested(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer, event string,
 	render func([]handedCheckout, []string) string) int {
 	agent, err := hookAgent(stdin)
 	if err != nil {
@@ -45,7 +45,7 @@ func runHookNested(f flags, stdin io.Reader, stdout, stderr io.Writer, event str
 		fmt.Fprintf(stderr, "notehelper: the nested config: %v\n", err)
 		return exitDone
 	}
-	handed, skipped, err := handNested(c, stderr)
+	handed, skipped, err := handNested(ctx, c, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: handing a checkout: %v\n", err)
 	}

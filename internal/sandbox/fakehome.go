@@ -335,6 +335,58 @@ func (s *FakeSandbox) resolveHome(env map[string]string) ExecResult {
 	return ExecResult{Stdout: strings.Join([]string{homeResolved, home, work, file}, "\n") + "\n"}
 }
 
+// stageLocked is [FakeSandbox.landLocked] of a write of p, refused where the
+// directory it would stage in, the nearest that stands, grants the box's user
+// no write. s.mu is held.
+func (s *FakeSandbox) stageLocked(p string) (string, error) {
+	at, err := s.landLocked(p, true)
+	if err != nil {
+		return "", err
+	}
+	if dir, closed := s.unwritableLocked(path.Dir(at)); closed {
+		return "", &PathRefusedError{Path: p, Refusal: PathDenied, err: fmt.Errorf("sandbox: box %s did not write "+
+			"%s: its directory %s is closed to the box's user by its permissions", s.id, p, dir)}
+	}
+	return at, nil
+}
+
+// unwritableLocked is the nearest directory that stands at dir or above it,
+// and whether its mode grants the box's user no write. s.mu is held.
+func (s *FakeSandbox) unwritableLocked(dir string) (string, bool) {
+	for !s.dirLocked(dir) && path.Dir(dir) != dir { // "." FOR A PATH THE TWIN KEEPS AS SPELLED
+		dir = path.Dir(dir)
+	}
+	mode, ok := s.modes[dir]
+	return dir, ok && mode&0o200 == 0
+}
+
+// homeWritable answers [homeWritableScript] from the model: what stands at
+// the file, its mode, then the directory a write would stage in, the first
+// on its way that stands.
+func (s *FakeSandbox) homeWritable(env map[string]string) ExecResult {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at := path.Clean(env[homeAskedVar])
+	say := func(word string) ExecResult { return ExecResult{Stdout: word + "\n"} }
+	if _, link := s.links[at]; link || s.specials[at] != "" || s.dirLocked(at) {
+		return say(homeNotRegular)
+	}
+	if _, ok := s.files[at]; ok && s.readOnlyLocked(at) {
+		return say(homeNoWrite)
+	}
+	dir := path.Dir(at)
+	for dir != "/" && !s.dirLocked(dir) {
+		if _, link := s.links[dir]; link || s.existsLocked(dir) {
+			return say(homeNotRegular)
+		}
+		dir = path.Dir(dir)
+	}
+	if mode, ok := s.modes[dir]; s.shut[dir] || ok && mode&0o200 == 0 {
+		return say(homeDirClosed + " " + dir)
+	}
+	return say(homeWritable)
+}
+
 // dropRecord answers [homeDropScript] as `rm -f` does: whatever but a
 // directory stands at the record, its directory resolved by the kernel.
 func (s *FakeSandbox) dropRecord(env map[string]string) ExecResult {
@@ -455,24 +507,12 @@ func (s *FakeSandbox) OpenWholeOutside(_ context.Context, p string) (io.ReadClos
 	return s.openWhole(p, s.beyondLocked)
 }
 
-// OpenFileOutside is [FakeSandbox.OpenFile] of p beyond the home, read as a
-// backend streams it: front to back, to the end the file has when the read
-// gets there ([fakeGrowing]).
+// OpenFileOutside is [FakeSandbox.OpenFile] of p beyond the home.
 func (s *FakeSandbox) OpenFileOutside(_ context.Context, p string) (io.ReadCloser, error) {
 	if _, err := beyondPath(p); err != nil {
 		return nil, err
 	}
-	content, at, err := s.contentBy(p, s.beyondLocked)
-	if err != nil {
-		return nil, err
-	}
-	at = path.Clean(at)
-	s.mu.Lock()
-	_, there := s.files[at]
-	inode, edits := s.inodes[at], s.edits[at]
-	s.mu.Unlock()
-	return fakeBody{Reader: s.delivering(&fakeGrowing{box: s, path: at, inode: inode, last: content}), box: s,
-		path: at, absent: !there, inode: inode, edits: edits, opened: content, n: int64(len(content))}, nil
+	return s.openGrowing(p, s.beyondLocked)
 }
 
 // fakeGrowing reads the twin's file at path from its start as it grows: the
@@ -531,11 +571,7 @@ func (s *FakeSandbox) WriteOutsideStaged(ctx context.Context, p string, content 
 			return "", err
 		}
 		dir := path.Dir(at)
-		standing := dir
-		for standing != "/" && !s.dirLocked(standing) {
-			standing = path.Dir(standing)
-		}
-		if mode, ok := s.modes[standing]; ok && mode&0o200 == 0 {
+		if _, closed := s.unwritableLocked(dir); closed {
 			return "", beyondUnwritable(s.id, p, dir)
 		}
 		if s.readOnlyLocked(at) {

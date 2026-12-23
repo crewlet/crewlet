@@ -71,6 +71,70 @@ func TestABuildCopiesFromItsContextDirectory(t *testing.T) {
 	}
 }
 
+// told records how a case was ended.
+type told struct {
+	testing.TB
+	ended []string
+}
+
+func (t *told) Helper()      {}
+func (t *told) Fatal(...any) { t.ended = append(t.ended, "failed") }
+func (t *told) Skip(...any)  { t.ended = append(t.ended, "skipped") }
+
+// A CASE THAT FINDS NO RUNTIME FAILS WHERE THE MACHINE OWES IT ONE, and is
+// skipped elsewhere: skipped on CI, it would run nowhere and nothing would say so.
+//
+// Mutation: skip in both, and the first row fails.
+func TestAMissingRuntimeFailsWhereTheMachineOwesOne(t *testing.T) {
+	t.Parallel()
+	for owed, want := range map[bool]string{true: "failed", false: "skipped"} {
+		got := &told{TB: t}
+		if missing(got, owed); len(got.ended) == 0 || got.ended[0] != want {
+			t.Errorf("owed a runtime %v, the case was ended %q; want %s", owed, got.ended, want)
+		}
+	}
+}
+
+// AN IMAGE A REGISTRY SERVES IS PULLED UNTIL IT COMES, AND ONLY WHERE IT IS NOT
+// HELD: a pull that fails is tried again, a held image is not pulled at all, and
+// the last try's failure is said with what it printed.
+//
+// Mutation: try once, pull a held image, or drop the output, and a row fails.
+func TestAnImageIsPulledUntilItComes(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		held         bool
+		fails, pulls int
+		says         string
+	}{
+		"held":          {held: true},
+		"comes at once": {pulls: 1},
+		"comes at last": {fails: pullAttempts - 1, pulls: pullAttempts},
+		"never comes":   {fails: pullAttempts, pulls: pullAttempts, says: "toomanyrequests"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pulls := 0
+			rt := runtime{name: "docker", run: func(_ context.Context, _ io.Reader, args ...string) ([]byte, error) {
+				if args[0] == "image" {
+					if c.held {
+						return nil, nil
+					}
+					return nil, errors.New("exit status 1")
+				}
+				if pulls++; pulls <= c.fails {
+					return []byte("toomanyrequests: slow down"), errors.New("exit status 1")
+				}
+				return nil, nil
+			}}
+			err := pull(t.Context(), rt, "registry.example/box:1", time.Nanosecond)
+			if pulls != c.pulls || (err != nil) != (c.says != "") || err != nil && !strings.Contains(err.Error(), c.says) {
+				t.Errorf("pulled %d times (%v), want %d and an error saying %q", pulls, err, c.pulls, c.says)
+			}
+		})
+	}
+}
+
 // fakeRuntime stands in for docker: it records each command by its verb, holds
 // an image only where told, and saves a tar where `save -o` names one, which it
 // records, failing after it is written where told.

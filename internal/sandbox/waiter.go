@@ -167,6 +167,12 @@ type WaiterOptions struct {
 	// nothing recorded would be a live secret no capture is scrubbed of.
 	Record func(ctx context.Context, run PendingRun, value string, expires time.Time) error
 
+	// Hold holds a box for one refresh of it, false while a launch writes in
+	// it, whose poll then refreshes nothing: the coordinator's
+	// [Coordinator.HoldBox] in the engine. REQUIRED WITH Refresh, since the
+	// next launch in the box waits for the refresh by it (boxhold.go).
+	Hold func(box string) (release func(), ok bool)
+
 	// Save is offered every box this waiter's poll found running, not past
 	// its turn's cap, with the runner the poll asked, while the waiter lives
 	// ([SaveFunc]): the coordinator's [Coordinator.SaveRunning] in the
@@ -277,8 +283,10 @@ type Waiter struct {
 	refresh   RefreshFunc
 
 	record func(ctx context.Context, run PendingRun, value string, expires time.Time) error
-	save   SaveFunc
-	boxes  BoxPasser
+	// hold is [WaiterOptions.Hold].
+	hold  func(box string) (release func(), ok bool)
+	save  SaveFunc
+	boxes BoxPasser
 	// holdCheck is [WaiterOptions.HoldCheck].
 	holdCheck func(handle string) time.Duration
 	readings  RunReadings
@@ -380,6 +388,9 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 	case opts.Refresh != nil && opts.Record == nil:
 		return nil, errors.New("sandbox: a waiter that refreshes the boxes it polls records each token " +
 			"before it is written there (WaiterOptions.Record), or no capture of the job is scrubbed of it")
+	case opts.Refresh != nil && opts.Hold == nil:
+		return nil, errors.New("sandbox: a waiter that refreshes the boxes it polls holds each while it does " +
+			"(WaiterOptions.Hold), or the next launch in the box writes beside it")
 	}
 	w := &Waiter{
 		queue:     opts.Queue,
@@ -395,6 +406,7 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 		mint:      opts.Mint,
 		refresh:   opts.Refresh,
 		record:    opts.Record,
+		hold:      opts.Hold,
 		save:      opts.Save,
 		readings:  opts.Readings,
 		holdCheck: opts.HoldCheck,
@@ -797,6 +809,25 @@ func (w *Waiter) rowContext(ctx context.Context) (context.Context, context.Cance
 	return context.WithDeadline(life, deadline.Add(w.pending.RowCrossing()))
 }
 
+// refreshBox brings box's expiring files up to date for run's job, holding the
+// box meanwhile, so the next launch in it waits for the write this one makes.
+func (w *Waiter) refreshBox(ctx context.Context, manager *Manager, run PendingRun, box Sandbox) {
+	if w.refresh == nil {
+		return
+	}
+	release, ok := w.hold(run.SandboxID)
+	if !ok {
+		return // A LAUNCH HAS IT, which refreshes the box itself
+	}
+	defer release()
+	// RECORDED BESIDE THE JOB'S ROW before it is written, against the job this
+	// poll listed: a row that has moved on refuses it, so a refresh that begins
+	// once a launch has let the box go writes nothing.
+	w.refresh(ctx, manager, run, box, func(ctx context.Context, value string, expires time.Time) error {
+		return w.record(ctx, run, value, expires)
+	})
+}
+
 // pollBounded polls one box within its task's context and announces its
 // completion where the poll found one, reporting whether it did; read is when
 // the store was asked for the row run was read from, which the announcement
@@ -1128,13 +1159,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 	if err = box.Touch(ctx); err != nil {
 		log.DebugContext(ctx, "sandbox_keepalive_failed", "turn_id", run.TurnID, "error", err.Error())
 	}
-	if w.refresh != nil {
-		// RECORDED BESIDE THE JOB'S ROW before it is written, against the
-		// job this poll listed: a row that has moved on refuses it.
-		w.refresh(ctx, manager, run, box, func(ctx context.Context, value string, expires time.Time) error {
-			return w.record(ctx, run, value, expires)
-		})
-	}
+	w.refreshBox(ctx, manager, run, box)
 
 	runner, err := manager.RunnerFor(run.Harness)
 	if err != nil {

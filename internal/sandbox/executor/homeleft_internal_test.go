@@ -49,13 +49,11 @@ func readAt(path string) string {
 // HARNESS KEPT IT, UNDER EVERY SHELL A BOX MAY RUN: such a record is never
 // read, is removed, and the clear says what of which harness's home it leaves
 // ([sandbox.HomeLeft]); nothing of the person's is taken out by a guess or
-// deleted (servers stay without their names, the held copy set aside), and a
-// home file kept through a link is mended through it.
+// deleted (a file with nothing held to put back stays as it is), and a home
+// file kept through a link is put back through it.
 //
-// Mutations, each red: read a lost record; drop a kind's line; take Muse
-// Code's servers from no listing; give Grok's memory switch back without the
-// kept copy; mend Kimi Code by name with nothing held; delete a held copy;
-// judge a live file as a record.
+// Mutations, each red: read a lost record; drop a kind's line; put back
+// with nothing held; delete a held copy; judge a live file as a record.
 func TestARecordARunLeftLostNeverFailsTheClear(t *testing.T) {
 	t.Parallel()
 	const run = "crewlet-abc123"
@@ -70,34 +68,23 @@ func TestARecordARunLeftLostNeverFailsTheClear(t *testing.T) {
 		want  []sandbox.HomeLeft
 		check func(t *testing.T, p Paths)
 	}{
-		{name: "muse servers' record, named by its listing", plant: func(t *testing.T, p Paths) {
-			putAt(t, p.MuseSettings(), museLive)
-			putAt(t, p.MuseServers()+"/"+run+".json", "{}")
-			leftDir(t, p.MuseServersAdded())
-		}, check: func(t *testing.T, p Paths) {
-			if got := readAt(p.MuseSettings()); strings.Contains(got, run) || !strings.Contains(got, `"home"`) {
-				t.Errorf("the home's settings are %s, want the home's server alone", got)
-			}
-		}},
-		{name: "muse servers' record and listing", plant: func(t *testing.T, p Paths) {
-			putAt(t, p.MuseSettings(), museLive)
-			putAt(t, p.MuseHeldSettings(), `{"own":1}`)
-			leftDir(t, p.MuseServersAdded())
-		}, want: []sandbox.HomeLeft{{Harness: MuseName, What: sandbox.HomeLeftServers},
-			{Harness: MuseName, What: sandbox.HomeLeftHeld}},
-			check: func(t *testing.T, p Paths) {
-				if got := readAt(p.MuseSettings()); !strings.Contains(got, run) {
-					t.Errorf("the home's settings are %s: a server no record names was taken out", got)
-				}
-				if got := readAt(heldAside(p.MuseSettings())); got != `{"own":1}` {
-					t.Errorf("the held copy set aside is %q, want the home's own", got)
-				}
-			}},
 		{name: "muse held settings", plant: func(t *testing.T, p Paths) {
 			putAt(t, p.MuseSettings(), museLive)
-			putAt(t, p.MuseServersAdded(), run+"\n")
 			leftDir(t, p.MuseHeldSettings())
-		}, want: []sandbox.HomeLeft{{Harness: MuseName, What: sandbox.HomeLeftSettings}}},
+		}, want: []sandbox.HomeLeft{{Harness: MuseName, What: sandbox.HomeLeftSettings}},
+			check: func(t *testing.T, p Paths) {
+				if got := readAt(p.MuseSettings()); got != museLive {
+					t.Errorf("the home's settings are %s: they changed with nothing held to put back", got)
+				}
+			}},
+		{name: "muse settings held whole", plant: func(t *testing.T, p Paths) {
+			putAt(t, p.MuseSettings(), museLive)
+			putAt(t, p.MuseHeldSettings(), `{"own":1}`)
+		}, check: func(t *testing.T, p Paths) {
+			if got := readAt(p.MuseSettings()); got != `{"own":1}` {
+				t.Errorf("the home's settings are %s, want the home's own put back", got)
+			}
+		}},
 		{name: "muse live settings", plant: func(t *testing.T, p Paths) {
 			putAt(t, p.MuseHeldSettings(), `{"own":1}`)
 			leftDir(t, p.MuseSettings())
@@ -108,67 +95,37 @@ func TestARecordARunLeftLostNeverFailsTheClear(t *testing.T) {
 		}},
 		{name: "kimi held mcp.json", plant: func(t *testing.T, p Paths) {
 			putAt(t, p.KimiMCPConfig(), kimiLive)
-			putAt(t, p.KimiMCPOurs(), `["crewlet"]`)
 			leftDir(t, p.KimiHomeMCPConfig())
 		}, want: []sandbox.HomeLeft{{Harness: KimiName, What: sandbox.HomeLeftSettings}},
 			check: func(t *testing.T, p Paths) {
-				if got := readAt(p.KimiMCPConfig()); strings.Contains(got, `"crewlet"`) || !strings.Contains(got, `"home"`) {
-					t.Errorf("the home's mcp.json is %s, want the home's server alone", got)
-				}
-			}},
-		{name: "kimi servers' record", plant: func(t *testing.T, p Paths) {
-			putAt(t, p.KimiMCPConfig(), kimiLive)
-			putAt(t, p.KimiHomeMCPConfig(), `{"mcpServers":{"home":{"command":"h"}}}`)
-			leftDir(t, p.KimiMCPOurs())
-		}, want: []sandbox.HomeLeft{{Harness: KimiName, What: sandbox.HomeLeftServers},
-			{Harness: KimiName, What: sandbox.HomeLeftHeld}},
-			check: func(t *testing.T, p Paths) {
 				if got := readAt(p.KimiMCPConfig()); got != kimiLive {
-					t.Errorf("the home's mcp.json is %s: it changed with no record of the run's servers", got)
-				}
-				if got := readAt(heldAside(p.KimiMCPConfig())); !strings.Contains(got, `"home"`) {
-					t.Errorf("the held copy set aside is %q, want the home's own", got)
+					t.Errorf("the home's mcp.json is %s: it changed with nothing held to put back", got)
 				}
 			}},
-		{name: "kimi put back, its names left", plant: func(t *testing.T, p Paths) {
-			putAt(t, p.KimiMCPConfig(), `{"mcpServers":{"github":{"command":"own"}}}`)
-			putAt(t, p.KimiMCPOurs(), `["github"]`)
-		}, check: func(t *testing.T, p Paths) {
-			if got := readAt(p.KimiMCPConfig()); got != `{"mcpServers":{"github":{"command":"own"}}}` {
-				t.Errorf("the home's mcp.json is %s, want the home's own as the put-back left it", got)
-			}
-			if _, err := os.Lstat(p.KimiMCPOurs()); err == nil {
-				t.Error("the record of the run's servers stays after the clear")
-			}
-		}},
-		{name: "kimi names never written", plant: func(t *testing.T, p Paths) {
-			putAt(t, p.KimiMCPConfig(), `{"mcpServers":{"home":{"command":"h"}}}`)
+		{name: "kimi mcp.json held whole", plant: func(t *testing.T, p Paths) {
+			putAt(t, p.KimiMCPConfig(), kimiLive)
 			putAt(t, p.KimiHomeMCPConfig(), `{"mcpServers":{"home":{"command":"h"}}}`)
 		}, check: func(t *testing.T, p Paths) {
 			if got := readAt(p.KimiMCPConfig()); got != `{"mcpServers":{"home":{"command":"h"}}}` {
-				t.Errorf("the home's mcp.json is %s, want it as it stood", got)
+				t.Errorf("the home's mcp.json is %s, want the home's own put back", got)
 			}
 		}},
 		{name: "kimi mcp.json through a dotfiles link", plant: func(t *testing.T, p Paths) {
-			putAt(t, p.Home+"/dotfiles/kimi/mcp.json", strings.Replace(kimiLive, `{"mcpServers":{`,
-				`{"mcpServers":{"since":{"command":"s"},`, 1))
+			putAt(t, p.Home+"/dotfiles/kimi/mcp.json", kimiLive)
 			if err := os.Symlink("dotfiles/kimi", p.KimiHome()); err != nil {
 				t.Fatal(err)
 			}
 			putAt(t, p.KimiHomeMCPConfig(), `{"mcpServers":{"home":{"command":"h"}}}`)
-			putAt(t, p.KimiMCPOurs(), `["crewlet"]`)
 		}, check: func(t *testing.T, p Paths) {
 			if fi, err := os.Lstat(p.KimiHome()); err != nil || fi.Mode()&os.ModeSymlink == 0 {
 				t.Errorf("the home's link to its dotfiles is gone (%v)", err)
 			}
-			if got := readAt(p.Home + "/dotfiles/kimi/mcp.json"); strings.Contains(got, `"crewlet"`) ||
-				!strings.Contains(got, `"home"`) || !strings.Contains(got, `"since"`) {
-				t.Errorf("the dotfiles' mcp.json is %s, want the run's server out and the rest as it stood", got)
+			if got := readAt(p.Home + "/dotfiles/kimi/mcp.json"); got != `{"mcpServers":{"home":{"command":"h"}}}` {
+				t.Errorf("the dotfiles' mcp.json is %s, want the home's own put back through the link", got)
 			}
 		}},
 		{name: "kimi live mcp.json", plant: func(t *testing.T, p Paths) {
 			putAt(t, p.KimiHomeMCPConfig(), `{"mcpServers":{"home":{"command":"h"}}}`)
-			putAt(t, p.KimiMCPOurs(), `["crewlet"]`)
 			leftDir(t, p.KimiMCPConfig())
 		}, check: func(t *testing.T, p Paths) {
 			if got := readAt(p.KimiMCPConfig()); got != `{"mcpServers":{"home":{"command":"h"}}}` {
@@ -177,31 +134,15 @@ func TestARecordARunLeftLostNeverFailsTheClear(t *testing.T) {
 		}},
 		{name: "grok kept settings", plant: func(t *testing.T, p Paths) {
 			putAt(t, p.GrokConfig(), grokLive)
-			putAt(t, p.GrokConfigOurs(), run+"\n")
 			leftDir(t, p.GrokConfigBox())
 		}, want: []sandbox.HomeLeft{{Harness: GrokName, What: sandbox.HomeLeftSettings}},
 			check: func(t *testing.T, p Paths) {
-				if got := readAt(p.GrokConfig()); strings.Contains(got, run) || !strings.Contains(got, "enabled = true") {
-					t.Errorf("the box's settings are %s, want the run's server out and the memory switch kept", got)
-				}
-			}},
-		{name: "grok servers' record", plant: func(t *testing.T, p Paths) {
-			putAt(t, p.GrokConfig(), grokLive)
-			putAt(t, p.GrokConfigBox(), "[mcp_servers.home]\ncommand = \"h\"\n")
-			leftDir(t, p.GrokConfigOurs())
-		}, want: []sandbox.HomeLeft{{Harness: GrokName, What: sandbox.HomeLeftServers},
-			{Harness: GrokName, What: sandbox.HomeLeftHeld}},
-			check: func(t *testing.T, p Paths) {
-				if got := readAt(p.GrokConfig()); !strings.Contains(got, run) {
-					t.Errorf("the box's settings are %s: a server no record names was taken out", got)
-				}
-				if got := readAt(heldAside(p.GrokConfig())); !strings.Contains(got, "mcp_servers.home") {
-					t.Errorf("the kept copy set aside is %q, want the box's own", got)
+				if got := readAt(p.GrokConfig()); got != grokLive {
+					t.Errorf("the box's settings are %s: they changed with nothing kept to put back", got)
 				}
 			}},
 		{name: "grok live settings", plant: func(t *testing.T, p Paths) {
 			putAt(t, p.GrokConfigBox(), "model = \"m\"\n")
-			putAt(t, p.GrokConfigOurs(), run+"\n")
 			leftDir(t, p.GrokConfig())
 		}, check: func(t *testing.T, p Paths) {
 			if got := readAt(p.GrokConfig()); got != "model = \"m\"\n" {
@@ -233,8 +174,11 @@ func TestARecordARunLeftLostNeverFailsTheClear(t *testing.T) {
 		}},
 		{name: "claude held instructions", plant: func(t *testing.T, p Paths) { leftDir(t, claude(p).held) },
 			want: []sandbox.HomeLeft{{Harness: ClaudeCodeName, What: sandbox.HomeLeftInstructions}}},
-		{name: "claude copied skills' list", plant: func(t *testing.T, p Paths) { leftDir(t, claude(p).copied) },
-			want: []sandbox.HomeLeft{{Harness: ClaudeCodeName, What: sandbox.HomeLeftSkills}}},
+		{name: "claude copied skills' records", plant: func(t *testing.T, p Paths) {
+			for _, record := range copyRecords {
+				leftDir(t, claude(p).copied+record)
+			}
+		}},
 		{name: "claude skip log", plant: func(t *testing.T, p Paths) { leftDir(t, claude(p).skipped()) }},
 		{name: "claude staging", plant: func(t *testing.T, p Paths) { leftDir(t, claude(p).staging()) }},
 		{name: "claude state closed", plant: func(t *testing.T, p Paths) {
@@ -260,7 +204,7 @@ func TestARecordARunLeftLostNeverFailsTheClear(t *testing.T) {
 				t.Run(sh.name, func(t *testing.T) {
 					t.Parallel()
 					r, local, _ := memoryBox(t)
-					box := underShellBox{Sandbox: local, argv: sh.argv}
+					box := underShellBox{homeBox: asHomeBox(local), argv: sh.argv}
 					p := PathsFor(box)
 					c.plant(t, p)
 					left, err := r.ClearArtifacts(t.Context(), box)
@@ -305,7 +249,7 @@ func boxShellsHere(t *testing.T) []shellHere {
 // underShellBox is a box that runs every command it is handed under the shell argv
 // names.
 type underShellBox struct {
-	sandbox.Sandbox
+	homeBox
 
 	argv []string
 }
@@ -315,7 +259,7 @@ func (b underShellBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOp
 	for _, a := range b.argv {
 		words = append(words, shellword.Quote(a))
 	}
-	return b.Sandbox.Exec(ctx, strings.Join(append(words, "-c", shellword.Quote(cmd)), " "), opts)
+	return b.homeBox.Exec(ctx, strings.Join(append(words, "-c", shellword.Quote(cmd)), " "), opts)
 }
 
 // A PUT-BACK THAT FAILS FOR ANY OTHER REASON STILL FAILS THE CLEAR: only what
@@ -342,81 +286,35 @@ func TestAPutBackThatFailsOtherwiseFailsTheClear(t *testing.T) {
 	}
 }
 
-// A HOME FILE THE CLEAR CANNOT LOOK AT FAILS IT: a live file under a closed
-// directory is neither absent nor the run's, so the clear refuses to mend
-// rather than drop the held copy as if the home had none.
+// A HOME FILE THE CLEAR CANNOT PUT BACK FAILS IT: Kimi Code's mcp.json under
+// a closed directory is neither absent nor written, so the clear fails, its
+// held copy kept for the next try, rather than drop it as if the home had none.
 //
-// Mutation: let shapesOf read what it cannot look at as absent, and this goes
-// red.
-func TestAHomeFileTheClearCannotLookAtFailsIt(t *testing.T) {
+// Mutation: remove the held copy where the put-back could not write, and this
+// goes red.
+func TestAHomeFileTheClearCannotPutBackFailsIt(t *testing.T) {
 	t.Parallel()
 	r, box, _ := memoryBox(t)
 	p := PathsFor(box)
 	putAt(t, p.KimiMCPConfig(), `{"mcpServers":{"home":{"command":"h"}}}`)
 	putAt(t, p.KimiHomeMCPConfig(), `{"mcpServers":{"home":{"command":"h"}}}`)
-	putAt(t, p.KimiMCPOurs(), `["crewlet"]`)
 	if err := os.Chmod(p.KimiHome(), 0); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(p.KimiHome(), 0o700) })
-	if _, err := r.ClearArtifacts(t.Context(), box); err == nil || !strings.Contains(err.Error(), "cannot be looked at") {
-		t.Errorf("the clear answered %v with the home's Kimi Code mcp.json out of its sight, want that it "+
-			"cannot be looked at", err)
+	if _, err := r.ClearArtifacts(t.Context(), box); err == nil || !strings.Contains(err.Error(), "kimi-code") {
+		t.Errorf("the clear answered %v with the home's Kimi Code mcp.json out of its reach, want it failed "+
+			"naming the harness", err)
 	}
 	if got := readAt(p.KimiHomeMCPConfig()); got == "" {
-		t.Error("the held copy is gone after a clear that could not look at the home's file")
-	}
-}
-
-// A HOME FILE KEPT THROUGH A LINK IS WRITTEN THROUGH IT: where the box says
-// the home's file or a directory above it is a link (a dotfiles checkout),
-// writeHome stages the body in the work directory and has the box's shell
-// write it through the link, since a box's WriteFile renames a staged copy
-// over the path and would put a plain file where the link stood; elsewhere it
-// is the box's write. A direct box resolves a link inside its home itself, so
-// only a box that answers the look can hold this.
-//
-// Mutation: write a linked file with the box's WriteFile, and this goes red.
-func TestAHomeFileKeptThroughALinkIsWrittenThroughIt(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name, look string
-		through    bool
-	}{{"a link", "link\n", true}, {"a plain file", "", false}} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			box := sandbox.NewFakeSandbox("box-1")
-			box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-				if strings.HasPrefix(cmd, "if [ -L ") {
-					return sandbox.ExecResult{Stdout: tc.look}, nil
-				}
-				return sandbox.ExecResult{}, nil
-			}
-			p := PathsFor(box)
-			live := p.KimiMCPConfig()
-			if err := writeHome(t.Context(), box, p, live, []byte("body")); err != nil {
-				t.Fatalf("writeHome: %v", err)
-			}
-			wrote, _ := box.ReadFile(t.Context(), live)
-			var shell bool
-			for _, e := range box.Execs() {
-				shell = shell || !strings.HasPrefix(e.Command, "if [ -L ") && strings.Contains(e.Command, shellword.Quote(live))
-			}
-			if tc.through && (wrote != nil || !shell) {
-				t.Errorf("through a link the box wrote %q at the path, and its shell wrote through it: %v; "+
-					"want only the shell's write", wrote, shell)
-			}
-			if !tc.through && (string(wrote) != "body" || shell) {
-				t.Errorf("a plain file holds %q, written by the shell: %v; want the box's write", wrote, shell)
-			}
-		})
+		t.Error("the held copy is gone after a clear that could not put the home's file back")
 	}
 }
 
 // EVERY RUNNER A CLEAR CAN NAME FITS THE RECORD, AND EVERY PAIR IT CAN LEAVE
 // IS PLACED: the runners the executor registers are within
 // sandbox.HomeLeftHarnessesMax, each name within its bound, and a harness that
-// mends or puts back a home names itself and the file each kind it can leave
+// puts back a home names itself and the file each kind it can leave
 // is in, for the note a person reads ([homeLeftNotes]).
 //
 // Mutation: drop a homeLeaver, or a kind from one, and this goes red.
@@ -431,9 +329,6 @@ func TestEveryPairAClearCanLeaveIsPlaced(t *testing.T) {
 			t.Errorf("%s is past the %d bytes a record names a runner in", h.Name(), sandbox.HomeLeftHarnessMaxBytes)
 		}
 		var can []sandbox.HomeLeftKind
-		if _, ok := h.(homeMender); ok {
-			can = append(can, sandbox.HomeLeftServers, sandbox.HomeLeftSettings, sandbox.HomeLeftHeld)
-		}
 		if k, ok := h.(homeKeeper); ok {
 			restore := k.homeRestore(p)
 			for _, kind := range sandbox.HomeLeftKinds {
@@ -468,7 +363,7 @@ func TestWhatAClearLeftInAHomeIsTheRunsFirstWords(t *testing.T) {
 	p := PathsFor(b)
 	b.Put(p.ExitCode(), "1")
 	b.Put(p.Err(), "the run's own words\n")
-	left := []sandbox.HomeLeft{{Harness: KimiName, What: sandbox.HomeLeftServers},
+	left := []sandbox.HomeLeft{{Harness: KimiName, What: sandbox.HomeLeftSettings},
 		{Harness: ClaudeCodeName, What: sandbox.HomeLeftSkills}}
 	res, err := NewClaudeCode().Collect(t.Context(), b, sandbox.RunHandle{HomeLeft: left}, queue.NewAnswerBudget(nil))
 	if err != nil {
