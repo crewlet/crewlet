@@ -88,6 +88,19 @@ function KeyName({ k, seatName }: { k: string; seatName: (handle: string) => str
 }
 
 /**
+ * The transcript of the turn somebody was in the meet with, one press from their
+ * name: a meet holds only what its seats said to each other, and what each one's
+ * model wrote and did is its own turn's. Nothing where no turn is known.
+ */
+function TranscriptLink({ turn, label }: { turn: string; label: string }) {
+  return turn ? (
+    <a className="t-link nowrap" href={watchHref(turn)} aria-label={label}>
+      Transcript
+    </a>
+  ) : null;
+}
+
+/**
  * The newest live row that names a meet (`meet` given) or any meet: what moves
  * the reads below. Its id changes once per row, so a redraw asks nothing.
  */
@@ -193,9 +206,20 @@ function Participants({ meet, now }: { meet: MeetRow; now: number }) {
         {
           key: "seat",
           header: "Seat",
-          floor: "8rem",
+          floor: "12rem",
           phoneLead: true,
-          cell: (p) => <TableEntityCell {...plainSeat({ ...seatBadge(p.seat) })} />,
+          // BESIDE THE NAME, never in a column of its own: that column stood past
+          // every other on a wide window and out of sight in the peek. A run of the
+          // caller's seat is in the meet as that run, whatever its state.
+          cell: (p) => (
+            <span className="row gap-2">
+              <TableEntityCell {...plainSeat({ ...seatBadge(p.seat) })} />
+              <TranscriptLink
+                turn={p.run || p.turn_id}
+                label={`${seatName(p.seat)}’s transcript${p.run ? ", another of its runs" : ""}`}
+              />
+            </span>
+          ),
         },
         {
           key: "needed",
@@ -213,27 +237,6 @@ function Participants({ meet, now }: { meet: MeetRow; now: number }) {
           // A SENTENCE ONLY WHERE THERE IS A REASON: a joined seat's row says
           // nothing here rather than a dash that reads as a missing answer.
           cell: (p) => (p.reason ? reasonSentence(p.reason) : null),
-        },
-        {
-          key: "run",
-          header: "Run",
-          shrink: true,
-          // WHAT ITS MODEL WROTE AND DID is its own run's, one press away: a
-          // meet carries only what its seats said to each other. A run of the
-          // caller's seat is in the meet as that run, so its link is the run it
-          // names, whatever its state.
-          cell: (p) => {
-            const turn = p.run || p.turn_id;
-            return turn ? (
-              <a
-                className="t-link"
-                href={watchHref(turn)}
-                aria-label={`${seatName(p.seat)}’s transcript${p.run ? ", another of its runs" : ""}`}
-              >
-                Transcript
-              </a>
-            ) : null;
-          },
         },
         { key: "verdict", header: "Outcome", shrink: true, cell: (p) => <Verdict p={p} /> },
         {
@@ -299,6 +302,10 @@ function Transcript({
             {who}
             {to}
           </span>
+          <TranscriptLink
+            turn={m.turn_id}
+            label={`${seatName(m.from.split("/")[0]!)}’s transcript, message ${m.seq}`}
+          />
           {m.asks_answer && <Tag appearance="outline">asks an answer</Tag>}
           {m.closing && <Tag appearance="outline">closing</Tag>}
           <span className="spacer" />

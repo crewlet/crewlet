@@ -63,6 +63,8 @@ A meet idle for an hour closes; its record is kept seven days after it closes.
 
 **Reading a meet.** `read_meet` answers a meet the seat called or was called to, from any later run of it: what it was for, who was in it, every message in order with its writer, and the outcome with who confirmed or objected. An agent that missed a meet reads it here. No transcript is stored beside the sessions and the event rows: the read is the meet's event rows, their words redacted as every audit row's are. Every node reads it, `data` or not, from the data nodes' event logs ([Event System](event-system.md#reading-the-fleets-history)). Where one of them does not answer, the read says some of the meet may be missing, and a meet it finds nothing of is never called unknown: the read fails, to be tried again.
 
+**A person reads one on its page**, Live › Meets: who was called, the messages in order and the outcome. Each member and each message links to the transcript of the turn behind it, where a run's calls stand beside what it said and heard ([Code Sandbox](code-sandbox.md#what-ends-a-run-each-launch-is-published-as-its-own-record)).
+
 ---
 
 ## The tools
