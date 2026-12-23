@@ -145,8 +145,14 @@ func (r FileRule) login(content []byte, addressed bool) ([]byte, error) {
 		}
 	}
 	if addressed {
-		// OFF A COPY: doc is still compared whole below.
-		r.dropAddresses(maps.Clone(doc), login, login)
+		// BY THE KEYS TAKEN ALONE: another of the file's that signs in there too stays
+		// out, and would keep the address from the one that goes.
+		keys := maps.Clone(login)
+		for name, value := range doc {
+			if r.goesWith(name, keys, keys) {
+				login[name] = value
+			}
+		}
 	}
 	if reflect.DeepEqual(login, doc) {
 		// THE LOGIN ALONE, byte for byte, so its digest is the whole copy's.

@@ -820,6 +820,42 @@ func TestAnotherServicesKeyStaysBesideALogin(t *testing.T) {
 	}
 }
 
+// AN ADDRESS TWO KEYS SIGN IN AT, of which a login has one, goes by which of them the
+// file at hand keeps. A box's keeps the other, so the address stays with that one as
+// the login goes in or out. A seat's home never gets it, so there the address comes
+// with the login's.
+//
+// Mutations, each red: in a box, take the address with the login's key; in a seat's
+// home, leave it with the key that stays out.
+func TestAnAddressTwoKeysSignInAtStaysWithTheOneThatIsKept(t *testing.T) {
+	t.Parallel()
+	hermes, ok := Builtin("hermes")
+	if !ok {
+		t.Fatal("no built-in hermes profile")
+	}
+	rule := hermes.FileRule(".env")
+	const login, other, address = "AZURE_FOUNDRY_API_KEY", "AZURE_OPENAI_API_KEY", "AZURE_FOUNDRY_BASE_URL"
+	if !slices.Contains(rule.LoginKeys, login) || slices.Contains(rule.LoginKeys, other) {
+		t.Fatalf("the premise: %s is a login key of the file's and %s is none", login, other)
+	}
+	const file = other + "=own\n" + address + "=https://a.example.com\n"
+	if rest, names := rule.LessAddresses([]byte(file), []string{login}, nil); !sets(rest, address) || len(names) > 0 {
+		t.Errorf("with %s in the environment a box's file holds %q less %q, want %s there", login, rest, names, address)
+	}
+	in, dropped, err := rule.Onto([]byte(file), []byte(login+"=new\n"))
+	if err != nil || !sets(in, address) || !sets(in, login) || len(dropped) > 0 {
+		t.Errorf("with %s put in a box's file holds %q less %q (%v), want %s there", login, in, dropped, err, address)
+	}
+	out, _, _, err := rule.Without([]byte(file+login+"=old\n"), &Brought{Keys: []string{login}})
+	if err != nil || !sets(out, address) || !sets(out, other) || sets(out, login) {
+		t.Errorf("with %s taken out a box's file holds %q (%v), want %s beside %s", login, out, err, address, other)
+	}
+	seat, err := rule.SeatLogin([]byte(file + login + "=new\n"))
+	if err != nil || !sets(seat, address) || !sets(seat, login) || sets(seat, other) {
+		t.Errorf("a seat's home gets %q (%v), want %s with %s and no %s", seat, err, login, address, other)
+	}
+}
+
 // A KEY THAT STAYS KEEPS ITS ADDRESS: one that is no login key of the file's, which
 // a setup step wrote with an address for a tool of its own, loses neither as a login
 // is taken out of the file or put in, unless the login brings that key too.
