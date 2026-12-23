@@ -42,9 +42,6 @@ type rig struct {
 	// the file the profile seeds under a path.
 	hostArgs  []string
 	hostSeeds map[string]string
-	// shared is what the harness's installer left in the home of the account
-	// that ran it and every other home needs, linked into a box's.
-	shared []string
 	// wholeNames is an API whose model names an MCP server's tool by its whole
 	// name, where OpenAI's states the server beside it ([wiretest.Tool.Whole]).
 	wholeNames bool
@@ -160,8 +157,6 @@ var rigs = map[string]rig{
 		home: map[string]string{".hermes/config.yaml": hermesProvider + "tools:\n  tool_search:\n    enabled: \"on\"\n" +
 			"skills:\n  trusted_project_dirs: [\"{HOME}/" + sandbox.WorkspaceSubdir + "/" + cloneName + "\"]\n"},
 		hostSeeds: map[string]string{".hermes/config.yaml": hermesProvider},
-		// Its programs, which a home without them fetches again, some 500 MB.
-		shared: []string{".hermes/installs", ".hermes/tools"},
 	},
 	executor.PiName: {
 		model: "standin/stand-in",

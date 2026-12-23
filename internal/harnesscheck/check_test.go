@@ -316,9 +316,6 @@ func (c *check) box(t *testing.T) sandbox.Sandbox {
 	for path, body := range c.rig.home {
 		writeFile(t, filepath.Join(box.Home(), path), strings.ReplaceAll(body, "{HOME}", box.Home()))
 	}
-	for _, path := range c.rig.shared {
-		link(t, path, box.Home())
-	}
 	if err = c.runner.Install(t.Context(), box); err != nil {
 		t.Fatalf("Install: %v", err)
 	}
@@ -348,22 +345,6 @@ func clonable(t *testing.T, box sandbox.Sandbox) string {
 	repository(t, box, at, map[string]string{"AGENTS.md": cloneRule, "CLAUDE.md": cloneRule,
 		".agents/skills/" + cloneName + "/SKILL.md": skill, ".claude/skills/" + cloneName + "/SKILL.md": skill})
 	return at
-}
-
-// link has home hold path as the account's own home does, where that has it.
-func link(t *testing.T, path, home string) {
-	t.Helper()
-	own, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatalf("the home the harness was installed in: %v", err)
-	}
-	if _, err = os.Stat(filepath.Join(own, path)); errors.Is(err, os.ErrNotExist) {
-		return
-	}
-	at := filepath.Join(home, path)
-	if err = errors.Join(os.MkdirAll(filepath.Dir(at), 0o700), os.Symlink(filepath.Join(own, path), at)); err != nil {
-		t.Fatalf("setting the harness up: %v", err)
-	}
 }
 
 func writeFile(t *testing.T, path, body string) {
@@ -423,9 +404,7 @@ func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.
 		}
 	}
 	out.err, out.asked = err, c.server.Asked()[before:]
-	c.mu.Lock()
-	c.release = cmp.Or(c.release, out.HarnessVersion)
-	c.mu.Unlock()
+	c.named(out.HarnessVersion)
 	raw, _ := box.ReadFile(context.WithoutCancel(t.Context()), executor.PathsFor(box).Err())
 	for line := range strings.Lines(string(raw)) {
 		for _, name := range []string{"crewlet: ", "notehelper: "} {
@@ -436,6 +415,14 @@ func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.
 	}
 	c.log(t, what, out, raw)
 	return out
+}
+
+// named records the release the harness says it is, which the report is headed by:
+// the doctor's where no run came far enough to say one.
+func (c *check) named(release string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.release = cmp.Or(c.release, release)
 }
 
 // over waits for the run in box to be.
