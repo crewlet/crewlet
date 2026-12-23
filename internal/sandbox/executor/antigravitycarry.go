@@ -44,7 +44,7 @@ func (AntigravityCLI) meter(context.Context, io.Reader, string, string, *passBud
 
 // releases is which releases of Antigravity CLI continue a session ([releaseRule]).
 func (AntigravityCLI) releases() releaseRule {
-	return releaseRule{harness: "Antigravity CLI", floor: agySupported(), exact: true}
+	return releaseRule{harness: "Antigravity CLI", floor: agyFloor()}
 }
 
 // Continues is the rule of [AntigravityCLI.releases] on a session carried to box ([carrier]).
@@ -101,9 +101,11 @@ func agySessionGate(session Session, paths Paths) string {
 		line(`if [ -n "$h" ] && [ -n "$d" ] && ! grep -qxF "$s $d" %s 2> /dev/null; then h=; fi`,
 			q(paths.SessionDigests()))
 	}
+	line(`if [ -z "$w" ]; then`)
+	b.WriteString(AntigravityCLI{}.releases().gate(session, paths))
+	line(`fi`)
 	line(`if [ -z "$w" ] && [ -z "$h" ]; then`)
-	line(`  if [ ! -s %s ]; then w='it is not in this box, and no archive of it was carried here'`, carried)
-	line(`  elif ! command -v tar > /dev/null 2>&1 || ! command -v gzip > /dev/null 2>&1; then w='this box has no tar and gzip to restore its archive with'`)
+	line(`  if ! command -v tar > /dev/null 2>&1 || ! command -v gzip > /dev/null 2>&1; then w='this box has no tar and gzip to restore its archive with'`)
 	line(`  elif ! { %s; }; then w='its archive could not be restored'`, agyRestore(paths))
 	line(`  elif ! { %s; }; then w=%s`, recordDigest(paths, "s"), q(restoreDigestUnrecorded))
 	line(`  fi`)
@@ -322,8 +324,7 @@ func (AntigravityCLI) Pack(paths Paths, session, staged, dest string, working bo
 // writing it ([saver]), in the layout of [agyArchiveFormat]: its store as the
 // note helper's agy-save folds it, a crash-consistent copy at the store's last
 // commit, then copies of its record and plan files. Refused unpacked: a record
-// naming no conversation, or a release other than the one whose store the
-// fold was measured on.
+// naming no conversation, or a release this runner continues no session of.
 func (AntigravityCLI) PackSave(paths Paths, rec sessionRecord, staged, dest string) (string, error) {
 	if !sandbox.ValidSessionID(rec.id) {
 		return "", fmt.Errorf("executor: the run names no Antigravity CLI conversation %q, so none is saved", rec.id)

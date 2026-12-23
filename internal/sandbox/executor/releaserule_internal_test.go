@@ -87,15 +87,16 @@ func TestEveryRunnersScriptHoldsACarriedSessionToTheRule(t *testing.T) {
 		script  func(Session, Paths) string
 		parse   string // the script's own reading of v
 	}{
-		"Codex":      {Codex{}, func(s Session, p Paths) string { return codexSessionGate(s, p, false) }, codexReleaseParse()},
-		"Copilot":    {Copilot{}, func(s Session, p Paths) string { return copilotSessionGate(s, p, false) }, ""},
-		"Grok Build": {Grok{}, func(s Session, p Paths) string { return grokSessionGate(s, p, false) }, ""},
-		"Hermes":     {Hermes{}, func(s Session, p Paths) string { return hermesSessionGate(sandbox.RunRequest{}, s, p, false) }, ""},
-		"Kimi Code":  {Kimi{}, func(s Session, p Paths) string { return kimiSessionGate(s, p, false) }, ""},
-		"Muse Code":  {Muse{}, func(s Session, p Paths) string { return museSessionGate(s, p, false) }, ""},
-		"OpenCode":   {OpenCode{}, func(s Session, p Paths) string { return openCodeSessionGate(s, p, false) }, "opencode() { return 1; }\n"},
-		"Pi":         {Pi{}, func(s Session, p Paths) string { return piSessionGate(s, p, false) }, piReleaseParse() + piHeader},
-		"Qwen Code":  {QwenCode{}, func(s Session, p Paths) string { return chatSessionGate(s, p, qwenGate(p, nil)) }, ""},
+		"Antigravity CLI": {AntigravityCLI{}, func(s Session, p Paths) string { return agySessionGate(s, p) }, ""},
+		"Codex":           {Codex{}, func(s Session, p Paths) string { return codexSessionGate(s, p, false) }, codexReleaseParse()},
+		"Copilot":         {Copilot{}, func(s Session, p Paths) string { return copilotSessionGate(s, p, false) }, ""},
+		"Grok Build":      {Grok{}, func(s Session, p Paths) string { return grokSessionGate(s, p, false) }, ""},
+		"Hermes":          {Hermes{}, func(s Session, p Paths) string { return hermesSessionGate(sandbox.RunRequest{}, s, p, false) }, ""},
+		"Kimi Code":       {Kimi{}, func(s Session, p Paths) string { return kimiSessionGate(s, p, false) }, ""},
+		"Muse Code":       {Muse{}, func(s Session, p Paths) string { return museSessionGate(s, p, false) }, ""},
+		"OpenCode":        {OpenCode{}, func(s Session, p Paths) string { return openCodeSessionGate(s, p, false) }, "opencode() { return 1; }\n"},
+		"Pi":              {Pi{}, func(s Session, p Paths) string { return piSessionGate(s, p, false) }, piReleaseParse() + piHeader},
+		"Qwen Code":       {QwenCode{}, func(s Session, p Paths) string { return chatSessionGate(s, p, qwenGate(p, nil)) }, ""},
 	} {
 		floor := h.carrier.releases().floor
 		n, _ := releaseNumbers(floor)

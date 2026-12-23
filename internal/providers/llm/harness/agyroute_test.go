@@ -613,6 +613,23 @@ func TestAnAntigravityCallNamesTheAgentItSeeds(t *testing.T) {
 	}
 }
 
+// EVERY ANTIGRAVITY CALL HAS A PROCESS OF ITS OWN, never agy's shared server,
+// which a home's settings may turn on: its key, environment, directory and
+// tools are that call's. A text call and a phase with tools pass complete_args
+// alike.
+//
+// Mutation: drop --no-server from the args.
+func TestAnAntigravityCallHasAProcessOfItsOwn(t *testing.T) {
+	t.Parallel()
+	profile, ok := harnessprofile.Builtin("antigravity-cli")
+	if !ok {
+		t.Fatal("no antigravity-cli profile")
+	}
+	if !slices.Contains(profile.CompleteArgs, "--no-server") {
+		t.Errorf("complete_args %q leave a call to agy's shared server where its home turned that on", profile.CompleteArgs)
+	}
+}
+
 // AN ANTIGRAVITY CALL HAS NO WEB TOOL, AS ITS PROFILE SAYS: no_web_tools is
 // what lets an entry deny the web, and it holds only while the agent never
 // declares search_web, whose search is a model request no stream reports.
