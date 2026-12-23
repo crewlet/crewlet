@@ -359,14 +359,14 @@ test("the job on a deadline says so under its name, and its picker marks no mode
   expect(captions).toEqual(
     SEAT_JOBS.map((j) => [
       SEAT_JOB_WORDS[j].label,
-      j === "triage" ? "On a deadline, so pick a fast model" : "",
+      j === "intake" ? "On a deadline, so pick a fast model" : "",
     ]),
   );
   const words = (label: string) =>
     optionsOf(screen.getByRole("combobox", { name: label })).map((o) => o.textContent);
-  const triage = words(`${SEAT_JOB_WORDS.triage.label} for Quality Lead`);
+  const intake = words(`${SEAT_JOB_WORDS.intake.label} for Quality Lead`);
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-  expect(triage).toEqual(words("Reviewer for Quality Lead"));
+  expect(intake).toEqual(words("Reviewer for Quality Lead"));
 });
 
 test("every picker lists the fleets, then the models; an empty fleet is an ordinary choice", () => {

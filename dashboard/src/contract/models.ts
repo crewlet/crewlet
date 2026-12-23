@@ -147,7 +147,7 @@ export type ModelCheckName =
  * against `config.ProviderJobs` by
  * `internal/config.TestTheModelsScreenReadsAnEntryAsTheEngineDoes`.
  */
-export type ModelJob = "executor" | "review" | "triage" | "assistant" | "advisor";
+export type ModelJob = "executor" | "review" | "intake" | "assistant" | "advisor";
 
 /**
  * The seat field each seat job is written in, as the page writes it: the
@@ -158,7 +158,7 @@ export type ModelJob = "executor" | "review" | "triage" | "assistant" | "advisor
 export const SEAT_JOB_FIELDS = {
   executor: "llm",
   review: "llm_review",
-  triage: "llm_triage",
+  intake: "llm_intake",
 } as const;
 
 /**
