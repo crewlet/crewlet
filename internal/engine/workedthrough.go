@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"slices"
+
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/events"
@@ -152,14 +154,18 @@ func workedThroughKeys(thread notify.Thread, answered []prefetch.ShownMessage,
 //
 // A KEY A MESSAGE, NEVER A POSITION: a block past its bound leaves out messages
 // older than ones it shows, and those were shown to nobody. The block's own bound
-// on bytes is what bounds them.
-func shownThroughKeys(thread notify.Thread, shown []prefetch.ShownMessage) []string {
+// on bytes is what bounds them. A post the turn answered has none: its own key
+// ([workedThroughKeys]) drops every wake of it. Its edits keep theirs, since an
+// answered edit's key is only for whom the turn worked.
+func shownThroughKeys(thread notify.Thread, shown, answered []prefetch.ShownMessage) []string {
 	if thread.Backend == "" || thread.Channel == "" {
 		return nil
 	}
 	var keys []string
 	for _, m := range shown {
-		keys = append(keys, chatShownKey(thread.Backend, thread.Channel, m.ID, ""))
+		if !slices.ContainsFunc(answered, func(a prefetch.ShownMessage) bool { return a.ID == m.ID }) {
+			keys = append(keys, chatShownKey(thread.Backend, thread.Channel, m.ID, ""))
+		}
 		if m.Version != "" {
 			keys = append(keys, chatShownKey(thread.Backend, thread.Channel, m.ID, m.Version))
 		}
