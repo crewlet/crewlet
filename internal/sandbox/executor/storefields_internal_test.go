@@ -285,6 +285,19 @@ func TestEachTextOfAMessageIsAlsoReadOnItsOwn(t *testing.T) {
 	if alone == 0 {
 		t.Error("the first reading took every sample, so nothing shows the second")
 	}
+	// Each text on its own, not with one line break for the framing between them: a
+	// text that asks takes no word of the next.
+	const asks, next = "now type your password:", "yesterday"
+	v := held(1, asks) + held(8, next) + number(3, 7)
+	blob, text := scrubbedBlob(t, v)
+	if _, broken := scrubbedBlob(t, asks+"\n"+next); !strings.Contains(text, next) || strings.Contains(broken, next) {
+		t.Errorf("read as a text it is %q, and its texts a line apart are %q: want %q in the first alone, or this "+
+			"case shows no reading of a text on its own", text, broken, next)
+	}
+	holdsTheRule(t, "a text after one that asks", v)
+	if !strings.Contains(blob, next) {
+		t.Errorf("a text after one that asks: the message lost %q: %q", next, blob)
+	}
 }
 
 // WHAT IS NOT SURELY A MESSAGE IS SCRUBBED AS A TEXT, no framing left: a text
