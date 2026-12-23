@@ -67,6 +67,7 @@ var fieldsRead = map[string][]string{
 		"Claim.Source agent",
 		"Claim.Source.Tool",
 		"Op read",
+		"Read.Claims.Source.Tool",
 		"Read.Source code",
 	},
 	"chat": {
