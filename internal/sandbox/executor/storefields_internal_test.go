@@ -56,11 +56,11 @@ var fieldBuffers = sync.OnceValue(func() *redact.StageBuffers { return redact.Ne
 func scrubbedBlob(t *testing.T, v string) (blob, text string) {
 	t.Helper()
 	s, buffers := newScrubber(nil), fieldBuffers()
-	b, err := scrubStoreBlob(t.Context(), []byte(v), s, &storeMarkers{of: map[string]int{}}, buffers)
+	b, err := scrubStoreBlob(t.Context(), []byte(v), "", s, &storeMarkers{of: map[string]int{}}, buffers)
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := scrubStoreValue(t.Context(), []byte(v), s, &storeMarkers{of: map[string]int{}}, buffers)
+	x, err := scrubStoreValue(t.Context(), []byte(v), "", s, &storeMarkers{of: map[string]int{}}, buffers)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,6 +238,40 @@ func TestASecretAtAFieldsEndLeavesTheRestOfItsMessage(t *testing.T) {
 	}
 	if lost == 0 {
 		t.Error("no case kept a message that a scrub of it as a text loses")
+	}
+}
+
+// A MESSAGE'S FRAMING IS KEPT HOWEVER DEEP IT IS NESTED: the tag and length of the
+// field after a secret, two to eight messages down, told by where the message was
+// built to hold them and not by the scrub's own walk of it.
+//
+// Mutation: follow messages two deep alone.
+func TestAMessagesFramingIsKeptHoweverDeepItIsNested(t *testing.T) {
+	t.Parallel()
+	const after = "the answer's next part"
+	for depth := 2; depth <= 8; depth++ {
+		lost := 0
+		for _, sample := range storeSecrets(t) {
+			v := number(1, 4) + held(2, "it is ", sample.text) + held(6, after)
+			for range depth - 1 {
+				v = number(1, 4) + held(3, v) + number(7, 9)
+			}
+			secret, next := strings.Index(v, sample.text), strings.Index(v, after)
+			blob, text := scrubbedBlob(t, v)
+			if blob[:secret] != v[:secret] || blob[next-2:next] != v[next-2:next] ||
+				!strings.HasSuffix(blob, strings.Repeat(number(7, 9), depth-1)) {
+				t.Errorf("%s, %d messages down: the framing is not as it was: %q", sample.name, depth, blob)
+			}
+			if strings.Contains(blob, sample.end) {
+				t.Errorf("%s, %d messages down: the secret is left: %q", sample.name, depth, blob)
+			}
+			if text[next-2:next] != v[next-2:next] {
+				lost++
+			}
+		}
+		if lost == 0 {
+			t.Errorf("%d messages down, no match ran over the next field's framing, so nothing was held", depth)
+		}
 	}
 }
 
@@ -460,7 +494,7 @@ func TestABlobIsRedactedOnceWhateverAMatchRunsOver(t *testing.T) {
 	s, buffers := newScrubber(nil), redact.NewStageBuffers(1)
 	scrub := func(v string) float64 {
 		return testing.AllocsPerRun(3, func() {
-			if _, err := scrubStoreBlob(t.Context(), []byte(v), s, &storeMarkers{of: map[string]int{}}, buffers); err != nil {
+			if _, err := scrubStoreBlob(t.Context(), []byte(v), "", s, &storeMarkers{of: map[string]int{}}, buffers); err != nil {
 				t.Fatal(err)
 			}
 		})

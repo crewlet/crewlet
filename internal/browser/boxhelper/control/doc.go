@@ -4,12 +4,9 @@
 // (internal/browser/control; ADR-0191), that person's input, and what the
 // browser's pages ask them. Its modules, js/*.mjs ([Modules]), are written
 // into the helper's folder after the live view's and before the helper's
-// entry, under the helper's one Version, and helper.mjs composes them into the
-// live view (internal/browser/boxhelper/live) as it attaches to the
-// supervisor, which imports nothing of either. The live view only reads the
-// browser; the control, kept apart from it, acts, answering the model's calls
-// in the server's place, applying the person's input and closing a dialog
-// nobody would answer.
+// entry, and helper.mjs composes them into the live view
+// (internal/browser/boxhelper/live) as it attaches to the supervisor, which
+// imports nothing of either. The live view reads the browser; the control acts.
 //
 // # What attaches
 //
@@ -154,9 +151,12 @@
 // answer for it: in an isolated world of its own per frame and document, it
 // follows the focus through open shadow roots, closed ones DevTools shows and
 // frames, one of another process on a session of its own kept while it lives.
+// It judges a key only once the browser has settled where the focus is, by the
+// page and by each frame in another process that may have taken it unknown to
+// the page (guard.mjs's owing, settled), one that is silent refusing the key.
 // Past [GuardFrames] frames or [GuardRoots] closed roots, in a frame it cannot
-// enter, with no session of the page, or where a check fails twice, logged
-// without a word of the page, the field is unknown.
+// enter, with no session of the page, or where a check fails twice, the field is
+// unknown.
 //
 // What the element says of itself in that world classes it. Sensitive: an input
 // of type password, a computed -webkit-text-security but none, an autocomplete
@@ -179,13 +179,13 @@
 //
 // Each key, text and copy event but a held key's up, which types nothing, waits
 // for the guard's finding on the page in view, never asked under a dialog open
-// there (dialog_open), read within control.event_ms (page_unresponsive), the
+// there (dialog_open), read within control.event_ms (no_answer), the
 // hold checked after (not_held): at a batch's first of them and at each copy,
 // with its selection, and kept while that page stays in view until an event
 // that may move the focus (input.mjs's moves), and for text, whose words a
 // stale finding would misplace, until the page hears anything. Read at each
-// key, 64 keys two out-of-process frames deep outlast an answer's 1.5 s; kept,
-// 0.36 s. A sensitive field takes none (sensitive_field); an unknown one takes
+// key, 64 keys two out-of-process frames deep outlast an answer's 1.5 s. A
+// sensitive field takes none (sensitive_field); an unknown one takes
 // no key or text (unknown_field, naming its id) until a confirm_field names it
 // for that hold, as a prompt's answer, words in a field the guard cannot see,
 // waits for one naming its dialog. Text is inserted whole, as an input method
@@ -193,7 +193,7 @@
 // or a fenced frame or field the guard could not read once named: elsewhere the
 // browser would commit it at a selection the focus left, perhaps in another
 // field. Elsewhere it goes a key a call, committing nothing there, the view and
-// guard read before each, the rest going by the new focus's rules: into a date
+// the focus read before each, the rest going by a new one's rules: into a date
 // or time input's segments, an unknown field taking none (a canvas) once named,
 // and, where the focus takes keys alone, its document's listeners, which may
 // draw a field the guard cannot read, once a confirm_field names that document.

@@ -123,6 +123,12 @@ export const STORAGE_KEYS = {
    * the tab holds (`lib/reader.ts`).
    */
   reader: "crewlet_reader",
+  /**
+   * Whose notifications this browser gets, the device the engine files it as
+   * and what it is told (`lib/push.ts`). One for the browser rather than one per
+   * reader: it holds one subscription, whoever uses it.
+   */
+  push: "crewlet_push",
   /** The width the reader dragged the detail rail to (`app/frame/PeekHost.tsx`). */
   peekWidth: "crewlet.peek.width",
   /** The width the reader dragged the assistant to (`app/assistant/AssistantFrame.tsx`). */

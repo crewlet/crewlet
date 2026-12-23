@@ -31,7 +31,7 @@ alike, so the two cannot disagree about a body.
 **No markup is parsed through a sink.** The editor takes paste and drop
 itself, reads HTML with a tokenizer that builds an inert tree element by
 element, and never reaches ProseMirror's own HTML path; the dashboard keeps
-enforcing Trusted Types with no policy.
+enforcing Trusted Types with no policy that takes markup.
 
 **It is fetched only when somebody edits.** `RichEditor` is a shell that
 loads the editor with `import()`, so no reader's first paint pays for it. The

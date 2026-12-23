@@ -27,6 +27,9 @@ executordomain.BoxArchive.object_size
 executordomain.BoxArchive.reason
 executordomain.BoxArchive.setup
 executordomain.BoxArchive.turn
+executordomain.BoxArchiveAct name
+executordomain.BoxArchiveAct release
+executordomain.BoxArchiveAct take
 executordomain.Capture.absorbs
 executordomain.Capture.archive_format
 executordomain.Capture.capture_seq
@@ -146,6 +149,20 @@ executordomain.ScopeTerm.s
 executordomain.SeatDelete.handle
 executordomain.Subject.i
 executordomain.Subject.k
+executordomain.TermKind conversation
+executordomain.TermKind domain
+executordomain.TermKind seat
+executorkeep.BoxBase delta
+executorkeep.BoxBase whole
+executorkeep.BoxRelease aged
+executorkeep.BoxRelease corrupt
+executorkeep.BoxRelease mismatch
+executorkeep.BoxRelease missing
+executorkeep.BoxRelease over_budget
+executorkeep.BoxRelease restore_busy
+executorkeep.BoxRelease restored
+executorkeep.BoxRelease session
+executorkeep.BoxRelease setup_changed
 executorkeep.CapturePlace.capture_seq
 executorkeep.CapturePlace.launch_seq
 executorkeep.Ending.blocked_on
@@ -161,16 +178,79 @@ executorkeep.Ending.stopped_by
 executorkeep.Ending.unkept
 executorkeep.EntryAuthor.kind
 executorkeep.EntryAuthor.seat
+executorkeep.FileKind instructions
+executorkeep.FileKind memory
+executorkeep.FileKind skill
+executorkeep.Instead fresh
+executorkeep.Instead older
 executorkeep.LeftOut.path
 executorkeep.LeftOut.why
+executorkeep.LeftOutReason bad_path
+executorkeep.LeftOutReason changed_meanwhile
+executorkeep.LeftOutReason changed_unkept
+executorkeep.LeftOutReason delivered
+executorkeep.LeftOutReason evicted
+executorkeep.LeftOutReason held_by_seat
+executorkeep.LeftOutReason holds_harness_files
+executorkeep.LeftOutReason in_checkout
+executorkeep.LeftOutReason never_carried
+executorkeep.LeftOutReason no_room
+executorkeep.LeftOutReason not_restored
+executorkeep.LeftOutReason not_text
+executorkeep.LeftOutReason other_key
+executorkeep.LeftOutReason outside_home
+executorkeep.LeftOutReason over_set
+executorkeep.LeftOutReason pending
+executorkeep.LeftOutReason place_unchecked
+executorkeep.LeftOutReason place_untimed
+executorkeep.LeftOutReason place_unusable
+executorkeep.LeftOutReason rebuilt
+executorkeep.LeftOutReason removal_held
+executorkeep.LeftOutReason setup_unknown
+executorkeep.LeftOutReason state_file
+executorkeep.LeftOutReason still_running
+executorkeep.LeftOutReason store_refused
+executorkeep.LeftOutReason too_large
+executorkeep.LeftOutReason unanswered
+executorkeep.LeftOutReason unapplied
+executorkeep.LeftOutReason unbased
+executorkeep.LeftOutReason unkeyed
+executorkeep.LeftOutReason unlisted
+executorkeep.LeftOutReason unmerged_evicted
+executorkeep.LeftOutReason untaken
 executorkeep.LeftOuts.files
 executorkeep.LeftOuts.more
+executorkeep.Loss box_lost
+executorkeep.Loss box_refused
+executorkeep.Loss budget_floor
+executorkeep.Loss capture_late
+executorkeep.Loss context_exhausted
+executorkeep.Loss entry_changed
+executorkeep.Loss harness_changed
+executorkeep.Loss history_too_large
+executorkeep.Loss keep_failed
+executorkeep.Loss log_refused
+executorkeep.Loss no_spool_room
+executorkeep.Loss node_memory
+executorkeep.Loss release_floor
+executorkeep.Loss request_refused
+executorkeep.Loss restore_failed
+executorkeep.Loss resume_refused
+executorkeep.Loss resume_unstarted
+executorkeep.Loss roots_withheld
+executorkeep.Loss store_refused
+executorkeep.Loss too_large
+executorkeep.Loss unstated
 executorkeep.NotContinued.detail
 executorkeep.NotContinued.instead
 executorkeep.NotContinued.loss
 executorkeep.NotContinued.lost_turn
 executorkeep.NotContinued.older
 executorkeep.NotContinued.older_turn
+executorkeep.Outcome completed
+executorkeep.Outcome failed
+executorkeep.Outcome lost
+executorkeep.Outcome stopped
 executorkeep.ShedPlan.bytes
 executorkeep.ShedPlan.path
 executorkeep.ShedPlans.files
@@ -198,6 +278,21 @@ executorkeep.Unstarted.session
 executorkeep.Unstarted.times
 executorkeep.WorkedFor.kind
 executorkeep.WorkedFor.name
+executorkeep.WorkedForKind credential
+executorkeep.WorkedForKind own
+executorkeep.WorkedForKind seat
+executorkeep.WorkedForKind stranger
+iam.ActorKind agent
+iam.ActorKind human
+iam.ActorKind operator
+iam.ActorKind system
+iam.Grant admin
+iam.Grant artifacts
+iam.Grant atlas
+iam.Grant chatlet
+iam.Grant doclet
+iam.Grant gitlet
+iam.Grant worklet
 kind barrier
 kind conversation
 kind eviction
@@ -220,6 +315,10 @@ statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq
 statelog.GivenUp.stored_at
+types.WorkBackend github
+types.WorkBackend gitlab
+types.WorkBackend jira
+types.WorkBackend native
 types.WorkItem.backend
 types.WorkItem.id
 types.WorkItem.key
@@ -229,3 +328,7 @@ types.WorkingFor.grants
 types.WorkingFor.kind
 types.WorkingFor.login
 types.WorkingFor.seat
+types.WorkingForKind credential
+types.WorkingForKind nobody
+types.WorkingForKind seat
+types.WorkingForKind stranger

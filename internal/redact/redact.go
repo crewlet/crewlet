@@ -1655,6 +1655,52 @@ var passwordPrompt = sync.OnceValue(func() *keyed {
 	return separated(keyedOn(passwordKeys, passwordClose+`\s*`+passwordSeparator+`\s*\z`))
 })
 
+// keyAtEndBytes is how much of a text's end [KeyAtEnd] reads: a key, what closes
+// it and its separator, with room for a line of spaces.
+const keyAtEndBytes = 256
+
+// awsKeyAtEnd is an AWS secret's key and its separator at the very end of a text
+// ([awsSecretKeys]).
+var awsKeyAtEnd = sync.OnceValue(func() *regexp.Regexp {
+	keys := make([]string, len(awsSecretKeys))
+	for i, k := range awsSecretKeys {
+		keys[i] = k.key
+	}
+	return regexp.MustCompile(`(?:` + strings.Join(keys, `|`) + `)` + awsSecretSeparator + `\z`)
+})
+
+// KeyAtEnd is the key and separator text ends in, a password's or an AWS
+// secret's, with no value after it, the quote that opens the key included, which
+// the value's reading goes by; "" where it ends in none. For a text whose
+// value is held apart from it: the two are read together with this before the
+// value.
+func KeyAtEnd(text string) string {
+	if text == "" {
+		return ""
+	}
+	switch last := text[len(text)-1]; { // most texts end in none of these
+	case last == ':', last == '=', last == '>', reSpace(last):
+	case (last == 'n' || last == 'r') && len(text) > 1 && text[len(text)-2] == '\\':
+	default:
+		return ""
+	}
+	from := max(0, len(text)-keyAtEndBytes)
+	for from > 0 && from < len(text) && !utf8.RuneStart(text[from]) {
+		from++
+	}
+	end := text[from:]
+	if at := passwordPrompt().indexAtEnd(end); at >= 0 {
+		for at > 0 && strings.IndexByte("\\\"'`", end[at-1]) >= 0 {
+			at--
+		}
+		return end[at:]
+	}
+	if at := awsKeyAtEnd().FindStringIndex(end); at != nil {
+		return end[at[0]:]
+	}
+	return ""
+}
+
 // passwordValue is where the value a [passwordRule] match names begins and
 // ends, the match beginning at start and ending at end and prior being every
 // value the rule replaced before it, in order — or end twice where it names

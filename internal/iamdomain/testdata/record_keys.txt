@@ -1,3 +1,19 @@
+iam.Grant admin
+iam.Grant artifacts
+iam.Grant atlas
+iam.Grant chatlet
+iam.Grant doclet
+iam.Grant gitlet
+iam.Grant worklet
+iam.Kind engine
+iam.Kind machine
+iam.Kind person
+iam.Kind seat
+iam.Stage active
+iam.Stage enrolling
+iam.Stage invited
+iam.Stage retired
+iam.Stage suspended
 iamdomain.Cancellation.email_blind
 iamdomain.Cancellation.invitation
 iamdomain.Cancellation.v
@@ -11,6 +27,11 @@ iamdomain.Credential.method
 iamdomain.Credential.spent
 iamdomain.Credential.v
 iamdomain.Credential.verifier
+iamdomain.CredentialMethod password
+iamdomain.CredentialMethod recovery
+iamdomain.CredentialMethod reset
+iamdomain.CredentialMethod token
+iamdomain.CredentialMethod totp
 iamdomain.Enrolled.holds
 iamdomain.Enrolled.invitation
 iamdomain.Enrolled.person

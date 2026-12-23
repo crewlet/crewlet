@@ -162,9 +162,10 @@ live-editable, so the first version does not need to be the last.
    living in Jira should not be asked to watch a second board, nor one
    already living in Slack to answer agents in a second chat — and never
    about the agents, who cannot tell the difference. Chat carries the one
-   trade that is not about habit, so name it: the engine's own chat sends
-   nothing to a person who is away — no email, no push — and a vendor's
-   does. Say so, then point them at
+   trade that is not about habit, so name it: the engine's own chat tells a
+   person who is away only in a browser they turned notifications on in,
+   which needs the engine at an https address, and a vendor's tells them in
+   its app. Say so, then point them at
    [Choosing your stack](https://docs.crewlet.com/engine/latest/getting-started/choosing-your-stack/)
    rather than re-deriving the trade-offs. **Do not wire integrations in
    the first pass** — see the sequencing rule below.

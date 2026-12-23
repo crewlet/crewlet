@@ -45,7 +45,8 @@ const (
 	// Delivered is a message the push service took. Whether the device has it
 	// yet is not known, and no service says.
 	Delivered Outcome = "delivered"
-	// Gone is a subscription that will never take another message.
+	// Gone is a subscription the push service does not have: it will never take
+	// another message, unless it was made seconds ago.
 	Gone Outcome = "gone"
 	// Refused is a message the push service will not take as it is, now or
 	// later; the subscription may still take another.

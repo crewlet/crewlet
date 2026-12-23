@@ -267,6 +267,12 @@ The item they open is read in full beside the list, with the answer right there.
 
 A [device](identity-and-access.md#a-device-outlives-the-session-it-was-added-from) is told what comes to wait on its person while they use no dashboard, as a rule within half a minute. No vendor's app is needed: the engine hands each message to the browser's own push service, sealed so that only that browser can read it.
 
+**Turn it on in each browser**, under **Notifications** on your [Account](identity-and-access.md#your-own-account-is-account) page. The browser asks your permission, one message arrives (within seconds as a rule, within a minute in Chrome), and you choose what it tells: the first two groups to begin with. A press on a message opens what it is about.
+
+- The dashboard has to be open at an https address, and the engine's own `api.external_url` has to be one.
+- On an iPhone or iPad, add the dashboard to the Home Screen first (**Share**, then **Add to Home Screen**), and sign in there.
+- The Crewlet desktop app's own window gets none. A browser on the same computer does.
+
 | Group | What it tells |
 |---|---|
 | `needs_you` | A question or an approval put to you, work handed to you, a review asked of you, a report that contradicts what you said of a system, an agent stopped at a limit you can raise and, for an administrator, what the engine can't put right by itself |

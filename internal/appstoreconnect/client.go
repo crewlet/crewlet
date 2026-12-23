@@ -101,8 +101,9 @@ type Request struct {
 	Method string
 	Path   string
 	Query  url.Values
-	Body   any
-	Read   bool
+	// Body is the request's JSON document, nil for a request without one.
+	Body map[string]any
+	Read bool
 	// Reserved is a call of an approved act or the pass, which may spend the
 	// reserve.
 	Reserved bool

@@ -593,9 +593,9 @@ type Read struct {
 // ([types.TurnTally]) and what they spent; for `held`, how many notices told the seat and woke it not, with no outcome
 // and no spend. Each figure a lower bound on its own, as ToolCalls' are.
 type LedgerRow struct {
-	Wake        string `json:"wake"`
-	Disposition string `json:"disposition"`
-	Outcome     string `json:"outcome,omitempty"`
+	Wake        string                `json:"wake"`
+	Disposition types.WakeDisposition `json:"disposition"`
+	Outcome     string                `json:"outcome,omitempty"`
 
 	Turns      int64 `json:"turns"`
 	Input      int64 `json:"input,omitempty"`
@@ -912,10 +912,10 @@ func (r Record) validateLedger() error {
 	seen := make(map[ledgerKey]bool, len(r.Ledger))
 	for _, l := range r.Ledger {
 		k := keyOfLedger(l)
-		started := types.WakeDisposition(l.Disposition) == types.DispositionStarted
+		started := l.Disposition == types.DispositionStarted
 		spent := l.Input != 0 || l.Output != 0 || l.CacheRead != 0 || l.CacheWrite != 0
 		switch {
-		case strings.TrimSpace(l.Wake) == "" || !types.WakeDisposition(l.Disposition).Valid():
+		case strings.TrimSpace(l.Wake) == "" || !l.Disposition.Valid():
 			return fmt.Errorf("usage: the seat record on %s carries a ledger row with no wake "+
 				"or an unknown disposition (%q, %q)", r.Subject, l.Wake, l.Disposition)
 		case started && !types.TurnOutcome(l.Outcome).Valid():
@@ -966,7 +966,11 @@ func (r Record) validateRefusals() error {
 }
 
 // ledgerKey is a ledger row's identity within its record.
-type ledgerKey struct{ wake, disposition, outcome string }
+type ledgerKey struct {
+	wake        string
+	disposition types.WakeDisposition
+	outcome     string
+}
 
 func keyOfLedger(l LedgerRow) ledgerKey { return ledgerKey{l.Wake, l.Disposition, l.Outcome} }
 

@@ -247,11 +247,13 @@ func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 	// to adopt yet, and evicting it over its own rows would be refused as well.
 	// Mutation: count it among those that re-anchored the log and this fails.
 	in = reanchorInputs()
-	for want, peers := range map[string][]string{
-		`"node-2" stands at a later generation than this node's 1`:                  {"node-2"},
-		"Re-anchor " + probeStream + " on node-2 first":                             {"node-2"},
-		`"node-2" and "node-3" stand at a later generation`:                         {"node-2", "node-3"},
-		"on the one of them at the highest generation first. This node then adopts": {"node-2", "node-3"},
+	one, two := []statelog.FurtherPeer{{Node: "node-2"}}, []statelog.FurtherPeer{{Node: "node-3"}, {Node: "node-2"}}
+	for want, peers := range map[string][]statelog.FurtherPeer{
+		`"node-2" holds rows from a later reanchor of ` + probeStream + " than this node's": one,
+		"Re-anchor " + probeStream + " on node-2 first. This node then adopts":              one,
+		`"node-3" and "node-2" hold rows from a later reanchor`:                             two,
+		"on node-3, the furthest of them, first. This node then adopts":                     two,
+		"Only if node-3 is gone for good, evict it":                                         two,
 	} {
 		in.FurtherOnDeleted = peers
 		_, err = statelog.PermitReanchor(in, confirmed())
@@ -259,6 +261,32 @@ func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 		if !strings.Contains(said, want) || !strings.Contains(said, string(statelog.StopUndecidedRebuilt)) ||
 			!strings.Contains(said, "put back what was moved aside") || strings.Contains(said, "evict it there") {
 			t.Errorf("over %v further on the deleted log the refusal says %q, want %q", peers, said, want)
+		}
+	}
+
+	// ONE WHOSE REANCHOR OPENS NO HIGHER A NUMBER is adopted from by nobody unasked.
+	// Mutation: say it adopts by itself and this fails.
+	in.FurtherOnDeleted = []statelog.FurtherPeer{{Node: "node-2", Level: true}}
+	_, err = statelog.PermitReanchor(in, confirmed())
+	if said, _ = statelog.Tell(err); strings.Contains(said, "by itself") ||
+		!strings.Contains(said, "Then stop this node, "+statelog.MoveAside+" and start it, and it adopts node-2's snapshot") {
+		t.Errorf("over a further peer at no higher a number the refusal says %q, want this node's rows moved aside", said)
+	}
+
+	// WHAT NO FLAG WAIVES IS SAID BEFORE ANYBODY CONFIRMS, in the transition's words and
+	// its order: who re-anchored this log comes before who is only further.
+	// Mutations: leave either out of the status, or name the further one first.
+	for says, peers := range map[string][]string{"node-2\" holds rows from a later": nil, "node-4\" has already re-anchored": {"node-4"}} {
+		in.ReanchoredPeers = peers
+		_, err = statelog.PermitReanchor(in, statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(in.StreamCreatedAt),
+			Force: true, Discard: true})
+		status := in.Splitting()
+		if status == nil || err == nil || status.Error() != err.Error() {
+			t.Errorf("the status says %v and the refusal %v, want one sentence", status, err)
+			continue
+		}
+		if !strings.Contains(status.Error(), says) {
+			t.Errorf("the status says %q, want %q first", status, says)
 		}
 	}
 
@@ -378,6 +406,11 @@ func TestAReanchorThatWouldSplitTheFleetIsRefused(t *testing.T) {
 	if said := says(rebuilt); !strings.Contains(said, "Re-anchor OTHER and every other log it names on node-2 first") ||
 		strings.Contains(said, "evict it there") {
 		t.Errorf("over a peer's rows of a deleted log the refusal says %q, want it to re-anchor first", said)
+	}
+	gone.Level = true
+	rebuilt.Elsewhere = []statelog.ReanchoredElsewhere{gone}
+	if said := says(rebuilt); strings.Contains(said, "by itself") || !strings.Contains(said, "it adopts node-2's snapshot") {
+		t.Errorf("where that reanchor opens no higher a number the refusal says %q, want this node's rows moved aside", said)
 	}
 	gone.Behind = true
 	rebuilt.Elsewhere = []statelog.ReanchoredElsewhere{gone}
