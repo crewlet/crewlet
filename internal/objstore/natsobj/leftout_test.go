@@ -400,19 +400,23 @@ func (c watchedClient) Stream(ctx context.Context, name string) (jetstream.Strea
 }
 
 // MORE NAMES LEFT OUT THAN A PULL'S WORTH FAIL THE LISTING, whether the broker
-// stepped over them or ended it before them, as a member behind does: each is a
-// round trip of its own, and the member catches up. A pull's worth is read.
+// stepped over them, ended it before them, as a member behind does, or fell
+// silent, which the error then says: each is a round trip of its own. A pull's
+// worth is read.
 func TestAListingShortOfMoreThanAPullsWorthFails(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		name   string
-		left   int
-		behind bool
+		name string
+		left int
+		// how the broker leaves them out, and says what the error says.
+		how, says string
 	}{
-		{"a_pulls_worth_dropped", natsobj.LeftOutMost, false},
-		{"one_more_dropped", natsobj.LeftOutMost + 1, false},
-		{"a_pulls_worth_behind", natsobj.LeftOutMost, true},
-		{"one_more_behind", natsobj.LeftOutMost + 1, true},
+		{"a_pulls_worth_dropped", natsobj.LeftOutMost, "dropped", ""},
+		{"one_more_dropped", natsobj.LeftOutMost + 1, "dropped", "list again"},
+		{"a_pulls_worth_behind", natsobj.LeftOutMost, "behind", ""},
+		{"one_more_behind", natsobj.LeftOutMost + 1, "behind", "list again"},
+		{"a_pulls_worth_unheard", natsobj.LeftOutMost, "silent", ""},
+		{"one_more_unheard", natsobj.LeftOutMost + 1, "silent", "no message arrived"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -421,10 +425,14 @@ func TestAListingShortOfMoreThanAPullsWorthFails(t *testing.T) {
 			before := lastSeq(t, client)
 			want := publishMetadata(t, client, c.left+2)
 			natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
-				if c.behind {
+				switch c.how {
+				case "behind":
 					lag := &laggingStream{Stream: s, holds: before + 2}
 					lag.lagging.Store(1)
 					return lag
+				case "silent":
+					natsobj.SetStall(b, 2*natsobj.QuietWait)
+					return &skippingStream{Stream: s, after: 2, forever: true}
 				}
 				var subjects []string
 				for _, name := range want[1 : c.left+1] {
@@ -439,9 +447,9 @@ func TestAListingShortOfMoreThanAPullsWorthFails(t *testing.T) {
 			})
 			slices.Sort(names)
 			switch {
-			case c.left > natsobj.LeftOutMost && (err == nil || !strings.Contains(err.Error(), "list again")):
-				t.Errorf("a listing short of %d names ended %v, want it to fail", c.left, err)
-			case c.left == natsobj.LeftOutMost && (err != nil || !slices.Equal(names, want)):
+			case c.says != "" && (err == nil || !strings.Contains(err.Error(), c.says)):
+				t.Errorf("a listing short of %d names ended %v, want it to say %q", c.left, err, c.says)
+			case c.says == "" && (err != nil || !slices.Equal(names, want)):
 				t.Errorf("a listing short of %d names ended %v naming %d of %d", c.left, err, len(names), len(want))
 			}
 		})
@@ -557,9 +565,11 @@ func TestADeletedNameNeverMakesUpForOneLeftOut(t *testing.T) {
 // AN OBJECT PUT AGAIN IS NOT TAKEN FOR AN UNFINISHED UPLOAD on the word of a
 // replica that holds only its older metadata. That names the pieces the put
 // replaced, so the listing was handed the name and the new pieces were nobody's.
+// And a listing names it once, though it reads both.
 //
 // Mutation: hand on only names the walk was not handed, not what the leader
-// holds past where it ended, and this goes red.
+// holds past where it ended, and the pieces are answered; visit a name again,
+// and the listing names it twice.
 func TestAnObjectPutAgainIsNotJudgedByItsOlderMetadata(t *testing.T) {
 	t.Parallel()
 	client := memberClient(t)
@@ -586,6 +596,9 @@ func TestAnObjectPutAgainIsNotJudgedByItsOlderMetadata(t *testing.T) {
 	}
 	put("newer")
 	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream { return olderStream{Stream: s, older: older} })
+	if names := listed(t, b); !slices.Equal(names, []string{"asked"}) {
+		t.Errorf("a listing named %q, want the one object once", names)
+	}
 	if err := b.Pending(deadline(t), func(p objstore.Pending) error {
 		return fmt.Errorf("the pieces %s of a finished object were answered as an unfinished upload", p.ID)
 	}); err != nil {

@@ -1914,7 +1914,10 @@ func (b *Backend) List(ctx context.Context, visit func(objstore.Info) error) err
 	if err != nil {
 		return err
 	}
-	return b.eachMeta(ctx, from, func() bool { return false }, func(info *jetstream.ObjectInfo) error {
+	return b.eachMeta(ctx, from, func() bool { return false }, func(info *jetstream.ObjectInfo, again bool) error {
+		if again {
+			return nil
+		}
 		return visit(infoOf(info))
 	})
 }
@@ -1932,7 +1935,8 @@ func (b *Backend) listedFrom(ctx context.Context) (*jetstream.StreamInfo, error)
 
 // eachMeta hands visit the newest metadata on every name's subject, its
 // ModTime the instant the broker stored it. Every name is visited as it is
-// ([visitMeta]). from is the stream before the caller's first read.
+// ([visitMeta]). from is the stream before the caller's first read. again is a
+// name visited before, by the older metadata a member behind held.
 //
 // HELD TO THE LEADER'S SUBJECT INDEX (package doc): a walk handed as many names
 // stored by the count as the count found left none out. One that falls short
@@ -1941,7 +1945,7 @@ func (b *Backend) listedFrom(ctx context.Context) (*jetstream.StreamInfo, error)
 // hundred thousand it lists: of a million, the count takes 2.6 s and the names
 // 30 (BenchmarkAListing, two cores), beside the walk's 24.
 func (b *Backend) eachMeta(ctx context.Context, from *jetstream.StreamInfo, doubted func() bool,
-	visit func(*jetstream.ObjectInfo) error) error {
+	visit func(info *jetstream.ObjectInfo, again bool) error) error {
 
 	// A PAGE IS A SORT OF EVERY NAME, past the client's five seconds from about
 	// two million on two cores, so it is given what the walk's beginning is.
@@ -1962,11 +1966,14 @@ func (b *Backend) eachMeta(ctx context.Context, from *jetstream.StreamInfo, doub
 	if held > 0 {
 		short, err = b.walkMeta(ctx, from.State.Bytes, func(msg *message) error {
 			h := maphash.String(seed, msg.subject)
-			if _, again := handed[h]; !again && msg.seq <= since {
+			_, again := handed[h]
+			if !again && msg.seq <= since {
 				known++
 			}
 			handed[h] = struct{}{}
-			return visitMeta(ctx, msg.subject, msg.data, msg.stamp, visit)
+			return visitMeta(ctx, msg.subject, msg.data, msg.stamp, func(info *jetstream.ObjectInfo) error {
+				return visit(info, again)
+			})
 		})
 		if err != nil {
 			return err
@@ -2000,7 +2007,7 @@ func (b *Backend) eachMeta(ctx context.Context, from *jetstream.StreamInfo, doub
 	if err != nil {
 		return fmt.Errorf("natsobj: list the bucket: read its names from the stream's leader: %w", err)
 	}
-	dropped, err := b.leftOut(ctx, left, since, visit)
+	dropped, err := b.leftOut(ctx, left, since, func(info *jetstream.ObjectInfo) error { return visit(info, false) })
 	short += dropped
 	if err != nil {
 		return err
@@ -2160,7 +2167,11 @@ func (b *Backend) walkMeta(ctx context.Context, bytes uint64, visit func(*messag
 	if err != nil && !errors.Is(err, errSilent) {
 		return 0, fmt.Errorf("natsobj: list the bucket: %w", err)
 	}
-	return b.past(ctx, after, newest.Sequence, visit)
+	read, perr := b.past(ctx, after, newest.Sequence, visit)
+	if perr != nil && err != nil {
+		return read, fmt.Errorf("%w, after the walk ended: %w", perr, err)
+	}
+	return read, perr
 }
 
 // past hands visit the metadata the stream's leader holds after the sequence
@@ -2250,7 +2261,7 @@ func (b *Backend) Pending(ctx context.Context, visit func(objstore.Pending) erro
 	// ONE LEFT IS A FINISHED OBJECT OR AN UNFINISHED UPLOAD, by whether some
 	// name was not handed over, so the names decide it, never their count.
 	orphaned := func() bool { return len(orphans) > 0 }
-	err = b.eachMeta(ctx, from, orphaned, func(info *jetstream.ObjectInfo) error {
+	err = b.eachMeta(ctx, from, orphaned, func(info *jetstream.ObjectInfo, _ bool) error {
 		// A DELETE MARKER NAMES NOTHING, whatever NUID it kept: the
 		// delete that wrote it purged the pieces, and pieces still on
 		// its subject are the leftovers of one that failed between.
