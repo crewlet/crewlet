@@ -1,6 +1,7 @@
 package appstoreconnect
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -318,7 +319,8 @@ func namedBy(m *made) ([]namedRef, error) {
 	names := slices.Sorted(maps.Keys(m.query))
 	for _, k := range names {
 		f, ok := strings.CutPrefix(k, "filter[")
-		if typ := filters[strings.TrimSuffix(f, "]")]; ok && typ != "" {
+		f = strings.TrimSuffix(f, "]")
+		if typ := cmp.Or(filters[f], filterRefs[f]); ok && typ != "" {
 			for _, id := range strings.Split(m.query.Get(k), ",") {
 				if err := add(namedRef{resourceRef: resourceRef{Type: typ, ID: strings.TrimSpace(id)}}); err != nil {
 					return nil, err
@@ -374,6 +376,10 @@ var attributeRefs = map[string]string{
 	"bundleId":                    appBundle,
 	"classicMatchmakingBundleIds": appBundle,
 }
+
+// filterRefs are the filters of Apple's reads that name a resource without
+// being called after its type, as the topology's idFilters are, and its type.
+var filterRefs = map[string]string{"upfrontPricePointId": "subscriptionPricePoints"}
 
 // bodyRefs are the resources the body of a write to path names, WHEREVER ONE
 // STANDS: its data, an included item, the relationships of either, to-one and

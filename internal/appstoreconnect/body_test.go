@@ -352,3 +352,34 @@ func TestAPricePointNamedWithoutItsProductIsRefused(t *testing.T) {
 			err, len(s.kids)-before)
 	}
 }
+
+// A FILTER THAT NAMES A RESOURCE IS HELD AS A PATH IS: to the agent's apps, and
+// to a resource's own ID, never the one a body gives what it makes.
+//
+// Mutation: hold the filters called after their type alone, or take a local ID
+// in a filter, and this fails.
+func TestAFilterNamingAResourceIsHeld(t *testing.T) {
+	t.Parallel()
+	const prices, builds = "subscriptions_pricePoints_getToManyRelated", "builds_getCollection"
+	for name, c := range map[string]struct {
+		operation, id string
+		query         object
+		want          growth.RefusalKind
+	}{
+		"its own price point": {prices, "SUB1", object{"filter[territory]": "USA", "filter[upfrontPricePointId]": "P-USA"}, ""},
+		"another product's price point": {prices, "SUB1",
+			object{"filter[territory]": "USA", "filter[upfrontPricePointId]": "P-SUB2"}, growth.RefusedForbidden},
+		"a local ID": {builds, "", object{"filter[app]": "111", "filter[appStoreVersion]": "${new}"}, growth.RefusedInvalid},
+	} {
+		s := &store{}
+		p, _ := product(t, s, "read", false)
+		args := object{"operation": c.operation, "query": c.query}
+		if c.id != "" {
+			args["path"] = object{"id": c.id}
+		}
+		_, err := p.Run(t.Context(), growth.Call{ID: "r1", Handle: "growth", Tool: appstoreconnect.ToolRead, Args: args})
+		if refusal(err) != c.want || (err != nil) != (c.want != "") {
+			t.Errorf("a filter naming %s = %v, want refusal %q", name, err, c.want)
+		}
+	}
+}
