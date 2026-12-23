@@ -63,7 +63,8 @@ func claudeAddresses(configDir string, seeded bool) string {
 	return `caval() { eval "cv=\${$1:-}"; }
 caon() { caval "$1"; case $cv in ''|0|[Ff][Aa][Ll][Ss][Ee]|[Nn][Oo]|[Oo][Ff][Ff]) return 1 ;; esac; }
 caany() { for cn; do caval "$cn"; [ -z "$cv" ] || return 0; done; return 1; }
-capin() { caval "$1"; cv=$(printf '%s' "${cv:-$2}" | tr -d '\000-\037\177' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'); printf '"%s": "%s"%s\n' "$1" "$cv" "$3"; }
+caput() { printf '"%s": "%s"%s\n' "$1" "$(printf '%s' "$2" | tr -d '\000-\037\177' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')" "$3"; }
+capin() { caval "$1"; caput "$1" "${cv:-$2}" "$3"; }
 ` + claudeAWSFiles(configDir) + `claddr() { casig=` + signed + "\n" + claudeRoutes() + "}\n"
 }
 
@@ -109,16 +110,16 @@ var claudeRoutes = sync.OnceValue(func() string {
 		claudeAWSPins(profile.SignInRoutes) + own.String()
 })
 
-// claudeAWSFiles defines what AWS's pins ask of the run's files, A FILE THAT CANNOT BE
-// READ NAMING NOTHING. `casaid` is a variable as Claude Code has it: the last settings
-// file's to name it, blank too, a checkout's trusted or not, else the environment's
-// (measured on 2.1.357); `cafiles` asks the files given. `caends` is whether a file but
-// a managed one names one of the endpoints given: a settings file, or AWS's own files,
-// in any profile. $cu then says that FIPS or dualstack hosts are asked for. `caregion`
-// leaves the region the run calls in $cr, AWS_REGION before AWS_DEFAULT_REGION, and the
-// end of its services' hosts in $ch, empty where not known
-// ([harnessprofile.AWSPartitions]): another region's address would have the run call a
-// model by a profile its region does not know.
+// claudeAWSFiles defines what AWS's pins ask of the run's files. `casaid` is a variable
+// as Claude Code has it: the last settings file's to name it, blank too, a checkout's
+// trusted or not, else the environment's (measured on 2.1.357); `cafiles` asks the files
+// given. `caown` writes the path of the one of AWS's own files the run reads AT ITS START,
+// so that is the one its SDK reads, and leaves $ce set where it may name an endpoint: it
+// mentions one, or a settings file chose it, which may lie in the checkout and change
+// with it. A managed file's choice is its operator's. `caregion` leaves the region the
+// run calls in $cr, AWS_REGION before AWS_DEFAULT_REGION, and the end of its services'
+// hosts in $ch, empty where not known ([harnessprofile.AWSPartitions]): another region's
+// address would have the run call a model by a profile its region does not know.
 func claudeAWSFiles(configDir string) string {
 	own := shellword.Quote(configDir+"/settings.json") + ` "$PWD/.claude/settings.json" "$PWD/.claude/settings.local.json"`
 	managed := strings.Join(claudeManagedSettings, " ")
@@ -127,14 +128,10 @@ func claudeAWSFiles(configDir string) string {
 cx=$({ tr '\n' ' ' < "$cf"; echo; } 2> /dev/null | sed -n 's/.*"'"$cn"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/=\1/p')
 [ -z "$cx" ] || { cv=${cx#=}; cy=0; }; done; return $cy; }
 casaid() { caval "$1"; cafiles "$1" %[1]s %[2]s; }
-caends() { ce=1; cu=; for ck; do if cafiles "$ck" %[1]s; then ce=0; fi; done
-for ck in AWS_USE_FIPS_ENDPOINT AWS_USE_DUALSTACK_ENDPOINT; do casaid "$ck" || :; [ "$cv" != true ] || cu=1; done
-casaid HOME || :; cw=$cv
-for ck in AWS_CONFIG_FILE:config AWS_SHARED_CREDENTIALS_FILE:credentials; do casaid "${ck%%%%:*}" || :
-case $cv in '') cv=$cw/.aws/${ck#*:} ;; '~/'*) cv=$cw/${cv#??} ;; esac; [ -f "$cv" ] || continue
-if grep -qE '^[[:space:]]*endpoint_url[[:space:]]*=' "$cv" 2> /dev/null; then ce=0; fi
-if grep -qE '^[[:space:]]*use_(fips|dualstack)_endpoint[[:space:]]*=[[:space:]]*true' "$cv" 2> /dev/null; then cu=1; fi
-done; return $ce; }
+caown() { caval "$1"; cl=; if cafiles "$1" %[1]s; then cl=1; fi; cg=1; if cafiles "$1" %[2]s; then cg=; fi
+cv=$(printf '%%s' "$cv" | sed 's,\\/,/,g'); case $cv in '') cv=${HOME:-}/.aws/$2 ;; '~/'*) cv=${HOME:-}/${cv#??} ;; /*) ;; *) cv=$PWD/$cv ;; esac
+[ -n "$cl" ] || { [ -f "$cv" ] && grep -qF endpoint_url "$cv" 2> /dev/null; } || cg=
+[ -z "$cg" ] || ce=1; caput "$1" "$cv" ,; }
 caregion() { cr=; for ck in AWS_DEFAULT_REGION AWS_REGION; do casaid "$ck" || :; [ -z "$cv" ] || cr=$(printf '%%s' "$cv" | tr -d '[:space:]'); done; ch=
 `, own, managed)
 	for _, p := range harnessprofile.AWSPartitions() {
@@ -143,14 +140,17 @@ caregion() { cr=; for ck in AWS_DEFAULT_REGION AWS_REGION; do casaid "$ck" || :;
 	return b.String() + "}\n"
 }
 
-// claudeAWSPins writes, while a route of AWS's is on AND A FILE NAMES AN ENDPOINT
-// (`caends`), each endpoint of a service it calls or signs in at, its token service
-// among them: the environment's own, else its AWS_ENDPOINT_URL, a managed file's before
-// it, else the address of the run's region. AWS_ENDPOINT_URL is the agent's tools' and
-// left alone, but where no region whose address is known is named, or FIPS or dualstack
-// hosts are asked for, which AWS's SDKs refuse beside an endpoint: then all are as the
-// environment has them. NOT IN EVERY RUN: the agent's own commands inherit them, and one
-// for another region is refused at this one's hosts (measured on 2.1.357).
+// claudeAWSPins writes, WHILE A ROUTE OF AWS'S IS ON, WHATEVER THE FILES SAY, what
+// sends its calls and its sign-in: each endpoint of a service it calls, its token
+// service among them, as the environment has it, blank where it has none; the AWS files
+// the run reads (`caown`); and FIPS and dualstack hosts where the environment asks for
+// them. No settings file has to be read right for that, nor to stay as it was.
+//
+// Blank leaves an endpoint of AWS's own files standing. So where one may name one, a
+// service has the environment's AWS_ENDPOINT_URL, a managed file's before it, else the
+// address of the run's region. NOT IN EVERY RUN: the agent's own commands inherit it,
+// and one for another region is refused there, as FIPS and dualstack hosts are by AWS's
+// SDKs beside any endpoint (measured on 2.1.357).
 func claudeAWSPins(routes []harnessprofile.SignInRoute) string {
 	var services, aws []string
 	on := map[string][]string{} // the switches of the routes that call each
@@ -179,10 +179,10 @@ func claudeAWSPins(routes []harnessprofile.SignInRoute) string {
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, `if { %s; } && caends %s %s; then caregion; [ -z "$cu" ] || ch=; caval %[2]s; cafiles %[2]s %[4]s || :; cg=$cv
-[ -n "$ch" ] || capin %[2]s '' ,
-`, strings.Join(aws, " || "), claudeAWSEndpoint, strings.Join(services, " "),
-		strings.Join(claudeManagedSettings, " "))
+	fmt.Fprintf(&b, `if %s; then caregion; ce=; caown AWS_CONFIG_FILE config; caown AWS_SHARED_CREDENTIALS_FILE credentials
+for ck in AWS_USE_FIPS_ENDPOINT AWS_USE_DUALSTACK_ENDPOINT; do caval "$ck"; [ "$cv" != true ] || { ce=; caput "$ck" true ,; }; done
+[ -n "$ce" ] || ch=; capin %s '' ,; caval %[2]s; cafiles %[2]s %[3]s || :; cg=$cv
+`, strings.Join(aws, " || "), claudeAWSEndpoint, strings.Join(claudeManagedSettings, " "))
 	for _, name := range services {
 		service := strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(name, claudeAWSEndpoint+"_")), "_", "-")
 		fmt.Fprintf(&b, `if %s; then if [ -n "$ch" ]; then capin %s "${cg:-https://%s.$cr.$ch}" ,; else capin %[2]s '' ,; fi; fi
