@@ -465,8 +465,11 @@ const (
 	// RefusedNotHeld is an event with no held hold of its batch's epoch, as
 	// it began or at any call it made.
 	RefusedNotHeld RefusalReason = "not_held"
-	// RefusedPageUnresponsive is an event the browser did not finish within
-	// the box's bound, which may still take effect.
+	// RefusedNoAnswer is an event the box never sent, as the page, or a frame
+	// that may have the focus, did not answer what it asked first within its
+	// bound, and RefusedPageUnresponsive one the browser did not finish within
+	// it, which may still take effect.
+	RefusedNoAnswer         RefusalReason = "no_answer"
 	RefusedPageUnresponsive RefusalReason = "page_unresponsive"
 	// RefusedUndeclared is a batch the box's build cannot read whole: a kind,
 	// a member, a value or a bound it does not know, at its first event.
@@ -478,7 +481,7 @@ func RefusalReasons() []RefusalReason {
 	return []RefusalReason{RefusedDialogOpen, RefusedTabChanged, RefusedFrameUnknown, RefusedOutOfView,
 		RefusedSensitiveField, RefusedUnknownField, RefusedKeysOnly, RefusedNoSelection, RefusedPickerHidden,
 		RefusedNoDialog, RefusedNoSelect, RefusedOptionUnknown, RefusedNoTab, RefusedNavFailed, RefusedPageCrashed,
-		RefusedBootChanged, RefusedNotHeld, RefusedPageUnresponsive, RefusedUndeclared}
+		RefusedBootChanged, RefusedNotHeld, RefusedNoAnswer, RefusedPageUnresponsive, RefusedUndeclared}
 }
 
 // Valid reports whether r is a reason a box of this build refuses with.
