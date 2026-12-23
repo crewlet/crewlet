@@ -923,10 +923,14 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 		return
 	}
 	worked := e.workedOf(ctx, handle, mail)
+	// BELOW ITS CAP THE SEAT'S DISPATCHER READS THE SAME INBOX, so both rank the
+	// seat's runs alike, whichever reads a wake first.
+	capped := !e.startsBeside(handle)
 	for _, ev := range mail {
-		if _, parked := e.routeWake(ctx, handle, listed, ev, worked, true, memo, work); parked {
-			// THE SEAT IS AT ITS CAP, so what a parked run is to get waits for a
-			// slot too, hours perhaps: its writer is told, as for any other mail.
+		if _, parked := e.routeWake(ctx, handle, listed, ev, worked, capped, memo, work); parked && capped {
+			// AT THE CAP what a parked run is to get waits for a slot too, hours
+			// perhaps: its writer is told, as for any other mail. Below it the
+			// dispatcher sets the wake aside for the run, and says so.
 			e.tellWaiting(ctx, handle, ev, ev.ID.String(), e.writesAsPerson(e.originOf(handle, ev), handle))
 		}
 	}
