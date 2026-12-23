@@ -15,8 +15,8 @@ import (
 // Which work item a turn is on (ADR-0022): ONE item or none, never split (a
 // split would invent a ratio), by the first of these rules that names one:
 //
-//  1. TRIGGER: the wake names it — a Worklet wake, a code wake on a change
-//     implementing one (ADR-0097), a Jira, GitHub or GitLab issue webhook.
+//  1. TRIGGER: the wake names it — a Worklet wake, a pickup (ADR-0112), a wake
+//     on a change implementing one (ADR-0097), a vendor's issue webhook.
 //  2. CALLED_BY: a seat a meet's call started inherits the caller's item.
 //  3. RESUME: the parked executor's row recorded it.
 //  4. SOLE_WRITE: the turn's writes committed to exactly one; at completion
@@ -76,6 +76,14 @@ func workItemOfEvent(ev *events.Event) (*types.WorkItem, types.WorkItemBasis) {
 			return nil, ""
 		}
 		return &item, types.BasisTrigger
+	}
+	// A PICKUP is the item it hands the seat, by the address its brief names.
+	if p, ok := events.DataAs[*types.WorkPickup](ev); ok && p != nil {
+		if p.Item == "" {
+			return nil, ""
+		}
+		return &types.WorkItem{Backend: types.WorkWorklet, ID: p.Item, Key: p.Key, Project: p.Project},
+			types.BasisTrigger
 	}
 	// A MEET'S START is charged to its caller's item: a meet held on a task is
 	// work on it. A COPY: the event is shared with every reader of this

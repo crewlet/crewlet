@@ -104,6 +104,24 @@ func TestATrackerWakeNamesItsItem(t *testing.T) {
 // codeWake is the wake swe is given of a comment that mentions it on a change
 // that implements item — nil for a change that names none — as the code log's
 // feed relays the record and the code parser routes it.
+// A PICKUP IS ON THE ITEM IT HANDS ITS SEAT (ADR-0112), as a tracker wake about
+// the item is, so its turn's spend, its run and the commits that run makes are
+// the item's; one naming no item is on nothing.
+//
+// Mutation: leave the pickup out of workItemOfEvent, and the turn is on nothing.
+func TestAPickupIsOnTheItemItHandsItsSeat(t *testing.T) {
+	t.Parallel()
+	handed := types.WorkPickup{RoleName: "SWE", Item: workletTask.ID, Key: workletTask.Key,
+		Project: workletTask.Project, Status: "todo", Why: types.PickupQueue, Ready: 1}
+	start, summary, done := turnRecords(t, events.New(handed, events.TraceContext{}))
+	charged(t, workletTask, types.BasisTrigger, start, summary, done)
+
+	if item, basis := workItemOfEvent(events.New(types.WorkPickup{RoleName: "SWE"},
+		events.TraceContext{})); item != nil || basis != "" {
+		t.Errorf("a pickup naming no item is on %+v (%q)", item, basis)
+	}
+}
+
 func codeWake(t *testing.T, item *types.WorkItem) *events.Event {
 	t.Helper()
 	const repo, change = "repo-1", "change-1"

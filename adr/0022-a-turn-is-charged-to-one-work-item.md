@@ -2,15 +2,17 @@
 
 - **Status:** accepted
 - **Authority:** `internal/engine`
-- **Enforced-by:** `internal/engine.TestTaskSpendNeverExceedsTheRollup`
+- **Enforced-by:**
+  - `internal/engine.TestTaskSpendNeverExceedsTheRollup`
+  - `internal/engine.TestAPickupIsOnTheItemItHandsItsSeat`
 - **Cost-when-tried:** `worklet.Writer.RecordTurn` existed with the applier behind it and had no caller, so every task's `spend_*` columns read zero for every task in every company while the docs promised "spend is on the task". The turn records that should have named the item declared a `task_id` nothing assigned. And the applier gated a purge's marker for the task's own records only: a turn decided while its task existed and landing after the task's purge found no row, which the applier reads as a writer's bug and stops on, on every node, since every node applies the same log in the same order.
 - **Tag-status:** unreleased
 
 ## The decision
 
 A turn is charged to **one work item or to none**, and never split between
-two. The item is resolved by five rules, tried in order — `trigger`,
-`asked_by`, `called_by`, `resume`, and at completion only `sole_write` — in
+two. The item is resolved by four rules, tried in order — `trigger`,
+`called_by`, `resume`, and at completion only `sole_write` — in
 `internal/engine/worksubject.go`, and every turn-level record carries the
 answer as `work_item` and `work_item_basis`.
 
