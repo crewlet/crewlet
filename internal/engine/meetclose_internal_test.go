@@ -116,7 +116,7 @@ func TestACloseIsSaidWhateverBecameOfTheMessageBeforeIt(t *testing.T) {
 // THE LEAVE THAT LEAVES FEWER THAN TWO SEATS CLOSES THE MEET: the engine tells
 // the rest of each leave, and the leave that leaves one seat closes the meet,
 // everyone_left, its word the closing word, in the same write. That word names the
-// seat whose leave it was, off the record.
+// seat whose leave it was, off the record, where qa, named before it, left first.
 //
 // Mutation: close on a leave that leaves two, leave the last seat in an open
 // meet, or name whoever left first, and this goes red.

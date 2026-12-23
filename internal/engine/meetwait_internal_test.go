@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -16,14 +17,14 @@ import (
 )
 
 // openMeet stores a meet lead called on chatlet:c1 from its run lead, every
-// seat of joins joined through the run it names, and nothing said in it yet
-// but the call: no message reaches a run, so a wait is ended by what a test
-// does alone. The runs need no rows; [meetRig.quietMeet] launches swe's.
+// seat of joins, in name order, joined through the run it names, and nothing said
+// in it yet but the call: no message reaches a run, so a wait is ended by what a
+// test does alone. The runs need no rows; [meetRig.quietMeet] launches swe's.
 func (r *meetRig) openMeet(t *testing.T, lead string, joins map[string]string) meet.Meet {
 	t.Helper()
 	now := time.Now().UTC()
 	var called []meet.Participant
-	for seat := range joins {
+	for _, seat := range slices.Sorted(maps.Keys(joins)) {
 		called = append(called, meet.Participant{Seat: seat, State: meet.StateCalled})
 	}
 	m, _, err := meet.Open(uuid.New(), meet.Call{Caller: meet.Caller{Seat: "lead", TurnID: lead},
@@ -216,16 +217,23 @@ func TestAParkedRunIsCarriedOnByItsMeetsNextMessage(t *testing.T) {
 }
 
 // A HELD WAIT HEARS THE CLOSE FROM THE RECORD, which is written before the closing
-// word is sent: it answers that word as its seat is told it, with nobody owing an
-// answer in a meet that is over, and takes the meet off the run's row, so the
-// word, delivered after it, is settled and does not reach the run a second time.
+// word is sent: it answers that word as its seat is told it, and names nobody as
+// owing an answer in a meet that is over, though lead closed it with swe's question
+// open. The run is out of the meet, so the word, delivered after it, is settled and
+// does not reach the run a second time.
 //
-// Mutation: end the wait on the closed record without the word, or keep the meet
-// on the row, and this goes red.
+// Mutation: end the wait on the closed record without the word, or name who still
+// owed an answer, and this goes red.
 func TestAHeldWaitHearsTheCloseFromTheRecord(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
 	m := r.quietMeet(t, "swe-work")
+	if _, err := r.e.meets.Update(t.Context(), m.ID, func(cur meet.Meet) (meet.Meet, error) {
+		next, _, err := cur.Send("swe", nil, true, false, time.Now().UTC())
+		return next, err
+	}); err != nil {
+		t.Fatalf("swe's question: %v", err)
+	}
 	end := r.waitIn(t, "swe-work", m.ID, false)
 	r.listening(t, m.ID)
 	word := closingWord(r.closeRecord(t, m.ID, "lead"), "swe")
