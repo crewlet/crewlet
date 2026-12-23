@@ -167,11 +167,16 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 				strings.Contains(fired[0].Detail, "`log_truncated` names over the same restore too"); says != whole {
 				t.Errorf("the alarm over %s says %q: one node for every log is %v", tc.cause, fired[0].Detail, whole)
 			}
-			// WHERE THE EVICTION IS REFUSED, the line may not send anybody to it.
+			// WHERE THE EVICTION IS REFUSED, the line says so and where else to run it.
+			rebuilt := tc.cause == statelog.StopNoDonorRebuilt || tc.cause == statelog.StopUndecidedRebuilt
 			if evicts := strings.Contains(fired[0].Detail, "retention evict"); evicts !=
-				(tc.cause == statelog.StopNoDonor || tc.cause == statelog.StopUndecided) {
+				(tc.cause == statelog.StopNoDonor || tc.cause == statelog.StopUndecided || rebuilt) {
 				t.Errorf("the alarm over %s says %q: an eviction answers a peer gone for good, or given up, alone",
 					tc.cause, fired[0].Detail)
+			}
+			if refused := strings.Contains(fired[0].Detail, "This node can't evict one over these rows"); refused != rebuilt {
+				t.Errorf("the alarm over %s says %q: this node's own eviction is refused over a rebuilt log: %v",
+					tc.cause, fired[0].Detail, rebuilt)
 			}
 			if upgrade := strings.Contains(fired[0].Detail, "Upgrade"); upgrade != (tc.cause == statelog.StopNewerBuild) {
 				t.Errorf("the alarm over %s says %q: an upgrade ends a newer build's record alone",
@@ -404,7 +409,7 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 			t.Fatalf("StreamIdentity = %v, want the passed generation and the recreation", refusal)
 		}
 		if said := refusal.Error(); !strings.HasPrefix(said, statelog.ErrGenerationPassed.Error()) ||
-			!strings.Contains(said, "adopts a snapshot") || !strings.Contains(said, "This node can't evict it over these rows") {
+			!strings.Contains(said, "adopts a snapshot") || !strings.Contains(said, "This node can't evict one over these rows") {
 			t.Errorf("the refusal says %q, want first that this node adopts the peer's snapshot, and then "+
 				"that the peer's eviction comes from elsewhere", said)
 		}
