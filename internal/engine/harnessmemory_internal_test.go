@@ -124,7 +124,7 @@ func (s *harnessSeals) PutHarnessFile(_ context.Context, _, _, path, content str
 		Size: int64(len(content))}, ContentKey: "k1"}, nil
 }
 
-func (*harnessSeals) HarnessKeyID() string { return "k1" }
+func (*harnessSeals) HarnessFileSealed(size int64) (string, int64) { return "k1", size }
 
 func (s *harnessSeals) HoldsHarnessObject(context.Context, objstore.Key) (bool, error) {
 	return !s.unheld, nil

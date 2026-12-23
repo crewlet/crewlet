@@ -119,7 +119,7 @@ func TestAnExecutorBlocksFaultNamesItsProfileAndField(t *testing.T) {
 		"{runner: 3}":                   `profile "x": executor.runner: yaml: unmarshal errors`,
 		"{runner: true, temp_env: [a]}": `profile "x": executor.temp_env: yaml: unmarshal errors`,
 		"{runner: true, template: t}": `profile "x": executor.template: is no field of the block: use ` +
-			`"floor", "probe_args", "refuses_root", "runner", "series" or "temp_env"`,
+			`"floor", "probe_args", "probe_cause", "refuses_root", "runner", "series" or "temp_env"`,
 		"{runner: true}": `profile "x": executor.floor: state it or executor.series, one of the two`,
 		"true":           `profile "x": executor: is not a mapping of the block's fields`,
 	} {

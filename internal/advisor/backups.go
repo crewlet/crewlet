@@ -24,9 +24,12 @@ type OwnBackups struct {
 	Uncopied []UncopiedBackups
 
 	// Beside is how many nodes keep backups where none of them copies any to a bucket,
-	// zero where one does, and where the company goes by its operator's word that
-	// backups have left their nodes.
+	// zero where one does or may (one that has said nothing yet), and where the company
+	// goes by its operator's word that backups have left their nodes.
 	Beside int
+
+	// Silent is each live node that may keep backups and has not said yet how they stand.
+	Silent []string
 }
 
 // UnprovenBackups is a node whose own backups nothing shows would restore, as it

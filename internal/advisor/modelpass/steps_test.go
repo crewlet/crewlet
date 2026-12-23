@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/tools/toolargs"
 )
@@ -33,9 +32,9 @@ func (wordsReads) Answer(_ context.Context, name string, _ map[string]any) (any,
 func TestADeepRunsStepsSayWhatItReadInWords(t *testing.T) {
 	t.Parallel()
 	var lines []string
-	s := &deepSurface{data: DeepData{Reads: wordsReads{}}, served: advisor.NewServed(), now: time.Now,
-		asked: map[string]string{}, failed: map[string]bool{}, agenda: []AgendaItem{{ID: "A1"}},
-		progress: func(p Progress) { lines = append(lines, p.Text) }}
+	s := newDeepSurface(DeepData{Reads: wordsReads{}}, newPace(Deps{}, DefaultDeepBounds),
+		func(p Progress) { lines = append(lines, p.Text) }, nil)
+	s.agenda = []AgendaItem{{ID: "A1"}}
 	for _, raw := range []string{
 		`{"name":"tokens","params":{"days":7,"previous":true}}`,
 		`{"name":"work_items","params":{"assignee":"sre","status_group":"not_started","limit":30}}`,
@@ -44,7 +43,7 @@ func TestADeepRunsStepsSayWhatItReadInWords(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.read(t.Context(), args); err != nil {
+		if _, err := s.reading.ask(t.Context(), args); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -72,15 +71,14 @@ func TestADeepRunsStepsSayWhatItReadInWords(t *testing.T) {
 func TestADeepRunsStepsSayWhatTheyAreAndWhyOneFailed(t *testing.T) {
 	t.Parallel()
 	var lines []Progress
-	s := &deepSurface{data: DeepData{Reads: wordsReads{}}, served: advisor.NewServed(), now: time.Now,
-		asked: map[string]string{}, failed: map[string]bool{},
-		agenda:   []AgendaItem{{ID: "A1", Question: "Why does token spend rise?"}},
-		progress: func(p Progress) { lines = append(lines, p) }}
+	s := newDeepSurface(DeepData{Reads: wordsReads{}}, newPace(Deps{}, DefaultDeepBounds),
+		func(p Progress) { lines = append(lines, p) }, nil)
+	s.agenda = []AgendaItem{{ID: "A1", Question: "Why does token spend rise?"}}
 	args, err := toolargs.Decode([]byte(`{"name":"tokens","params":{"days":7,"previous":true}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.read(t.Context(), args); err != nil {
+	if _, err := s.reading.ask(t.Context(), args); err != nil {
 		t.Fatal(err)
 	}
 	if r := s.verdict(map[string]any{"id": "A1", "verdict": "unreadable", "note": "token spend did not answer",

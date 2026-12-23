@@ -24,7 +24,7 @@ func overlayOf(t *testing.T, n *writeNode, objects *executordomain.SessionStore,
 	if err != nil {
 		t.Fatalf("read when ana's files were changed: %v", err)
 	}
-	return executordomain.NewHarnessOverlay(harnessSet(t, n), instants, objects, objects.HarnessKeyID(), now)
+	return executordomain.NewHarnessOverlay(harnessSet(t, n), instants, objects, now)
 }
 
 // told is what a set says of each file, content and entries' turns with it: all a
@@ -282,7 +282,7 @@ func TestAnOverlayRefusesASetWrittenBetweenItsReads(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = executordomain.NewHarnessOverlay(before, instants, objects, "k1", time.Now()); !errors.Is(err,
+			if _, err = executordomain.NewHarnessOverlay(before, instants, objects, time.Now()); !errors.Is(err,
 				executordomain.ErrHarnessMoved) {
 				t.Errorf("the overlay answered %v, want that the set moved", err)
 			}

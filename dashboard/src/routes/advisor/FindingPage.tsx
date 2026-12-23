@@ -15,7 +15,10 @@
  * own records: the finding counts them and keeps no word a tool printed. Where
  * most of their reviews call it a bug in Crewlet, the fix is an issue to file,
  * drafted here from those steps ([DraftIssue]). A bug the engine found in itself
- * is drafted from the engine's own record of it ([DefectReport]).
+ * is drafted from the engine's own record of it ([DefectReport]). An error the engine
+ * keeps logging shows what each server said ([LoggedError]), and an alarm where it
+ * stands ([StandingAlarm]). Each with no ready fix shows what changed just before it
+ * ([ChangedBefore]).
  *
  * WHERE IT STANDS IS ITS TAG: Open, Snoozed until a time (with End the
  * snooze), Applied, or how it closed. A dismissed one offers Reopen, which
@@ -38,7 +41,10 @@ import { marked } from "~/ui/Problems.tsx";
 import { ApplyPanel } from "./ApplyPanel.tsx";
 import { useFinding, useFindingSteps } from "./api.ts";
 import { useAskAbout, useDecisions } from "./decisions.tsx";
+import { ChangedBefore } from "./ChangedBefore.tsx";
 import { DefectReport } from "./DefectReport.tsx";
+import { LoggedError } from "./LoggedError.tsx";
+import { StandingAlarm } from "./StandingAlarm.tsx";
 import {
   ActionButton,
   AtlasFix,
@@ -76,6 +82,12 @@ const STEP_REPEATED = "step.repeated";
 
 /** The class of a bug the engine found in itself. */
 const ENGINE_DEFECT = "engine.defect";
+
+/** The class of an error the engine keeps logging. */
+const ENGINE_ERROR = "engine.error";
+
+/** The class of an alarm that stays. */
+const ENGINE_ALARM = "engine.alarm";
 
 export function FindingPage({ id }: { id: string }) {
   const read = useFinding(id);
@@ -192,6 +204,9 @@ function Finding({ finding: f, reload }: { finding: AdvisorFindingDetail; reload
       ) : null}
 
       {f.class === STEP_REPEATED ? <Steps read={steps} /> : null}
+      {f.class === ENGINE_ERROR ? <LoggedError finding={f} /> : null}
+      {f.class === ENGINE_ALARM ? <StandingAlarm finding={f} /> : null}
+      {f.fix.kind === "ask_crewlet" ? <ChangedBefore finding={f} /> : null}
 
       {/* WHEN AND OVER WHAT: the window it was measured over, when it was
           found and checked, and the records it cites, in one quiet line. A

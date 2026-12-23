@@ -142,9 +142,9 @@ export interface AdvisorFinding {
  * threshold. Open exactly while its condition holds, with nothing to answer.
  */
 export interface AdvisorNotice {
-  /** The finding's class, or `alarm` for an alarm no finding carries. */
+  /** The class of the finding whose fix ends it, or the engine's own for a condition no finding carries. */
   class: string;
-  /** The finding's subject, or `{ kind: "alarm", name }` naming the alarm's kind. */
+  /** The finding's subject; an alarm's is `{ kind: "alarm", name }`, naming its kind. */
   subject: AdvisorSubject;
   /** When the condition began, where the engine can say. */
   since?: string;

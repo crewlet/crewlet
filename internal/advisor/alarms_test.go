@@ -23,7 +23,8 @@ func episode(node, kind string, raised time.Time, stood time.Duration) advisor.A
 // and its class never raises.
 func TestTheAlarmClassesReadTheTablesKinds(t *testing.T) {
 	t.Parallel()
-	if advisor.AlarmPoolStarved != string(statelog.KindPoolStarved) ||
+	if advisor.AlarmBackupAge != string(statelog.KindBackupAge) ||
+		advisor.AlarmPoolStarved != string(statelog.KindPoolStarved) ||
 		advisor.AlarmBoxMemoryHeld != string(statelog.KindBoxMemoryHeld) ||
 		advisor.AlarmObjectiveBurn != string(statelog.KindObjectiveBurn) {
 		t.Error("an alarm class reads a kind the alarm table does not name")

@@ -1590,9 +1590,10 @@ func TestCopilotWriteConfigWritesItsHomeAndKeepsTheLogin(t *testing.T) {
 
 // A run with neither notes nor a cap is written no extension, and what an
 // earlier run wrote is the clear's to remove: the instructions, a fresh
-// session's copy, the guard's scratch home, the files saying memory is off
-// and the settings held aside, the mapping to a GitHub mirror and its mark, the
-// run's own notes extension, and nothing else of the home's.
+// session's copy, the scratch homes of the guard and of the question where it
+// compacts, the files saying memory is off and the settings held aside, the
+// mapping to a GitHub mirror and its mark, the run's own notes extension, and
+// nothing else of the home's.
 //
 // Mutation: clear the whole extensions directory, or write the extension for
 // every run, and the case fails.
@@ -1612,7 +1613,8 @@ func TestACopilotRunsArtifactsAreItsHomesOwnFiles(t *testing.T) {
 		paths.CopilotAttempt(), paths.CopilotStoreCheck(), paths.CopilotExtensionOff(),
 		paths.CopilotArmed(), paths.CopilotMemoryOff(), paths.CopilotSettingsAside(), paths.CopilotEnding(),
 		paths.CopilotMapSeen()}) ||
-		!slices.Equal(dirs, []string{paths.CopilotExtension(), paths.CopilotGuardDir(), paths.CopilotMirror()}) {
+		!slices.Equal(dirs, []string{paths.CopilotExtension(), paths.CopilotGuardDir(), paths.CopilotPoint(),
+			paths.CopilotMirror()}) {
 		t.Fatalf("artifacts = %v, %v", files, dirs)
 	}
 }
@@ -1630,20 +1632,15 @@ func TestACopilotInboxIDIsTheJobsAndTheNotes(t *testing.T) {
 	}
 }
 
-// A relaunch of a Copilot session never under-counts its next request: it is
-// judged in a box that can say no compaction point, so it is always told
-// summarized; no reading thins its tellings; a brief counts a token a byte.
+// A relaunch of a Copilot session never under-counts its next request: a brief
+// counts a token a byte, and no reading thins its tellings.
 //
-// Mutation: charge its brief at 4, or give it a point reader — the case fails.
+// Mutation: charge its brief at 4 — the case fails.
 func TestACopilotSessionIsJudgedOnTheSafeSide(t *testing.T) {
 	got := SessionTraits(CopilotName)
 	want := sandbox.SessionTraits{CallKeying: sandbox.CallKeyingNone, Charge: 1}
 	if got != want {
 		t.Fatalf("sessionTraits = %+v, want %+v", got, want)
-	}
-	point, err := NewCopilot().ReadBoxPoint(t.Context(), sandbox.NewFakeSandbox("b"), sandbox.PointAsk{})
-	if err != nil || point.Mark != sandbox.PointUnread {
-		t.Fatalf("the box's point = %+v (%v), want unread, so it never proves a session whole", point, err)
 	}
 }
 

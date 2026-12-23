@@ -211,6 +211,9 @@ func TestEveryPathBuiltOntoTheWorkDirectoryIsClearedOrKept(t *testing.T) {
 			}
 			var judge func(base workPath, ops []ast.Expr, sep string)
 			judge = func(base workPath, ops []ast.Expr, sep string) {
+				if len(ops) == 0 {
+					return // a command's last word is the root alone: nothing is built onto it
+				}
 				for i, op := range ops {
 					id, ok := op.(*ast.Ident)
 					if !ok {

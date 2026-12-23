@@ -25,6 +25,9 @@ var sourceWords = map[source]string{
 	sourceOwn:      UnreadOwnBackups,
 	sourceGone:     UnreadGoneNodes,
 	sourceDefects:  UnreadDefects,
+	sourceErrors:   UnreadErrors,
+
+	sourceFleetAlarms: UnreadFleetAlarms,
 }
 
 // unreadWordOf is the unread word of the source f's class reads, false for a
@@ -154,7 +157,7 @@ func Outcomes(found []Finding, unread []string, silent []Silence) []ClassOutcome
 	}
 	why := map[Class]string{}
 	for _, s := range silent {
-		why[s.Class] = s.Reason
+		why[s.Class] = strings.TrimSpace(why[s.Class] + " " + s.Reason)
 		if _, ok := classes[s.Class]; !ok {
 			// A silence about no class the run reads (a record cut) is
 			// still said.

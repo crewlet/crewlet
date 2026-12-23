@@ -203,6 +203,19 @@ var nodeEstatePlacements = []placement{
 			"every standing alarm again. Each node evaluates its own alarms.",
 	},
 	{
+		Table: "node_last_start",
+		Why: "This node's release and the settings of its own file as its last " +
+			"start found them, so the next one can say what is not what it was. " +
+			"Each node runs its own build on its own file; what the company reads " +
+			"is the node_changed record this one publishes of what moved.",
+	},
+	{
+		Table: "harness_release_seen",
+		Why: "Each release a harness's runs reported on this node, so that its " +
+			"first run on another is noticed. What a box runs is what is " +
+			"installed where this node keeps its boxes, which is no other node's.",
+	},
+	{
 		Table: "mcp_instance_down",
 		Why: "When each tool server instance this node holds stopped serving, " +
 			"read back so an outage keeps its start across a restart. Each " +
