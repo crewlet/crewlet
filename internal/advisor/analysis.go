@@ -5,12 +5,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/org"
@@ -174,6 +174,50 @@ func (s *Served) Serve(tool string, answer any, records []Record) error {
 	return nil
 }
 
+// repository reports whether an answer names name as a repository. A page shows a subject as the
+// engine's own word, and what a model calls a repository may be a host it read of anywhere.
+func (s *Served) repository(name string) bool {
+	return name != "" && slices.ContainsFunc(slices.Collect(maps.Values(s.answers)),
+		func(answer any) bool { return holdsRepository(answer, name) })
+}
+
+// repositoryKeys are the keys the engine's answers name a repository under, or several, each by
+// itself or with the branch a rule holds for behind an @.
+var repositoryKeys = map[string]bool{"repo": true, "repo_name": true, "repository": true, "repos": true,
+	"repositories": true, "repositories_with_required_checks": true}
+
+// holdsRepository reports whether v, a value of an answer, or anything in it names name as a
+// repository.
+func holdsRepository(v any, name string) bool {
+	switch v := v.(type) {
+	case []any:
+		return slices.ContainsFunc(v, func(each any) bool { return holdsRepository(each, name) })
+	case map[string]any:
+		if v["kind"] == string(SubjectRepository) && v["name"] == name {
+			return true
+		}
+		for key, each := range v {
+			if repositoryKeys[key] && isRepository(each, name) || holdsRepository(each, name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isRepository reports whether v, a value under one of [repositoryKeys], is name or a list with
+// it.
+func isRepository(v any, name string) bool {
+	switch v := v.(type) {
+	case string:
+		repo, _, _ := strings.Cut(v, "@")
+		return repo == name
+	case []any:
+		return slices.ContainsFunc(v, func(each any) bool { return isRepository(each, name) })
+	}
+	return false
+}
+
 // Number is the whole number at from in the answers (read_3.entries[0].hits),
 // false where none is.
 func (s *Served) Number(from string) (int64, bool) { return s.read(from) }
@@ -319,19 +363,33 @@ func ground(s Submitted, served *Served, g Grounding) (Finding, Drop, []Repair) 
 			records = append(records, r)
 		}
 	}
-	facts := []Fact{}
+	facts, values := []Fact{}, []int64{}
 	for _, c := range s.Facts {
 		if got, ok := served.read(c.From); !ok || got != c.Value || c.Key == "" {
 			return Finding{}, DropWrongFact, nil
 		}
+		fact := Fact{Key: c.Key, Value: c.Value}
+		values = append(values, c.Value)
+		if c.WasFrom != "" {
+			was, ok := served.read(c.WasFrom)
+			if !ok {
+				return Finding{}, DropWrongFact, nil
+			}
+			fact.Was = &was
+			values = append(values, was)
+		}
+		facts = append(facts, fact)
+	}
+	rule := g.Wording(values...)
+	for i, c := range s.Facts {
 		// A NUMBER IS SAID WHAT IT COUNTS: a model's key is its own, and
 		// drawn as the label it read as "blocks 1" on the finding's page. A
 		// label the rule refuses, or none, is said by the engine; a unit
 		// missing or unknown is read off where the number was cited.
 		label := strings.TrimSpace(c.Label)
-		if label == "" || !plainWords(label, MaxAnalystFactLabel) {
-			if label = plainSaid(label, MaxAnalystFactLabel); label == "" {
-				label = plainSaid(labelOf(c.Key), MaxAnalystFactLabel)
+		if label == "" || rule.Problem(label, MaxAnalystFactLabel) != "" {
+			if label = rule.Said(label, MaxAnalystFactLabel); label == "" {
+				label = rule.Said(labelOf(c.Key), MaxAnalystFactLabel)
 			}
 			mend(RepairEngineWords)
 		}
@@ -340,36 +398,28 @@ func ground(s Submitted, served *Served, g Grounding) (Finding, Drop, []Repair) 
 			unit = unitOf(c)
 			mend(RepairEngineWords)
 		}
-		fact := Fact{Key: c.Key, Value: c.Value, Label: label, Unit: unit}
-		if c.WasFrom != "" {
-			was, ok := served.read(c.WasFrom)
-			if !ok {
-				return Finding{}, DropWrongFact, nil
-			}
-			fact.Was = &was
-		}
-		facts = append(facts, fact)
+		facts[i].Label, facts[i].Unit = label, unit
 	}
 	said := func(text string, limit int) string {
-		if plainWords(text, limit) {
+		if rule.Problem(text, limit) == "" {
 			return text
 		}
 		mend(RepairEngineWords)
-		return plainSaid(text, limit)
+		return rule.Said(text, limit)
 	}
 	headline, title, why, item := said(s.Headline, MaxAnalystTitle), said(s.Title, MaxAnalystTitle),
 		said(s.Why, MaxAnalystWhy), said(s.Item, MaxAnalystTitle)
 	if strings.TrimSpace(title) == "" {
-		title = headlineFrom(facts)
+		title = rule.headlineFrom(facts)
 		mend(RepairEngineWords)
 	}
 	if g.Headlines && headline != "" {
-		values := make([]int64, 0, len(facts))
+		counted := make([]int64, 0, len(facts))
 		for _, fact := range facts {
-			values = append(values, fact.Value)
+			counted = append(counted, fact.Value)
 		}
-		if !HeadlineGrounded(headline, values) {
-			headline = headlineFrom(facts)
+		if !HeadlineGrounded(headline, counted) {
+			headline = rule.headlineFrom(facts)
 			mend(RepairEngineWords)
 		}
 	}
@@ -378,7 +428,7 @@ func ground(s Submitted, served *Served, g Grounding) (Finding, Drop, []Repair) 
 		severity = SeverityNote
 		mend(RepairEngineWords)
 	}
-	subject, ok := subjectIn(g.Company, s.Subject)
+	subject, ok := subjectIn(g.Company, s.Subject, served)
 	if !ok {
 		subject = Subject{Kind: SubjectCompany}
 		mend(RepairSubject)
@@ -387,7 +437,7 @@ func ground(s Submitted, served *Served, g Grounding) (Finding, Drop, []Repair) 
 	// plain line saying what a person would do.
 	fix, ok := buildFix(s.Fix, served, g)
 	if !ok {
-		fix = Fix{Kind: FixNone, Options: []Option{}, Sentence: fixWords(g.Company, s.Fix)}
+		fix = Fix{Kind: FixNone, Options: []Option{}, Sentence: rule.fixWords(g.Company, s.Fix)}
 		mend(RepairNoFix)
 	}
 	fix = costGate(g.Company, s, facts, fix)
@@ -414,23 +464,9 @@ func ground(s Submitted, served *Served, g Grounding) (Finding, Drop, []Repair) 
 // MaxAnalystRecords bounds the records one analyst finding names.
 const MaxAnalystRecords = 5
 
-// plainWords holds a line of words to its bound: no address, no markup, no
-// control character, so it is read as text wherever it is drawn.
-func plainWords(s string, limit int) bool {
-	if utf8.RuneCountInString(s) > limit || strings.Contains(s, "://") || strings.ContainsAny(s, "<>`[]") {
-		return false
-	}
-	for _, r := range s {
-		if r < ' ' {
-			return false
-		}
-	}
-	return true
-}
-
 // subjectIn is the submitted subject as the chart names it, false where it
-// names a seat the chart does not hold.
-func subjectIn(c *config.Company, s Subject) (Subject, bool) {
+// names a seat the chart does not hold, or a repository no answer named.
+func subjectIn(c *config.Company, s Subject, served *Served) (Subject, bool) {
 	switch s.Kind {
 	case SubjectCompany:
 		return Subject{Kind: SubjectCompany}, true
@@ -439,7 +475,7 @@ func subjectIn(c *config.Company, s Subject) (Subject, bool) {
 			return Subject{Kind: SubjectSeat, Seat: s.Seat, Name: role.Name}, true
 		}
 	case SubjectRepository:
-		if plainWords(s.Name, MaxAnalystTitle) && s.Name != "" {
+		if served.repository(s.Name) {
 			return Subject{Kind: SubjectRepository, Name: s.Name}, true
 		}
 	}

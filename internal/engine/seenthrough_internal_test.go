@@ -209,3 +209,42 @@ func TestAPickupMovesItsItemsSeenThroughMark(t *testing.T) {
 		t.Errorf("after a pickup naming no change, a notice on its item ran %d turns, want one", got)
 	}
 }
+
+// A LATER MESSAGE THAT GOES FIRST TAKES NOBODY'S WORDS WITH IT. Two people write on
+// one item: one comments without naming anybody, then the other names the seat,
+// whose message the inbox hands over first. Its turn marks the item's conversation
+// read past the comment it was never shown, which then runs a turn of its own. The
+// item's own move below it, which the turn's header held, runs none.
+//
+// Mutation: absorb whatever asks the seat for nothing, and the comment is lost.
+func TestACommentRunsThoughALaterMessageWentFirst(t *testing.T) {
+	t.Parallel()
+	reg := notify.NewRegistry(audienceChart(t), nil)
+	seat := newMarkedSeat()
+	beside := itemTask("t-1", worklet.StatusInProgress)
+	beside.Assignee, beside.Collaborators = "qa", []string{"swe"}
+	moved := beside
+	moved.Status = worklet.StatusInReview
+	asked := worklet.Wake{Kind: worklet.ChangeComment, Before: beside, After: beside,
+		Comment:  &worklet.Comment{ID: "c-2", Body: "@swe take the API first", AuthorKind: worklet.AuthorHuman},
+		Mentions: []string{"swe"}}.Notify(nil)
+	state := trackerNotice(t, reg, "op-move", "t-1", "cto", worklet.AuthorAgent,
+		worklet.Wake{Kind: worklet.ChangeStatus, Before: beside, After: moved}.Notify(nil), 37, "swe")
+	comment := trackerNotice(t, reg, "op-aside", "t-1", "cto", worklet.AuthorHuman,
+		worklet.Wake{Kind: worklet.ChangeComment, Before: beside, After: beside,
+			Comment: &worklet.Comment{ID: "c-1", Body: "keep eu-west-1", AuthorKind: worklet.AuthorHuman}}.Notify(nil), 38, "swe")
+	later := trackerNotice(t, reg, "op-ask", "t-1", "ada", worklet.AuthorHuman, asked, 40, "swe")
+	if obliges(comment) || obliges(state) || !obliges(later) {
+		t.Fatal("the comment and the move ask nothing and the later message asks, or the case proves nothing")
+	}
+
+	if got := seat.drain(t, later); got != 1 {
+		t.Fatalf("the later message ran %d turns, want one", got)
+	}
+	if got := seat.drain(t, comment); got != 1 {
+		t.Errorf("the comment nobody was shown ran %d turns, want one", got)
+	}
+	if got := seat.drain(t, state); got != 0 || !slices.Equal(seat.absorbed, []string{state.ID.String()}) {
+		t.Errorf("the item's move ran %d turns and absorbed %v, want it absorbed", got, seat.absorbed)
+	}
+}

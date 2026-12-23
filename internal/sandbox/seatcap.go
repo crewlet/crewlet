@@ -549,7 +549,8 @@ func (c *Coordinator) HandBack(ctx context.Context, handle, key string) (int, er
 // while the inbox holds as many aside as it keeps (internal/queue's MaxAside):
 // the mail behind it waits on the broker in order, as at the cap, until a
 // readmit hands some back or no run of the seat holds
-// ([Coordinator.readmitFreed]). The delivery's deferral stands meanwhile.
+// ([Coordinator.readmitFreed]). The delivery's deferral stands meanwhile. A seat with
+// no run is held only for mail that waits for room, which its call hands back.
 //
 // full says whether the inbox still keeps no more, asked under the lock a
 // readmit lets the hold go under: a run leaving between the caller's own look
@@ -558,7 +559,7 @@ func (c *Coordinator) HandBack(ctx context.Context, handle, key string) (int, er
 func (c *Coordinator) HoldForAside(ctx context.Context, handle string, full func() bool) bool {
 	c.mu.Lock()
 	still := full()
-	if still && c.runs[handle].holding > 0 {
+	if still && (c.runs[handle].holding > 0 || c.room.seats[handle] != nil) {
 		c.asideFull[handle] = true
 	}
 	c.mu.Unlock()

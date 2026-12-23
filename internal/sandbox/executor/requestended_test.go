@@ -138,7 +138,8 @@ var endedRows = map[string]endedRow{
 			"refused": grokSteps + grokRetries(time.Now(), time.Hour) + grokCut}},
 	// Its chat file, which alone holds a request of a background subagent's.
 	executor.QwenCodeName: {in: func(p executor.Paths) []string {
-		return []string{p.QwenDir() + "/projects/-w/chats/" + fixtureSession + ".jsonl"}
+		session := p.QwenDir() + "/projects/-w/chats/" + fixtureSession
+		return []string{session + ".jsonl", session + ".telemetry.json"}
 	}, open: map[string]string{"asked": qwenAsks, "cut off": qwenAsks + qwenChat("e1", `"phase":"ended","outcome":"cancelled"`),
 		"a subagent's": qwenAsks + qwenChat("e2", `"subagentId":"a","phase":"started"`) + qwenAnswered},
 		over: map[string]string{"in a tool": qwenAsks + qwenAnswered, "refused": qwenAsks + qwenChat("e1", `"phase":"ended","outcome":"error"`)}},
@@ -235,8 +236,10 @@ func TestARequestUnansweredAsItsRunEndedIsMarked(t *testing.T) {
 							main := row.in(p)[0]
 							files := map[string]string{main: "{}\n"}
 							if len(row.in(p)) > 1 {
-								// A SUBAGENT'S RECORD THAT ENDED ANSWERED says nothing of the main's.
-								files[row.in(p)[1]] = row.over[slices.Sorted(maps.Keys(row.over))[0]]
+								// ANOTHER RECORD THAT ENDED ANSWERED, a subagent's or the session's
+								// other file, says nothing of this one's: each request is in one file.
+								files[row.in(p)[1]] = strings.ReplaceAll(row.over[slices.Sorted(maps.Keys(row.over))[0]],
+									`"executionId":"e1"`, `"executionId":"e0"`)
 							}
 							files[row.in(p)[at]] = lines
 							return files
@@ -475,12 +478,22 @@ func TestAnEarlierRunsUnansweredRequestMarksNoLaterOne(t *testing.T) {
 		executor.MuseName: {museAsks, museAnswered}, executor.GrokName: {grokSteps + grokCut, grokAnswered},
 		executor.QwenCodeName: {qwenAsks, qwenChat("e2", `"phase":"started"`) + qwenChat("e2", `"phase":"ended","outcome":"success"`)},
 	} {
-		in := endedRows[name].in
-		added := recordsAdded(t, harnessOf(t, name), func(p executor.Paths) map[string]string {
-			return map[string]string{in(p)[0]: ending[0]}
-		}, func(p executor.Paths) map[string]string { return map[string]string{in(p)[0]: ending[1]} })
-		if strings.Contains(added, executor.UnansweredMark) {
-			t.Errorf("%s: an earlier run's request marks this one:\n%s", name, added)
+		in, places := endedRows[name].in, 1
+		if name == executor.QwenCodeName {
+			places = 2 // either file of the session
+		}
+		for at := range places {
+			left := func(lines string) func(p executor.Paths) map[string]string {
+				return func(p executor.Paths) map[string]string {
+					files := map[string]string{in(p)[0]: "{}\n"}
+					files[in(p)[at]] = lines
+					return files
+				}
+			}
+			added := recordsAdded(t, harnessOf(t, name), left(ending[0]), left(ending[1]))
+			if strings.Contains(added, executor.UnansweredMark) {
+				t.Errorf("%s: an earlier run's request in %s marks this one:\n%s", name, in(executor.Paths{})[at], added)
+			}
 		}
 	}
 }

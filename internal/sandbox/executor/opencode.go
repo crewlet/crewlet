@@ -2087,8 +2087,10 @@ type openCodeEvents struct {
 	readBound  int
 	transcript transcriptLines
 	// seq numbers the run's tool calls ([activityline]).
-	seq     int
-	errText string
+	seq int
+	// errText is the last error the stream carried, and errEvent its event
+	// whole, by whose `error.type` a spent plan is told ([sandbox.Result.Event]).
+	errText, errEvent string
 	// overflowed is whether the last error the stream carried is OpenCode's
 	// own for a conversation past its model's context.
 	overflowed bool
@@ -2201,7 +2203,7 @@ func (d *openCodeEvents) Line(line []byte) {
 			if !d.following {
 				d.answer(ev.Part.MessageID, chunk)
 			}
-			d.transcript.add(chunk)
+			d.transcript.said(chunk)
 		}
 	case openCodeWaitEvent:
 		var agents []string
@@ -2232,7 +2234,7 @@ func (d *openCodeEvents) Line(line []byte) {
 		d.tool(d.seq, ev)
 	case "error":
 		d.ended = true
-		d.errText = errorText(ev.Error)
+		d.errText, d.errEvent = errorText(ev.Error), boundedEvent(line)
 		d.overflowed = openCodeContextOverflow(ev.Error)
 		d.transcript.add(activityline.Words(activityline.TagError, d.errText))
 	case openCodeShellEvent:
@@ -2612,7 +2614,7 @@ func (d *openCodeEvents) Result() sandbox.Result {
 	// for the later ones, so a count off them would be right only by luck. None
 	// reported counts as the one call the engine asked for.
 	if !success {
-		res.Error = d.errText
+		res.Error, res.Event = d.errText, d.errEvent
 		if d.countLost {
 			res.Error = openCodeCountLostWords
 		}

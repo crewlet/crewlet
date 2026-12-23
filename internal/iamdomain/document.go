@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsoncarry"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // The typed payloads, one per (subject kind, op) that writes rows. Each is
@@ -678,6 +679,11 @@ type Generation struct {
 	By                 string    `json:"by,omitempty"`
 
 	Extra map[string]json.RawMessage `json:"-"`
+
+	// From is the generations of this log the re-anchored rows went through, nil from a
+	// build that doesn't say, and GivenUp whose rows the operator accepted losing ([statelog.Decided]).
+	From    []uint32           `json:"from,omitempty"`
+	GivenUp []statelog.GivenUp `json:"given_up,omitempty"`
 }
 
 // The encode/decode pairs follow [jsoncarry]'s rule: a decode keeps what it

@@ -77,6 +77,11 @@ const (
 	// it made a model request, and it is retired. Deliberate.
 	LossResumeRefused Loss = "resume_refused"
 
+	// LossResumeUnstarted is when two runs in a row ended in the session before
+	// their turn began and nothing said why, and the model of one in a fresh session
+	// then answered ([Unstarted]), so it is retired. Deliberate.
+	LossResumeUnstarted Loss = "resume_unstarted"
+
 	// LossRootsWithheld is when the run's script refused to resume the session
 	// because its resume would load a repository's config its start does not
 	// (Antigravity CLI's, which loads every root a conversation was ever
@@ -112,13 +117,13 @@ const (
 var Losses = []Loss{
 	LossTooLarge, LossKeepFailed, LossNoSpoolRoom, LossStoreRefused, LossLogRefused, LossCaptureLate,
 	LossReleaseFloor, LossBoxRefused, LossRestoreFailed, LossBoxLost, LossUnstated,
-	LossContextExhausted, LossRequestRefused, LossResumeRefused, LossRootsWithheld, LossHistoryTooLarge,
-	LossHarnessChanged, LossBudgetFloor, LossEntryChanged, LossNodeMemory,
+	LossContextExhausted, LossRequestRefused, LossResumeRefused, LossResumeUnstarted, LossRootsWithheld,
+	LossHistoryTooLarge, LossHarnessChanged, LossBudgetFloor, LossEntryChanged, LossNodeMemory,
 }
 
 // deliberate are the losses the engine chose, which burn no objective.
-var deliberate = []Loss{LossContextExhausted, LossRequestRefused, LossResumeRefused, LossRootsWithheld,
-	LossHistoryTooLarge, LossHarnessChanged, LossBudgetFloor, LossEntryChanged, LossNodeMemory}
+var deliberate = []Loss{LossContextExhausted, LossRequestRefused, LossResumeRefused, LossResumeUnstarted,
+	LossRootsWithheld, LossHistoryTooLarge, LossHarnessChanged, LossBudgetFloor, LossEntryChanged, LossNodeMemory}
 
 // Valid reports whether l is one this build names. A newer build's loss off
 // the wire is a value all the same, worded [UnnamedLossWords].
@@ -148,7 +153,7 @@ func (l Loss) Stated() Loss {
 }
 
 // Fault reports whether l is a bad event for the session_carry objective:
-// every loss but the deliberate nine, a newer build's unnamed one included,
+// every loss but the deliberate ones, a newer build's unnamed one included,
 // since a loss this build cannot name is not one it chose.
 func (l Loss) Fault() bool { return !slices.Contains(deliberate, l) }
 
@@ -189,6 +194,8 @@ func (l Loss) Words() string {
 		return "its model's provider refused the request its session makes"
 	case LossResumeRefused:
 		return "its harness refused to resume its session"
+	case LossResumeUnstarted:
+		return "two runs in a row could not start in its session"
 	case LossRootsWithheld:
 		return "resuming its session could load a repository's config this start does not"
 	case LossHistoryTooLarge:

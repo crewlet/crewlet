@@ -4,7 +4,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -221,5 +223,34 @@ func TestOnlyWordsTheirActorWroteAreDeclaredAComment(t *testing.T) {
 		if (got != nil) != c.comment || got != nil && got.On != "main.go:7" {
 			t.Errorf("%s: declared %+v, want a comment %v", name, got, c.comment)
 		}
+	}
+}
+
+// WHAT AN EVENT STATES FITS ONE ITEM: a fact past its bound is cut and says so, one
+// the event has no room for is counted, a blank one is no fact, and no sentence
+// is nothing stated.
+//
+// Mutation: drop a fact uncounted, cut one silently, or lift either bound, and
+// this goes red.
+func TestWhatAnEventStatesIsBoundedAndCountsWhatItLeavesOut(t *testing.T) {
+	t.Parallel()
+	if got := notify.Happening("", types.NotificationFact{Label: "Link", Value: "x"}); got != nil {
+		t.Errorf("no sentence states %+v", got)
+	}
+	long := strings.Repeat("é", types.MaxFactRunes+1)
+	got := notify.Happening("It broke.", types.NotificationFact{Label: "Title", Value: long},
+		types.NotificationFact{Label: "Link", Value: " "}, types.NotificationFact{Label: "Changed", Value: long},
+		types.NotificationFact{Label: "Status", Value: "open"})
+	want := strings.Repeat("é", types.MaxFactRunes-1) + "…"
+	if len(got.Facts) != 2 || got.Facts[0].Value != want || got.Facts[1].Label != "Status" || got.Left != 1 {
+		t.Errorf("it states %d facts and leaves out %d, want the cut title, the status, and 1 left out",
+			len(got.Facts), got.Left)
+	}
+	total := 0
+	for _, f := range got.Facts {
+		total += utf8.RuneCountInString(f.Label + f.Value)
+	}
+	if total > types.MaxFactsRunes {
+		t.Errorf("its facts run %d characters, past %d", total, types.MaxFactsRunes)
 	}
 }

@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { repoRoot } from "~/test/engineFiles.ts";
-import { defectDraft, issueDraft, issueLink, issuesAbout } from "./issueDraft.ts";
+import { defectDraft, issueDraft, issueLink, issuesAbout, lookDraft } from "./issueDraft.ts";
 import type { StepMark } from "./phases.ts";
 
 const mark = (over: Partial<StepMark> = {}): StepMark => ({
@@ -212,6 +212,49 @@ describe("a bug the engine found in itself", () => {
       title: "Something new",
       body: expect.stringContaining("```json\n{\n}\n```"),
     });
+  });
+});
+
+describe("a finding the Advisor's model put down to a bug in Crewlet", () => {
+  const found = {
+    title: "Crewlet keeps hitting the same error.",
+    named: "store_write_failed",
+    counted: ["Times in the last hour: 14", "Servers: 2"],
+    cause: "A write that fails is tried for ever.",
+  };
+
+  // THE MODEL'S WORDS CAN DO NOTHING ON GITHUB BUT BE READ: they stand in a code block, with
+  // what the engine counted, and the title opens on the error's own name, by which the
+  // issues about one error are found.
+  //
+  // Mutations, each red: put the cause outside the block; leave the name out of the title;
+  // leave the numbers out; leave the version out.
+  test("is drafted from its numbers and the model's words, in a code block", () => {
+    const draft = lookDraft(
+      { ...found, cause: "A write is tried for ever, says @someone. Closes #1." },
+      { version: VERSION },
+    );
+    expect(draft.title).toBe(
+      "store_write_failed: A write is tried for ever, says @someone. Closes #1.",
+    );
+    const { inside, outside } = read(draft.body);
+    expect(inside.split("\n")).toEqual([
+      "Found: Crewlet keeps hitting the same error: store_write_failed",
+      "Times in the last hour: 14",
+      "Servers: 2",
+      "Cause: A write is tried for ever, says @someone. Closes #1.",
+    ]);
+    expect(outside).toContain("## What happened");
+    expect(outside).toContain(`- Crewlet version: ${VERSION}, when this was drafted`);
+    expect(outside).not.toMatch(/@|#1/);
+  });
+
+  // Mutation: say a name, a cause or a version nobody gave as an empty line.
+  test("leaves out what nobody knows", () => {
+    const draft = lookDraft({ ...found, named: "", cause: "", counted: [] }, { version: "" });
+    expect(draft.title).toBe("Crewlet keeps hitting the same error.");
+    expect(read(draft.body).inside).toBe("Found: Crewlet keeps hitting the same error");
+    expect(draft.body).not.toContain("## Environment");
   });
 });
 

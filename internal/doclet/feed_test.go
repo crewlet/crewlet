@@ -16,7 +16,9 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/notify/notifytest"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/recordseal"
 )
 
@@ -62,6 +64,9 @@ func TestACommittedRecordWakesThePeopleWatchingThePage(t *testing.T) {
 	if got.Comment != nil {
 		t.Error("a save is declared a comment, so a run is handed its note as all that happened")
 	}
+	saved := got.Inbound
+	saved.Fence = provenance.NewBoundary()
+	notifytest.States(t, saved, notify.Render(doclet.Prompt{}, saved, nil), true, "Runbook")
 	if got.Inbound.Metadata[doclet.MetaVersion] != "2" {
 		t.Errorf("the wake reports version %q, want 2 — its reader passes that "+
 			"number back as `base_version`",

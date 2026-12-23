@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/notify/notifytest"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -234,6 +235,7 @@ func TestAnAlarmWakeSendsItsSeatToTheFleetsCurrentState(t *testing.T) {
 		}
 		n := routed[0].Inbound
 		body := prompt.Build(n, nil)
+		notifytest.States(t, n, body, true, "trim_blocked", "node-b")
 		for _, part := range append(want, "`trim_blocked`", "`node-b`", "`tracker` log", "held 3h",
 			meaning, "`fleet_health` with `firing: true`") {
 			if !strings.Contains(body, part) {

@@ -26,7 +26,11 @@ import (
 // and never more than that many overlap, so busy never reads above 100%. A
 // union of the turns' intervals cannot be read (a turn's segments are spread
 // over the data nodes, and only its ending record states its duration), and
-// would call a seat with a slot free all day fully busy.
+// would call a seat with a slot free all day fully busy. A seat no number limits
+// has no capacity to be busy against: its work waits for its node's room, which has
+// alarms of its own, or by its own choice. So no group holding one is offered a seat.
+// One turn's time is still the least it could have spent, so a seat idle against
+// that is idle.
 
 // The staffing classes: the owner's to add a seat like the busiest of a group
 // whose work waits for it, and a note that a group of idle seats could lose one.
@@ -95,12 +99,17 @@ type SeatTime struct {
 func (s Staffing) available(t SeatTime) time.Duration { return max(s.To.Sub(s.From)-t.Stopped, 0) }
 
 // capacity is the turn-time role r's seat could have spent over the window: its
-// available time for each turn it runs at once. THE CAP THE ROLE HOLDS NOW, in
-// the document judged: a revision that changed it mid-window makes the figure
-// approximate across the change, where [Staffing.unchanged] holds only the
-// seats themselves to the window.
+// available time for each turn it runs at once, and one turn's, the least it could
+// have, for a seat no number limits. THE CAP THE ROLE HOLDS NOW, in the document
+// judged: a revision that changed it mid-window makes the figure approximate across
+// the change, where [Staffing.unchanged] holds only the seats themselves to the
+// window.
 func (s Staffing) capacity(t SeatTime, r *config.Role) time.Duration {
-	return s.available(t) * time.Duration(r.Seat().Sandbox.ConcurrentRuns())
+	runs, limited := r.Seat().Sandbox.ConcurrentRuns()
+	if !limited {
+		runs = 1
+	}
+	return s.available(t) * time.Duration(runs)
 }
 
 // idle is what is left of the seat's capacity after its busy time.
@@ -308,8 +317,8 @@ func (s Staffing) measured(g seatGroup) bool {
 // addSeat is one finding per group whose work waited for its seats day after
 // day while every seat of it was busy against its capacity: the owner's to let
 // its seats run one more turn at once, or to add a seat like its busiest.
-// Silent without exact numbers over the whole week, an unchanged group, and
-// ten items worked.
+// Silent without exact numbers over the whole week, an unchanged group, ten items
+// worked, and a number on every seat's runs.
 func addSeat(c *config.Company, ev Evidence) []Finding {
 	s := ev.StaffingWeek
 	if s == nil {
@@ -332,7 +341,8 @@ func addSeat(c *config.Company, ev Evidence) []Finding {
 		for _, r := range g.roles {
 			t := s.Seats[r.Seat().Handle()]
 			a := s.capacity(t, r)
-			if a == 0 || s.idle(t, r)*100 > maxIdlePercent*a || t.Busy*100 < minBusyPercent*a {
+			if _, limited := r.Seat().Sandbox.ConcurrentRuns(); !limited || a == 0 ||
+				s.idle(t, r)*100 > maxIdlePercent*a || t.Busy*100 < minBusyPercent*a {
 				ok = false
 				break
 			}
@@ -501,9 +511,10 @@ func addSeatFix(c *config.Company, g seatGroup, template *config.Role) Fix {
 			"it needs by hand.", template.Name)}
 }
 
-// raiseConcurrentRuns is g's unit with each of g's seats taking one more turn at
-// once than the sandbox.max_concurrent_runs it holds now, from the redacted
-// document where redact ([rolesOf]); false where a seat is not found.
+// raiseConcurrentRuns is g's unit with each of g's seats, every one held to a
+// number, taking one more turn at once than the sandbox.max_concurrent_runs it holds
+// now, from the redacted document where redact ([rolesOf]); false where a seat is not
+// found.
 func raiseConcurrentRuns(c *config.Company, g seatGroup, redact bool) (Change, bool) {
 	roles, ok := rolesOf(c, g.unit.ID, redact)
 	if !ok {
@@ -511,7 +522,8 @@ func raiseConcurrentRuns(c *config.Company, g seatGroup, redact bool) (Change, b
 	}
 	raised := map[string]int{}
 	for _, r := range g.roles {
-		raised[r.Seat().Handle()] = r.Seat().Sandbox.ConcurrentRuns() + 1
+		runs, _ := r.Seat().Sandbox.ConcurrentRuns()
+		raised[r.Seat().Handle()] = runs + 1
 	}
 	found := 0
 	for i, r := range roles {

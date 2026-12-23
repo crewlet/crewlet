@@ -592,7 +592,7 @@ func TestACreateAnsweredWithAnExistingConsumerIsJudged(t *testing.T) {
 					"records the broker will never hand over again",
 					js.deletes, js.creates)
 			}
-			held, err := cons.consumerFor(t.Context())
+			held, err := cons.placed()
 			if err != nil {
 				t.Fatalf("the handle holds no consumer: %v", err)
 			}
@@ -659,7 +659,14 @@ type failedRebuildJS struct {
 	// the broker being asked what it holds and not saying.
 	readBackErr error
 
-	lookups, deletes int
+	lookups, deletes, moves int
+}
+
+func (f *failedRebuildJS) ResetConsumerToSequence(context.Context, string, string,
+	uint64) (*jetstream.ConsumerResetResponse, error) {
+
+	f.moves++
+	return &jetstream.ConsumerResetResponse{}, nil
 }
 
 // rebuiltAt is the creation instant of a consumer the fake's create makes,
@@ -862,7 +869,7 @@ func failedRebuildCase(t *testing.T, tc failedRebuild, once bool) {
 		t.Fatalf("a consumer whose drift costs only time failed the boot "+
 			"when its rebuild failed: %v", err)
 	}
-	held, err := cons.consumerFor(t.Context())
+	held, err := cons.placed()
 	if err != nil {
 		t.Fatalf("the kept handle names no consumer: %v", err)
 	}
@@ -871,6 +878,18 @@ func failedRebuildCase(t *testing.T, tc failedRebuild, once bool) {
 			"one the broker holds, created %s — a handle naming the "+
 			"wrong one fails every fetch for the life of the process",
 			got, holds)
+	}
+	// A KEPT ONE STANDS ELSEWHERE, and is not taken for a reader in place: the
+	// applier's start has it moved.
+	elsewhere := 0
+	if logged == "jetstream_domain_consumer_rebuild_failed" {
+		elsewhere = 1
+	}
+	if err := cons.ResumeAt(t.Context(), 4); err != nil {
+		t.Fatalf("the applier's start did not place the kept reader: %v", err)
+	}
+	if js.moves != elsewhere {
+		t.Errorf("the applier's start had the kept reader moved %d time(s), want %d", js.moves, elsewhere)
 	}
 	if line := logLine(t, &out, logged); !strings.Contains(line, "level=WARN") &&
 		logged == "jetstream_domain_consumer_rebuild_failed" {
@@ -945,8 +964,7 @@ func TestAResetsDeleteIsReAskedOnADeadlineOfItsOwn(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		js := &droppedDeleteJS{}
 		q := &Queue{js: js, cfg: Config{ClusterName: "crewlet-test"}, log: slog.Default()}
-		c := &DomainConsumer{q: q, stream: "CREWLET_PAGES_LOG", name: "statelog__reset",
-			want: domainConsumerConfig("statelog__reset", 0)}
+		c := &DomainConsumer{q: q, stream: "CREWLET_PAGES_LOG", name: "statelog__reset"}
 
 		// A CALLER WITH NO DEADLINE OF ITS OWN, which is what an adoption
 		// passes.
@@ -971,7 +989,7 @@ func TestAResetsDeleteIsReAskedOnADeadlineOfItsOwn(t *testing.T) {
 					"the clustered %v ask term of its own", i+1, got, term)
 			}
 		}
-		if got := c.want.OptStartSeq; got != 4 {
+		if got := c.place; got != 4 {
 			t.Fatalf("the reset landed at %d, want 4", got)
 		}
 	})

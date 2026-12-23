@@ -15,6 +15,9 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
@@ -223,8 +226,8 @@ func TestOnlyACapOrAHoldKeepsAWakeAboutItsWorkFromARun(t *testing.T) {
 // counted as the cap's; the requester's and a lead's after it still join.
 //
 // Mutation: drop the newest item for the next message, count the one left as
-// matching no rule, or file every writer's into the kept room or none, a
-// meet's among them, and this goes red.
+// matching no rule, or file every writer's into the kept room or none, an
+// event's as its writer's or a meet's among them, and this goes red.
 func TestAMessagePastARunsCapIsLeftToATurnOfItsOwn(t *testing.T) {
 	t.Parallel()
 	r := newChartRig(t)
@@ -251,6 +254,24 @@ func TestAMessagePastARunsCapIsLeftToATurnOfItsOwn(t *testing.T) {
 		if got := r.filed(t); !slices.Contains(got, ev.ID.String()) {
 			t.Errorf("%s's message found no room on the run's record behind the colleague's %d", writer, holds)
 		}
+	}
+	// AN EVENT IS NOBODY'S WORDS, whoever caused it: one push can fail ten checks,
+	// and the room kept is for what the requester says next.
+	// It stays queued, for a turn of its own.
+	closed := events.New(types.ExternalNotification{NotificationSource: "worklet", SourceEventType: "status",
+		Sender: "lead", Addressed: true, Happened: notify.Happening("An issue you are assigned to was CLOSED."),
+		Writer: &types.NotificationWriter{Kind: iam.ActorHuman, Seat: "lead"}}, events.TraceContext{})
+	closed.Payload = map[string]any{notify.ConversationField: "chat:C1", notify.PartitionField: "chat:C1"}
+	if err := r.q.Publish(t.Context(), r.subject, closed); err != nil {
+		t.Fatal(err)
+	}
+	refused := counts()["refused/wakes_spent"]
+	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+	if got := r.filed(t); slices.Contains(got, closed.ID.String()) {
+		t.Error("the requester's event took room kept for what they say")
+	}
+	if got := counts()["refused/wakes_spent"]; got <= refused {
+		t.Errorf("counted %d refusals after %d, want the event counted as the cap's", got, refused)
 	}
 	// NOR DOES A MEET'S MESSAGE TAKE THE KEPT ROOM, however many it sends.
 	run := mustRow(t, r.store, "run-1")

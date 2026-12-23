@@ -174,6 +174,21 @@ func StatelogJobs(domains map[string]OpsHorizon) []Job {
 	return jobs
 }
 
+// ConsumedJobs is the sweep of the names of the records a node's rows hold, one job per
+// log that claims identity. PER NODE, since each node names its own, and with no horizon:
+// how far the log was trimmed decides, not an age.
+func ConsumedJobs(logs map[string]func(ctx context.Context) (int64, error)) []Job {
+	jobs := make([]Job, 0, len(logs))
+	for _, name := range slices.Sorted(maps.Keys(logs)) {
+		sweep := logs[name]
+		jobs = append(jobs, Job{
+			Name: name + "_consumed", Scope: NodeLocal,
+			Run: func(ctx context.Context, _, _ time.Time) (int64, error) { return sweep(ctx) },
+		})
+	}
+	return jobs
+}
+
 // Meets is the sweep's side of the meets between seats (internal/meet).
 // Declared here, by the consumer: what a close means on the wire (the
 // engine's word to every seat in it, its row) is the engine's, and this

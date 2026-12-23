@@ -627,6 +627,10 @@ type DomainInputs struct {
 	// backup-age alarm ages. Nil where no backup covers the log.
 	BackupAge *time.Duration
 
+	// BackupEarlier is that the copy is of the log as it was before a reanchor, so
+	// nothing of the log as it is now is backed up. BackupAge is nil then.
+	BackupEarlier bool
+
 	// CreatedAt is when the log was made ([Runner.StreamCreatedAt]), and zero
 	// where that is unknown: how long one no backup covers has gone without.
 	CreatedAt time.Time
@@ -1163,7 +1167,7 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 		if d.BlockedBy != "" && !d.BlockedSince.IsZero() {
 			perDomain.TrimBlockedFor = in.At.Sub(d.BlockedSince)
 		}
-		perDomain.BackupAge = held.BackupAge
+		perDomain.BackupAge, perDomain.BackupEarlier = held.BackupAge, held.BackupEarlier
 		if !held.CreatedAt.IsZero() {
 			perDomain.LogAge = Age(in.At.Sub(held.CreatedAt))
 		}

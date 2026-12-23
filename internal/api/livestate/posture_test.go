@@ -242,10 +242,11 @@ func TestAFlowReadsTheSeatsStopReasonAndItsReset(t *testing.T) {
 // RUNS FILL ITS CAP. A seat running two at once (sandbox.max_concurrent_runs:
 // 2) with one run parked has a slot free and takes other work; once a second
 // run fills it, the parked run holds the rest until a person answers. Every
-// parked run's item reads waiting on its own.
+// parked run's item reads waiting on its own. A seat no number limits always has
+// room for other work, however many of its runs wait.
 //
-// Mutation: read any parked run as holding the seat, or keep only the oldest
-// parked run, and the free seat's item is held or the second ask is lost.
+// Mutation: read any parked run as holding the seat, keep only the oldest parked
+// run, or read no number as one run, and an item reads held or the second ask is lost.
 func TestAParkedRunHoldsItsSeatOnlyAtItsCap(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 10, 27, 23, 20, 0, 0, time.UTC)
@@ -284,6 +285,12 @@ func TestAParkedRunHoldsItsSeatOnlyAtItsCap(t *testing.T) {
 	}
 	if flows["other"] != "held/parked_elsewhere since 2026-10-27T22:30:00Z" {
 		t.Errorf("other reads %s with both runs parked, want held since the first parked", flows["other"])
+	}
+
+	free := newFlowEstate(t, projected{state: s, seats: map[string]livestate.PostureSeat{"id-ops": {Handle: "ops"}}})
+	free.task("other", "ops", worklet.PriorityNormal, now.Add(-time.Hour))
+	if flows, _ = free.flows(now); strings.HasPrefix(flows["other"], "held/parked_elsewhere") {
+		t.Errorf("other reads %s on a seat no number limits, want it not held", flows["other"])
 	}
 }
 

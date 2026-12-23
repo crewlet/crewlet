@@ -2204,6 +2204,7 @@ evict node-4 (operation 01a0cd85-735a-7294-9d3e-38998abd698c.evict-node-4)
   atlas: applied at CREWLET_ATLAS_LOG 310
   advisor: applied at CREWLET_ADVISOR_LOG 5140
   node-4 stays COUNTED for about a minute, so a live node is certain to have read its own tombstone before the trim passes it.
+  Rows only that node holds can be lost: it keeps them until it takes another node's snapshot, which replaces them.
   tracker trim floor 918100000 → 918100000
   pages trim floor 4100 → 4100
   iam trim floor 57000 → 57000

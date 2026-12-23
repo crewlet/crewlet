@@ -105,6 +105,7 @@ func twoDifferentTasks() (worklet.Task, worklet.Task) {
 		Fields:          map[string]json.RawMessage{"f-sev": json.RawMessage(`"low"`)},
 		StartAt:         &start,
 		DueAt:           &due,
+		WaitReason:      "the vendor",
 		EstimateMinutes: 30,
 		Points:          1,
 	}
@@ -137,6 +138,7 @@ func twoDifferentTasks() (worklet.Task, worklet.Task) {
 		},
 		StartAt:         &earlier,
 		DueAt:           &later,
+		WaitReason:      "a review",
 		EstimateMinutes: 90,
 		Points:          5,
 	}

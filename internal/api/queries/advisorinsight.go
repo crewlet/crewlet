@@ -120,6 +120,9 @@ func pageLabel(page advisor.Page, target string) string {
 	return "Open the page"
 }
 
+// draftIssue is the press that opens a drafted issue on the finding's own page.
+func draftIssue() *AdvisorAction { return &AdvisorAction{Kind: ActionFix, Label: "Draft the issue"} }
+
 // actionsOf is a fix's actions: the first option of a configuration change
 // primary and the others beside it, or the one step its kind takes.
 func actionsOf(fix advisor.Fix) AdvisorActions {
@@ -151,7 +154,7 @@ func actionsOf(fix advisor.Fix) AdvisorActions {
 	case advisor.FixAskCrewlet:
 		out.Primary = &AdvisorAction{Kind: ActionAsk, Label: "Ask Crewlet to draft it", Question: some(fix.Prompt)}
 	case advisor.FixDraftIssue:
-		out.Primary = &AdvisorAction{Kind: ActionFix, Label: "Draft the issue"}
+		out.Primary = draftIssue()
 	case advisor.FixNone:
 	default:
 		out.Primary = &AdvisorAction{Kind: ActionFix, Label: "See the fix"}

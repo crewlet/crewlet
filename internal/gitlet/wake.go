@@ -210,11 +210,22 @@ func inboundOf(record MutationRecord, payload any, recordID string, c Concern) n
 		// more than its words.
 		declared = notify.Commented(meta, body, said.Anchor.place())
 	}
+	var did *types.NotificationEvent
+	if declared == nil && c.Reason != ReasonMention {
+		// Never a mention outside a comment: an ask of its own, which a turn
+		// takes up.
+		did = notify.Happening(wakeOpener(c.Reason, meta),
+			types.NotificationFact{Label: "Change", Value: r.ChangeRef},
+			types.NotificationFact{Label: "Title", Value: r.Title},
+			types.NotificationFact{Label: "Work item", Value: meta[MetaWorkKey]},
+			types.NotificationFact{Label: "Why its work item was not closed", Value: r.NotClosed})
+	}
 	return notify.Inbound{
 		Source:      Source,
 		EventType:   string(record.Op),
 		Sender:      r.Actor,
 		Comment:     declared,
+		Happened:    did,
 		Subject:     subject.Text,
 		SubjectRefs: subject.Refs,
 		Body:        body,

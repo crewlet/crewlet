@@ -1383,19 +1383,31 @@ func appendEviction(t *testing.T, running *runningLog, opID, node string) uint64
 	return appendEvictionAs(t, running, opID, node, 0, "")
 }
 
+// appendReadmission appends the record that takes node's eviction back.
+func appendReadmission(t *testing.T, running *runningLog, opID, node string) uint64 {
+	t.Helper()
+	return appendStanding(t, running, opID, 0, "", worklet.Eviction{NodeID: node, Readmitted: true})
+}
+
 // appendEvictionAs is [appendEviction] as a named writer standing in a given
 // generation publishes it: the two stamps a peer's record carries.
 func appendEvictionAs(t *testing.T, running *runningLog, opID, node string,
 	gen uint32, writer string) uint64 {
 
 	t.Helper()
-	subject := worklet.EvictionSubject(node)
-	body, err := json.Marshal(worklet.Eviction{
-		V: worklet.DocumentVersion, NodeID: node, EvictedBy: "ops-1",
-		EvictedAt: time.Now().UTC(),
-	})
+	return appendStanding(t, running, opID, gen, writer, worklet.Eviction{NodeID: node})
+}
+
+// appendStanding appends one record on a node's standing, an eviction or a readmission.
+func appendStanding(t *testing.T, running *runningLog, opID string, gen uint32, writer string,
+	standing worklet.Eviction) uint64 {
+
+	t.Helper()
+	subject := worklet.EvictionSubject(standing.NodeID)
+	standing.V, standing.EvictedBy, standing.EvictedAt = worklet.DocumentVersion, "ops-1", time.Now().UTC()
+	body, err := json.Marshal(standing)
 	if err != nil {
-		t.Fatalf("encode the eviction: %v", err)
+		t.Fatalf("encode the standing: %v", err)
 	}
 	record, err := worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
@@ -1414,7 +1426,7 @@ func appendEvictionAs(t *testing.T, running *runningLog, opID, node string,
 	seq, _, err := running.log.Append(t.Context(), spec.SubjectPrefix+"."+wire.String(),
 		opID, nil, running.signer.Seal(record))
 	if err != nil {
-		t.Fatalf("append the eviction of %s: %v", node, err)
+		t.Fatalf("append the standing of %s: %v", standing.NodeID, err)
 	}
 	return seq
 }

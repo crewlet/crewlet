@@ -45,7 +45,7 @@ roles:
     handle: dev
   - name: QA
     handle: qa
-    sandbox: {concurrency: auto}
+    sandbox: {max_concurrent_runs: 2, concurrency: auto}
 `
 
 // newDecidingMeetRig is [newMeetRig] of [decidingMeetDoc], its seats deciding on
@@ -104,13 +104,19 @@ func (r *meetRig) resume(t *testing.T, handle string) {
 
 // sets publishes the company with handle's seat's concurrency set to.
 func (r *meetRig) sets(handle string, to org.RunConcurrency) {
+	r.publishes(handle, func(box *org.RoleSandbox) { box.Concurrency = to })
+}
+
+// publishes the company with handle's seat's sandbox block as with leaves it.
+func (r *meetRig) publishes(handle string, with func(*org.RoleSandbox)) {
 	c := *r.e.Company()
 	chart := *c.Org
 	chart.Roles = slices.Clone(chart.Roles)
 	i := slices.Index(chart.Roles, c.Org.AgentSeatByHandle(handle))
 	seat := *chart.Roles[i]
 	box := *seat.Sandbox
-	box.Concurrency, seat.Sandbox = to, &box
+	with(&box)
+	seat.Sandbox = &box
 	chart.Roles[i], c.Org = &seat, &chart
 	r.e.epoch.current.Store(&c)
 }
@@ -167,23 +173,32 @@ func intakesAsked(model *llmtest.Script) []llm.Request {
 // A CALLED SEAT THAT DECIDES WHAT IT TAKES ON JOINS OR SAYS WHY NOT (ADR-0169).
 // While it works, its own word answers the call: `now` has a slot claimed for it,
 // and either way of staying out declines it for that reason, with none. A decision
-// nobody makes joins, and so does a seat with nothing working, which is asked
+// nobody makes joins while another run is within the seat's number, two where it names
+// none, past which nobody can tell; and a seat with nothing working joins, asked
 // nothing.
 //
-// Mutation: call a seat that decided to stay out, decline one where the model
-// decided nothing, or ask one with no run working, and this goes red.
+// Mutation: call a seat that decided to stay out, decline one within its number where
+// the model decided nothing, call one past two that names none, or ask one with no run
+// working, and this goes red.
 func TestACalledSeatThatDecidesWhatItTakesOnJoinsOrSaysWhyNot(t *testing.T) {
 	t.Parallel()
+	failed := llmtest.Run{Err: errors.New("the harness failed")}
 	model := &llmtest.Script{Runs: []llmtest.Run{intakeRun(intakeNow), intakeRun(intakeFinishFirst),
-		intakeRun(intakeSaveUsage), {Err: errors.New("the harness failed")}}}
+		intakeRun(intakeSaveUsage), failed, failed, failed}}
 	r := newDecidingMeetRig(t, model)
 	for i, c := range []struct {
 		what string
 		why  meet.Reason
 	}{{"nothing working", ""}, {"now", ""}, {"finish first", meet.ReasonFinishingWork},
-		{"save usage", meet.ReasonSavingUsage}, {"no decision", ""}} {
-		if i == 1 {
+		{"save usage", meet.ReasonSavingUsage}, {"no decision", ""}, {"no decision beside two of four", ""},
+		{"no decision beside two, held to no number", meet.ReasonUnavailable}} {
+		switch i {
+		case 1:
 			r.works(t, "swe", "t1", "boss")
+		case 5:
+			r.works(t, "swe", "t2", "boss")
+		case 6:
+			r.publishes("swe", func(box *org.RoleSandbox) { box.MaxConcurrentRuns = nil })
 		}
 		got := r.answers(t, nil, "swe")["swe"]
 		if n := len(intakesAsked(model)); n != i {
@@ -557,7 +572,8 @@ func TestAWorkingSeatThatWasNotAskedNeverJoinsUnasked(t *testing.T) {
 		"its cap": {stands: func(t *testing.T, r *meetRig) func() {
 			var claims []uuid.UUID
 			for !r.rt.coordinator.SeatCount("qa").Full() {
-				claim, err := r.rt.coordinator.ClaimMeet("qa", "meet:"+uuid.NewString(), uuid.New())
+				claim, err := r.rt.coordinator.ClaimMeet(t.Context(),
+					sandbox.MeetAsk{Handle: "qa", Conversation: "meet:" + uuid.NewString(), Meet: uuid.New()})
 				if err != nil {
 					t.Fatalf("the premise: qa's slots could not be filled: %v", err)
 				}

@@ -18,7 +18,7 @@ import (
 // that table, exactly to its highest version. A record above it is RETAINED
 // rather than skipped (the framework's deferral contract), so a rolling upgrade
 // reduces coverage rather than causing an outage.
-const RecordVersion = harnessWideVersion
+const RecordVersion = unstartedVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -216,6 +216,12 @@ const (
 	harnessNarrowEntries = 512
 )
 
+// unstartedVersion stamps an end that says how many runs in a row could not
+// start in a session ([executorkeep.Ending.Unstarted]), which the conversation's
+// next turn reads off the row. An older build retains it: applied without it,
+// a session no run can start in would fail every turn there.
+const unstartedVersion = 28
+
 // FollowUpRecordVersion is what every follow-up record is stamped at, exported
 // for the gate that writes one only once every reader reads it.
 const FollowUpRecordVersion = followUpVersion
@@ -285,6 +291,8 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "ending", "not_continued"}},
 	{Name: "End.Ending.SpentSessions", Since: spentSessionsVersion, Op: string(OpEnd),
 		Path: []string{"mutation", "ending", "spent_sessions"}},
+	{Name: "End.Ending.Unstarted", Since: unstartedVersion, Op: string(OpEnd),
+		Path: []string{"mutation", "ending", "unstarted"}},
 	{Name: "Capture.Media", Since: mediaVersion, Op: string(OpCapture), Path: []string{"mutation", "media"}},
 	{Name: "Capture.Trimmed", Since: trimmedVersion, Op: string(OpCapture), Path: []string{"mutation", "trimmed"}},
 	{Name: "End.Ending.Summary", Since: summaryVersion, Op: string(OpEnd),

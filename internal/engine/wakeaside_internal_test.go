@@ -174,8 +174,8 @@ func TestADeliveryBelowTheCapWaitsAsideOnTheRunItRelatesToOrStartsBeside(t *test
 }
 
 // attachedHold is the engine's inbox hold taken for the attachment the inbox has,
-// in place of the one a seat's recovery tells its coordinator: no case here
-// recovers its seat, and a hold for no attachment is refused.
+// in place of the one a seat's recovery tells its coordinator: most cases here
+// recover no seat, and a hold for no attachment is refused.
 type attachedHold struct{ seatHold }
 
 func (h attachedHold) attachment(ctx context.Context, handle string) (queue.Attachment, error) {
@@ -209,15 +209,20 @@ func besideRig(t *testing.T) (*routerRig, *sandbox.Coordinator) {
 	return besideRigCapped(t, 2)
 }
 
-// besideRigCapped is [besideRig] with swe's seat capped at limit.
-func besideRigCapped(t *testing.T, limit int) (*routerRig, *sandbox.Coordinator) {
+// besideRigCapped is [besideRig] with swe's seat capped at limit, whose coordinator
+// with has set up first.
+func besideRigCapped(t *testing.T, limit int,
+	with ...func(*routerRig, *sandbox.CoordinatorOptions)) (*routerRig, *sandbox.Coordinator) {
+
 	t.Helper()
 	r := newRouterRig(t)
-	return r, besideRigOf(t, r, limit)
+	return r, besideRigOf(t, r, limit, with...)
 }
 
 // besideRigOf is [besideRigCapped]'s coordinator over r.
-func besideRigOf(t *testing.T, r *routerRig, limit int) *sandbox.Coordinator {
+func besideRigOf(t *testing.T, r *routerRig, limit int,
+	with ...func(*routerRig, *sandbox.CoordinatorOptions)) *sandbox.Coordinator {
+
 	t.Helper()
 	provider, runner := sandbox.NewFakeProvider(), sandbox.NewFakeRunner("claude-code")
 	runner.TakesNotes = true
@@ -228,12 +233,16 @@ func besideRigOf(t *testing.T, r *routerRig, limit int) *sandbox.Coordinator {
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
-	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+	opts := sandbox.CoordinatorOptions{
 		Fleet:   sandboxtest.Fleet(nil),
 		Answers: testAnswers(), Pushes: noPushes{}, Audience: noAudience{}, Queue: r.q, Pending: r.store,
 		Manager: manager, Resume: &resumeSpy{}, Hold: attachedHold{seatHold{engine: r.e}},
 		SeatCap: func(string) int { return limit },
-	})
+	}
+	for _, set := range with {
+		set(r, &opts)
+	}
+	coordinator, err := sandbox.NewCoordinator(opts)
 	if err != nil {
 		t.Fatalf("NewCoordinator: %v", err)
 	}
@@ -556,7 +565,7 @@ func TestASecondTurnNeverStartsInAFinishingRunsConversation(t *testing.T) {
 		t.Errorf("the follow-up's writer was told %q, want %q", why, asideFinishingLine)
 	}
 	first := mustRow(t, r.store, "run-1").JobPasses()
-	if !first.ForMail || first.Until.Since(first.Since) >= passesOwnBound {
+	if first.Hastened != sandbox.HasteForMail || first.Until.Since(first.Since) >= passesOwnBound {
 		t.Fatalf("the passes read %+v, want their end brought forward for the message", first)
 	}
 	r.post(t, "lead", "chat:C1", "and ping me after", 8)
@@ -590,7 +599,7 @@ func TestAMessageHastensThePassesARelaunchWaitsOn(t *testing.T) {
 		Finishing: r.job}, []*events.Event{ev}); err != nil {
 		t.Fatalf("setAside: %v", err)
 	}
-	if p := mustRow(t, r.store, "run-1").JobPasses(); !p.ForMail || p.Until.Since(p.Since) >= passesOwnBound {
+	if p := mustRow(t, r.store, "run-1").JobPasses(); p.Hastened != sandbox.HasteForMail || p.Until.Since(p.Since) >= passesOwnBound {
 		t.Errorf("the passes read %+v, want their end brought forward for the message", p)
 	}
 	r.e.waitsTold.mu.Lock()
@@ -686,7 +695,7 @@ func TestOnlyUnreadMailHastensAFinishingRunsPasses(t *testing.T) {
 			if got := ran(); len(got) != 0 {
 				t.Fatalf("turns ran on %v in the finishing run's conversation", got)
 			}
-			if p := mustRow(t, r.store, "run-1").JobPasses(); p.ForMail == read {
+			if p := mustRow(t, r.store, "run-1").JobPasses(); (p.Hastened == sandbox.HasteForMail) == read {
 				t.Errorf("the passes read %+v, want them hastened %v", p, !read)
 			}
 		})

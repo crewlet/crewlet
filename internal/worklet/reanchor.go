@@ -68,6 +68,17 @@ func (GenerationRecord) GenerationSubject(gen uint32) (statelog.Subject, bool) {
 	return wire(GenerationSubject(gen)), true
 }
 
+// GenerationDecided is whose rows a generation record decided about.
+func (GenerationRecord) GenerationDecided(payload []byte) (statelog.Decided, error) {
+	rec, err := Decode(payload)
+	if err != nil {
+		return statelog.Decided{}, err
+	}
+	var body Generation
+	err = decodePayload(rec.Mutation, &body)
+	return statelog.Decided{From: body.From, GivenUp: body.GivenUp}, err
+}
+
 // GenerationRecord encodes the reanchor's record for the NEW generation.
 //
 // It is create-only on the generation's own subject: two operators deriving the
@@ -93,6 +104,8 @@ func (GenerationRecord) GenerationRecord(f statelog.GenerationFacts) (statelog.G
 		PrevStreamCreatedAt: f.Inputs.KeyedTo.UTC(),
 		NewStreamCreatedAt:  f.Inputs.StreamCreatedAt.UTC(),
 		PrevLastSeqSeen:     f.Inputs.Highest,
+		From:                f.Inputs.Through,
+		GivenUp:             f.GivenUp,
 		ReanchoredBy:        author,
 		Reason:              generationReason(f),
 	})

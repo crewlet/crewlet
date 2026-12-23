@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // taken is a finished backup of a new store, and the service that took it on a disk
@@ -301,7 +302,7 @@ func TestABackupTakenBackIsCountedByNobody(t *testing.T) {
 	if got := row(); got.Verified || got.Dir != want.Dir || !got.At.Equal(want.At) || len(got.Streams) != len(want.Streams) {
 		t.Errorf("taken back, the row is %+v, want %+v", got, want)
 	}
-	if _, counted := coord.NewestBackupOf([]coord.BackupPoint{row()}, trackerLogStream); counted {
+	if _, counted := coord.NewestBackupOf([]coord.BackupPoint{row()}, trackerLogStream, statelog.MaxGeneration, false); counted {
 		t.Error("the trim still counts it")
 	}
 	if _, err := s.Take(t.Context(), second); err != nil {

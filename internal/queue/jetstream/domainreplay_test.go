@@ -3,6 +3,7 @@ package jetstream
 import (
 	"context"
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -137,19 +138,18 @@ func seqsOf(msgs []statelog.Message) []uint64 {
 	return out
 }
 
-// consumerInfo reads the broker's own view of a domain consumer, rebuilding
-// the handle if a reset left none, as every production caller does.
+// consumerInfo reads the broker's own view of the consumer a handle reads.
 func consumerInfo(t *testing.T, c *DomainConsumer) (*jetstream.ConsumerInfo, error) {
 	t.Helper()
-	cons, err := c.consumerFor(t.Context())
+	cons, err := c.placed()
 	if err != nil {
 		return nil, err
 	}
 	return cons.Info(t.Context())
 }
 
-// A RESET THAT DELETES AND THEN CANNOT CREATE LEAVES A HANDLE THAT REPAIRS
-// ITSELF. The broker can take the delete and refuse the create, and a handle
+// A RESET THAT DELETES AND THEN CANNOT CREATE LEAVES A HANDLE THE LOOP'S START
+// REPAIRS. The broker can take the delete and refuse the create, and a handle
 // still naming the deleted consumer would fail every fetch for the life of
 // the process: nothing retries the reset, whose one caller only logs it.
 func TestAResetThatCannotRecreateLeavesARepairableHandle(t *testing.T) {
@@ -179,13 +179,14 @@ func TestAResetThatCannotRecreateLeavesARepairableHandle(t *testing.T) {
 			"of the process, and its one caller only logs this error")
 	}
 
-	// AND THE NEXT FETCH REBUILDS IT, at the position held before the reset:
-	// the applier resumes from its own checkpoint, so that costs
-	// redeliveries, not correctness.
-	got := fetchAll(t, cons, 2)
-	if len(got) != 2 || got[0].Seq != 1 {
-		t.Fatalf("after a half-done reset the handle delivered %v, want the log "+
-			"from 1 — a handle naming a deleted consumer fails every fetch for "+
-			"the life of the process", seqsOf(got))
+	// NO FETCH NAMES IT EITHER, and the loop asks for its place before it fetches.
+	if got, err := cons.Fetch(t.Context(), 1, 0, 0); err == nil {
+		t.Fatalf("a handle that reads no consumer handed over %v", seqsOf(got))
+	}
+	if err := cons.ResumeAt(t.Context(), 0); err != nil {
+		t.Fatalf("ResumeAt after a half-done reset: %v", err)
+	}
+	if got := seqsOf(fetchAll(t, cons, 2)); !slices.Equal(got, []uint64{1, 2}) {
+		t.Fatalf("after a half-done reset the reader was handed %v, want the log from 1", got)
 	}
 }

@@ -2,6 +2,8 @@ package modelpass
 
 import (
 	"slices"
+	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/advisor"
@@ -58,8 +60,9 @@ func tallyOf(items []AgendaItem) AgendaTally {
 // its agenda as a tally. Every part is bounded, so it fits the record
 // whatever the run did.
 func (r DeepRun) Kept() DeepRun {
-	out := DeepRun{Pass: r.Pass, StoppedBy: cut(r.StoppedBy, keptWordBytes), Minutes: r.Minutes, Bounds: r.Bounds,
-		Progress: []Progress{}, Resumed: r.Resumed, Skipped: cut(r.Skipped, keptWordBytes), KeptFrom: r.KeptFrom}
+	out := DeepRun{Pass: r.Pass, StoppedBy: cut(r.StoppedBy, keptWordBytes), TokensBefore: r.TokensBefore,
+		Minutes: r.Minutes, Bounds: r.Bounds, Progress: []Progress{}, Resumed: r.Resumed,
+		Skipped: cut(r.Skipped, keptWordBytes), KeptFrom: r.KeptFrom}
 	out.Findings, out.Explained = nil, nil
 	out.Model, out.Reason = cut(r.Model, keptWordBytes), cut(r.Reason, keptReasonByte)
 	out.Unread = []string{}
@@ -97,7 +100,8 @@ func knownDrop(d advisor.Drop) bool {
 		advisor.DropExplanation, advisor.DropTooMany}, d)
 }
 
-// cut is s at most n bytes, whole runes.
+// cut is s at most n bytes, whole runes, with no space where it is cut: the log takes no line
+// that ends in one.
 func cut(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -106,5 +110,5 @@ func cut(s string, n int) string {
 	for !utf8.ValidString(s) {
 		s = s[:len(s)-1]
 	}
-	return s
+	return strings.TrimRightFunc(s, unicode.IsSpace)
 }

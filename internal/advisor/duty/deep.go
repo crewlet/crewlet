@@ -76,11 +76,14 @@ type deepState struct {
 	// taken yet, by its id: the tick records it again rather than run it
 	// again from the start.
 	unrecorded map[string]Run
+	// newest is when the newest reading of a model's this holder made was done, on the
+	// fleet's time: an older one that still waits for the log is let go.
+	newest fleettime.Started
 	// last is when this holder last started a deep run at a slot, on the
 	// fleet's time.
 	last fleettime.Started
-	// claimedAt is when this holder's last successful claim began, zero
-	// where it holds no lease: what [Duty.holds] proves ownership by.
+	// claimedAt is when this holder's last successful claim began, by both readings
+	// of its own clock, zero where it holds no lease: what [Duty.left] counts from.
 	claimedAt time.Time
 }
 
@@ -91,16 +94,39 @@ func (d *Duty) claimed(at time.Time) {
 	d.deep.claimedAt = at
 }
 
-// holds reports whether this holder provably holds the lease at now: a node
-// with no fleet always does, a holder only within [LeaseTTL] of its last
-// successful claim, past which a peer may hold it.
-func (d *Duty) holds(now time.Time) bool {
+// left is how much longer this holder provably holds the lease: a node with no
+// fleet always does, a holder only within [LeaseTTL] of its last successful
+// claim, past which a peer may hold it. The claim's age is the larger of the
+// clock's two readings, since a wall clock set back shortens one and a host's
+// sleep stops the other.
+func (d *Duty) left() time.Duration {
 	if d.Claim == nil {
-		return true
+		return LeaseTTL
 	}
 	d.deep.mu.Lock()
-	defer d.deep.mu.Unlock()
-	return !d.deep.claimedAt.IsZero() && now.Before(d.deep.claimedAt.Add(LeaseTTL))
+	at := d.deep.claimedAt
+	d.deep.mu.Unlock()
+	if at.IsZero() {
+		return 0
+	}
+	now := d.Now()
+	return LeaseTTL - max(now.Sub(at), now.Round(0).Sub(at.Round(0)))
+}
+
+// holds reports whether this holder provably holds the lease now.
+func (d *Duty) holds() bool { return d.left() > 0 }
+
+// errLeaseUnrenewed is why nothing more is written of a run whose holder's
+// claim ran out: a peer may hold the lease by then, and close the run.
+var errLeaseUnrenewed = errors.New("the advisor's lease went unrenewed past its TTL")
+
+// leased is ctx ended with this holder's claim, for a run's last writes, which
+// can wait on the log longer than the claim stands.
+func (d *Duty) leased(ctx context.Context) (context.Context, context.CancelFunc) {
+	if d.Claim == nil {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeoutCause(ctx, d.left(), errLeaseUnrenewed)
 }
 
 // deepFlying reports whether a deep run is in flight here.
@@ -150,17 +176,24 @@ func (d *Duty) deepSlot(now time.Time) time.Time {
 	return night
 }
 
-// deepDue reports whether a deep run is due at a slot: the model is
-// assigned, and no deep run concluded since the latest slot.
-func (d *Duty) deepDue(last cadence) bool {
+// deepOwed reports whether the latest slot is still to have its deep run: the model is
+// assigned, and since that slot no deep run ended on its own terms.
+func (d *Duty) deepOwed(last cadence) bool {
 	if d.Deep == nil || !d.Deep.Assigned() {
 		return false
 	}
 	slot := d.deepSlot(last.at())
+	return last.before(DeepScope, slot) && last.before(DeepPassScope, slot)
+}
+
+// deepDue reports whether a deep run is due at a slot: it is owed one, and this holder has
+// started none since, so one that failed waits for the next slot or the next holder.
+func (d *Duty) deepDue(last cadence) bool {
 	d.deep.mu.Lock()
 	started := d.deep.last
 	d.deep.mu.Unlock()
-	return last.before(DeepScope, slot) && (started.IsZero() || started.Older(last.fleet, last.at().Sub(slot)))
+	return d.deepOwed(last) && (started.IsZero() ||
+		started.Older(last.fleet, last.at().Sub(d.deepSlot(last.at()))))
 }
 
 // DeepScope is the scope a deep run that concluded is recorded under, so the
@@ -191,22 +224,15 @@ func (d *Duty) startDeep(ctx context.Context, now time.Time, trigger Trigger, by
 		if prior != nil {
 			run = joined(*prior, run)
 		}
-		switch {
-		case runCtx.Err() != nil:
-			// STOPPED: the lease was lost or the duty stops, and the next
-			// holder runs the press again, or closes the slot's run.
-		case !d.holds(d.Now().UTC()):
-			log.WarnContext(ctx, "advisor_deep_run_not_recorded", "run", ids[0],
-				"error", "the advisor's lease went unrenewed past its TTL during the run, so the next holder closes it")
-		default:
-			var errs []error
-			for _, id := range ids {
-				run.ID = id
-				errs = append(errs, d.conclude(ctx, run))
-			}
-			if err := errors.Join(errs...); err != nil {
-				log.WarnContext(ctx, "advisor_deep_run_not_recorded", "error", err.Error())
-			}
+		var errs []error
+		for _, id := range ids {
+			run.ID = id
+			errs = append(errs, d.conclude(runCtx, run))
+		}
+		// STOPPED, the lease lost or the duty's end, is no fault: the next holder runs the
+		// press again, or closes the slot's run.
+		if err := errors.Join(errs...); err != nil && runCtx.Err() == nil {
+			log.WarnContext(ctx, "advisor_deep_run_not_recorded", "error", err.Error())
 		}
 		d.deep.mu.Lock()
 		d.deep.flying = nil
@@ -231,8 +257,8 @@ const InterruptedSaid = "The engine stopped during this run, so it did not finis
 
 // closeUnowned closes every run whose holder stopped mid-run (package doc, "A
 // run whose holder stopped"), and reports whether it took one over, which then
-// runs beside the tick.
-func (d *Duty) closeUnowned(ctx context.Context, now time.Time, last cadence) (bool, error) {
+// runs beside the tick, under flights.
+func (d *Duty) closeUnowned(ctx, flights context.Context, now time.Time, last cadence) (bool, error) {
 	unowned, err := d.Log.Unowned(ctx)
 	if err != nil {
 		return false, fmt.Errorf("read the runs nobody holds: %w", err)
@@ -246,7 +272,7 @@ func (d *Duty) closeUnowned(ctx context.Context, now time.Time, last cadence) (b
 	// THE NEWEST BEGUN WITHIN THE SLOT goes on where a deep run is still
 	// due, from its checkpoint, rather than a second run starting afresh.
 	slot, resume := d.deepSlot(last.at()), -1
-	if d.Deep != nil && d.Deep.Assigned() && last.before(DeepScope, slot) {
+	if d.deepOwed(last) {
 		for i, u := range unowned {
 			if !u.First.Before(slot) && (resume < 0 || u.Last.After(unowned[resume].Last)) {
 				resume = i
@@ -258,17 +284,23 @@ func (d *Duty) closeUnowned(ctx context.Context, now time.Time, last cadence) (b
 		if i == resume {
 			continue
 		}
+		stood, err := d.Log.Resume(ctx, u.Run)
+		if err != nil {
+			// LEFT FOR THE NEXT TICK: closed now, what it had spent would never be said.
+			errs = append(errs, fmt.Errorf("read where the run %s stood: %w", u.Run, err))
+			continue
+		}
 		ended := d.ended(u.Started)
 		errs = append(errs, d.conclude(ctx, Run{ID: u.Run, Trigger: TriggerSchedule, StartedAt: begun(u, ended),
 			EndedAt: ended, Status: RunInterrupted, Kind: advisordomain.RunKindDeep,
-			Model: map[string]any{"status": string(advisor.PassFailed), "reason": InterruptedSaid}}))
+			Model: unfinished(InterruptedSaid, SpentBy(stood))}))
 	}
 	if resume < 0 {
 		return false, errors.Join(errs...)
 	}
 	u := unowned[resume]
 	log.InfoContext(ctx, "advisor_deep_run_taken_over", "run", u.Run)
-	d.startDeep(ctx, now, TriggerSchedule, "", []string{u.Run},
+	d.startDeep(flights, now, TriggerSchedule, "", []string{u.Run},
 		&Run{StartedAt: begun(u, advisor.FleetReading(d.Fleet).Started()), Status: RunDone})
 	return true, errors.Join(errs...)
 }
@@ -288,32 +320,28 @@ func (d *Duty) runDeep(ctx context.Context, now time.Time, started fleettime.Sta
 	by, id string) (run Run) {
 	run = Run{ID: id, Trigger: trigger, By: by, StartedAt: started, Status: RunDone, Kind: advisordomain.RunKindDeep}
 	defer func() { run.EndedAt = d.ended(run.StartedAt) }()
-	dismissed, err := d.Log.Dismissed(ctx)
-	var live []advisor.Stored
+	// A RUN TAKEN OVER RESUMES from the newest checkpoint it wrote. Where the log does not
+	// answer for one, the run fails: started over, it would spend its bounds again.
+	resume, err := d.Log.Resume(ctx, id)
+	var dismissed, live []advisor.Stored
+	if err == nil {
+		dismissed, err = d.Log.Dismissed(ctx)
+	}
 	if err == nil {
 		live, err = d.Log.Live(ctx)
 	}
 	if err != nil {
-		log.WarnContext(ctx, "advisor_findings_unread", "error", err.Error())
+		log.WarnContext(ctx, "advisor_records_unread", "run", id, "error", err.Error())
 		run.Status = RunFailed
-		run.Model = map[string]any{"status": string(advisor.PassFailed),
-			"reason": cutWords("The Advisor's findings could not be read: " + err.Error())}
+		run.Model = unfinished(cutWords("The Advisor's own records could not be read: "+err.Error()), SpentBy(resume))
 		return run
-	}
-	// A RUN TAKEN OVER RESUMES from the newest checkpoint its request's run
-	// wrote; one that cannot be read starts over, as a run did before.
-	resume, err := d.Log.Resume(ctx, id)
-	if err != nil {
-		log.WarnContext(ctx, "advisor_checkpoint_unread", "run", id, "error", err.Error())
-		resume = nil
 	}
 	// EACH LINE AND EACH CHECKPOINT ON THE LOG as it is written, so any node
 	// reads the run's progress while it is in flight, and the next holder
 	// resumes it; none once the lease may be a peer's, which owns the run.
 	result, err := d.Deep.Deep(ctx, now, dismissed, live, DeepIO{
 		Progress: func(l Line) {
-			//fleettime:local the line's instant and the claim's are both this node's own readings
-			if !d.holds(l.At) {
+			if !d.holds() {
 				return
 			}
 			if perr := d.Log.Progress(ctx, id, started, l); perr != nil {
@@ -321,8 +349,7 @@ func (d *Duty) runDeep(ctx context.Context, now time.Time, started fleettime.Sta
 			}
 		},
 		Checkpoint: func(at time.Time, body json.RawMessage) {
-			//fleettime:local as a line's: this node judging its own claim
-			if !d.holds(at) {
+			if !d.holds() {
 				return
 			}
 			if cerr := d.Log.Checkpoint(ctx, id, at, body); cerr != nil {
@@ -337,24 +364,13 @@ func (d *Duty) runDeep(ctx context.Context, now time.Time, started fleettime.Sta
 		run.Status = RunFailed
 		return run
 	}
-	if (!result.Concluded && !result.Partial) || ctx.Err() != nil || !d.holds(d.Now().UTC()) {
-		return run
+	if !result.Failed {
+		run.Scopes = append(run.Scopes, marked(DeepPassScope))
 	}
-	reading := advisor.Reading{At: now, Fleet: advisor.FleetReading(d.Fleet), Groups: []advisor.Group{advisor.GroupModel},
-		Partial: !result.Concluded}
-	if reading.LastDone, err = d.Log.LastDone(ctx); err != nil {
-		log.WarnContext(ctx, "advisor_findings_unread", "error", err.Error())
-		run.Status = RunFailed
-		return run
-	}
-	run.Scopes = append(scopesOf(reading), ScopeRun{Scope: DeepScope, Status: ScopeDone,
-		Steps: map[advisor.Step]int{}})
-	for _, t := range advisor.Reconcile(live, result.Observations, reading) {
-		if err := d.Log.Record(ctx, t, now); err != nil {
-			log.WarnContext(ctx, "advisor_finding_not_recorded", "step", string(t.Step), "error", err.Error())
-			continue
-		}
-		run.Scopes[0].Steps[t.Step]++
+	if result.Concluded || result.Partial {
+		run.Scopes = append(run.Scopes, marked(DeepScope))
+		d.finds(&run, advisor.Reading{At: now, Fleet: advisor.FleetReading(d.Fleet),
+			Groups: []advisor.Group{advisor.GroupModel}, Partial: !result.Concluded}, result)
 	}
 	return run
 }
@@ -388,8 +404,9 @@ const (
 
 // pressed answers every press waiting with one run, recorded under each
 // press's own id, so a press during a run joins the next. A press this
-// holder already ran waits for its record, never run again.
-func (d *Duty) pressed(ctx context.Context, now time.Time, requests []Request) error {
+// holder already ran waits for its record, never run again. Its investigation
+// flies under flights.
+func (d *Duty) pressed(ctx, flights context.Context, now time.Time, requests []Request) error {
 	d.deep.mu.Lock()
 	requests = slices.DeleteFunc(requests, func(r Request) bool {
 		_, ran := d.deep.unrecorded[r.Run]
@@ -417,16 +434,15 @@ func (d *Duty) pressed(ctx context.Context, now time.Time, requests []Request) e
 			"%s after it, and every night.", hoursAgo(last.last[DeepScope].Age(last.fleet)), hoursAgo(DeepFreshFor))
 	}
 	// THE CHECKS FIRST, their findings recorded as they are found; the daily
-	// model pass with them only where no investigation follows and it is due.
-	model := skipped != "" && d.Model != nil && d.Model.Assigned() &&
-		last.before(string(advisor.GroupModel), d.slot(last.at()))
-	rules := d.run(ctx, now, true, model, TriggerPerson, first.By, first.Run)
+	// model pass with them only where no investigation follows and the day is
+	// owed one, whose wait after a failure a person's press does not keep.
+	rules := d.run(ctx, now, true, skipped != "" && d.passOwed(last), TriggerPerson, first.By, first.Run)
 	rules.Kind = advisordomain.RunKindDeep
 	if skipped == "" {
 		if perr := d.Log.Progress(ctx, first.Run, rules.StartedAt, checksSaid(d.Now().UTC(), rules)); perr != nil {
 			log.WarnContext(ctx, "advisor_progress_not_recorded", "run", first.Run, "error", perr.Error())
 		}
-		d.startDeep(ctx, now, TriggerPerson, first.By, ids, &rules)
+		d.startDeep(flights, now, TriggerPerson, first.By, ids, &rules)
 		return d.Log.Expire(ctx, now)
 	}
 	rules.Model = withSkipped(rules.Model, skipped, why, last.last[DeepScope].Shown())
@@ -490,49 +506,66 @@ func hoursAgo(d time.Duration) string {
 // request that started it waiting, and the next tick would run it again from
 // the start, spending its whole budget each time. Its record is written again
 // as failed, saying why in a few words: the record that cannot be refused. One
-// the log could not take at all (it was unreachable) is kept here and recorded
-// again on every tick that holds the lease, which never runs it again.
+// the log did not say it took (it was unreachable, or its answer was lost) is
+// kept here as it ended and recorded again on every tick that holds the lease,
+// which never runs it again.
 
 // maxFailedWords bounds what a failed record says of why.
 const maxFailedWords = 240
 
-// conclude records run, and where the log refuses its record, records it as
-// failed saying why, its scopes kept and then without them; where neither is
-// taken, it is kept for the next tick to record.
+// conclude writes how run ended while this holder's claim stands, and keeps the run for a later
+// tick where the log did not say it took it all. None is kept that was stopped with its step, as
+// the lease was lost: it is the next holder's to run, unless its model was done by then, which is
+// paid for whoever writes it.
 func (d *Duty) conclude(ctx context.Context, run Run) error {
-	err := d.Log.RecordRun(ctx, run)
+	writes, done := d.leased(ctx)
+	defer done()
+	err := context.Cause(writes)
 	if err == nil {
-		d.recorded(run.ID)
+		err = d.write(writes, &run)
+	}
+	d.deep.mu.Lock()
+	defer d.deep.mu.Unlock()
+	if err == nil {
+		delete(d.deep.unrecorded, run.ID)
 		return nil
 	}
-	log.WarnContext(ctx, "advisor_run_not_recorded", "run", run.ID, "error", err.Error())
-	failed := run
-	failed.Status = RunFailed
-	failed.Model = map[string]any{"status": string(advisor.PassFailed),
-		"reason": cutWords("The run's record could not be kept, so it is recorded as failed: " + err.Error())}
-	ferr := d.Log.RecordRun(ctx, failed)
-	if ferr != nil {
-		failed.Scopes, failed.Classes = nil, nil
-		ferr = d.Log.RecordRun(ctx, failed)
-	}
-	if ferr != nil {
-		d.deep.mu.Lock()
+	if run.over() || ctx.Err() == nil && !run.costless() {
 		if d.deep.unrecorded == nil {
 			d.deep.unrecorded = map[string]Run{}
 		}
-		d.deep.unrecorded[run.ID] = failed
-		d.deep.mu.Unlock()
-		return errors.Join(err, ferr)
+		d.deep.unrecorded[run.ID] = run
 	}
-	d.recorded(run.ID)
-	return nil
+	return fmt.Errorf("record the run %s: %w", run.ID, err)
 }
 
-// recorded forgets a run kept for its record, once the log took it.
-func (d *Duty) recorded(id string) {
-	d.deep.mu.Lock()
-	delete(d.deep.unrecorded, id)
-	d.deep.mu.Unlock()
+// costless reports whether r is a run of the rules alone that nobody asked for. The next tick
+// makes it again for nothing, so none waits for a log that is away: it would be owed one a minute.
+func (r Run) costless() bool {
+	return r.Kind == "" && r.Trigger != TriggerPerson && !r.marks(PassTriedScope)
+}
+
+// write writes what run's model found and then its record. Where the log refuses the record it is
+// recorded as failed saying why and what it spent, with what it concluded about, and then with only
+// that its model's pass was made, or the next tick would make it again.
+func (d *Duty) write(ctx context.Context, run *Run) error {
+	if err := d.settle(ctx, run.found); err != nil {
+		return err
+	}
+	err := d.Log.RecordRun(ctx, *run)
+	if !errors.Is(err, advisordomain.ErrInvalid) {
+		return err
+	}
+	log.WarnContext(ctx, "advisor_run_not_recorded", "run", run.ID, "error", err.Error())
+	run.Status = RunFailed
+	run.Model = unfinished(cutWords("The run's record could not be kept, so it is recorded as failed: "+err.Error()),
+		SpentOf(run.Model))
+	if err = d.Log.RecordRun(ctx, *run); errors.Is(err, advisordomain.ErrInvalid) {
+		run.Classes = nil
+		run.Scopes = slices.DeleteFunc(slices.Clone(run.Scopes), func(s ScopeRun) bool { return !MarksAPass(s.Scope) })
+		err = d.Log.RecordRun(ctx, *run)
+	}
+	return err
 }
 
 // recordKept records again every run this holder ran and could not record:

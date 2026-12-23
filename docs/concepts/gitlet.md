@@ -4093,7 +4093,7 @@ The repository's [home Gitlet node](#the-home-gitlet-node) runs its queues: a wo
   - whom the enqueue was made for has left the organisation, may not act in the company now or does not use Worklet;
   - Worklet refuses the close for good: the item gone, or its content or state (the trash, say) refusing it done.
 
-  A `not_closed` settle tells the change's authors and its enqueuer, under `merged`, why the item was left open (`Change … was merged through its queue, and its work item was not closed: …`), in turns worked for whom a seat's enqueue was made for where it was made for somebody, and for their own seats otherwise. A close whose requester the closing home's build cannot read (named by a kind only a newer build writes) is decided not at all and stays owed for a home of that build. A close no home could make for `gitlet.QueueHistory` is given up with its row, which the queue's history removes.
+  A `not_closed` settle tells the change's authors and its enqueuer, under `merged`, why the item was left open (`A change was merged through its queue, and its work item was not closed.`, the reason beneath), in turns worked for whom a seat's enqueue was made for where it was made for somebody, and for their own seats otherwise. A close whose requester the closing home's build cannot read (named by a kind only a newer build writes) is decided not at all and stays owed for a home of that build. A close no home could make for `gitlet.QueueHistory` is given up with its row, which the queue's history removes.
 
 #### How fast a queue lands
 
