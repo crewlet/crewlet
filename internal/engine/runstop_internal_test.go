@@ -203,11 +203,12 @@ func TestAStopEndsAJobItsCollectionPutsBackToWork(t *testing.T) {
 				parkOnRun(t, e)
 				row := rig.row(t, "run-1")
 				runner := rig.runners[row.Harness]
+				stored := func() sandbox.PendingRun { return rig.row(t, "run-1") }
 				landed := false
 				runner.PollFunc = func(context.Context, sandbox.Sandbox) (sandbox.JobState, error) {
 					runner.PollFunc, landed = nil, true
 					stop.land(t, e)
-					if now := rig.row(t, "run-1"); now.Status != sandbox.StatusResumed || now.Ending != nil {
+					if now := stored(); now.Status != sandbox.StatusResumed || now.Ending != nil {
 						t.Errorf("the control: the run is %s with the ending %+v as the stop lands, want it claimed",
 							now.Status, now.Ending)
 					}
