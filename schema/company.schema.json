@@ -4471,30 +4471,6 @@
           ],
           "description": "Provider key, chain, or per-phase mapping."
         },
-        "llm_review": {
-          "anyOf": [
-            {
-              "type": [
-                "string",
-                "number",
-                "boolean",
-                "null"
-              ]
-            },
-            {
-              "items": {
-                "type": [
-                  "string",
-                  "number",
-                  "boolean",
-                  "null"
-                ]
-              },
-              "type": "array"
-            }
-          ],
-          "description": "Provider chain for the reviewer."
-        },
         "llm_intake": {
           "anyOf": [
             {
@@ -4518,6 +4494,30 @@
             }
           ],
           "description": "Cheap model that decides, for a seat set to sandbox.concurrency auto, whether new work starts beside its runs or waits for one to finish."
+        },
+        "llm_review": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            {
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "type": "array"
+            }
+          ],
+          "description": "Provider chain for the reviewer."
         },
         "manages": {
           "description": "Seat handles or unit keys this seat manages; a unit key expands to its seats.",
