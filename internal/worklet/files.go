@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // A project's files: the record, the rules a path follows, and the write.
@@ -143,9 +144,9 @@ func fileRecordReferences(payload []byte) ([]objstore.RecordReference, error) {
 		if !env.Subject.Kind.Valid() {
 			known = "has never heard of"
 		}
-		return nil, fmt.Errorf("%w: the record on %s is of a kind this build %s and needs %q, "+
-			"of which it does not read %q, and the scope its writer stated reaches files",
-			objstore.ErrRecordUnreadable, env.Subject, known, env.Needs, unread)
+		return nil, fmt.Errorf("%w: the record on %s is of a kind this build %s and needs %s, "+
+			"of which it does not read %s, and the scope its writer stated reaches files",
+			objstore.ErrRecordUnreadable, env.Subject, known, words.And(env.Needs), words.And(unread))
 	}
 	if env.Subject.Kind != KindFile {
 		return nil, nil

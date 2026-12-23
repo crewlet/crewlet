@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // THE THREE TABLES WHOSE ROWS KEEP OBJECTS ALIVE, collected in
@@ -154,10 +155,10 @@ func recordForReferences(payload []byte) (MutationRecord, bool, error) {
 		if !mayWriteObjects(env) {
 			return MutationRecord{}, false, nil
 		}
-		return MutationRecord{}, false, fmt.Errorf("%w: the %s record on %s needs %q, "+
-			"of which this build does not read %q, and the scope its writer stated "+
+		return MutationRecord{}, false, fmt.Errorf("%w: the %s record on %s needs %s, "+
+			"of which this build does not read %s, and the scope its writer stated "+
 			"reaches an artifact", objstore.ErrRecordUnreadable, env.Op, env.Subject,
-			env.Needs, versionedFields.Unread(env.Needs))
+			words.And(env.Needs), words.And(versionedFields.Unread(env.Needs)))
 	}
 	rec, err := Decode(payload)
 	if err != nil {

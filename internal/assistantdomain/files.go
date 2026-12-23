@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // A CONVERSATION'S FILES (package doc, "Files"). A file's bytes, up to
@@ -66,10 +67,10 @@ func fileRecordReferences(payload []byte) ([]objstore.RecordReference, error) {
 		if !mayWriteFiles(env) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("%w: the %s record on %s needs %q, of which this build "+
-			"does not read %q, and the scope its writer stated reaches a conversation",
-			objstore.ErrRecordUnreadable, env.Op, env.Subject, env.Needs,
-			versionedFields.Unread(env.Needs))
+		return nil, fmt.Errorf("%w: the %s record on %s needs %s, of which this build "+
+			"does not read %s, and the scope its writer stated reaches a conversation",
+			objstore.ErrRecordUnreadable, env.Op, env.Subject, words.And(env.Needs),
+			words.And(versionedFields.Unread(env.Needs)))
 	}
 	if env.Subject.Kind != KindConversation || env.Op != OpFileStored {
 		return nil, nil

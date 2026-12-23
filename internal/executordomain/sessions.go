@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // THE SESSION'S BYTES: one object per capture, streamed a chunk at a time and
@@ -851,7 +852,7 @@ func (s *splicedSession) Close() error {
 // unreadRecord is the refusal of a record that needs a field, or is of a kind or
 // op, this build does not know, where the scope its writer stated reaches what.
 func unreadRecord(env RecordEnvelope, what string) error {
-	return fmt.Errorf("%w: the %s record on %s needs %q, of which this build does not read %q, "+
+	return fmt.Errorf("%w: the %s record on %s needs %s, of which this build does not read %s, "+
 		"and the scope its writer stated reaches %s", objstore.ErrRecordUnreadable, env.Op,
-		env.Subject, env.Needs, versionedFields.Unread(env.Needs), what)
+		env.Subject, words.And(env.Needs), words.And(versionedFields.Unread(env.Needs)), what)
 }
