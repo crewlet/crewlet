@@ -222,9 +222,8 @@ func TestAnUnreadRecordIsNotAKnownCountOfNone(t *testing.T) {
 // A RUN WHOSE TURN BEGAN DID NOT FAIL TO START, though no request of it was
 // answered: an outage, a spent quota and a refused key, as each harness was
 // recorded to end on them, never count against the session it continued, and are
-// no answer of its model's. Nor does
-// a stream of events this build does not know, as a later release may print, or
-// a run something outside it killed.
+// no answer of its model's. Nor does a stream of events this build does not know,
+// as a later release may print, or a run something outside it killed.
 //
 // Mutation: judge by the requests alone, name one of these streams' events as one
 // that comes before a turn, or drop the exit check, and a case goes red.
@@ -260,10 +259,14 @@ func TestARunWhoseTurnBeganDidNotFailToStart(t *testing.T) {
 		"pi, a dead bridge":        {executor.NewPi(), executor.Pi{}.Output, recorded("pi", "1.6.0", "deadbridge.stream.jsonl")},
 		"pi, a rate limit":         {executor.NewPi(), executor.Pi{}.Output, recorded("pi", "1.6.0", "ratelimit.stream.jsonl")},
 		"kimi code, a rate limit":  {executor.NewKimi(), executor.Kimi{}.Output, recorded("kimi", "2.7.2", "ratelimit.stream.jsonl")},
+		"kimi code, a used-up quota": {executor.NewKimi(), executor.Kimi{}.Output,
+			recorded("kimi", "2.10.2", "quota.stream.jsonl")},
 		"grok build, a spent quota": {executor.NewGrok(), executor.Grok{}.Output,
 			recorded("grok", "2.0.15", "err-quota.stream.jsonl")},
 		"opencode, a refused request": {executor.NewOpenCode(), executor.OpenCode{}.Output,
 			recorded("opencode", "2.3.2", "ends", "refused.stream.jsonl")},
+		"opencode, a used-up quota": {executor.NewOpenCode(), executor.OpenCode{}.Output,
+			recorded("opencode", "2.6.7", "quota.stream.jsonl")},
 		"events no release has": {executor.NewCodex(), executor.Codex{}.Output,
 			`{"type":"thread.started","thread_id":"` + refusedID + `"}` + "\n" + `{"type":"turn.renamed"}` + "\n"},
 		"an event cut short": {executor.NewCodex(), executor.Codex{}.Output, `{"type":"turn.sta`},
