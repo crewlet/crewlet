@@ -85,7 +85,8 @@ type MemorySaved struct {
 
 // MemoryStanding is a file the save changed that stands as stored: Stored is that
 // text's digest, empty for a file removed meanwhile, and Content the text, empty
-// where the answer has no room for it. ByPerson is that a person removed it.
+// where the answer has no room for it. ByPerson is that a person removed it. Lines is
+// that Content is the lines of an index the run's own lacks, empty for none.
 type MemoryStanding struct {
 	Path    string `json:"path" untrusted:"name"`
 	Wrote   string `json:"wrote"`
@@ -93,6 +94,7 @@ type MemoryStanding struct {
 	Content string `json:"content,omitempty" untrusted:"fence"`
 
 	ByPerson bool `json:"by_person,omitempty"`
+	Lines    bool `json:"lines,omitempty"`
 }
 
 // MemoryHandler serves the memory route ([MemoryPattern]).

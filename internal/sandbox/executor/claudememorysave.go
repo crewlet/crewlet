@@ -54,6 +54,7 @@ type memorySavesText struct {
 	Wrote  string `json:"wrote,omitempty"`
 	Kept   bool   `json:"kept,omitempty"`
 	Told   bool   `json:"told,omitempty"`
+	Lines  bool   `json:"lines,omitempty"`
 }
 
 // savesClaudeMemory reports whether req's run saves its notes as it works: its launch
@@ -84,7 +85,7 @@ func writeClaudeMemorySaves(ctx context.Context, box sandbox.Sandbox, req sandbo
 		if err := box.WriteFile(ctx, file, []byte(t.Content)); err != nil {
 			return fmt.Errorf("executor: writing the text of %q the run is to merge: %w", t.Path, err)
 		}
-		texts = append(texts, memorySavesText{Path: rel, Digest: t.Digest, File: file, Kept: true})
+		texts = append(texts, memorySavesText{Path: rel, Digest: t.Digest, File: file, Kept: true, Lines: t.Lines})
 	}
 	files[paths.memorySaves()+"/open.json"] = texts
 	hooks := map[string]any{}

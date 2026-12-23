@@ -451,10 +451,11 @@ func TestASkillBelowADeletedOneKeepsItsTexts(t *testing.T) {
 		skillFile("skills/ops/release/SKILL.md", nil, some("s"))))
 	deletes(t, w, "skills/ops")
 	applyTurn(t, w, turnOf(newTurnID(), lost("skills/ops/a.md"), lost("skills/ops/release/a.md"),
-		skillFile("skills/ops/made/SKILL.md", nil, some("s")), lost("skills/ops/made/a.md")))
+		skillFile("skills/ops/made/SKILL.md", nil, some("s")), lost("skills/ops/made/a.md"),
+		lost("skills/ops/other/SKILL.md")))
 	if got := slices.Sorted(maps.Keys(unmergedTexts(t, n))); !slices.Equal(got,
-		[]string{"skills/ops/made/a.md", "skills/ops/release/a.md"}) {
-		t.Errorf("the set keeps the texts of %q; want those of the two skills that stand", got)
+		[]string{"skills/ops/made/a.md", "skills/ops/other/SKILL.md", "skills/ops/release/a.md"}) {
+		t.Errorf("the set keeps the texts of %q; want those of the three skills below the deleted one", got)
 	}
 }
 

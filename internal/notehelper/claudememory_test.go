@@ -214,6 +214,40 @@ func TestAnotherRunsTextIsMergedOnceItsFileIsRemoved(t *testing.T) {
 	}
 }
 
+// OF AN INDEX THE AGENT IS HANDED THE LINES ITS OWN LACKS, and where it lacks none it is
+// told nothing, and its index is sent as merged.
+//
+// Mutations, each red: say the file is the other's text; tell of an index that lacks
+// nothing; leave it standing unmerged.
+func TestAnIndexIsMergedByItsLines(t *testing.T) {
+	for lines, tells := range map[string]bool{"- [C](c.md)\n": true, "": false} {
+		r := newMemoryRig(t)
+		once := standsOnce("MEMORY.md", "abcdef0123", lines)
+		r.answer = func(in memorySave) memorySaved {
+			out := once(in)
+			for i := range out.Standing {
+				out.Standing[i].Lines = true
+			}
+			return out
+		}
+		r.begin()
+		r.note("MEMORY.md", "- [A](a.md)\n")
+		told := r.batch()
+		if tells != strings.Contains(told, "lines yours lacks") || tells != strings.Contains(told, "- [C](c.md)") ||
+			!tells && told != "" {
+			t.Errorf("handed the lines %q the agent was told %q", lines, told)
+		}
+		if tells {
+			continue
+		}
+		r.batch()
+		if last := r.asked[len(r.asked)-1]; len(r.asked) != 2 ||
+			last.Handed["MEMORY.md"] != (memoryHanded{Digest: "abcdef0123", Merged: true}) {
+			t.Errorf("an index that lacks nothing was sent as %+v", r.asked)
+		}
+	}
+}
+
 // REMOVING THE FILE ALONE says the text adds nothing: the note is sent again though it
 // did not change, or the other text would stand for good.
 func TestATextThatAddsNothingIsAnswered(t *testing.T) {

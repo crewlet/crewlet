@@ -19,7 +19,7 @@ import (
 // A line naming a file twice, or a name past [ValidEntryKey], is a copy the
 // format does not key ([ErrUnsplit]), which merges whole rather than lose
 // a line two keys cannot tell apart.
-var ClaudeMemoryIndex Index = claudeMemoryIndex{}
+var ClaudeMemoryIndex LinedIndex = claudeMemoryIndex{}
 
 type claudeMemoryIndex struct{}
 
@@ -82,6 +82,33 @@ func (claudeMemoryIndex) Refers(index string, e Entry) (string, bool) {
 		return "", false
 	}
 	return path.Join(path.Dir(index), e.Key), true
+}
+
+// LackedLines is each line of other, a copy of the index that is index, that names a file
+// stands reports and index has no line of, with the indented text it wraps onto, in
+// other's order, one a file: what an agent is handed of a copy kept whole. All of it
+// would bring back lines older than index's own.
+func (claudeMemoryIndex) LackedLines(index, other string, stands func(file string) bool) string {
+	has := map[string]bool{}
+	for line := range strings.Lines(index) {
+		if file, ok := claudeMemoryTarget(line); ok {
+			has[file] = true
+		}
+	}
+	var out strings.Builder
+	lacked := false
+	for line := range strings.Lines(other) {
+		if file, names := claudeMemoryTarget(line); names {
+			lacked = !has[file] && stands(file)
+			has[file] = has[file] || lacked
+		} else if strings.TrimLeft(line, " \t") == line {
+			lacked = false
+		}
+		if lacked {
+			out.WriteString(strings.TrimSuffix(line, "\n") + "\n")
+		}
+	}
+	return out.String()
 }
 
 // claudeMemoryTarget is the file an index line names, relative to the index

@@ -498,3 +498,37 @@ func TestANoteAnotherRunWritesAgainKeepsItsLine(t *testing.T) {
 		t.Errorf("the index lost the line of a note another run wrote again: %+v", f)
 	}
 }
+
+// AN INDEX THAT STANDS IN A SAVE'S PLACE IS ANSWERED BY THE LINES THE JOB'S LACKS, each of
+// a note that stands: one that does not split merges whole, and all of it would bring
+// older lines back. Where the job's lacks none it says so.
+//
+// Mutations, each red: answer the stored index whole; answer the line of a gone note; say
+// nothing of an index that lacks no line.
+func TestAnIndexIsAnsweredByTheLinesItLacks(t *testing.T) {
+	t.Parallel()
+	const a, b, c = "- [A](a.md)\n", "- [B](b.md)\n", "- [C](c.md)\n"
+	const twice = "- [A once more](a.md)\n" + a + c + "- [Gone](gone.md)\n"
+	for name, tc := range map[string]struct{ mine, want string }{
+		"it lacks one":  {mine: a + b, want: c},
+		"it lacks none": {mine: a + b + c},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			index := func(base *string, captured string) executorkeep.FileChange {
+				return change("memory/MEMORY.md", executorkeep.ClaudeMemoryIndex, base, some(captured))
+			}
+			applyTurn(t, w, turnOf(newTurnID(), memory("memory/a.md", nil, some("a")), index(nil, a)))
+			applyTurn(t, w, turnOf(newTurnID(), memory("memory/c.md", nil, some("c")), index(some(a), twice)))
+			res := applyTurn(t, w, savedBy("l1", newTurnID(), true, memory("memory/b.md", nil, some("b")),
+				index(some(a), tc.mine)))
+			if len(res.Standing) != 1 || res.Standing[0].Path != "memory/MEMORY.md" || !res.Standing[0].Lines ||
+				res.Standing[0].Stored != executorkeep.FileDigest(twice) || res.Standing[0].Content != tc.want {
+				t.Errorf("the save was answered %+v; want the index's lines %q", res.Standing, tc.want)
+			}
+		})
+	}
+}

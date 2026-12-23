@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -30,8 +32,12 @@ type harnessOpenReads interface {
 }
 
 // openTexts is each text handle's earlier runs of harness left that this launch
-// hands its agent, none where they are not read: they then wait for the next.
-func openTexts(ctx context.Context, reads harnessOpenReads, handle, harness string) []sandbox.MemoryOpenText {
+// hands its agent beside files, none where they are not read: they then wait for the
+// next. OF AN INDEX IT HANDS THE LINES files' own lacks, of notes that stand, and
+// nothing where it lacks none: whole, an old index would bring back what is gone.
+func openTexts(ctx context.Context, reads harnessOpenReads, handle, harness string,
+	files []sandbox.HarnessMemoryFile) []sandbox.MemoryOpenText {
+
 	open, err := reads.HarnessOpen(ctx, handle, harness, statelog.Freshness{Level: statelog.ReadLinearizable})
 	if err == nil && !open.Complete {
 		err = errors.New("a record this build cannot read may have merged one")
@@ -41,9 +47,30 @@ func openTexts(ctx context.Context, reads harnessOpenReads, handle, harness stri
 			"detail", err.Error())
 		return nil
 	}
-	out := make([]sandbox.MemoryOpenText, len(open.Texts))
-	for i, t := range open.Texts {
-		out[i] = sandbox.MemoryOpenText{MemoryText: sandbox.MemoryText{Path: t.Path, Digest: t.Digest}, Content: t.Content}
+	holds := func(at string) *sandbox.HarnessMemoryFile {
+		if i := slices.IndexFunc(files, func(f sandbox.HarnessMemoryFile) bool { return f.Path == at }); i >= 0 {
+			return &files[i]
+		}
+		return nil
+	}
+	out := make([]sandbox.MemoryOpenText, 0, len(open.Texts))
+	for _, t := range open.Texts {
+		text := sandbox.MemoryOpenText{MemoryText: sandbox.MemoryText{Path: t.Path, Digest: t.Digest},
+			Content: t.Content}
+		if executor.IsMemoryIndex(harness, t.Path) {
+			index := ""
+			if f := holds(t.Path); f != nil {
+				index = f.Content
+			}
+			text.Lines = true
+			text.Content = executorkeep.ClaudeMemoryIndex.LackedLines(index, t.Content, func(file string) bool {
+				return holds(path.Join(path.Dir(t.Path), file)) != nil
+			})
+			if text.Content == "" {
+				continue
+			}
+		}
+		out = append(out, text)
 	}
 	return out
 }

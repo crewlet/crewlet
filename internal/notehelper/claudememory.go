@@ -105,7 +105,8 @@ type memoryFile struct {
 // merge; Wrote the digest of the note's own text it stood in the place of. Kept is a
 // text the engine keeps beside the notes rather than as the note, an earlier run's or
 // one this run's note replaced unmerged. ByPerson is a note a person removed, and Gone
-// one that was not there as the run began, its text an earlier run's.
+// one that was not there as the run began, its text an earlier run's. Lines is that File
+// holds the lines of an index the run's own lacks.
 type memoryText struct {
 	Path   string `json:"path"`
 	Digest string `json:"digest,omitempty"`
@@ -116,6 +117,7 @@ type memoryText struct {
 
 	ByPerson bool `json:"by_person,omitempty"`
 	Gone     bool `json:"gone,omitempty"`
+	Lines    bool `json:"lines,omitempty"`
 }
 
 // memoryState is what one firing leaves the next.
@@ -162,6 +164,7 @@ type (
 		Content string `json:"content"`
 
 		ByPerson bool `json:"by_person"`
+		Lines    bool `json:"lines"`
 	}
 )
 
@@ -511,12 +514,16 @@ func (m memorySaver) stand(s *memoryState, answer memorySaved) error {
 		if i >= 0 {
 			s.Texts = slices.Delete(s.Texts, i, i+1) // another text took that one's place
 		}
-		if s.Asked[at.Path] >= memoryAsks || at.Stored != "" && at.Content == "" {
+		if s.Asked[at.Path] >= memoryAsks || at.Stored != "" && at.Content == "" && !at.Lines {
 			continue // the engine keeps the run's own text for the seat's next run
 		}
-		t := memoryText{Path: at.Path, Digest: at.Stored, Wrote: at.Wrote, ByPerson: at.ByPerson}
+		t := memoryText{Path: at.Path, Digest: at.Stored, Wrote: at.Wrote, ByPerson: at.ByPerson, Lines: at.Lines}
 		if at.Stored != "" {
 			t.File = filepath.Join(m.c.Merge, mergeName(at.Path, at.Stored))
+		}
+		if t.Lines && at.Content == "" {
+			t.Told = true // the run's own index lacks nothing: merged as it is, its file never there
+		} else if t.File != "" {
 			if err := errors.Join(os.MkdirAll(m.c.Merge, 0o700), replaceMemoryFile(t.File, []byte(at.Content))); err != nil {
 				errs = append(errs, err)
 				continue
@@ -571,7 +578,16 @@ func (m memorySaver) tell(s *memoryState) string {
 				do = "What it says may be in another of your notes by now. Write what is missing where it belongs, then " +
 					"delete that file."
 			}
-			say = fmt.Sprintf(who+" Its text is in `%s`. "+do, t.Path, t.File)
+			has := " Its text is in `%s`. "
+			if t.Lines {
+				who = "Another run of yours changed your index `%s` while you worked, and that text stands."
+				if t.Kept {
+					who = "An earlier run of yours left lines of your index `%s` that nobody merged."
+				}
+				has = " The lines yours lacks, each of a note that is there, are in `%s`. "
+				do = "Put each into your index, unless you mean to remove its note, then delete that file."
+			}
+			say = fmt.Sprintf(who+has+do, t.Path, t.File)
 			mark := t.Digest[:min(len(t.Digest), 8)]
 			text = fmt.Sprintf("\n----- text %s begins -----\n%s\n----- text %s ends -----", mark,
 				strings.TrimRight(string(raw), "\n"), mark)

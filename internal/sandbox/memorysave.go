@@ -63,6 +63,9 @@ type MemoryHanded struct {
 type MemoryOpenText struct {
 	MemoryText
 	Content string `untrusted:"fence"`
+
+	// Lines is that Content is the lines an index's text has and the index lacks.
+	Lines bool
 }
 
 // MemorySave is what one save of a job's memory asks.
@@ -101,7 +104,8 @@ type MemoryJob struct {
 // MemoryStanding is a file a save changed that stands as stored: Wrote the digest of
 // what the job wrote, Stored that of what is stored ("" for a file removed
 // meanwhile) and Content its text, empty where the answer has no room for it. ByPerson
-// is that a person removed it, so what the job wrote is kept nowhere.
+// is that a person removed it, so what the job wrote is kept nowhere. Lines is that
+// Content is the lines of a stored index the job's own lacks, "" for none.
 type MemoryStanding struct {
 	Path    string
 	Wrote   string
@@ -109,6 +113,7 @@ type MemoryStanding struct {
 	Content string `untrusted:"fence"`
 
 	ByPerson bool
+	Lines    bool
 }
 
 // MemorySaved is what came of a save: what stands in its place, and each file that

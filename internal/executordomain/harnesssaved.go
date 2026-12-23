@@ -87,6 +87,10 @@ type HarnessStanding struct {
 
 	// ByPerson is that a person removed it, so what the job wrote is kept nowhere.
 	ByPerson bool `json:"by_person,omitempty"`
+
+	// Lines is that Content is the lines of the stored index that name a note that
+	// stands and the job's own lacks ([executorkeep.LinedIndex]), "" for none lacking.
+	Lines bool `json:"lines,omitempty"`
 }
 
 // HarnessSaved is what a record says of its job's saved copies.
@@ -399,6 +403,16 @@ func (p *harnessPlanner) standingFor(t HarnessTurn) ([]HarnessStanding, error) {
 			s.Stored = was.Digest
 			if n := encodedLen(*text); n <= HarnessInlineMaxBytes && n <= room {
 				s.Content, room = *text, room-n
+				if index, ok := p.format(f.Format).(executorkeep.LinedIndex); ok && !f.Removed() {
+					mine, err := p.captured(t, f)
+					if err != nil {
+						return nil, err
+					}
+					s.Lines, s.Content = true, index.LackedLines(*mine, *text, func(file string) bool {
+						note, names := index.Refers(path, executorkeep.Entry{Key: file})
+						return names && p.digestAfter(note) != ""
+					})
+				}
 			}
 		}
 		out = append(out, s)

@@ -91,7 +91,7 @@ func (e *Engine) launchMemory(ctx context.Context, handle, harness string, work 
 		return nil
 	}
 	if executor.SavesMemory(harness) {
-		mem.Open = openTexts(ctx, e.router.ExecutorReads(), handle, harness)
+		mem.Open = openTexts(ctx, e.router.ExecutorReads(), handle, harness, mem.Files)
 	}
 	return mem
 }

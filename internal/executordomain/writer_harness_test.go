@@ -1298,6 +1298,9 @@ func TestASkillsDeleteTakesItsRecordOnlyWhereItsHarnessWould(t *testing.T) {
 		{name: "an archived skill", skills: []executorkeep.FileChange{
 			hermesSkillFile("skills/.archive/old/SKILL.md", "old"), hermesSkillFile("skills/live/SKILL.md", "live")},
 			record: usageOf(0, "live", "old"), delete: "skills/.archive/old", wantStays: true},
+		{name: "a name a skill nested in it carries", skills: []executorkeep.FileChange{
+			hermesSkillFile("skills/live/SKILL.md", "live"), hermesSkillFile("skills/live/own/SKILL.md", "live")},
+			record: usageOf(0, "live"), delete: "skills/live", wantStays: true},
 		{name: "a name its archived copy carries", skills: []executorkeep.FileChange{
 			hermesSkillFile("skills/x/SKILL.md", "x"), hermesSkillFile("skills/.archive/x-1797000000/SKILL.md", "x")},
 			record: usageOf(0, "x"), delete: "skills/x", wantStays: true},

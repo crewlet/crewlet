@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -169,5 +170,35 @@ func TestATakeReadsWhatItsJobSavedLast(t *testing.T) {
 	reads.copies.Complete = false
 	if got, err = w.SavedMemory(t.Context(), "swe", "claude-code", "l1"); err == nil {
 		t.Errorf("copies that may not be all were answered: %v", got)
+	}
+}
+
+// openReads answers a launch's read of the texts left to merge.
+type openReads []executordomain.HarnessUnmerged
+
+func (o openReads) HarnessOpen(context.Context, string, string, statelog.Freshness) (executordomain.HarnessOpenTexts,
+	error) {
+	return executordomain.HarnessOpenTexts{Texts: o, Complete: true}, nil
+}
+
+// A LAUNCH HANDS THE LINES AN OLD INDEX HAS AND THE SEAT'S OWN LACKS, of notes that stand,
+// never the index whole, and nothing where it lacks none; a note's text it hands whole.
+//
+// Mutations, each red: hand the index whole; hand a line of a note that is gone; hand an
+// index with no line to add.
+func TestALaunchHandsTheLinesAnOldIndexHas(t *testing.T) {
+	t.Parallel()
+	dir, _ := executor.NewClaudeCode().SavedMemoryDir()
+	dir += "/"
+	files := []sandbox.HarnessMemoryFile{{Path: dir + "a.md", Content: "a"}, {Path: dir + "b.md", Content: "b"},
+		{Path: dir + "MEMORY.md", Content: "- [A](a.md)\n"}}
+	texts := openReads{{Path: dir + "MEMORY.md", Digest: "d1", Content: "- [Old](a.md)\n- [B](b.md)\n- [Gone](gone.md)\n"},
+		{Path: dir + "MEMORY.md", Digest: "d2", Content: "- [Old](a.md)\n- [Gone](gone.md)\n"},
+		{Path: dir + "b.md", Digest: "d3", Content: "- [B](b.md) in a note"}}
+	want := []sandbox.MemoryOpenText{
+		{MemoryText: sandbox.MemoryText{Path: dir + "MEMORY.md", Digest: "d1"}, Content: "- [B](b.md)\n", Lines: true},
+		{MemoryText: sandbox.MemoryText{Path: dir + "b.md", Digest: "d3"}, Content: "- [B](b.md) in a note"}}
+	if got := openTexts(t.Context(), texts, "swe", "claude-code", files); !slices.Equal(got, want) {
+		t.Errorf("the launch hands %+v; want %+v", got, want)
 	}
 }
