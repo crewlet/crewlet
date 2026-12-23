@@ -620,7 +620,7 @@ func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.W
 		owes = reply.String()
 	}
 	seen := ""
-	if !asks {
+	if byPosition(ev) {
 		seen = notify.TriggerOf(ev)
 	}
 	// WHAT IT WAS WRITTEN ON IS NOT ITS WRITER'S WORDS, so neither the item's title

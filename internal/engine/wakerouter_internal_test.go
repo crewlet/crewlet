@@ -216,7 +216,7 @@ func TestTheRoutersOutcomesAndRulesAreClosed(t *testing.T) {
 }
 
 // A WAKE IS CLAIMED BY EXACTLY THE KEYS ITS DELIVERY IS DROPPED BY. Its own, and
-// a chat message's in a thread: a claim missing one leaves the delivery to run
+// a chat message's in a thread, answered or only shown: a claim missing one leaves the delivery to run
 // again after the run read it. The drop's read asks one more, whether an ended
 // run gave the message back, which drops nothing.
 //
@@ -250,8 +250,8 @@ func TestAWakeIsClaimedByTheKeysItsDeliveryIsDroppedBy(t *testing.T) {
 			t.Errorf("%s: the router claims %v, the delivery is dropped by %v", name, got, drops)
 		}
 	}
-	if len(deliveryKeys(inThread)) != 2 {
-		t.Error("a chat message in a thread is claimed without its message key")
+	if len(deliveryKeys(inThread)) != 3 {
+		t.Error("a chat message in a thread that asks nothing is claimed without its message's keys")
 	}
 }
 
@@ -514,67 +514,10 @@ func TestAWakeTheRunReadBindsItsTurnAndSpeaksForNoOther(t *testing.T) {
 	if mark, _ := r.seen.Mark(ctx, "swe", "chat:C1", "chat"); !mark.IsZero() {
 		t.Errorf("the run's read of the record at 7 moved the conversation's mark to %v", mark)
 	}
-	older := r.publish(t, "lead", "chat:C1", "fyi, the build is green", 6, false)
+	older := r.stateMoveAt(t, 6)
 	d := &Dispatcher{Completions: r.ledger, SeenThrough: r.seen, Ledgered: inbox.Ledgered}
 	if surviving, skipped := d.dropWorked(ctx, "swe", []*events.Event{older}); len(surviving) != 1 {
-		t.Errorf("a message the run was never handed is dropped (%v) for one it read after it", skipped[older.ID])
-	}
-}
-
-// WHAT A RUN'S RECORD REFUSED RUNS, THOUGH THE RUN READS A LATER WAKE OF ITS
-// CONVERSATION. The run's shared room is spent, so an event, or a colleague's
-// remark that asks nothing, stays on the inbox; the requester's next comment takes
-// the room kept for it and a step reads it. That comment's delivery is dropped as
-// the run's, and the one before it, which nobody has read, is not.
-//
-// Mutation: move the conversation's seen-through mark at the claim, and both are
-// dropped unread.
-func TestWhatARunsRecordRefusedRunsThoughTheRunReadsALaterWake(t *testing.T) {
-	t.Parallel()
-	const at = 100
-	for name, refuse := range map[string]func(*testing.T, *routerRig) *events.Event{
-		"a remark": func(t *testing.T, r *routerRig) *events.Event {
-			return r.publish(t, "ceo", "chat:C1", "fyi, the build is green", at, false)
-		},
-		"an event": func(t *testing.T, r *routerRig) *events.Event {
-			ev := events.New(types.ExternalNotification{NotificationSource: "worklet", SourceEventType: "status",
-				Sender: "ceo", Happened: notify.Happening("The issue this work is about was CLOSED."),
-				Writer: &types.NotificationWriter{Kind: iam.ActorHuman, Seat: "ceo"}}, events.TraceContext{})
-			ev.Payload = map[string]any{notify.ConversationField: "chat:C1", notify.PartitionField: "chat:C1",
-				notify.TriggerField: statelog.Position{Stream: "chat", Generation: 1, Seq: at}.String()}
-			if err := r.q.Publish(t.Context(), r.subject, ev); err != nil {
-				t.Fatal(err)
-			}
-			return ev
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			ctx := t.Context()
-			r := newChartRig(t)
-			const items = sandbox.MaxJobWakes - sandbox.KeptJobWakes
-			for i := range items * sandbox.MaxItemWakes {
-				r.post(t, "ceo", "chat:C1", "ok", uint64(7+i))
-			}
-			memo := newRouteMemo()
-			r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
-			refused := refuse(t, r)
-			if obliges(refused) {
-				t.Fatal("it asks the seat for something, so no mark could drop it")
-			}
-			r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
-			later := r.post(t, "lead", "chat:C1", "stop, wrong region", at+1)
-			r.readWakes(t, items+1)
-			if filed := r.filed(t); slices.Contains(filed, refused.ID.String()) || !slices.Contains(filed, later.ID.String()) {
-				t.Fatalf("the record holds %v, want the later comment and not what it had no room for", filed)
-			}
-			d := &Dispatcher{Completions: r.ledger, SeenThrough: r.seen, Ledgered: inbox.Ledgered}
-			surviving, skipped := d.dropWorked(ctx, "swe", []*events.Event{refused, later})
-			if len(surviving) != 1 || surviving[0].ID != refused.ID || skipped[later.ID] != skipJoined {
-				t.Errorf("%d deliveries run and %v are skipped, want the unread one run and the read one joined",
-					len(surviving), skipped)
-			}
-		})
+		t.Errorf("a change the run was never handed is dropped (%v) for a message it read after it", skipped[older.ID])
 	}
 }
 

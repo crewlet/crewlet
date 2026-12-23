@@ -255,8 +255,8 @@ func Namespaced(source, local string) string {
 // ([ForSeparator], [FirstPartyWriter]): an agent's writes for two requesters
 // are two turns. The STAMPED key stays thread-grained ([KeyOfAll]) so a later
 // writer's reply still finds a parked run. EXCEPTION: ADR-0120's seen-through
-// mark keys on the thread, so a wake that obliges the seat to nothing is
-// absorbed whatever its writer. A fallback gets no writer.
+// mark keys on the thread, so an item's state a turn was shown is absorbed
+// whatever its writer. A fallback gets no writer.
 func KeyOf(ev *events.Event) string {
 	if ev == nil {
 		return ""

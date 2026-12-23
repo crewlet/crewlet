@@ -446,6 +446,40 @@ func promptAnsweredDecision(b *strings.Builder, meta map[string]string) {
 		"stopped on when you asked.\n")
 }
 
+// headerField is one of a task's fields the header shows on every wake about it,
+// as it stands after the change: its delta's name, its label and where the wake
+// carries it.
+type headerField struct{ delta, label, meta string }
+
+var headerFields = []headerField{
+	{"project", "Project", MetaProject},
+	{"status", "Status", MetaStatus},
+	{"assignee", "Assignee", MetaAssignee},
+}
+
+// headerShows reports whether the header of ANY later wake about the task says
+// all that record's change did: it moved only the title and [headerFields], under
+// a kind that says no more than its fields, and carries nobody's words. A field
+// the card left off counts as one the header does not show.
+func headerShows(record MutationRecord) bool {
+	n := record.Notify
+	switch n.Kind {
+	case ChangeFields, ChangeStatus, ChangeAssignee, ChangeMoved:
+	default:
+		return false
+	}
+	if record.Subject.Kind != KindTask || n.Excerpt != "" || n.CommentID != "" ||
+		n.FieldsOmitted > 0 || len(n.Fields) == 0 || len(n.Snapshot.ChecklistAssignees) > 0 {
+		return false
+	}
+	for name := range n.Fields {
+		if name != "title" && !slices.ContainsFunc(headerFields, func(f headerField) bool { return f.delta == name }) {
+			return false
+		}
+	}
+	return true
+}
+
 // promptHeader is the identifying block every opener shares.
 func promptHeader(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 	meta := n.Metadata
@@ -455,14 +489,10 @@ func promptHeader(b *strings.Builder, n notify.Inbound, parties notify.Parties) 
 		b.WriteString("\n**What happened:** " + lead)
 	}
 	b.WriteString("\n**By:** " + promptSender(n, parties))
-	if project := meta[MetaProject]; project != "" {
-		b.WriteString("\n**Project:** " + project)
-	}
-	if status := meta[MetaStatus]; status != "" {
-		b.WriteString("\n**Status:** " + status)
-	}
-	if assignee := meta[MetaAssignee]; assignee != "" {
-		b.WriteString("\n**Assignee:** " + assignee)
+	for _, field := range headerFields {
+		if value := meta[field.meta]; value != "" {
+			b.WriteString("\n**" + field.label + ":** " + value)
+		}
 	}
 	if meta[MetaLate] == "true" {
 		// A repair arrives hours after the change; unmarked, it sends the

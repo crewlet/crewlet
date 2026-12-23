@@ -57,6 +57,9 @@ func TestAnEventRefusedForRoomRunsThoughALaterWordWasRead(t *testing.T) {
 	}
 	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
 	refused := r.tracked(t, "op-cancelled", "ceo", cancelledTask("t-1", "qa"), 100)
+	if !byPosition(refused) {
+		t.Fatal("no position could drop the event, so the case proves nothing")
+	}
 	word := r.tracked(t, "op-word", "lead", personMention("t-1", "c-word"), 101)
 	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
 	if filed := r.filed(t); slices.Contains(filed, refused.ID.String()) || !slices.Contains(filed, word.ID.String()) {
