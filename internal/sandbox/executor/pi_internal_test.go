@@ -403,7 +403,6 @@ func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 		// The file's first message is a system message here, a later one's.
 		"every line up to a later system message missing": slices.Concat(whole[:bytes.IndexByte(whole, '\n')+1],
 			piTreeLine("message", "cccc0001", "deadbeef", `"message":{"role":"system","content":"","sections":{"cwd":"c"}}`)),
-		"every entry but the prompt of a kind pi does not know": piOtherKinds(whole, 6, 1000),
 		"tools pi cannot be named": slices.Concat(edited(twice, 7, gone), piTreeLine("message", "cccc0001", "6e891265",
 			`"message":{"role":"system","content":"","toolsAdded":[{"name":"a,b"}]}`)),
 	} {
@@ -463,6 +462,18 @@ func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 			continues(t, box(t, nil, c.read, false), c.read, says)
 		})
 	}
+	// NOTHING LEFT TO TELL IS NO SESSION: with every entry past the prompt of a kind pi
+	// does not know it is damaged, until it holds one message, which it is continued with.
+	t.Run("every entry but the prompt of a kind pi does not know", func(t *testing.T) {
+		t.Parallel()
+		untold := piOtherKinds(whole, 6, 1000)
+		told := slices.Concat(untold, piTreeLine("message", "cccc0002", "01011f0d", `"message":{"role":"user","content":"since then"}`))
+		fresh(t, box(t, untold, nil, false), "its copy in this box is damaged, and no archive of it was carried here")
+		fresh(t, box(t, nil, untold, false), "its archive is damaged")
+		continues(t, box(t, untold, whole, true), whole, piEarlier)
+		continues(t, box(t, whole, untold, false), whole, piBehind)
+		continues(t, box(t, told, whole, true), told, piUnknownKinds+strconv.Itoa(bytes.Count(whole, []byte("\n"))-5))
+	})
 	// compactedTo is twice with its newest compaction's tools, its session's then,
 	// those named, broken before what it kept.
 	compactedTo := func(tools ...string) []byte {
