@@ -86,7 +86,7 @@ func TestAnIntakeIsToldWhatHappenedInAnEvent(t *testing.T) {
 
 	bare := told(event)
 	for _, want := range []string{"## The new work\n" + did + "\n- Check: \"unit", "\n- and 2 more, not shown here\n",
-		"\nDone by boss, a person who leads the seat. It was sent 2m ago. It asks for an answer.\n"} {
+		"\nDone by boss, a person who leads the seat. It was sent 2m ago. It asks for an answer or an act where it happened.\n"} {
 		if !strings.Contains(bare, want) {
 			t.Errorf("the event does not say %q:\n%s", want, bare)
 		}

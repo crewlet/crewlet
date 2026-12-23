@@ -264,7 +264,7 @@ func intakeEvent(fence provenance.Boundary, m steer.Wake, age string) string {
 		line += "It was sent " + age + " ago. "
 	}
 	if m.OwesAnswer {
-		line += "It asks for an answer."
+		line += "It asks for an answer or an act where it happened."
 	} else {
 		line += "It asks for no answer."
 	}

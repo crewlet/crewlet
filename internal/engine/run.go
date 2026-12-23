@@ -1226,6 +1226,10 @@ type Engine struct {
 	// handed the next message for its job's run (meetlisten.go).
 	meetListens meetListens
 
+	// wakeTasks is the tracker a state notice is judged moot on ([Engine.moot],
+	// [Engine.dropStaleWakes]); nil is the router's, and a case hands its own.
+	wakeTasks taskReader
+
 	// waitsTold is what each wake waiting behind a busy seat was told of why
 	// it waits, so a person is told each reason once (waittold.go).
 	waitsTold waitsTold

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/changefeed"
@@ -134,6 +135,17 @@ func StateNotice(n *types.ExternalNotification) (Reason, bool) {
 		return "", false
 	}
 	return reason, true
+}
+
+// TellsAnEnd reports a wake whose own change finished, cancelled or removed its
+// task: what somebody at work on it is told, where any other notice of a task that
+// has ended since tells nothing any more.
+func TellsAnEnd(n *types.ExternalNotification) bool {
+	if n == nil || n.NotificationSource != Source {
+		return false
+	}
+	return ChangeKind(n.SourceEventType) == ChangeRemoved ||
+		(slices.Contains(metaMoved(n.Metadata), ChangeStatus) && Status(n.Metadata[MetaStatus]).Group().Finished())
 }
 
 // Parser turns a mutation record into the notifications it implies; it

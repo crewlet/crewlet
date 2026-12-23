@@ -225,10 +225,10 @@ func dropped(by map[string]string, past bool, w steer.Wake) bool {
 }
 
 // seenPast reports whether dispatch would absorb w's delivery
-// ([Dispatcher.absorbed]): it asks nothing, and its conversation was read to or
-// past it.
+// ([Dispatcher.absorbed]): it is one a mark may absorb ([steer.Wake.Seen]), and
+// its conversation was read to or past it.
 func (s *runSteers) seenPast(ctx context.Context, handle string, w steer.Wake) (bool, error) {
-	if s.seen == nil || w.OwesAnswer || w.Seen == "" || w.Partition == "" {
+	if s.seen == nil || w.Seen == "" || w.Partition == "" {
 		return false, nil
 	}
 	at, err := statelog.ParsePosition(w.Seen)

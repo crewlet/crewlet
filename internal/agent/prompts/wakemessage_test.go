@@ -306,7 +306,7 @@ func TestATurnAMeetStartsReadsItsMessageAsANoteDoes(t *testing.T) {
 func TestAnEventIsToldAsWhatHappenedAndAsNobodysWords(t *testing.T) {
 	t.Parallel()
 	token := provenance.NewBoundary()
-	const did = "An issue you are assigned to was CLOSED. Stop any in-flight work on it."
+	const did = "An issue you are assigned to was CLOSED."
 	w := steer.Wake{ID: "w-1", By: "bob", Name: "Bob", OwesAnswer: true, Text: "the old description", Cut: 40,
 		Label: provenance.Label{Source: provenance.SourceWorkDescription, Trust: provenance.TrustExternal},
 		Happened: &types.NotificationEvent{Did: did, Left: 3, Facts: []types.NotificationFact{

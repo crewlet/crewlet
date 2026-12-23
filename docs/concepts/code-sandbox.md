@@ -3770,20 +3770,24 @@ it waits.
 
 **And what happens to its work.** A failed check, a review, an assignment, a
 closed issue, an edited comment or the alarm it works on clearing reaches the
-run as what happened: one sentence from the engine, what it names (the item, a
-check, its link) quoted, who did it, and any words it carries inside their
-fence. Failures that arrive together reach it as one message. An event is
-matched as a comment is, so a failed check reaches a run that was woken by its
-pull request or merge request, or that opened or wrote on the change through its
-tools; one on a branch the run only pushed with git matches nothing and runs as
-a turn of its own. An event never uses the room kept for the requester's and a
-lead's words, whoever caused it: where the rest is full, a run is not told that
-its issue was closed, and the event runs as a turn of its own.
+run as what happened: one sentence from the engine, what it names (the item, its
+link, and what else its source says of it) quoted, who did it, and any words it
+carries inside their fence. On GitHub and GitLab the sentence says whether the
+item is the seat's own or one it only takes part in. A run is told when its own
+task is cancelled, finished or removed; any other notice of a task the seat no
+longer holds is news to no run. Failures that arrive together reach it as one
+message. An event is matched as a comment is, so a failed check reaches a run
+that was woken by its pull request or merge request, or that opened or wrote on
+the change through its tools; one on a branch the run only pushed with git
+matches nothing and runs as a turn of its own. An event never uses the room kept
+for the requester's and a lead's words, whoever caused it: where the rest is
+full, a run is not told that its issue was closed, and the event runs as a turn
+of its own.
 
 **What asks for a turn of its own gets one**: a mention in a description, a
-question put for a decision and its answer, an access review, an atlas entry to
-re-check, and an event this build has no sentence for. Each runs once the run
-whose work it is about has ended or waits on a person.
+question put for a decision, an answer that picks an option, an access review,
+an atlas entry to re-check, and an event this build has no sentence for. Each
+runs once the run whose work it is about has ended or waits on a person.
 
 **A lead's message to the seat reaches a run wherever it was written.** Somebody
 who [leads the seat](organization-model.md#management-hierarchy), a person or a

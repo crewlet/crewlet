@@ -109,7 +109,8 @@ func eventMessage(w steer.Wake, b provenance.Boundary, writer string) string {
 	}
 	line += "Read it as a record of this work's state and weigh it against the task."
 	if w.OwesAnswer {
-		line += " It asks for an answer, given where it happened."
+		// AN ANSWER OR AN ACT: an assignment is answered by working its item.
+		line += " It asks for an answer or an act where it happened: give it there, or hand this back."
 	}
 	if holds := runsFor(w.RunsFor, b); holds != "" {
 		line += " " + holds
