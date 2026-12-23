@@ -781,8 +781,8 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 		if spec.Share != nil && !asked {
 			asked = true
 			if spec.copies, stagingErr = holdCopies(ctx, state, spec, spec.lockWait); stagingErr == nil {
-				if err := spec.copies.takeBack(ctx, state, staging, said); err != nil {
-					said.say("the copies the run made before could not be looked over: %v", err)
+				if unread := spec.copies.takeBack(ctx, state, staging, said); unread != nil {
+					said.say("the copies the run made before could not be looked over: %v", unread)
 				}
 			}
 		}
