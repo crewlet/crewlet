@@ -2,11 +2,14 @@ package atlas
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -39,7 +42,8 @@ func (k ReviewKind) Valid() bool { return slices.Contains(ReviewKinds, k) }
 // read off the folded view on every read, so it never outlives its cause and
 // two nodes never raise it twice. A person's decision is an ordinary claim.
 type ReviewItem struct {
-	// ID names the item among one answer's: its entry and what on it waits.
+	// ID names the item: its entry and what on it waits, the same at every
+	// read of it ([itemID]).
 	ID    string     `json:"id"`
 	Kind  ReviewKind `json:"kind"`
 	Entry Summary    `json:"entry"`
@@ -120,6 +124,15 @@ func contradicts(handle string, standing Standing, src Source) bool {
 	return standing == StandingContested && src.Kind == SourcePerson && src.Name == handle
 }
 
+// itemID is the id of what waits on e for why, facet naming the fact or the
+// relation. A NAME-BASED UUID, as [Ref.ID] is and for its reason: an Inbox row
+// is opened by this id in an address, and a facet holds a value in the clear
+// and, for most facts, an empty part, which an address does not read back.
+func itemID(e *Entry, why ReviewKind, facet string) string {
+	return uuid.NewHash(sha256.New(), Namespace,
+		[]byte(e.ID.String()+"\x00"+string(why)+"\x00"+facet), 8).String()
+}
+
 // ReviewOf is [View.Review] for q.
 func (v View) ReviewOf(q ReviewQuery) (Review, error) {
 	kind, after, limit, mine := q.Kind, q.After, q.Limit, q.ContradictedFor
@@ -140,10 +153,7 @@ func (v View) ReviewOf(q ReviewQuery) (Review, error) {
 	index := v.Index()
 	var places []reviewPlace
 	add := func(e *Entry, k ReviewKind, facet string, since time.Time, fill func(*ReviewItem)) {
-		item := ReviewItem{ID: e.ID.String() + "/" + string(k), Kind: k, Entry: summaries.Of(*e), Since: since}
-		if facet != "" {
-			item.ID += "/" + facet
-		}
+		item := ReviewItem{ID: itemID(e, k, facet), Kind: k, Entry: summaries.Of(*e), Since: since}
 		if fill != nil {
 			fill(&item)
 		}

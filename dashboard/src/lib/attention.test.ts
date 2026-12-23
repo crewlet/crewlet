@@ -96,7 +96,7 @@ const DRIFT_ENTRY = {
   name: "web-1",
 } as AtlasReviewItem["entry"];
 const DRIFT: AtlasReviewItem = {
-  id: `${DRIFT_ENTRY.id}/disagreement/fact/address`,
+  id: "5b0f3c62-8a1d-8f4e-9b27-6c1d2e3f4a5b",
   kind: "disagreement",
   entry: DRIFT_ENTRY,
   fact: {
