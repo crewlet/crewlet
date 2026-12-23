@@ -473,9 +473,8 @@ type RunnerInput struct {
 	// item, nil otherwise.
 	PickupAnswer func(ctx context.Context) (types.PickupAnswer, error)
 
-	// TaskLeft reads how the turn's task ended for its seat while the turn was
-	// under way ([Engine.taskLeftFor]); nil on a dispatch, whose task its wake was
-	// just judged on.
+	// TaskLeft reads how the turn's task ended for its seat after the turn's work
+	// began ([Engine.taskLeftFor]); nil for a turn on no task of the tracker.
 	TaskLeft func(ctx context.Context) (*prompts.TaskLeft, error)
 
 	// Budget is the shared token counter this turn charges. Nil is the

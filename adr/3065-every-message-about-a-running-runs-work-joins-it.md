@@ -157,10 +157,12 @@
   - `internal/engine.TestEveryRunOnATaskHearsThatItEnded`
   - `internal/engine.TestACarriedOnRunReadsWhatBecameOfItsTask`
   - `internal/engine.TestATurnThatReadPastAnEndHidesItFromNoRun`
-  - `internal/agent/runner.TestACarriedOnRunIsToldItsTaskIsOver`
+  - `internal/agent/runner.TestARunIsToldItsTaskIsOver`
   - `internal/worklet.TestATaskLeavesItsSeatByWhatOthersDidMeanwhile`
   - `internal/worklet.TestASubtaskRemovedWithItsParentTellsItsHolder`
   - `internal/engine.TestARunToldItsTaskIsOverMayStop`
+  - `internal/engine.TestAFirstBriefSaysItsTaskEndedWhileItsMessageWaited`
+  - `internal/engine.TestATaskThatEndsWhileItsMailWaitsForRoomStartsATurnOnWordsAlone`
 - **Cost-when-tried:** two narrower rules ran before this one. With the requester's messages alone joining, a colleague's fact about the running work ("the customer is on the EU region"), a lead's "stop, roll back" and an outsider's correction all waited for the run to end: it worked on without them, and each then started a turn over a finished result. With a small model weighing the rest, every such message cost a model call, a wrong label dropped it or left it waiting, and anybody who was neither the requester nor a lead still waited.
 - **Tag-status:** unreleased
 
@@ -208,7 +210,7 @@ Below the cap a message waits aside for the run it is for, though another keeps 
 
 **Where every run a message is about is left to a person, none takes it**: below the cap it starts a turn of its own at once, and at the cap it waits on the inbox for the parked run's next job or a free slot, whichever is first.
 
-Of several equally close, the first listed takes it, and the next only where the first's record refused it: two runs would each act on it and answer it, so one any run's record holds is handed to no other. The notice that a task is over for the seat asks for no answer, so every run that was on the task as it ended gets it, unless the task is open and the seat's again, and none is waited for: one that takes nothing now reads what became of its task as it is carried on. Nor does a completed turn that read past the notice hide it from a run at work ([ADR-0120](0120-a-wake-a-completed-turn-already-read-past-starts-no-turn.md)). Below the cap, what is about a run's work waits aside, joined or not, until the run's next job opens or the run leaves, and a comment the record did not answer for is offered again.
+Of several equally close, the first listed takes it, and the next only where the first's record refused it: two runs would each act on it and answer it, so one any run's record holds is handed to no other. The notice that a task is over for the seat asks for no answer, so every run that was on the task as it ended gets it, unless the task is open and the seat's again, and none is waited for: one that takes nothing now reads what became of its task as it is carried on, and a turn's first run as it starts, for a message that waited while the task ended. Nor does a completed turn that read past the notice hide it from a run at work ([ADR-0120](0120-a-wake-a-completed-turn-already-read-past-starts-no-turn.md)). Below the cap, what is about a run's work waits aside, joined or not, until the run's next job opens or the run leaves, and a comment the record did not answer for is offered again.
 
 **A wake is filed as an item on the run's record**, sealed, keyed by exactly the keys its delivery is dropped by. The store dedupes by wake id, so a read made again files nothing twice. A read claims every wake of its item, so wakes share one only while all of them can be shown together, and an item with the requester's or a lead's word is handed over before the others.
 

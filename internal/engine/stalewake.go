@@ -67,12 +67,16 @@ func takenUpAt(run sandbox.PendingRun) time.Time {
 	return run.WorkSince
 }
 
-// taskLeftFor is the read of how run's task ended for its seat since its work began
-// ([worklet.LeftSeat]), for the brief of whatever carries its turn on: a notice of it
-// may have found the run waiting, its box gone, or its record full. Nil for a run on
-// no task of the tracker.
-func (e *Engine) taskLeftFor(run sandbox.PendingRun) func(context.Context) (*prompts.TaskLeft, error) {
-	tasks, item := e.taskReads(), run.WorkItem
+// taskLeftFor is the read of how item, the task handle's turn works on, ended for the
+// seat after since, when that work began ([worklet.LeftSeat]), for every brief the turn
+// launches on. THE FIRST TOO: a message may wait for its turn, for room or a run of its
+// conversation, and the notice of an end that came meanwhile is let go where no run is
+// at work on the task. A later one's may have found the run waiting, its box gone, or
+// its record full. Nil for a turn on no task of the tracker.
+func (e *Engine) taskLeftFor(handle, turn string, item *types.WorkItem,
+	since time.Time) func(context.Context) (*prompts.TaskLeft, error) {
+
+	tasks := e.taskReads()
 	if tasks == nil || item == nil || item.Backend != types.WorkWorklet || item.ID == "" {
 		return nil
 	}
@@ -86,7 +90,7 @@ func (e *Engine) taskLeftFor(run sandbox.PendingRun) func(context.Context) (*pro
 		if err != nil {
 			return nil, err
 		}
-		left, ok := worklet.LeftSeat(detail, run.AgentHandle, run.TurnID, takenUpAt(run))
+		left, ok := worklet.LeftSeat(detail, handle, turn, since)
 		if !ok {
 			return nil, nil
 		}

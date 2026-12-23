@@ -3852,9 +3852,10 @@ again by then, nor to a run whose work began with the end or after it: what
 counts is the earliest message its turn started on, so an end that comes while
 the turn is still launching is told. A run that takes no
 message then, or whose record is full, reads it off the task's history as it is
-carried on or sent back by its reviewer: who ended or moved the task meanwhile,
-never what the run did itself, and nobody named where the change is further back
-than the history's first page. Only there does a run hear of an end the seat made
+carried on or sent back by its reviewer, and a turn's first run as it starts,
+where the task ended after the message that started the turn: who ended or moved
+the task meanwhile, never what the run did itself, and nobody named where the
+change is further back than the history's first page. Only there does a run hear of an end the seat made
 itself, in another run or turn. A task that could not be read is not reported
 either way. A run that waits on a person is ended instead once its task
 is finished, cancelled or removed, its question withdrawn (`item_finished`,

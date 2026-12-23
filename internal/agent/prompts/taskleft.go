@@ -5,8 +5,8 @@ import "github.com/crewlet/crewlet/internal/provenance"
 // KeyTaskLeft keys the section a fresh brief is told [TaskLeft] in.
 const KeyTaskLeft = "task_left"
 
-// TaskLeft is how the task a turn works on ended for its seat while the turn was
-// under way, as a relaunched run's brief tells it.
+// TaskLeft is how the task a turn works on ended for its seat after the turn's work
+// was asked for, as a run's brief tells it: the first's too, which has begun nothing.
 type TaskLeft struct {
 	// Key names the task, as the tracker shows it.
 	Key string
@@ -44,6 +44,6 @@ func (l TaskLeft) Section(b provenance.Boundary) string {
 			did, now = "was handed to "+provenance.Neutralise(b, l.Holder)+by, ""
 		}
 	}
-	return heading + "\n\n" + provenance.Neutralise(b, l.Key) + " " + did + " while this work was under way" + now +
+	return heading + "\n\n" + provenance.Neutralise(b, l.Key) + " " + did + " after this work was asked for" + now +
 		". Read this as a record of the work's state and weigh it against the task before you carry on."
 }
