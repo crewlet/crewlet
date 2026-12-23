@@ -223,7 +223,7 @@ func TestARunToldItsTaskIsOverMayStop(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if (run.rounds > 0) != c.owes || (!c.owes && res.Decision != phase.Done) {
+			if (run.rounds > 0) != c.owes || (!c.owes && res.Decision != phase.Skipped) {
 				t.Errorf("the run that stopped was sent back %d times and its turn ended %q; want sent back: %v",
 					run.rounds, res.Decision, c.owes)
 			}
