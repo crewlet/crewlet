@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisordomain"
@@ -98,11 +99,18 @@ func answered(answer any) (toolloop.ToolResult, error) {
 
 // ask asks one read, kept as read_N.
 func (r *reading) ask(ctx context.Context, args map[string]any) (toolloop.ToolResult, error) {
+	res, _, err := r.askWhole(ctx, args)
+	return res, err
+}
+
+// askWhole is [reading.ask] with the answer whole beside what the model is told of it, nil
+// where nothing was read.
+func (r *reading) askWhole(ctx context.Context, args map[string]any) (toolloop.ToolResult, any, error) {
 	name, _ := args["name"].(string)
 	params, _ := args["params"].(map[string]any)
 	if !slices.ContainsFunc(r.from.Questions(), func(q Question) bool { return q.Name == name }) {
 		return toolloop.ToolResult{Failed: true, Cause: mcp.RefusalNotFound,
-			Output: fmt.Sprintf("%q is not a read you may ask; list_reads lists them", name)}, nil
+			Output: fmt.Sprintf("%q is not a read you may ask; list_reads lists them", name)}, nil, nil
 	}
 	asking := askedAs(name, params)
 	r.mu.Lock()
@@ -110,7 +118,7 @@ func (r *reading) ask(ctx context.Context, args map[string]any) (toolloop.ToolRe
 	r.mu.Unlock()
 	if again {
 		return toolloop.ToolResult{Output: fmt.Sprintf("You read this already as %s: look at %s.<path> for any "+
-			"part of it.", before, before)}, nil
+			"part of it.", before, before)}, nil, nil
 	}
 	said := r.words(name, params)
 	r.step(Progress{Step: advisordomain.ProgressRead, Text: "Reading " + said, Detail: asking})
@@ -122,16 +130,16 @@ func (r *reading) ask(ctx context.Context, args map[string]any) (toolloop.ToolRe
 		r.step(Progress{Step: advisordomain.ProgressRead, Failed: true, Text: "Could not read " + said,
 			Detail: asking, Why: err.Error()})
 		return toolloop.ToolResult{Failed: true, Cause: mcp.RefusalInvalid,
-			Output: fmt.Sprintf("%s could not be read: %v", name, err)}, nil
+			Output: fmt.Sprintf("%s could not be read: %v", name, err)}, nil, nil
 	}
 	raw, err := json.Marshal(answer)
 	if err != nil {
-		return toolloop.ToolResult{}, err
+		return toolloop.ToolResult{}, nil, err
 	}
 	if len(raw) > maxReadBytes {
 		return toolloop.ToolResult{Failed: true, Cause: mcp.RefusalInvalid,
 			Output: fmt.Sprintf("%s answered %d KB, past the %d KB one read takes: narrow it with its parameters "+
-				"(a seat, a range, a limit)", name, len(raw)>>10, maxReadBytes>>10)}, nil
+				"(a seat, a range, a limit)", name, len(raw)>>10, maxReadBytes>>10)}, nil, nil
 	}
 	r.mu.Lock()
 	r.reads++
@@ -145,9 +153,10 @@ func (r *reading) ask(ctx context.Context, args map[string]any) (toolloop.ToolRe
 	whole, _ := r.served.Part(as)
 	r.servedMu.Unlock()
 	if err != nil {
-		return toolloop.ToolResult{}, err
+		return toolloop.ToolResult{}, nil, err
 	}
-	return shown(as, whole, len(raw))
+	res, err := shown(as, whole, len(raw))
+	return res, whole, err
 }
 
 // hand keeps an answer the run did not ask for as as, and tells the model of it.
@@ -295,7 +304,7 @@ func (r *reading) words(name string, params map[string]any) string {
 		}
 		return strings.TrimSpace(fmt.Sprint(v))
 	}
-	for _, k := range []string{"seat", "assignee", "name"} {
+	for _, k := range []string{"seat", "assignee", "name", "node"} {
 		if v := arg(k); v != "" {
 			words += " for " + v
 			break
@@ -314,7 +323,7 @@ func (r *reading) words(name string, params map[string]any) string {
 	}
 	switch since, until := arg("since"), arg("until"); {
 	case since != "" && until != "":
-		scope = append(scope, since+" to "+until)
+		scope = append(scope, spanSaid(since, until))
 	case days != "" && arg("previous") == "true":
 		scope = append(scope, "the "+days+" days before")
 	case days != "":
@@ -324,6 +333,21 @@ func (r *reading) words(name string, params map[string]any) string {
 		return words
 	}
 	return words + ", " + strings.Join(scope, ", ")
+}
+
+// spanSaid is since to until as a person reads them: instants by day and minute, and
+// anything else as it was given.
+func spanSaid(since, until string) string {
+	from, err := time.Parse(time.RFC3339, since)
+	if err != nil {
+		return since + " to " + until
+	}
+	to, err := time.Parse(time.RFC3339, until)
+	if err != nil {
+		return since + " to " + until
+	}
+	const minute = "2 Jan 15:04"
+	return from.UTC().Format(minute) + " to " + to.UTC().Format(minute) + " UTC"
 }
 
 // recordsIn is the records an answer names: each item key and turn id in it.
