@@ -6938,6 +6938,23 @@ export interface WorkInboxNotice {
    *  reached by `task` — asked of this key rather than read off the task,
    *  because a task moved since answers to a new one. See `noticeItem`. */
   subject_key_collision?: boolean;
+  /** That task as it stands NOW (`worklet.NoticeTask`), where the notice says
+   *  what happened then. Absent on a notice that names no task, and once the
+   *  task was deleted permanently. */
+  task_now?: {
+    title: string;
+    status: WorkStatus;
+    status_group: WorkStatusGroup;
+    assignee?: string;
+    /** It is in the trash. */
+    removed: boolean;
+  };
+  /** What the change moved of that task (`worklet.NoticeMoves`), `assignee`
+   *  whom it was handed to. Absent where it moved neither. */
+  moved?: { status_from?: WorkStatus; status_to?: WorkStatus; assignee?: string };
+  /** The change is a comment in a thread they had written in before it,
+   *  whichever reason it reached them under. */
+  reply_to_you: boolean;
   excerpt?: string;
   actor?: string;
   actor_kind?: string;

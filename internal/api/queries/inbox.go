@@ -252,11 +252,14 @@ func (t trackerInbox) Notices(ctx context.Context, q inbox.SourceQuery) (inbox.S
 		page.PrimaryReasons = append(page.PrimaryReasons, string(r))
 	}
 	for _, n := range answer.Notices {
+		subject := inbox.Subject{ID: n.SubjectID, Key: n.SubjectKey}
+		if n.TaskNow != nil {
+			subject.Title = n.TaskNow.Title
+		}
 		page.Notices = append(page.Notices, inbox.Notice{RecordID: n.RecordID,
 			Position: inbox.Position{Stream: n.LogStream, Generation: n.LogGeneration, Seq: n.LogSeq},
 			At:       n.At, Reason: string(n.Reason), Primary: n.Primary, Addressed: n.Addressed,
-			Fallback: n.Fallback, Kind: string(n.Kind),
-			Subject: inbox.Subject{ID: n.SubjectID, Key: n.SubjectKey}, Excerpt: n.Excerpt,
+			Fallback: n.Fallback, Kind: string(n.Kind), Subject: subject, Excerpt: n.Excerpt,
 			Actor: n.Actor, ActorKind: string(n.ActorKind), Read: n.Read, Snoozed: n.Snoozed,
 			SnoozedUntil: n.SnoozedUntil, Extra: n})
 	}

@@ -2610,6 +2610,42 @@ func TestADropReadsTheGapItOpened(t *testing.T) {
 	}
 }
 
+// THE TASKS A PAGE OF NOTICES IS ABOUT ARE SOUGHT BY ID, never found by reading
+// every task, for the reason the asks below are.
+//
+// Mutation: bind the ids as `SELECT value FROM json_each(?)` and the plan
+// scans tracker_tasks.
+func TestTheTasksAPageNamesAreSoughtByID(t *testing.T) {
+	t.Parallel()
+	db := seededPlanStore(t, func(context.Context, *sql.Tx, int) error { return nil })
+	plan := storetest.Plan(t, db, noticeTasksStatement, []any{`["t-1","t-2"]`})
+	if !slices.Contains(plan, "SEARCH tracker_tasks USING INDEX sqlite_autoindex_tracker_tasks_1 (id=?)") {
+		t.Fatalf("the page's tasks are not sought by id:\n%s", strings.Join(plan, "\n"))
+	}
+}
+
+// WHICH OF A PAGE'S COMMENTS REPLY TO ITS READER IS SOUGHT: the comment and
+// the thread's first by id, and what was said there before it by the thread's
+// index, never by reading what was said on the task.
+//
+// Mutation: ask for the thread's first comment and its replies in one EXISTS
+// with OR, and the task's every comment is read.
+func TestTheRepliesAPageHoldsAreSought(t *testing.T) {
+	t.Parallel()
+	db := seededPlanStore(t, func(context.Context, *sql.Tx, int) error { return nil })
+	plan := storetest.Plan(t, db, repliesToStatement, []any{`["c-1","c-2"]`, "bob", "bob"})
+	for _, want := range []string{
+		"SEARCH c USING INDEX sqlite_autoindex_tracker_comments_1 (id=?)",
+		"SEARCH f USING INDEX sqlite_autoindex_tracker_comments_1 (id=?)",
+		// NEWEST FIRST in the index, so what came before is past it: a ">".
+		"SEARCH e USING INDEX tracker_comments_thread_idx (task_id=? AND reply_to=? AND created_at>?)",
+	} {
+		if !slices.Contains(plan, want) {
+			t.Errorf("the plan holds no %q:\n%s", want, strings.Join(plan, "\n"))
+		}
+	}
+}
+
 // THE ASKS A PAGE NAMES ARE SOUGHT BY ID, never found by reading every comment.
 //
 // An inbox page and a feed page each resolve their comments to the asks they
