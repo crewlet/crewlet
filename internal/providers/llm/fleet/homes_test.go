@@ -47,11 +47,11 @@ func TestLedgerRunningIsTheWorkInFlight(t *testing.T) {
 	first := l.Begin(review, "a")
 	now = now.Add(time.Minute)
 	second := l.Begin(review, "a")
-	pinned := l.Begin(fleet.Job{Subject: "writer", Job: "triage"}, "solo")
+	pinned := l.Begin(fleet.Job{Subject: "writer", Job: "intake"}, "solo")
 	got := l.Running()
 	if len(got) != 2 || got[0].Member != "a" || !got[0].Since.Equal(now.Add(-time.Minute)) ||
 		got[1].Member != "solo" || got[1].Fleet != "" {
-		t.Fatalf("running = %+v, want engineer's review on a since its first begin, then writer's pinned triage", got)
+		t.Fatalf("running = %+v, want engineer's review on a since its first begin, then writer's pinned intake", got)
 	}
 	first()
 	first()

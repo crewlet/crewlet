@@ -49,7 +49,7 @@ function company(): ModelsData {
         plan: "key-1",
         sign_in: key,
         last_failure: failure,
-        used_by: [...runs("pm", "executor"), ...runs("qa", "review", "triage")],
+        used_by: [...runs("pm", "executor"), ...runs("qa", "review", "intake")],
       }),
       modelEntry({
         key: "sonnet-batch",
@@ -80,7 +80,7 @@ function company(): ModelsData {
         model: "gpt-6.1",
         health: "no_sign_in",
         sign_in: signIn({ route: "none", variable: null, source: "none", resolves: false }),
-        used_by: runs("pm", "triage", "review"),
+        used_by: runs("pm", "intake", "review"),
       }),
     ],
     alarms: ALARMS,

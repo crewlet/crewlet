@@ -462,15 +462,16 @@ type Wake struct {
 	// own wake would decide it: the surface, the trust and the writers.
 	Label provenance.Label
 
-	// OwesAnswer says it asks for an answer, and At is when it was written.
+	// OwesAnswer says it asks for an answer, or, an event, for an act where it
+	// happened, and At is when it was written.
 	OwesAnswer bool
 	At         time.Time
 
 	// Owes is the delivery obligation its delivery would have put on a turn
 	// of its own (turn.Reply's wire value), "" for none: what the turn whose
 	// run reads it is held to as well. Seen is the log position of the record
-	// it was derived from (notify.TriggerField), "" for a vendor's wake: how
-	// far its conversation is read once the run reads it (ADR-0120).
+	// it was derived from (notify.TriggerField), "" for one no position may
+	// drop: what its conversation's seen-through mark is held to (ADR-0120).
 	Owes, Seen string
 
 	// Title is its item's title, and On the part of the item it was written on,
@@ -620,6 +621,9 @@ func Joined(turn Turn, w Wake, job string, outcome types.JoinOutcome, at *Readin
 	}
 	if !ev.SentAt.IsZero() {
 		ev.SentAt = ev.SentAt.UTC()
+	}
+	if w.Happened != nil {
+		ev.Happened = w.Happened.Did
 	}
 	if at != nil && outcome != types.JoinUnread {
 		ev.Boundary, ev.Iteration = at.Boundary, at.Iteration

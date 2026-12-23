@@ -155,6 +155,7 @@ const (
 	stayOtherWork = "other_work" // about no run's work, nor a lead's message to the seat
 	stayNoWords   = "no_words"   // carries none of its writer's words to hand over
 	stayHeld      = "mail_held"  // the seat, or its company, is paused
+	stayMoot      = "moot"       // a state notice whose item asks nothing of the seat any more
 )
 
 // wakeOrigin is who one wake is from and what it is about, composed with the
@@ -581,8 +582,8 @@ func principalOf(parties notify.Parties, as types.ActsAs) steer.Principal {
 
 // wakeFor is ev as the run's record holds it ([steer.Wake]): its id and keys
 // ([deliveryKeys]), its writer as o names them, where it was written (its
-// thread's stamped key and its record's position, which the claim reads its
-// conversation through), the obligation a turn of its own would carry
+// thread's stamped key and its record's position, which a hand-back holds to its
+// conversation's mark), the obligation a turn of its own would carry
 // ([ReplyFor]), and its words and label as the turn's own ask would read them
 // ([turnAskFor]), beside its item's title and the part of it the words were
 // written on. False for a wake carrying none of its writer's words. By
@@ -627,9 +628,16 @@ func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.W
 	if o.workingFor != nil {
 		writesFor = principalOf(parties, types.ActingAs(handle, "", "", nil, o.workingFor))
 	}
-	owes := ""
+	// WHAT ITS TURN IS HELD TO, THE RUN IS TOLD: a state notice obliges no turn
+	// past its item's own (ADR-0162), and a run that read "a task was assigned to
+	// you" and did nothing leaves it to a turn of its own.
+	owes, asks := "", obliges(ev)
 	if reply := ReplyFor([]*events.Event{ev}); reply.Awaited() {
 		owes = reply.String()
+	}
+	seen := ""
+	if byPosition(ev) {
+		seen = notify.TriggerOf(ev)
 	}
 	// WHAT IT WAS WRITTEN ON IS NOT ITS WRITER'S WORDS, so neither the item's title
 	// nor the place joins the text its fence holds. An event states both itself.
@@ -649,7 +657,7 @@ func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.W
 		By: by, ByKind: kind, WorkingFor: notify.WorkingForKey(o.workingFor), Name: nameCut(name),
 		Platform: platform, Account: nameCut(account), WritesFor: writesFor,
 		Conversation: o.conversation, Partition: notify.KeyOfAll([]*events.Event{ev}), Label: *label,
-		OwesAnswer: obliges(ev), At: ev.Timestamp, Owes: owes, Seen: notify.TriggerOf(ev),
+		OwesAnswer: asks || owes != "", At: ev.Timestamp, Owes: owes, Seen: seen,
 		Title: nameCut(title), On: provenance.Shortened(on, provenance.MaxPlaceRunes), Unplaced: unplaced,
 		Text: text, Message: message, Happened: what,
 	}, true
@@ -1121,7 +1129,7 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 		return true, false
 	}
 	if len(to) == 0 {
-		e.leaveQueued(ctx, handle, runs, ev, o, why, memo)
+		e.leaveQueued(ctx, handle, runs, ev, o, why, capped, memo)
 		return true, false
 	}
 	// ONE MESSAGE, ONE RUN, by the runs' own records, which a restart or a
@@ -1145,6 +1153,11 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 			continue
 		case memo.done(run.LaunchID, id):
 			continue
+		case e.moot(ctx, handle, ev):
+			// LEFT TO DISPATCH, which drops it: a run told now of an item handed on
+			// since would act on one that is not the seat's.
+			e.leaveQueued(ctx, handle, runs, ev, o, stayMoot, capped, memo)
+			return true, false
 		}
 		joined, answered := e.joinRun(ctx, handle, at, id, wake, o, memo)
 		if !answered || joined {
@@ -1204,11 +1217,12 @@ func (e *Engine) joinRun(ctx context.Context, handle string, at routed, id strin
 }
 
 // leaveQueued decides ev, from o, for a turn of its own for every job of runs
-// that had not, counted and said once for them all as why, and its writer told
-// it runs after the running work ([Engine.tellWaiting]); one worked already runs
-// nothing.
+// that had not, counted and said once for them all as why, and, at the seat's
+// cap, its writer told it runs after the running work ([Engine.tellWaiting]); one
+// worked already, or moot, runs nothing. BELOW THE CAP THE DISPATCHER DECIDES
+// whether it waits at all, and tells.
 func (e *Engine) leaveQueued(ctx context.Context, handle string, runs []sandbox.PendingRun, ev *events.Event,
-	o wakeOrigin, why string, memo *routeMemo) {
+	o wakeOrigin, why string, capped bool, memo *routeMemo) {
 
 	id, news := ev.ID.String(), false
 	for _, run := range runs {
@@ -1221,7 +1235,7 @@ func (e *Engine) leaveQueued(ctx context.Context, handle string, runs []sandbox.
 		return
 	}
 	e.noteRouted(ctx, handle, sandbox.PendingRun{}, id, routeLeftQueued, ruleNone, why, nil)
-	if why != stayWorked {
+	if capped && why != stayWorked && why != stayMoot {
 		e.tellWaiting(ctx, handle, ev, id, e.writesAsPerson(o, handle))
 	}
 }

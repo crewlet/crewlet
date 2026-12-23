@@ -209,7 +209,7 @@ func serviceInstruments() []Instrument {
 				"`intake_spent` for work left waiting unasked past sixteen " +
 				"decisions beside the same runs; or `none`. `wakes_spent` climbing " +
 				"is a seat whose runs are written to faster than they read, and " +
-				"`intake_failed` climbing one whose `triage` chain is failing. The " +
+				"`intake_failed` climbing one whose `intake` chain is failing. The " +
 				"`seat_wake_left_queued`, `seat_wake_aside` and `seat_intake_decided` " +
 				"lines name the reason.",
 		},

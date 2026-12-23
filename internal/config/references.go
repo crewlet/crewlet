@@ -16,8 +16,8 @@ const (
 	// JobReview is a seat's reviewer chain, written flat (`llm_review`) or
 	// inside the `llm` mapping (`llm.review`), as every satellite is.
 	JobReview ProviderJob = "review"
-	// JobTriage is a seat's chain for its intake (ADR-0169).
-	JobTriage ProviderJob = "triage"
+	// JobIntake is a seat's chain for its intake (ADR-0169).
+	JobIntake ProviderJob = "intake"
 	// JobAssistant is `assistant.model`, the model Ask Crewlet runs on.
 	JobAssistant ProviderJob = "assistant"
 	// JobAdvisor is `advisor.model`, the model the Advisor explains its
@@ -27,7 +27,7 @@ const (
 
 // ProviderJobs is the closed set.
 var ProviderJobs = []ProviderJob{
-	JobExecutor, JobReview, JobTriage, JobAssistant, JobAdvisor,
+	JobExecutor, JobReview, JobIntake, JobAssistant, JobAdvisor,
 }
 
 // Valid reports whether j is one of [ProviderJobs].
@@ -96,9 +96,9 @@ func (c *Company) providerReferences() []ProviderReference {
 		}
 		add(seat, JobExecutor, executor, role.LLM.Default)
 		add(seat, JobReview, at(llm, "review"), role.LLM.Review)
-		add(seat, JobTriage, at(llm, "triage"), role.LLM.Triage)
+		add(seat, JobIntake, at(llm, "intake"), role.LLM.Intake)
 		add(seat, JobReview, at(path, "llm_review"), role.LLMReview)
-		add(seat, JobTriage, at(path, "llm_triage"), role.LLMTriage)
+		add(seat, JobIntake, at(path, "llm_intake"), role.LLMIntake)
 	}
 	if c.Assistant.Model != "" {
 		add("", JobAssistant, field("assistant.model"), []string{c.Assistant.Model})

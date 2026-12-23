@@ -36,6 +36,14 @@ func TestAJoinedRecordNamesAStepOnlyWhereItsOutcomeCameToOne(t *testing.T) {
 			t.Errorf("a %s wake is recorded %+v", outcome, got)
 		}
 	}
+	if got := steer.Joined(turn, w, "job-1", types.JoinDelivered, at); got.Happened != "" {
+		t.Errorf("a message is recorded as an event: %q", got.Happened)
+	}
+	event := w
+	event.Happened = &types.NotificationEvent{Did: "An issue was closed."}
+	if got := steer.Joined(turn, event, "job-1", types.JoinDelivered, at); got.Happened != "An issue was closed." {
+		t.Errorf("an event is recorded with %q, want what happened", got.Happened)
+	}
 	if got := steer.Joined(turn, w, "job-1", types.JoinUnread, at); got.Boundary != "" || got.Iteration != 0 ||
 		got.LaunchID != "job-1" {
 		t.Errorf("an unread wake is recorded at a step: %+v", got)

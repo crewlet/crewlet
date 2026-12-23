@@ -122,7 +122,7 @@ export interface SeatForm {
   /** The knowledge container the seat writes in (`space`), owned likewise. */
   readonly space: string;
   /**
-   * Each per-phase chain beside `llm` (`llm_review`, `llm_triage`), as keys
+   * Each per-phase chain beside `llm` (`llm_review`, `llm_intake`), as keys
    * in order; `null` for one written
    * as a per-phase mapping, which the editor shows but does not edit.
    */

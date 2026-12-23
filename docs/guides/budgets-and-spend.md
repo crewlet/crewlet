@@ -113,7 +113,7 @@ The other splits (model, provider entry, seat, unit, worker) draw the four bigge
 
 ## Auxiliary spend
 
-The engine makes a few model calls outside a turn's phases, each on a model of its own: a busy seat's intake (`llm_triage`), the probe of a model entry parked at its usage limit (the parked entry itself), Ask Crewlet (`assistant.model`) and the Advisor (`advisor.model`). Every such call goes through one seam that charges the [budget counter](#budget-windows) and records an `auxiliary_spend` event, which the live and named windows fold. None is part of a seat's turn: a turn's cost is its phases and its executor's launches. An Ask Crewlet turn's calls are charged through that turn's own budget meter, asked before each call, so one a full window would refuse is never made.
+The engine makes a few model calls outside a turn's phases, each on a model of its own: a busy seat's intake (`llm_intake`), the probe of a model entry parked at its usage limit (the parked entry itself), Ask Crewlet (`assistant.model`) and the Advisor (`advisor.model`). Every such call goes through one seam that charges the [budget counter](#budget-windows) and records an `auxiliary_spend` event, which the live and named windows fold. None is part of a seat's turn: a turn's cost is its phases and its executor's launches. An Ask Crewlet turn's calls are charged through that turn's own budget meter, asked before each call, so one a full window would refuse is never made.
 
 Each call states its **stage** (whose cost it is) and its **purpose**:
 

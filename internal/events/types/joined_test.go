@@ -27,3 +27,36 @@ func TestAJoinedRecordSaysWhatBecameOfTheWakeAndNoMore(t *testing.T) {
 		}
 	}
 }
+
+// AN EVENT'S RECORD SAYS WHAT HAPPENED, NEVER THAT SOMEBODY WROTE: its sentence,
+// and who did it where somebody did; and no record leaves a blank where nobody is
+// named, a message's included.
+//
+// Mutation: read an event as a message, or name whoever did it unasked, and this
+// goes red.
+func TestAJoinedEventsRecordSaysWhatHappened(t *testing.T) {
+	t.Parallel()
+	const did = "An alarm cleared."
+	for outcome, want := range map[JoinOutcome][3]string{
+		JoinDelivered: {"swe read what bob did: " + did, "swe read news of its work: " + did,
+			"swe read a message about its work"},
+		JoinUnconfirmed: {"swe was handed what bob did and never confirmed reading it: " + did,
+			"swe was handed news and never confirmed reading it: " + did,
+			"swe was handed a message and never confirmed reading it"},
+		JoinUnread: {"swe ended its job before reading what bob did: " + did,
+			"swe ended its job before reading news: " + did, "swe ended its job before reading a message"},
+		JoinHandedBack: {"swe handed what bob did back to its own turn: " + did,
+			"swe handed news back to its own turn: " + did, "swe handed a message back to its own turn"},
+		JoinStopped: {"swe was stopped by bob before dealing with what they did: " + did,
+			"swe was stopped by somebody before dealing with what they did: " + did,
+			"swe was stopped by somebody before answering their message"},
+		"parked": {"swe was handed what bob did: " + did, "swe was handed news: " + did, "swe was handed a message"},
+	} {
+		for i, e := range []AgentTurnJoined{{Happened: did, WrittenBy: "bob"}, {Happened: did}, {}} {
+			e.Outcome = outcome
+			if got := e.SummaryFor("swe"); got != want[i] {
+				t.Errorf("%s: %q, want %q", outcome, got, want[i])
+			}
+		}
+	}
+}

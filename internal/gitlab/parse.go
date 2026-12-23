@@ -95,8 +95,13 @@ func NewParser(opts ParserOptions) *Parser {
 // Source implements [notify.Parser].
 func (p *Parser) Source() string { return Backend }
 
-// target is one recipient and why.
-type target struct{ username, reason string }
+// target is one recipient and why; takesPart says the thread alone brought them
+// here ([Parser.thread]), so what happened is told of an item they take part in,
+// never of theirs ([TakesPartField]).
+type target struct {
+	username, reason string
+	takesPart        bool
+}
 
 // fanout names a thread whose participants should hear this event.
 type fanout struct {
@@ -281,7 +286,11 @@ func (p *Parser) thread(ctx context.Context, h hook, fan fanout) []target {
 			"kind", fan.kind, "iid", fan.iid, "error", err.Error())
 		return nil
 	}
-	return targetsOf(people, fan.reason)
+	out := targetsOf(people, fan.reason)
+	for i := range out {
+		out[i].takesPart = true
+	}
+	return out
 }
 
 // freshMentions are the description mentions this event newly introduces.
@@ -346,7 +355,7 @@ func build(h hook, targets []target, reg *notify.Registry) []notify.Routed {
 			}
 		}
 		out = append(out, notify.Routed{
-			Inbound: inbound(h, t.reason),
+			Inbound: inbound(h, t),
 			To:      notify.Recipient{ExternalIDs: []string{t.username}},
 		})
 	}
@@ -361,7 +370,8 @@ func build(h hook, targets []target, reg *notify.Registry) []notify.Routed {
 // Built per recipient rather than once and shared, because the metadata
 // carries the ROUTING REASON and the copies differ in it — a shared map
 // would make every copy claim whichever reason was written last.
-func inbound(h hook, reason string) notify.Inbound {
+func inbound(h hook, to target) notify.Inbound {
+	reason := to.reason
 	meta := map[string]string{
 		notify.ActorField: h.actor(),
 		"actor_name":      h.User.Username,
@@ -370,6 +380,9 @@ func inbound(h hook, reason string) notify.Inbound {
 	}
 	if id := h.projectID(); id != 0 {
 		meta[ProjectIDField] = strconv.Itoa(id)
+	}
+	if to.takesPart {
+		meta[TakesPartField] = "true"
 	}
 	subject, body := subjectAndBody(h)
 	if body != "" {
@@ -408,7 +421,7 @@ func happenedTo(h hook, reason, subject string, meta map[string]string) *types.N
 	if reason == PipelineFailed {
 		item, title, commit = "Merge request", "Pipeline", h.Attrs.SHA
 	}
-	return notify.HappeningAt(commit, did[reason],
+	return notify.HappeningAt(commit, happened(meta),
 		types.NotificationFact{Label: item, Value: ItemRef(meta)},
 		types.NotificationFact{Label: "Link", Value: meta["url"]},
 		types.NotificationFact{Label: title, Value: subject})

@@ -27,10 +27,25 @@ import (
 // dropStaleWakes is [Dispatcher.StaleWakes]: evs less the state notices whose
 // relation ended, each logged.
 func (e *Engine) dropStaleWakes(ctx context.Context, handle string, evs []*events.Event) []*events.Event {
-	if e.router == nil {
-		return evs
+	tasks := e.wakeTasks
+	if tasks == nil {
+		if e.router == nil {
+			return evs
+		}
+		tasks = e.router.Work()
 	}
-	return staleWakes(ctx, e.router.Work(), worklet.TrackerNow(e.FleetTime()), handle, evs)
+	return staleWakes(ctx, tasks, worklet.TrackerNow(e.FleetTime()), handle, evs)
+}
+
+// moot reports whether ev is a state notice of a relation that ended since, which
+// no run is told of and dispatch drops ([Engine.dropStaleWakes]). THE NOTICE THAT
+// TELLS THE END IS NEWS to a run at work on the item: dispatch drops it because it
+// asks for no turn, and the run hears it first.
+func (e *Engine) moot(ctx context.Context, handle string, ev *events.Event) bool {
+	if n, ok := events.DataAs[*types.ExternalNotification](ev); ok && worklet.TellsAnEnd(n) {
+		return false
+	}
+	return len(e.dropStaleWakes(ctx, handle, []*events.Event{ev})) == 0
 }
 
 // staleWakes is [Engine.dropStaleWakes] over tasks, each item's flow read at

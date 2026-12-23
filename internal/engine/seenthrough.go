@@ -12,11 +12,12 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// The seen-through mark (ADR-0120): a wake whose record a completed turn in
-// its conversation already read past, and which obliges the seat to nothing,
-// is absorbed rather than run. A Worklet state notice obliges the seat only to
-// its item, which a completed turn on the item discharges, so it is absorbed
-// too (ADR-0162).
+// A wake that obliges the seat to nothing is absorbed rather than run where a
+// completed turn was shown what it says (ADR-0120): its item's state, which every
+// turn on the item is shown, at or below the seen-through mark of its conversation,
+// or a chat message that turn's thread block held (workedthrough.go). A Worklet
+// state notice obliges the seat only to its item, which a completed turn on the
+// item discharges, so it is absorbed too (ADR-0162).
 
 // skipCause is why [Dispatcher.dropWorked] dropped a trigger.
 type skipCause int
@@ -29,6 +30,9 @@ const (
 	// skipEditInThread: a later turn's thread block showed the message
 	// waiting at this very edit, working for whom the edit was made for.
 	skipEditInThread
+	// skipShown: a completed turn's thread block showed the message, which asks
+	// the seat for nothing.
+	skipShown
 	// skipAbsorbed: a completed turn read its conversation past it.
 	skipAbsorbed
 	// skipJoined: a running turn's run read it as a wake ([joinedKey]).
@@ -36,11 +40,12 @@ const (
 )
 
 // absorbed reports whether ev is at or below its seat's mark for its
-// conversation and asks the seat nothing; marks caches one read per conversation.
+// conversation and is one a mark may drop ([byPosition]); marks caches one read
+// per conversation.
 func (d *Dispatcher) absorbed(ctx context.Context, handle string, ev *events.Event,
 	marks map[string]statelog.Position) bool {
 
-	if d.SeenThrough == nil || obliges(ev) {
+	if d.SeenThrough == nil || !byPosition(ev) {
 		return false
 	}
 	at, conversation := seenAt(ev)
@@ -95,12 +100,25 @@ func seenAt(ev *events.Event) (statelog.Position, string) {
 	return at, notify.KeyOfAll([]*events.Event{ev})
 }
 
+// byPosition reports whether a turn that read ev's conversation past it stands for
+// ev: it asks the seat for nothing ([obliges]) and tells only a state of its work
+// item, which every turn on the item is shown or works on. SOMEBODY'S WORDS, A
+// REVIEW OR A CHECK'S RESULT NEVER: the later turn's prompt did not hold them, and
+// its position says nothing of that (ADR-0120).
+func byPosition(ev *events.Event) bool {
+	n, ok := events.DataAs[*types.ExternalNotification](ev)
+	if !ok || n == nil || obliges(ev) {
+		return false
+	}
+	_, state := worklet.StateNotice(n)
+	return state || worklet.ShownByAnyTurn(n)
+}
+
 // obliges reports whether ev asks the seat for anything a completed turn in
 // its conversation did not, as its source routed it: addressed to it, owed on
 // a chat surface, or a question put to the room. A Worklet state notice
 // ([worklet.StateNotice]) asks only for its item, and a meet's message what
 // a colleague asked: Crewlet's own word asks nothing, as [ReplyFor] reads it.
-// Only a notification can be absorbed.
 func obliges(ev *events.Event) bool {
 	if msg, ok := events.DataAs[*types.MeetMessage](ev); ok && msg != nil {
 		return msg.From != "" && msg.AsksAnswer

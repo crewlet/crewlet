@@ -102,21 +102,15 @@ func wakePlace(w steer.Wake, b provenance.Boundary) string {
 // inside their fence. NOBODY IS SAID TO HAVE WRITTEN IT: whoever closed an issue
 // need not have written the description it carries, whose fence names its writer.
 func eventMessage(w steer.Wake, b provenance.Boundary, writer string) string {
-	said := []string{w.Happened.Did}
-	for _, f := range w.Happened.Facts {
-		said = append(said, "- "+f.Label+": "+cmp.Or(provenance.Quoted(b, f.Value, types.MaxFactRunes), "unnamed"))
-	}
-	if left := w.Happened.Left; left > 0 {
-		said = append(said, "- and "+strconv.Itoa(left)+" more, left out here: read them where it happened")
-	}
+	said := eventLines(*w.Happened, b, "left out here: read them where it happened")
 	line := ""
-	if w.Relation != steer.RelationEngine && (w.Relation != steer.RelationOutside || w.Account != "" || w.Name != "") {
-		// NOBODY IS NAMED where nobody did it: an alarm clearing, a monitor's alert.
+	if somebodyDid(w) {
 		line = "Done by " + wakeActor(w, b) + ". "
 	}
 	line += "Read it as a record of this work's state and weigh it against the task."
 	if w.OwesAnswer {
-		line += " It asks for an answer, given where it happened."
+		// AN ANSWER OR AN ACT: an assignment is answered by working its item.
+		line += " It asks for an answer or an act where it happened: give it there, or hand this back."
 	}
 	if holds := runsFor(w.RunsFor, b); holds != "" {
 		line += " " + holds
@@ -127,13 +121,38 @@ func eventMessage(w steer.Wake, b provenance.Boundary, writer string) string {
 	}
 	said = append(said, line+" "+wakeHandle(w))
 	if w.Text != "" {
-		carries := "The text it carries:"
-		if w.Cut > 0 {
-			carries = "The text it carries, " + strconv.Itoa(w.Cut) + " characters of it left out:"
-		}
-		said = append(said, "", carries, provenance.Fence(b, w.Label.Source, w.Label.Trust, w.Label.Authors, w.Text))
+		said = append(said, "", eventText(w, b))
 	}
 	return carried(WakeHeadOpen + writer + WakeHeadClose + "\n" + strings.Join(said, "\n"))
+}
+
+// eventLines is the engine's sentence on what happened, then what it names, a
+// line each and quoted; left says of those it had no room for where they are.
+func eventLines(what types.NotificationEvent, b provenance.Boundary, left string) []string {
+	said := []string{what.Did}
+	for _, f := range what.Facts {
+		said = append(said, "- "+f.Label+": "+cmp.Or(provenance.Quoted(b, f.Value, types.MaxFactRunes), "unnamed"))
+	}
+	if what.Left > 0 {
+		said = append(said, "- and "+strconv.Itoa(what.Left)+" more, "+left)
+	}
+	return said
+}
+
+// somebodyDid reports whether the event w tells of names who did it: NOBODY IS
+// NAMED where nobody did, an alarm clearing or a monitor's alert.
+func somebodyDid(w steer.Wake) bool {
+	return w.Relation != steer.RelationEngine &&
+		(w.Relation != steer.RelationOutside || w.Account != "" || w.Name != "")
+}
+
+// eventText is the words the event w carries, inside their fence.
+func eventText(w steer.Wake, b provenance.Boundary) string {
+	carries := "The text it carries:"
+	if w.Cut > 0 {
+		carries = "The text it carries, " + strconv.Itoa(w.Cut) + " characters of it left out:"
+	}
+	return carries + "\n" + provenance.Fence(b, w.Label.Source, w.Label.Trust, w.Label.Authors, w.Text)
 }
 
 // wakeHandle is the sentence naming w by the id `hand_back_message` takes, or,

@@ -107,6 +107,7 @@ export type HarnessLeftOutWhy =
   | "changed_meanwhile"
   | "removal_held"
   | "state_file"
+  | "rebuilt"
   | "untaken";
 
 /** One file a set's takes left out, by why, however many of them did: `size` is
