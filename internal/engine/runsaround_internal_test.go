@@ -19,12 +19,14 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	queuemem "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -767,5 +769,62 @@ func TestARunParkedOnItsOwnCallsHasNotLeftItsSeat(t *testing.T) {
 	}
 	if stage := sandbox.StageOf(row); stage != sandbox.StageRunning {
 		t.Errorf("a run parked on its own call is listed as %q, want running", stage)
+	}
+}
+
+// A RUN IS TOLD ITS SEAT'S OWN ENDED TURNS WHOEVER ASKED FOR THEM: asked of the log
+// for the run's conversation and work item, since the run began or its turn first
+// read the conversation, after the position its last brief told through and less the
+// run it waited for; and each told with its words and whom it worked for, another
+// requester's among them.
+//
+// Mutation: withhold another requester's turn or its words, or ask from the wrong
+// mark, and this goes red.
+func TestARunIsToldItsSeatsEndedTurnsWhoeverAsked(t *testing.T) {
+	t.Parallel()
+	r := newRunsRig(t)
+	r.launch(t, "run-a", "ana", "claude-code", "fix the login page", "ENG-1")
+	run, _, err := r.store.Get(t.Context(), "run-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(seq uint64) statelog.Position {
+		return statelog.Position{Stream: executordomain.Domain{}.Stream().Name, Generation: 1, Seq: seq}
+	}
+	ended := func(turn, conversation, item string, seq uint64, worked *executorkeep.WorkedFor) executordomain.Session {
+		return executordomain.Session{Handle: "swe", Turn: turn, ConversationKey: conversation, WorkItem: item,
+			WorkedFor: worked, AskExcerpt: "asked " + turn, EndedAtPosition: at(seq),
+			Ending: &executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, CompletedWork: "landed " + turn}}
+	}
+	item := run.WorkItem.Ref()
+	var asked executordomain.EndedSinceAsk
+	r.desk.ended = func(_ context.Context, ask executordomain.EndedSinceAsk) (executordomain.EndedSince, error) {
+		asked = ask
+		return executordomain.EndedSince{Total: 3, Unbriefed: 2, Position: at(40), Turns: []executordomain.Session{
+			ended("bobs", "chatlet:c1", "", 10, &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "bob"}),
+			ended("items", "chatlet:c9", item, 20, &executorkeep.WorkedFor{Kind: executorkeep.WorkedForOwn}),
+			ended("served", "chatlet:c8", "", 30, nil)}}, nil
+	}
+	got, err := r.desk.Meanwhile(t.Context(), "run-a", 7, "run-t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asked.Handle != "swe" || asked.ConversationKey != "chatlet:c1" || asked.WorkItem != item || asked.Briefed != 7 ||
+		asked.After != 0 || !asked.At.Equal(run.CreatedAt) || !slices.Equal(asked.Except, []string{"run-t"}) {
+		t.Errorf("the log was asked %+v", asked)
+	}
+	if got.Total != 3 || got.Unbriefed != 2 || got.Briefed != 7 || got.Through != at(40).Packed() || len(got.Turns) != 3 {
+		t.Fatalf("the run is told %+v", got)
+	}
+	for i, want := range []struct {
+		turn, kind, name   string
+		conversation, item bool
+	}{{"bobs", "seat", "bob", true, false}, {"items", "own", "", false, true}, {"served", "", "", true, false}} {
+		s := got.Turns[i]
+		if s.Turn != want.turn || s.Ask != "asked "+want.turn || s.CompletedWork != "landed "+want.turn ||
+			s.ForKind != want.kind || s.For != want.name || s.SameConversation != want.conversation ||
+			s.SameItem != want.item {
+			t.Errorf("turn %d is told as %+v, want %+v with its words", i, s, want)
+		}
 	}
 }

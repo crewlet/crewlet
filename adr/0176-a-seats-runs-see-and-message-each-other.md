@@ -19,6 +19,15 @@
   - `internal/engine.TestAJobParkedOnItsOwnCallIsAnsweredOnceAtItsPark`
   - `internal/engine.TestAParkedCallsResultReachesItsSessionByTheRelaunchWithNoNote`
   - `internal/agent/prompts.TestEveryRunRelationIsSaid`
+  - `internal/agent/runner.TestACarriedOnRunIsToldWhatItsSeatDidMeanwhileOnce`
+  - `internal/agent/runner.TestACarriedOnRunReachesTheRunsAroundItNow`
+  - `internal/agent/prompts.TestACarriedOnRunIsToldItsSeatsOwnTurnsWhole`
+  - `internal/agent/prompts.TestWhatTheSectionLeavesOutIsCounted`
+  - `internal/engine.TestARunIsToldItsSeatsEndedTurnsWhoeverAsked`
+  - `internal/engine.TestAnEndSaysWhomItWorkedForOnlyOnceEveryLogReaderReadsIt`
+  - `internal/sandbox.TestAnEndSaysWhatItsTurnWorkedOnWhereEveryReaderReadsIt`
+  - `internal/executordomain.TestEveryTurnOfTheSeatThatEndedMeanwhileIsTold`
+  - `internal/executordomain.TestOnlyTheNewestEndedTurnsAreHandedOver`
 - **Cost-when-tried:** with a cap above one ([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)) a seat runs several runs at once, and nothing told one of the others: two could take the same work item, push the same branch or answer one person twice, each finding out only from the wreckage.
 - **Tag-status:** unreleased
 
@@ -69,3 +78,16 @@ The watch once answered a wait or a call park as an answer by turn, recorded and
 ## Amendment: words between runs pass only in a meet
 
 `message_run` is gone ([ADR-0216](0216-agents-meet-live.md)): a run tells another run on the same work what it is doing by calling it into a meet, and the run's message item, its seal (`seat.run.message`) and its bound of two each way go with it. A launch beside the seat's other runs is offered `list_runs` and `wait_for_run`. A wait on another seat's run takes the reach a meet's call takes, the chart's `meet.call` row.
+
+## Amendment: a run carried on is told what its seat did meanwhile
+
+A run that waited (on a question, a held call, another run, or a review that sent its round back) may be carried on days later, and its brief told it only of runs still in flight. A turn of its seat that began and ended in between had left them, so the run repeated or undid what its own seat had done.
+
+**Every relaunch reads both again.** Its brief lists the runs around it now, whose tools it is offered where there are any, and tells each turn of the seat that ended in its conversation or on its work item: when and how it ended, whom it worked for, and, each inside its fence, what it was asked, what its reviewer said landed and what stopped it.
+
+- **Whoever asked for it.** A seat's own work is never withheld from it: a run that cannot be told what its seat did for somebody else cannot build on it. The engine names whom each turn worked for, and what to pass on to whom is the run's to judge.
+- **The turn's end records both**, its item and whom it worked for, on the executor log. They are written once every node applying the log reads them, so an upgrade defers no end; a turn whose end named nobody is told with its words, saying that is not recorded.
+- **Once.** The parked turn keeps the log position its brief told through. A session that holds that brief is told only what ended after it; one that may lack it (restored from an earlier job's capture, cut off before its brief, compacted, or new) is told everything since the turn began. A failed read tells nothing and moves no position.
+- **The newest eight, within 16,000 bytes, the rest counted** with how to read them (`list_sessions`, `read_session`). A turn that a later one carried on from is told through the later one, and the run waited for is told by the wait's answer.
+
+**Reading the runs' rows instead** finds nothing: a run's row goes with its end. **Telling them since the park** misses what ended between a brief and the park, which the run was never told either.

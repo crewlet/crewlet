@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -1624,4 +1625,49 @@ func (k *sessionKeep) seals() []int64 {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return slices.Clone(k.wrote)
+}
+
+// AN END SAYS WHAT ITS TURN WORKED ON, AND FOR WHOM, ONLY WHERE EVERY LOG READER
+// READS IT ([SessionPolicy.WorkedForRead]): the item the turn is charged to and its
+// requester, which a run of the seat carried on later is told of it by. Where a
+// node does not, the end lands without them.
+//
+// Mutation: record them whatever the readers, or never, and a case goes red.
+func TestAnEndSaysWhatItsTurnWorkedOnWhereEveryReaderReadsIt(t *testing.T) {
+	t.Parallel()
+	for _, read := range []bool{true, false} {
+		t.Run(fmt.Sprintf("read %v", read), func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, writes, keep := keepingRig(t)
+				keep.mu.Lock()
+				keep.policy.WorkedForRead = read
+				keep.mu.Unlock()
+				rig.launchKept(t, "t1")
+				if owed, err := rig.coordinator.OweEnd(t.Context(), "t1", executorkeep.Ending{
+					Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil || !owed {
+					t.Fatalf("OweEnd = %v, %v", owed, err)
+				}
+				run := rig.get("t1")
+				if _, err := rig.coordinator.publishEnd(t.Context(), run); err != nil {
+					t.Fatalf("publishEnd: %v", err)
+				}
+				ends := writes.endedRecords()
+				if len(ends) == 0 {
+					t.Fatal("no end was recorded")
+				}
+				var item string
+				var worked *executorkeep.WorkedFor
+				if read {
+					item, worked = WorkedOn(run)
+					if item == "" || worked == nil {
+						t.Fatalf("the premise: the run is charged to %q for %+v, want an item and a requester", item, worked)
+					}
+				}
+				if got := ends[len(ends)-1]; got.WorkItem != item || !reflect.DeepEqual(got.WorkedFor, worked) {
+					t.Errorf("the end says it worked on %q for %+v, want %q for %+v", got.WorkItem, got.WorkedFor, item, worked)
+				}
+			})
+		})
+	}
 }

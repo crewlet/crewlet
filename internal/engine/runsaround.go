@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -44,6 +45,10 @@ type runsDesk struct {
 	// links is the references of the items linked to an item; nil is the
 	// engine's tracker ([runsDesk.linkedTo]), and a case hands its own.
 	links func(ctx context.Context, item types.WorkItem) []string
+
+	// ended is the seat's turns that ended meanwhile; nil is the executor log
+	// ([runsDesk.endedSince]), and a case hands its own.
+	ended func(ctx context.Context, ask executordomain.EndedSinceAsk) (executordomain.EndedSince, error)
 }
 
 var (
@@ -322,6 +327,72 @@ func (d *runsDesk) Around(ctx context.Context, turnID string) ([]prompts.RunArou
 		d.count(ctx, runToolList, runListed, turnID, "", nil)
 	}
 	return out, nil
+}
+
+// Meanwhile is the turns of turnID's seat that ended since that turn first read
+// its conversation, in it or on its work item, but except: WHOEVER ASKED FOR
+// EACH, since a seat's own work is never withheld from it, with whom it worked
+// for as its end recorded it. None for a run with no row. A run whose first
+// launch read no conversation asks from when it began.
+func (d *runsDesk) Meanwhile(ctx context.Context, turnID string, briefed int64,
+	except string) (prompts.Meanwhile, error) {
+
+	rt := d.engine.sandbox.Load()
+	if rt == nil {
+		return prompts.Meanwhile{}, nil
+	}
+	run, found, err := rt.pending.Get(ctx, turnID)
+	if err != nil || !found {
+		return prompts.Meanwhile{}, err
+	}
+	ask := executordomain.EndedSinceAsk{Handle: run.AgentHandle, ConversationKey: run.ConversationKey,
+		At: run.CreatedAt, Briefed: briefed}
+	ask.WorkItem, _ = sandbox.WorkedOn(run)
+	if run.Base != nil {
+		ask.After = run.Base.ReadThrough
+	}
+	if except != "" {
+		ask.Except = []string{except}
+	}
+	read, err := d.endedSince(ctx, ask)
+	if err != nil {
+		return prompts.Meanwhile{}, fmt.Errorf("engine: reading what seat %s ended since run %s began: %w",
+			run.AgentHandle, turnID, err)
+	}
+	out := prompts.Meanwhile{Total: read.Total, Unbriefed: read.Unbriefed, Briefed: briefed,
+		Through: read.Position.Packed()}
+	for _, s := range read.Turns {
+		out.Turns = append(out.Turns, seatTurnOf(s, ask))
+	}
+	return out, nil
+}
+
+// endedSince is ask read off the executor log, or the case's own reader; none
+// on a node with no estate router. LINEARIZABLE, as a relaunch reads its own
+// turn: a turn another node just ended is one this run may act on.
+func (d *runsDesk) endedSince(ctx context.Context,
+	ask executordomain.EndedSinceAsk) (executordomain.EndedSince, error) {
+
+	switch {
+	case d.ended != nil:
+		return d.ended(ctx, ask)
+	case d.engine.router == nil:
+		return executordomain.EndedSince{}, nil
+	}
+	return d.engine.router.ExecutorReads().EndedSince(ctx, ask, executordomain.RelaunchRead())
+}
+
+// seatTurnOf is s, a turn ask found, as a brief tells it. One on neither the
+// run's conversation nor its item by its own row is one that read the
+// conversation as served.
+func seatTurnOf(s executordomain.Session, ask executordomain.EndedSinceAsk) prompts.SeatTurn {
+	out := prompts.SeatTurn{TurnEnding: turnEndingOf(s), Position: s.EndedAtPosition.Packed(),
+		SameItem: ask.WorkItem != "" && s.WorkItem == ask.WorkItem}
+	out.SameConversation = s.ConversationKey == ask.ConversationKey || !out.SameItem
+	if s.WorkedFor != nil {
+		out.ForKind, out.For = string(s.WorkedFor.Kind), s.WorkedFor.Name
+	}
+	return out
 }
 
 // aroundOf is run as caller's run is shown it: its turn, seat, stage, item and

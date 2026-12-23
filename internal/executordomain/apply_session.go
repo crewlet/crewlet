@@ -49,6 +49,10 @@ const (
 	// them ([Head.Session]).
 	lineIdx = "executor_sessions_line_idx"
 
+	// workItemIdx orders a seat's ended turns on one work item by their
+	// end, over the rows that name one ([Reader.EndedSince]).
+	workItemIdx = "executor_sessions_work_item_idx"
+
 	// endedIdx is a seat's rows in the order they ended: the budget's
 	// release, oldest first.
 	endedIdx = "executor_sessions_ended_idx"
@@ -242,8 +246,8 @@ const (
 	// begin, wrote.
 	endRowStatement = `
 		UPDATE executor_sessions INDEXED BY ` + sessionKey + ` SET work_key = ?, ended_at = ?, end_seq = ?,
-			outcome = ?, delivered = ?, ending = ?, ask_excerpt = ?, last_at = ?,
-			version = ?
+			outcome = ?, delivered = ?, ending = ?, ask_excerpt = ?, work_item = ?, worked_for_kind = ?,
+			worked_for = ?, last_at = ?, version = ?
 		WHERE agent_handle = ? AND turn_id = ? AND end_seq IS NULL`
 
 	// insertEndingStatement is the ended row of a turn that has none: it
@@ -252,8 +256,8 @@ const (
 	insertEndingStatement = `
 		INSERT INTO executor_sessions (agent_handle, turn_id, conversation_key,
 			work_key, ended_at, end_seq, outcome, delivered, ending, ask_excerpt,
-			last_at, first_seq, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			work_item, worked_for_kind, worked_for, last_at, first_seq, version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (agent_handle, turn_id) DO NOTHING`
 
 	// attemptsStatement is the older ended attempts at one unit of work in
@@ -1185,7 +1189,8 @@ type endBody struct {
 // ([Session.WentOn]).
 func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, error) {
 	if !present(p.Handle) || !present(p.Turn) || !p.Ending.Within() ||
-		len(p.AskExcerpt) > AskExcerptMaxBytes || !servedValid(p.Served, p.ConversationKey) {
+		len(p.AskExcerpt) > AskExcerptMaxBytes || len(p.WorkItem) > executorkeep.WorkItemMaxBytes ||
+		!p.WorkedFor.Within() || !servedValid(p.Served, p.ConversationKey) {
 		return 0, nil
 	}
 	if _, tombed, tombErr := readTomb(ctx, tx, p.Handle, p.Turn); tombErr != nil || tombed {
@@ -1236,11 +1241,16 @@ func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, erro
 		written += absorbed
 		delivered = delivered || merged
 	}
+	var worked executorkeep.WorkedFor
+	if p.WorkedFor != nil {
+		worked = *p.WorkedFor
+	}
 	var res sql.Result
 	if found {
 		res, err = tx.ExecContext(ctx, endRowStatement,
 			work, c.at(), c.packed, string(p.Ending.Outcome), flag(delivered),
-			string(body.Ending), p.AskExcerpt, c.at(), c.packed, p.Handle, p.Turn)
+			string(body.Ending), p.AskExcerpt, p.WorkItem, string(worked.Kind), worked.Name,
+			c.at(), c.packed, p.Handle, p.Turn)
 	} else {
 		// NOTHING WAS CAPTURED OR BEGUN: an ended row naming no object keeps
 		// the ending alone for the conversation's next turn. It absorbs
@@ -1248,7 +1258,7 @@ func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, erro
 		res, err = tx.ExecContext(ctx, insertEndingStatement,
 			p.Handle, p.Turn, p.ConversationKey, work, c.at(), c.packed,
 			string(p.Ending.Outcome), flag(delivered), string(body.Ending), p.AskExcerpt,
-			c.at(), c.packed, c.packed)
+			p.WorkItem, string(worked.Kind), worked.Name, c.at(), c.packed, c.packed)
 	}
 	if err != nil {
 		return written, fmt.Errorf("executordomain: end %s's turn %s at %s: %w",

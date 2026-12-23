@@ -1066,6 +1066,8 @@ type guarded struct {
 	// reads is the reading of what a cut-off session holds the launcher
 	// answers ([readingLauncher]); nil for a launcher that reads none.
 	reads *reading
+	// runs is the runs around the turn and what its seat ended meanwhile.
+	runs runner.RunsAround
 	// pub is where the runner publishes the turn's events; nil publishes none.
 	pub *capture
 }
@@ -1138,6 +1140,7 @@ func (g guarded) relaunched(t *testing.T) (*runner.Runner, runner.AgentRunReques
 	if g.pub != nil {
 		cfg.Publisher = g.pub
 	}
+	cfg.Runs = g.runs
 	r, err := runner.New(cfg)
 	if err != nil {
 		t.Fatalf("runner.New: %v", err)

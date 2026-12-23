@@ -834,6 +834,10 @@ type NewEnd struct {
 
 	Ending executorkeep.Ending
 
+	// WorkItem and WorkedFor are [End.WorkItem] and [End.WorkedFor].
+	WorkItem  string
+	WorkedFor *executorkeep.WorkedFor
+
 	// Served is every other conversation the turn served, the turn's run
 	// having read a wake of it ([End.Served]).
 	Served []string
@@ -866,11 +870,17 @@ func (w *Writer) End(ctx context.Context, c Call, n NewEnd) (statelog.Result, er
 	if err := checkServed(n.Served, n.ConversationKey); err != nil {
 		return statelog.Result{}, err
 	}
+	if err := checkText("the work item", n.WorkItem, executorkeep.WorkItemMaxBytes); err != nil {
+		return statelog.Result{}, err
+	}
+	if !n.WorkedFor.Within() {
+		return statelog.Result{}, invalid("whom the turn worked for is not one the log records: %+v", *n.WorkedFor)
+	}
 	p := End{
 		V: baseRecordVersion, Handle: n.Handle, Turn: n.Turn,
 		ConversationKey: n.ConversationKey, WorkKey: n.WorkKey,
 		AskExcerpt: executorkeep.Excerpt(n.Ask, AskExcerptMaxBytes), Ending: n.Ending.Fit(),
-		Served: slices.Clone(n.Served),
+		WorkItem: n.WorkItem, WorkedFor: n.WorkedFor, Served: slices.Clone(n.Served),
 	}
 	subject := ConversationSubject(n.Handle, n.ConversationKey, n.Turn)
 	scope := seatScope(n.Handle)

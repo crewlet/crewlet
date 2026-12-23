@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
@@ -124,6 +125,30 @@ func requesterOf(run PendingRun) principal {
 		return principal{kind: principalSeat, id: run.AgentHandle}
 	}
 	return p
+}
+
+// WorkedOn is what run's end says of its work: the reference of the item it is
+// charged to, "" for none, and whom it worked for, as [runPrincipal] reads it.
+// One past the log's bounds is left out, never refused with the end.
+func WorkedOn(run PendingRun) (string, *executorkeep.WorkedFor) {
+	var item string
+	if run.WorkItem != nil {
+		if item = run.WorkItem.Ref(); len(item) > executorkeep.WorkItemMaxBytes {
+			item = ""
+		}
+	}
+	p := runPrincipal(run)
+	worked := &executorkeep.WorkedFor{Kind: workedForKinds[p.kind], Name: p.id}
+	if !worked.Within() {
+		return item, nil
+	}
+	return item, worked
+}
+
+// workedForKinds is each kind of [principal] as an end records it.
+var workedForKinds = map[string]executorkeep.WorkedForKind{
+	principalOwn: executorkeep.WorkedForOwn, principalSeat: executorkeep.WorkedForSeat,
+	principalCredential: executorkeep.WorkedForCredential, principalStranger: executorkeep.WorkedForStranger,
 }
 
 // The bounds of a wait on another run, each refused naming the bound, never

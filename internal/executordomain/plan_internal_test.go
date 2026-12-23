@@ -212,6 +212,15 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"a conversation's head":    inOrder(lineIdx, headStatement, seat, key),
 		"a conversation's endings": inOrder(conversationIdx, endingsStatement, seat, key, turn, MaxEndings),
 
+		// THE TURNS THAT ENDED WHILE A RUN WAITED, by each way one is its
+		// business: a seek bounded by the end's position, never the seat read.
+		"a conversation's turns ended since": seek(conversationIdx, conversationSinceStatement, seat, key, 1, 0),
+		"a work item's turns ended since":    seek(workItemIdx, workItemSinceStatement, seat, "worklet:t-1", 1, 0),
+		"the served turns ended since": {
+			executorPlanned: executorPlanned{servedSinceStatement, []any{seat, key, 1, 0}},
+			indexes:         []string{servesLineIdx, sessionKey},
+		},
+
 		// THE TURNS A CONVERSATION READS AS SERVED, each joined to its row by
 		// the row's key: the newest that names a session, the newest ends.
 		"a conversation's served head": inOrder(servesLineIdx, servedHeadStatement, seat, key),
@@ -368,7 +377,7 @@ func updateBeginArgs() []any {
 
 // endRowArgs are endRowStatement's arguments, in its order.
 func endRowArgs() []any {
-	return []any{"w", 1, 1, "completed", 0, "{}", "ask", 1, 1, "ana", "turn"}
+	return []any{"w", 1, 1, "completed", 0, "{}", "ask", "worklet:t-1", "seat", "lead", 1, 1, "ana", "turn"}
 }
 
 // executorCensuses is every statement whose question names a set of rows it

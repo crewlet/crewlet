@@ -38,7 +38,7 @@ import (
 
 // The tool wire names.
 const (
-	ListSessionsTool = "list_sessions"
+	ListSessionsTool = toolname.ListSessions
 	ReadSessionTool  = toolname.ReadSession
 )
 
