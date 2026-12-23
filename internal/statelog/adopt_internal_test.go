@@ -50,8 +50,9 @@ func TestAManifestNamingAnotherStreamInstanceIsRefused(t *testing.T) {
 		_, err := tx.ExecContext(t.Context(), `
 			INSERT INTO statelog_cursor
 				(stream, generation, seq, stream_created_at, stored_at, updated_at, applied_fields)
-			VALUES (?, 1, 9, ?, ?, 0, '[]')`,
-			"CREWLET_PROBE_LOG", store.EncodeTime(applying), encodeInstant(applying.Add(time.Hour)))
+			VALUES (?, 1, 9, ?, ?, 0, '[]'), (?, 1, 9, ?, 0, 0, '["Probe.Later"]')`,
+			"CREWLET_PROBE_LOG", store.EncodeTime(applying), encodeInstant(applying.Add(time.Hour)),
+			"CREWLET_LATER_LOG", store.EncodeTime(applying))
 		return err
 	}); err != nil {
 		t.Fatalf("seed the checkpoint: %v", err)
@@ -91,13 +92,23 @@ func TestAManifestNamingAnotherStreamInstanceIsRefused(t *testing.T) {
 
 	// THE FIELDS THE ROWS WERE APPLIED FROM decide whether a build may follow
 	// them, so a manifest naming fewer than the file keeps, or more, is refused.
-	// Mutation: compare neither, or only that the file's are not empty.
-	needing := Manifest{Domains: maps.Clone(honest.Domains)}
-	at = needing.Domains["probe"]
-	at.RecordFields = []string{"Probe.Later"}
-	needing.Domains["probe"] = at
-	if err := a.verifyPositions(t.Context(), path, needing); err == nil {
-		t.Fatal("a manifest naming a field the file does not keep was accepted")
+	// Mutations: compare neither; compare only where the file names one, or
+	// only where it names none.
+	for name, tc := range map[string]struct {
+		stream string
+		fields []string
+		kept   bool
+	}{
+		"a field the file names too":      {"CREWLET_LATER_LOG", []string{"Probe.Later"}, true},
+		"none where the file names one":   {"CREWLET_LATER_LOG", []string{}, false},
+		"a field where the file has none": {"CREWLET_PROBE_LOG", []string{"Probe.Later"}, false},
+	} {
+		stated := Manifest{Domains: map[string]DomainPosition{"probe": {
+			Stream: tc.stream, Generation: 1, Seq: 9, RecordFields: tc.fields,
+		}}}
+		if err := a.verifyPositions(t.Context(), path, stated); (err == nil) != tc.kept {
+			t.Fatalf("a manifest naming %s: %v, want it accepted: %t", name, err, tc.kept)
+		}
 	}
 
 	// AND A MANIFEST MAKING NO CLAIM IS NOT A MISMATCH: the column
