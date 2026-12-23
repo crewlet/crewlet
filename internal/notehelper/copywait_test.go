@@ -8,13 +8,15 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
 // waitRig is a run whose skills directory's lock another run holds as long as
-// its file stands, and a firing's wait for it a moment.
+// its file stands. A firing's wait for it is a moment, which may end its shell
+// before that ran a line, so only what [waitRig.had] did is told by the shell.
 type waitRig struct {
 	repoRun
 	spec checkoutSpec
@@ -41,11 +43,23 @@ func newWaitRig(t *testing.T, files map[string]string) waitRig {
 
 func (r waitRig) lock() string { return r.skills + copyShared + ".lock" }
 
-// asked is what each firing told the lock's shell of the wait before it, how
-// long and for what.
-func (r waitRig) asked(t *testing.T) []string {
+// had is a firing that has the lock, let go of first, however long its shell takes.
+func (r waitRig) had(t *testing.T) (handed []handedCheckout, said []string) {
 	t.Helper()
-	return strings.Split(strings.TrimSpace(read(t, r.state+"-asked")), "\n")
+	if err := os.Remove(r.lock()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	r.spec.lockWait = 0
+	return r.fire(t)
+}
+
+// asked is what the last firing to ask told the lock's shell of the wait before
+// it: how long in seconds, and for what.
+func (r waitRig) asked(t *testing.T) (stood, of string) {
+	t.Helper()
+	lines := strings.Split(strings.TrimSpace(read(t, r.state+"-asked")), "\n")
+	stood, of, _ = strings.Cut(lines[len(lines)-1], "|")
+	return stood, of
 }
 
 // fire is one firing: the checkouts it handed and what it said.
@@ -60,14 +74,15 @@ func (r waitRig) fire(t *testing.T) (handed []handedCheckout, said []string) {
 	return handed, lines.lines
 }
 
-// waited puts the run's record of its wait ago back by.
-func (r waitRig) waited(t *testing.T, by time.Duration) {
+// waited puts back the run's record of its wait: all of it, and how long its
+// lock has stood so.
+func (r waitRig) waited(t *testing.T, all, stood time.Duration) {
 	t.Helper()
 	w := readLockWait(r.state)
 	if w.First.IsZero() {
 		t.Fatal("no wait is recorded")
 	}
-	w.First, w.Since = w.First.Add(-by), w.Since.Add(-by)
+	w.First, w.Since = w.First.Add(-all), w.Since.Add(-stood)
 	raw, err := json.Marshal(w)
 	if err != nil {
 		t.Fatal(err)
@@ -102,10 +117,7 @@ func TestACheckoutWaitsWholeForTheSkillsLock(t *testing.T) {
 	if got := read(t, filepath.Join(r.state, "handed")); strings.Contains(got, "repo") {
 		t.Errorf("the checkout that waits is claimed: %q", got)
 	}
-	if err := os.Remove(r.lock()); err != nil {
-		t.Fatal(err)
-	}
-	handed, said := r.fire(t)
+	handed, said := r.had(t)
 	if !slices.Equal(names(handed), []string{"repo"}) || len(said) != 0 {
 		t.Fatalf("with the lock free the firing handed %q and said %q", names(handed), said)
 	}
@@ -120,33 +132,62 @@ func TestACheckoutWaitsWholeForTheSkillsLock(t *testing.T) {
 // A RUN'S FIRINGS WAIT FOR ONE LOCK TOGETHER: each tells the lock's shell how long
 // the lock has stood with the same holder since the run first saw it so, a new
 // holder counting from the start, so a killed run's is broken though no one firing
-// waits as long; and past a launch's own wait the checkout goes without its
-// skills, said once, and the next one waits anew.
+// waits as long.
 //
 // Mutations, each red: tell every firing it is the first; count a new holder's
-// time from the first's; wait for good; give up at once.
+// time from the first's.
 func TestARunsFiringsWaitForOneLockTogether(t *testing.T) {
+	t.Parallel()
+	const step = 1000 // seconds, which no case takes itself
+	for name, c := range map[string]struct {
+		holders []string // as each firing before found them
+		of      string
+		steps   int
+	}{
+		"no firing waited":   {},
+		"one holder":         {holders: []string{"one"}, of: "one", steps: 1},
+		"one, found twice":   {holders: []string{"one", "one"}, of: "one", steps: 2},
+		"another after that": {holders: []string{"one", "two"}, of: "two", steps: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newWaitRig(t, map[string]string{"repo/.git/": "", "repo/AGENTS.md": "REPO",
+				"repo/.codex/skills/s/SKILL.md": "---\nname: s\ndescription: S.\n---\n"})
+			for _, holder := range c.holders {
+				writeAt(t, r.lock(), holder)
+				r.fire(t)
+				r.waited(t, 0, step*time.Second)
+			}
+			if handed, said := r.had(t); len(handed) != 1 || len(said) != 0 {
+				t.Fatalf("with the lock free the firing handed %v and said %q", handed, said)
+			}
+			stood, of := r.asked(t)
+			if len(c.holders) == 0 {
+				if stood != "" || of != "" {
+					t.Errorf("the first firing told the lock's shell of a wait of %q for %q", stood, of)
+				}
+				return
+			}
+			if n, err := strconv.Atoi(stood); err != nil || of != c.of || n/step != c.steps {
+				t.Errorf("the firing told the lock's shell of a wait of %q for %q, want %d and some for %q", stood, of, c.steps*step, c.of)
+			}
+		})
+	}
+}
+
+// PAST A LAUNCH'S OWN WAIT A CHECKOUT GOES WITHOUT ITS SKILLS, said once, and the
+// next one waits anew.
+//
+// Mutation: wait for good, and it goes red.
+func TestACheckoutGoesWithoutItsSkillsPastTheRunsWait(t *testing.T) {
 	t.Parallel()
 	r := newWaitRig(t, map[string]string{"repo/.git/": "", "repo/AGENTS.md": "REPO",
 		"repo/.codex/skills/s/SKILL.md": "---\nname: s\ndescription: S.\n---\n"})
-	const by = 20 * time.Second
-	writeAt(t, r.lock(), "one")
-	r.fire(t)
-	r.waited(t, by)
-	r.fire(t)
-	writeAt(t, r.lock(), "two")
-	r.fire(t)
-	r.waited(t, by)
-	r.fire(t)
-	asked := r.asked(t)
-	within := func(line, holder string) bool { // the case's own seconds may add to it
-		stood, of, _ := strings.Cut(line, "|")
-		return of == holder && len(stood) == 2 && stood[0] == '2'
+	writeAt(t, r.lock(), "another")
+	if handed, said := r.fire(t); len(handed) != 0 || len(said) != 0 {
+		t.Fatalf("the first firing handed %v and said %q, want it to wait", handed, said)
 	}
-	if len(asked) != 4 || asked[0] != "|" || !within(asked[1], "one") || !within(asked[2], "one") || !within(asked[3], "two") {
-		t.Fatalf("the firings told the lock's shell %q, want the time of the holder each run saw last", asked)
-	}
-	r.waited(t, by)
+	r.waited(t, lockGiveUp, lockGiveUp)
 	handed, said := r.fire(t)
 	if len(handed) != 1 || !strings.Contains(handed[0].text, "REPO") || len(handed[0].skills) != 0 {
 		t.Fatalf("past the wait the firing handed %v, want the checkout's instructions", handed)
