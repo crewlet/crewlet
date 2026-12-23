@@ -554,8 +554,8 @@ type CollectionReport struct {
 	// SweepError is what kept the sweep from abandoning uploads past the
 	// grace: the store refused it, the estate could not judge them, this
 	// build cannot read which objects they are of, or something still names
-	// their objects, which the store shows no finished upload of. The
-	// collection does not fail with it.
+	// their objects, whose bytes they may be. The collection does not fail
+	// with it.
 	SweepError string `json:"sweep_error,omitempty"`
 
 	// At is when the pass ended, and Error what stopped it.
@@ -1225,12 +1225,14 @@ func (c *Collector) sweep(ctx context.Context, r *CollectionReport, cut cutoff, 
 			"detail", "a newer build may have stored these; one that reads their names judges them")
 	}
 	if kept > 0 {
-		said = append(said, fmt.Sprintf("kept %d whose objects are still named, though the store "+
-			"shows no finished upload of them: %s", kept, strings.Join(shown, ", ")))
+		said = append(said, fmt.Sprintf("kept %d whose objects are still named, either files the "+
+			"store lost the end of or what failed tries left beside whole files: %s", kept,
+			strings.Join(shown, ", ")))
 		log.WarnContext(ctx, "objects_sweep_kept_named", "kept", kept, "uploads", shown,
-			"detail", "a file or a record names an object whose bytes the store holds and shows as "+
-				"an upload that never finished: the member leading the bucket's stream may have "+
-				"lost the message that finished it, which another member still holds")
+			"detail", "a file or a record names the object these bytes say they are of. Where the "+
+				"audit finds that object missing or damaged, the member leading the bucket's "+
+				"stream may have lost the message that finished it, which another member still "+
+				"holds; where it does not, a failed try most likely left them beside a whole file")
 	}
 	r.SweepError = strings.Join(said, "; ")
 }
