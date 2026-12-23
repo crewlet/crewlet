@@ -136,10 +136,15 @@ var contract = []Entry{
 	{"FLOW_STATES", ReadLiteral, "internal/worklet.TestTheDashboardDrawsEveryFlowStateAndCause"},
 	{"FLOW_CAUSES", ReadLiteral, "internal/worklet.TestTheDashboardDrawsEveryFlowStateAndCause"},
 
+	// alarms.ts
+	{"NOTICE_AFTER_MINUTES", ReadScalar, "internal/statelog.TestTheDashboardSaysTheAlarmsOwnSpans"},
+	{"CLOSES_AFTER_MINUTES", ReadScalar, "internal/statelog.TestTheDashboardSaysTheAlarmsOwnSpans"},
+
 	// engineErrors.ts
 	{"EngineErrorsAnswer", ReadInterface, "internal/api/queries.TestAFindingsPageReadsWhatTheErrorsAnswerSends"},
 	{"EngineErrorRow", ReadInterface, "internal/api/queries.TestAFindingsPageReadsWhatTheErrorsAnswerSends"},
 	{"EngineErrorNode", ReadInterface, "internal/api/queries.TestAFindingsPageReadsWhatTheErrorsAnswerSends"},
+	{"EngineErrorAlarm", ReadInterface, "internal/api/queries.TestAFindingsPageReadsWhatTheErrorsAnswerSends"},
 
 	// backups.ts
 	{"BackupsAnswer", ReadInterface, "internal/api/queries.TestTheBackupsScreenReadsWhatTheAnswerSends"},

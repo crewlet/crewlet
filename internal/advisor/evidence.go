@@ -93,6 +93,8 @@ type Evidence struct {
 	// has not said yet what it logged.
 	Errors       []EngineError
 	ErrorsSilent []string
+	// Alarms is what the live nodes say of their alarms.
+	Alarms FleetAlarms
 	// Paused is every agent seat the engine paused for a failure (ADR-0117).
 	Paused []PausedSeat
 	// Runs is every executor run in the window that ended for memory or on
@@ -139,7 +141,7 @@ type Evidence struct {
 	WorkUnread, LedgerUnread, AlarmsUnread, PausesUnread, RunsUnread, FiresUnread      bool
 	StopsUnread, MergesUnread, EpisodesUnread, FlowUnread, SkipsUnread, StaffingUnread bool
 	UnlinkedUnread, FailuresUnread, MarksUnread, OwnUnread, GoneUnread, DefectsUnread  bool
-	ErrorsUnread                                                                       bool
+	ErrorsUnread, FleetAlarmsUnread                                                    bool
 }
 
 // source is the record a detector reads.
@@ -186,6 +188,8 @@ const (
 	sourceDefects
 	// sourceErrors is what the live nodes logged at error, [Evidence.Errors].
 	sourceErrors
+	// sourceFleetAlarms is the live nodes' alarms, [Evidence.Alarms].
+	sourceFleetAlarms
 )
 
 // unread reports whether ev could not read src.
@@ -231,6 +235,8 @@ func (ev Evidence) unread(src source) bool {
 		return ev.DefectsUnread
 	case sourceErrors:
 		return ev.ErrorsUnread
+	case sourceFleetAlarms:
+		return ev.FleetAlarmsUnread
 	}
 	panic(fmt.Sprintf("advisor: a detector reads source %d, which is none", src))
 }
@@ -276,6 +282,7 @@ var detectors = []detector{
 	{ClassNodeGone, sourceGone, nodeGone},
 	{ClassEngineDefect, sourceDefects, engineDefect},
 	{ClassEngineError, sourceErrors, engineError},
+	{ClassEngineAlarm, sourceFleetAlarms, engineAlarm},
 	{ClassApprovalRubberStamp, sourceWork, approvalRubberStamp},
 	{ClassSandboxOutOfMemory, sourceRuns, sandboxOutOfMemory},
 	{ClassInboundSilent, sourceWork, inboundSilent},
@@ -412,6 +419,8 @@ func ReadWithEvidence(in Inputs, ev Evidence) Answer {
 		}
 	}
 	cutSilent(&answer, ev)
+	cutAlarms(&answer, ev)
+	cutExplained(&answer, ev)
 	answer.Findings = groupCauses(c, scheduleEvidence(c, ev, append(answer.Findings, found...)))
 	stateHeadlines(c, answer.Findings)
 	sortFindings(answer.Findings)
@@ -475,29 +484,43 @@ func ReadWithEvidence(in Inputs, ev Evidence) Answer {
 	if ev.ErrorsUnread {
 		answer.Unread = append(answer.Unread, UnreadErrors)
 	}
+	if ev.FleetAlarmsUnread {
+		answer.Unread = append(answer.Unread, UnreadFleetAlarms)
+	}
 	return answer
 }
 
-// cutSilent marks on answer each class that reads what every live node says of itself,
-// where one has said nothing yet ([Cut]): it has just started, or cannot write. What the
-// others said opens and refreshes the class's findings, and none closes on a silence. One
-// node that never speaks would otherwise leave the whole fleet unjudged.
+// cutSilent marks on answer each class that reads what every node says of itself, where one
+// has said nothing yet ([Cut]): it has just started, cannot write, or has been away for less
+// than [goneSpan], as a restart is, and took back nothing as it left. What the others said
+// opens and refreshes the class's findings, and none closes on a silence. One node that
+// never speaks would otherwise leave the whole fleet unjudged.
 func cutSilent(answer *Answer, ev Evidence) {
+	var away []string
+	for _, n := range ev.Gone {
+		if n.Silent < goneSpan {
+			away = append(away, n.Node)
+		}
+	}
 	for _, s := range []struct {
+		src     source
 		nodes   []string
 		what    string
 		classes []Class
 	}{
-		{ev.Own.Silent, "how its backups stand", []Class{ClassBackupUnproven, ClassBackupUncopied, ClassBackupNotOffsite}},
-		{ev.ErrorsSilent, "what it logged", []Class{ClassEngineError}},
+		{sourceOwn, ev.Own.Silent, "how its backups stand",
+			[]Class{ClassBackupUnproven, ClassBackupUncopied, ClassBackupNotOffsite}},
+		{sourceErrors, ev.ErrorsSilent, "what it logged", []Class{ClassEngineError}},
+		{sourceFleetAlarms, ev.Alarms.Silent, "which alarms it has", []Class{ClassEngineAlarm}},
 	} {
+		nodes := slices.Sorted(slices.Values(slices.Concat(s.nodes, away)))
+		if len(nodes) == 0 || ev.unread(s.src) {
+			continue
+		}
 		for _, class := range s.classes {
-			if len(s.nodes) == 0 {
-				continue
-			}
 			answer.Partial = append(answer.Partial, Cut{Class: class})
 			answer.Silent = append(answer.Silent, Silence{Class: class, Reason: fmt.Sprintf("Not heard from yet: "+
-				"%s. No finding of this kind closes until each has said %s.", strings.Join(s.nodes, ", "), s.what)})
+				"%s. No finding of this kind closes until each has said %s.", strings.Join(nodes, ", "), s.what)})
 		}
 	}
 }

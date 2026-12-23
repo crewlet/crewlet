@@ -101,6 +101,8 @@ func TestTheCommittedAlarmProseStatesTheConstants(t *testing.T) {
 		"an alarm whose threshold is " + statelog.Spoken(statelog.StallGrace) + " is raised",
 		"on a loop of its own every " + statelog.Spoken(statelog.AlarmInterval) + ",",
 		"raised again within " + statelog.Spoken(statelog.RelapseWindow) + " of clearing",
+		"has stood for " + statelog.Spoken(statelog.SettledAfter) + ",",
+		"and for " + statelog.Spoken(statelog.ExplainsFor) + " after it clears",
 		"is notified once and pointed at `" + toolname.FleetHealth + "` for",
 	} {
 		if n := strings.Count(page, says); n != 1 {

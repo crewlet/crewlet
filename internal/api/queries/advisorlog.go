@@ -187,7 +187,7 @@ func (v findingView) finding(row advisordomain.FindingRow) (AdvisorFinding, erro
 		Area: f.Area, Severity: f.Severity, Title: f.Title, Why: f.Why, Item: f.Item,
 		Names: nonNil(f.Names), Path: f.Path, State: advisor.State(row.State),
 		OpenedAt: row.OpenedAt, Revision: row.Revision, SeenBefore: row.SeenBefore, Fix: f.Fix,
-		Subject: AdvisorSubject{Kind: f.Subject.Kind, ID: advisor.SubjectID(f.Subject), Name: f.Subject.Name,
+		Subject: AdvisorSubject{Kind: f.Subject.Kind, ID: advisor.SubjectID(f.Subject), Name: advisor.SubjectName(f.Subject),
 			Seat: f.Subject.Seat, Unit: f.Subject.Unit, Schedule: f.Subject.Schedule},
 		Evidence: AdvisorEvidence{Window: o.Window, Facts: []AdvisorFact{}, Records: []AdvisorRecordRef{}}}
 	// THE ENTRIES AN ATLAS FIX ACTS ON, filled at the read for an asker who

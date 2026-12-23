@@ -51,6 +51,15 @@ and the health count date it from that first raise, and so does the
 administrators' notice once it has stood that long, so a condition that keeps
 coming back reaches a person as one that never cleared.
 
+## An alarm that stays
+
+An alarm that has stood for 10m, or that halts work, is a finding of the
+[Advisor's](../guides/advisor.md#what-it-lists): one for the whole fleet, with a
+fix Crewlet can prepare. The errors it explains are put down to it rather than
+found beside it, while it stands and for 1h 5m after it clears. The generated part
+of [Every alarm](#every-alarm) lists the alarms that halt work and those that
+explain errors.
+
 ## Every alarm
 
 An alarm that fires on a healthy node is a defect in this table, not a

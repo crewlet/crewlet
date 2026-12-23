@@ -132,7 +132,7 @@ func TestTheAdvisorNamesASourceItCouldNotRead(t *testing.T) {
 		want := advisor.Evidence{Until: now, RunsUnread: true, FiresUnread: true, StopsUnread: true, UnlinkedUnread: true,
 			EpisodesUnread: true, CapacityUnread: true, FlowUnread: true, StaffingUnread: true,
 			FailuresUnread: true, MarksUnread: true, OwnUnread: true, GoneUnread: true, DefectsUnread: true,
-			ErrorsUnread: true}
+			ErrorsUnread: true, FleetAlarmsUnread: true}
 		c.want(&want)
 		if got := s.advisorEvidence(t.Context(), &config.Company{}, now); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: evidence %+v, want %+v", c.name, got, want)
@@ -159,17 +159,18 @@ func TestTheAdvisorNoticesTheFleetsAlarms(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, known := (Sources{FleetTime: fleettime.New(nil, nil)}).fleetAlarms(t.Context()); known {
+	if _, known := (Sources{FleetTime: fleettime.New(nil, nil)}).noticedAlarms(t.Context()); known {
 		t.Error("a node with no coordination store says it read the fleet's alarms")
 	}
-	fleet, known := Sources{FleetTime: fleettime.New(nil, nil), Coord: backend}.fleetAlarms(t.Context())
+	fleet, known := Sources{FleetTime: fleettime.New(nil, nil), Coord: backend}.noticedAlarms(t.Context())
 	if known {
 		t.Error("node-c has not evaluated its alarms, and the fleet's read as known")
 	}
 	got := notice.Read(nil, fleet, nil, nil, nil, since.Add(notice.AlarmAfter))
 	title, person, _ := statelog.PersonWords(statelog.KindApplyLag)
-	want := []notice.Notice{{Class: notice.ClassAlarm, Subject: advisor.Subject{Kind: notice.SubjectAlarm, Name: "apply_lag"},
-		Since: since, Nodes: []string{"node-a", "node-b"}, Title: title, Person: person}}
+	want := []notice.Notice{{Class: string(advisor.ClassEngineAlarm),
+		Subject: advisor.Subject{Kind: advisor.SubjectAlarm, Name: "apply_lag"},
+		Since:   since, Nodes: []string{"node-a", "node-b"}, Title: title, Person: person}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("the fleet's notices are\n%+v\nwant\n%+v", got, want)
 	}
@@ -192,7 +193,7 @@ func TestTheAdvisorNoticesTheFleetsAlarms(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, known := (Sources{FleetTime: fleettime.New(nil, nil), Coord: settled}).fleetAlarms(t.Context()); !known {
+	if _, known := (Sources{FleetTime: fleettime.New(nil, nil), Coord: settled}).noticedAlarms(t.Context()); !known {
 		t.Error("every live node has evaluated, and the fleet's alarms read as unknown")
 	}
 	// A NODE SAYING NOTHING YET, its heartbeat carrying no status, may hold one.
@@ -200,7 +201,7 @@ func TestTheAdvisorNoticesTheFleetsAlarms(t *testing.T) {
 		Owner: "node-d:1", TTL: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
-	if _, known := (Sources{FleetTime: fleettime.New(nil, nil), Coord: settled}).fleetAlarms(t.Context()); known {
+	if _, known := (Sources{FleetTime: fleettime.New(nil, nil), Coord: settled}).noticedAlarms(t.Context()); known {
 		t.Error("a live node with no status left the fleet's alarms known")
 	}
 }
@@ -258,9 +259,9 @@ func (noticeLog) Report(context.Context, string, statelog.Freshness) (advisordom
 	return advisordomain.ReportRow{}, false, nil
 }
 
-// `alarms` IS NAMED UNREAD ONCE, whether the latest run could not read this
-// node's evaluation, the fleet's marks could not be read, or both; and what
-// the latest run could not read is named beside it.
+// THE FLEET'S ALARMS ARE NAMED UNREAD ONCE, whether the latest run could not read
+// them, this answer could not, or both; and what else the latest run could not
+// read, a node's own evaluation among it, is named beside them.
 func TestTheAdvisorNamesItsAlarmsUnreadOnce(t *testing.T) {
 	t.Parallel()
 	settled := coordmemory.New()
@@ -278,9 +279,11 @@ func TestTheAdvisorNamesItsAlarmsUnreadOnce(t *testing.T) {
 	}{
 		{"both read", []string{}, settled, []string{}},
 		{"this node not evaluated", []string{advisor.UnreadAlarms}, settled, []string{advisor.UnreadAlarms}},
-		{"the fleet unread", []string{advisor.UnreadWork}, nil, []string{advisor.UnreadWork, advisor.UnreadAlarms}},
-		{"both unread", []string{advisor.UnreadWork, advisor.UnreadAlarms}, nil,
-			[]string{advisor.UnreadWork, advisor.UnreadAlarms}},
+		{"the fleet unread", []string{advisor.UnreadWork}, nil,
+			[]string{advisor.UnreadWork, advisor.UnreadFleetAlarms}},
+		{"both unread", []string{advisor.UnreadAlarms}, nil,
+			[]string{advisor.UnreadAlarms, advisor.UnreadFleetAlarms}},
+		{"the fleet unread twice", []string{advisor.UnreadFleetAlarms}, nil, []string{advisor.UnreadFleetAlarms}},
 	} {
 		s := Sources{FleetTime: fleettime.New(nil, nil), Advisor: noticeLog{unread: c.unread}, Coord: c.fleet}
 		got, err := s.advisorNotices(t.Context(), Params{})
@@ -639,14 +642,105 @@ func TestTheAdvisorIsHandedTheErrorsThatKeepComingBack(t *testing.T) {
 	s := Sources{FleetTime: fleettime.New(nil, nil), Work: patternsWork{}, Coord: fleet, NodeStatuses: records}
 	want := []advisor.EngineError{{Name: "code_repos_not_applied", Lines: 9, Nodes: 2}}
 	if got := s.advisorEvidence(t.Context(), &config.Company{}, time.Now()); got.ErrorsUnread ||
-		!slices.Equal(got.Errors, want) {
+		!reflect.DeepEqual(got.Errors, want) {
 		t.Errorf("the Advisor is handed %+v (unread %t), want %+v", got.Errors, got.ErrorsUnread, want)
 	}
 	live("node-c", nil)
 	if got := s.advisorEvidence(t.Context(), &config.Company{}, time.Now()); got.ErrorsUnread ||
-		!slices.Equal(got.Errors, want) || !slices.Equal(got.ErrorsSilent, []string{"node-c"}) {
+		!reflect.DeepEqual(got.Errors, want) || !slices.Equal(got.ErrorsSilent, []string{"node-c"}) {
 		t.Errorf("with a node that has said nothing yet the Advisor is handed %+v, silent %q (unread %t), want %+v "+
 			"and node-c silent", got.Errors, got.ErrorsSilent, got.ErrorsUnread, want)
+	}
+}
+
+// THE ADVISOR IS HANDED WHICH ALARMS STAY, AND WHERE. An alarm is the fleet's once any node
+// says it stays, on the nodes that say so. One that has cleared is still handed over until
+// its run is over, unless it stays on another node. A live node whose table has not run is
+// named, whatever its heartbeat carries, and a fleet that cannot be read is unread.
+//
+// Mutations: hand over an alarm that has just been raised; one whose run is over; one both
+// standing and cleared; a model entry's; take a silent node for a quiet one, or the failed
+// read for a fleet with no alarm.
+func TestTheAdvisorIsHandedWhichAlarmsStay(t *testing.T) {
+	t.Parallel()
+	backend := coordmemory.New()
+	since := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	stays := func(kind string) coord.AlarmMark { return coord.AlarmMark{Kind: kind, Since: since, Settled: true} }
+	for node, status := range map[string]*coord.NodeStatus{
+		"data-0": {AlarmsEvaluated: true, Alarms: []coord.AlarmMark{stays("volume_low"), {Kind: "apply_lag", Since: since}},
+			AlarmsLapsed: []coord.AlarmLapse{{Kind: "clock_skew"}, {Kind: "wal_large", Settled: true}}},
+		"data-1": {AlarmsEvaluated: true, Alarms: []coord.AlarmMark{{Kind: "volume_low", Since: since}},
+			AlarmsLapsed: []coord.AlarmLapse{{Kind: "feed_stopped", Settled: true}}},
+		"data-2": {AlarmsEvaluated: true, Alarms: []coord.AlarmMark{stays("wal_large"), stays("volume_low"),
+			stays("llm_limit")}, AlarmsLapsed: []coord.AlarmLapse{{Kind: "mcp_server_failing", Settled: true}}},
+		"data-3":  {Alarms: []coord.AlarmMark{stays("log_stopped")}},
+		"seats-1": nil,
+	} {
+		var meta map[string]any
+		if status != nil {
+			meta = map[string]any{coord.StatusKey: status.Meta()}
+		}
+		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(node), coord.AcquireOptions{
+			Owner: node + ":1", TTL: time.Minute, Meta: meta}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := Sources{FleetTime: fleettime.New(nil, nil), Work: patternsWork{}, Coord: backend}
+	worded := func(kind string, nodes ...string) advisor.FleetAlarm {
+		title, person, _ := statelog.PersonWords(statelog.Kind(kind))
+		return advisor.FleetAlarm{Kind: kind, Title: title, Person: person, Nodes: nodes}
+	}
+	want := advisor.FleetAlarms{Settled: []advisor.FleetAlarm{worded("volume_low", "data-0", "data-2"),
+		worded("wal_large", "data-2")}, Lapsed: []string{"feed_stopped"}, Silent: []string{"data-3", "seats-1"}}
+	if got := s.advisorEvidence(t.Context(), &config.Company{}, time.Now()); got.FleetAlarmsUnread ||
+		!reflect.DeepEqual(got.Alarms, want) {
+		t.Errorf("the Advisor is handed %+v (unread %t), want %+v", got.Alarms, got.FleetAlarmsUnread, want)
+	}
+	s.Coord = nil
+	if got := s.advisorEvidence(t.Context(), &config.Company{}, time.Now()); !got.FleetAlarmsUnread {
+		t.Errorf("a fleet that could not be read handed the Advisor %+v as read", got.Alarms)
+	}
+}
+
+// EVERY ALARM HAS ONE WAY TO ITS OWNER: a finding of its own, a class that is raised off the
+// same condition, or the page of the model or the tool server it is about. An alarm added to
+// the table is found as one until somebody gives it another way. Those that halt work block
+// the company.
+//
+// Mutations: leave a kind out of all three; find one twice; hand over which halt work wrong.
+func TestEveryAlarmHasOneWayToItsOwner(t *testing.T) {
+	t.Parallel()
+	elsewhere := map[statelog.Kind]advisor.Class{
+		statelog.KindBackupAge:     advisor.ClassNoVerifiedBackup,
+		statelog.KindPoolStarved:   advisor.ClassPoolWaits,
+		statelog.KindBoxMemoryHeld: advisor.ClassBoxMemoryHeld,
+	}
+	for _, kind := range statelog.Kinds() {
+		alarms := standing([]nodeAlarms{{node: "data-0", said: true,
+			marks: []coord.AlarmMark{{Kind: string(kind), Settled: true}}}})
+		answer := advisor.ReadWithEvidence(advisor.Inputs{Company: &config.Company{}, Revision: "r1"},
+			advisor.Evidence{Until: time.Now(), Alarms: alarms})
+		var found []advisor.Severity
+		for _, f := range answer.Findings {
+			if f.Class == advisor.ClassEngineAlarm && f.Subject.Name == string(kind) {
+				found = append(found, f.Severity)
+			}
+		}
+		var want []advisor.Severity
+		if _, other := elsewhere[kind]; !other && !slices.Contains(statelog.PerEntryKinds(), kind) {
+			want = []advisor.Severity{advisor.SeverityCosts}
+			if statelog.Halts(kind) {
+				want = []advisor.Severity{advisor.SeverityBlocks}
+			}
+		}
+		if !slices.Equal(found, want) {
+			t.Errorf("%s is found as %q, want %q", kind, found, want)
+		}
+	}
+	for kind, class := range elsewhere {
+		if !slices.Contains(advisor.EvidenceClasses(), class) {
+			t.Errorf("%s is left to %s, which no run finds", kind, class)
+		}
 	}
 }
 

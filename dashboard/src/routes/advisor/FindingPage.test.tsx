@@ -18,6 +18,7 @@ import type {
   AdvisorSteps,
 } from "~/protocol/advisorFindings.ts";
 import type { EngineErrorsAnswer } from "~/contract/engineErrors.ts";
+import type { FleetAnswer } from "~/protocol/index.ts";
 import type { IssueReportRow, IssueReportsAnswer } from "~/protocol/issueReports.ts";
 
 // AN AGE THE PAGE SAYS IS GIVEN WITH A HALF: it counts whole minutes on a clock that may be
@@ -88,6 +89,7 @@ let engine: {
   steps: AdvisorSteps;
   reports?: IssueReportsAnswer;
   errors?: EngineErrorsAnswer;
+  fleet?: FleetAnswer;
   refuses?: string;
 };
 
@@ -123,7 +125,9 @@ function mount(
             ? engine.reports
             : name === "engine_errors"
               ? engine.errors
-              : {},
+              : name === "fleet"
+                ? engine.fleet
+                : {},
     );
   };
   const control: AssistantControl = {
@@ -635,6 +639,7 @@ const logged = (name: string, ...nodes: [node: string, lines: number, said: stri
     last: ago(3.5),
     said,
   })),
+  explained_by: [] as EngineErrorsAnswer["errors"][number]["explained_by"],
 });
 
 // AN ERROR THAT KEEPS COMING BACK SHOWS WHAT EACH SERVER SAID, under its own name: the
@@ -656,6 +661,97 @@ test("an error that keeps coming back shows each server's own words", async () =
     "node-a1 time in the last hour, most recently 3 minutes ago",
   ]);
   expect(within(said).queryByText(/not heard from/)).toBeNull();
+  expect(within(said).queryByText(/Put down to/)).toBeNull();
+});
+
+// ONE AN ALARM EXPLAINS BY NOW SAYS WHICH, in the alarm's words: what ends it is what ends
+// the alarm. Mutation: leave it out.
+test("an error an alarm explains says which alarm", async () => {
+  const low = { kind: "volume_low", title: "A server's disk is nearly full" };
+  mountError({
+    errors: [
+      { ...logged("code_repos_not_applied", ["node-b", 7, "no space left"]), explained_by: [low] },
+    ],
+    silent: [],
+  });
+  expect(
+    await screen.findByText("Put down to an alarm: A server's disk is nearly full."),
+  ).toBeDefined();
+});
+
+/** The page of the finding of the alarm `volume_low`, over nodes that each say which alarms they have. */
+function mountAlarm(
+  nodes: Record<string, string[] | null>,
+  errors: EngineErrorsAnswer["errors"] = [],
+  over: Partial<AdvisorFindingDetail> = {},
+): void {
+  mount(
+    detail({
+      class: "engine.alarm",
+      title: "A server's disk is nearly full.",
+      subject: { kind: "alarm", id: "volume_low", name: "", seat: "", unit: "", schedule: "" },
+      ...over,
+    }),
+  );
+  engine.errors = { errors, silent: [] };
+  engine.fleet = {
+    this_node: "data-0",
+    nodes: Object.entries(nodes).map(([id, kinds]) => ({
+      id,
+      ...(kinds ? { alarms: kinds.map((kind) => ({ kind, since: ago(40.5) })) } : {}),
+    })),
+  } as unknown as FleetAnswer;
+}
+
+// AN ALARM'S FINDING SHOWS WHERE IT STANDS NOW, each node a way to its own page, and what the
+// nodes said of the errors it explains, never another error's. The section that has the
+// alarm's measurement is offered only where the node that answers has the alarm: it draws
+// that node's alone.
+//
+// Mutations, each red: list every node; list another alarm's; show every error; offer the
+// section whichever node has it.
+test("an alarm's finding shows where it stands and what it explains", async () => {
+  const low = { kind: "volume_low", title: "A server's disk is nearly full" };
+  mountAlarm(
+    { "data-0": ["volume_low", "wal_large"], "data-1": ["wal_large"], "data-2": ["volume_low"] },
+    [
+      { ...logged("backup_failed", ["data-0", 7, "no space left"]), explained_by: [low] },
+      logged("schedule_claim_failed", ["data-1", 9, "no responders"]),
+    ],
+  );
+  const where = await screen.findByRole("region", { name: "Where it stands" });
+  expect((await within(where).findAllByRole("listitem")).map((r) => r.textContent)).toEqual([
+    "data-0raised 40 minutes ago",
+    "data-2raised 40 minutes ago",
+  ]);
+  expect(within(where).getByRole("link", { name: "data-2" }).getAttribute("href")).toContain(
+    "/settings/nodes/data-2",
+  );
+  expect(within(where).getByRole("link", { name: "Backups & retention" })).toBeDefined();
+  const errors = await screen.findByRole("region", { name: "Errors put down to it" });
+  expect(within(errors).getByRole("list", { name: "backup_failed" }).textContent).toContain(
+    "no space left",
+  );
+  expect(within(errors).queryByText(/schedule_claim_failed|no responders/)).toBeNull();
+  cleanup();
+  mountAlarm({ "data-0": [], "data-2": ["volume_low"] });
+  expect(await screen.findByRole("link", { name: "data-2" })).toBeDefined();
+  expect(screen.queryByRole("link", { name: "Backups & retention" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Errors put down to it" })).toBeNull();
+});
+
+// ONE THAT CLEARED SAYS SO, and when its finding closes, until it has: an empty list read
+// as an answer that failed. A node that has just started is named, since it may have it.
+//
+// Mutations, each red: draw an empty list; promise a closing of one that is closed; leave
+// out who has not said.
+test("an alarm that cleared says so, and when its finding closes", async () => {
+  mountAlarm({ "data-0": [], "data-1": null });
+  expect(await screen.findByText(/No node has this alarm now\. The finding closes/)).toBeDefined();
+  expect(screen.getByText(/not heard from yet: data-1/)).toBeDefined();
+  cleanup();
+  mountAlarm({ "data-0": [] }, [], { state: "resolved", closed_at: ago(5) });
+  expect(await screen.findByText("No node has this alarm now.")).toBeDefined();
 });
 
 // ONE THAT STOPPED SAYS SO until the Advisor's next check closes it, and a server that

@@ -59,6 +59,11 @@ export function useEngineErrors() {
   return useQuery("engine_errors", undefined, { pollMs: FINDINGS_POLL_MS });
 }
 
+/** Which alarms each live node says it has, where a finding is about one. */
+export function useFleetAlarms() {
+  return useQuery("fleet", undefined, { pollMs: FINDINGS_POLL_MS });
+}
+
 /** Weeks a page of the Reports tab asks for. */
 export const REPORTS_PAGE = 26;
 
