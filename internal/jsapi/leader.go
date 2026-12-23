@@ -494,9 +494,9 @@ func (l *Leader) Confirm(read, held func() (bool, error)) (bool, error) {
 //
 // NO INDEX NAMES A SEQUENCE, so where the read finds nothing the leader is asked
 // what follows from seq on filter ([Leader.Next]): a later message, or none, says
-// that seq holds none, since a server looking for the next one stops at a file it
-// cannot open and never steps over it (nats-server v2.15.3, LoadNextMsg). One
-// damaged record in a file that opens it does step over, and that reads as none.
+// that seq holds none, since a server looking BY SEQUENCE for the next one stops at a
+// file it cannot open or read (nats-server v2.15.3, LoadNextMsg). It does step over one
+// damaged record in a file that reads, and over a file it lost: those read as none.
 func (l *Leader) At(ctx context.Context, filter string, seq uint64) (Message, error) {
 	ctx, cancel := l.within(ctx)
 	defer cancel()
@@ -516,29 +516,6 @@ func (l *Leader) At(ctx context.Context, filter string, seq uint64) (Message, er
 // one whose reply is past the transport closes a leaf's link ([ReplyBytes]).
 func (l *Leader) AtWhere(ctx context.Context, seq uint64, held func(context.Context) (bool, error)) (Message, error) {
 	return l.confirmed(ctx, server.JSApiMsgGetRequest{Seq: seq}, held)
-}
-
-// Since answers the oldest message stored at or after the instant at, on whatever
-// subject, or [ErrNoMessage] where the leader holds none.
-//
-// THE NEXT ON ANY SUBJECT, never the instant alone: asked by instant alone the server
-// loads exactly the sequence its search ends on, which on a stream with holes can
-// hold nothing, and answers "none" over the messages after it (nats-server v2.15.3,
-// jsMsgGetRequest).
-func (l *Leader) Since(ctx context.Context, at time.Time) (Message, error) {
-	msg, err := l.confirmed(ctx, server.JSApiMsgGetRequest{StartTime: &at, NextFor: ">"}, func(ctx context.Context) (bool, error) {
-		newest, err := l.newest(ctx, ">")
-		return newest != nil && !newest.Time.Before(at), err
-	})
-	if err != nil {
-		return Message{}, err
-	}
-	if msg.Time.Before(at) {
-		return Message{}, fmt.Errorf("jsapi: the leader of %s answered with sequence %d, stored at %s, "+
-			"for the oldest message since %s", l.stream, msg.Sequence,
-			msg.Time.UTC().Format(time.RFC3339Nano), at.UTC().Format(time.RFC3339Nano))
-	}
-	return msg, nil
 }
 
 // Leading is the server that leads the stream, by its name, and how many

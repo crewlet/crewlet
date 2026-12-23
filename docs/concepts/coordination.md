@@ -119,11 +119,17 @@ server keeps in memory: a key the index still names is **unavailable**, never
 absent, whether it was read alone or for a listing. Only a read that finds
 nothing pays for the second question. A write that must find nothing, such as a
 claim, asks the index first, because the server's own check misses such a record
-too. The state logs' records and the dead letters are read the same way; one asked
-for by its position is held against what follows it, since the index names keys.
+too. The state logs' records and the dead letters are read the same way. The index
+names keys and not positions, so a record asked for by its position is held against
+what follows it, and the oldest record since an instant, which a log's trim keeps
+from, against what stands right before it.
+
 Two losses still read as absent: a record asked for by its position that is
 **damaged** in a file that opens, and any record of a file the leading member has
-**lost**, which its index then lacks though the other members hold it.
+**lost**, which its index lacks once it has started again, though the other
+members hold it. Until then a key of that file is **unavailable**, even with the
+file put back: restart that member. A reanchor of a restored state log refuses over
+either, since such a log has no gaps of its own.
 
 One copy that is behind still answers as the leader, and the bound on it is
 stated rather than removed. A member cut off from its peers while it leads a

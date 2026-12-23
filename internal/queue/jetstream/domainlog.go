@@ -337,10 +337,11 @@ func (l *DomainLog) Bounds(ctx context.Context) (first, last uint64, err error) 
 	return stats.FirstSeq, stats.LastSeq, nil
 }
 
-// At reads one record back by sequence, reporting (false, nil) for one the
-// stream no longer holds, a trim being the retention gate's ordinary work, and only
-// where what follows it says so too ([jsapi.Leader.At]): a record the server could
-// not read is an error, never a hole a reanchor steps over.
+// At reads one record back by sequence, reporting (false, nil) for one the stream no
+// longer holds, as after a trim, and only where what follows it says so too
+// ([jsapi.Leader.At]): one in a file the server could not open or read is an error. One
+// damaged in a file that reads, or whose file the server lost, answers false too, so a
+// caller that knows the log holds seq takes false for an error ([statelog.UnheldTail]).
 //
 // The leader's read is given its reply's ARRIVAL beyond the read term and the
 // lookup ceiling (jsprovision.Timing.Arriving): the record's own where
@@ -396,24 +397,43 @@ func (l *DomainLog) At(ctx context.Context, seq uint64) (subject string,
 //
 // "NONE" IS ONE LEADER'S ANSWER, and a leader the cluster has just replaced answers
 // from its own copy until it steps down, so a caller pairing it with an end it read
-// elsewhere checks the record at that end ([statelog.StartAfter]). Across a leaf's
-// link it reads headers alone.
+// elsewhere checks the record at that end ([statelog.StartAfter]). An answer is held
+// against the record before it, by sequence ([jsapi.Leader.ConfirmSince]). Across a
+// leaf's link it reads headers alone.
 func (l *DomainLog) Since(ctx context.Context, at time.Time) (seq uint64, storedAt time.Time, ok bool, err error) {
+	var oldest jsapi.Place
 	if l.copies != nil {
-		seq, storedAt, err = l.copies.since(ctx, at)
+		oldest, err = l.copies.since(ctx, at)
 	} else {
 		var msg jsapi.Message
 		msg, err = l.leader.Since(ctx, at)
 		if errors.Is(err, jsapi.ErrNoMessage) {
 			return 0, time.Time{}, false, nil
 		}
-		seq, storedAt = msg.Sequence, msg.Time
+		oldest = jsapi.Place{Seq: msg.Sequence, At: msg.Time}
 	}
 	if err != nil {
 		return 0, time.Time{}, false, fmt.Errorf("jetstream: read %q since %s: %w", l.name,
 			at.UTC().Format(time.RFC3339Nano), err)
 	}
-	return seq, storedAt, seq > 0, nil
+	return oldest.Seq, oldest.At, oldest.Seq > 0, nil
+}
+
+// Before is when the newest record the log holds below seq was stored; false with a nil
+// error where it holds none there. FOUND BY SEQUENCE ([jsapi.Leader.NewestBefore]), so a
+// record the server cannot read is an error, never passed over. Across a leaf's link it
+// reads headers alone.
+func (l *DomainLog) Before(ctx context.Context, seq uint64) (storedAt time.Time, ok bool, err error) {
+	var newest jsapi.Place
+	if l.copies != nil {
+		newest, err = l.copies.before(ctx, seq)
+	} else {
+		newest, err = l.leader.Before(ctx, seq)
+	}
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("jetstream: read %q below %d: %w", l.name, seq, err)
+	}
+	return newest.At, newest.Seq > 0, nil
 }
 
 // LogStats is everything the retention gate reads about a log, in ONE answer,

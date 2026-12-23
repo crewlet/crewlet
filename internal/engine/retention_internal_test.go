@@ -523,60 +523,69 @@ func TestABlockedTickPublishesTheFloorAnEarlierTickLicensed(t *testing.T) {
 // interface's own Fleet method, so a wrapper can embed it.
 type fleetRegister = coord.Fleet
 
-// THE NEWEST RECORD A TICK REMOVES IS FOUND TO THE MICROSECOND, whatever gaps stand
-// between it and where the tick stops, and is always a record's own instant.
+// THE TRIM REMOVES NOTHING WHERE THE RECORDS IT MUST KEEP CANNOT BE READ: the broker's
+// search by instant goes past a file it cannot open and answers the first record of the
+// next, which would let go of up to a file of records younger than min_age.
 //
-// Mutations: stop a second short, and the last of a burst is missed; take an answer from
-// past the trim's end, and rows that hold everything read as another history's.
-func TestTheNewestRecordATickRemovesIsFound(t *testing.T) {
+// Mutation: take that answer ([jsapi.Leader.ConfirmSince]), and the tick may remove below it.
+func TestATickRemovesNothingWhereItsAgeCannotBeRead(t *testing.T) {
 	t.Parallel()
-	base := time.Date(2031, 4, 1, 9, 0, 0, 0, time.UTC)
-	type stored struct {
-		seq uint64
-		at  time.Duration
+	const stream, records, young = "CREWLET_AGED_LOG", 180, uint64(5)
+	dir := brokertest.TempDir(t)
+	open := func() (*jetstream.DomainLog, func()) {
+		q, err := jetstream.Open(t.Context(), jetstream.Config{ServerName: "member", StoreDir: dir,
+			StoreMaxBytes: brokertest.StoreMaxBytes})
+		if err != nil {
+			t.Fatalf("open the broker: %v", err)
+		}
+		stop := func() { _ = q.Stop(context.WithoutCancel(t.Context())) }
+		t.Cleanup(stop)
+		if err := q.EnsureDomainStream(t.Context(), jetstream.DomainStream{Name: stream,
+			Subjects: []string{"crewlet.aged.log.>"}, MaxBytes: 16 << 20, Duplicates: time.Minute}); err != nil {
+			t.Fatalf("create the log: %v", err)
+		}
+		log, err := q.DomainLog(t.Context(), stream)
+		if err != nil {
+			t.Fatalf("open the log: %v", err)
+		}
+		return log, stop
 	}
-	const day = 24 * time.Hour
-	for name, tc := range map[string]struct {
-		held []stored
-		to   uint64
-		want time.Duration
-		none bool
-	}{
-		"the record right below":   {held: []stored{{1, 0}, {5, day}, {9, 3 * day}, {10, 4 * day}}, to: 10, want: 3 * day},
-		"a gap right below":        {held: []stored{{1, 0}, {5, day}, {20, 4 * day}}, to: 10, want: day},
-		"the last of a burst":      {held: []stored{{1, 0}, {5, day}, {6, day + time.Microsecond}, {7, day + 3*time.Microsecond}, {8, day + 9*time.Microsecond}}, to: 8, want: day + 3*time.Microsecond},
-		"the first alone":          {held: []stored{{1, 0}, {5, day}}, to: 2, want: 0},
-		"everything the log holds": {held: []stored{{1, 0}, {5, day}}, to: 6, want: day},
-		"nothing below":            {held: []stored{{5, day}}, to: 5, none: true},
-		"an empty log":             {to: 5, none: true},
-		"one a slower leader's clock put before the one below it": {held: []stored{{1, 0}, {5, 2 * day}, {6, day}, {9, 4 * day}}, to: 9, want: 2 * day},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			asked := 0
-			since := func(_ context.Context, at time.Time) (uint64, time.Time, bool, error) {
-				asked++
-				for _, r := range tc.held {
-					if stored := base.Add(r.at); !stored.Before(at) { //fixedwait:stated the instants the case gives its records
-						return r.seq, stored, true, nil
-					}
-				}
-				return 0, time.Time{}, false, nil
-			}
-			got, err := newestBelow(t.Context(), since, tc.to, base.Add(365*day))
-			if err != nil || got.IsZero() != tc.none || !tc.none && !got.Equal(base.Add(tc.want)) {
-				t.Errorf("the newest record below %d is of %s (%v), want %s", tc.to, got, err, base.Add(tc.want))
-			}
-			if asked > 50 {
-				t.Errorf("a year's log took %d reads, want at most 50", asked)
-			}
-		})
+	log, stop := open()
+	for range records {
+		// 60 KB each, so the log's files, a quarter of its ceiling at most, are three.
+		if _, _, err := log.Append(t.Context(), "crewlet.aged.log.object", "", nil, make([]byte, 60<<10)); err != nil {
+			t.Fatalf("append: %v", err)
+		}
 	}
-	down := errors.New("the leader did not answer")
-	if _, err := newestBelow(t.Context(), func(context.Context, time.Time) (uint64, time.Time, bool, error) {
-		return 0, time.Time{}, false, down
-	}, 5, base); !errors.Is(err, down) {
-		t.Errorf("a log that could not be read answered %v, want the tick told", err)
+	_, _, cutoff, held, err := log.At(t.Context(), young)
+	if err != nil || !held {
+		t.Fatalf("read the record at %d: %v, %v", young, held, err)
+	}
+	// STARTED AGAIN, so the broker has none of the records in memory.
+	stop()
+	log, _ = open()
+	stats, err := log.Stats(t.Context())
+	if err != nil {
+		t.Fatalf("read the log: %v", err)
+	}
+	tick := func() statelog.TrimDecision {
+		in := statelog.TrimInputs{CountedReadable: true, HoldsReadable: true, HasBackupFloor: true,
+			BackupFloor: records, Counted: []statelog.NodePosition{{NodeID: "node-a", Seq: records}}, LogEnd: stats.LastSeq}
+		var err error
+		if in.AgeFloor, err = firstSince(t.Context(), log, stats, cutoff); err != nil {
+			in.AgeUnread = err.Error()
+		}
+		d, _ := decideTrim(in, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, nil)
+		return d
+	}
+	mend := brokertest.UnopenableBlock(t, dir, stream, 1)
+	if d := tick(); d.BlockedBy != statelog.TermAgeFloor || d.To != 0 {
+		t.Errorf("with the file of the records from %d on unreadable, a tick may remove below %d, blocked by %q: "+
+			"want nothing, by %s", young, d.To, d.BlockedBy, statelog.TermAgeFloor)
+	}
+	mend()
+	if d := tick(); d.Blocked() || d.To != young {
+		t.Errorf("once it opens, a tick may remove below %d, blocked by %q (%s): want %d", d.To, d.BlockedBy, d.Detail, young)
 	}
 }
 

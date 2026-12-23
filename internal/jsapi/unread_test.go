@@ -56,9 +56,8 @@ func published(t *testing.T, js jetstream.JetStream, subject string, body []byte
 	return ack.Sequence
 }
 
-// saysNoMessage fails the case unless the server itself answers q with "no
-// message", which is the answer the case is about.
-func saysNoMessage(t *testing.T, js jetstream.JetStream, q server.JSApiMsgGetRequest) {
+// serverSays is the server's own answer to q.
+func serverSays(t *testing.T, js jetstream.JetStream, q server.JSApiMsgGetRequest) (said server.JSApiMsgGetResponse) {
 	t.Helper()
 	body, err := json.Marshal(q)
 	if err != nil {
@@ -68,12 +67,18 @@ func saysNoMessage(t *testing.T, js jetstream.JetStream, q server.JSApiMsgGetReq
 	if err != nil {
 		t.Fatalf("ask the server %s: %v", body, err)
 	}
-	var said server.ApiResponse
 	if err := json.Unmarshal(reply.Data, &said); err != nil {
 		t.Fatal(err)
 	}
-	if said.Error == nil || !server.IsNatsErr(said.Error, server.JSNoMessageFoundErr) {
-		t.Fatalf("the server answered %s with %.200s: the case's fault is not there", body, reply.Data)
+	return said
+}
+
+// saysNoMessage fails the case unless the server itself answers q with "no
+// message", which is the answer the case is about.
+func saysNoMessage(t *testing.T, js jetstream.JetStream, q server.JSApiMsgGetRequest) {
+	t.Helper()
+	if said := serverSays(t, js, q); said.Error == nil || !server.IsNatsErr(said.Error, server.JSNoMessageFoundErr) {
+		t.Fatalf("the server answered %+v with %+v, %+v: the case's fault is not there", q, said.Error, said.Message)
 	}
 }
 
@@ -205,6 +210,53 @@ func TestAWalkIsNotEndedByAFileTheLeaderCannotRead(t *testing.T) {
 	}
 	if msg, err := leader.Next(t.Context(), "log.>", last+1); !errors.Is(err, jsapi.ErrNoMessage) {
 		t.Errorf("the next message past the newest = %d, %v; want ErrNoMessage", msg.Sequence, err)
+	}
+}
+
+// THE OLDEST SINCE AN INSTANT IS NEVER THE FIRST OF THE NEXT FILE because the leader
+// could not read the one it stands in: the server's search takes that file for a gap,
+// and a trim that keeps from its answer removes what it was to keep.
+//
+// Mutation: take the read's answer for one with an older message before it
+// ([jsapi.Leader.ConfirmSince]).
+func TestTheOldestSinceAnInstantIsNeverPastAFileTheLeaderCannotRead(t *testing.T) {
+	t.Parallel()
+	const messages, asked = 12, 3
+	stored := map[uint64]time.Time{}
+	dir, js, leader := startedAgain(t, func(js jetstream.JetStream) {
+		stream, err := js.Stream(t.Context(), "LOG")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range messages {
+			// Several files, as above.
+			seq := published(t, js, fmt.Sprintf("log.%d", i), make([]byte, 900<<10))
+			msg, err := stream.GetMsg(t.Context(), seq)
+			if err != nil {
+				t.Fatalf("read %d: %v", seq, err)
+			}
+			stored[seq] = msg.Time
+		}
+	})
+	mend := brokertest.UnopenableBlock(t, dir, "LOG", 1)
+	at := stored[asked]
+	if passed := serverSays(t, js, server.JSApiMsgGetRequest{StartTime: &at, NextFor: ">"}); passed.Message == nil ||
+		passed.Message.Sequence <= asked {
+		t.Fatalf("the server answered %+v for the oldest since %d's instant: the case's fault is not there",
+			passed.Message, asked)
+	}
+	if msg, err := leader.Since(t.Context(), at); !errors.Is(err, jsapi.ErrUnread) {
+		t.Errorf("the oldest since %d's instant, its file unreadable = %d, %v; want ErrUnread", asked, msg.Sequence, err)
+	}
+	if msg, err := leader.Since(t.Context(), stored[messages]); err != nil || msg.Sequence != messages {
+		t.Errorf("the oldest since the newest's instant, in a file that opens = %d, %v; want %d", msg.Sequence, err, messages)
+	}
+	if msg, err := leader.Since(t.Context(), stored[messages].Add(1)); !errors.Is(err, jsapi.ErrNoMessage) {
+		t.Errorf("the oldest past the newest = %d, %v; want ErrNoMessage", msg.Sequence, err)
+	}
+	mend()
+	if msg, err := leader.Since(t.Context(), at); err != nil || msg.Sequence != asked {
+		t.Errorf("the oldest since %d's instant, once its file opens = %d, %v", asked, msg.Sequence, err)
 	}
 }
 

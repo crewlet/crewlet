@@ -249,7 +249,8 @@ func TestACopyReadAnswersWhatTheLeaderHoldsAndNothingElse(t *testing.T) {
 
 // THE OLDEST RECORD SINCE AN INSTANT IS THE FIRST ONE THE LOG STILL HOLDS, on a member's
 // own connection and across a leaf's link: the record stored at the instant itself, the
-// next one held where that one is gone, and none past the newest.
+// next one held where that one is gone, and none past the newest. The newest below a
+// sequence is the last one held there, whatever is gone between.
 //
 // Mutation: ask by the instant alone, without the next on any subject, and a hole where
 // the search ends reads as "none" over the records after it.
@@ -301,6 +302,12 @@ func TestTheOldestRecordSinceAnInstantIsTheFirstTheLogStillHolds(t *testing.T) {
 				seq, at, ok, err := log.Since(ctx, c.since)
 				if err != nil || seq != c.want || ok != (c.want > 0) || ok && !at.Equal(stored[c.want]) {
 					t.Errorf("the oldest since %s = %d stored %s, %t, %v, want %d", c.since, seq, at, ok, err, c.want)
+				}
+			}
+			for below, want := range map[uint64]uint64{1: 0, 2: 1, 4: 3, 5: 3, 7: 3, 8: 7, 10: 9, 12: 9} {
+				at, ok, err := log.Before(ctx, below)
+				if err != nil || ok != (want > 0) || ok && !at.Equal(stored[want]) {
+					t.Errorf("the newest below %d was stored %s, %t, %v, want %d's instant, %s", below, at, ok, err, want, stored[want])
 				}
 			}
 		})

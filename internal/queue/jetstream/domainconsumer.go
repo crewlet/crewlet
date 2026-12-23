@@ -915,14 +915,17 @@ func (q *Queue) firstHeld(ctx context.Context, stream string, past uint64) (uint
 		record, err = leader.Carrying(largest, q.link.pace).Next(ctx, ">", past+1)
 		next = record.Sequence
 	} else {
-		next, err = q.copiesOf(stream, leader).next(ctx, past+1)
+		var record copyAt
+		record, err = q.copiesOf(stream, leader).next(ctx, past+1)
+		next = record.place.Seq
 	}
 	switch {
 	case errors.Is(err, jsapi.ErrNoMessage), err == nil && next == 0:
-		// NOT BELIEVED UP TO THE LOG'S END: the server answers this for every error of its
-		// store (nats-server's jsMsgGetRequest), and a reader kept on it never hands over
-		// what the log holds there. The place right after credits nothing, so the reader is
-		// put back. No error: ResumeAt would ask again for as long as the answer stays.
+		// NOT TAKEN UP TO THE LOG'S END, which outlives its record: the leader may be one
+		// elected since the info, its copy behind it, and a reader kept on its answer never
+		// hands over what the log holds there. The place right after credits nothing, so
+		// the reader is put back. A record the leader holds and could not read is an error
+		// ([jsapi.Leader.Confirm]).
 		return past + 1, nil
 	case err != nil:
 		return 0, fmt.Errorf("read what %s holds past %d: %w", stream, past, err)

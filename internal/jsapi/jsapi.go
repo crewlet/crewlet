@@ -57,7 +57,9 @@
 // that cannot open its files for a moment answers "no message" for what it
 // holds, so a read that finds nothing asks the leader's subject index, which is
 // in its memory, and is [ErrUnread] where that names the message
-// ([Leader.Confirm]). Only the leader answers, and a
+// ([Leader.Confirm]). Its search by instant goes past such a file unsaid, so what
+// that finds is held against what stands before it by sequence
+// ([Leader.ConfirmSince]). Only the leader answers, and a
 // member that still believes in a leader its group just lost takes the request
 // and says nothing, so no read is asked once for its caller's deadline or the
 // client's five seconds: it is hedged ([jsprovision.ReadBoundedWith]), and

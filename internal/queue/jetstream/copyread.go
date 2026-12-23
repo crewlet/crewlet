@@ -153,9 +153,11 @@ func (q *Queue) copiesOf(stream string, leader *jsapi.Leader) *copyRead {
 		pause: placementPause}
 }
 
-// copyAt is what the stream holds at one sequence.
+// copyAt is a message the stream holds, read from its headers, or none.
 type copyAt struct {
 	held bool
+	// place is its sequence and when it was stored.
+	place jsapi.Place
 	// subject is the message's, which never changes.
 	subject string
 	// bytes is the message as stored, header block and payload — what a raw
@@ -188,28 +190,36 @@ type stored struct {
 	time    time.Time
 }
 
-// at is what the stream holds at seq, read from its headers alone — none of
-// its payload — on the leader's own copy. Nothing there is a later message
-// delivered, or none, with the stream's newest lying before seq.
+// at is what the stream holds at seq: nothing where the first message from there is a
+// later one, or none.
 func (c *copyRead) at(ctx context.Context, seq uint64) (copyAt, error) {
+	found, err := c.next(ctx, seq)
+	if err != nil || found.place.Seq != seq {
+		return copyAt{}, err
+	}
+	return found, nil
+}
+
+// next is the first message the stream holds at or past seq, read from its headers
+// alone (none of its payload) on the leader's own copy. None is held there where the
+// stream's newest lies before seq.
+func (c *copyRead) next(ctx context.Context, seq uint64) (found copyAt, err error) {
 	ctx, cancel := c.bounded(ctx, 0)
 	defer cancel()
-	var found copyAt
-	_, err := c.leader.Confirm(func() (delivered bool, err error) {
-		found, delivered, err = c.probe(ctx, seq)
-		return delivered, err
+	_, err = c.leader.Confirm(func() (bool, error) {
+		found, err = c.nextDelivered(ctx, seq)
+		return found.held, err
 	}, func() (bool, error) {
-		newest, _, err := c.last(ctx, ">")
-		return newest >= seq, err
+		newest, newestErr := c.newest(ctx, ">")
+		return newest.Seq >= seq, newestErr
 	})
 	return found, err
 }
 
-// probe is [copyRead.at] on the word of one consumer, and whether it delivered
-// anything, at seq or past it.
-func (c *copyRead) probe(ctx context.Context, seq uint64) (found copyAt, delivered bool, err error) {
+// nextDelivered is [copyRead.next] on the word of one consumer.
+func (c *copyRead) nextDelivered(ctx context.Context, seq uint64) (found copyAt, err error) {
 	err = c.read(ctx, jetstream.ConsumerConfig{
-		Description:   fmt.Sprintf("a read of what %s holds at %d, headers only", c.stream, seq),
+		Description:   fmt.Sprintf("a read of the first message %s holds from %d, headers only", c.stream, seq),
 		DeliverPolicy: jetstream.DeliverByStartSequencePolicy,
 		OptStartSeq:   seq,
 		// NO PAYLOAD CROSSES: the broker delivers the message's headers
@@ -217,21 +227,24 @@ func (c *copyRead) probe(ctx context.Context, seq uint64) (found copyAt, deliver
 		// it is on, since this read is unfiltered to see that.
 		HeadersOnly: true,
 	}, 0, 0, func(d jsapi.Event) error {
-		delivered = true
-		if early := atOrPast(d, seq); early != nil || d.Meta.Sequence.Stream > seq {
-			// PAST SEQ: the leader holds no message there.
+		if early := atOrPast(d, seq); early != nil {
 			return early
 		}
 		size, sizeErr := strconv.Atoi(d.Msg.Header.Get(nats.MsgSize))
 		if sizeErr != nil {
 			return fmt.Errorf("the message at %d was delivered without the size of its "+
-				"payload: %w", seq, sizeErr)
+				"payload: %w", d.Meta.Sequence.Stream, sizeErr)
 		}
-		found = copyAt{held: true, subject: d.Msg.Subject,
+		found = copyAt{held: true, place: placed(d), subject: d.Msg.Subject,
 			bytes: (&nats.Msg{Header: d.Msg.Header}).Size() + size}
 		return nil
 	})
-	return found, delivered, err
+	return found, err
+}
+
+// placed is where the message d delivered lies in its stream.
+func placed(d jsapi.Event) jsapi.Place {
+	return jsapi.Place{Seq: d.Meta.Sequence.Stream, At: d.Meta.Timestamp.UTC()}
 }
 
 // message is the message at seq, which a probe ([copyRead.at]) found as at
@@ -307,47 +320,48 @@ func (c *copyRead) crossing(messageBytes int) time.Duration {
 // holds none: from the headers of the leader's newest message there, none of
 // its payload.
 func (c *copyRead) last(ctx context.Context, subject string) (uint64, bool, error) {
-	newest, _, err := c.newest(ctx, subject)
-	return newest, newest > 0, err
+	newest, err := c.newest(ctx, subject)
+	return newest.Seq, newest.Seq > 0, err
 }
 
-// newest is the newest message the stream holds on subject and when it was
-// stored, or zero where it holds none. A consumer begun at the newest of ">" begins
-// at the stream's last sequence, removed or not, so where that delivers nothing the
-// two filters ">" is made of are read ([jsapi.EverySubject]).
-func (c *copyRead) newest(ctx context.Context, subject string) (seq uint64, storedAt time.Time, err error) {
+// newest is where the newest message the stream holds on subject lies, or none. A
+// consumer begun at the newest of ">" begins at the stream's last sequence, removed or
+// not, so where that delivers nothing the two filters ">" is made of are read
+// ([jsapi.EverySubject]).
+func (c *copyRead) newest(ctx context.Context, subject string) (jsapi.Place, error) {
 	ctx, cancel := c.bounded(ctx, 0)
 	defer cancel()
 	if subject != ">" {
 		return c.newestOn(ctx, subject)
 	}
-	if seq, storedAt, err = c.newestDelivered(ctx, subject); err != nil || seq > 0 {
-		return seq, storedAt, err
+	newest, err := c.newestDelivered(ctx, subject)
+	if err != nil || newest.Seq > 0 {
+		return newest, err
 	}
 	for _, filter := range jsapi.EverySubject {
-		on, at, err := c.newestOn(ctx, filter)
+		on, err := c.newestOn(ctx, filter)
 		if err != nil {
-			return 0, time.Time{}, err
+			return jsapi.Place{}, err
 		}
-		if on > seq {
-			seq, storedAt = on, at
+		if on.Seq > newest.Seq {
+			newest = on
 		}
 	}
-	return seq, storedAt, nil
+	return newest, nil
 }
 
 // newestOn is [copyRead.newest] on any filter but ">", held against the leader's
 // index.
-func (c *copyRead) newestOn(ctx context.Context, subject string) (seq uint64, storedAt time.Time, err error) {
+func (c *copyRead) newestOn(ctx context.Context, subject string) (newest jsapi.Place, err error) {
 	_, err = c.leader.Confirm(func() (bool, error) {
-		seq, storedAt, err = c.newestDelivered(ctx, subject)
-		return seq > 0, err
+		newest, err = c.newestDelivered(ctx, subject)
+		return newest.Seq > 0, err
 	}, func() (bool, error) { return c.leader.Names(ctx, subject) })
-	return seq, storedAt, err
+	return newest, err
 }
 
 // newestDelivered is [copyRead.newest] on the word of one consumer.
-func (c *copyRead) newestDelivered(ctx context.Context, subject string) (seq uint64, storedAt time.Time, err error) {
+func (c *copyRead) newestDelivered(ctx context.Context, subject string) (newest jsapi.Place, err error) {
 	err = c.read(ctx, jetstream.ConsumerConfig{
 		Description:   fmt.Sprintf("a read of the newest message on %s, headers only", subject),
 		FilterSubject: subject,
@@ -356,59 +370,46 @@ func (c *copyRead) newestDelivered(ctx context.Context, subject string) (seq uin
 		DeliverPolicy: jetstream.DeliverLastPolicy,
 		HeadersOnly:   true,
 	}, 0, 0, func(d jsapi.Event) error {
-		seq, storedAt = d.Meta.Sequence.Stream, d.Meta.Timestamp
+		newest = placed(d)
 		return nil
 	})
-	return seq, storedAt, err
+	return newest, err
 }
 
-// next is the first sequence the stream holds at or past seq, zero where it holds
-// none: read from its headers on the leader's own copy.
-func (c *copyRead) next(ctx context.Context, seq uint64) (uint64, error) {
-	var held uint64
-	err := c.read(ctx, jetstream.ConsumerConfig{
-		Description:   fmt.Sprintf("a read of the first message %s holds from %d, headers only", c.stream, seq),
-		DeliverPolicy: jetstream.DeliverByStartSequencePolicy,
-		OptStartSeq:   seq,
-		HeadersOnly:   true,
-	}, 0, 0, func(d jsapi.Event) error {
-		held = d.Meta.Sequence.Stream
-		return atOrPast(d, seq)
-	})
-	return held, err
-}
-
-// since is the oldest sequence the stream holds stored at or after the instant at,
-// and when it was stored, with a zero sequence where it holds none: read from its
-// headers on the leader's own copy. None is held where the newest message is older.
-func (c *copyRead) since(ctx context.Context, at time.Time) (seq uint64, storedAt time.Time, err error) {
+// since is where the oldest message stored at or after the instant at lies, or none,
+// as [jsapi.Leader.ConfirmSince] takes it: read from headers on the leader's own copy.
+func (c *copyRead) since(ctx context.Context, at time.Time) (jsapi.Place, error) {
 	ctx, cancel := c.bounded(ctx, 0)
 	defer cancel()
-	_, err = c.leader.Confirm(func() (bool, error) {
-		seq, storedAt, err = c.sinceDelivered(ctx, at)
-		return seq > 0, err
-	}, func() (bool, error) {
-		newest, newestAt, newestErr := c.newest(ctx, ">")
-		return newest > 0 && !newestAt.Before(at), newestErr
-	})
-	return seq, storedAt, err
+	return c.leader.ConfirmSince(at,
+		func() (jsapi.Place, error) { return c.sinceDelivered(ctx, at) },
+		func() (jsapi.Place, error) { return c.newest(ctx, ">") },
+		func(seq uint64) (jsapi.Place, error) { return c.before(ctx, seq) })
 }
 
 // sinceDelivered is [copyRead.since] on the word of one consumer.
-func (c *copyRead) sinceDelivered(ctx context.Context, at time.Time) (seq uint64, storedAt time.Time, err error) {
+func (c *copyRead) sinceDelivered(ctx context.Context, at time.Time) (oldest jsapi.Place, err error) {
 	err = c.read(ctx, jetstream.ConsumerConfig{
 		Description:   fmt.Sprintf("a read of the oldest message in %s since an instant, headers only", c.stream),
 		DeliverPolicy: jetstream.DeliverByStartTimePolicy,
 		OptStartTime:  &at,
 		HeadersOnly:   true,
 	}, 0, 0, func(d jsapi.Event) error {
-		if d.Meta.Timestamp.Before(at) {
-			return fmt.Errorf("a consumer begun at %s delivered %d, stored before it", at, d.Meta.Sequence.Stream)
-		}
-		seq, storedAt = d.Meta.Sequence.Stream, d.Meta.Timestamp
+		oldest = placed(d)
 		return nil
 	})
-	return seq, storedAt, err
+	return oldest, err
+}
+
+// before is where the newest message before seq lies, or none
+// ([jsapi.Leader.NewestBefore]).
+func (c *copyRead) before(ctx context.Context, seq uint64) (jsapi.Place, error) {
+	ctx, cancel := c.bounded(ctx, 0)
+	defer cancel()
+	return c.leader.NewestBefore(ctx, seq, func(from uint64) (jsapi.Place, error) {
+		found, err := c.next(ctx, from)
+		return found.place, err
+	})
 }
 
 // atOrPast refuses a delivery before seq: a consumer begun at seq never

@@ -360,25 +360,32 @@ func (l *Leader) subjectsPage(ctx context.Context, filter string, offset int, te
 // Names reports whether the leader's subject index names anything under filter,
 // so whether the stream holds a message there. THE INDEX IS IN THE SERVER'S
 // MEMORY, whole, while a message is read from a file: what it names stays named
-// while the file does not open. A member that lost or damaged a file and leads
-// has an index without its messages: nothing here tells those from never written.
+// while the file does not open. A member that lost a file and leads has an index
+// without its messages: nothing here tells those from never written.
 //
 // COUNTED, NOT LISTED: asked for the page past the last, the leader states how
 // many it names and names none, so the reply crosses any link.
 func (l *Leader) Names(ctx context.Context, filter string) (bool, error) {
+	info, err := l.stated(ctx, filter)
+	if err != nil {
+		return false, err
+	}
+	return info.Total > 0, nil
+}
+
+// stated is the leader's info of the stream, which counts the subjects under filter,
+// if any, and lists none.
+func (l *Leader) stated(ctx context.Context, filter string) (*server.JSApiStreamInfoResponse, error) {
 	ctx, cancel := l.within(ctx)
 	defer cancel()
-	return jsprovision.ThroughElection(ctx, l.stream, func(ctx context.Context) (bool, error) {
-		info, _, _, err := l.subjectsPage(ctx, filter, math.MaxInt32, jsprovision.ReadTerm+time.Duration(l.paged.Load()))
-		switch {
-		case errors.Is(err, ErrLeaderless):
+	return jsprovision.ThroughElection(ctx, l.stream, func(ctx context.Context) (*server.JSApiStreamInfoResponse, error) {
+		info, _, _, err := l.subjectsPage(ctx, filter, math.MaxInt32, jsprovision.ReadTerm)
+		if errors.Is(err, ErrLeaderless) {
 			// WAITED OUT, as a message read is: that one is told of the election
 			// in an error, and this one by an info that names no leader.
-			return false, ClientError(fmt.Errorf("%w: %w", err, server.NewJSClusterNotAvailError()))
-		case err != nil:
-			return false, err
+			return nil, ClientError(fmt.Errorf("%w: %w", err, server.NewJSClusterNotAvailError()))
 		}
-		return info.Total > 0, nil
+		return info, err
 	})
 }
 

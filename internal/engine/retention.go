@@ -904,8 +904,8 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 	var find func(to uint64) (time.Time, error)
 	if !running.domain.ClaimsIdentity() {
 		find = func(to uint64) (time.Time, error) {
-			// THE LOG'S CLOCK, which stamped them: under one behind it the search ends early.
-			return newestBelow(ctx, running.log.Since, to, clock.At())
+			at, _, err := running.log.Before(ctx, to)
+			return at, err
 		}
 	}
 	decision, newest := decideTrim(in, ends, find)
@@ -1130,9 +1130,10 @@ func removes(decision statelog.TrimDecision, ends statelog.LogEnds) bool {
 }
 
 // decideTrim is what a tick may remove by in's terms, and the instant of the newest of it as
-// find answers for the point they permit ([newestBelow]; nil on a log that claims an
-// identity). ONE IT CANNOT FIND BLOCKS as the age term, published like any block: a purge
-// whose row did not say it would hide a restored log from the rows it was trimmed past.
+// find answers for the point they permit ([jetstream.DomainLog.Before], zero for none:
+// [coord.TrimFloor.RemovedAt]; nil on a log that claims an identity). ONE IT CANNOT FIND
+// BLOCKS as the age term, published like any block: a purge whose row did not say it would
+// hide a restored log from the rows it was trimmed past.
 func decideTrim(in statelog.TrimInputs, ends statelog.LogEnds,
 	find func(to uint64) (time.Time, error)) (statelog.TrimDecision, time.Time) {
 
@@ -1146,36 +1147,6 @@ func decideTrim(in statelog.TrimInputs, ends statelog.LogEnds,
 		return statelog.Trim(in.Terms()), time.Time{}
 	}
 	return decision, newest
-}
-
-// newestBelow is the broker's instant of the newest record held below to, zero where
-// there is none ([coord.TrimFloor.RemovedAt]): the last one a tick removes.
-//
-// BY INSTANT, to the microsecond a checkpoint keeps ([statelog.Removed.Newer]): on a log
-// that keeps one record a subject the sequence below to may hold nothing. Each step
-// halves what lies between a record found and now, so a year takes 45 reads. What it
-// answers is always a record's own instant: too old a one, should two leaders' clocks
-// disagree, finds less missing and never what is not.
-func newestBelow(ctx context.Context, since func(context.Context, time.Time) (uint64, time.Time, bool, error),
-	to uint64, now time.Time) (time.Time, error) {
-
-	seq, newest, ok, err := since(ctx, time.Unix(0, 0).UTC())
-	if err != nil || !ok || seq >= to {
-		return time.Time{}, err
-	}
-	for now.Sub(newest) > time.Microsecond {
-		mid := newest.Add(now.Sub(newest) / 2)
-		seq, at, ok, err := since(ctx, mid)
-		switch {
-		case err != nil:
-			return time.Time{}, err
-		case ok && seq < to && !at.Before(mid):
-			newest = at
-		default:
-			now = mid
-		}
-	}
-	return newest.UTC(), nil
 }
 
 // nextRemoved is what a tick publishes of the stream created at created
