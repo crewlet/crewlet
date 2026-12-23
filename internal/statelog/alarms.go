@@ -70,6 +70,13 @@ const (
 	// so a flapping condition reaches a person as a steady one.
 	RelapseWindow = DeferralGrace
 
+	// SettledAfter is how long an alarm's run lasts before the node counts it as a
+	// condition that stays ([coord.AlarmMark.Settled]), which is what the Advisor
+	// makes a finding of. Past a server's restart, and past the five minutes the
+	// fast burn pair's short window takes to read a fault as over: one gone sooner
+	// is nobody's to look into.
+	SettledAfter = 10 * time.Minute
+
 	// ExplainsFor is how long after it cleared an alarm still explains the lines at
 	// error it caused ([Explains]): as long as a name counts after its last line, and
 	// five minutes for that line to come after the clear, as a retry gives up. For

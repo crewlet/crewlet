@@ -240,7 +240,7 @@ func TestAFlappingVolumeAlarmStillReachesTheAdministrators(t *testing.T) {
 		if at < 10*time.Minute && cleared > 0 {
 			t.Fatalf("at %v the alarm cleared on a reading short of its clear margin", at)
 		}
-		marks, _ := tracker.Marks()
+		marks, _, _ := tracker.Marks()
 		got := notice.FromAlarms([]notice.NodeAlarms{{Node: "node-a", Marks: marks}}, clock)
 		standing := len(marks) > 0
 		switch {
