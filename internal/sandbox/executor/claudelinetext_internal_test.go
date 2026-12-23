@@ -92,6 +92,18 @@ func takesAt(places ...int) takeSet {
 	return named
 }
 
+// placesOf is the places named holds, each asked of it by itself, so what a test
+// wants of a set is never built the way the set was.
+func placesOf(named takeSet) []int {
+	var places []int
+	for i := range maxAskedTakes {
+		if named.has(i) {
+			places = append(places, i)
+		}
+	}
+	return places
+}
+
 // utf16Units is text's length in UTF-16 code units, as JavaScript counts it:
 // [textUnits]'s rule.
 func utf16Units(text []byte) int {
@@ -484,7 +496,8 @@ func FuzzATextsFactsAreReadAsItsWholeTextReadsThem(f *testing.F) {
 // Mutation: match the take alone (a strings.Contains of its 36 bytes), and the
 // take with no prefix is named; end the match one byte before the closing
 // bracket, and a token one byte past is named; count a token met twice as two, and
-// the last of several is missed.
+// the last of several is missed; keep every take in the masks' first word, and the
+// 65th is not told from the first.
 func TestATakesTokenIsMatchedWholeAndExactly(t *testing.T) {
 	t.Parallel()
 	take := func(i int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", i) }
@@ -510,48 +523,47 @@ func TestATakesTokenIsMatchedWholeAndExactly(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		text string
-		want takeSet
+		want []int
 	}{
-		"the token":                      {"a note " + asked[0] + " reached the run", takesAt(0)},
-		"one byte short":                 {claudeTakePrefix + a[:35] + "]", takesAt()},
-		"one byte past":                  {claudeTakePrefix + a + "0]", takesAt()},
-		"its take alone":                 {"a note " + a + " reached the run", takesAt()},
-		"under another prefix":           {"[crewlet note " + a + "]", takesAt()},
-		"with no closing bracket":        {claudeTakePrefix + a + " ", takesAt()},
-		"inside a longer bracketed run":  {"[a note " + asked[0] + " reached the run]", takesAt(0)},
-		"after a prefix it holds":        {claudeTakePrefix + asked[0], takesAt(0)},
-		"twice":                          {asked[0] + asked[0], takesAt(0)},
-		"twice, then the other":          {asked[0] + asked[0] + asked[1], takesAt(0, 1)},
-		"both, the second first":         {asked[1] + " and " + asked[0], takesAt(0, 1)},
-		"beside bytes that are no UTF-8": {"\xff\xfe" + asked[1] + "\xc3", takesAt(1)},
-		"a take no reader asked":         {claudeTakeToken(take(3)), takesAt()},
+		"the token":                      {"a note " + asked[0] + " reached the run", []int{0}},
+		"one byte short":                 {claudeTakePrefix + a[:35] + "]", nil},
+		"one byte past":                  {claudeTakePrefix + a + "0]", nil},
+		"its take alone":                 {"a note " + a + " reached the run", nil},
+		"under another prefix":           {"[crewlet note " + a + "]", nil},
+		"with no closing bracket":        {claudeTakePrefix + a + " ", nil},
+		"inside a longer bracketed run":  {"[a note " + asked[0] + " reached the run]", []int{0}},
+		"after a prefix it holds":        {claudeTakePrefix + asked[0], []int{0}},
+		"twice":                          {asked[0] + asked[0], []int{0}},
+		"twice, then the other":          {asked[0] + asked[0] + asked[1], []int{0, 1}},
+		"both, the second first":         {asked[1] + " and " + asked[0], []int{0, 1}},
+		"beside bytes that are no UTF-8": {"\xff\xfe" + asked[1] + "\xc3", []int{1}},
+		"a take no reader asked":         {claudeTakeToken(take(3)), nil},
 	} {
 		for i, got := range read(tc.text, asked) {
-			if got != tc.want {
-				t.Errorf("%s, read in its %dth way, names the takes %b; want %b", name, i, got, tc.want)
+			if places := placesOf(got); !slices.Equal(places, tc.want) {
+				t.Errorf("%s, read in its %dth way, names the takes %v; want %v", name, i, places, tc.want)
 				break
 			}
 		}
 	}
-	all := make([]string, maxAskedTakes)
-	var every takeSet
+	all, every := make([]string, maxAskedTakes), make([]int, maxAskedTakes)
 	for i := range all {
-		all[i] = claudeTakeToken(take(100 + i))
-		every.add(i)
+		all[i], every[i] = claudeTakeToken(take(100+i)), i
 	}
 	last := maxAskedTakes - 1
 	for name, tc := range map[string]struct {
 		text string
-		want takeSet
+		want []int
 	}{
-		"the first, the last and two between": {all[last] + all[64] + all[63] + all[0], takesAt(0, 63, 64, last)},
+		"the first, the last and two between": {all[last] + all[64] + all[63] + all[0], []int{0, 63, 64, last}},
+		"the first alone":                     {all[0], []int{0}},
 		"every one":                           {strings.Join(all, " "), every},
-		"none":                                {asked[0], takesAt()},
+		"none":                                {asked[0], nil},
 	} {
 		for i, got := range read(tc.text, all) {
-			if got != tc.want {
-				t.Errorf("of %d asked, %s, read in its %dth way, names the takes %b; want %b", len(all), name, i,
-					got, tc.want)
+			if places := placesOf(got); !slices.Equal(places, tc.want) {
+				t.Errorf("of %d asked, %s, read in its %dth way, names the takes %v; want %v", len(all), name, i,
+					places, tc.want)
 				break
 			}
 		}
