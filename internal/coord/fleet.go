@@ -1268,11 +1268,15 @@ const (
 	// the run ends without answering it. Whole events, which the record has no
 	// room for.
 	RunDropped RunPart = "drops"
+	// RunOutcome is what the box of the run's collected job was read to hold,
+	// kept where that box was reclaimed for a relaunch that got none, so the
+	// retry reads it here.
+	RunOutcome RunPart = "outcome"
 )
 
 // RunParts is every part a run's record can have beside it: what a delete of
 // the record removes, and what the sweep looks for.
-func RunParts() []RunPart { return []RunPart{RunLog, RunHanded, RunLeads, RunDropped} }
+func RunParts() []RunPart { return []RunPart{RunLog, RunHanded, RunLeads, RunDropped, RunOutcome} }
 
 // Valid reports whether p is one of [RunParts].
 func (p RunPart) Valid() bool { return slices.Contains(RunParts(), p) }

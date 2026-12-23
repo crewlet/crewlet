@@ -1242,6 +1242,34 @@ func (s *refusingStore) BeginLaunch(ctx context.Context, run PendingRun, fence F
 	return s.inner.BeginLaunch(ctx, run, fence)
 }
 
+func (s *refusingStore) ReserveLaunch(ctx context.Context, run PendingRun, fence Fence) (PendingRun, bool, error) {
+	if s.called("ReserveLaunch") {
+		return PendingRun{}, false, errRefusedCall
+	}
+	return s.inner.ReserveLaunch(ctx, run, fence)
+}
+
+func (s *refusingStore) WithdrawLaunch(ctx context.Context, turnID, launch string, boxGone bool) (bool, error) {
+	if s.called("WithdrawLaunch") {
+		return false, errRefusedCall
+	}
+	return s.inner.WithdrawLaunch(ctx, turnID, launch, boxGone)
+}
+
+func (s *refusingStore) KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) error {
+	if s.called("KeepOutcome") {
+		return errRefusedCall
+	}
+	return s.inner.KeepOutcome(ctx, run, kept)
+}
+
+func (s *refusingStore) Outcome(ctx context.Context, run PendingRun) (KeptOutcome, bool, error) {
+	if s.called("Outcome") {
+		return KeptOutcome{}, false, errRefusedCall
+	}
+	return s.inner.Outcome(ctx, run)
+}
+
 func (s *refusingStore) Get(ctx context.Context, turnID string) (PendingRun, bool, error) {
 	if s.called("Get") {
 		return PendingRun{}, false, errRefusedCall

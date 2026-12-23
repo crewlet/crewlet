@@ -1315,7 +1315,8 @@ func (c *Coordinator) WatchKept(ctx context.Context) {
 }
 
 // takerLeft reports whether the turn that took r's box is done with it: its row
-// is gone, or names another box with no launch under way. A launch cut after
+// is gone, or names another box with no launch under way. One that names none
+// took r's for a launch given back, whose next takes it again. A launch cut after
 // its take leaves such a record, which would hold its box, and the box's bytes
 // in the budget, for good.
 func (c *Coordinator) takerLeft(ctx context.Context, m *Manager, r KeptBox) bool {
@@ -1324,7 +1325,7 @@ func (c *Coordinator) takerLeft(ctx context.Context, m *Manager, r KeptBox) bool
 	case err != nil:
 		log.DebugContext(ctx, "sandbox_kept_taker_unread", "turn_id", r.TakenBy, "error", err.Error())
 		return false
-	case found && (run.Status == StatusLaunching || run.SandboxID == r.Box):
+	case found && (run.launching() || run.SandboxID == r.Box || run.SandboxID == ""):
 		return false
 	}
 	// THE RECORD AGAIN, after the row: the taker's own keep writes over the take

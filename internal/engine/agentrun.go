@@ -576,10 +576,12 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 			// refused the launch beside it: the stop's ending answers the
 			// turn's colleague and records its end, so the error says the
 			// stop is the run's ([stoppedByRun]) and the frame does neither.
+			// ONE THAT CAME BEFORE THE JOB WAS RECORDED ended no run: the turn's
+			// claim is this frame's to settle, as its own fence's stop is.
 			log.InfoContext(ctx, "executor_launch_stopped", "seat", handle, "turn_id", l.turn.RunID,
 				"error", err, "detail", "a person stopped the seat's running work while its "+
 					"executor was launching; the launch is ended and the turn stops")
-			return failed, &stopError{pause: pauseOfStop(decided), handle: handle, ofRun: true}
+			return failed, &stopError{pause: pauseOfStop(decided), handle: handle, ofRun: recorded != ""}
 		case recorded != "":
 			// THE LAUNCH ABANDONED THE RECORD IT WROTE — the turn's own fence
 			// refused it once the record was written, or the box, the job or

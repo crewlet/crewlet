@@ -154,8 +154,8 @@ func (s *CoordStore) BeginLaunch(ctx context.Context, run PendingRun, fence Fenc
 		s.own(&run, fence.Owner, fence.Epoch)
 	}
 	// Nor the job's name, new on every launch: a completion claims only the
-	// job it names.
-	run.LaunchID = uuid.NewString()
+	// job it names. The one reserved for it, where the launch reserved one.
+	run.LaunchID = cmp.Or(run.Reserved, uuid.NewString())
 	// NOR ITS STAMP, which the store's stamp of this write is ([PendingRun.LaunchOpened]).
 	run.LaunchOpened = coord.Stored[coord.InRuns]{}
 	// NOR ITS ORDINAL: the first is 1, a reset numbers later ones past the
@@ -165,9 +165,19 @@ func (s *CoordStore) BeginLaunch(ctx context.Context, run PendingRun, fence Fenc
 	// The job's own record starts here; a previous job's is not this one's.
 	// Only the model, entry (its key and its identity), follow-up reason and
 	// round cap are the caller's.
-	run.Launch = LaunchRecord{StartedAt: now, Model: run.Launch.Model,
-		ProviderKey: run.Launch.ProviderKey, Entry: run.Launch.Entry,
-		FollowUp: run.Launch.FollowUp, TurnCap: max(run.Launch.TurnCap, 0)}
+	run.Launch = launchRecordOf(run.Launch, now)
+	if run.Reserved != "" {
+		// ON THE CLAIM IT WAS RESERVED ON, never on a row created for it: one
+		// gone since is a run that ended under its launch.
+		opened, reset, resetErr := s.resetLaunch(ctx, run, fence)
+		switch {
+		case resetErr != nil:
+			return PendingRun{}, resetErr
+		case !reset:
+			return PendingRun{}, endedUnderLaunch(run.TurnID)
+		}
+		return opened, nil
+	}
 	// THE TURN'S NOTES START HERE: the sealed seat anchor, the brief's notes
 	// (read by this job), then the notes the box still held, waiting — see
 	// [PendingStore.BeginLaunch]. Nothing else of the caller's.
@@ -228,6 +238,13 @@ func (s *CoordStore) BeginLaunch(ctx context.Context, run PendingRun, fence Fenc
 		run.TurnID)
 }
 
+// launchRecordOf is a new job's own record, opened at now: of the caller's asked
+// it keeps the model, the entry, the follow-up reason and the round cap.
+func launchRecordOf(asked LaunchRecord, now time.Time) LaunchRecord {
+	return LaunchRecord{StartedAt: now, Model: asked.Model, ProviderKey: asked.ProviderKey, Entry: asked.Entry,
+		FollowUp: asked.FollowUp, TurnCap: max(asked.TurnCap, 0)}
+}
+
 // resetLaunch is [CoordStore.BeginLaunch]'s half for a row already there, a
 // relaunch its turn's resumed frame makes, reporting the row as it reset it and
 // whether it did; a kick-off delivered again has a turn id and row of its own
@@ -237,11 +254,6 @@ func (s *CoordStore) BeginLaunch(ctx context.Context, run PendingRun, fence Fenc
 // row refuses ([ErrSeatNotHeld], [ErrRunEnding]) is never a launch that went
 // ahead. See the package doc, "Launching a run".
 func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fence) (PendingRun, bool, error) {
-	full, passes := false, false
-	var (
-		prior   PriorBox
-		opening logOpening
-	)
 	// WHAT THE BOX WAS HANDED is kept beside the row ([CoordStore.Handed]):
 	// read before the reset, taken inside it only where it names the job being
 	// replaced. Any other set carries nothing, so the launch refuses its job's
@@ -251,173 +263,9 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 	if err != nil {
 		return PendingRun{}, false, fmt.Errorf("sandbox: begin launch %s: %w", run.TurnID, err)
 	}
+	r := launchReset{run: run, fence: fence, handed: handed}
 	opened, reset, err := s.mutateFenced(ctx, run.TurnID, fence, func(existing *PendingRun) bool {
-		// THE BOX STILL RUNS THE LAST JOB'S PASSES, decided in this write so no
-		// launch lands between the check and the reset ([ErrPassesRunning]).
-		if existing.passesRunning() {
-			passes = true
-			return false
-		}
-		// READ inside the same compare-and-swap, so the box handed to the
-		// launch is exactly the one the write replaced.
-		prior = PriorBox{
-			SandboxID: existing.SandboxID, Placement: existing.Placement,
-			Harness: existing.Harness, Status: existing.Status,
-			LaunchNode: existing.LaunchNode, Since: existing.BoxSince,
-			Handed: handed.of(existing.LaunchID), Entry: existing.Launch.Entry,
-			SignInID: existing.Launch.SignInID,
-			// What the box's copy carried, as the replaced record measured it
-			// ([PriorBox.Context]), and where it restarts last, with the release
-			// that wrote it ([PriorBox.Restart], [PriorBox.Writer]).
-			Context: existing.Launch.Context,
-			Restart: restartOf(existing.Launch.ResumedCount), Writer: existing.Launch.CountRelease,
-			// And the wakes that job was handed and never read, which this
-			// write removes ([openNotes]) for the launch to report.
-			Wakes: unreadWakes(existing.Steer.Notes),
-			// And its memory record, whose setup listing the box keeps
-			// ([PriorBox.MemoryLaunch]).
-			MemoryLaunch: existing.Launch.MemoryLaunch,
-		}
-		// THE TURN'S CODE HOLDS ARE UNIONED, never reset: the turn may still
-		// depend on what an earlier job named, and once parked this row is
-		// the only place Gitlet's expiry reads them.
-		holds, fits := unionHolds(existing.CodeHolds, run.CodeHolds)
-		if !fits {
-			full = true
-			return false
-		}
-		existing.CodeHolds = holds
-		// THE ROUND AND THE ANSWER ITS LOG IS TO BE CUT FOR are decided in
-		// the reset's own write, so the opening, or the next relaunch's if
-		// it never lands, keeps what the round made ([PendingRun.Round]).
-		// Read before the question and held call are cleared below.
-		heldRound := existing.Round
-		switch {
-		case !run.Continues:
-			existing.Round, existing.AnsweredJob = run.LaunchID, ""
-			existing.RoundRefusals, existing.BrowserHolds, existing.RoundSteps = nil, nil, nil
-		case existing.asked():
-			existing.AnsweredJob = existing.LaunchID
-			// A REFUSAL THE ROUND CARRIES ON FROM is kept for the round's
-			// review before it is cleared below; the reviewer reads calls,
-			// where the question asked again looks sent twice
-			// ([PendingRun.RoundRefusals]).
-			if refusal, refused := existing.Refused(); refused {
-				existing.RoundRefusals = withRoundRefusal(existing.RoundRefusals, existing.LaunchID, refusal)
-			}
-		}
-		// THE CALL A PERSON APPROVED IN THE REPLACED JOB, cleared with its held
-		// call below, is carried to the opening in this write so a log its own
-		// append never reached still takes it ([OwedCall]); an earlier reset's
-		// owed call stays only while its job never launched.
-		owed := existing.OwedCall
-		if existing.Status != StatusLaunching {
-			owed = nil
-		}
-		if h := existing.HeldCall; h != nil && h.Made() && h.Call != nil {
-			owed = &OwedCall{Round: heldRound, Call: *h.Call}
-		}
-		existing.OwedCall = owed
-		opening = logOpening{round: existing.Round, answered: existing.AnsweredJob, owed: owed,
-			told: run.BriefRead}
-		existing.Status = StatusLaunching
-		existing.LaunchID = run.LaunchID
-		existing.LaunchOpened = coord.Stored[coord.InRuns]{}
-		// ONE PAST THE ROW'S, in the write that names the job, so ordinal and
-		// name are never apart.
-		existing.LaunchSeq++
-		// THE JOB'S VERDICT, folded into the turn's before its record goes.
-		existing.NotContinued = existing.turnVerdicts()
-		existing.Launch = run.Launch
-		// The turn's cap is the same every launch; written so the row says what
-		// this launch was told.
-		existing.Deadline = run.Deadline
-		// THE JOB'S GRANTS AND FLOORS ARE ITS OWN, replaced: a still-pushing box
-		// of the previous job is refused by the launch id it was minted for.
-		// Unlike the holds above, which the turn keeps. The colleague it works
-		// for is the one its own resolution read.
-		existing.Repos = run.Repos
-		existing.CodeFloor, existing.CodeLaunch = run.CodeFloor, run.CodeLaunch
-		existing.CodeCeiling, existing.CodeWorkingFor = run.CodeCeiling, run.CodeWorkingFor
-		// THE BOX'S HOST STAYS WITH THE BOX: the row still names the previous
-		// job's box, on the node that launched it; the attach naming this job's
-		// box names this node. A row with no box names this job's node.
-		if existing.SandboxID == "" {
-			existing.LaunchNode = run.LaunchNode
-		}
-		// A LOSS IS COUNTED BY THE ROUND IT CARRIES ON; the verdict itself was
-		// the previous job's. A continuing round adds that job if lost, a new
-		// round has lost nothing ([PendingRun.RoundLosses]).
-		switch {
-		case !run.Continues:
-			existing.RoundLosses = 0
-		case existing.Lost != nil:
-			existing.RoundLosses++
-		}
-		existing.Lost = nil
-		// NOR ITS ROOM: the box the row still names holds none of its node's until the
-		// attach says what this job holds ([PendingRun.BoxRoom]).
-		existing.BoxRoom = BoxRoom{}
-		// THE PREVIOUS JOB'S COMMAND AND SESSION ARE NOT THIS JOB'S, nor what its
-		// box was handed: the set beside the row names its job, so it reads as
-		// none here, and the attach writes its own, carrying the old forward
-		// when continuing in the same box ([PriorBox.Handed]).
-		existing.CommandID, existing.SessionID = "", ""
-		// NOR IS IT PAUSED: the row names the job before's box until the attach.
-		existing.PausedAt = time.Time{}
-		// A hold was on the previous job's resume, which is over.
-		existing.HeldFor, existing.HeldUntil = "", fleettime.Deadline{}
-		if fence.Fenced() {
-			s.own(existing, fence.Owner, fence.Epoch)
-		}
-		// The previous suspension is worse than absent: a completion claimed
-		// before the new one lands would resume the conversation the LAST call
-		// suspended, splicing this run's findings into a loop that moved on.
-		existing.ExecuteState = nil
-		// Its question is answered or never asked; a reply now is the new job's.
-		existing.Question, existing.Audience = "", ""
-		existing.QuestionContext, existing.Decision = "", nil
-		// The held call and its audience are the old job's.
-		existing.HeldCall, existing.WaitsFor, existing.ParkedCalls, existing.WaitOver = nil, nil, nil, nil
-		existing.MeetWait = nil
-		existing.AudienceHandles, existing.AudienceFallback = nil, false
-		// EVERYTHING ITS ANSWER WAS MEASURED AGAINST: the next question is
-		// anchored on its own asking, and a reply one question declined may be
-		// what the next waits for.
-		existing.AskedAt, existing.Answer, existing.DeclinedAnswers = time.Time{}, nil, nil
-		existing.AnswerRefusal = nil
-		// ITS COST: a parked job's tokens are paid by the resume its answer
-		// drives, done by the time a new job opens.
-		existing.ParkedInputTokens, existing.ParkedOutputTokens = 0, 0
-		existing.ParkedCacheReadTokens, existing.ParkedCacheWriteTokens = 0, 0
-		existing.ParkedSpendGap = ""
-		// Its tool calls are the new job's only if the round carries on: decided
-		// by the write that opens the log, which folds a replaced round's calls
-		// into the turn's earlier ones ([CoordStore.openLog], [BridgeLog.PriorCalls]).
-		// ITS CHARGE IS NOT THIS JOB'S: carried over, the completion would see
-		// its spend as counted and the company would never be billed.
-		existing.Charge = ChargedMark{}
-		// NOR THE PASSES: the last job's were collected, or this write refused.
-		existing.Passes = nil
-		// THE TURN'S NOTES ARE THE TURN'S: every note, its numbering and the seat
-		// anchor (written only where none) stay. The job's is whether its harness
-		// asked for them ([RunSteer.Pulled]). The brief's notes are read BY THIS
-		// JOB in the write that names it, so its harness never takes them again,
-		// then the box's are filed. An item for the job before alone
-		// ([RunNote.For]) goes, but a wake item read, which is the turn's:
-		// [openNotes] removes every other one first.
-		existing.Steer.Notes = slices.Clone(existing.Steer.Notes)
-		if len(existing.Steer.Seat) == 0 {
-			existing.Steer.Seat = bytes.Clone(run.Steer.Seat)
-		}
-		existing.Steer.Pulled = ""
-		// TELLINGS ARE THE ROUND'S: a new round numbers its calls afresh
-		// ([RunSteer.Tellings]).
-		if !run.Continues {
-			existing.Steer.Tellings = nil
-		}
-		openNotes(&existing.Steer, run, run.LaunchID, s.dated(s.clock()))
-		return true
+		return s.reset(existing, &r)
 	})
 	switch {
 	case errors.Is(err, ErrSeatNotHeld), errors.Is(err, ErrRunEnding):
@@ -426,22 +274,22 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		// A RESET THE STORE DID NOT ANSWER may have landed, naming the job.
 		return PendingRun{}, false, unopened(run.LaunchID,
 			fmt.Errorf("sandbox: relaunch run %s: %w", run.TurnID, err))
-	case passes:
-		return PendingRun{}, false, fmt.Errorf("sandbox: relaunch run %s: %w", run.TurnID, ErrPassesRunning)
-	case full:
-		return PendingRun{}, false, fmt.Errorf("sandbox: relaunch run %s: %w", run.TurnID,
-			ErrCodeHoldsFull)
+	case r.refused() != nil:
+		return PendingRun{}, false, fmt.Errorf("sandbox: relaunch run %s: %w", run.TurnID, r.refused())
 	}
-	if !reset {
+	if !reset && r.landed == nil {
 		return opened, false, nil
 	}
-	opened.Prior = prior
+	if r.landed != nil {
+		opened = *r.landed
+	}
+	opened.Prior = r.prior
 	// THEN THE LOG IS OPENED TO THE JOB, never before: a refused reset must
 	// leave the replaced job's log as it was. Between the two writes the log
 	// takes the replaced job's late calls as that job's own (the round's when
 	// carried on, counted before the answer's cut; dropped otherwise); after
 	// the opening it lists one marked late ([BridgeLog.take]).
-	last, walked, logged, err := s.openLog(ctx, run.TurnID, opened.LaunchID, opening)
+	last, walked, logged, err := s.openLog(ctx, run.TurnID, opened.LaunchID, r.opening)
 	switch {
 	case err != nil:
 		return PendingRun{}, false, unopened(opened.LaunchID, err)
@@ -451,9 +299,235 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 	// EVERY CALL THE OPENING WALKED is handed to the new job in a write after
 	// it: the reset removed the old job's items, and only the opening decides
 	// which calls are late. Never the launch's failure ([CoordStore.fileLateItems]).
-	s.fileLateItems(ctx, run.TurnID, opened.LaunchID, opening.round, walked)
+	s.fileLateItems(ctx, run.TurnID, opened.LaunchID, r.opening.round, walked)
 	opened.OpenedAfter = last
 	return opened, true, nil
+}
+
+// launchReset is one relaunch's reset of its turn's row ([CoordStore.reset]):
+// what it is made of, and what it answers.
+type launchReset struct {
+	run    PendingRun
+	fence  Fence
+	handed handedSet
+
+	prior   PriorBox
+	opening logOpening
+
+	// landed is the row where an earlier ask of this launch, whose answer was
+	// lost, opened the job already: nothing is reset twice, and the log's
+	// opening goes on from it.
+	landed *PendingRun
+
+	// full, passes and withdrawn are why the row refused it
+	// ([launchReset.refused]).
+	full, passes, withdrawn bool
+}
+
+// refused is why the row refused r, nil where it did not.
+func (r *launchReset) refused() error {
+	switch {
+	case r.passes:
+		return ErrPassesRunning
+	case r.full:
+		return ErrCodeHoldsFull
+	case r.withdrawn:
+		return ErrLaunchWithdrawn
+	}
+	return nil
+}
+
+// reset is the reset itself, on the row as it stands: inside the write that
+// opens the job ([CoordStore.resetLaunch]), and on a copy for the launch to
+// work from while the row still holds its claim ([CoordStore.ReserveLaunch]).
+func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
+	run := r.run
+	r.full, r.passes, r.withdrawn, r.landed = false, false, false, nil
+	if run.Reserved != "" && existing.LaunchID == run.Reserved {
+		landed := *existing
+		r.landed = &landed
+		r.opening = logOpening{round: existing.Round, answered: existing.AnsweredJob, owed: existing.OwedCall,
+			told: run.BriefRead}
+		return false
+	}
+	// A RESERVED JOB OPENS ON THE CLAIM IT WAS RESERVED ON, and on no other:
+	// given back meanwhile, the row is another attempt's.
+	if run.Reserved != "" && (!existing.relaunching() || existing.Relaunch.Launch != run.Reserved) {
+		r.withdrawn = true
+		return false
+	}
+	// THE BOX STILL RUNS THE LAST JOB'S PASSES, decided in this write so no
+	// launch lands between the check and the reset ([ErrPassesRunning]).
+	if existing.passesRunning() {
+		r.passes = true
+		return false
+	}
+	// READ inside the same compare-and-swap, so the box handed to the
+	// launch is exactly the one the write replaced.
+	r.prior = PriorBox{
+		SandboxID: existing.SandboxID, Placement: existing.Placement,
+		Harness: existing.Harness, Status: existing.Status,
+		LaunchNode: existing.LaunchNode, Since: existing.BoxSince,
+		Handed: r.handed.of(existing.LaunchID), Entry: existing.Launch.Entry,
+		SignInID: existing.Launch.SignInID,
+		// What the box's copy carried, as the replaced record measured it
+		// ([PriorBox.Context]), and where it restarts last, with the release
+		// that wrote it ([PriorBox.Restart], [PriorBox.Writer]).
+		Context: existing.Launch.Context,
+		Restart: restartOf(existing.Launch.ResumedCount), Writer: existing.Launch.CountRelease,
+		// And the wakes that job was handed and never read, which this
+		// write removes ([openNotes]) for the launch to report.
+		Wakes: unreadWakes(existing.Steer.Notes),
+		// And its memory record, whose setup listing the box keeps
+		// ([PriorBox.MemoryLaunch]).
+		MemoryLaunch: existing.Launch.MemoryLaunch,
+	}
+	// THE TURN'S CODE HOLDS ARE UNIONED, never reset: the turn may still
+	// depend on what an earlier job named, and once parked this row is
+	// the only place Gitlet's expiry reads them.
+	holds, fits := unionHolds(existing.CodeHolds, run.CodeHolds)
+	if !fits {
+		r.full = true
+		return false
+	}
+	existing.CodeHolds = holds
+	// THE ROUND AND THE ANSWER ITS LOG IS TO BE CUT FOR are decided in
+	// the reset's own write, so the opening, or the next relaunch's if
+	// it never lands, keeps what the round made ([PendingRun.Round]).
+	// Read before the question and held call are cleared below.
+	heldRound := existing.Round
+	switch {
+	case !run.Continues:
+		existing.Round, existing.AnsweredJob = run.LaunchID, ""
+		existing.RoundRefusals, existing.BrowserHolds, existing.RoundSteps = nil, nil, nil
+	case existing.asked():
+		existing.AnsweredJob = existing.LaunchID
+		// A REFUSAL THE ROUND CARRIES ON FROM is kept for the round's
+		// review before it is cleared below; the reviewer reads calls,
+		// where the question asked again looks sent twice
+		// ([PendingRun.RoundRefusals]).
+		if refusal, refused := existing.Refused(); refused {
+			existing.RoundRefusals = withRoundRefusal(existing.RoundRefusals, existing.LaunchID, refusal)
+		}
+	}
+	// THE CALL A PERSON APPROVED IN THE REPLACED JOB, cleared with its held
+	// call below, is carried to the opening in this write so a log its own
+	// append never reached still takes it ([OwedCall]); an earlier reset's
+	// owed call stays only while its job never launched.
+	owed := existing.OwedCall
+	if existing.Status != StatusLaunching {
+		owed = nil
+	}
+	if h := existing.HeldCall; h != nil && h.Made() && h.Call != nil {
+		owed = &OwedCall{Round: heldRound, Call: *h.Call}
+	}
+	existing.OwedCall = owed
+	r.opening = logOpening{round: existing.Round, answered: existing.AnsweredJob, owed: owed,
+		told: run.BriefRead}
+	existing.Status = StatusLaunching
+	existing.LaunchID = run.LaunchID
+	existing.LaunchOpened = coord.Stored[coord.InRuns]{}
+	// ONE PAST THE ROW'S, in the write that names the job, so ordinal and
+	// name are never apart.
+	existing.LaunchSeq++
+	// THE JOB'S VERDICT, folded into the turn's before its record goes.
+	existing.NotContinued = existing.turnVerdicts()
+	existing.Launch = run.Launch
+	// The turn's cap is the same every launch; written so the row says what
+	// this launch was told.
+	existing.Deadline = run.Deadline
+	// THE JOB'S GRANTS AND FLOORS ARE ITS OWN, replaced: a still-pushing box
+	// of the previous job is refused by the launch id it was minted for.
+	// Unlike the holds above, which the turn keeps. The colleague it works
+	// for is the one its own resolution read.
+	existing.Repos = run.Repos
+	existing.CodeFloor, existing.CodeLaunch = run.CodeFloor, run.CodeLaunch
+	existing.CodeCeiling, existing.CodeWorkingFor = run.CodeCeiling, run.CodeWorkingFor
+	// THE BOX'S HOST STAYS WITH THE BOX: the row still names the previous
+	// job's box, on the node that launched it; the attach naming this job's
+	// box names this node. A row with no box names this job's node.
+	if existing.SandboxID == "" {
+		existing.LaunchNode = run.LaunchNode
+	}
+	// A LOSS IS COUNTED BY THE ROUND IT CARRIES ON; the verdict itself was
+	// the previous job's. A continuing round adds that job if lost, a new
+	// round has lost nothing ([PendingRun.RoundLosses]).
+	switch {
+	case !run.Continues:
+		existing.RoundLosses = 0
+	case existing.Lost != nil:
+		existing.RoundLosses++
+	}
+	existing.Lost = nil
+	// NOR ITS ROOM: the box the row still names holds none of its node's until the
+	// attach says what this job holds ([PendingRun.BoxRoom]).
+	existing.BoxRoom = BoxRoom{}
+	// THE PREVIOUS JOB'S COMMAND AND SESSION ARE NOT THIS JOB'S, nor what its
+	// box was handed: the set beside the row names its job, so it reads as
+	// none here, and the attach writes its own, carrying the old forward
+	// when continuing in the same box ([PriorBox.Handed]).
+	existing.CommandID, existing.SessionID = "", ""
+	// NOR IS IT PAUSED: the row names the job before's box until the attach.
+	existing.PausedAt = time.Time{}
+	// A hold was on the previous job's resume, which is over.
+	existing.HeldFor, existing.HeldUntil = "", fleettime.Deadline{}
+	if r.fence.Fenced() {
+		s.own(existing, r.fence.Owner, r.fence.Epoch)
+	}
+	// The previous suspension is worse than absent: a completion claimed
+	// before the new one lands would resume the conversation the LAST call
+	// suspended, splicing this run's findings into a loop that moved on.
+	existing.ExecuteState = nil
+	// Its question is answered or never asked; a reply now is the new job's.
+	existing.Question, existing.Audience = "", ""
+	existing.QuestionContext, existing.Decision = "", nil
+	// The held call and its audience are the old job's.
+	existing.HeldCall, existing.WaitsFor, existing.ParkedCalls, existing.WaitOver = nil, nil, nil, nil
+	existing.MeetWait = nil
+	existing.AudienceHandles, existing.AudienceFallback = nil, false
+	// EVERYTHING ITS ANSWER WAS MEASURED AGAINST: the next question is
+	// anchored on its own asking, and a reply one question declined may be
+	// what the next waits for.
+	existing.AskedAt, existing.Answer, existing.DeclinedAnswers = time.Time{}, nil, nil
+	existing.AnswerRefusal = nil
+	// ITS COST: a parked job's tokens are paid by the resume its answer
+	// drives, done by the time a new job opens.
+	existing.ParkedInputTokens, existing.ParkedOutputTokens = 0, 0
+	existing.ParkedCacheReadTokens, existing.ParkedCacheWriteTokens = 0, 0
+	existing.ParkedSpendGap = ""
+	// Its tool calls are the new job's only if the round carries on: decided
+	// by the write that opens the log, which folds a replaced round's calls
+	// into the turn's earlier ones ([CoordStore.openLog], [BridgeLog.PriorCalls]).
+	// ITS CHARGE IS NOT THIS JOB'S: carried over, the completion would see
+	// its spend as counted and the company would never be billed.
+	existing.Charge = ChargedMark{}
+	// NOR THE PASSES: the last job's were collected, or this write refused.
+	existing.Passes = nil
+	// THE TURN'S NOTES ARE THE TURN'S: every note, its numbering and the seat
+	// anchor (written only where none) stay. The job's is whether its harness
+	// asked for them ([RunSteer.Pulled]). The brief's notes are read BY THIS
+	// JOB in the write that names it, so its harness never takes them again,
+	// then the box's are filed. An item for the job before alone
+	// ([RunNote.For]) goes, but a wake item read, which is the turn's:
+	// [openNotes] removes every other one first.
+	existing.Steer.Notes = slices.Clone(existing.Steer.Notes)
+	if len(existing.Steer.Seat) == 0 {
+		existing.Steer.Seat = bytes.Clone(run.Steer.Seat)
+	}
+	existing.Steer.Pulled = ""
+	// TELLINGS ARE THE ROUND'S: a new round numbers its calls afresh
+	// ([RunSteer.Tellings]).
+	if !run.Continues {
+		existing.Steer.Tellings = nil
+	}
+	openNotes(&existing.Steer, run, run.LaunchID, s.dated(s.clock()))
+	existing.withdraw()
+	// AND ITS BOX, where it is made already, named in the write that opens the
+	// job, so the row never names the job without it.
+	if run.Box != nil {
+		existing.nameBox(*run.Box)
+	}
+	return true
 }
 
 // endedUnderLaunch is [CoordStore.BeginLaunch]'s refusal of a launch whose
@@ -551,6 +625,22 @@ func (l BridgeLog) opened(launch string, o logOpening) (BridgeLog, []BridgeCall)
 	return next, walked
 }
 
+// walkedBy is the calls o walked as it opened l, read off a log it opened
+// already: the calls marked late past the briefs' read, or, in a round of its
+// own, every call it carried ([BridgeLog.opened]).
+func (l BridgeLog) walkedBy(o logOpening) []BridgeCall {
+	if o.told == nil {
+		return nil
+	}
+	var walked []BridgeCall
+	for _, call := range l.Calls {
+		if call.Late && !call.Approved && (o.round == l.Launch || call.Appended > o.told.Took) {
+			walked = append(walked, call)
+		}
+	}
+	return walked
+}
+
 // carried is next, a new round's log, with what l, the round it replaces, took
 // after read: every call l lists past it but a person-approved one (the
 // collection read it, [BridgeLog.withHeld]) appended late, with no place and
@@ -620,6 +710,11 @@ func (s *CoordStore) openLog(ctx context.Context, turnID, launch string, o logOp
 				return nil, fmt.Errorf("sandbox: decode the log of run %s: %w", turnID, err)
 			}
 			next, walked = held.opened(launch, o)
+			if held.Launch == launch {
+				// OPENED BY AN EARLIER ASK whose answer was lost: the calls it
+				// walked are the ones it marked.
+				walked = held.walkedBy(o)
+			}
 		}
 		last = next.LastSeq()
 		return json.Marshal(next)
@@ -1117,6 +1212,9 @@ func (s *CoordStore) ClaimForResume(ctx context.Context, turnID string, tail Tai
 		}
 		before = run.Status
 		run.Status = StatusResumed
+		// A CLAIM BEGINS WITH NO JOB RESERVED: an older build's release of the
+		// last one wrote that claim's back unread ([PendingRun.Extra]).
+		run.withdraw()
 		if fence.Fenced() {
 			s.own(run, fence.Owner, fence.Epoch)
 		}
@@ -1176,6 +1274,10 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 			return false
 		}
 		run.Status = release.To
+		run.withdraw()
+		if release.BoxGone {
+			run.boxReclaimed()
+		}
 		run.Charge = run.Charge.raised(release.Charge)
 		if run.Answer != nil && run.Answer.Taken() && !run.JobHold().AnswerTaken {
 			// A retry gave the claim back, so the answer is the run's again
@@ -1777,11 +1879,14 @@ func (s *CoordStore) ReviveAnswer(ctx context.Context, turnID string, revival Re
 			!slices.Equal(run.Answer.EventIDs, revival.Answer) || outranked(*run, revival.Fence) {
 			return false
 		}
-		if wasTaken = run.Answer.Taken(); wasTaken {
+		// ONE NO JOB HEARD is the run's still, its relaunch given up with its
+		// node before the job was opened.
+		if wasTaken = run.Answer.Taken() && !run.answerUnheard(); wasTaken {
 			taken = *run
 			return false
 		}
 		answer := *run.Answer
+		answer.TakenAt = time.Time{}
 		if revival.Lost {
 			now := s.clock()
 			answer.LostClaims++
@@ -1792,6 +1897,7 @@ func (s *CoordStore) ReviveAnswer(ctx context.Context, turnID string, revival Re
 				answer.FirstLostAt)
 		}
 		run.Answer = &answer
+		run.withdraw()
 		run.Status = StatusAnswered
 		if revival.Fence.Fenced() {
 			s.own(run, revival.Fence.Owner, revival.Fence.Epoch)
@@ -2270,21 +2376,7 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 	var job handedSet
 	_, attached, err := s.mutateFenced(ctx, turnID, fence, func(run *PendingRun) bool {
 		job = handedSet{}
-		// A BOX NEW TO THE ROW IS DATED AT ITS LAUNCH, one it names keeps its
-		// date ([PendingRun.BoxSince]): a continued job attaches its turn's kept
-		// box twice, and a re-dated box would never age past [KeptBoxMaxAge]. A
-		// box an earlier turn kept or sealed keeps that box's ([BoxRef.Since]).
-		if run.SandboxID != box.SandboxID {
-			run.BoxSince = run.LaunchOpened
-			if !box.Since.IsZero() {
-				run.BoxSince = box.Since
-			}
-			// NOR IS IT GIVEN THE ROOM of the one before it: a box on Kubernetes
-			// after one on this node's machine holds none of the node.
-			run.BoxRoom = BoxRoom{}
-		}
-		run.SandboxID = box.SandboxID
-		run.CommandID = box.CommandID
+		run.nameBox(box)
 		// A COMMAND IS A JOB THAT STARTED, on the job's own record where nothing
 		// forgetting the box reaches it ([LaunchRecord.Started]). Only ever set:
 		// the attach before the job names no command and unsays nothing.
@@ -2339,24 +2431,6 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 				run.MemoryAuthors.Add(a)
 			}
 		}
-		// The box's cell and host move with the box ([BoxRef.Placement], [BoxRef.Node]).
-		if box.Placement != "" {
-			run.Placement = box.Placement
-		}
-		if box.Node != "" {
-			run.LaunchNode = box.Node
-		}
-		run.Harness = box.Harness
-		run.SessionID = box.SessionID
-		run.PauseTTLSeconds = box.PauseTTLSec
-		if box.BoxRoom != (BoxRoom{}) {
-			run.BoxRoom = box.BoxRoom
-		}
-		run.RoomWaitSince = time.Time{}
-		// An attached box is RUNNING, so the pause stamp goes: a reused box
-		// still carried paused_at from its collect, which the operator board
-		// draws a held box from, so a live run would show as paused.
-		run.PausedAt = time.Time{}
 		return true
 	})
 	switch {
@@ -2369,6 +2443,42 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 		s.writeHanded(ctx, turnID, job)
 	}
 	return nil
+}
+
+// nameBox puts box on the row, with its cell, host, room and date and the job's
+// command and session in it, in the one write that attaches it.
+func (r *PendingRun) nameBox(box BoxRef) {
+	// A BOX NEW TO THE ROW IS DATED AT ITS LAUNCH, one it names keeps its
+	// date ([PendingRun.BoxSince]): a continued job attaches its turn's kept
+	// box twice, and a re-dated box would never age past [KeptBoxMaxAge]. A
+	// box an earlier turn kept or sealed, or made before its job opened, keeps
+	// that box's ([BoxRef.Since]).
+	if r.SandboxID != box.SandboxID {
+		r.BoxSince = r.LaunchOpened
+		if !box.Since.IsZero() {
+			r.BoxSince = box.Since
+		}
+		// NOR IS IT GIVEN THE ROOM of the one before it: a box on Kubernetes
+		// after one on this node's machine holds none of the node.
+		r.BoxRoom = BoxRoom{}
+	}
+	r.SandboxID, r.CommandID = box.SandboxID, box.CommandID
+	// The box's cell and host move with the box ([BoxRef.Placement], [BoxRef.Node]).
+	if box.Placement != "" {
+		r.Placement = box.Placement
+	}
+	if box.Node != "" {
+		r.LaunchNode = box.Node
+	}
+	r.Harness, r.SessionID, r.PauseTTLSeconds = box.Harness, box.SessionID, box.PauseTTLSec
+	if box.BoxRoom != (BoxRoom{}) {
+		r.BoxRoom = box.BoxRoom
+	}
+	r.RoomWaitSince = time.Time{}
+	// An attached box is RUNNING, so the pause stamp goes: a reused box
+	// still carried paused_at from its collect, which the operator board
+	// draws a held box from, so a live run would show as paused.
+	r.PausedAt = time.Time{}
 }
 
 // leadsTaken is what [CoordStore.takeLeads] answers the attach that marks the
@@ -2711,7 +2821,7 @@ func (s *CoordStore) MarkRoomWait(ctx context.Context, turnID string, at time.Ti
 	_, _, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
 		// A RELAUNCH'S ROW STILL NAMES THE JOB BEFORE'S BOX while it waits, so
 		// the status alone says the launch has not attached its own.
-		if run.Status != StatusLaunching {
+		if !run.launching() {
 			return false
 		}
 		run.RoomWaitSince = at
@@ -2736,10 +2846,7 @@ func (s *CoordStore) MarkBoxPaused(ctx context.Context, turnID string, at time.T
 // ReleaseBox forgets the box a run was using.
 func (s *CoordStore) ReleaseBox(ctx context.Context, turnID string) error {
 	_, _, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
-		// Together: a paused_at naming no box is a paused box the reaper seeks
-		// every tick and never finds. The box's date goes with it.
-		run.SandboxID, run.CommandID, run.PausedAt = "", "", time.Time{}
-		run.BoxSince = coord.Stored[coord.InRuns]{}
+		run.boxReleased()
 		return true
 	})
 	return err

@@ -451,7 +451,8 @@ func (w *Waiter) sweep(ctx context.Context, manager *Manager, runs []PendingRun,
 // hostBoxFree reports whether a run's row no longer names a box on this host
 // that was made for it, so the box is its host's to reclaim:
 //
-//   - not while the run is LAUNCHING, which may be about to continue in it;
+//   - not while a launch of the run is under way, which may be about to
+//     continue in it, or made it for a job its row does not name yet;
 //   - not while its job's harness runs its passes after the turn in it, until
 //     their collection reads it ([PendingRun.passesRunning]);
 //   - where the row names another box, or none;
@@ -460,7 +461,7 @@ func (w *Waiter) sweep(ctx context.Context, manager *Manager, runs []PendingRun,
 //     is the moment the ending's own reclaim would have killed it.
 func hostBoxFree(run PendingRun, box HostBox) bool {
 	switch {
-	case run.Status == StatusLaunching:
+	case run.launching():
 		return false
 	case run.SandboxID == box.SandboxID && run.passesRunning():
 		return false

@@ -146,6 +146,7 @@ func (s *CoordStore) ClaimWaitOver(ctx context.Context, turnID, launch string, f
 		}
 		run.WaitOver = &over
 		run.Status = StatusResumed
+		run.withdraw() // as [CoordStore.ClaimForResume] does
 		if fence.Fenced() {
 			s.own(run, fence.Owner, fence.Epoch)
 		}
@@ -187,11 +188,12 @@ func (s *CoordStore) ReviveWaitOver(ctx context.Context, turnID string, revival 
 		if !claimedWaitOver(*run) || run.LaunchID != launch || outranked(*run, fence) {
 			return false
 		}
-		if wasTaken = run.WaitOver.Taken(); wasTaken {
+		if wasTaken = run.WaitOver.Taken() && !run.answerUnheard(); wasTaken {
 			taken = *run
 			return false
 		}
 		over := *run.WaitOver
+		over.TakenAt = time.Time{}
 		if revival.Lost {
 			now := s.clock()
 			over.LostClaims++
@@ -200,6 +202,7 @@ func (s *CoordStore) ReviveWaitOver(ctx context.Context, turnID string, revival 
 			}
 			over.LostOn = over.lostWait().recorded(revival.Clock, now, over.FirstLostAt)
 		}
+		run.withdraw()
 		run.Status, run.WaitOver = over.From, &over
 		if fence.Fenced() {
 			s.own(run, fence.Owner, fence.Epoch)
@@ -399,7 +402,7 @@ func (c *Coordinator) giveBackWaitOver(ctx context.Context, run PendingRun) (Pen
 func (c *Coordinator) reviveWaitOver(ctx context.Context, run PendingRun, fence Fence,
 ) (moved *PendingRun, did reaped, handled bool) {
 	over := run.WaitOver
-	if !claimedWaitOver(run) || over.Taken() {
+	if !claimedWaitOver(run) || over.Taken() && !run.answerUnheard() {
 		return nil, reapLeft, false
 	}
 	if why := c.revivableAfter(run, "this run's carrying on", over.LostClaims, over.lostWait()); why != "" {

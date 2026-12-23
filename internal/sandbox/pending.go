@@ -159,6 +159,11 @@ type Release struct {
 	// ([LaunchRecord.Published]).
 	Published bool
 
+	// BoxGone says the box the row names was reclaimed for a relaunch given back
+	// whose own write did not say so ([PendingStore.WithdrawLaunch]), so it goes
+	// off the row here.
+	BoxGone bool
+
 	// CollectFailedAt, when set, is when a collection could not read the box
 	// back: the release counts it onto [LaunchRecord.CollectFailures], dating
 	// the run of failures from the first. Zero otherwise.
@@ -1082,6 +1087,19 @@ type PendingRun struct {
 	// node ([BoxBudget]), which every reader of the run shows; zero where it
 	// waits for none, and once it is admitted.
 	RoomWaitSince time.Time `json:"room_wait_since,omitzero"`
+
+	// Relaunch names the job this claimed run is about to start, from its
+	// launch's first write to the one that opens the job ([RunRelaunch]); nil
+	// for every other run.
+	Relaunch *RunRelaunch `json:"relaunch,omitempty"`
+
+	// Reserved and Box are TRANSIENT, on the row a relaunch hands
+	// [PendingStore.BeginLaunch]: the job reserved on the claim
+	// ([PendingStore.ReserveLaunch]), which the write opens under that name, and
+	// the box made for it, which the same write names. Empty and nil for a
+	// launch that reserved none.
+	Reserved string  `json:"-"`
+	Box      *BoxRef `json:"-"`
 
 	// Placement is which configured backend holds this run's box.
 	//
@@ -2306,6 +2324,31 @@ type PendingStore interface {
 	// are the job's own; notes, base and leads are KEPT, the brief's notes recorded READ BY THE JOB in this write.
 	BeginLaunch(ctx context.Context, run PendingRun, fence Fence) (PendingRun, error)
 
+	// ReserveLaunch names a relaunch's job on the CLAIM it is made under and
+	// changes nothing else of the row, so a relaunch that gets no box gives the
+	// claim back as it took it. It answers the row as [PendingStore.BeginLaunch]
+	// would open it ([PendingRun.Prior] and [PendingRun.OpenedAfter] included),
+	// dated now for the box ([PendingRun.LaunchOpened]), refuses what that
+	// refuses, and reports false, writing nothing, for a run that is no claim.
+	// BeginLaunch then opens the job on the row as it stands, the row handed it
+	// naming the job ([PendingRun.Reserved]) and its box ([PendingRun.Box]), in
+	// one write; asked again after a write nobody answered it goes on from the
+	// one that landed. [ErrLaunchWithdrawn] where the claim names another job.
+	ReserveLaunch(ctx context.Context, run PendingRun, fence Fence) (PendingRun, bool, error)
+
+	// WithdrawLaunch takes launch, reserved and never opened, off the claim it was
+	// reserved on; boxGone says the box the row names was reclaimed for it, which
+	// then goes off the row with its room. False for a row that does not name
+	// launch, left as it stands.
+	WithdrawLaunch(ctx context.Context, turnID, launch string, boxGone bool) (bool, error)
+
+	// KeepOutcome keeps what the box of run's collected job was read to hold,
+	// beside the row, for a claim given back after that box was reclaimed for a
+	// relaunch that got none; Outcome reads it, false where none of run's job is
+	// kept.
+	KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) error
+	Outcome(ctx context.Context, run PendingRun) (KeptOutcome, bool, error)
+
 	Get(ctx context.Context, turnID string) (PendingRun, bool, error)
 
 	// RowCrossing is how long a change of a run's row or a part beside it, at its
@@ -2665,10 +2708,10 @@ type PendingStore interface {
 	MarkBoxPaused(ctx context.Context, turnID string, at time.Time) error
 	ReleaseBox(ctx context.Context, turnID string) error
 
-	// MarkRoomWait stamps a launching run as waiting, since at, for room on
-	// its node ([PendingRun.RoomWaitSince]), a zero at as waiting no more; a run
-	// past launching is left as it stands. The attach naming its box clears it
-	// too, for a clear that did not land.
+	// MarkRoomWait stamps a launching run, or a claim that reserved a job, as
+	// waiting, since at, for room on its node ([PendingRun.RoomWaitSince]), a
+	// zero at as waiting no more; a run past launching is left as it stands. The
+	// attach naming its box clears it too, for a clear that did not land.
 	MarkRoomWait(ctx context.Context, turnID string, at time.Time) error
 
 	// MarkSuspended writes the parked turn's state AND flips launching to running in ONE

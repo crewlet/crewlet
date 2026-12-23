@@ -3781,11 +3781,13 @@ func (e *Engine) judgeResumeFailure(ctx context.Context, company *Company, in re
 	if reason, abandon := turn.Abandon(res, err); abandon {
 		return resumeFailure{abandon: reason}
 	}
-	// A RETRY NEEDS THE RUN'S RECORD AS THE CLAIM LEFT IT, and a relaunch
-	// that failed in its launch (no box, no attach, no start) abandoned
-	// the run under it ([sandbox.Coordinator.Launch]): its ending is decided,
-	// and its record waits for the resume's frame to say how the turn ended
-	// before it goes ([sandbox.Coordinator.OweEnd]). Reverted, the claim
+	// A RETRY NEEDS THE RUN'S RECORD AS THE CLAIM LEFT IT. A relaunch that
+	// failed before its job was opened on the record (no box, no memory) left
+	// it so, and is reverted below; one that failed after (its log not opened,
+	// its harness not started) abandoned the run under it
+	// ([sandbox.Coordinator.Launch]): its ending is decided, and its record
+	// waits for the resume's frame to say how the turn ended before it goes
+	// ([sandbox.Coordinator.OweEnd]). Reverted, the claim
 	// would find nothing to hand back, the completion nothing to claim again,
 	// and the turn would end in silence, its colleague unanswered and its end
 	// nowhere. So a segment that broke on a run whose ending is decided, or

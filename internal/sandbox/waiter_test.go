@@ -953,6 +953,34 @@ func TestThePollWakesAPausedBoxItsRunStillRuns(t *testing.T) {
 	}
 }
 
+// A JOB READ BACK WHOSE BOX WAS RECLAIMED SINCE is announced for its next
+// collection, which reads what is kept beside the row; one never read back that
+// names no box is no poll's.
+//
+// Mutation: poll only a run with a box, and the round is never carried on.
+func TestAReadBackJobWithNoBoxIsAnnounced(t *testing.T) {
+	t.Parallel()
+	for _, collected := range []bool{true, false} {
+		rig := newWaiterRig(t)
+		run := rig.launch("t1")
+		if _, won, err := rig.pending.ClaimForResume(t.Context(), "t1",
+			Tail{Launch: run.LaunchID, From: []string{StatusRunning}}, rigLease); err != nil || !won {
+			t.Fatalf("ClaimForResume = %v, %v", won, err)
+		}
+		if back, err := rig.pending.ReleaseClaim(t.Context(), "t1", Release{Launch: run.LaunchID, To: StatusRunning,
+			Fence: rigLease, Collected: collected, BoxGone: true}); err != nil || !back {
+			t.Fatalf("ReleaseClaim = %v, %v", back, err)
+		}
+		want := 0
+		if collected {
+			want = 1
+		}
+		if fired := rig.tick(); fired != want {
+			t.Errorf("read back %v, its box gone, the run fired %d completions, want %d", collected, fired, want)
+		}
+	}
+}
+
 // A run parked on a question is not running: the seat is free and the box is
 // deliberately NOT heart-beaten, because the pause TTL is what bounds it.
 func TestAParkedRunIsNeitherPolledNorHeartBeaten(t *testing.T) {

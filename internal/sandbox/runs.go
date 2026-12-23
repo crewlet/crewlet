@@ -65,6 +65,9 @@ func StageOf(run PendingRun) RunStage {
 		}
 		return StageRunning
 	case StatusResumed:
+		if run.relaunching() {
+			return StageLaunching
+		}
 		// THE TURN IS WORKING, whatever its box still runs.
 		return StageRunning
 	case StatusFinishing:
