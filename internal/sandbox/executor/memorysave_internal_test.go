@@ -381,3 +381,24 @@ func TestASavesIndexKeepsTheLinesOfNotesThatAreThere(t *testing.T) {
 		}
 	}
 }
+
+// A NOTE THE JOB SAVED AS REMOVED IS GONE TO A CUT RUN'S INDEX: its line is not put
+// back, though what the job saved last no longer names the note.
+//
+// Mutation: judge the index's lines by what the job saved instead of what the launch
+// restored.
+func TestACutRunsIndexLosesTheLineOfANoteItSavedAsRemoved(t *testing.T) {
+	t.Parallel()
+	const a, b = "- [A](a.md)\n", "- [B](b.md)\n"
+	r, box, dir, _ := restoredBox(t, map[string]string{claudeMemoryIndex: a + b, "a.md": "a", "b.md": "b"})
+	put(t, dir, claudeMemoryIndex, a)
+	remove(t, filepath.Join(dir, "b.md"))
+	take, err := r.TakeSavedMemory(t.Context(), box, nil, nil, false, map[string]*executorkeep.FileBase{cm + "b.md": nil})
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := changesByPath(take)[cm+claudeMemoryIndex]
+	if index.Captured == nil || *index.Captured != a {
+		t.Errorf("the take read the index as %+v, want %q", index, a)
+	}
+}

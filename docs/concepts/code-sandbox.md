@@ -2118,7 +2118,7 @@ Two runs of a seat can change the same note, and only one of the two texts can b
 
 **Who deleted the note decides.** A person's delete stands: the text a run wrote of that note meanwhile is kept nowhere, only named (`changed_meanwhile`), until the note is written again. Another run may only have moved what the note said, so there the text is kept. A text a person deleted here is not brought back by the run that wrote it.
 
-**The seat's next run is handed it** where its harness [saves its notes as it works](#notes-saved-while-a-run-works), and it goes once that run has merged it. After three runs that were shown it and left it, no further run is, and it waits on the page.
+**The seat's next run is handed it** where its harness [saves its notes as it works](#notes-saved-while-a-run-works), and it goes once that run has merged it. Of a whole index kept so it is handed only the lines its own lacks, of notes that are still there: the rest of an old copy would bring back what later runs changed. After three runs that were shown it and left it, no further run is, and it waits on the page.
 
 This covers every harness's text: a memory note, a skill's file, an instruction file. Not kept is a removal, a line of an index, and a database or a file its harness makes from one: those are named as left out alone (`changed_meanwhile`). One run keeps at most 96 KiB of such texts in all, less where its other changes fill the record, and a seat the newest 32 of one harness, 256 KiB in all. A run's text past that is kept nowhere and named (`changed_unkept`), and the run's other changes land all the same; an older text that goes for a newer one is named too (`unmerged_evicted`).
 
