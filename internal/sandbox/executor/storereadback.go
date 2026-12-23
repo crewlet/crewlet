@@ -119,10 +119,10 @@ func (r *rebuild) clean(ctx context.Context, v any) (bool, error) {
 	}
 	switch x := v.(type) {
 	case string:
-		scrubbed, err := scrubStoreValue(ctx, []byte(x), r.s, r.marks, r.buffers)
+		scrubbed, err := scrubStoreValue(ctx, []byte(x), "", r.s, r.marks, r.buffers)
 		return string(scrubbed) == x, err
 	case []byte:
-		scrubbed, err := scrubStoreBlob(ctx, slices.Clone(x), r.s, r.marks, r.buffers)
+		scrubbed, err := scrubStoreBlob(ctx, slices.Clone(x), "", r.s, r.marks, r.buffers)
 		return bytes.Equal(scrubbed, x), err
 	}
 	return true, nil

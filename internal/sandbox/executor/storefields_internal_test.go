@@ -56,11 +56,11 @@ var fieldBuffers = sync.OnceValue(func() *redact.StageBuffers { return redact.Ne
 func scrubbedBlob(t *testing.T, v string) (blob, text string) {
 	t.Helper()
 	s, buffers := newScrubber(nil), fieldBuffers()
-	b, err := scrubStoreBlob(t.Context(), []byte(v), s, &storeMarkers{of: map[string]int{}}, buffers)
+	b, err := scrubStoreBlob(t.Context(), []byte(v), "", s, &storeMarkers{of: map[string]int{}}, buffers)
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := scrubStoreValue(t.Context(), []byte(v), s, &storeMarkers{of: map[string]int{}}, buffers)
+	x, err := scrubStoreValue(t.Context(), []byte(v), "", s, &storeMarkers{of: map[string]int{}}, buffers)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,7 +460,7 @@ func TestABlobIsRedactedOnceWhateverAMatchRunsOver(t *testing.T) {
 	s, buffers := newScrubber(nil), redact.NewStageBuffers(1)
 	scrub := func(v string) float64 {
 		return testing.AllocsPerRun(3, func() {
-			if _, err := scrubStoreBlob(t.Context(), []byte(v), s, &storeMarkers{of: map[string]int{}}, buffers); err != nil {
+			if _, err := scrubStoreBlob(t.Context(), []byte(v), "", s, &storeMarkers{of: map[string]int{}}, buffers); err != nil {
 				t.Fatal(err)
 			}
 		})
