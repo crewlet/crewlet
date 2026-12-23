@@ -99,7 +99,7 @@ func TestATaskLeavesItsSeatByWhatOthersDidMeanwhile(t *testing.T) {
 			case c.onIt:
 				began = detail.History[0].At
 			}
-			got, left := worklet.LeftSeat(detail, "swe", "turn-1", began)
+			got, left := worklet.LeftSeat(detail, "swe", "turn-1", began, nil)
 			if left != (c.want != nil) {
 				t.Fatalf("the task left its seat: %v as %+v, want %+v", left, got, c.want)
 			}
@@ -165,8 +165,10 @@ func TestASubtaskRemovedWithItsParentTellsItsHolder(t *testing.T) {
 // AN END BEHIND THE HISTORY READ IS TOLD NAMING NOBODY: the change is not there to say
 // whose it was, and it may be the turn's own.
 //
-// Mutation: name who the task itself says removed it, and a run is told its own removal
-// as a colleague's.
+// One at the very instant the turn's work began reads as after it.
+//
+// Mutations: name who the task itself says removed it, and a run is told its own removal
+// as a colleague's; say nothing of one at that instant, and a run works on unknowing.
 func TestAnEndBehindTheHistoryReadNamesNobody(t *testing.T) {
 	t.Parallel()
 	began := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
@@ -183,10 +185,12 @@ func TestAnEndBehindTheHistoryReadNamesNobody(t *testing.T) {
 	}{
 		"removed":  {removed, began, worklet.TaskLeft{Key: "ENG-1", Removed: true}},
 		"finished": {finished, began, worklet.TaskLeft{Key: "ENG-1", Status: worklet.StatusDone}},
+		"finished at that instant": {finished, finished.StatusEnteredAt.Add(300 * time.Nanosecond),
+			worklet.TaskLeft{Key: "ENG-1", Status: worklet.StatusDone}},
 		"finished before": {finished, began.Add(time.Hour),
 			worklet.TaskLeft{Key: "ENG-1", Status: worklet.StatusDone, Before: true}},
 	} {
-		got, left := worklet.LeftSeat(worklet.TaskDetail{Task: c.task}, "swe", "turn-1", c.since)
+		got, left := worklet.LeftSeat(worklet.TaskDetail{Task: c.task}, "swe", "turn-1", c.since, []string{"words"})
 		if !left || got != c.want {
 			t.Errorf("a task %s behind the history read left its seat: %v as %+v, want %+v", name, left, got, c.want)
 		}
@@ -245,6 +249,88 @@ func TestASubtaskRestoredWithItsParentWakesItsHolder(t *testing.T) {
 			heard := worklet.Candidates(n)
 			if len(heard) != 1 || heard[0].Handle != c.holder || !heard[0].Wakes || n.Kind != worklet.ChangeRestored {
 				t.Errorf("its restore, a %q, is told to %+v, want its holder alone, woken", n.Kind, heard)
+			}
+		})
+	}
+}
+
+// THE END THAT STARTED A TURN IS NO NEWS TO IT, whatever the instants say: its wake carries
+// the log's own, uncut, and the history the store's cut of it, which stands no earlier than
+// the task's rows before. Older words may have started the turn beside it. Any other end is
+// told, one at that very instant too. Without the wakes the two instants alone say it.
+//
+// Mutations: go by the instants alone, and a turn is told that its task was over before it
+// was asked for, by the end that asked; compare them uncut, and so is one whose wakes are
+// not known; keep silent of any end at that instant, and a turn works on unknowing.
+func TestTheEndThatStartedATurnIsNoNewsToIt(t *testing.T) {
+	t.Parallel()
+	done, qa := worklet.StatusDone, "qa"
+	task := newTask("t-1")
+	task.Assignee = "swe"
+	finished, handed := task, task
+	finished.Status, finished.StatusGroup, handed.Assignee = done, done.Group(), qa
+	notice := func(kind worklet.ChangeKind, after worklet.Task) *worklet.Notify {
+		return worklet.Wake{Kind: kind, Before: task, After: after}.Notify(nil)
+	}
+	for name, end := range map[string]func(*worklet.Writer) error{
+		"finished": func(w *worklet.Writer) error {
+			_, err := w.UpdateTask(t.Context(), "op-end", "t-1", "ENG", worklet.NoIfMatch,
+				worklet.TaskPatch{Status: &done}, worklet.ChangeStatus, notice(worklet.ChangeStatus, finished))
+			return err
+		},
+		"handed on": func(w *worklet.Writer) error {
+			_, err := w.UpdateTask(t.Context(), "op-end", "t-1", "ENG", worklet.NoIfMatch,
+				worklet.TaskPatch{Assignee: &qa}, worklet.ChangeAssignee, notice(worklet.ChangeAssignee, handed))
+			return err
+		},
+		"removed": func(w *worklet.Writer) error {
+			_, err := w.RemoveTask(t.Context(), "op-end", "t-1", "ENG", false, notice(worklet.ChangeRemoved, task))
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRoundTrip(t)
+			if _, err := r.writer.CreateTask(t.Context(), "op-file", task, nil); err != nil {
+				t.Fatal(err)
+			}
+			r.drain()
+			if err := end(r.writer); err != nil {
+				t.Fatal(err)
+			}
+			// THE WAKE AS THE FEED AND THE PARSER MAKE IT, off the log.
+			at, wake := r.lastStamp(t), ""
+			routed, _ := r.routedOfLast(registry(t, "swe", "qa"))
+			for _, to := range routed {
+				if to.To.Handle == "swe" && !to.Held {
+					wake = to.WakeID.String()
+				}
+			}
+			if wake == "" {
+				t.Fatalf("the end reaches swe with no wake: %+v", routed)
+			}
+			detail, err := r.reader.Task(t.Context(), "t-1", worklet.DetailWants{History: true},
+				statelog.Freshness{Level: statelog.ReadStale})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for when, c := range map[string]struct {
+				since time.Time
+				wakes []string
+				told  bool
+			}{
+				"started by it":                      {since: at, wakes: []string{wake}},
+				"started by it, the clock set back":  {since: at.Add(-time.Second), wakes: []string{wake}},
+				"started by older words beside it":   {since: at.Add(-time.Hour), wakes: []string{"words", wake}},
+				"started by it, its wakes not known": {since: at},
+				"started by words at that instant":   {since: at, wakes: []string{"words"}, told: true},
+				"started by words before it":         {since: at.Add(-time.Hour), wakes: []string{"words"}, told: true},
+			} {
+				got, told := worklet.LeftSeat(detail, "swe", "turn-1", c.since, c.wakes)
+				if told != c.told || got.Before {
+					t.Errorf("a turn %s is told of the end: %v as %+v, want told %v and not as over before",
+						when, told, got, c.told)
+				}
 			}
 		})
 	}

@@ -1098,8 +1098,14 @@ func worstRow(t *testing.T) PendingRun {
 	for i := range wroteKeys {
 		wroteKeys[i] = writtenKey(types.ConversationWritten(fmt.Sprintf("chatlet:room:%d", i)))
 	}
+	// A FULL INBOX BATCH: internal/config's bound on turn_engine's
+	// notification_coalesce_max_batch.
+	wakeIDs := make([]string, 100)
+	for i := range wakeIDs {
+		wakeIDs[i] = uuid.NewString()
+	}
 	run := PendingRun{
-		TurnID: plain(64), WorkKey: plain(64), WorkSince: worstAt,
+		TurnID: plain(64), WorkKey: plain(64), WorkSince: worstAt, WakeIDs: wakeIDs,
 		AgentHandle: plain(64), AgentID: uuid.NewString(), Role: markup(128),
 		SandboxID: plain(128), Harness: plain(32), Placement: plain(64), CommandID: plain(128),
 		Status: StatusAnswered, LaunchID: launchID, LaunchSeq: math.MaxInt64,

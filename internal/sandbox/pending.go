@@ -1049,6 +1049,12 @@ type PendingRun struct {
 	// start past the horizon, identically in both halves.
 	WorkSince time.Time `json:"work_since,omitzero"`
 
+	// WakeIDs is the events the turn was dispatched for, by id, one inbox batch at
+	// most: which end of its task started it, so no brief of it tells that one
+	// (worklet.LeftSeat). Empty on a row an older build wrote or wrote back, where
+	// WorkSince alone says so, at the store's precision.
+	WakeIDs []string `json:"wake_ids,omitempty"`
+
 	AgentHandle string `json:"agent_handle"`
 	AgentID     string `json:"agent_id"`
 	Role        string `json:"role"`

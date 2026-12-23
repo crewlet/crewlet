@@ -1,7 +1,11 @@
 package worklet
 
 import (
+	"slices"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/changefeed"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // TaskLeft is how a task's work ended for a seat that works on it
@@ -27,19 +31,19 @@ type TaskLeft struct {
 	Before bool
 }
 
-// LeftSeat is how detail's task ended for seat, whose turn's work began at since,
-// false where it did not: a task still the seat's, one that never was (a turn a
-// mention started works on somebody else's) or was handed on by then, one whose end
-// started the turn, and one the turn itself ended, which is no news to it. ONE OVER
-// BY THEN IS TOLD ([TaskLeft.Before]): words about a finished or a removed task
-// start a turn, and need not say that it is over.
+// LeftSeat is how detail's task ended for seat, whose turn's work began at since, false
+// where it did not: a task still the seat's, one that never was (a mention's turn works on
+// somebody else's) or was handed on by then, one the turn itself ended, and one whose end
+// started the turn, which is no news to it (startedBy). ONE OVER BY THEN IS TOLD
+// ([TaskLeft.Before]): words about a finished task need not say that it is.
 //
 // detail is read with its history, WHICH ALONE SAYS THE SEAT HELD THE TASK and which
 // turn moved it. The history is one page: a hand-over behind it is not seen, so FALSE IS
 // NOT "STILL THE SEAT'S", and an end behind it is told naming nobody, since it may be
-// the turn's own.
-func LeftSeat(detail TaskDetail, seat, turn string, since time.Time) (TaskLeft, bool) {
+// the turn's own or the one that started it.
+func LeftSeat(detail TaskDetail, seat, turn string, since time.Time, wakes []string) (TaskLeft, bool) {
 	task := detail.Task
+	since = statelog.AppliedInstant(since)
 	left := TaskLeft{Key: task.Key}
 	var ended time.Time
 	var made func(HistoryEntry) bool
@@ -60,7 +64,7 @@ func LeftSeat(detail TaskDetail, seat, turn string, since time.Time) (TaskLeft, 
 		if !made(entry) {
 			continue
 		}
-		if left.Before = entry.At.Before(since); turn != "" && entry.TurnID == turn || entry.At.Equal(since) ||
+		if left.Before = entry.At.Before(since); turn != "" && entry.TurnID == turn || startedBy(entry, seat, since, wakes) ||
 			left.Before && ended.IsZero() {
 			return TaskLeft{}, false
 		}
@@ -72,11 +76,23 @@ func LeftSeat(detail TaskDetail, seat, turn string, since time.Time) (TaskLeft, 
 		}
 		return left, true
 	}
-	if ended.IsZero() || ended.Equal(since) {
+	if ended.IsZero() {
 		return TaskLeft{}, false
 	}
-	left.Before = ended.Before(since)
+	left.Before = statelog.AppliedInstant(ended).Before(since)
 	return left, true
+}
+
+// startedBy reports whether entry's change is among wakes, the ids of every event seat's
+// turn was dispatched for: a wake's id derives from its change's ([changefeed.WakeID]).
+// NEVER BY ITS INSTANT, which the history keeps cut to the store's precision and no earlier
+// than the task's rows before it, and the wake as the log stamped it. Only a turn whose
+// wakes are not known, by a record an older build wrote, goes by since, cut alike.
+func startedBy(entry HistoryEntry, seat string, since time.Time, wakes []string) bool {
+	if len(wakes) == 0 {
+		return entry.At.Equal(since)
+	}
+	return slices.Contains(wakes, changefeed.WakeID(entry.ID, seat).String())
 }
 
 // gaveTo is who last made holder the task's holder in history, newest first.
