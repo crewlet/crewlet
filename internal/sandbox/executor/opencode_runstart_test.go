@@ -132,10 +132,11 @@ func TestAContinuedRunRecordsWhereItsSessionStoodBeforeItBegan(t *testing.T) {
 
 // A SESSION OPENCODE HOLDS NO MESSAGE OF IS NOT CONTINUED: OpenCode answers in it
 // as if it remembered. The run ends before its client starts, saying so. A list
-// that could not be asked, or an empty one inside a message, says nothing of it.
+// that could not be asked, an empty page that names another, or an empty list
+// inside a message, says nothing of it.
 //
-// Mutation: start the run all the same, or take a call that failed for an empty
-// session, and a case goes red.
+// Mutation: start the run all the same, or take a call that failed or an empty page
+// that names another for an empty session, and a case goes red.
 func TestAnEmptyOpenCodeSessionIsNotContinued(t *testing.T) {
 	t.Parallel()
 	const said = "crewlet: OpenCode holds no message of the session this run continues: " + carriedOpenCode
@@ -146,6 +147,7 @@ func TestAnEmptyOpenCodeSessionIsNotContinued(t *testing.T) {
 		"no message":                    {page: `{"data":[],"cursor":{"previous":null,"next":null}}`, empty: true},
 		"no message, spaced":            {page: "{\n  \"data\": [],\n  \"cursor\": {}\n}", empty: true},
 		"a message holding a list":      {page: `{"data":[{"id":"msg_1","type":"user","text":"{\"data\":[]}"}],"cursor":{}}`},
+		"an empty page before another":  {page: `{"data":[],"cursor":{"previous":null,"next":"` + startCursor("msg_1", "desc", "next") + `"}}`},
 		"a compaction alone":            {page: `{"data":[{"id":"msg_1","type":"compaction","status":"completed","summary":"so far"}],"cursor":{}}`},
 		"a list that could not be read": {page: `{"_tag":"UnknownError","message":"Unexpected server error."}`},
 		"no answer":                     {},
