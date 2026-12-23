@@ -219,8 +219,8 @@ type Pending struct {
 
 	// Leftover is whether the backend KNOWS these bytes are no finished
 	// object's: S3 keeps its unfinished uploads apart from its objects, and
-	// the broker's bucket says so where Name is a finished object made of
-	// another upload's pieces. False is "cannot tell", never "no": pieces no
+	// the broker's bucket says so where Name is a finished object made of a
+	// later upload's pieces. False is "cannot tell", never "no": pieces no
 	// metadata names are also what a finished object looks like to a copy of
 	// the bucket that lost its metadata, so whether anything still names the
 	// object decides (internal/objstore/collect).

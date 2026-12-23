@@ -2314,11 +2314,13 @@ func (b *Backend) Pending(ctx context.Context, visit func(objstore.Pending) erro
 // it is unfinished as far as the leader's metadata under its own name says:
 // not where that names these very pieces, a put that finished since the walk.
 //
-// ANOTHER UPLOAD'S PIECES NAMED THERE make these a leftover
-// ([objstore.Pending.Leftover]) only where that metadata was stored AFTER them:
-// a name is put again only once a put of it failed, so the later upload is the
-// one that finished. NOTHING READABLE THERE, or a delete marker, says nothing:
-// the leader may be the copy that lost it.
+// OTHER PIECES NAMED THERE make these a leftover ([objstore.Pending.Leftover])
+// only where one of those was stored after all of these: a name is put again
+// only once a put of it failed, and metadata is sent once its pieces are
+// stored, so a later put's pieces follow those of an earlier one whose metadata
+// shows. THE METADATA'S OWN PLACE SAYS LESS: a failed put's can land among a
+// later one's pieces, and shows again on a leader that lost the later one's.
+// NOTHING READABLE THERE, or a delete marker, says nothing.
 func (b *Backend) pendingOf(ctx context.Context, nuid string, first jsapi.Message) (
 	p objstore.Pending, unfinished bool, err error) {
 
@@ -2326,17 +2328,36 @@ func (b *Backend) pendingOf(ctx context.Context, nuid string, first jsapi.Messag
 	if p.Name == "" {
 		return p, true, nil
 	}
-	info, seq, err := b.metaAt(ctx, p.Name)
+	info, err := b.meta(ctx, p.Name)
 	switch {
 	case errors.Is(err, objstore.ErrNotFound), errors.Is(err, objstore.ErrCorrupt):
 		return p, true, nil
 	case err != nil:
 		return p, false, err
-	case info.Deleted:
+	case info.Deleted, info.NUID == "":
 		return p, true, nil
+	case info.NUID == nuid:
+		return p, false, nil
 	}
-	p.Leftover = seq > first.Sequence
-	return p, info.NUID != nuid, nil
+	p.Leftover, err = b.follows(ctx, pieceSubject(info.NUID), pieceSubject(nuid))
+	return p, true, err
+}
+
+// follows is whether the newest message the leader holds on subject was stored
+// after the newest it holds on earlier: false where it holds none on either.
+func (b *Backend) follows(ctx context.Context, subject, earlier string) (bool, error) {
+	var newest [2]uint64
+	for i, s := range []string{subject, earlier} {
+		msg, err := b.leaderFor(s).Last(ctx, s)
+		switch {
+		case errors.Is(err, jsapi.ErrNoMessage):
+			return false, nil
+		case err != nil:
+			return false, err
+		}
+		newest[i] = msg.Sequence
+	}
+	return newest[0] > newest[1], nil
 }
 
 // objectOf is the object the piece msg says it is of ([objectHeader]), empty

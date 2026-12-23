@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/nats-io/nuid"
 
@@ -110,12 +111,13 @@ func TestEveryPieceNamesItsObject(t *testing.T) {
 
 // WHAT THE LEADER HOLDS UNDER AN UPLOAD'S NAME SAYS WHETHER ITS PIECES ARE A
 // LEFTOVER: only an object of other pieces stored after them. Nothing there, a
-// delete marker, metadata nobody can read and an object stored BEFORE the
-// pieces leave it open, since the copy asked may be the one that lost theirs.
+// delete marker, metadata nobody can read and an object whose pieces were
+// stored BEFORE them leave it open, since the copy asked may be the one that
+// lost theirs. An earlier object's metadata may have landed after them.
 //
-// Mutation: take any other upload's metadata for the later one, and an earlier
-// object's makes a leftover; read the marker's or no metadata as one, and the
-// pieces of a file its leader lost go.
+// Mutation: take any other upload's metadata for the later one, or date an
+// upload by its metadata, and an earlier object's makes a leftover; read the
+// marker's or no metadata as one, and the pieces of a file its leader lost go.
 func TestOnlyALaterUploadMakesPiecesALeftover(t *testing.T) {
 	t.Parallel()
 	put := func(t *testing.T, b *natsobj.Backend, name string) {
@@ -124,19 +126,48 @@ func TestOnlyALaterUploadMakesPiecesALeftover(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	earlier := func(t *testing.T, b *natsobj.Backend, _ jetstream.JetStream, name string) { put(t, b, name) }
+	// again stores the name's metadata once more, as if it landed only now.
+	again := func(t *testing.T, client jetstream.JetStream, name string) {
+		t.Helper()
+		stream, err := client.Stream(t.Context(), natsobj.Stream)
+		if err != nil {
+			t.Fatal(err)
+		}
+		was, err := stream.GetLastMsgForSubject(t.Context(), natsobj.MetaSubject(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		late := nats.NewMsg(was.Subject)
+		late.Header.Set(jetstream.MsgRollup, jetstream.MsgRollupSubject)
+		late.Data = was.Data
+		if _, err := client.PublishMsg(t.Context(), late); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, tc := range []struct {
 		what     string
 		before   func(t *testing.T, b *natsobj.Backend, client jetstream.JetStream, name string)
-		after    func(t *testing.T, b *natsobj.Backend, client jetstream.JetStream, name string)
+		after    func(t *testing.T, b *natsobj.Backend, client jetstream.JetStream, name, id string)
 		leftover bool
 	}{
 		{what: "nothing"},
 		{what: "a later upload", leftover: true,
-			after: func(t *testing.T, b *natsobj.Backend, _ jetstream.JetStream, name string) { put(t, b, name) }},
-		{what: "an earlier upload",
-			before: func(t *testing.T, b *natsobj.Backend, _ jetstream.JetStream, name string) { put(t, b, name) }},
+			after: func(t *testing.T, b *natsobj.Backend, _ jetstream.JetStream, name, _ string) { put(t, b, name) }},
+		{what: "an earlier upload", before: earlier},
+		{what: "an earlier upload whose metadata landed after the pieces", before: earlier,
+			after: func(t *testing.T, _ *natsobj.Backend, client jetstream.JetStream, name, _ string) {
+				again(t, client, name)
+			}},
+		{what: "an earlier upload whose metadata landed between two pieces", before: earlier,
+			after: func(t *testing.T, _ *natsobj.Backend, client jetstream.JetStream, name, id string) {
+				again(t, client, name)
+				if _, err := client.PublishMsg(t.Context(), natsobj.NamedPiece(name, id, []byte("the next"))); err != nil {
+					t.Fatal(err)
+				}
+			}},
 		{what: "a delete marker",
-			after: func(t *testing.T, b *natsobj.Backend, client jetstream.JetStream, name string) {
+			after: func(t *testing.T, b *natsobj.Backend, client jetstream.JetStream, name, _ string) {
 				put(t, b, name)
 				bucket, err := client.ObjectStore(t.Context(), natsobj.Bucket)
 				if err != nil {
@@ -147,7 +178,7 @@ func TestOnlyALaterUploadMakesPiecesALeftover(t *testing.T) {
 				}
 			}},
 		{what: "unreadable metadata",
-			after: func(t *testing.T, b *natsobj.Backend, _ jetstream.JetStream, name string) { spoil(t, b, name) }},
+			after: func(t *testing.T, b *natsobj.Backend, _ jetstream.JetStream, name, _ string) { spoil(t, b, name) }},
 	} {
 		t.Run(tc.what, func(t *testing.T) {
 			t.Parallel()
@@ -158,7 +189,7 @@ func TestOnlyALaterUploadMakesPiecesALeftover(t *testing.T) {
 			}
 			id := leave(t, client, "asked")
 			if tc.after != nil {
-				tc.after(t, b, client, "asked")
+				tc.after(t, b, client, "asked", id)
 			}
 			got := uploads(t, b)
 			if len(got) != 1 || got[0].ID != id || got[0].Name != "asked" || got[0].Leftover != tc.leftover {
