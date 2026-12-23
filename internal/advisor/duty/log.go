@@ -401,14 +401,13 @@ func (l advisorLog) Looks(ctx context.Context) ([]advisor.LookRun, error) {
 	return out, nil
 }
 
-// spent reports whether a look cost anything: each but one whose record says it used no
-// token. One that does not say, interrupted or its own record refused, may have.
+// spent reports whether a look cost anything, as its record says. One that does not say,
+// interrupted or its own record refused, may have.
 func spent(model json.RawMessage) bool {
 	var s struct {
-		In  *int `json:"input_tokens"`
-		Out *int `json:"output_tokens"`
+		Spent *bool `json:"spent"`
 	}
-	return json.Unmarshal(model, &s) != nil || s.In == nil || s.Out == nil || *s.In+*s.Out > 0
+	return json.Unmarshal(model, &s) != nil || s.Spent == nil || *s.Spent
 }
 
 // BeginLook writes that run begins to look into findings.

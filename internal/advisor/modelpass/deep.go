@@ -109,7 +109,7 @@ func RunDeepFrom(ctx context.Context, deps Deps, d DeepData, b DeepBounds, progr
 	}
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(b.Minutes)*time.Minute)
 	defer cancel()
-	res, err := toolloop.Run(runCtx, toolloop.Config{
+	res, err := ran(runCtx, toolloop.Config{
 		Provider: deps.Provider, ProviderKey: deps.ProviderKey, Surface: surf, Host: deps.Host,
 		ServerTitle: "advisor", Messages: deepOpening(b, surf.agenda, resumedSaid(resume, out.Resumed)),
 		MaxRounds: b.Rounds, OwnPrompt: true,
@@ -119,9 +119,7 @@ func RunDeepFrom(ctx context.Context, deps Deps, d DeepData, b DeepBounds, progr
 		// one run at a time is the duty's lease.
 		Fence: nil,
 	})
-	if res != nil {
-		out.InputTokens, out.OutputTokens = res.InputTokens, res.OutputTokens
-	}
+	out.InputTokens, out.OutputTokens = res.InputTokens, res.OutputTokens
 	out.Minutes = surf.pace.minutes()
 	out.Progress = surf.lines()
 	out.Agenda = surf.agendaKept()

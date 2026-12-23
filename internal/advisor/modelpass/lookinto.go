@@ -59,6 +59,9 @@ type LookRun struct {
 	Ceiling      int                `json:"ceiling"`
 	InputTokens  int                `json:"input_tokens"`
 	OutputTokens int                `json:"output_tokens"`
+	// Spent is whether it cost anything, which the day's looks and a finding's tries are
+	// counted by.
+	Spent bool `json:"spent"`
 	// Minutes is the wall time it took, and StoppedBy what ended it.
 	Minutes   float64 `json:"minutes"`
 	StoppedBy string  `json:"stopped_by"`
@@ -86,7 +89,7 @@ func RunLook(ctx context.Context, deps Deps, d LookData, b DeepBounds, answered 
 	surf := newLookSurface(d, newPace(deps, b), answered)
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(b.Minutes)*time.Minute)
 	defer cancel()
-	res, err := toolloop.Run(runCtx, toolloop.Config{
+	res, err := ran(runCtx, toolloop.Config{
 		Provider: deps.Provider, ProviderKey: deps.ProviderKey, Surface: surf, Host: deps.Host,
 		ServerTitle: "advisor", Messages: surf.opening(runCtx, b), MaxRounds: b.Rounds, OwnPrompt: true,
 		TerminateAfter: []string{DoneTool}, Budget: surf.pace.meter, Now: deps.Now,
@@ -95,13 +98,13 @@ func RunLook(ctx context.Context, deps Deps, d LookData, b DeepBounds, answered 
 		// NO SEAT TO FENCE: it reads only through Reads, as the Advisor.
 		Fence: nil,
 	})
-	if res != nil {
-		out.InputTokens, out.OutputTokens = res.InputTokens, res.OutputTokens
-	}
+	out.InputTokens, out.OutputTokens = res.InputTokens, res.OutputTokens
 	out.Minutes = surf.pace.minutes()
 	left := surf.left()
 	out.Answered = len(d.Findings) - len(left)
 	out.StoppedBy, out.Reason = surf.pace.stop(ctx, runCtx, res, err, len(left) == 0)
+	// A HARNESS ENDED AT THE LOOK'S MINUTES may have told nothing of what it used.
+	out.Spent = res.InputTokens+res.OutputTokens+res.RoundsUsed > 0 || out.StoppedBy == StoppedMinutes
 	switch {
 	case out.Reason != "":
 		out.Status = advisor.PassFailed

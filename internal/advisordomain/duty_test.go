@@ -98,10 +98,10 @@ func (l looking) Look(_ context.Context, _ time.Time, findings []advisor.Lookabl
 
 // A LOOK'S RECORDS ARE ONES THE LOG KEEPS, and they read back as what the look
 // was: what it found is on the finding, and its run says which findings it was
-// into, whether it failed and whether it spent anything. One whose record says
-// nothing of its tokens may have spent some, so it counts as one that did.
+// into, whether it failed and whether it spent anything. One whose record does
+// not say may have, so it counts as one that did.
 //
-// Mutations: count a look that used no token, or none that does not say; answer
+// Mutations: count a look that spent nothing, or none that does not say; answer
 // the refusal of a finding the log no longer holds, and the duty asks for it
 // again for good.
 func TestALooksRecordsAreOnesTheLogKeeps(t *testing.T) {
@@ -113,7 +113,7 @@ func TestALooksRecordsAreOnesTheLogKeeps(t *testing.T) {
 		Focus: "store_write_failed", Fix: advisor.Fix{Kind: advisor.FixAskCrewlet, Options: []advisor.Option{}}}
 	log := duty.LogOf(n.reader(), n.writer, n.now)
 	d := &duty.Duty{Log: log, Read: observing{observed: []advisor.Observation{advisor.Observe(f, window, "r1")}},
-		Look:  looking{summary: map[string]int{"input_tokens": 900, "output_tokens": 100}},
+		Look:  looking{summary: map[string]any{"input_tokens": 0, "output_tokens": 0, "spent": true}},
 		NewID: uuid.NewString, Now: n.now, Zone: func() *time.Location { return time.UTC },
 		Fleet: fleettime.New(n.now, nil)}
 	if err := d.Step(t.Context()); err != nil {
@@ -142,7 +142,7 @@ func TestALooksRecordsAreOnesTheLogKeeps(t *testing.T) {
 		}
 		return run
 	}
-	none, silent := failed(map[string]int{"input_tokens": 0, "output_tokens": 0}), failed(map[string]string{"reason": "stopped"})
+	none, silent := failed(map[string]any{"spent": false}), failed(map[string]string{"reason": "stopped"})
 	looks, err := log.Looks(t.Context())
 	if err != nil || len(looks) != 3 {
 		t.Fatalf("the looks are %+v (%v), want the three", looks, err)

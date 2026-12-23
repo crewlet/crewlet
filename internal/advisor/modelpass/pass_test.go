@@ -2,6 +2,7 @@ package modelpass
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -136,6 +137,27 @@ func TestTheModelPassListsOnlyWhatItsOwnReadsShow(t *testing.T) {
 	}
 	if got.InputTokens == 0 {
 		t.Error("the run's spend is not recorded")
+	}
+}
+
+// A RUN WHOSE MODEL FAILED SAYS WHAT IT SPENT until then, the daily pass and the investigation
+// alike: the rounds before it failed are charged, and a record that says none reads as a run
+// that cost nothing. Mutation: keep the tokens of a run that ended well alone.
+func TestARunWhoseModelFailedSaysWhatItSpent(t *testing.T) {
+	t.Parallel()
+	d := planted(t)
+	script := func() Deps {
+		return Deps{ProviderKey: "p", Host: host(t), Now: func() time.Time { return monday },
+			Provider: &llmtest.Script{Runs: []llmtest.Run{{Responses: []llmtest.Response{{Text: "reading"}},
+				Err: errors.New("the model went away")}}}}
+	}
+	pass := Run(t.Context(), script(), d, Ceiling)
+	deep := RunDeep(t.Context(), script(), DeepData{Data: d, Reads: &fakeReads{}}, DefaultDeepBounds, nil)
+	for name, got := range map[string]advisor.Pass{"the daily pass": pass, "the investigation": deep.Pass} {
+		if got.Status != advisor.PassFailed || got.InputTokens != llmtest.DefaultUsage.Input ||
+			got.OutputTokens != llmtest.DefaultUsage.Output {
+			t.Errorf("%s: %+v, want it failed on the one round's tokens", name, got)
+		}
 	}
 }
 

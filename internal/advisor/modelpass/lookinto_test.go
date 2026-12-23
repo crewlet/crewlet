@@ -218,6 +218,40 @@ func TestWhatALookLeavesIsUnclearUnlessItFailed(t *testing.T) {
 	}
 }
 
+// A LOOK SAYS WHETHER IT COST ANYTHING, however it ended, since the day's looks and a
+// finding's tries are counted by it: one whose model failed after a round did, and one its
+// provider would not begin did not. One ended at its minutes did, though a harness that is
+// killed may tell of nothing it used. Mutations: count only a look that ended well; count
+// every one; go by the tokens alone.
+func TestALookSaysWhetherItCostAnything(t *testing.T) {
+	t.Parallel()
+	refused := errors.New("the account is out of credit")
+	round, unmetered := say(llmtest.Call{Name: ListReadsTool}), say(llmtest.Call{Name: ListReadsTool})
+	unmetered.Usage = llm.Usage{Estimated: true}
+	noTime := DefaultDeepBounds
+	noTime.Minutes = 0
+	for _, tc := range []struct {
+		name   string
+		bounds DeepBounds
+		run    llmtest.Run
+		status advisor.PassStatus
+		tokens int
+		spent  bool
+	}{
+		{"its model failed after a round", DefaultDeepBounds,
+			llmtest.Run{Responses: []llmtest.Response{round}, Err: refused}, advisor.PassFailed, 100, true},
+		{"it failed after a round nobody metered", DefaultDeepBounds,
+			llmtest.Run{Responses: []llmtest.Response{unmetered}, Err: refused}, advisor.PassFailed, 0, true},
+		{"its provider would not begin", DefaultDeepBounds, llmtest.Run{Err: refused}, advisor.PassFailed, 0, false},
+		{"its minutes ended it", noTime, llmtest.Run{}, advisor.PassCeiling, 0, true},
+	} {
+		got, _, _ := looking(t, tc.bounds, &lookReads{}, tc.run)
+		if got.Status != tc.status || got.InputTokens != tc.tokens || got.Spent != tc.spent {
+			t.Errorf("%s: %+v, want it %s after %d tokens in, spent: %t", tc.name, got, tc.status, tc.tokens, tc.spent)
+		}
+	}
+}
+
 // A LOOK NEAR ITS BOUND READS NO MORE and may end with what it has, saying which bound it
 // reached. Mutation: let it read on, and it is cut off with nothing answered.
 func TestALookNearItsBoundIsToldToAnswer(t *testing.T) {
@@ -301,8 +335,8 @@ func (lookModels) Assigned() bool { return true }
 func (m lookModels) Deps(context.Context, *config.Company) (Deps, error) { return Deps{}, m.err }
 
 // A LOOK THAT COULD NOT BEGIN SAYS IT SPENT NOTHING, so it costs its findings an hour and
-// none of the day's looks. Mutation: leave its tokens out of its record, and a plan that is
-// out all morning uses up the day.
+// none of the day's looks. Mutation: leave that out of its record, and a plan that is out all
+// morning uses up the day.
 func TestALookThatCouldNotBeginSaysItSpentNothing(t *testing.T) {
 	t.Parallel()
 	read := func(context.Context, time.Time, []advisor.Lookable) (LookData, error) { return LookData{}, nil }
@@ -325,7 +359,7 @@ func TestALookThatCouldNotBeginSaysItSpentNothing(t *testing.T) {
 		if err := json.Unmarshal(raw, &said); err != nil {
 			t.Fatal(err)
 		}
-		if said["input_tokens"] != 0.0 || said["output_tokens"] != 0.0 || said["status"] != string(advisor.PassFailed) ||
+		if said["spent"] != false || said["status"] != string(advisor.PassFailed) ||
 			said["reason"] == "" || said["findings"] != 2.0 {
 			t.Errorf("%s: its record says %s, want it failed on no token, and why", name, raw)
 		}

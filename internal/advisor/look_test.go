@@ -124,14 +124,14 @@ func TestADaysLooksAreBounded(t *testing.T) {
 	}
 }
 
-// A FINDING NO LOOK ANSWERS STOPS COSTING: after three that spent tokens on it, it is given
-// up rather than looked into again. Those that spent nothing do not count, nor do those from
-// before it was last answered. Mutation: count any look that failed, and a morning without a
-// model gives every finding up.
+// A FINDING NO LOOK ANSWERS STOPS COSTING: after three into it that were paid for, it is given
+// up rather than looked into again. Those that spent nothing do not count, nor do those into
+// another, nor those from before it was last answered. Mutations: count any look that failed,
+// and a morning without a model gives every finding up; count another finding's.
 func TestAFindingThreeLooksFailedOverIsGivenUp(t *testing.T) {
 	t.Parallel()
-	failed := func(n int, spent bool) []advisor.LookRun {
-		return slices.Repeat([]advisor.LookRun{{Findings: []string{"f"}, Began: at.Add(-30 * time.Hour),
+	failed := func(n int, into string, spent bool) []advisor.LookRun {
+		return slices.Repeat([]advisor.LookRun{{Findings: []string{into}, Began: at.Add(-30 * time.Hour),
 			Ended: at.Add(-29 * time.Hour), Failed: true, Spent: spent}}, n)
 	}
 	for name, c := range map[string]struct {
@@ -139,11 +139,11 @@ func TestAFindingThreeLooksFailedOverIsGivenUp(t *testing.T) {
 		look    *advisor.PastLook
 		givenUp bool
 	}{
-		"two":                        {looks: failed(2, true)},
-		"three":                      {looks: failed(3, true), givenUp: true},
-		"three that spent nothing":   {looks: failed(3, false)},
-		"three over another":         {looks: []advisor.LookRun{{Findings: []string{"g"}, Failed: true, Spent: true, Ended: at.Add(-29 * time.Hour)}}},
-		"three before it was graver": {looks: failed(3, true), look: &advisor.PastLook{Severity: advisor.SeverityCosts, At: at.Add(-time.Hour)}},
+		"two":                        {looks: failed(2, "f", true)},
+		"three":                      {looks: failed(3, "f", true), givenUp: true},
+		"three that spent nothing":   {looks: failed(3, "f", false)},
+		"three over another":         {looks: failed(3, "g", true)},
+		"three before it was graver": {looks: failed(3, "f", true), look: &advisor.PastLook{Severity: advisor.SeverityCosts, At: at.Add(-time.Hour)}},
 	} {
 		s := standing("f", advisor.SeverityBlocks, 0)
 		s.Look = c.look
@@ -154,7 +154,7 @@ func TestAFindingThreeLooksFailedOverIsGivenUp(t *testing.T) {
 		}
 	}
 	f := standing("f", advisor.SeverityBlocks, 0)
-	looks := failed(3, true)
+	looks := failed(3, "f", true)
 	for i, id := range []string{"second", "last", "first"} {
 		looks[i].ID, looks[i].Began = id, at.Add(-time.Duration([]int{32, 31, 33}[i])*time.Hour)
 	}

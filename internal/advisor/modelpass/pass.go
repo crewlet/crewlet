@@ -69,16 +69,14 @@ func Run(ctx context.Context, deps Deps, d Data, ceiling int) advisor.Pass {
 		Findings: []advisor.Finding{}, Dropped: map[advisor.Drop]int{}, Unread: append([]string{}, d.Unread...)}
 	surf := &surface{data: d, served: advisor.NewServed()}
 	meter := &ceilingMeter{inner: deps.Budget, ceiling: ceiling}
-	res, err := toolloop.Run(ctx, toolloop.Config{
+	res, err := ran(ctx, toolloop.Config{
 		Provider: deps.Provider, ProviderKey: deps.ProviderKey, Surface: surf, Host: deps.Host,
 		ServerTitle: "advisor", Messages: opening(), MaxRounds: MaxRounds, OwnPrompt: true,
 		TerminateAfter: []string{SubmitTool}, Budget: meter, Now: deps.Now,
 		// NO SEAT TO FENCE: its tools read only this pass's Data, and one pass at a time is the duty's lease.
 		Fence: nil,
 	})
-	if res != nil {
-		out.InputTokens, out.OutputTokens = res.InputTokens, res.OutputTokens
-	}
+	out.InputTokens, out.OutputTokens = res.InputTokens, res.OutputTokens
 	submitted, accepted := surf.result()
 	// THE EXPLANATIONS ARE KEPT WHATEVER BECAME OF THE FINDINGS: each is
 	// checked against its own finding alone.
