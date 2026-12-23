@@ -727,7 +727,7 @@ codex:
     runner: true
     # The release the runner was measured on (the app-server's unix socket,
     # `turn/steer`, `exec --remote`): older is refused by the run's script and
-    # `crewlet llm doctor`, newer runs with fresh sessions only. And the
+    # `crewlet llm doctor`, newer runs. And the
     # command whose success shows a release has the app-server it starts.
     floor: "0.171.0"
     probe_args: ["app-server", "--help"]
@@ -2527,7 +2527,7 @@ copilot:
 
 grok:
   # A seat's executor (internal/sandbox/executor, grok.go), on 2.0.15: an older
-  # release is refused, a newer one runs sessions of its own only.
+  # release is refused, a newer one runs.
   executor:
     runner: true
     floor: "2.0.15"
@@ -2843,7 +2843,7 @@ grok:
     - sentinel: "Unauthorized (401)"
 muse-code:
   # A seat's executor (internal/sandbox/executor, muse.go), on 1.4.25: an older
-  # release is refused, a newer one runs sessions of its own only.
+  # release is refused, a newer one runs.
   # Nothing measured refuses root under --yolo (1.4.25 in a node:24-bookworm
   # container, as uid 0).
   executor:
@@ -3876,8 +3876,8 @@ hermes:
     runner: true
     # The one release the runner was measured on (`chat --format stream-json`,
     # the gateway's session.steer, its plugin hooks and its session store):
-    # older is refused by the run's script and `crewlet llm doctor`, newer runs
-    # with fresh sessions only. And the command only Hermes's launcher takes,
+    # older is refused by the run's script and `crewlet llm doctor`, newer
+    # runs. And the command only Hermes's launcher takes,
     # which a run needs: a virtual environment's own `hermes` prints the same
     # release and refuses it (measured on 0.23.3 and 1.0.8).
     floor: "0.23.3"

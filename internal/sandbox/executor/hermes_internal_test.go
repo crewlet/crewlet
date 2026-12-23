@@ -425,26 +425,6 @@ func TestEveryHermesRunButOneHandedASeatsBrowserTurnsItsOwnBrowserOff(t *testing
 	}
 }
 
-// A HERMES SESSION CONTINUES ONLY BETWEEN BOXES ON ITS ONE RELEASE, written by
-// it: an older, newer or unread release continues nothing.
-//
-// Mutation: hold the box or the writer loosely, and a row goes red.
-func TestAHermesSessionContinuesOnlyOnItsOneRelease(t *testing.T) {
-	t.Parallel()
-	floor := hermesFloor()
-	for _, c := range []struct {
-		box, writer string
-		ok          bool
-	}{
-		{floor, floor, true}, {"0.23.4", floor, false}, {"0.23.2", floor, false}, {"", floor, false},
-		{floor, "0.23.4", false}, {floor, "", false},
-	} {
-		if ok, why := (Hermes{}).Continues(c.box, c.writer); ok != c.ok || (!ok && why == "") {
-			t.Errorf("Continues(%q, %q) = %v, %q, want %v", c.box, c.writer, ok, why, c.ok)
-		}
-	}
-}
-
 // hermesLauncherStandIn is a directory holding a `hermes` that runs what its
 // launcher's `--run-module cProfile -o /dev/null <script> <args>` runs, the
 // script under the machine's python3, which keeps no exit status either, with
@@ -1231,14 +1211,14 @@ func hermesGateWith(t *testing.T, home, release, config string, req sandbox.RunR
 	if err := os.WriteFile(paths.HermesOverlayStaged(), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	session := Session{ID: hermesFixtureTitle, Continues: true, Fresh: "22222222-0000-4000-8000-000000000002"}
+	session := Session{ID: hermesFixtureTitle, Continues: true, Fresh: "22222222-0000-4000-8000-000000000002"}.by(hermesFloor())
 	if err := os.WriteFile(filepath.Join(paths.HermesHome(), "config.yaml"), []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(paths.System(), []byte("THIS RUN'S OWN INSTRUCTIONS"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	script := "n=" + shellword.Quote(release) + "\n" + hermesStopGateway(paths, time.Second) + carry +
+	script := "v=" + shellword.Quote(release) + " n=" + shellword.Quote(release) + "\n" + hermesStopGateway(paths, time.Second) + carry +
 		hermesSystemWithCheckouts(paths) + hermesSessionGate(req, session, paths, false) + after +
 		`printf '%s|%s|%s|%s' "$sid" "$k" "$w" "$refused"`
 	cmd := exec.Command(sh, "-c", script)
@@ -1393,11 +1373,11 @@ func TestACarriedHermesSessionContinuesOnlyUnderItsLaunch(t *testing.T) {
 			t.Fatalf("gate = %q, want the fresh session, saying no launch was kept", got)
 		}
 	})
-	t.Run("another release", func(t *testing.T) {
+	t.Run("an older release", func(t *testing.T) {
 		home := t.TempDir()
-		got := hermesGate(t, home, "0.23.4", hermesFixtureRoute, req, member(home))
-		if got[1] != "no" || !strings.Contains(got[2], "0.23.4") {
-			t.Fatalf("gate = %q, want no continuation on 0.23.4", got)
+		got := hermesGate(t, home, "0.23.2", hermesFixtureRoute, req, member(home))
+		if got[1] != "no" || !strings.Contains(got[2], "0.23.2") {
+			t.Fatalf("gate = %q, want no continuation on 0.23.2", got)
 		}
 	})
 }
@@ -1560,6 +1540,17 @@ func TestAContinuedHermesSessionIsHandedTheRunsOwnInstructions(t *testing.T) {
 	hermesCarry(t, "restore", member, unheld, filepath.Join(dir, "policy2"), hermesFixtureTitle)
 	if out, _ := exec.Command(python, "-I", carry, "renew", unheld, hermesFixtureTitle, system).Output(); string(out) != "crewlet-carry none\n" {
 		t.Errorf("renewing a session with no launch frozen answered %q, want none", out)
+	}
+	// NOR ONE WHOSE FROZEN LAUNCH KEEPS ITS ENVIRONMENT ELSEWHERE: written where
+	// Hermes no longer reads it, the renewal would be said and have no effect.
+	moved := filepath.Join(dir, "moved.db")
+	if err := os.WriteFile(member, []byte(strings.ReplaceAll(string(hermesFixture(t, "0.23.3", "session-steered.jsonl")),
+		"client_env_json", "client_env_map")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hermesCarry(t, "restore", member, moved, filepath.Join(dir, "policy3"), hermesFixtureTitle)
+	if out, _ := exec.Command(python, "-I", carry, "renew", moved, hermesFixtureTitle, system).Output(); string(out) != "crewlet-carry none\n" {
+		t.Errorf("renewing a launch that keeps its environment elsewhere answered %q, want none", out)
 	}
 	hermesCarry(t, "renew", db, hermesFixtureTitle, filepath.Join(dir, "none.md"))
 	if dump := hermesCarry(t, "dump", db, hermesFixtureTitle, "/dev/null"); strings.Contains(dump, "RENEWED STANDING TEXT") {

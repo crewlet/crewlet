@@ -66,7 +66,7 @@ const (
 const kubeStartBudget = 10 * time.Minute
 
 // kubeBoxID is the shape of every box id this backend makes.
-var kubeBoxID = regexp.MustCompile(`^box-[0-9a-f]{12}$`)
+var kubeBoxID = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^box-[0-9a-f]{12}$`) })
 
 // KubeSize is a box's CPU and memory.
 type KubeSize struct {
@@ -369,7 +369,7 @@ func (k *KubeBoxes) Kill(ctx context.Context, sandboxID string) error {
 // did. A box that took another is written taken, as any end does; one gone
 // already, or that took none, writes nothing.
 func (k *KubeBoxes) endTaken(ctx context.Context, sandboxID, turn string, loss executorkeep.BoxLoss) (bool, error) {
-	if !kubeBoxID.MatchString(sandboxID) {
+	if !kubeBoxID().MatchString(sandboxID) {
 		return false, nil
 	}
 	pod, at, err := k.getAt(ctx, sandboxID)
@@ -436,7 +436,7 @@ func (k *KubeBoxes) list(ctx context.Context, purpose string) ([]corev1.Pod, err
 	for _, p := range pods.Items {
 		// A deleting pod is a box already gone, which a sweep would
 		// otherwise delete again until its containers stop.
-		if kubeBoxID.MatchString(p.Name) && p.DeletionTimestamp == nil {
+		if kubeBoxID().MatchString(p.Name) && p.DeletionTimestamp == nil {
 			out = append(out, p)
 		}
 	}
@@ -458,7 +458,7 @@ func (k *KubeBoxes) getAt(ctx context.Context, name string) (*corev1.Pod, time.T
 // any other id is a box that is gone. A pod that ended is deleted at once, so
 // its Secret goes with it.
 func (k *KubeBoxes) reach(ctx context.Context, id string) (*corev1.Pod, error) {
-	if !kubeBoxID.MatchString(id) {
+	if !kubeBoxID().MatchString(id) {
 		return nil, boxGone{fmt.Errorf("sandbox: %q is no kubernetes box's id", id)}
 	}
 	pod, at, err := k.getAt(ctx, id)
