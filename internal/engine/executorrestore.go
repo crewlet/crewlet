@@ -568,7 +568,7 @@ func (l *agentLauncher) boxesLeft(coordinator *sandbox.Coordinator, manager *san
 			sitting = append(sitting, cell)
 		}
 	}
-	return seatBoxesLeft{coordinator, sandbox.HomeReader{Cells: append(ready, sitting...), Turn: l.turn.RunID,
+	return seatBoxesLeft{coordinator, sandbox.HomeReader{Cells: append(ready, sitting...),
 		Fence: l.fence, Draining: l.engine.draining}}
 }
 

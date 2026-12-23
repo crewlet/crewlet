@@ -1,6 +1,7 @@
 package sandbox_test
 
 import (
+	"context"
 	"errors"
 	"sync/atomic"
 	"testing"
@@ -46,12 +47,12 @@ func newSilentCluster(t *testing.T) *silentCluster {
 	return c
 }
 
-// ended fails t unless a launch ended with its provider unavailable, the home
-// left waiting and no pod made, and the next, the cluster back, has the home.
-func (c *silentCluster) ended(t *testing.T, has bool, reason executorkeep.BoxLoss, err error) {
+// ended fails t unless a launch ended for want, "" for one its caller ended, the
+// home left waiting and no pod made, and the next, the cluster back, has the home.
+func (c *silentCluster) ended(t *testing.T, want sandbox.Why, has bool, reason executorkeep.BoxLoss, err error) {
 	t.Helper()
-	if why, _ := sandbox.WhyOf(err); has || why != sandbox.WhyProviderUnavailable {
-		t.Fatalf("the launch = %v (%q, %v); want it ended, its provider unavailable", has, reason, err)
+	if why, _ := sandbox.WhyOf(err); has || err == nil || why != want {
+		t.Fatalf("the launch = %v (%q, %v), classed %q; want it ended, classed %q", has, reason, err, why, want)
 	}
 	c.away.Store(false)
 	if left := leftHome(t, c.f, c.homes); left.Turn != "t1" || left.TakenBy != "" || len(c.f.cluster.Pods()) != 0 {
@@ -211,7 +212,7 @@ func TestAStartWaitsForASilentClusterOnce(t *testing.T) {
 				if tc.waited != 0 && c.asked.Load() < 2 {
 					t.Errorf("the cluster was asked %d times, want it asked again", c.asked.Load())
 				}
-				c.ended(t, has, reason, err)
+				c.ended(t, sandbox.WhyProviderUnavailable, has, reason, err)
 			})
 		})
 	}
@@ -219,18 +220,21 @@ func TestAStartWaitsForASilentClusterOnce(t *testing.T) {
 
 // A STOP ENDS THE WAIT, at the lead and at the launch: a person's, a seat that
 // moved or a drain, none of which ends the turn's context. The launch then ends
-// by it, and the home waits for a later one.
+// by it, never as a provider that did not answer, and the home waits for a later
+// one. A stop decided on the run ends it with the fence open: a person may have
+// resumed the seat since.
 //
-// Mutation: ask nothing while either waits, or lose why the wait ended, and a
-// case goes red.
+// Mutation: ask nothing while either waits, lose why the wait ended or class it
+// as the cluster's, or ask the fence alone, and a case goes red.
 func TestAStopEndsTheWaitForASilentCluster(t *testing.T) {
 	t.Parallel()
 	errStopped := errors.New("a person stopped the seat")
-	for name, tc := range map[string]struct{ atLaunch, drain bool }{
-		"a closed fence, at the lead":   {},
-		"a closed fence, at the launch": {atLaunch: true},
-		"a drain, at the lead":          {drain: true},
-		"a drain, at the launch":        {atLaunch: true, drain: true},
+	for name, tc := range map[string]struct{ atLaunch, drain, ofRun bool }{
+		"a closed fence, at the lead":     {},
+		"a closed fence, at the launch":   {atLaunch: true},
+		"a drain, at the lead":            {drain: true},
+		"a drain, at the launch":          {atLaunch: true, drain: true},
+		"a stopped run, its seat resumed": {atLaunch: true, ofRun: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -243,8 +247,20 @@ func TestAStopEndsTheWaitForASilentCluster(t *testing.T) {
 					}
 					return errStopped
 				}
-				if c.node.Fence = stopped; tc.drain {
-					c.node.Fence, c.node.Draining = nil, stopped
+				want := errStopped
+				switch {
+				case tc.drain:
+					c.node.Draining = stopped
+				case tc.ofRun:
+					want = sandbox.ErrRunEnding
+					c.node.Fence = func() error {
+						if stopped() != nil {
+							c.node.StopRun("t2")
+						}
+						return nil
+					}
+				default:
+					c.node.Fence = stopped
 				}
 				began := time.Now()
 				if !tc.atLaunch {
@@ -253,14 +269,14 @@ func TestAStopEndsTheWaitForASilentCluster(t *testing.T) {
 					}
 				}
 				has, reason, err := c.node.TakeUnder(t.Context(), "t1", "t2", conversing("t2"))
-				if !errors.Is(err, errStopped) {
+				if !errors.Is(err, want) || !errors.Is(err, context.Canceled) {
 					t.Errorf("the launch = %v (%q, %v), want it ended by the stop", has, reason, err)
 				}
 				if waited := time.Since(began); waited >= homeWait {
 					t.Errorf("the start waited %s, want it ended by the stop", waited)
 				}
 				c.node.Fence, c.node.Draining = nil, nil
-				c.ended(t, has, reason, err)
+				c.ended(t, "", has, reason, err)
 			})
 		})
 	}

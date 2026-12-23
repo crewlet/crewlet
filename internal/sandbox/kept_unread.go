@@ -16,7 +16,7 @@ import (
 // ([Coordinator.KeptBoxOf]), which says whether the run may find it, and by the
 // launch, which takes it. Where the API holding it does not answer, only the
 // cell the launch would take is asked again, and a lead whose wait ran out ends
-// the launch ([keptTake].err) rather than have it wait as long again.
+// the launch ([keptTake].err), so the start waits once.
 
 // HomeReader is who a turn's home is looked for on behalf of.
 type HomeReader struct {
@@ -25,16 +25,16 @@ type HomeReader struct {
 	// and a cell outside them never, since no launch of the seat takes a home
 	// there.
 	Cells []Placement
-	// Turn, Fence and Draining are its launch's own, which that wait asks
-	// whether it is over ([Coordinator.waitOver]).
-	Turn     string
+	// Fence and Draining are its launch's own, which that wait asks whether it
+	// is over ([Coordinator.waitOver]). No turn: a stop is decided on a run, and
+	// the lead is read before its launch has one.
 	Fence    func() error
 	Draining func() error
 }
 
 // launch is by's launch, as far as a wait asks of one.
 func (by HomeReader) launch() LaunchRequest {
-	return LaunchRequest{Turn: TurnRef{TurnID: by.Turn}, Fence: by.Fence, Draining: by.Draining}
+	return LaunchRequest{Fence: by.Fence, Draining: by.Draining}
 }
 
 // HomeUnread is a home whose cell did not say whether it holds one: not known,
@@ -63,13 +63,26 @@ const keptWaitEvery = time.Second
 // its own, so the host's cutoff would meet a turn that did nothing but wait; its
 // trigger goes to the seat's next node.
 func (c *Coordinator) waitOver(ctx context.Context, req LaunchRequest) error {
-	if err := cmp.Or(req.fenced(), ctx.Err()); err != nil {
+	if err := c.runOver(ctx, req); err != nil {
 		return err
 	}
 	if req.Draining != nil {
 		return req.Draining()
 	}
 	return nil
+}
+
+// runOver is why the launch of req goes no further, nil while it may: a stop
+// decided on its run, which stands though the seat was resumed since and its
+// fence is open again; its fence; or its caller's end.
+func (c *Coordinator) runOver(ctx context.Context, req LaunchRequest) error {
+	c.mu.Lock()
+	_, stopped := c.launchStops[req.Turn.TurnID]
+	c.mu.Unlock()
+	if stopped {
+		return fmt.Errorf("sandbox: a person stopped the run before its box was made: %w", ErrRunEnding)
+	}
+	return cmp.Or(req.fenced(), ctx.Err())
 }
 
 // whileWaiting is ctx, ended with [Coordinator.waitOver]'s answer as its cause
@@ -97,24 +110,40 @@ func (c *Coordinator) whileWaiting(ctx context.Context, req LaunchRequest) (cont
 }
 
 // askedUntil is err, a home's cell not answering under ctx
-// ([Coordinator.whileWaiting]), with why the wait was ended where something
-// ended it: still a cluster that did not answer, whichever call the end cut
-// short.
+// ([Coordinator.whileWaiting]). A WAIT SOMETHING ENDED IS THAT END, a call its
+// caller gave up on ([context.Canceled]), and never the cluster's failure:
+// marked as one, a person's stop or a drain would be told as an outage.
 func askedUntil(ctx context.Context, err error) error {
 	why := context.Cause(ctx)
 	if err == nil || errors.Is(ctx.Err(), why) {
 		return err // nothing ended it, or its caller's own end
 	}
-	return Because(WhyProviderUnavailable, fmt.Errorf("the wait for it was ended: %w (%w)", why, err))
+	return fmt.Errorf("the wait for it was ended: %w (%w: %v)", why, ctx.Err(), err)
 }
 
-// homeOf is the record of the home turn left in the cell own at placement, as
-// by reads it.
-func (c *Coordinator) homeOf(ctx context.Context, own selfRecording, placement Placement, turn string,
+// homeLeft is the record of the home turn left in a cell keeping its own
+// records, as by reads it: from the cell by's launch takes, then the others it
+// can land in, then the rest, so no other cell's silence hides that one's answer.
+func (c *Coordinator) homeLeft(ctx context.Context, m *Manager, turn string, by HomeReader) (KeptBox, bool, error) {
+	cells := slices.Concat(by.Cells, m.Placements())
+	for at, placement := range cells {
+		own, ok := keeperIn(m, placement).(selfRecording)
+		if !ok || slices.Index(cells, placement) < at {
+			continue
+		}
+		if r, found, err := c.homeOf(ctx, own, placement, at, turn, by); err != nil || found {
+			return r, found, err
+		}
+	}
+	return KeptBox{}, false, nil
+}
+
+// homeOf is the record of the home turn left in the cell own at placement, by's
+// at-th, or past its cells where by's launch does not run in it.
+func (c *Coordinator) homeOf(ctx context.Context, own selfRecording, placement Placement, at int, turn string,
 	by HomeReader) (KeptBox, bool, error) {
 
-	at := slices.Index(by.Cells, placement)
-	if at < 0 {
+	if at >= len(by.Cells) {
 		loss, err := elsewhereLoss(ctx, own, turn)
 		return KeptBox{Turn: turn, Placement: placement, Gone: loss}, loss != "", err
 	}

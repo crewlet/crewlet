@@ -309,6 +309,13 @@ func (n *KeptHomesNode) LeadRead(t *testing.T, base, keptOn string) error {
 	return err
 }
 
+// StopRun has a person stop turn's run while it launches, as the stop's own
+// decision notes it here.
+func (n *KeptHomesNode) StopRun(turn string) {
+	n.rig.coordinator.noteLaunchStop(PendingRun{TurnID: turn, AgentHandle: "swe", Status: StatusLaunching,
+		Stop: &RunStop{By: "jane"}})
+}
+
 func (n *KeptHomesNode) reader() HomeReader {
 	cells := n.Cells
 	if cells == nil {

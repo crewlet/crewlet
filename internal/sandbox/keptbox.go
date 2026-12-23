@@ -1342,16 +1342,7 @@ func (c *Coordinator) KeptBoxOf(ctx context.Context, turn, keptOn string, by Hom
 	if err != nil || found || m == nil || keptOn != "" {
 		return r, found, err
 	}
-	for _, placement := range m.Placements() {
-		own, ok := c.keeperOf(placement).(selfRecording)
-		if !ok {
-			continue
-		}
-		if r, found, err := c.homeOf(ctx, own, placement, turn, by); err != nil || found {
-			return r, found, err
-		}
-	}
-	return KeptBox{}, false, nil
+	return c.homeLeft(ctx, m, turn, by)
 }
 
 // KickKeptWatch asks the node's watch for a pass now ([Coordinator.WatchKept]),
