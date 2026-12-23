@@ -458,7 +458,8 @@ func TestASecondMessageForAWaitThatHeardOneWaitsForTheNextJob(t *testing.T) {
 				}
 				r.carriedOn(t, "run-1")
 				eventually(t, "the second message to be on the next job's record", func() bool {
-					return slices.Contains(r.idsOn(t, "run-1"), second.ID.String()) && r.e.meetSettled(ctx, "swe", second)
+					return slices.Contains(r.idsOn(t, "run-1"), second.ID.String()) &&
+						r.e.meetSettled(t.Context(), "swe", second)
 				})
 				if in := slices.Contains(mustRow(t, r.store, "run-1").Meets, m.ID); in == closes {
 					t.Errorf("the run is in the meet %v once the close reached it %v", in, closes)
@@ -508,7 +509,8 @@ func TestAMessageForARunOnItsOwnCallsWaitsForItsNextJob(t *testing.T) {
 				}
 				r.carriedOn(t, "run-1")
 				eventually(t, "the message to be on the next job's record", func() bool {
-					return slices.Contains(r.idsOn(t, "run-1"), said.ID.String()) && r.e.meetSettled(ctx, "swe", said)
+					return slices.Contains(r.idsOn(t, "run-1"), said.ID.String()) &&
+						r.e.meetSettled(t.Context(), "swe", said)
 				})
 			})
 		}
