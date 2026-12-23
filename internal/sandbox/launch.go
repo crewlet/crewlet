@@ -1511,6 +1511,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Searched:     searched.sessions,
 		PlansReset:   continued.plansReset,
 		Env:          jobEnv,
+		SeededLogin:  loginSeeded(req, box),
 		GitOwn:       added.GitOwn,
 		// FROM THE SPEC, which is where the provider default and the
 		// seat's override have already been reconciled. A Limits the

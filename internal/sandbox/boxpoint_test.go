@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"errors"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -204,8 +205,15 @@ func TestAnOpenCodeContinuationThatMayCompactIsHandedTheSummarizedBrief(t *testi
 		req.Continue = &Continuation{SessionID: "sess-own", Brief: savePointSameBox, Told: toldBySavePoint,
 			Summarized: summarizedSameBox, SummarizedTold: toldAsSummary,
 			Count: &ResumedCount{Tokens: 100000}, CountAnchor: "stub"}
+		shared := filepath.Join(t.TempDir(), "login.json")
+		writeFile(t, shared, "{}")
+		req.Spec.CredentialFiles = map[string]string{loginRel: shared}
+		box := NewFakeSandbox("box-1")
+		if err := box.SeedLogin(t.Context(), req.Spec.CredentialFiles, nil, nil); err != nil {
+			t.Fatal(err)
+		}
 		opened := PendingRun{TurnID: "t1", AgentHandle: "swe", LaunchSeq: 2, Prior: PriorBox{Writer: "2.3.2"}}
-		got := rig.coordinator.continueSession(t.Context(), req, opened, NewFakeSandbox("box-1"), rig.runner,
+		got := rig.coordinator.continueSession(t.Context(), req, opened, box, rig.runner,
 			true, false)
 		t.Cleanup(got.release)
 		if got.brief != summarizedSameBox || !sameTold(got.told, toldAsSummary) || !got.decision().Summarized {
@@ -213,9 +221,10 @@ func TestAnOpenCodeContinuationThatMayCompactIsHandedTheSummarizedBrief(t *testi
 				got.brief, got.told, got.decision().Summarized)
 		}
 		asks := rig.runner.PointAsks()
-		if len(asks) != 1 || asks[0].Writer != "2.3.2" || asks[0].Release != "" || asks[0].Anchor != "stub" {
+		if len(asks) != 1 || asks[0].Writer != "2.3.2" || asks[0].Release != "" || asks[0].Anchor != "stub" ||
+			!asks[0].SeededLogin {
 			t.Errorf("the copy's box was asked %+v, want one ask of the writer the job before's record "+
-				"names, under its count's anchor, in its box, its release asked", asks)
+				"names, under its count's anchor, in its box, its release asked and its login told", asks)
 		}
 		if lines := mayCompactLines(logs); len(lines) != 1 || !strings.Contains(lines[0], "path=in_place") {
 			t.Errorf("the launch logged %q, want one may-compact line naming the in-place path", lines)

@@ -2663,6 +2663,11 @@ providers:
 Every credential is a `${VAR}`, resolved through the secret store and then the
 environment like the rest of `env`, and redacted on every config read.
 
+**A gateway's address goes here**, or in a seat's `role.sandbox.env`, not in a
+`.claude/settings.json`: a seat's run on Claude Code signs in [at its entry's
+address](code-sandbox.md#a-claude-code-runs-session), whatever a settings file
+names but a managed one.
+
 **The entry's `env` is then its only sign-in.** The mode removes the profile's
 token and key variables from the harness's environment, so the plan token every
 `subscription` entry falls back to (`CLAUDE_CODE_OAUTH_TOKEN`) is no longer handed

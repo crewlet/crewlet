@@ -246,6 +246,8 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	// own settings cannot switch on again what the script unsets for a resume.
 	// After every gate that chooses cs.
 	b.WriteString(claudePinGate(paths, req.Steer.Set(), guarded))
+	// AND WHERE THE RUN SIGNS IN, in whichever file was chosen ([claudeAddressPin]).
+	b.WriteString(claudeAddressPin(paths.ClaudeConfigDir(), req.SeededLogin))
 	b.WriteString(claudeNoProxyMerge(paths, directHosts(req)))
 	b.WriteString(claudeManagedNoProxy(paths, directHosts(req), claudeManagedSettings))
 	line(`set -- "$@" --settings "$cs"`)
@@ -442,10 +444,9 @@ const claudeCarriedWriterFloor = "2.1.300"
 // claudeSettingsPinFloor is the oldest Claude Code release a run is started
 // with what a resume of its session loads pinned in its settings as well as in
 // its environment ([claudeSettingsPin], [claudePinGate]): 2.1.310, the oldest
-// release read whose settings schema declares `env` ("Environment variables to
-// set for Claude Code sessions", 2.1.310 and 2.1.322 alike). A settings file a
-// release cannot validate is ignored whole in print mode, the retention with it
-// ([claudeSettings]), so the pinned copy is handed only where the key was read.
+// release those pins were read on. The `env` they are written in is older than
+// any release a run starts on ([claudeSettings]), so the run's addresses
+// ([claudeAddressPin]) are in every copy.
 // It is also the oldest release a box continues a session carried from another
 // box on ([claudeCarryFloor]), so every carried session's run has the pin.
 const claudeSettingsPinFloor = "2.1.310"
@@ -921,19 +922,21 @@ func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sa
 	if err != nil {
 		return "", err
 	}
-	var bypass map[string]string
+	plain := map[string]string{claudeAddressHolder: ""}
+	bypass := map[string]string{}
 	list := ""
 	if set && len(directHosts(req)) > 0 {
-		bypass = map[string]string{"NO_PROXY": claudeNoProxyHolder, "no_proxy": claudeNoProxyHolder}
+		bypass["NO_PROXY"], bypass["no_proxy"] = claudeNoProxyHolder, claudeNoProxyHolder
 		list = strings.Join(entries, ",")
 	}
 	if err = box.WriteFile(ctx, paths.ClaudeNoProxy(), []byte(list)); err != nil {
 		return "", fmt.Errorf("executor: writing the Claude Code settings' NO_PROXY entries: %w", err)
 	}
 	pin := claudeSettingsPin(req.WorkflowsOn())
+	maps.Copy(plain, bypass)
 	maps.Copy(pin, bypass)
 	if err = writeClaudeSettingsPair(ctx, box, paths.ClaudeSettings(), paths.ClaudeSettingsPinned(),
-		newClaudeSettings(bypass), newClaudeSettings(pin)); err != nil {
+		newClaudeSettings(plain), newClaudeSettings(pin)); err != nil {
 		return "", err
 	}
 	if len(req.Skills) > 0 {
@@ -968,7 +971,7 @@ func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sa
 	}
 	if req.Steer.Set() {
 		if err = writeClaudeSettingsPair(ctx, box, paths.ClaudeNotesSettings(), paths.ClaudeNotesSettingsPinned(),
-			claudeSteerSettings(req.Steer, newClaudeSettings(bypass)),
+			claudeSteerSettings(req.Steer, newClaudeSettings(plain)),
 			claudeSteerSettings(req.Steer, newClaudeSettings(pin))); err != nil {
 			return "", err
 		}
@@ -1185,20 +1188,21 @@ const claudeRetentionDays = 36500
 // EVERY RELEASE THAT RUNS THIS COMMAND READS IT: the field is in the schema of
 // 0.2.116 and `--settings` is from 1.0.61, which refuses the
 // `--append-system-prompt-file` every run is handed ([finalSystem]); the value is
-// a whole number at least 0 (1.0.x) or 1 (2.1.112+). A settings file the harness
-// cannot validate is ignored silently, so it holds no other field; the pinned
-// copy goes only to a release that takes it ([claudeSettingsPinFloor]).
+// a whole number at least 0 (1.0.x) or 1 (2.1.112+). `env` is in the schema of
+// 1.0.61. A settings file the harness cannot validate is ignored silently, so it
+// holds no other field.
 type claudeSettings struct {
-	CleanupPeriodDays int `json:"cleanupPeriodDays"`
-
 	// Env is the settings pin ([claudeSettingsPin]) in a file's pinned copy,
-	// and nil, so left out, in the file itself.
+	// and in the file itself the run's addresses ([claudeAddressPin]) and its
+	// NO_PROXY list ([claudeNoProxyMerge]) alone: a run with neither is handed
+	// none. FIRST, so the script can take out an empty block whole.
 	Env map[string]string `json:"env,omitempty"`
+
+	CleanupPeriodDays int `json:"cleanupPeriodDays"`
 }
 
 // newClaudeSettings is every Claude Code run's settings, with env as its `env`
-// block: nil in the file itself, which a release older than the pin's floor
-// reads.
+// block.
 func newClaudeSettings(env map[string]string) claudeSettings {
 	return claudeSettings{CleanupPeriodDays: claudeRetentionDays, Env: env}
 }
@@ -1206,7 +1210,7 @@ func newClaudeSettings(env map[string]string) claudeSettings {
 // claudeSettingsPin is the `env` block of every pinned settings file
 // ([claudeSettingsPinFloor]): every resume switch ([claudeResumeSwitches]) blank,
 // DISABLE_AUTOUPDATER and [claudeWorkflowsOff] as [claudeSessionLayout] pins it,
-// and [claudeWaitCeiling] 0.
+// [claudeWaitCeiling] 0, and the holder of the run's addresses ([claudeAddressPin]).
 //
 // THE WRAPPER'S AND SCRIPT'S PINS AGAIN: the harness assigns every settings
 // source's `env` after it starts, a later source winning (2.1.310, 2.1.322), so a
@@ -1216,7 +1220,7 @@ func newClaudeSettings(env map[string]string) claudeSettings {
 // file, and whatever says where the harness compacts, which is the person's or
 // the repository's to set.
 func claudeSettingsPin(workflows bool) map[string]string {
-	pin := map[string]string{"DISABLE_AUTOUPDATER": "1", claudeWaitCeiling: "0"}
+	pin := map[string]string{claudeAddressHolder: "", "DISABLE_AUTOUPDATER": "1", claudeWaitCeiling: "0"}
 	if !workflows {
 		pin[claudeWorkflowsOff] = "1"
 	}
