@@ -75,6 +75,8 @@ type SeatHarnessMemory interface {
 		fresh statelog.Freshness) (executordomain.HarnessPage, error)
 	HarnessFile(ctx context.Context, handle, harness, path string,
 		fresh statelog.Freshness) (executordomain.HarnessFile, error)
+	HarnessUnmerged(ctx context.Context, handle, harness, path, digest string,
+		fresh statelog.Freshness) (executordomain.HarnessUnmerged, error)
 	OpenHarnessFile(ctx context.Context, f executordomain.HarnessFile) (string, error)
 	VendorKept(handle string) []string
 }
@@ -130,6 +132,23 @@ type HarnessMemorySet struct {
 	Harness  string                 `json:"harness"`
 	Files    []HarnessMemoryFile    `json:"files"`
 	LeftOuts []HarnessMemoryLeftOut `json:"left_outs"`
+
+	// Unmerged is each text a run left that another change stands in the place of,
+	// kept beside the file until a run or a person merges it. Null as LeftOuts is.
+	Unmerged []HarnessMemoryUnmerged `json:"unmerged"`
+}
+
+// HarnessMemoryUnmerged is one text of a file no run has merged yet: whose path it
+// is of, its digest (what `seat_harness_file` and a delete name it by), the turn
+// that wrote it, what that turn had read, and when the log recorded it.
+type HarnessMemoryUnmerged struct {
+	Path   string                `json:"path" untrusted:"name"`
+	Kind   executorkeep.FileKind `json:"kind"`
+	Digest string                `json:"digest"`
+	Size   int64                 `json:"size"`
+	Turn   string                `json:"turn_id"`
+	Read   *HarnessTurnRead      `json:"read"`
+	At     time.Time             `json:"at"`
 }
 
 // HarnessMemoryLeftOut is one file a set's takes left out, by why
@@ -273,6 +292,11 @@ type HarnessFileAnswer struct {
 
 	File HarnessFileRow `json:"file"`
 
+	// Unmerged is the digest of the text no run has merged yet that Parts are,
+	// absent for the file itself: File is then the text's, written by its turn at
+	// the log's instant of it, and names no actor.
+	Unmerged string `json:"unmerged,omitempty"`
+
 	ReadLevel statelog.ReadLevel `json:"read_level"`
 }
 
@@ -328,7 +352,8 @@ func (s Sources) seatHarnessMemory(ctx context.Context, p Params) (any, error) {
 			}
 			files = append(files, row)
 		}
-		sets = append(sets, HarnessMemorySet{Harness: set.Harness, Files: files, LeftOuts: leftOutLines(set.LeftOuts)})
+		sets = append(sets, HarnessMemorySet{Harness: set.Harness, Files: files, LeftOuts: leftOutLines(set.LeftOuts),
+			Unmerged: unmergedRows(set.Unmerged)})
 	}
 	kept := s.HarnessMemory.VendorKept(seat.Handle)
 	if kept == nil {
@@ -347,6 +372,20 @@ func (s Sources) harnessFormats() executorkeep.Formats {
 	return s.HarnessFormats
 }
 
+// unmergedRows is a set's unmerged texts as this surface shows them, nil where the
+// answer did not say.
+func unmergedRows(texts []executordomain.HarnessUnmerged) []HarnessMemoryUnmerged {
+	if texts == nil {
+		return nil
+	}
+	out := make([]HarnessMemoryUnmerged, 0, len(texts))
+	for _, u := range texts {
+		out = append(out, HarnessMemoryUnmerged{Path: u.Path, Kind: u.Kind, Digest: u.Digest, Size: u.Size,
+			Turn: u.Turn, Read: turnRead(u.Provenance), At: u.KeptAt.UTC()})
+	}
+	return out
+}
+
 // recordPaths is each file's path, nil for none.
 func recordPaths(files []executordomain.HarnessFile) []string {
 	var out []string
@@ -360,7 +399,8 @@ func recordPaths(files []executordomain.HarnessFile) []string {
 // `path`, its text split by its format and redacted, at the caller's
 // freshness, held to `parts_bytes` (at most and by default
 // [SeatHarnessFileViewMaxBytes]): a reader of one step, the assistant's
-// generic read, asks for less.
+// generic read, asks for less. With `unmerged`, a digest, it answers that text of
+// the file no run has merged yet, whole, in the file's place.
 func (s Sources) seatHarnessFile(ctx context.Context, p Params) (any, error) {
 	seat, err := s.trailSeat(ctx, strings.TrimSpace(p.String("id")))
 	if err != nil {
@@ -377,13 +417,16 @@ func (s Sources) seatHarnessFile(ctx context.Context, p Params) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	bound := Clamp(p.Int("parts_bytes", 0), SeatHarnessFileViewMaxBytes, SeatHarnessFileViewMaxBytes)
+	if digest := strings.TrimSpace(p.String("unmerged")); digest != "" {
+		return s.unmergedText(ctx, seat.Handle, harness, path, digest, fresh, bound)
+	}
 	f, err := s.HarnessMemory.HarnessFile(ctx, seat.Handle, harness, path, fresh)
 	if err != nil {
 		return nil, harnessRefusal(err)
 	}
 	out := HarnessFileAnswer{Handle: seat.Handle, Harness: harness, File: harnessFileRow(f).HarnessFileRow,
 		Parts: []HarnessFilePart{}, ReadLevel: fresh.Level}
-	bound := Clamp(p.Int("parts_bytes", 0), SeatHarnessFileViewMaxBytes, SeatHarnessFileViewMaxBytes)
 	if f.Binary {
 		out.Parts, _, _, err = harnessParts([]executorkeep.Entry{{}}, f.Entries, bound)
 		return out, err
@@ -401,6 +444,26 @@ func (s Sources) seatHarnessFile(ctx context.Context, p Params) (any, error) {
 	var parts []executorkeep.Entry
 	parts, out.Whole = splitHarnessFile(s.harnessFormats(), f.Format, content)
 	if out.Parts, out.PartsOmitted, out.Cut, err = harnessParts(parts, f.Entries, bound); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// unmergedText is one text of a file no run has merged yet, as one part: whole,
+// since what a run left is compared with the file whole.
+func (s Sources) unmergedText(ctx context.Context, handle, harness, path, digest string, fresh statelog.Freshness,
+	bound int) (any, error) {
+
+	u, err := s.HarnessMemory.HarnessUnmerged(ctx, handle, harness, path, digest, fresh)
+	if err != nil {
+		return nil, harnessRefusal(err)
+	}
+	out := HarnessFileAnswer{Handle: handle, Harness: harness, Unmerged: u.Digest, ReadLevel: fresh.Level,
+		File: HarnessFileRow{Path: u.Path, Kind: u.Kind, Format: executorkeep.WholeFile.Name(), Size: u.Size,
+			WrittenAt: u.KeptAt.UTC()}}
+	out.Parts, out.PartsOmitted, out.Cut, err = harnessParts([]executorkeep.Entry{{Text: u.Content}},
+		[]executordomain.HarnessEntry{{Turn: u.Turn, Provenance: u.Provenance}}, bound)
+	if err != nil {
 		return nil, err
 	}
 	return out, nil

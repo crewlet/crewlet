@@ -173,8 +173,8 @@ func writeTools() []Tool {
 				"turn_id": text("A turn of the conversation.", nameBytes),
 			})),
 		write("delete_agent_memory", authz.ActionSeatMemoryDelete, true, "delete agents' memory",
-			"Propose deleting a file an agent seat's harness keeps between launches, or one entry "+
-				"of it, as the seat's memory lists them.",
+			"Propose deleting a file an agent seat's harness keeps between launches, one entry of it, "+
+				"or one text of it not merged yet, as the seat's memory lists them.",
 			object([]string{"handle", "harness", "path"}, map[string]*schema{
 				"handle": text("The seat's handle or name.", nameBytes),
 				"harness": text("The harness that keeps the file, as the seat's memory lists it.",
@@ -183,6 +183,8 @@ func writeTools() []Tool {
 					executorkeep.HarnessPathMaxBytes),
 				"entry": text("One entry's key, to delete that entry alone; omit it for the file.",
 					executorkeep.EntryKeyMaxBytes),
+				"unmerged": text("The digest of one text not merged yet, to delete that text alone and keep "+
+					"the file; never with entry.", executorkeep.EntryKeyMaxBytes),
 			})),
 		write(steerTurnTool, authz.ActionTurnSteer, false, "steer running turns",
 			"Propose a note to a turn that is running now; it becomes that agent's input.",

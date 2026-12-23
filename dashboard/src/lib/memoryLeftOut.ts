@@ -55,6 +55,8 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   untaken: "it was not taken out of the box, so what the run changed there is not kept",
   unanswered:
     "nothing answered whether what its harness left of its database may be kept, so the seat's stored copy stands",
+  unmerged_evicted:
+    "an earlier run's text that was not merged yet, the oldest kept, dropped for a newer one",
 };
 
 /** Why a file was left out, in words, or as it came where a newer build named

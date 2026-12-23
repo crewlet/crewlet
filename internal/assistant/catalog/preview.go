@@ -1109,8 +1109,12 @@ func memoryDeletePreview(t Tool) proposal.Previewer {
 			note = "The seat's next launch, on any node, starts without the entry; a file left with no " +
 				"entry goes too."
 		}
-		return proposal.Preview{Title: "Delete agent memory", Target: a.String("path"),
-			Note:         wire.Plain(note + " A job running now keeps what its harness loaded until it ends."),
+		note += " A job running now keeps what its harness loaded until it ends."
+		if digest := a.String("unmerged"); digest != "" {
+			c.fact("unmerged", "Text not merged yet", digest)
+			note = "The file stays as it is: only this text of it, which a run left and nothing merged yet, goes."
+		}
+		return proposal.Preview{Title: "Delete agent memory", Target: a.String("path"), Note: wire.Plain(note),
 			ApproveLabel: "Approve and delete", Changes: c.rows(), Request: req}, nil
 	}
 }
