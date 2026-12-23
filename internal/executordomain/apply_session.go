@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -49,6 +50,10 @@ const (
 	// them ([Head.Session]).
 	lineIdx = "executor_sessions_line_idx"
 
+	// workItemIdx orders a seat's ended turns on one work item by their
+	// end, over the rows that name one ([Reader.EndedSince]).
+	workItemIdx = "executor_sessions_work_item_idx"
+
 	// endedIdx is a seat's rows in the order they ended: the budget's
 	// release, oldest first.
 	endedIdx = "executor_sessions_ended_idx"
@@ -82,6 +87,19 @@ const (
 	// summaryKey is the index executor_session_summaries' primary key
 	// (agent_handle, turn_id) builds: one turn's summary.
 	summaryKey = "sqlite_autoindex_executor_session_summaries_1"
+
+	// endedTurnKey is one kept ended turn, by its key; endedConversationIdx
+	// and endedItemIdx a seat's of one conversation and of one work item, by
+	// their end ([Reader.EndedSince]).
+	endedTurnKey         = "sqlite_autoindex_executor_ended_turns_1"
+	endedConversationIdx = "executor_ended_turns_conversation_idx"
+	endedItemIdx         = "executor_ended_turns_work_item_idx"
+
+	// endedServesKey is the conversations one ended turn served that read it
+	// no longer, by its key, and endedServesLineIdx those of a conversation, by
+	// their end.
+	endedServesKey     = "sqlite_autoindex_executor_ended_serves_1"
+	endedServesLineIdx = "executor_ended_serves_line_idx"
 )
 
 // Tombstone reasons: why a turn takes no further record.
@@ -242,8 +260,8 @@ const (
 	// begin, wrote.
 	endRowStatement = `
 		UPDATE executor_sessions INDEXED BY ` + sessionKey + ` SET work_key = ?, ended_at = ?, end_seq = ?,
-			outcome = ?, delivered = ?, ending = ?, ask_excerpt = ?, last_at = ?,
-			version = ?
+			outcome = ?, delivered = ?, ending = ?, ask_excerpt = ?, work_item = ?, worked_for_kind = ?,
+			worked_for = ?, last_at = ?, version = ?
 		WHERE agent_handle = ? AND turn_id = ? AND end_seq IS NULL`
 
 	// insertEndingStatement is the ended row of a turn that has none: it
@@ -252,8 +270,8 @@ const (
 	insertEndingStatement = `
 		INSERT INTO executor_sessions (agent_handle, turn_id, conversation_key,
 			work_key, ended_at, end_seq, outcome, delivered, ending, ask_excerpt,
-			last_at, first_seq, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			work_item, worked_for_kind, worked_for, last_at, first_seq, version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (agent_handle, turn_id) DO NOTHING`
 
 	// attemptsStatement is the older ended attempts at one unit of work in
@@ -290,6 +308,41 @@ const (
 	absorbServedStatement = `
 		DELETE FROM executor_session_serves INDEXED BY ` + servesKey + `
 		WHERE agent_handle = ? AND turn_id = ? AND conversation_key = ? AND end_seq <= ?`
+
+	// keepServedStatement keeps, of one turn a conversation reads as served,
+	// that it served it, as [absorbServedStatement] or [dropServedStatement]
+	// takes it: its row stands for as long as one serves ([served]).
+	keepServedStatement = `
+		INSERT INTO executor_ended_serves (agent_handle, turn_id, conversation_key, end_seq, ended_at)
+		SELECT v.agent_handle, v.turn_id, v.conversation_key, v.end_seq, s.ended_at
+		FROM executor_session_serves AS v INDEXED BY ` + servesKey + `
+		CROSS JOIN executor_sessions AS s INDEXED BY ` + sessionKey + `
+		WHERE v.agent_handle = ? AND v.turn_id = ? AND v.conversation_key = ? AND v.end_seq <= ?
+		  AND s.agent_handle = v.agent_handle AND s.turn_id = v.turn_id AND s.end_seq IS NOT NULL
+		ON CONFLICT (agent_handle, turn_id, conversation_key) DO NOTHING`
+
+	// readEndedStatement is what [keepEndedStatement] keeps of an ended turn's
+	// row, read before a later turn's end takes it.
+	readEndedStatement = `
+		SELECT conversation_key, end_seq, ended_at, outcome, delivered, ending, ask_excerpt, work_item,
+		       worked_for_kind, worked_for
+		FROM executor_sessions INDEXED BY ` + sessionKey + `
+		WHERE agent_handle = ? AND turn_id = ? AND end_seq IS NOT NULL`
+	keepEndedStatement = `
+		INSERT INTO executor_ended_turns (agent_handle, turn_id, conversation_key, end_seq, ended_at,
+			outcome, delivered, ending, ask_excerpt, work_item, worked_for_kind, worked_for)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (agent_handle, turn_id) DO NOTHING`
+
+	// deleteEndedStatement and deleteEndedServesStatement remove what is kept of
+	// one ended turn, seatEndedStatement and seatEndedServesStatement of every
+	// one a removed seat had.
+	deleteEndedStatement = `
+		DELETE FROM executor_ended_turns INDEXED BY ` + endedTurnKey + ` WHERE agent_handle = ? AND turn_id = ?`
+	deleteEndedServesStatement = `
+		DELETE FROM executor_ended_serves INDEXED BY ` + endedServesKey + ` WHERE agent_handle = ? AND turn_id = ?`
+	seatEndedStatement       = `DELETE FROM executor_ended_turns WHERE agent_handle = ?`
+	seatEndedServesStatement = `DELETE FROM executor_ended_serves WHERE agent_handle = ?`
 
 	// dropServedStatement deletes one turn a conversation reads as served.
 	dropServedStatement = `
@@ -1185,7 +1238,8 @@ type endBody struct {
 // ([Session.WentOn]).
 func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, error) {
 	if !present(p.Handle) || !present(p.Turn) || !p.Ending.Within() ||
-		len(p.AskExcerpt) > AskExcerptMaxBytes || !servedValid(p.Served, p.ConversationKey) {
+		len(p.AskExcerpt) > AskExcerptMaxBytes || !executorkeep.WorkItemWithin(p.WorkItem) ||
+		!p.WorkedFor.Within() || !servedValid(p.Served, p.ConversationKey) {
 		return 0, nil
 	}
 	if _, tombed, tombErr := readTomb(ctx, tx, p.Handle, p.Turn); tombErr != nil || tombed {
@@ -1236,11 +1290,16 @@ func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, erro
 		written += absorbed
 		delivered = delivered || merged
 	}
+	var worked executorkeep.WorkedFor
+	if p.WorkedFor != nil {
+		worked = *p.WorkedFor
+	}
 	var res sql.Result
 	if found {
 		res, err = tx.ExecContext(ctx, endRowStatement,
 			work, c.at(), c.packed, string(p.Ending.Outcome), flag(delivered),
-			string(body.Ending), p.AskExcerpt, c.at(), c.packed, p.Handle, p.Turn)
+			string(body.Ending), p.AskExcerpt, p.WorkItem, string(worked.Kind), worked.Name,
+			c.at(), c.packed, p.Handle, p.Turn)
 	} else {
 		// NOTHING WAS CAPTURED OR BEGUN: an ended row naming no object keeps
 		// the ending alone for the conversation's next turn. It absorbs
@@ -1248,7 +1307,7 @@ func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, erro
 		res, err = tx.ExecContext(ctx, insertEndingStatement,
 			p.Handle, p.Turn, p.ConversationKey, work, c.at(), c.packed,
 			string(p.Ending.Outcome), flag(delivered), string(body.Ending), p.AskExcerpt,
-			c.at(), c.packed, c.packed)
+			p.WorkItem, string(worked.Kind), worked.Name, c.at(), c.packed, c.packed)
 	}
 	if err != nil {
 		return written, fmt.Errorf("executordomain: end %s's turn %s at %s: %w",
@@ -1344,11 +1403,11 @@ func retireSpent(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, e
 			return written, listErr
 		}
 		for _, turn := range turns {
-			if res, err = tx.ExecContext(ctx, dropServedStatement, p.Handle, turn, p.ConversationKey); err != nil {
-				return written, fmt.Errorf("executordomain: drop %s's served turn %s at %s: %w",
-					p.Handle, turn, c.position, err)
+			n, dropErr := takeServed(ctx, tx, c, dropServedStatement, p.Handle, turn, p.ConversationKey)
+			if dropErr != nil {
+				return written, dropErr
 			}
-			written += affected(res)
+			written += n
 		}
 	}
 	return written, nil
@@ -1380,8 +1439,8 @@ func turnsNaming(ctx context.Context, tx *sql.Tx, statement, handle, conversatio
 	return out, errors.Join(rows.Err(), rows.Close())
 }
 
-// absorb deletes the conversation's ended rows the ending turn stands in for,
-// and reports whether an older attempt at its work delivered the work's reply:
+// absorb takes the ended rows the ending turn stands in for off its conversation
+// ([keepEnded]), and reports whether an older attempt delivered the work's reply:
 //   - exactly the turns its first read handed out ([Capture.Absorbs]) that
 //     ended at or before that read; one the read left out (past [MaxEndings],
 //     or ended later) stays for the next read to show, never gone untold;
@@ -1423,13 +1482,11 @@ func absorb(ctx context.Context, tx *sql.Tx, c applyContext, p End, work string,
 		written += n
 		// NO HOLD IS ASKED: dropping what the conversation reads releases no
 		// session, which stays on the turn's own row for whoever holds it.
-		res, execErr := tx.ExecContext(ctx, absorbServedStatement, p.Handle, shown, p.ConversationKey,
-			row.readThrough)
-		if execErr != nil {
-			return written, false, fmt.Errorf("executordomain: absorb %s's served turn %s at %s: %w",
-				p.Handle, shown, c.position, execErr)
+		if n, dropErr = takeServed(ctx, tx, c, absorbServedStatement, p.Handle, shown, p.ConversationKey,
+			row.readThrough); dropErr != nil {
+			return written, false, dropErr
 		}
-		written += affected(res)
+		written += n
 	}
 	return written, delivered, nil
 }
@@ -1466,9 +1523,79 @@ func olderAttempts(ctx context.Context, tx *sql.Tx, handle, conversationKey, wor
 	return out, errors.Join(rows.Err(), rows.Close())
 }
 
+// takeServed runs statement, a delete of what handle's conversationKey reads as
+// served of turn, first keeping that turn served it ([keepServedStatement]): a run
+// of that conversation that waited is told the turn all the same. through is the
+// newest position statement takes, any where it is not given.
+func takeServed(ctx context.Context, tx *sql.Tx, c applyContext, statement, handle, turn,
+	conversationKey string, through ...any) (int, error) {
+
+	upTo := through
+	if len(upTo) == 0 {
+		upTo = []any{int64(math.MaxInt64)}
+	}
+	written := 0
+	for _, one := range []struct {
+		sql  string
+		more []any
+	}{{keepServedStatement, upTo}, {statement, through}} {
+		res, err := tx.ExecContext(ctx, one.sql, append([]any{handle, turn, conversationKey}, one.more...)...)
+		if err != nil {
+			return written, fmt.Errorf("executordomain: take %s's served turn %s at %s: %w",
+				handle, turn, c.position, err)
+		}
+		written += affected(res)
+	}
+	return written, nil
+}
+
+// endedTurn is what [keepEnded] keeps of an ended turn's row.
+type endedTurn struct {
+	conversationKey, outcome, ending, ask, workItem, workedForKind, workedFor string
+	endSeq, endedAt                                                           int64
+	delivered                                                                 int
+}
+
+// readEnded is handle's turn's ended row as [keepEnded] keeps it, false where
+// it has none.
+func readEnded(ctx context.Context, tx *sql.Tx, handle, turn string) (endedTurn, bool, error) {
+	var (
+		row endedTurn
+		raw string
+	)
+	err := tx.QueryRowContext(ctx, readEndedStatement, handle, turn).Scan(&row.conversationKey, &row.endSeq,
+		&row.endedAt, &row.outcome, &row.delivered, &raw, &row.ask, &row.workItem, &row.workedForKind, &row.workedFor)
+	if errors.Is(err, sql.ErrNoRows) {
+		return row, false, nil
+	}
+	if err != nil {
+		return row, false, fmt.Errorf("executordomain: read how %s's turn %s ended: %w", handle, turn, err)
+	}
+	var ending executorkeep.Ending
+	if err = json.Unmarshal([]byte(raw), &ending); err != nil {
+		return row, false, fmt.Errorf("executordomain: %s's turn %s's ending: %w", handle, turn, err)
+	}
+	told, err := json.Marshal(ending.Told())
+	row.ending = string(told)
+	return row, true, err
+}
+
+// keepEnded keeps what a run of the seat that waited is told of turn, whose row a later
+// turn's end just took ([Reader.EndedSince]): how it ended and its words, never its session.
+// THE LATER TURN DOES NOT SAY IT: it was told of this one, but its own row holds its
+// own ask and what it landed.
+func keepEnded(ctx context.Context, tx *sql.Tx, c applyContext, handle, turn string, row endedTurn) (int, error) {
+	res, err := tx.ExecContext(ctx, keepEndedStatement, handle, turn, row.conversationKey, row.endSeq, row.endedAt,
+		row.outcome, row.delivered, row.ending, row.ask, row.workItem, row.workedForKind, row.workedFor)
+	if err != nil {
+		return 0, fmt.Errorf("executordomain: keep how %s's turn %s ended at %s: %w", handle, turn, c.position, err)
+	}
+	return affected(res), nil
+}
+
 // dropUnheld runs statement, a delete of one ended turn's row, unless a live
-// turn of the seat other than except holds that turn as its base or another
-// conversation reads it as served.
+// turn of the seat other than except, the one ending, holds that turn as its base or
+// another conversation reads it as served, and keeps how the turn ended ([keepEnded]).
 func dropUnheld(ctx context.Context, tx *sql.Tx, c applyContext, statement, handle, turn,
 	except string, args ...any) (int, error) {
 
@@ -1479,22 +1606,29 @@ func dropUnheld(ctx context.Context, tx *sql.Tx, c applyContext, statement, hand
 	if holds, err = served(ctx, tx, handle, turn, ""); err != nil || holds {
 		return 0, err
 	}
+	ended, found, err := readEnded(ctx, tx, handle, turn)
+	if err != nil || !found {
+		return 0, err
+	}
 	res, err := tx.ExecContext(ctx, statement, args...)
 	if err != nil {
 		return 0, fmt.Errorf("executordomain: delete %s's turn %s at %s: %w",
 			handle, turn, c.position, err)
 	}
-	deleted := affected(res)
-	if deleted == 0 {
+	written := affected(res)
+	if written == 0 {
 		return 0, nil
 	}
-	n, err := releaseSessionObjects(ctx, tx, c, handle, turn)
-	if err != nil {
-		return deleted + n, err
+	n, err := keepEnded(ctx, tx, c, handle, turn, ended)
+	if written += n; err != nil {
+		return written, err
 	}
-	m, err := releaseSummary(ctx, tx, c, handle, turn)
-	n += m
-	return deleted + n, err
+	n, err = releaseSessionObjects(ctx, tx, c, handle, turn)
+	if written += n; err != nil {
+		return written, err
+	}
+	n, err = releaseSummary(ctx, tx, c, handle, turn)
+	return written + n, err
 }
 
 // tomb writes a turn's tombstone, keeping the first one a turn was given.
@@ -1525,7 +1659,8 @@ func applyDelete(ctx context.Context, tx *sql.Tx, c applyContext, p Delete) (int
 	return removeTurn(ctx, tx, c, p.Handle, p.Turn)
 }
 
-// removeTurn deletes one turn's row, its tombstone, its summary, and what its
+// removeTurn deletes one turn's row, its tombstone, its summary, what is kept of
+// how it ended once a later end took its row ([keepEnded]), and what its
 // session keeps apart ([releaseSessionObjects]).
 //
 // THE TOMBSTONE GOES TOO, unlike any other delete's: it refuses a record
@@ -1541,7 +1676,7 @@ func removeTurn(ctx context.Context, tx *sql.Tx, c applyContext, handle, turn st
 	}
 	written := 0
 	for _, statement := range []string{deleteSessionStatement, deleteTombStatement, turnServedStatement,
-		releaseSummaryStatement} {
+		releaseSummaryStatement, deleteEndedStatement, deleteEndedServesStatement} {
 		res, err := tx.ExecContext(ctx, statement, handle, turn)
 		if err != nil {
 			return written, fmt.Errorf("executordomain: delete %s's turn %s at %s: %w",
@@ -1641,6 +1776,8 @@ func removeSeat(ctx context.Context, tx *sql.Tx, c applyContext, handle string) 
 	}{
 		{seatRowsStatement, []any{handle}},
 		{seatServedStatement, []any{handle}},
+		{seatEndedStatement, []any{handle}},
+		{seatEndedServesStatement, []any{handle}},
 		{seatSummariesStatement, []any{handle}},
 		{seatHarnessFilesStatement, []any{handle}},
 		{seatHarnessEntriesStatement, []any{handle}},

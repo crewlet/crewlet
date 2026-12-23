@@ -134,7 +134,8 @@ type ConversationSession struct {
 	// On by default. Off, no session is captured, continued or offered back
 	// (kept ones included; a running launch is refused at its next call to a
 	// session tool, which asks the revision its node runs), no conversation head
-	// is read, and no turn is told how earlier ones ended: one safe live kill
+	// is read, and no turn is told how others of its seat ended, a run carried
+	// on after a wait included: one safe live kill
 	// switch for everything a conversation carries between turns. How each turn
 	// ended is still recorded on the executor log, the account of the turn.
 	Enabled Toggle `yaml:"enabled,omitempty" json:"enabled,omitzero" desc:"Keep each executor launch's harness session, continue it in the turn's relaunches and the conversation's next turn, and tell that turn how the conversation's earlier turns ended (default on; off keeps and continues no session, offers no tool to read them, and still records how each turn ended)."`

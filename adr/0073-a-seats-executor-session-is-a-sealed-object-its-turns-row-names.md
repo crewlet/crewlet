@@ -1212,7 +1212,8 @@ ended turn is terminal.
 What happens to a row is the domain's and nothing else's: a later turn's `end`
 absorbs exactly the ended turns its first launch's read handed out — the head
 it was handed, the endings it was told and the siblings it was offered, carried
-on its begin or its captures — so what a conversation still holds is what no
+on its begin or its captures, keeping of each how it ended for a run of the seat
+that waited ([ADR-0176](0176-a-seats-runs-see-and-message-each-other.md)) — so what a conversation still holds is what no
 ended turn was shown, and the next read shows all of it; a seat's byte budget
 releases the oldest ended sessions; the company's conversation retention deletes
 a row past its last instant, ended or not but never one whose run is live, and

@@ -1430,11 +1430,17 @@ func (c *Coordinator) keptOn(ctx context.Context, run PendingRun) string {
 // node that kept its box ([SessionPolicy.KeptOnRead]), read within
 // [MediaReadersRoom]; an answer not read is no.
 func (c *Coordinator) keptOnRead(ctx context.Context) bool {
+	return c.logReads(ctx, func(p SessionPolicy) bool { return p.KeptOnRead })
+}
+
+// logReads is what field says of the policy the executor log's readers allow,
+// read within [MediaReadersRoom]; an answer not read is no.
+func (c *Coordinator) logReads(ctx context.Context, field func(SessionPolicy) bool) bool {
 	if c.keep == nil {
 		return false
 	}
 	read, cancel := context.WithTimeout(ctx, MediaReadersRoom)
 	defer cancel()
 	policy, err := c.keep.Policy(read)
-	return err == nil && policy.KeptOnRead
+	return err == nil && field(policy)
 }

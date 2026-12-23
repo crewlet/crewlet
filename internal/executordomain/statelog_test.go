@@ -432,6 +432,18 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		op, scope = executordomain.OpEnd, seatScope(id)
 		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}, Served: []string{"chat:other"}}
+	case "End.WorkItem":
+		// A TURN CHARGED TO A WORK ITEM, which a run of the seat on that item is
+		// told of when it is carried on.
+		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
+		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}, WorkItem: "worklet:t-1"}
+	case "End.WorkedFor":
+		// A TURN THAT SAYS WHOM IT WORKED FOR.
+		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
+		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+			Ending:    executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted},
+			WorkedFor: &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "lead"}}
 	case "End.Ending.Unkept.Loss":
 		// A TURN WHOSE NEWEST CAPTURE WAS NOT KEPT, naming why in the one
 		// vocabulary: an older build retains the end rather than say it bare.

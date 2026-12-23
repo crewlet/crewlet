@@ -181,6 +181,13 @@ type State struct {
 	// time.
 	LaunchedAt time.Time `json:"launched_at,omitzero"`
 
+	// EndedThrough is the packed executor log position the launch's brief told
+	// the seat's ended turns through (internal/agent/prompts' Meanwhile), so
+	// the next brief to a session holding that one tells only later ones. Zero
+	// where no brief of the turn told any: a first launch's, or one whose read
+	// failed, after which the next tells them from the turn's start.
+	EndedThrough int64 `json:"ended_through,omitempty"`
+
 	// Deadline is the instant the turn's wall-clock cap ends, in UTC — a
 	// scheduled fire's cap from the moment the turn began, on the fleet's
 	// time (ADR-0203) — and zero for a turn with none.

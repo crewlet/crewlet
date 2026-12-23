@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/incarnation"
 )
 
@@ -441,7 +442,7 @@ func keptCallOf(call *NoteCall) *NoteCall {
 // validNoteSession reports whether session is a call's session a serve keeps:
 // of the id charset, at most [MaxNoteCallBytes] of it.
 func validNoteSession(session string) bool {
-	return session != "" && len(session) <= MaxNoteCallBytes && !strings.ContainsFunc(session, outsideIDCharset)
+	return session != "" && len(session) <= MaxNoteCallBytes && !strings.ContainsFunc(session, executorkeep.OutsideIDCharset)
 }
 
 // validNoteCallID reports whether id is a call's id a serve keeps: a JSON
@@ -464,7 +465,7 @@ func jsonInteger(text string) bool {
 func idString(text string) bool {
 	inner, opened := strings.CutPrefix(text, `"`)
 	inner, closed := strings.CutSuffix(inner, `"`)
-	return opened && closed && !strings.ContainsFunc(inner, outsideIDCharset)
+	return opened && closed && !strings.ContainsFunc(inner, executorkeep.OutsideIDCharset)
 }
 
 // ServeLoss is why a hook's serve is known not to have reached its job's

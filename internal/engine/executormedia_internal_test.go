@@ -316,6 +316,17 @@ func TestATakeNamesAShedOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 	logReaderGate(t, executordomain.ShedCaptureVersion, func(p sandbox.SessionPolicy) bool { return p.ShedRead })
 }
 
+// AN END SAYS WHOM ITS TURN WORKED FOR ONLY ONCE EVERY LOG READER READS IT, as a
+// take names a shed: an older applier would defer the end, and its seat's
+// releases with it.
+//
+// Mutation: answer workedFor whatever, or read it off another version, and a
+// case goes red.
+func TestAnEndSaysWhomItWorkedForOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
+	t.Parallel()
+	logReaderGate(t, executordomain.WorkedForEndVersion, func(p sandbox.SessionPolicy) bool { return p.WorkedForRead })
+}
+
 // logReaderGate holds the policy's answer got to the executor log's readers
 // at plain, the version a gated field is stamped at, whatever the stamp
 // readers answer.

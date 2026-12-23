@@ -179,7 +179,7 @@ func (r executorRecords) End(ctx context.Context, e sandbox.EndRecord) (sandbox.
 	call := executordomain.Call{By: sandboxAuthor, OpID: executordomain.EndOpID(e.Minted, e.Handle, e.Turn)}
 	res, err := r.log.End(ctx, call, executordomain.NewEnd{Handle: e.Handle, Turn: e.Turn,
 		ConversationKey: e.ConversationKey, WorkKey: e.WorkKey, Ask: e.Ask, Ending: e.Ending,
-		Served: e.Served})
+		WorkItem: e.WorkItem, WorkedFor: e.WorkedFor, Served: e.Served})
 	switch {
 	case err == nil && res.Outcome == statelog.OutcomeApplied:
 		return sandbox.LogLanded, nil
@@ -222,7 +222,7 @@ func (k executorKeep) Policy(ctx context.Context) (sandbox.SessionPolicy, error)
 	policy.MediaApart, policy.MediaUnread, policy.MediaBelow = media.apart, media.unread, media.below
 	policy.KeptBound, policy.KeptBelow = media.kept, media.keptBelow
 	policy.PlainRead, policy.KeptOnRead, policy.BoxArchiveRead = media.plain, media.keptOn, media.boxArchive
-	policy.ShedRead = media.shed
+	policy.ShedRead, policy.WorkedForRead = media.shed, media.workedFor
 	return policy, nil
 }
 
@@ -271,8 +271,10 @@ type mediaAnswer struct {
 	// that kept its box (executordomain.KeptOnEndVersion), and boxArchive a
 	// sealed box's records (executordomain.BoxArchiveVersion), and shed a
 	// capture naming the plan files its pack shed
-	// (executordomain.ShedCaptureVersion), whatever the rest answer.
-	plain, keptOn, boxArchive, shed bool
+	// (executordomain.ShedCaptureVersion), and workedFor an end naming whom
+	// its turn worked for (executordomain.WorkedForEndVersion), whatever the
+	// rest answer.
+	plain, keptOn, boxArchive, shed, workedFor bool
 
 	// harness is whether every log reader reads a record of a seat's
 	// harness files (executordomain.HarnessRecordVersion), which a take of
@@ -354,6 +356,7 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 	_, _, keptOnBelow := firstBelow(readers, 0, executordomain.KeptOnEndVersion)
 	_, _, boxArchiveBelow := firstBelow(readers, 0, executordomain.BoxArchiveVersion)
 	_, _, shedBelow := firstBelow(readers, 0, executordomain.ShedCaptureVersion)
+	_, _, workedForBelow := firstBelow(readers, 0, executordomain.WorkedForEndVersion)
 	harness := func(want int, record string) harnessReaders {
 		if node, version, ok := firstBelow(readers, 1, want); ok {
 			return harnessReaders{below: fmt.Sprintf("node %s reads the executor log to record version %d, "+
@@ -367,6 +370,7 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 	}
 	answer := func(a mediaAnswer) mediaAnswer {
 		a.plain, a.keptOn, a.boxArchive, a.shed = !plainBelow, !keptOnBelow, !boxArchiveBelow, !shedBelow
+		a.workedFor = !workedForBelow
 		a.harness = harness(executordomain.HarnessRecordVersion, "a seat's harness files are")
 		a.late = harness(executordomain.HarnessLateRecordVersion, "harness memory that waited is")
 		return a
@@ -734,17 +738,23 @@ func (e *Engine) runEnded(ctx context.Context, turnID string) bool {
 
 // runTurnEnd is the end of the turn run's row belongs to, ending as ending.
 func runTurnEnd(run sandbox.PendingRun, ending executorkeep.Ending) sandbox.TurnEnd {
-	return sandbox.TurnEnd{Handle: run.AgentHandle, TurnID: run.TurnID,
+	end := sandbox.TurnEnd{Handle: run.AgentHandle, TurnID: run.TurnID,
 		ConversationKey: run.ConversationKey, WorkKey: run.WorkKey, WorkSince: run.WorkSince,
 		Ask: run.TaskDescription, Ending: ending}
+	end.WorkItem, end.WorkedFor = sandbox.WorkedOn(run)
+	return end
 }
 
 // telTurnEnd is the end of the turn tel describes, ending as ending: for a
 // dispatched turn whose executor's launch opened a run row that the launch
 // then abandoned, so no row is left to owe it on.
 func telTurnEnd(tel turnTelemetry, ending executorkeep.Ending) sandbox.TurnEnd {
-	return sandbox.TurnEnd{Handle: tel.handle, TurnID: tel.runID, ConversationKey: tel.convKey,
+	end := sandbox.TurnEnd{Handle: tel.handle, TurnID: tel.runID, ConversationKey: tel.convKey,
 		WorkKey: tel.workKey, WorkSince: tel.workSince, Ask: tel.title, Ending: ending}
+	end.WorkItem, end.WorkedFor = sandbox.WorkedOn(sandbox.PendingRun{AgentHandle: tel.handle,
+		WorkItem: tel.workItem, WorkingFor: tel.workingFor, Requester: tel.requester,
+		RequesterLogin: tel.requesterLogin, RequesterApps: tel.requesterApps})
+	return end
 }
 
 // endingOf is how a turn whose loop returned res ended: FAILED where a guard
