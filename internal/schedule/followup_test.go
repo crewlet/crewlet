@@ -101,11 +101,13 @@ func (b *followUpBook) FollowUpFired(_ context.Context, f executordomain.FollowU
 	return nil
 }
 
-// followUpOf is a one-shot of handle's due at at, scheduled from conversation.
+// followUpOf is a one-shot of handle's due at at, scheduled from conversation by
+// a turn on a task.
 func followUpOf(handle string, at time.Time, conversation string) executordomain.FollowUp {
 	return executordomain.FollowUp{ID: uuid.New(), Handle: handle, Turn: "0192f3c4-1d2e-7a8b-9c0d-1e2f3a4b5c6d",
 		ConversationKey: conversation, Task: "Check whether the deploy finished.", At: at,
 		WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", Grants: &[]iam.Grant{iam.GrantWorklet}},
+		WorkItem:   &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1", Project: "ENG"},
 		ByKind:     "agent", By: handle, ScheduledAt: at.Add(-time.Hour), Next: at}
 }
 
@@ -132,9 +134,11 @@ func withBook(book *followUpBook) func(*Options) {
 
 // A ONE-SHOT FOLLOW-UP FIRES ONCE, INTO ITS SEAT'S INBOX: claimed under scope
 // followup with the `once` label, stamped with its own partition and the
-// conversation its scheduling turn was on, carrying its task and whom that
-// turn worked for, and then done, so no later tick sends it again.
-// Mutation: skip the record of the fire, and the next tick sends it again.
+// conversation its scheduling turn was on, carrying its task, whom that turn
+// worked for and the work item it was on, and then done, so no later tick sends
+// it again.
+// Mutation: skip the record of the fire, and the next tick sends it again; leave
+// the work item off the wake, and the turn it starts is charged to nothing.
 func TestAOneShotFollowUpFiresOnceIntoItsSeatsInbox(t *testing.T) {
 	t.Parallel()
 	book := &followUpBook{}
@@ -154,6 +158,7 @@ func TestAOneShotFollowUpFiresOnceIntoItsSeatsInbox(t *testing.T) {
 	wake, _ := events.DataAs[*types.TaskAssigned](tasks[0].ev)
 	if fu := wake.FollowUp; fu == nil || fu.ID != f.ID.String() || fu.Seat != "qa" || fu.Turn != f.Turn ||
 		fu.Task != f.Task || fu.WorkingFor == nil || fu.WorkingFor.Seat != "ada" ||
+		fu.WorkItem == nil || *fu.WorkItem != *f.WorkItem ||
 		wake.Schedule != "" || wake.Description != "" || !wake.ScheduledAt.Equal(f.At) {
 		t.Errorf("the wake carries %+v (follow-up %+v)", wake, wake.FollowUp)
 	}

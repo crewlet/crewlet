@@ -176,5 +176,9 @@ func scanFollowUps(ctx context.Context, tx *sql.Tx, held *statelog.RowBytes, sta
 // followUpBytes is about what a follow-up weighs in an answer: its words, and
 // room for its fixed fields.
 func followUpBytes(f FollowUp) int {
-	return len(f.Task) + len(f.ConversationKey) + len(f.Cron) + len(f.Timezone) + len(f.By) + 512
+	size := len(f.Task) + len(f.ConversationKey) + len(f.Cron) + len(f.Timezone) + len(f.By) + 512
+	if f.WorkItem != nil {
+		size += len(f.WorkItem.ID) + len(f.WorkItem.Key) + len(f.WorkItem.Project)
+	}
+	return size
 }

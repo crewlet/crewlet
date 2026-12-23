@@ -1,0 +1,12 @@
+-- A follow-up keeps the work item its scheduling turn was on, so the turn each
+-- fire wakes is charged to it (ADR-0022, ADR-0212).
+--
+-- WHO HAS TO AGREE ON IT: every data node, identically, derived from the
+-- CREWLET_EXECUTOR_LOG stream by its one applier, as 0239 states for the row.
+--
+-- `work_item` is the JSON of the item as the record names it, its key and
+-- project as they read then ('' for a turn on none), as `working_for` is of a
+-- requester. No index: nothing asks for the follow-ups of an item.
+--
+-- NO BACKFILL: the follow-ups an older build applied name no item here.
+ALTER TABLE executor_followups ADD COLUMN work_item TEXT NOT NULL DEFAULT '';

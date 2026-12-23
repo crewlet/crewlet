@@ -31,6 +31,27 @@ func (e *Engine) followUpReaders(ctx context.Context) string {
 	return e.executorRecordReaders(ctx, executordomain.FollowUpRecordVersion, "a follow-up")
 }
 
+// followUpAsRead is n as every node the executor log counts reads it, or why it
+// may not be set yet. While one of them does not read a follow-up's work item
+// ([executordomain.FollowUpItemRecordVersion]) n is set NAMING NONE, never
+// refused: a rolling upgrade then costs its fires their charge, where a refusal
+// would cost the seat the follow-up.
+func (e *Engine) followUpAsRead(ctx context.Context, n executordomain.NewFollowUp) (executordomain.NewFollowUp,
+	string) {
+	if n.WorkItem != nil {
+		// THE HIGHER VERSION ANSWERS FOR BOTH, so an upgraded fleet is read once.
+		why := e.executorRecordReaders(ctx, executordomain.FollowUpItemRecordVersion, "a follow-up's work item")
+		if why == "" {
+			return n, ""
+		}
+		log.InfoContext(ctx, "followup_work_item_left_out", "handle", n.Handle, "followup", n.ID.String(),
+			"turn", n.Turn, "work_item", n.WorkItem.Ref(), "reason", why,
+			"detail", "the turns this follow-up wakes are charged to no work item")
+		n.WorkItem = nil
+	}
+	return n, e.followUpReaders(ctx)
+}
+
 // firesFollowUps reports whether the tick has follow-ups to read on this
 // company: an estate router to read them through and an agent seat that may
 // have scheduled one, so a company with no schedule still fires them.
@@ -128,7 +149,8 @@ var _ builtin.FollowUpBook = (*Engine)(nil)
 // call is the same operation, and schedules nothing twice.
 func (e *Engine) SetFollowUp(ctx context.Context, asked time.Time, n executordomain.NewFollowUp) (
 	executordomain.FollowUpResult, error) {
-	if why := e.followUpReaders(ctx); why != "" {
+	n, why := e.followUpAsRead(ctx, n)
+	if why != "" {
 		return executordomain.FollowUpResult{}, fmt.Errorf("%w: %s", builtin.ErrFollowUpsNotYet, why)
 	}
 	if e.router == nil {
