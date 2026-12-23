@@ -211,8 +211,10 @@ func TestAMootStateNoticeJoinsNoRun(t *testing.T) {
 			if told := toldOf(r, ev); told != "" {
 				t.Errorf("its writer is told %q", told)
 			}
-			if kept := len(r.e.dropStaleWakes(t.Context(), "swe", []*events.Event{ev})); (kept == 1) != c.runs {
-				t.Errorf("dispatch keeps %d, want one: %v", kept, c.runs)
+			left, ends := r.e.dropStaleWakes(t.Context(), "swe", []*events.Event{ev})
+			if (len(left) == 1) != c.joins || (len(left) > len(ends)) != c.runs {
+				t.Errorf("dispatch leaves %d, %d of them an end's; want one left: %v, for a turn: %v",
+					len(left), len(ends), c.joins, c.runs)
 			}
 		})
 	}
