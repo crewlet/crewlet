@@ -2,6 +2,7 @@ package appstoreconnect_test
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -451,6 +452,36 @@ func TestAProductsPricePointsAreReadTwentyPagesDeep(t *testing.T) {
 		err := prepare(t, s, false, appstoreconnect.ToolPublish, "subscriptionPrices_createInstance", "", priceOf("SUB3", point, ""))
 		if refusal(err) != want || (err != nil) != (want != "") || len(s.prices) != 20 {
 			t.Errorf("price point %s = %v after %d pages, want refusal %q after 20", point, err, len(s.prices), want)
+		}
+	}
+}
+
+// A BODY IS AT MOST 128 KIB, with a price in each of Apple's 175 territories in
+// it, and one a byte longer is refused before a request is made.
+//
+// Mutation: lower the bound, or raise it, and this fails.
+func TestABodyHoldsAPriceInEveryTerritory(t *testing.T) {
+	t.Parallel()
+	territories := make([]string, 175)
+	for i := range territories {
+		territories[i] = fmt.Sprintf("T%03d", i)
+	}
+	body := func(size int) object {
+		b := offerPrices(territories...)
+		attributes := object{"name": ""}
+		b["data"].(object)["attributes"] = attributes
+		data, err := json.Marshal(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		attributes["name"] = strings.Repeat("a", size-len(data))
+		return b
+	}
+	for size, want := range map[int]growth.RefusalKind{128 << 10: "", 128<<10 + 1: growth.RefusedInvalid} {
+		s := &store{}
+		err := prepare(t, s, false, appstoreconnect.ToolPublish, "subscriptionPromotionalOffers_updateInstance", "PO1", body(size))
+		if refusal(err) != want || (err != nil) != (want != "") || want != "" && len(s.kids) != 0 {
+			t.Errorf("a body of %d bytes = %v after the requests %v, want refusal %q", size, err, s.kids, want)
 		}
 	}
 }

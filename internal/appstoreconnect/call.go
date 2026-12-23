@@ -22,11 +22,14 @@ import (
 // The bounds of a generic call's arguments.
 const (
 	maxQueryValueBytes = 1000
-	maxBodyBytes       = 64 << 10
+	// maxBodyBytes holds a subscription's price in each of Apple's 175
+	// territories, about 75 KiB, with room for longer texts beside them. Sealed
+	// for an approval, a body of it stays within sandbox.MaxHeldArgsBytes.
+	maxBodyBytes = 128 << 10
 	// maxRefs bounds the resources one call may name, territories and other
 	// reference data aside: each is placed before the call is made, an app's
 	// price point by a read of its own. A price in each of Apple's 175
-	// territories fits, and two in each are past maxBodyBytes.
+	// territories fits.
 	maxRefs      = 200
 	maxListLimit = 200
 )
