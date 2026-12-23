@@ -1890,6 +1890,88 @@ func TestAReconcilerNeedsAStoreAndAnIdentity(t *testing.T) {
 
 // --- posture ---------------------------------------------------------------
 
+// postureReads is how often [concludedPosture] asks: a minute of reads that each run
+// their whole budget. LIVENESS ALONE, so a store that never answers ends its case.
+const postureReads = int(time.Minute / engine.ProbeReadBudget)
+
+// concludedPosture is the posture r concludes from a read its store answered in time, or
+// a read's error: the first that is no deadline, which a loaded runner does not explain.
+//
+// NEVER [engine.Reconciler.Posture] where the rule's answer is the claim: a read past
+// [engine.ProbeReadBudget], as a loaded runner's can be, it answers with serve, and
+// nothing tells that serve from one the rule concluded.
+func concludedPosture(ctx context.Context, r *engine.Reconciler) (posture configplane.Posture, err error) {
+	for range postureReads {
+		if posture, err = r.ReadPosture(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			return posture, err
+		}
+	}
+	return "", err
+}
+
+// posture is [concludedPosture] of p's node, empty and reported where no read was
+// answered. An Errorf, for the cases that ask from inside an apply.
+func (p *plane) posture(t *testing.T) configplane.Posture {
+	t.Helper()
+	posture, err := concludedPosture(t.Context(), p.recon)
+	if err != nil {
+		t.Errorf("no read of this node's posture was answered: %v", err)
+	}
+	return posture
+}
+
+// A POSTURE READ THE STORE DOES NOT ANSWER IN TIME IS ASKED AGAIN, and is a failure
+// where no read is answered. One that fails at once is a failure though the next would be
+// answered. None is taken for a node that serves.
+//
+// Mutations: ask [engine.Reconciler.Posture] in [concludedPosture], and all three are red
+// with its serve; ask again whatever the error, and the read that failed at once is red.
+func TestAPostureReadPastItsBudgetIsNotTakenForServe(t *testing.T) {
+	t.Parallel()
+	var late, down atomic.Bool
+	p := newPlane(t, func(o *engine.ReconcilerOptions) {
+		o.Fleet = &latePlane{ReconcilePlane: o.Fleet, late: &late, down: &down}
+	})
+	p.activate(t.Context(), t, grownCompanyDoc)
+
+	late.Store(true)
+	if got, err := concludedPosture(t.Context(), p.recon); err != nil || got != configplane.PostureWait {
+		t.Errorf("posture = %q, %v, want wait from the read after the late one", got, err)
+	}
+	if late.Load() {
+		t.Error("no read was held past its budget, so nothing is staged")
+	}
+
+	down.Store(true)
+	if got, err := concludedPosture(t.Context(), p.recon); err == nil {
+		t.Errorf("posture = %q past a read that failed at once, want its error", got)
+	}
+
+	over, end := context.WithDeadline(t.Context(), time.Now())
+	defer end()
+	if got, err := concludedPosture(over, p.recon); err == nil {
+		t.Errorf("posture = %q from a store that answers no read in time, want its error", got)
+	}
+}
+
+// latePlane holds its next read of the pointer until that read's context ends, or fails
+// it at once, as told.
+type latePlane struct {
+	engine.ReconcilePlane
+	late, down *atomic.Bool
+}
+
+func (l *latePlane) Target(ctx context.Context) (coord.Activation, bool, error) {
+	switch {
+	case l.late.CompareAndSwap(true, false):
+		<-ctx.Done()
+		return coord.Activation{}, false, ctx.Err()
+	case l.down.CompareAndSwap(true, false):
+		return coord.Activation{}, false, errors.New("the control plane is unreachable")
+	}
+	return l.ReconcilePlane.Target(ctx)
+}
+
 func TestACurrentNodeServes(t *testing.T) {
 	t.Parallel()
 	p := newPlane(t)
@@ -1897,7 +1979,7 @@ func TestACurrentNodeServes(t *testing.T) {
 	if err := p.recon.Tick(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := p.recon.Posture(t.Context()); got != configplane.PostureServe {
+	if got := p.posture(t); got != configplane.PostureServe {
 		t.Errorf("posture = %q, want serve", got)
 	}
 }
@@ -1907,7 +1989,7 @@ func TestAnUnconfiguredNodeIsNotDiverged(t *testing.T) {
 	// Nothing to converge on: any posture but serve would take every node of
 	// a brand-new deployment out of rotation before its first import.
 	p := newPlane(t)
-	if got := p.recon.Posture(t.Context()); got != configplane.PostureServe {
+	if got := p.posture(t); got != configplane.PostureServe {
 		t.Errorf("posture = %q, want serve", got)
 	}
 }
@@ -1919,7 +2001,7 @@ func TestOrdinaryPropagationLagIsNotDivergence(t *testing.T) {
 	p := newPlane(t)
 	p.activate(t.Context(), t, grownCompanyDoc)
 	// The pointer has moved and this node has not ticked.
-	if got := p.recon.Posture(t.Context()); got != configplane.PostureWait {
+	if got := p.posture(t); got != configplane.PostureWait {
 		t.Errorf("posture = %q, want wait", got)
 	}
 }
@@ -1934,7 +2016,7 @@ func TestAConfirmedLaggardShedsOnlyWhenAPeerHasTheEpoch(t *testing.T) {
 	p.activatePayload(t, "broken", brokenRevision)
 	_ = p.recon.Tick(t.Context())
 
-	if got := p.recon.Posture(t.Context()); got != configplane.PostureIsolated {
+	if got := p.posture(t); got != configplane.PostureIsolated {
 		t.Errorf("posture = %q, want isolated — nobody applied this epoch", got)
 	}
 
@@ -1949,7 +2031,7 @@ func TestAConfirmedLaggardShedsOnlyWhenAPeerHasTheEpoch(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := p.recon.Posture(t.Context()); got != configplane.PostureShed {
+	if got := p.posture(t); got != configplane.PostureShed {
 		t.Errorf("posture = %q, want shed — a healthy peer has the epoch", got)
 	}
 }
@@ -2450,7 +2532,7 @@ func TestACurrentNodeAdmitsWork(t *testing.T) {
 	if err := p.recon.Tick(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := p.recon.Posture(t.Context()); got != configplane.PostureServe {
+	if got := p.posture(t); got != configplane.PostureServe {
 		t.Fatalf("posture = %q, want serve", got)
 	}
 	if !p.recon.Admits() {
@@ -2465,7 +2547,7 @@ func TestOrdinaryLagStillAdmitsWork(t *testing.T) {
 	t.Parallel()
 	p := newPlane(t)
 	p.activate(t.Context(), t, grownCompanyDoc)
-	if got := p.recon.Posture(t.Context()); got != configplane.PostureWait {
+	if got := p.posture(t); got != configplane.PostureWait {
 		t.Fatalf("posture = %q, want wait", got)
 	}
 	if !p.recon.Admits() {
@@ -2494,7 +2576,7 @@ func TestASheddingNodeRefusesNewWork(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := p.recon.Posture(t.Context()); got != configplane.PostureShed {
+	if got := p.posture(t); got != configplane.PostureShed {
 		t.Fatalf("posture = %q, want shed", got)
 	}
 	if p.recon.Admits() {
@@ -2524,7 +2606,7 @@ func TestAnUnreadableControlPlaneReopensTheGate(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := p.recon.Posture(t.Context()); got != configplane.PostureShed {
+	if got := p.posture(t); got != configplane.PostureShed {
 		t.Fatalf("posture = %q, want shed — the premise", got)
 	}
 	if p.recon.Admits() {
@@ -2562,8 +2644,8 @@ func TestReadPostureReportsAnUnreadablePlaneAndStillReopensTheGate(t *testing.T)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := p.recon.ReadPosture(t.Context()); err != nil || got != configplane.PostureShed {
-		t.Fatalf("posture = %q, %v; want shed — the premise", got, err)
+	if got := p.posture(t); got != configplane.PostureShed {
+		t.Fatalf("posture = %q, want shed — the premise", got)
 	}
 	if p.recon.Admits() {
 		t.Fatal("a shedding node still admitted work — the premise")
@@ -2760,7 +2842,7 @@ func TestASuccessfulApplyIsNeverReportedAsADivergence(t *testing.T) {
 		where string
 	)
 	look := func(at string) {
-		posture := p.recon.Posture(t.Context())
+		posture := p.posture(t)
 		mu.Lock()
 		defer mu.Unlock()
 		seen = append(seen, sighting{at + " (" + where + ")", posture, e.Company() != nil})
@@ -2814,7 +2896,7 @@ func TestASuccessfulApplyIsNeverReportedAsADivergence(t *testing.T) {
 			t.Errorf("%s: configured = %v before the swap and %v after, want %v and true",
 				step.name, got[0].configured, got[1].configured, step.configured)
 		}
-		if posture := p.recon.Posture(t.Context()); posture != configplane.PostureServe {
+		if posture := p.posture(t); posture != configplane.PostureServe {
 			t.Errorf("%s: posture after the apply = %s, want serve", step.name, posture)
 		}
 	}
@@ -2857,7 +2939,7 @@ func TestAFailedApplyIsReportedOnceItConcludes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var during configplane.Posture
-	window.observe(func() { during = p.recon.Posture(t.Context()) })
+	window.observe(func() { during = p.posture(t) })
 
 	attempt := func(want, wantAfter configplane.Posture) {
 		t.Helper()
@@ -2868,7 +2950,7 @@ func TestAFailedApplyIsReportedOnceItConcludes(t *testing.T) {
 		if during != want {
 			t.Errorf("posture while the attempt ran = %q, want %s", during, want)
 		}
-		if after := p.recon.Posture(t.Context()); after != wantAfter {
+		if after := p.posture(t); after != wantAfter {
 			t.Errorf("posture once it failed = %s, want %s", after, wantAfter)
 		}
 	}
@@ -2885,7 +2967,7 @@ func TestAFailedApplyIsReportedOnceItConcludes(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := p.recon.Posture(t.Context()); got != configplane.PostureShed {
+	if got := p.posture(t); got != configplane.PostureShed {
 		t.Fatalf("posture beside a peer that has the epoch = %s, want shed", got)
 	}
 	for range configplane.MaxApplyAttempts - 2 {
@@ -2914,9 +2996,9 @@ func TestAnApplyThatOutlastsTheGraceIsConfirmedLag(t *testing.T) {
 
 	var early, late, healthyPeer configplane.Posture
 	window.observe(func() {
-		early = p.recon.Posture(t.Context())
+		early = p.posture(t)
 		clock.Add(int64(configplane.LagGrace))
-		late = p.recon.Posture(t.Context())
+		late = p.posture(t)
 		// A peer that has the epoch, fresh on the clock as it now reads.
 		if err := p.fleet.RecordApply(t.Context(), coord.NodeApply{
 			NodeID: "node-b", Epoch: epoch, Status: string(configplane.StatusOK),
@@ -2924,7 +3006,7 @@ func TestAnApplyThatOutlastsTheGraceIsConfirmedLag(t *testing.T) {
 		}); err != nil {
 			t.Error(err)
 		}
-		healthyPeer = p.recon.Posture(t.Context())
+		healthyPeer = p.posture(t)
 	})
 	if err := p.recon.Tick(t.Context()); err != nil {
 		t.Fatalf("tick: %v", err)
@@ -2942,7 +3024,7 @@ func TestAnApplyThatOutlastsTheGraceIsConfirmedLag(t *testing.T) {
 	}
 	// The finished apply returns the node to serving and stops the lag
 	// clock: nothing it waited out counts against the next epoch.
-	if got := p.recon.Posture(t.Context()); got != configplane.PostureServe {
+	if got := p.posture(t); got != configplane.PostureServe {
 		t.Errorf("posture after the apply = %s, want serve", got)
 	}
 	window.observe(func() {})
@@ -2953,7 +3035,7 @@ func TestAnApplyThatOutlastsTheGraceIsConfirmedLag(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := p.recon.Posture(t.Context()); got != configplane.PostureWait {
+	if got := p.posture(t); got != configplane.PostureWait {
 		t.Errorf("posture on a new epoch an hour after the last apply = %s, want wait — "+
 			"the lag the last epoch waited out was counted against this one", got)
 	}
@@ -3011,7 +3093,7 @@ func TestTheRecoveryApplyIsJudgedOnTheCorrectedEpochAlone(t *testing.T) {
 		t.Fatalf("the starting revision did not apply: %v", err)
 	}
 	failEverywhere(t, p, window, 1)
-	if got := p.recon.Posture(t.Context()); got != configplane.PostureIsolated {
+	if got := p.posture(t); got != configplane.PostureIsolated {
 		t.Fatalf("posture after a revision that failed alone = %s, want isolated", got)
 	}
 
@@ -3020,7 +3102,7 @@ func TestTheRecoveryApplyIsJudgedOnTheCorrectedEpochAlone(t *testing.T) {
 	var during configplane.Posture
 	window.observe(func() {
 		peerApplied(t, p, fixed, now())
-		during = p.recon.Posture(t.Context())
+		during = p.posture(t)
 	})
 	if err := p.recon.Tick(t.Context()); err != nil {
 		t.Fatalf("the corrected revision did not apply: %v", err)
@@ -3032,7 +3114,7 @@ func TestTheRecoveryApplyIsJudgedOnTheCorrectedEpochAlone(t *testing.T) {
 		t.Errorf("posture while applying the corrected revision beside a peer that has it = %s, "+
 			"want wait — the lag waited out on the bad revision was counted against the fix", during)
 	}
-	if got := p.recon.Posture(t.Context()); got != configplane.PostureServe {
+	if got := p.posture(t); got != configplane.PostureServe {
 		t.Errorf("posture once the fix applied = %s, want serve", got)
 	}
 }
@@ -3059,7 +3141,7 @@ func TestAnEpochNotYetMetCarriesNothingFromTheLastOne(t *testing.T) {
 	}
 	bad := failEverywhere(t, p, window, configplane.MaxApplyAttempts)
 	peerApplied(t, p, bad, now())
-	if got := p.recon.Posture(t.Context()); got != configplane.PostureStuck {
+	if got := p.posture(t); got != configplane.PostureStuck {
 		t.Fatalf("posture out of retries beside a peer that has the epoch = %s, want stuck", got)
 	}
 
@@ -3067,7 +3149,7 @@ func TestAnEpochNotYetMetCarriesNothingFromTheLastOne(t *testing.T) {
 	fixed := activateRemotely(t, p, companyDoc)
 	peerApplied(t, p, fixed, now())
 	// No tick yet: this node has not attempted the corrected epoch at all.
-	if got := p.recon.Posture(t.Context()); got != configplane.PostureWait {
+	if got := p.posture(t); got != configplane.PostureWait {
 		t.Errorf("posture before any attempt at the corrected epoch = %s, want wait", got)
 	}
 	if !p.recon.Admits() {
@@ -3100,10 +3182,10 @@ func TestAHungApplyStaysLateAcrossANewActivation(t *testing.T) {
 	moveOn := func() {
 		next = activateRemotely(t, p, companyDoc)
 		peerApplied(t, p, next, now())
-		early = p.recon.Posture(t.Context())
+		early = p.posture(t)
 		clock.Add(int64(configplane.LagGrace))
 		peerApplied(t, p, next, now())
-		hung = p.recon.Posture(t.Context())
+		hung = p.posture(t)
 	}
 	e.SetOnCompanyPublished(func(context.Context) { once.Do(moveOn) })
 	if err := p.recon.Tick(t.Context()); err != nil {
@@ -3118,7 +3200,7 @@ func TestAHungApplyStaysLateAcrossANewActivation(t *testing.T) {
 	}
 	// The attempt ended, so the tick is free to meet the newer epoch: the
 	// time it was held no longer counts against it.
-	if got := p.recon.Posture(t.Context()); got != configplane.PostureWait {
+	if got := p.posture(t); got != configplane.PostureWait {
 		t.Errorf("posture once the attempt ended, before the tick meets the newer epoch = %s, "+
 			"want wait", got)
 	}

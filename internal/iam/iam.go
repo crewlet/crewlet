@@ -156,6 +156,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/google/uuid"
@@ -215,7 +216,9 @@ const segment = `[a-z0-9]+(?:-[a-z0-9]+)*`
 // and machine handles with no prefix to tell them apart, so `jane` would be a
 // login that an audit row cannot distinguish from a seat called `jane`. A dot
 // is not in the seat-handle grammar, so `jane.doe` can never be one.
-var loginPattern = regexp.MustCompile(`^` + segment + `(?:\.` + segment + `)+$`)
+var loginPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^` + segment + `(?:\.` + segment + `)+$`)
+})
 
 // handlePattern is a machine's handle: two or more segments joined by a COLON.
 //
@@ -225,7 +228,9 @@ var loginPattern = regexp.MustCompile(`^` + segment + `(?:\.` + segment + `)+$`)
 // segmented shape the coordination layer already addresses resources with. An
 // empty segment is refused rather than tolerated: a name with one is a key
 // nothing can decode, and the write lands while every listing misses it.
-var handlePattern = regexp.MustCompile(`^` + segment + `(?::` + segment + `)+$`)
+var handlePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^` + segment + `(?::` + segment + `)+$`)
+})
 
 // MaxLogin bounds a person's login and a machine's handle, in bytes — which
 // is characters too, since both grammars admit ASCII alone.
@@ -238,7 +243,7 @@ var handlePattern = regexp.MustCompile(`^` + segment + `(?::` + segment + `)+$`)
 const MaxLogin = 64
 
 // ValidLogin reports whether s is a well-formed person login.
-func ValidLogin(s string) bool { return len(s) <= MaxLogin && loginPattern.MatchString(s) }
+func ValidLogin(s string) bool { return len(s) <= MaxLogin && loginPattern().MatchString(s) }
 
 // seatHandlePattern is a seat handle: ONE run of lowercase alphanumerics and
 // hyphens, starting with an alphanumeric.
@@ -249,7 +254,7 @@ func ValidLogin(s string) bool { return len(s) <= MaxLogin && loginPattern.Match
 // Looser than [segment] in one direction only — it admits a trailing or doubled
 // hyphen, which is what a slug of a name like "R & D -" produces and what
 // companies already run on — and that looseness cannot reach a separator.
-var seatHandlePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+var seatHandlePattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`) })
 
 // ValidSeatHandle reports whether s is a well-formed seat handle: one segment,
 // at most [MaxLogin] bytes.
@@ -262,7 +267,7 @@ var seatHandlePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 // BOUNDED AT [MaxLogin], a handle's own width: a handle sits in the same
 // author column a login does, so the three share one width.
 func ValidSeatHandle(s string) bool {
-	return len(s) <= MaxLogin && seatHandlePattern.MatchString(s)
+	return len(s) <= MaxLogin && seatHandlePattern().MatchString(s)
 }
 
 // The names the engine writes its own lines in a room under (internal/chatlet's
@@ -289,7 +294,7 @@ func IsEngineName(s string) bool { return slices.Contains(EngineNames(), s) }
 // [SessionPrefix]), so a handle in either would be a principal
 // indistinguishable from a credential.
 func ValidMachineHandle(s string) bool {
-	if len(s) > MaxLogin || !handlePattern.MatchString(s) {
+	if len(s) > MaxLogin || !handlePattern().MatchString(s) {
 		return false
 	}
 	for _, class := range credentialClasses {

@@ -47,7 +47,7 @@ func strandedByAVanishedPeer(t *testing.T, published bool, stranded string) {
 	running := s.Domain(worklet.Domain{}.Name())
 	name := running.domain.Name()
 	spec := running.spec
-	mustApply(t, "a write before the peer's move", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "a write before the peer's move", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.EvictNode(t.Context(), "op-before", "node-before")
 	})
 	own := running.runner.Committed()
@@ -195,7 +195,7 @@ func strandedByAVanishedPeer(t *testing.T, published bool, stranded string) {
 		WHERE generation = ?`, own.Generation+1); got != 0 {
 		t.Errorf("node-x's generation record applied into this node's rows (%d row)", got)
 	}
-	after := mustApply(t, "a write after the reanchor", func() (worklet.WriteResult, error) {
+	after := mustApply(t, e, "a write after the reanchor", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.EvictNode(t.Context(), "op-after", "node-after")
 	})
 	if after.Position.Generation != plan.Generation {

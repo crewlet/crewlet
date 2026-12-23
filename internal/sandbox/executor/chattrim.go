@@ -62,8 +62,7 @@ var qwenBoundaryAwk = sync.OnceValue(func() string {
 END { if (b) print b; exit !b }`
 })
 
-// trimRelease is the release Qwen Code's trim was measured on ([trimmer]):
-// the one release a session continues on.
+// trimRelease is the release Qwen Code's trim was measured on ([trimmer]).
 func (QwenCode) trimRelease() string { return qwenRelease() }
 
 // trimRecord cuts a chat file before its newest compaction

@@ -40,7 +40,7 @@ func (k *KubeBoxes) sweep(ctx context.Context, roster NodeRoster, pods []corev1.
 		owner := p.Annotations[kubeLabelOwner]
 		prefix, node, ok := strings.Cut(owner, "/")
 		if !ok || prefix != fleet || node == "" || owner == k.opts.Owner || podEnded(p) ||
-			p.DeletionTimestamp != nil || !kubeBoxID.MatchString(p.Name) {
+			p.DeletionTimestamp != nil || !kubeBoxID().MatchString(p.Name) {
 			continue
 		}
 		byNode[node] = append(byNode[node], p)
