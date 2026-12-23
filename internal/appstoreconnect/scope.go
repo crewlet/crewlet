@@ -254,32 +254,37 @@ func (pl placer) up(ctx context.Context, link upLink, typ, id string) (*resource
 
 // search walks typ's related reads below each of apps looking for typ/id,
 // remembering the owned resources it reads as their app's. A price point is
-// looked for below its own product alone when the call names one.
+// looked for below its own product alone, and refused where the call names no
+// product, since each of an app's products has thousands.
 func (pl placer) search(ctx context.Context, typ, id string, apps []string) (string, error) {
 	chain, ok := topology().downward[typ]
 	if !ok {
 		return "", fmt.Errorf("%w: %s %s cannot be placed in an app", ErrUnplaced, typ, id)
 	}
-	if last := chain[len(chain)-1]; last.limit > listPage {
-		product, err := pl.product(ctx, last.parent())
-		if err != nil {
-			return "", err
-		}
-		if product != nil {
-			app, err := pl.appOf(ctx, product.Type, product.ID, apps)
-			if err != nil {
-				return "", err
+	last := chain[len(chain)-1]
+	if last.limit <= listPage {
+		for _, app := range apps {
+			if found, err := pl.below(ctx, chain, app, app, typ, id, ""); found || err != nil {
+				return app, err
 			}
-			for _, territories := range pl.territories() {
-				if found, err := pl.below(ctx, []hop{last}, product.ID, app, typ, id, territories); found || err != nil {
-					return app, err
-				}
-			}
-			return "", errElsewhere
 		}
+		return "", errElsewhere
 	}
-	for _, app := range apps {
-		if found, err := pl.below(ctx, chain, app, app, typ, id, ""); found || err != nil {
+	product, err := pl.product(ctx, last.parent())
+	if err != nil {
+		return "", err
+	}
+	if product == nil {
+		return "", invalid("%s %s is found through its product, which this call does not name. Read the price points "+
+			"of the one it is of, among the app's %s, first (operation %s, with filter[territory]) until they show "+
+			"it, then call again.", typ, id, last.parent(), readByTemplate()[last.path].ID)
+	}
+	app, err := pl.appOf(ctx, product.Type, product.ID, apps)
+	if err != nil {
+		return "", err
+	}
+	for _, territories := range pl.territories() {
+		if found, err := pl.below(ctx, []hop{last}, product.ID, app, typ, id, territories); found || err != nil {
 			return app, err
 		}
 	}

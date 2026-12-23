@@ -31,7 +31,7 @@ func (s *store) subscriptions(r *http.Request) string {
 			return fmt.Sprintf(`{"data": [%s], "links": {"next": %q}}`, strings.Join(data, ","), next)
 		}
 		switch {
-		case q.Get("limit") != "8000":
+		case in == "" && q.Get("limit") != "8000":
 			return ""
 		case id != "SUB1":
 			return page("", id)
@@ -52,6 +52,7 @@ func (s *store) subscriptions(r *http.Request) string {
 			{"type": "subscriptionGroups", "id": "SG1"}}}}}`,
 		"/v1/subscriptionPromotionalOffers/PO1": `{"data": {"type": "subscriptionPromotionalOffers", "id": "PO1",
 			"relationships": {"subscription": {"data": {"type": "subscriptions", "id": "SUB1"}}}}}`,
+		"/v1/subscriptionPricePoints/P-USA/equalizations": `{"data": [{"type": "subscriptionPricePoints", "id": "P-FRA"}]}`,
 		"/v1/appStoreVersions/V2": `{"data": {"type": "appStoreVersions", "id": "V2", "relationships": {"app": {"data":
 			{"type": "apps", "id": "222"}}}}}`,
 	}[r.URL.Path]
@@ -276,12 +277,13 @@ func TestAPricePointIsLookedForBelowItsProduct(t *testing.T) {
 		refused       growth.RefusalKind
 		reads         []string
 	}{
-		"a price in the territory named":   {create, "", price("P-FRA", "FRA"), "", []string{"SUB1 FRA"}},
-		"a price in another territory":     {create, "", price("P-FRA", "USA"), "", []string{"SUB1 USA", "SUB1", "SUB1  2"}},
-		"a price past the first page":      {create, "", price("P-FRA", ""), "", []string{"SUB1", "SUB1  2"}},
-		"an offer's price":                 {update, "PO1", offerPrices("FRA"), "", []string{"SUB1 FRA"}},
-		"an offer's prices, read once":     {update, "PO1", offerPrices("FRA", "USA"), "", []string{"SUB1 FRA,USA"}},
-		"a price its product doesn't have": {create, "", price("P-SUB2", ""), growth.RefusedForbidden, []string{"SUB1", "SUB1  2"}},
+		"a price in the territory named": {create, "", price("P-FRA", "FRA"), "", []string{"SUB1 FRA"}},
+		"a price in another territory":   {create, "", price("P-FRA", "USA"), "", []string{"SUB1 USA", "SUB1", "SUB1  2"}},
+		"a price past the first page":    {create, "", price("P-FRA", ""), "", []string{"SUB1", "SUB1  2"}},
+		"an offer's price":               {update, "PO1", offerPrices("FRA"), "", []string{"SUB1 FRA"}},
+		"an offer's prices, read once":   {update, "PO1", offerPrices("FRA", "USA"), "", []string{"SUB1 FRA,USA"}},
+		"a price its product doesn't have": {create, "", price("P-SUB2", ""), growth.RefusedForbidden,
+			[]string{"SUB1", "SUB1  2"}},
 	} {
 		s := &store{}
 		err := prepare(t, s, false, appstoreconnect.ToolPublish, c.operation, c.id, c.body)
@@ -289,5 +291,42 @@ func TestAPricePointIsLookedForBelowItsProduct(t *testing.T) {
 			t.Errorf("%s = %v after reading the price points %q, want refusal %q after %q", name, err, s.prices,
 				c.refused, c.reads)
 		}
+	}
+}
+
+// A PRICE POINT NAMED WITHOUT ITS PRODUCT IS REFUSED BEFORE A REQUEST IS MADE,
+// with the read that shows whose it is; once the agent has made that read, the
+// same call is taken with no other.
+//
+// Mutation: look for it below every product of the agent's apps, or name no
+// read to make first, and this fails.
+func TestAPricePointNamedWithoutItsProductIsRefused(t *testing.T) {
+	t.Parallel()
+	s := &store{}
+	p, _ := product(t, s, "read", false)
+	read := func(operation, id string, query object) error {
+		_, err := p.Run(t.Context(), growth.Call{ID: "r1", Handle: "growth", Tool: appstoreconnect.ToolRead,
+			Args: object{"operation": operation, "path": object{"id": id}, "query": query}})
+		return err
+	}
+	for operation, first := range map[string]string{
+		"subscriptionPricePoints_getInstance":                            "subscriptions_pricePoints_getToManyRelated",
+		"subscriptionPricePoints_equalizations_getToManyRelated":         "subscriptions_pricePoints_getToManyRelated",
+		"subscriptionPricePoints_adjustedEqualizations_getToManyRelated": "subscriptions_pricePoints_getToManyRelated",
+		"inAppPurchasePricePoints_equalizations_getToManyRelated":        "inAppPurchasesV2_pricePoints_getToManyRelated",
+	} {
+		err := read(operation, "P-USA", nil)
+		if refusal(err) != growth.RefusedInvalid || !strings.Contains(err.Error(), first) || len(s.kids) != 0 {
+			t.Errorf("%s = %v after the requests %v, want it refused before any, naming %s", operation, err, s.kids, first)
+		}
+	}
+	if err := read("subscriptions_pricePoints_getToManyRelated", "SUB1", object{"filter[territory]": "USA"}); err != nil {
+		t.Fatalf("reading the subscription's price points = %v", err)
+	}
+	before := len(s.kids)
+	err := read("subscriptionPricePoints_equalizations_getToManyRelated", "P-USA", nil)
+	if err != nil || len(s.kids) != before+1 {
+		t.Errorf("the same read once its product's price points are read = %v after %d requests, want it taken with one",
+			err, len(s.kids)-before)
 	}
 }
