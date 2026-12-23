@@ -1,21 +1,13 @@
-// The placement arithmetic, which is the part that is easy to get wrong.
-//
-// Placement is not a filter you bolt onto a fleet-wide fair share. The share
-// has to be computed per placement group, over the nodes eligible for that
-// group — and the test that proves it is
-// TestComputePinnedMajorityIsNotStrandedByAFleetWideRatio: under the naive
-// ratio every node reports a healthy sweep while five seats are served by
-// nobody. Nor is a share a number a node may spend on any group it matches:
-// TestGreedyClaimsBoundedPerGroupPlaceEveryPlaceableSeat is why.
+// Which nodes may run which seats, and what a node's row says of it. How the seats
+// are spread over those nodes is spread_test.go's.
 package placement
 
 import (
 	"encoding/json"
 	"errors"
 	"maps"
-	"math/rand/v2"
+	"reflect"
 	"slices"
-	"strconv"
 	"testing"
 
 	"github.com/google/uuid"
@@ -332,9 +324,18 @@ func TestProfileRoundTripsThroughLeaseMeta(t *testing.T) {
 	t.Parallel()
 
 	me := NodeProfile{
-		ID:     "n1",
-		Roles:  Roles(RoleSeats, RoleWorkers, RoleData),
-		Labels: map[string]string{"zone": "eu"},
+		ID:        "n1",
+		Roles:     Roles(RoleSeats, RoleWorkers, RoleData),
+		Labels:    map[string]string{"zone": "eu"},
+		Broker:    BrokerMember,
+		Held:      7,
+		Withdrawn: true,
+		Closed:    true,
+		Starting:  true,
+		Failing:   true,
+		Room:      Load{CPU: 7500, Memory: 28_672},
+		Failed: map[uuid.UUID]int{uuid.MustParse("0f1d4c07-6d2a-4e2b-9a3c-5b8e17d04c21"): 3,
+			uuid.MustParse("6a9f1f0e-2f5b-4a55-8b8e-0a4f3f1f7b10"): 0},
 	}
 
 	back := FromMeta("n1", me.Meta())
@@ -357,7 +358,7 @@ func TestProfileRoundTripsThroughLeaseMeta(t *testing.T) {
 
 // A row that does not say. "Does everything, labelled with nothing" is the
 // only safe reading — the alternative is a node with no roles, which drops a
-// live peer out of the denominator and over-subscribes the rest of the fleet.
+// live peer out of the fleet, and the seats it holds with it.
 func TestFromMetaOfARowThatDoesNotSayDoesEverything(t *testing.T) {
 	t.Parallel()
 
@@ -448,73 +449,14 @@ func TestFromLease(t *testing.T) {
 	assertProfile(t, back, profile)
 
 	// A caller sweeping the wrong prefix must not read a seat as a peer:
-	// a phantom node in the denominator shrinks everyone's share.
+	// seats would fall to a node that does not exist.
 	if _, ok := FromLease(coord.Lease{Resource: coord.SeatResource(
 		uuid.MustParse("0f1d4c07-6d2a-4e2b-9a3c-5b8e17d04c21"))}); ok {
 		t.Fatal("a seat lease must not read as a node profile")
 	}
 }
 
-// ── the share ────────────────────────────────────────────────────────
-
-// The unconstrained fleet is the degenerate case, not a second path.
-func TestComputeWithNoPlacementIsTheCeilingShare(t *testing.T) {
-	t.Parallel()
-
-	seats := seatsWith(anywhere, "a", "b", "c", "d", "e")
-	live := []NodeProfile{{ID: "n1"}, {ID: "n2"}, {ID: "n3"}}
-
-	plan := Compute(seats, live[0], live)
-
-	if plan.Capacity != 2 { // ceil(5 / 3)
-		t.Fatalf("capacity = %d, want 2", plan.Capacity)
-	}
-	assertHandles(t, "eligible", plan.Eligible, []string{"a", "b", "c", "d", "e"})
-	assertHandles(t, "unplaceable", plan.Unplaceable, nil)
-	if plan.SeatNodes != 3 {
-		t.Fatalf("seat nodes = %d, want 3", plan.SeatNodes)
-	}
-}
-
-// The reason the share is per group.
-//
-// Nine seats pinned to one node and one free, over three nodes: a fleet-wide
-// ceil(10/3) = 4 lets the pinned node take four of its nine, and the other
-// five are claimable by nobody — stranded forever, while every node in the
-// fleet reports a perfectly healthy sweep.
-func TestComputePinnedMajorityIsNotStrandedByAFleetWideRatio(t *testing.T) {
-	t.Parallel()
-
-	pinned := SeatPlacement{Node: "big"}
-	seats := append(
-		seatsWith(pinned, "p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"),
-		Seat{Handle: "free", Placement: anywhere},
-	)
-	live := []NodeProfile{{ID: "big"}, {ID: "n2"}, {ID: "n3"}}
-
-	// Nine pinned seats with one eligible node → all nine, plus its third
-	// of the one free seat.
-	big := Compute(seats, live[0], live)
-	if big.Capacity != 10 {
-		t.Fatalf("pinned node capacity = %d, want 10 (9 pinned + 1 free)", big.Capacity)
-	}
-	assertHandles(t, "eligible", big.Eligible,
-		[]string{"p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "free"})
-	assertHandles(t, "unplaceable", big.Unplaceable, nil)
-
-	other := Compute(seats, live[1], live)
-	if other.Capacity != 1 {
-		t.Fatalf("peer capacity = %d, want 1", other.Capacity)
-	}
-	assertHandles(t, "eligible", other.Eligible, []string{"free"})
-
-	// The stranding itself: with the naive fleet-wide ratio the pinned
-	// node's capacity is ceil(10/3) = 4 and nobody else is eligible, so
-	// five of the nine pinned seats are served by no node at all.
-	if reach := big.Capacity + other.Capacity + Compute(seats, live[2], live).Capacity; reach < len(seats) {
-		t.Fatalf("fleet capacity %d cannot cover %d seats — seats are stranded", reach, len(seats))
-	}
-}
+// ── who may run what ─────────────────────────────────────────────────
 
 // The one placement failure that is otherwise invisible: the engine will not
 // widen a selector to place a seat, so it has to say so.
@@ -532,94 +474,50 @@ func TestComputeReportsSeatsNoNodeMatches(t *testing.T) {
 
 	assertHandles(t, "unplaceable", plan.Unplaceable, []string{"gpu", "pinned"})
 	assertHandles(t, "eligible", plan.Eligible, []string{"a"})
-	if plan.Capacity != 1 {
-		t.Fatalf("capacity = %d, want 1", plan.Capacity)
-	}
 }
 
-// An ingress-only node would otherwise shrink everyone's share and strand
-// the difference — it is present, and it will never claim.
-func TestComputeExcludesNonSeatNodesFromTheDenominator(t *testing.T) {
+// ONLY THE NODES PLACING SEATS COUNT. One that serves the API or runs duties is
+// live and never takes a seat, and one that has withdrawn gives back all it has:
+// a seat that fell to either would wait for a node that never takes it, and one
+// pinned to it would read as served. Each finds nothing for itself, and reports a
+// seat nobody runs like every other node, without calling its peers' seats lost.
+func TestComputeCountsOnlyTheNodesPlacingSeats(t *testing.T) {
 	t.Parallel()
 
-	seats := seatsWith(anywhere, "a", "b", "c", "d")
-	live := []NodeProfile{
-		{ID: "n1"},
-		{ID: "n2"},
-		{ID: "api", Roles: Roles(RoleIngress)},
-		{ID: "duties", Roles: Roles(RoleIngress, RoleWorkers)},
-	}
-
-	plan := Compute(seats, live[0], live)
-
-	if plan.SeatNodes != 2 {
-		t.Fatalf("seat nodes = %d, want 2", plan.SeatNodes)
-	}
-	if plan.Capacity != 2 { // ceil(4 / 2), not ceil(4 / 4)
-		t.Fatalf("capacity = %d, want 2", plan.Capacity)
-	}
-}
-
-func TestComputeGivesANonSeatNodeNothing(t *testing.T) {
-	t.Parallel()
-
+	out := NodeProfile{ID: "out", Withdrawn: true}
 	api := NodeProfile{ID: "api", Roles: Roles(RoleIngress, RoleWorkers)}
-	plan := Compute(seatsWith(anywhere, "a"), api, []NodeProfile{api, {ID: "n1"}})
+	live := []NodeProfile{{ID: "n2"}, out, api, {ID: "n1"}}
+	seats := append(seatsWith(anywhere, "a", "b"), seatsWith(SeatPlacement{Node: "out"}, "pin")...)
 
-	if plan.Capacity != 0 {
-		t.Fatalf("capacity = %d, want 0", plan.Capacity)
+	for _, tc := range []struct {
+		me       NodeProfile
+		eligible []string
+	}{
+		{NodeProfile{ID: "n1"}, []string{"a", "b"}},
+		{out, nil},
+		{api, nil},
+	} {
+		t.Run(tc.me.ID, func(t *testing.T) {
+			t.Parallel()
+			plan := Compute(seats, tc.me, live)
+			assertHandles(t, "nodes", nodeIDs(plan), []string{"n1", "n2"})
+			assertHandles(t, "eligible", plan.Eligible, tc.eligible)
+			assertHandles(t, "unplaceable", plan.Unplaceable, []string{"pin"})
+		})
 	}
-	assertHandles(t, "eligible", plan.Eligible, nil)
-	// The seat is served by n1, so it is not unplaceable — a node that
-	// claims nothing must not report the company as broken.
-	assertHandles(t, "unplaceable", plan.Unplaceable, nil)
-}
-
-// A WITHDRAWN NODE IS NOT A HOME. It runs seats and its presence lease is
-// live, but it holds none and claims none, so a share computed over it is one
-// nobody takes up: its peers would keep half the seats free for it, and a seat
-// pinned to it would read as served. Counted out, the peer's share is the
-// whole group and the pinned seat is reported — by the withdrawn node too,
-// which reaches the same verdict and holds nothing.
-func TestComputeLeavesAWithdrawnNodeOutOfEveryShare(t *testing.T) {
-	t.Parallel()
-
-	pinned := SeatPlacement{Node: "n1"}
-	seats := append(seatsWith(anywhere, "a", "b", "c", "d"), Seat{Handle: "pin", Placement: pinned})
-	out := NodeProfile{ID: "n1", Withdrawn: true}
-	live := []NodeProfile{out, {ID: "n2"}}
-
-	peer := Compute(seats, live[1], live)
-	if peer.SeatNodes != 1 || peer.Capacity != 4 {
-		t.Fatalf("peer: seat nodes = %d, capacity = %d; want 1 and 4", peer.SeatNodes, peer.Capacity)
-	}
-	assertHandles(t, "peer unplaceable", peer.Unplaceable, []string{"pin"})
-
-	self := Compute(seats, out, live)
-	if self.Capacity != 0 || len(self.Groups) != 0 {
-		t.Fatalf("withdrawn node: capacity = %d, groups = %+v; want nothing", self.Capacity, self.Groups)
-	}
-	assertHandles(t, "withdrawn node eligible", self.Eligible, nil)
-	assertHandles(t, "withdrawn node unplaceable", self.Unplaceable, []string{"pin"})
 }
 
 // First sweep of the first node, and every store blip after. A node that is
-// invisible to itself computes a share out of a fleet it is not in — zero
-// eligible nodes for every group, so it claims nothing and reports every
-// seat unplaceable.
+// invisible to itself finds no node for any seat, so it claims nothing and
+// reports every one unplaceable.
 func TestComputeCountsThisNodeBeforeItsPresenceRowLands(t *testing.T) {
 	t.Parallel()
 
-	me := NodeProfile{ID: "n1"}
-	plan := Compute(seatsWith(anywhere, "a", "b"), me, nil)
+	plan := Compute(seatsWith(anywhere, "a", "b"), NodeProfile{ID: "n1"}, nil)
 
-	if plan.Capacity != 2 {
-		t.Fatalf("capacity = %d, want 2", plan.Capacity)
-	}
+	assertHandles(t, "nodes", nodeIDs(plan), []string{"n1"})
+	assertHandles(t, "eligible", plan.Eligible, []string{"a", "b"})
 	assertHandles(t, "unplaceable", plan.Unplaceable, nil)
-	if plan.SeatNodes != 1 {
-		t.Fatalf("seat nodes = %d, want 1", plan.SeatNodes)
-	}
 }
 
 // me is authoritative about itself. Its own presence row was written by its
@@ -642,9 +540,7 @@ func TestComputeIgnoresAStaleProfileForThisNode(t *testing.T) {
 	// runs seats does not resurrect a process that no longer does.
 	quit := NodeProfile{ID: "n1", Roles: Roles(RoleIngress)}
 	stalePlan := Compute(seatsWith(anywhere, "a"), quit, []NodeProfile{{ID: "n1"}})
-	if stalePlan.SeatNodes != 0 || stalePlan.Capacity != 0 {
-		t.Fatalf("stale seat-running row won: seatNodes=%d capacity=%d", stalePlan.SeatNodes, stalePlan.Capacity)
-	}
+	assertHandles(t, "nodes beside a stale row", nodeIDs(stalePlan), nil)
 }
 
 func TestComputeEligibilityFollowsPinsAndSelectors(t *testing.T) {
@@ -685,336 +581,7 @@ func TestComputeEligibilityFollowsPinsAndSelectors(t *testing.T) {
 	}
 }
 
-// EVERY GROUP IS COVERED BY ITS OWN NODES' SHARES. A group's eligible nodes
-// may each hold Share of it and nothing outside the group can occupy that
-// room, so the shares of the nodes it matches must sum to at least its size,
-// or a seat is stranded with every sweep reporting healthy.
-//
-// Summing over the whole fleet instead — the check this replaced — passes the
-// satellite shape below while it strands the pinned seat: the satellite's
-// total covers it, and then spends itself on unpinned seats.
-func TestEveryGroupIsCoveredByItsOwnNodesShares(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name  string
-		seats []Seat
-		fleet []NodeProfile
-	}{
-		{
-			name:  "unconstrained, indivisible",
-			seats: seatsWith(anywhere, "s0", "s1", "s2", "s3", "s4", "s5", "s6"),
-			fleet: []NodeProfile{{ID: "n0"}, {ID: "n1"}, {ID: "n2"}},
-		},
-		{
-			name:  "one node, every seat",
-			seats: seatsWith(anywhere, "a", "b", "c"),
-			fleet: []NodeProfile{{ID: "solo"}},
-		},
-		{
-			name: "a pinned majority plus a free seat",
-			seats: append(
-				seatsWith(SeatPlacement{Node: "big"}, "p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"),
-				Seat{Handle: "free", Placement: anywhere},
-			),
-			fleet: []NodeProfile{{ID: "big"}, {ID: "n2"}, {ID: "n3"}},
-		},
-		{
-			name: "a satellite for one pinned seat beside two cores",
-			seats: append(
-				seatsWith(anywhere, "aaron", "bob", "carl"),
-				Seat{Handle: "zed", Placement: SeatPlacement{Labels: map[string]string{"seat": "zed"}}},
-			),
-			fleet: []NodeProfile{
-				{ID: "sat-zed", Roles: Roles(RoleSeats), Labels: map[string]string{"seat": "zed"}},
-				{ID: "core-1"},
-				{ID: "core-2"},
-			},
-		},
-		{
-			name: "overlapping selectors",
-			seats: append(
-				append(
-					seatsWith(SeatPlacement{Labels: map[string]string{"zone": "eu"}}, "eu0", "eu1", "eu2", "eu3", "eu4"),
-					seatsWith(anywhere, "f0", "f1", "f2")...,
-				),
-				seatsWith(SeatPlacement{Node: "core-1"}, "c0", "c1")...,
-			),
-			fleet: []NodeProfile{
-				{ID: "core-1", Labels: map[string]string{"zone": "eu"}},
-				{ID: "sat-eu", Labels: map[string]string{"zone": "eu"}},
-				{ID: "sat-us", Labels: map[string]string{"zone": "us"}},
-				{ID: "api", Roles: Roles(RoleIngress)},
-			},
-		},
-		{
-			name: "a seat only a withdrawn node matches",
-			seats: append(
-				seatsWith(anywhere, "a", "b", "c"),
-				Seat{Handle: "pin", Placement: SeatPlacement{Node: "out"}},
-			),
-			fleet: []NodeProfile{{ID: "out", Withdrawn: true}, {ID: "n1"}, {ID: "n2"}},
-		},
-		{
-			name:  "a seat nobody matches",
-			seats: append(seatsWith(anywhere, "a", "b"), Seat{Handle: "gpu", Placement: SeatPlacement{Labels: map[string]string{"gpu": "true"}}}),
-			fleet: []NodeProfile{{ID: "n1"}, {ID: "n2"}},
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			reach := map[string]int{}
-			size := map[string]int{}
-			for _, s := range tc.seats {
-				size[s.Placement.Key()]++
-			}
-			var unplaceable []string
-			for i, me := range tc.fleet {
-				plan := Compute(tc.seats, me, tc.fleet)
-				total := 0
-				for _, g := range plan.Groups {
-					reach[g.Placement.Key()] += g.Share
-					total += g.Share
-				}
-				if total != plan.Capacity {
-					t.Fatalf("%s: capacity %d is not the sum of its group shares %d", me.ID, plan.Capacity, total)
-				}
-
-				// Every node must reach the same verdict about the company
-				// from the same membership read; two nodes disagreeing about
-				// what is unplaceable is a company nobody can diagnose.
-				if i == 0 {
-					unplaceable = plan.Unplaceable
-					continue
-				}
-				assertHandles(t, "unplaceable", plan.Unplaceable, unplaceable)
-			}
-
-			for _, s := range tc.seats {
-				key := s.Placement.Key()
-				if slices.Contains(unplaceable, s.Handle) {
-					if reach[key] != 0 {
-						t.Fatalf("%s is reported unplaceable, but its group's shares reach %d", s.Handle, reach[key])
-					}
-					continue
-				}
-				if reach[key] < size[key] {
-					t.Fatalf("group %s: its nodes' shares reach %d of its %d seats — %s is stranded "+
-						"with nothing reported", s.Placement, reach[key], size[key], s.Handle)
-				}
-			}
-		})
-	}
-}
-
-// GREEDY CLAIMS BOUNDED PER GROUP PLACE EVERY PLACEABLE SEAT, in any order,
-// and the seats left over are exactly the ones reported unplaceable.
-//
-// This is the host's policy run against the plan alone: each node, in a
-// shuffled order, walks its groups in a shuffled order and takes free seats
-// while [Plan.Room] says it has room in that seat's group — the order a
-// claim loop happens to use must not be what decides whether a seat is
-// served. Random fleets over a fixed seed, so a failure reproduces.
-func TestGreedyClaimsBoundedPerGroupPlaceEveryPlaceableSeat(t *testing.T) {
-	t.Parallel()
-
-	rng := rand.New(rand.NewPCG(1, 2))
-	for run := range 500 {
-		seats, fleet := randomCompany(rng)
-
-		plans := make([]Plan, len(fleet))
-		for i, me := range fleet {
-			plans[i] = Compute(seats, me, fleet)
-		}
-		held := simulateClaims(rng, fleet, plans)
-
-		unplaceable := plans[0].Unplaceable
-		for _, s := range seats {
-			_, isHeld := held[s.Handle]
-			if isHeld == slices.Contains(unplaceable, s.Handle) {
-				t.Fatalf("run %d: seat %s (%s) held=%v but unplaceable=%v\nseats=%v\nfleet=%v\nheld=%v",
-					run, s.Handle, s.Placement, isHeld, unplaceable, seats, fleet, held)
-			}
-		}
-		for i, plan := range plans {
-			id := fleet[i].ID
-			for gi, room := range plan.Room(func(h string) bool { return held[h] == id }, nil) {
-				if room < 0 {
-					t.Fatalf("run %d: %s holds more than its share of %s", run, id, plan.Groups[gi].Placement)
-				}
-			}
-		}
-	}
-}
-
-// simulateClaims runs greedy, per-group-bounded claims to a fixed point and
-// returns who holds what.
-func simulateClaims(rng *rand.Rand, fleet []NodeProfile, plans []Plan) map[string]string {
-	held := map[string]string{}
-	for progress := true; progress; {
-		progress = false
-		for _, i := range rng.Perm(len(fleet)) {
-			id, plan := fleet[i].ID, plans[i]
-			room := plan.Room(func(h string) bool { return held[h] == id }, nil)
-			for _, gi := range rng.Perm(len(plan.Groups)) {
-				handles := plan.Groups[gi].Handles
-				for _, hi := range rng.Perm(len(handles)) {
-					if room[gi] <= 0 {
-						break
-					}
-					if _, taken := held[handles[hi]]; taken {
-						continue
-					}
-					held[handles[hi]] = id
-					room[gi]--
-					progress = true
-				}
-			}
-		}
-	}
-	return held
-}
-
-// randomCompany is a fleet of one to six nodes — some running no seats, some
-// withdrawn, each carrying some of a small label vocabulary — and up to
-// sixteen seats placed anywhere, on a label, on a node id that may not be
-// live, or on both.
-func randomCompany(rng *rand.Rand) ([]Seat, []NodeProfile) {
-	zones := []string{"eu", "us", "ap"}
-	fleet := make([]NodeProfile, 1+rng.IntN(6))
-	for i := range fleet {
-		node := NodeProfile{ID: "n" + strconv.Itoa(i), Labels: map[string]string{}}
-		if rng.IntN(4) == 0 {
-			node.Roles = Roles(RoleIngress, RoleWorkers)
-		}
-		if rng.IntN(2) == 0 {
-			node.Labels["zone"] = zones[rng.IntN(len(zones))]
-		}
-		if rng.IntN(3) == 0 {
-			node.Labels["gpu"] = "true"
-		}
-		node.Withdrawn = rng.IntN(5) == 0
-		fleet[i] = node
-	}
-
-	seats := make([]Seat, rng.IntN(17))
-	for i := range seats {
-		var p SeatPlacement
-		switch rng.IntN(5) {
-		case 0:
-			p.Labels = map[string]string{"zone": zones[rng.IntN(len(zones))]}
-		case 1:
-			p.Labels = map[string]string{"gpu": "true"}
-		case 2:
-			p.Node = "n" + strconv.Itoa(rng.IntN(len(fleet)+1))
-		case 3:
-			p.Node = "n" + strconv.Itoa(rng.IntN(len(fleet)))
-			p.Labels = map[string]string{"zone": zones[rng.IntN(len(zones))]}
-		}
-		seats[i] = Seat{Handle: "s" + strconv.Itoa(i), Placement: p}
-	}
-	return seats, fleet
-}
-
-// Room is per group: what this node runs of one group never uses up another,
-// and a group held past what it may keep reads negative by exactly the
-// surplus. A lease it cannot give back is charged first, wherever it sits, and
-// squeezes the least constrained group — never the pinned one.
-func TestRoomIsCountedPerGroup(t *testing.T) {
-	t.Parallel()
-
-	zed := SeatPlacement{Labels: map[string]string{"seat": "zed"}}
-	seats := append(seatsWith(anywhere, "aaron", "bob", "carl"), Seat{Handle: "zed", Placement: zed})
-	sat := NodeProfile{ID: "sat-zed", Roles: Roles(RoleSeats), Labels: map[string]string{"seat": "zed"}}
-	fleet := []NodeProfile{sat, {ID: "core-1"}, {ID: "core-2"}}
-
-	plan := Compute(seats, sat, fleet)
-	if plan.Capacity != 2 {
-		t.Fatalf("capacity = %d, want 2 (1 pinned + a third of 3 unpinned)", plan.Capacity)
-	}
-	if len(plan.Groups) != 2 || plan.Groups[0].Placement.Key() != zed.Key() {
-		t.Fatalf("groups = %+v, want the pinned group first", plan.Groups)
-	}
-
-	holding := func(handles ...string) func(string) bool {
-		return func(h string) bool { return slices.Contains(handles, h) }
-	}
-	tests := []struct {
-		name    string
-		running []string
-		stuck   []string
-		want    []int // pinned group, unpinned group
-	}{
-		{"nothing held", nil, nil, []int{1, 1}},
-		// The stranding: two unpinned seats fill the capacity of 2, and a
-		// pooled room would read zero everywhere. Per group, the pinned
-		// group still has its room and the unpinned one is over by one.
-		{"two unpinned seats", []string{"aaron", "bob"}, nil, []int{1, -1}},
-		{"its own seats", []string{"zed", "carl"}, nil, []int{0, 0}},
-		{"a running seat outside every group", []string{"elsewhere"}, nil, []int{1, 1}},
-		// A stuck lease outside every group takes one of the two: out of
-		// the unpinned group, so the pinned seat keeps its room.
-		{"a stuck seat outside every group", nil, []string{"elsewhere"}, []int{1, 0}},
-		// The same, with an unpinned seat running: total holding 2 of 2,
-		// and a pooled bound would read "full" and shed nothing while the
-		// pinned seat waits. Per group, the unpinned seat is the surplus.
-		{"a stuck seat outside every group and an unpinned one", []string{"aaron"}, []string{"elsewhere"},
-			[]int{1, -1}},
-		// A stuck seat of a group uses that group's own share first.
-		{"the pinned seat stuck", nil, []string{"zed"}, []int{0, 1}},
-		{"an unpinned seat stuck beside a running one", []string{"bob"}, []string{"aaron"}, []int{1, -1}},
-		// More stuck than capacity: nothing running may stay anywhere.
-		{"stuck past capacity", []string{"zed"}, []string{"aaron", "bob", "elsewhere"}, []int{-1, 0}},
-	}
-	for _, tc := range tests {
-		got := plan.Room(holding(tc.running...), tc.stuck)
-		if !slices.Equal(got, tc.want) {
-			t.Errorf("%s: room = %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
-
-// Most constrained first: fewest eligible nodes, and a placement before
-// "anywhere" when the count ties, so a claim-limited pass spends itself on
-// the seats with the fewest other homes. Beyond that, the org's order.
-func TestGroupsAreOrderedMostConstrainedFirst(t *testing.T) {
-	t.Parallel()
-
-	eu := SeatPlacement{Labels: map[string]string{"zone": "eu"}}
-	pinned := SeatPlacement{Node: "n1"}
-	gpu := SeatPlacement{Labels: map[string]string{"gpu": "true"}}
-	seats := []Seat{
-		{Handle: "free", Placement: anywhere},
-		{Handle: "eu", Placement: eu},
-		{Handle: "gpu", Placement: gpu},
-		{Handle: "pinned", Placement: pinned},
-	}
-	me := NodeProfile{ID: "n1", Labels: map[string]string{"zone": "eu", "gpu": "true"}}
-	fleet := []NodeProfile{me, {ID: "n2", Labels: map[string]string{"zone": "eu"}}, {ID: "n3"}}
-
-	plan := Compute(seats, me, fleet)
-	var got []string
-	for _, g := range plan.Groups {
-		got = append(got, g.Handles...)
-	}
-	// gpu and pinned each have one node, in the org's order; eu has two;
-	// free has three.
-	assertHandles(t, "group order", got, []string{"gpu", "pinned", "eu", "free"})
-
-	// Alone, every group has one node, and the placed ones still go first.
-	alone := Compute(seats, me, nil)
-	got = nil
-	for _, g := range alone.Groups {
-		got = append(got, g.Handles...)
-	}
-	assertHandles(t, "group order alone", got, []string{"eu", "gpu", "pinned", "free"})
-}
-
-// Eligibility is not a preference to be sorted: the host claims in the order
-// it is given, and that order is the org's, not a map's.
+// Eligible keeps the order the seats came in, the org's and not a map's.
 func TestComputePreservesSeatOrder(t *testing.T) {
 	t.Parallel()
 
@@ -1027,45 +594,31 @@ func TestComputePreservesSeatOrder(t *testing.T) {
 	}
 	me := NodeProfile{ID: "n1", Labels: map[string]string{"zone": "eu"}}
 
-	plan := Compute(seats, me, []NodeProfile{me})
-	assertHandles(t, "eligible", plan.Eligible, []string{"z", "m", "a", "b"})
-
 	// Repeated across runs: a plan built off Go's randomised map iteration
-	// would drift between sweeps and make the host's claims non-repeatable.
+	// would drift between sweeps and make what a node does non-repeatable.
 	for range 20 {
-		again := Compute(seats, me, []NodeProfile{me})
-		assertHandles(t, "eligible", again.Eligible, plan.Eligible)
+		plan := Compute(seats, me, []NodeProfile{me})
+		assertHandles(t, "eligible", plan.Eligible, []string{"z", "m", "a", "b"})
 	}
 }
 
-// A presence row that names no node cannot be placed on, so counting it just
-// shrinks everyone's share.
+// A presence row that names no node cannot be placed on, and one node's two rows
+// are one node.
 func TestComputeIgnoresAnonymousAndDuplicatePeers(t *testing.T) {
 	t.Parallel()
 
 	live := []NodeProfile{{ID: ""}, {ID: "n1"}, {ID: "n2"}, {ID: "n2"}}
-	plan := Compute(seatsWith(anywhere, "a", "b", "c", "d"), live[1], live)
-
-	if plan.SeatNodes != 2 {
-		t.Fatalf("seat nodes = %d, want 2", plan.SeatNodes)
-	}
-	if plan.Capacity != 2 {
-		t.Fatalf("capacity = %d, want 2", plan.Capacity)
-	}
+	plan := Compute(seatsWith(anywhere, "a"), live[1], live)
+	assertHandles(t, "nodes", nodeIDs(plan), []string{"n1", "n2"})
 }
 
 func TestComputeWithNoSeats(t *testing.T) {
 	t.Parallel()
 
 	plan := Compute(nil, NodeProfile{ID: "n1"}, []NodeProfile{{ID: "n1"}, {ID: "n2"}})
-	if plan.Capacity != 0 {
-		t.Fatalf("capacity = %d, want 0", plan.Capacity)
-	}
 	assertHandles(t, "eligible", plan.Eligible, nil)
 	assertHandles(t, "unplaceable", plan.Unplaceable, nil)
-	if plan.SeatNodes != 2 {
-		t.Fatalf("seat nodes = %d, want 2", plan.SeatNodes)
-	}
+	assertHandles(t, "nodes", nodeIDs(plan), []string{"n1", "n2"})
 }
 
 // ── helpers ──────────────────────────────────────────────────────────
@@ -1082,63 +635,57 @@ func assertHandles(t *testing.T, what string, got, want []string) {
 
 func assertProfile(t *testing.T, got, want NodeProfile) {
 	t.Helper()
-	if got.ID != want.ID {
-		t.Fatalf("id = %q, want %q", got.ID, want.ID)
-	}
-	if !got.Roles.Equal(want.Roles) {
-		t.Fatalf("roles = %v, want %v", got.Roles.Names(), want.Roles.Names())
-	}
-	if len(got.Labels) != 0 || len(want.Labels) != 0 {
-		if !maps.Equal(got.Labels, want.Labels) {
-			t.Fatalf("labels = %v, want %v", got.Labels, want.Labels)
-		}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("profile = %+v, want %+v", got, want)
 	}
 }
 
-// PRESENCE IS A NODE'S PROFILE AND NOTHING ELSE. A share written onto it would
-// be a second answer to what the node holds — one that a shutdown drain
-// withdraws, at its first step, while the node is still serving.
-func TestPresenceCarriesNoObjectShare(t *testing.T) {
+func nodeIDs(plan Plan) []string {
+	var out []string
+	for _, node := range plan.Nodes {
+		out = append(out, node.ID)
+	}
+	return out
+}
+
+// PRESENCE IS A NODE'S PROFILE AND NOTHING ELSE, and a node with nothing more to
+// say writes no key for it: how it stands is on every row of every beat, which a
+// peer reads as the same whether it is absent or false.
+func TestARowSaysOnlyWhatItsNodeHasToSay(t *testing.T) {
 	t.Parallel()
 	meta := NodeProfile{ID: "n1", Roles: Roles(RoleData)}.Meta()
-	for key := range meta {
-		if key != "roles" && key != "labels" {
-			t.Errorf("presence carries %q: a node's profile is its roles and labels", key)
-		}
+	if got := slices.Sorted(maps.Keys(meta)); !slices.Equal(got, []string{"labels", "roles", HeldKey}) {
+		t.Errorf("a row at rest carries %q, want its roles, labels and count alone", got)
 	}
 }
 
-// WITHDRAWN READS OFF ITS ROW ONLY AS A REAL TRUE. Anything else is the
-// reading a build that never wrote the key gives — the node is counted —
-// because a value this build cannot read must not take a node that is
-// placing seats out of every share.
-func TestWithdrawnReadsOffTheRowOnlyAsTrue(t *testing.T) {
+// HOW A NODE STANDS READS OFF ITS ROW ONLY AS A REAL TRUE, each by its own key. Anything
+// else is the reading a build that never wrote the key gives (the node counts, takes seats and
+// starts them), because a value this build cannot read must not take a node that is placing seats
+// out of the fleet. Only one that has withdrawn stops counting: the others keep what they hold.
+func TestHowANodeStandsReadsOnlyAsARealTrue(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct {
-		raw  any
-		want bool
-	}{
-		"written here": {raw: true, want: true},
-		"false, said":  {raw: false, want: false},
-		"absent":       {raw: nil, want: false},
-		"a string":     {raw: "true", want: false},
-		"a number":     {raw: float64(1), want: false},
+	for key, stands := range map[string]func(NodeProfile) bool{
+		WithdrawnKey: func(n NodeProfile) bool { return n.Withdrawn },
+		ClosedKey:    func(n NodeProfile) bool { return n.Closed },
+		StartingKey:  func(n NodeProfile) bool { return n.Starting },
+		FailingKey:   func(n NodeProfile) bool { return n.Failing },
 	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			meta := map[string]any{}
-			if tc.raw != nil {
-				meta[WithdrawnKey] = tc.raw
+		for _, raw := range []any{true, false, nil, "true", float64(1)} {
+			got, want := FromMeta("node-a", map[string]any{key: raw}), raw == true
+			said := 0
+			for _, does := range []bool{got.Withdrawn, got.Closed, got.Starting, got.Failing} {
+				if does {
+					said++
+				}
 			}
-			got := FromMeta("node-a", meta)
-			if got.Withdrawn != tc.want {
-				t.Fatalf("Withdrawn = %v, want %v", got.Withdrawn, tc.want)
+			if stands(got) != want || want && said != 1 || !want && said != 0 {
+				t.Errorf("%s = %v read as %+v", key, raw, got)
 			}
-			if got.RunsSeats() != true || got.PlacesSeats() == tc.want {
-				t.Fatalf("RunsSeats = %v, PlacesSeats = %v for withdrawn = %v",
-					got.RunsSeats(), got.PlacesSeats(), tc.want)
+			if !got.RunsSeats() || got.PlacesSeats() == (want && key == WithdrawnKey) {
+				t.Errorf("%s = %v: the node places seats: %v", key, raw, got.PlacesSeats())
 			}
-		})
+		}
 	}
 }
 
@@ -1172,6 +719,47 @@ func TestASeatCountReadsOffTheRowAndAnUnreadableOneIsZero(t *testing.T) {
 				t.Fatalf("Held = %d, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+// A ROOM READS WHOLE OR NOT AT ALL, and one that does not read is a node that says
+// none, which is weighed by the others' mean: half of one would weigh the node by
+// that half alone, and a zero would be a division by it.
+func TestARoomReadsOffTheRowWholeOrNotAtAll(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		raw  any
+		want Load
+	}{
+		"both":               {map[string]any{"cpu_millicores": float64(4000), "memory_mib": float64(8192)}, Load{4000, 8192}},
+		"no memory":          {map[string]any{"cpu_millicores": float64(4000)}, Load{}},
+		"no processor":       {map[string]any{"cpu_millicores": float64(0), "memory_mib": float64(8192)}, Load{}},
+		"a negative half":    {map[string]any{"cpu_millicores": float64(-1), "memory_mib": float64(8192)}, Load{}},
+		"halves of no count": {map[string]any{"cpu_millicores": "4", "memory_mib": "8Gi"}, Load{}},
+		"one number":         {float64(4000), Load{}},
+		"absent":             {nil, Load{}},
+	} {
+		if got := FromMeta("n1", map[string]any{RoomKey: tc.raw}).Room; got != tc.want {
+			t.Errorf("%s: room = %+v, want %+v", name, got, tc.want)
+		}
+	}
+}
+
+// THE SEATS A NODE FAILED TO START READ ONE BY ONE: an entry that names no seat is
+// dropped, one whose count cannot be read counts no more, and the rest still say what they say.
+func TestTheFailedSeatsReadOffTheRowOneByOne(t *testing.T) {
+	t.Parallel()
+	id := uuid.MustParse("0f1d4c07-6d2a-4e2b-9a3c-5b8e17d04c21")
+	other := uuid.MustParse("6a9f1f0e-2f5b-4a55-8b8e-0a4f3f1f7b10")
+	got := FromMeta("n1", map[string]any{FailedKey: map[string]any{
+		id.String(): float64(2), other.String(): "often", "somebody": float64(1)}}).Failed
+	if want := (map[uuid.UUID]int{id: 2, other: 0}); !maps.Equal(got, want) {
+		t.Errorf("failed = %v, want %v", got, want)
+	}
+	for _, raw := range []any{nil, "x", []any{id.String()}, map[string]any{}} {
+		if got := FromMeta("n1", map[string]any{FailedKey: raw}).Failed; got != nil {
+			t.Errorf("%v read as failed seats %v", raw, got)
+		}
 	}
 }
 

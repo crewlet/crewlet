@@ -363,6 +363,8 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		// none here, and the attach writes its own, carrying the old forward
 		// when continuing in the same box ([PriorBox.Handed]).
 		existing.CommandID, existing.SessionID = "", ""
+		// NOR IS IT PAUSED: the row names the job before's box until the attach.
+		existing.PausedAt = time.Time{}
 		// A hold was on the previous job's resume, which is over.
 		existing.HeldFor, existing.HeldUntil = "", fleettime.Deadline{}
 		if fence.Fenced() {

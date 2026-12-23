@@ -69,6 +69,9 @@ type drainRig struct {
 	// runs' sessions on, in place of the one its environment would build.
 	bridge *mcpbridge.Bridge
 
+	// room, when set, is what each engine on the rig has for its boxes' runs.
+	room sandbox.BoxRoom
+
 	mu sync.Mutex
 	// controls is each engine's watch on its seats' control handlers
 	// ([drainRig.control]).
@@ -210,6 +213,9 @@ func (r *drainRig) start(t *testing.T) *Engine {
 	})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
+	}
+	if r.room != (sandbox.BoxRoom{}) {
+		e.boxMemory.Store(&boxMemory{room: r.room})
 	}
 	// THE ENGINE'S OWN COORDINATOR, built as a code-enabled company's is,
 	// so the admission it resumes under is the one production wires.

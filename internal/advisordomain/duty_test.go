@@ -79,6 +79,102 @@ func TestTheDutysRecordsAreOnesTheLogKeeps(t *testing.T) {
 	}
 }
 
+// looking is a look that answers each of its findings, and says summary of what
+// it spent.
+type looking struct{ summary any }
+
+func (looking) Assigned() bool { return true }
+
+func (l looking) Look(_ context.Context, _ time.Time, findings []advisor.Lookable,
+	answered func(advisor.Looked)) (any, error) {
+
+	for _, f := range findings {
+		out := f.Unclear([]string{"the engine's errors"})
+		out.Outcome, out.Cause, out.Advice = advisor.LookByHand, "The disk is full.", "Free room on it."
+		answered(out)
+	}
+	return l.summary, nil
+}
+
+// A LOOK'S RECORDS ARE ONES THE LOG KEEPS, and they read back as what the look
+// was: what it found is on the finding, and its run says which findings it was
+// into, whether it failed and whether it spent anything. One whose record does
+// not say may have, so it counts as one that did.
+//
+// Mutations: count a look that spent nothing, or none that does not say; answer
+// the refusal of a finding the log no longer holds, and the duty asks for it
+// again for good.
+func TestALooksRecordsAreOnesTheLogKeeps(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openAdvisorLog(t), "data-1")
+	window := advisor.Span{From: writerClock.Add(-advisor.Window), To: writerClock}
+	f := advisor.Finding{Class: advisor.ClassEngineError, Severity: advisor.SeverityBlocks, Actor: advisor.ActorOwner,
+		Source: advisor.SourceEvidence, Area: advisor.AreaSetup, Subject: advisor.Subject{Kind: advisor.SubjectCompany},
+		Focus: "store_write_failed", Fix: advisor.Fix{Kind: advisor.FixAskCrewlet, Options: []advisor.Option{}}}
+	log := duty.LogOf(n.reader(), n.writer, n.now)
+	d := &duty.Duty{Log: log, Read: observing{observed: []advisor.Observation{advisor.Observe(f, window, "r1")}},
+		Look:  looking{summary: map[string]any{"input_tokens": 0, "output_tokens": 0, "spent": true}},
+		NewID: uuid.NewString, Now: n.now, Zone: func() *time.Location { return time.UTC },
+		Fleet: fleettime.New(n.now, nil)}
+	if err := d.Step(t.Context()); err != nil {
+		t.Fatalf("the tick failed: %v", err)
+	}
+	d.WaitLook()
+	live, err := n.reader().NonClosed(t.Context(), stale)
+	if err != nil || len(live) != 1 {
+		t.Fatalf("the log keeps %+v (%v), want the finding", live, err)
+	}
+	if got := live[0].Look; got == nil || got.Outcome != advisordomain.LookByHand || got.Cause != "The disk is full." ||
+		got.Advice != "Free room on it." || got.VerdictDigest != live[0].VerdictDigest || got.For != advisor.LookStands ||
+		len(got.Read) != 1 || live[0].LookedAt.IsZero() {
+		t.Errorf("the finding keeps %+v, want what the look found", got)
+	}
+	failed := func(model any) string {
+		t.Helper()
+		run := uuid.NewString()
+		if err := log.BeginLook(t.Context(), run, []string{live[0].ID}); err != nil {
+			t.Fatal(err)
+		}
+		if err := log.RecordRun(t.Context(), duty.Run{ID: run, Trigger: duty.TriggerEvent, Kind: advisordomain.RunKindLook,
+			StartedAt: fleettime.StoredStarted(writerClock), EndedAt: fleettime.StoredStarted(writerClock),
+			Status: duty.RunFailed, Model: model}); err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	none, silent := failed(map[string]any{"spent": false}), failed(map[string]string{"reason": "stopped"})
+	looks, err := log.Looks(t.Context())
+	if err != nil || len(looks) != 3 {
+		t.Fatalf("the looks are %+v (%v), want the three", looks, err)
+	}
+	for _, l := range looks {
+		first := l.ID != none && l.ID != silent
+		if len(l.Findings) != 1 || l.Findings[0] != live[0].ID || l.Began.IsZero() || l.Ended.IsZero() ||
+			l.Failed == first || l.Spent != (l.ID != none) {
+			t.Errorf("a look reads back as %+v; %s is the one that spent nothing, and it and %s failed", l, none, silent)
+		}
+	}
+	gone := advisor.Looked{ID: advisordomain.EpisodeID(idleKey, writerClock), Key: idleKey, Run: none,
+		VerdictDigest: live[0].VerdictDigest, Severity: advisor.SeverityCosts, Outcome: advisor.LookUnclear}
+	if err := log.KeepLook(t.Context(), writerClock, gone); err != nil {
+		t.Errorf("a look into a finding the log does not hold: %v, want it let go", err)
+	}
+
+	// WRITTEN AGAIN AS IT WAS, as where nobody could tell whether the first landed, an answer
+	// stands on its finding once.
+	_, before := n.finding(live[0].ID)
+	again := advisor.Looked{ID: live[0].ID, Key: live[0].Key, Run: looks[0].ID, VerdictDigest: live[0].VerdictDigest,
+		Severity: advisor.SeverityBlocks, Outcome: advisor.LookUnclear, Cause: "Nothing it read says."}
+	for range 2 {
+		if err := log.KeepLook(t.Context(), writerClock, again); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, after := n.finding(live[0].ID); len(after) != len(before)+1 {
+		t.Errorf("its history has %d lines more, want one for the answer written twice", len(after)-len(before))
+	}
+}
+
 // A DISMISSAL REOPENED RETURNS ON THE NEXT RUN: a person's reopen lifts the
 // dismissal's hold, so the duty's next run opens the condition that still
 // holds as a new episode.

@@ -515,10 +515,10 @@ type Lease struct {
 	// Epoch alone fences.
 	AcquiredAt time.Time
 
-	// Preferred is a stickiness hint naming the node that last held this
-	// resource. It ORDERS claims and never gates them — the hint outlives
-	// the node that set it, so gating on it would strand a dead node's
-	// seats forever.
+	// Preferred names the node that last held this resource, or the one its
+	// holder gave it to. A HINT of where it goes first, which refuses no
+	// claim: it outlives the node it names, so gating on it would strand a
+	// dead node's seats forever.
 	Preferred string
 
 	Protocol int
@@ -562,7 +562,9 @@ type AcquireOptions struct {
 	Owner string
 	// TTL is how long the claim survives without a renew.
 	TTL time.Duration
-	// Preferred is the stable node id recorded as the stickiness hint.
+	// Preferred is the stable node id recorded as the hint of where the
+	// resource goes next: the claimant's own, or, from a holder about to give
+	// it away, the node it is for.
 	Preferred string
 	// Protocol is the claiming build's protocol version. ZERO MEANS THIS
 	// BUILD ([ProtocolVersion]), not "oldest": read as oldest, one
@@ -577,8 +579,8 @@ type AcquireOptions struct {
 	// SEAT means ([ProtocolVersion]). A claim skips it only where it is not a
 	// seat's and must go on through a rolling upgrade, saying why at its call;
 	// one that may wait, as a tracker walk's does, stays gated. Node presence:
-	// a newer node unable to register is missing from the roster, so its peers
-	// over-take shares. Non-seat work: a fleet duty and a hold on one
+	// a newer node unable to register is missing from the roster, with the seats
+	// it holds and all it says of itself. Non-seat work: a fleet duty and a hold on one
 	// (internal/schedule), a server's OAuth renewal lease (internal/engine),
 	// the taker and runner leases ([ClassTaker], [ClassAssistantRunner]) and a
 	// person's control of a run's browser.
@@ -666,10 +668,11 @@ type Backend interface {
 	// consumer drains it, as a backend may hold later writes behind it.
 	WatchLive(ctx context.Context, class Class) (<-chan LeaseWrite, error)
 
-	// PreferredResources returns resources of this class whose stickiness
-	// hint names this node, INCLUDING lapsed ones: the hint's whole
-	// purpose is to bring a restarted node's own seats back to it.
-	PreferredResources(ctx context.Context, class Class, nodeID string) (map[string]struct{}, error)
+	// PreferredNodes returns the node each resource of this class was last
+	// claimed for ([AcquireOptions].Preferred), LAPSED and released ones
+	// included: the hint's whole purpose is to say where a resource nobody
+	// holds was, or is to go. One no claim ever named a node for is not in it.
+	PreferredNodes(ctx context.Context, class Class) (map[string]string, error)
 
 	// FleetProtocolFloor returns the lowest protocol among the live leases
 	// the gate counts ([ProtocolGateCounts]), and whether there were any. A

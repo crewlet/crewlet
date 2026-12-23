@@ -178,6 +178,7 @@ func TestAMootStateNoticeJoinsNoRun(t *testing.T) {
 	held := worklet.StatusInProgress
 	task := itemTask("t-1", held)
 	removal := worklet.Wake{Kind: worklet.ChangeRemoved, Before: task, After: task}.Notify(nil)
+	handOff, _ := endedItem(endings["handed to somebody"])
 	for name, c := range map[string]struct {
 		notice   *worklet.Notify
 		assignee string
@@ -192,6 +193,7 @@ func TestAMootStateNoticeJoinsNoRun(t *testing.T) {
 		"could not be read":         {statusNotice("t-1", nil), "qa", held, true, true, true},
 		"the notice of its end":     {cancelledTask("t-1", "swe"), "swe", worklet.StatusCancelled, false, true, false},
 		"the notice of its removal": {removal, "swe", "", false, true, false},
+		"the notice of a hand-off":  {handOff, "qa", held, false, true, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

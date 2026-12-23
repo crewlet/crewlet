@@ -51,9 +51,11 @@ commit() { # <repo> <message>
 	git -C "$1" commit -qm "$2"
 }
 
+ask() { "$CHECK" main HEAD "$1"; } # <pull request>
+
 check() { # <name> <want:pass|fail> <repo> <pull request> [<words the failure says>]
 	local name="$1" want="$2" repo="$3" pr="$4" says="${5-}" out status got=pass
-	out="$(cd "$repo" && "$CHECK" main HEAD "$pr" 2>&1)" && status=0 || status=$?
+	out="$(cd "$repo" && ask "$pr" 2>&1)" && status=0 || status=$?
 	[ "$status" -eq 0 ] || got=fail
 	if [ "$got" = "$want" ] && { [ -z "$says" ] || grep -qF -- "$says" <<<"$out"; }; then
 		pass=$((pass + 1))
@@ -154,6 +156,33 @@ check "adding the README passes" pass "$r" 2950
 
 r="$(newrepo usage)"
 check "a pull request that is not a number fails" fail "$r" "abc" "not a pull request number"
+
+# ci.yml's OWN COMMAND, read from it and run where the job stands: on the commit
+# GitHub makes of a pull request and main. A piece built on one that has not
+# merged carries its record too, which is the lower piece's own once main has it.
+# Mutations, red: name the event's base again, which a push leaves behind main;
+# name the two sides the other way round, which judges nothing.
+job="$(sed -n 's|^ *run: \(scripts/check-adr-numbers\.sh .*\)$|\1|p' "$SCRIPT_DIR/../.github/workflows/ci.yml")"
+ask() { PR_NUMBER="$1" bash -euc "$job"; }
+merged() { # <repo> <branch>: stand on the merge of branch into main
+	git -C "$1" checkout -q --detach main
+	git -C "$1" merge -q --no-ff --no-edit "$2"
+}
+r="$(newrepo series)"
+echo new >"$r/adr/2949-a-lower-pieces-decision.md"
+commit "$r" "docs(adr): add the lower piece's record"
+git -C "$r" checkout -q -b above
+echo new >"$r/adr/2950-a-new-decision.md"
+commit "$r" "docs(adr): add a record"
+ln -s "$SCRIPT_DIR" "$r/scripts"
+merged "$r" above
+check "a lower piece's record fails until main has it, saying what to wait for" fail "$r" 2950 \
+	"once that piece is on main"
+git -C "$r" checkout -q main
+git -C "$r" merge -q --no-ff --no-edit change
+merged "$r" above
+check "the job judges no record main holds already" pass "$r" 2950
+check "the job judges the pull request's own record" fail "$r" 2951 "2950-a-new-decision.md"
 
 echo
 echo "check-adr-numbers_test.sh: $pass passed, $fail failed"

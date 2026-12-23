@@ -180,6 +180,8 @@ type captureHooks struct {
 	current func(leader procgroup.Leader) (bool, error)
 	// promptCut is told the instant os/exec cut a prompt's copy ([promptCopy]).
 	promptCut func(at time.Time)
+	// limited is told each child's arguments and how long it is given.
+	limited func(args []string, limit time.Duration)
 }
 
 // platformHooks is every seam answered by the platform.

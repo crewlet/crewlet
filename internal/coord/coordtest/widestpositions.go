@@ -292,7 +292,8 @@ func WidestPositionsRecords() []PositionsWidest {
 			return f.PutBoxReading(ctx, past)
 		}})
 
-	uses := coord.SeatBoxUse{Seat: seat}
+	uses := coord.SeatBoxUse{Seat: seat, Runs: coord.RunsUse{CPUSeconds: math.MaxFloat64,
+		MemoryMiBSeconds: math.MaxFloat64, Since: widestAt, At: widestAt}}
 	for range coord.MaxSeatBoxUses {
 		uses.Boxes = append(uses.Boxes, coord.BoxUse{CPUMillicores: math.MaxInt64, CPUAverageMillicores: math.MaxInt64,
 			MemoryMiB: math.MaxInt64, At: widestAt})

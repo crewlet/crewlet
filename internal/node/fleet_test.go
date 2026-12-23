@@ -166,9 +166,8 @@ type fleet struct {
 	mkQueue func(*testing.T) queue.EventQueue
 	backend coord.Backend
 
-	// pinned constrains a seat's placement, for the cases about a seat
-	// nobody can claim. Written before any node starts, read by the
-	// hosts' sweeps afterwards, so it needs no lock of its own.
+	// pinned constrains a seat's placement, under mu: a case may send a seat
+	// elsewhere with the fleet running, as an applied revision does.
 	pinned map[string]placement.SeatPlacement
 
 	// holdOnAcquire names the pause holds every node's seat preparation
@@ -204,6 +203,8 @@ func newFleet(t *testing.T, sub substrate, seats ...string) *fleet {
 }
 
 func (f *fleet) seatList() []placement.Seat {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	out := make([]placement.Seat, len(f.seats))
 	for i, h := range f.seats {
 		out[i] = placement.Seat{ID: seatID(h), Handle: h, Placement: f.pinned[h]}
@@ -211,9 +212,11 @@ func (f *fleet) seatList() []placement.Seat {
 	return out
 }
 
-// pin sends a seat somewhere no node in this fleet is, so it stays unclaimed
-// for the life of the test.
+// pin sends a seat to one node alone: one that is not in the fleet, so that it
+// stays unclaimed, or another than the one that holds it, so that it moves.
 func (f *fleet) pin(handle, node string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.pinned == nil {
 		f.pinned = map[string]placement.SeatPlacement{}
 	}
@@ -602,14 +605,14 @@ func TestFleet(t *testing.T) {
 
 			// A SEAT MOVES BETWEEN TURNS, NEVER UNDER ONE.
 			//
-			// node-b joins while both of node-a's seats have a turn at work, so
-			// node-a's share falls to one of the two. Released there and then,
-			// the seat's mailbox detaches and the broker ends the turn it was
-			// delivering: node-b started the work over, or dropped it where the
-			// turn had already written outside the engine.
+			// The company sends ceo to node-b with a turn of its at work on
+			// node-a. Released there and then, the seat's mailbox detaches and
+			// the broker ends the turn it was delivering: node-b started the
+			// work over, or dropped it where the turn had already written
+			// outside the engine.
 			//
-			// Mutation: release without asking what is at work, and a seat is
-			// gone from node-a while both turns run.
+			// Mutation: release without asking what is at work, and ceo is gone
+			// from node-a while its turn runs.
 			t.Run("a_seat_moves_once_its_turn_is_over", func(t *testing.T) {
 				t.Parallel()
 				f := newFleet(t, sub, "ceo", "cto")
@@ -637,20 +640,18 @@ func TestFleet(t *testing.T) {
 				eventually(t, "both turns to be at work", func() bool { return working.Load() == 2 })
 
 				b := f.start("node-b")
-				eventually(t, "a pass of node-a's to share the seats with node-b", func() bool {
-					last, ok := a.Host().LastSweep()
-					return ok && last.LiveNodes == 2 && last.Capacity == 1
-				})
+				f.pin("ceo", "node-b")
+				a.Host().Sweep(t.Context())
 				if held := a.Attached(); len(held) != 2 || cut.Load() != 0 {
-					t.Errorf("node-a is attached to %v with %d of its turns cut, want both "+
-						"seats kept until a turn is over", held, cut.Load())
+					t.Errorf("node-a is attached to %v with %d of its turns cut, want ceo "+
+						"kept until its turn is over", held, cut.Load())
 				}
 
 				endTurns()
 				ceo()
 				cto()
 				eventually(t, "node-b to take the seat given up", func() bool {
-					return len(b.Attached()) == 1 && len(a.Attached()) == 1
+					return slices.Equal(b.Attached(), []string{"ceo"}) && slices.Equal(a.Attached(), []string{"cto"})
 				})
 				// A SECOND ITEM EACH, worked after everything a seat still had:
 				// a turn started over would stand between the two.

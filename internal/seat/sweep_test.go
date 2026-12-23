@@ -89,7 +89,9 @@ func TestAPresenceTooLargeForItsBoundIsPublishedWithoutItsStatus(t *testing.T) {
 		},
 	})
 	git := budget
-	whole := PresenceMeta(h.profile, 0, true, &git, &coord.NodeStatus{
+	me := h.self()
+	me.Withdrawn = true
+	whole := PresenceMeta(me, &git, &coord.NodeStatus{
 		InFlight: 3, AlarmsEvaluated: true, Alarms: marks})
 	size, err := coord.LeaseMetaBytes(whole)
 	if err != nil || size <= coord.MaxLeaseMetaBytes {
@@ -97,7 +99,7 @@ func TestAPresenceTooLargeForItsBoundIsPublishedWithoutItsStatus(t *testing.T) {
 			size, err, coord.MaxLeaseMetaBytes)
 	}
 
-	h.setWithdrawn(f.ctx, true) // renews the presence, as the change is told at once
+	h.setStanding(f.ctx, true, false) // renews the presence, as the change is told at once
 
 	lease := presenceOf(t, f, "node-a")
 	if profile, ok := placement.FromLease(lease); !ok || profile.ID != "node-a" {
@@ -361,7 +363,7 @@ func TestAnUnserviceableNodeGivesBackEverySeat(t *testing.T) {
 	wantStrings(t, h.Held(), nil, "seats re-claimed while still unserviceable")
 
 	// THE RECOVERY IS THE SAME GATE, from the other side: nothing has to
-	// be reset by hand, and the node takes its share back on the first
+	// be reset by hand, and the node takes its seats back on the first
 	// pass after its rows are right again.
 	fit = true
 	h.Sweep(f.ctx)
@@ -407,82 +409,6 @@ func TestNoServiceabilityGateKeepsTheSeats(t *testing.T) {
 	h.renewNodePresence(f.ctx)
 	h.Sweep(f.ctx)
 	wantInt(t, len(h.Held()), 2, "seats held with no gate wired")
-}
-
-// countingHints is a backend that records how often the placement hints were
-// read, and delegates everything else.
-type countingHints struct {
-	coord.Backend
-	reads int
-}
-
-func (c *countingHints) PreferredResources(ctx context.Context, class coord.Class, nodeID string) (map[string]struct{}, error) {
-	c.reads++
-	return c.Backend.PreferredResources(ctx, class, nodeID)
-}
-
-// THE HINT READ IS PAID FOR AN ORDERING, so a pass with no ordering to make
-// does not pay it.
-//
-// Placement hints live in the epochs bucket, which has NO TTL and is never
-// pruned, so it is the largest thing a node reads, every five seconds. Reading
-// it to sort fewer than two elements is all cost, and lands hardest on a node
-// whose candidates are all in acquire backoff. The hint orders seats WITHIN a
-// placement group, so it is the groups' candidates that must number two or
-// more, not the pass's.
-func TestTheSweepReadsNoHintsWhenThereIsNothingToOrder(t *testing.T) {
-	t.Parallel()
-	f := newFleet(t)
-	counting := &countingHints{Backend: f.store}
-
-	h := f.newHost("node-a", Config{Backend: counting, Seats: seatsNamed("ceo", "eng")})
-
-	group := func(handles ...string) []placement.Group {
-		return []placement.Group{{Handles: handles, Nodes: 1, Share: len(handles)}}
-	}
-	// The company's seats by handle, as a sweep hands the claim path: a
-	// group names its seats by handle, and the hint is on the lease, which
-	// is named by the seat's id.
-	byHandle := seatIndex([]string{"ceo", "eng"})
-	order := func(groups []placement.Group) []candidate {
-		room := make([]int, len(groups))
-		for i, g := range groups {
-			room[i] = g.Share
-		}
-		return h.claimOrder(f.ctx, byHandle, groups, room)
-	}
-
-	// Two candidates: an ordering exists, so the hints are worth reading.
-	if got := order(group("ceo", "eng")); len(got) != 2 {
-		t.Fatalf("claimOrder over two = %v", got)
-	}
-	if counting.reads != 1 {
-		t.Fatalf("two candidates read the hints %d times, want 1", counting.reads)
-	}
-
-	// One, and none: each has exactly one ordering, so neither reads.
-	if got := order(group("ceo")); len(got) != 1 {
-		t.Fatalf("claimOrder over one = %v", got)
-	}
-	if got := order(nil); len(got) != 0 {
-		t.Fatalf("claimOrder over none = %v", got)
-	}
-	// Two seats, but one in a group with no room left: one candidate, and
-	// still one ordering.
-	full := append(group("ceo"), group("eng")...)
-	if got := h.claimOrder(f.ctx, byHandle, full, []int{1, 0}); len(got) != 1 || got[0].seat.Handle != "ceo" {
-		t.Fatalf("claimOrder with one group full = %v, want only ceo", got)
-	}
-	// Two candidates in two groups of one: the groups' order is the plan's,
-	// and each group has one ordering, so the pass has one too.
-	if got := order(full); len(got) != 2 {
-		t.Fatalf("claimOrder over two groups of one = %v", got)
-	}
-	if counting.reads != 1 {
-		t.Errorf("a pass with nothing to order read the hints; reads = %d, want 1. "+
-			"That walk is the never-pruned epochs bucket, on the five-second sweep, "+
-			"for an ordering that has one possible answer", counting.reads)
-	}
 }
 
 // EVERY ROLE NAMES WHAT A FLEET LOSES WITHOUT IT. The unmanned-role warning

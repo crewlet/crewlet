@@ -352,6 +352,10 @@ type Engine struct {
 	// over. See budgetpark.go.
 	budgetParks budgetParks
 
+	// runsUsed is what each seat's last runs used, as this node last read it
+	// (boxroom.go).
+	runsUsed runsUsed
+
 	// floorWaits is every delivery whose launch parked its seat for below its
 	// floor, by seat and the ids of the delivery's events, with the window the
 	// park waited on, for the next launch to read. See budgetpark.go.
@@ -2357,6 +2361,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// repository's maintenance by ([estate.Router.Maintainer]), so a beat
 		// whose status read overran must still say it ([Engine.gitBackground]).
 		GitBackground: e.gitBackground(),
+		// What the seats are spread over the nodes by: what each one's runs use of a
+		// machine on average, and what this one has room for.
+		Loads: e.seatLoads,
+		Room:  e.seatsRoom,
 		// Which roles the company needs, off the current epoch: git only where it
 		// hosts code, so a fleet declaring roles without git is not told nobody
 		// serves it until it matters.
@@ -2690,6 +2698,9 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	}
 	if d.Beside == nil {
 		d.Beside = e.beside
+	}
+	if d.Room == nil {
+		d.Room = e.takeRoom
 	}
 	if d.Intake == nil {
 		d.Intake = e.intake

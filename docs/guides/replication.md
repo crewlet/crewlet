@@ -459,10 +459,10 @@ alone. Any other is moved back there by the consumer's own leader, logged as
 `jetstream_domain_consumer_moved` with its `drift`, once the last fetch's request has ended,
 about half a second at most. One that can't be moved is rebuilt, and the line says why in
 `not_moved`: the broker holds none, the node may have acknowledged past the checkpoint, the
-move got no answer (a NATS server before 2.14 never gives one, which costs 1.5 seconds each
-time), or the last move handed over nothing in order. Either line again and again on one log is a broker
-that loses its deliveries. While the broker does not say where the reader stands, the node
-changes nothing and asks again, 250 milliseconds later at first and 5 seconds at most.
+move got no answer (which costs 1.5 seconds each time), or the last move handed over nothing
+in order. Either line again and again on one log is a broker that loses its deliveries.
+While the broker does not say where the reader stands, the node changes nothing and asks
+again, 250 milliseconds later at first and 5 seconds at most.
 
 A fetch also fails at a delivery that is not the next the reader counted: one before it
 never arrived, or the reader was made anew behind the node. `statelog_apply_retrying`

@@ -34,7 +34,7 @@
 | `atlasdomain` | The state log's thirteenth domain: what people, agents and integrations' reads tell the engine about what the company runs on, as claims on one subject an entry (ADR-0126). |
 | `advisordomain` | The state log's fourteenth domain: what the Advisor found and what became of it (each finding key's episodes, runs, weekly reports, alarm episodes), and what each node's machine did. |
 | `configplane` | The control plane: how a fleet agrees which company configuration it runs, via an append-only activation pointer and per-node apply status, and the posture a node takes when it lacks the current one. |
-| `seat` | Which seats this node runs: greedy fair-share claim and give-back by lease, a freshness-based admission gate, the heartbeat and presence row, and the watchdog. |
+| `seat` | Which seats this node runs: its part of a fleet spread by load, claimed and given away by lease, a freshness-based admission gate, the heartbeat, and the watchdog. |
 | `estate` | Routes every node's reads and writes of the replicated estate, signed, to the one data node (or, for git work, the Gitlet node) whose copy serves it, with read-your-writes floors and a failover rule per operation. |
 | `rendezvous` | The one order a fleet's nodes are preferred in for a key: rendezvous (highest-random-weight) hashing, so every node computes the same placement from the same member set with no table to agree on |
 | `objstore` | The fleet's OBJECT STORE (ADR-0026): the bytes of files too large for a replicated row, one object per upload under a minted `Key`, behind a `Backend` and a verifying `Store`; also the reference-table declarations the collector, audit and backup walk |
@@ -214,6 +214,7 @@
 | `research` | The web pages Ask Crewlet reads: any public `https` page, `GET` with no credentials, redirects only to public `https` addresses, 2 MiB in 15 s through the guarded dial, text in 12 KiB parts, cached ten minutes per node. |
 | `assistant/exec` | The ordinary request an assistant tool call becomes: `Request`, `Response`, and the `Dispatcher` and `Grant` seams, a leaf `api/auth` implements |
 | `enginedocs` | The engine's own `docs/` and `adr/` pages, embedded (the module root's `Docs`), searched with `textindex`'s BM25 and read by section; `Anchor` is the one GitHub-slug rule the docs gate also uses. |
+| `enginesource` | Crewlet's own source at the build that runs, fetched once from the public repository as its archive and searched here, for the Advisor's model to look a fault up in. |
 | `reference` | The reference pages this build generates (`crewlet reference`), and the marker that places each in the page `docs/` commits. |
 | `assistant/cards` | Turns a tool's answer into the engine-built cards the Dashboard Assistant shows (table, entity, open in app, error, notice), never authored by the model |
 | `assistant/proposal` | The pure logic of a Dashboard Assistant proposal: the digest binding an approval to the previewed request, the legal state moves, expiry, and the card's rows drawn from the server's preview. No I/O (ADR-0051) |

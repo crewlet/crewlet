@@ -38,7 +38,7 @@ func (s *Service) Run(ctx context.Context, now time.Time, dismissed, live []advi
 	failed := func(reason string, err error) (duty.ModelRun, error) {
 		pass := advisor.Pass{Status: advisor.PassFailed, Reason: reason + err.Error(),
 			Dropped: map[advisor.Drop]int{}, Unread: []string{}}
-		return duty.ModelRun{Summary: pass}, fmt.Errorf("modelpass: %s%w", reason, err)
+		return duty.ModelRun{Summary: pass, Failed: true}, fmt.Errorf("modelpass: %s%w", reason, err)
 	}
 	d, err := s.Read(ctx, now)
 	if err != nil {
@@ -58,7 +58,8 @@ func (s *Service) Run(ctx context.Context, now time.Time, dismissed, live []advi
 	}
 	pass := Run(ctx, deps, d, Ceiling)
 	window := advisor.Span{From: now.Add(-advisor.Window), To: now}
-	out := duty.ModelRun{Summary: pass, Concluded: pass.Status == advisor.PassDone, Explained: pass.Explained}
+	out := duty.ModelRun{Summary: pass, Concluded: pass.Status == advisor.PassDone, Explained: pass.Explained,
+		Failed: pass.Status == advisor.PassFailed}
 	for _, f := range pass.Findings {
 		out.Observations = append(out.Observations, advisor.Observe(f, window, d.Revision))
 	}
@@ -111,10 +112,22 @@ func (s *DeepService) Assigned() bool { return s.Models.Assigned() }
 // is the engine's own checks.
 func (s *DeepService) Deep(ctx context.Context, now time.Time, dismissed, live []advisor.Stored,
 	io duty.DeepIO) (duty.ModelRun, error) {
+	// A CHECKPOINT THAT CANNOT BE READ starts the run over, as before resume.
+	var resume *Checkpoint
+	if len(io.Resume) > 0 {
+		var c Checkpoint
+		if err := json.Unmarshal(io.Resume, &c); err == nil {
+			resume = &c
+		}
+	}
 	failed := func(reason string, err error) (duty.ModelRun, error) {
 		run := DeepRun{Pass: advisor.Pass{Status: advisor.PassFailed, Reason: reason + err.Error(),
 			Dropped: map[advisor.Drop]int{}, Unread: []string{}}, Progress: []Progress{}}
-		return duty.ModelRun{Summary: run.Kept()}, fmt.Errorf("modelpass: %s%w", reason, err)
+		if resume != nil {
+			so := resume.SoFar
+			run.TokensBefore, run.Minutes, run.Bounds = so.Tokens, so.Minutes, so.Bounds
+		}
+		return duty.ModelRun{Summary: run.Kept(), Failed: true}, fmt.Errorf("modelpass: %s%w", reason, err)
 	}
 	// ITS READS ARE THE RULE PASS'S, with the snapshot, held to its deadline.
 	readCtx, cancel := context.WithTimeoutCause(ctx, duty.ObserveFor,
@@ -140,14 +153,6 @@ func (s *DeepService) Deep(ctx context.Context, now time.Time, dismissed, live [
 	if s.Bounds != nil {
 		bounds = s.Bounds(d.Company)
 	}
-	// A CHECKPOINT THAT CANNOT BE READ starts the run over, as before resume.
-	var resume *Checkpoint
-	if len(io.Resume) > 0 {
-		var c Checkpoint
-		if err := json.Unmarshal(io.Resume, &c); err == nil {
-			resume = &c
-		}
-	}
 	var keep func(Checkpoint)
 	if io.Checkpoint != nil {
 		keep = func(c Checkpoint) {
@@ -170,7 +175,7 @@ func (s *DeepService) Deep(ctx context.Context, now time.Time, dismissed, live [
 	}, resume, keep)
 	// ITS RECORD KEEPS WHAT FITS: the lines and verdicts are on its progress.
 	out := duty.ModelRun{Summary: run.Kept(), Concluded: run.Status == advisor.PassDone && run.StoppedBy == StoppedDone,
-		Partial: run.Status == advisor.PassCeiling && run.Listed > 0}
+		Partial: run.Status == advisor.PassCeiling && run.Listed > 0, Failed: run.Status == advisor.PassFailed}
 	window := advisor.Span{From: now.Add(-advisor.Window), To: now}
 	for _, f := range run.Findings {
 		out.Observations = append(out.Observations, advisor.Observe(f, window, d.Revision))

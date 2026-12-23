@@ -1047,6 +1047,19 @@ describe("seat fields", () => {
     expect(errorOf(field("Rounds per run"))?.textContent).toContain("Write a whole number");
   });
 
+  // WHAT AN EMPTY RUN CAP MEANS FOLLOWS THE CHOICE BESIDE IT: two for a seat that starts
+  // another whenever there is room, no number for an agent that decides.
+  test("an empty run cap says what it means for who starts the seat's next run", () => {
+    edit(keyedState(fixtureCompany()), "seat:dev");
+    tab("Advanced");
+    expect(screen.getByText(/never two in one conversation\. Empty is 2\.$/)).toBeDefined();
+    choose("Starts another run", "When the agent decides to");
+    expect(
+      screen.getByText(/never two in one conversation\. Empty is no fixed number/),
+    ).toBeDefined();
+    expect(screen.queryByText(/Empty is 2\./)).toBeNull();
+  });
+
   // A run cap counts runs: 0 would be a seat that never works, refused here as
   // the engine refuses it, where 0 rounds or seconds is a setting.
   test("a run cap below one holds Apply, with why", () => {

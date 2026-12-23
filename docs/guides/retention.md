@@ -1246,7 +1246,7 @@ Put it in cron.
 
 Three different things:
 
-- **Removing** a task hides it. The rows stay; a restore brings it back.
+- **Removing** a task hides it. The rows stay; a restore brings it back. With its subtasks, whoever holds an unfinished one is told that it went, and gets a turn on it when it comes back.
 - **Deleting** writes a marker. Every data node drops every record about that task, for ever, which stops a redelivery months later resurrecting it.
 - **Purging** removes the rows, on every data node as each one reaches the record.
 

@@ -1,6 +1,7 @@
 package modelpass
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,11 +10,15 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/worklet"
 )
 
 // Reads is the engine's read questions as a run of the Advisor's model reads them.
@@ -34,6 +39,18 @@ type Question struct {
 	Words  string `json:"-"`
 }
 
+// takes reports whether q declares the parameter k ("{seat, days: a number}").
+func (q Question) takes(k string) bool {
+	for _, before := range []string{"{", ", "} {
+		for _, after := range []string{"}", ",", ":"} {
+			if strings.Contains(q.Params, before+k+after) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // maxReadBytes is the most one read is kept whole: a larger answer is
 // refused with how to narrow it, so what is cited is what was read.
 const maxReadBytes = 256 << 10
@@ -51,9 +68,15 @@ const (
 )
 
 // reading is a run's use of the engine's read questions: each is asked once, kept
-// whole, and told to the model as its outline where it is large.
+// whole, and told to the model as its outline where it is large. EVERY ANSWER REACHES IT AS
+// WORDS THAT MAY BE ANYBODY'S: an item's title, an error's text and a page's all stand in
+// answers beside the engine's numbers, and what another run of the model wrote does too.
 type reading struct {
 	from Reads
+	// about is whose reads a step may say they are.
+	about subjects
+	// boundary is the run's own mark around each answer.
+	boundary provenance.Boundary
 	// step is told each read as it begins, and each that failed.
 	step func(Progress)
 	// after is told that one more is kept.
@@ -74,9 +97,16 @@ type reading struct {
 }
 
 // newReading is a run that has read nothing yet.
-func newReading(from Reads, step func(Progress), after func()) *reading {
-	return &reading{from: from, step: step, after: after, kept: []KeptRead{}, asked: map[string]string{},
-		failed: map[string]bool{}, served: advisor.NewServed()}
+func newReading(from Reads, about subjects, step func(Progress), after func()) *reading {
+	return &reading{from: from, about: about, boundary: provenance.NewBoundary(), step: step, after: after,
+		kept: []KeptRead{}, asked: map[string]string{}, failed: map[string]bool{}, served: advisor.NewServed()}
+}
+
+// fenced is an answer as a model of the Advisor's is told it, marked within the run's own b as
+// words anybody may have written.
+func fenced(b provenance.Boundary, answer string) toolloop.ToolResult {
+	return toolloop.ToolResult{Output: provenance.Fence(b, provenance.SourceAPIAnswer, provenance.TrustExternal, nil,
+		answer)}
 }
 
 // resume goes on from a run taken over: its reads are kept first, and this run's are
@@ -98,11 +128,18 @@ func answered(answer any) (toolloop.ToolResult, error) {
 
 // ask asks one read, kept as read_N.
 func (r *reading) ask(ctx context.Context, args map[string]any) (toolloop.ToolResult, error) {
+	res, _, err := r.askWhole(ctx, args)
+	return res, err
+}
+
+// askWhole is [reading.ask] with the answer whole beside what the model is told of it, nil
+// where nothing was read.
+func (r *reading) askWhole(ctx context.Context, args map[string]any) (toolloop.ToolResult, any, error) {
 	name, _ := args["name"].(string)
 	params, _ := args["params"].(map[string]any)
 	if !slices.ContainsFunc(r.from.Questions(), func(q Question) bool { return q.Name == name }) {
 		return toolloop.ToolResult{Failed: true, Cause: mcp.RefusalNotFound,
-			Output: fmt.Sprintf("%q is not a read you may ask; list_reads lists them", name)}, nil
+			Output: fmt.Sprintf("%q is not a read you may ask; list_reads lists them", name)}, nil, nil
 	}
 	asking := askedAs(name, params)
 	r.mu.Lock()
@@ -110,7 +147,7 @@ func (r *reading) ask(ctx context.Context, args map[string]any) (toolloop.ToolRe
 	r.mu.Unlock()
 	if again {
 		return toolloop.ToolResult{Output: fmt.Sprintf("You read this already as %s: look at %s.<path> for any "+
-			"part of it.", before, before)}, nil
+			"part of it.", before, before)}, nil, nil
 	}
 	said := r.words(name, params)
 	r.step(Progress{Step: advisordomain.ProgressRead, Text: "Reading " + said, Detail: asking})
@@ -122,16 +159,16 @@ func (r *reading) ask(ctx context.Context, args map[string]any) (toolloop.ToolRe
 		r.step(Progress{Step: advisordomain.ProgressRead, Failed: true, Text: "Could not read " + said,
 			Detail: asking, Why: err.Error()})
 		return toolloop.ToolResult{Failed: true, Cause: mcp.RefusalInvalid,
-			Output: fmt.Sprintf("%s could not be read: %v", name, err)}, nil
+			Output: fmt.Sprintf("%s could not be read: %v", name, err)}, nil, nil
 	}
 	raw, err := json.Marshal(answer)
 	if err != nil {
-		return toolloop.ToolResult{}, err
+		return toolloop.ToolResult{}, nil, err
 	}
 	if len(raw) > maxReadBytes {
 		return toolloop.ToolResult{Failed: true, Cause: mcp.RefusalInvalid,
 			Output: fmt.Sprintf("%s answered %d KB, past the %d KB one read takes: narrow it with its parameters "+
-				"(a seat, a range, a limit)", name, len(raw)>>10, maxReadBytes>>10)}, nil
+				"(a seat, a range, a limit)", name, len(raw)>>10, maxReadBytes>>10)}, nil, nil
 	}
 	r.mu.Lock()
 	r.reads++
@@ -145,9 +182,10 @@ func (r *reading) ask(ctx context.Context, args map[string]any) (toolloop.ToolRe
 	whole, _ := r.served.Part(as)
 	r.servedMu.Unlock()
 	if err != nil {
-		return toolloop.ToolResult{}, err
+		return toolloop.ToolResult{}, nil, err
 	}
-	return shown(as, whole, len(raw))
+	res, err := r.shown(as, whole, len(raw))
+	return res, whole, err
 }
 
 // hand keeps an answer the run did not ask for as as, and tells the model of it.
@@ -163,7 +201,7 @@ func (r *reading) hand(as string, answer any) (toolloop.ToolResult, error) {
 	if err != nil {
 		return toolloop.ToolResult{}, err
 	}
-	return shown(as, whole, len(raw))
+	return r.shown(as, whole, len(raw))
 }
 
 // has reports whether an answer is kept as as.
@@ -196,18 +234,22 @@ func (r *reading) keeps() []KeptRead {
 
 // shown is an answer as the model is told it, cited as as: whole where it is
 // small, else its outline and where the rest is.
-func shown(as string, decoded any, size int) (toolloop.ToolResult, error) {
+func (r *reading) shown(as string, decoded any, size int) (toolloop.ToolResult, error) {
 	if size <= outlineBytes {
 		raw, err := json.Marshal(decoded)
 		if err != nil {
 			return toolloop.ToolResult{}, err
 		}
-		return toolloop.ToolResult{Output: fmt.Sprintf(`{"cite_as":%q,"answer":%s}`, as, raw)}, nil
+		return fenced(r.boundary, fmt.Sprintf(`{"cite_as":%q,"answer":%s}`, as, raw)), nil
 	}
-	return answered(map[string]any{"cite_as": as, "kb": size >> 10,
+	raw, err := json.Marshal(map[string]any{"cite_as": as, "kb": size >> 10,
 		"note": fmt.Sprintf("This answer is kept whole as %s; what is cut here is there. Look at %s.<path> to see "+
 			"a part, rather than reading it again.", as, as),
 		"outline": outline(decoded, as, outlineDepth, outlineRows)})
+	if err != nil {
+		return toolloop.ToolResult{}, err
+	}
+	return fenced(r.boundary, string(raw)), nil
 }
 
 // look shows one part of an answer already read.
@@ -234,7 +276,7 @@ func (r *reading) look(args map[string]any) (toolloop.ToolResult, error) {
 			}
 		}
 	}
-	return toolloop.ToolResult{Output: fmt.Sprintf(`{"at":%q,"part":%s}`, at, raw)}, nil
+	return fenced(r.boundary, fmt.Sprintf(`{"at":%q,"part":%s}`, at, raw)), nil
 }
 
 // outline is v cut so a reader finds the way in it: each list's first rows
@@ -278,44 +320,71 @@ func askedAs(name string, params map[string]any) string {
 	return strings.Join(parts, " ")
 }
 
+// subjects is what a read may be said to be about: the handles of the company's agents, the
+// names of its schedules, and the ids of its servers.
+type subjects struct{ seats, schedules, servers []string }
+
+// subjectsOf is what a run over c, with servers, may say a read is about.
+func subjectsOf(c *config.Company, servers []string) subjects {
+	out := subjects{servers: servers}
+	if c == nil {
+		return out
+	}
+	for role := range c.EachRole() {
+		out.seats = append(out.seats, role.Seat().Handle())
+		for _, s := range role.Schedules {
+			out.schedules = append(out.schedules, s.Name)
+		}
+	}
+	for unit := range c.EachUnit() {
+		for _, s := range unit.Schedules {
+			out.schedules = append(out.schedules, s.Name)
+		}
+	}
+	return out
+}
+
 // words is one read as its step says it: what it reads, then whose and
 // over when where its parameters say ("token spend for sre, last 7 days").
-// Paging, limits and ids say nothing to a reader and are left out.
+// Paging, limits and ids say nothing to a reader and are left out, and so is any
+// value the engine cannot tell for its own: the parameters are the model's, and a
+// step is read as the engine's words.
 func (r *reading) words(name string, params map[string]any) string {
-	words := name
-	for _, q := range r.from.Questions() {
-		if q.Name == name && q.Words != "" {
-			words = q.Words
-		}
+	at := slices.IndexFunc(r.from.Questions(), func(q Question) bool { return q.Name == name })
+	if at < 0 {
+		return name
 	}
-	arg := func(k string) string {
-		v, ok := params[k]
-		if !ok || v == nil {
+	q := r.from.Questions()[at]
+	words := cmp.Or(q.Words, q.Name)
+	arg := func(k string, own func(v string) bool) string {
+		v, given := params[k]
+		if !given || v == nil || !q.takes(k) {
 			return ""
 		}
-		return strings.TrimSpace(fmt.Sprint(v))
-	}
-	for _, k := range []string{"seat", "assignee", "name"} {
-		if v := arg(k); v != "" {
-			words += " for " + v
-			break
+		if said := strings.TrimSpace(fmt.Sprint(v)); own(said) {
+			return said
 		}
+		return ""
+	}
+	among := func(names []string) func(string) bool {
+		return func(v string) bool { return slices.Contains(names, v) }
+	}
+	if whose := cmp.Or(arg("seat", among(r.about.seats)), arg("assignee", among(r.about.seats)),
+		arg("name", among(r.about.schedules)), arg("node", among(r.about.servers))); whose != "" {
+		words += " for " + whose
 	}
 	var scope []string
-	if v := arg("status_group"); v != "" {
+	if v := arg("status_group", func(v string) bool { return worklet.StatusGroup(v).Valid() }); v != "" {
 		scope = append(scope, strings.ReplaceAll(v, "_", " "))
 	}
-	if v := arg("week"); v != "" {
+	if v := arg("week", weekShaped().MatchString); v != "" {
 		scope = append(scope, v)
 	}
-	days := arg("days")
-	if n := strings.TrimSuffix(arg("range"), "d"); days == "" && n != arg("range") {
-		days = n
-	}
-	switch since, until := arg("since"), arg("until"); {
-	case since != "" && until != "":
-		scope = append(scope, since+" to "+until)
-	case days != "" && arg("previous") == "true":
+	days := strings.TrimSuffix(cmp.Or(arg("days", daysShaped().MatchString), arg("range", daysShaped().MatchString)), "d")
+	switch span := spanSaid(arg("since", isInstant), arg("until", isInstant)); {
+	case span != "":
+		scope = append(scope, span)
+	case days != "" && arg("previous", among([]string{"true"})) != "":
 		scope = append(scope, "the "+days+" days before")
 	case days != "":
 		scope = append(scope, "last "+days+" days")
@@ -324,6 +393,31 @@ func (r *reading) words(name string, params map[string]any) string {
 		return words
 	}
 	return words + ", " + strings.Join(scope, ", ")
+}
+
+// weekShaped is an ISO week, and daysShaped a number of days, or a range of them (30d).
+// Compiled at first use.
+var (
+	weekShaped = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\d{4}-W\d{2}$`) })
+	daysShaped = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\d{1,3}d?$`) })
+)
+
+// isInstant reports whether v is an instant as a question takes one.
+func isInstant(v string) bool {
+	_, err := time.Parse(time.RFC3339, v)
+	return err == nil
+}
+
+// spanSaid is one instant to another as a person reads them, by day and minute; "" where
+// either is none.
+func spanSaid(since, until string) string {
+	from, noSince := time.Parse(time.RFC3339, since)
+	to, noUntil := time.Parse(time.RFC3339, until)
+	if noSince != nil || noUntil != nil {
+		return ""
+	}
+	const minute = "2 Jan 15:04"
+	return from.UTC().Format(minute) + " to " + to.UTC().Format(minute) + " UTC"
 }
 
 // recordsIn is the records an answer names: each item key and turn id in it.

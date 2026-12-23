@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/crewlet/crewlet/internal/advisor/modelpass"
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/assistantapi"
 	"github.com/crewlet/crewlet/internal/api/auth"
@@ -15,12 +16,15 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/enginesource"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/reference"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tabular"
+	"github.com/crewlet/crewlet/internal/version"
 )
 
 // assistantOwnURLs are the addresses this deployment is reached at, whose
@@ -30,9 +34,19 @@ func assistantOwnURLs(a config.API) []string {
 	return []string{a.ExternalBase(), a.WebhookBase(), a.Artifacts.ExternalBase()}
 }
 
-// assistantDocs is the documentation the assistant searches, each generated page
-// holding this build's own tables (internal/reference).
-func assistantDocs() *catalog.EngineDocs { return catalog.NewEngineDocs(reference.Expand) }
+// engineDocs is the documentation the assistant and the Advisor search, each
+// generated page holding this build's own tables (internal/reference).
+func engineDocs() *catalog.EngineDocs { return catalog.NewEngineDocs(reference.Expand) }
+
+// engineSource is Crewlet's own source at this build, which the Advisor's model looks a
+// fault up in, nil where the build has no public source.
+func engineSource() modelpass.Source {
+	ref := issuereport.OriginOf(version.String()).SourceRef()
+	if ref == "" {
+		return nil
+	}
+	return enginesource.At(ref)
+}
 
 // mountAssistant builds the Dashboard Assistant over this node's engine and
 // hands its routes, its grants and their dispatcher to opts. It runs after
@@ -47,7 +61,7 @@ func assistantDocs() *catalog.EngineDocs { return catalog.NewEngineDocs(referenc
 // caller closes both before its listeners shut down: an open stream is a
 // request a listener's grace would otherwise wait out whole.
 func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
-	opts *api.Options) (*assistantNode, error) {
+	docs *catalog.EngineDocs, opts *api.Options) (*assistantNode, error) {
 	material, err := boot.Secrets.TokenMaterial()
 	if err != nil {
 		return nil, fmt.Errorf("assistant: grants: %w", err)
@@ -74,7 +88,7 @@ func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engin
 	}
 	// THE CATALOGUE: the curated and docs tools now, and the generic API tools once
 	// the API this node builds next binds its route table ([bindRoutes]).
-	tools := &catalog.API{Docs: assistantDocs()}
+	tools := &catalog.API{Docs: docs}
 	logClock := engine.AssistantLogClock(e)
 	svc, err := assistant.New(assistant.Deps{
 		Node:         e.Node().ID(),

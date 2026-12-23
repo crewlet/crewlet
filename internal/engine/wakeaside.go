@@ -278,6 +278,9 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 					"are cut then, unless they end sooner")
 		}
 	}
+	if at.Key != sandbox.RoomKey {
+		e.leaveRoomLine(handle, evs)
+	}
 	if at.Again {
 		return nil
 	}
@@ -293,6 +296,10 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 		why = asideWaitLine
 	case at.Rule == ruleConversation:
 		why = asideLine
+	case at.Rule == ruleRoom:
+		why, news = asideRoomLine, e.waitsTold.tell
+	case at.Rule == ruleQuota:
+		why, news = asideQuotaLine, e.waitsTold.tell
 	case at.Rule == ruleIntakeSaveUsage:
 		why, news = savesUsageLine, e.waitsTold.tell
 	case at.Key == sandbox.AnyRunKey:

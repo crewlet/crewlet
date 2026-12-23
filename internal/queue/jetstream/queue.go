@@ -328,6 +328,10 @@ type Queue struct {
 	// See [Queue.Lost], and [Queue.AcksLost] for the queue's own alone.
 	lost *connectionLoss
 
+	// holders is the stream leaders already named for their release, each a
+	// server's name and version ([Queue.nameHolder]).
+	holders sync.Map
+
 	// attachments holds one entry per (topic, group) this process
 	// consumes, keyed by the PAIR. Keying by topic alone breaks twice
 	// over: a pause hold outlives its attachment so a re-attaching node
@@ -963,6 +967,7 @@ func (q *Queue) windowCause(spec streamSpec, err error) string {
 func (q *Queue) observeStream(
 	spec streamSpec, want jetstream.StreamConfig, live jetstream.Stream,
 ) error {
+	q.nameHolder(spec.name, live.CachedInfo())
 	got := live.CachedInfo().Config
 	unsafe := safetyDifferences(want, got)
 	if len(unsafe) > 0 {
