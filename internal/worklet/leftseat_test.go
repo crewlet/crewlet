@@ -37,6 +37,7 @@ func TestATaskLeavesItsSeatByWhatOthersDidMeanwhile(t *testing.T) {
 		holder string
 		steps  []step
 		late   bool
+		onIt   bool
 		want   *worklet.TaskLeft
 	}{
 		"still the seat's":       {holder: "swe"},
@@ -56,6 +57,9 @@ func TestATaskLeavesItsSeatByWhatOthersDidMeanwhile(t *testing.T) {
 		"removed":                {holder: "swe", steps: []step{{remove: true}}, want: &worklet.TaskLeft{Removed: true}},
 		"removed by the turn":    {holder: "swe", steps: []step{{turn: "turn-1", remove: true}}},
 		"removed before":         {holder: "swe", steps: []step{{remove: true}}, late: true},
+		"begun on its hand-over": {holder: "swe", steps: []step{handOver("", "qa")}, onIt: true},
+		"begun on its finish":    {holder: "qa", steps: []step{{patch: set(worklet.StatusDone), kind: worklet.ChangeStatus}}, onIt: true},
+		"begun on its removal":   {holder: "swe", steps: []step{{remove: true}}, onIt: true},
 		"handed on, then closed": {holder: "swe", steps: []step{handOver("", "qa"), {patch: set(worklet.StatusDone), kind: worklet.ChangeStatus}}, want: &worklet.TaskLeft{Status: worklet.StatusDone}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -87,8 +91,11 @@ func TestATaskLeavesItsSeatByWhatOthersDidMeanwhile(t *testing.T) {
 				t.Fatal(err)
 			}
 			began := detail.History[len(detail.History)-1].At
-			if c.late {
+			switch {
+			case c.late:
 				began = detail.History[0].At.Add(time.Second)
+			case c.onIt:
+				began = detail.History[0].At
 			}
 			got, left := worklet.LeftSeat(detail, "swe", "turn-1", began)
 			if left != (c.want != nil) {
