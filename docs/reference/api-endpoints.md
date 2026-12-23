@@ -211,6 +211,8 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/fleet/broker` | The fleet broker's membership: every live node's broker kind as its presence advertises it, the JetStream metadata group as a member reports it, and every disagreement (a member gone for good first). **Takes `admin`** (see [The broker's membership](#the-brokers-membership)) |
 | `POST` | `/fleet/broker/remove/{node}` | Remove a member from the metadata group through a live member's system account. `?confirm=` repeats the node id; refused while the node holds a live presence lease as a member unless `?force=true`. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
 | `POST` | `/fleet/broker/remove-peer/{peer}` | The same removal by the raft peer id `GET /fleet/broker` shows, for a voter whose name no member has heard. `?confirm=` repeats the peer id. **Takes `admin`** and a recent proof |
+| `GET` | `/fleet/history` | Every node whose [machine has a history](#what-each-nodes-machine-did), the last heard of first, a node that is gone included, each with from when until when it is kept. **Takes `admin`** |
+| `GET` | `/fleet/history/{node}` | What one node's machine did over `window=` `hour`, `day` (the default), `week` or `month`, ending at `until=` or where its history ends, in at most `points=` steps (30 to 400, 180 by default). `404 machine_history` where nothing is kept of the node. **Takes `admin`** (see [What each node's machine did](#what-each-nodes-machine-did)) |
 | `GET` | `/fleet/time` | An instant on the fleet's time, which a command installing a harness login on this host stamps it with. Waits up to 20 s for this node's clock to be measured. **Takes `admin`** (see [The fleet's time](#the-fleets-time)) |
 | `GET` | `/feeds/dead-letters` | Every wake feed's dead letters (records no node could read in the hour each was handed back), by feed, each entry by the id a discard names and what its feed kept of the record, never its frame; a feed that could not be listed is named with its error. **Takes `admin`** (see [The wake feeds' dead letters](#the-wake-feeds-dead-letters)) |
 | `POST` | `/feeds/dead-letters/{id}/discard` | Give one entry's wake up for good, whichever feed's subject holds it. `?confirm=` repeats the id; an id no wake feed holds is `404 no_dead_letter`. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
@@ -635,7 +637,7 @@ A request the node **cannot decide** (it holds no company yet) is `503 unavailab
 | `doclet` | The reads under `/doclet/pages/*` and `/containers`, the page questions, and writing Doclet's pages. A rename, the trash and a restore are also the container's lead's or the page's creator's; see [the write surface](#the-human-write-surface) |
 | `chatlet` | The reads under `/chatlet/*`, every `chat_*` question, the socket's eight `chat_*` pushes, and the chat tools of `/operator/mcp` and `/operator/act`, each made **as a seat**, so a principal acting as itself is refused them `unseated` whatever else it holds; which room it reaches is the chat domain's own rule, not a permission (see [Chatlet](#chatlet)). A room's horizon, an erase and a prune are `admin`'s instead, with a recent proof; see [A chat erase, prune or horizon](#a-chat-erase-prune-or-horizon) |
 | `gitlet` | Every door to the company's code ([ADR-0110](../../adr/0110-reaching-a-repository-takes-the-gitlet-permission.md)): git under `/git/`, the reads under `/gitlet/*` and every `code_*` question but who read a repository and the Gitlet nodes' cache report, the inbox's code half, `code_mark_inbox`, `code_mark_viewed` and the socket's `inbox_changed` push for that half, a turn's `code_change` origin, and the code tools of `/operator/mcp` and `/operator/act`. A principal without it is refused `403 unauthorized` naming `gitlet` before any repository is read. Behind it, WHICH repository and what on it is the repository's grant ([Gitlet](#gitlet-git-and-gitlet)): a person maintains every one, a credential bound to no seat reads every one and pushes none. Who read a repository (`GET /gitlet/repos/{name}/readers`, `code_repo_readers`), a verify (`/gitlet/repos/{name}/verify`) and `code_status` are `admin`'s instead |
-| `admin` | Running the company and the engine, and **host access**, conferred like it: the configuration it writes runs commands on every engine host (an `mcp_servers` entry, a seat's `mcp_env`, a `providers.llm` model (a harness the host runs) and a `direct` cell, an entry's `run_in` or `providers.sandbox.default_run_in`, which runs agent seats' executors there as fully permissioned harnesses), so a holder can run anything there and read whatever a process there can, the keyring included (see [Identity and Access](../concepts/identity-and-access.md#what-admin-runs)). Every route under `/config*` (the org chart's leads may also read and write what is inside the units they lead: [A lead edits their own team](#a-lead-edits-their-own-team)), `/integrations`, the administrator's reading of `/mcp-servers`, `/mcp-servers/{name}` and `/mcp-catalogue` and a restart (`POST /mcp-servers/{name}/retry`), `/setup`, every `/secrets` route, every `/iam/*` route about anybody but the caller, the deployment's own controls (`/fleet`, `/fleet/broker*`, `/fleet/time`, every `/worklet/retention*` route, `/feeds/dead-letters*`, `/backup`, `/backups`), the company-wide trail (`/events*`, the socket's `event` push and the snapshot's `events` section, the turn, phase and trace questions, `/iam/audit`, `/artifacts/trail`), a seat's resolved model chain and tool sources on `/org`, the workspace catalogue's writes, a page in the tool-skills container, the artifacts' quota counters (`GET /artifacts/usage`), the three purges (`/worklet/items/{key}/purge`, `/doclet/pages/{id}/purge`, `/artifacts/{id}/purge`) and chat's three destructions (`/chatlet/channels/{channel_id}/erase`, `/prune` and `/retention`). It **includes every app**, and it is the **admin path** of every relation rule: a holder is admitted where a lead or an owner would be |
+| `admin` | Running the company and the engine, and **host access**, conferred like it: the configuration it writes runs commands on every engine host (an `mcp_servers` entry, a seat's `mcp_env`, a `providers.llm` model (a harness the host runs) and a `direct` cell, an entry's `run_in` or `providers.sandbox.default_run_in`, which runs agent seats' executors there as fully permissioned harnesses), so a holder can run anything there and read whatever a process there can, the keyring included (see [Identity and Access](../concepts/identity-and-access.md#what-admin-runs)). Every route under `/config*` (the org chart's leads may also read and write what is inside the units they lead: [A lead edits their own team](#a-lead-edits-their-own-team)), `/integrations`, the administrator's reading of `/mcp-servers`, `/mcp-servers/{name}` and `/mcp-catalogue` and a restart (`POST /mcp-servers/{name}/retry`), `/setup`, every `/secrets` route, every `/iam/*` route about anybody but the caller, the deployment's own controls (`/fleet`, `/fleet/broker*`, `/fleet/history*`, `/fleet/time`, every `/worklet/retention*` route, `/feeds/dead-letters*`, `/backup`, `/backups`), the company-wide trail (`/events*`, the socket's `event` push and the snapshot's `events` section, the turn, phase and trace questions, `/iam/audit`, `/artifacts/trail`), a seat's resolved model chain and tool sources on `/org`, the workspace catalogue's writes, a page in the tool-skills container, the artifacts' quota counters (`GET /artifacts/usage`), the three purges (`/worklet/items/{key}/purge`, `/doclet/pages/{id}/purge`, `/artifacts/{id}/purge`) and chat's three destructions (`/chatlet/channels/{channel_id}/erase`, `/prune` and `/retention`). It **includes every app**, and it is the **admin path** of every relation rule: a holder is admitted where a lead or an owner would be |
 | `audit.seat.read` | One seat's own trail: the seat's harness memory (`/agents/{id}/memory/harness` and one file's text), `turns?seat=` and `phases?seat=`, an executor's tail (`/executors/{turn_id}/tail`), and the seat's executor sessions with each one's transcript and plans (`/agents/{id}/sessions`, `/agents/{id}/sessions/{turn_id}`, `/agents/{id}/sessions/{turn_id}/plans`). Decided per seat: **its lead**, or `admin` |
 | `executors.browser.watch` | One seat's browser: the state it is in (`/executors/{turn_id}/browser`, `executor_browser`) and its screen (`/executors/{turn_id}/browser/frames`). Decided per seat: **its lead**, or `admin`. A person's alone: an agent seat is refused it (`seat_refused`), and Ask Crewlet never takes it (`assist_refused`), since a page, a title or an address can show a credential in clear |
 | `executors.browser.control` | Taking one seat's browser from its agent, renewing, letting go of and handing back the hold, and acting in the browser while holding it (`PUT` and `DELETE /executors/{turn_id}/browser/control`, `POST /executors/{turn_id}/browser/control/hand-back`, `POST /executors/{turn_id}/browser/input`). Decided per seat at every take, renewal, hand-back and batch: **its lead**, or `admin`; letting go of one's own hold asks nothing more. Only a person at their own dashboard session takes it: a machine token and a credential acting as itself are refused (`token_refused`), an agent seat (`seat_refused`), a person's own token or a session exchanged from one `403 forbidden`, and Ask Crewlet never takes it (`assist_refused`), since the agent, its run's record and its reviewer are told a person held it |
@@ -4280,6 +4282,8 @@ REST route calls, so the two surfaces cannot diverge:
 | `schedule_runs` | `{scope_type, scope_id, name, limit}` | `GET /schedules/{scope_type}/{scope_id}/{name}/runs`. ONE schedule's fires and what became of each, newest first, fifty to a page, read from the replicated usage history (every data node's fires, kept 181 days; see [`GET /schedules`](#get-schedules) for each run's fields and outcomes). Registered on every node that reads the usage domain. `scope_id` is the scope's IDENTITY (a seat's agent id, a unit's key), which is what a `schedules` row carries and what the dispatch ledger keys a fire on: hand back what that row gave you rather than the handle beside it. `schedules.recent_runs` is the COMPANY's fifty most recent fires across every schedule, so twenty hourly ones fill it in two and a half hours, so "did the standup fire this week" was unanswerable while every row of the answer sat in the table. The identity is all THREE parts and each is required: two units may each declare a `standup`, and a role and a unit may both, so a name alone merges two teams' histories. `truncated` says older fires are past this page (the read takes one row more than the page to know), so a schedule that has fired exactly fifty times is not called cut |
 | `schedules` | `{}` | `GET /schedules` |
 | `fleet_broker` | `{}` | `GET /fleet/broker`: what every live node advertises about its broker, the metadata group as a member reports it, and where the two disagree. **Takes `admin`**. See [below](#the-brokers-membership) |
+| `machine_histories` | `{}` | `GET /fleet/history`: which nodes' machines have a history, a node that is gone included. **Takes `admin`**. See [below](#what-each-nodes-machine-did) |
+| `machine_history` | `{node, window, until, points}` | `GET /fleet/history/{node}`: what one node's machine did over a window. **Takes `admin`**. See [below](#what-each-nodes-machine-did) |
 | `delegated_decisions` | `{day}` | `GET /delegated-decisions`: the rules, the limits, a day's digest, the week's spot-checks and flagged denials. **Takes `admin`, or a person a rule names in `escalate_to`** |
 | `delegated_repositories` | `{}` | `GET /delegated-decisions/repositories`: the company's GitHub repositories a rule's required checks can name. **Takes `admin`** |
 | `delegated_branches` | `{repo}` | `GET /delegated-decisions/branches`: one repository's branches. **Takes `admin`** |
@@ -9231,6 +9235,102 @@ come back on; comparing `config_epoch` with `target_epoch` alone reads it as
 current. Every dashboard figure counting nodes behind on config uses this rule,
 and **Settings › Nodes** names the revision each runs. See [Reading
 a stuck node](../concepts/control-plane.md#reading-a-stuck-node).
+
+### What each node's machine did
+
+```
+GET /fleet/history
+GET /fleet/history/{node}?window=day&until=2026-09-23T08:30:00Z&points=180
+```
+
+**Every node's machine has 30 days of history**, a node that is gone included, so
+what a server was doing before it died can still be read. One node with `workers`
+adds up the reading every live node's heartbeat carries, once a minute, and writes
+the minute to the Advisor's log, which every data node keeps
+([how long and how finely](../guides/retention.md#old-data-is-not-cold-data)). `GET /fleet`
+says what each machine does **now**, off the lease table alone.
+
+**`GET /fleet/history`** answers `{nodes, total}`, each node `{node, from, until}`,
+the last heard of first: at most 1000, `total` counting them all.
+
+**`GET /fleet/history/{node}`** answers one node's window in **columns**, every list
+as long as `at`:
+
+```json
+{
+  "node": "core-1", "from": "2026-09-23T07:30:00Z", "until": "2026-09-23T08:30:00Z",
+  "step_seconds": 60,
+  "kept": {"from": "2026-09-01T06:00:00Z", "until": "2026-09-23T08:30:00Z"},
+  "at": ["2026-09-23T08:28:00Z", "2026-09-23T08:29:00Z"],
+  "readings": [4, 4],
+  "cpu": {
+    "cores": [8, 8],
+    "used": {"average": [2.114, 3.871], "highest": [2.904, 6.42]},
+    "iowait": {"average": [0.012, 0.02], "highest": [0.03, 0.051]},
+    "steal": {"average": [0, 0], "highest": [0, 0.002]},
+    "load_average": {"average": [2.31, 2.97], "highest": [2.44, 3.6]}
+  },
+  "memory": {
+    "room_mib": [32011, 32011],
+    "used_mib": {"average": [11264, 11776], "highest": [11360, 13312]},
+    "swap_total_mib": [2048, 2048],
+    "swap_used_mib": {"average": [0, 0], "highest": [0, 0]}
+  },
+  "network": {
+    "in_bytes_per_second": {"average": [184320, 2310144], "highest": [201728, 9400320]},
+    "out_bytes_per_second": {"average": [52224, 61440], "highest": [60416, 90112]}
+  },
+  "pressure": {
+    "cpu": {"average": [0.02, 0.11], "highest": [0.03, 0.24]},
+    "memory": {"average": [0, 0], "highest": [0, 0]},
+    "io": {"average": [0.004, 0.009], "highest": [0.01, 0.02]}
+  },
+  "crewlet": {
+    "engine": {
+      "cores": {"average": [0.21, 0.24], "highest": [0.3, 0.41]},
+      "memory_mib": {"average": [871, 872], "highest": [871, 873]}
+    },
+    "runs": {
+      "count": {"average": [1, 1.5], "highest": [1, 2]},
+      "cores": {"average": [0.61, 2.204], "highest": [1.02, 4.9]},
+      "memory_mib": {"average": [1536, 2048], "highest": [1640, 3171]}
+    },
+    "checks": {
+      "count": {"average": [0, 0], "highest": [0, 0]},
+      "cores": {"average": [0, 0], "highest": [0, 0]},
+      "memory_mib": {"average": [0, 0], "highest": [0, 0]}
+    }
+  },
+  "volumes": [
+    {
+      "mount": "/var/lib/crewlet", "holds": ["store", "stream"],
+      "room_mib": [100219, 100219],
+      "used_mib": {"average": [39322, 39323], "highest": [39322, 39324]},
+      "read_bytes_per_second": {"average": [4096, 21504], "highest": [8192, 65536]},
+      "written_bytes_per_second": {"average": [741376, 1204224], "highest": [903168, 3145728]}
+    }
+  ]
+}
+```
+
+| Field | What it is |
+|---|---|
+| `from`, `until` | The window, on the step. Without `until` it ends where this node's history does, so a node that is gone shows its last hour, day, week or month |
+| `step_seconds` | How long each step is: the shortest of 1, 2, 5, 10, 15 and 30 minutes and 1, 2, 3, 4, 6, 8, 12 and 24 hours that fits the window in `points` steps, and that the history is still that fine for |
+| `kept` | From when until when this node's history is kept |
+| `at`, `readings` | When each step began, and how many readings it adds up. **A step with no reading is left out**, so a node that was down leaves a gap between two instants |
+| `average`, `highest` | Of the readings of that step that had the figure. `null` where none did: not measured, never zero. A column no step has is left out |
+| `cores`, `room_mib`, `swap_total_mib` | The least the machine had in that step |
+| `cpu`, `memory`, `network`, `pressure`, `volumes` | The figures of a node row's [`machine`](#get-fleet), in the same units but for a size, which is in MiB. `pressure` is the share of the time work waited |
+| `crewlet` | The engine, the boxes its agents' runs work in and the boxes checks work in: how many (`count`), and the processors and memory of each |
+
+History is kept by the minute for 2 hours, by 5 minutes for 8 days and by the half
+hour for 30 days, so a step is never finer than what is left of its window. If the
+node that writes the history dies, every node's history lacks about a minute and a
+half, until another takes over.
+
+The questions are `machine_histories` and `machine_history`, so the [socket's query
+channel](#ws-wsstream) answers them too. A log that cannot be read answers `503`.
 
 ### The broker's membership
 

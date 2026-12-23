@@ -191,7 +191,7 @@ func TestACopyIsPlacedWhereItsLogWentOn(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got, err := statelog.PlaceCopy(t.Context(), c.log, c.copied)
+			got, err := statelog.PlaceCopy(t.Context(), c.log, c.copied, nil)
 			if errors.Is(err, statelog.ErrCopyUnusable) != c.refuse || err != nil && !c.refuse {
 				t.Fatalf("PlaceCopy = %+v, %v, want refused: %v", got, err, c.refuse)
 			}

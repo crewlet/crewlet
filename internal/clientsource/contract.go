@@ -1032,6 +1032,7 @@ var contract = []Entry{
 	{"OBJECT_COLLECT_INTERVAL_SECONDS", ReadScalar, "internal/api.TestTheDashboardStatesTheCollectorsCadence"},
 	{"OBJECT_AUDIT_INTERVAL_SECONDS", ReadScalar, "internal/api.TestTheDashboardStatesTheCollectorsCadence"},
 	{"MACHINE_HOLDINGS", ReadLiteral, "internal/api.TestTheDashboardKnowsEverythingAVolumeHolds"},
+	{"MACHINE_WINDOWS", ReadLiteral, "internal/api.TestTheDashboardAsksForEveryWindowOfAHistory"},
 
 	// links.ts
 	{"PAGE_ADDRESS_PREFIX", ReadScalar, "internal/doclet.TestTheDashboardAddressesAPageTheWayTheBacklinksReadIt"},

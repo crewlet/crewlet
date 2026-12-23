@@ -34,18 +34,32 @@ type Placement struct {
 //
 // A LOG THAT HOLDS NOTHING OLDER THAN THE FIRST NEW RECORD does not show whether the
 // trim removed newer ones below it, so it is refused, except from its first sequence.
-// The trim removes only what some node's snapshot holds, so another copy covers it.
-func PlaceCopy(ctx context.Context, log CheckpointLog, at DomainPosition) (*Placement, error) {
+// The trim removes only what some node's snapshot holds, so another copy covers it. So is
+// one the log was written past since, where the trim removed records it never held.
+func PlaceCopy(ctx context.Context, log CheckpointLog, at DomainPosition, removed RemovedOf) (*Placement, error) {
 	start, err := StartAfter(ctx, log, at.Seq, at.NewestStoredAt)
-	if err != nil || start > at.Seq {
+	if err != nil {
 		return nil, err
 	}
 	// AFTER THE SEARCH: a record trimmed since only raises it, which refuses.
-	first, _, err := log.Bounds(ctx)
+	first, last, err := log.Bounds(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("statelog: read the log's ends to place a copy on it: %w", err)
 	}
-	if first > 1 && start <= first {
+	lacks := first > 1 && start <= first
+	switch {
+	case start > at.Seq && first <= at.Seq:
+		return nil, nil
+	case start > at.Seq:
+		_, lacks, err = removedUnseen(ctx, removed, Checkpoint{
+			At:      Position{Stream: at.Stream, Generation: at.Generation, Seq: at.Seq},
+			KeyedTo: at.StreamCreatedAt, NewestAt: at.NewestStoredAt,
+		}, last)
+		if err != nil || !lacks {
+			return nil, err
+		}
+	}
+	if lacks {
 		return nil, fmt.Errorf("%w: the log was restored after the copy was made and starts at %d, "+
 			"so records written since may have been removed below it. Re-anchor it on the snapshot's "+
 			"donor (`crewlet retention reanchor`), and the one it takes next is one to adopt",
@@ -79,7 +93,7 @@ func CopyDiverged(ctx context.Context, log CheckpointLog, at DomainPosition, end
 	check, _, err := compareRecord(ctx, log, Checkpoint{
 		At:       Position{Stream: at.Stream, Generation: at.Generation, Seq: at.Seq},
 		StoredAt: at.CheckpointStoredAt, NewestAt: at.NewestStoredAt,
-	}, ends)
+	}, ends, nil)
 	return check == checkpointDiverged, err
 }
 
@@ -109,7 +123,8 @@ func placeCopy(ctx context.Context, path string, domains map[string]Registered,
 			if tableErr != nil {
 				return tableErr
 			}
-			if placeErr := t.reanchorCursor(ctx, tx, place.At, place.KeyedTo, place.Names,
+			if placeErr := t.reanchorCursor(ctx, tx,
+				Checkpoint{At: place.At, KeyedTo: place.KeyedTo, StoredAt: place.Names},
 				place.From, 0, now); placeErr != nil {
 				return placeErr
 			}

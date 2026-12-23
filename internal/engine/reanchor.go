@@ -250,7 +250,8 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 	// verification runs. Unreadable refuses, as the stream does. A rebuilt
 	// stream differs at every sequence too, but [statelog.ReanchorInputs.Case]
 	// decides that case by the instant first.
-	_, in.Diverged, err = statelog.CheckpointDiverged(ctx, running.log, checkpoint)
+	s := e.core.Load().log
+	_, in.Diverged, err = statelog.CheckpointDiverged(ctx, running.log, checkpoint, s.removedOf(running.domain))
 	if err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether %s still "+
 			"holds the record at this node's checkpoint couldn't be read, and it "+
@@ -266,14 +267,14 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 	if !in.ClaimsIdentity {
 		// NO FLEET GUARD APPLIES, and no generation is anybody's but this
 		// node's own: every node re-anchors its own copy of such a log.
-		s := e.core.Load().log
 		which, _, _ := in.Case()
 		switch {
 		case which == statelog.ReanchorRecreated && !in.KeyedTo.IsZero():
 			name := running.domain.Name()
-			removed, floorErr := readFloorsOf(ctx, s.fleet, []string{name}).removed(name, stats.CreatedAt, stats.LastSeq)
+			gone, floorErr := readFloorsOf(ctx, s.fleet, []string{name}).removed(name, stats.CreatedAt, stats.LastSeq)
 			in.LacksUnread = stats.FirstSeq > 1 && floorErr != nil
-			in.Lacks = lacksRemoved(running.domain, checkpoint.At, checkpoint.KeyedTo, stats, removed, time.Now())
+			in.Lacks = lacksRemoved(running.domain, checkpoint.At, checkpoint.KeyedTo, stats, gone.Below, time.Now())
+			in.RemovedAt = gone.NewestAt
 			in.LacksSince = stats.CreatedAt
 		case which == statelog.ReanchorRestored:
 			from, fromErr := s.restoredFrom(ctx, running, checkpoint, stats.CreatedAt)
@@ -283,7 +284,7 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 					"from there. Check the broker and re-run", stream)
 			}
 			in.Start, in.LacksSince = from.start, checkpoint.NewestAt
-			in.Lacks, in.LacksUnread = from.lacks, fromErr != nil
+			in.Lacks, in.LacksUnread, in.RemovedAt = from.lacks, fromErr != nil, from.removedAt
 		}
 		return in, nil
 	}

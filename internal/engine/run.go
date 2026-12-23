@@ -1115,6 +1115,10 @@ type Engine struct {
 	// waits, nil where it takes none ([Engine.harnessPendingWaits]).
 	harnessWaiting atomic.Pointer[harnessPendingSample]
 
+	// machineHistory keeps what every node's machine did, where this node holds that
+	// duty ([Engine.startMachineHistory]): nil on a node that may not.
+	machineHistory *machineHistory
+
 	// boxMeter is the box meter's loop ([Engine.startBoxMeter]), nil until
 	// a node that runs the sandbox arms it.
 	boxMeter atomic.Pointer[boxMeter]
@@ -2592,6 +2596,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	e.startFlowDuty(ctx)
 	// And the watch duty, held where the flow duty is.
 	e.startWatchDuty(ctx)
+	// And what every node's machine did, kept by one of them.
+	e.startMachineHistory(ctx)
 	// Before notifications, because a feed publishes onto the inbound edge the
 	// service consumes: started after, changes committed in between would reach
 	// the record and wake nobody.
@@ -3275,6 +3281,8 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopDelegatedSweep()
 	e.stopFlowDuty()
 	e.stopWatchDuty()
+	// Before the trim below, as the native half's duties are: it writes the Advisor's log.
+	e.stopMachineHistory()
 	// Gitlet's git surface with them, not with the publishers further down (the
 	// committer and the estate subject, which it still stops before): its git
 	// reads are answered for peers on this node's git lane until its cache

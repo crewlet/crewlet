@@ -584,6 +584,10 @@ type DomainInputs struct {
 	FirstSeq, LastSeq, Bytes, MaxBytes uint64
 	StreamReadable                     bool
 
+	// OldestAge is how old the log's first record is on the log's own clock, zero
+	// where it holds none or was not read.
+	OldestAge time.Duration
+
 	// BytesPerDay is the log's measured daily intake, nil where nothing
 	// was measured. See [DomainReport.BytesPerDay].
 	BytesPerDay *uint64
@@ -866,7 +870,7 @@ func (in ReportInputs) domain(d DomainInputs) DomainReport {
 			State:  state,
 			Seq:    seq,
 			Detail: t.Detail,
-			Remedy: in.remedy(t.Name),
+			Remedy: in.remedy(t),
 		})
 	}
 	if out.BlockedBy != "" {
@@ -904,8 +908,8 @@ func termState(t Term) TermState {
 // remedy is what an operator does about one term. The age floor, which binds
 // on a fleet where nothing is wrong, gets one too: a blank beside it reads as
 // an incomplete surface, so the healthy answer is written as an answer.
-func (in ReportInputs) remedy(name TermName) string {
-	switch name {
+func (in ReportInputs) remedy(t Term) string {
+	switch t.Name {
 	case TermApplied:
 		return "A counted node is behind the rest, or its last position is on another history " +
 			"of this log. Bring it back, or evict it with `crewlet retention evict` once you " +
@@ -931,6 +935,10 @@ func (in ReportInputs) remedy(name TermName) string {
 		return "The wake feed has not scanned this far. A record it has not seen " +
 			"is one nobody has been told about, so the trim waits for it."
 	case TermAgeFloor:
+		if !t.Known {
+			return "The broker did not answer for the log's records, and the term says " +
+				"with what. Check the broker; the trim tries again at every tick."
+		}
 		return "Nothing is wrong: `min_age` is the binding term, which is what a " +
 			"healthy fleet looks like."
 	}
@@ -1131,7 +1139,7 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 		perDomain := Reading{
 			HeadroomFraction: d.HeadroomFraction,
 			TrimBlockedBy:    string(d.BlockedBy),
-			TrimPastWindow:   pastWindow(d),
+			TrimPastWindow:   pastWindow(d, held.OldestAge, in.ReplayWindow),
 			// The row's MaxBytes is set only where the stream answered
 			// with a ceiling: an unknown ceiling is not a small one.
 			LogBytesPerDay: d.BytesPerDay,
@@ -1224,15 +1232,24 @@ func withEntry(entries []AlarmDomain, entry AlarmDomain) []AlarmDomain {
 // first. The term is a tick old and the bounds current, which can only
 // undercount, since a blocked trim has removed nothing since. It counts
 // sequences: on a compacted log, with holes, an upper bound, and zero is still
-// exactly nothing. Zero where nothing is known: an unread stream, an empty log,
-// or no published floor.
-func pastWindow(d DomainReport) uint64 {
+// exactly nothing. WHERE THE AGE TERM WAS NOT READ it is every sequence the log
+// holds, once its first record, oldest old, is past the window: the alarm would be
+// silent for the very fault that holds the trim, and a log of young records has
+// nothing overdue whichever term failed. Zero where nothing is known: an unread
+// stream, an empty log, or no published floor.
+func pastWindow(d DomainReport, oldest, window time.Duration) uint64 {
 	if d.LastSeq == 0 || d.LastSeq < d.FirstSeq {
 		return 0
 	}
 	for _, t := range d.Terms {
-		if t.Name != TermAgeFloor || t.State != TermKnown {
+		if t.Name != TermAgeFloor {
 			continue
+		}
+		if t.State == TermUnreadable && oldest > window {
+			return d.LastSeq - d.FirstSeq + 1
+		}
+		if t.State != TermKnown {
+			return 0
 		}
 		keep := min(t.Seq, d.LastSeq+1)
 		if keep <= d.FirstSeq {
