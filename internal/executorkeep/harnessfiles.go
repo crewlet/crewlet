@@ -188,6 +188,14 @@ const (
 	// apply, and no record's version tells a build that trims by another.
 	HarnessSetMaxRemovals = 512
 
+	// HarnessUnmergedMax and HarnessUnmergedMaxBytes bound the texts a set keeps that
+	// something changed meanwhile stands in the place of, the oldest going first: as
+	// many as the captures that may wait ([HarnessPendingMax]), so a full queue
+	// applied at once that lost a note in each keeps them all, and room for a
+	// hundred and thirty notes of the 2 KB a memory note typically has.
+	HarnessUnmergedMax      = 32
+	HarnessUnmergedMaxBytes = 256 << 10
+
 	// EntryKeyMaxBytes bounds an entry's key, the format's own name for it
 	// (the file an index line points at, a digest of a line): a SHA-256 in
 	// hex fits, and keys are of [ValidEntryKey]'s alphabet, which JSON writes
@@ -637,6 +645,11 @@ const (
 	// the harness had left. The stored copy stands, and so does what the turn
 	// removed: its text may lie in what was given up.
 	LeftUnanswered LeftOutReason = "unanswered"
+
+	// LeftUnmergedEvicted is an earlier turn's text no run had merged
+	// ([LeftChangedMeanwhile]), the oldest kept, dropped for a newer one past what a
+	// set keeps of them ([HarnessUnmergedMax]).
+	LeftUnmergedEvicted LeftOutReason = "unmerged_evicted"
 )
 
 // leftOutHolds answers, for each reason, whether a file left out for it is one
@@ -663,6 +676,7 @@ var leftOutHolds = map[LeftOutReason]bool{
 	LeftUnanswered:   true, // read, and given up: likewise
 
 	LeftEvicted:           false, // the writer's own, for the set's room
+	LeftUnmergedEvicted:   false, // an earlier turn's text, never this one's
 	LeftRemovalHeld:       false, // what holding leaves
 	LeftStateFile:         false, // no note's text could have moved into it
 	LeftRebuilt:           false, // its text is in the store
@@ -735,7 +749,7 @@ var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, Lef
 	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted, LeftOutsideHome,
 	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed,
 	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile, LeftRemovalHeld, LeftStateFile,
-	LeftRebuilt, LeftUntaken, LeftUnanswered}
+	LeftRebuilt, LeftUntaken, LeftUnanswered, LeftUnmergedEvicted}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }

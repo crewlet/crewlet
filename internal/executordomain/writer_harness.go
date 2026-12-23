@@ -520,7 +520,7 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 			return w.landedUnplanned(ctx, c, op, subject, scope, unless, err)
 		}
 		out := HarnessResult{LeftOut: record.LeftOut, RecordsKept: planner.recordsKept}
-		if op != OpHarnessApply && len(record.Put)+len(record.Remove) == 0 {
+		if op != OpHarnessApply && len(record.Put)+len(record.Remove)+len(record.UnmergedGone) == 0 {
 			out.Result, out.Recorded = statelog.Result{Outcome: statelog.OutcomeApplied, OpID: c.OpID}, true
 			return out, nil
 		}
@@ -723,6 +723,7 @@ func (w *Writer) landedUnplanned(ctx context.Context, c Call, op OpKind, subject
 // moves with the basis' own removal.
 type harnessSnap struct {
 	set       HarnessSet
+	unmerged  []unmergedRow // contents left out
 	basis     harnessBasis
 	removedAt time.Time
 }
@@ -737,6 +738,9 @@ type harnessBasis struct {
 	// turns is the instant each turn the entries name is as of, and lost that of
 	// each file the set lost, by path ([harnessPlanner.since]).
 	turns, lost map[string]int64
+
+	// unmerged is the position each text no run has merged was kept at.
+	unmerged map[HarnessUnmergedText]int64
 
 	// outside and web are what the set's row of the writing turn says it read.
 	outside, web bool
@@ -764,7 +768,8 @@ func readHarnessVersion(ctx context.Context, tx *sql.Tx, handle, harness, path s
 
 func (b harnessBasis) equal(o harnessBasis) bool {
 	return b.removal == o.removal && b.outside == o.outside && b.web == o.web &&
-		slices.Equal(b.versions, o.versions) && maps.Equal(b.turns, o.turns) && maps.Equal(b.lost, o.lost)
+		slices.Equal(b.versions, o.versions) && maps.Equal(b.turns, o.turns) && maps.Equal(b.lost, o.lost) &&
+		maps.Equal(b.unmerged, o.unmerged)
 }
 
 // harnessSnapshot reads a set and its basis for turn's write ("" for none's) in
@@ -774,6 +779,9 @@ func (w *Writer) harnessSnapshot(ctx context.Context, handle, harness, turn stri
 	err := w.db.Read(ctx, func(tx *sql.Tx) error {
 		var err error
 		if snap.set, err = readHarnessSet(ctx, tx, handle, harness, harnessSetStatement); err != nil {
+			return err
+		}
+		if snap.unmerged, err = readHarnessUnmerged(ctx, tx, handle, harness); err != nil {
 			return err
 		}
 		if snap.removedAt, err = readRemovedAt(ctx, tx, handle); err != nil {
@@ -832,6 +840,14 @@ func readHarnessBasis(ctx context.Context, tx *sql.Tx, handle, harness, turn str
 	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
 		return harnessBasis{}, err
 	}
+	texts, err := readHarnessUnmerged(ctx, tx, handle, harness)
+	if err != nil {
+		return harnessBasis{}, err
+	}
+	b.unmerged = make(map[HarnessUnmergedText]int64, len(texts))
+	for _, u := range texts {
+		b.unmerged[u.key()] = u.version
+	}
 	if b.turns, err = readHarnessInstants(ctx, tx, harnessTurnsAsOfStatement, handle, harness); err != nil {
 		return harnessBasis{}, err
 	}
@@ -861,7 +877,8 @@ func readHarnessInstants(ctx context.Context, tx *sql.Tx, statement, handle, har
 }
 
 // harnessRecorded reports whether the set holds every file record wrote, at
-// its digest and executable bit, and none it removed. Not its unloaded bit,
+// its digest and executable bit, and none it removed, nor an unmerged text it
+// dropped. Not its unloaded bit,
 // which follows from its path alone, as each runner's row declares it.
 func (w *Writer) harnessRecorded(ctx context.Context, record HarnessFiles) (bool, error) {
 	recorded := true
@@ -889,7 +906,11 @@ func (w *Writer) harnessRecorded(ctx context.Context, record HarnessFiles) (bool
 				return nil
 			}
 		}
-		return nil
+		texts, err := readHarnessUnmerged(ctx, tx, record.Handle, record.Harness)
+		recorded = !slices.ContainsFunc(texts, func(u unmergedRow) bool {
+			return slices.Contains(record.UnmergedGone, u.key())
+		})
+		return err
 	})
 	return recorded, err
 }
@@ -910,6 +931,7 @@ func (w harnessPlans) packHarness(ctx context.Context, c Call, objects HarnessOb
 
 	record = HarnessFiles{V: baseRecordVersion, Handle: p.snap.set.Handle, Harness: p.snap.set.Harness,
 		Turn: p.turn, Remove: p.removes, LeftOut: p.leftOut, AsOf: p.filedAt,
+		Unmerged: slices.Clone(p.unmerged), UnmergedGone: p.unmergedGone,
 		SeenRemoval: p.snap.basis.removal}
 	names := func(put *HarnessPut, sealed executorkeep.SealedObject) {
 		put.Content, put.Object, put.ObjectHash = "", sealed.Object.Key.String(), string(sealed.Object.Hash)
@@ -964,6 +986,12 @@ func (w harnessPlans) packHarness(ctx context.Context, c Call, objects HarnessOb
 			size, moved = size+putSize(record.Put[i]), true
 		}
 		if moved {
+			continue
+		}
+		// BEFORE A CHANGE THAT CAN LAND IS LEFT OUT for one that could not.
+		if n := len(record.Unmerged); n > 0 {
+			at := largestUnmerged(record.Unmerged)
+			record.Unmerged = slices.Delete(record.Unmerged, at, at+1)
 			continue
 		}
 		if p.op != OpHarnessApply || len(record.Put) == 0 {
@@ -1100,6 +1128,13 @@ type harnessPlanner struct {
 
 	// kept is [HarnessTurn.Together].
 	kept []executorkeep.Together
+
+	// unmerged is each text of the turn's kept beside the set, unmergedGone each
+	// kept one that goes, and lostText each file merged by entry of which a text
+	// the turn wrote is not kept ([harnessPlanner.overtaken]).
+	unmerged     []HarnessUnmerged
+	unmergedGone []HarnessUnmergedText
+	lostText     map[string]bool
 }
 
 // turnLosses is what plans of one turn's change, from one snapshot, could not
@@ -1157,6 +1192,7 @@ func (p *harnessPlanner) stand(t HarnessTurn) {
 	p.losses.holds = p.losses.holds || t.LeftOut.HoldRemovals()
 	p.standing = maps.Clone(p.noRoom)
 	p.changes, p.archived, p.kept = map[string]executorkeep.FileChange{}, map[string]bool{}, t.Together
+	p.lostText = map[string]bool{}
 	for _, f := range t.LeftOut.Files {
 		p.standing[f.Path] = true
 	}
@@ -1684,6 +1720,9 @@ func (p *harnessPlanner) overtaken(f executorkeep.FileChange, m executorkeep.Mer
 	} else {
 		p.leftOut.AddSized(f.Path, why, size)
 	}
+	if _, index := p.format(f.Format).(executorkeep.Index); m.OvertakenText && !index && !f.StateFile {
+		p.lostText[f.Path] = true
+	}
 	if m.OvertakenText && why.HoldsRemovals() && !p.losses.holds {
 		p.losses.holds, p.losses.grew = true, true
 	}
@@ -1786,8 +1825,10 @@ func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 		return nil
 	}
 	p.bound(files)
-	p.together(t)
-	return nil
+	if p.together(t); p.losses.grew {
+		return nil
+	}
+	return p.keepUnmerged(t)
 }
 
 // captured is what the turn left of f: inline, or read back out of the object
@@ -1857,11 +1898,21 @@ func (p *harnessPlanner) applyStore(t HarnessTurn, f executorkeep.FileChange) {
 // under it, in the one record ([executorkeep.SkillDir]), and with a file every
 // file at or under with. A file of a skill
 // alone is refused ([PartOfSkillError]). It meets no pins: a delete never
-// crowds a record, so no index is left as stored ([harnessPlanner.pins]).
+// crowds a record, so no index is left as stored ([harnessPlanner.pins]). EVERY
+// UNMERGED TEXT of what goes goes too, or a run would be handed what a person
+// deleted; one whose file is gone already is deleted by its path alike.
 func (p *harnessPlanner) removeFile(path string, with []string) error {
 	f := p.stored(path)
+	unmerged := func() bool {
+		return p.dropUnmerged(func(u unmergedRow) bool {
+			return u.Path == path || strings.HasPrefix(u.Path, path+"/") || (executorkeep.Together{With: with}).Holds(u.Path)
+		})
+	}
 	if f == nil {
 		skill := p.storedSkill(path + "/" + executorkeep.SkillFile)
+		if skill == nil && unmerged() {
+			return nil
+		}
 		if skill == nil {
 			return fmt.Errorf("%w: %s's %s file %q", ErrNotFound, p.snap.set.Handle, p.snap.set.Harness, path)
 		}
@@ -1871,12 +1922,14 @@ func (p *harnessPlanner) removeFile(path string, with []string) error {
 				p.goneMark(g.Path)
 			}
 		}
+		unmerged()
 		p.forgetSkill(path, skill)
 		return nil
 	}
 	if err := p.partOfSkill(f); err != nil {
 		return err
 	}
+	unmerged()
 	p.removes = append(p.removes, path)
 	p.goneMark(path)
 	for _, g := range p.snap.set.Files {

@@ -304,6 +304,11 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"a harness take's left-out files": seek(harnessLeftKey, harnessLeftOutStatement, seat, "claude-code", "op-1"),
 		"a harness set's left-out takes":  inOrder(harnessLeftIdx, leftOutTakesStatement, seat, "claude-code"),
 		"a harness take's row dropped":    seek(harnessLeftKey, dropLeftOutStatement, seat, "claude-code", "op-1"),
+		"a harness set's unmerged texts":  inOrder(harnessUnmergedKey, harnessUnmergedStatement, seat, "claude-code"),
+		"an unmerged text":                seek(harnessUnmergedKey, harnessUnmergedTextStatement, seat, "claude-code", "a.md", "d1"),
+		"a seat's next harness unmerged":  inOrder(harnessUnmergedKey, harnessNextUnmergedStatement, seat, ""),
+		"an unmerged text dropped": seek(harnessUnmergedKey, dropHarnessUnmergedStatement, seat, "claude-code", "a.md",
+			"d1", int64(9)),
 	}
 	// THE COLLECTOR'S, THE AUDIT'S AND THE BACKUP'S, as the object store
 	// builds them from the table's declaration: the row naming a key, and a
@@ -393,10 +398,13 @@ func executorCensuses() map[string]executorPlanned {
 		"a removed seat's harness turns":       {seatHarnessTurnsStatement, []any{"ana"}},
 		"a removed seat's harness left-out":    {seatHarnessLeftOutStatement, []any{"ana"}},
 		"a removed seat's harness removals":    {seatHarnessRemovalsStatement, []any{"ana"}},
-		"a removed seat's box archives":        {seatArchivesStatement, []any{"ana"}},
-		"a removed seat's plan resets":         {seatPlanResetsStatement, []any{"ana"}},
-		"a seat's follow-ups counted":          {seatFollowUpCountStatement, []any{"ana"}},
-		"a removed seat's follow-ups":          {seatFollowUpsDropStatement, []any{"ana"}},
+		"a removed seat's unmerged texts":      {seatHarnessUnmergedStatement, []any{"ana"}},
+		// A set's few, thirty-two at most.
+		"whether an unmerged text names a turn": {harnessUnmergedTurnStatement, []any{"ana", "claude-code", "turn"}},
+		"a removed seat's box archives":         {seatArchivesStatement, []any{"ana"}},
+		"a removed seat's plan resets":          {seatPlanResetsStatement, []any{"ana"}},
+		"a seat's follow-ups counted":           {seatFollowUpCountStatement, []any{"ana"}},
+		"a removed seat's follow-ups":           {seatFollowUpsDropStatement, []any{"ana"}},
 	}
 }
 
