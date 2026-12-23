@@ -139,14 +139,14 @@ func TestARefreshCarriesAnArrayOfScalarsWhole(t *testing.T) {
 
 // A REFRESH CARRIES ITS TOKENS ALONE AND FAILS CLOSED: a mixed file's login is
 // its login fields alone; a refresh carries exactly its refresh keys'
-// leaves the shared copy holds, of the same kind, in the shared copy's layout
-// and never as the home's bytes; anything else stays as shared has it, a key
+// leaves the shared copy holds, of the same kind and never emptied, in the shared
+// copy's layout and never as the home's bytes; anything else stays as shared has it, a key
 // ending in `*` carries nothing; and a copy either side cannot read (malformed,
 // a key twice, anything after it, a `//` line where none is declared) carries
 // nothing, saying why. refresh_keys refuses a path ending in `*`.
 //
 // Mutation: take a mixed file whole for its login, carry a copy whole or as its bytes, carry
-// an added leaf or one of another kind, read `//` lines in every file, or take
+// an added leaf, an emptied one or one of another kind, read `//` lines in every file, or take
 // a trailing `*`.
 func TestARefreshCarriesItsTokensAloneAndFailsClosed(t *testing.T) {
 	t.Parallel()
@@ -163,7 +163,9 @@ func TestARefreshCarriesItsTokensAloneAndFailsClosed(t *testing.T) {
 			`"x":{"access":"a2","type":"key"},"y":{"access":"added"},"pool":[{"access":"p2"},{"access":"added"}],"added":1}`,
 			`{"n":2,"pool":[{"access":"p2"}],"token":"t2","url":"https://a.example","x":{"access":"a2","type":"oauth"}}`},
 		"a token dropped": {`{"n":1,"url":"https://a.example","x":{"access":"a1","type":"oauth"},"pool":[{"access":"p1"}]}`, shared},
-		"its own copy":    {shared, shared},
+		"a token emptied": {`{"token":"","n":1,"url":"https://a.example","x":{"access":"","type":"oauth"},"pool":[{"access":""}]}`,
+			shared},
+		"its own copy": {shared, shared},
 		"a leaf of another kind": {`{"token":{"t":"t2"},"n":"2","url":"https://a.example","x":{"access":"a1","type":"oauth"},"pool":[{"access":"p1"}]}`,
 			shared},
 		"the home's bytes, every field one": {"{\"pool\":[{\"access\":\"p1\"}],\"token\":\"t2\",\"n\":1,\n\"url\":\"https://a.example\"," +

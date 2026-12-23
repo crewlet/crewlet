@@ -333,7 +333,7 @@ func (r FileRule) dropAddresses(doc, keys, out map[string]any) {
 
 // Carry is what a refresh writes of home, a home's copy, over shared, the
 // shared copy: shared with each of its refresh keys as home holds it, a key home
-// lacks left as shared holds it, and a store's document held to the logins
+// lacks or emptied left as shared holds it, and a store's document held to the logins
 // shared holds ([KeepHandedCredentials]). Where the result means what shared
 // does it is shared, byte for byte; else it is written in shared's layout,
 // never as the home's bytes. A copy either side cannot read carries nothing:

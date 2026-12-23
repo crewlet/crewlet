@@ -68,7 +68,7 @@ type absentIdentity struct{}
 // a `*` part walks every key of an object, or index of an array, that both
 // hold, so an entry the home added is never carried. Only a leaf dst already
 // holds takes a value, and only one of its kind ([sameLeaf]): a value the home
-// lacks, or of another kind, leaves dst's. A path ending at an object, or at an
+// lacks or emptied, or of another kind, leaves dst's. A path ending at an object, or at an
 // array holding anything but strings or numbers, carries nothing.
 func carryKey(dst, src any, path []string) {
 	if len(path) == 0 {
@@ -101,7 +101,9 @@ func carryKey(dst, src any, path []string) {
 		return
 	}
 	if len(path) == 1 {
-		if current, present := d[path[0]]; present && sameLeaf(current, from) {
+		// AN EMPTIED STRING IS NO REFRESH: a harness empties the tokens of a
+		// refused one, and the shared login may still sign in.
+		if current, present := d[path[0]]; present && from != "" && sameLeaf(current, from) {
 			d[path[0]] = from
 		}
 		return
