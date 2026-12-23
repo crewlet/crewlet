@@ -218,7 +218,7 @@ type Refused struct {
 	// Level is the level that was asked for.
 	Level ReadLevel
 
-	// Detail names the specific thing — the deferred record's version and
+	// Detail names the specific thing — the fields a deferred record needs and its
 	// position, the field an operator has to change — for WHOEVER RUNS THE
 	// NODE: it goes to the node's log and tooling, never to a screen, which
 	// shows [ConditionSentence]'s words. Never an error's own text, as

@@ -1006,7 +1006,7 @@ func arbitrates(kinds []string, kind string) bool {
 
 // unionOfPlaceholders is n bound values as a one-column row set: a COMPOUND
 // SELECT, whose depth does not grow with n as a chained `OR` or
-// `IN (SELECT …)` does ([tables.deferredBelow]).
+// `IN (SELECT …)` does ([tables.coveredBelow]).
 func unionOfPlaceholders(n int) string {
 	if n <= 0 {
 		return ""
