@@ -15,7 +15,7 @@ import { groupNotices } from "@crewlethq/ui";
 import { configWarningEntries, subjectCount } from "~/components/ConfigWarnings.tsx";
 import { warningsOf } from "./warnings.ts";
 
-const TRIAGING = "The wake triage runs on the same model as the agent's own work.";
+const TRIAGING = "The intake runs on the same model as the agent's own work.";
 
 const advisory = (
   segments: (string | number)[],
@@ -67,7 +67,7 @@ describe("the builder's warnings", () => {
     const got = lines(
       [
         advisory(["providers", "sandbox", "default_run_in"], "", "Agents run on the server."),
-        advisory(["roles", 0, "llm_triage"], "ceo", TRIAGING, "ceo's triage"),
+        advisory(["roles", 0, "llm_triage"], "ceo", TRIAGING, "ceo's intake"),
         advisory(["units", 0, "roles", 0, "llm_triage"], "vp-engineering", TRIAGING, "vp's"),
         advisory(["units", 0, "roles", 1, "llm_triage"], "dev", TRIAGING, "dev's"),
       ],

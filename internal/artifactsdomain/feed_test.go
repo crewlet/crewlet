@@ -70,6 +70,9 @@ func TestACommentWakesTheAgentsItsRecordNames(t *testing.T) {
 		pm.Metadata[notify.BodyAuthorField] != "jane" || pm.Subject != "Launch deck" {
 		t.Errorf("pm's wake is %+v", pm)
 	}
+	if pm.Comment == nil || pm.Comment.On != "Slide 2: “Results”, version 3, at the text \"Revenue grew 40%\"" {
+		t.Errorf("the reply is declared %+v, want a comment on the slide it was made on", pm.Comment)
+	}
 	if routed[1].Metadata[artifactsdomain.MetaAddressed] != "" {
 		t.Errorf("the assignee's wake is addressed: %+v", routed[1].Metadata)
 	}
@@ -134,7 +137,7 @@ func TestACommentsPromptSaysWhereItWasMadeAndHowToAnswer(t *testing.T) {
 	}
 	stamped := notify.NewPrompts(p).Conversation(in)
 	if got := artifactsdomain.ArtifactConversation(artifact); got == "" || got != stamped {
-		t.Errorf("a remark on the artifact records %q, and a wake about it is stamped %q (ADR-0167)", got, stamped)
+		t.Errorf("a remark on the artifact records %q, and a wake about it is stamped %q (ADR-3065)", got, stamped)
 	}
 	if _, err := json.Marshal(in.Writer); err != nil || in.Writer == nil || in.Writer.Seat != "jane" {
 		t.Errorf("the wake's writer is %+v", in.Writer)

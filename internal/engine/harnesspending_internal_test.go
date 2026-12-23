@@ -126,7 +126,8 @@ func (r *pendingRig) heads() []coord.HarnessPendingHead {
 }
 
 func (r *pendingRig) drains() error {
-	return r.drain(r.t.Context(), "swe", "claude-code")
+	_, err := r.drain(r.t.Context(), "swe", "claude-code")
+	return err
 }
 
 // WHAT NO NODE APPLIED WAITS, AND IS APPLIED IN THE ORDER IT WAS TAKEN: a take

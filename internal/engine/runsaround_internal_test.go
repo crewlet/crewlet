@@ -141,8 +141,9 @@ func TestListRunsShowsATitleOnlyForTheSameRequester(t *testing.T) {
 		t.Errorf("the same requester's run is shown as %+v", same)
 	}
 	if other.Turn != "run-c" || other.SameRequester || other.Title != "" || other.Conversation != "" ||
-		other.Item != "ENG-2" || !other.Started.IsZero() {
-		t.Errorf("another requester's run is shown as %+v, want its stage and item alone", other)
+		other.Item != "ENG-2" || !other.Started.IsZero() || !other.SameConversation {
+		t.Errorf("another requester's run is shown as %+v, want its stage, its item and that it is in this "+
+			"conversation alone", other)
 	}
 	b := provenance.NewBoundary()
 	brief := prompts.RunsAround(around, b, prompts.RunsMeet{})

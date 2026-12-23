@@ -59,6 +59,9 @@ func TestACommittedRecordWakesThePeopleWatchingThePage(t *testing.T) {
 		t.Errorf("the wake says %q happened",
 			got.Inbound.Metadata[doclet.MetaChangeKind])
 	}
+	if got.Comment != nil {
+		t.Error("a save is declared a comment, so a run is handed its note as all that happened")
+	}
 	if got.Inbound.Metadata[doclet.MetaVersion] != "2" {
 		t.Errorf("the wake reports version %q, want 2 — its reader passes that "+
 			"number back as `base_version`",
@@ -418,6 +421,9 @@ func TestAPageCommentWakesItsWatchersWithTheWholeComment(t *testing.T) {
 	routed := r.route(r.lastRecord(), doclet.Leads{"ENG": "lead"})
 	if len(routed) == 0 {
 		t.Fatal("a comment on a watched page woke nobody")
+	}
+	if routed[0].Comment == nil {
+		t.Error("a comment just made is not declared one, so it reaches no run working on the page")
 	}
 	if got := routed[0].Inbound.Body; got != long {
 		t.Fatalf("the woken seat read %d bytes of a %d-byte comment", len(got), len(long))

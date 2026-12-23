@@ -55,7 +55,7 @@ func removedLater(t *testing.T, n *writeNode, from time.Time, count int, backwar
 // deletes is a person deleting the file at path.
 func deletes(t *testing.T, w *executordomain.Writer, path string) {
 	t.Helper()
-	if _, err := w.RemoveHarnessFile(t.Context(), personDelete(path, ""), "ana", "claude-code", path, ""); err != nil {
+	if _, err := w.RemoveHarnessFile(t.Context(), personDelete(path, ""), "ana", "claude-code", path, nil); err != nil {
 		t.Fatalf("the person's delete of %s: %v", path, err)
 	}
 }

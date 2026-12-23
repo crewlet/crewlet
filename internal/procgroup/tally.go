@@ -3,7 +3,6 @@ package procgroup
 import (
 	"context"
 	"os"
-	"os/exec"
 	"sync"
 	"time"
 )
@@ -29,61 +28,63 @@ type Tally struct {
 	self int
 
 	mu sync.Mutex
-	// waiting is each child not waited for yet.
-	waiting map[*os.Process]awaited
+	// waiting is each child not waited for yet and the value it was started with.
+	waiting map[*os.Process]string
 	// spent is what those waited for had had, by value, and all what they had
 	// together; ended is how many they are.
 	spent map[string]time.Duration
 	all   time.Duration
 	ended int
-}
-
-// awaited is a child a [Tally] waits for: the value it was started with, and said,
-// closed once its wait has said what it had.
-type awaited struct {
-	value string
-	said  chan struct{}
+	// said is closed as the next one waited for is counted: nil where nobody asked.
+	said chan struct{}
 }
 
 // NewTally is the tally of the variable name, which has one for the life of this
 // process: a second would take what the first's children had for this process's.
 func NewTally(name string) *Tally {
-	return &Tally{name: name, self: os.Getpid(), waiting: map[*os.Process]awaited{}, spent: map[string]time.Duration{}}
+	return &Tally{name: name, self: os.Getpid(), waiting: map[*os.Process]string{}, spent: map[string]time.Duration{}}
 }
 
-// Wait is cmd's own Wait, for a child this process started with the variable set to
+// Wait is child's own Wait, for one this process started with the variable set to
 // value.
-func (t *Tally) Wait(cmd *exec.Cmd, value string) error {
-	t.waitsFor(cmd.Process, value)
-	err := cmd.Wait()
+//
+// THE PROCESS, NEVER ITS COMMAND: [os/exec.Cmd.Wait] waits for the command's output
+// too, which a process it leaves behind may hold open for as long as that lives. The
+// child's CPU time is in this process's own count all the while, and nothing says so:
+// no reading could tell anything apart.
+func (t *Tally) Wait(child *os.Process, value string) (*os.ProcessState, error) {
+	t.waitsFor(child, value)
+	state, err := child.Wait()
 	var had time.Duration
-	if cmd.ProcessState != nil {
-		had = cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime()
+	if state != nil {
+		had = state.UserTime() + state.SystemTime()
 	}
-	t.waited(cmd.Process, had)
-	return err
+	t.waited(child, had)
+	return state, err
 }
 
 func (t *Tally) waitsFor(child *os.Process, value string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.waiting[child] = awaited{value: value, said: make(chan struct{})}
+	t.waiting[child] = value
 	t.spent[value] += 0 // Kept from here until it is forgotten.
 }
 
 func (t *Tally) waited(child *os.Process, had time.Duration) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	ended := t.waiting[child]
-	if had > 0 {
+	if value := t.waiting[child]; had > 0 {
 		t.all += had
-		if _, kept := t.spent[ended.value]; kept {
-			t.spent[ended.value] += had
+		if _, kept := t.spent[value]; kept {
+			t.spent[value] += had
 		}
 	}
 	delete(t.waiting, child)
 	t.ended++
-	close(ended.said)
+	if t.said != nil {
+		close(t.said)
+		t.said = nil
+	}
 }
 
 // Forget drops what is kept for value, which nothing is started with again.
@@ -93,10 +94,10 @@ func (t *Tally) Forget(value string) {
 	delete(t.spent, value)
 }
 
-// Uses is what this process and everything below it use, and apart from that, by
-// each of values, what everything started with it and all below that use, the
-// ended and waited for included; a value nothing was started with is absent. ctx
-// ends the wait for a child that has ended and is not told of yet ([saidWithin]).
+// Uses is what this process and everything below it use, and apart from that, by each
+// of values, what is used by everything started with it and all below that, those that
+// have ended and were waited for included; a value nothing was started with is absent.
+// ctx bounds its one wait, and needs a deadline ([Tally.usesOf]).
 //
 // EACH PROCESS COUNTS ONCE, for the nearest to it, itself first, that was
 // started so or is this process. So what this process starts for a value is that

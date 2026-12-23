@@ -56,7 +56,7 @@ const role = (doc: CompanyDocument, handle: string) =>
 
 describe("the categories", () => {
   // GROUPED BY THE MODEL EACH JOB WANTS: the review alone (a strong model),
-  // apart from a busy seat's wake triage (a fast one, a bounded call under a
+  // apart from a busy seat's intake (a fast one, a bounded call under a
   // fixed deadline), so one model chosen serves every job it writes.
   it("group the jobs that want the same kind of model", () => {
     expect(CATEGORY_JOBS.reviews).toEqual(["review"]);
