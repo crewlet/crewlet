@@ -141,7 +141,7 @@ func trackerAt(seq uint64) statelog.Position {
 // the tracker's feed relays it, routed by its parser and woken by the
 // notification service.
 func trackerNotice(t *testing.T, reg *notify.Registry, op, item, actor string, kind worklet.AuthorKind,
-	n *worklet.Notify, seq uint64, recipient string) *events.Event {
+	n *worklet.Notify, seq uint64, recipient string, with ...func(*worklet.MutationRecord)) *events.Event {
 
 	t.Helper()
 	record := worklet.MutationRecord{
@@ -151,6 +151,9 @@ func trackerNotice(t *testing.T, reg *notify.Registry, op, item, actor string, k
 			Scope: worklet.ScopeSet{Subject: true, Container: "ENG"},
 		},
 		Mutation: json.RawMessage(`{}`), Actor: actor, ActorKind: kind, Notify: n,
+	}
+	for _, set := range with {
+		set(&record)
 	}
 	payload, err := record.Encode()
 	if err != nil {

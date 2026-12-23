@@ -3854,9 +3854,9 @@ run as what happened: one sentence from the engine, what it names (the item, its
 link, and what else its source says of it) quoted, who did it, and any words it
 carries inside their fence. On GitHub and GitLab the sentence says whether the
 item is the seat's own or one it only takes part in. Every run of the seat on a
-Worklet task is told when somebody else finishes, cancels or removes that task
-(alone or with its parent) or takes it from the seat, and may stop there: that
-notice asks for no answer. It isn't told where the task is open and the seat's
+Worklet task is told when somebody else, or another of the seat's own turns,
+finishes, cancels or removes that task (alone or with its parent) or takes it
+from the seat, and may stop there: that notice asks for no answer. It isn't told where the task is open and the seat's
 again by then, nor to a run whose work began with the end or after it: what
 counts is the earliest message its turn started on, so an end that comes while
 the turn is still launching is told. A run that takes no
@@ -3865,9 +3865,10 @@ carried on or sent back by its reviewer, and a turn's first run as it starts,
 where the task ended after the message that started the turn or was over when it
 was written: who ended or moved the task, and whether before or after the message,
 never what the run did itself, and nobody named where the change is further back
-than the history's first page. Only there does a run hear of an end the seat made
-itself, in another run or turn. A task that could not be read is not reported
-either way. A run that waits on a person is ended instead once its task
+than the history's first page. An end the seat made itself is told in the same
+ways to its other runs on the task, never to the run whose turn made it; it
+starts no turn, and is no notice in the seat's inbox. A task that could not be
+read is not reported either way. A run that waits on a person is ended instead once its task
 is finished, cancelled or removed, its question withdrawn (`item_finished`,
 under [When a run does not start](#when-a-run-does-not-start)). Any other notice
 of a task the seat no longer holds is news to no run. Failures that arrive

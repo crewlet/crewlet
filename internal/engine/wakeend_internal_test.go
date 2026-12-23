@@ -473,6 +473,55 @@ func TestEveryRunOnATaskHearsThatItEnded(t *testing.T) {
 	}
 }
 
+// A RUN THAT ENDS ITS TASK TELLS THE SEAT'S OTHER RUNS ON IT, and never itself: one on
+// another task hears nothing, and no turn starts. The notice waits for no run: where the one
+// that made it is alone on the task it is let go of at once, since set aside it would wait
+// on that run and cut its harness's passes short.
+//
+// Mutations: hand it to the run that made it, and that run reads its own change; let it
+// wait aside as mail does, and it waits on its maker; tell no run, and the other works on.
+func TestARunThatEndsItsTaskTellsTheSeatsOtherRuns(t *testing.T) {
+	t.Parallel()
+	for name, how := range endings {
+		for _, alone := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, alone on it %v", name, alone), func(t *testing.T) {
+				t.Parallel()
+				r := newItemRig(t)
+				coordinator := besideRigOf(t, r, 5)
+				want := map[string]int{"run-1": 0, "run-3": 0}
+				on := map[string]string{"run-3": "t-2"}
+				if !alone {
+					want["run-2"], on["run-2"] = 1, "t-1"
+				}
+				for turn, item := range on {
+					r.startRunOn(t, turn, item)
+					if err := coordinator.OnStarted(t.Context(), types.ExecutorLaunched{AgentHandle: "swe", TurnID: turn}); err != nil {
+						t.Fatalf("OnStarted: %v", err)
+					}
+				}
+				notice, tasks := endedItem(how)
+				r.e.wakeTasks = tasks
+				end := trackerNotice(t, r.e.notify.registry, "op", "t-1", "swe", worklet.AuthorAgent, notice, 40, "swe",
+					func(record *worklet.MutationRecord) { record.TurnID = "run-1" })
+				var ran [][]string
+				d := endDispatcher(r, &ran)
+				d.SetAside = func(context.Context, string, besideAnswer, []*events.Event) error {
+					t.Error("the notice waits aside")
+					return nil
+				}
+				if got := d.Dispatch(t.Context(), "swe", []*events.Event{end}); got.Outcome != queue.OutcomeAck || len(ran) != 0 {
+					t.Errorf("the notice answered %v and ran %v, want acked unrun", got.Outcome, ran)
+				}
+				for turn, want := range want {
+					if got := r.heldBy(t, turn); got != want {
+						t.Errorf("%s holds %d messages, want %d", turn, got, want)
+					}
+				}
+			})
+		}
+	}
+}
+
 // A RUN CARRIED ON READS WHAT BECAME OF ITS TASK, for whichever tracker task it works on:
 // one over, one removed with its history, one a colleague holds now. A run on no task
 // of the tracker reads none, and a read that fails is an error, never "still yours". An
