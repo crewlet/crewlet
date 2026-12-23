@@ -329,8 +329,8 @@ export function SetLeftOuts({
 
 /**
  * The texts of a set no run has merged yet: what a run wrote where another run or a
- * person had changed the file first. The file below holds the other text, so each is
- * read beside it. Not known is said once, by {@link SetLeftOuts}.
+ * person had changed or deleted the file first. Each is read beside the file below,
+ * where there is one still. Not known is said once, by {@link SetLeftOuts}.
  */
 export function SetUnmerged({
   handle,
@@ -348,8 +348,8 @@ export function SetUnmerged({
     <Callout variant="warning" title="Not merged yet">
       <div className="col gap-2">
         <span className="t-caption">
-          Another run or a person changed these files first, so the files below do not hold what
-          these runs wrote.
+          Another run or a person changed or deleted these files first, so what these runs wrote is
+          kept here instead of in the file.
         </span>
         <div className="list">
           {texts.map((text) => (
