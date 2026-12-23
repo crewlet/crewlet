@@ -2097,6 +2097,22 @@ func TestATimedOutControlCommandTakesItsChildrenWithIt(t *testing.T) {
 	}
 }
 
+// pidIn is the pid a script says in file, waited for.
+func pidIn(t *testing.T, file string) int {
+	t.Helper()
+	waitFor(t, 30*time.Second, func() bool { return fileSize(file) > 0 },
+		"nothing said its pid in "+file+", so the fixture never came up")
+	raw, err := os.ReadFile(file) //nolint:gosec // the case's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
 func TestControlOutputIsBoundedRatherThanTheEnginesMemory(t *testing.T) {
 	t.Parallel()
 	var c capture

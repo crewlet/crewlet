@@ -43,6 +43,9 @@ type BoxUse struct {
 // could not be listed: the error names what ought to have been and was not, never
 // what this platform keeps no count of.
 //
+// ctx BOUNDS ALL OF IT, a runtime's answer and the wait of [procgroup.Tally.Uses]: a
+// node's meter gives its loop's, which ends as the node stops.
+//
 // A KUBERNETES BOX IS NOT AMONG THEM: its pod is on a machine of the cluster's.
 func MachineUse(ctx context.Context, m *Manager) (own *procgroup.Use, boxes []BoxUse, _ error) {
 	var failed []error
@@ -77,7 +80,7 @@ func MachineUse(ctx context.Context, m *Manager) (own *procgroup.Use, boxes []Bo
 	failed = append(failed, err)
 	// LAST, since a runtime may take seconds, and a rate between two of these goes
 	// by when they were answered.
-	used, by, err := boxTally.Uses(direct)
+	used, by, err := boxTally.Uses(ctx, direct)
 	switch {
 	case err == nil:
 		own = &used

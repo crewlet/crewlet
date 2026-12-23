@@ -4,7 +4,7 @@ package procgroup
 
 import (
 	"cmp"
-	"errors"
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -27,25 +27,29 @@ type processes interface {
 }
 
 // uses is [Tally.Uses] on this system.
-func (t *Tally) uses(values map[string]bool) (Use, map[string]Use, error) {
+func (t *Tally) uses(ctx context.Context, values map[string]bool) (Use, map[string]Use, error) {
 	sys, err := system()
 	if err != nil {
 		return Use{}, nil, err
 	}
-	return t.usesOf(sys, values)
+	return t.usesOf(ctx, sys, values)
 }
 
-// settleWait is how long a reading is taken again for while processes end as it is:
-// one takes a few milliseconds, and what a child of this process had is said within
-// microseconds of its wait, unless a process it started holds its output open.
+// settleWait is how long a reading is taken again for while processes below this
+// one's children end as it is, and the longest pause before the next: a reading takes
+// a few milliseconds, so one taken again and again costs a tenth of a processor.
 const settleWait = 50 * time.Millisecond
 
 // usesOf is [Tally.Uses] on sys. Where processes ended through every reading of
 // settleWait, as in a build of many short ones, the last stands and is SHORT, never
-// long, by what ended as it was taken.
-func (t *Tally) usesOf(sys processes, values map[string]bool) (Use, map[string]Use, error) {
+// long, by what ended as it was taken. One a child of this process ended in never
+// stands: that child's time may be in it twice, or as this process's own.
+//
+// SO IT WAITS UNTIL SUCH A CHILD'S OWN WAIT HAS SAID WHAT IT HAD, a goroutine's turn
+// away. ctx IS THE ONE BOUND OF THAT, so it is one that its caller's stop ends.
+func (t *Tally) usesOf(ctx context.Context, sys processes, values map[string]bool) (Use, map[string]Use, error) {
 	until := time.Now().Add(settleWait)
-	for pause := time.Millisecond; ; pause *= 2 {
+	for pause := time.Millisecond; ; pause = min(2*pause, settleWait) {
 		so := t.standing()
 		procs, marked, err := sys.marked(t.name, values)
 		if err != nil {
@@ -62,18 +66,23 @@ func (t *Tally) usesOf(sys processes, values map[string]bool) (Use, map[string]U
 		if err != nil {
 			return Use{}, nil, err
 		}
-		settled, err := t.noneEndedSince(sys, so)
-		late := time.Now().After(until)
+		none, said, err := t.noneEndedSince(sys, so)
 		switch {
 		case err != nil:
 			return Use{}, nil, err
-		case settled && (all || late):
+		case none && (all || time.Now().After(until)):
 			return sum(sys, whose, had, so, values)
-		case late:
-			return Use{}, nil, errors.New("procgroup: a child of this process has ended and its wait has not " +
-				"said what it had: a process it started may hold its output open")
 		}
-		time.Sleep(pause)
+		var again <-chan time.Time
+		if said == nil {
+			again = time.After(pause)
+		}
+		select {
+		case <-said:
+		case <-again:
+		case <-ctx.Done():
+			return Use{}, nil, fmt.Errorf("procgroup: reading what processes use was called off: %w", ctx.Err())
+		}
 	}
 }
 
@@ -118,18 +127,25 @@ func (t *Tally) standing() standing {
 
 // noneEndedSince is whether no child has ended since the tally stood so: each is
 // then in the count of a process still there or in so, never in both or neither.
-func (t *Tally) noneEndedSince(sys processes, so standing) (bool, error) {
+// Where one has and its wait is yet to say what it had, said is closed once one does.
+func (t *Tally) noneEndedSince(sys processes, so standing) (none bool, said <-chan struct{}, err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.ended != so.ended {
-		return false, nil
+		return false, nil, nil
 	}
 	for child := range t.waiting {
-		if _, there, err := sys.inspect(child.Pid); err != nil || !there {
-			return false, err
+		switch _, there, err := sys.inspect(child.Pid); {
+		case err != nil:
+			return false, nil, err
+		case !there:
+			if t.said == nil {
+				t.said = make(chan struct{})
+			}
+			return false, t.said, nil
 		}
 	}
-	return true, nil
+	return true, nil, nil
 }
 
 // sum is what the processes of whose use, had their CPU time, and what the

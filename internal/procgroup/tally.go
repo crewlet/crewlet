@@ -1,8 +1,8 @@
 package procgroup
 
 import (
+	"context"
 	"os"
-	"os/exec"
 	"sync"
 	"time"
 )
@@ -35,6 +35,8 @@ type Tally struct {
 	spent map[string]time.Duration
 	all   time.Duration
 	ended int
+	// said is closed as the next one waited for is counted: nil where nobody asked.
+	said chan struct{}
 }
 
 // NewTally is the tally of the variable name, which has one for the life of this
@@ -43,17 +45,22 @@ func NewTally(name string) *Tally {
 	return &Tally{name: name, self: os.Getpid(), waiting: map[*os.Process]string{}, spent: map[string]time.Duration{}}
 }
 
-// Wait is cmd's own Wait, for a child this process started with the variable set to
+// Wait is child's own Wait, for one this process started with the variable set to
 // value.
-func (t *Tally) Wait(cmd *exec.Cmd, value string) error {
-	t.waitsFor(cmd.Process, value)
-	err := cmd.Wait()
+//
+// THE PROCESS, NEVER ITS COMMAND: [os/exec.Cmd.Wait] waits for the command's output
+// too, which a process it leaves behind may hold open for as long as that lives. The
+// child's CPU time is in this process's own count all the while, and nothing says so:
+// no reading could tell anything apart.
+func (t *Tally) Wait(child *os.Process, value string) (*os.ProcessState, error) {
+	t.waitsFor(child, value)
+	state, err := child.Wait()
 	var had time.Duration
-	if cmd.ProcessState != nil {
-		had = cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime()
+	if state != nil {
+		had = state.UserTime() + state.SystemTime()
 	}
-	t.waited(cmd.Process, had)
-	return err
+	t.waited(child, had)
+	return state, err
 }
 
 func (t *Tally) waitsFor(child *os.Process, value string) {
@@ -74,6 +81,10 @@ func (t *Tally) waited(child *os.Process, had time.Duration) {
 	}
 	delete(t.waiting, child)
 	t.ended++
+	if t.said != nil {
+		close(t.said)
+		t.said = nil
+	}
 }
 
 // Forget drops what is kept for value, which nothing is started with again.
@@ -83,10 +94,10 @@ func (t *Tally) Forget(value string) {
 	delete(t.spent, value)
 }
 
-// Uses is what this process and everything below it use, and apart from that,
-// by each of values, what is used by everything started with it and all below
-// that, those that have ended and were waited for included. A value nothing was
-// started with is absent.
+// Uses is what this process and everything below it use, and apart from that, by each
+// of values, what is used by everything started with it and all below that, those that
+// have ended and were waited for included; a value nothing was started with is absent.
+// ctx bounds its one wait ([Tally.usesOf]).
 //
 // EACH PROCESS COUNTS ONCE, for the nearest to it, itself first, that was
 // started so or is this process. So what this process starts for a value is that
@@ -95,6 +106,6 @@ func (t *Tally) Forget(value string) {
 //
 // CPU CAN FALL: a process that ends takes its count with it where nothing counted
 // here waits for it, as one an earlier run of this program started.
-func (t *Tally) Uses(values map[string]bool) (own Use, by map[string]Use, err error) {
-	return t.uses(values)
+func (t *Tally) Uses(ctx context.Context, values map[string]bool) (own Use, by map[string]Use, err error) {
+	return t.uses(ctx, values)
 }

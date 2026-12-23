@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
@@ -60,8 +61,9 @@ func runHost(ctx context.Context, cmd hostCommand) (ExecResult, error) {
 }
 
 // hostProc runs cmd on the engine host, its output to stdout and stderr, and
-// answers how it exited. Where ctx ends first its whole session is killed and
-// reaped, and it answers no state and ctx's error.
+// answers how it exited, once everything it started has let go of that output.
+// Where ctx ends first its whole session is killed and reaped, and it answers no
+// state and ctx's error.
 //
 // The command gets its own session, as a launched job does, so a kill takes
 // the whole tree: a stuck child of `docker run` outlives a kill of the process
@@ -83,22 +85,33 @@ func hostProc(ctx context.Context, cmd hostCommand, stdout, stderr io.Writer) (*
 	proc.Dir = cmd.cwd
 	proc.Env = hostbox.Environ(cmd.env)
 	procgroup.Detach(proc)
-	// THE COPY OF ITS INPUT IS OURS, NOT os/exec's, whose Wait waits for it: a
-	// source that blocks (a read's range, sent once the read has its header)
-	// would hold the reap of a command that exited, or was killed, without
-	// reading it. Held ([heldReader]), it is released at the reap; Wait closes
-	// the pipe, so a copy into a command that is gone fails.
+	// THE COPIES OF ITS INPUT AND ITS OUTPUT ARE OURS, NOT os/exec's, whose Wait
+	// waits for them. A source that blocks (a read's range, sent once the read has
+	// its header) would hold the return of a command that exited, or was killed,
+	// without reading it: held ([heldReader]), it is let go of as this returns. And
+	// a process the command left behind may hold its output open for as long as it
+	// lives: the command is reaped, and counted ([procgroup.Tally.Wait]), all the
+	// same.
 	var feed io.WriteCloser
 	if cmd.stdin != nil {
 		var err error
 		if feed, err = proc.StdinPipe(); err != nil {
 			return nil, fmt.Errorf("sandbox: a pipe for %q's input: %w", cmd.argv[0], err)
 		}
+		defer func() { _ = feed.Close() }()
 	}
-	proc.Stdout, proc.Stderr = stdout, stderr
-	if err := proc.Start(); err != nil {
+	outPipe, err := proc.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: a pipe for %q's output: %w", cmd.argv[0], err)
+	}
+	errPipe, err := proc.StderrPipe()
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: a pipe for %q's errors: %w", cmd.argv[0], err)
+	}
+	if err = proc.Start(); err != nil {
 		return nil, fmt.Errorf("sandbox: starting %q: %w", cmd.argv[0], err)
 	}
+	pid := proc.Process.Pid
 	var held *heldReader
 	if feed != nil {
 		held = &heldReader{r: readUnder(ctx, cmd.stdin)}
@@ -108,37 +121,59 @@ func hostProc(ctx context.Context, cmd hostCommand, stdout, stderr io.Writer) (*
 			_ = feed.Close()
 		}()
 	}
+	var copies sync.WaitGroup
+	var failed [2]error
+	copies.Go(func() { failed[0] = copyOutput(stdout, outPipe) })
+	copies.Go(func() { failed[1] = copyOutput(stderr, errPipe) })
+	var state *os.ProcessState
 	done := make(chan error, 1)
-	go func() { done <- waitOf(proc, cmd.env[BoxMarkVar]) }()
+	go func() {
+		var unwaited error
+		state, unwaited = waitOf(proc.Process, cmd.env[BoxMarkVar])
+		copies.Wait()
+		// A copy that failed says nothing of a command that failed itself, which
+		// may be why.
+		if unwaited == nil && state.Success() {
+			unwaited = errors.Join(failed[:]...)
+		}
+		done <- unwaited
+	}()
 	select {
-	case waited := <-done:
-		if err := exitOnly(waited); err != nil {
-			return proc.ProcessState, err
+	case err := <-done:
+		if err != nil {
+			return state, err
 		}
-		return proc.ProcessState, stdinUnread(held)
+		return state, stdinUnread(held)
 	case <-ctx.Done():
-		logSignal("kill", proc.Process.Pid, procgroup.Kill(proc.Process.Pid))
-		// Reap it, so the liveness probe does not read a zombie as alive.
-		// Wait answers the kill's own exit; anything else (the output copy
-		// failing) is logged, not lost.
-		if err := exitOnly(<-done); err != nil {
-			localLog.Warn("local_sandbox_wait_failed", "pgid", proc.Process.Pid, "error", err.Error())
-		}
-		return nil, ctx.Err()
 	}
+	logSignal("kill", pid, procgroup.Kill(pid))
+	// Reap it, so the liveness probe does not read a zombie as alive.
+	if err := <-done; err != nil {
+		localLog.Warn("local_sandbox_wait_failed", "pgid", pid, "error", err.Error())
+	}
+	return nil, ctx.Err()
+}
+
+// copyOutput copies what a command writes until everything that has it open is done
+// with it, or from is closed. It closes from: where to takes no more, what still
+// writes is told so.
+func copyOutput(to io.Writer, from io.ReadCloser) error {
+	defer func() { _ = from.Close() }()
+	_, err := io.Copy(to, from)
+	return err
 }
 
 // boxTally is what the processes of each direct box use, by its id, and this
 // process apart from them.
 var boxTally = procgroup.NewTally(BoxMarkVar)
 
-// waitOf waits for proc, started in the direct box named or in none (""): what it
+// waitOf waits for child, started in the direct box named or in none (""): what it
 // had is then that box's, not this process's.
-func waitOf(proc *exec.Cmd, box string) error {
+func waitOf(child *os.Process, box string) (*os.ProcessState, error) {
 	if box == "" {
-		return proc.Wait()
+		return child.Wait()
 	}
-	return boxTally.Wait(proc, box)
+	return boxTally.Wait(child, box)
 }
 
 // hostExit is the status a finished host process reports, and what it said on
@@ -161,16 +196,6 @@ func hostExit(state *os.ProcessState, stderr string) (int, string) {
 		note = said + "\n" + note
 	}
 	return 128 + int(signal), note
-}
-
-// exitOnly swallows a non-zero exit, which every caller reads off ExitCode,
-// and surfaces only a genuine failure to run the command.
-func exitOnly(err error) error {
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		return nil
-	}
-	return err
 }
 
 // askEnd sends script, a pid a direct box's job recorded for itself, the end
