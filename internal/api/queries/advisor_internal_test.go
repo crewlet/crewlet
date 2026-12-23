@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/notice"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seat/placement"
@@ -130,7 +131,7 @@ func TestTheAdvisorNamesASourceItCouldNotRead(t *testing.T) {
 		// status records.
 		want := advisor.Evidence{Until: now, RunsUnread: true, FiresUnread: true, StopsUnread: true, UnlinkedUnread: true,
 			EpisodesUnread: true, CapacityUnread: true, FlowUnread: true, StaffingUnread: true,
-			FailuresUnread: true, MarksUnread: true, OwnUnread: true, GoneUnread: true}
+			FailuresUnread: true, MarksUnread: true, OwnUnread: true, GoneUnread: true, DefectsUnread: true}
 		c.want(&want)
 		if got := s.advisorEvidence(t.Context(), &config.Company{}, now); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: evidence %+v, want %+v", c.name, got, want)
@@ -579,6 +580,33 @@ func TestTheAdvisorIsHandedEveryGoneNode(t *testing.T) {
 		t.Errorf("a read that failed handed the Advisor %+v as read", got.Gone)
 	}
 }
+
+// THE ADVISOR IS HANDED EVERY DEFECT THE PROJECT HAS NOT HEARD OF, and a record it could
+// not read is unread: what the last run found stands.
+//
+// Mutation: take the failed read for an engine with no defect.
+func TestTheAdvisorIsHandedTheEnginesOwnDefects(t *testing.T) {
+	t.Parallel()
+	want := []issuereport.Defect{{Fingerprint: "aa", Title: "The engine panicked", FirstAt: time.Now()}}
+	s := Sources{FleetTime: fleettime.New(nil, nil), Work: patternsWork{}, IssueReports: untoldDefects{defects: want}}
+	if got := s.advisorEvidence(t.Context(), &config.Company{}, time.Now()); got.DefectsUnread ||
+		!slices.Equal(got.Defects, want) {
+		t.Errorf("the Advisor is handed %+v (unread %t), want %+v", got.Defects, got.DefectsUnread, want)
+	}
+	s.IssueReports = untoldDefects{err: errors.New("no quorum")}
+	if got := s.advisorEvidence(t.Context(), &config.Company{}, time.Now()); !got.DefectsUnread {
+		t.Errorf("a read that failed handed the Advisor %+v as read", got.Defects)
+	}
+}
+
+// untoldDefects is a reporter whose company has defects the project has not heard of.
+type untoldDefects struct {
+	IssueReportReader
+	defects []issuereport.Defect
+	err     error
+}
+
+func (r untoldDefects) Untold(context.Context) ([]issuereport.Defect, error) { return r.defects, r.err }
 
 // BACKUPS ARE BESIDE THEIR DATA ONLY WHERE NO NODE COPIES ANY: one that does holds the
 // whole company, whatever the others do, and an operator whose word the company goes by

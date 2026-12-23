@@ -44,6 +44,16 @@ func reportingEngine(t *testing.T) (*Engine, *atomic.Int32) {
 	return e, requests
 }
 
+// defectsAs is the company's records at one status, by when they were first found.
+func defectsAs(t *testing.T, e *Engine, status coord.IssueReportStatus) []issuereport.Row {
+	t.Helper()
+	rows, err := e.issueReports.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.DeleteFunc(rows, func(r issuereport.Row) bool { return r.Status != string(status) })
+}
+
 // idleReportingEngine is [reportingEngine] with no sender running.
 func idleReportingEngine(t *testing.T) (*Engine, *atomic.Int32) {
 	t.Helper()
@@ -83,31 +93,37 @@ func panicAt(function string) *panics.Panic {
 		{Function: "github.com/crewlet/crewlet/internal/engine." + function, File: "some.go", Line: 1}}}
 }
 
-// THE REVISION IS THE SWITCH, on every apply: a default company reports nothing,
-// a revision turns it on, and the revision after it, or no company, turns it off.
-func TestARevisionTurnsIssueReportsOnAndOff(t *testing.T) {
+// THE REVISION SAYS WHO IS TOLD, on every apply: a default company's defects are its
+// own, a revision that sends them reports the next, and the revision after it, or no
+// company, keeps them to itself again.
+func TestARevisionSaysWhoIsToldOfADefect(t *testing.T) {
 	t.Parallel()
 	e, requests := reportingEngine(t)
+	unsent := func(n int) func() bool {
+		return func() bool { return len(defectsAs(t, e, coord.IssueReportUnsent)) == n }
+	}
 
 	e.applyIssueReports(t.Context(), companyReporting(false))
 	e.issueReports.Panicked(panicAt("first"))
-	time.Sleep(20 * time.Millisecond)
-	if got := requests.Load(); got != 0 {
-		t.Fatalf("a default company sent %d", got)
-	}
+	soon(t, "a default company's own record", unsent(1))
 
 	e.applyIssueReports(t.Context(), companyReporting(true))
-	e.issueReports.Panicked(panicAt("first"))
-	soon(t, "the report", func() bool { return requests.Load() == 1 })
+	soon(t, "the report", func() bool {
+		// AGAIN AT EACH LOOK: one that comes while its last record is still being
+		// written is not a second report. SETTLED before the next revision, which
+		// makes a report still on its way the company's own again.
+		e.issueReports.Panicked(panicAt("first"))
+		return requests.Load() == 1 && len(defectsAs(t, e, coord.IssueReportFiled)) == 1
+	})
 
-	for name, c := range map[string]*Company{"a revision off": companyReporting(false), "no company": nil} {
+	for i, c := range []*Company{companyReporting(false), nil} {
 		e.applyIssueReports(t.Context(), companyReporting(true))
 		e.applyIssueReports(t.Context(), c)
-		e.issueReports.Panicked(panicAt(name[:1]))
-		time.Sleep(20 * time.Millisecond)
-		if got := requests.Load(); got != 1 {
-			t.Fatalf("after %s, %d sent", name, got)
-		}
+		e.issueReports.Panicked(panicAt(fmt.Sprintf("other%d", i)))
+		soon(t, "a record of the company's own", unsent(i+1))
+	}
+	if got := requests.Load(); got != 1 {
+		t.Errorf("%d sent, want the one while a revision sent them", got)
 	}
 }
 
@@ -134,38 +150,48 @@ func TestTheSenderHearsEveryContainedPanicUntilItStops(t *testing.T) {
 	}
 }
 
-// THE LAST PROCESS'S CRASH IS REPORTED ONCE A REVISION SAYS ON, from the node's
-// own disk, and a node that keeps nothing reports nothing. Not parallel: crash
-// output is the process's.
-func TestALeftCrashIsReportedWhenTheRevisionIsOn(t *testing.T) {
+// THE LAST PROCESS'S CRASH WAITS FOR THE FIRST REVISION, from the node's own disk, so
+// a company that sends its reports sends this one, and one that sends none is told
+// all the same. Not parallel: crash output is the process's.
+func TestALeftCrashIsRecordedByTheFirstRevision(t *testing.T) {
 	t.Cleanup(func() { _ = debug.SetCrashOutput(nil, debug.CrashOptions{}) })
-	dir := t.TempDir()
-	kept := filepath.Join(dir, issuereport.NextStartDir)
-	if err := os.MkdirAll(kept, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for name, body := range map[string]string{
-		"setting": "on\n",
-		"crash": "panic: assignment to entry in nil map\n\ngoroutine 1 [running]:\n" +
-			"github.com/crewlet/crewlet/internal/engine.(*Engine).serve(0x1)\n\t/build/engine/serve.go:7 +0x1\n",
-	} {
-		if err := os.WriteFile(filepath.Join(kept, name), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	e, requests := reportingEngine(t)
-	next, err := issuereport.OpenNextStart(dir, issuereport.Origin{Build: issuereport.Build{Version: "v1.2.3",
-		Commit: issuereport.CommitHash(strings.Repeat("a", 40))}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.nextStart = next
-	e.applyIssueReports(t.Context(), companyReporting(true))
-	soon(t, "the crash's report", func() bool { return requests.Load() == 1 })
-	e.applyIssueReports(t.Context(), companyReporting(true))
-	time.Sleep(20 * time.Millisecond)
-	if got := requests.Load(); got != 1 {
-		t.Errorf("the crash was reported %d times", got)
+	for name, sends := range map[string]bool{"a company that sends": true, "a company that sends none": false} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			kept := filepath.Join(dir, issuereport.NextStartDir)
+			if err := os.MkdirAll(kept, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			crash := "panic: assignment to entry in nil map\n\ngoroutine 1 [running]:\n" +
+				"github.com/crewlet/crewlet/internal/engine.(*Engine).serve(0x1)\n\t/build/engine/serve.go:7 +0x1\n"
+			if err := os.WriteFile(filepath.Join(kept, "crash"), []byte(crash), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			e, requests := reportingEngine(t)
+			next, err := issuereport.OpenNextStart(dir, issuereport.Origin{Build: issuereport.Build{Version: "v1.2.3",
+				Commit: issuereport.CommitHash(strings.Repeat("a", 40))}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.nextStart = next
+			e.applyIssueReports(t.Context(), nil)
+			if _, err := os.Stat(filepath.Join(kept, "crash.left")); err != nil {
+				t.Fatalf("no company, and the crash was not left waiting: %v", err)
+			}
+			e.applyIssueReports(t.Context(), companyReporting(sends))
+			want, sent := coord.IssueReportUnsent, int32(0)
+			if sends {
+				want, sent = coord.IssueReportFiled, 1
+			}
+			soon(t, "the crash's record", func() bool { return len(defectsAs(t, e, want)) == 1 })
+			e.applyIssueReports(t.Context(), companyReporting(sends))
+			if left, err := next.Left(); err != nil || left != nil {
+				t.Errorf("the crash is still there to read: %+v, %v", left, err)
+			}
+			if got := requests.Load(); got != sent {
+				t.Errorf("%d sent, want %d", got, sent)
+			}
+		})
 	}
 }
 

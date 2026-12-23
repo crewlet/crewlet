@@ -49,6 +49,11 @@ export function useFindingSteps(id: string, turns: string, enabled: boolean) {
   });
 }
 
+/** The engine's record of the bugs it found in itself, where a finding rests on one. */
+export function useIssueReports() {
+  return useQuery("issue_reports", undefined, { pollMs: FINDINGS_POLL_MS });
+}
+
 /** Weeks a page of the Reports tab asks for. */
 export const REPORTS_PAGE = 26;
 

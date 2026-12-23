@@ -362,7 +362,7 @@ func TestANodeThatDiesAsACopyIsDoneLosesNoFile(t *testing.T) {
 func TestASlowCopyIsFinishedAndTheNewestTakenAfterIt(t *testing.T) {
 	t.Parallel()
 	o := newSender(t)
-	o.opts.Keep = Keep{Last: 1}
+	o.opts.Keep = Keep{Last: 3}
 	o.restart()
 	o.company[objstore.KeyAt(noon)] = "a file"
 	var beside []string
@@ -379,17 +379,17 @@ func TestASlowCopyIsFinishedAndTheNewestTakenAfterIt(t *testing.T) {
 		}
 	}
 	o.lives(FirstAfter + Spread + Every)
-	if len(o.taken) != 5 || !slices.Equal(beside, []string{o.name(0), o.name(4)}) {
-		t.Fatalf("beside the copy the node holds %q of the %d backups it took, want the one on its way and the newest",
-			beside, len(o.taken))
+	if len(o.taken) != 5 || !slices.Equal(beside, []string{o.name(0), o.name(2), o.name(3), o.name(4)}) {
+		t.Fatalf("beside the copy the node holds %q of the %d backups it took, want the one on its way and the "+
+			"newest three", beside, len(o.taken))
 	}
 	o.lives(2 * Every)
 	if got, _ := o.there(); !slices.Equal(got, []string{o.name(0), o.name(4)}) {
 		t.Errorf("the bucket holds %q, want the first and the newest", got)
 	}
 	o.next()
-	if got := o.held(); !slices.Equal(got, []string{o.name(5)}) {
-		t.Errorf("once it was copied the node holds %q, want the newest alone", got)
+	if got := o.held(); !slices.Equal(got, []string{o.name(3), o.name(4), o.name(5)}) {
+		t.Errorf("once it was copied the node holds %q, want the newest three", got)
 	}
 }
 

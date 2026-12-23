@@ -199,6 +199,10 @@ func (s Sources) advisorEvidence(ctx context.Context, company *config.Company, n
 		log.WarnContext(ctx, "advisor_gone_nodes_unreadable", "error", err.Error())
 		ev.GoneUnread = true
 	}
+	if ev.Defects, err = s.untoldDefects(ctx); err != nil {
+		log.WarnContext(ctx, "advisor_engine_defects_unreadable", "error", err.Error())
+		ev.DefectsUnread = true
+	}
 	if ev.Paused, err = s.pausedSeats(ctx, company); err != nil {
 		log.WarnContext(ctx, "advisor_seat_pauses_unreadable", "error", err.Error())
 		ev.PausesUnread = true
