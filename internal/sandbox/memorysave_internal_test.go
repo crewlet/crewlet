@@ -15,6 +15,7 @@ type savingRunner struct {
 	*FakeRunner
 	save  func(ctx context.Context, save MemorySave) (MemoryTake, error)
 	taken func(saved map[string]*executorkeep.FileBase) MemoryTake
+	ended *bool // what the take is told of its run's end, where set
 }
 
 func (savingRunner) SavedMemoryDir() (string, bool) { return "notes", true }
@@ -24,7 +25,10 @@ func (r savingRunner) SaveMemory(ctx context.Context, _ Sandbox, _ []string, sav
 }
 
 func (r savingRunner) TakeSavedMemory(_ context.Context, _ Sandbox, _ []string, _ MemoryRoom,
-	saved map[string]*executorkeep.FileBase) (MemoryTake, error) {
+	ended bool, saved map[string]*executorkeep.FileBase) (MemoryTake, error) {
+	if r.ended != nil {
+		*r.ended = ended
+	}
 	return r.taken(saved), nil
 }
 
@@ -182,10 +186,11 @@ func TestASaveBehindASlowOneGivesUp(t *testing.T) {
 
 // A JOB THAT SAVED IS TAKEN AGAINST WHAT IT SAVED LAST, and its take is applied though
 // it changed nothing since: that ends what the log keeps of its saves. Where what it
-// saved cannot be read, the take is made all the same.
+// saved cannot be read, the take is made all the same. Whether its run ended by itself
+// is told to the take and said to the log.
 //
 // Mutations, each red: take it as a job that never saved; pass over a take that
-// changes nothing.
+// changes nothing; take every run as ended, or say it was.
 func TestAJobThatSavedIsTakenAgainstItsLastSave(t *testing.T) {
 	t.Parallel()
 	for name, unread := range map[string]error{"": nil, "what it saved does not read": errors.New("no log")} {
@@ -208,8 +213,15 @@ func TestAJobThatSavedIsTakenAgainstItsLastSave(t *testing.T) {
 				if err != nil || due == nil {
 					t.Fatalf("the job's take is due as %+v, %v", due, err)
 				}
+				due.ended = unread == nil
+				ended := !due.ended
+				runner.ended = &ended
 				rig.coordinator.takeMemory(t.Context(), due, nil, true)
 				got := writes.applied()
+				if len(got) == 1 && got[0].Job != nil && (ended != due.ended || got[0].Job.Cut == due.ended) {
+					t.Errorf("of a run that ended: %t, the take was told %t and the log cut: %t", due.ended, ended,
+						got[0].Job.Cut)
+				}
 				if len(got) != 1 || got[0].Job == nil || got[0].Job.Running || len(got[0].Job.Shown) != 1 {
 					t.Fatalf("the take was applied as %+v", got)
 				}

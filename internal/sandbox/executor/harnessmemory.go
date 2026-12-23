@@ -621,12 +621,15 @@ var harnessMemory = map[string]memoryStore{
 			Scopes: map[string]string{claudeAutoMemoryStored: claudeMovedMemory}},
 		Announces:      claudeAutoMemoryStored,
 		SavedAsItWorks: true,
-		Told: "A Claude Code note about one project alone names it: `project: <name>` under `metadata:` in its " +
-			"header, and `[<name>]` after the dash of its `MEMORY.md` line, by the name the run's brief gives. " +
-			"One that names none holds everywhere. Each run gets `MEMORY.md` sorted: notes of no project, the " +
-			"run's, then the others', the newest first; what it has no room for is in `MEMORY-more.md` beside " +
-			"it, whose notes a search finds. It is sorted only while it holds one line per note and nothing " +
-			"between them.",
+		// What a write of Claude Code's own leaves where it was killed: the file it
+		// moves over a note, and the one it rebuilds an index in (2.1.357).
+		Never: []string{"**/*.md.tmp.*", "**/.*.backfill-*.tmp"},
+		Told: "A Claude Code note about one project alone, whatever its `type`, names it: `project: <name>` under " +
+			"`metadata:` in its header, a list for several, and `[<name>]` after the dash of its `MEMORY.md` " +
+			"line, by the name the run's brief gives. Leave both out of any other note: it holds everywhere. " +
+			"Each launch sorts `MEMORY.md` itself, wherever a line stood: notes of no project, the run's, the " +
+			"others', each the last changed first. What has no room is in `MEMORY-more.md` beside it: search it " +
+			"too. Keep one line per note and nothing between them, or it is not sorted.",
 		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
 			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
 			"policy or the start directory's .claude decides as it would in their own session (read, the " +

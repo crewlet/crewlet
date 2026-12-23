@@ -35,7 +35,7 @@ func TestClaudesMemoryIndexSplitsByTheFileEachLineNames(t *testing.T) {
 	if _, ok := ClaudeMemoryIndex.Refers("MEMORY.md", entries[0]); ok {
 		t.Error("the header refers to a file")
 	}
-	if _, err = Merge(ClaudeMemoryIndex, ptr("- [a](a.md)\n- [b](a.md)\n"), nil,
+	if _, err = Merge(ClaudeMemoryIndex, ptr("- [a](a.md)\n- [c](c.md)\n- [b](a.md)\n"), nil,
 		ptr("- [a](a.md)\n")); !errors.Is(err, ErrUnsplit) {
 		t.Errorf("an index naming one file twice merged by entry (%v); want ErrUnsplit", err)
 	}
@@ -84,18 +84,19 @@ func equalStrings(a, b []string) bool {
 }
 
 // WHAT AN INDEX LACKS OF ANOTHER COPY is each line of a note that stands and that it has
-// no line of, with the text it wraps onto: no line of a note that is gone, none it words
-// otherwise, no header, and a note named twice once.
+// no line of, with the text it wraps onto and any second line of that note: no line of a
+// note that is gone, none it words otherwise, no header and not the pointer's.
 //
-// Mutations, each red: hand a line it has; hand a gone note's; hand a note's second line;
-// leave out what a line wraps onto; hand the text after it.
+// Mutations, each red: hand a line it has; hand a gone note's; leave out what a line wraps
+// onto; hand the text after it; hand the pointer's.
 func TestAnIndexLacksOnlyTheLinesOfNotesThatStand(t *testing.T) {
 	t.Parallel()
 	const other = "# Notes\n- [A](a.md) — as it was\n- [B](b.md) — one\n  and more\nLoose text\n" +
-		"- [Gone](gone.md)\n  of the gone\n- [B again](./b.md)\n- [C](c.md)"
+		"- [Gone](gone.md)\n  of the gone\n- [B again](./b.md)\n- [C](c.md)\n" +
+		"- [More notes](MEMORY-more.md) — 9 more"
 	stands := func(file string) bool { return file != "gone.md" }
 	if got, want := ClaudeMemoryIndex.LackedLines("- [A](a.md) — now\n", other, stands),
-		"- [B](b.md) — one\n  and more\n- [C](c.md)\n"; got != want {
+		"- [B](b.md) — one\n  and more\n- [B again](./b.md)\n- [C](c.md)\n"; got != want {
 		t.Errorf("the index lacks %q; want %q", got, want)
 	}
 	if got := ClaudeMemoryIndex.LackedLines("- [A](a.md)\n- [B](b.md)\n* [C](c.md)\n", other, stands); got != "" {

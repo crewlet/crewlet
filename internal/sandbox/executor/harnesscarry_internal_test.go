@@ -108,7 +108,7 @@ func TestTheSeatsMemoryIsRestoredAndATakeHandsBackWhatTheRunChanged(t *testing.T
 	if raw, _ := os.ReadFile(filepath.Join(dir, "build.md")); string(raw) != "make build\n" {
 		t.Errorf("build.md restored as %q", raw)
 	}
-	untouched, err := r.TakeMemory(ctx, box, nil, nil)
+	untouched, err := r.TakeMemory(ctx, box, nil, nil, true)
 	switch {
 	case err != nil:
 		t.Fatalf("TakeMemory: %v", err)
@@ -127,7 +127,7 @@ func TestTheSeatsMemoryIsRestoredAndATakeHandsBackWhatTheRunChanged(t *testing.T
 	if err = os.Symlink("/etc/passwd", filepath.Join(dir, "link.md")); err != nil {
 		t.Fatal(err)
 	}
-	take, err := r.TakeMemory(ctx, box, []string{secret}, nil)
+	take, err := r.TakeMemory(ctx, box, []string{secret}, nil, true)
 	if err != nil {
 		t.Fatalf("TakeMemory: %v", err)
 	}
@@ -189,11 +189,11 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 	if raw, _ := os.ReadFile(filepath.Join(dir, "delivered.md")); string(raw) != "the launch's copy\n" {
 		t.Errorf("the restore wrote over a file the launch delivered: %q", raw)
 	}
-	if take, err := r.TakeMemory(ctx, box, nil, nil); err != nil || !take.Empty() {
+	if take, err := r.TakeMemory(ctx, box, nil, nil, true); err != nil || !take.Empty() {
 		t.Fatalf("a take of an untouched box with a delivered file = %+v, %v", take, err)
 	}
 	put(t, dir, "delivered.md", "rewritten by the run\n")
-	take, err := r.TakeMemory(ctx, box, nil, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 	if _, err = os.Stat(filepath.Join(dir2, "kept.md")); err != nil {
 		t.Errorf("a launch carrying no memory emptied the scope: %v", err)
 	}
-	if take, err := r2.TakeMemory(ctx, box2, nil, nil); err != nil || take.Launch != "" || !take.Empty() {
+	if take, err := r2.TakeMemory(ctx, box2, nil, nil, true); err != nil || take.Launch != "" || !take.Empty() {
 		t.Errorf("a take after a launch carrying no memory = %+v, %v", take, err)
 	}
 }
@@ -242,13 +242,13 @@ func TestARunsOwnWebToolMarksItsTake(t *testing.T) {
 	if err := box.WriteFile(ctx, paths.Stream(), []byte(`{"type":"assistant","message":{"content":[]}}`+"\n")); err != nil {
 		t.Fatal(err)
 	}
-	if take, err := r.TakeMemory(ctx, box, nil, nil); err != nil || take.Web {
+	if take, err := r.TakeMemory(ctx, box, nil, nil, true); err != nil || take.Web {
 		t.Fatalf("a run that called no web tool is flagged web: %+v, %v", take, err)
 	}
 	if err := box.WriteFile(ctx, paths.Stream(), []byte(`{"type":"tool_use","id":"t1","name":"WebFetch","input":{}}`+"\n")); err != nil {
 		t.Fatal(err)
 	}
-	if take, err := r.TakeMemory(ctx, box, nil, nil); err != nil || !take.Web {
+	if take, err := r.TakeMemory(ctx, box, nil, nil, true); err != nil || !take.Web {
 		t.Fatalf("a run that called WebFetch is not flagged web: %+v, %v", take, err)
 	}
 }
@@ -295,7 +295,7 @@ func TestAnotherNodesTakeSeesTheWebTheRunSaw(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Attach: %v", err)
 	}
-	take, err := NewClaudeCode().TakeMemory(ctx, attached, nil, nil)
+	take, err := NewClaudeCode().TakeMemory(ctx, attached, nil, nil, true)
 	if err != nil {
 		t.Fatalf("TakeMemory: %v", err)
 	}
@@ -369,7 +369,7 @@ func TestACarriedSkillsScriptStillRunsAfterASeatMove(t *testing.T) {
 			}
 			taken := func(box sandbox.Sandbox) map[string]executorkeep.FileChange {
 				t.Helper()
-				take, err := r.TakeMemory(t.Context(), box, nil, nil)
+				take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -414,7 +414,7 @@ func TestACarriedSkillsScriptStillRunsAfterASeatMove(t *testing.T) {
 			// THE SKILL'S OTHER FILE IS NAMED BESIDE THE ONE CHANGED, by the digest
 			// its launch restored, so the apply judges the skill whole. Mutation:
 			// name none.
-			take, err := r.TakeMemory(t.Context(), box, nil, nil)
+			take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 			if want := map[string]string{page: executorkeep.FileDigest(mem.Files[0].Content)}; err != nil ||
 				!maps.Equal(take.Beside, want) {
 				t.Errorf("the take names %v beside the script (%v), want %v", take.Beside, err, want)
@@ -649,7 +649,7 @@ func TestARunCannotBreakATakeOrALaunchByWhatItLeavesInTheWorkDirectory(t *testin
 				}
 				lockedDir(t, paths.Home, rel+"/locked")
 			}
-			take, err := r.TakeMemory(ctx, box, nil, nil)
+			take, err := r.TakeMemory(ctx, box, nil, nil, true)
 			switch {
 			case err != nil:
 				t.Errorf("the take failed: %v", err)
@@ -673,7 +673,7 @@ func TestARunCannotBreakATakeOrALaunchByWhatItLeavesInTheWorkDirectory(t *testin
 			if readBoxFile(dir, "a.md") != "a\n" {
 				t.Errorf("the launch did not restore the seat's memory")
 			}
-			if _, err := r.TakeMemory(ctx, box, nil, nil); err != nil {
+			if _, err := r.TakeMemory(ctx, box, nil, nil, true); err != nil {
 				t.Errorf("the take after the launch failed: %v", err)
 			}
 		})
@@ -699,7 +699,7 @@ func TestAScopeTheTakeCannotListIsUnlisted(t *testing.T) {
 	}
 	lockedDir(t, paths.Home, rel+"/locked")
 	put(t, paths.Home, ".claude/agent-memory/r/MEMORY.md", "r, changed\n")
-	take, err := r.TakeMemory(t.Context(), box, nil, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 	if err != nil {
 		t.Fatalf("the take failed: %v", err)
 	}
@@ -784,7 +784,7 @@ func TestAFileScopeIsOneFileAtEverySite(t *testing.T) {
 		string(got) != "A-RUNS-DIRECTORY\n" {
 		t.Errorf("the directory at the file scope's path holds %q (%v): the clear emptied it", got, err)
 	}
-	take, err := r.TakeMemory(ctx, dirBox, nil, nil)
+	take, err := r.TakeMemory(ctx, dirBox, nil, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -822,7 +822,7 @@ func TestAFileScopeIsOneFileAtEverySite(t *testing.T) {
 	if err = os.Symlink(target, at); err != nil {
 		t.Fatal(err)
 	}
-	if take, err = r.TakeMemory(ctx, linkBox, nil, nil); err != nil {
+	if take, err = r.TakeMemory(ctx, linkBox, nil, nil, true); err != nil {
 		t.Fatal(err)
 	}
 	if why := leftByPath(take)[qwenUserMeta]; why != executorkeep.LeftStateFile || len(take.Changes) != 0 {
@@ -845,7 +845,7 @@ func TestAFileScopeIsOneFileAtEverySite(t *testing.T) {
 	if err = os.Symlink(filepath.Join(plainPaths.Home, "target.json"), at); err != nil {
 		t.Fatal(err)
 	}
-	if take, err = r.takeRow(ctx, plainBox, nil, nil, row, nil); err != nil {
+	if take, err = r.takeRow(ctx, plainBox, nil, nil, true, row, nil); err != nil {
 		t.Fatal(err)
 	}
 	if why := leftByPath(take)["state/link.json"]; why != executorkeep.LeftBadPath || len(take.Changes) != 0 {
@@ -930,7 +930,7 @@ func TestATakeIsBoundedAsASetIsLoadedFilesFirst(t *testing.T) {
 	for _, name := range []string{"a.md", "b.md", "c.md"} {
 		put(t, dir, name, strings.Repeat("x", int(half)))
 	}
-	take, err := r.TakeMemory(t.Context(), box, nil, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}

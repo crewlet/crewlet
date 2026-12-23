@@ -34,7 +34,7 @@ type MemorySaver interface {
 	// file's base as the job saved it last, by path, nil for one it no longer held,
 	// and takes the place of what the launch restored.
 	TakeSavedMemory(ctx context.Context, box Sandbox, scrub []string, room MemoryRoom,
-		saved map[string]*executorkeep.FileBase) (MemoryTake, error)
+		ended bool, saved map[string]*executorkeep.FileBase) (MemoryTake, error)
 }
 
 // MemorySent is one file of a save as its box sent it, its path the seat's set's.
@@ -326,14 +326,14 @@ func (c *Coordinator) takeJobMemory(ctx context.Context, due *memoryDue, box San
 		_, ok = saver.SavedMemoryDir()
 	}
 	if !ok {
-		return due.taker.TakeMemory(ctx, box, due.scrub, room)
+		return due.taker.TakeMemory(ctx, box, due.scrub, room, due.ended)
 	}
 	saved, err := c.memory.SavedMemory(ctx, due.row.AgentHandle, due.row.Harness, due.row.LaunchID)
 	if err != nil {
 		log.WarnContext(ctx, "harness_memory_saves_unread", "seat", due.row.AgentHandle, "run", due.row.TurnID,
 			"harness", due.row.Harness, "detail", err.Error())
 	}
-	take, takeErr := saver.TakeSavedMemory(ctx, box, due.scrub, room, saved)
+	take, takeErr := saver.TakeSavedMemory(ctx, box, due.scrub, room, due.ended, saved)
 	take.Saved = err != nil || len(saved)+len(take.Handed)+len(take.Past)+len(take.Shown) > 0
 	return take, takeErr
 }

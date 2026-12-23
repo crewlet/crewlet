@@ -210,8 +210,11 @@ type MemoryOutcome struct {
 // MemoryTaker is a runner that carries its harness's own memory.
 type MemoryTaker interface {
 	// TakeMemory takes box's memory as [MemoryTake] says, scrubbing each
-	// captured file of scrub, and each store it keeps in room.
-	TakeMemory(ctx context.Context, box Sandbox, scrub []string, room MemoryRoom) (MemoryTake, error)
+	// captured file of scrub, and each store it keeps in room. Ended is that the
+	// job's harness ended its run by itself: one stopped, killed or lost may
+	// have been writing a file, so what an index of its lacks may be what it had
+	// not written yet, and is no removal while the file a line names stands.
+	TakeMemory(ctx context.Context, box Sandbox, scrub []string, room MemoryRoom, ended bool) (MemoryTake, error)
 
 	// MemoryPlaces is each directory the harness keeps the seat's memory in,
 	// by its path in the seat's set: what a read that took nothing names left
@@ -303,6 +306,10 @@ type memoryDue struct {
 	scrub    []string
 	mintedAt time.Time
 
+	// ended is that the job's harness ended its run by itself
+	// ([memoryDue.of]); false where no read said so.
+	ended bool
+
 	// sessionBy is the instant the job's session's take must begin by
 	// ([Coordinator.sessionTakeBegins]), which nothing of the memory runs past;
 	// zero where the read has no deadline, or no box and so no session.
@@ -311,6 +318,17 @@ type memoryDue struct {
 	// untaken is why nothing may be taken, whatever the box holds: its scrub is
 	// refused, or the box was not read. Nil where a take may be made.
 	untaken error
+}
+
+// of is due as a take of the job result was collected from: ENDED BY ITSELF
+// where its script recorded a clean exit nobody asked for. A loss's read, which
+// collects no result, says it did not, and so does a request that ended a job's
+// passes alone, which may write the memory too.
+func (d *memoryDue) of(result Result) *memoryDue {
+	if d != nil {
+		d.ended = result.ScriptFinished && !result.HarnessCutOff && result.JobEnd == ""
+	}
+	return d
 }
 
 // dueMemory reads what a take of run's harness memory needs of the stores, so
@@ -596,7 +614,7 @@ func (d *memoryDue) capture(take MemoryTake, state executorkeep.TakeState) Memor
 		LeftOut: take.LeftOut, Beside: take.Beside, Stores: take.Stores, Together: take.Together,
 		Launch: d.row.LaunchID, State: state, MintedAt: d.mintedAt}
 	if state == executorkeep.TakeFinal && (take.Saved || len(take.Handed)+len(take.Past)+len(take.Shown) > 0) {
-		out.Job = &MemoryJob{Handed: take.Handed, Past: take.Past, Shown: take.Shown}
+		out.Job = &MemoryJob{Cut: !d.ended, Handed: take.Handed, Past: take.Past, Shown: take.Shown}
 	}
 	return out
 }

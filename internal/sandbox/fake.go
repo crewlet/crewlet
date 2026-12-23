@@ -1559,7 +1559,8 @@ func (r *FakeRunner) Start(ctx context.Context, box Sandbox, req RunRequest) (Ru
 
 // TakeMemory is [FakeRunner.Memory]'s take of box, or nothing where it is
 // unset ([MemoryTaker]).
-func (r *FakeRunner) TakeMemory(ctx context.Context, box Sandbox, _ []string, room MemoryRoom) (MemoryTake, error) {
+func (r *FakeRunner) TakeMemory(ctx context.Context, box Sandbox, _ []string, room MemoryRoom, _ bool) (MemoryTake,
+	error) {
 	if r.Memory == nil {
 		return MemoryTake{}, nil
 	}

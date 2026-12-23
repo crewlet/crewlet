@@ -52,7 +52,7 @@ func TestASaveIsReadAsATakeIs(t *testing.T) {
 	got, err := r.SaveMemory(t.Context(), box, []string{secret}, sandbox.MemorySave{Files: []sandbox.MemorySent{
 		{Path: cm + "gone.md", Removed: true}, {Path: cm + "build.md", Content: text}, {Path: cm + "new.md", Content: "new"},
 		{Path: ".claude/settings.json", Content: "{}"}, {Path: cm + "../../settings.json", Content: "{}"},
-		{Path: claudeUserAgentStored + "/x/a.md", Content: "a"}, {Path: cm + "binary.md", Content: "\xff"}}})
+		{Path: claudeUserAgentStored + "/x/a.md", Content: "a"}, {Path: cm + "new.md.tmp.41.0a1b2c3d", Content: "ne"}, {Path: cm + "binary.md", Content: "\xff"}}})
 	if err != nil || got.Launch != digest {
 		t.Fatalf("SaveMemory = launch %q, %v, want %q", got.Launch, err, digest)
 	}
@@ -61,7 +61,7 @@ func TestASaveIsReadAsATakeIs(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "gone.md")); err != nil {
 		t.Fatal(err)
 	}
-	take, err := r.TakeMemory(t.Context(), box, []string{secret}, nil)
+	take, err := r.TakeMemory(t.Context(), box, []string{secret}, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestATakeIsOfWhatChangedSinceTheLastSave(t *testing.T) {
 	put(t, dir, "a.md", "two\n")
 	put(t, dir, "b.md", "back\n")
 	put(t, dir, "c.md", "changed\n")
-	take, err := r.TakeSavedMemory(t.Context(), box, nil, nil, map[string]*executorkeep.FileBase{
+	take, err := r.TakeSavedMemory(t.Context(), box, nil, nil, true, map[string]*executorkeep.FileBase{
 		cm + "a.md": {Digest: executorkeep.FileDigest("two\n")}, cm + "b.md": nil})
 	if err != nil {
 		t.Fatal(err)
@@ -247,7 +247,7 @@ func TestTheTakeReadsBackWhatTheAgentMerged(t *testing.T) {
 	remove(t, path.Join(p.memoryMerge(), "1-a.md"))
 	remove(t, path.Join(p.memoryMerge(), "deploy.abcdef01.md"))
 	put(t, dir, "again.md", "again, somebody asked\n")
-	take, err := r.TakeSavedMemory(t.Context(), box, nil, nil, nil)
+	take, err := r.TakeSavedMemory(t.Context(), box, nil, nil, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +289,7 @@ func TestASessionOfItsOwnSavesUnderItsOwnToken(t *testing.T) {
 
 // AN INDEX THE LAUNCH LAID IN TWO FILES IS SAVED AS THE ONE THE SEAT STORES, as a take
 // of the same box reads it: the lines of both, neither the pointer's nor the second
-// file; a second file that is gone drops no line; with both gone the index is.
+// file; a file of the two that is gone drops no line, nor do both.
 //
 // Mutations, each red: save each half as a file; send the box's own digest as the
 // base's; read a half that was not sent as emptied.
@@ -320,7 +320,7 @@ func TestAnIndexInTwoFilesIsSavedAsOne(t *testing.T) {
 			put(t, dir, claudeMemoryIndex, added+string(raw))
 		}, stored + added},
 		{"the second gone", func() { remove(t, filepath.Join(dir, executorkeep.ClaudeIndexMore)) }, stored + added},
-		{"both gone", func() { remove(t, filepath.Join(dir, claudeMemoryIndex)) }, ""},
+		{"both gone", func() { remove(t, filepath.Join(dir, claudeMemoryIndex)) }, stored},
 	} {
 		step.edit()
 		var sent []sandbox.MemorySent
@@ -333,8 +333,9 @@ func TestAnIndexInTwoFilesIsSavedAsOne(t *testing.T) {
 			t.Fatalf("%s: saved %+v, %v", step.name, got.Changes, err)
 		}
 		change := got.Changes[0]
-		if taken, _ := takenIndex(t, r, box, stored); taken == nil || taken.Digest != change.Digest ||
-			taken.Base.Digest != change.Base.Digest || change.Base.Digest != laid.Stored {
+		if taken, _ := takenIndex(t, r, box, stored, false); change.Base.Digest != laid.Stored ||
+			taken == nil && change.Digest != executorkeep.FileDigest(laid.Content) || // as laid, which a take names no change
+			taken != nil && (taken.Digest != change.Digest || taken.Base.Digest != change.Base.Digest) {
 			t.Errorf("%s: the save is %s on %s, not as the take's", step.name, change.Digest, change.Base.Digest)
 		}
 		m, err := executorkeep.MergeOn(executorkeep.ClaudeMemoryIndex, &stored, change.Base, change.Captured)
@@ -348,6 +349,35 @@ func TestAnIndexInTwoFilesIsSavedAsOne(t *testing.T) {
 		lines := func(s string) []string { return slices.Sorted(strings.SplitSeq(s, "\n")) }
 		if !slices.Equal(lines(kept), lines(step.want)) {
 			t.Errorf("%s: the set would hold %d lines, want %d", step.name, len(lines(kept)), len(lines(step.want)))
+		}
+	}
+}
+
+// A SAVE'S INDEX LOSES THE LINE OF A NOTE THAT IS GONE AND OF NO OTHER, whatever the run
+// has written of it so far: the notes the save says are there are those that stand.
+//
+// Mutations, each red: read the index as a run's that ended; leave the notes the save
+// names out of what stands; have every note stand.
+func TestASavesIndexKeepsTheLinesOfNotesThatAreThere(t *testing.T) {
+	t.Parallel()
+	const a, b = "- [A](a.md)\n", "- [B](b.md)\n"
+	r, box, _, _ := restoredBox(t, map[string]string{claudeMemoryIndex: a + b, "a.md": "a", "b.md": "b"})
+	both := []string{cm + "a.md", cm + "b.md"}
+	for name, tc := range map[string]struct {
+		says  string
+		there []string
+		want  string
+	}{
+		"a line left out":     {a, both, a + b},
+		"cut inside a line":   {a + "- [B](b", both, a + b},
+		"emptied":             {"", both, a + b},
+		"its note gone":       {a, both[:1], a},
+		"a line of a new one": {a + b + "- [C](c.md)\n", append(both, cm+"c.md"), a + b + "- [C](c.md)\n"},
+	} {
+		got, err := r.SaveMemory(t.Context(), box, nil, sandbox.MemorySave{There: tc.there,
+			Files: []sandbox.MemorySent{{Path: cm + claudeMemoryIndex, Content: tc.says}}})
+		if err != nil || len(got.Changes) != 1 || got.Changes[0].Captured == nil || *got.Changes[0].Captured != tc.want {
+			t.Errorf("%s: saved %+v, %v; want the index %q", name, got.Changes, err, tc.want)
 		}
 	}
 }

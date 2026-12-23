@@ -543,15 +543,19 @@ type memoryBeforeSession struct {
 
 	order   *[]string
 	session func(ctx context.Context) // told the session's take's context as it begins
+	ended   func(bool)                // told whether the job ended by itself, where set
 }
 
 func (r memoryBeforeSession) TakeMemory(ctx context.Context, box Sandbox, scrub []string,
-	room MemoryRoom) (MemoryTake, error) {
+	room MemoryRoom, ended bool) (MemoryTake, error) {
 	*r.order = append(*r.order, "memory")
+	if r.ended != nil {
+		r.ended(ended)
+	}
 	if err := r.hold(ctx); err != nil {
 		return MemoryTake{}, err
 	}
-	return r.FakeRunner.TakeMemory(ctx, box, scrub, room)
+	return r.FakeRunner.TakeMemory(ctx, box, scrub, room, ended)
 }
 
 func (r memoryBeforeSession) TakeSession(ctx context.Context, box Sandbox, take SessionTake) (TakenSession, error) {
@@ -655,6 +659,77 @@ func TestACollectionTakesItsMemoryBeforeItsSessionAndNeverAtItsCost(t *testing.T
 				}
 				if whole := boundOf(false).limits().take; room < whole { // this rig's nodes read the text bound
 					t.Errorf("the session's take began with %v left, want its whole %v", room, whole)
+				}
+			})
+		})
+	}
+}
+
+// A TAKE IS TOLD WHETHER ITS JOB'S HARNESS ENDED BY ITSELF: only a clean exit
+// nobody asked for says so. One that was killed, one whose script recorded no
+// end, one asked to end whatever its exit, and a job lost with its engine did not.
+//
+// Mutations, each red: leave any one of the three out; tell a loss's read, or a
+// collection's, nothing.
+func TestAMemorysTakeIsToldWhetherItsJobEndedByItself(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		result Result
+		lost   bool
+		want   bool
+	}{
+		"a clean exit":       {result: Result{ScriptFinished: true}, want: true},
+		"killed":             {result: Result{ScriptFinished: true, HarnessCutOff: true}},
+		"no end recorded":    {result: Result{}},
+		"asked to end":       {result: Result{ScriptFinished: true, JobEnd: JobEndAsked}},
+		"lost with its host": {result: Result{ScriptFinished: true}, lost: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, _, _ := keepingRig(t)
+				rig.coordinator.memory = &memoryApplies{}
+				rig.runner.Memory = func(context.Context, Sandbox, MemoryRoom) MemoryTake {
+					return MemoryTake{Harness: "claude-code", Launch: "launch-digest"}
+				}
+				var order []string
+				var told []bool
+				manager, err := NewManager(ManagerOptions{
+					Providers: map[Placement]Provider{Direct: rig.provider},
+					Runners: map[string]Runner{"claude-code": memoryBeforeSession{FakeRunner: rig.runner,
+						order: &order, session: func(context.Context) {},
+						hold: func(context.Context) error { return nil }, ended: func(e bool) { told = append(told, e) }}},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				rig.launchWith("t1", restoredAt("launch-digest"))
+				rig.handOver(t, "t1", HandedSecrets{Values: []string{handedToken}})
+				rig.coordinator.SetManager(manager)
+				if c.lost {
+					run := rig.get("t1")
+					rig.runner.Lose(c.result)
+					if marked, err := rig.pending.MarkLost(t.Context(), "t1", run.LaunchID, JobLoss{
+						Cause: LossEngineRestarted, Node: run.LaunchNode, At: rig.now}); err != nil || !marked {
+						t.Fatalf("MarkLost = %v, %v", marked, err)
+					}
+					if _, _, err := rig.pending.DecideEnding(t.Context(), "t1", Decision{Reason: string(LossEngineRestarted),
+						License: License{WhileIn: Active, Launch: EveryLaunch}, Reclaim: true}); err != nil {
+						t.Fatalf("DecideEnding: %v", err)
+					}
+					if err := rig.coordinator.keepLostSession(t.Context(), rig.get("t1"), true); err != nil {
+						t.Fatalf("keepLostSession: %v", err)
+					}
+					rig.awaitKeeps()
+				} else {
+					rig.runner.Finish(c.result)
+					if _, _, err = rig.coordinator.readBox(t.Context(), rig.get("t1"), BoxReadCollect); err != nil {
+						t.Fatalf("readBox: %v", err)
+					}
+					rig.awaitKeeps()
+				}
+				if !slices.Equal(told, []bool{c.want}) {
+					t.Errorf("the memory's take was told %v, want one take told %v", told, c.want)
 				}
 			})
 		})

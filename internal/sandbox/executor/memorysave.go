@@ -60,7 +60,7 @@ func (r *Runner) SaveMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		return sandbox.MemoryTake{}, err
 	}
 	scrubber := newScrubber(scrub)
-	sent := joinSentIndexes(row, rec, save.Files)
+	sent := joinSentIndexes(row, rec, save)
 	sent = slices.SortedFunc(slices.Values(sent), func(a, b sandbox.MemorySent) int { return cmp.Compare(a.Path, b.Path) })
 	for i, f := range sent {
 		scope, in := row.scopeOf(paths, f.Path)
@@ -87,51 +87,56 @@ func (r *Runner) SaveMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	return take, nil
 }
 
-// joinSentIndexes is sent with each index a launch may have cut in two as the one file
-// the seat stores, as a take reads it ([memoryRead.joinIndexes]). Its helper sends both
-// halves the box holds, so one that is not among sent is gone.
-func joinSentIndexes(row memoryStore, rec memoryLaunch, sent []sandbox.MemorySent) []sandbox.MemorySent {
-	read, runs, gone := memoryRead{files: map[string]string{}}, map[string]bool{}, map[string]bool{}
+// joinSentIndexes is the files of save with each index a launch may have cut in two as
+// the one the seat stores, as the take of a job still running would read it
+// ([memoryRead.leftIndexes]). Its helper sends both files of an index the box holds,
+// so one that is not among them is gone, and says each note that is there.
+func joinSentIndexes(row memoryStore, rec memoryLaunch, save sandbox.MemorySave) []sandbox.MemorySent {
 	index := func(p string) (string, bool) {
-		if at, more := row.moreOf(p); more && !rec.delivers(p) {
-			return at, true
+		if at, more := row.moreOf(p); more {
+			return at, !rec.delivers(p)
 		}
 		_, cut := row.moreFor(p)
 		return p, cut
 	}
-	out := slices.DeleteFunc(slices.Clone(sent), func(f sandbox.MemorySent) bool {
-		at, cut := index(f.Path)
-		if cut && f.Removed {
-			gone[at] = true
-		} else if cut {
-			read.files[f.Path] = f.Content
-			runs[at] = runs[at] || f.Path == at && f.Executable
+	read := memoryRead{files: map[string]string{}, executable: map[string]bool{}}
+	for _, note := range save.There {
+		if _, cut := index(note); !cut {
+			read.unread = append(read.unread, note) // there, which is all this says
 		}
-		return cut
+	}
+	sent := map[string]bool{}
+	out := slices.DeleteFunc(slices.Clone(save.Files), func(f sandbox.MemorySent) bool {
+		at, cut := index(f.Path)
+		if !cut {
+			return false
+		}
+		sent[at] = true
+		if !f.Removed {
+			read.files[f.Path], read.executable[f.Path] = f.Content, f.Executable
+		}
+		return true
 	})
-	read.joinIndexes(row, rec)
-	for at, content := range read.files {
-		delete(gone, at)
-		out = append(out, sandbox.MemorySent{Path: at, Content: content, Executable: runs[at]})
-	}
-	for _, at := range read.tooLarge {
-		delete(gone, at) // the job's end names it
-	}
-	for at := range gone {
-		out = append(out, sandbox.MemorySent{Path: at, Removed: true})
+	read.leftIndexes(row, rec, false, func(at string) bool { return !sent[at] })
+	for at := range sent {
+		content, whole := read.files[at]
+		if !whole && slices.Contains(read.tooLarge, at) {
+			continue // the job's end names it
+		}
+		out = append(out, sandbox.MemorySent{Path: at, Content: content, Executable: read.executable[at], Removed: !whole})
 	}
 	return out
 }
 
 // TakeSavedMemory is [sandbox.MemorySaver]'s.
 func (r *Runner) TakeSavedMemory(ctx context.Context, box sandbox.Sandbox, scrub []string, room sandbox.MemoryRoom,
-	saved map[string]*executorkeep.FileBase) (sandbox.MemoryTake, error) {
+	ended bool, saved map[string]*executorkeep.FileBase) (sandbox.MemoryTake, error) {
 
 	row, on := memoryOf(r.harness.Name())
 	if !on {
 		return sandbox.MemoryTake{}, nil
 	}
-	take, err := r.takeRow(ctx, box, scrub, room, row, saved)
+	take, err := r.takeRow(ctx, box, scrub, room, ended, row, saved)
 	if dir, saves := r.SavedMemoryDir(); err == nil && saves && take.Launch != "" {
 		if textsErr := r.takeTexts(ctx, box, PathsFor(box), dir, &take); textsErr != nil {
 			log.WarnContext(ctx, "harness_memory_texts_untaken", "harness", r.harness.Name(), "detail", textsErr.Error())

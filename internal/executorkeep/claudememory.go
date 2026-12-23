@@ -16,9 +16,9 @@ import (
 // so a topic file's delete takes its line and the index never names a file
 // that is gone.
 //
-// A line naming a file twice, or a name past [ValidEntryKey], is a copy the
-// format does not key ([ErrUnsplit]), which merges whole rather than lose
-// a line two keys cannot tell apart.
+// Lines naming one file together are one entry. One named again further on, or a
+// name past [ValidEntryKey], is a copy the format does not key ([ErrUnsplit]),
+// which merges whole; a take leaves no file named again ([JoinClaudeIndex]).
 var ClaudeMemoryIndex LinedIndex = claudeMemoryIndex{}
 
 type claudeMemoryIndex struct{}
@@ -45,6 +45,8 @@ func splitMemoryIndex(content string, link func(line string) (string, bool)) ([]
 		}
 		target, ok := link(line)
 		switch {
+		case ok && len(out) > 0 && out[len(out)-1].Key == target:
+			out[len(out)-1].Text += line
 		case ok && seen[target]:
 			return nil, fmt.Errorf("the index names %q twice", target)
 		case ok && !ValidEntryKey(target):
@@ -84,28 +86,16 @@ func (claudeMemoryIndex) Refers(index string, e Entry) (string, bool) {
 	return path.Join(path.Dir(index), e.Key), true
 }
 
-// LackedLines is each line of other, a copy of the index that is index, that names a file
-// stands reports and index has no line of, with the indented text it wraps onto, in
-// other's order, one a file: what an agent is handed of a copy kept whole. All of it
-// would bring back lines older than index's own.
+// LackedLines is the lines other, a copy of the index that is index, has of each file
+// stands reports and index names nowhere, in other's order: what an agent is handed of a
+// copy kept whole. All of it would bring back lines older than index's own.
 func (claudeMemoryIndex) LackedLines(index, other string, stands func(file string) bool) string {
-	has := map[string]bool{}
-	for line := range strings.Lines(index) {
-		if file, ok := claudeMemoryTarget(line); ok {
-			has[file] = true
-		}
-	}
+	has := namedIn(indexEntries(index))
 	var out strings.Builder
-	lacked := false
-	for line := range strings.Lines(other) {
-		if file, names := claudeMemoryTarget(line); names {
-			lacked = !has[file] && stands(file)
-			has[file] = has[file] || lacked
-		} else if strings.TrimLeft(line, " \t") == line {
-			lacked = false
-		}
-		if lacked {
-			out.WriteString(strings.TrimSuffix(line, "\n") + "\n")
+	for _, e := range gathered(withoutPointer(other)) {
+		if e.Key != "" && !has[e.Key] && stands(e.Key) {
+			own, _ := cutLoose(e.Text)
+			out.WriteString(strings.TrimRight(own, "\n") + "\n")
 		}
 	}
 	return out.String()

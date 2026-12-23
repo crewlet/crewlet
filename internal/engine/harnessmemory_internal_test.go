@@ -572,7 +572,7 @@ func TestAStoreReachesTheSeatsNextBoxByteForByte(t *testing.T) {
 	room := t.TempDir()
 	take, err := first.TakeMemory(t.Context(), nil, nil, func(context.Context) (sandbox.SessionSpool, error) {
 		return sandbox.SessionSpool{Dir: room}, nil
-	})
+	}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -647,7 +647,7 @@ func TestAStoreReachesTheSeatsNextBoxByteForByte(t *testing.T) {
 		[]byte("the second's\nhanded "+handed+"\nshaped "+shaped+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if take, err = next.TakeMemory(t.Context(), box, []string{handed}, nil); err != nil {
+	if take, err = next.TakeMemory(t.Context(), box, []string{handed}, nil, true); err != nil {
 		t.Fatalf("the take of the next box: %v", err)
 	}
 	apply("launch-3", take)

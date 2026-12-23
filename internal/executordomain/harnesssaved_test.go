@@ -508,7 +508,7 @@ func TestANoteAnotherRunWritesAgainKeepsItsLine(t *testing.T) {
 func TestAnIndexIsAnsweredByTheLinesItLacks(t *testing.T) {
 	t.Parallel()
 	const a, b, c = "- [A](a.md)\n", "- [B](b.md)\n", "- [C](c.md)\n"
-	const twice = "- [A once more](a.md)\n" + a + c + "- [Gone](gone.md)\n"
+	const twice = a + c + "- [A once more](a.md)\n- [Gone](gone.md)\n"
 	for name, tc := range map[string]struct{ mine, want string }{
 		"it lacks one":  {mine: a + b, want: c},
 		"it lacks none": {mine: a + b + c},
