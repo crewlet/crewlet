@@ -432,7 +432,7 @@ func museChildUsage(paths Paths) (before, after string) {
 		eachWithLines(`find "$x/subagent" \( -name session.jsonl -o -type l \) 2> /dev/null || echo`, lines,
 			`crplain "$f" || { crunread; continue; }; crpast "${n:-0}" "$f" | grep -F -e `+q(museCompletedNeedle)+` -e `+q(museTraceNeedle)+` -e `+q(museTerminalNeedle)+` -e `+q(museCandidateNeedle)+` -e `+
 				q(unreadRecordMark)+`; crpast "${n:-0}" "$f" | `+museShellsOut()+`; crpast "${n:-0}" "$f" | `+museLost+`; `+
-				`crpast "${n:-0}" "$f" | `+museUnanswered) + `; fi; fi` + "\n" + recordsRead()
+				`crpast "${n:-0}" "$f" | `+museUnanswered, "crunread") + `; fi; fi` + "\n" + recordsRead()
 	return before, after
 }
 
@@ -481,13 +481,14 @@ mwp=$!
 
 // museChildrenNamed defines the script's `musechildren`: every subagent's
 // record under the session directory $1, with its lines at the launch, named
-// in [Paths.MuseChildRecords]; none where those lines were not counted.
+// in [Paths.MuseChildRecords]; none where those lines were not counted, and as
+// they stood where this naming was not whole ([threadsNamed]).
 func museChildrenNamed(paths Paths) string {
 	q := shellword.Quote
 	children := q(paths.MuseChildRecords())
 	lines := q(paths.MuseChildLines())
 	return `musechildren() { if crplain ` + lines + `; then ` +
-		eachWithLines(`find "$1/subagent" -type f -name session.jsonl 2> /dev/null`, lines, `printf '%s %s\n' "${n:-0}" "$f"`) +
+		eachWithLines(`find "$1/subagent" -type f -name session.jsonl 2> /dev/null`, lines, `printf '%s %s\n' "${n:-0}" "$f" || break`, "false") +
 		`; fi > ` + children + `.next && mv -f ` + children + `.next ` + children + `; }
 `
 }

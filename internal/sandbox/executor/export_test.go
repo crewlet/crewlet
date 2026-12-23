@@ -887,6 +887,13 @@ func ClaudeThreads(p Paths, session string) (define, start, stop string) {
 	return "s=" + session + "\n" + claudeThreads(p), start, stop
 }
 
+// KimiThreads is the part of a Kimi Code run's script that names the agents of
+// session, which it continues, for the live count: its `crthreads`
+// ([kimiThreads]), after the lines each held already ([kimiLinesBefore]).
+func KimiThreads(p Paths, session string) string {
+	return "s=" + session + "\n" + kimiLinesBefore(p) + kimiThreads(p)
+}
+
 // MuseThreads is the part of a Muse Code run's script that names the subagents
 // of session, which it continues, for the live count: its `musechildren`
 // ([museChildrenNamed]), after the lines each held already ([museChildUsage]).
