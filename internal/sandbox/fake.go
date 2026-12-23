@@ -903,30 +903,39 @@ type FakeLogin struct {
 	Paths         []string
 	Files         map[string]string
 
-	// Values and Unread are what either answers a login taken out held, and Refuse the
-	// error either call answers.
+	// Values and Unread are what either answers a login taken out held, KeptOut the
+	// file HoldLogin answers its login was not put in for, and Refuse the error
+	// either call answers.
 	Values         []string
+	KeptOut        string
 	Unread, Refuse error
 }
 
 // DropLogin implements [loginHolder]: see [FakeSandbox.Login]. The job's Gitlet
 // credential goes with the login, as in a real box ([dropLogin]).
-func (s *FakeSandbox) DropLogin(_ context.Context, paths []string) (droppedLogin, error) {
+func (s *FakeSandbox) DropLogin(_ context.Context, kept map[string]harnessprofile.FileRule) (droppedLogin, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.login.Dropped, s.login.Paths = true, slices.Clone(paths)
+	s.login.Dropped, s.login.Paths = true, slices.Sorted(maps.Keys(kept))
 	delete(s.files, path.Clean(GitAccessFile))
 	return droppedLogin{values: s.login.Values, unread: s.login.Unread}, s.login.Refuse
 }
 
+// HoldSeeded implements [loginHolder]: no file of the twin's is a login it was
+// seeded with.
+func (s *FakeSandbox) HoldSeeded(context.Context, map[string]string,
+	map[string]harnessprofile.FileRule, map[string]harnessprofile.FileRule) (droppedLogin, error) {
+	return droppedLogin{}, nil
+}
+
 // HoldLogin implements [loginHolder]: see [FakeSandbox.Login].
 func (s *FakeSandbox) HoldLogin(_ context.Context, files map[string]string,
-	_ map[string]harnessprofile.FileRule, paths []string, another bool) (droppedLogin, error) {
+	_, kept map[string]harnessprofile.FileRule, another bool) (droppedLogin, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.login.Held, s.login.Another = true, another
-	s.login.Files, s.login.Paths = maps.Clone(files), slices.Clone(paths)
-	return droppedLogin{values: s.login.Values, unread: s.login.Unread}, s.login.Refuse
+	s.login.Files, s.login.Paths = maps.Clone(files), slices.Sorted(maps.Keys(kept))
+	return droppedLogin{values: s.login.Values, unread: s.login.Unread, keptOut: s.login.KeptOut}, s.login.Refuse
 }
 
 // Login is what a relaunch had the box do with its login.

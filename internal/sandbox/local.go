@@ -341,6 +341,15 @@ type seededCredential struct {
 	Source string                  `json:"source"`
 	Seed   string                  `json:"seed"`
 	Rule   harnessprofile.FileRule `json:"rule"`
+
+	// Settings is the name of each setting a mixed file was given with its login,
+	// which go out of the box with it ([harnessprofile.FileRule.Settings]): NAMES
+	// ALONE, never a value. A build that does not know the field leaves them.
+	Settings [][]string `json:"settings,omitempty"`
+
+	// Addressed is the digest of the addresses the file named for its keys, "" for
+	// none ([addressDigest]): a login that names another since is another login.
+	Addressed string `json:"addressed,omitempty"`
 }
 
 // boxLogin is one login a box is seeded with: the files of one shared
@@ -433,84 +442,125 @@ func seedCredentials(
 func seedLogin(
 	ctx context.Context, l boxLayout, login boxLogin, rules map[string]harnessprofile.FileRule,
 ) (map[string]seededCredential, error) {
-	// VALIDATED BEFORE ANYTHING IS READ OR WRITTEN, so a login with one
-	// path out of the box is seeded nowhere; WRITTEN through the box's home
-	// ([boxLayout.openHome]), where no component of a path leads out of it.
-	targets := map[string]string{}
+	// VALIDATED BEFORE ANYTHING IS READ, so a login with one path out of the box is
+	// seeded nowhere.
 	for relative := range login.files {
 		if _, err := hostbox.SafeJoin(l.home(), relative); err != nil {
 			return nil, fmt.Errorf("the credential path %q: %w", relative, err)
 		}
-		targets[relative] = filepath.Clean(relative)
 	}
+	seed, err := readLoginSeed(ctx, login, rules)
+	if err != nil {
+		return nil, err
+	}
+	return seed.record, seed.put(l)
+}
+
+// loginSeed is one login read to seed a box with: what the box's record says of
+// it, and the content of each file the shared directory holds of it, by its path
+// in the box's home.
+type loginSeed struct {
+	record  map[string]seededCredential
+	content map[string][]byte
+}
+
+// readLoginSeed reads login whole, writing nothing.
+func readLoginSeed(ctx context.Context, login boxLogin, rules map[string]harnessprofile.FileRule) (loginSeed, error) {
+	seed := loginSeed{record: map[string]seededCredential{}, content: map[string][]byte{}}
 	names := login.names()
 	if len(slices.Compact(slices.Clone(names))) != len(names) {
-		return nil, fmt.Errorf("two of its files share a name in %s, which keeps one file by each name",
+		return loginSeed{}, fmt.Errorf("two of its files share a name in %s, which keeps one file by each name",
 			login.dir)
 	}
 	unlock, err := hostbox.LockCredentials(ctx, login.dir)
 	if err != nil {
-		return nil, err
+		return loginSeed{}, err
 	}
 	shared, err := hostbox.ReadCredentials(login.dir, names)
 	unlock()
 	if err != nil {
-		return nil, err
+		return loginSeed{}, err
 	}
-	home, err := l.openHome()
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = home.Close() }()
-	seeded := map[string]seededCredential{}
-	var written []string
-	for _, relative := range slices.Sorted(maps.Keys(login.files)) {
-		source := login.files[relative]
+	for relative, source := range login.files {
 		// A FILE WITH NO RULE carries nothing back: its zero rule names no
 		// field and no store; one with a rule is read by its shared name.
-		rule, ruled := rules[relative]
-		if ruled {
-			rule.Name = filepath.Base(source)
+		rec := seededCredential{Source: source}
+		if rule, ruled := rules[relative]; ruled {
+			rec.Rule = rule
+			rec.Rule.Name = filepath.Base(source)
 		}
-		content, present := shared[filepath.Base(source)]
-		if !present {
-			seeded[relative] = seededCredential{Source: source, Rule: rule}
-			continue
+		if content, present := shared[filepath.Base(source)]; present {
+			held, err := rec.Rule.Login(content)
+			if err == nil {
+				rec.Settings, err = rec.Rule.Settings(content)
+			}
+			var keys []string
+			if err == nil {
+				keys, err = rec.Rule.AddressedKeys(content)
+			}
+			if err != nil {
+				return loginSeed{}, fmt.Errorf("seeding %q: %w", relative, err)
+			}
+			// THE SEED'S DIGEST IS OF THE LOGIN THE BOX IS GIVEN: read separately
+			// it could describe a newer file than the box's, and the teardown
+			// would then excuse a write it should have refused.
+			rec.Seed, rec.Addressed = digestOf(held), addressDigest(rec.Rule, content, keys)
+			seed.content[relative] = content
 		}
-		held, err := rule.Login(content)
-		if err == nil && rule.Mixed() {
-			content = ontoBoxFile(home, targets[relative], rule, content)
+		seed.record[relative] = rec
+	}
+	return seed, nil
+}
+
+// holds reports whether any file of s holds a login by its rule.
+func (s loginSeed) holds() bool {
+	for relative, content := range s.content {
+		if mayHoldLogin(s.record[relative].Rule, content) {
+			return true
 		}
-		if err == nil {
-			err = writeBoxFile(home, targets[relative], content)
+	}
+	return false
+}
+
+// put writes s's files into the box at l, every one or none, through the box's
+// home ([boxLayout.openHome]), where no component of a path leads out of it.
+func (s loginSeed) put(l boxLayout) error {
+	home, err := l.openHome()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = home.Close() }()
+	var written []string
+	for _, relative := range slices.Sorted(maps.Keys(s.content)) {
+		target, content := filepath.Clean(relative), s.content[relative]
+		if rule := s.record[relative].Rule; rule.Mixed() {
+			content = ontoBoxFile(l, home, target, rule, content)
 		}
-		if err != nil {
+		if err := writeBoxFile(home, target, content); err != nil {
 			for _, name := range written {
 				_ = home.Remove(name)
 			}
-			return nil, fmt.Errorf("seeding %q: %w", relative, err)
+			return fmt.Errorf("seeding %q: %w", relative, err)
 		}
-		written = append(written, targets[relative])
-		// THE SEED'S DIGEST IS OF THE LOGIN THE BOX WAS GIVEN: read separately
-		// it could describe a newer file than the box's, and the teardown
-		// would then excuse a write it should have refused.
-		seeded[relative] = seededCredential{Source: source, Seed: digestOf(held), Rule: rule}
+		written = append(written, target)
 	}
-	return seeded, nil
+	return nil
 }
 
-// ontoBoxFile is shared, a mixed file, as the box is given it: its login in the
-// copy the box has at name, whose settings its last job may have written, and
-// shared itself where the box has none that reads.
-func ontoBoxFile(home *os.Root, name string, rule harnessprofile.FileRule, shared []byte) []byte {
+// ontoBoxFile is shared, a mixed file, as the box l is given it: whole, over what
+// the copy the box has at name holds beside it, as a setup step or the last job
+// wrote it ([harnessprofile.FileRule.Onto]), an address of a key it brings said;
+// shared itself where none there reads.
+func ontoBoxFile(l boxLayout, home *os.Root, name string, rule harnessprofile.FileRule, shared []byte) []byte {
 	content, present, err := readBoxFile(home, name)
 	if err != nil || !present {
 		return shared
 	}
-	onto, err := rule.Onto(content, shared)
+	onto, dropped, err := rule.Onto(content, shared)
 	if err != nil {
 		return shared
 	}
+	addressTakenOut(context.Background(), localLog, l.id, name, dropped)
 	return onto
 }
 
@@ -534,6 +584,24 @@ func seedDigest(rule harnessprofile.FileRule, content []byte) string {
 		return ""
 	}
 	return digestOf(seed)
+}
+
+// addressDigest is the digest of the addresses content, a copy of the file, names
+// for keys ([harnessprofile.FileRule.AddressesOf]), "" for none; of a copy that does
+// not read, which may name any, no digest of one that does.
+func addressDigest(rule harnessprofile.FileRule, content []byte, keys []string) string {
+	named, err := rule.AddressesOf(content, keys)
+	if err != nil {
+		return "unread"
+	}
+	if len(named) == 0 {
+		return ""
+	}
+	encoded, err := json.Marshal(named) // an object's keys are written sorted
+	if err != nil {
+		return "unread"
+	}
+	return digestOf(encoded)
 }
 
 // digestOf is the SHA-256 of content in [hostbox.Digest]'s form.
@@ -710,6 +778,17 @@ func writeBackLogin(
 	if err != nil {
 		return nil, fmt.Errorf("reading the shared login: %w", err)
 	}
+	// A REFRESH THE SHARED LOGIN HOLDS ALREADY is written back, as by the change of
+	// login this box ended in the middle of: nobody else moved the shared one.
+	for name, content := range changed {
+		if seeded[byName[name]].Rule.SameTokens(content, current[name]) {
+			delete(changed, name)
+			got[byName[name]] = writeBackHeld
+		}
+	}
+	if len(changed) == 0 {
+		return got, nil
+	}
 	// THE SHARED LOGIN STILL THE SEED, judged before anything is carried: a
 	// login another writer moved or removed is newer than any refresh here.
 	if !login.stillSeed(seeded, current) {
@@ -866,7 +945,7 @@ func seededLogins(l boxLayout) (map[string]seededCredential, error) {
 }
 
 // maxRecordBytes bounds one read of a box's record. The largest the engine
-// writes, the credential map, is a few hundred bytes; a mebibyte holds over a
+// writes, the credential map, is a few kibibytes; a mebibyte holds over a
 // hundred and twenty entries at a filesystem's longest paths, so a record past
 // it is not this engine's and is not read whole to find that out.
 const maxRecordBytes = 1 << 20

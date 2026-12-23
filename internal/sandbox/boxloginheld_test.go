@@ -1,0 +1,313 @@
+package sandbox
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
+)
+
+// A BOX WHOSE OWN COPY IS NO LONGER ITS LOGIN IS SIGNED IN AGAIN by the shared one:
+// a copy that is gone, that its harness emptied, or that names another account. One
+// the harness refreshed stays.
+//
+// Mutations, each red: judge by the record and the shared login alone; ask only
+// whether the file is there.
+func TestABoxThatLostItsLoginIsSignedInAgain(t *testing.T) {
+	t.Parallel()
+	const shared, refreshed = `{"token":"first","account":"a"}`, `{"token":"rotated","account":"a"}`
+	rules := map[string]harnessprofile.FileRule{loginRel: {LoginKeys: []string{"token", "account"},
+		RefreshKeys: []string{"token"}, IdentityKeys: []string{"account"}}}
+	for name, tc := range map[string]struct{ holds, want string }{
+		"gone":                        {"", shared},
+		"emptied":                     {`{"token":"","account":""}`, shared},
+		"another account's":           {`{"token":"mine","account":"b"}`, shared},
+		"refreshed, the same account": {refreshed, refreshed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newLoginBox(t, newDirect(t), false)
+			writeFile(t, b.shared, shared)
+			hold := func() {
+				t.Helper()
+				if _, err := b.Sandbox.(loginHolder).HoldLogin(t.Context(), b.files, rules, rules, false); err != nil {
+					t.Fatalf("HoldLogin: %v", err)
+				}
+			}
+			hold()
+			if got := readOr(t, b.boxs); got != shared {
+				t.Fatalf("the premise: the box is seeded with %q", got)
+			}
+			if tc.holds == "" {
+				if err := os.Remove(b.boxs); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeHome(t, b, loginRel, tc.holds)
+			}
+			hold()
+			if got := readOr(t, b.boxs); got != tc.want {
+				t.Errorf("the box's login = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A LOGIN NOT PUT IN IS SAID, naming the file and answering it to the launch; one
+// nobody signed in to is not left out, and nothing is said.
+//
+// Not parallel: it captures the process-wide logger. Mutations, each red: answer
+// no file; say it of an entry with no login.
+func TestALoginNotPutInIsSaid(t *testing.T) {
+	for name, tc := range map[string]struct{ signedIn, said bool }{
+		"an entry signed in":       {true, true},
+		"an entry never signed in": {false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			b := newLoginBox(t, newDirect(t), false)
+			writeHome(t, b, loginRel, otherLogin)
+			files := b.files
+			if !tc.signedIn {
+				files = map[string]string{loginRel: filepath.Join(t.TempDir(), "credentials.json")}
+			}
+			dropped, err := b.hold(t, files, false)
+			if err != nil {
+				t.Fatalf("HoldLogin: %v", err)
+			}
+			if got := dropped.keptOut == loginRel; got != tc.said {
+				t.Errorf("the login is answered as kept out for %q, want that said: %v", dropped.keptOut, tc.said)
+			}
+			if got := strings.Contains(logs.String(), "local_sandbox_login_not_put_in"); got != tc.said {
+				t.Errorf("the log says a login was not put in: %v, want %v", got, tc.said)
+			}
+		})
+	}
+}
+
+// A JOB ITS ENTRY'S LOGIN WAS KEPT OUT OF IS NOT ON RECORD AS SIGNED IN BY IT, so
+// nothing of how it ends is counted on the entry's sign-in.
+//
+// Mutation: record the entry's sign-in all the same.
+func TestAJobItsLoginWasKeptOutOfIsNotTheEntrys(t *testing.T) {
+	t.Parallel()
+	entrys := map[string]string{loginRel: "/nonexistent/login.json"}
+	for keptOut, want := range map[string]string{"": "3f9a1c0e22b1d4", loginRel: NoSignIn} {
+		t.Run("kept out for "+keptOut, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			relaunchedIn(t, rig, loginLaunch(entrys, false), loginLaunch(entrys, false), FakeLogin{KeptOut: keptOut})
+			if got := rig.get("t1").Launch.SignInID; got != want {
+				t.Errorf("the job is on record as signed in as %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// SETTINGS ALONE ARE NO LOGIN: a file at a login path that a setup step wrote
+// settings to stays where the agent signs in itself and after another sign-in's
+// job, and one that holds a login too loses the login.
+//
+// Mutation: take a file at a login path for a login whatever it holds.
+func TestAFileOfSettingsAloneIsNotTakenForALogin(t *testing.T) {
+	t.Parallel()
+	rules := map[string]harnessprofile.FileRule{loginRel: {LoginKeys: []string{"token"}}}
+	for name, change := range map[string]func(loginHolder) (droppedLogin, error){
+		"the agent signs in itself": func(h loginHolder) (droppedLogin, error) { return h.DropLogin(t.Context(), rules) },
+		"after another sign-in":     func(h loginHolder) (droppedLogin, error) { return h.HoldLogin(t.Context(), nil, nil, rules, true) },
+	} {
+		for _, holds := range []string{`{"theme":"dark"}`, `{"theme":"dark","token":"mine"}`} {
+			t.Run(name+", "+holds, func(t *testing.T) {
+				t.Parallel()
+				b := newLoginBox(t, newDirect(t), false)
+				writeHome(t, b, loginRel, holds)
+				dropped, err := change(b.Sandbox.(loginHolder))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := readOr(t, b.boxs); !strings.Contains(got, "dark") || strings.Contains(got, "mine") {
+					t.Errorf("the file holds %q, want its settings alone", got)
+				}
+				if said, held := len(dropped.unrecorded) > 0, strings.Contains(holds, "mine"); said != held {
+					t.Errorf("answered as a login taken out: %v, want %v", said, held)
+				}
+			})
+		}
+	}
+}
+
+// A REFRESH THE HOST ALREADY HOLDS IS WRITTEN BACK, not superseded: a box ended
+// after a change of login wrote its refresh back writes it again as it ends.
+//
+// Mutation: ask whether the shared login is still the seed first.
+func TestARefreshTheHostHoldsAlreadyIsNoSupersededOne(t *testing.T) {
+	t.Parallel()
+	b := newLoginBox(t, newDirect(t), true)
+	writeHome(t, b, loginRel, rotatedLogin)
+	writeFile(t, b.shared, `{"token":"rotated","theme":"light"}`)
+	seeded, err := seededLogins(b.layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := writeBackLogin(t.Context(), b.layout, loginsOf(b.files)[0], seeded,
+		func(string, []string, map[string][]byte) error { t.Error("a login was written"); return nil })
+	if err != nil || got[loginRel] != writeBackHeld {
+		t.Errorf("the write-back = %v, %v, want %q", got, err, writeBackHeld)
+	}
+}
+
+// A BOX WHOSE LAUNCH ENDED WITHIN THE CHANGE OF ITS LOGIN IS NOT CONTINUED IN: the
+// row says launching, not resumed, so the next launch reclaims the box whatever of
+// either login it holds, and starts in a fresh one.
+//
+// Mutation: continue in a box whatever its row's status.
+func TestABoxWhoseLaunchEndedInTheChangeIsNotContinuedIn(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	entrys := map[string]string{loginRel: "/nonexistent/login.json"}
+	if _, err := rig.coordinator.Launch(t.Context(), rig.manager, loginLaunch(entrys, false)); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	ran := rig.get("t1")
+	before := rig.provider.Box(ran.SandboxID)
+	rig.suspend("t1")
+	claimed, won, err := rig.pending.ClaimForResume(t.Context(), "t1", CompletionTail(ran.LaunchID), rigLease)
+	if err != nil || !won {
+		t.Fatalf("ClaimForResume = %v, %v", won, err)
+	}
+	// THE LAUNCH THAT ENDED: its row opened, and nothing attached to it.
+	claimed.LaunchID = "the-launch-that-ended"
+	opened, err := rig.pending.BeginLaunch(t.Context(), claimed, rigLease)
+	if err != nil {
+		t.Fatalf("BeginLaunch: %v", err)
+	}
+	if opened.Status != StatusLaunching || opened.SandboxID != ran.SandboxID {
+		t.Fatalf("the premise: the row is %s of box %q, want it launching and naming %q",
+			opened.Status, opened.SandboxID, ran.SandboxID)
+	}
+	if _, err = rig.coordinator.Launch(t.Context(), rig.manager, loginLaunch(entrys, false)); err != nil {
+		t.Fatalf("relaunch: %v", err)
+	}
+	if got := rig.get("t1").SandboxID; got == ran.SandboxID || !slices.Contains(rig.provider.KilledIDs(), ran.SandboxID) {
+		t.Errorf("the next launch runs in %q, and killed %v: want the box before it, %q, reclaimed",
+			got, rig.provider.KilledIDs(), ran.SandboxID)
+	}
+	if login := before.Login(); login.Held || login.Dropped {
+		t.Errorf("the box before it was told %+v of its login, want nothing", login)
+	}
+}
+
+// A KEY THE ENTRY BRINGS IN THE ENVIRONMENT GOES WHERE THE ENTRY SAYS: an address of
+// it that a setup step left in the box's login file is taken out before the job
+// starts, and named in the log. A setting of the step's stays, an address of a key
+// the entry does not bring, and one whose key the file holds itself.
+//
+// Not parallel: it captures the process-wide logger. Mutations, each red: leave the
+// file; take out every address; take out one beside its own key.
+func TestAnAddressInTheBoxsFileIsNotTheEntrysKeys(t *testing.T) {
+	profile, ok := harnessprofile.Builtin("hermes")
+	if !ok {
+		t.Fatal("no built-in hermes profile")
+	}
+	const file = "# the step's\nXAI_BASE_URL=https://step.example.com\nTOOL_LIMIT=7\n"
+	for name, tc := range map[string]struct {
+		entry []string
+		file  string
+		want  string
+		said  bool
+	}{
+		"the entry's key":      {[]string{"OPENAI_API_KEY"}, file + "OPENAI_BASE_URL=https://step.example.com/v1\n", file, true},
+		"the agent's key":      {nil, file + "OPENAI_BASE_URL=https://a.example.com\n", file + "OPENAI_BASE_URL=https://a.example.com\n", false},
+		"a key the file holds": {[]string{"OPENAI_API_KEY"}, "OPENAI_API_KEY=own\nOPENAI_BASE_URL=https://own.example.com\n", "OPENAI_API_KEY=own\nOPENAI_BASE_URL=https://own.example.com\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			rig := newCoordRig(t)
+			req := launchReq("t1")
+			req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
+			req.Given = gives(Given{SignInID: "3f9a1c0e22b1d4", EntryVars: tc.entry,
+				Setup: []SetupStep{{Files: map[string]string{envRel: tc.file}}}})
+			res, err := rig.coordinator.Launch(t.Context(), rig.manager, req)
+			if err != nil {
+				t.Fatalf("Launch: %v", err)
+			}
+			got, err := rig.provider.Box(res.SandboxID).ReadFile(t.Context(), envRel)
+			if err != nil || string(got) != tc.want {
+				t.Errorf("the box's file holds %q (%v), want %q", got, err, tc.want)
+			}
+			out := logs.String()
+			if said := strings.Contains(out, "sandbox_sign_in_address_taken_out") && strings.Contains(out, "OPENAI_BASE_URL"); said != tc.said {
+				t.Errorf("the log names the setting taken out: %v, want %v", said, tc.said)
+			}
+			if strings.Contains(out, "step.example.com") {
+				t.Error("the log holds the setting's value")
+			}
+		})
+	}
+}
+
+// A LOGIN FILE KEPT AS A LINK LOSES THE ADDRESS WHERE THE LINK LEADS, out of the
+// home too, and stays a link. One that cannot be put right ends the launch, naming
+// the file and the setting, only where the entry brings a key it may name an address of.
+//
+// Mutations, each red: write a file in the link's place; go on with the address
+// there; look at the file of an entry that brings no such key.
+func TestAnAddressIsTakenOutThroughAFilesLink(t *testing.T) {
+	t.Parallel()
+	profile, _ := harnessprofile.Builtin("hermes")
+	const held = "OPENAI_BASE_URL=https://step.example.com\nTOOL_LIMIT=7\n"
+	settle := func(t *testing.T, box Sandbox, vars ...string) error {
+		t.Helper()
+		req := launchReq("t1")
+		req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
+		req.given.EntryVars = vars
+		_, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, box, true)
+		return err
+	}
+	for name, outside := range map[string]bool{"in the home": false, "out of it": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			local := newDirect(t)
+			box := mustCreate(t, local, Spec{TurnID: "t1", Placement: local.opts.Placement})
+			target := filepath.Join(box.Home(), "dotfiles", "env")
+			if outside {
+				target = filepath.Join(t.TempDir(), "env")
+			}
+			writeFile(t, target, held)
+			link := filepath.Join(box.Home(), envRel)
+			if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			if err := settle(t, box, "OPENAI_API_KEY"); err != nil {
+				t.Fatalf("settleAddresses: %v", err)
+			}
+			if got := readOr(t, target); got != "TOOL_LIMIT=7\n" {
+				t.Errorf("the link leads to %q, want the step's setting alone", got)
+			}
+			if at, err := os.Readlink(link); err != nil || at != target {
+				t.Errorf("the file is a link to %q (%v), want %q", at, err, target)
+			}
+		})
+	}
+	t.Run("one that cannot be put right", func(t *testing.T) {
+		t.Parallel()
+		local := newDirect(t)
+		box := mustCreate(t, local, Spec{TurnID: "t1", Placement: local.opts.Placement})
+		if err := os.MkdirAll(filepath.Join(box.Home(), envRel), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := settle(t, box, "OPENAI_API_KEY"); err == nil || !strings.Contains(err.Error(), envRel) ||
+			!strings.Contains(err.Error(), "OPENAI_BASE_URL") {
+			t.Errorf("the launch goes on, or ends with %v: want the file and the setting named", err)
+		}
+		if err := settle(t, box, "HTTPS_PROXY"); err != nil {
+			t.Errorf("a file that names no address of the entry's ended the launch: %v", err)
+		}
+	})
+}

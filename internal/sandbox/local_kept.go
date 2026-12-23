@@ -125,7 +125,7 @@ func (l *Local) KeepBox(ctx context.Context, id string, secrets []string) (KeptF
 		endMarked(ctx, layout, JobStopGrace)
 	}
 	// THE VALUES THE LOGINS HELD ARE IN secrets ALREADY, read before the keep.
-	if _, err = dropLogin(ctx, layout, nil, nil); err != nil {
+	if _, err = dropLogin(ctx, layout, nil); err != nil {
 		return KeptFacts{}, err
 	}
 	removed, bytes, err := homecache.Scrub(layout.home(), secrets)

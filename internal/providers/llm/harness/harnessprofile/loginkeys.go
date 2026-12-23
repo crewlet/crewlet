@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 )
 
@@ -265,5 +266,44 @@ func dropKey(doc map[string]any, path []string) {
 	}
 	if dropKey(next, path[1:]); len(next) == 0 {
 		delete(doc, path[0])
+	}
+}
+
+// moveKey moves what is at path in from to into, nil to keep none.
+func moveKey(into, from map[string]any, path []string) {
+	value, held := lookupKey(from, path)
+	if !held {
+		return
+	}
+	if into != nil {
+		setKey(into, path, value)
+	}
+	dropKey(from, path)
+}
+
+// settingPaths is the path to each value of doc that is no object, or an empty
+// one, below prefix, sorted.
+func settingPaths(doc map[string]any, prefix []string) [][]string {
+	var paths [][]string
+	for _, key := range slices.Sorted(maps.Keys(doc)) {
+		path := append(slices.Clone(prefix), key)
+		if below, ok := doc[key].(map[string]any); ok && len(below) > 0 {
+			paths = append(paths, settingPaths(below, path)...)
+			continue
+		}
+		paths = append(paths, path)
+	}
+	return paths
+}
+
+// overlay puts every value of src into dst, an object both hold merged.
+func overlay(dst, src map[string]any) {
+	for key, value := range src {
+		from, isObject := value.(map[string]any)
+		if into, both := dst[key].(map[string]any); isObject && both {
+			overlay(into, from)
+			continue
+		}
+		dst[key] = value
 	}
 }

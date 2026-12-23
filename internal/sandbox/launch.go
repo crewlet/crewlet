@@ -519,6 +519,11 @@ type Given struct {
 	// sign-in was configured with.
 	NoLogin bool
 
+	// EntryVars is the names of the variables of Env the run's entry brings, the
+	// agent setting none of them: what the entry signs in by among them goes where
+	// the entry says, never where the box's login file does ([Coordinator.settleAddresses]).
+	EntryVars []string
+
 	// HomePaths is each variable the job is handed a path in its box under,
 	// to that path relative to the box's home: a file a CLI is pointed at by
 	// its absolute path, which differs by backend and so is joined only once
@@ -1330,6 +1335,20 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 			c.abandon(ctx, m, req, fence, box.ID())
 			return LaunchResult{}, fmt.Errorf("sandbox: writing the run's Gitlet credential into its box: %w", err)
 		}
+	}
+	made := !reused && took.box == nil
+	settled, err := c.settleAddresses(ctx, req, box, made)
+	if err != nil {
+		c.abandon(ctx, m, req, fence, box.ID())
+		return LaunchResult{}, err
+	}
+	if made {
+		dropped = settled
+	}
+	if dropped.keptOut != "" {
+		// NOT SIGNED IN BY ITS ENTRY, so neither its usage, its limits nor a refusal
+		// is the entry's sign-in's.
+		req.given.SignInID = NoSignIn
 	}
 	var read *BoxFacts
 	if !reused && req.ReadBox {

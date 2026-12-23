@@ -832,3 +832,28 @@ roles:
 		})
 	}
 }
+
+// A LAUNCH SAYS WHICH VARIABLES ITS ENTRY BRINGS, and hands the rule of every file
+// its harness keeps a login in: by the two the box holds the entry's key to the
+// address it is for. A variable the agent sets is the agent's, one the entry sets
+// too among it.
+//
+// Mutations, each red: hand no names; hand the paths without their rules.
+func TestALaunchSaysWhichVariablesItsEntryBrings(t *testing.T) {
+	t.Parallel()
+	c, seat := chainCompany(t, chainMember{key: "plan", agent: "hermes", model: "gpt-golden",
+		env: map[string]string{"OPENAI_API_KEY": "company-key", "TOOL_MODE": "entrys"}})
+	seat.Sandbox = &org.RoleSandbox{Env: map[string]string{"TOOL_MODE": "agents", "AGENTS_OWN": "1"}}
+	agent := launchable(t, c, seat)
+	e := &Engine{issuers: []seatIssuer{}, environ: config.MapSource{}}
+	e.epoch.current.Store(c)
+	given := givenNow(t, e, c, seat, agent)
+	if !slices.Contains(given.EntryVars, "OPENAI_API_KEY") || slices.Contains(given.EntryVars, "TOOL_MODE") ||
+		slices.Contains(given.EntryVars, "AGENTS_OWN") {
+		t.Errorf("the entry is said to bring %v, want its key and nothing the agent sets", given.EntryVars)
+	}
+	rule, held := newExecutorRun(agent).loginPaths[".hermes/.env"]
+	if !held || !slices.Contains(rule.Addresses["OPENAI_API_KEY"], "OPENAI_BASE_URL") {
+		t.Errorf("the rule of the harness's .env is %+v (%v), want the address of the entry's key", rule, held)
+	}
+}

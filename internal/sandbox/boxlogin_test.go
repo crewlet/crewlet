@@ -56,7 +56,16 @@ func newLoginBox(t *testing.T, local *Local, seeded bool) loginBox {
 
 func (b loginBox) drop(t *testing.T, paths ...string) (droppedLogin, error) {
 	t.Helper()
-	return b.Sandbox.(loginHolder).DropLogin(t.Context(), paths)
+	return b.Sandbox.(loginHolder).DropLogin(t.Context(), wholeFiles(paths...))
+}
+
+// wholeFiles is paths, each a file that is a login whole.
+func wholeFiles(paths ...string) map[string]harnessprofile.FileRule {
+	rules := map[string]harnessprofile.FileRule{}
+	for _, rel := range paths {
+		rules[rel] = harnessprofile.FileRule{}
+	}
+	return rules
 }
 
 func (b loginBox) seed(t *testing.T) error {
@@ -69,7 +78,7 @@ func (b loginBox) seed(t *testing.T) error {
 // where another says so.
 func (b loginBox) hold(t *testing.T, files map[string]string, another bool) (droppedLogin, error) {
 	t.Helper()
-	return b.Sandbox.(loginHolder).HoldLogin(t.Context(), files, testRules(files), []string{loginRel}, another)
+	return b.Sandbox.(loginHolder).HoldLogin(t.Context(), files, testRules(files), wholeFiles(loginRel), another)
 }
 
 // anotherLogin is the login of another entry of the harness, kept beside the first's.
@@ -456,8 +465,8 @@ func TestABoxEndedAsItsLoginChangesMixesNoTwo(t *testing.T) {
 	}
 }
 
-// A FILE THAT HOLDS SETTINGS BESIDE ITS LOGIN KEEPS THEM through a change of
-// login, the ones the last job wrote: only the login's fields change.
+// A FILE THAT HOLDS SETTINGS BESIDE ITS LOGIN KEEPS THE BOX'S OWN through a change
+// of login: the ones neither the last login's file nor the launch's names.
 //
 // Mutations, each red: replace the file whole; take it for a login once its
 // fields are gone.
@@ -466,26 +475,27 @@ func TestAChangeOfLoginLeavesTheSettingsBesideIt(t *testing.T) {
 	rule := harnessprofile.FileRule{LoginKeys: []string{"token"}, RefreshKeys: []string{"token"}}
 	rules := map[string]harnessprofile.FileRule{loginRel: rule}
 	b := newLoginBox(t, newDirect(t), false)
-	if _, err := b.Sandbox.(loginHolder).HoldLogin(t.Context(), b.files, rules, []string{loginRel}, false); err != nil {
+	if _, err := b.Sandbox.(loginHolder).HoldLogin(t.Context(), b.files, rules, rules, false); err != nil {
 		t.Fatalf("HoldLogin: %v", err)
 	}
-	writeFile(t, b.boxs, `{"token":"first","theme":"dark"}`)
+	writeFile(t, b.boxs, `{"token":"first","theme":"dark","font":"wide"}`)
 	next := anotherLogin(t)
 	writeFile(t, next[loginRel], `{"token":"other","theme":"light"}`)
-	if _, err := b.Sandbox.(loginHolder).HoldLogin(t.Context(), next, rules, []string{loginRel}, true); err != nil {
+	if _, err := b.Sandbox.(loginHolder).HoldLogin(t.Context(), next, rules, rules, true); err != nil {
 		t.Fatalf("HoldLogin: %v", err)
 	}
-	if got := readOr(t, b.boxs); !strings.Contains(got, `"other"`) || !strings.Contains(got, `"dark"`) ||
-		strings.Contains(got, "first") {
-		t.Errorf("the file holds %q, want the second login beside the box's own setting", got)
+	if got := readOr(t, b.boxs); !strings.Contains(got, `"other"`) || !strings.Contains(got, `"wide"`) ||
+		!strings.Contains(got, `"light"`) || strings.Contains(got, "first") {
+		t.Errorf("the file holds %q, want the second login, its setting and the box's own", got)
 	}
 	if _, err := b.drop(t); err != nil {
 		t.Fatalf("DropLogin: %v", err)
 	}
-	if got := readOr(t, b.boxs); !strings.Contains(got, `"dark"`) || strings.Contains(got, "other") {
-		t.Errorf("with its login taken out the file holds %q, want the setting alone", got)
+	if got := readOr(t, b.boxs); !strings.Contains(got, `"wide"`) || strings.Contains(got, "other") ||
+		strings.Contains(got, "light") {
+		t.Errorf("with its login taken out the file holds %q, want the box's own setting alone", got)
 	}
-	if _, err := b.Sandbox.(loginHolder).HoldLogin(t.Context(), next, rules, []string{loginRel}, false); err != nil ||
+	if _, err := b.Sandbox.(loginHolder).HoldLogin(t.Context(), next, rules, rules, false); err != nil ||
 		!strings.Contains(readOr(t, b.boxs), `"other"`) {
 		t.Errorf("a file of settings alone holds %q (%v), want it signed in", readOr(t, b.boxs), err)
 	}
@@ -586,7 +596,7 @@ func relaunchedIn(t *testing.T, rig *coordRig, first, then LaunchRequest, script
 // which its agent may sign in itself.
 func loginLaunch(files map[string]string, own bool) LaunchRequest {
 	req := launchReq("t1")
-	req.Spec.CredentialFiles, req.Spec.LoginPaths = files, []string{loginRel}
+	req.Spec.CredentialFiles, req.Spec.LoginPaths = files, wholeFiles(loginRel)
 	req.Given = gives(Given{SignInID: "3f9a1c0e22b1d4"})
 	if own {
 		req.Given = gives(Given{SignInID: NoSignIn, NoLogin: true})
@@ -625,9 +635,8 @@ func TestABoxHoldsALoginOnlyForTheJobItSignsIn(t *testing.T) {
 			t.Parallel()
 			rig := newCoordRig(t)
 			first, then := loginLaunch(tc.files, tc.firstOwn), loginLaunch(tc.then, tc.thenOwn)
-			first.Entry, then.Entry = "entry-a", "entry-a"
-			if tc.other {
-				then.Entry = "entry-b"
+			if tc.other && !tc.thenOwn {
+				then.Given = gives(Given{SignInID: "77c0de5a9b1e42"})
 			}
 			box := relaunchedIn(t, rig, first, then, FakeLogin{})
 			if again := rig.get("t1").SandboxID; again != box.ID() {

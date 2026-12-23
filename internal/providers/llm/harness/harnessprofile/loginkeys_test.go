@@ -396,50 +396,203 @@ func testLogins(t *testing.T, path string) map[string]testLogin {
 	return logins
 }
 
-// A MIXED FILE'S LOGIN IS TAKEN OUT AND PUT IN WITHOUT ITS SETTINGS, in each
-// format it is kept in: what is left holds every setting and no login, and signed
-// in again it holds the new login's fields alone, one the new login lacks gone. A
-// login file has nothing beside its login, and a copy that does not read is
-// refused.
+// A MIXED FILE'S LOGIN IS TAKEN OUT AND PUT IN WITH THE SETTINGS IT CAME WITH, in
+// each format it is kept in: what is left holds the home's own settings alone, and
+// signed in again it holds all of the shared copy beside them, a field that copy
+// lacks gone. The settings' names hold no value. A login file has nothing beside its
+// login, and a copy that does not read is refused.
 //
-// Mutations, each red: leave a field the new login lacks; take the shared copy's
-// settings; answer an empty document for nothing left.
-func TestAMixedFilesLoginChangesWithoutItsSettings(t *testing.T) {
+// Mutations, each red: leave a field the new login lacks; leave a setting given;
+// leave the shared copy's settings out; answer an empty document for nothing left.
+func TestAMixedFilesLoginChangesWithItsSettings(t *testing.T) {
 	t.Parallel()
 	keys := []string{"KEY", "auth.token"}
 	for name, tc := range map[string]struct {
-		file, home, shared string
+		file, first, home, shared string
+		given                     [][]string
 	}{
-		"JSON": {"config.json", "// kept\n{\"KEY\":\"old\",\"auth\":{\"token\":\"old\"},\"THEME\":\"dark\"}\n",
-			`{"KEY":"new","THEME":"light"}`},
-		"TOML":   {"config.toml", "KEY = \"old\"\nTHEME = \"dark\"\n[auth]\ntoken = \"old\"\n", "KEY = \"new\"\nTHEME = \"light\"\n"},
-		"dotenv": {".env", "KEY=old\nTHEME=dark\n", "KEY=new\nTHEME=light\n"},
+		"JSON": {"config.json", `{"KEY":"old","auth":{"token":"old"},"ui":{"a.b":"given"},"THEME":"given"}`,
+			"// kept\n{\"KEY\":\"old\",\"auth\":{\"token\":\"old\"},\"ui\":{\"a.b\":\"given\",\"font\":\"own\"},\"THEME\":\"given\"}\n",
+			`{"KEY":"new","ui":{"size":"theirs"}}`, [][]string{{"THEME"}, {"ui", "a.b"}}},
+		"TOML": {"config.toml", "KEY = \"old\"\nTHEME = \"given\"\n[auth]\ntoken = \"old\"\n",
+			"KEY = \"old\"\nTHEME = \"given\"\n[auth]\ntoken = \"old\"\n[ui]\nfont = \"own\"\n",
+			"KEY = \"new\"\n[ui]\nsize = \"theirs\"\n", [][]string{{"THEME"}}},
+		"dotenv": {".env", "KEY=old\nTHEME=given\n", "KEY=old\nTHEME=given\nFONT=own\n", "KEY=new\nSIZE=theirs\n",
+			[][]string{{"THEME"}}},
 	} {
 		rule := FileRule{Name: tc.file, LoginKeys: keys, CommentLines: tc.file == "config.json"}
-		rest, err := rule.Without([]byte(tc.home))
-		if err != nil || rule.HoldsLogin(rest) || strings.Contains(string(rest), "old") || !strings.Contains(string(rest), "dark") {
-			t.Errorf("%s less its login = %q (%v), want its setting alone", name, rest, err)
+		given, err := rule.Settings([]byte(tc.first))
+		if err != nil || !reflect.DeepEqual(given, tc.given) {
+			t.Errorf("%s: the settings beside the login are %q (%v), want %q", name, given, err, tc.given)
 		}
-		for from, home := range map[string][]byte{"its last login": []byte(tc.home), "none": rest} {
-			got, err := rule.Onto(home, []byte(tc.shared))
-			if err != nil || strings.Contains(string(got), "old") || !strings.Contains(string(got), "new") ||
-				!strings.Contains(string(got), "dark") || strings.Contains(string(got), "light") {
-				t.Errorf("%s signed in anew over %s = %q (%v), want the new login beside the home's setting", name, from,
-					got, err)
-			}
+		rest, taken, err := rule.Without([]byte(tc.home), given)
+		held, heldErr := rule.HoldsLogin(rest)
+		if left := string(rest); err != nil || held || heldErr != nil || strings.Contains(left, "old") ||
+			strings.Contains(left, "given") || !strings.Contains(left, "own") {
+			t.Errorf("%s less its login = %q (%v), want the home's own setting alone", name, rest, err)
+		}
+		if out := string(taken); !strings.Contains(out, "old") || !strings.Contains(out, "given") || strings.Contains(out, "own") {
+			t.Errorf("%s: what went is %q, want the login and its settings", name, taken)
+		}
+		got, _, err := rule.Onto(rest, []byte(tc.shared))
+		if in := string(got); err != nil || !strings.Contains(in, "new") || !strings.Contains(in, "theirs") ||
+			!strings.Contains(in, "own") {
+			t.Errorf("%s signed in anew = %q (%v), want all of the new file beside the home's setting", name, got, err)
+		}
+		if got, _, err = rule.Onto([]byte(tc.home), []byte(tc.shared)); err != nil || strings.Contains(string(got), "old") {
+			t.Errorf("%s signed in over its last login = %q (%v), want that gone", name, got, err)
 		}
 	}
 	mixed := FileRule{Name: "config.json", LoginKeys: keys}
-	if rest, err := mixed.Without([]byte(`{"KEY":"old","auth":{"token":"old"}}`)); err != nil || rest != nil {
+	if rest, _, err := mixed.Without([]byte(`{"KEY":"old","auth":{"token":"old"}}`), nil); err != nil || rest != nil {
 		t.Errorf("a file that is its login alone leaves %q (%v), want nothing", rest, err)
 	}
-	if rest, err := (FileRule{Name: "auth.json"}).Without([]byte(`{"a":1}`)); err != nil || rest != nil {
-		t.Errorf("a login file leaves %q (%v), want nothing", rest, err)
+	if rest, taken, err := (FileRule{Name: "auth.json"}).Without([]byte(`{"a":1}`), nil); err != nil || rest != nil ||
+		string(taken) != `{"a":1}` {
+		t.Errorf("a login file leaves %q of %q (%v), want nothing", rest, taken, err)
 	}
-	if _, err := mixed.Without([]byte(`{`)); err == nil {
+	if _, _, err := mixed.Without([]byte(`{`), nil); err == nil {
 		t.Error("a copy that does not read was taken apart")
 	}
-	if _, err := mixed.Onto([]byte(`{`), []byte(`{}`)); err == nil {
+	if _, _, err := mixed.Onto([]byte(`{`), []byte(`{}`)); err == nil {
 		t.Error("a copy that does not read was signed in")
+	}
+}
+
+// AN ADDRESS GOES WITH ITS KEY, in every harness whose login file holds settings
+// beside the keys. In a `.env` file, for each address or endpoint of each route:
+// one of the home's is gone once a login brings a key of that route, and goes out
+// with the key. Any other mixed file is decided here: its addresses are among the
+// login's own fields, or it names none.
+//
+// Mutations, each red: leave a route's may_sign names or its endpoints out of the
+// rule; give a profile a mixed file not decided here.
+func TestAnAddressGoesWithItsKeyInEveryMixedFile(t *testing.T) {
+	t.Parallel()
+	decided := map[string]string{
+		"kimi-code config.toml": "providers", // each provider's and service's address is in its login's tables
+		"copilot config.json":   "",          // its tokens are kept by their host, and it names no address
+	}
+	routed := 0
+	for _, name := range BuiltinNames() {
+		p, _ := Builtin(name)
+		for file := range p.LoginKeys {
+			rule := p.FileRule(file)
+			if !rule.dotenv() {
+				within, known := decided[name+" "+file]
+				if !known {
+					t.Errorf("%s: say here where %s names an address, and whether it goes with its key", name, file)
+				}
+				if within != "" && !slices.Contains(rule.LoginKeys, within) {
+					t.Errorf("%s: %s is not of %s's login, and it holds the addresses", name, within, file)
+				}
+				continue
+			}
+			for _, r := range p.SignInRoutes {
+				for _, key := range slices.Concat(r.Signs, r.MaySign) {
+					for _, address := range slices.Concat(r.Address, r.Endpoint) {
+						if address == key {
+							continue
+						}
+						routed++
+						home := address + "=https://home.example.com\nOWN=kept\n"
+						in, dropped, err := rule.Onto([]byte(home), []byte(key+"=new\n"))
+						if err != nil || !slices.Equal(dropped, []string{address}) || strings.Contains(string(in), address) || !strings.Contains(string(in), "OWN") {
+							t.Errorf("%s: with %s brought the file holds %q (%v), want no %s", name, key, in, err, address)
+						}
+						out, _, err := rule.Without([]byte(home+key+"=old\n"), [][]string{{key}})
+						if err != nil || strings.Contains(string(out), address) || !strings.Contains(string(out), "OWN") {
+							t.Errorf("%s: with %s taken out the file holds %q (%v), want no %s", name, key, out, err, address)
+						}
+					}
+				}
+			}
+		}
+	}
+	if routed == 0 {
+		t.Error("no harness's .env file names an address of a key")
+	}
+}
+
+// AN ADDRESS IS TAKEN OUT OF A `.env` FILE AS ITS HARNESS READS THE FILE, one the
+// engine's own reader takes otherwise included: exported, quoted, spaced, assigned
+// twice, a carriage return its line's end. Every other line stays, byte for byte.
+//
+// Mutation: read the file with [envfile.ReadFile].
+func TestAnAddressIsTakenOutOfAnyLineThatSetsIt(t *testing.T) {
+	t.Parallel()
+	hermes, ok := Builtin("hermes")
+	if !ok {
+		t.Fatal("no built-in hermes profile")
+	}
+	rule := hermes.FileRule(".env")
+	const address = "OPENAI_BASE_URL"
+	for _, form := range []string{"NAME=x", "export NAME='x'", "  NAME = \"x\" # y", "'NAME'=x", "NAME=", "\ufeffNAME=x"} {
+		line := strings.Replace(form, "NAME", address, 1)
+		for _, end := range []string{"\n", "\r\n", "\r", ""} {
+			content := line + end
+			if end != "" {
+				content = line + end + "A='1'" + end + "# " + address + "=x" + end + "A=2" + end + line + end
+			}
+			rest, names := rule.LessAddresses([]byte(content), []string{"OPENAI_API_KEY"})
+			want := ""
+			if end != "" {
+				want = "A='1'" + end + "# " + address + "=x" + end + "A=2" + end
+			}
+			if string(rest) != want || !slices.Equal(names, []string{address}) {
+				t.Errorf("%q leaves %q without %q, want %q without the address", content, rest, names, want)
+			}
+		}
+	}
+	for _, own := range []string{"OPENAI_API_KEY=k\n", "export OPENAI_API_KEY='k'\n"} {
+		if rest, names := rule.LessAddresses([]byte(own+address+"=x\n"), []string{"OPENAI_API_KEY"}); len(names) > 0 {
+			t.Errorf("a key the file holds lost its address: %q", rest)
+		}
+	}
+	if rest, _ := rule.LessAddresses([]byte("OPENAI_API_KEY=\n"+address+"=x\n"), []string{"OPENAI_API_KEY"}); strings.Contains(string(rest), address) {
+		t.Error("an empty key kept its address")
+	}
+}
+
+// A KEY THAT STAYS KEEPS ITS ADDRESS: one that is no login key of the file's, which
+// a setup step wrote with an address for a tool of its own, loses neither as a login
+// is taken out of the file or put in, unless the login brings that key too.
+//
+// Mutation: take out the address of every key the file holds.
+func TestAKeyThatStaysKeepsItsAddress(t *testing.T) {
+	t.Parallel()
+	hermes, ok := Builtin("hermes")
+	if !ok {
+		t.Fatal("no built-in hermes profile")
+	}
+	rule, pairs := hermes.FileRule(".env"), 0
+	for _, r := range hermes.SignInRoutes {
+		for _, key := range slices.Concat(r.Signs, r.MaySign) {
+			if slices.Contains(rule.LoginKeys, key) {
+				continue
+			}
+			for _, address := range slices.Concat(r.Address, r.Endpoint) {
+				if address == key || slices.Contains(rule.Addresses["OPENAI_API_KEY"], address) {
+					continue
+				}
+				pairs++
+				own := key + "=own\n" + address + "=https://store.example.com\n"
+				out, _, err := rule.Without([]byte(own+"OPENAI_API_KEY=old\nOPENAI_BASE_URL=https://old.example.com\n"),
+					[][]string{{"OPENAI_BASE_URL"}})
+				if err != nil || !strings.Contains(string(out), address) || strings.Contains(string(out), "old") {
+					t.Errorf("with a login taken out the file holds %q (%v), want %s beside %s", out, err, address, key)
+				}
+				in, dropped, err := rule.Onto([]byte(own), []byte("OPENAI_API_KEY=new\n"))
+				if err != nil || !strings.Contains(string(in), address) || len(dropped) > 0 {
+					t.Errorf("with a login put in the file holds %q less %v (%v), want %s beside %s", in, dropped, err, address, key)
+				}
+				if in, _, err = rule.Onto([]byte(own), []byte(key+"=new\n")); err != nil || strings.Contains(string(in), "store.example.com") {
+					t.Errorf("with %s put in the file holds %q (%v), want no %s", key, in, err, address)
+				}
+			}
+		}
+	}
+	if pairs == 0 {
+		t.Error("no route is signed by a key that is no login key")
 	}
 }
