@@ -587,8 +587,7 @@ func TestAnExpiryIsProposedInPushesTheDomainTakes(t *testing.T) {
 			props := &proposals{c: committer}
 			report, err := expiryPass(n, props, holdsNone).Pass(t.Context())
 			if err != nil || report.RefsExpired != c.refs || len(report.ExpiryFailed) != 0 {
-				t.Fatalf("the pass = expired %d failed %v (%v), want all %d branches expired", report.RefsExpired,
-					report.ExpiryFailed, err, c.refs)
+				t.Fatalf("the pass = %+v, %v; want all %d branches expired", report, err, c.refs)
 			}
 			got := props.to(id)
 			if len(got) != c.want {
