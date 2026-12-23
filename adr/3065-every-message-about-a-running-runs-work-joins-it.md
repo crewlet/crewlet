@@ -19,7 +19,7 @@
   - `internal/queue/memory.TestConformance`
   - `internal/queue/jetstream.TestConformance`
   - `internal/coord/kv.TestFleetContract`
-  - `internal/usage.TestASeatsCodeDayIsStampedByWhatItCounts`
+  - `internal/usage.TestASeatsDayNamesTheFieldsItCarries`
   - `internal/store.TestTheTurnLedgerIsReadOffTheRecordsThatEndTurns`
   - `internal/engine.TestAWakeIsAboutWhatARunWroteByExactIdentity`
   - `internal/engine.TestAWakeAboutARecordTheRunWroteReachesTheRunningRun`
