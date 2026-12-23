@@ -32,12 +32,12 @@ const ExecutorLogMaxBytes = 512 << 20
 
 // MaxRecordBytes is the largest record this domain publishes: 128 KiB, measured
 // ([TestEveryRecordAtEveryCapFitsTheDeclaredBound]). The largest is an `end`,
-// 124,593 bytes at its caps: its prose fields and [MaxServed] keys escaped
-// (`<`, `>` and `&` to six bytes), its summary, and its engine words, the 43
+// 124,872 bytes at its caps: its prose fields and [MaxServed] keys escaped
+// (`<`, `>` and `&` to six bytes), its summary, and its engine words, the 33
 // surfaces its reply can be owed on (executorkeep.DeliveredMaxSurfaces) and the
 // sessions it names (executorkeep.ValidSessionID), which JSON writes as
 // themselves. A `capture` at its caps, its [MaxAbsorbs] absorbed turns included,
-// is 78,790 bytes. The bound keeps 6.3 KiB of headroom over the worst case. The
+// is 80,937 bytes. The bound keeps 6.1 KiB of headroom over the worst case. The
 // gate reserve on this log is sized by it, so a bound far above the records holds
 // back room no append can use: at 128 KiB the reserve's fleet term (seven 132 KiB
 // appends and a MiB, about 1.9 MiB) stays under a sixteenth of even the 64 MiB floor.
@@ -87,9 +87,6 @@ func arbitratedKinds() []string {
 	return out
 }
 
-// RecordVersion is the record shape this build reads.
-func (Domain) RecordVersion() int { return RecordVersion }
-
 // RecordFields is every versioned field this build reads.
 func (Domain) RecordFields() statelog.RecordFields { return versionedFields.Clone() }
 
@@ -105,7 +102,7 @@ func (Domain) Envelope(payload []byte) (statelog.Envelope, error) {
 // frameworkEnvelope is the domain's envelope in the framework's terms.
 func frameworkEnvelope(env RecordEnvelope) statelog.Envelope {
 	return statelog.Envelope{
-		V:       env.V,
+		Needs:   env.Needs,
 		Kind:    string(env.Subject.Kind),
 		Subject: env.Subject.framework(),
 		Op:      string(env.Op),
@@ -116,9 +113,9 @@ func frameworkEnvelope(env RecordEnvelope) statelog.Envelope {
 	}
 }
 
-// InstallsGate reports a record whose unknown version must STOP the applier: a
-// node's eviction, by its kind, and nothing else. Every other rule a record
-// here installs (a tombstone, an absorption, a release) concerns rows inside
+// InstallsGate reports a record that must STOP the applier where this build
+// cannot read it: a node's eviction, by its kind, and nothing else. Every other
+// rule a record here installs (a tombstone, an absorption, a release) concerns rows inside
 // its declared scope, so deferring it defers every later record they decide
 // (package doc, "A removed seat stays removed").
 func (Domain) InstallsGate(env statelog.Envelope) bool {

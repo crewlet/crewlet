@@ -32,7 +32,7 @@ func appliedThrough(t *testing.T, n uint64) *applyHarness {
 	t.Helper()
 	h := newApplyHarness(t, probeDomain{})
 	for seq := uint64(1); seq <= n; seq++ {
-		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1))
+		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), nil))
 	}
 	if err := h.run(n); err != nil {
 		t.Fatalf("run through %d: %v", n, err)
@@ -80,8 +80,8 @@ func TestACheckpointNamesTheRecordItStandsOn(t *testing.T) {
 	errs := make(chan error, 1)
 	go func() { errs <- h.runner.Run(ctx) }()
 	until(t, "the loop reading the log", func() bool { return h.fetch.fetchCount() > fetched })
-	h.fetch.offer(2, env(2, "edit", "2", "op-2", 1))
-	h.fetch.offer(3, env(3, "edit", "3", "op-3", 1))
+	h.fetch.offer(2, env(2, "edit", "2", "op-2", nil))
+	h.fetch.offer(3, env(3, "edit", "3", "op-3", nil))
 	for h.fetch.ackCount(3) < 2 && ctx.Err() == nil {
 		time.Sleep(2 * time.Millisecond)
 	}
@@ -95,7 +95,7 @@ func TestACheckpointNamesTheRecordItStandsOn(t *testing.T) {
 			got, probeStoredAt(3))
 	}
 	// AND A RUN PAST IT names the record it moved to.
-	h.fetch.offer(4, env(4, "edit", "4", "op-4", 1))
+	h.fetch.offer(4, env(4, "edit", "4", "op-4", nil))
 	if err := h.run(4); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -141,7 +141,7 @@ func TestARestoredLogWrittenPastTheCheckpointIsNeverApplied(t *testing.T) {
 	if _, reached := h.runner.ObserveEnd(stance, 4); !reached {
 		t.Fatal("the end reaching the checkpoint did not clear the end's verdict")
 	}
-	h.fetch.offerStored(4, otherHistory.Add(time.Second), env(4, "edit", "4", "op-other-4", 1))
+	h.fetch.offerStored(4, otherHistory.Add(time.Second), env(4, "edit", "4", "op-other-4", nil))
 
 	var err error
 	select {
@@ -200,7 +200,7 @@ func TestAStaleEndThatCatchesUpOnTheSameRecordResumes(t *testing.T) {
 	if established, _ := h.runner.ObserveEnd(at, 2); !established {
 		t.Fatal("a stale end established nothing")
 	}
-	h.fetch.offer(4, env(4, "edit", "4", "op-4", 1))
+	h.fetch.offer(4, env(4, "edit", "4", "op-4", nil))
 	h.runner.ObserveEnd(at, 4)
 	if err := h.run(4); err != nil {
 		t.Fatalf("the loop over the same history: %v", err)
@@ -227,8 +227,8 @@ func TestABootOnALogAlreadyWrittenPastTheCheckpointStopsBeforeApplying(t *testin
 	// THE NEXT BOOT: the same rows, and a log holding another record at 3
 	// and one past it.
 	h.rebuild(probeDomain{}, time.Time{})
-	h.fetch.offerStored(3, otherHistory, env(3, "edit", "3", "op-other-3", 1))
-	h.fetch.offerStored(4, otherHistory.Add(time.Second), env(4, "edit", "4", "op-other-4", 1))
+	h.fetch.offerStored(3, otherHistory, env(3, "edit", "3", "op-other-3", nil))
+	h.fetch.offerStored(4, otherHistory.Add(time.Second), env(4, "edit", "4", "op-other-4", nil))
 
 	if err := h.run(4); !errors.Is(err, statelog.ErrLogDiverged) {
 		t.Fatalf("a boot on a log written past its checkpoint returned %v, want "+
@@ -251,8 +251,8 @@ func TestABootOnALogWrittenExactlyToTheCheckpointRefusesAtOnce(t *testing.T) {
 	t.Parallel()
 	h := appliedThrough(t, 3)
 	h.rebuild(probeDomain{}, time.Time{})
-	h.fetch.offerStored(1, probeStoredAt(1), env(1, "edit", "1", "op-1", 1))
-	h.fetch.offerStored(3, otherHistory, env(3, "edit", "3", "op-other-3", 1))
+	h.fetch.offerStored(1, probeStoredAt(1), env(1, "edit", "1", "op-1", nil))
+	h.fetch.offerStored(3, otherHistory, env(3, "edit", "3", "op-other-3", nil))
 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -323,7 +323,7 @@ func TestADivergenceIsHandedOverWithTheFindingItWasJudgedBy(t *testing.T) {
 		}
 	})
 	for seq := uint64(1); seq <= 3; seq++ {
-		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1))
+		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), nil))
 	}
 	if err := h.run(3); err != nil {
 		t.Fatalf("run through 3: %v", err)
@@ -387,7 +387,7 @@ func TestAFetchThatFailedIsFollowedByAVerification(t *testing.T) {
 	h.fetch.failures = 1
 	h.fetch.mu.Unlock()
 	h.fetch.rewrite(3, otherHistory)
-	h.fetch.offerStored(4, otherHistory.Add(time.Second), env(4, "edit", "4", "op-other-4", 1))
+	h.fetch.offerStored(4, otherHistory.Add(time.Second), env(4, "edit", "4", "op-other-4", nil))
 
 	select {
 	case err := <-errs:
@@ -417,7 +417,7 @@ func TestAReanchorEndsTheDivergenceAndAJoinThatReplacedNothingDoesNot(t *testing
 		h := newApplyHarness(t, probeDomain{})
 		h.rebuild(probeDomain{}, live)
 		for seq := uint64(1); seq <= 3; seq++ {
-			h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1))
+			h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), nil))
 		}
 		if err := h.run(3); err != nil {
 			t.Fatalf("run: %v", err)
@@ -532,7 +532,7 @@ func TestACheckpointThatNamesNoRecordIsComparedWithNothing(t *testing.T) {
 	// THE REANCHOR, at a sequence the log holds no record at.
 	at := statelog.Position{Stream: probeStream, Generation: 2, Seq: 5}
 	next := func(h *applyHarness) {
-		e := env(6, "edit", "6", "op-6", 1)
+		e := env(6, "edit", "6", "op-6", nil)
 		e.Gen = at.Generation
 		h.fetch.offer(6, e)
 	}
@@ -609,7 +609,7 @@ func TestACheckpointThatNamesNoRecordIsComparedWithNothing(t *testing.T) {
 	t.Run("a redelivery at its sequence names nothing", func(t *testing.T) {
 		t.Parallel()
 		h := reanchored(t)
-		e := env(5, "edit", "5", "op-5", 1)
+		e := env(5, "edit", "5", "op-5", nil)
 		e.Gen = at.Generation
 		h.fetch.offerStored(5, otherHistory, e)
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -704,7 +704,7 @@ func TestARunnerStandsAtItsCheckpointBeforeItsLoopRuns(t *testing.T) {
 			"run — the heartbeat would publish that to the fleet", at, got)
 	}
 	for seq := uint64(1); seq <= 3; seq++ {
-		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1))
+		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), nil))
 	}
 	h.fetch.rewrite(3, otherHistory)
 	established, err := h.runner.VerifyCheckpoint(t.Context())
@@ -750,8 +750,8 @@ func TestADivergenceSurvivesARestartAfterTheLogLosesItsRecord(t *testing.T) {
 	// past the checkpoint: nothing at 3 is left to compare.
 	restart := func() {
 		h.rebuild(probeDomain{}, time.Time{})
-		h.fetch.offerStored(4, otherHistory.Add(time.Second), env(4, "edit", "4", "op-other-4", 1))
-		h.fetch.offerStored(5, otherHistory.Add(2*time.Second), env(5, "edit", "5", "op-other-5", 1))
+		h.fetch.offerStored(4, otherHistory.Add(time.Second), env(4, "edit", "4", "op-other-4", nil))
+		h.fetch.offerStored(5, otherHistory.Add(2*time.Second), env(5, "edit", "5", "op-other-5", nil))
 	}
 	restart()
 	if err := h.run(5); !errors.Is(err, statelog.ErrLogDiverged) {
@@ -818,7 +818,7 @@ func TestAMovedCheckpointEndsARecordedDivergence(t *testing.T) {
 			}
 			h.rebuild(probeDomain{}, time.Time{})
 			for seq := uint64(1); seq <= 3; seq++ {
-				h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1))
+				h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), nil))
 			}
 			h.fetch.rewrite(3, otherHistory)
 			recalled, err := h.runner.VerifyCheckpoint(t.Context())
@@ -930,7 +930,7 @@ func TestACheckpointWhoseRecordIsGoneIsJudgedByTheNewestInstantConsumed(t *testi
 				if seq == 3 {
 					at = tc.third
 				}
-				h.fetch.offerStored(seq, at, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1))
+				h.fetch.offerStored(seq, at, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), nil))
 			}
 			if err := h.run(4); err != nil {
 				t.Fatalf("run through 4: %v", err)

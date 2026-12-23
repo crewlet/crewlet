@@ -86,7 +86,7 @@ const (
 	// Its own record here rather than another domain's, because an
 	// eviction fences records above a POSITION and positions on different
 	// streams name different number spaces. The kind that installs a gate,
-	// which is why its version is pinned for ever.
+	// which is why it may never carry a versioned field.
 	KindEviction ObjectKind = "eviction"
 
 	// KindGeneration is a reanchor's record, create-only at an expectation
@@ -147,8 +147,8 @@ func (k ObjectKind) Arbitrated() bool {
 	return false
 }
 
-// InstallsGate reports a kind whose unknown version must STOP the applier
-// rather than be filed for later.
+// InstallsGate reports a kind whose record must STOP the applier where this
+// build cannot read it, rather than be filed for later.
 //
 // ONE, AND IT IS A CLOSED SET. A deferred gate does not postpone one record's
 // effect on one node: it silently licenses every record above it, with no

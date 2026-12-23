@@ -121,8 +121,8 @@ func TestAResetTheEngineRefusesSaysWhy(t *testing.T) {
 			Why: "its plans are kept in the conversation record"}, tools.RefusalInvalid,
 			"kept in the conversation record"},
 		{&builtin.PlanResetRefused{Reason: builtin.ErrPlanResetNotYet,
-			Why: "node data-b reads the executor log to record version 18"}, tools.RefusalUnavailable,
-			"record version 18"},
+			Why: "node data-b does not read plans_reset"}, tools.RefusalUnavailable,
+			"does not read plans_reset"},
 	} {
 		tool, ctx := resetTool(t, &resetter{err: tc.err}, boundTo("jane"))
 		res, err := tool.Call(ctx, map[string]any{"handle": "agent-cto", "turn_id": "t1"})

@@ -221,7 +221,7 @@ func TestAServedTurnsSessionIsCountedOnce(t *testing.T) {
 			"turn's ending", h.Session, len(h.Endings))
 	}
 	e.apply(ConversationSubject(servedSeat, servedChat, run), OpDelete, seatScope(servedSeat),
-		Delete{V: 1, Handle: servedSeat, Turn: run, ConversationKey: servedChat, Cutoff: stamped(e.seq + 1)})
+		Delete{Handle: servedSeat, Turn: run, ConversationKey: servedChat, Cutoff: stamped(e.seq + 1)})
 	if _, found := e.session(servedSeat, run); found || e.servedRows(run) != 0 {
 		t.Error("the retention left the turn's row or a conversation reading it")
 	}
@@ -271,31 +271,27 @@ func TestARetirementDropsTheServedRowAlone(t *testing.T) {
 	}
 }
 
-// AN END'S SERVED CONVERSATIONS ARE READ BY ITS STAMP AND HELD TO THEIR RULE: an
-// end naming them is stamped at servedVersion and one naming none below it, so
-// a build reading less retains the first; and one naming its own conversation
-// writes nothing at all.
+// AN END'S SERVED CONVERSATIONS ARE NEEDED AND HELD TO THEIR RULE: an end naming
+// them needs that field, so a build that does not read it retains the end, and
+// one naming none needs nothing; and one naming its own conversation writes
+// nothing at all.
 //
 // Mutation: drop the versioned field's row, or apply a served list the writer
 // refuses, and a case goes red.
-func TestAnEndsServedConversationsAreReadByItsStamp(t *testing.T) {
+func TestAnEndsServedConversationsAreNeededAndHeldToTheirRule(t *testing.T) {
 	t.Parallel()
 	e := newEstate(t)
-	subject := ConversationSubject(servedSeat, servedChat, newTurn())
-	stampOf := func(served []string) int {
+	needs := func(served []string) []string {
 		end := ending(servedSeat, servedChat, newTurn(), "", completedEnding)
 		end.Served = served
-		env, err := DecodeEnvelope(e.encode(subject, OpEnd, seatScope(servedSeat), end))
-		if err != nil {
-			t.Fatalf("decode the end: %v", err)
-		}
-		return env.V
+		return statedNeeds(t, e.encode(ConversationSubject(servedSeat, servedChat, end.Turn), OpEnd,
+			seatScope(servedSeat), end))
 	}
-	if got := stampOf([]string{servedTicket}); got != servedVersion {
-		t.Errorf("an end naming a conversation served is stamped %d, want %d", got, servedVersion)
+	if got := needs([]string{servedTicket}); !slices.Equal(got, []string{"End.Served"}) {
+		t.Errorf("an end naming a conversation served needs %q, want End.Served alone", got)
 	}
-	if got := stampOf(nil); got >= servedVersion {
-		t.Errorf("an end naming none is stamped %d, which a build reading %d retains", got, servedVersion-1)
+	if got := needs(nil); len(got) != 0 {
+		t.Errorf("an end naming none needs %q, want nothing", got)
 	}
 
 	// ITS OWN CONVERSATION AMONG THE OTHERS: the writer refuses it, and the

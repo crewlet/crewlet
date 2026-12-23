@@ -1,0 +1,125 @@
+iamdomain.Cancellation.email_blind
+iamdomain.Cancellation.invitation
+iamdomain.Cancellation.v
+iamdomain.Credential.epoch
+iamdomain.Credential.expires_at
+iamdomain.Credential.generation
+iamdomain.Credential.grants
+iamdomain.Credential.id
+iamdomain.Credential.label
+iamdomain.Credential.method
+iamdomain.Credential.spent
+iamdomain.Credential.v
+iamdomain.Credential.verifier
+iamdomain.Enrolled.holds
+iamdomain.Enrolled.invitation
+iamdomain.Enrolled.person
+iamdomain.Enrolled.v
+iamdomain.Eviction.by
+iamdomain.Eviction.readmit
+iamdomain.Generation.by
+iamdomain.Generation.from
+iamdomain.Generation.generation
+iamdomain.Generation.given_up
+iamdomain.Generation.new_stream_created_at
+iamdomain.Generation.prev_last_seq_seen
+iamdomain.Identifiers.email_blind
+iamdomain.Identifiers.issuer
+iamdomain.Identifiers.login
+iamdomain.Identifiers.seat_id
+iamdomain.IdentityChange.login
+iamdomain.IdentityChange.seat_id
+iamdomain.IdentityChange.v
+iamdomain.Invalidation.by
+iamdomain.Invalidation.generation
+iamdomain.Invitation.email_blind
+iamdomain.Invitation.expires_at
+iamdomain.Invitation.first_person
+iamdomain.Invitation.grants
+iamdomain.Invitation.id
+iamdomain.Invitation.invited_by
+iamdomain.Invitation.sealed
+iamdomain.Invitation.seat
+iamdomain.Invitation.v
+iamdomain.Invitation.verifier
+iamdomain.IssuerLink.issuer
+iamdomain.IssuerLink.v
+iamdomain.MutationRecord.actor
+iamdomain.MutationRecord.actor_kind
+iamdomain.MutationRecord.expect
+iamdomain.MutationRecord.mutation
+iamdomain.MutationRecord.operator_id
+iamdomain.MutationRecord.person
+iamdomain.MutationRecord.reason
+iamdomain.PasswordChange.epoch
+iamdomain.PasswordChange.person
+iamdomain.PasswordChange.v
+iamdomain.Person.credentials
+iamdomain.Person.email_sealed
+iamdomain.Person.grants
+iamdomain.Person.kind
+iamdomain.Person.name_sealed
+iamdomain.Person.stage
+iamdomain.Person.v
+iamdomain.RecordEnvelope.created_at
+iamdomain.RecordEnvelope.gen
+iamdomain.RecordEnvelope.needs
+iamdomain.RecordEnvelope.op
+iamdomain.RecordEnvelope.op_id
+iamdomain.RecordEnvelope.scope
+iamdomain.RecordEnvelope.subject
+iamdomain.RecordEnvelope.writer
+iamdomain.Removal.released
+iamdomain.Revocation.epoch
+iamdomain.Revocation.v
+iamdomain.ScopeSet.Buckets
+iamdomain.ScopeSet.Root
+iamdomain.Session.absolute_expires_at
+iamdomain.Session.ended_reason
+iamdomain.Session.enrolment_only
+iamdomain.Session.epoch
+iamdomain.Session.person
+iamdomain.Session.proved_at
+iamdomain.Session.remote
+iamdomain.Session.user_agent
+iamdomain.Session.v
+iamdomain.StatusChange.epoch
+iamdomain.StatusChange.stage
+iamdomain.StatusChange.v
+iamdomain.Subject.i
+iamdomain.Subject.k
+iamdomain.Sweep.bucket
+iamdomain.Sweep.changes
+iamdomain.Sweep.expired
+iamdomain.Sweep.sessions
+iamdomain.Sweep.v
+kind barrier
+kind directory
+kind eviction
+kind generation
+kind invalidation
+kind person
+kind session
+kind sweep
+kind trimmed
+op barrier
+op cancel
+op close
+op enrol
+op eviction
+op generation
+op identity
+op invalidate
+op invite
+op open
+op password
+op remove
+op revoke
+op status
+op sweep
+op trimmed
+op update
+statelog.GivenUp.generation
+statelog.GivenUp.node
+statelog.GivenUp.seq
+statelog.GivenUp.stored_at

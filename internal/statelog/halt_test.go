@@ -34,12 +34,12 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 	}{
 		{statelog.StopNewerBuild, func(t *testing.T) *applyHarness {
 			h := newApplyHarness(t, gatingDomain{})
-			h.fetch.offer(1, env(1, "eviction", "node-b", "op-1", 9))
+			h.fetch.offer(1, env(1, "eviction", "node-b", "op-1", needsLater))
 			return halted(t, h, statelog.ErrStopped)
 		}, "Upgrade this node"},
 		{statelog.StopUnknownKey, func(t *testing.T) *applyHarness {
 			h := newApplyHarness(t, gatingDomain{})
-			h.fetch.offerFramed(1, sealedUnder(t, "k9", env(1, "eviction", "node-b", "op-1", 1)))
+			h.fetch.offerFramed(1, sealedUnder(t, "k9", env(1, "eviction", "node-b", "op-1", nil)))
 			return halted(t, h, statelog.ErrStopped)
 		}, "`secrets.keys`"},
 		{statelog.StopForged, func(t *testing.T) *applyHarness {
@@ -54,7 +54,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 		}, "Check first what else writes the broker's stream "},
 		{statelog.StopUnreadable, func(t *testing.T) *applyHarness {
 			h := newApplyHarness(t, probeDomain{})
-			scopeless := env(1, "edit", "a", "op-1", 1)
+			scopeless := env(1, "edit", "a", "op-1", nil)
 			scopeless.Scope = statelog.ScopeSet{}
 			h.fetch.offer(1, scopeless)
 			return halted(t, h, statelog.ErrStopped)
@@ -229,7 +229,7 @@ func TestAHaltOutlivesTheRunItEnded(t *testing.T) {
 	if kind, named := h.runner.NamedBy(statelog.Health{}, statelog.RefuseStalled); !named {
 		t.Errorf("a read refused meanwhile is named by %q (%v)", kind, named)
 	}
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 	until(t, "the record past the stop", func() bool { return h.runner.Committed().Seq == 2 })
 	if halt, stands := h.runner.Halted(time.Now()); stands {
 		t.Errorf("Halted = %+v once the checkpoint moved past the stop, want none", halt)
@@ -249,7 +249,7 @@ func TestAHaltOutlivesTheCommitBesideIt(t *testing.T) {
 	t.Parallel()
 	hold := storetest.HoldCommits(t)
 	h := newApplyHarnessOn(t, probeDomain{}, store.Options{WrapDriver: hold.Wrap}, nil)
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
 	ended := h.stopping(t)
 	until(t, "the write before the hold", func() bool { return h.fetch.ackCount(1) >= 1 })
 	hold.Arm()
@@ -280,8 +280,8 @@ func TestAHaltOutlivesTheCommitBesideIt(t *testing.T) {
 func TestAStartPastItsOwnStopAnswersIt(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offerFramed(1, sealedUnder(t, "k9", env(1, "edit", "a", "op-1", 1)))
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	h.fetch.offerFramed(1, sealedUnder(t, "k9", env(1, "edit", "a", "op-1", nil)))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 	if err := h.run(2); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -510,7 +510,7 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		t.Parallel()
 		h := newApplyHarness(t, probeDomain{})
 		h.rebuild(probeDomain{}, born)
-		h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
+		h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
 		if err := h.run(1); err != nil {
 			t.Fatalf("run: %v", err)
 		}
@@ -602,8 +602,8 @@ func passedByRecord(t *testing.T, writer string) *applyHarness {
 		t.Fatalf("NewRunner: %v", err)
 	}
 	h.runner = runner
-	h.fetch.offer(1, env(1, "edit", "a", "op-a", 1))
-	opened := env(2, "edit", "b", "op-b", 1)
+	h.fetch.offer(1, env(1, "edit", "a", "op-a", nil))
+	opened := env(2, "edit", "b", "op-b", nil)
 	opened.Gen, opened.Writer = 2, writer
 	h.fetch.offer(2, opened)
 	return halted(t, h, statelog.ErrGenerationPassed)

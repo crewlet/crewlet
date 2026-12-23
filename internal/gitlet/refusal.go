@@ -47,8 +47,8 @@ const (
 	// RefusalRepoImporting is a write to a repository being imported from
 	// another host ([RepoStatusImporting]) — a push, a change's every write,
 	// an expunge — which takes none until its import is done
-	// ([ImportingDetail]). Recordable as repo_archived is, in the base format
-	// ([RecordVersion]), though the push decide refuses the whole push for it.
+	// ([ImportingDetail]). Recordable as repo_archived is, in the base format,
+	// though the push decide refuses the whole push for it.
 	RefusalRepoImporting Refusal = "repo_importing"
 	// RefusalRepoMirrored is a write to a PULL MIRROR ([RepoRef.Mirrored]) —
 	// a push, a change's every write — which moves only by its syncs from

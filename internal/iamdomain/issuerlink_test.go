@@ -199,7 +199,7 @@ func TestALinkIsADirectoryValueWithOneHolder(t *testing.T) {
 
 	// A LINKED PERSON'S REMOVAL LANDS: its record is a gate, whose shape no
 	// versioned field may grow, so it releases the link by deleting the row
-	// and never names it ([iamdomain.GateRecordVersion]).
+	// and never names it.
 	if err := rig.during(func() error {
 		_, err := rig.writer.Remove(t.Context(), rig.dana, "op-remove-dana", "left")
 		return err

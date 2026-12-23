@@ -101,7 +101,7 @@ type NamedWithoutAsk struct {
 	Handle string `json:"handle"`
 	// Told counts the notices; Asked those whose author said the comment asks;
 	// Woken those that obliged an answer though its author said it asks nothing.
-	// A notice whose record kept no statement (an older build's) is neither.
+	// A notice whose comment stated nothing is neither.
 	Told  int `json:"told"`
 	Asked int `json:"asked"`
 	Woken int `json:"woken"`
@@ -212,7 +212,7 @@ func readNamedWithoutAsk(ctx context.Context, tx *sql.Tx, since, until int64, pe
 		named.Told++
 		switch {
 		case !asks.Valid:
-			// An older build's record kept no statement: unknown, so neither.
+			// No statement: unknown, so neither.
 		case asks.Bool:
 			named.Asked++
 		case addressed.Bool:

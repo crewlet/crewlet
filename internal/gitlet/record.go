@@ -12,152 +12,73 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// RecordVersion is the record shape THIS BUILD can decode, never the version it
-// stamps: [Encode] stamps the LOWEST version that reads a record, from
-// [versionedFields], and RecordVersion is always that table's highest. A record
-// above it is RETAINED, not skipped (statelog's deferral contract), so a rolling
-// upgrade reduces coverage rather than causing an outage.
-//
-// Version 1, the BASE FORMAT, is every shape crewlet#298 landed on main with,
-// read by every build that carries the domain; a migration citing "the
-// domain's stated condition" predates that merge, which ended it. Since then
-// every push to main ships as main's image, so a later shape may meet a build
-// without it: what a record gains is a [versionedFields] row, and each version
-// past 1 is a constant below naming what it added.
-const RecordVersion = CarrierGrantsVersion
-
-// WorkingForVersion is the version from which a record carries whom an agent's
-// write was made for (ADR-0109; concerns.go, "Whom the actor acted for"): on a
-// routing beside its actor, beside none on the merge queue's ejection and a
-// close it could not make, and on an open, a reopen, a push's entry, a merge and
-// an enqueue. The applier keeps it as working_for on code_revisions,
-// code_pushes and code_queue.
-const WorkingForVersion = 2
-
-// OwnedPathsVersion is the version from which a revise carries when its home measured the facts
-// and the globs each matched path owner and each ask of one is for (code_revision_facts.measured_at,
-// code_reviewers.owned_paths).
-const OwnedPathsVersion = 3
-
-// ViewedVersion is the version from which a code record may be a person's viewed marks ([OpViewed])
-// or the key a repository's are digested under ([OpViewedKey]).
-const ViewedVersion = 4
-
-// OfferedVersion is the version from which a push's attempt carries how many commits it offered
-// (code_pushes.offered).
-const OfferedVersion = 5
-
-// CheckCountsVersion is the version from which a check's ending carries its test counts and its
-// output's lines (code_checks.tests_*, log_lines, tail_cut).
-const CheckCountsVersion = 6
-
-// TestedInVersion is the version from which a failed check's ejection names the train it failed on
-// (code_queue.ejected's tested_in).
-const TestedInVersion = 7
-
-// GateChecksVersion is the version from which a person's CI's report says whether the target's gate
-// requires its check (code_checks.required of a row no queue made), and an ejection may name a
-// required check the train's base defines in no form that runs ([EjectChecksUndefined]).
-const GateChecksVersion = 8
-
-// RevertsVersion is the version from which a push opening a change names the change it reverts
-// (code_changes.reverts), as a revert_change's push does.
-const RevertsVersion = 9
-
-// CommentEditsVersion is the version from which a change's record may edit or delete one of its comments
-// ([OpCommentEdit], [OpCommentDelete]).
-const CommentEditsVersion = 10
-
-// CarrierGrantsVersion is the version from which a record's carrier pins the grants its turn held for
-// a seat ([types.WorkingFor.Grants], ADR-0109): an older build would keep the carrier without them, and
-// its working_for rows would differ.
-const CarrierGrantsVersion = 11
-
-// baseRecordVersion is version 1, the base format: what every build reads, and
-// what a record carrying no versioned field is stamped at. The barrier, the
-// trimmed record and a reanchor's generation are PINNED at it for ever, as every
-// gate is ([GateRecordVersion]), because an older node retains a record it
-// cannot read: a deferral row per linearizable read, every anchor a trimmed
-// record names kept, a generation transition never made.
-const baseRecordVersion = 1
-
-// GateRecordVersion is the version every gate-installing record carries, FOR
-// EVER: an eviction, a purge and the activation fence. A gate this build could
-// not read would be deferred, and a deferred gate leaves this node applying
-// every record the gate drops — with no inverse that repairs it. A field such
-// a record needs that it cannot have belongs somewhere else.
-const GateRecordVersion = 1
-
 // versionedFields is every field a code record has gained since the base
-// format, and the version a reader must be at to apply a record carrying it. A
-// new value of a closed set (an op, a subject kind, a principal kind, a push's
-// way; statelog.VersionedField.Equals) is one too, as is whatever leads an apply
-// to derive new rows. Without its row an older build applies the record short,
-// or fails where it must retain it (DecodeMutation's default arm, Apply's
-// unknown-kind arm). A row comes with [RecordVersion] moved to it, its version
-// constant, a Carrying record in the statelogtest candidate and, for a new op,
-// the op excepted from the stamp test's base-format loop. No row for a record
-// every build reads ([RecordEnvelope.readByEveryBuild]), an estate wire field
+// format, which is every one this build reads: an older build retains a record
+// naming one rather than apply it short. A new value of a closed set (an op, a
+// subject kind, a principal kind, a push's way; statelog.VersionedField.Equals)
+// is one too, as is whatever leads an apply to derive new rows. A row comes with
+// a Carrying record in the statelogtest candidate and, for a new op, the op
+// excepted from the stamp test's base-format loop. No row for a record every
+// build reads ([RecordEnvelope.readByEveryBuild]), an estate wire field
 // (internal/estate, wirerule.go), or rows re-derived from rows every data node
 // holds alike ([DerivationVersion]), kept out of the rows a horizon is given.
 var versionedFields = statelog.RecordFields{
 	// The routing's and the payload's own working_for name no op: it means one
-	// thing on every payload, so a later payload carrying it is stamped too.
-	{Name: "ChangeRouting.WorkingFor", Since: WorkingForVersion,
+	// thing on every payload, so a later payload carrying it names it too.
+	{Name: "ChangeRouting.WorkingFor",
 		Path: []string{"mutation", "routing", "working_for"}},
-	{Name: "PushEntry.Routing.WorkingFor", Since: WorkingForVersion, Op: string(OpPush),
+	{Name: "PushEntry.Routing.WorkingFor", Op: string(OpPush),
 		Path: []string{"mutation", "pushes", "routing", "working_for"}},
-	{Name: "Mutation.WorkingFor", Since: WorkingForVersion, Path: []string{"mutation", "working_for"}},
-	{Name: "PushEntry.WorkingFor", Since: WorkingForVersion, Op: string(OpPush),
+	{Name: "Mutation.WorkingFor", Path: []string{"mutation", "working_for"}},
+	{Name: "PushEntry.WorkingFor", Op: string(OpPush),
 		Path: []string{"mutation", "pushes", "working_for"}},
-	{Name: "Revise.MeasuredAt", Since: OwnedPathsVersion, Op: string(OpRevise),
+	{Name: "Revise.MeasuredAt", Op: string(OpRevise),
 		Path: []string{"mutation", "measured_at"}},
-	{Name: "MatchedOwner.Paths", Since: OwnedPathsVersion, Op: string(OpRevise),
+	{Name: "MatchedOwner.Paths", Op: string(OpRevise),
 		Path: []string{"mutation", "requested_owners", "paths"}},
-	{Name: "OwnerAsk.Paths", Since: OwnedPathsVersion, Op: string(OpRevise),
+	{Name: "OwnerAsk.Paths", Op: string(OpRevise),
 		Path: []string{"mutation", "asked", "paths"}},
-	{Name: "OwnerAsk.PathsOmitted", Since: OwnedPathsVersion, Op: string(OpRevise),
+	{Name: "OwnerAsk.PathsOmitted", Op: string(OpRevise),
 		Path: []string{"mutation", "asked", "paths_omitted"}},
-	{Name: "RecordEnvelope.Op viewed", Since: ViewedVersion, Path: []string{"op"}, Equals: string(OpViewed)},
-	{Name: "RecordEnvelope.Op viewed_key", Since: ViewedVersion, Path: []string{"op"}, Equals: string(OpViewedKey)},
-	{Name: "PushEntry.Offered", Since: OfferedVersion, Op: string(OpPush),
+	{Name: "RecordEnvelope.Op viewed", Path: []string{"op"}, Equals: string(OpViewed)},
+	{Name: "RecordEnvelope.Op viewed_key", Path: []string{"op"}, Equals: string(OpViewedKey)},
+	{Name: "PushEntry.Offered", Op: string(OpPush),
 		Path: []string{"mutation", "pushes", "offered"}},
-	{Name: "CheckFinished.Tests", Since: CheckCountsVersion, Op: string(OpCheckFinished),
+	{Name: "CheckFinished.Tests", Op: string(OpCheckFinished),
 		Path: []string{"mutation", "tests"}},
-	{Name: "CheckFinished.LogLines", Since: CheckCountsVersion, Op: string(OpCheckFinished),
+	{Name: "CheckFinished.LogLines", Op: string(OpCheckFinished),
 		Path: []string{"mutation", "log_lines"}},
-	{Name: "CheckFinished.TailCut", Since: CheckCountsVersion, Op: string(OpCheckFinished),
+	{Name: "CheckFinished.TailCut", Op: string(OpCheckFinished),
 		Path: []string{"mutation", "tail_cut"}},
-	{Name: "Ejection.TestedIn", Since: TestedInVersion, Op: string(OpEject),
+	{Name: "Ejection.TestedIn", Op: string(OpEject),
 		Path: []string{"mutation", "entries", "tested_in"}},
-	{Name: "CheckStarted.Required", Since: GateChecksVersion, Op: string(OpCheckStarted),
+	{Name: "CheckStarted.Required", Op: string(OpCheckStarted),
 		Path: []string{"mutation", "required"}},
-	{Name: "CheckFinished.Required", Since: GateChecksVersion, Op: string(OpCheckFinished),
+	{Name: "CheckFinished.Required", Op: string(OpCheckFinished),
 		Path: []string{"mutation", "required"}},
-	{Name: "Ejection.Reason checks_undefined", Since: GateChecksVersion, Op: string(OpEject),
+	{Name: "Ejection.Reason checks_undefined", Op: string(OpEject),
 		Path: []string{"mutation", "entries", "reason"}, Equals: string(EjectChecksUndefined)},
-	{Name: "ChangeOption.Reverts", Since: RevertsVersion, Op: string(OpPush),
+	{Name: "ChangeOption.Reverts", Op: string(OpPush),
 		Path: []string{"mutation", "pushes", "change", "reverts"}},
-	{Name: "RecordEnvelope.Op comment_edit", Since: CommentEditsVersion, Path: []string{"op"},
+	{Name: "RecordEnvelope.Op comment_edit", Path: []string{"op"},
 		Equals: string(OpCommentEdit)},
-	{Name: "RecordEnvelope.Op comment_delete", Since: CommentEditsVersion, Path: []string{"op"},
+	{Name: "RecordEnvelope.Op comment_delete", Path: []string{"op"},
 		Equals: string(OpCommentDelete)},
-	{Name: "ChangeRouting.WorkingFor.Grants", Since: CarrierGrantsVersion,
+	{Name: "ChangeRouting.WorkingFor.Grants",
 		Path: []string{"mutation", "routing", "working_for", "grants"}},
-	{Name: "PushEntry.Routing.WorkingFor.Grants", Since: CarrierGrantsVersion, Op: string(OpPush),
+	{Name: "PushEntry.Routing.WorkingFor.Grants", Op: string(OpPush),
 		Path: []string{"mutation", "pushes", "routing", "working_for", "grants"}},
-	{Name: "Mutation.WorkingFor.Grants", Since: CarrierGrantsVersion,
+	{Name: "Mutation.WorkingFor.Grants",
 		Path: []string{"mutation", "working_for", "grants"}},
-	{Name: "PushEntry.WorkingFor.Grants", Since: CarrierGrantsVersion, Op: string(OpPush),
+	{Name: "PushEntry.WorkingFor.Grants", Op: string(OpPush),
 		Path: []string{"mutation", "pushes", "working_for", "grants"}},
 }
 
 // OpKind is what a record does.
 type OpKind string
 
-// Every op is BASE FORMAT ([RecordVersion]) but [OpViewed] and [OpViewedKey] ([ViewedVersion]),
-// [OpCommentEdit] and [OpCommentDelete] ([CommentEditsVersion]). None installs a gate but
-// [OpPurge], an eviction and the activation fence by their kind ([RecordEnvelope.InstallsGate]).
+// Every op is base format but those [versionedFields] names. None installs a gate but [OpPurge],
+// and an eviction and the activation fence by their kind ([RecordEnvelope.InstallsGate]).
 const (
 	// OpCreate makes a repository: its name claim, its row and its
 	// protection rules, in one record on the NAME's subject.
@@ -558,7 +479,7 @@ const (
 	// settings change, an archive or unarchive, a delete, a restore, a
 	// protection, a live turn's hold ([Store.Lifecycle]) — and a reanchor run
 	// through a seat's credential. Recorded as the repository's creator where
-	// it creates one (code_repos.created_by_kind). BASE FORMAT ([RecordVersion]).
+	// it creates one (code_repos.created_by_kind).
 	ActorAgent ActorKind = "agent"
 )
 
@@ -600,15 +521,15 @@ func (a Actor) validate() error {
 	return nil
 }
 
-// RecordEnvelope decodes at EVERY version, BEFORE V is consulted. Its EIGHT
-// keys are RESERVED at the format's top level for its life: a later version may
-// add fields beside them, never repurpose one, as the event envelope splits a
+// RecordEnvelope decodes WHATEVER THE RECORD NEEDS, before that is asked. Its
+// EIGHT keys are RESERVED at the format's top level for its life: a later build
+// may add fields beside them, never repurpose one, as the event envelope splits a
 // known header from an opaque body, since a rolling upgrade puts records this
 // build cannot read on the wire and dropping them would be an outage.
 type RecordEnvelope struct {
-	// V is the record version, refused for the PAYLOAD when unknown and
-	// never for this struct.
-	V int `json:"v"`
+	// Needs names the versioned fields the record carries, stated by
+	// [Encode]; none for the base format.
+	Needs []string `json:"needs,omitempty"`
 
 	// OpID is the idempotency key, the message id and the ops table's key.
 	// EMPTY on a barrier and a trimmed record ([EncodeBarrier], [EncodeTrimmed]).
@@ -648,15 +569,18 @@ func (e RecordEnvelope) InstallsGate() bool {
 }
 
 // readByEveryBuild reports a record every build there will ever be must read:
-// a gate, the barrier, the trimmed record and a reanchor's generation — each
-// pinned at the base version, so none may carry a versioned field ([Encode]
-// refuses one that does).
+// a gate, the barrier, the trimmed record and a reanchor's generation. None may
+// carry a versioned field ([Encode] refuses one that does), because an older
+// node retains what it cannot read: a gate it deferred leaves it applying every
+// record the gate drops, a barrier is a deferral row per linearizable read, a
+// trimmed record every anchor it names kept, a generation a transition never
+// made.
 func (e RecordEnvelope) readByEveryBuild() bool {
 	return e.InstallsGate() || e.Op == OpBarrier || e.Op == OpTrimmed || e.Op == OpGeneration
 }
 
-// MutationRecord is one committed mutation: the envelope plus everything a
-// build at this version may read.
+// MutationRecord is one committed mutation: the envelope, the typed payload as
+// bytes, and who wrote it.
 type MutationRecord struct {
 	RecordEnvelope
 
@@ -665,7 +589,7 @@ type MutationRecord struct {
 	Expect uint64 `json:"expect,omitempty"`
 
 	// Mutation is the typed payload for (Subject.Kind, Op), left as opaque
-	// bytes when the version is above this build's.
+	// bytes when the record needs a field this build does not read.
 	Mutation json.RawMessage `json:"mutation,omitempty"`
 
 	// Actor, ActorKind and OperatorID are who decided this record.
@@ -682,30 +606,11 @@ type MutationRecord struct {
 // applier as [statelog.ApplyOptions.StoredAt], because a field a writer could
 // set is one a writer could lie about.
 
-// ErrFutureVersion reports a record a newer build wrote. It carries the
-// SUBJECT the applier's deferral arm files the record under.
-type ErrFutureVersion struct {
-	Got     int
-	Want    int
-	Subject Subject
-}
-
-func (e *ErrFutureVersion) Error() string {
-	return fmt.Sprintf("gitlet: the record on %s is version %d and this build "+
-		"reads %d — it is RETAINED at its position rather than skipped, and "+
-		"reprocessed by a build that knows the shape", e.Subject, e.Got, e.Want)
-}
-
-// DecodeEnvelope is the FIRST pass, and it never fails on version.
+// DecodeEnvelope is the FIRST pass, and it never fails on what a record needs.
 func DecodeEnvelope(payload []byte) (RecordEnvelope, error) {
 	var env RecordEnvelope
 	if err := json.Unmarshal(payload, &env); err != nil {
 		return RecordEnvelope{}, fmt.Errorf("gitlet: decode the record envelope: %w", err)
-	}
-	if env.V <= 0 {
-		return RecordEnvelope{}, fmt.Errorf("gitlet: a record carries version %d — "+
-			"every record states its version, and one that does not cannot be "+
-			"told apart from a newer build's", env.V)
 	}
 	if err := env.Subject.Validate(); err != nil {
 		return RecordEnvelope{}, err
@@ -718,17 +623,17 @@ func DecodeEnvelope(payload []byte) (RecordEnvelope, error) {
 	return env, nil
 }
 
-// Decode is the SECOND pass, the one that may refuse on version. It returns
-// the envelope beside the error whenever the envelope decoded: the applier
-// retains that case.
+// Decode is the SECOND pass, and it refuses a record needing a field this
+// build does not read ([statelog.UnreadError]). It returns the envelope beside
+// the error whenever the envelope decoded: the applier retains that case.
 func Decode(payload []byte) (MutationRecord, error) {
 	env, err := DecodeEnvelope(payload)
 	if err != nil {
 		return MutationRecord{}, err
 	}
-	if env.V > RecordVersion {
-		return MutationRecord{RecordEnvelope: env}, &ErrFutureVersion{
-			Got: env.V, Want: RecordVersion, Subject: env.Subject,
+	if unread := versionedFields.Unread(env.Needs); len(unread) > 0 {
+		return MutationRecord{RecordEnvelope: env}, &statelog.UnreadError{
+			Domain: "gitlet", Subject: env.Subject.String(), Fields: unread,
 		}
 	}
 	var rec MutationRecord
@@ -743,49 +648,32 @@ func Decode(payload []byte) (MutationRecord, error) {
 }
 
 // Encode renders a record, carrying back whatever a newer build wrote, and
-// stamps it with the lowest version that reads it.
+// states the versioned fields it needs ([statelog.RecordFields.Stamp]).
 //
 // LOSSLESS both ways: a node republishing a record it half understood must not
 // strip the half it did not, and a carried field LOSES to a known one
-// ([encode]). A ZERO V means "stamp it", and every writer leaves it unset; a
-// set version below what the record carries is refused, and so is any
-// versioned field on a record every build must read.
+// ([encode]). A writer leaves Needs unset; one already stated is kept, as a
+// relay keeps its writer's. A versioned field on a record every build must read
+// is refused ([RecordEnvelope.readByEveryBuild]).
 func Encode(rec MutationRecord) ([]byte, error) { return encodeWith(rec, versionedFields) }
 
 // encodeWith is [Encode] under a named field table — the seam the stamping
 // rule is tested through.
 func encodeWith(rec MutationRecord, fields statelog.RecordFields) ([]byte, error) {
-	stamp := rec.V == 0
-	if stamp {
-		rec.V = baseRecordVersion
-	}
 	data, err := encode(rec, rec.Extra)
 	if err != nil {
 		return nil, fmt.Errorf("gitlet: encode the record on %s: %w", rec.Subject, err)
 	}
-	minimum, err := fields.Minimum(string(rec.Op), data)
+	needs, err := fields.Stamp(string(rec.Op), data, rec.Needs, rec.readByEveryBuild())
 	if err != nil {
 		return nil, fmt.Errorf("gitlet: stamp the record on %s: %w", rec.Subject, err)
 	}
-	switch {
-	case rec.readByEveryBuild() && minimum > baseRecordVersion:
-		return nil, fmt.Errorf("gitlet: the %s record on %s must be readable by "+
-			"every build for ever — an older node defers a gate, and retains a "+
-			"barrier, a trimmed record or a generation, that it cannot read — and "+
-			"it carries %s, so a field it needs belongs somewhere else", rec.Op,
-			rec.Subject, strings.Join(fields.Carried(string(rec.Op), data), ", "))
-	case rec.V >= minimum:
-	case stamp:
-		rec.V = minimum
-		if data, err = encode(rec, rec.Extra); err != nil {
-			return nil, fmt.Errorf("gitlet: encode the record on %s: %w", rec.Subject, err)
-		}
-	default:
-		return nil, fmt.Errorf("gitlet: the %s record on %s is stamped version %d "+
-			"and carries %s — a build reading %d would decode it, drop what it has "+
-			"no field for and apply the rest; leave the version unset and the "+
-			"encoder stamps the lowest one that reads it", rec.Op, rec.Subject,
-			rec.V, strings.Join(fields.Carried(string(rec.Op), data), ", "), rec.V)
+	if slices.Equal(needs, rec.Needs) {
+		return data, nil
+	}
+	rec.Needs = needs
+	if data, err = encode(rec, rec.Extra); err != nil {
+		return nil, fmt.Errorf("gitlet: encode the record on %s: %w", rec.Subject, err)
 	}
 	return data, nil
 }
@@ -793,7 +681,7 @@ func encodeWith(rec MutationRecord, fields statelog.RecordFields) ([]byte, error
 // recordFields is every top-level name this build writes, the omitempty ones
 // included: a name missing here would decode into the struct AND be carried as
 // unknown, so the next encode would write the stale copy over what was set.
-var recordFields = fieldSet(MutationRecord{}, "op_id", "created_at", "gen",
+var recordFields = fieldSet(MutationRecord{}, "needs", "op_id", "created_at", "gen",
 	"writer", "expect", "mutation", "actor", "actor_kind", "operator_id")
 
 // recordFor encodes one record decided inside a snapshot: the ONE place this
@@ -810,7 +698,7 @@ func recordFor(stamp statelog.Stamp, subject Subject, op OpKind, scope []string,
 	}
 	record := MutationRecord{
 		RecordEnvelope: RecordEnvelope{
-			// NO VERSION: [Encode] stamps it.
+			// NO NEEDS: [Encode] states them.
 			OpID: opID, Subject: subject, Op: op, CreatedAt: at,
 			Gen: stamp.Gen, Writer: stamp.Writer, Scope: Scope(scope),
 		},
@@ -847,8 +735,7 @@ func EncodeBarrier(env statelog.Envelope) ([]byte, error) {
 	}
 	return Encode(MutationRecord{
 		RecordEnvelope: RecordEnvelope{
-			// PINNED: see [baseRecordVersion].
-			V: baseRecordVersion, Subject: BarrierSubject(), Op: OpBarrier,
+			Subject: BarrierSubject(), Op: OpBarrier,
 			Scope: Scope{statelog.FrameworkScope}, Gen: env.Gen,
 		},
 	})
@@ -876,8 +763,7 @@ func EncodeTrimmed(env statelog.Envelope) ([]byte, error) {
 	}
 	return Encode(MutationRecord{
 		RecordEnvelope: RecordEnvelope{
-			// PINNED, for the barrier's reason: see [baseRecordVersion].
-			V: baseRecordVersion, Subject: TrimmedSubject(floor), Op: OpTrimmed,
+			Subject: TrimmedSubject(floor), Op: OpTrimmed,
 			Scope: Scope{statelog.FrameworkScope}, Gen: env.Gen, Writer: env.Writer,
 		},
 	})

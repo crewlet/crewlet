@@ -11,7 +11,7 @@ import (
 // Deriver is an [Applier] that maintains derived columns: values computed from
 // rows it holds rather than copied from a record (a task's reopen count).
 //
-// A record version cannot see a derived column; the RULE differs between
+// No record names a derived column; the RULE differs between
 // builds, and a new rule applied incrementally over an old rule's rows leaves
 // each node a mix that depends on when it upgraded. So the rule set's version
 // is stored on the checkpoint row (migration
@@ -35,17 +35,27 @@ type Deriver interface {
 // rederive brings this node's rows to the applier's derivation rules, once, in
 // one transaction on the loop's pinned connection. Nothing to do when the
 // checkpoint names this build's rules, or when there is none (the first write
-// stamps the version). A non-[Deriver] derives at zero, so a row naming rules
+// stamps the version). Rows applied from records needing a field this build does
+// not read, which an older build started over a newer one's file opens, are said. A non-[Deriver] derives at zero, so a row naming rules
 // it no longer has is set back to zero.
 func (r *Runner) rederive(ctx context.Context, w *store.Writer) error {
 	deriver, _ := r.applier.(Deriver)
 	var from, rows int
 	var moved bool
+	var unread []string
 	err := w.Tx(ctx, func(tx *sql.Tx) error {
-		moved, rows = false, 0
+		moved, rows, unread = false, 0, nil
 		stored, found, err := r.tables.readDerivation(ctx, tx)
-		if err != nil || !found || stored == r.tables.derivation {
+		if err != nil || !found {
 			return err
+		}
+		applied, err := r.tables.applied(ctx, tx)
+		if err != nil {
+			return err
+		}
+		unread = r.domain.RecordFields().Unread(applied)
+		if stored == r.tables.derivation {
+			return nil
 		}
 		from, moved = stored, true
 		if deriver != nil {
@@ -59,8 +69,18 @@ func (r *Runner) rederive(ctx context.Context, w *store.Writer) error {
 		}
 		return r.tables.setDerivation(ctx, tx, r.tables.derivation)
 	})
-	if err != nil || !moved {
+	if err != nil {
 		return err
+	}
+	if len(unread) > 0 {
+		// SAID, NOT REFUSED: the rows hold what a newer build made of those records,
+		// which this one cannot tell from its own, and only its operator can put
+		// the newer build back.
+		r.logger.ErrorContext(ctx, "statelog_rows_past_this_build",
+			"domain", r.domain.Name(), "stream", r.spec.Name, "unread", unread)
+	}
+	if !moved {
+		return nil
 	}
 	r.logger.InfoContext(ctx, "statelog_rederived",
 		"domain", r.domain.Name(), "stream", r.spec.Name,

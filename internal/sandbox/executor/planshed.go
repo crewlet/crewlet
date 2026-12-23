@@ -174,9 +174,10 @@ func (r *Runner) shedOf(ctx context.Context, box sandbox.Sandbox, archive sandbo
 // capture's bounds ([executorkeep.ShedPlans.Within]: eight named, each path
 // within [executorkeep.ShedPathMaxBytes] of plain bytes, the rest counted).
 // recorded says the capture names them too; while a node applying the executor
-// log does not read a capture naming them (record version 18), this line is
-// the only word of them: no v17 field says a shed honestly, the capture's loss
-// being for a capture not kept, and its trim for the transcript's cut.
+// log does not read a capture naming them (executordomain.ShedCaptureNeeds),
+// this line is the only word of them: no other field says a shed honestly, the
+// capture's loss being for a capture not kept, and its trim for the
+// transcript's cut.
 func logShed(ctx context.Context, harness string, archive sandbox.SessionArchive, shed *executorkeep.ShedPlans,
 	recorded bool) {
 

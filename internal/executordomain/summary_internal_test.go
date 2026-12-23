@@ -140,7 +140,7 @@ func TestASummaryGoesWithItsRow(t *testing.T) {
 		e.capture(capturing("ana", "chat:room", run, 1, 1, 100, budget))
 		ended, _ := e.end(endingWithSummary("ana", "chat:room", run, ""))
 		e.apply(ConversationSubject("ana", "chat:room", run), OpDelete, ScopeSet{Subject: true},
-			Delete{V: 1, Handle: "ana", Turn: run, ConversationKey: "chat:room", Cutoff: stamped(ended.Seq)})
+			Delete{Handle: "ana", Turn: run, ConversationKey: "chat:room", Cutoff: stamped(ended.Seq)})
 		if _, found := e.session("ana", run); found || e.summaryRows("ana", run) != 0 {
 			t.Fatalf("the retained-past row stands (%v) with %d summaries, want both gone", found,
 				e.summaryRows("ana", run))

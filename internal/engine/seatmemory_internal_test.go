@@ -250,7 +250,9 @@ func TestDeletingWhatIsGoneSaysSo(t *testing.T) {
 	var announced []types.SeatMemoryDeleted
 	log := &memoryLog{}
 	d := memoryDelete(log, &announced)
-	d.readers = func(context.Context) string { return "node data-b reads the executor log to record version 15" }
+	d.readers = func(context.Context) string {
+		return "node data-b does not read HarnessFiles.Put.Executable on the executor log"
+	}
 	_, err := d.remove(t.Context(), memoryAsker, notesDelete("key-1"))
 	var notYet *builtin.SeatMemoryNotYet
 	if !errors.As(err, &notYet) || len(log.calls) != 0 {

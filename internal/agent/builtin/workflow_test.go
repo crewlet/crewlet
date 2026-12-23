@@ -44,7 +44,7 @@ func flowReader(t *testing.T, posture worklet.Posture, touched time.Time) *workl
 	rec := worklet.MutationRecord{
 		Kind: worklet.ChangeCreated,
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.RecordVersion, OpID: "op-1", Subject: worklet.TaskSubject("t-1"),
+			OpID: "op-1", Subject: worklet.TaskSubject("t-1"),
 			Op: worklet.OpCreate, CreatedAt: touched, Writer: "node-a",
 			Scope: worklet.ScopeSet{Subject: true, Container: "ENG"},
 		},
@@ -57,7 +57,7 @@ func flowReader(t *testing.T, posture worklet.Posture, touched time.Time) *workl
 	stream := worklet.Domain{}.Stream().Name
 	if err := db.Tx(t.Context(), func(tx *sql.Tx) error {
 		_, err := worklet.NewApplier(nil).Apply(t.Context(), tx, statelog.Record{
-			Envelope: statelog.Envelope{V: rec.V, Kind: string(rec.Subject.Kind),
+			Envelope: statelog.Envelope{Needs: rec.Needs, Kind: string(rec.Subject.Kind),
 				Subject: statelog.Subject{Kind: string(rec.Subject.Kind), ID: rec.Subject.ID},
 				Op:      string(rec.Op), OpID: rec.OpID, Writer: rec.Writer},
 			Position: statelog.Position{Stream: stream, Generation: 1, Seq: 1},

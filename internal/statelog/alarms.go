@@ -464,8 +464,8 @@ type Reading struct {
 	// DeferredAge is how long this node has held the oldest record it could not
 	// apply on one log, from the position heartbeat's first sighting of it (the
 	// instant [Health.Fault] measures the grace from, via [DeferredSince.Age]),
-	// and DeferredRecord which record: its position and the record version it
-	// was written at against the one this build reads. Per DOMAIN, from
+	// and DeferredRecord which record: its position and the fields it needs that
+	// this build does not read ([Deferral.Told]). Per DOMAIN, from
 	// [DomainInputs], never the node's oldest: every log's copy is judged on its
 	// own (ADR-0079), and one alarm naming the oldest hid the others.
 	DeferredAge    time.Duration
@@ -840,8 +840,7 @@ type Reading struct {
 	// operator clears (internal/sandbox's Coordinator.ResumesBlocked).
 	// ...Seat is the run waiting longest, ...Node the node holding it, ...Kind
 	// the condition, ...For how long since the first such failure in a row. Read
-	// fleet-wide, as a satellite holding the seat evaluates no table (the package
-	// doc's "A run waiting for an operator is raised fleet-wide").
+	// fleet-wide, as a satellite holding the seat evaluates no table.
 	ExecutorResumesBlocked    int
 	ExecutorResumeBlockedSeat string
 	ExecutorResumeBlockedNode string

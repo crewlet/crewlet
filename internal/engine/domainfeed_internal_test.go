@@ -26,7 +26,7 @@ import (
 // every notification stops with no sign of a signature bug.
 func TestTheChangeFeedOpensTheFrameBeforeADomainDecodes(t *testing.T) {
 	t.Parallel()
-	body, err := json.Marshal(statelog.Envelope{V: 1, Kind: "task.create", OpID: "op-1", Gen: 3})
+	body, err := json.Marshal(statelog.Envelope{Kind: "task.create", OpID: "op-1", Gen: 3})
 	if err != nil {
 		t.Fatal(err)
 	}

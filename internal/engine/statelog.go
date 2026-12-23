@@ -689,7 +689,7 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 
 	// What this build reads on each log, before an applier runs and before
 	// the node claims presence: started under a newer build's id, it would
-	// otherwise apply while its record still says the newer's fields. Inside
+	// otherwise apply while a writer still counts it at the newer's. Inside
 	// the ceiling, so a store that does not answer adds nothing to the time a
 	// boot is given.
 	if err = s.recordReads(provisionCtx, s.writeReads(host.Clustered().Timing())); err != nil {
@@ -1547,8 +1547,7 @@ func (s *stateLog) floorOf(domain statelog.Domain) func(context.Context, uint32)
 	}
 }
 
-// floorFor is the floor's arithmetic over one domain's key, apart from the
-// register so every branch is table-tested:
+// floorFor is the floor's arithmetic over one domain's key, table-tested apart:
 //
 //   - No record: the trim has licensed nothing. Zero.
 //   - A record at a lower generation names a dead number space. Zero: the
@@ -2971,7 +2970,7 @@ func (s *stateLog) weighOffer(ctx context.Context, logs map[string]*jetstream.Do
 	if unread != nil && refused == nil {
 		log.WarnContext(ctx, "statelog_offer_unweighed",
 			"node", s.nodeID, "donor", m.NodeID, "error", unread.Error(),
-			"detail", "a log could not be read before the transfer, so whether this "+
+			"detail", "a log or its trim floor could not be read before the transfer, so whether this "+
 				"snapshot follows it is asked again once it has arrived")
 	}
 	return places, refused
@@ -3060,9 +3059,19 @@ func weighOnLog(ctx context.Context, domain statelog.Domain, l *jetstream.Domain
 			from = out.place.At.Seq
 		}
 	}
-	floor, err := floors().reach(domain, at.Generation, stats.CreatedAt, stats.LastSeq)
+	read := floors()
+	published, _, err := read.row(name)
 	if err != nil {
 		return logWeighed{unread: err}
+	}
+	// ONE ABOVE THE ARTEFACT'S GENERATION WAS READ, AND REFUSES: a peer opened that
+	// generation since, or one evicted since, and no transfer changes either.
+	floor, err := read.reach(domain, at.Generation, stats.CreatedAt, stats.LastSeq)
+	if err != nil {
+		return logWeighed{refused: fmt.Errorf("%s's artefact is at generation %d and the published "+
+			"floor at %d, so what follows its rows may be gone from the log. Where the node that "+
+			"opened that generation is evicted, re-anchor %s on the donor (`crewlet retention reanchor`), and the "+
+			"snapshot it takes next is one to adopt", name, at.Generation, published.Generation, at.Stream)}
 	}
 	// The floor is included here, unlike the behind test: a position
 	// the trim may delete will be gone by the time this node replays.
@@ -4041,10 +4050,6 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 			Seq: at.Seq, Generation: at.Generation, AppliedThrough: at.Seq,
 			StreamCreatedAt: stance.KeyedTo, CheckpointStoredAt: record,
 			OpenerSeq: stance.Opener.Seq, OpenerStoredAt: stance.Opener.StoredAt,
-			// Which records this build reads, so a writer of a kind older
-			// builds cannot defer waits for every node to read it
-			// ([coord.DomainPosition.RecordVersion]).
-			RecordVersion: running.domain.RecordVersion(),
 		}
 		// AppliedThrough is lower when something is deferred; the two
 		// numbers tell a lagging node from a stalled one (a position that
@@ -4157,7 +4162,8 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		log.WarnContext(ctx, "statelog_reads_not_recorded",
 			"node", s.nodeID, "error", err.Error(),
 			"detail", "whether the coordination store still holds which record fields this "+
-				"node reads could not be settled this beat; the next heartbeat retries")
+				"node reads could not be settled this beat; while a record is missing, a writer "+
+				"of a field older builds cannot read waits, and the next heartbeat retries")
 	}
 	// A row the trim now counts releases the pin an adoption held for exactly
 	// this moment, once written.

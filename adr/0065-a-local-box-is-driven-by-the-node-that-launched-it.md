@@ -232,7 +232,7 @@ request instead would be compatibility with an unreleased build. A later build
 that adds a field leaves it at its zero, and a request setting none is read as
 before; one that sets a field this build does not declare is refused rather
 than read short, and a change of a field's meaning or a reply field an asker
-must understand moves the version. No state-log record, record version or
+must understand moves the version. No state-log record, versioned field or
 `coord.ProtocolVersion` changes.
 
 **What it leaves.**

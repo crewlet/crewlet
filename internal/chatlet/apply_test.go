@@ -142,15 +142,12 @@ func applyStatelogRecord(t *testing.T, rec chatlet.MutationRecord, seq uint64,
 	if err != nil {
 		t.Fatalf("encode the record: %v", err)
 	}
+	env, err := chatlet.Domain{}.Envelope(body)
+	if err != nil {
+		t.Fatalf("read the record's envelope: %v", err)
+	}
 	return statelog.Record{
-		Envelope: statelog.Envelope{
-			V: rec.V, Kind: string(rec.Subject.Kind),
-			Subject: statelog.Subject{
-				Kind: string(rec.Subject.Kind), ID: rec.Subject.ID,
-			},
-			Op: string(rec.Op), OpID: rec.OpID, Gen: rec.Gen,
-			Writer: rec.Writer, Scope: rec.Scope.Resolve(rec.Subject),
-		},
+		Envelope: env,
 		Position: statelog.Position{
 			Stream: topics.ChatLogStream, Generation: rec.Gen, Seq: seq,
 		},
@@ -165,7 +162,7 @@ func applyRecord(subject chatlet.Subject, op chatlet.OpKind, opID string, payloa
 
 	rec := chatlet.MutationRecord{
 		RecordEnvelope: chatlet.RecordEnvelope{
-			V: chatlet.RecordVersion, OpID: opID, Subject: subject, Op: op,
+			OpID: opID, Subject: subject, Op: op,
 			CreatedAt: applyBrokerAt, Gen: 1, Writer: "node-a", Scope: scope,
 		},
 		Actor: "ada", ActorKind: chatlet.AuthorHuman,
@@ -1041,7 +1038,7 @@ func TestAnEvictedNodesRecordsApplyNowhere(t *testing.T) {
 	h := newApplyHarness(t)
 	evict := applyRecord(chatlet.EvictionSubject("node-b"), chatlet.OpEviction,
 		"op-evict", chatlet.Eviction{
-			V: chatlet.GateRecordVersion, NodeID: "node-b", EvictedBy: "ops",
+			NodeID: "node-b", EvictedBy: "ops",
 			EvictedAt: applyBrokerAt,
 		}, chatlet.ScopeSet{Subject: true})
 	if _, _, err := h.apply(evict); err != nil {
@@ -1063,7 +1060,7 @@ func TestAnEvictedNodesRecordsApplyNowhere(t *testing.T) {
 
 	readmit := applyRecord(chatlet.EvictionSubject("node-b"), chatlet.OpEviction,
 		"op-readmit", chatlet.Eviction{
-			V: chatlet.GateRecordVersion, NodeID: "node-b", EvictedBy: "ops",
+			NodeID: "node-b", EvictedBy: "ops",
 			EvictedAt: applyBrokerAt, Readmitted: true,
 		}, chatlet.ScopeSet{Subject: true})
 	if _, _, err := h.apply(readmit); err != nil {

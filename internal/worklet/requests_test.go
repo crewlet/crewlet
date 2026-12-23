@@ -15,7 +15,7 @@ import (
 // refuse by and the advisor counts by. A person named in words that ask
 // (`asks: true`) outside the comment's `ask` is requested of; one named in
 // words that ask nothing, the person the `ask` is put to, an agent, a
-// person's own words and an older build's record with no statement are not.
+// person's own words and words that state nothing are not.
 //
 // Mutation: drop the statement from the predicate, and every mention of a
 // person, a status note included, reads as a request.
@@ -37,7 +37,7 @@ func TestOnlyWordsThatAskAPersonWithoutAnAskAreARequest(t *testing.T) {
 		{"an agent informs a named person", true, &no, "", []string{"ana"}, nil},
 		{"an agent asks a named agent", true, &yes, "", []string{"pm"}, nil},
 		{"a person asks a named person", false, &yes, "", []string{"ana"}, nil},
-		{"an older build's record", true, nil, "", []string{"ana"}, nil},
+		{"an agent's words that state nothing", true, nil, "", []string{"ana"}, nil},
 		{"two persons, named twice", true, &yes, "", []string{"lee", "ana", "lee"}, []string{"lee", "ana"}},
 	} {
 		if got := worklet.RequestedWithoutAsk(c.agent, c.asks, c.ask, c.named, person); !slices.Equal(got, c.want) {

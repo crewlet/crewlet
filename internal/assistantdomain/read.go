@@ -196,7 +196,7 @@ type Turn struct {
 	State        wire.TurnState
 	Node         string
 	// Incarnation is the process on Node running the turn
-	// ([NewTurn.Incarnation]), empty on a row an older build wrote.
+	// ([NewTurn.Incarnation]).
 	Incarnation string
 	StartedAt   time.Time
 	// EndedAt is zero for a turn still running or parked.

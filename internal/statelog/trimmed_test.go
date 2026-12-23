@@ -149,15 +149,12 @@ func TestATrimmedSubjectNamesItsFloorInOneSpelling(t *testing.T) {
 // Deferred by an older build, it would keep every anchor it names and add a
 // deferral row; scoped anywhere else, every read and write it intersected
 // would wait behind a record that changes none of their rows.
-func TestATrimmedRecordsVersionIsPinnedAtOne(t *testing.T) {
+func TestATrimmedRecordNeedsNoField(t *testing.T) {
 	t.Parallel()
-	if statelog.TrimmedVersion != 1 {
-		t.Fatalf("TrimmedVersion = %d, want 1 for ever", statelog.TrimmedVersion)
-	}
 	env := statelog.TrimmedEnvelope(statelog.Position{Stream: probeStream, Generation: 2, Seq: 9}, "node-a")
-	if env.V != 1 || env.OpID != "" || env.Writer != "node-a" || env.Gen != 2 ||
+	if len(env.Needs) != 0 || env.OpID != "" || env.Writer != "node-a" || env.Gen != 2 ||
 		len(env.Scope.Paths) != 1 || env.Scope.Paths[0] != statelog.FrameworkScope {
-		t.Fatalf("the trimmed envelope is %+v, want version 1, no operation, the "+
+		t.Fatalf("the trimmed envelope is %+v, want no field, no operation, the "+
 			"writer and the floor's generation stamped, and the framework's scope", env)
 	}
 }
@@ -180,7 +177,7 @@ func TestATrimmedRecordRemovesOnlyTheAnchorsBelowItsFloor(t *testing.T) {
 		elsewhere: {Stream: other, Generation: 1, Seq: 1},
 	})
 	for seq, id := range map[uint64]string{1: "a", 2: "b", 3: "c"} {
-		h.fetch.offer(seq, env(seq, "edit", id, "op-"+id, 1))
+		h.fetch.offer(seq, env(seq, "edit", id, "op-"+id, nil))
 	}
 	h.fetch.offer(4, trimmedEnv(statelog.Position{Stream: probeStream, Generation: 1, Seq: 3}))
 	if err := h.run(4); err != nil {
@@ -254,7 +251,7 @@ func TestATrimmedRecordRemovesAtMostItsBoundLowestFirst(t *testing.T) {
 func TestAGatedTrimmedRecordRemovesNoAnchor(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offer(1, env(1, "edit", "a", "op-a", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-a", nil))
 	h.fetch.offer(2, trimmedEnv(statelog.Position{Stream: probeStream, Generation: 1, Seq: 2}))
 	h.applier.gate, h.applier.gated[2] = statelog.ReasonEvicted, true
 	if err := h.run(2); err != nil {
@@ -615,9 +612,9 @@ func TestASweepRefusesBeforeItAppends(t *testing.T) {
 				return json.Marshal(env)
 			}
 		}},
-		"a body no build at version 1 reads": {mutate: func(d *statelog.SweepDeps) {
+		"a body an older build does not read": {mutate: func(d *statelog.SweepDeps) {
 			d.Encode = func(env statelog.Envelope) ([]byte, error) {
-				env.V = 2
+				env.Needs = needsLater
 				return json.Marshal(env)
 			}
 		}},

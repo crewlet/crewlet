@@ -11,7 +11,7 @@ import (
 )
 
 // A RECORD'S SCOPE: the complete set of objects its apply may write, stated by
-// the writer and readable at every version, so a node that cannot decode a
+// the writer and readable whatever the record needs, so a node that cannot decode a
 // record files the deferral under it and a later read or write probes it.
 //
 // The alphabet is two levels, because every record here writes exactly one

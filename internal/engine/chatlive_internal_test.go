@@ -51,7 +51,7 @@ func TestTheChatApplierTheRegisterBuildsFeedsTheAttachedHub(t *testing.T) {
 	}
 	rec := chatlet.MutationRecord{
 		RecordEnvelope: chatlet.RecordEnvelope{
-			V: chatlet.RecordVersion, OpID: "op-create", Op: chatlet.OpCreate,
+			OpID: "op-create", Op: chatlet.OpCreate,
 			Subject: chatlet.ChannelNameSubject("launch"), CreatedAt: at, Gen: 1,
 			Writer: "node-a", Scope: chatlet.ScopeSet{Terms: []chatlet.ScopeTerm{
 				{Kind: chatlet.TermName, ID: chatlet.ChannelToken("launch")},
@@ -66,7 +66,7 @@ func TestTheChatApplierTheRegisterBuildsFeedsTheAttachedHub(t *testing.T) {
 	}
 	record := statelog.Record{
 		Envelope: statelog.Envelope{
-			V: rec.V, Kind: string(rec.Subject.Kind),
+			Needs: rec.Needs, Kind: string(rec.Subject.Kind),
 			Subject: statelog.Subject{Kind: string(rec.Subject.Kind), ID: rec.Subject.ID},
 			Op:      string(rec.Op), OpID: rec.OpID, Gen: rec.Gen, Writer: rec.Writer,
 			Scope: rec.Scope.Resolve(rec.Subject),

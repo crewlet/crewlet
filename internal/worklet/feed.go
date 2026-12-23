@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/crewlet/crewlet/internal/changefeed"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // Source is the notification source name this tracker registers under. Bare:
@@ -65,8 +66,8 @@ func (t *Translator) Translate(ctx context.Context, rec changefeed.Record) (chan
 	if err != nil {
 		// A newer build's record: deferred, never "no wake" (see the doc
 		// comment), since waking from it would invent a notification.
-		var future *ErrFutureVersion
-		if errors.As(err, &future) {
+		var unread *statelog.UnreadError
+		if errors.As(err, &unread) {
 			return changefeed.Delivery{}, false, changefeed.Defer(changefeed.DeferNewerRecord, err)
 		}
 		return changefeed.Delivery{}, false, fmt.Errorf(

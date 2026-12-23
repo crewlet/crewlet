@@ -738,9 +738,9 @@ func factsWake(t *testing.T, n *node, p statelog.Position, want string) notify.R
 // TestARevisionsFactsAreItsPushersErrand, a seat's push in a turn worked for
 // somebody is theirs, so the facts carry whom the revision's row was made for and
 // the woken turn works for them. Revision 1, dev's open in a turn founder woke,
-// wakes Platform's lead written by dev for founder; so does the cto's lead
-// fallback of a change asking nobody who may review. Revision 2, the push of the
-// person on harness, carries nobody.
+// wakes Platform's lead written by dev for founder, its record naming the carrier;
+// so does the cto's lead fallback of a change asking nobody who may review.
+// Revision 2, the push of the person on harness, carries nobody.
 //
 // Mutations: the open's revision kept without its carrier, or revisionPusher
 // reading none (revision 1's wakes written for nobody, red); wakesASeat skipping
@@ -754,21 +754,23 @@ func TestARevisionsFactsWakeForWhomItsRevisionWasPushed(t *testing.T) {
 	repo, change := ownedChangeFor(t, n, "web", types.ForTurn(founder), owners...)
 	w, _ := writerOn(t, n, n.pub)
 	ctx := t.Context()
-	// carried is whom the facts at p route for.
-	carried := func(p statelog.Position) *types.WorkingFor {
+	// carried is whom the facts at p route for, and whether their record names
+	// that it carries somebody.
+	carried := func(p statelog.Position) (*types.WorkingFor, bool) {
 		t.Helper()
 		r := decodedRevise(t, n, p).Routing
 		if r == nil {
 			t.Fatalf("the facts at %s carry no routing, and the case reads whom it is for", p)
 		}
-		return r.WorkingFor
+		return r.WorkingFor, slices.Contains(n.recordAt(p).Needs, "ChangeRouting.WorkingFor")
 	}
 
 	first, err := w.Converse(ctx, n.revising(repo, change, 1, oidOf("B"), mainRef, owners,
 		"upload/retry.go"))
 	requireConversed(t, first, err)
-	if f := carried(first.Position); !reflect.DeepEqual(f, founder) {
-		t.Errorf("revision 1's facts route for %+v, want founder, for whom dev opened the change", f)
+	if f, named := carried(first.Position); !reflect.DeepEqual(f, founder) || !named {
+		t.Errorf("revision 1's facts route for %+v, named by their record %v, want founder, for whom dev opened "+
+			"the change, named", f, named)
 	}
 	if asked := factsWake(t, n, first.Position, "plat-lead:review_requested"); asked.Writer == nil ||
 		!reflect.DeepEqual(*asked.Writer, byDevForFounder) {
@@ -786,9 +788,9 @@ func TestARevisionsFactsWakeForWhomItsRevisionWasPushed(t *testing.T) {
 		t.Fatalf("the first facts of a change nobody may review route %+v, want Engineering's lead, cto, "+
 			"alone, through the lead's fallback", r)
 	}
-	if f := carried(res.Position); !reflect.DeepEqual(f, founder) {
-		t.Errorf("the facts telling the lead alone route for %+v, want founder: the lead's fallback is a seat "+
-			"they wake", f)
+	if f, named := carried(res.Position); !reflect.DeepEqual(f, founder) || !named {
+		t.Errorf("the facts telling the lead alone route for %+v, named %t, want founder, named: "+
+			"the lead's fallback is a seat they wake", f, named)
 	}
 	if lead := factsWake(t, n, res.Position, "cto:lead_fallback"); lead.Writer == nil ||
 		!reflect.DeepEqual(*lead.Writer, byDevForFounder) {
@@ -801,9 +803,9 @@ func TestARevisionsFactsWakeForWhomItsRevisionWasPushed(t *testing.T) {
 	second, err := w.Converse(ctx, n.revising(repo, change, 2, oidOf("B2"), mainRef, owners,
 		"upload/retry.go"))
 	requireConversed(t, second, err)
-	if f := carried(second.Position); f != nil {
-		t.Errorf("revision 2's facts route for %+v, want nobody: the person on harness pushed it for nobody "+
-			"but themselves", f)
+	if f, named := carried(second.Position); f != nil || named {
+		t.Errorf("revision 2's facts route for %+v, named by their record %v, want nobody and no name: the "+
+			"person on harness pushed it for nobody but themselves", f, named)
 	}
 	byHarness := types.NotificationWriter{Kind: iam.ActorHuman, Seat: "harness"}
 	if again := factsWake(t, n, second.Position, "plat-lead:re_review"); again.Writer == nil ||
@@ -1309,20 +1311,29 @@ func TestARevisionsFactsKeepWhenTheyWereMeasured(t *testing.T) {
 	reads("the retarget's facts", m4)
 }
 
-// A REVISE IS STAMPED BY THE FACTS IT CARRIES: every one carries its measured
-// instant, so one matching no owner is stamped gitlet.OwnedPathsVersion by that
-// alone.
+// A REVISE'S RECORD NAMES THE FACTS IT CARRIES: one matching no owner names its
+// measured instant alone, and one matching an owner names the owner's globs and
+// its ask's beside it.
 //
-// Mutation: drop the Revise.MeasuredAt row (stamped 1, red).
-func TestARevisesMeasuredInstantStampsItsRecord(t *testing.T) {
+// Mutation: drop the Revise.MeasuredAt row (the first names nothing, red).
+func TestARevisesRecordNamesTheFactsItCarries(t *testing.T) {
 	t.Parallel()
 	n := newNode(t)
 	w, _ := writerOn(t, n, n.pub)
 	repo, change := ownedChange(t, n, "web")
 	res, err := w.Converse(t.Context(), n.revising(repo, change, 1, oidOf("B"), mainRef, nil, "upload/retry.go"))
 	requireConversed(t, res, err)
-	if v := n.recordAt(res.Position).V; v != gitlet.OwnedPathsVersion {
-		t.Fatalf("a revise matching no owner is stamped %d, want %d", v, gitlet.OwnedPathsVersion)
+	if got, want := n.recordAt(res.Position).Needs, []string{"Revise.MeasuredAt"}; !slices.Equal(got, want) {
+		t.Fatalf("a revise matching no owner needs %v, want %v", got, want)
+	}
+
+	owners := []gitlet.PathOwner{pathOwner(gitlet.OwnerUnit, "Platform", "upload/**")}
+	repo, change = ownedChange(t, n, "api", owners...)
+	res, err = w.Converse(t.Context(), n.revising(repo, change, 1, oidOf("B"), mainRef, owners, "upload/retry.go"))
+	requireConversed(t, res, err)
+	want := []string{"MatchedOwner.Paths", "OwnerAsk.Paths", "Revise.MeasuredAt"}
+	if got := n.recordAt(res.Position).Needs; !slices.Equal(got, want) {
+		t.Fatalf("a revise matching an owner needs %v, want %v", got, want)
 	}
 }
 

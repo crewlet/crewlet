@@ -199,8 +199,8 @@ func (c QueueWorkCommit) Check(name string) (TipCheck, bool) {
 // home cancels it for — [CheckReasonDequeued] where a change that candidate
 // merged left its queue, [CheckReasonAbandoned] for any other giving up.
 //
-// AN ANSWER'S ROW, NOT A RECORD'S, so it takes no versionedFields row: it
-// landed on main with its domain ([RecordVersion]), so every build answers it.
+// AN ANSWER'S ROW, NOT A RECORD'S, so it takes no versionedFields row: every
+// build that carries the domain answers it.
 type AbandonedCheck struct {
 	CheckKey
 	CandidateID string      `json:"candidate_id"`

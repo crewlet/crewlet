@@ -25,7 +25,7 @@ const heldBudget = wiredOpBudget
 // the framework's envelope, no writer, no operation id.
 func barrierEnv() statelog.Envelope {
 	return statelog.Envelope{
-		V: statelog.BarrierVersion, Kind: statelog.BarrierKind,
+		Kind:    statelog.BarrierKind,
 		Subject: statelog.Subject{Kind: statelog.BarrierKind}, Gen: 1,
 		Scope: statelog.ScopeSet{Paths: []string{statelog.FrameworkScope}},
 	}
@@ -95,7 +95,7 @@ func TestOneCheckpointTransactionIsInFlight(t *testing.T) {
 	t.Parallel()
 	hold := storetest.HoldCommits(t)
 	h := newApplyHarnessOn(t, probeDomain{}, store.Options{WrapDriver: hold.Wrap}, nil)
-	h.fetch.offer(1, env(1, "edit", "o1", "op-1", 1))
+	h.fetch.offer(1, env(1, "edit", "o1", "op-1", nil))
 	loop := h.looping(t)
 	// Acknowledged, so its commit is counted ([statelog.Runner]'s order: the
 	// checkpoint, the Committed hook, the acks).
@@ -152,7 +152,7 @@ func TestOneCheckpointTransactionIsInFlight(t *testing.T) {
 	if err := hold.AwaitHeld(t.Context(), 1); err != nil {
 		t.Fatalf("the second barrier's checkpoint never reached its commit: %v", err)
 	}
-	h.fetch.offer(6, env(6, "edit", "o6", "op-6", 1))
+	h.fetch.offer(6, env(6, "edit", "o6", "op-6", nil))
 	until(t, "the loop taking the write behind the held checkpoint", func() bool {
 		pending, _ := h.fetch.Pending(t.Context())
 		return pending == 0
@@ -202,7 +202,7 @@ func TestACrashPastTheCommittedCheckpointLosesNothing(t *testing.T) {
 	offerAll := func(h *applyHarness, from, to uint64) {
 		for seq := from; seq <= to; seq++ {
 			if seq <= 3 {
-				h.fetch.offer(seq, env(seq, "edit", fmt.Sprintf("o%d", seq), fmt.Sprintf("op-%d", seq), 1))
+				h.fetch.offer(seq, env(seq, "edit", fmt.Sprintf("o%d", seq), fmt.Sprintf("op-%d", seq), nil))
 				continue
 			}
 			h.fetch.offer(seq, barrierEnv())
@@ -277,7 +277,7 @@ func TestANodeThatRetainsARecordReachesOnlyWhatItCommits(t *testing.T) {
 	t.Parallel()
 	hold := storetest.HoldCommits(t)
 	h := newApplyHarnessOn(t, probeDomain{}, store.Options{WrapDriver: hold.Wrap}, nil)
-	h.fetch.offer(1, env(1, "edit", "o1", "op-1", 1))
+	h.fetch.offer(1, env(1, "edit", "o1", "op-1", nil))
 	h.fetch.offerFramed(2, sealedUnder(t, "k-lacked", barrierEnv()))
 	loop := h.looping(t)
 	until(t, "the barrier under a lacked key retained", func() bool {
@@ -462,7 +462,7 @@ func TestAnApplierRunAgainReadsWhatTheLastLoopHeld(t *testing.T) {
 	for name, stage := range map[string]func(t *testing.T, h *applyHarness, hold *storetest.CommitHold) (held []uint64){
 		"the run in its own transaction": func(t *testing.T, h *applyHarness, hold *storetest.CommitHold) []uint64 {
 			hold.Arm()
-			h.fetch.offer(2, env(2, "edit", "o2", "op-2", 1))
+			h.fetch.offer(2, env(2, "edit", "o2", "op-2", nil))
 			if err := hold.AwaitHeld(t.Context(), 1); err != nil {
 				t.Fatalf("the write never reached its commit: %v", err)
 			}
@@ -481,7 +481,7 @@ func TestAnApplierRunAgainReadsWhatTheLastLoopHeld(t *testing.T) {
 			return []uint64{2, 3}
 		},
 		"a record above a hole": func(t *testing.T, h *applyHarness, _ *storetest.CommitHold) []uint64 {
-			h.fetch.offer(3, env(3, "edit", "o3", "op-3", 1))
+			h.fetch.offer(3, env(3, "edit", "o3", "op-3", nil))
 			h.fetch.awaitAnswered(t, 2, "the loop to take the record above the hole")
 			return []uint64{3}
 		},
@@ -490,7 +490,7 @@ func TestAnApplierRunAgainReadsWhatTheLastLoopHeld(t *testing.T) {
 			t.Parallel()
 			hold := storetest.HoldCommits(t)
 			h := newApplyHarnessOn(t, probeDomain{}, store.Options{WrapDriver: hold.Wrap}, nil)
-			h.fetch.offer(1, env(1, "edit", "o1", "op-1", 1))
+			h.fetch.offer(1, env(1, "edit", "o1", "op-1", nil))
 			loop := h.looping(t)
 			until(t, "the write before", func() bool { return h.fetch.ackCount(1) >= 1 })
 			defer hold.Release()
@@ -510,7 +510,7 @@ func TestAnApplierRunAgainReadsWhatTheLastLoopHeld(t *testing.T) {
 
 			// THE SAME RUNNER AGAIN, over a broker that delivers each record once.
 			if name == "a record above a hole" {
-				h.fetch.offer(2, env(2, "edit", "o2", "op-2", 1))
+				h.fetch.offer(2, env(2, "edit", "o2", "op-2", nil))
 			}
 			h.looping(t)
 			last := held[len(held)-1]
@@ -526,9 +526,9 @@ func TestAnApplierRunAgainReadsWhatTheLastLoopHeld(t *testing.T) {
 func TestABatchThatStopsTheLoopIsNotAcknowledged(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	scopeless := env(2, "edit", "b", "op-2", 1)
+	scopeless := env(2, "edit", "b", "op-2", nil)
 	scopeless.Scope = statelog.ScopeSet{}
-	h.fetch.offerTogether(1, env(1, "edit", "a", "op-1", 1), scopeless, env(3, "edit", "c", "op-3", 1))
+	h.fetch.offerTogether(1, env(1, "edit", "a", "op-1", nil), scopeless, env(3, "edit", "c", "op-3", nil))
 	halted(t, h, statelog.ErrStopped)
 	for _, seq := range []uint64{1, 2, 3} {
 		if acked := h.fetch.ackCount(seq); acked != 0 {
@@ -557,14 +557,14 @@ func TestACompactedLogLosesNoRecordToARestart(t *testing.T) {
 			t.Parallel()
 			hold := storetest.HoldCommits(t)
 			h := newApplyHarnessOn(t, compactedDomain{}, store.Options{WrapDriver: hold.Wrap}, nil)
-			h.fetch.offer(1, env(1, "edit", "o1", "op-1", 1))
+			h.fetch.offer(1, env(1, "edit", "o1", "op-1", nil))
 			loop := h.looping(t)
 			until(t, "the write before", func() bool { return h.fetch.ackCount(1) >= 1 })
 			defer hold.Release()
 
 			// HELD: 2 and 3, their transaction at its commit, with 5 and 6 behind them.
 			hold.Arm()
-			h.fetch.offerTogether(2, env(2, "edit", "o2", "op-2", 1), env(3, "edit", "o3", "op-3", 1))
+			h.fetch.offerTogether(2, env(2, "edit", "o2", "op-2", nil), env(3, "edit", "o3", "op-3", nil))
 			if err := hold.AwaitHeld(t.Context(), 1); err != nil {
 				t.Fatalf("the write never reached its commit: %v", err)
 			}
@@ -578,7 +578,7 @@ func TestACompactedLogLosesNoRecordToARestart(t *testing.T) {
 			h.fetch.mu.Lock()
 			h.fetch.unplaced = tc.unplaced
 			h.fetch.mu.Unlock()
-			h.fetch.offerTogether(5, env(5, "edit", "o5", "op-5", 1), env(6, "edit", "o6", "op-6", 1))
+			h.fetch.offerTogether(5, env(5, "edit", "o5", "op-5", nil), env(6, "edit", "o6", "op-6", nil))
 			if tc.loopEnds {
 				h.looping(t)
 			} else {

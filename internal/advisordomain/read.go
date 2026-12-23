@@ -584,7 +584,7 @@ type RunRow struct {
 
 	Classes json.RawMessage
 	Model   json.RawMessage
-	// Kind is what the run does, [RunKindRules] for every run before kinds.
+	// Kind is what the run does, [RunKindRules] where its record names none.
 	Kind RunKind
 	// Findings are the episodes a look is into, none for another kind.
 	Findings []string
@@ -1048,8 +1048,8 @@ func (r *Reader) AlarmEpisodesPage(ctx context.Context, since time.Time, cursor 
 	return out, next, nil
 }
 
-// ProgressLine is one line of a deep run's progress as the log keeps it: its
-// step is empty for a line written before steps, which reads as a note.
+// ProgressLine is one line of a deep run's progress as the log keeps it: a
+// line with no step reads as a note.
 // LoggedAt is when the log took it, which a cut reads (zero in an older data
 // node's answer).
 type ProgressLine struct {
@@ -1127,8 +1127,7 @@ type UnownedRun struct {
 	// in an older data node's answer.
 	First, Last time.Time
 	// Started is when the run began on the fleet's time, as its lines carry
-	// it: zero where none did (an older build's lines, an older data node's
-	// answer).
+	// it: zero where none did.
 	Started fleettime.Started
 }
 

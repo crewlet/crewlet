@@ -1100,16 +1100,16 @@ func (f *changeFixture) purge(repo string) {
 // settle moves the code log's checkpoint to position, as an applier's commit does.
 func (f *changeFixture) settle(position int64) {
 	f.t.Helper()
-	f.exec(`INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, applied_version)
-		VALUES (?, 0, ?, 0, 0, 0) ON CONFLICT (stream) DO UPDATE SET seq = excluded.seq`,
+	f.exec(`INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, applied_fields)
+		VALUES (?, 0, ?, 0, 0, '[]') ON CONFLICT (stream) DO UPDATE SET seq = excluded.seq`,
 		gitlet.Domain{}.Stream().Name, position)
 }
 
 // retain files a record of repo's this node could not decode, at position.
 func (f *changeFixture) retain(position int64, repo string) {
 	f.t.Helper()
-	f.exec(`INSERT INTO code_log_deferred (position, subject, subject_kind, subject_id, version, payload, stored_at)
-		VALUES (?, ?, 'repo', ?, ?, x'00', 0)`, position, "repo."+repo, repo, gitlet.RecordVersion+1)
+	f.exec(`INSERT INTO code_log_deferred (position, subject, subject_kind, subject_id, payload, stored_at)
+		VALUES (?, ?, 'repo', ?, x'00', 0)`, position, "repo."+repo, repo)
 	f.exec(`INSERT INTO code_log_deferred_scope (position, path) VALUES (?, ?)`, position, gitlet.RepoPath(repo))
 }
 

@@ -14,7 +14,7 @@ import (
 // the slots of its earlier claims it stopped holding.
 func readRecord(t *testing.T, opID string, r atlas.Ref, withdrawn []string, claims ...atlas.Claim) []byte {
 	t.Helper()
-	rd := atlasdomain.Read{V: 1, Source: atlasdomain.Source{Kind: cloudflare.Kind, Name: cloudflare.Name},
+	rd := atlasdomain.Read{Source: atlasdomain.Source{Kind: cloudflare.Kind, Name: cloudflare.Name},
 		ObservedAt: claimsAt(claims), Withdrawn: withdrawn}
 	for _, c := range claims {
 		wire := wireClaim(opID, c)

@@ -85,8 +85,8 @@ func (k ObjectKind) Arbitrated() bool {
 	return k.Valid() && k != KindBarrier && k != KindTrimmed
 }
 
-// InstallsGate reports a kind whose unknown version must STOP the applier
-// rather than be filed for later. A conversation's purge and an owner's
+// InstallsGate reports a kind that must STOP the applier where this build cannot
+// read the record, never be filed for later. A conversation's purge and an owner's
 // erasure are this log's other gates, by their OPS ([RecordEnvelope.InstallsGate]).
 func (k ObjectKind) InstallsGate() bool { return k == KindEviction }
 

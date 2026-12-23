@@ -209,17 +209,20 @@ func TestTheDutyTrainsAnIndexAndItsRolloutConverges(t *testing.T) {
 	// generation than the duty's node, files every row of it and has the measurement.
 	h.peerFilesEveryRow(measured)
 
-	// AND EVERY RECORD THE DUTY PUBLISHED IS AT THE LOWEST VERSION THAT READS IT: the
-	// two that name the index, and no other, wait for a build that reads the name.
+	// AND EVERY RECORD THE DUTY PUBLISHED NAMES WHAT IT NEEDS: the two that name the
+	// index, and no other, wait for a build that reads the name.
 	seen := map[search.Op]int{}
 	for _, env := range published(t, h) {
 		seen[env.Op]++
-		want := 1
-		if env.Op == search.OpReassign || env.Op == search.OpMeasure {
-			want = 2
+		var want []string
+		switch env.Op {
+		case search.OpReassign:
+			want = []string{"ReassignRecord.Name"}
+		case search.OpMeasure:
+			want = []string{"MeasureRecord.Name"}
 		}
-		if env.V != want {
-			t.Fatalf("the duty published a %s record at version %d, want %d", env.Op, env.V, want)
+		if !slices.Equal(env.Needs, want) {
+			t.Fatalf("the duty published a %s record needing %q, want %q", env.Op, env.Needs, want)
 		}
 	}
 	if seen[search.OpCentroids] == 0 || seen[search.OpReassign] == 0 || seen[search.OpMeasure] == 0 {

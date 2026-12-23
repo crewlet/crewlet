@@ -153,10 +153,10 @@ The failover rule above assumed every data node reads a request alike. A rolling
 upgrade breaks that: a node of a newer build asks a data node of an older one,
 whose types declare less than the request holds. Decoded with a plain
 `json.Unmarshal`, a key the older build did not declare vanished and the write
-ran as something its writer never asked for — recorded by the older rule, under
-the lowest version that reads what was left, on every node, the newer ones
-included, with nothing said. The rest of the upgrade path keeps what a build
-cannot read rather than drop it (a state-log record is deferred, a parked run's
+ran as something its writer never asked for — recorded by the older rule, naming
+no field but those left, on every node, the newer ones included, with nothing
+said. The rest of the upgrade path keeps what a build cannot read rather than
+drop it (a state-log record is deferred, a parked run's
 unknown keys ride its row's `Extra`), and so does the service now. An
 operation's INPUTS — its arguments and the actor it runs as — cross under one
 rule whose two halves are the standard library's own (`internal/estate`'s

@@ -100,7 +100,7 @@ func (t *Translator) Translate(ctx context.Context, rec changefeed.Record) (
 	// TWO FILTERS BEFORE THE SECOND DECODE, and they answer different
 	// questions: whether this object is one anybody watches, and whether
 	// this gesture is one anybody is told about. Both are read off the
-	// envelope, which decodes at EVERY version — so a record from a newer
+	// envelope, which decodes whatever a record needs — so one from a newer
 	// build is filtered on the same terms as one from this build.
 	if !envelope.Subject.Kind.Routable() {
 		return changefeed.Delivery{}, false, nil
@@ -111,10 +111,10 @@ func (t *Translator) Translate(ctx context.Context, rec changefeed.Record) (
 
 	record, err := Decode(rec.Payload)
 	if err != nil {
-		var future *ErrFutureVersion
-		if errors.As(err, &future) {
+		var unread *statelog.UnreadError
+		if errors.As(err, &unread) {
 			log.DebugContext(ctx, "chat_change_from_a_newer_build",
-				"subject", envelope.Subject.String(), "version", future.Got)
+				"subject", envelope.Subject.String(), "unread", unread.Fields)
 			return changefeed.Delivery{}, false, changefeed.Defer(changefeed.DeferNewerRecord, err)
 		}
 		return changefeed.Delivery{}, false, fmt.Errorf(

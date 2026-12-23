@@ -505,7 +505,7 @@ func (r *directoryRig) apply(t *testing.T, subject iamdomain.Subject,
 	r.seq++
 	rec := iamdomain.MutationRecord{
 		RecordEnvelope: iamdomain.RecordEnvelope{
-			V: iamdomain.RecordVersion, OpID: fmt.Sprintf("op-%d", r.seq),
+			OpID:    fmt.Sprintf("op-%d", r.seq),
 			Subject: subject, Op: op, Writer: "node-a",
 			Scope: iamdomain.PeopleScope(person),
 		},
@@ -518,7 +518,7 @@ func (r *directoryRig) apply(t *testing.T, subject iamdomain.Subject,
 	}
 	record := statelog.Record{
 		Envelope: statelog.Envelope{
-			V: rec.V, Kind: string(subject.Kind),
+			Needs: rec.Needs, Kind: string(subject.Kind),
 			Subject: statelog.Subject{Kind: string(subject.Kind), ID: subject.ID},
 			Op:      string(op), OpID: rec.OpID, Writer: "node-a",
 		},

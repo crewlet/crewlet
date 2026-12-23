@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -53,11 +54,11 @@ func TestARecordChangingOneFileKeepsItInlineToTheBound(t *testing.T) {
 		keys[i] = fmt.Sprintf("%064d", i)
 	}
 	content := strings.Repeat("<", HarnessInlineMaxBytes/6)
-	record := HarnessFiles{V: 1, Handle: strings.Repeat("a", iam.MaxLogin), Harness: strings.Repeat("h",
+	record := HarnessFiles{Handle: strings.Repeat("a", iam.MaxLogin), Harness: strings.Repeat("h",
 		executorkeep.HarnessMaxBytes), Turn: &turn, LeftOut: worstLeftOut(), SeenRemoval: 1 << 62,
 		Put: []HarnessPut{{Path: strings.Repeat("<", executorkeep.HarnessPathMaxBytes), Kind: executorkeep.FileInstructions,
 			Format: strings.Repeat("f", executorkeep.FormatNameMaxBytes), Digest: executorkeep.FileDigest(content),
-			Size: int64(len(content)), Content: content,
+			Size: int64(len(content)), Content: content, Executable: true, Unloaded: true,
 			Entries: []HarnessEntries{{Turn: turn.Turn, Keys: keys}}}}}
 	if err := harnessWellFormed(OpHarnessApply, record); err != nil {
 		t.Fatalf("the premise: the worst record is refused: %v", err)
@@ -170,7 +171,7 @@ func unsetFields(vs ...any) (names []string) {
 func TestAMovedFileIsSizedByItsOwnPut(t *testing.T) {
 	t.Parallel()
 	w := harnessPlans{now: func() time.Time { return time.Unix(1796112000, 0).UTC() }}
-	record := HarnessFiles{V: baseRecordVersion, Handle: "swe", Harness: "claude-code", Put: []HarnessPut{
+	record := HarnessFiles{Handle: "swe", Harness: "claude-code", Put: []HarnessPut{
 		{Path: "memory/a.md", Kind: executorkeep.FileMemory, Content: "a"},
 		{Path: "memory/<b>.md", Kind: executorkeep.FileMemory, Content: strings.Repeat("<\"\n\u2028é", 100),
 			Entries: []HarnessEntries{{Turn: "t1", Keys: []string{"k"}}}}}}
@@ -188,16 +189,9 @@ func TestAMovedFileIsSizedByItsOwnPut(t *testing.T) {
 	}
 }
 
-// HarnessWideVersion is [harnessWideVersion] for the package's outer tests, which
-// name it and no number: it is written once, where it is declared.
-const HarnessWideVersion = harnessWideVersion
-
-// HarnessUnmergedVersion is [harnessUnmergedVersion], likewise.
-const HarnessUnmergedVersion = harnessUnmergedVersion
-
-// A RECORD PAST WHAT AN EARLIER BUILD HOLDS SAYS SO, AND IS STAMPED ABOVE THAT BUILD:
-// one file written or removed past 256, or one keyed entry past 512, takes the version
-// such a build retains, and one at those counts does not. The apply writes no row for
+// A RECORD PAST WHAT AN EARLIER BUILD HOLDS SAYS SO, AND SUCH A BUILD RETAINS IT:
+// one file written or removed past 256, or one keyed entry past 512, names the field
+// that says it, and one at those counts does not. The apply writes no row for
 // a record that says it wrong, and names it, its place and its counts in the log.
 //
 // Mutations, each red: move either bound with a set's; leave the removals or the
@@ -238,15 +232,15 @@ func TestARecordPastAnEarlierBuildsBoundsSaysSo(t *testing.T) {
 		for _, says := range []bool{c.wide, !c.wide} {
 			e := newEstate(t)
 			logs.Reset()
-			record := HarnessFiles{V: baseRecordVersion, Handle: "swe", Harness: "claude-code", Turn: &turn, Put: c.put,
+			record := HarnessFiles{Handle: "swe", Harness: "claude-code", Turn: &turn, Put: c.put,
 				Remove: c.remove, Wide: says}
 			subject := HarnessSubject("swe", "claude-code")
 			env, err := DecodeEnvelope(e.encode(subject, OpHarnessApply, harnessScope("swe"), record))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if (env.V == harnessWideVersion) != says {
-				t.Errorf("%s, wide %t: stamped %d", name, says, env.V)
+			if slices.Contains(env.Needs, fieldHarnessWide) != says {
+				t.Errorf("%s, wide %t: it needs %q", name, says, env.Needs)
 			}
 			at, rows := e.apply(subject, OpHarnessApply, harnessScope("swe"), record)
 			said := logs.String()

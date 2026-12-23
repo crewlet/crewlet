@@ -1191,7 +1191,7 @@ func TestAnUnreadableDeferredScopeIsRefusedInThisPackagesWords(t *testing.T) {
 func TestADeferredScopeRefusesAPointReadAndUncertifiesASetRead(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 9, "project/ENG"))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", needsLater, "project/ENG"))
 	if err := h.run(1); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -1223,9 +1223,9 @@ func TestADeferredScopeRefusesAPointReadAndUncertifiesASetRead(t *testing.T) {
 		t.Fatalf("a point read inside a deferred scope = %v, want a deferred "+
 			"refusal", err)
 	}
-	if !strings.Contains(refusal.Detail, "9") {
-		t.Errorf("the refusal does not name the record version an operator has "+
-			"to run a build for: %q", refusal.Detail)
+	if !strings.Contains(refusal.Detail, needsLater[0]) {
+		t.Errorf("the refusal does not name the field an operator has to run a "+
+			"build that reads: %q", refusal.Detail)
 	}
 	if got := appends.Load(); got != 0 {
 		t.Fatalf("a read that could never be certified appended %d barrier(s)", got)
@@ -1429,7 +1429,7 @@ func TestADeferralLandingWhileAReadWaitsIsCaughtByTheSecondProbe(t *testing.T) {
 	landing := &landsBetween{
 		inner: h.estate,
 		land: func() {
-			h.fetch.offer(1, env(1, "edit", "a", "op-1", 9, "project/ENG"))
+			h.fetch.offer(1, env(1, "edit", "a", "op-1", needsLater, "project/ENG"))
 			if err := h.run(1); err != nil {
 				t.Errorf("land the deferred record: %v", err)
 			}
@@ -1690,7 +1690,7 @@ func TestADeferralLandingDuringTheWaitIsCaughtWhenNoneWasDeferredBefore(t *testi
 			waiter := &landingWaiter{
 				stubWaiter: stubWaiter{at: healthy().Position},
 				land: func() {
-					h.fetch.offer(1, env(1, "edit", "a", "op-1", 9, "project/ENG"))
+					h.fetch.offer(1, env(1, "edit", "a", "op-1", needsLater, "project/ENG"))
 					if err := h.run(1); err != nil {
 						t.Errorf("land the deferred record: %v", err)
 					}
@@ -1739,7 +1739,7 @@ func TestADeferralLandingDuringTheWaitIsCaughtWhenNoneWasDeferredBefore(t *testi
 func TestAPointReadNamedByReferenceIsProbedWhereItResolves(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 9, "project/ENG"))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", needsLater, "project/ENG"))
 	if err := h.run(1); err != nil {
 		t.Fatalf("run: %v", err)
 	}

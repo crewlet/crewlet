@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"slices"
 	"sort"
@@ -327,9 +326,7 @@ func (r *retention) deferral(d *statelog.DomainInputs, running *runningLog,
 		return
 	}
 	d.DeferredAge = running.progress.deferredSinceValue().Age(now)
-	d.DeferredRecord = fmt.Sprintf("at %s, written at record version %d against "+
-		"the %d this build reads", record.Position, record.Version,
-		running.domain.RecordVersion())
+	d.DeferredRecord = record.Told()
 }
 
 // fleetTombstones folds each identity-claiming log's own tombstones into the

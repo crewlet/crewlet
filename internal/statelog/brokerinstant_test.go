@@ -30,9 +30,9 @@ func TestARecordsBrokerInstantReachesTheApplierAsOneValue(t *testing.T) {
 	}
 
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offerFramedStored(1, broker(1, east), sealedUnder(t, "k9", env(1, "edit", "a", "op-1", 1)))
-	h.fetch.offerStored(2, broker(2, east), env(2, "edit", "b", "op-2", 1))
-	h.fetch.offerStored(3, broker(3, west), env(3, "edit", "c", "op-3", 1))
+	h.fetch.offerFramedStored(1, broker(1, east), sealedUnder(t, "k9", env(1, "edit", "a", "op-1", nil)))
+	h.fetch.offerStored(2, broker(2, east), env(2, "edit", "b", "op-2", nil))
+	h.fetch.offerStored(3, broker(3, west), env(3, "edit", "c", "op-3", nil))
 	if err := h.run(3); err != nil {
 		t.Fatalf("run: %v", err)
 	}

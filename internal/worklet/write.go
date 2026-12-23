@@ -413,8 +413,8 @@ func (w *Writer) As(actor string, kind AuthorKind, provenance Provenance) *Write
 	clone.Actor = actor
 	clone.ActorKind = kind
 	// AN OPERATOR'S APPS ALONE: a seat's or a person's record names the seat,
-	// and apps on it would stamp the record at a version older builds retain
-	// for a field nothing reads.
+	// and apps on it would have a build that does not read them retain the
+	// record for a field nothing reads.
 	clone.ActorApps = nil
 	if kind == AuthorOperator {
 		clone.ActorApps = slices.Clone(provenance.Apps)
@@ -433,8 +433,8 @@ func (w *Writer) As(actor string, kind AuthorKind, provenance Provenance) *Write
 
 // recordedApps are the apps a record carries beside its actor
 // ([MutationRecord.ActorApps]): the writer's own on a record a later turn reads
-// ([Writer.carries]), nothing on any other, which stays at the version every
-// build reads. Asked by [Writer.recordedFor]'s rule.
+// ([Writer.carries]), nothing on any other, so every build reads it. Asked by
+// [Writer.recordedFor]'s rule.
 func (w *Writer) recordedApps(carries bool) []iam.Grant {
 	if !carries {
 		return nil
@@ -554,8 +554,8 @@ type Provenance struct {
 	//
 	// internal/estate refuses such a write before asking any node, and states
 	// it on arrival from the actor the provenance crosses inside, WHATEVER
-	// ARRIVED: an older build sends an empty one as no member, which a decoder
-	// of the provenance alone would never run for.
+	// ARRIVED: an empty one is sent as no member, which a decoder of the
+	// provenance alone would never run for.
 	WrittenFor types.WrittenFor `json:",omitzero"`
 
 	// Written is where the tasks this writer's records COMMIT to are reported,
@@ -1963,7 +1963,6 @@ func (w *Writer) decideAssigning(ctx context.Context, tx *sql.Tx, stamp statelog
 	if err != nil {
 		return statelog.Decision{}, err
 	}
-	apps := w.recordedApps(carries)
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return statelog.Decision{}, fmt.Errorf("worklet: encode the %s payload "+
@@ -1971,28 +1970,19 @@ func (w *Writer) decideAssigning(ctx context.Context, tx *sql.Tx, stamp statelog
 	}
 	record := MutationRecord{
 		RecordEnvelope: RecordEnvelope{
-			// NO VERSION: the encoder stamps the lowest one that reads
-			// what this record carries — see [RecordVersion].
 			OpID: opID, Subject: subject, Op: op,
 			CreatedAt: at, Gen: stamp.Gen, Writer: stamp.Writer, Scope: scope,
 		},
-		Kind:      kind,
-		Mutation:  body,
-		Actor:     w.Actor,
-		ActorKind: w.ActorKind,
-		ActorApps: apps,
-		// THE HISTORY ROW KEEPS THEM from this version on (ADR-0112).
-		ActorAppsKept: len(apps) > 0,
-		// THE NOTICE ROWS KEEP THE STATEMENT from this version on.
-		NoticeAsksKept: notify != nil && notify.Snapshot.CommentAsks != nil,
-		// AND WHETHER IT WOKE EACH RECIPIENT, from this version on, where it
-		// tells somebody it does not wake.
-		NoticeWokeKept: tellsWithoutWaking(notify, w.Actor),
-		WorkingFor:     writtenFor,
-		OperatorID:     w.OperatorID,
-		TurnID:         w.TurnID,
-		Chain:          w.Chain,
-		Notify:         notify,
+		Kind:       kind,
+		Mutation:   body,
+		Actor:      w.Actor,
+		ActorKind:  w.ActorKind,
+		ActorApps:  w.recordedApps(carries),
+		WorkingFor: writtenFor,
+		OperatorID: w.OperatorID,
+		TurnID:     w.TurnID,
+		Chain:      w.Chain,
+		Notify:     notify,
 	}
 	encoded, err := record.Encode()
 	if err != nil {

@@ -34,11 +34,9 @@ type FileCursor struct {
 	// zero for unknown ([Checkpoint.NewestAt]).
 	NewestAt time.Time
 
-	// AppliedVersion is the highest record version the copy's rows on the
-	// stream were applied from — zero where they were applied from none.
-	// Every writer of the row sets it, so a row holding none is refused
-	// rather than read as some version.
-	AppliedVersion int
+	// AppliedFields names every versioned field the records the copy's rows
+	// on the stream were applied from needed, sorted.
+	AppliedFields []string
 }
 
 // CursorsInFile reads every domain's committed checkpoint out of a COPY of the
@@ -74,17 +72,21 @@ func Cursors(ctx context.Context, db ReadEstate) (map[string]FileCursor, error) 
 	if err := db.Read(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `
 			SELECT stream, generation, seq, stream_created_at, stored_at, newest_stored_at,
-				applied_version
+				applied_fields
 			FROM statelog_cursor`)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
-			var stream string
-			var generation, seq, created, storedAt, newest, applied int64
+			var stream, applied string
+			var generation, seq, created, storedAt, newest int64
 			if err := rows.Scan(&stream, &generation, &seq, &created, &storedAt, &newest,
 				&applied); err != nil {
+				return err
+			}
+			fields, err := decodeFieldNames(applied)
+			if err != nil {
 				return err
 			}
 			out[stream] = FileCursor{
@@ -94,7 +96,7 @@ func Cursors(ctx context.Context, db ReadEstate) (map[string]FileCursor, error) 
 				StreamCreatedAt: store.DecodeTime(created),
 				StoredAt:        decodeInstant(storedAt),
 				NewestAt:        decodeInstant(newest),
-				AppliedVersion:  int(applied),
+				AppliedFields:   fields,
 			}
 		}
 		return rows.Err()

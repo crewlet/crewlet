@@ -34,7 +34,7 @@ const (
 	// was restarted with it — the ordinary middle of a key rotation.
 	retainedUnderUnknownKey retentionCause = "signed under a keyring key this node lacks"
 
-	// retainedFromNewerBuild is a record at a version this build cannot
+	// retainedFromNewerBuild is a record needing a field this build does not
 	// read: a peer already upgraded — the ordinary middle of a rollout.
 	retainedFromNewerBuild retentionCause = "written by a newer build"
 )
@@ -78,7 +78,7 @@ func retain(t *testing.T, e *Engine, b config.Bootstrap, why retentionCause,
 	case retainedUnderUnknownKey:
 		ring = recordseal.OneKey("rotated-in", "keyring-material-this-node-was-not-restarted-with")
 	case retainedFromNewerBuild:
-		rec.V = iamdomain.RecordVersion + 1
+		rec.Needs = []string{"Person.FromANewerBuild"}
 	}
 	signer, err := recordseal.NewSigner(domain.Name(), ring)
 	if err != nil {
@@ -127,7 +127,7 @@ func enrolRecord(t *testing.T, person, login, blind string) iamdomain.MutationRe
 	}
 	return iamdomain.MutationRecord{
 		RecordEnvelope: iamdomain.RecordEnvelope{
-			V: iamdomain.BaseRecordVersion, OpID: uuid.Must(uuid.NewV7()).String(),
+			OpID:    uuid.Must(uuid.NewV7()).String(),
 			Subject: iamdomain.DirectorySubject(), Op: iamdomain.OpEnrol,
 			CreatedAt: time.Now().UTC(), Writer: "node-peer",
 			Scope: iamdomain.PeopleScope(person),

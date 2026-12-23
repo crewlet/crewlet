@@ -3610,9 +3610,10 @@ export interface WorkIncomplete {
   /** What is affected. It does NOT say in which direction — that is what
    *  "cannot decode" means. */
   scope: string[];
-  /** The record version this node could not read, which is the one number an
-   *  operator needs to pick a build. */
-  version: number;
+  /** The record fields this node could not read: what an operator needs to
+   *  pick a build. Absent where the lowest record is held for another reason,
+   *  a key this node lacks or an earlier record it cannot apply. */
+  unread?: string[];
 }
 
 /** One aggregate over an answer's whole matched set. */

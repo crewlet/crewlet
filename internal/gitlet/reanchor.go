@@ -47,7 +47,6 @@ func (GenerationRecord) GenerationRecord(f statelog.GenerationFacts) (statelog.G
 	opID := f.OpID()
 	actor := generationActor(f)
 	body, err := json.Marshal(Generation{
-		V:               GateRecordVersion,
 		Generation:      f.Generation,
 		By:              actor.ID,
 		PrevHighest:     f.Inputs.Highest,
@@ -62,9 +61,8 @@ func (GenerationRecord) GenerationRecord(f statelog.GenerationFacts) (statelog.G
 	// The generation and writer are stamped: this record opens the generation
 	// it names, and the eviction gate reads its writer.
 	encoded, err := Encode(MutationRecord{
-		// NEVER [RecordVersion]: see [baseRecordVersion].
 		RecordEnvelope: RecordEnvelope{
-			V: baseRecordVersion, OpID: opID, Subject: subject, Op: OpGeneration,
+			OpID: opID, Subject: subject, Op: OpGeneration,
 			CreatedAt: f.At.UTC(), Gen: f.Generation, Writer: f.Writer,
 			Scope: Scope{DomainPath()},
 		},

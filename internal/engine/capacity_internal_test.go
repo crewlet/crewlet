@@ -2774,7 +2774,7 @@ func TestOnlyAPeerAtALaterGenerationHasReanchoredTheStream(t *testing.T) {
 			"vectors": {Generation: 9, AppliedThrough: 900},
 		}},
 	}
-	got := reanchoredPeers(rows, "tracker", pastRows{own: 3}, nil, "self", nil)
+	got, _ := reanchoredPeers(rows, "tracker", pastRows{own: 3}, nil, "self", nil)
 	want := []string{"already-reanchored", "reanchored-onto-an-empty-log"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("re-anchored peers = %v, want exactly %v: this node is not its own "+
@@ -2807,17 +2807,20 @@ func TestOnALogBuiltAgainAnyOfItsNumbersIsPastTheRows(t *testing.T) {
 	if past.after() != 0 {
 		t.Errorf("its openers are read after %d, want all of them", past.after())
 	}
-	got := reanchoredPeers(rows, "tracker", past, openers, "self", map[string]bool{"evicted": true})
-	if want := []string{"above-on-the-old", "on-the-new", "opened-alone"}; !slices.Equal(got, want) {
+	got, further := reanchoredPeers(rows, "tracker", past, openers, "self", map[string]bool{"evicted": true})
+	if want := []string{"on-the-new", "opened-alone"}; !slices.Equal(got, want) {
 		t.Errorf("over a rebuilt log the peers past these rows are %v, want %v", got, want)
+	}
+	if want := []string{"above-on-the-old"}; !slices.Equal(further, want) {
+		t.Errorf("further on the deleted log are %v, want %v", further, want)
 	}
 	if same := pastOf(3, old, old); same.after() != 3 || same.passed(rows[1].Domains["tracker"]) {
 		t.Errorf("over the stream the rows came from a peer at 1 is past rows at 3, or its openers read after %d", same.after())
 	}
 	// FROM ROWS ON THE NEW STREAM a higher number of the deleted one is past nothing.
 	// Mutation: compare the numbers whatever the stream.
-	got = reanchoredPeers(append(rows, row("later-on-the-new", 2, anew)), "tracker", pastOf(1, anew, anew), nil, "self", nil)
-	if want := []string{"later-on-the-new"}; !slices.Equal(got, want) {
+	got, further = reanchoredPeers(append(rows, row("later-on-the-new", 2, anew)), "tracker", pastOf(1, anew, anew), nil, "self", nil)
+	if want := []string{"later-on-the-new"}; !slices.Equal(got, want) || len(further) != 0 {
 		t.Errorf("past rows at 1 of the new stream are %v, want %v", got, want)
 	}
 }

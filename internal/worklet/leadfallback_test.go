@@ -111,10 +111,10 @@ func TestTheLeadIsWokenForUnownedWorkAndToldOfAnOwnersOwnChange(t *testing.T) {
 	file(dev, "t-move", "dev", "dev")
 	for name, rec := range told {
 		r.hears(name, rec, staff, nil)
-		if !rec.Notify.Snapshot.ByOwner || rec.V < worklet.OwnershipVersion {
-			t.Errorf("%s is recorded by_owner=%v at version %d; an owner's change says so "+
-				"at %d, or an older node applies it waking the lead", name,
-				rec.Notify.Snapshot.ByOwner, rec.V, worklet.OwnershipVersion)
+		if !rec.Notify.Snapshot.ByOwner || !slices.Contains(rec.Needs, "Snapshot.ByOwner") {
+			t.Errorf("%s is recorded by_owner=%v needing %q; an owner's change says so and "+
+				"names the field, or an older node applies it waking the lead", name,
+				rec.Notify.Snapshot.ByOwner, rec.Needs)
 		}
 		if !r.toldWithoutWaking(rec, "pm") {
 			t.Errorf("%s leaves the lead no notice; told, not woken, is still told", name)
@@ -147,9 +147,9 @@ func TestTheLeadIsWokenForUnownedWorkAndToldOfAnOwnersOwnChange(t *testing.T) {
 		"somebody else unassigns the owner": unassign(ana, "t-taken"),
 	} {
 		r.hears(name, rec, staff, nil, "pm")
-		if !rec.Notify.Snapshot.LeftUnassigned || rec.V < worklet.OwnershipVersion {
-			t.Errorf("%s is recorded left_unassigned=%v at version %d, want it at %d", name,
-				rec.Notify.Snapshot.LeftUnassigned, rec.V, worklet.OwnershipVersion)
+		if !rec.Notify.Snapshot.LeftUnassigned || !slices.Contains(rec.Needs, "Snapshot.LeftUnassigned") {
+			t.Errorf("%s is recorded left_unassigned=%v needing %q, want it set and named", name,
+				rec.Notify.Snapshot.LeftUnassigned, rec.Needs)
 		}
 	}
 	if !r.toldWithoutWaking(r.noticedOf("t-taken"), "dev") {

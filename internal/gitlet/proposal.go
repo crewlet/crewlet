@@ -624,7 +624,7 @@ const (
 	// entries: the envelope's keys, the subject, a one-path scope, an op id,
 	// the writer and the actor (a node id config admits, 64 bytes at most)
 	// and the payload's own keys — under 600 bytes measured with the longest
-	// node id, so a kibibyte. The limits test holds it against a real
+	// node id, and the names a push may need another 200, so a kibibyte. The limits test holds it against a real
 	// encoded record.
 	recordOverheadBytes = 1 << 10
 

@@ -61,7 +61,7 @@ func serviceInstruments() []Instrument {
 			Name: TrackerFeedDeferred, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"source", "reason"},
 			Shows: "Change records handed back for a peer that can read them, " +
-				"once per delivery: a version (`newer_record`) or an envelope " +
+				"once per delivery: a field (`newer_record`) or an envelope " +
 				"(`newer_envelope`) a newer build writes, or a frame sealed under " +
 				"a key this node does not hold (`unknown_key`). A rolling upgrade's " +
 				"or a key rotation's ordinary traffic for its minutes; one that " +

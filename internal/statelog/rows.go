@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // Rows is what the PUBLISHER reads from this node's own durable tables, as
@@ -90,13 +92,24 @@ type Deferral struct {
 	// Position is where the deferred record sits.
 	Position Position
 
-	// Version is the record version this build could not decode, which
-	// is the one number an operator needs to know which build to run.
-	Version int
+	// Unread names the fields the record needs and this build does not
+	// read, which is what an operator needs to know which build to run;
+	// none where it was retained for another reason ([UnreadIn]).
+	Unread []string
 
 	// Scope is the deferred record's own declared scope, so a refusal can
 	// name what is actually stale rather than the whole domain.
 	Scope ScopeSet
+}
+
+// Told is the deferral as a refusal says it: where the record sits and why this
+// node has not applied it.
+func (d Deferral) Told() string {
+	if len(d.Unread) == 0 {
+		return fmt.Sprintf("a record at %s this node has not applied yet", d.Position)
+	}
+	return fmt.Sprintf("a record at %s needing %s, which this build does not read",
+		d.Position, words.And(d.Unread))
 }
 
 // Snap is one committed state, seen once. Every field was read inside the

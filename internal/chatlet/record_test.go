@@ -50,13 +50,13 @@ func TestARecordFromANewerBuildRePublishesByteForByte(t *testing.T) {
 	}
 	original, err := chatlet.Encode(chatlet.MutationRecord{
 		RecordEnvelope: chatlet.RecordEnvelope{
-			V: chatlet.RecordVersion, OpID: uuid.NewString(),
+			OpID:    uuid.NewString(),
 			Subject: chatlet.MessageSubject(room), Op: chatlet.OpPost,
 			CreatedAt: time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC),
 			Gen:       2, Writer: "node-a", Scope: chatlet.ScopeSet{Subject: true},
 		},
 		Mutation: post, Actor: "sarah-chen", ActorKind: chatlet.AuthorAgent,
-		// The half this build does not know: a field a later version
+		// The half this build does not know: a field a later build
 		// added beside the eight reserved envelope keys.
 		Extra: map[string]json.RawMessage{
 			"huddle_id":   json.RawMessage(`"huddle-7"`),
@@ -69,7 +69,7 @@ func TestARecordFromANewerBuildRePublishesByteForByte(t *testing.T) {
 
 	back, err := chatlet.Decode(original)
 	if err != nil {
-		t.Fatalf("decode a record this build's own version wrote: %v", err)
+		t.Fatalf("decode a record this build wrote: %v", err)
 	}
 	if len(back.Extra) != 2 {
 		t.Fatalf("the decode kept %d unknown field(s), want 2 — a field it did "+
@@ -99,8 +99,8 @@ func TestACarriedFieldLosesToAKnownOne(t *testing.T) {
 	t.Parallel()
 	data, err := chatlet.Encode(chatlet.MutationRecord{
 		RecordEnvelope: chatlet.RecordEnvelope{
-			V: chatlet.RecordVersion, Subject: chatlet.ChannelSubject(uuid.NewString()),
-			Op: chatlet.OpPatch, Scope: chatlet.ScopeSet{Subject: true},
+			Subject: chatlet.ChannelSubject(uuid.NewString()),
+			Op:      chatlet.OpPatch, Scope: chatlet.ScopeSet{Subject: true},
 		},
 		Actor: "sarah-chen",
 		Extra: map[string]json.RawMessage{"actor": json.RawMessage(`"impostor"`)},
@@ -118,19 +118,19 @@ func TestACarriedFieldLosesToAKnownOne(t *testing.T) {
 	}
 }
 
-// THE ENVELOPE NEVER FAILS ON VERSION, AND THE PAYLOAD IS WHERE IT DOES.
+// THE ENVELOPE NEVER FAILS ON WHAT A RECORD NEEDS, AND THE PAYLOAD DOES.
 //
 // Without an envelope there is no position, no kind, no subject and no scope,
 // so a record that failed the first pass could only be DROPPED. With one, a
 // node that cannot read a newer peer's payload can still file the deferral
 // under the subject, probe for it, drop it through an eviction gate and
 // reprocess it after an upgrade.
-func TestTheEnvelopeDecodesAtEveryVersionAndThePayloadDoesNot(t *testing.T) {
+func TestTheEnvelopeDecodesWhateverARecordNeedsAndThePayloadDoesNot(t *testing.T) {
 	t.Parallel()
 	room := uuid.NewString()
 	future, err := chatlet.Encode(chatlet.MutationRecord{
 		RecordEnvelope: chatlet.RecordEnvelope{
-			V: chatlet.RecordVersion + 3, OpID: uuid.NewString(),
+			Needs: []string{"suite.Unread"}, OpID: uuid.NewString(),
 			Subject: chatlet.MessageSubject(room), Op: "huddle",
 			Scope: chatlet.ScopeSet{Subject: true}, Writer: "node-b",
 		},
@@ -151,16 +151,16 @@ func TestTheEnvelopeDecodesAtEveryVersionAndThePayloadDoesNot(t *testing.T) {
 	}
 
 	rec, err := chatlet.Decode(future)
-	var version *chatlet.ErrFutureVersion
-	if !errors.As(err, &version) {
-		t.Fatalf("Decode returned %v, want an *ErrFutureVersion", err)
+	var unread *statelog.UnreadError
+	if !errors.As(err, &unread) {
+		t.Fatalf("Decode returned %v, want a *statelog.UnreadError", err)
 	}
-	if version.Got != chatlet.RecordVersion+3 || version.Want != chatlet.RecordVersion {
-		t.Errorf("the version error says got %d want %d", version.Got, version.Want)
+	if !slices.Equal(unread.Fields, []string{"suite.Unread"}) {
+		t.Errorf("the refusal names %q, want the field this build does not read", unread.Fields)
 	}
-	if version.Subject != chatlet.MessageSubject(room) {
-		t.Errorf("the version error names subject %s — a version error with no "+
-			"subject is a record that can only be dropped", version.Subject)
+	if unread.Subject != chatlet.MessageSubject(room).String() {
+		t.Errorf("the refusal names subject %s — one with no subject is a "+
+			"record that can only be dropped", unread.Subject)
 	}
 	if rec.Subject != chatlet.MessageSubject(room) {
 		t.Errorf("Decode returned no envelope beside the error, and that is " +
@@ -170,20 +170,18 @@ func TestTheEnvelopeDecodesAtEveryVersionAndThePayloadDoesNot(t *testing.T) {
 
 // THE ENVELOPE STILL REFUSES WHAT LEAVES NOTHING TO FILE.
 //
-// "Never fails on version" is not "never fails": a record with no version at
-// all cannot be told apart from a newer build's, and one whose subject is not
-// a broker path has nowhere to be filed. Both are refusals about the record's
-// own legibility rather than about its age.
+// "Never fails on what a record needs" is not "never fails": one whose needs are
+// not a list of names cannot be judged readable or not, and one whose subject is
+// not a broker path has nowhere to be filed. Both are refusals about the
+// record's own legibility rather than about its age.
 func TestTheEnvelopeRefusesWhatLeavesNothingToFile(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, payload string }{
 		{"not json at all", `{`},
-		{"no version", `{"subject":{"k":"message","i":"room-1"},"op":"post"}`},
-		{"a zero version", `{"v":0,"subject":{"k":"message","i":"room-1"}}`},
-		{"a negative version", `{"v":-1,"subject":{"k":"message","i":"room-1"}}`},
-		{"no subject kind", `{"v":1,"subject":{"i":"room-1"},"op":"post"}`},
+		{"needs that are no list", `{"needs":2,"subject":{"k":"message","i":"room-1"},"op":"post"}`},
+		{"no subject kind", `{"subject":{"i":"room-1"},"op":"post"}`},
 		{"a subject id a broker reads as a pattern",
-			`{"v":1,"subject":{"k":"message","i":"room>"},"op":"post"}`},
+			`{"subject":{"k":"message","i":"room>"},"op":"post"}`},
 	} {
 		if _, err := chatlet.DecodeEnvelope([]byte(tc.payload)); err == nil {
 			t.Errorf("%s: the envelope pass accepted %s", tc.name, tc.payload)
@@ -194,7 +192,7 @@ func TestTheEnvelopeRefusesWhatLeavesNothingToFile(t *testing.T) {
 // A GATE IS ANSWERED FROM THE ENVELOPE ALONE, AND DESTRUCTION IS A GATE.
 //
 // The question has to be answerable by a node that cannot decode the payload,
-// because it is what turns an unknown version into a STOP rather than a
+// because it is what turns a record it cannot read into a STOP rather than a
 // deferral. An eviction is a gate by its KIND. An erase and a prune are gates
 // by their OP, on an ordinary channel subject, and they must be: both DELETE
 // rows, and a deferred deletion is a node still serving what every other node
@@ -605,7 +603,7 @@ func TestABarrierRefusesAnOpID(t *testing.T) {
 // statelogBarrier is the framework's own envelope for a read barrier.
 func statelogBarrier(opID string) statelog.Envelope {
 	return statelog.Envelope{
-		V: statelog.BarrierVersion, Kind: statelog.BarrierKind,
+		Kind:    statelog.BarrierKind,
 		Subject: statelog.Subject{Kind: statelog.BarrierKind},
 		OpID:    opID, Gen: 2,
 	}
@@ -706,8 +704,8 @@ func TestThePayloadDispatchIsOnTheKindAndOpTogether(t *testing.T) {
 		{chatlet.MessageSubject(room), chatlet.OpEdit, chatlet.MessageEdit{V: 1}},
 		{chatlet.MessageSubject(room), chatlet.OpDelete, chatlet.MessageDelete{V: 1}},
 		{chatlet.MessageSubject(room), chatlet.OpReact, chatlet.Reaction{V: 1}},
-		{chatlet.EvictionSubject("node-a"), chatlet.OpEviction, chatlet.Eviction{V: 1}},
-		{chatlet.GenerationSubject(3), chatlet.OpGeneration, chatlet.Generation{V: 1}},
+		{chatlet.EvictionSubject("node-a"), chatlet.OpEviction, chatlet.Eviction{}},
+		{chatlet.GenerationSubject(3), chatlet.OpGeneration, chatlet.Generation{}},
 	} {
 		body, err := json.Marshal(tc.payload)
 		if err != nil {
@@ -715,7 +713,7 @@ func TestThePayloadDispatchIsOnTheKindAndOpTogether(t *testing.T) {
 		}
 		got, err := chatlet.DecodeMutation(chatlet.MutationRecord{
 			RecordEnvelope: chatlet.RecordEnvelope{
-				V: chatlet.RecordVersion, Subject: tc.subject, Op: tc.op,
+				Subject: tc.subject, Op: tc.op,
 				Scope: chatlet.ScopeSet{Subject: true},
 			},
 			Mutation: body,
@@ -743,7 +741,7 @@ func TestThePayloadDispatchIsOnTheKindAndOpTogether(t *testing.T) {
 	} {
 		_, err := chatlet.DecodeMutation(chatlet.MutationRecord{
 			RecordEnvelope: chatlet.RecordEnvelope{
-				V: chatlet.RecordVersion, Subject: tc.subject, Op: tc.op,
+				Subject: tc.subject, Op: tc.op,
 			},
 			Mutation: json.RawMessage(`{"v":1}`),
 		})
@@ -762,8 +760,8 @@ func TestThePayloadDispatchIsOnTheKindAndOpTogether(t *testing.T) {
 	// decoded into a zero value the applier would write as a real change.
 	if _, err := chatlet.DecodeMutation(chatlet.MutationRecord{
 		RecordEnvelope: chatlet.RecordEnvelope{
-			V: chatlet.RecordVersion, Subject: chatlet.MessageSubject(room),
-			Op: chatlet.OpPost,
+			Subject: chatlet.MessageSubject(room),
+			Op:      chatlet.OpPost,
 		},
 	}); err == nil {
 		t.Error("a post with no payload decoded to an empty message")
@@ -976,14 +974,10 @@ func TestEveryPayloadRefusesWhatItWillNotWriteNamingTheField(t *testing.T) {
 		}},
 		{"a prune with no cutoff", "cutoff", chatlet.Prune{V: 1}},
 		{"an eviction naming no node", "node_id", chatlet.Eviction{
-			V: chatlet.GateRecordVersion, EvictedAt: time.Now().UTC(),
-		}},
-		{"an eviction at a version a gate may never take", "v", chatlet.Eviction{
-			V: chatlet.GateRecordVersion + 1, NodeID: "node-a",
 			EvictedAt: time.Now().UTC(),
 		}},
 		{"a reanchor claiming generation zero", "generation", chatlet.Generation{
-			V: 1, StreamCreatedAt: time.Now().UTC(),
+			StreamCreatedAt: time.Now().UTC(),
 		}},
 	} {
 		err := tc.payload.Validate()
@@ -1065,10 +1059,10 @@ func TestTheShapesARealCompanyWritesAreAccepted(t *testing.T) {
 		},
 		chatlet.Prune{V: 1, Cutoff: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)},
 		chatlet.Eviction{
-			V: chatlet.GateRecordVersion, NodeID: "node-b", EvictedBy: "node-a",
+			NodeID: "node-b", EvictedBy: "node-a",
 			EvictedAt: time.Now().UTC(),
 		},
-		chatlet.Generation{V: 1, Generation: 3, StreamCreatedAt: time.Now().UTC()},
+		chatlet.Generation{Generation: 3, StreamCreatedAt: time.Now().UTC()},
 	} {
 		if err := p.Validate(); err != nil {
 			t.Errorf("%T: a payload this package writes was refused: %v", p, err)

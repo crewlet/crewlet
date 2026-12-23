@@ -1,6 +1,7 @@
 package usage_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -9,78 +10,54 @@ import (
 	"github.com/crewlet/crewlet/internal/usage"
 )
 
-// A SEAT'S CODE DAY IS STAMPED BY WHAT IT COUNTS, AND ONLY WHERE IT COUNTS
-// SOMETHING: a day carrying changes and reviews is stamped 5, so a build below
-// 5 retains it rather than applying it with them dropped (replacing the day
-// upgraded nodes hold with one counting none); one counting failed checks or
-// ejections is stamped 6, held back the same way from a build at 5; a day with
-// none stays the base format. A code day rides a seat's record alone, never
-// below zero, never all zeros (which would hold older builds back needlessly).
+// A SEAT'S DAY NAMES THE FIELDS IT CARRIES, AND ONLY WHERE THEY COUNT SOMETHING:
+// a day carrying changes and reviews names the code day, so a build that does
+// not read it retains the record rather than replacing the day upgraded nodes
+// hold with one counting none; one counting failed checks or ejections names
+// each beside it; a day with none stays the base format. A code day rides a
+// seat's record alone, never below zero, never all zeros (which would hold older
+// builds back needlessly).
 //
-// Mutation: drop the Record.Code row from versionedFields — the code day is
-// stamped 1, red; drop the Record.Code.ChecksFailed row — the day counting
-// failed checks is stamped 5, red; publish a zero code day (Code:
-// &CodeDay{}) — the empty day is stamped 5, red.
-func TestASeatsCodeDayIsStampedByWhatItCounts(t *testing.T) {
+// Mutation: drop a row from versionedFields — the day carrying it leaves its
+// name out, red; accept a zero code day (Code: &CodeDay{}), red.
+func TestASeatsDayNamesTheFieldsItCarries(t *testing.T) {
 	t.Parallel()
-	stamp := func(r usage.Record) (int, error) {
-		t.Helper()
-		body, err := r.Encode()
-		if err != nil {
-			return 0, err
+	busyMS, workingMS := int64(90_000), int64(60_000)
+	for _, tc := range []struct {
+		name string
+		set  func(*usage.Record)
+		want []string
+	}{
+		{"no change or review", func(*usage.Record) {}, nil},
+		{"its changes and reviews", func(r *usage.Record) {
+			r.Code = &usage.CodeDay{ChangesOpened: 1, ReviewsGiven: 2, FindingsReceived: 3}
+		}, []string{"Record.Code"}},
+		{"its failed checks", func(r *usage.Record) {
+			r.Code = &usage.CodeDay{ChangesOpened: 1, ChecksFailed: 2}
+		}, []string{"Record.Code", "Record.Code.ChecksFailed"}},
+		{"its ejections", func(r *usage.Record) {
+			r.Code = &usage.CodeDay{Ejections: 1}
+		}, []string{"Record.Code", "Record.Code.Ejections"}},
+		{"its turn ledger", func(r *usage.Record) {
+			r.Ledger = []usage.LedgerRow{{Wake: "work_item:assignee", Disposition: "started",
+				Outcome: "moved", Turns: 1}}
+		}, []string{"Record.Ledger"}},
+		// A build that does not know the disposition would refuse the row.
+		{"a wake that joined a running turn", func(r *usage.Record) {
+			r.Ledger = []usage.LedgerRow{{Wake: "chat:mention", Disposition: "joined", Turns: 1}}
+		}, []string{"LedgerRow.Disposition joined", "Record.Ledger"}},
+		{"its busy time", func(r *usage.Record) { r.Turns.BusyMS = &busyMS },
+			[]string{"Turns.BusyMS"}},
+		{"its working time", func(r *usage.Record) { r.Turns.WorkingMS = &workingMS },
+			[]string{"Turns.WorkingMS"}},
+		{"a run nobody read whole", func(r *usage.Record) { r.Tokens[0].Gapped = 1 },
+			[]string{"Tokens.Gapped"}},
+	} {
+		day := seatRecord("node-a", "2026-09-23", "seat-1", "m")
+		tc.set(&day)
+		if got := needsOf(t, day); !slices.Equal(got, tc.want) {
+			t.Errorf("a seat's day carrying %s names %q, want %q", tc.name, got, tc.want)
 		}
-		env, err := usage.DecodeEnvelope(body)
-		if err != nil {
-			t.Fatalf("decode %s: %v", r.Subject, err)
-		}
-		return env.V, nil
-	}
-	coded := seatRecord("node-a", "2026-09-23", "seat-1", "m")
-	coded.Code = &usage.CodeDay{ChangesOpened: 1, ReviewsGiven: 2, FindingsReceived: 3}
-	if v, err := stamp(coded); err != nil || v != 5 {
-		t.Errorf("a seat's day counting its changes and reviews is stamped %d (%v), want 5", v, err)
-	}
-	if v, err := stamp(seatRecord("node-a", "2026-09-23", "seat-1", "m")); err != nil || v != 1 {
-		t.Errorf("a seat's day with no change or review is stamped %d (%v), want the base format's 1", v, err)
-	}
-	for name, c := range map[string]usage.CodeDay{"its failed checks": {ChangesOpened: 1, ChecksFailed: 2},
-		"its ejections": {Ejections: 1}} {
-		counted := seatRecord("node-a", "2026-09-23", "seat-1", "m")
-		counted.Code = &c
-		if v, err := stamp(counted); err != nil || v != 6 {
-			t.Errorf("a seat's day counting %s is stamped %d (%v), want 6", name, v, err)
-		}
-	}
-	ledgered := seatRecord("node-a", "2026-09-23", "seat-1", "m")
-	ledgered.Ledger = []usage.LedgerRow{{Wake: "work_item:assignee", Disposition: "started", Outcome: "moved", Turns: 1}}
-	if v, err := stamp(ledgered); err != nil || v != 7 {
-		t.Errorf("a seat's day carrying its turn ledger is stamped %d (%v), want 7", v, err)
-	}
-	busy := seatRecord("node-a", "2026-09-23", "seat-1", "m")
-	busyMS := int64(90_000)
-	busy.Turns.BusyMS = &busyMS
-	if v, err := stamp(busy); err != nil || v != 8 {
-		t.Errorf("a seat's day carrying its busy time is stamped %d (%v), want 8", v, err)
-	}
-	joined := seatRecord("node-a", "2026-09-23", "seat-1", "m")
-	joined.Ledger = []usage.LedgerRow{{Wake: "chat:mention", Disposition: "joined", Turns: 1}}
-	if v, err := stamp(joined); err != nil || v != 9 {
-		t.Errorf("a seat's day counting a wake that joined a running turn is stamped %d (%v), want 9: a "+
-			"build before it has no such disposition and would refuse the record", v, err)
-	}
-	working := seatRecord("node-a", "2026-09-23", "seat-1", "m")
-	workingMS := int64(60_000)
-	working.Turns.WorkingMS = &workingMS
-	if v, err := stamp(working); err != nil || v != 11 {
-		t.Errorf("a seat's day carrying its working time is stamped %d (%v), want 11", v, err)
-	}
-	gapped := seatRecord("node-a", "2026-09-23", "seat-1", "m")
-	gapped.Tokens[0].Gapped = 1
-	if v, err := stamp(gapped); err != nil || v != 12 {
-		t.Errorf("a seat's day counting a run nobody read whole is stamped %d (%v), want 12", v, err)
-	}
-	if usage.RecordVersion != 12 {
-		t.Errorf("this build reads version %d, want 12", usage.RecordVersion)
 	}
 
 	person := usage.Record{RecordEnvelope: usage.RecordEnvelope{Writer: "node-a",
@@ -97,6 +74,20 @@ func TestASeatsCodeDayIsStampedByWhatItCounts(t *testing.T) {
 			t.Errorf("a code day on %s record encoded", name)
 		}
 	}
+}
+
+// needsOf is the versioned fields r is published naming.
+func needsOf(t *testing.T, r usage.Record) []string {
+	t.Helper()
+	body, err := r.Encode()
+	if err != nil {
+		t.Fatalf("encode %s: %v", r.Subject, err)
+	}
+	env, err := usage.DecodeEnvelope(body)
+	if err != nil {
+		t.Fatalf("decode %s: %v", r.Subject, err)
+	}
+	return env.Needs
 }
 
 // A SEAT'S CODE DAY IS ITS HEAD ROW'S, REPLACED WITH IT: applied, a seat's day

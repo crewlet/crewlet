@@ -21,8 +21,8 @@ import (
 //
 // AND EVERY OTHER RECORD IS ANSWERED: none for one that writes no file (a
 // create, the barrier), and a refusal the backup recognises for an unreadable
-// record whose scope reaches a conversation. Mutation: answer a newer build's
-// file record as none, or spell the row file-first, and this fails.
+// record whose scope reaches a conversation. Mutation: answer a file record
+// needing an unread field as none, or spell the row file-first, and this fails.
 func TestAFileRecordNamesTheObjectItsRowNames(t *testing.T) {
 	t.Parallel()
 	n := newHarness(t)
@@ -82,10 +82,10 @@ func TestAFileRecordNamesTheObjectItsRowNames(t *testing.T) {
 		}
 		return out
 	}
-	newer := func(doc map[string]any) { doc["v"] = assistantdomain.RecordVersion + 1 }
+	unread := func(doc map[string]any) { doc["needs"] = []string{"suite.Unread"} }
 	for name, payload := range map[string][]byte{
-		"a file record a newer build wrote":           rewritten(stored, newer),
-		"a conversation's create a newer build wrote": rewritten(created, newer),
+		"a file record needing an unread field": rewritten(stored, unread),
+		"a create needing an unread field":      rewritten(created, unread),
 		"a kind this build has never heard of": rewritten(stored, func(doc map[string]any) {
 			doc["subject"].(map[string]any)["k"] = "folder"
 		}),

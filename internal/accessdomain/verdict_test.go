@@ -252,14 +252,13 @@ func TestOneGiverRecordsOneVerdictPerRequest(t *testing.T) {
 	}
 }
 
-// A VERDICT RECORD IS RETAINED BY A BUILD THAT PREDATES IT: the writer stamps
-// a verdict and its reseal at the version its kind was introduced at, which a
-// build reading only the base format holds back rather than faults on, while a
-// told record beside it stays readable by every build.
+// A VERDICT RECORD NAMES ITS KIND, and so does its reseal, so a build without
+// the verdict's applier retains both rather than faults on them, while a told
+// record beside them names nothing and is read by every build.
 //
-// Mutation: drop the verdict's row from versionedFields and both records are
-// stamped at 1, which a build without the verdict's applier would fault on.
-func TestAVerdictRecordIsRetainedByABuildThatPredatesIt(t *testing.T) {
+// Mutation: drop the verdict's row from versionedFields and both records name
+// nothing.
+func TestAVerdictRecordNamesItsKind(t *testing.T) {
 	t.Parallel()
 	log := openAccessLog(t)
 	node := newWriteNode(t, log, "data-1")
@@ -279,7 +278,9 @@ func TestAVerdictRecordIsRetainedByABuildThatPredatesIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stamped := map[accessdomain.OpKind]int{}
+	verdict := []string{"Subject.Kind verdict"}
+	needs := map[accessdomain.OpKind][]string{accessdomain.OpVerdict: verdict, accessdomain.OpResealed: verdict}
+	written := map[accessdomain.OpKind]int{}
 	for seq := uint64(1); seq <= end; seq++ {
 		_, payload, _, _, err := log.At(t.Context(), seq)
 		if err != nil {
@@ -293,14 +294,15 @@ func TestAVerdictRecordIsRetainedByABuildThatPredatesIt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		stamped[accessdomain.OpKind(env.Op)] = env.V
-		if env.Kind == string(accessdomain.KindVerdict) && env.ReadableBy(1) {
-			t.Errorf("the %s record on %s is readable by a build at the base format", env.Op, env.Subject)
+		op := accessdomain.OpKind(env.Op)
+		written[op]++
+		if want := needs[op]; !slices.Equal(env.Needs, want) {
+			t.Errorf("the %s record on %s names %q, want %q", op, env.Subject, env.Needs, want)
 		}
 	}
-	if want := map[accessdomain.OpKind]int{accessdomain.OpTold: 1, accessdomain.OpVerdict: 2,
-		accessdomain.OpResealed: 2}; !maps.Equal(stamped, want) {
-		t.Errorf("the records are stamped %v, want %v", stamped, want)
+	if want := map[accessdomain.OpKind]int{accessdomain.OpTold: 1, accessdomain.OpVerdict: 1,
+		accessdomain.OpResealed: 1}; !maps.Equal(written, want) {
+		t.Errorf("the log holds %v, want %v", written, want)
 	}
 }
 

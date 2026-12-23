@@ -117,7 +117,7 @@ const (
 	// PushEntry.Change). One that does not apply cleanly stops it, nothing
 	// stored, every conflicting path named. A write is no record (this file's
 	// doc), so the kind takes no versionedFields row, and the push opens its
-	// change in the base format ([RecordVersion]).
+	// change in the base format.
 	WriteRevertChange EngineWriteKind = "revert_change"
 )
 

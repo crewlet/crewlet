@@ -465,11 +465,9 @@ func DecodeMessage(data []byte) (Message, error) {
 
 // checkDocumentVersion refuses a document a newer build wrote.
 //
-// NAMED FOR THE DOCUMENT, because this package has two versions that are not
-// the same number and never move together: [RecordVersion] is the shape of
-// what is published on the log, and [DocumentVersion] is the shape of what is
-// stored in a row. A bare `checkVersion` here would be an invitation to hold
-// one against the other.
+// NAMED FOR THE DOCUMENT: [DocumentVersion] is the shape of what is stored in a
+// row, while what is published on the log has no version and names the fields it
+// needs ([RecordEnvelope.Needs]).
 func checkDocumentVersion(got int) error {
 	if got > DocumentVersion {
 		return ErrUnknownVersion{Got: got, Want: DocumentVersion}

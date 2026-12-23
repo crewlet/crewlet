@@ -2,6 +2,7 @@ package advisordomain_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -253,17 +254,17 @@ func writeLines(t *testing.T, n *writeNode, run string, started fleettime.Starte
 
 // AN INTERRUPTED RUN BEGINS AT ITS DEAD HOLDER'S FLEET START, whatever the
 // closer's clock reads: the start minted once before the run, carried on its
-// lines, and it ends at the closer's own reading. Lines an older build wrote
-// carry no start and close as a run of no length at that reading. Mutations:
+// lines, and it ends at the closer's own reading. Lines that carry no
+// start close as a run of no length at that reading. Mutations:
 // read the start as the lines' own instants (MIN(p.at)), or as the closer's
 // reading, and the run is shown begun when it was not.
 func TestAnInterruptedRunBeginsAtItsDeadHoldersFleetStart(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openAdvisorLog(t), "data-1")
-	orphan, older := uuid.NewString(), uuid.NewString()
+	orphan, unstarted := uuid.NewString(), uuid.NewString()
 	deadStart := fleettime.StoredStarted(writerClock.Add(-48 * time.Hour))
 	writeLines(t, n, orphan, deadStart)
-	writeLines(t, n, older, fleettime.Started{})
+	writeLines(t, n, unstarted, fleettime.Started{})
 	ahead := func() (time.Duration, time.Duration, bool) { return 6 * time.Hour, time.Second, true }
 	d := &duty.Duty{Log: duty.LogOf(n.reader(), n.writer, n.now), Read: observing{}, NewID: uuid.NewString,
 		Now: n.now, Zone: func() *time.Location { return time.UTC }, Fleet: fleettime.New(n.now, ahead)}
@@ -271,7 +272,7 @@ func TestAnInterruptedRunBeginsAtItsDeadHoldersFleetStart(t *testing.T) {
 		t.Fatalf("the tick failed: %v", err)
 	}
 	closed := advisor.FleetReading(d.Fleet).Started().Shown()
-	for run, from := range map[string]time.Time{orphan: deadStart.Shown(), older: closed} {
+	for run, from := range map[string]time.Time{orphan: deadStart.Shown(), unstarted: closed} {
 		got, found, err := n.reader().Run(t.Context(), run, stale)
 		if err != nil || !found || got.Status != advisordomain.RunInterrupted ||
 			!got.StartedAt.Equal(from) || !got.EndedAt.Equal(closed) {
@@ -281,11 +282,10 @@ func TestAnInterruptedRunBeginsAtItsDeadHoldersFleetStart(t *testing.T) {
 	}
 }
 
-// A RUN'S FLEET START IS STAMPED AT THE VERSION THAT CARRIES IT: a progress
-// line with `started` is version 5, so a build without the column retains it
-// rather than applies a line whose start it would drop. Mutation: drop its row
-// from versionedFields and the line is stamped below 5.
-func TestARunsFleetStartIsStampedAtTheVersionThatCarriesIt(t *testing.T) {
+// A LINE CARRYING ITS RUN'S FLEET START NAMES IT, so a build without the column
+// retains the line rather than applies one whose start it would drop. Mutation:
+// drop its row from versionedFields and the line names only its op.
+func TestALineCarryingItsRunsFleetStartNamesIt(t *testing.T) {
 	t.Parallel()
 	run := uuid.NewString()
 	body, err := rawRecord(advisordomain.RunSubject(run), "data-1", "op-started", advisordomain.OpProgress, sentinel(),
@@ -295,8 +295,8 @@ func TestARunsFleetStartIsStampedAtTheVersionThatCarriesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	env, err := advisordomain.DecodeEnvelope(body)
-	if err != nil || env.V != 5 {
-		t.Errorf("a line carrying its run's start is stamped version %d (%v), want 5", env.V, err)
+	if want := []string{"Op progress", "RunProgress.Started"}; err != nil || !slices.Equal(env.Needs, want) {
+		t.Errorf("a line carrying its run's start names %q (%v), want %q", env.Needs, err, want)
 	}
 }
 

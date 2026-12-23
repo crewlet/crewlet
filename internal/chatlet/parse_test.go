@@ -606,7 +606,7 @@ func TestARelayedRecordANewerBuildWroteIsDeferredToAPeer(t *testing.T) {
 	if err := json.Unmarshal(payload, &body); err != nil {
 		t.Fatalf("read the record back: %v", err)
 	}
-	body["v"] = chatlet.RecordVersion + 1
+	body["needs"] = []any{"MessagePost.Later"}
 
 	_, err = chatlet.NewParser().Parse(t.Context(), types.RawWebhook{Body: body},
 		company(t, []string{"jane", "eng"}))

@@ -36,7 +36,7 @@ func TestATrimmedRecordIntersectsNothing(t *testing.T) {
 }
 
 // TestTheTrimmedRecordIsItsLiteral, through the encoder the trim calls: the
-// base version whatever this build reads, the writer the eviction gate reads,
+// base format whatever this build reads, the writer the eviction gate reads,
 // the floor in the subject, no operation id, and the framework's check passes.
 func TestTheTrimmedRecordIsItsLiteral(t *testing.T) {
 	t.Parallel()
@@ -49,7 +49,7 @@ func TestTheTrimmedRecordIsItsLiteral(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if rec.V != 1 || rec.OpID != "" || rec.Writer != "node-a" || rec.Gen != 3 ||
+	if len(rec.Needs) != 0 || rec.OpID != "" || rec.Writer != "node-a" || rec.Gen != 3 ||
 		rec.Op != artifactsdomain.OpTrimmed ||
 		rec.Subject != (artifactsdomain.Subject{Kind: artifactsdomain.KindTrimmed, ID: "3.42"}) {
 		t.Fatalf("the trimmed record decodes as %+v", rec.RecordEnvelope)

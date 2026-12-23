@@ -279,8 +279,8 @@ func TestADeleteTheEngineRefusesSaysWhatToCheck(t *testing.T) {
 			"hold no \"memory/notes.md\": check the path"},
 		{&builtin.SeatMemoryNotHeld{Part: builtin.SeatMemoryEntry}, tools.RefusalNotFound,
 			"holds no entry \"notes.md\": check the entry's key"},
-		{&builtin.SeatMemoryNotYet{Why: "node data-b reads the executor log to record version 15"},
-			tools.RefusalUnavailable, "record version 15"},
+		{&builtin.SeatMemoryNotYet{Why: "node data-b does not read harness_apply"},
+			tools.RefusalUnavailable, "does not read harness_apply"},
 		{fmt.Errorf("remove: %w", &executordomain.PartOfSkillError{Path: "skills/deploy/go.sh",
 			Skill: "skills/deploy"}), tools.RefusalInvalid, "`skills/deploy/go.sh` is part of the skill " +
 			"`skills/deploy`, which is kept as one entry: deleting one of its files would leave the skill " +

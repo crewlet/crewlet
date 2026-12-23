@@ -287,12 +287,12 @@ func TestACodeWriteWhoseCarrierAndCeilingDisagreeIsRefused(t *testing.T) {
 			requireConversationRefused(t, n, before, said, err, gitlet.ConversationRefusalNotPermitted, "may not")
 		default:
 			requireConversed(t, said, err)
-			// AN OLDER SENDER'S WRITE RECORDS NOBODY, at version 1, though its
-			// routing still wakes plat-lead.
-			if v, _, carried := carriedRecord(t, n, said.Position); !tc.writtenFor.Stated() &&
-				(v != 1 || len(carried) != 1 || carried[0] != nil) {
-				t.Errorf("the comment made for %s records %v at version %d, want a routing carrying nobody at "+
-					"version 1", tc.name, carried, v)
+			// AN OLDER SENDER'S WRITE RECORDS NOBODY, its record needing nothing,
+			// though its routing still wakes plat-lead.
+			if needs, _, carried := carriedRecord(t, n, said.Position); !tc.writtenFor.Stated() &&
+				(len(needs) != 0 || len(carried) != 1 || carried[0] != nil) {
+				t.Errorf("the comment made for %s records %v and needs %v, want a routing carrying nobody and "+
+					"nothing needed", tc.name, carried, needs)
 			}
 		}
 

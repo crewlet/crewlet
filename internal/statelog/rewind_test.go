@@ -197,7 +197,7 @@ func TestALogEachNodeKeepsItselfIsReanchoredOnEach(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, anonymousProbe{})
 	for seq := uint64(1); seq <= 3; seq++ {
-		h.fetch.offer(seq, env(seq, "edit", "object", "op-"+string(rune('0'+seq)), 1))
+		h.fetch.offer(seq, env(seq, "edit", "object", "op-"+string(rune('0'+seq)), nil))
 	}
 	if err := h.run(3); err != nil {
 		t.Fatalf("run through 3: %v", err)
@@ -335,7 +335,7 @@ func clockedAs(t *testing.T, node string, n uint64) (*applyHarness, *time.Time) 
 	}
 	h.runner = runner
 	for seq := uint64(1); seq <= n; seq++ {
-		h.fetch.offer(seq, env(seq, "edit", "object", "op-"+string(rune('0'+seq)), 1))
+		h.fetch.offer(seq, env(seq, "edit", "object", "op-"+string(rune('0'+seq)), nil))
 	}
 	if err := h.run(n); err != nil {
 		t.Fatalf("run through %d: %v", n, err)

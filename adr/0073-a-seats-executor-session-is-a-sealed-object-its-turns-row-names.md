@@ -1425,16 +1425,16 @@ dispatch's launch its own fence refused, a row the seat's next holder finished
 after all.
 
 **The end carries the turn's newest capture where it was not kept**
-(`executorkeep.Unkept`): the row keeps the session an older capture of it
+(`executorkeep.Unkept`): applied, the row keeps the older capture's session it
 names and says the turn went on past it (a later amendment), so the log never
-names an older session as the turn's last — the end being recorded, on every path but a frame's that
-found no row, by the run's ending that read the row's stamps. And where the
-run's ending decides the end from the row and the run's bridged log alone — a
-loss, a stop — it says whether the turn's reply is known to have reached its
-party read off every round's successful calls, the earlier rounds' folded into
-the log by the opening that starts a new round (`DeliveryUnknown` where the log
-elided calls or could not be read); a turn its resumed frame ends says what
-that frame's loop established.
+tells an older session as the turn's last — the end being recorded, on every
+path but a frame's that found no row, by the run's ending that read the row's
+stamps. And where the run's ending decides the end from the row and the run's
+bridged log alone — a loss, a stop — it says whether the turn's reply is known
+to have reached its party read off every round's successful calls, the earlier
+rounds' folded into the log by the opening that starts a new round
+(`DeliveryUnknown` where the log elided calls or could not be read); a turn its
+resumed frame ends says what that frame's loop established.
 
 ## Amendment: a stopped or lost job is ended before its session is taken
 
@@ -1593,15 +1593,14 @@ which this record bars, and it would contend with the reader's own capture.
 A read of a sibling released meanwhile reads its row again and says that it
 was released, rather than holding it.
 
-**Record version 2.** The `begin`, and a capture's context and cut-off — the
+**Versioned fields.** The `begin`, and a capture's context and cut-off — the
 whole input of its session's last request and whether its harness was cut off,
 which only the run record held, deleted with the turn, and which a launch
 continuing a session after its turn ended needs for its budget floor and its
-brief — are rows of the domain's versioned fields at version 2, though no tag
-has shipped any of them: a build reading version 1 would fault on the unknown
-op and apply a capture without the two fields, and with the rows it retains both
-until it can apply them. A capture recording neither stays at version 1. The
-capture fills both from the run's stamp of it.
+brief — are rows of the domain's versioned fields, though no tag has shipped any
+of them: were the record not to name them, a build without the rows would fault
+on the unknown op and apply a capture without the two fields; because it names
+them, that build retains both until it can apply them. The capture fills both from the run's stamp of it.
 
 **A read names each conversation's head**: a page of a seat's rows names the
 head of every conversation its rows name, and one row's read its
@@ -1783,7 +1782,7 @@ written as the job is collected and before its turn resumes, which every decisio
 relaunch asks reads: its kept capture (`ContinuityOf`), its frozen base
 (`BaseContinuityOf`) and the box's own copy (`continueSession`, `inParkedBox`). The
 turn's end carries them, with how, to this log (`Ending.SpentSessions`) as it
-carries a capture that was not kept, which is record version 8, since a build
+carries a capture that was not kept, a versioned field, since a build
 applying that end without reading them would leave its copy of the rows naming
 sessions no other node's names.
 
@@ -2263,14 +2262,14 @@ A launch whose job never started worked no session past the one before it, so
 it is not counted: a relaunch whose harness would not start leaves the session
 it followed the turn's last word.
 
-**Decided on what the record did not keep, not only on what it kept.** A
-capture the record holds refused can be on the log all the same: a record its
-taker had handed on before a wait's settle read the turn's row and found it not
-there, which the log takes after (the amendment naming a capture's taker lease:
-"what the fence cannot reach"). So a turn whose record kept nothing may have
-its row naming a session older than the newest capture its end names unkept.
-Every unkept capture an end names therefore rides an end that says the turn
-went on: an end without `went_on` names no unkept capture at all.
+**Decided on what the record did not keep, not only on what it kept.** A capture
+the record holds refused can be on the log all the same: a record its taker had
+handed on before a wait's settle read the turn's row and found it not there,
+which the log takes after (the amendment naming a capture's taker lease: "what
+the fence cannot reach"). So a turn whose record kept nothing may have its row
+naming a session older than the newest capture its end names unkept. Every
+unkept capture an end names therefore rides an end that says the turn went on:
+an end without `went_on` names no unkept capture at all.
 
 **And the end names the turn's last word, which a reader holds the row's place
 to** (`executorkeep.Ending.LastWord`). Decided off the run's record, `went_on`
@@ -2290,11 +2289,10 @@ is right whichever side of the end the late record landed on: one the log took
 before the end, whether before the end was decided or after, is the row's place,
 and one it took after is refused by the end's tombstone, which leaves the row
 older than the last word. An end that read the turn's row before it decided
-would only narrow the race, since the late record can land between that read
-and the end, and an apply that decided it would need the last word all the
-same. The field rides only beside `went_on`, so it stamps no end at a version
-`went_on` had not; it is a row of record version 4 (`End.Ending.LastWord`) all
-the same, since a field's version is its own.
+would only narrow the race, since the late record can land between that read and
+the end, and an apply that decided it would need the last word all the same. The
+field rides only beside `went_on`, and is a versioned field of its own
+(`End.Ending.LastWord`) all the same.
 
 **An end that says so keeps the row's session.** It never takes it off for an
 unkept attempt, and it absorbs and dedupes as any turn whose row keeps a
@@ -2307,9 +2305,9 @@ kept is one only the seat's budget releases: a row released so says the budget
 released it, beside the newer capture that was not kept (`Session.NotKept`),
 never that the capture its end named took it.
 
-**It is record version 4** (`End.Ending.WentOn`, and `End.Ending.LastWord`
-beside it), so a build that reads less retains the end rather than apply it by
-another rule, which would leave its copy apart from every other's.
+**Both are versioned fields** (`End.Ending.WentOn`, `End.Ending.LastWord`), so a
+build that does not read them retains the end rather than apply it by another
+rule, which would leave its copy apart from every other's.
 
 **What the row says, and to whom.** `executordomain.Session.WentOn` is true of
 a row naming an object whose ending says its turn went on past that session
@@ -3946,7 +3944,7 @@ an older relaunch ignores it. An older host's reply carries no `LastRequest`,
 which leaves the record the carried figure, or none; an older collector ignores
 it, and its claim's resume misses the figure. An older engine skips the new
 stream lines' unknown type; a newer one finds none in an older script's stream.
-No state-log record, no `RecordVersion` and no `coord.ProtocolVersion` change.
+No state-log record, no versioned field and no `coord.ProtocolVersion` change.
 
 **What it does not reach.** A Claude Code release that drops
 `parent_tool_use_id` leaves every job unmeasured, which the collection says at
@@ -4073,7 +4071,7 @@ capture an older build took or a job it collected is told as cut off and its
 guard holds no skill. An older asker computed `BoxReadBudget` without the read's
 share, so a newer host's read spends up to 27 s of it, cutting the read's own
 steps from 45 s to 18 s before the take is cut. An older relaunch tells as
-before. No state-log record, no `RecordVersion`, no `coord.ProtocolVersion`
+before. No state-log record, no versioned field, no `coord.ProtocolVersion`
 change.
 
 ## Amendment: an OpenCode run's calls to its own server are bounded, inside the end's wait
@@ -5571,7 +5569,7 @@ host's reply names no provider and an OpenCode collection's read on an older
 host reads no count, each leaving the floor on the last request's input. An
 older asker computed `BoxReadBudget` for an OpenCode collection without the
 read's share, so a newer host's read spends up to 27 s of it, as the
-Claude Code read did once. No state-log record, no `RecordVersion`, no
+Claude Code read did once. No state-log record, no versioned field, no
 `coord.ProtocolVersion` change.
 
 **What it leaves.** The overflow route: a server whose real count passes its
@@ -5644,7 +5642,7 @@ build; a record an older build wrote names no writer, so a copy it collected
 and a newer build continues in its box is told as a summary. Nothing else is
 on the wire: the tellings, the point and its marks live in one process, the
 runner's and the launch's, and never leave the launch. No state-log record,
-no `RecordVersion`, no `coord.ProtocolVersion` change.
+no versioned field, no `coord.ProtocolVersion` change.
 
 **What it leaves.** A first request OpenCode does compact hands the model the
 system prompt and one user message: a checkpoint saying "Treat it as
@@ -5695,7 +5693,7 @@ whose brief rendered the most closed rounds.
 
 **Mid-upgrade.** A lead is a sealed value in the run's leads part, read by its
 kind: an older build reads a fresh lead as a kind it does not know and tells it
-as a message that cannot be read here. No record, row field, `RecordVersion` or
+as a message that cannot be read here. No record, row field, versioned field or
 `coord.ProtocolVersion` changes; each fresh lead weighs a few hundred bytes of
 the leads part's own share (`sandbox.MaxKeptLeadBytes`).
 
@@ -5880,7 +5878,7 @@ only counted the call is credited none at any point.
 **The drain saves `direct` OpenCode jobs** with no code of its own: it takes
 every running job whose runner saves, one pack after another.
 
-**No record version or protocol moves.** `LaunchRecord.Continued` is a row
+**No versioned field and no protocol moves.** `LaunchRecord.Continued` is a row
 field of at most 86 bytes, which an older build's write keeps in
 `LaunchRecord.Extra`; no stamp field is added, and the save reads the room
 with a script of its own, so a job any build launched is saved. A node without the identity
@@ -6091,7 +6089,7 @@ lists it again. A carried call's identity is seeded twice into the turn's call
 log, once unfinished by the collection that read it in flight. Each is the safe
 direction.
 
-**Mid-upgrade.** No wire key and no record version: a late call with no place
+**Mid-upgrade.** No wire key and no versioned field: a late call with no place
 is a shape the log already carries. An older build appending the record drops
 it, as before.
 
@@ -6140,7 +6138,7 @@ a lead's (ADR-3065), so its session holds that conversation's context; that
 conversation's next turn read its own older head and started without it.
 
 **A turn's `end` names every other conversation whose wake a step of its run
-read** (`End.Served`, record version 5, at most eight), and the apply writes
+read** (`End.Served`, a versioned field, at most eight), and the apply writes
 one served row per conversation beside the turn's one row
 (`executor_session_serves`). A conversation's head, endings and siblings read
 its served rows beside its own. **A served row is placed where the end
@@ -6159,8 +6157,8 @@ row; the retention and a seat's removal take the turn's served rows with it.
 other conversations' rows. Both stay arbitrated on the turn's own
 conversation, since neither decides anything from another's snapshot.
 
-**Mid-upgrade.** A build reading version 4 retains a version 5 end, and every
-later record of its seat, until it is upgraded.
+**Mid-upgrade.** A build that does not read `End.Served` retains an end carrying
+it, and every later record of its seat, until it is upgraded.
 
 ## Amendment: a Qwen Code continuation's first request is judged in its box, and its run's start is a counted prefix
 
@@ -6219,7 +6217,7 @@ and 850,000, its settings' sources and image trigger, and 94 runs append-only.
 Not measured, and told as a summary where met: a provider refusing a Qwen Code
 first request over its window.
 
-**Mid-upgrade.** No record version moves. An older build carries
+**Mid-upgrade.** No versioned field is added. An older build carries
 `run_after_lines` among a capture's unknown keys, reads no start from it, and
 its take reads no `from` of a chat file's shape, so it tells everything.
 
@@ -6231,7 +6229,7 @@ A session was bound to its harness alone, so a launch under one entry could
 continue a session another entry created, on whatever that harness kept.
 
 **Every capture names the entry its session ran under** (`Capture.Entry`,
-record version 6): the job's own launch's (`LaunchRecord.Entry`), never the
+a versioned field): the job's own launch's (`LaunchRecord.Entry`), never the
 box's word, an identity built from the entry's route and sign-in mode only
 (`harness.Provider.EntryID`: an HMAC, under the fleet's entry key, derived
 from the keyring apart from the sign-in key (no id without it, as in a process
@@ -6274,9 +6272,10 @@ OpenCode 2.3.2, Qwen Code 0.28.4 over ACP, and Pi 1.6.0.
 Copilot, Grok Build, Muse Code, Kimi Code and Hermes Agent are not measured and
 continue a session only under the entry it ran under.
 
-**Mid-upgrade.** A build reading version 5 retains a version 6 capture, and
-every later record of its seat, until it is upgraded. A capture an older build
-wrote names no entry, which no entry matches on an unmeasured harness.
+**Mid-upgrade.** A build that does not read `Capture.Entry` retains a capture
+carrying it, and every later record of its seat, until it is upgraded. A capture
+an older build wrote names no entry, which no entry matches on an unmeasured
+harness.
 
 ## Amendment: a cut-off Qwen Code session is read by content, along the chain its load walks
 
@@ -6487,7 +6486,7 @@ reader and the take's own digest of the archive see exactly the bytes the take
 wrote, and no reader parses a reference inside a transcript. A session with no
 media is stored as before. A capture naming media states the archive they
 restore to, every member at each frame naming it (`Capture.ArchiveBytes`,
-record version 13, kept on its row), which `Open` budgets the text object's
+a versioned field, kept on its row), which `Open` budgets the text object's
 read for, since it stays open while each member streams: a member framed again
 streams again, so neither the text object's own size nor each member once is
 enough.
@@ -6501,8 +6500,8 @@ and cuts it at the gzip level, never inside the JSON. It keeps apart at most
 payload stays inline.
 
 **Named by rows, kept by reachability.** A capture names its session's whole
-media set (`Capture.Media`, record version 9; one with none keeps the older
-shape an older build reads), and a row of `executor_session_media` per object
+media set (`Capture.Media`, a versioned field; one with none is a capture
+every build reads), and a row of `executor_session_media` per object
 names it on the turn's row, a Required reference
 (`executordomain.SessionMediaReferences`). A capture carries, without
 uploading again, an object its turn's own row or the base that row holds
@@ -6530,32 +6529,33 @@ record where the log finds a carry gone, all counted in the keep's budget
 object paced by the mebibyte begun.
 
 **Mid-upgrade.** An older build retains a capture naming media, so it never
-applies a row whose frames its estate does not name; its collector then reads
-an incomplete estate and deletes nothing. An older build also asks an
-unanswered capture again from the run's stamp without its `media` key, landing
-it without them. So a take keeps its media apart only once every node applying
-the log says it reads the version a capture naming media is stamped at, 13
-(`executordomain.MediaCaptureVersion`, `statelog.Readers`), and every node that
+applies a row whose frames its estate does not name; its collector then reads an
+incomplete estate and deletes nothing. An older build also asks an unanswered
+capture again from the run's stamp without its `media` key, landing it without
+them. So a take keeps its media apart only once every node applying the log says
+it reads the fields a capture naming media carries
+(`executordomain.MediaCaptureNeeds`, `statelog.Readers`), and every node that
 may settle a run's row says `sandbox.MediaStampVersion`: a live node on its
 presence; any other on the record every node writes as it starts, before it
 claims presence (`coord.CaptureStampRecord`); none whose retirement stands
 against its record. A node that recorded nothing is a build from before the
-record, which no tag shipped, and the gate does not look for it: the record,
-and a stamp a newer build extended being settled off the log, are the forward
+record, which no tag shipped, and the gate does not look for it: the record, and
+a stamp a newer build extended being settled off the log, are the forward
 mechanisms that hold every upgrade from here on. A definite no names the first
 node below and what it says (`SessionPolicy.MediaBelow`). A node that has not
 said is no node below: a live one whose presence carried no status for a beat
 (its hook overran) stands on its record, and with none it is unknown, as is a
-log reader at zero, a live data node with no position row yet. Until then, and
-whenever these cannot be read within `sandbox.MediaReadersRoom` (30 s, counted
-in `BoxReadBudget`) or a node has not said, every capture keeps them inline,
-unchanged. A
-keep asks again before its record, and only a definite answer refuses: a node
-below that joined since the take refuses the capture, naming the node, while
-an answer it cannot get is no evidence of one, and the capture lands on its
-take's answer rather than lose media already uploaded. A node below the version that joins
-later, after the record, defers such a capture on its applier, never drops it. An older asker's `BoxReadBudget` holds no room for that read,
-so a newer host's read spends up to 30 s of the asker's wait before its take.
+node the log counts with no record of what it reads there (`coord.RecordReads`).
+Until then, and whenever these cannot be read within `sandbox.MediaReadersRoom`
+(30 s, counted in `BoxReadBudget`) or a node has not said, every capture keeps
+them inline, unchanged. A keep asks again before its record, and only a definite
+answer refuses: a node below that joined since the take refuses the capture,
+naming the node, while an answer it cannot get is no evidence of one, and the
+capture lands on its take's answer rather than lose media already uploaded. A
+node not reading them that joins later, after the record, defers such a capture
+on its applier, never drops it. An older asker's `BoxReadBudget` holds no room
+for that read, so a newer host's read spends up to 30 s of the asker's wait
+before its take.
 
 ## Amendment: a kept session is what its harness's resume loads
 
@@ -6633,17 +6633,16 @@ declared no tools or another reasoning effort).
 
 **Said, never a loss.** The pack leaves its word beside the archive (the
 archive's bytes, the bytes it trimmed before and kept, and for a chat file the
-lines its run began after, restated over the cut copy as the run's script
-states them), which a take reads only for a trimming harness's release and only
-where it names the archive the take describes (`Runner.trimOf`). The take
-checks the restated start against the archive in place of the record's, which
-names lines the cut left out (`trimmedPrefix`). The capture stamps it (`trimmed`), the log carries
-it from the record version `trimmedVersion` names and the row keeps it
-(`executor_sessions.trimmed`), and
-Sessions and `read_session` say the history before the newest compaction was
-trimmed (`Session.TrimmedNote`). It names no loss and raises no alarm; it is
-counted (`crewlet.executor.session.trimmed`) and logged
-(`executor_session_trimmed`).
+lines its run began after, restated over the cut copy as the run's script states
+them), which a take reads only for a trimming harness's release and only where
+it names the archive the take describes (`Runner.trimOf`). The take checks the
+restated start against the archive in place of the record's, which names lines
+the cut left out (`trimmedPrefix`). The capture stamps it (`trimmed`), the log
+carries it as a versioned field (`Capture.Trimmed`) and the row keeps it
+(`executor_sessions.trimmed`), and Sessions and `read_session` say the history
+before the newest compaction was trimmed (`Session.TrimmedNote`). It names no
+loss and raises no alarm; it is counted (`crewlet.executor.session.trimmed`) and
+logged (`executor_session_trimmed`).
 
 **The plaintext bound is a size bound.** A take expanding past the scrub's
 256 MiB of plaintext was stamped `keep_failed`, a take that failed; it is
@@ -6656,9 +6655,10 @@ continues a subagent spawned before the newest compaction after a resume, by its
 id, from its thread's file (measured). Kimi Code's replay folds every record
 before its compaction into the state it resumes. Each packs whole past the bound.
 
-**Mid-upgrade.** A capture carrying `trimmed` is stamped `trimmedVersion`, which
-an older build retains until it can apply it. An older build's pack trims nothing and its take
-reads no word, so a session it packs past the bound is refused as before.
+**Mid-upgrade.** A capture carrying `trimmed` says it needs `Capture.Trimmed`,
+so an older build retains it until it can apply it. An older build's pack trims
+nothing and its take reads no word, so a session it packs past the bound is
+refused as before.
 
 ## Amendment: a session's newest summary is kept apart
 
@@ -6687,7 +6687,7 @@ summary the run's row names already, under a key minted within half of
 `objstore.RecordWithin`, is not kept again.
 
 **Three names.** The run's row names the newest (`PendingRun.Summary`), the
-turn's end names it on the log (`Ending.Summary`, record version 11: no text,
+turn's end names it on the log (`Ending.Summary`, a versioned field: no text,
 only the object, when it was kept, its whole size and the bytes kept, its harness
 and its session), and
 the apply keeps it on `executor_session_summaries` beside the turn's row,
@@ -6699,15 +6699,15 @@ still ends naming its summary.
 
 **Placed among the turn's captures.** The run's row names a summary at the
 place of the capture whose stamp first named it (`SummaryStamp.CaptureSeq`
-beside its launch), and the end carries that place (`Summary.Place`, record
-version 12) onto the summary's row. A summary found again under a fresh key
+beside its launch), and the end carries that place (`Summary.Place`, a
+versioned field) onto the summary's row. A summary found again under a fresh key
 keeps its first place. A session captured at or after the place holds what the
 summary tells, and one captured before does not, so a run that continues an
 older capture is told a summary newer than it only where the place is later
 (`CapturePlace.After`): never a summary the session it continues holds.
 
-**It goes with the row.** A retirement, a stale release and the budget's release
-of the row's session take the session and keep the summary, which is what a run
+**It goes with the row.** A retirement and the budget's release of the row's session take
+the session and keep the summary, which is what a run
 that cannot continue the session starts from: the summary is not counted against
 the seat's budget, one a row, bounded by `SummaryMaxBytes`, and gone with the
 row. An absorption, a dedupe, the retention and a seat's removal take it.
@@ -6733,9 +6733,9 @@ summary (`executorread.TranscriptSummary`), on the Sessions screen and through
 (`TranscriptEntry.Tail`), and on a first page read again after the session went
 mid-read.
 
-**Mid-upgrade.** A build reading an older version retains a version 11 end, and
-a build reading 11 a version 12 end, and every later record of its
-conversation, until it is upgraded.
+**Mid-upgrade.** A build that does not read `End.Ending.Summary`, or
+`End.Ending.Summary.Place`, retains an end carrying it, and every later record
+of its conversation, until it is upgraded.
 
 ## Amendment: a session is kept to 94 MiB in all once every node that settles its runs reads it
 
@@ -6813,10 +6813,10 @@ resumed session sends, and made the payload text.
 **Classed as it came.** A string's class is decided on its text before any
 redaction (`executor.mediaRun`) and its bytes measured as kept
 (`executor.payloadSpan`). A value the engine put in the box is still taken out
-inside a payload, which stays one, its member holding the marker. No other
-node classes a payload again: the class travels as the body's members and the
+inside a payload, which stays one, its member holding the marker. No other node
+classes a payload again: the class travels as the body's members and the
 capture's media list, which a restore splices back as they stand, so no peer
-reads anything new and no stamp or record version moves.
+reads anything new, and no stamp version moves and no versioned field is added.
 
 **Kept from the shape rules, never from the values.** A payload's text gets
 the by-value pass and no shape rule (`executor.payloadScrub`); `redact.Secrets`
@@ -7035,31 +7035,29 @@ can take. A test holds every registered runner to a row and a committed
 fixture of what was measured, so a runner added or moved to another release
 is measured before it ships.
 
-**Packed whole, shed before refused, read bounded.** A plan file is packed
-as the plain file or directory its session names, never a link, under the
-session's bound (`SessionMaxBytes`): no display limit cuts a list. A pack
-past the bound cuts its record's lines first. One still past it sheds plan
-files, largest first, until it fits, keeping the record and every other
-member, and names each file it shed with its size beside the archive, or
-counts one whose name no word holds safely (a byte outside
-`A-Za-z0-9._/-`, a newline among them, or past 192 bytes); the
-capture keeps them (`Capture.ShedPlans`, record version 18, the
-`shed_plans` column), and Sessions, `read_session` and the dashboard say
-them. A plan is worth less than its conversation: one runaway plan write
-would otherwise make the whole session `too_large`. Only a pack still past
-the bound with every plan file shed is refused whole, as `too_large`. The
-capture names a shed only once every node applying the executor log reads
-version 18 (`SessionPolicy.ShedRead`, from `statelog.Readers`): an older
-applier would retain the capture, and the seat's continuation with it, so
-until then a shed pack is kept all the same as a version 17 capture naming
-no shed, and the node that took it logs the files
-(`executor_session_plans_shed`, `recorded=false`): no version 17 field says
-a shed honestly. Refusing it would lose a session main keeps, over plans
-main never carried. The paths are the harness's, which its model may have named: a shed
-path is somebody's name (`untrusted:"name"`), its note fenced, and the box's
-word on it is held to the pack's shape and the archive's size, never
-trusted past them. A read of a session's plans is held to a transcript
-page's size (`executorkeep.SessionPlansMaxBytes`, 1 MiB, the read's path the
+**Packed whole, shed before refused, read bounded.** A plan file is packed as
+the plain file or directory its session names, never a link, under the session's
+bound (`SessionMaxBytes`): no display limit cuts a list. A pack past the bound
+cuts its record's lines first. One still past it sheds plan files, largest
+first, until it fits, keeping the record and every other member, and names each
+file it shed with its size beside the archive, or counts one whose name no word
+holds safely (a byte outside `A-Za-z0-9._/-`, a newline among them, or past 192
+bytes); the capture keeps them (`Capture.ShedPlans`, a versioned field, the
+`shed_plans` column), and Sessions, `read_session` and the dashboard say them. A
+plan is worth less than its conversation: one runaway plan write would otherwise
+make the whole session `too_large`. Only a pack still past the bound with every
+plan file shed is refused whole, as `too_large`. The capture names a shed only
+once every node applying the executor log reads that field
+(`SessionPolicy.ShedRead`, from `statelog.Readers`): an older applier would
+retain the capture, and the seat's continuation with it, so until then a shed
+pack is kept all the same, its capture naming no shed, and the node that took it
+logs the files (`executor_session_plans_shed`, `recorded=false`): no older field
+says a shed honestly. Refusing it would lose a session main keeps, over plans
+main never carried. The paths are the harness's, which its model may have named:
+a shed path is somebody's name (`untrusted:"name"`), its note fenced, and the
+box's word on it is held to the pack's shape and the archive's size, never
+trusted past them. A read of a session's plans is held to a transcript page's
+size (`executorkeep.SessionPlansMaxBytes`, 1 MiB, the read's path the
 transcript's).
 
 **Disjoint from the seat's files.** No plan path lies in or around a run's
@@ -7088,7 +7086,7 @@ it. So the surfaces still hold no writer, and the log still says who decided.
 
 **A conversation's plan reset** (`reset_session_plans`,
 `authz.ActionSessionPlansReset`, the seat's lead or an admin) is one record
-on the conversation's subject (`plans_reset`, record version 19), decided in
+on the conversation's subject (`plans_reset`, a versioned op), decided in
 log order with its turns' reads and ends: the table
 `executor_plan_resets` keeps each conversation's newest, its position and
 the person, and goes with the conversation's last row and with a removed
@@ -7100,7 +7098,7 @@ running at the reset keeps what its harness holds until its job ends; every
 session it seals afterwards is continued without them. A runner keeping its
 plans inside its record, or none, is refused, saying why: the record is
 never rewritten. The engine records the reset only once every node the log
-counts reads version 19 (`statelog.Readers`), and announces it once it lands
+counts reads that op (`statelog.Readers`), and announces it once it lands
 (`session_plans_reset`).
 
 ## Amendment: a harness that searches its own store holds the seat's other sessions

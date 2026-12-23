@@ -156,7 +156,8 @@ Each is counted once, by the data node whose record landed it, from the `change_
 
 The seat activity answer (`GET /agents/activity`, the `seat_activity` question in the [API reference](../reference/api-endpoints.md)) returns `changes_opened`, `reviews_given`, `findings_received`, `checks_failed` and `ejections` over the window, and over the window before it when `previous=true`.
 
-A seat's day that counts any of them is usage record version 3, and one that counts failed checks or ejections version 4, so during a rolling upgrade a node on an older build keeps that day aside, unapplied, until upgraded; a day with none of them stays readable by every build.
+During a rolling upgrade a node whose build does not read one of these counts
+keeps a seat's day that holds it aside, unapplied, until upgraded; a day with none of them stays readable by every build.
 
 ## Cache share
 

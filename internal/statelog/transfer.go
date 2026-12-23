@@ -107,7 +107,7 @@ type OfferRequest struct {
 	// the JOINER is live on: a second identity term beside the generation,
 	// which only an operator's reanchor moves. A stream deleted and rebuilt
 	// returns at generation 0 counting from 1, and an artefact from before
-	// it matches on generation, record version and replay protocol while
+	// it matches on generation, record fields and replay protocol while
 	// naming a history that no longer exists; only the creation instant
 	// ([StreamCreatedAt]) separates them, so every checkpoint and manifest
 	// carries it. Zero is NO CLAIM: a joiner that could not read its
@@ -209,11 +209,17 @@ func (o Offer) Usable(req OfferRequest, build map[string]Registered, known []str
 				"it does not name is one this node would believe it was caught "+
 				"up on", name)
 		}
-		if want := reg.Domain.RecordVersion(); pos.RecordVersion > want {
-			return fmt.Errorf("%s's rows were applied from records up to version "+
-				"%d and this build reads %d — its checkpoint sits above records "+
+		// SAYING NOTHING IS NOT NEEDING NOTHING: every donor names the fields, an
+		// empty list where its rows need none.
+		if pos.RecordFields == nil {
+			return fmt.Errorf("the artefact does not say which fields the records %s's rows were "+
+				"applied from need, so this node cannot tell whether it reads them", name)
+		}
+		if unread := reg.Domain.RecordFields().Unread(pos.RecordFields); len(unread) > 0 {
+			return fmt.Errorf("%s's rows were applied from records needing %s, "+
+				"which this build does not read — its checkpoint sits above records "+
 				"this node cannot read, and once those sequences are trimmed it "+
-				"never can", name, pos.RecordVersion, want)
+				"never can", name, words.And(unread))
 		}
 		if spec := reg.Spec; pos.Replay != spec.Replay {
 			return fmt.Errorf("%s was written under the %q replay protocol and "+

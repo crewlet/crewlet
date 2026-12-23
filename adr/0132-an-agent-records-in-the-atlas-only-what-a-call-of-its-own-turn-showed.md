@@ -45,7 +45,7 @@
 
 **The caps are 20 a turn and 200 a seat a day.** A turn's count rides the turn; the day's is the fleet's shared counter in the coordination store, a UTC day wide, keyed by the seat, so it holds whichever node runs the seat's turns, and a count the store cannot give refuses the record. A record the atlas already holds (the seat's own backed claim made within a week, or the same value from anybody the atlas trusts more) writes nothing and spends nothing; after a week the seat's claim is written again, so what an agent keeps meeting never goes stale, at a row a week a slot.
 
-**The record is the atlas log's, at record version 3, and routed.** An agent's claim is a `claim` record whose source is the seat, with the turn and the evidence, written by `atlasdomain.Writer.Observe` and reached through the estate router (`atlas.observe`), since a seat is held on whichever node its lease lands and only that node holds what its turn's calls answered. The data node's writer holds the claim to everything a record can be held to; the grounding is the calling node's.
+**The record is the atlas log's, and routed.** An agent's claim is a `claim` record whose source is the seat, with the turn and the evidence, written by `atlasdomain.Writer.Observe` and reached through the estate router (`atlas.observe`), since a seat is held on whichever node its lease lands and only that node holds what its turn's calls answered. The data node's writer holds the claim to everything a record can be held to; the grounding is the calling node's.
 
 **The company decides whether its agents record.** `atlas.agent_records` is on unless set to false, which stops both tools; what agents recorded before stays until a person retires it.
 

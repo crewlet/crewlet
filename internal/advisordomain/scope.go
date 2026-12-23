@@ -11,7 +11,7 @@ import (
 )
 
 // A RECORD'S SCOPE: every object its apply may write, stated by the writer and
-// readable at every version. A run's record writes the per-class table every
+// readable whatever the record needs. A run's record writes the per-class table every
 // run shares, so a run is scoped to the runs as a whole; and a minute of the
 // machines adds to the rows the minutes before it wrote, so each is scoped to
 // them all.
