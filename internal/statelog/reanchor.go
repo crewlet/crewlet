@@ -342,30 +342,15 @@ func (in ReanchorInputs) Splitting() error {
 	}
 	gone := fmt.Sprintf("If %s is gone for good, evict it (`crewlet retention evict %s -confirm %s`) before you "+
 		"re-run", first.Peer, first.Peer, first.Peer)
-	keyed := IdentityOf(in.KeyedTo, in.StreamCreatedAt, !in.KeyedTo.IsZero())
-	if keyed == StreamRecreated {
-		// The eviction would be refused too ([Publisher.checkIdentity]).
-		gone = rebuiltRemedy
-	}
 	if first.Behind {
-		// Each was told to go on at the other, and neither could adopt. THE ONE
-		// GIVEN UP EVICTS ITSELF, before it stops: it stands on the stream of the
-		// log it re-anchored, where the other's rows can be keyed to a deleted
-		// one, and then the other's eviction is refused ([Publisher.checkIdentity]).
+		// Each was told to go on at the other, and neither could adopt. THE ONE THAT GOES ON
+		// EVICTS THE OTHER, also over rows of a deleted stream ([Publisher.gateRebuilt]).
 		instead = fmt.Sprintf("This node stands past %s's rows of another log as well, so neither can adopt from "+
 			"the other any more. One of the two has to be evicted, and what only its rows hold is given up. To go "+
-			"on with %s's rows, evict this node here (`crewlet retention evict %s -confirm %s -force`), stop it "+
-			"and, if %s's rows reach past %s, re-anchor that log there; once every log is re-anchored there, evict "+
-			"this node there as well", first.Peer, first.Peer, in.Node, in.Node,
-			first.Peer, stream)
-		onward := fmt.Sprintf("To go on with this node's, evict %s on %s the same way, stop it and re-run, "+
-			"then evict it here as well", first.Peer, first.Peer)
-		if keyed == StreamRecreated {
-			gone = onward + ". " + gone
-		} else {
-			gone = fmt.Sprintf("%s. If it no longer starts, evict it here (`crewlet retention evict %s -confirm %s`)",
-				onward, first.Peer, first.Peer)
-		}
+			"on with %s's rows, stop this node, evict it there (`crewlet retention evict %s -confirm %s`) and "+
+			"re-anchor there every log %s names", first.Peer, first.Peer, in.Node, in.Node, first.Peer)
+		gone = fmt.Sprintf("To go on with this node's, stop %s, evict it here (`crewlet retention evict %s "+
+			"-confirm %s`) and re-run", first.Peer, first.Peer, first.Peer)
 	}
 	return refuseReanchor("%s already re-anchored %s past this node's rows. A snapshot is adopted whole, so "+
 		"once each of two nodes has re-anchored a log, neither can adopt from the other. %s. %s", first.Peer,
@@ -373,16 +358,16 @@ func (in ReanchorInputs) Splitting() error {
 }
 
 // splittingDeleted is [ReanchorInputs.Splitting] where the peer re-anchored a stream that
-// was deleted since: its rows of that log are to be re-anchored again, and first. NO
-// EVICTION OF EITHER OVER ITS OWN ROWS: they are keyed to a deleted stream, so it would be
-// refused ([Publisher.checkIdentity]). An emptied node stands in nobody's way.
+// was deleted since: its rows of that log are to be re-anchored again, and first. An
+// emptied node stands in nobody's way.
 func (in ReanchorInputs) splittingDeleted(first ReanchoredElsewhere) error {
-	remedy := furtherRemedy([]string{first.Peer}, first.Stream+" and every other log it names", evictFromEmpty)
+	remedy := furtherRemedy([]string{first.Peer}, first.Stream+" and every other log it names")
 	if first.Behind {
 		remedy = fmt.Sprintf("This node stands past %s's rows of another log as well, so one of the two has to "+
 			"give up what only its rows hold. Stop that one, "+MoveAside+" and start it. Then re-anchor on the "+
 			"other every log it names, and the emptied one adopts its snapshot. If %s is gone for good, evict it "+
-			"instead: "+evictFromEmpty, first.Peer, first.Peer)
+			"here instead (`crewlet retention evict %s -confirm %s`) and re-run", first.Peer, first.Peer,
+			first.Peer, first.Peer)
 	}
 	return refuseReanchor("%s stands at a later generation of %s than this node, on the log that was deleted since. "+
 		"A snapshot is adopted whole, so the node whose rows go on re-anchors every log. %s", first.Peer,
@@ -390,15 +375,16 @@ func (in ReanchorInputs) splittingDeleted(first ReanchoredElsewhere) error {
 }
 
 // furtherRemedy is what to do about peers that stand further on a deleted stream: logs are
-// re-anchored there, and gone is how to evict one that never comes back.
-func furtherRemedy(peers []string, logs, gone string) string {
+// re-anchored there, and one that never comes back is evicted here.
+func furtherRemedy(peers []string, logs string) string {
+	_, _, evict := reanchoredPast(peers)
 	there, one := peers[0], "it's"
 	if len(peers) > 1 {
 		there, one = "the one of them at the highest generation", "one is"
 	}
 	return fmt.Sprintf("Re-anchor %s on %s first. This node then adopts its snapshot by itself. Where this node's "+
 		"rows hold what the snapshot lacks, it keeps them, says so (`%s`) and waits for your decision. Only if %s "+
-		"gone for good, evict it and re-run: %s", logs, there, StopUndecidedRebuilt, one, gone)
+		"gone for good, evict it (%s) and re-run", logs, there, StopUndecidedRebuilt, one, evict)
 }
 
 // ReanchorCase is which of the four things that can happen to a log under a
@@ -748,7 +734,6 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 	if peers := in.ReanchoredPeers; in.ClaimsIdentity && len(peers) > 0 {
 		have, snapshot, evict := reanchoredPast(peers)
 		if which == ReanchorRecreated && !in.KeyedTo.IsZero() {
-			// The eviction would be refused too ([Publisher.checkIdentity]).
 			return ReanchorPlan{}, refuseReanchor("%s already re-anchored %s, and this node's rows are "+
 				"from before that log was built again. A second reanchor would apply what the log holds "+
 				"now over rows it was never written for, with nothing left to reconcile the two from. "+
@@ -770,17 +755,13 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 			"Adopt %s instead. %s", have, in.Stream, they, in.Generation, snapshot, gone)
 	}
 	if peers := in.FurtherOnDeleted; in.ClaimsIdentity && len(peers) > 0 {
-		stands, gone := "stands", evictFromEmpty
+		stands := "stands"
 		if len(peers) > 1 {
 			stands = "stand"
 		}
-		if in.KeyedTo.IsZero() {
-			// Rows keyed to no stream are held to none ([Publisher.checkIdentity]).
-			_, _, gone = reanchoredPast(peers)
-		}
 		return ReanchorPlan{}, refuseReanchor("%s %s at a later generation than this node's %d of the %s that was "+
 			"deleted, so the history to go on with is there. %s", words.And(peers), stands, in.Generation, in.Stream,
-			furtherRemedy(peers, in.Stream, gone))
+			furtherRemedy(peers, in.Stream))
 	}
 	if refusal := in.Splitting(); refusal != nil {
 		return ReanchorPlan{}, refusal

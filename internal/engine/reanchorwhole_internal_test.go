@@ -126,14 +126,11 @@ func TestAReanchorIsRefusedWhileAPeerReanchoredAnotherLog(t *testing.T) {
 	}
 }
 
-// OF TWO NODES THAT EACH RE-ANCHORED A LOG OF A REBUILT BROKER, ONE EVICTS ITSELF AND
-// THE OTHER GOES ON. The one that goes on has rows of the first one's log keyed to the
-// deleted stream, so an eviction from there is refused; the first one stands on the new
-// stream of the log it re-anchored, and its own lands.
+// A NODE GOES ON PAST THE ONE THAT RE-ANCHORED A LOG OF ITS REBUILT BROKER, by evicting it
+// over its own rows, which are of the deleted logs, that one and every other.
 //
-// Mutation: refuse a node's eviction of itself, or read an eviction off this node's rows
-// alone, and B never gets past A's reanchor.
-func TestANodeThatReanchoredARebuiltLogEvictsItselfAndAnotherGoesOn(t *testing.T) {
+// Mutation: read an eviction off this node's rows alone, and B never gets past A's reanchor.
+func TestANodeEvictsThePeerThatReanchoredARebuiltLogAndGoesOn(t *testing.T) {
 	t.Parallel()
 	base := brokertest.TempDir(t)
 	a := testBootstrap(t)
@@ -206,33 +203,23 @@ func TestANodeThatReanchoredARebuiltLogEvictsItselfAndAnotherGoesOn(t *testing.T
 	e.Stop(context.Background())
 	back.Close(context.Background())
 
-	// B CAN NEITHER RE-ANCHOR ANOTHER LOG NOR EVICT A from the one that stops it.
-	e, back = bootNode(t, &b, cfg)
+	// B CAN'T RE-ANCHOR ANOTHER LOG WHILE A COUNTS, and evicts A on both.
+	e, _ = bootNode(t, &b, cfg)
 	if _, err := reanchor(e, pages); !errors.Is(err, statelog.ErrReanchorRefused) ||
 		!strings.Contains(toldOrError(err), "node-a already re-anchored") {
 		t.Fatalf("B's reanchor of the knowledge base = %v, want it refused over A's of the tracker", err)
 	}
-	if on := evict(e, "from-b"); on[tracker].Err == nil {
-		t.Fatalf("B's eviction of A on the rebuilt tracker = %+v, want it refused", on[tracker])
+	on := evict(e, "from-b")
+	for _, name := range []string{tracker, pages} {
+		if gate := on[name]; gate.Err != nil || gate.Outcome != statelog.OutcomePending || !gate.AfterReanchor {
+			t.Fatalf("B's eviction of A on the rebuilt %s = %+v, want it to wait on B's reanchor alone", name, gate)
+		}
 	}
-	e.Stop(context.Background())
-	back.Close(context.Background())
-
-	// A EVICTS ITSELF while it runs: refused on the log it has not re-anchored.
-	e, back = bootNode(t, &a, cfg)
-	on := evict(e, "from-a")
-	requireGate(t, e.core.Load().log, "A's eviction of itself", on[tracker])
-	if on[pages].Err == nil {
-		t.Fatalf("A's eviction of itself on the knowledge base = %+v, want it on the tracker alone", on[pages])
-	}
-	e.Stop(context.Background())
-	back.Close(context.Background())
 
 	// AND B GOES ON, on both logs, past the generation A opened.
-	e, _ = bootNode(t, &b, cfg)
 	for name, want := range map[string]uint32{pages: 1, tracker: 2} {
 		if plan, err := reanchor(e, name); err != nil || plan.Generation != want {
-			t.Errorf("B's reanchor of %s once A evicted itself = %+v, %v, want generation %d", name, plan, err, want)
+			t.Errorf("B's reanchor of %s once A is evicted = %+v, %v, want generation %d", name, plan, err, want)
 		}
 	}
 }

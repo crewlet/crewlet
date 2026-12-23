@@ -755,7 +755,7 @@ func TestALogRebuiltUnderARunningNodeIsReanchoredWithTheInstantItsRefusalNames(t
 
 	rebuildLog(t, js, worklet.Domain{}.Stream())
 	s.publishPositions(t.Context())
-	_, err := e.native.Load().writer.EvictNode(t.Context(), "op-refused", "node-y")
+	_, err := writesProject(t, e, "op-refused", "ENG")
 	requireRebuiltLogRefusal(t, err)
 	named := regexp.MustCompile(`was created at (\S+), so`).FindStringSubmatch(err.Error())
 	if named == nil {

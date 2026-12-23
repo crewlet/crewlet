@@ -323,6 +323,10 @@ type DomainGate struct {
 	// gesture here answers the same way every time, which decides the remedy.
 	Unvouched bool
 
+	// AfterReanchor says a `pending` Outcome is on a log built again under this node's rows
+	// ([statelog.Result.AfterReanchor]), which this node applies once it is re-anchored.
+	AfterReanchor bool
+
 	// Err is why this log gave no outcome: a refusal naming its reason
 	// (a [*statelog.Unavailable]), or a failure before the write could
 	// answer. Whether a rerun can clear it is [DomainGate.Retry]'s.
@@ -344,11 +348,18 @@ func (d DomainGate) done() bool {
 func (d DomainGate) Retry() bool { return d.Remedy().Offers(statelog.GateRetrySameOp) }
 
 // Remedy is what the operator does about a log the gesture did not finish, or
-// the zero remedy for one it did. Surfaces switch on the actions, and the
-// detail names no surface's controls: the command line renders
-// [statelog.GateNewGesture] as "without -op-id", the dashboard as starting
-// afresh.
+// the zero remedy for one it did, but for a detail where its record waits on a
+// reanchor here. Surfaces switch on the actions, and the detail names no
+// surface's controls: the command line renders [statelog.GateNewGesture] as
+// "without -op-id", the dashboard as starting afresh.
 func (d DomainGate) Remedy() statelog.GateRemedy {
+	if d.done() && d.AfterReanchor {
+		// NO ACTION: there is nothing to run again here, and the reanchor is one gesture
+		// over whatever this node's rows still wait on, which its own refusals name.
+		return statelog.GateRemedy{Detail: fmt.Sprintf("%s was built again under this node's rows. "+
+			"The record is on it and a re-anchor counts it already. This node applies it once you re-anchor "+
+			"that log here", d.Stream)}
+	}
 	if d.done() {
 		return statelog.GateRemedy{}
 	}
@@ -387,6 +398,11 @@ func (d DomainGate) Remedy() statelog.GateRemedy {
 			// ANOTHER NODE'S COPY, whatever the gate: the reason is that
 			// node's standing, and every case below is about this one's.
 			return retry(d.anotherNodesCopy(refusal))
+		}
+		if errors.Is(refusal, statelog.ErrStreamRecreated) {
+			// ON A LOG BUILT AGAIN UNDER THIS NODE'S ROWS, where a gate is refused only for
+			// this node's own standing: evicted there, or not known. A reanchor changes neither.
+			return only(statelog.GateOtherNode, refusal.Detail)
 		}
 		switch refusal.Reason {
 		case statelog.ReasonEvicted:
@@ -806,6 +822,7 @@ func (g *NodeGate) write(judge context.Context, req GateRequest, readmit bool) G
 			}
 			d.Outcome, d.Position = res.Outcome, res.Position
 			d.Unvouched = res.Outcome == statelog.OutcomeUnknown && res.Unvouched
+			d.AfterReanchor = res.AfterReanchor
 		})
 	}
 	wg.Wait()

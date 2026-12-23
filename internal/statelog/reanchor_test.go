@@ -225,18 +225,16 @@ func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 		}
 	}
 
-	// ROWS KEYED TO THE STREAM THAT WAS DELETED cannot evict the peer, so the refusal says
-	// where else that is done: they may be the ones worth keeping.
+	// ROWS KEYED TO THE STREAM THAT WAS DELETED may be the ones worth keeping, so the refusal
+	// says how: this node evicts the peer over them.
 	in = reanchorInputs()
 	in.ReanchoredPeers = []string{"node-2"}
 	_, err = statelog.PermitReanchor(in, confirmed())
 	said, _ = statelog.Tell(err)
-	if !strings.Contains(said, "Adopt its snapshot") || !strings.Contains(said, "evict it there") ||
-		!strings.Contains(said, "put back what was moved aside") || strings.Contains(said, "evict node-2") {
-		t.Errorf("over a rebuilt log the refusal says %q, want the snapshot and both ways to evict the peer elsewhere", said)
+	if !strings.Contains(said, "Adopt its snapshot") ||
+		!strings.Contains(said, "evict it here (`crewlet retention evict <peer> -confirm <peer>`)") {
+		t.Errorf("over a rebuilt log the refusal says %q, want the snapshot, and the peer's eviction here", said)
 	}
-	// ROWS KEYED TO NO STREAM are not held to a deleted one: that eviction goes through.
-	// Mutation: refuse it there as well and this fails.
 	in.KeyedTo = time.Time{}
 	_, err = statelog.PermitReanchor(in, confirmed())
 	said, _ = statelog.Tell(err)
@@ -245,7 +243,7 @@ func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 	}
 
 	// A PEER FURTHER ON THE DELETED LOG re-anchored nothing on this one: it has no snapshot
-	// to adopt yet, and evicting it over its own rows would be refused as well.
+	// to adopt yet, and is evicted only if it never comes back.
 	// Mutation: count it among those that re-anchored the log and this fails.
 	in = reanchorInputs()
 	for want, peers := range map[string][]string{
@@ -258,7 +256,7 @@ func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 		_, err = statelog.PermitReanchor(in, confirmed())
 		said, _ = statelog.Tell(err)
 		if !strings.Contains(said, want) || !strings.Contains(said, string(statelog.StopUndecidedRebuilt)) ||
-			!strings.Contains(said, "put back what was moved aside") || strings.Contains(said, "evict it there") {
+			!strings.Contains(said, "gone for good, evict it (`crewlet retention evict ") {
 			t.Errorf("over %v further on the deleted log the refusal says %q, want %q", peers, said, want)
 		}
 	}
@@ -349,35 +347,34 @@ func TestAReanchorThatWouldSplitTheFleetIsRefused(t *testing.T) {
 	if !strings.Contains(level, statelog.MoveAside) || strings.Contains(level, "by itself") {
 		t.Errorf("where the peer's number is none above this node's the refusal says %q, want its rows moved aside", level)
 	}
-	// ROWS KEYED TO A DELETED STREAM cannot evict the peer from here.
+	// AND OVER ROWS KEYED TO A DELETED STREAM the peer is evicted from here as well.
 	rebuilt := reanchorInputs()
 	rebuilt.Elsewhere = []statelog.ReanchoredElsewhere{{Stream: "OTHER", Peer: "node-2", Needs: true}}
-	if said := says(rebuilt); strings.Contains(said, "evict node-2") || !strings.Contains(said, "evict it there") {
-		t.Errorf("over a rebuilt log the refusal says %q, want the eviction elsewhere", said)
+	if said := says(rebuilt); !strings.Contains(said, "`crewlet retention evict node-2 -confirm node-2`") {
+		t.Errorf("over a rebuilt log the refusal says %q, want the peer's eviction", said)
 	}
 	// WHERE THIS NODE RE-ANCHORED ONE PAST THE PEER TOO, sending it to the peer would
 	// send it round: the peer refuses in the same words, and neither can adopt.
 	both := statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2", Needs: true, Behind: true}
-	// The one given up EVICTS ITSELF: over a rebuilt log the other one can't.
-	const itself = "evict this node here (`crewlet retention evict node-1 -confirm node-1 -force`)"
-	const peerItself, peerHere = "evict node-2 on node-2 the same way", "`crewlet retention evict node-2 -confirm node-2`"
+	// The one that goes on evicts the other, over a rebuilt log too.
+	const here = "stop node-2, evict it here (`crewlet retention evict node-2 -confirm node-2`)"
+	const there = "stop this node, evict it there (`crewlet retention evict node-1 -confirm node-1`)"
 	split := restored(both)
 	split.Node = "node-1"
-	if said := says(split); !strings.Contains(said, "neither can adopt from the other any more") ||
-		!strings.Contains(said, itself) || !strings.Contains(said, peerItself) || !strings.Contains(said, peerHere) ||
-		!strings.Contains(said, "what only its rows hold is given up") || strings.Contains(said, "adopts its snapshot") {
-		t.Errorf("where each re-anchored a log the refusal says %q, want one of the two evicted, on itself", said)
-	}
 	rebuilt.Elsewhere, rebuilt.Node = []statelog.ReanchoredElsewhere{both}, "node-1"
-	if said := says(rebuilt); !strings.Contains(said, itself) || !strings.Contains(said, peerItself) || strings.Contains(said, peerHere) {
-		t.Errorf("and over a rebuilt log %q, want no eviction of the peer from here", said)
+	for what, in := range map[string]statelog.ReanchorInputs{"a restored log": split, "a rebuilt one": rebuilt} {
+		if said := says(in); !strings.Contains(said, "neither can adopt from the other any more") ||
+			!strings.Contains(said, here) || !strings.Contains(said, there) ||
+			!strings.Contains(said, "what only its rows hold is given up") || strings.Contains(said, "adopts its snapshot") {
+			t.Errorf("where each re-anchored a log the refusal over %s says %q, want either evicted by the other", what, said)
+		}
 	}
-	// WHERE THE PEER'S ROWS OF THAT LOG ARE OF A DELETED STREAM neither can be evicted over
-	// its own: the peer re-anchors first, or, each past the other, one of the two is emptied.
+	// WHERE THE PEER'S ROWS OF THAT LOG ARE OF A DELETED STREAM it re-anchors first, or, each
+	// past the other, one of the two is emptied.
 	gone := statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2", Needs: true, Deleted: true}
 	rebuilt.Elsewhere = []statelog.ReanchoredElsewhere{gone}
 	if said := says(rebuilt); !strings.Contains(said, "Re-anchor OTHER and every other log it names on node-2 first") ||
-		strings.Contains(said, "evict it there") {
+		!strings.Contains(said, "evict it (`crewlet retention evict node-2 ") {
 		t.Errorf("over a peer's rows of a deleted log the refusal says %q, want it to re-anchor first", said)
 	}
 	gone.Behind = true

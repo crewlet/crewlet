@@ -164,7 +164,7 @@ func TestTheApplierIsHandedTheStreamsStampedIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the new stream's end: %v", err)
 	}
-	_, err = e2.native.Load().writer.EvictNode(t.Context(), "op-after-recreation", "node-x")
+	_, err = writesProject(t, e2, "op-after-recreation", "ENG")
 	requireRebuiltLogRefusal(t, err)
 	if end, err := running.log.End(t.Context()); err != nil || end != before {
 		t.Fatalf("the new stream ends at %d (err %v), want %d — a write from a "+
@@ -246,20 +246,18 @@ func TestAStreamRebuiltUnderARunningNodeRefusesItsWrites(t *testing.T) {
 	if running == nil {
 		t.Fatal("the tracker domain is not running")
 	}
-	writer := e.native.Load().writer
-	if writer == nil {
-		t.Fatal("the node runs no tracker writer")
-	}
 
-	// TWO OBJECTS WITH HISTORY on the old log, node-x's record kept byte for
+	// TWO OBJECTS WITH HISTORY on the old log, ENG's record kept byte for
 	// byte to replay onto the rebuilt log where this node's row says it is.
 	anchors := map[string]uint64{}
-	for _, node := range []string{"node-x", "node-y"} {
-		anchors[node] = mustEvict(t, e, "the write before the rebuild", "op-evict-"+node, node).Position.Seq
+	for _, key := range []string{"ENG", "OPS"} {
+		anchors[key] = mustApply(t, e, "the write before the rebuild", func() (worklet.WriteResult, error) {
+			return writesProject(t, e, "op-before-"+key, key)
+		}).Position.Seq
 	}
-	subjectX, recordX, _, held, err := running.log.At(t.Context(), anchors["node-x"])
+	subject, record, _, held, err := running.log.At(t.Context(), anchors["ENG"])
 	if err != nil || !held {
-		t.Fatalf("read node-x's record back (held %v): %v", held, err)
+		t.Fatalf("read ENG's record back (held %v): %v", held, err)
 	}
 
 	rebuildLog(t, js, worklet.Domain{}.Stream())
@@ -267,25 +265,25 @@ func TestAStreamRebuiltUnderARunningNodeRefusesItsWrites(t *testing.T) {
 	// THE RETRY AT ZERO, BEFORE ANY HEARTBEAT SEES THE REBUILD: the zero
 	// fence's own read of the log carries the creation instant, so it refuses
 	// within the call rather than at the next beat.
-	_, err = writer.ReadmitNode(t.Context(), "op-readmit-y", "node-y")
+	_, err = writesProject(t, e, "op-again-ops", "OPS")
 	requireRebuiltLogRefusal(t, err)
 	if end := endOf(t, running); end != 0 {
 		t.Fatalf("the rebuilt log ends at %d, want 0 — a retry at zero cleared "+
 			"against the old history's floor landed on it", end)
 	}
 
-	// THE ORDINARY EXPECTATION: node-x's history on the rebuilt log ends
+	// THE ORDINARY EXPECTATION: ENG's history on the rebuilt log ends
 	// exactly at the sequence this node's row names, so the broker accepts it.
-	for endOf(t, running)+1 < anchors["node-x"] {
+	for endOf(t, running)+1 < anchors["ENG"] {
 		barrierOn(t, running)
 	}
-	replayed, _, err := running.log.Append(t.Context(), subjectX, "", nil, recordX)
-	if err != nil || replayed != anchors["node-x"] {
+	replayed, _, err := running.log.Append(t.Context(), subject, "", nil, record)
+	if err != nil || replayed != anchors["ENG"] {
 		t.Fatalf("the replayed record landed at %d (err %v), want %d — this case "+
 			"needs the rebuilt log to satisfy the expectation exactly",
-			replayed, err, anchors["node-x"])
+			replayed, err, anchors["ENG"])
 	}
-	_, err = writer.ReadmitNode(t.Context(), "op-readmit-x", "node-x")
+	_, err = writesProject(t, e, "op-again-eng", "ENG")
 	requireRebuiltLogRefusal(t, err)
 	if end := endOf(t, running); end != replayed {
 		t.Fatalf("the rebuilt log ends at %d, want %d — an expectation from the "+

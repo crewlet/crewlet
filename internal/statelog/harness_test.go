@@ -665,6 +665,8 @@ type countingAppender struct {
 	// a case moves the log between the write's snapshot and the moment it
 	// learns what the subject holds.
 	beforeLastSeq func()
+	// before, when set, runs once as the next append leaves, before the broker has it.
+	before func()
 	// lastSeqErr, when set, is what that question answers instead: a
 	// broker nobody can probe, which leaves an ambiguous publish unknown.
 	lastSeqErr error
@@ -674,9 +676,13 @@ func (c *countingAppender) Append(ctx context.Context, subject, msgID string, ex
 	c.appends.Add(1)
 	c.mu.Lock()
 	fail, swallow := c.failNext, c.swallow
-	c.failNext = nil
+	before := c.before
+	c.failNext, c.before = nil, nil
 	c.expects = append(c.expects, expect)
 	c.mu.Unlock()
+	if before != nil {
+		before()
+	}
 	if fail != nil && swallow {
 		return 0, false, fail
 	}
@@ -821,6 +827,12 @@ func buildHarness(t *testing.T, domain statelog.Domain, cfg js.Config,
 			t.Errorf("stop the broker: %v", err)
 		}
 	})
+	return harnessOver(t, domain, q, logger)
+}
+
+// harnessOver is [buildHarness] over a queue already open: a cluster member's.
+func harnessOver(t *testing.T, domain statelog.Domain, q *js.Queue, logger *slog.Logger) *harness {
+	t.Helper()
 	spec := specOf(domain)
 	if err := q.EnsureDomainStream(t.Context(), js.DomainStream{
 		Name:            spec.Name,

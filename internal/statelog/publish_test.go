@@ -1690,27 +1690,22 @@ func TestALogThatLostWhatAPeerHoldsRefusesWritesButNotTheEviction(t *testing.T) 
 //
 // Everything it decides from rows the log no longer continues is refused, but
 // an eviction is decided from none of them, and evicting the decommissioned
-// peer that stranded a fleet is what releases it. A RECREATED stream is never
-// excused, nor one a peer has re-anchored since: this node's expectations there
-// are sequences on another stream.
+// peer that stranded a fleet is what releases it. So is one over a RECREATED
+// stream, whether or not a peer has re-anchored it since.
 func TestANodeGateIsTheOneWriteAPassedNodeStillMakes(t *testing.T) {
 	t.Parallel()
-	gate := func(h *harness) error {
-		_, err := h.gate("node-decommissioned", "op-gate", "evict", evictionRecord)
-		return err
-	}
 	for _, c := range []struct {
 		name    string
 		trip    func(h *harness)
-		excused bool
+		rebuilt bool
 	}{
-		{"a generation the fleet moved past", func(h *harness) { h.applier.passedBy() }, true},
-		{"a stream rebuilt under the node", func(h *harness) { h.applier.rebuilt() }, false},
-		{"a rebuilt stream the fleet moved past", func(h *harness) { h.applier.rebuiltAndPassed() }, false},
+		{"a generation the fleet moved past", func(h *harness) { h.applier.passedBy() }, false},
+		{"a stream rebuilt under the node", func(h *harness) { h.applier.rebuilt() }, true},
+		{"a rebuilt stream the fleet moved past", func(h *harness) { h.applier.rebuiltAndPassed() }, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			h := newHarnessFor(t, gatingDomain{})
+			h := newHarnessFor(t, fencedProbe{})
 			c.trip(h)
 			_, err := h.write(probeSubject("a"), "op-1", "decided from these rows")
 			var refusal *statelog.Unavailable
@@ -1719,17 +1714,13 @@ func TestANodeGateIsTheOneWriteAPassedNodeStillMakes(t *testing.T) {
 					statelog.ReasonWrongStream)
 			}
 			before := h.appends.appends.Load()
-			err = gate(h)
+			res, err := h.evicts("node-decommissioned", newOp(0, "op-gate"))
 			appended := h.appends.appends.Load() - before
-			switch {
-			case c.excused && (err != nil || appended != 1):
+			if err != nil || appended != 1 {
 				t.Fatalf("the node gate = %v after %d append(s), want it published", err, appended)
-			case !c.excused:
-				requireWrongStream(t, err)
-				if appended != 0 {
-					t.Fatalf("appended %d time(s) onto a log this node's rows are not "+
-						"keyed to", appended)
-				}
+			}
+			if res.AfterReanchor != c.rebuilt {
+				t.Errorf("the gate is %+v, want it to wait on a reanchor here: %v", res, c.rebuilt)
 			}
 		})
 	}

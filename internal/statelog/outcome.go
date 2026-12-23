@@ -119,6 +119,11 @@ type Result struct {
 	// Told only "unknown", a walk said "call again" for ever and a create said
 	// "not made" of a task it may have filed.
 	Unvouched bool
+
+	// AfterReanchor says a `pending` node gate is on a log built again under this node's
+	// rows ([Publisher.gateRebuilt]): it stands there already, and this node applies it once
+	// somebody re-anchors the log, never by catching up.
+	AfterReanchor bool
 }
 
 // Wrote reports whether this result speaks for a record a caller has to

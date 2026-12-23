@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +30,13 @@ func TestAPeerLostAfterReanchoringARebuiltLogIsEvictedOverTheRowsItLeft(t *testi
 			e, _ := bootNode(t, &b, cfg)
 			running := opensAsALostPeer(t, e, published)
 			res := evictsTheLostPeer(t, e)
+			for _, d := range res.Domains {
+				rebuilt := d.Domain == running.domain.Name()
+				if d.AfterReanchor != rebuilt || rebuilt && !strings.Contains(d.Remedy().Detail, "re-anchor that log here") {
+					t.Errorf("%s's answer is %+v (%q), want the log built again alone to wait on a reanchor",
+						d.Domain, d, d.Remedy().Detail)
+				}
+			}
 			if !res.Complete() {
 				t.Fatalf("the eviction over the rows left behind = %+v, want every log to hold it", res)
 			}
@@ -36,24 +45,37 @@ func TestAPeerLostAfterReanchoringARebuiltLogIsEvictedOverTheRowsItLeft(t *testi
 	}
 }
 
-// THE LONG WAY ROUND, over a database the node starts empty and puts away again.
-func TestAPeerLostAfterReanchoringARebuiltLogIsEvictedFromAnEmptyDatabase(t *testing.T) {
+// A NODE THE LOST PEER EVICTED FIRST CAN'T EVICT IT: no node on the new log applies what
+// that one writes. The refusal sends the gesture to a node that stands there, and one
+// started with an empty database under another id is enough.
+func TestAPeerLostAfterEvictingTheNodeItLeftIsEvictedFromANodeStartedEmpty(t *testing.T) {
 	t.Parallel()
 	b, cfg := leftOnARebuiltLog(t)
 	e, back := bootNode(t, &b, cfg)
-	opensAsALostPeer(t, e, true)
-	file := back.Store.ReplicatedFile()
-	stopNode(e, back)
-	movesRows(t, file, file+".aside")
-	e, back = bootNode(t, &b, cfg)
-	if res := evictsTheLostPeer(t, e); !res.Complete() {
-		t.Fatalf("the eviction from an empty database = %+v, want every log to hold it", res)
+	running := opensAsALostPeer(t, e, true)
+	appendEvictionAs(t, running, statelog.NewOpID(time.Now(), "evict-b"), b.Node.ID, 1, "node-x")
+	refused := false
+	for _, d := range evictsTheLostPeer(t, e).Domains {
+		if d.Domain != running.domain.Name() {
+			continue
+		}
+		var refusal *statelog.Unavailable
+		refused = errors.As(d.Err, &refusal) && refusal.Reason == statelog.ReasonEvicted &&
+			strings.Contains(refusal.Detail, "node-x evicted this node") && d.Remedy().Offers(statelog.GateOtherNode)
+		if !refused {
+			t.Errorf("the eviction from the node node-x evicted = %+v, %q, want it sent elsewhere", d, d.Remedy())
+		}
+	}
+	if !refused {
+		t.Fatal("the tracker's log took an eviction from a node evicted on it")
 	}
 	stopNode(e, back)
-	movesRows(t, file, file+".taken")
-	movesRows(t, file+".aside", file)
+	b.Node.ID, b.Store.Path = "node-d", filepath.Join(filepath.Dir(b.Store.Path), "..", "d", "crewlet.db")
+	SeedStore(t, &b)
 	e, _ = bootNode(t, &b, cfg)
-	goesOnPastTheLostPeer(t, e, e.core.Load().log.Domain(worklet.Domain{}.Name()))
+	if res := evictsTheLostPeer(t, e); !res.Complete() {
+		t.Fatalf("the eviction from a node started empty = %+v, want every log to hold it", res)
+	}
 }
 
 // leftOnARebuiltLog is a stopped node with a row of the tracker's, whose log was deleted since.

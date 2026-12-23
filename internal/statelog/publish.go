@@ -203,7 +203,8 @@ type Request struct {
 	// about a MACHINE, arbitrated on its own subject, decided from nothing
 	// in this node's rows. So it alone passes the fences between an
 	// operator and the gesture that ends a fault: a passed generation
-	// ([Publisher.checkIdentity]), a peer's truncated rows
+	// ([Publisher.checkIdentity]), a log built again under these rows
+	// ([Publisher.gateRebuilt]), a peer's truncated rows
 	// ([Publisher.checkTruncated]) and the gate reserve every other write
 	// is refused `log_full` short of ([Reservation.Bytes]). The publisher
 	// refuses the flag on a record the domain does not call a node gate
@@ -519,6 +520,9 @@ func NewPublisher(d Deps) (*Publisher, error) {
 func (p *Publisher) Publish(ctx context.Context, req Request) (Result, error) {
 	started := time.Now()
 	res, err := p.publish(ctx, req)
+	if p.onRebuilt(req, err) {
+		res, err = p.gateRebuilt(ctx, req, err)
+	}
 	p.observe(started, req, res, err)
 	return res, err
 }
@@ -817,18 +821,8 @@ func (p *Publisher) attempt(ctx context.Context, req Request, snap Snap, expect 
 	// before the reserve, which is sized by it. The broker also refuses it
 	// at max_msg_size ([StreamSpec.MaxAppendBytes]), but only after sending
 	// and naming a stream setting. No retry shrinks it, so the write ends.
-	if size := int64(len(snap.Decision.Payload)); size > p.maxRecord {
-		return Result{Rounds: round}, dispDone, &Unavailable{
-			Reason: ReasonRecordTooLarge,
-			Detail: fmt.Sprintf("the record is %d bytes and %s takes none larger "+
-				"than %d (the %s log's declared largest record, which its gate "+
-				"reserve is sized by and the broker enforces as the stream's "+
-				"max_msg_size), so no retry places it, here or on any node: split "+
-				"the change into smaller writes", size, p.stream, p.maxRecord,
-				p.domain.Name()),
-			OpID:  req.OpID,
-			Cause: queue.ErrTooLarge,
-		}
+	if refusal := p.oversized(req, snap.Decision.Payload); refusal != nil {
+		return Result{Rounds: round}, dispDone, refusal
 	}
 	// THE RESERVE, for every append but a node gate's, held until the
 	// broker answers and not past it (the resolution can wait a whole
@@ -844,6 +838,9 @@ func (p *Publisher) attempt(ctx context.Context, req Request, snap Snap, expect 
 	seq, duplicate, appendErr := p.log.Append(ctx, p.subjectOf(req.Subject), req.OpID, expect, snap.Decision.Payload)
 	release()
 	f, detail := classify(appendErr)
+	if refusal := p.brokerRefusal(req, snap.Decision.Payload, f, detail, appendErr); refusal != nil {
+		return Result{Rounds: round}, dispDone, refusal
+	}
 	switch f {
 	case faultNone:
 		at := Position{Stream: p.stream, Generation: gen, Seq: seq}
@@ -864,50 +861,6 @@ func (p *Publisher) attempt(ctx context.Context, req Request, snap Snap, expect 
 		// concluded, which may already have found it collapsed.
 		res.Collapsed = res.Collapsed || (duplicate && res.Outcome != "")
 		return res, dispDone, err
-
-	case faultFull:
-		// The blocking term is named by `crewlet retention status`, not
-		// fetched here: it is a property of the last tick, and a refusal
-		// path takes no coordination round trip.
-		remedy := "raise the stream's byte ceiling (`crewlet retention " +
-			"set-capacity`) or unblock the trim (`crewlet retention status` " +
-			"names the term holding it)"
-		if req.NodeGate && p.admission != nil {
-			// A GATE RECORD found its reserve spent too, and its gesture is
-			// often what unblocks the trim: only a larger ceiling helps.
-			remedy = "this was a gate record, refused past even the reserve " +
-				"kept for it, so raise the stream's byte ceiling with " +
-				"`crewlet retention set-capacity`: no retry makes room"
-		}
-		return Result{Rounds: round}, dispDone, &Unavailable{
-			Reason: ReasonLogFull,
-			Detail: fmt.Sprintf("the broker refused to store the record: %s. A "+
-				"full log refuses appends rather than dropping records, so %s",
-				detail, remedy),
-			OpID: req.OpID,
-		}
-
-	case faultTooLarge:
-		return Result{Rounds: round}, dispDone, &Unavailable{
-			Reason: ReasonRecordTooLarge,
-			// THE RECORD'S OWN SIZE, known only here before signing, beside
-			// the limit [classify] names; the log's ceiling is not involved.
-			Detail: fmt.Sprintf("the record is %d bytes before its signature and "+
-				"no retry places it, here or on any node: %s",
-				len(snap.Decision.Payload), detail),
-			OpID:  req.OpID,
-			Cause: queue.ErrTooLarge,
-		}
-
-	case faultRefused:
-		return Result{Rounds: round}, dispDone, &Unavailable{
-			Reason: ReasonBrokerRefused,
-			Detail: fmt.Sprintf("the broker refused to store the record (%s), a "+
-				"refusal this build has no remedy for, so the broker's own words "+
-				"are the one to act on, and asking again changes nothing", detail),
-			OpID:  req.OpID,
-			Cause: appendErr,
-		}
 
 	case faultUnknown:
 		res, err := p.classifyAmbiguous(ctx, req, snap, gen, detail)
@@ -944,11 +897,82 @@ func (p *Publisher) attempt(ctx context.Context, req Request, snap Snap, expect 
 		})
 		return Result{Rounds: round}, dispRejected, nil
 	}
-	// UNREACHABLE while every fault has an arm; refused rather than
-	// defaulted, so a new fault is never retried as a lost race.
+	// UNREACHABLE while every fault has an arm, here or in
+	// [Publisher.brokerRefusal]; refused rather than defaulted, so a new
+	// fault is never retried as a lost race.
 	return Result{Rounds: round}, dispDone, fmt.Errorf("statelog: a publish to %s "+
 		"ended in fault %d, which this build does not classify: %s", req.Subject,
 		f, detail)
+}
+
+// oversized refuses a record past the domain's largest, before it is sent.
+func (p *Publisher) oversized(req Request, payload []byte) error {
+	size := int64(len(payload))
+	if size <= p.maxRecord {
+		return nil
+	}
+	return &Unavailable{
+		Reason: ReasonRecordTooLarge,
+		Detail: fmt.Sprintf("the record is %d bytes and %s takes none larger "+
+			"than %d (the %s log's declared largest record, which its gate "+
+			"reserve is sized by and the broker enforces as the stream's "+
+			"max_msg_size), so no retry places it, here or on any node: split "+
+			"the change into smaller writes", size, p.stream, p.maxRecord,
+			p.domain.Name()),
+		OpID:  req.OpID,
+		Cause: queue.ErrTooLarge,
+	}
+}
+
+// brokerRefusal is the refusal of an append the broker would not store, and nil for every
+// other answer.
+func (p *Publisher) brokerRefusal(req Request, payload []byte, f fault, detail string, appendErr error) error {
+	switch f {
+	case faultFull:
+		// The blocking term is named by `crewlet retention status`, not
+		// fetched here: it is a property of the last tick, and a refusal
+		// path takes no coordination round trip.
+		remedy := "raise the stream's byte ceiling (`crewlet retention " +
+			"set-capacity`) or unblock the trim (`crewlet retention status` " +
+			"names the term holding it)"
+		if req.NodeGate && p.admission != nil {
+			// A GATE RECORD found its reserve spent too, and its gesture is
+			// often what unblocks the trim: only a larger ceiling helps.
+			remedy = "this was a gate record, refused past even the reserve " +
+				"kept for it, so raise the stream's byte ceiling with " +
+				"`crewlet retention set-capacity`: no retry makes room"
+		}
+		return &Unavailable{
+			Reason: ReasonLogFull,
+			Detail: fmt.Sprintf("the broker refused to store the record: %s. A "+
+				"full log refuses appends rather than dropping records, so %s",
+				detail, remedy),
+			OpID: req.OpID,
+		}
+
+	case faultTooLarge:
+		return &Unavailable{
+			Reason: ReasonRecordTooLarge,
+			// THE RECORD'S OWN SIZE, known only here before signing, beside
+			// the limit [classify] names; the log's ceiling is not involved.
+			Detail: fmt.Sprintf("the record is %d bytes before its signature and "+
+				"no retry places it, here or on any node: %s",
+				len(payload), detail),
+			OpID:  req.OpID,
+			Cause: queue.ErrTooLarge,
+		}
+
+	case faultRefused:
+		return &Unavailable{
+			Reason: ReasonBrokerRefused,
+			Detail: fmt.Sprintf("the broker refused to store the record (%s), a "+
+				"refusal this build has no remedy for, so the broker's own words "+
+				"are the one to act on, and asking again changes nothing", detail),
+			OpID:  req.OpID,
+			Cause: appendErr,
+		}
+	}
+	return nil
 }
 
 // withOpID puts the write's operation id on a refusal that was made without
@@ -1643,8 +1667,9 @@ func (p *Publisher) clearForZero(ctx context.Context, req Request, cursor Positi
 // Except a node gate over a passed generation ([ErrGenerationPassed]): it is
 // decided from nothing in this node's rows, arbitrated on the gated node's own
 // subject, and applied at its own position in the new generation, and it is
-// the one gesture that releases a fleet stranded by a decommissioned peer. A
-// RECREATED stream is never excused, whichever of the two the error leads with.
+// the one gesture that releases a fleet stranded by a decommissioned peer. Over a
+// RECREATED stream it isn't excused here, whichever of the two the error leads with:
+// it takes none of the path below ([Publisher.gateRebuilt]).
 func (p *Publisher) checkIdentity(req Request) error {
 	err := p.identity.StreamIdentity()
 	excused := req.NodeGate && errors.Is(err, ErrGenerationPassed) && !errors.Is(err, ErrStreamRecreated)

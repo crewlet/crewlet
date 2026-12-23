@@ -607,7 +607,7 @@ export function GateOutcome({ result, evict }: { result: RetentionGateResult; ev
               <InlineCode>{d.domain}</InlineCode>
               <DomainAnswer d={d} />
             </span>
-            {!holds(d) && d.hint && <span className="t-caption">{d.hint}</span>}
+            {d.hint && <span className="t-caption">{d.hint}</span>}
             {!holds(d) &&
               (d.actions ?? []).map((a) => (
                 <span key={a} className="t-caption">

@@ -962,7 +962,8 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 		default:
 			fmt.Fprintf(stdout, "  %s: no outcome: %s\n", d.Domain, d.Error)
 		}
-		// WHAT TO DO ABOUT A LOG THE GESTURE DID NOT FINISH: the node's
+		// WHAT TO DO ABOUT A LOG THE GESTURE DID NOT FINISH, or one whose
+		// record waits on a reanchor: the node's
 		// sentence, then its actions as this command's own flags — and
 		// only where it has some: running the command again is the
 		// remedy for some refusals and a loop for others. The same

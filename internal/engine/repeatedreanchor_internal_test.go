@@ -342,7 +342,7 @@ func TestAReanchorRefusesOverAnotherNodesOfALogBuiltAgain(t *testing.T) {
 			_, err = eb.Reanchor(t.Context(), ReanchorRequest{Stream: stream, Confirm: statelog.ConfirmationOf(view.CreatedAt),
 				Force: true, Discard: true, By: reanchorOperator})
 			if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), d.a.Node.ID) ||
-				!strings.Contains(err.Error(), statelog.MoveAside) {
+				!strings.Contains(err.Error(), "evict it here (`crewlet retention evict <peer>") {
 				t.Fatalf("over A's reanchor, B's = %v, want it to refuse naming A and the way out", err)
 			}
 			holdsExactly(t, eb, tc.holds...)
@@ -474,8 +474,8 @@ func TestAPeerFurtherOnTheDeletedLogsReanchorsThemFirst(t *testing.T) {
 		}
 		for what, said := range map[string]string{"the refusal": toldOrError(err), "the status": view.Splitting} {
 			if !strings.Contains(said, d.b.Node.ID+" first. This node then adopts its snapshot by itself") ||
-				!strings.Contains(said, string(statelog.StopUndecidedRebuilt)) || !strings.Contains(said, statelog.MoveAside) ||
-				strings.Contains(said, "already re-anchored") || strings.Contains(said, "evict it there") {
+				!strings.Contains(said, string(statelog.StopUndecidedRebuilt)) || strings.Contains(said, "already re-anchored") ||
+				!strings.Contains(said, "evict it (`crewlet retention evict "+d.b.Node.ID) {
 				t.Errorf("over B's rows of the deleted %s %s says %q, want B to re-anchor first", stream, what, said)
 			}
 		}

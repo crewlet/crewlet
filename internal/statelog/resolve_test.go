@@ -583,6 +583,22 @@ func TestAPublisherIsNotBuiltWithoutAReaderOfItsLog(t *testing.T) {
 	}
 }
 
+// NOR ONE OF A DOMAIN WHOSE EVICTIONS ARE READ OFF ITS LOG without what walks that log: it
+// could never write the eviction a node left behind on a log built again owes.
+func TestAPublisherOfAnEvictingDomainNeedsItsLogsStandings(t *testing.T) {
+	t.Parallel()
+	deps := newHarnessFor(t, fencedProbe{}).deps
+	log := deps.Standings
+	deps.Standings = nil
+	if _, err := statelog.NewPublisher(deps); err == nil || !strings.Contains(err.Error(), "where the log's records stand") {
+		t.Fatalf("a publisher that can't ask where its log's records stand was built (%v)", err)
+	}
+	deps.Standings = log
+	if _, err := statelog.NewPublisher(deps); err != nil {
+		t.Fatalf("a publisher with every dependency was refused: %v", err)
+	}
+}
+
 // reanchorRules is a REAL runner whose checkpoint carries the rules a reanchor
 // placed on it: it opened generation, abandoned every generation strictly
 // between voidAfter and voidBefore, and — for a restored reanchor, a non-zero

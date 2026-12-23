@@ -97,6 +97,16 @@ func mustEvict(t *testing.T, e *Engine, what, opID, node string) statelog.Result
 	})
 }
 
+// writesProject is an ORDINARY write on the tracker's log, decided from e's rows: the
+// project under key, named as opID. An eviction is none, being decided from no row.
+func writesProject(t *testing.T, e *Engine, opID, key string) (worklet.WriteResult, error) {
+	t.Helper()
+	at := time.Now().UTC()
+	return e.native.Load().writer.WriteDocument(t.Context(), opID, worklet.ProjectSubject(key), "",
+		worklet.Project{V: worklet.DocumentVersion, Key: key, Name: opID, CreatedAt: at, UpdatedAt: at},
+		worklet.ChangeProjectCreated, nil)
+}
+
 // requireGate is [requireApplied] for one log's answer to a gate's gesture on s.
 func requireGate(t *testing.T, s *stateLog, what string, d DomainGate) statelog.Result {
 	t.Helper()

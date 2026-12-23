@@ -28,10 +28,8 @@ type Standings struct {
 	held      bool
 	rebuilt   bool
 
-	// fold is every node's standing by eviction subject, nil until a log built again is
-	// read, and whole whether that log still begins at its beginning.
-	fold  map[string]standingRecord
-	whole bool
+	// fold is the gates of a log built again, nil until they are read.
+	fold *foldedGates
 }
 
 // NewStandings reads what db's rows know of domain d's log, the one spec names and log
@@ -81,13 +79,14 @@ func (s *Standings) word(ctx context.Context, node string) (standingRecord, bool
 	}
 	if s.rebuilt {
 		if s.fold == nil {
-			var err error
-			if s.fold, s.whole, err = s.gates.fold(ctx); err != nil {
+			fold, err := s.gates.fold(ctx)
+			if err != nil {
 				return standingRecord{}, false, err
 			}
+			s.fold = &fold
 		}
-		if s.whole {
-			word, found := s.fold[s.gates.subject(node)]
+		if s.fold.whole {
+			word, found := s.fold.standing[s.gates.subject(node)]
 			return word, found, nil
 		}
 	}
@@ -114,24 +113,45 @@ func (s *Standings) settled(gate standingRecord) bool {
 		!gate.at.Truncate(identityResolution).After(s.cp.NewestAt)
 }
 
-// fold is every node's standing by its eviction subject, the log's gates applied in order as
-// a node that followed it from its beginning applied them: one whose writer stood evicted at
-// it is dropped, so its writer's standing THERE counts and not its last. whole is false
-// where the log no longer holds its beginning.
+// foldedGates is one log's gates applied in order ([gateReader.fold]).
+type foldedGates struct {
+	// standing is the gate that says where each node stands, by its eviction subject.
+	standing map[string]standingRecord
+
+	// last is the last sequence on each eviction subject, whatever became of its record.
+	last map[string]uint64
+
+	// whole is whether the log still held its beginning.
+	whole bool
+
+	subject func(node string) string
+}
+
+// lasts is whether gate, which stands, goes on standing over a later reanchor. One written
+// in a generation goes with it where its writer, whose rows held it, is evicted since; no
+// reanchor abandons 0.
+func (f foldedGates) lasts(gate standingRecord) bool {
+	return gate.gen == 0 || !f.standing[f.subject(gate.writer)].evicts
+}
+
+// fold applies the log's gates in order as a node that followed it from its beginning did:
+// one whose writer stood evicted at it is dropped, so its writer's standing THERE counts and
+// not its last.
 //
 // A generation a reanchor on that log abandoned is not known here, since the rows say so and
 // the log does not. Its gates count.
-func (g gateReader) fold(ctx context.Context) (standings map[string]standingRecord, whole bool, err error) {
+func (g gateReader) fold(ctx context.Context) (foldedGates, error) {
+	f := foldedGates{standing: map[string]standingRecord{}, last: map[string]uint64{}, whole: true,
+		subject: g.subject}
 	before, _, _, err := g.log.Span(ctx)
 	if err != nil {
-		return nil, false, fmt.Errorf("statelog: read which stream %s is: %w", g.stream, err)
+		return foldedGates{}, fmt.Errorf("statelog: read which stream %s is: %w", g.stream, err)
 	}
 	every := wireSubject(g.prefix, Subject{Kind: g.probe.EvictionSubject("").Kind, ID: ">"})
-	standings, whole = map[string]standingRecord{}, true
 	for from := uint64(1); ; {
 		seq, found, err := g.log.Next(ctx, every, from)
 		if err != nil {
-			return nil, false, fmt.Errorf("statelog: read %s's next gate record from %d: %w", g.stream, from, err)
+			return foldedGates{}, fmt.Errorf("statelog: read %s's next gate record from %d: %w", g.stream, from, err)
 		}
 		if !found {
 			break
@@ -140,20 +160,23 @@ func (g gateReader) fold(ctx context.Context) (standings map[string]standingReco
 		gate, subject, held, err := g.at(ctx, seq)
 		switch {
 		case err != nil:
-			return nil, false, err
+			return foldedGates{}, err
 		case !held:
-			whole = false
-		case !standings[g.subject(gate.writer)].evicts:
-			standings[subject] = gate
+			f.whole = false
+			continue
+		case !f.standing[g.subject(gate.writer)].evicts:
+			f.standing[subject] = gate
 		}
+		f.last[subject] = seq
 	}
 	// THE BEGINNING IS ASKED ABOUT LAST, so a trim meanwhile is seen.
 	created, first, _, err := g.log.Span(ctx)
 	switch {
 	case err != nil:
-		return nil, false, fmt.Errorf("statelog: read where %s begins: %w", g.stream, err)
+		return foldedGates{}, fmt.Errorf("statelog: read where %s begins: %w", g.stream, err)
 	case !created.Equal(before):
-		return nil, false, fmt.Errorf("statelog: %s was built again while its gate records were read", g.stream)
+		return foldedGates{}, fmt.Errorf("statelog: %s was built again while its gate records were read", g.stream)
 	}
-	return standings, whole && first <= 1, nil
+	f.whole = f.whole && first <= 1
+	return f, nil
 }
