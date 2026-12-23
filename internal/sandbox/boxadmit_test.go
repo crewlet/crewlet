@@ -181,7 +181,7 @@ func TestAJobEnteringItsPassesKeepsItsRoomUntilTheyAreOver(t *testing.T) {
 	next := waiting(t, budget, 7)
 	state := JobFinishing
 	rig.polls(&state)
-	finishesWithin(rig, time.Hour)
+	rig.finishesWithin(time.Hour)
 	if fired := rig.tick(); fired != 1 || rig.get("t1").JobPasses() == nil {
 		t.Fatalf("the premise: the poll fired %d with the passes %+v, want the answer announced and them recorded",
 			fired, rig.get("t1").JobPasses())
@@ -232,7 +232,7 @@ func TestAnAnswerBehindALaunchWaitingForItsPassesRoomIsReadSoon(t *testing.T) {
 		}
 		state := JobRunning
 		rig.polls(&state)
-		finishesWithin(rig, time.Hour)
+		rig.finishesWithin(time.Hour)
 		state = JobFinishing
 		start := rig.now
 		for {
@@ -262,11 +262,11 @@ func TestAnAnswerBehindALaunchWaitingForItsPassesRoomIsReadSoon(t *testing.T) {
 	})
 }
 
-// finishesWithin has the box of every finishing job of rig name the memory pass,
+// finishesWithin has the box of every finishing job of r name the memory pass,
 // bound to bound.
-func finishesWithin(rig *coordRig, bound time.Duration) {
-	rig.runner.PassCeiling = bound
-	rig.runner.Finishes(PassMark{Passes: []HarnessPass{PassMemory}, Bound: bound})
+func (r *waiterRig) finishesWithin(bound time.Duration) {
+	r.runner.PassCeiling = bound
+	r.runner.Finishes(PassMark{Passes: []HarnessPass{PassMemory}, Bound: bound})
 }
 
 // ONLY AN ANSWER HELD UP WITH A LAUNCH WAITING FOR ITS ROOM BRINGS ITS PASSES
@@ -312,7 +312,7 @@ func TestOnlyAnAnswerHeldUpBringsItsPassesForwardForRoom(t *testing.T) {
 			}
 			state := JobFinishing
 			rig.polls(&state)
-			finishesWithin(rig, time.Hour)
+			rig.finishesWithin(time.Hour)
 			if tc.waitsAfter == 0 && !tc.alone {
 				waiting(t, budget, 7)
 			}

@@ -193,6 +193,54 @@ func testAWaitingLaunchHastensAnUnclaimedAnswersPasses(t *testing.T, s sandbox.P
 	}
 }
 
+// PASSES ARE HASTENED FOR ONE REASON, the first: a message moves none a launch
+// brought forward, nor a launch any a message did, though each asks for sooner, so
+// they end when the first reason said and are said as cut for it.
+func testTheFirstReasonPassesAreHastenedForStands(t *testing.T, s sandbox.PendingStore) {
+	hasten := func(turnID, launch string, why sandbox.PassHaste, within time.Duration) bool {
+		t.Helper()
+		won, err := s.HastenPasses(t.Context(), turnID, launch, why, within)
+		if err != nil {
+			t.Fatalf("HastenPasses %s: %v", turnID, err)
+		}
+		return won
+	}
+	stands := func(turnID string, first sandbox.RunPasses) {
+		t.Helper()
+		if p := mustGet(t, s, turnID).JobPasses(); p.Hastened != first.Hastened || !p.Until.Equal(first.Until) {
+			t.Errorf("%s: the passes read %+v after a second reason, want the first's kept: %+v", turnID, p, first)
+		}
+	}
+	// ROOM, then a message once the answer is claimed.
+	launch := mustLaunched(t, s, run("t1"))
+	mustFinishing(t, s, "t1", launch)
+	if !hasten("t1", launch, sandbox.HasteForRoom, time.Minute) {
+		t.Fatal("a waiting launch did not hasten the passes")
+	}
+	first := *mustGet(t, s, "t1").JobPasses()
+	mustClaim(t, s, "t1")
+	if hasten("t1", launch, sandbox.HasteForMail, time.Second) {
+		t.Error("a message moved passes hastened for room")
+	}
+	stands("t1", first)
+	// A MESSAGE, then room once the claim is handed back unread.
+	launch = mustLaunched(t, s, run("t2"))
+	mustFinishing(t, s, "t2", launch)
+	claimed := mustClaim(t, s, "t2")
+	if !hasten("t2", launch, sandbox.HasteForMail, time.Minute) {
+		t.Fatal("a waiting message did not hasten the passes")
+	}
+	first = *mustGet(t, s, "t2").JobPasses()
+	mustRelease(t, s, claimed)
+	if row := mustGet(t, s, "t2"); row.Status != sandbox.StatusRunning {
+		t.Fatalf("the premise: the run handed back reads %s, want running", row.Status)
+	}
+	if hasten("t2", launch, sandbox.HasteForRoom, time.Second) {
+		t.Error("a waiting launch moved passes hastened for a message")
+	}
+	stands("t2", first)
+}
+
 // A WAITING MESSAGE BRINGS THE PASSES' BOUND FORWARD, ONCE: only for a run whose
 // turn is over or resumed, never one whose answer waits, never later than the
 // bound it had, and never again for a second message, or a conversation with quick

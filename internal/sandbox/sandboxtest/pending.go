@@ -164,6 +164,7 @@ func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.
 		{"AnEndingWaitsForItsPassesInFinishing", testAnEndingWaitsForItsPassesInFinishing},
 		{"AWaitingMessageHastensPassesOnce", testAWaitingMessageHastensPassesOnce},
 		{"AWaitingLaunchHastensAnUnclaimedAnswersPasses", testAWaitingLaunchHastensAnUnclaimedAnswersPasses},
+		{"TheFirstReasonPassesAreHastenedForStands", testTheFirstReasonPassesAreHastenedForStands},
 		{"OneCollectionClaimsAJobsPassesAtATime", testOneCollectionClaimsAJobsPassesAtATime},
 		{"AReleaseGivesBackPassesItsClaimDidNotRead", testAReleaseGivesBackPassesItsClaimDidNotRead},
 		{"AReleaseKeepsWhatItsCollectionCharged", testAReleaseKeepsWhatItsCollectionCharged},
