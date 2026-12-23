@@ -8,10 +8,11 @@ import (
 )
 
 // namedRoute is one route as its harness's release has it, each field its names
-// apart by a space: where its calls go, the places other programs read too, what
-// signs them in by itself, and what only an address or the agent's switch makes a
-// sign-in.
-type namedRoute struct{ address, place, signs, maySign string }
+// apart by a space: where its calls go, the places and endpoints other programs
+// read too, what signs them in by itself, and what only an address or the agent's
+// switch makes a sign-in. Its regional service is its variable, name and what it
+// goes before.
+type namedRoute struct{ address, endpoint, regional, place, signs, maySign string }
 
 // namedRoutes is every name of every route, KEPT BY HAND as read from each
 // harness's release, under the route it belongs to there. It is no copy to
@@ -26,10 +27,12 @@ var namedRoutes = map[string]map[string]namedRoute{
 		},
 		"gateway": {address: "ANTHROPIC_BASE_URL", maySign: "ANTHROPIC_CUSTOM_HEADERS"},
 		"bedrock": {
-			address: "ANTHROPIC_BEDROCK_BASE_URL",
-			place:   "AWS_REGION AWS_DEFAULT_REGION AWS_PROFILE ANTHROPIC_BEDROCK_REGION ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
-			signs:   "AWS_BEARER_TOKEN_BEDROCK",
-			maySign: "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN CLAUDE_CODE_SKIP_BEDROCK_AUTH ANTHROPIC_CUSTOM_HEADERS",
+			address:  "ANTHROPIC_BEDROCK_BASE_URL",
+			endpoint: "AWS_ENDPOINT_URL AWS_ENDPOINT_URL_BEDROCK AWS_ENDPOINT_URL_STS",
+			regional: "AWS_ENDPOINT_URL_BEDROCK bedrock AWS_ENDPOINT_URL AWS_ENDPOINT_URL_STS AWS_CONFIG_FILE AWS_PROFILE",
+			place:    "AWS_REGION AWS_DEFAULT_REGION AWS_PROFILE ANTHROPIC_BEDROCK_REGION ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
+			signs:    "AWS_BEARER_TOKEN_BEDROCK",
+			maySign:  "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN CLAUDE_CODE_SKIP_BEDROCK_AUTH ANTHROPIC_CUSTOM_HEADERS",
 		},
 		"mantle": {
 			address: "ANTHROPIC_BEDROCK_MANTLE_BASE_URL",
@@ -62,7 +65,7 @@ var namedRoutes = map[string]map[string]namedRoute{
 	// 0.180.0's binary.
 	"codex": {
 		"openai": {
-			address: "CODEX_REFRESH_TOKEN_URL_OVERRIDE CODEX_REVOKE_TOKEN_URL_OVERRIDE",
+			address: "CODEX_REFRESH_TOKEN_URL_OVERRIDE CODEX_REVOKE_TOKEN_URL_OVERRIDE CODEX_AUTHAPI_BASE_URL CODEX_AGENT_IDENTITY_AUTHAPI_BASE_URL",
 			signs:   "CODEX_API_KEY CODEX_ACCESS_TOKEN",
 		},
 	},
@@ -120,6 +123,7 @@ var namedRoutes = map[string]map[string]namedRoute{
 		"databricks":            {place: "DATABRICKS_HOST", signs: "DATABRICKS_TOKEN"},
 		"snowflake-cortex":      {place: "SNOWFLAKE_ACCOUNT", signs: "SNOWFLAKE_CORTEX_TOKEN SNOWFLAKE_CORTEX_PAT"},
 		"neon":                  {address: "NEON_AI_GATEWAY_BASE_URL", signs: "NEON_AI_GATEWAY_TOKEN"},
+		"claude-agent":          {endpoint: "ANTHROPIC_BASE_URL", signs: "ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN"},
 		"gitlab":                {place: "GITLAB_INSTANCE_URL", signs: "GITLAB_TOKEN"},
 	},
 	// `copilot help environment`, 1.0.129.
@@ -145,7 +149,7 @@ var namedRoutes = map[string]map[string]namedRoute{
 	// 2.7.2's bundle.
 	"kimi-code": {
 		"kimi": {
-			address: "KIMI_MODEL_BASE_URL KIMI_MODEL_PROVIDER_TYPE KIMI_CODE_BASE_URL KIMI_BASE_URL KIMI_CODE_OAUTH_HOST KIMI_OAUTH_HOST",
+			address: "KIMI_MODEL_BASE_URL KIMI_MODEL_PROVIDER_TYPE KIMI_CODE_BASE_URL KIMI_BASE_URL KIMI_CODE_OAUTH_HOST KIMI_OAUTH_HOST OPENAI_BASE_URL ANTHROPIC_BASE_URL",
 			signs:   "KIMI_MODEL_API_KEY KIMI_API_KEY",
 			maySign: "KIMI_CODE_CUSTOM_HEADERS",
 		},
@@ -203,14 +207,15 @@ var namedRoutes = map[string]map[string]namedRoute{
 		"novita":                {address: "NOVITA_BASE_URL", signs: "NOVITA_API_KEY"},
 		"router":                {address: "RAMP_ROUTER_BASE_URL", signs: "RAMP_ROUTER_API_KEY ROUTER_API_KEY"},
 		"upstage":               {address: "UPSTAGE_BASE_URL", signs: "UPSTAGE_API_KEY"},
-		"nous":                  {address: "NOUS_INFERENCE_BASE_URL NOUS_PORTAL_BASE_URL HERMES_PORTAL_BASE_URL", signs: "NOUS_API_KEY"},
+		"nous":                  {address: "NOUS_INFERENCE_BASE_URL NOUS_PORTAL_BASE_URL HERMES_PORTAL_BASE_URL CONNECTOR_GATEWAY_URL TOOL_GATEWAY_URL BROWSER_USE_GATEWAY_URL FAL_QUEUE_GATEWAY_URL FIRECRAWL_GATEWAY_URL KREA_GATEWAY_URL MODAL_GATEWAY_URL OPENAI_AUDIO_GATEWAY_URL PERPLEXITY_GATEWAY_URL TOOL_GATEWAY_DOMAIN", signs: "NOUS_API_KEY"},
 		"openai-codex":          {address: "HERMES_CODEX_BASE_URL"},
 		"qwen-oauth":            {address: "HERMES_QWEN_BASE_URL", signs: "QWEN_API_KEY"},
 		"bedrock": {
-			address: "BEDROCK_BASE_URL AWS_BEDROCK_BASE_URL ANTHROPIC_BEDROCK_BASE_URL ANTHROPIC_BEDROCK_MANTLE_BASE_URL AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
-			place:   "AWS_ENDPOINT_URL AWS_REGION AWS_DEFAULT_REGION AWS_PROFILE",
-			signs:   "AWS_BEARER_TOKEN_BEDROCK",
-			maySign: "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN",
+			address:  "BEDROCK_BASE_URL AWS_BEDROCK_BASE_URL ANTHROPIC_BEDROCK_BASE_URL ANTHROPIC_BEDROCK_MANTLE_BASE_URL",
+			endpoint: "AWS_ENDPOINT_URL AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
+			place:    "AWS_REGION AWS_DEFAULT_REGION AWS_PROFILE",
+			signs:    "AWS_BEARER_TOKEN_BEDROCK",
+			maySign:  "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN",
 		},
 		"vertex": {
 			address: "ANTHROPIC_VERTEX_BASE_URL ANTHROPIC_GOOGLE_CLOUD_BASE_URL VERTEX_PROJECT_ID VERTEX_REGION",
@@ -231,14 +236,16 @@ var namedRoutes = map[string]map[string]namedRoute{
 		"openrouter": {signs: "OPENROUTER_API_KEY"},
 		"azure":      {address: "AZURE_OPENAI_BASE_URL AZURE_OPENAI_RESOURCE_NAME", signs: "AZURE_OPENAI_API_KEY"},
 		"amazon-bedrock": {
-			place:   "AWS_REGION AWS_DEFAULT_REGION AWS_PROFILE",
-			signs:   "AWS_BEARER_TOKEN_BEDROCK",
-			maySign: "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN",
+			endpoint: "AWS_ENDPOINT_URL AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
+			place:    "AWS_REGION AWS_DEFAULT_REGION AWS_PROFILE",
+			signs:    "AWS_BEARER_TOKEN_BEDROCK",
+			maySign:  "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN",
 		},
 		"google-vertex": {
-			place:   "GOOGLE_CLOUD_PROJECT GCLOUD_PROJECT GOOGLE_CLOUD_LOCATION",
-			signs:   "GOOGLE_CLOUD_API_KEY",
-			maySign: "GOOGLE_APPLICATION_CREDENTIALS",
+			endpoint: "GOOGLE_VERTEX_BASE_URL",
+			place:    "GOOGLE_CLOUD_PROJECT GCLOUD_PROJECT GOOGLE_CLOUD_LOCATION",
+			signs:    "GOOGLE_CLOUD_API_KEY",
+			maySign:  "GOOGLE_APPLICATION_CREDENTIALS",
 		},
 		"cloudflare-workers-ai":         {place: "CLOUDFLARE_ACCOUNT_ID", signs: "CLOUDFLARE_API_KEY"},
 		"cloudflare-ai-gateway":         {place: "CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_GATEWAY_ID", signs: "CLOUDFLARE_API_KEY"},
@@ -275,6 +282,7 @@ var namedRoutes = map[string]map[string]namedRoute{
 		"xiaomi-token-plan-cn":          {signs: "XIAOMI_TOKEN_PLAN_CN_API_KEY"},
 		"xiaomi-token-plan-ams":         {signs: "XIAOMI_TOKEN_PLAN_AMS_API_KEY"},
 		"xiaomi-token-plan-sgp":         {signs: "XIAOMI_TOKEN_PLAN_SGP_API_KEY"},
+		"llama.cpp":                     {address: "LLAMA_BASE_URL", signs: "LLAMA_API_KEY"},
 	},
 	// 1.5.30, measured.
 	"antigravity-cli": {
@@ -297,8 +305,12 @@ func TestEveryRouteHoldsTheNamesItsReleaseReads(t *testing.T) {
 		profile := mustBuiltin(t, harness)
 		held := map[string]namedRoute{}
 		for _, r := range profile.SignInRoutes {
-			held[r.ID] = namedRoute{address: strings.Join(r.Address, " "), place: strings.Join(r.Place, " "),
-				signs: strings.Join(r.Signs, " "), maySign: strings.Join(r.MaySign, " ")}
+			regional := ""
+			if at := r.Regional; at != nil {
+				regional = strings.Join(append([]string{at.Variable, at.Service}, at.Over...), " ")
+			}
+			held[r.ID] = namedRoute{address: strings.Join(r.Address, " "), endpoint: strings.Join(r.Endpoint, " "),
+				regional: regional, place: strings.Join(r.Place, " "), signs: strings.Join(r.Signs, " "), maySign: strings.Join(r.MaySign, " ")}
 		}
 		for id := range maps.Keys(held) {
 			if _, named := routes[id]; !named {

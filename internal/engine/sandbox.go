@@ -4450,6 +4450,11 @@ func newExecutorEnv(agent *harness.Provider, seat runEnv) executorEnv {
 		signIn:    signIn,
 	}
 	maps.Copy(out.env, credentials)
+	// AND, IN A RUN THE ENTRY SIGNS IN, its cloud's own address over what the agent
+	// sets for its tools ([harnessprofile.RegionalService]).
+	if signIn.entrys {
+		maps.Copy(out.env, signIn.uses.Regional())
+	}
 	for _, name := range slices.Sorted(maps.Keys(seat.credentials)) {
 		if _, kept := credentials[name]; !kept {
 			out.withheld = append(out.withheld, name)

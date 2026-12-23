@@ -734,13 +734,15 @@ func (Codex) Output(paths Paths) Output {
 	return Output{Stdout: paths.Result(), Events: true, BriefOnStdin: true}
 }
 
-// routing answers [router] with the key, the access token, and where a login's
-// refresh and sign-out go (0.180.0's binary names the last three). A Codex run's
-// calls go to its built-in provider: OPENAI_BASE_URL in its env moved no request
+// routing answers [router] with the key, the access token, where a login's
+// refresh and sign-out go, and where an access token is asked whose it is or an
+// agent identity's run is registered (0.180.0's login crate). A Codex run's calls
+// go to its built-in provider: OPENAI_BASE_URL in its env moved no request
 // (measured on 0.171.0, stand-ins at both routes: neither was reached).
 func (Codex) routing() []routeVar {
 	return slices.Concat(routes(roleSigns, codexKeyEnv, "CODEX_ACCESS_TOKEN"),
-		routes(roleEndpoint, "CODEX_REFRESH_TOKEN_URL_OVERRIDE", "CODEX_REVOKE_TOKEN_URL_OVERRIDE"))
+		routes(roleEndpoint, "CODEX_REFRESH_TOKEN_URL_OVERRIDE", "CODEX_REVOKE_TOKEN_URL_OVERRIDE",
+			"CODEX_AUTHAPI_BASE_URL", "CODEX_AGENT_IDENTITY_AUTHAPI_BASE_URL"))
 }
 
 // Pins is CODEX_HOME, the box's own [Paths.CodexHome], where the run's

@@ -121,9 +121,11 @@ const (
 		"and starts signed in to no model: take the address out, or set the model's key beside it"
 )
 
-// there reports whether name, one of own, is a sign-in the run has.
+// there reports whether name, one of own, is a sign-in the run has: no switch of a
+// cloud whose keys, declared beside it, are all absent.
 func (s agentSignIn) there(name string) bool {
-	return s.declared[name] != notThere && !slices.Contains(s.withheld, name) && !s.uses.Off(name)
+	held := func(name string) bool { return s.declared[name] != notThere && !slices.Contains(s.withheld, name) }
+	return held(name) && !s.uses.Off(name) && !s.uses.Unkeyed(name, s.own, held)
 }
 
 // judgeProvider judges the run's sign-in on a harness of many providers BY THE

@@ -1799,13 +1799,14 @@ func (OpenCode) Output(paths Paths) Output {
 // openCodeRouting is every variable 2.3.2's provider plugins and its catalogue's
 // addresses take a part of where a model's calls go from: an Azure resource, a
 // cloud's region, profile or project, a Cloudflare account and gateway, and the
-// hosts of Databricks, Snowflake, Neon and GitLab. The provider is the one its
+// hosts of Databricks, Snowflake, Neon and GitLab; and ANTHROPIC_BASE_URL, for its
+// claude-agent provider, the box's Claude Code. The provider is the one its
 // model names ([harnessprofile.Profile.ModelNamesProvider]), and any
 // credential-named variable signs it in (env_sign_in). No other provider's
 // address moves by one: with no network, ANTHROPIC_BASE_URL, OPENAI_BASE_URL and
 // OPENROUTER_BASE_URL at a stand-in, its models still dialled their own hosts.
 var openCodeRouting = routes(roleEndpoint,
-	"AWS_DEFAULT_REGION", "AWS_PROFILE", "AWS_REGION", "AZURE_COGNITIVE_SERVICES_RESOURCE_NAME",
+	"ANTHROPIC_BASE_URL", "AWS_DEFAULT_REGION", "AWS_PROFILE", "AWS_REGION", "AZURE_COGNITIVE_SERVICES_RESOURCE_NAME",
 	"AZURE_RESOURCE_NAME", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_GATEWAY_ID", "DATABRICKS_HOST",
 	"GCLOUD_PROJECT", "GCP_PROJECT", "GITLAB_INSTANCE_URL", "GOOGLE_CLOUD_LOCATION", "GOOGLE_CLOUD_PROJECT",
 	"GOOGLE_VERTEX_LOCATION", "GOOGLE_VERTEX_PROJECT", "NEON_AI_GATEWAY_BASE_URL", "SNOWFLAKE_ACCOUNT",

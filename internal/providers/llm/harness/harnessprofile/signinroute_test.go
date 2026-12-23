@@ -56,9 +56,10 @@ func TestACloudsKeySignsInOnlyWhereItsRouteIsOn(t *testing.T) {
 // MEANS THAT CLOUD: by the cloud's address, by its own switch, or in place of the
 // same credential of the entry's. A region beside the entry's switch means a tool.
 //
-// Mutations, each red: count a place beside the entry's switch; forget the agent's
-// switch; count a credential the entry sets to the same value, or one beneath a
-// sign-in of the entry's that ranks above it; count a switch that is off.
+// Mutations, each red: count a place beside the entry's switch, or as the address
+// of a key that only displaces the entry's; forget the agent's switch; count a
+// credential the entry sets to the same value, or one beneath a sign-in of the
+// entry's that ranks above it; count a switch that is off.
 func TestACloudsOwnKeysAreTheAgentsSignInOnlyWhereItMeansThatCloud(t *testing.T) {
 	t.Parallel()
 	claude := mustBuiltin(t, "claude-code")
@@ -88,6 +89,11 @@ func TestACloudsOwnKeysAreTheAgentsSignInOnlyWhereItMeansThatCloud(t *testing.T)
 	uses := claude.SignIns(map[string]string{"CLAUDE_CODE_USE_VERTEX": "0", region: "r", "AWS_BEARER_TOKEN_BEDROCK": "own"}, bearer, "some-model")
 	if got := uses.AddressesOf("AWS_BEARER_TOKEN_BEDROCK"); !slices.Equal(got, []string{region}) {
 		t.Errorf("with another cloud turned off, the addresses of the agent's bearer are %v, want %s", got, region)
+	}
+	// A KEY THAT ONLY DISPLACES THE ENTRY'S goes to no address of the agent's.
+	uses = claude.SignIns(map[string]string{region: "r", id: "tool"}, keys, "some-model")
+	if got := uses.AddressesOf(id); len(got) != 0 {
+		t.Errorf("a tool's key in place of the entry's has the addresses %v, want none", got)
 	}
 }
 

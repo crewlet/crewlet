@@ -152,14 +152,14 @@ func TestEveryEndpointARunnerDeclaresIsItsEntrysRoute(t *testing.T) {
 			for _, name := range profile.IdentityEnv {
 				routed := name == profile.ProviderNamedBy ||
 					slices.ContainsFunc(profile.SignInRoutes, func(r harnessprofile.SignInRoute) bool {
-						return slices.Contains(r.Address, name) || slices.Contains(r.Place, name)
+						return slices.Contains(slices.Concat(r.Address, r.Endpoint, r.Place), name)
 					})
 				if !routed {
 					t.Errorf("%s's identity_env holds %s, and no route of its sign_in_routes does", h.Name(), name)
 				}
 			}
 			for _, r := range profile.SignInRoutes {
-				for _, name := range slices.Concat(r.Address, r.Place) {
+				for _, name := range slices.Concat(r.Address, r.Endpoint, r.Place) {
 					if !slices.Contains(profile.IdentityEnv, name) && !harnessprofile.IsCredentialName(name) {
 						t.Errorf("%s's route %s has the address %s, and identity_env leaves it out", h.Name(), r.ID, name)
 					}
@@ -196,6 +196,9 @@ func TestAHermesRunsRouteIsWhatItsReleaseReads(t *testing.T) {
 		"OPENCODE_GO_BASE_URL", "OPENCODE_ZEN_BASE_URL", "OPENROUTER_BASE_URL", "RAMP_ROUTER_BASE_URL",
 		"STEPFUN_BASE_URL", "TOKENHUB_BASE_URL", "TOKENPLAN_BASE_URL", "UPSTAGE_BASE_URL", "XAI_BASE_URL",
 		"XIAOMI_BASE_URL",
+		"CONNECTOR_GATEWAY_URL", "TOOL_GATEWAY_URL", "BROWSER_USE_GATEWAY_URL", "FAL_QUEUE_GATEWAY_URL",
+		"FIRECRAWL_GATEWAY_URL", "KREA_GATEWAY_URL", "MODAL_GATEWAY_URL",
+		"OPENAI_AUDIO_GATEWAY_URL", "PERPLEXITY_GATEWAY_URL", "TOOL_GATEWAY_DOMAIN",
 	}
 	if got := slices.Sorted(slices.Values(routeNames(Hermes{}.routing()))); !slices.Equal(got,
 		slices.Sorted(slices.Values(read))) {
@@ -224,6 +227,7 @@ func TestAHermesKeyGoesWhereItsReleaseSendsIt(t *testing.T) {
 		"META_BASE_URL":                    {"MODEL_API_KEY", "META_API_KEY", "META_MODEL_API_KEY"},
 		"HF_BASE_URL":                      {"HF_TOKEN"},
 		"RAMP_ROUTER_BASE_URL":             {"RAMP_ROUTER_API_KEY", "ROUTER_API_KEY"},
+		"AWS_ENDPOINT_URL":                 {"AWS_BEARER_TOKEN_BEDROCK", "AWS_ACCESS_KEY_ID"},
 		"AWS_ENDPOINT_URL_BEDROCK_RUNTIME": {"AWS_BEARER_TOKEN_BEDROCK", "AWS_ACCESS_KEY_ID"},
 	} {
 		uses := profile.SignIns(map[string]string{address: "https://agent.example.com/v1"}, nil, "")
@@ -265,7 +269,8 @@ func TestAClaudeCodeRunsRouteIsWhatItsReleaseNames(t *testing.T) {
 		"ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID",
 		"ANTHROPIC_IDENTITY_TOKEN", "ANTHROPIC_IDENTITY_TOKEN_FILE", "AWS_BEARER_TOKEN_BEDROCK",
 		"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_DEFAULT_REGION",
-		"AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
+		"AWS_ENDPOINT_URL_BEDROCK_RUNTIME", "AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_BEDROCK",
+		"AWS_ENDPOINT_URL_STS",
 	}
 	if got := slices.Sorted(slices.Values(routeNames(ClaudeCode{}.routing()))); !slices.Equal(got,
 		slices.Sorted(slices.Values(read))) {

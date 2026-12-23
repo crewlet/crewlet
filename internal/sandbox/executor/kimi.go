@@ -267,13 +267,14 @@ var kimiUnanswered = `awk ` + shellword.Quote(
 // kimiRouting is every variable that routes Kimi's model calls or its login to
 // a provider or host of the box's own (2.7.2's bundle): the env model
 // (KIMI_MODEL_*, which adds a provider and makes it the default), the API and
-// OAuth hosts, the extra headers, and the web search and fetch services'
-// hosts and keys. Set, it replaces the entry's sign-in or services.
+// OAuth hosts, OpenAI's and Anthropic's own for a model of their type, the extra
+// headers, and the web search and fetch services' hosts and keys. Set, it
+// replaces the entry's sign-in or services.
 // KIMI_CODE_DANGEROUS_COMMAND_GUARD is left alone: it only raises asks, which
 // the driver approves in mode auto, so it switches nothing off (2.7.2).
 var kimiRouting = slices.Concat(
 	routes(roleEndpoint, "KIMI_MODEL_PROVIDER_TYPE", "KIMI_MODEL_BASE_URL", "KIMI_CODE_BASE_URL", "KIMI_BASE_URL",
-		"KIMI_CODE_OAUTH_HOST", "KIMI_OAUTH_HOST"),
+		"KIMI_CODE_OAUTH_HOST", "KIMI_OAUTH_HOST", "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL"),
 	// The headers can carry routing, and are left out of the route as a sign
 	// variable, since they carry sign-in.
 	routes(roleSigns, "KIMI_MODEL_API_KEY", "KIMI_API_KEY", "KIMI_CODE_CUSTOM_HEADERS"),

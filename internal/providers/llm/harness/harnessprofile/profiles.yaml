@@ -491,6 +491,13 @@ claude-code:
     - "ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID"
     - "AWS_DEFAULT_REGION"
     - "AWS_ENDPOINT_URL_BEDROCK_RUNTIME"
+    # And where the list of a Bedrock account's inference profiles is asked for at
+    # each start, which the model's calls do not go to (2.1.356; the second goes
+    # before the first and a config file's).
+    - "AWS_ENDPOINT_URL"
+    - "AWS_ENDPOINT_URL_BEDROCK"
+    # And where a web identity is exchanged for keys.
+    - "AWS_ENDPOINT_URL_STS"
     # Each model's own Vertex region: one variable per model, so by how they
     # all begin.
     - "VERTEX_REGION_CLAUDE_*"
@@ -504,7 +511,11 @@ claude-code:
          ANTHROPIC_IDENTITY_TOKEN, ANTHROPIC_IDENTITY_TOKEN_FILE]}
     - {id: gateway, switch: CLAUDE_CODE_USE_GATEWAY, address: [ANTHROPIC_BASE_URL],
        may_sign: [ANTHROPIC_CUSTOM_HEADERS]}
-    - {id: bedrock, switch: CLAUDE_CODE_USE_BEDROCK, address: [ANTHROPIC_BEDROCK_BASE_URL],
+    - {id: bedrock, switch: CLAUDE_CODE_USE_BEDROCK,
+       address: [ANTHROPIC_BEDROCK_BASE_URL], endpoint: [AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_BEDROCK,
+         AWS_ENDPOINT_URL_STS],
+       regional: {variable: AWS_ENDPOINT_URL_BEDROCK, service: bedrock,
+         over: [AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_STS, AWS_CONFIG_FILE, AWS_PROFILE]},
        place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE, ANTHROPIC_BEDROCK_REGION,
          ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION, AWS_ENDPOINT_URL_BEDROCK_RUNTIME],
        signs: [AWS_BEARER_TOKEN_BEDROCK],
@@ -1174,12 +1185,16 @@ codex:
   # first, and sends no Authorization header at all with only the second set
   # (measured on both releases).
   api_key_env: "CODEX_API_KEY"
-  # Where a login's refresh and its sign-out are sent. No variable moves a model
-  # call (measured on 0.171.0, codex.go), which CODEX_ACCESS_TOKEN signs in too
-  # (0.180.0's binary names the three).
-  identity_env: ["CODEX_REFRESH_TOKEN_URL_OVERRIDE", "CODEX_REVOKE_TOKEN_URL_OVERRIDE"]
+  # Where a login's refresh and its sign-out are sent, and where an access token
+  # is asked whose it is before a run's first call (0.180.0), or an
+  # agent identity's run is registered. No variable moves a model call (measured on
+  # 0.171.0, codex.go), which CODEX_ACCESS_TOKEN signs in too.
+  identity_env: ["CODEX_REFRESH_TOKEN_URL_OVERRIDE", "CODEX_REVOKE_TOKEN_URL_OVERRIDE", "CODEX_AUTHAPI_BASE_URL",
+    "CODEX_AGENT_IDENTITY_AUTHAPI_BASE_URL"]
   sign_in_routes:
-    - {id: openai, address: [CODEX_REFRESH_TOKEN_URL_OVERRIDE, CODEX_REVOKE_TOKEN_URL_OVERRIDE],
+    - {id: openai,
+       address: [CODEX_REFRESH_TOKEN_URL_OVERRIDE, CODEX_REVOKE_TOKEN_URL_OVERRIDE, CODEX_AUTHAPI_BASE_URL,
+         CODEX_AGENT_IDENTITY_AUTHAPI_BASE_URL],
        signs: [CODEX_API_KEY, CODEX_ACCESS_TOKEN]}
   api_key_prefix: "sk-"
   login_args: ["login"]
@@ -2004,11 +2019,13 @@ opencode:
   # held to the handed one's.
   env_sign_in: true
   # Where a provider's calls go, for the few whose address holds a name of the
-  # account's (2.3.2's provider plugins and its catalogue's ${VAR} addresses).
-  identity_env: [AWS_DEFAULT_REGION, AWS_PROFILE, AWS_REGION, AZURE_COGNITIVE_SERVICES_RESOURCE_NAME,
-    AZURE_RESOURCE_NAME, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_GATEWAY_ID, DATABRICKS_HOST, GCLOUD_PROJECT,
-    GCP_PROJECT, GITLAB_INSTANCE_URL, GOOGLE_CLOUD_LOCATION, GOOGLE_CLOUD_PROJECT, GOOGLE_VERTEX_LOCATION,
-    GOOGLE_VERTEX_PROJECT, NEON_AI_GATEWAY_BASE_URL, SNOWFLAKE_ACCOUNT, VERTEX_LOCATION]
+  # account's (2.3.2's provider plugins and its catalogue's ${VAR} addresses), and
+  # for its claude-agent provider, which runs the box's Claude Code.
+  identity_env: [ANTHROPIC_BASE_URL, AWS_DEFAULT_REGION, AWS_PROFILE, AWS_REGION,
+    AZURE_COGNITIVE_SERVICES_RESOURCE_NAME, AZURE_RESOURCE_NAME, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_GATEWAY_ID,
+    DATABRICKS_HOST, GCLOUD_PROJECT, GCP_PROJECT, GITLAB_INSTANCE_URL, GOOGLE_CLOUD_LOCATION,
+    GOOGLE_CLOUD_PROJECT, GOOGLE_VERTEX_LOCATION, GOOGLE_VERTEX_PROJECT, NEON_AI_GATEWAY_BASE_URL,
+    SNOWFLAKE_ACCOUNT, VERTEX_LOCATION]
   # Which key is which provider's, with those: its plugins' and catalogue's env
   # names. A provider of its catalogue this leaves out has no address of its own.
   provider_named_by: model
@@ -2048,6 +2065,8 @@ opencode:
     - {id: databricks, place: [DATABRICKS_HOST], signs: [DATABRICKS_TOKEN]}
     - {id: snowflake-cortex, place: [SNOWFLAKE_ACCOUNT], signs: [SNOWFLAKE_CORTEX_TOKEN, SNOWFLAKE_CORTEX_PAT]}
     - {id: neon, address: [NEON_AI_GATEWAY_BASE_URL], signs: [NEON_AI_GATEWAY_TOKEN]}
+    - {id: claude-agent, endpoint: [ANTHROPIC_BASE_URL],
+       signs: [ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN]}
     - {id: gitlab, place: [GITLAB_INSTANCE_URL], signs: [GITLAB_TOKEN]}
   # No project configuration from the working directory or any ancestor of
   # it — see work_config_env above — on every command this profile runs, the
@@ -3770,7 +3789,9 @@ kimi-code:
   # owns both: set in an entry's env, they would swap its model and provider
   # and sign it in uncounted, so config refuses them there. The endpoint's two
   # variables, and the API and OAuth hosts its runner declares endpoints,
-  # say which account a key reaches (identity_env).
+  # say which account a key reaches (identity_env), as do OpenAI's and
+  # Anthropic's own, where the model's provider type is theirs and no
+  # KIMI_MODEL_BASE_URL is set (2.7.2).
   #
   # THE WEB TOOLS HAVE ROUTING OF THEIR OWN, read from 2.7.2:
   # KIMI_WEB_SEARCH_BASE_URL, KIMI_WEB_SEARCH_API_KEY, KIMI_WEB_FETCH_BASE_URL
@@ -3785,11 +3806,12 @@ kimi-code:
   api_key_env: KIMI_MODEL_API_KEY
   api_key_model_env: KIMI_MODEL_NAME
   identity_env: [KIMI_MODEL_BASE_URL, KIMI_MODEL_PROVIDER_TYPE, KIMI_CODE_BASE_URL, KIMI_BASE_URL,
-    KIMI_CODE_OAUTH_HOST, KIMI_OAUTH_HOST]
+    KIMI_CODE_OAUTH_HOST, KIMI_OAUTH_HOST, OPENAI_BASE_URL, ANTHROPIC_BASE_URL]
   sign_in_routes:
     - {id: kimi,
        address: [KIMI_MODEL_BASE_URL, KIMI_MODEL_PROVIDER_TYPE, KIMI_CODE_BASE_URL, KIMI_BASE_URL,
-         KIMI_CODE_OAUTH_HOST, KIMI_OAUTH_HOST], signs: [KIMI_MODEL_API_KEY, KIMI_API_KEY],
+         KIMI_CODE_OAUTH_HOST, KIMI_OAUTH_HOST, OPENAI_BASE_URL, ANTHROPIC_BASE_URL],
+       signs: [KIMI_MODEL_API_KEY, KIMI_API_KEY],
        may_sign: [KIMI_CODE_CUSTOM_HEADERS]}
   #
   # A FAILED RUN'S CLASS IS IN ITS RECORD ALONE, so this profile declares no
@@ -4231,20 +4253,21 @@ hermes:
   # differ here are two sign-ins, and a session one ran is not continued under
   # the other.
   identity_env: [ACTUAL_BASE_URL, AI_GATEWAY_BASE_URL, ALIBABA_CODING_PLAN_BASE_URL,
-    ALIBABA_CODING_PLAN_CN_BASE_URL, ANTHROPIC_BASE_URL, ANTHROPIC_BEDROCK_BASE_URL, ANTHROPIC_BEDROCK_MANTLE_BASE_URL,
-    ANTHROPIC_FOUNDRY_BASE_URL, ANTHROPIC_GOOGLE_CLOUD_BASE_URL, ANTHROPIC_VERTEX_BASE_URL,
-    ARCEE_BASE_URL, AWS_BEDROCK_BASE_URL, AWS_DEFAULT_REGION, AWS_ENDPOINT_URL,
+    ALIBABA_CODING_PLAN_CN_BASE_URL, ANTHROPIC_BASE_URL, ANTHROPIC_BEDROCK_BASE_URL,
+    ANTHROPIC_BEDROCK_MANTLE_BASE_URL, ANTHROPIC_FOUNDRY_BASE_URL, ANTHROPIC_GOOGLE_CLOUD_BASE_URL,
+    ANTHROPIC_VERTEX_BASE_URL, ARCEE_BASE_URL, AWS_BEDROCK_BASE_URL, AWS_DEFAULT_REGION, AWS_ENDPOINT_URL,
     AWS_ENDPOINT_URL_BEDROCK_RUNTIME, AWS_PROFILE, AWS_REGION, AZURE_FOUNDRY_BASE_URL, AZURE_OPENAI_ENDPOINT,
-    BEDROCK_BASE_URL, COMMANDCODE_ANTHROPIC_BASE_URL, COMMANDCODE_BASE_URL, CUSTOM_BASE_URL, DASHSCOPE_BASE_URL,
-    DASHSCOPE_CN_BASE_URL, DEEPINFRA_BASE_URL, DEEPSEEK_BASE_URL, GCLOUD_PROJECT, GEMINI_BASE_URL, GLM_BASE_URL,
+    BEDROCK_BASE_URL, BROWSER_USE_GATEWAY_URL, COMMANDCODE_ANTHROPIC_BASE_URL, COMMANDCODE_BASE_URL,
+    CONNECTOR_GATEWAY_URL, CUSTOM_BASE_URL, DASHSCOPE_BASE_URL, DASHSCOPE_CN_BASE_URL, DEEPINFRA_BASE_URL,
+    DEEPSEEK_BASE_URL, FAL_QUEUE_GATEWAY_URL, FIRECRAWL_GATEWAY_URL, GCLOUD_PROJECT, GEMINI_BASE_URL, GLM_BASE_URL,
     GMI_BASE_URL, GOOGLE_CLOUD_PROJECT, HERMES_CODEX_BASE_URL, HERMES_INFERENCE_PROVIDER, HERMES_PORTAL_BASE_URL,
-    HERMES_QWEN_BASE_URL, HERMES_XAI_BASE_URL, HF_BASE_URL,
-    KILOCODE_BASE_URL, KIMI_BASE_URL, LM_BASE_URL, META_BASE_URL, MINIMAX_BASE_URL,
-    MINIMAX_CN_BASE_URL, NEBIUS_BASE_URL, NOUS_INFERENCE_BASE_URL, NOUS_PORTAL_BASE_URL,
-    NOVITA_BASE_URL, NVIDIA_BASE_URL, OLLAMA_BASE_URL, OLLAMA_HOST, OPENAI_BASE_URL,
-    OPENCODE_GO_BASE_URL, OPENCODE_ZEN_BASE_URL, OPENROUTER_BASE_URL, RAMP_ROUTER_BASE_URL,
-    STEPFUN_BASE_URL, TOKENHUB_BASE_URL, TOKENPLAN_BASE_URL, UPSTAGE_BASE_URL, VERTEX_PROJECT_ID, VERTEX_REGION,
-    XAI_BASE_URL, XIAOMI_BASE_URL]
+    HERMES_QWEN_BASE_URL, HERMES_XAI_BASE_URL, HF_BASE_URL, KILOCODE_BASE_URL, KIMI_BASE_URL, KREA_GATEWAY_URL,
+    LM_BASE_URL, META_BASE_URL, MINIMAX_BASE_URL, MINIMAX_CN_BASE_URL, MODAL_GATEWAY_URL, NEBIUS_BASE_URL,
+    NOUS_INFERENCE_BASE_URL, NOUS_PORTAL_BASE_URL, NOVITA_BASE_URL, NVIDIA_BASE_URL, OLLAMA_BASE_URL, OLLAMA_HOST,
+    OPENAI_AUDIO_GATEWAY_URL, OPENAI_BASE_URL, OPENCODE_GO_BASE_URL, OPENCODE_ZEN_BASE_URL, OPENROUTER_BASE_URL,
+    PERPLEXITY_GATEWAY_URL, RAMP_ROUTER_BASE_URL, STEPFUN_BASE_URL, TOKENHUB_BASE_URL, TOKENPLAN_BASE_URL,
+    TOOL_GATEWAY_DOMAIN, TOOL_GATEWAY_URL, UPSTAGE_BASE_URL, VERTEX_PROJECT_ID, VERTEX_REGION, XAI_BASE_URL,
+    XIAOMI_BASE_URL]
   # Which key goes to which of those addresses, as 0.23.3 reads them: its
   # PROVIDER_REGISTRY's api_key_env_vars and base_url_env_var, its provider
   # plugins' env_vars, and the keys its OpenRouter and custom routes fall back to.
@@ -4298,14 +4321,18 @@ hermes:
     - {id: novita, address: [NOVITA_BASE_URL], signs: [NOVITA_API_KEY]}
     - {id: router, address: [RAMP_ROUTER_BASE_URL], signs: [RAMP_ROUTER_API_KEY, ROUTER_API_KEY]}
     - {id: upstage, address: [UPSTAGE_BASE_URL], signs: [UPSTAGE_API_KEY]}
-    - {id: nous, address: [NOUS_INFERENCE_BASE_URL, NOUS_PORTAL_BASE_URL, HERMES_PORTAL_BASE_URL],
-       signs: [NOUS_API_KEY]}
+    # Its tools' gateways too, which the Nous login's token signs in at.
+    - {id: nous,
+       address: [NOUS_INFERENCE_BASE_URL, NOUS_PORTAL_BASE_URL, HERMES_PORTAL_BASE_URL, CONNECTOR_GATEWAY_URL,
+         TOOL_GATEWAY_URL, BROWSER_USE_GATEWAY_URL, FAL_QUEUE_GATEWAY_URL,
+         FIRECRAWL_GATEWAY_URL, KREA_GATEWAY_URL, MODAL_GATEWAY_URL,
+         OPENAI_AUDIO_GATEWAY_URL, PERPLEXITY_GATEWAY_URL, TOOL_GATEWAY_DOMAIN], signs: [NOUS_API_KEY]}
     - {id: openai-codex, address: [HERMES_CODEX_BASE_URL]}
     - {id: qwen-oauth, address: [HERMES_QWEN_BASE_URL], signs: [QWEN_API_KEY]}
     - {id: bedrock,
        address: [BEDROCK_BASE_URL, AWS_BEDROCK_BASE_URL, ANTHROPIC_BEDROCK_BASE_URL,
-         ANTHROPIC_BEDROCK_MANTLE_BASE_URL, AWS_ENDPOINT_URL_BEDROCK_RUNTIME],
-       place: [AWS_ENDPOINT_URL, AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE],
+         ANTHROPIC_BEDROCK_MANTLE_BASE_URL], endpoint: [AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_BEDROCK_RUNTIME],
+       place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE],
        signs: [AWS_BEARER_TOKEN_BEDROCK],
        may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN]}
     - {id: vertex,
@@ -4673,11 +4700,13 @@ pi:
   # which is what env_sign_in declares.
   env_sign_in: true
   # Where a provider's calls go, for the few whose address holds a name of the
-  # account's (1.6.0's azure, bedrock, vertex and cloudflare modules). Kimi's two are
+  # account's (1.6.0's azure, bedrock, vertex and cloudflare modules), and the AWS
+  # SDK's endpoints and Google's, which its Bedrock and Vertex calls go to
+  # too, and a llama.cpp server's. Kimi's two are
   # named like credentials, so they are in its route alone.
-  identity_env: [AWS_DEFAULT_REGION, AWS_PROFILE, AWS_REGION, AZURE_OPENAI_BASE_URL,
-    AZURE_OPENAI_RESOURCE_NAME, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_GATEWAY_ID, GCLOUD_PROJECT,
-    GOOGLE_CLOUD_LOCATION, GOOGLE_CLOUD_PROJECT]
+  identity_env: [AWS_DEFAULT_REGION, AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_BEDROCK_RUNTIME, AWS_PROFILE, AWS_REGION,
+    AZURE_OPENAI_BASE_URL, AZURE_OPENAI_RESOURCE_NAME, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_GATEWAY_ID, GCLOUD_PROJECT,
+    GOOGLE_CLOUD_LOCATION, GOOGLE_CLOUD_PROJECT, GOOGLE_VERTEX_BASE_URL, LLAMA_BASE_URL]
   # Which key is which provider's, 1.6.0's getApiKeyEnvVars, with those.
   provider_named_by: model
   sign_in_routes:
@@ -4686,10 +4715,13 @@ pi:
     - {id: google, signs: [GEMINI_API_KEY]}
     - {id: openrouter, signs: [OPENROUTER_API_KEY]}
     - {id: azure, address: [AZURE_OPENAI_BASE_URL, AZURE_OPENAI_RESOURCE_NAME], signs: [AZURE_OPENAI_API_KEY]}
-    - {id: amazon-bedrock, place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE],
+    - {id: amazon-bedrock, endpoint: [AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_BEDROCK_RUNTIME],
+       place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE],
        signs: [AWS_BEARER_TOKEN_BEDROCK],
        may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN]}
-    - {id: google-vertex, place: [GOOGLE_CLOUD_PROJECT, GCLOUD_PROJECT, GOOGLE_CLOUD_LOCATION],
+    - {id: llama.cpp, address: [LLAMA_BASE_URL], signs: [LLAMA_API_KEY]}
+    - {id: google-vertex, endpoint: [GOOGLE_VERTEX_BASE_URL],
+       place: [GOOGLE_CLOUD_PROJECT, GCLOUD_PROJECT, GOOGLE_CLOUD_LOCATION],
        signs: [GOOGLE_CLOUD_API_KEY], may_sign: [GOOGLE_APPLICATION_CREDENTIALS]}
     - {id: cloudflare-workers-ai, place: [CLOUDFLARE_ACCOUNT_ID], signs: [CLOUDFLARE_API_KEY]}
     - {id: cloudflare-ai-gateway, place: [CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_GATEWAY_ID],

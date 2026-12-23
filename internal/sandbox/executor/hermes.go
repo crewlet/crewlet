@@ -371,10 +371,10 @@ func (Hermes) Output(paths Paths) Output {
 // where its model calls go, read in 0.23.3, 0.23.4, 0.23.6, 1.0.0 and 1.0.8:
 // each provider's base_url_env_var in PROVIDER_REGISTRY (1.0 dropped Gemini's);
 // those its code reads apart (OpenRouter's, a custom endpoint's, the Codex,
-// Nous, Qwen and xAI logins', a local Ollama's, Bedrock's region and profile,
-// Vertex's project and region, the provider its configuration leaves open); and
-// those the SDKs it calls read for a cloud client (Anthropic's, OpenAI's,
-// boto3's, google-auth's), but for Anthropic's client for Vertex, which it never
+// Nous, Qwen and xAI logins', a local Ollama's, a cloud's region, profile or
+// project, the provider its configuration leaves open); the gateways of its own
+// tools, where the Nous login's token signs in (0.23.3); and those the SDKs it
+// calls read for a cloud client, but for Anthropic's for Vertex, which it never
 // makes. ANTHROPIC_BASE_URL was measured routing a run (code-sandbox.md, "Hermes
 // Agent"); its carry gate also holds a continued session to the route it froze.
 var hermesRouting = routes(roleEndpoint,
@@ -393,7 +393,10 @@ var hermesRouting = routes(roleEndpoint,
 	"ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL", "ANTHROPIC_FOUNDRY_BASE_URL",
 	"ANTHROPIC_GOOGLE_CLOUD_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL", "AWS_BEDROCK_BASE_URL",
 	"AZURE_OPENAI_ENDPOINT", "AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
-	"GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT")
+	"GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT",
+	"CONNECTOR_GATEWAY_URL", "TOOL_GATEWAY_URL", "BROWSER_USE_GATEWAY_URL", "FAL_QUEUE_GATEWAY_URL",
+	"FIRECRAWL_GATEWAY_URL", "KREA_GATEWAY_URL", "MODAL_GATEWAY_URL",
+	"OPENAI_AUDIO_GATEWAY_URL", "PERPLEXITY_GATEWAY_URL", "TOOL_GATEWAY_DOMAIN")
 
 // hermesTokenPlanRouting is two more such variables, named like credentials
 // (a TOKEN component), so under env_sign_in they sign Hermes in: their values
