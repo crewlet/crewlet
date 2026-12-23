@@ -306,7 +306,8 @@ Each log's trim reads **the newest counted backup that covers that log**: under
 older copy of another node's that covers it does. So does an older copy of the log
 as it is now beside a newer one from before it was
 [re-anchored](#re-anchoring-a-recreated-or-restored-log): a node the reanchor
-passed goes on backing up its own rows. The **backup-age alarm**
+passed goes on backing up its own rows. A copy of a generation that was abandoned
+with its node counts for nothing. The **backup-age alarm**
 (`backup_age`) ages the same point per log under the same policy: under
 `operator` a node's own copies are fresh while each trim waits on its
 acknowledgement, so the alarm fires on each log's own missing or stale
@@ -651,14 +652,21 @@ When one node [re-anchors](#re-anchoring-a-recreated-or-restored-log) a log that
 
 **It does not adopt over rows another log lost.** An adoption replaces the whole database. So while this node's rows hold records that another log lost (they are past its end, or it holds another record at their checkpoint), at the generation the fleet runs that log at, the node asks nobody, at its boot either. It logs `statelog_adoption_undecided`, and `log_stopped` names each such log and the records only these rows may hold. The Advisor's log is often one of them, since every node writes the alarms it raises and clears there by itself: deciding against these rows of it gives up the alarms this node raised and cleared alone, and nothing the company wrote. Somebody has to choose:
 
-- **Keep the peer's rows.** Re-anchor those logs on the peer too: this node is then passed on them as well, and adopts. Where the peer's rows end within such a log, there is nothing to re-anchor there: stop this node, move its replicated database and the `-wal` beside it aside, and start it.
+- **Keep the peer's rows.** Re-anchor those logs on the peer too: this node is then passed on them as well, and adopts. Where the peer's rows end within such a log, there is nothing to re-anchor there: stop this node, evict it from another, start it, wait until it has taken the snapshot, and readmit it. Or stop it, move its replicated database and the `-wal` beside it aside, and start it.
 - **Keep this node's rows.** Stop the peer and evict it, then re-anchor here the log it re-anchored and every such log. Over a log that was deleted and built again this choice is not open: this node can't evict there, so keep the peer's.
 
 **Nor over records nobody else holds.** A node that was down can come back with records its peers never had: it wrote on until just before it stopped, or it followed another copy of the broker for a while. Positions don't show that, since a restored log gives the same ones to other records. So each data node keeps the name of every record its rows hold (position and broker instant, back to what the trim removed), and before it adopts over a peer's reanchor it asks whether the snapshot holds its own newest one. If no node that answers does, it keeps its rows, goes on asking, and `log_stopped` names the records. An ordinary restore, with every node equally far, needs nobody.
 
 A node restored from a backup older than what the trim removed waits too: no peer can name that backup's newest record any more. No command compares the two. Where the peer never lost history of its own, none has to: the trim removed only what every data node it counted held, so the backup adds nothing to that peer, and you can keep the peer's rows. A replicated database with a living peer needs no backup: started without one, the node [takes the peer's](backup.md#what-state-exists-and-where).
 
-To keep the peer's rows then, evict this node, wait until it has taken the snapshot, and readmit it; or stop it, move its replicated database and the `-wal` beside it aside, and start it. Re-anchoring that log on the peer once more changes nothing. What was decided at the reanchor counts as well: `-force` gives up the rows of each node its refusal named, and `-discard` those of the nodes that hold what it discards, as far as the register knew them. A node on another branch that was not further along is not named, so nobody decided about it: it keeps its rows and waits.
+To keep the peer's rows then, stop this node first, so that it writes nothing more. Then evict it from another node, start it, wait until it has taken the snapshot, and readmit it; or move its replicated database and the `-wal` beside it aside, and start it. Re-anchoring that log on the peer once more changes nothing.
+
+What was decided at the reanchor counts as well, and then the node asks nobody:
+
+- **The log still holds all this node's rows do**, below the record of a reanchor that started from this node's generation. That reanchor held those records or, under `-discard`, gave them up.
+- **`-force`** gives up the rows of each node its refusal named, as far as the register knew them.
+
+A node on another branch that was not further along is in neither, so nobody decided about it: it keeps its rows and waits.
 
 **What it does not see.** On the vectors and the usage days no node asks, since both can be made again. After three restores, where the copy brought back was itself taken on another branch than the one a node followed, that node skips the older records of the copy's branch without a word: compute the vectors again from the pages, and the node that counted the days publishes them again.
 

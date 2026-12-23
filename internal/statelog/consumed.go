@@ -28,6 +28,7 @@ const (
 	newestConsumedSQL = `SELECT position, stored_at FROM statelog_consumed
 		WHERE stream = ? ORDER BY position DESC LIMIT 1`
 	consumedAtSQL = `SELECT stored_at FROM statelog_consumed WHERE stream = ? AND position = ?`
+	consumedInSQL = `SELECT 1 FROM statelog_consumed WHERE stream = ? AND position >= ? AND position < ? LIMIT 1`
 
 	// purgeConsumedSQL keeps the newest row at or below the bound. A log can end in
 	// barriers alone, and a node the trim waited for may hold nothing newer.
@@ -75,6 +76,20 @@ func (t tables) consumedAt(ctx context.Context, tx *sql.Tx, p Position) (time.Ti
 	return decodeInstant(stored), nil
 }
 
+// consumedIn is whether the rows name a record consumed at generation gen.
+func (t tables) consumedIn(ctx context.Context, tx *sql.Tx, gen uint32) (bool, error) {
+	var one int
+	err := tx.QueryRowContext(ctx, consumedInSQL, t.stream, Position{Stream: t.stream, Generation: gen}.Packed(),
+		Position{Stream: t.stream, Generation: gen + 1}.Packed()).Scan(&one)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("statelog: read whether %s was consumed at generation %d: %w", t.stream, gen, err)
+	}
+	return true, nil
+}
+
 // newestConsumed is the newest record the rows hold, false where they hold none.
 func (t tables) newestConsumed(ctx context.Context, tx *sql.Tx) (ConsumedRecord, bool, error) {
 	var packed, stored int64
@@ -93,9 +108,10 @@ func (t tables) newestConsumed(ctx context.Context, tx *sql.Tx) (ConsumedRecord,
 // holds is whether these rows hold asked and all its node held before it.
 //
 // AT ITS OWN GENERATION, since a reanchor keeps rows no log holds: the same record
-// consumed here at another one says nothing of those. BUT GENERATION 0 IS THE LOG'S
-// ALONE, so its record at any later generation here answers too. A node that starts empty
-// on a rebuilt log follows it at 0, and the one that re-anchored at 1.
+// consumed here at another one says nothing of those. A LATER ONE ANSWERS TOO where these
+// rows went through the asked one, and so hold what its opener kept: they name a record of
+// it. Generation 0 is the log's alone, and every node's went through it: one that starts
+// empty on a rebuilt log follows it at 0, and the one that re-anchored at 1.
 //
 // STRICTER THAN [logRecord.heldBy] ON PURPOSE: that asks for one record a log holds now,
 // this for a whole history, of which a reanchor can have kept rows that no log holds.
@@ -103,14 +119,16 @@ func (t tables) holds(ctx context.Context, tx *sql.Tx, asked ConsumedRecord) (bo
 	if asked.StoredAt.IsZero() {
 		return false, nil
 	}
-	last := asked.Generation
-	if last == 0 {
-		newest, found, err := t.newestConsumed(ctx, tx)
-		if err != nil || !found {
+	if asked.Generation > 0 {
+		if through, err := t.consumedIn(ctx, tx, asked.Generation); err != nil || !through {
 			return false, err
 		}
-		last = newest.Generation
 	}
+	newest, found, err := t.newestConsumed(ctx, tx)
+	if err != nil || !found {
+		return false, err
+	}
+	last := newest.Generation
 	for gen := asked.Generation; gen <= last; gen++ {
 		at, err := t.consumedAt(ctx, tx, Position{Stream: t.stream, Generation: gen, Seq: asked.Seq})
 		if err != nil {

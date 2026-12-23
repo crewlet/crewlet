@@ -34,7 +34,7 @@ func (GenerationRecord) GenerationSubject(uint32) (statelog.Subject, bool) {
 	return statelog.Subject{}, false
 }
 
-// GenerationGaveUp is whose rows a generation record says the operator accepted losing.
-func (GenerationRecord) GenerationGaveUp([]byte) ([]statelog.GivenUp, error) {
-	return nil, nil
+// GenerationDecided is nobody's rows, since this log keeps no generation record.
+func (GenerationRecord) GenerationDecided([]byte) (statelog.Decided, error) {
+	return statelog.Decided{}, nil
 }

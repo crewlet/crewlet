@@ -216,6 +216,17 @@ func generationAt(ctx context.Context, d Domain, spec StreamSpec, enc Generation
 	return openedGeneration{seq: seq, writer: env.Writer, payload: payload}, true, nil
 }
 
+// Decided is what a generation record says of rows its operator decided about.
+type Decided struct {
+	// From is the generation the re-anchored rows stood at, nil where the record doesn't
+	// say. That reanchor decided about every record of it still on the log below its own:
+	// its rows held them, or the operator discarded them ([Reanchor]).
+	From *uint32
+
+	// GivenUp is whose rows past the log it accepted losing ([ReanchorGuard.Force]).
+	GivenUp []GivenUp
+}
+
 // GivenUp is one node's rows on one log, as the register had them when an operator
 // re-anchored it and accepted losing what they hold.
 type GivenUp struct {
@@ -225,22 +236,46 @@ type GivenUp struct {
 	StoredAt   time.Time `json:"stored_at"`
 }
 
-// Covers is whether the rows at cp are among those given up: that node's, no further on
-// than the operator knew them. One node's rows are one history, so its own earlier
-// position and instant say what a peer's never could.
-func (g GivenUp) Covers(node string, cp Checkpoint) bool {
-	return g.Node == node && g.Generation == cp.At.Generation && cp.At.Seq <= g.Seq &&
-		!cp.StoredAt.IsZero() && !g.StoredAt.IsZero() &&
-		!cp.StoredAt.Truncate(identityResolution).After(g.StoredAt.Truncate(identityResolution))
+// Covers is whether rows at generation gen, whose newest record is newest, are among those
+// given up: that node's, holding nothing newer than the operator knew of. One node's rows
+// are one history, so its own earlier position and instant say what a peer's never could.
+//
+// BY THE NEWEST RECORD, NOT THE CHECKPOINT: a read barrier moves that and writes nothing.
+func (g GivenUp) Covers(node string, gen uint32, newest ConsumedRecord) bool {
+	return g.Node == node && g.Generation == gen && newest.Generation <= gen &&
+		(newest.Generation < gen || newest.Seq <= g.Seq) &&
+		!newest.StoredAt.IsZero() && !g.StoredAt.IsZero() &&
+		!newest.StoredAt.Truncate(identityResolution).After(g.StoredAt.Truncate(identityResolution))
 }
 
-// GivenUpBy is the writers of the generation records above cp that give up node's rows at
-// cp, read as [GenerationOpeners] reads them. A record the log lost gives nothing up.
-func GivenUpBy(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log StandingLog,
-	node string, cp Checkpoint, through uint32) ([]string, error) {
+// DecidedBy is the writers of the generation records above cp that decided about node's
+// rows at cp, whose newest record is newest: one that names them as given up, or one whose
+// reanchor started from their generation where the log still holds all of them below it. A
+// record the log lost decides nothing. Read as [GenerationOpeners] reads them.
+//
+// ALL OF THEM is the checkpoint's record on the log, and the newest above the record that
+// opened their own generation: before that one stand the rows its opener kept, which no
+// log holds, and another opener of the same number kept others.
+func DecidedBy(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log StandingLog,
+	node string, cp Checkpoint, newest ConsumedRecord, through uint32) ([]string, error) {
 
+	at := cp.At.Generation
+	onLog := newest.Generation == at
+	if onLog {
+		var err error
+		if onLog, err = HoldsRecord(ctx, log, cp.At.Seq, cp.StoredAt); err != nil {
+			return nil, err
+		}
+	}
+	if onLog && at > 0 {
+		own, _, err := generationAt(ctx, d, spec, enc, log, at)
+		if err != nil {
+			return nil, err
+		}
+		onLog = own.seq < newest.Seq
+	}
 	var writers []string
-	for gen := cp.At.Generation + 1; gen > cp.At.Generation && gen <= MaxGeneration; gen++ {
+	for gen := at + 1; gen > at && gen <= MaxGeneration; gen++ {
 		rec, keeps, err := generationAt(ctx, d, spec, enc, log, gen)
 		switch {
 		case err != nil:
@@ -250,12 +285,13 @@ func GivenUpBy(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnc
 		case rec.payload == nil:
 			continue
 		}
-		rows, err := enc.GenerationGaveUp(rec.payload)
+		decided, err := enc.GenerationDecided(rec.payload)
 		if err != nil {
 			return nil, fmt.Errorf("statelog: decode whose rows %s's generation %d record at "+
-				"sequence %d gives up: %w", spec.Name, gen, rec.seq, err)
+				"sequence %d decides about: %w", spec.Name, gen, rec.seq, err)
 		}
-		if slices.ContainsFunc(rows, func(g GivenUp) bool { return g.Covers(node, cp) }) {
+		if onLog && decided.From != nil && *decided.From == at && cp.At.Seq < rec.seq ||
+			slices.ContainsFunc(decided.GivenUp, func(g GivenUp) bool { return g.Covers(node, at, newest) }) {
 			writers = append(writers, rec.writer)
 		}
 	}

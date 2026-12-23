@@ -1024,6 +1024,7 @@ func (h *joinHarness) addDonor(t *testing.T, nodeID string) {
 		Dial:   func(context.Context) (*nats.Conn, error) { return h.broker.DialOwned() },
 		Newest: func() (statelog.Manifest, bool) { return h.manifest, true },
 		Path:   func(statelog.Manifest) string { return h.snapPath },
+		Holds:  holdsNothing,
 	})
 	if err != nil {
 		t.Fatalf("NewDonor: %v", err)

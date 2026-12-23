@@ -80,6 +80,7 @@ func TestANodeBelowTheFloorAdoptsWhileRunning(t *testing.T) {
 			// uses: never another derivation of the file's name.
 			return filepath.Join(snapDir, m.Artifact)
 		},
+		Holds: holdsNothing,
 	})
 	if err != nil {
 		t.Fatalf("NewDonor: %v", err)

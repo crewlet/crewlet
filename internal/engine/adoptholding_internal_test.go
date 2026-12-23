@@ -313,7 +313,8 @@ func TestAnOrdinaryRestoreNeedsNobody(t *testing.T) {
 // nothing and still publishes a floor, where the log starts, and the node it's blocked for
 // can be the very one that asks for its newest record.
 //
-// Mutations: sweep to the floor; sweep the record at the bound too.
+// Mutations: sweep to the floor; sweep the record at the bound too; sweep by a floor of
+// another generation.
 func TestTheNamesOfRecordsAreSweptByWhatATrimLicensed(t *testing.T) {
 	t.Parallel()
 	e, back, running := trimmedTracker(t)
@@ -329,7 +330,8 @@ func TestTheNamesOfRecordsAreSweptByWhatATrimLicensed(t *testing.T) {
 	}
 	sweep := func(when string, floor coord.TrimFloor) {
 		t.Helper()
-		floor.Domain, floor.Generation, floor.At, floor.By = name, trackerStands(e).Generation, time.Now().UTC(), "node-a"
+		floor.Domain, floor.At, floor.By = name, time.Now().UTC(), "node-a"
+		floor.Generation += trackerStands(e).Generation
 		if err := back.Fleet.PutFloor(t.Context(), floor); err != nil {
 			t.Fatalf("%s: publish the floor: %v", when, err)
 		}
@@ -353,5 +355,13 @@ func TestTheNamesOfRecordsAreSweptByWhatATrimLicensed(t *testing.T) {
 	if err != nil || !found || newest.Seq != last || names() != 1 {
 		t.Errorf("after a trim past them all the rows name %d records, the newest %+v (%v), want the one at %d",
 			names(), newest, err, last)
+	}
+
+	// A PEER RE-ANCHORED THE LOG and its floor is of a generation these rows never reached.
+	last = appendEviction(t, running, "op-evict-later", "node-later")
+	waitUntil(t, 20*time.Second, "the node to apply it", func() bool { return trackerStands(e).Seq >= last })
+	sweep("at the next generation", coord.TrimFloor{Generation: 1, TrimTo: last + 1, Floor: last + 1})
+	if held := names(); held != 2 {
+		t.Errorf("after a trim at a later generation the rows name %d records, want both they had", held)
 	}
 }

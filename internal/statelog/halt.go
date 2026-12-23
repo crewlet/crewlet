@@ -125,8 +125,8 @@ const rebuiltRemedy = "bring back one that does, with its database: this node ca
 const undecidedWhat = "a peer re-anchored the log past this node's rows, and this node does not adopt that " +
 	"peer's snapshot by itself: it would replace the whole database, with the {kept}, which no other node is known to hold and nobody has given up"
 const keepPeers = "Decide whose rows go on. To keep the peer's, re-anchor there every other log this node " +
-	"names. Where the peer has nothing to re-anchor or has done it already, evict this node, wait until it has " +
-	"taken the snapshot, and readmit it, or stop it, " + MoveAside + " and start it. "
+	"names. Where the peer has nothing to re-anchor or has done it already, stop this node. Then evict it, start " +
+	"it, wait until it has taken the snapshot, and readmit it; or " + MoveAside + " and start it. "
 
 // MoveAside is how every message says to give a stopped node's rows up. THE `-wal` GOES
 // WITH THE FILE: one left beside the new database is another database's and corrupts it.

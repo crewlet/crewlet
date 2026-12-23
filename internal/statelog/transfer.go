@@ -277,7 +277,8 @@ type DonorDeps struct {
 	Path func(Manifest) string
 
 	// Holds answers which of a joiner's newest records this node's rows hold
-	// ([HoldsConsumed]). Nil answers for none.
+	// ([HoldsConsumed]). Required: a donor that can't say keeps every joiner it is
+	// asked by out.
 	Holds func(ctx context.Context, asked map[string]ConsumedRecord) (map[string]bool, error)
 
 	// MaxTransfers bounds how many fetches this node streams at once; zero
@@ -325,6 +326,8 @@ func NewDonor(d DonorDeps) (*Donor, error) {
 		return nil, fmt.Errorf("statelog: a donor cannot open a transfer connection")
 	case d.Newest == nil || d.Path == nil:
 		return nil, fmt.Errorf("statelog: a donor has nothing to offer")
+	case d.Holds == nil:
+		return nil, fmt.Errorf("statelog: a donor cannot say which records its rows hold")
 	}
 	logger := loggerOr(d.Logger)
 	limit := d.MaxTransfers
@@ -518,7 +521,7 @@ func (d *Donor) answerOffer(ctx context.Context, msg *nats.Msg) {
 		answer.Manifest, answer.Fetch = m, d.FetchSubject()
 		var req OfferRequest
 		err := json.Unmarshal(msg.Data, &req)
-		if err == nil && len(req.Holding) > 0 && d.deps.Holds != nil {
+		if err == nil && len(req.Holding) > 0 {
 			answer.Holds, err = d.deps.Holds(ctx, req.Holding)
 		}
 		if err != nil {

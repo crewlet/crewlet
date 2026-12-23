@@ -755,7 +755,9 @@ func (p probeGeneration) GenerationRecord(f statelog.GenerationFacts) (statelog.
 	}, true, nil
 }
 
-func (probeGeneration) GenerationGaveUp([]byte) ([]statelog.GivenUp, error) { return nil, nil }
+func (probeGeneration) GenerationDecided([]byte) (statelog.Decided, error) {
+	return statelog.Decided{}, nil
+}
 
 // reanchorConsumer records where it was moved to, and can refuse.
 type reanchorConsumer struct {

@@ -61,7 +61,7 @@ func (s *stateLog) undecided(ctx context.Context, logs map[string]*jetstream.Dom
 				asks[i], errs[i] = s.asksFor(ctx, domain, logs[name], cp, fleet[name])
 				return
 			}
-			lost[i], errs[i] = statelog.RowsTheLogLost(ctx, logs[name], s.db, created[name], ends[name], cp)
+			lost[i], errs[i] = s.lostRows(ctx, domain, logs[name], created[name], ends[name], cp)
 		})
 	}
 	wg.Wait()
@@ -80,10 +80,30 @@ func (s *stateLog) undecided(ctx context.Context, logs map[string]*jetstream.Dom
 	return kept, holding, nil
 }
 
+// lostRows is what the rows at cp hold that log lost, nil where there is none or an
+// eviction of this node gives them up, the only decision there is on a log no peer had
+// anything to re-anchor on.
+func (s *stateLog) lostRows(ctx context.Context, domain statelog.Domain, log *jetstream.DomainLog,
+	created time.Time, ends statelog.LogEnds, cp statelog.Checkpoint) (*statelog.LostRows, error) {
+
+	lost, err := statelog.RowsTheLogLost(ctx, log, s.db, created, ends, cp)
+	if err != nil || lost == nil {
+		return nil, err
+	}
+	verifier, err := s.verifierFor(domain)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.evictedForGood(ctx, domain, domain.Stream(), statelog.StandingOf(log, verifier))
+	if err != nil || out {
+		return nil, err
+	}
+	return lost, nil
+}
+
 // asksFor is the newest record of the rows at cp, which a donor has to hold before this node
-// adopts over the reanchor to generation fleet, nil where there is none or they were given
-// up: by an operator who re-anchored over them knowing of them ([statelog.GivenUp]), or who
-// evicted this node.
+// adopts over the reanchor to generation fleet, nil where there is none or an operator
+// decided about them: by a reanchor ([statelog.DecidedBy]), or by evicting this node.
 func (s *stateLog) asksFor(ctx context.Context, domain statelog.Domain, log *jetstream.DomainLog,
 	cp statelog.Checkpoint, fleet uint32) (*statelog.ConsumedRecord, error) {
 
@@ -104,7 +124,7 @@ func (s *stateLog) asksFor(ctx context.Context, domain statelog.Domain, log *jet
 	if err != nil || out {
 		return nil, err
 	}
-	writers, err := statelog.GivenUpBy(ctx, domain, spec, enc, standing, s.nodeID, cp, fleet)
+	writers, err := statelog.DecidedBy(ctx, domain, spec, enc, standing, s.nodeID, cp, newest, fleet)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +190,7 @@ func (s *stateLog) sayUndecided(ctx context.Context, need joinNeed, why string) 
 	log.ErrorContext(ctx, "statelog_adoption_undecided",
 		"node", s.nodeID, "domains", slices.Concat(need.behind, need.passed), "kept", statelog.LostRowsSaid(need.kept),
 		"detail", "this node needs a peer's snapshot, which replaces its whole database, and its rows hold "+
-			"these records. "+why+". Decide whose rows go on. To keep the peer's, evict this node, wait until "+
-			"it has taken the snapshot, and readmit it, or stop it, "+statelog.MoveAside+" and "+
+			"these records. "+why+". Decide whose rows go on. To keep the peer's, stop this node. Then evict "+
+			"it, start it, wait until it has taken the snapshot, and readmit it; or "+statelog.MoveAside+" and "+
 			"start it. To keep this node's, stop the peer, evict it, and re-anchor the logs here")
 }

@@ -131,11 +131,10 @@ func TestEveryRecordConsumedIsNamed(t *testing.T) {
 }
 
 // WHOSE ROWS A REANCHOR GIVES UP is what its operator accepted losing: over -force every
-// peer the refusal names, not only the furthest, and over -discard those on the log while
-// something is discarded. Accepting nothing gives nobody up.
+// peer the refusal names, not only the furthest. Accepting nothing gives nobody up, and nor
+// does discarding records, which are on the log for each node to see for itself.
 //
-// Mutations: name the furthest alone; name the peers on the log on every reanchor; name a
-// peer no further on than this node.
+// Mutations: name the furthest alone; name a peer no further on than this node.
 func TestAReanchorGivesUpTheRowsItsOperatorAccepted(t *testing.T) {
 	t.Parallel()
 	peer := func(node string, seq uint64) statelog.GivenUp {
@@ -145,7 +144,6 @@ func TestAReanchorGivesUpTheRowsItsOperatorAccepted(t *testing.T) {
 	in.KeyedTo, in.FirstSeq, in.LastSeq, in.Position = in.StreamCreatedAt, 1, 90, 100
 	in.Highest, in.HighestPeer = 130, "node-c"
 	in.Ahead = []statelog.GivenUp{peer("node-b", 110), peer("node-c", 130), peer("node-d", 95)}
-	in.OnLog = []statelog.GivenUp{peer("node-e", 90)}
 
 	_, err := statelog.PermitReanchor(in, confirmed())
 	if want := "node-b reached 110 and node-c reached 130"; err == nil || !strings.Contains(err.Error(), want) {
@@ -159,7 +157,7 @@ func TestAReanchorGivesUpTheRowsItsOperatorAccepted(t *testing.T) {
 		wants    []statelog.GivenUp
 	}{
 		"forced":               {guard: forced, wants: in.Ahead[:2]},
-		"forced and discarded": {discards: true, guard: forced, wants: []statelog.GivenUp{in.OnLog[0], in.Ahead[0], in.Ahead[1]}},
+		"forced and discarded": {discards: true, guard: forced, wants: in.Ahead[:2]},
 	} {
 		facts, guard := in, tc.guard
 		if tc.discards {

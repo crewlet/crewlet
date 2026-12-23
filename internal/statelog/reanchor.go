@@ -189,10 +189,9 @@ type ReanchorInputs struct {
 	Highest     uint64
 	HighestPeer string
 
-	// Ahead is every peer Highest was chosen from, and OnLog the others on this stream
-	// at this generation, whose rows the log still holds: whose rows a forced reanchor
-	// gives up, and whose one that discards records does ([ReanchorPlan.GivenUp]).
-	Ahead, OnLog []GivenUp
+	// Ahead is every peer Highest was chosen from, whose rows a forced reanchor gives
+	// up ([ReanchorPlan.GivenUp]).
+	Ahead []GivenUp
 
 	// RegisterReadable reports whether the register could be listed at
 	// all. When it could not, the comparison above cannot be made and only
@@ -389,9 +388,9 @@ type ReanchorPlan struct {
 	// applied on no node from here, and nil when nothing is discarded.
 	Discarded *TailRecord
 
-	// GivenUp is the peers whose rows the operator accepted losing: those further on
-	// over [ReanchorGuard.Force], and those on the log over [ReanchorGuard.Discard].
-	// Each adopts though nobody else holds what it does ([GivenUp.Covers]).
+	// GivenUp is the peers further on whose rows the operator accepted losing over
+	// [ReanchorGuard.Force]. Each adopts though nobody else holds what it does
+	// ([GivenUp.Covers]). A peer whose rows the log holds needs no naming ([DecidedBy]).
 	GivenUp []GivenUp
 
 	// StaleAfter is, for the RESTORED case, the sequence of the generation
@@ -612,10 +611,9 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 	plan := ReanchorPlan{Generation: base + 1, Case: which, Cursor: cursor, From: in.Generation}
 	if in.Discarding() != nil {
 		plan.Discarded = in.Unheld
-		plan.GivenUp = slices.Concat(plan.GivenUp, in.OnLog)
 	}
 	if guard.Force {
-		plan.GivenUp = slices.Concat(plan.GivenUp, in.further())
+		plan.GivenUp = in.further()
 	}
 	return plan, nil
 }
@@ -706,8 +704,8 @@ type GenerationEncoder interface {
 	// learns which generations were opened, and by whom ([GenerationOpeners]).
 	GenerationSubject(gen uint32) (Subject, bool)
 
-	// GenerationGaveUp reads [GenerationFacts.GivenUp] back out of a record.
-	GenerationGaveUp(payload []byte) ([]GivenUp, error)
+	// GenerationDecided reads back out of a record whose rows it decided about.
+	GenerationDecided(payload []byte) (Decided, error)
 }
 
 // ReanchorStream is the live log as the transition needs it: the append, the

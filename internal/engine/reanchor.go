@@ -370,13 +370,11 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 					"and it decides whether that peer holds history a reanchor "+
 					"would lose. Check the broker and re-run", row.NodeID, at.Seq, stream)
 			}
-			peer := statelog.GivenUp{Node: row.NodeID, Generation: at.Generation, Seq: at.Seq,
-				StoredAt: at.CheckpointStoredAt}
 			if onLog {
-				in.OnLog = append(in.OnLog, peer)
 				continue
 			}
-			in.Ahead = append(in.Ahead, peer)
+			in.Ahead = append(in.Ahead, statelog.GivenUp{Node: row.NodeID, Generation: at.Generation,
+				Seq: at.Seq, StoredAt: at.CheckpointStoredAt})
 			if at.Seq > in.Highest {
 				in.Highest, in.HighestPeer = at.Seq, row.NodeID
 			}

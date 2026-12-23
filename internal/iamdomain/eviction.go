@@ -229,14 +229,14 @@ func (GenerationRecord) GenerationSubject(gen uint32) (statelog.Subject, bool) {
 	return statelog.Subject{Kind: string(subject.Kind), ID: subject.ID}, true
 }
 
-// GenerationGaveUp is whose rows a generation record says the operator accepted losing.
-func (GenerationRecord) GenerationGaveUp(payload []byte) ([]statelog.GivenUp, error) {
+// GenerationDecided is whose rows a generation record decided about.
+func (GenerationRecord) GenerationDecided(payload []byte) (statelog.Decided, error) {
 	rec, err := Decode(payload)
 	if err != nil {
-		return nil, err
+		return statelog.Decided{}, err
 	}
 	body, err := DecodeGeneration(rec.Mutation)
-	return body.GivenUp, err
+	return statelog.Decided{From: body.From, GivenUp: body.GivenUp}, err
 }
 
 // GenerationRecord encodes the reanchor's record for the NEW generation,
@@ -258,6 +258,7 @@ func (GenerationRecord) GenerationRecord(f statelog.GenerationFacts) (statelog.G
 		V:                  GateRecordVersion,
 		Generation:         f.Generation,
 		PrevLastSeqSeen:    f.Inputs.Highest,
+		From:               new(f.Inputs.Generation),
 		GivenUp:            f.GivenUp,
 		NewStreamCreatedAt: f.Inputs.StreamCreatedAt.UTC(),
 		By:                 author,

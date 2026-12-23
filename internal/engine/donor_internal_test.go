@@ -92,7 +92,8 @@ func TestADonorWhoseConnectionIsClosedUnderItServesAgain(t *testing.T) {
 		Newest: func() (statelog.Manifest, bool) {
 			return statelog.Manifest{NodeID: "redialled"}, true
 		},
-		Path: func(statelog.Manifest) string { return "" },
+		Path:  func(statelog.Manifest) string { return "" },
+		Holds: holdsNothing,
 	})
 	if err != nil {
 		t.Fatalf("NewDonor: %v", err)

@@ -351,10 +351,6 @@ func TestWhoGivesANodesRowsUp(t *testing.T) {
 	s := e.core.Load().log
 	running := s.Domain(worklet.Domain{}.Name())
 	from := running.runner.Committed().Generation
-	stats, err := running.log.Stats(t.Context())
-	if err != nil {
-		t.Fatalf("read the tracker's log: %v", err)
-	}
 	stored := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
 	cp := statelog.Checkpoint{At: statelog.Position{Stream: running.spec.Name, Generation: from, Seq: 900}, StoredAt: stored}
 	exec := func(query string, args ...any) {
@@ -370,19 +366,7 @@ func TestWhoGivesANodesRowsUp(t *testing.T) {
 		cp.At.Packed(), store.EncodeTime(stored))
 	reanchor := func(gen uint32, writer string, given ...statelog.GivenUp) {
 		t.Helper()
-		record, _, err := worklet.GenerationRecord{}.GenerationRecord(statelog.GenerationFacts{
-			Generation: gen, Case: statelog.ReanchorRestored, By: "ops-1", Writer: writer, At: time.Now().UTC(), GivenUp: given,
-			Inputs: statelog.ReanchorInputs{Stream: running.spec.Name, StreamCreatedAt: stats.CreatedAt,
-				KeyedTo: stats.CreatedAt, Generation: from},
-		})
-		if err != nil {
-			t.Fatalf("encode generation %d's record: %v", gen, err)
-		}
-		zero := uint64(0)
-		if _, _, err := running.log.Append(t.Context(), running.spec.SubjectPrefix+"."+record.Subject.String(),
-			record.OpID, &zero, running.signer.Seal(record.Payload)); err != nil {
-			t.Fatalf("append generation %d's record: %v", gen, err)
-		}
+		appendGeneration(t, running, gen, from, writer, nil, given...)
 	}
 	asks := func(when string, gen uint32, want bool) {
 		t.Helper()
@@ -430,6 +414,113 @@ func TestWhoGivesANodesRowsUp(t *testing.T) {
 		exec(`INSERT INTO tracker_evictions (node_id, log_stream, from_position, at, readmitted_position, readmitted_at)
 			VALUES (?, ?, 1, ?, 2, ?)`, s.nodeID, running.spec.Name, store.EncodeTime(c.rowAt), store.EncodeTime(c.rowAt))
 		asks(c.when, from+3, c.want)
+	}
+}
+
+// THE LOG SAYS WHO DECIDED, where it still holds all the rows do. A reanchor that started
+// from a node's generation decided about every record below its own, so nobody has to be
+// asked. It says nothing where it started from another generation or doesn't say, where the
+// rows go on past it, where the log lost their checkpoint's record, or where they stand on
+// what another opener of their generation kept.
+//
+// Mutations: believe a record that started elsewhere, or says nothing; believe one below the
+// checkpoint; leave the checkpoint's record, or the generation's opener, out.
+func TestTheLogDecidesTheRowsItStillHolds(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	s := e.core.Load().log
+	running := s.Domain(worklet.Domain{}.Name())
+	from := running.runner.Committed().Generation
+	on := func(gen uint32, op, node string) statelog.Checkpoint {
+		t.Helper()
+		seq := appendEviction(t, running, op, node)
+		_, _, stored, _, err := running.log.At(t.Context(), seq)
+		if err != nil {
+			t.Fatalf("read the record at %d: %v", seq, err)
+		}
+		return statelog.Checkpoint{At: statelog.Position{Stream: running.spec.Name, Generation: gen, Seq: seq}, StoredAt: stored}
+	}
+	asks := func(when string, cp statelog.Checkpoint, newest statelog.Position, gen uint32, want bool) {
+		t.Helper()
+		if err := s.estate().Tx(t.Context(), func(tx *sql.Tx) error {
+			if _, err := tx.ExecContext(t.Context(), `DELETE FROM statelog_consumed WHERE stream = ?`, running.spec.Name); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(t.Context(), `INSERT INTO statelog_consumed (stream, position, stored_at) VALUES (?, ?, ?)`,
+				running.spec.Name, newest.Packed(), store.EncodeTime(cp.StoredAt))
+			return err
+		}); err != nil {
+			t.Fatalf("%s: name the newest record: %v", when, err)
+		}
+		got, err := s.asksFor(t.Context(), running.domain, running.log, cp, gen)
+		if err != nil || (got != nil) != want || got != nil && got.Seq != newest.Seq {
+			t.Errorf("%s, the node asks for %+v (%v), want its newest record: %v", when, got, err, want)
+		}
+	}
+	unsaid := func(payload []byte) []byte {
+		said := fmt.Sprintf(`,"from":%d`, from)
+		if !strings.Contains(string(payload), said) {
+			t.Fatalf("the record says no %s: %s", said, payload)
+		}
+		return []byte(strings.Replace(string(payload), said, "", 1))
+	}
+
+	cp := on(from, "op-evict-z", "node-z")
+	asks("with no reanchor above", cp, cp.At, from+1, true)
+	appendGeneration(t, running, from+1, from, "node-x", unsaid)
+	asks("under one that doesn't say where it started", cp, cp.At, from+1, true)
+	appendGeneration(t, running, from+2, from+1, "node-x", nil)
+	asks("under one that started from another generation", cp, cp.At, from+2, true)
+	appendGeneration(t, running, from+3, from, "node-y", nil)
+	asks("under one that started from its own", cp, cp.At, from+3, false)
+
+	lost := cp
+	lost.StoredAt = cp.StoredAt.Add(-time.Minute)
+	asks("with another record where its checkpoint stands", lost, cp.At, from+3, true)
+
+	on(from, "op-evict-y", "node-y")
+	asks("under one of a node evicted since", cp, cp.At, from+3, true)
+	appendGeneration(t, running, from+4, from, "node-x", nil)
+	asks("under one more", cp, cp.At, from+4, false)
+	past := on(from, "op-evict-w", "node-w")
+	asks("with rows that go on past every reanchor", past, past.At, from+4, true)
+
+	// AT A GENERATION SOMEBODY OPENED, its opener's record stands between what it kept, which
+	// is on no log, and what it consumed since.
+	since := on(from+4, "op-evict-v", "node-v")
+	appendGeneration(t, running, from+5, from+4, "node-x", nil)
+	asks("with its newest record above its generation's own", since, since.At, from+5, false)
+	kept := since.At
+	kept.Seq = cp.At.Seq
+	asks("with its newest record below its generation's own", since, kept, from+5, true)
+	kept.Generation, kept.Seq = from, since.At.Seq
+	asks("with nothing consumed since its generation's own", since, kept, from+5, true)
+}
+
+// appendGeneration appends to running's log the record that opens gen from rows at
+// generation from, as writer's reanchor does, changed by edit where there is one.
+func appendGeneration(t *testing.T, running *runningLog, gen, from uint32, writer string, edit func([]byte) []byte,
+	given ...statelog.GivenUp) {
+	t.Helper()
+	stats, err := running.log.Stats(t.Context())
+	if err != nil {
+		t.Fatalf("read %s: %v", running.spec.Name, err)
+	}
+	record, _, err := worklet.GenerationRecord{}.GenerationRecord(statelog.GenerationFacts{
+		Generation: gen, Case: statelog.ReanchorRestored, By: "ops-1", Writer: writer, At: time.Now().UTC(), GivenUp: given,
+		Inputs: statelog.ReanchorInputs{Stream: running.spec.Name, StreamCreatedAt: stats.CreatedAt,
+			KeyedTo: stats.CreatedAt, Generation: from},
+	})
+	if err != nil {
+		t.Fatalf("encode generation %d's record: %v", gen, err)
+	}
+	if edit != nil {
+		record.Payload = edit(record.Payload)
+	}
+	zero := uint64(0)
+	if _, _, err := running.log.Append(t.Context(), running.spec.SubjectPrefix+"."+record.Subject.String(),
+		record.OpID, &zero, running.signer.Seal(record.Payload)); err != nil {
+		t.Fatalf("append generation %d's record: %v", gen, err)
 	}
 }
 

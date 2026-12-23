@@ -4304,7 +4304,8 @@ func (s *stateLog) opsLedgers() map[string]maintenance.OpsHorizon {
 //
 // UP TO WHAT A TRIM WAS LICENSED TO REMOVE ([coord.TrimFloor.TrimTo]), never the floor: a
 // blocked tick publishes a floor where the log starts, and it's blocked for a node still
-// to be counted, which is the one that asks for these.
+// to be counted, which is the one that asks for these. NOR ONE OF ANOTHER GENERATION than
+// the rows': it was licensed over nodes these rows are not among, which can still be asked.
 func (s *stateLog) consumedNames() map[string]func(ctx context.Context) (int64, error) {
 	out := map[string]func(ctx context.Context) (int64, error){}
 	for _, running := range s.running() {
@@ -4314,7 +4315,8 @@ func (s *stateLog) consumedNames() map[string]func(ctx context.Context) (int64, 
 		name, runner := running.domain.Name(), running.runner
 		out[name] = func(ctx context.Context) (int64, error) {
 			floor, published, err := readFloorsOf(ctx, s.fleet, []string{name}).row(name)
-			if err != nil || !published || floor.TrimTo == 0 {
+			if err != nil || !published || floor.TrimTo == 0 ||
+				floor.Generation != runner.Committed().Generation {
 				return 0, err
 			}
 			return runner.PurgeConsumed(ctx, statelog.Position{Stream: running.spec.Name,

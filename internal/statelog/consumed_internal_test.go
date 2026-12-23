@@ -39,10 +39,12 @@ func consumedEstate(t *testing.T, stream string, held ...ConsumedRecord) (store.
 // WHO HOLDS A NODE'S NEWEST RECORD. The same record at the same generation, or at any one
 // here where the node never re-anchored: it follows a rebuilt log at 0, and the node that
 // re-anchored has the same records at 1. The other way round is no answer, since what a
-// node kept over its own reanchor is on no log.
+// node kept over its own reanchor is on no log. At a later one than the asked only where
+// the rows went through the asked one, which a node that re-anchored apart did not.
 //
 // Mutations: compare the position alone; read every generation for every node; read only
-// the node's own; take an unknown instant for the same record.
+// the node's own; take an unknown instant for the same record; never look further than the
+// asked generation; look further without the rows having been there.
 func TestWhoHoldsARecordOfAnotherNodes(t *testing.T) {
 	t.Parallel()
 	const stream = "CREWLET_NAMES_LOG"
@@ -70,6 +72,12 @@ func TestWhoHoldsARecordOfAnotherNodes(t *testing.T) {
 		"re-anchored there, never here": {here: []ConsumedRecord{{0, 7, consumedInstant(7)}},
 			asked: ConsumedRecord{1, 7, consumedInstant(7)}},
 		"re-anchored on both, apart": {here: []ConsumedRecord{{2, 7, consumedInstant(7)}},
+			asked: ConsumedRecord{1, 7, consumedInstant(7)}},
+		"through the same reanchor, and one more since": {here: []ConsumedRecord{{1, 5, consumedInstant(5)}, {2, 7, consumedInstant(7)}},
+			asked: ConsumedRecord{1, 7, consumedInstant(7)}, wants: true},
+		"through the same reanchor, another record since": {here: []ConsumedRecord{{1, 5, consumedInstant(5)}, {2, 7, other}},
+			asked: ConsumedRecord{1, 7, consumedInstant(7)}},
+		"only before the asked reanchor, and after the next": {here: []ConsumedRecord{{0, 5, consumedInstant(5)}, {2, 7, consumedInstant(7)}},
 			asked: ConsumedRecord{1, 7, consumedInstant(7)}},
 		"at no known instant": {here: []ConsumedRecord{{0, 7, time.Time{}}}, asked: ConsumedRecord{0, 7, time.Time{}}},
 	} {
@@ -224,6 +232,7 @@ func TestEveryConsumedStatementSeeksItsKey(t *testing.T) {
 		args      []any
 	}{
 		"the newest record": {newestConsumedSQL, []any{"CREWLET_NAMES_LOG"}},
+		"one generation":    {consumedInSQL, []any{"CREWLET_NAMES_LOG", int64(0), int64(9)}},
 		"one record":        {consumedAtSQL, []any{"CREWLET_NAMES_LOG", int64(7)}},
 		"the sweep":         {purgeConsumedSQL, []any{"CREWLET_NAMES_LOG", "CREWLET_NAMES_LOG", int64(7), OpsPurgeBatch}},
 	} {
@@ -235,33 +244,35 @@ func TestEveryConsumedStatementSeeksItsKey(t *testing.T) {
 	}
 }
 
-// WHOSE ROWS AN OPERATOR GAVE UP: that node's, at that generation, no further on than the
-// operator knew them, by position and by instant.
+// WHOSE ROWS AN OPERATOR GAVE UP: that node's, at that generation, with no record newer than
+// the operator knew of, by position and by instant. One from before a reanchor of its own
+// is older than any it could have been known at.
 //
 // Mutations: drop each term in turn.
 func TestARowsGivenUpAreThatNodesAndNoFurther(t *testing.T) {
 	t.Parallel()
 	given := GivenUp{Node: "node-b", Generation: 1, Seq: 7, StoredAt: consumedInstant(7)}
-	at := func(gen uint32, seq uint64, stored time.Time) Checkpoint {
-		return Checkpoint{At: Position{Stream: "CREWLET_NAMES_LOG", Generation: gen, Seq: seq}, StoredAt: stored}
-	}
 	for name, tc := range map[string]struct {
-		given GivenUp
-		node  string
-		cp    Checkpoint
-		wants bool
+		given  GivenUp
+		node   string
+		gen    uint32
+		newest ConsumedRecord
+		wants  bool
 	}{
-		"as they were known":     {given, "node-b", at(1, 7, consumedInstant(7)), true},
-		"earlier than known":     {given, "node-b", at(1, 5, consumedInstant(5)), true},
-		"another node's":         {given, "node-c", at(1, 7, consumedInstant(7)), false},
-		"further on":             {given, "node-b", at(1, 8, consumedInstant(8)), false},
-		"further on, no later":   {given, "node-b", at(1, 8, consumedInstant(7)), false}, // the broker's clock was set back
-		"another generation's":   {given, "node-b", at(0, 7, consumedInstant(7)), false},
-		"written later in place": {given, "node-b", at(1, 6, consumedInstant(9)), false},
-		"at no known instant":    {given, "node-b", at(1, 7, time.Time{}), false},
-		"known by no instant":    {GivenUp{Node: "node-b", Generation: 1, Seq: 7}, "node-b", at(1, 7, consumedInstant(7)), false},
+		"as they were known":           {given, "node-b", 1, ConsumedRecord{1, 7, consumedInstant(7)}, true},
+		"earlier than known":           {given, "node-b", 1, ConsumedRecord{1, 5, consumedInstant(5)}, true},
+		"nothing since their reanchor": {given, "node-b", 1, ConsumedRecord{0, 9, consumedInstant(6)}, true},
+		"another node's":               {given, "node-c", 1, ConsumedRecord{1, 7, consumedInstant(7)}, false},
+		"further on":                   {given, "node-b", 1, ConsumedRecord{1, 8, consumedInstant(8)}, false},
+		"further on, no later":         {given, "node-b", 1, ConsumedRecord{1, 8, consumedInstant(7)}, false}, // the broker's clock was set back
+		"at an earlier generation":     {given, "node-b", 0, ConsumedRecord{0, 7, consumedInstant(7)}, false},
+		"at a later generation":        {given, "node-b", 2, ConsumedRecord{1, 7, consumedInstant(7)}, false},
+		"written later in place":       {given, "node-b", 1, ConsumedRecord{1, 6, consumedInstant(9)}, false},
+		"at no known instant":          {given, "node-b", 1, ConsumedRecord{1, 7, time.Time{}}, false},
+		"known by no instant": {GivenUp{Node: "node-b", Generation: 1, Seq: 7}, "node-b", 1,
+			ConsumedRecord{1, 7, consumedInstant(7)}, false},
 	} {
-		if got := tc.given.Covers(tc.node, tc.cp); got != tc.wants {
+		if got := tc.given.Covers(tc.node, tc.gen, tc.newest); got != tc.wants {
 			t.Errorf("%s: given up %v, want %v", name, got, tc.wants)
 		}
 	}
