@@ -151,7 +151,8 @@ func TestASetsInstantsAtTheirCapsCrossTheEstateRouter(t *testing.T) {
 			base.Entries = append(base.Entries, executorkeep.EntryDigest{
 				Key: fmt.Sprintf("%0*d", executorkeep.EntryKeyMaxBytes, j), Digest: strings.Repeat("e", 64)})
 		}
-		saved.Files[path(i)] = executordomain.HarnessSavedFile{Path: path(i), Base: &base, Stored: base.Digest}
+		saved.Files[path(i)] = executordomain.HarnessSavedFile{Path: path(i), Base: &base, Stored: base.Digest,
+			Refused: base.Digest}
 	}
 	t.Logf("a job's saved copies at their caps: %d bytes", crossesTheRouter(t, opExecutorHarnessSaved.spec, saved))
 	t.Logf("sealed at their caps: %d bytes, of %d", crossesTheRouter(t, opExecutorHarnessInstants.spec, instants),

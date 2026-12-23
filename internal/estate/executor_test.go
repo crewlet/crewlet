@@ -615,7 +615,7 @@ func (l *logbook) HarnessSaved(_ context.Context, _, _, launch string, fresh sta
 	l.asked("harness_saved", fresh)
 	base := *harnessTurnOf("claude-code").Files[0].Base
 	return executordomain.HarnessSavedCopies{Files: map[string]executordomain.HarnessSavedFile{
-		launch + ".md": {Path: launch + ".md", Base: &base, Stored: "d1"}}, Complete: true}, nil
+		launch + ".md": {Path: launch + ".md", Base: &base, Stored: "d1", Refused: "d2"}}, Complete: true}, nil
 }
 
 func (l *logbook) HarnessUnmerged(_ context.Context, handle, harness, path, digest string,
@@ -640,7 +640,7 @@ func unmergedOf(path, digest string) executordomain.HarnessUnmerged {
 func (l *logbook) harnessWrote(op string, c executordomain.Call) executordomain.HarnessResult {
 	return executordomain.HarnessResult{Result: l.wrote(op, c), LeftOut: harnessLeftOuts(), Recorded: true,
 		RecordsKept: []string{"skills/.usage.json"}, Yielded: true, Standing: []executordomain.HarnessStanding{
-			{Path: "memory/a.md", Wrote: "d1", Stored: "d2", Content: "another run's"}}}
+			{Path: "memory/a.md", Wrote: "d1", Stored: "d2", Content: "- [A](a.md)\n", ByPerson: true, Lines: true}}}
 }
 
 func (l *logbook) ApplyHarnessTurn(_ context.Context, c executordomain.Call,
