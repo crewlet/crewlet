@@ -89,6 +89,17 @@ type memoryLaunch struct {
 	// against.
 	Base map[string]executorkeep.FileBase `json:"base,omitempty"`
 
+	// Stored is the stored digest of each file the launch laid in another
+	// order than its own ([sandbox.HarnessMemoryFile.Stored]): Base says what
+	// the run was given, and this what a change to the whole file is judged on.
+	Stored map[string]string `json:"stored,omitempty"`
+
+	// First is what the launch laid of each index in its own file, and More
+	// what it laid in the file beside it, by the index's path
+	// ([executorkeep.CutClaudeIndex]).
+	First map[string]string `json:"first,omitempty"`
+	More  map[string]string `json:"more,omitempty"`
+
 	// Installed is each skill file the launch wrote and holds
 	// ([memoryStore.Installs]), by its digest: the launch's, as is all of
 	// its directory.
@@ -482,6 +493,93 @@ type memoryRead struct {
 	// lay in and left what nobody landed ([copyLists]): in held too, and none of
 	// its files in any of the above.
 	copied map[string]bool
+}
+
+// leftIndexes makes of each index of row's, as the box holds it in one file or
+// two, the one the run left ([memoryRead.joinIndexes]).
+//
+// A FILE THAT IS GONE, EMPTY OR NOT REACHED SAYS NOTHING OF ITS LINES, however the
+// run ended, and none does of a run that did not end by itself: each line such a
+// file was laid stays while its note does ([executorkeep.KeepClaudeIndex]). A
+// note is gone where the launch restored it and the whole listing lacks it, so
+// one a launch had to leave out keeps its line. Passed is an index the launch laid
+// nothing of where the take reads: a first take's place, a scope not read.
+func (m *memoryRead) leftIndexes(row memoryStore, rec memoryLaunch, ended bool, passed func(index string) bool) {
+	listed := m.listed()
+	stands := func(p string) bool {
+		_, restored := rec.Base[p]
+		return listed[p] || !restored || slices.ContainsFunc(m.unlisted, func(s string) bool { return within(p, s) })
+	}
+	for index, first := range rec.First {
+		if passed(index) {
+			continue
+		}
+		beside, _ := row.moreFor(index)
+		halves := []struct{ at, laid, other string }{{index, first, beside}, {beside, rec.More[index], index}}
+		if !ended {
+			for _, h := range halves {
+				if content, whole := m.files[h.at]; whole && !rec.delivers(h.at) {
+					m.files[h.at] = executorkeep.WholeIndexLines(content, first+rec.More[index])
+				}
+			}
+		}
+		for _, h := range halves {
+			content, whole := m.files[h.at]
+			if listed[h.at] && !whole || rec.delivers(h.at) || ended && strings.TrimSpace(content) != "" {
+				continue
+			}
+			kept, back := executorkeep.KeepClaudeIndex(content, h.laid, m.files[h.other], func(note string) bool {
+				return stands(path.Join(path.Dir(index), note))
+			})
+			if back || whole && !ended {
+				m.files[h.at] = kept
+			}
+		}
+	}
+	m.joinIndexes(row, rec)
+}
+
+// joinIndexes makes one file of each index of row's, in one part or in two
+// ([executorkeep.JoinClaudeIndex]), so everything after reads what the seat
+// stores: one index, under its own path. One either part of which cannot be
+// taken is as that part is, whole. With both gone, the index is.
+func (m *memoryRead) joinIndexes(row memoryStore, rec memoryLaunch) {
+	indexes := map[string]string{} // each index's other file, "" where it has none
+	for p := range m.listed() {
+		if index, ok := row.moreOf(p); ok && !rec.delivers(p) {
+			indexes[index] = p
+		} else if _, ok = row.moreFor(p); ok && indexes[p] == "" && !rec.delivers(p) {
+			indexes[p] = ""
+		}
+	}
+	for index, more := range indexes {
+		m.joinIndex(index, more, rec.More[index])
+	}
+}
+
+// joinIndex is [memoryRead.joinIndexes] for the index at index, whose other
+// lines are in more, "" where the box holds no such file.
+func (m *memoryRead) joinIndex(index, more, laid string) {
+	first, whole := m.files[index]
+	text := m.files[more]
+	delete(m.files, more)
+	delete(m.executable, more)
+	for _, unfit := range []*[]string{&m.tooLarge, &m.unread} {
+		if slices.Contains(*unfit, index) || more != "" && slices.Contains(*unfit, more) {
+			*unfit = append(slices.DeleteFunc(*unfit, func(p string) bool { return p == index || p == more }), index)
+			delete(m.files, index)
+			return
+		}
+	}
+	joined := executorkeep.JoinClaudeIndex(first, text, laid)
+	if len(joined) > executorkeep.HarnessFileMaxBytes {
+		m.tooLarge = append(m.tooLarge, index)
+		delete(m.files, index)
+		return
+	}
+	if whole || joined != "" {
+		m.files[index] = joined
+	}
 }
 
 // inHeld reports whether p lies in a directory of held ([memoryRead.held]).
@@ -1922,8 +2020,23 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 			}
 			continue
 		}
-		if err = box.WriteFile(ctx, boxPaths[i], []byte(f.Content)); err != nil {
+		content := f.Content
+		if more, ok := row.moreFor(f.Path); ok && !rec.delivers(more) {
+			var rest string
+			if content, rest = executorkeep.CutClaudeIndex(f.Content); rest != "" {
+				at := path.Join(path.Dir(boxPaths[i]), path.Base(more))
+				if err = box.WriteFile(ctx, at, []byte(rest)); err != nil {
+					return "", fmt.Errorf("executor: restoring the rest of the seat's memory index %q: %w", f.Path, err)
+				}
+				rec.More = setIn(rec.More, f.Path, rest)
+			}
+			rec.First = setIn(rec.First, f.Path, content)
+		}
+		if err = box.WriteFile(ctx, boxPaths[i], []byte(content)); err != nil {
 			return "", fmt.Errorf("executor: restoring the seat's memory file %q: %w", f.Path, err)
+		}
+		if f.Stored != "" {
+			rec.Stored = setIn(rec.Stored, f.Path, f.Stored)
 		}
 		base := executorkeep.BaseOf(formats[row.formatOf(f.Path)], f.Content)
 		if base.Executable = f.Executable; f.Executable {
@@ -1941,6 +2054,33 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		}
 	}
 	return writeMemoryLaunch(ctx, box, paths, rec)
+}
+
+// setIn is in with value under key, made where it is nil.
+func setIn(in map[string]string, key, value string) map[string]string {
+	if in == nil {
+		in = map[string]string{}
+	}
+	in[key] = value
+	return in
+}
+
+// delivers reports whether the launch's config left the file at p.
+func (rec memoryLaunch) delivers(p string) bool {
+	_, ok := rec.Delivered[p]
+	return ok
+}
+
+// onStored is base, of the file at p, as its change is sent: by the digest of
+// the copy the set holds, which a change to the whole file is judged on
+// ([executorkeep.ChangedMeanwhile]), where the launch laid that copy in another
+// order. By the box's own, every such change would read as made on a copy
+// somebody has replaced.
+func (rec memoryLaunch) onStored(p string, base executorkeep.FileBase) *executorkeep.FileBase {
+	if stored, ok := rec.Stored[p]; ok {
+		base.Digest = stored
+	}
+	return &base
 }
 
 // skip records f, a stored file the launch does not restore, in Skipped.
@@ -2304,21 +2444,22 @@ func memoryLaunchDigest(raw []byte) string {
 // TakeMemory takes the seat's memory from box at the job's end
 // ([sandbox.MemoryTaker]): each file whose content, scrubbed of scrub, or
 // executable bit is not its base's, each base file gone from a scope listed
-// whole, and each file and scope it cannot take, named. A box with no record
-// of a restore takes nothing.
+// whole, and each file and scope it cannot take, named; of a run that did not
+// end by itself, no line of an index alone ([memoryRead.leftIndexes]). A box
+// with no record of a restore takes nothing.
 func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []string,
-	room sandbox.MemoryRoom) (sandbox.MemoryTake, error) {
+	room sandbox.MemoryRoom, ended bool) (sandbox.MemoryTake, error) {
 	box = homeFiles(box)
 	row, on := memoryOf(r.harness.Name())
 	if !on {
 		return sandbox.MemoryTake{}, nil
 	}
-	return r.takeRow(ctx, box, scrub, room, row)
+	return r.takeRow(ctx, box, scrub, room, ended, row)
 }
 
 // takeRow is [Runner.TakeMemory] for the harness's row.
 func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []string, room sandbox.MemoryRoom,
-	row memoryStore) (sandbox.MemoryTake, error) {
+	ended bool, row memoryStore) (sandbox.MemoryTake, error) {
 	paths := PathsFor(box)
 	raw, err := box.ReadFile(ctx, paths.memoryLaunchRecord())
 	// WHAT A RUN LEFT IN THE RECORD'S PLACE reads as a record that does not
@@ -2394,6 +2535,16 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	read, err := listTaken(ctx, box, paths, row, places, skipped, outside)
 	if err != nil {
 		return sandbox.MemoryTake{}, err
+	}
+	read.leftIndexes(row, rec, ended, func(index string) bool {
+		scope, _ := row.scopeOf(paths, index)
+		_, placed := scope.inBox(places)
+		return atAlso[scope.Dir].first || skipped[scope.stored()] || !placed
+	})
+	for p := range maps.Clone(fresh) {
+		if index, ok := row.moreOf(p); ok {
+			fresh[index] = true
+		}
 	}
 	// WHAT A CUT LISTING READ IS STILL TAKEN, each file being whole; what it
 	// no longer holds is not told from what it did not reach.
@@ -2540,8 +2691,11 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		change := executorkeep.FileChange{Path: p, Kind: scope.Kind, Format: row.formatOf(p), Digest: digest,
 			Size: int64(len(content)), Executable: read.executable[p], Captured: &content,
 			Unloaded: row.unloaded(paths, p), StateFile: row.stateFile(paths, p)}
-		if had {
-			change.Base = &base
+		switch {
+		case had && st.first:
+			change.Base = &base // what the take itself read ([heldOnly])
+		case had:
+			change.Base = rec.onStored(p, base)
 		}
 		take.Changes = append(take.Changes, change)
 	}
@@ -2621,9 +2775,8 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			(at && (st.first || !slices.Contains(rec.AlsoFiles[scope.Dir], p))) {
 			continue
 		}
-		base := rec.Base[p]
 		take.Changes = append(take.Changes, executorkeep.FileChange{Path: p, Kind: scope.Kind,
-			Format: row.formatOf(p), Base: &base, Binary: row.isStore(p), StateFile: row.stateFile(paths, p)})
+			Format: row.formatOf(p), Base: rec.onStored(p, rec.Base[p]), Binary: row.isStore(p), StateFile: row.stateFile(paths, p)})
 	}
 	given := make(map[string]string, len(rec.Base)+len(rec.Skipped))
 	maps.Copy(given, rec.Skipped)

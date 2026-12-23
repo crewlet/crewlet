@@ -978,7 +978,7 @@ func TestALaunchIsGivenWhatWaitedAndTheJobEndsTheRest(t *testing.T) {
 		slices.Sort(turns)
 		return turns
 	}
-	mem := e.launchMemory(t.Context(), "swe", "claude-code")
+	mem := e.launchMemory(t.Context(), "swe", "claude-code", memoryWork{})
 	if mem == nil || len(mem.Files) != 1 || mem.Files[0].Path != ".claude/projects/crewlet/memory/t1.md" {
 		t.Fatalf("the launch is given %+v, want what waited", mem)
 	}

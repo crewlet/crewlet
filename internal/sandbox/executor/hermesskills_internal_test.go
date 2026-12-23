@@ -108,7 +108,7 @@ func launchHermes(t *testing.T, r *Runner, box sandbox.Sandbox, req sandbox.RunR
 // memoryTaken is a take of box: its changes' paths and what it left out.
 func memoryTaken(t *testing.T, r *Runner, box sandbox.Sandbox) ([]string, map[string]executorkeep.LeftOutReason) {
 	t.Helper()
-	take, err := r.TakeMemory(t.Context(), box, nil, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +423,7 @@ func TestANoteMovedIntoARunsSkillKeepsItsStoredCopy(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			take, err := r.TakeMemory(t.Context(), box, nil, nil)
+			take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 			if err != nil {
 				t.Fatal(err)
 			}

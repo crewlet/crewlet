@@ -3317,7 +3317,7 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 	if err != nil {
 		return nil, nil, err
 	}
-	c.takeMemory(ctx, memory, box, at.final)
+	c.takeMemory(ctx, memory.of(result), box, at.final)
 	if !c.capturing() {
 		return nil, nil, nil
 	}

@@ -77,7 +77,7 @@ func TestAgysSetupRulesStayTheSetupsAndOnlyTheSeatsAreTaken(t *testing.T) {
 			for rel, content := range seat {
 				put(t, root, rel, content)
 			}
-			take, err := r.TakeMemory(ctx, box, nil, nil)
+			take, err := r.TakeMemory(ctx, box, nil, nil, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -151,7 +151,7 @@ func TestAnAgyBoxWhoseSetupCannotBeListedTakesNoRuleOrSkill(t *testing.T) {
 			put(t, root, "rules/written.md", "the run's\n")
 			put(t, root, "skills/new/SKILL.md", "---\nname: new\ndescription: d\n---\n")
 			put(t, root, "skills/new/rules.json", `{"rules": []}`) // never carried, in a scope not taken
-			take, err := r.TakeMemory(ctx, box, nil, nil)
+			take, err := r.TakeMemory(ctx, box, nil, nil, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -198,7 +198,7 @@ func TestASkillComesBackWithoutWhatItsRowNeverCarriesAndTheTakeSaysSo(t *testing
 	} {
 		put(t, root, rel, content)
 	}
-	take, err := r.TakeMemory(ctx, box, nil, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestAnAgySkillIsTakenAsOneEntryADeleteRemovesWhole(t *testing.T) {
 	for _, rel := range skill[1:] {
 		put(t, paths.AgyCustomizations(), rel, "part of the skill\n")
 	}
-	take, err := r.TakeMemory(ctx, box, nil, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func TestAnAgySkillUnderALaunchedSkillsNameIsNotTheSeats(t *testing.T) {
 	put(t, root, "skills/a-release/SKILL.md", "---\nname: release\ndescription: the seat's\n---\nShip it.\n")
 	put(t, root, "skills/a-release/notes.md", "notes\n")
 	put(t, root, "skills/deploy/SKILL.md", "---\nname: deploy\ndescription: the seat's\n---\nRun it.\n")
-	take, err := r.TakeMemory(ctx, box, nil, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}

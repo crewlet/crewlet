@@ -35,7 +35,7 @@ func TestClaudesMemoryIndexSplitsByTheFileEachLineNames(t *testing.T) {
 	if _, ok := ClaudeMemoryIndex.Refers("MEMORY.md", entries[0]); ok {
 		t.Error("the header refers to a file")
 	}
-	if _, err = Merge(ClaudeMemoryIndex, ptr("- [a](a.md)\n- [b](a.md)\n"), nil,
+	if _, err = Merge(ClaudeMemoryIndex, ptr("- [a](a.md)\n- [c](c.md)\n- [b](a.md)\n"), nil,
 		ptr("- [a](a.md)\n")); !errors.Is(err, ErrUnsplit) {
 		t.Errorf("an index naming one file twice merged by entry (%v); want ErrUnsplit", err)
 	}

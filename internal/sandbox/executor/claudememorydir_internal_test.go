@@ -326,7 +326,7 @@ func TestASeatsClaudeMemoryFollowsItWhereTheBoxsSettingKeepsIt(t *testing.T) {
 		t.Errorf("the run's script is told the memory lies at %q, want the setting's", got)
 	}
 	put(t, paths.Home, "notes/a.md", "a, edited\n")
-	take, err := r.TakeMemory(ctx, box, nil, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +363,7 @@ func TestAClaudeMemoryMovedBetweenLaunchesIsEmptiedWhereItWas(t *testing.T) {
 	put(t, paths.ClaudeConfigDir(), "settings.json", `{"autoMemoryDirectory":"`+outside+`"}`)
 	launchClaudeMemory(t, r, box, mem)
 	put(t, outside, "b.md", "b\n")
-	take, err := r.TakeMemory(ctx, box, nil, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil, true)
 	switch {
 	case err != nil:
 		t.Fatal(err)
@@ -425,7 +425,7 @@ func TestAClaudeTakeHoldsItsPlaceToWhereTheHarnessSaidItKeptIt(t *testing.T) {
 				if err := box.WriteFile(t.Context(), paths.Stream(), []byte(c.stream(paths.Home))); err != nil {
 					t.Fatal(err)
 				}
-				take, err := r.TakeMemory(t.Context(), box, nil, nil)
+				take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -463,7 +463,7 @@ func TestAClaudeMemoryKeptInsideAnotherScopeIsCarriedByNeither(t *testing.T) {
 	if err := box.WriteFile(t.Context(), paths.Stream(), []byte(stream)); err != nil {
 		t.Fatal(err)
 	}
-	take, err := r.TakeMemory(t.Context(), box, nil, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
