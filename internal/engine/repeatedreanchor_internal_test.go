@@ -275,6 +275,79 @@ func TestARepeatedReanchorAsksAboutANumberBetween(t *testing.T) {
 	holdsExactly(t, eb, onlyOnB, "t-c")
 }
 
+// THE BROKER IS LOST AND BUILT AGAIN, AFTER B RE-ANCHORED THE LOG BUILT BEFORE, and A
+// re-anchors the new one into 1 from its own rows. B's rows never went with what A has
+// written there, whatever B's own number is: its reanchor refuses, with nothing to pass
+// that lets it through.
+//
+// Mutations: compare A's number with B's on the log itself; on the other logs A re-anchored.
+func TestAReanchorRefusesOverAnotherNodesOfALogBuiltAgain(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		before func(*testing.T, *config.Bootstrap, *config.Company)
+		holds  []string
+	}{
+		"it re-anchored nothing": {nil, []string{onlyOnB}},
+		"it read its record": {func(t *testing.T, node *config.Bootstrap, cfg *config.Company) {
+			t.Helper()
+			e, back := bootNode(t, node, cfg)
+			tracker := findsItsTrackerElsewhere(t, e)
+			reanchorWhatItIsAheadOn(t, e)
+			waitUntil(t, 20*time.Second, "B to follow the log to its end", func() bool {
+				stats, err := tracker.log.Stats(t.Context())
+				return err == nil && trackerStands(e).Seq >= stats.LastSeq
+			})
+			stopNode(e, back)
+		}, []string{onlyOnB, "t-c"}},
+		"it ended before it read it": {func(t *testing.T, node *config.Bootstrap, cfg *config.Company) {
+			t.Helper()
+			reanchorsAndEnds(t, node, cfg, 1)
+		}, []string{onlyOnB}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := stageRestoredBroker(t)
+			loseAlarmsOfA(t, d)
+			alone := d.b
+			restoreBroker(t, d.a.Stream.StoreDir, &alone)
+			keepsATaskAlone(t, &alone, d.cfg, 0)
+			_, copied := thirdNodesCopy(t, d)
+			restoreBroker(t, copied, &d.b)
+			if tc.before != nil {
+				tc.before(t, &d.b, d.cfg)
+			}
+
+			empty := filepath.Join(brokertest.TempDir(t), "built-again")
+			d.a.Stream.StoreDir, d.b.Stream.StoreDir = empty, empty
+			ea, backA := bootNode(t, &d.a, d.cfg)
+			findsItsTrackerElsewhere(t, ea)
+			reanchorWhatItIsAheadOn(t, ea)
+			addsATask(t, ea, "t-a", "ENG", "on A since")
+			if at := trackerStands(ea); at.Generation != 1 {
+				t.Fatalf("A stands at %s, want generation 1: the premise fails", at)
+			}
+			stopNode(ea, backA)
+
+			eb, _ := bootNode(t, &d.b, d.cfg)
+			stream := findsItsTrackerElsewhere(t, eb).spec.Name
+			view, err := eb.ReanchorStatus(t.Context(), stream)
+			if err != nil || view.Case != statelog.ReanchorRecreated {
+				t.Fatalf("ReanchorStatus = %+v (%v), want the log built again", view, err)
+			}
+			if !strings.Contains(view.Splitting, d.a.Node.ID) {
+				t.Errorf("over the other logs A re-anchored the status says %q, want A named", view.Splitting)
+			}
+			_, err = eb.Reanchor(t.Context(), ReanchorRequest{Stream: stream, Confirm: statelog.ConfirmationOf(view.CreatedAt),
+				Force: true, Discard: true, By: reanchorOperator})
+			if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), d.a.Node.ID) ||
+				!strings.Contains(err.Error(), statelog.MoveAside) {
+				t.Fatalf("over A's reanchor, B's = %v, want it to refuse naming A and the way out", err)
+			}
+			holdsExactly(t, eb, tc.holds...)
+		})
+	}
+}
+
 // THE SECOND RESTORE LOSES THE RECORD AND NOBODY WRITES IN ITS PLACE. The log ends where, or
 // past where, B's rows stand, so nothing at the checkpoint tells. B reads and writes nothing
 // over it, and is re-anchored with nothing to discard. It happens twice here, and the case

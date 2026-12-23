@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"maps"
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -38,14 +40,14 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 				"and a second node re-anchoring %s would leave the two unable to adopt from each other. "+
 				"Check the broker and re-run", other.spec.Name, on.spec.Name)
 		}
-		for _, peer := range peers {
+		for _, peer := range slices.Sorted(maps.Keys(peers)) {
 			holds, err := peerHoldsPast(ctx, on, rows, peer)
 			if err != nil {
 				return nil, reanchorUnread(err, "whether %s holds records %s lost couldn't be read. "+
 					"Check the broker and re-run", peer, on.spec.Name)
 			}
 			out = append(out, statelog.ReanchoredElsewhere{Stream: other.spec.Name, Peer: peer, Needs: holds,
-				Behind: c.log.aheadOf(rows, peer)})
+				Behind: c.log.aheadOf(rows, peer), Level: peers[peer]})
 		}
 	}
 	return out, nil
@@ -53,25 +55,36 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 
 // aheadOf is whether this node stands past peer's generation of a log that claims
 // identity, by peer's row: peer can then adopt from nobody who isn't. False for a
-// peer with no row.
+// peer with no row, and on a log rebuilt since this node's rows came from it, which peer
+// is on: those are past nobody's there.
 func (s *stateLog) aheadOf(rows []coord.NodePositions, peer string) bool {
 	i := slices.IndexFunc(rows, func(row coord.NodePositions) bool { return row.NodeID == peer })
 	return i >= 0 && slices.ContainsFunc(s.running(), func(running *runningLog) bool {
 		at, runs := rows[i].Domains[running.domain.Name()]
-		return runs && running.domain.ClaimsIdentity() && running.runner.Committed().Generation > at.Generation
+		stance := running.runner.Stance()
+		if errors.Is(running.runner.StreamIdentity(), statelog.ErrStreamRecreated) &&
+			!sameStream(at.StreamCreatedAt, stance.KeyedTo) {
+			return false
+		}
+		return runs && running.domain.ClaimsIdentity() && stance.At.Generation > at.Generation
 	})
 }
 
 // reanchorersOf is every live peer that opened, or stands in, a generation of
-// running past this node's rows.
-func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows []coord.NodePositions) ([]string, error) {
+// running past this node's rows ([pastRows]), and whether its number there is none above
+// theirs ([statelog.ReanchoredElsewhere.Level]).
+func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows []coord.NodePositions) (map[string]bool, error) {
 	domain := running.domain.Name()
 	own, found, err := statelog.CheckpointOf(ctx, s.estate().Reader(), running.spec.Name)
 	if err != nil || !found {
 		return nil, err
 	}
+	stats, err := running.log.Stats(ctx)
+	if err != nil {
+		return nil, err
+	}
+	past := pastOf(own.At.Generation, own.KeyedTo, stats.CreatedAt)
 	through := own.At.Generation
-	peers := reanchoredPeers(rows, domain, own.At.Generation, s.nodeID, nil)
 	for _, row := range rows {
 		through = max(through, row.Domains[domain].Generation)
 	}
@@ -80,21 +93,32 @@ func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows 
 		return nil, err
 	}
 	openers, err := statelog.GenerationOpeners(ctx, running.domain, running.spec, enc, running.standing(),
-		own.At.Generation, through)
+		past.after(), through)
 	if err != nil {
 		return nil, err
 	}
-	for _, writer := range openers {
-		if writer != "" && writer != s.nodeID && !slices.Contains(peers, writer) {
-			peers = append(peers, writer)
-		}
-	}
-	slices.Sort(peers)
+	peers := reanchoredPeers(rows, domain, past, openers, s.nodeID, nil)
 	evicted, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), peers)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(peers, func(peer string) bool { return evicted[peer] }), nil
+	out := map[string]bool{}
+	for _, peer := range peers {
+		if !evicted[peer] {
+			out[peer] = true
+		}
+	}
+	for _, row := range rows {
+		if out[row.NodeID] && row.Domains[domain].Generation > own.At.Generation {
+			out[row.NodeID] = false
+		}
+	}
+	for gen, writer := range openers {
+		if out[writer] && gen > own.At.Generation {
+			out[writer] = false
+		}
+	}
+	return out, nil
 }
 
 // peerHoldsPast is whether peer's rows hold records on's log lost, so that a

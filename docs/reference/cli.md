@@ -2567,7 +2567,8 @@ the domain's applier resumes with no restart.
 For every log that keeps a generation record (tracker, knowledge
 base, identity estate, artifacts log, artifact datastore,
 Ask Crewlet, chat, executor log, code log) it refuses while any peer
-has already re-anchored the stream, **naming the peer**: that peer's rows are the fleet's
+has already re-anchored the stream (on a recreated one, whatever this node's own
+generation was), **naming the peer**: that peer's rows are the fleet's
 history in the new generation, and this node adopts its snapshot instead. A
 peer gone for good is released by evicting it first
 ([`crewlet retention evict`](../guides/retention.md#eviction)): an evicted peer counts

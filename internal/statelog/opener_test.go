@@ -402,6 +402,35 @@ func openedBy(t *testing.T, f *reanchorFixture, gen uint32, writer string) uint6
 	return f.log.put(probePrefix+"."+rec.Subject.String(), rec.OpID, rec.Payload)
 }
 
+// WHAT AN EVICTED NODE WROTE ON A LOG BUILT AGAIN IS VOID AT ANY NUMBER, though these rows
+// stood at a higher one of the stream before. What was written there below its opener is
+// what everybody follows, and is kept.
+//
+// Mutations: void from these rows' own number on; from the evicted node's own; void what
+// stands below it too.
+func TestARecreatedReanchorVoidsWhatAnEvictedNodeWroteBelowItsOwnNumber(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		evicted    []uint32
+		from, next uint32
+	}{
+		"none":              {nil, 3, 4},
+		"below its own":     {[]uint32{2}, 1, 4},
+		"the lowest of two": {[]uint32{5, 2}, 1, 6},
+		"above its own":     {[]uint32{5}, 3, 6},
+	} {
+		in := reanchorInputs()
+		in.Generation = 3
+		for _, gen := range tc.evicted {
+			in.Abandon(gen)
+		}
+		plan, err := statelog.PermitReanchor(in, confirmed())
+		if err != nil || plan.Case != statelog.ReanchorRecreated || plan.From != tc.from || plan.Generation != tc.next {
+			t.Errorf("%s: %+v (%v), want generations past %d void and %d opened", name, plan, err, tc.from, tc.next)
+		}
+	}
+}
+
 // voidedLog is a log another node re-anchored at sequence 2 under generation 2: a record
 // before its opener, then what each generation given after it wrote, from node-c.
 func voidedLog(t *testing.T, f *reanchorFixture, after ...uint32) {

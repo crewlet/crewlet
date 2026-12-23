@@ -231,7 +231,7 @@ func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 	_, err = statelog.PermitReanchor(in, confirmed())
 	said, _ = statelog.Tell(err)
 	if !strings.Contains(said, "Adopt its snapshot") || !strings.Contains(said, "bring back one that does") ||
-		strings.Contains(said, "retention evict") {
+		!strings.Contains(said, statelog.MoveAside) || strings.Contains(said, "retention evict") {
 		t.Errorf("over a rebuilt log the refusal says %q, want the snapshot, the peer back and no eviction", said)
 	}
 	// ROWS KEYED TO NO STREAM are not held to a deleted one: that eviction goes through.
@@ -323,6 +323,11 @@ func TestAReanchorThatWouldSplitTheFleetIsRefused(t *testing.T) {
 	if !strings.Contains(within, "nothing to re-anchor there") || !strings.Contains(within, statelog.MoveAside) ||
 		strings.Contains(within, "-force") {
 		t.Errorf("where the peer's rows end within the log the refusal says %q, want this node's rows given up", within)
+	}
+	// A PEER AT NO HIGHER A NUMBER, on a log built again, is adopted from by nobody unasked.
+	level := says(restored(statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2", Needs: true, Level: true}))
+	if !strings.Contains(level, statelog.MoveAside) || strings.Contains(level, "by itself") {
+		t.Errorf("where the peer's number is none above this node's the refusal says %q, want its rows moved aside", level)
 	}
 	// ROWS KEYED TO A DELETED STREAM cannot evict the peer.
 	rebuilt := reanchorInputs()
