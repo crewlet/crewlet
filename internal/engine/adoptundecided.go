@@ -44,16 +44,16 @@ func (s *stateLog) undecided(ctx context.Context, logs map[string]*jetstream.Dom
 	asks := make([]*statelog.ConsumedRecord, len(domains))
 	err = askEveryLog(ctx, domains, func(ctx context.Context, i int, domain statelog.Domain) error {
 		name := domain.Name()
-		cp, found, err := statelog.CheckpointOf(ctx, s.estate().Reader(), domain.Stream().Name)
-		if err != nil || !found {
-			return err
+		cp, found, askErr := statelog.CheckpointOf(ctx, s.estate().Reader(), domain.Stream().Name)
+		if askErr != nil || !found {
+			return askErr
 		}
 		if passedByAReanchor(domain, cp.At, found, fleet[name]) {
-			asks[i], err = s.asksFor(ctx, domain, logs[name], cp, fleet[name])
-			return err
+			asks[i], askErr = s.asksFor(ctx, domain, logs[name], cp, fleet[name])
+			return askErr
 		}
-		lost[i], err = s.lostRows(ctx, domain, logs[name], created[name], ends[name], cp)
-		return err
+		lost[i], askErr = s.lostRows(ctx, domain, logs[name], created[name], ends[name], cp)
+		return askErr
 	})
 	if err != nil {
 		return nil, nil, err
