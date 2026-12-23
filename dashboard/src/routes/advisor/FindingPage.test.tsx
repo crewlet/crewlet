@@ -17,6 +17,7 @@ import type {
   AdvisorStep,
   AdvisorSteps,
 } from "~/protocol/advisorFindings.ts";
+import type { ChangesAnswer } from "~/contract/changes.ts";
 import type { EngineErrorsAnswer } from "~/contract/engineErrors.ts";
 import type { FleetAnswer } from "~/protocol/index.ts";
 import type { IssueReportRow, IssueReportsAnswer } from "~/protocol/issueReports.ts";
@@ -80,8 +81,9 @@ function detail(patch: Partial<AdvisorFindingDetail> = {}): AdvisorFindingDetail
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-/** What the page asked over the socket, by question, since the last test. */
+/** What the page asked over the socket, by question, since the last test, and with what. */
 const asked: string[] = [];
+const askedWith: Record<string, unknown> = {};
 
 /** What the engine answers over the socket now: a test changes it as a later check would, or has it refuse. */
 let engine: {
@@ -90,6 +92,7 @@ let engine: {
   reports?: IssueReportsAnswer;
   errors?: EngineErrorsAnswer;
   fleet?: FleetAnswer;
+  changes?: ChangesAnswer;
   refuses?: string;
 };
 
@@ -113,8 +116,10 @@ function mount(
   );
   const store = new Store();
   const socket = new LiveSocket(store);
-  (socket as unknown as { query: (name: string) => Promise<unknown> }).query = (name) => {
+  type Query = (name: string, params?: unknown) => Promise<unknown>;
+  (socket as unknown as { query: Query }).query = (name, params) => {
     asked.push(name);
+    askedWith[name] = params;
     if (engine.refuses) return Promise.reject(new QueryError(engine.refuses));
     return Promise.resolve(
       name === "advisor_finding"
@@ -127,7 +132,9 @@ function mount(
               ? engine.errors
               : name === "fleet"
                 ? engine.fleet
-                : {},
+                : name === "changes"
+                  ? engine.changes
+                  : {},
     );
   };
   const control: AssistantControl = {
@@ -763,6 +770,131 @@ test("an error that stopped says so, and names who has not said yet", async () =
   expect(await screen.findByText(/it may be over/)).toBeDefined();
   expect(screen.getByText(/not heard from yet: node-c/)).toBeDefined();
   expect(screen.queryByRole("listitem", { name: /node-c/ })).toBeNull();
+});
+
+/** The page of a finding with no ready fix, over what changed in the day before it opened. */
+function mountChanges(rows: ChangesAnswer["changes"], over: Partial<ChangesAnswer> = {}): void {
+  const opened = ago(30);
+  mount(
+    detail({
+      opened_at: opened,
+      fix: { kind: "ask_crewlet", sentence: "Ask Crewlet to find the cause.", options: [] },
+    }),
+  );
+  engine.changes = {
+    since: ago(60 * 24 + 30),
+    until: opened,
+    kept_from: ago(60 * 24 * 30),
+    changes: rows,
+    more: false,
+    coverage: { nodes: [{ id: "node-a", answered: true, error: "" }], complete: true },
+    ...over,
+  };
+}
+
+const started = (id: string, node: string, minutes: number): ChangesAnswer["changes"][number] => ({
+  id,
+  at: ago(minutes),
+  kind: "start",
+  node,
+  author: "",
+  revision: "",
+  said: "Started",
+});
+
+const changedBefore = () => screen.findByRole("region", { name: "What changed in the day before" });
+
+// WHAT CHANGED JUST BEFORE IS BESIDE A FINDING WITH NO READY FIX: whose change of the company
+// it was, or which node's, each a way to the revision or the node. It is asked for the day
+// before the finding opened, not the day before now. The ages are under an hour, since a
+// longer one reads "yesterday" to whoever runs this after midnight.
+//
+// Mutations, each red: ask for the day before now; draw a node's change as the company's.
+test("a finding with no ready fix lists what changed before it", async () => {
+  mountChanges([
+    {
+      ...started("e1", "node-b", 40.5),
+      kind: "node",
+      said: "`backup.dir` went from /srv/a to /srv/b",
+    },
+    started("e2", "node-b", 41.5),
+    {
+      id: "e3",
+      at: ago(55.5),
+      kind: "company",
+      node: "",
+      author: "maya",
+      revision: "rev-2",
+      said: "Config revision activated: a bigger model for the writers",
+    },
+  ]);
+  const listed = await changedBefore();
+  const rows = await within(listed).findAllByRole("listitem");
+  expect(rows.map((r) => r.textContent)).toEqual([
+    "node-b40m agobackup.dir went from /srv/a to /srv/b",
+    "node-b41m agoStarted",
+    "maya55m agoConfig revision activated: a bigger model for the writers",
+  ]);
+  expect(within(rows[0]!).getByText("backup.dir").tagName).toBe("CODE");
+  expect(within(rows[0]!).getByRole("link").getAttribute("href")).toContain(
+    "/settings/nodes/node-b",
+  );
+  expect(within(rows[2]!).getByRole("link", { name: "maya" }).getAttribute("href")).toContain(
+    "/settings/config/revisions/rev-2",
+  );
+  expect(askedWith["changes"]).toEqual({ until: engine.finding.opened_at });
+});
+
+// THAT NOTHING CHANGED IS SAID, since it rules a cause out, and only where every node said
+// so for the whole day: a node that did not answer, or a day the event log no longer
+// reaches, is no sign of it.
+//
+// Mutations, each red: draw an empty section; say it over a missing node; say it of a day
+// past the log.
+test("a day in which nothing changed says so, unless it cannot know", async () => {
+  mountChanges([]);
+  expect(within(await changedBefore()).queryByRole("listitem")).toBeNull();
+  expect(await screen.findByText(/^Nothing: neither the configuration/)).toBeDefined();
+  cleanup();
+  mountChanges([], {
+    coverage: {
+      nodes: [
+        { id: "node-a", answered: true, error: "" },
+        { id: "node-b", answered: false, error: "no answer in time" },
+      ],
+      complete: false,
+    },
+  });
+  expect(await screen.findByText("This list is missing 1 node")).toBeDefined();
+  expect(screen.queryByText(/^Nothing: /)).toBeNull();
+  cleanup();
+  mountChanges([], { kept_from: ago(60 * 10) });
+  expect(await screen.findByText(/no longer reaches back over all of that day/)).toBeDefined();
+  expect(screen.queryByText(/^Nothing: /)).toBeNull();
+});
+
+// A BUSY DAY IS ITS NEWEST SIX until a press shows the rest, which says when even that is
+// not all of it.
+//
+// Mutations, each red: draw them all at once; leave out that there were more.
+test("a day of many changes shows the newest and offers the rest", async () => {
+  const many = Array.from({ length: 9 }, (_, i) => started(`e${i}`, `node-${i}`, 70.5 + i));
+  mountChanges(many, { more: true });
+  const listed = await changedBefore();
+  expect(await within(listed).findAllByRole("listitem")).toHaveLength(6);
+  expect(within(listed).queryByText(/These are the newest/)).toBeNull();
+  fireEvent.click(within(listed).getByRole("button", { name: "Show all 9" }));
+  expect(within(listed).getAllByRole("listitem")).toHaveLength(9);
+  expect(within(listed).getByText(/These are the newest/)).toBeDefined();
+  expect(within(listed).queryByRole("button", { name: /Show all/ })).toBeNull();
+});
+
+// A FINDING WHOSE FIX IS READY HAS NO USE FOR IT, and asks for none. Mutation: ask for all.
+test("a finding with a ready fix asks for no changes", async () => {
+  mount(detail());
+  await screen.findByRole("region", { name: "Why" });
+  expect(asked).not.toContain("changes");
+  expect(screen.queryByRole("region", { name: "What changed in the day before" })).toBeNull();
 });
 
 // ONLY A STEP'S FINDING ASKS FOR STEPS. Mutation: ask for every class.

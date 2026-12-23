@@ -86,6 +86,8 @@ func catalogue() []events.Payload {
 		OperatorActed{}, OwnRecordMarked{}, BackupRequested{}, ModelActed{},
 		// backup.go
 		ScheduledBackupEnded{}, BackupTested{},
+		// nodechanged.go
+		NodeChanged{},
 		// operatortools.go
 		OperatorToolsChanged{},
 		// mcpservers.go
@@ -127,6 +129,7 @@ var wireTypes = []string{
 	"auxiliary_spend",
 	"backup_requested",
 	"backup_tested",
+	"node_changed",
 	"model_acted",
 	"mcp_server_acted",
 	"budget_exhausted",
@@ -383,6 +386,7 @@ var wireTags = map[string][]string{
 	"backup_requested":          {"actor", "actor_kind", "dir", "failed", "operator_id", "outcome", "remote", "streams"},
 	"scheduled_backup_ended":    {"dir", "error", "failed", "outcome", "streams"},
 	"backup_tested":             {"dir", "error", "error_kind", "failed", "outcome"},
+	"node_changed":              {"after", "before", "more", "name", "run_in", "what"},
 	"model_acted": {"action", "actor", "actor_kind", "dry_run", "failed", "names",
 		"operator_id", "outcome", "provider_key", "refusal", "revision_id", "status"},
 	"mcp_server_acted": {"accepted", "action", "actor", "actor_kind", "address", "answer", "approval", "blocked", "changes", "draft",

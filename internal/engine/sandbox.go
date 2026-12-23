@@ -3158,6 +3158,9 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// And each piece its reads of a box refused or did not show, counted
 		// by why. See collectmeter.go.
 		Collects: collectMeter{metrics: e.metrics},
+		// And each release a harness's runs report, a new one of which is said to
+		// have changed what this node runs on. See nodechanges.go.
+		Releases: harnessReleases{engine: e},
 		// And each turn's conversation told what its runs' sessions lost, on the
 		// engine's own chat. See conversationnotice.go.
 		Conversations: conversationNotice{engine: e},

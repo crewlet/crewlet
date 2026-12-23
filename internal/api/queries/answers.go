@@ -916,6 +916,11 @@ func Register(r *Registry, s Sources) {
 		// THE COMPANY'S CONSENT and what it shares, an administrator's as the setting is.
 		r.Register("diagnostics_insights", Requires(iam.GrantAdmin), s.insightsReading)
 	}
+	if s.Events != nil {
+		// WHAT CHANGED, which is what whoever reads why something broke asks
+		// first: a node's settings are among it, so it is an administrator's.
+		r.Register("changes", Requires(iam.GrantAdmin), s.changes)
+	}
 	if s.Backups != nil && s.Events != nil && s.Coord != nil && s.NodeStatuses != nil {
 		// THE DEPLOYMENT'S, for retention's reason and more: every row
 		// names a directory on a named host that holds the company's
