@@ -37,7 +37,7 @@ func witnessOf(heard string) string { return heard + ".witness" }
 func readPID(t *testing.T, path string) int {
 	t.Helper()
 	var pid int
-	waitFor(t, 5*time.Second, func() bool {
+	waitFor(t, 30*time.Second, func() bool {
 		raw, err := os.ReadFile(path) //nolint:gosec // the case's own file
 		if err != nil {
 			return false

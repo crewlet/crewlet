@@ -4,6 +4,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -13,11 +14,13 @@ import (
 	"syscall"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/procgroup"
+	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -344,6 +347,90 @@ func TestWhatADirectBoxRanIsNotTheEngines(t *testing.T) {
 	if extra := more(*last); extra > used.CPU/2 {
 		t.Errorf("with the box gone this process reads as using %v it did not, of the box's %v", extra, used.CPU)
 	}
+}
+
+// A COMMAND'S OUTPUT HELD OPEN BLINDS NO READING: a process it leaves behind may hold it
+// for as long as that lives, the command itself long reaped. Every box still says what
+// it uses, that one its command's work too, and so does this process.
+//
+// Mutation: say what a command had once its output has ended, and no reading tells
+// anything until then.
+func TestAHeldOutputBlindsNoReading(t *testing.T) {
+	t.Parallel()
+	local := newDirect(t)
+	m := &Manager{providers: map[Placement]Provider{Direct: local}}
+	other, box := mustCreate(t, local, Spec{TurnID: "t1"}), mustCreate(t, local, Spec{TurnID: "t2"})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	over := make(chan error, 1)
+	go func() {
+		_, err := box.Exec(ctx, `i=0; while [ $i -lt 30000 ]; do i=$((i+1)); done; sleep 300 & echo $$ > "$HOME/pid"`,
+			ExecOptions{TimeoutSec: 300})
+		over <- err
+	}()
+	if pid := readPID(t, filepath.Join(box.Home(), "pid")); !procgrouptest.AwaitGone(t, pid, 30*time.Second) {
+		t.Fatalf("the command, pid %d, was never reaped", pid)
+	}
+	own, boxes, err := MachineUse(t.Context(), m)
+	if err != nil || own == nil || own.CPU <= 0 || len(boxes) != 2 {
+		t.Fatalf("read %+v and %+v, %v; want this process and both boxes", own, boxes, err)
+	}
+	for _, b := range boxes {
+		if b.Use == nil || b.SandboxID == other.ID() && *b.Use != (procgroup.Use{}) ||
+			b.SandboxID == box.ID() && (b.Use.CPU <= 0 || b.Use.Memory <= 0) {
+			t.Errorf("turn %s's box uses %+v, want the loop's time and the memory of what it left for t2's, and "+
+				"nothing for t1's", b.TurnID, b.Use)
+		}
+	}
+	select {
+	case err := <-over:
+		t.Fatalf("the command returned, %v, with its output held: nothing was read beside it", err)
+	default:
+	}
+	cancel()
+	if err := <-over; !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled, the command answered %v", err)
+	}
+}
+
+// endless tells nothing until its context ends.
+type endless struct{}
+
+func (endless) Uses(ctx context.Context, _ map[string]bool) (procgroup.Use, map[string]procgroup.Use, error) {
+	<-ctx.Done()
+	return procgroup.Use{}, nil, ctx.Err()
+}
+
+// A COUNT OF THE PROCESSES THAT DOES NOT END HOLDS NOTHING ELSE UP: within [useWait]
+// the node is told every box it has and what its containers use, and that this process
+// and the direct boxes could not be told.
+//
+// Mutation: count with the reading's own context, and this never ends.
+func TestACountThatDoesNotEndHoldsUpNothingElse(t *testing.T) {
+	t.Parallel()
+	root, r := t.TempDir(), newCountingRuntime(t)
+	r.says(t, "container", "/"+ContainerPrefix+"box1 "+containerID+" 0 exited\n")
+	l := containerCell(root, r, nil)
+	recorded(t, l, "box1", boxRun{TurnID: "t1", Placement: Container})
+	recorded(t, l, "box2", boxRun{TurnID: "t2", Placement: Direct})
+	m := &Manager{providers: map[Placement]Provider{Container: l}}
+	synctest.Test(t, func(t *testing.T) {
+		began := time.Now()
+		own, boxes, err := machineUse(t.Context(), m, endless{})
+		if took := time.Since(began); took != useWait {
+			t.Errorf("the reading took %s, want %s", took, useWait)
+		}
+		if own != nil || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("this process uses %+v, %v; want that it could not be told", own, err)
+		}
+		told := map[string]*procgroup.Use{}
+		for _, b := range boxes {
+			told[b.SandboxID] = b.Use
+		}
+		if len(told) != 2 || told["box1"] == nil || *told["box1"] != (procgroup.Use{}) || told["box2"] != nil {
+			t.Errorf("the boxes say %+v, want the container's figure and none for the direct one", told)
+		}
+	})
 }
 
 // selfTime is the processor time this process has had, none of a child's in it.

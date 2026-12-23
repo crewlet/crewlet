@@ -3,6 +3,7 @@
 package procgroup
 
 import (
+	"context"
 	"errors"
 	"time"
 )
@@ -28,6 +29,6 @@ func groupCPU(int) (time.Duration, error) {
 }
 
 // uses has no record to read either.
-func (t *Tally) uses(map[string]bool) (Use, map[string]Use, error) {
+func (t *Tally) uses(context.Context, map[string]bool) (Use, map[string]Use, error) {
 	return Use{}, nil, errors.ErrUnsupported
 }
