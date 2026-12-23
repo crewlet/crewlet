@@ -204,6 +204,34 @@ test("an id neither the record nor the log holds is one not-found state", async 
   );
 });
 
+// EVERY SEAT'S TRANSCRIPT IS ONE PRESS AWAY, the caller's included: a meet
+// carries what its seats said to each other, and what each one's model wrote
+// and did is its own turn's. Mutation: link the turn's page with no tab, or
+// leave the caller's row reading "optional", and a case fails.
+test("each seat links the transcript of the turn it met in", async () => {
+  const joined = meet().participants[0]!;
+  mount({
+    meet: () =>
+      answer({
+        meet: meet({
+          participants: [
+            { ...joined, seat: "pm", needed: false, turn_id: "t-1" },
+            { ...joined, how: "started" },
+            { ...joined, seat: "cto", state: "called", how: "", turn_id: "" },
+          ],
+        }),
+      }),
+  });
+  const links = await screen.findAllByRole("link", { name: /transcript/i });
+  expect(links.map((a) => [a.getAttribute("aria-label"), a.getAttribute("href")])).toEqual([
+    ["pm’s transcript", "#/live/turns/t-1?tab=transcript"],
+    ["swe’s transcript", "#/live/turns/t-2?tab=transcript"],
+  ]);
+  expect(screen.getByText("called it")).toBeTruthy();
+  expect(screen.getByText("started for it")).toBeTruthy();
+  expect(screen.queryByText("optional")).toBeNull();
+});
+
 // A DECLINE SAYS WHY, in a person's words. Mutation: draw `p.reason` raw, and
 // the row reads "at_capacity".
 test("a seat that could not join says why in a sentence", async () => {
@@ -248,7 +276,8 @@ test("an objection is drawn with its reason under the outcome", async () => {
 });
 
 // A RUN IS ITS SEAT AND ITS TURN: one of the caller's own runs (`pm/t-9`) is
-// named as its seat, with a link to the run, wherever a key names it.
+// named as its seat, with a link to the run's transcript, wherever a key names
+// it, and its row says it is another run of that seat.
 // Mutation: draw a key through the seat's name alone, or link the run column
 // by the participant's turn alone, and a case fails.
 test("a run of the caller's seat is its seat with a link to its run", async () => {
@@ -275,12 +304,13 @@ test("a run of the caller's seat is its seat with a link to its run", async () =
       }),
   });
   expect(await screen.findByText("The rollback is merged.")).toBeTruthy();
-  const runPage = "#/live/turns/t-9";
+  const runPage = "#/live/turns/t-9?tab=transcript";
   const named = screen.getAllByRole("link", { name: "its run" });
-  // swe's own run in the grid, then the message's writer and the meet's closer.
-  expect(named.map((a) => a.getAttribute("href"))).toEqual(["#/live/turns/t-2", runPage, runPage]);
-  const row = screen.getByRole("link", { name: "this run" });
+  // The message's writer, then the meet's closer.
+  expect(named.map((a) => a.getAttribute("href"))).toEqual([runPage, runPage]);
+  const row = screen.getByRole("link", { name: "pm’s transcript, another of its runs" });
   expect(row.getAttribute("href")).toBe(runPage);
+  expect(screen.getByText("another run")).toBeTruthy();
   expect(screen.queryByText(/pm\/t-9/)).toBeNull();
 });
 

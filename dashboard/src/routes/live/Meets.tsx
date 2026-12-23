@@ -45,6 +45,7 @@ import { MEET_CLOSE_REASONS, MEET_REASONS } from "~/contract/meet.ts";
 import { useEvents, useOrg } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { eventLogOf } from "~/lib/eventLog.ts";
+import { watchHref } from "~/lib/turns.ts";
 import { indexOrg, useSeatBadgeOf } from "~/lib/seats.ts";
 import { fmtCount, plural, relTime, tsKey } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
@@ -69,7 +70,7 @@ function useSeatName(): (handle: string) => string {
 /**
  * A participant named by its key: its seat's name, and for one of the caller's
  * own runs (`<seat>/<turn id>`; a handle never holds "/") a link to that run's
- * turn, since the seat alone would read as its own place in the meet.
+ * transcript, since the seat alone would read as its own place in the meet.
  */
 function KeyName({ k, seatName }: { k: string; seatName: (handle: string) => string }) {
   const at = k.indexOf("/");
@@ -78,7 +79,7 @@ function KeyName({ k, seatName }: { k: string; seatName: (handle: string) => str
   return (
     <>
       {seatName(k.slice(0, at))} (
-      <a className="t-link" href={href(["live", "turns", run])}>
+      <a className="t-link" href={watchHref(run)}>
         its run
       </a>
       )
@@ -148,7 +149,7 @@ function meetFacts(meet: MeetRow, seatName: (handle: string) => string, now: num
   return facts;
 }
 
-/** A seat's state, with how it waits on the meet while it listens. */
+/** A seat's state, with how it came to the meet and how it waits on it. */
 function ParticipantState({ p }: { p: MeetParticipant }) {
   const variant =
     p.state === "joined"
@@ -161,6 +162,8 @@ function ParticipantState({ p }: { p: MeetParticipant }) {
   return (
     <span className="row gap-1">
       <Tag variant={variant}>{p.state}</Tag>
+      {p.run && <Tag appearance="outline">another run</Tag>}
+      {p.how === "started" && <Tag appearance="outline">started for it</Tag>}
       {p.waiting === "held" && <Tag appearance="outline">listening</Tag>}
       {p.waiting === "parked" && <Tag appearance="outline">parked on it</Tag>}
     </span>
@@ -177,6 +180,7 @@ function Verdict({ p }: { p: MeetParticipant }) {
 /** Who was called and where each stands: one grid, on the page and in the peek. */
 function Participants({ meet, now }: { meet: MeetRow; now: number }) {
   const seatBadge = useSeatBadgeOf();
+  const seatName = useSeatName();
   return (
     <DataGrid<MeetParticipant>
       name="seats"
@@ -197,7 +201,10 @@ function Participants({ meet, now }: { meet: MeetRow; now: number }) {
           key: "needed",
           header: "Needed",
           shrink: true,
-          cell: (p) => (p.needed ? "needed" : "optional"),
+          // THE CALLER IS IN THE LIST, first, and nobody asked for it: its row
+          // says it called, never that it was optional.
+          cell: (p) =>
+            p.seat === meet.caller.seat && !p.run ? "called it" : p.needed ? "needed" : "optional",
         },
         { key: "state", header: "State", shrink: true, cell: (p) => <ParticipantState p={p} /> },
         {
@@ -211,18 +218,22 @@ function Participants({ meet, now }: { meet: MeetRow; now: number }) {
           key: "run",
           header: "Run",
           shrink: true,
-          // A RUN OF THE CALLER'S SEAT is in the meet as that run: its link is
-          // the run it names, whatever its state.
-          cell: (p) =>
-            p.run ? (
-              <a className="t-link" href={href(["live", "turns", p.run])}>
-                this run
+          // WHAT ITS MODEL WROTE AND DID is its own run's, one press away: a
+          // meet carries only what its seats said to each other. A run of the
+          // caller's seat is in the meet as that run, so its link is the run it
+          // names, whatever its state.
+          cell: (p) => {
+            const turn = p.run || p.turn_id;
+            return turn ? (
+              <a
+                className="t-link"
+                href={watchHref(turn)}
+                aria-label={`${seatName(p.seat)}’s transcript${p.run ? ", another of its runs" : ""}`}
+              >
+                Transcript
               </a>
-            ) : p.turn_id ? (
-              <a className="t-link" href={href(["live", "turns", p.turn_id])}>
-                {p.how === "started" ? "started for it" : "its run"}
-              </a>
-            ) : null,
+            ) : null;
+          },
         },
         { key: "verdict", header: "Outcome", shrink: true, cell: (p) => <Verdict p={p} /> },
         {
