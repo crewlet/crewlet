@@ -352,24 +352,24 @@ async function locate(record, session, x, y, opened, depth) {
 }
 
 // frameSession is a session of the out-of-process frame whose id is frameId,
-// found among the page's frames by each one's own frame tree: a frame drawn
-// in its page's process has no session of its own, and the hit test already
-// entered it. Each session opened is kept in opened.
+// found among the page's frames by each one's own frame tree: a frame drawn in
+// its page's process has no session of its own, and the hit test already
+// entered it. All are asked at once, so one that hangs holds up no press
+// but one on itself. The session is kept in opened, as is each that has yet to
+// answer.
 async function frameSession(record, frameId, opened) {
   const context = record.page.context()
-  for (const frame of record.page.frames()) {
-    if (frame === record.page.mainFrame()) continue
-    let session
-    try {
-      session = await context.newCDPSession(frame)
-    } catch {
-      continue
-    }
-    opened.push(session)
-    const { frameTree } = await send(session, "Page.getFrameTree")
-    if (frameTree.frame.id === frameId) return session
+  let found
+  const read = async (frame) => {
+    const session = await context.newCDPSession(frame)
+    if (found === undefined) opened.push(session)
+    const { frameTree } = found === undefined ? await send(session, "Page.getFrameTree") : {}
+    if (frameTree?.frame.id === frameId) return (found = session)
+    session.detach().catch(() => {})
+    throw new Error("the session of another frame")
   }
-  return undefined
+  const main = record.page.mainFrame()
+  return Promise.any(record.page.frames().filter((frame) => frame !== main).map(read)).catch(() => undefined)
 }
 
 // call is fn called on node in the world of executionContextId, given each
