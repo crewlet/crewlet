@@ -200,6 +200,34 @@ func (w *Watch) hear(ctx context.Context) {
 	}
 }
 
+// others is the other members' copies of stream, asked for now, by member. One that
+// doesn't answer in time isn't among them, and one that holds none has the zero copy.
+func (w *Watch) others(ctx context.Context, stream string) map[string]streamCopy {
+	at := time.Now()
+	w.hear(ctx)
+	out := map[string]streamCopy{}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for member, said := range w.record.said {
+		if !said.at.Before(at) {
+			out[member] = said.copies[stream]
+		}
+	}
+	return out
+}
+
+// letGo is the members whose copy the group dropped between two reports, before
+// and after: a copy never goes back, so one that is gone, or ends earlier, is a new one.
+func letGo(before, after map[string]streamCopy) (members []string) {
+	for member, was := range before {
+		if is, answered := after[member]; answered && is.last < was.last {
+			members = append(members, member)
+		}
+	}
+	slices.Sort(members)
+	return members
+}
+
 // ownCopies is this member's copies as its server counts them now.
 func (w *Watch) ownCopies() (map[string]streamCopy, bool) {
 	opts := asked
@@ -278,9 +306,8 @@ func leading(copies map[string]streamCopy) (streamCopy, bool) {
 
 // spare judges whether the group can do without this member's copy of stream for as
 // long as it takes to make it anew, and answers why not. Every other member has to
-// be up and at the log's end, since the two of three that stay confirm each write
-// between them, and the leader has to hold all that any of them does. Of two short
-// copies only the first by its member's name is let go.
+// be up, whole and at the log's end: the two of three that stay are all there is
+// meanwhile, and confirm each write between them.
 func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now time.Time) (leader streamCopy, why string) {
 	mine, copies := own[stream], r.copiesOf(stream, own, now)
 	ends.note(stream, copies)
@@ -304,8 +331,8 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 		if judge(leader, c).missing > 0 {
 			return leader, "member " + member + " holds messages the leader doesn't"
 		}
-		if judge(c, leader).missing > 0 && member < r.self {
-			return leader, "member " + member + "'s copy is short too, and goes first"
+		if judge(c, leader).missing > 0 {
+			return leader, "member " + member + "'s copy is short too"
 		}
 		if !ends.reachedBy(c, stream) {
 			return leader, "member " + member + " is still catching up"
@@ -375,9 +402,9 @@ func (m *mender) refill(ctx context.Context, stream string) (*aside, error) {
 		return nil, err
 	}
 	// Judged by two new looks: setting many blocks aside can take minutes.
-	why := ""
+	why, others := "", map[string]streamCopy(nil)
 	for range 2 {
-		w.hear(ctx)
+		others = w.others(ctx, stream)
 		own, _ := w.ownCopies()
 		m.ends.next()
 		_, why = m.spareNow(stream, own, time.Now())
@@ -399,6 +426,11 @@ func (m *mender) refill(ctx context.Context, stream string) (*aside, error) {
 	}
 	if err := w.leave(ctx, stream); err != nil {
 		return nil, err
+	}
+	if also := letGo(others, w.others(ctx, stream)); len(also) > 0 {
+		logging.Get("shortcopy").Warn("stream_copies_let_go", "stream", stream, "members", also,
+			"detail", "the stream's group let these members' whole copies go too. They are filled again from the leader's, the only whole one until then")
+		return a, nil
 	}
 	for at := time.Now(); !w.gone(stream); {
 		if time.Since(at) > letGoWait || ctx.Err() != nil {

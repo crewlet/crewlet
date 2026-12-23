@@ -1,6 +1,7 @@
 package jetstreamtest
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsprovision"
@@ -174,23 +176,39 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 	}
 }
 
-// A STREAM LEFT ONE COPY SHORT GETS IT BACK. The member that lowered it for a refill is gone
-// for good, so the stream's leader raises the count again, and takes the mark off.
+// A STREAM LEFT ONE COPY SHORT GETS IT BACK, wherever the member that lowered it for a refill
+// stopped: before it left the group, or after. It is gone for good, so the stream's leader
+// raises the count again, takes the mark off, and the stream has three copies.
 //
 // Mutation: raise nothing in shortcopy's raiseLeft, and the stream keeps two copies.
 func TestAStreamLeftLoweredIsRaisedByItsLeader(t *testing.T) {
-	const stream = "LEFT_LOWERED"
+	const lowered, left, gone = "LEFT_LOWERED", "LEFT_THE_GROUP", 1
 	c := StartCluster(t, 3, js.Config{})
-	_, api := memberAPI(t, c, 0)
-	if _, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: stream, Subjects: []string{stream + ".>"}, Replicas: 3,
-		Metadata: map[string]string{"kept": "yes"}}); err != nil {
-		t.Fatalf("make the stream: %v", err)
+	conn, api := memberAPI(t, c, 0)
+	was := map[string]jetstream.StreamConfig{}
+	for _, name := range []string{lowered, left} {
+		if _, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: name, Subjects: []string{name + ".>"}, Replicas: 3,
+			Metadata: map[string]string{"kept": "yes"}}); err != nil {
+			t.Fatalf("make %s: %v", name, err)
+		}
+		was[name] = streamConfig(t, api, name)
+		cfg := was[name]
+		cfg.Replicas, cfg.Metadata = 2, map[string]string{"kept": "yes", jsprovision.RefillCopies: "3"}
+		if _, err := api.UpdateStream(t.Context(), cfg); err != nil {
+			t.Fatalf("lower %s: %v", name, err)
+		}
 	}
-	was := streamConfig(t, api, stream)
-	cfg := was
-	cfg.Replicas, cfg.Metadata = 2, map[string]string{"kept": "yes", jsprovision.RefillCopies: "3"}
-	if _, err := api.UpdateStream(t.Context(), cfg); err != nil {
-		t.Fatalf("lower the stream: %v", err)
+	body, err := json.Marshal(server.JSApiStreamRemovePeerRequest{Peer: c.Configs[gone].ServerName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := conn.Request(fmt.Sprintf(server.JSApiStreamRemovePeerT, left), body, 5*time.Second)
+	if err != nil {
+		t.Fatalf("leave the group of %s: %v", left, err)
+	}
+	var resp server.JSApiStreamRemovePeerResponse
+	if err := json.Unmarshal(reply.Data, &resp); err != nil || !resp.Success {
+		t.Fatalf("leave the group of %s: %s (%v)", left, reply.Data, err)
 	}
 	for i := range c.Servers {
 		c.Client(t, i).RefillShortCopies(t.Context())
@@ -198,11 +216,21 @@ func TestAStreamLeftLoweredIsRaisedByItsLeader(t *testing.T) {
 	deadline := time.After(2 * time.Minute) //fixedwait:liveness
 	look := time.NewTicker(time.Second)     //fixedwait:liveness
 	defer look.Stop()
-	for now := streamConfig(t, api, stream); !reflect.DeepEqual(now, was); now = streamConfig(t, api, stream) {
-		select {
-		case <-look.C:
-		case <-deadline:
-			t.Fatalf("two minutes later %s is configured as %+v, want %+v", stream, now, was)
+	for _, name := range []string{lowered, left} {
+		for {
+			s, err := api.Stream(t.Context(), name)
+			if err != nil {
+				t.Fatalf("read %s: %v", name, err)
+			}
+			now := s.CachedInfo()
+			if reflect.DeepEqual(now.Config, was[name]) && now.Cluster != nil && len(now.Cluster.Replicas) == 2 {
+				break
+			}
+			select {
+			case <-look.C:
+			case <-deadline:
+				t.Fatalf("two minutes later %s is configured as %+v in the group %+v, want %+v", name, now.Config, now.Cluster, was[name])
+			}
 		}
 	}
 }

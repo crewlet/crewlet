@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -51,10 +52,10 @@ func TestWhenAGroupCanDoWithoutAShortCopy(t *testing.T) {
 		"an answer of long ago":     {short, whole, held("c", 266, 1, 266), time.Minute, "member b is away"},
 		"the third of another group": {short, whole, with(held("c", 266, 1, 266), func(c *streamCopy) { c.group = "S-2" }), 0,
 			"member c is away"},
-		"the third short too, later by name": {short, whole, held("c", 197, 70, 266), 0, ""},
-		"this one leads":                     {leader(short), held("b", 266, 1, 266), held("c", 266, 1, 266), 0, "no member that holds more"},
-		"nobody leads":                       {short, held("b", 266, 1, 266), held("c", 266, 1, 266), 0, "no member that holds more"},
-		"as short a one leads":               {short, leader(held("b", 197, 70, 266)), held("c", 266, 1, 266), 0, "no member that holds more"},
+		"the third short too":  {short, whole, held("c", 197, 70, 266), 0, "member c's copy is short too"},
+		"this one leads":       {leader(short), held("b", 266, 1, 266), held("c", 266, 1, 266), 0, "no member that holds more"},
+		"nobody leads":         {short, held("b", 266, 1, 266), held("c", 266, 1, 266), 0, "no member that holds more"},
+		"as short a one leads": {short, leader(held("b", 197, 70, 266)), held("c", 266, 1, 266), 0, "no member that holds more"},
 		"the third holds more than the leader": {short, leader(held("b", 240, 1, 266)), held("c", 266, 1, 266), 0,
 			"member c holds messages the leader doesn't"},
 		"another refill on": {with(short, func(c *streamCopy) { c.lowered = true }), whole, held("c", 266, 1, 266), 0,
@@ -70,14 +71,8 @@ func TestWhenAGroupCanDoWithoutAShortCopy(t *testing.T) {
 			t.Errorf("%s: %q, want %q", name, why, c.why)
 		}
 	}
-	// Of two short copies the first by name goes first, and the other waits for it.
-	r, own := threeCopies(leader(held("a", 266, 1, 266)), held("b", 197, 70, 266), held("c", 197, 70, 266), noon)
-	r.self, r.said["a"] = "c", report{noon, own}
-	if _, why := r.spare("S", r.said["c"].copies, before(250), noon); !strings.Contains(why, "member b's copy is short too") {
-		t.Errorf("the second of two short copies goes too: %q", why)
-	}
 	// A stream of one copy has nobody to get it back from.
-	r, own = threeCopies(short, whole, held("c", 266, 1, 266), noon)
+	r, own := threeCopies(short, whole, held("c", 266, 1, 266), noon)
 	own["S"] = with(own["S"], func(c *streamCopy) { c.copies, c.members = 1, []string{"a"} })
 	if _, why := r.spare("S", own, before(250), noon); why == "" {
 		t.Error("the only copy goes")
@@ -91,6 +86,29 @@ func TestWhenAGroupCanDoWithoutAShortCopy(t *testing.T) {
 	first.next()
 	if _, why := r.spare("S", own, first, noon); why != "" {
 		t.Errorf("at the second look: %q", why)
+	}
+}
+
+// The member that leaves a group looks whether another's copy went with it. A copy ends where
+// it did or later, whatever is acknowledged or deleted meanwhile, unless it is a new one. A
+// member that doesn't answer says nothing.
+func TestAWholeCopyLetGoTooIsSeen(t *testing.T) {
+	t.Parallel()
+	b, c := held("b", 266, 1, 266), held("c", 266, 1, 266)
+	was := map[string]streamCopy{"b": b, "c": c}
+	for name, x := range map[string]struct {
+		after map[string]streamCopy
+		want  []string
+	}{
+		"nobody":              {map[string]streamCopy{"b": b, "c": c}, nil},
+		"written to and read": {map[string]streamCopy{"b": held("b", 3, 280, 282), "c": held("c", 1, 281, 281)}, nil},
+		"no copy any more":    {map[string]streamCopy{"b": b, "c": {}}, []string{"c"}},
+		"filled again":        {map[string]streamCopy{"b": held("b", 40, 1, 40), "c": c}, []string{"b"}},
+		"no answer":           {map[string]streamCopy{"b": b}, nil},
+	} {
+		if got := letGo(was, x.after); !slices.Equal(got, x.want) {
+			t.Errorf("%s: %q were let go, want %q", name, got, x.want)
+		}
 	}
 }
 

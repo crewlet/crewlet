@@ -2127,7 +2127,7 @@ var table = []rule{
 			"hold the only whole copy. A file of this node's stream store went missing or could not be read, so " +
 			"look at the volume under stream.store_dir and at the node's log around its last start. The node " +
 			"refills the copy from the stream's leader by itself (stream_copy_set_aside, then " +
-			"stream_copy_refilled), once every other member is up and the volume has room for the stream a " +
+			"stream_copy_refilled), once every other member is up and whole and the volume has room for the stream a " +
 			"second time; where the alarm says why it has not, act on that. Until then the node gives up the " +
 			"leads it holds on the stream while a fuller copy is up (stream_lead_handed_over); with that member " +
 			"down it can lead, and what it lacks then reads as never written. The alarm clears once this copy " +

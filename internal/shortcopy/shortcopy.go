@@ -94,10 +94,14 @@
 // Measured on nats-server 2.15.3 with three members: the short one let go in twelve
 // runs of twelve within 54 ms, whole again after 0.3 to 0.45 s for a bucket and 1.3 to
 // 2.3 s for a mailbox of 125 MB, no write refused, no letter skipped or repeated. Sent
-// too late (250 ms), the removal met a whole copy already let go in four runs of six;
-// both are then refilled from the leader's, the only whole one for as long as that.
+// too late (250 ms), the removal met a whole copy already let go in four runs of six.
+// At 450 ms it did in three of eight, and in two others a letter sent at that moment was
+// neither stored nor answered, so its sender waited out the 5 s it gives an answer.
+// So the member looks who is gone ([letGo]): where that is a whole copy too, the count
+// goes back up at once, and both are filled from the leader's, the only one meanwhile.
 //
-// [record.spare] says when the group can do without the copy. An emptied copy
+// It starts only where every other member is up, whole and at the log's end
+// ([record.spare]): the two that stay are all there is until it is done. An emptied copy
 // remembers no vote and no acknowledgement, which is why it leaves the group rather
 // than being emptied in it: the server counts it as a new member.
 //
@@ -118,9 +122,10 @@
 // that expires or drops acknowledged messages always holds less than its old blocks:
 // the three days are for a person to notice what no copy holds. They don't go back into
 // the group, since they lack what the copy was refilled for. Measured: a member started
-// with them drops what the leader lacks, where its raft log is left, and without that
-// log keeps it, takes the lead by its count and makes the others lack the rest
-// (docs/guides/deployment.md says how to read them instead).
+// with them and its raft log dropped what the leader lacked in two runs of three. In the
+// third, and in all five without that log, it took the lead by its count, and a block
+// it lacked itself then read as missing, though the others held it.
+// docs/guides/deployment.md says how to read them with a server of their own instead.
 //
 // # What it does not cover
 //
