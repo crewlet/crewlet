@@ -163,10 +163,10 @@ func (s *CoordStore) BeginLaunch(ctx context.Context, run PendingRun, fence Fenc
 	run.LaunchSeq = 1
 	run.UpdatedAt = now
 	// The job's own record starts here; a previous job's is not this one's.
-	// Only the model, entry (its key and its identity), sign-in, follow-up
-	// reason and round cap are the caller's.
+	// Only the model, entry (its key and its identity), follow-up reason and
+	// round cap are the caller's.
 	run.Launch = LaunchRecord{StartedAt: now, Model: run.Launch.Model,
-		ProviderKey: run.Launch.ProviderKey, SignInID: run.Launch.SignInID, Entry: run.Launch.Entry,
+		ProviderKey: run.Launch.ProviderKey, Entry: run.Launch.Entry,
 		FollowUp: run.Launch.FollowUp, TurnCap: max(run.Launch.TurnCap, 0)}
 	// THE TURN'S NOTES START HERE: the sealed seat anchor, the brief's notes
 	// (read by this job), then the notes the box still held, waiting — see
@@ -265,6 +265,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 			Harness: existing.Harness, Status: existing.Status,
 			LaunchNode: existing.LaunchNode, Since: existing.BoxSince,
 			Handed: handed.of(existing.LaunchID), Entry: existing.Launch.Entry,
+			SignInID: existing.Launch.SignInID,
 			// What the box's copy carried, as the replaced record measured it
 			// ([PriorBox.Context]), and where it restarts last, with the release
 			// that wrote it ([PriorBox.Restart], [PriorBox.Writer]).
@@ -993,6 +994,22 @@ func (s *CoordStore) RetireSessions(ctx context.Context, turnID string, loss exe
 	})
 	if err != nil {
 		return fmt.Errorf("sandbox: recording the sessions run %s spent (%s): %w", turnID, loss, err)
+	}
+	return nil
+}
+
+// MarkUnstarted records what a job of the turn says of a session it could not
+// start in. See the contract on [PendingStore].
+func (s *CoordStore) MarkUnstarted(ctx context.Context, turnID string, mark UnstartedMark) error {
+	_, _, err := s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
+		if run.Unstarted != nil && *run.Unstarted == mark {
+			return false
+		}
+		run.Unstarted = &mark
+		return true
+	})
+	if err != nil {
+		return fmt.Errorf("sandbox: recording what run %s says of session %s: %w", turnID, mark.Session, err)
 	}
 	return nil
 }
@@ -1941,9 +1958,14 @@ func (s *CoordStore) MoveToFinishing(ctx context.Context, turnID, ending string)
 	return won, err
 }
 
-// HastenPasses brings the bound of passes a run waits on forward for a waiting
-// message. See the contract on [PendingStore].
-func (s *CoordStore) HastenPasses(ctx context.Context, turnID, launch string, within time.Duration) (bool, error) {
+// HastenPasses brings the bound of a run's passes forward for what waits on
+// them. See the contract on [PendingStore].
+func (s *CoordStore) HastenPasses(ctx context.Context, turnID, launch string, why PassHaste,
+	within time.Duration) (bool, error) {
+	if !why.Valid() {
+		return false, fmt.Errorf("sandbox: run %s's passes cannot be hastened for %q: want %q or %q",
+			turnID, why, HasteForMail, HasteForRoom)
+	}
 	now, err := s.RunsNow(ctx)
 	if err != nil {
 		return false, fmt.Errorf("sandbox: reading the clock run %s's passes are hastened by: %w", turnID, err)
@@ -1951,13 +1973,12 @@ func (s *CoordStore) HastenPasses(ctx context.Context, turnID, launch string, wi
 	until := coord.StoredOn[coord.InRuns](now.Shown().Add(within))
 	_, won, err := s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
 		p := run.JobPasses()
-		waits := run.Status == StatusFinishing || run.Status == StatusResumed
-		if p == nil || run.LaunchID != launch || !waits || p.ForMail ||
+		if p == nil || run.LaunchID != launch || !why.hastens(run) || p.Hastened != "" ||
 			p.Over != "" || p.Collected || !until.Before(p.Until) {
 			return false
 		}
 		next := *p
-		next.Until, next.ForMail = until, true
+		next.Until, next.Hastened = until, why
 		run.Passes = &next
 		return true
 	})
@@ -2276,6 +2297,7 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 			// The brief and what it and the fresh one omitted from the carried
 			// round ([LaunchRecord.Brief], [LaunchRecord.BriefOmitted]).
 			run.Launch.Brief, run.Launch.NotContinued = box.Brief, box.NotContinued
+			run.Launch.SignInID = box.SignInID
 			run.Launch.Handover, run.Launch.FreshHandover = box.Handover, box.FreshHandover
 			run.Launch.BriefOmitted = slices.Clone(box.BriefOmitted)
 			run.Launch.FreshOmitted = slices.Clone(box.FreshOmitted)

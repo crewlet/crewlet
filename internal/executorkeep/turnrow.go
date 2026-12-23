@@ -155,6 +155,11 @@ type ConversationHead struct {
 	// name a session, the one that read the conversation last, nil where none
 	// does.
 	Session *TurnRow
+
+	// Unstarted is how many runs in a row ended in Session's session without
+	// starting ([Unstarted]), as the newest of the conversation's ends that
+	// says of it says.
+	Unstarted int
 }
 
 // HasObject reports a row that names a session's object.

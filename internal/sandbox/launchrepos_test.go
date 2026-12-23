@@ -214,11 +214,12 @@ func TestTheLaunchEnvironmentReachesSetupAndTheRun(t *testing.T) {
 		t.Fatalf("NewManager: %v", err)
 	}
 	req := withRepos(t, launchReq("t1"), granted("web", webRepoID))
-	req.Spec.Env = map[string]string{"OPERATOR": "op", GitURLVar: "the operator's"}
-	specEnv := maps.Clone(req.Spec.Env)
-	req.Setup = []SetupStep{{Name: "operator", Commands: []string{"echo provisioned"}, Brief: "Provisioned."}}
+	given := Given{Env: map[string]string{"OPERATOR": "op", GitURLVar: "the operator's"},
+		Setup: []SetupStep{{Name: "operator", Commands: []string{"echo provisioned"}, Brief: "Provisioned."}}}
+	givenEnv := maps.Clone(given.Env)
+	req.Given = gives(given)
 	var asked []string
-	req.RunEnv = func(launchID string, _ EngineHost) (LaunchEnv, error) {
+	req.RunEnv = func(launchID string, _ EngineHost, _ map[string]string) (LaunchEnv, error) {
 		asked = append(asked, launchID)
 		return LaunchEnv{Env: map[string]string{GitURLVar: "base-for-" + launchID},
 			GitAccess: "token-for-" + launchID}, nil
@@ -289,8 +290,8 @@ func TestTheLaunchEnvironmentReachesSetupAndTheRun(t *testing.T) {
 	if !strings.HasPrefix(run.Env["OTEL_EXPORTER_OTLP_ENDPOINT"], "https://engine.internal/otlp/") {
 		t.Errorf("the run was not handed its telemetry endpoint: %v", run.Env)
 	}
-	if !maps.Equal(req.Spec.Env, specEnv) {
-		t.Errorf("the caller's spec environment became %v, want %v untouched", req.Spec.Env, specEnv)
+	if !maps.Equal(given.Env, givenEnv) {
+		t.Errorf("the environment the launch was given became %v, want %v untouched", given.Env, givenEnv)
 	}
 	// THE ENVIRONMENT BLOCK IS THE OPERATOR'S STEPS', and names no checkout
 	// the box does not hold.
@@ -332,9 +333,9 @@ func TestALaunchWritesTheBoxsGitAsTheBoxDialsIt(t *testing.T) {
 			}
 			req := launchReq("t1")
 			req.Spec.Placement = tc.cell
-			req.Setup = []SetupStep{{Name: "operator", Commands: []string{"echo provisioned"}}}
+			req.Given = gives(Given{Setup: []SetupStep{{Name: "operator", Commands: []string{"echo provisioned"}}}})
 			var asked []EngineHost
-			req.RunEnv = func(_ string, host EngineHost) (LaunchEnv, error) {
+			req.RunEnv = func(_ string, host EngineHost, _ map[string]string) (LaunchEnv, error) {
 				asked = append(asked, host)
 				return BoxGit{Base: loopback, EngineHost: host, User: "run", Token: "t"}.Launch(nil)
 			}
@@ -408,7 +409,7 @@ func TestALaunchWhoseEnvironmentFailsIsAbandoned(t *testing.T) {
 	rig := newWaiterRig(t)
 	req := withRepos(t, launchReq("t1"), granted("web", webRepoID))
 	refused := errors.New("the keyring cannot sign")
-	req.RunEnv = func(string, EngineHost) (LaunchEnv, error) { return LaunchEnv{}, refused }
+	req.RunEnv = func(string, EngineHost, map[string]string) (LaunchEnv, error) { return LaunchEnv{}, refused }
 	_, err := rig.launchVia(t.Context(), rig.manager, req)
 	if !errors.Is(err, refused) {
 		t.Fatalf("Launch = %v, want the environment's failure", err)

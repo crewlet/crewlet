@@ -65,6 +65,8 @@ func TestANameSomebodyChoseIsNotRefusedForItsSpelling(t *testing.T) {
 		{"claude-code", "ANTHROPIC_VERTEX_PROJECT_ID", "example.com:my-project", false},
 		{"antigravity-cli", "GOOGLE_CLOUD_PROJECT", "example.com:my-project", false},
 		{"hermes", "AWS_PROFILE", "Prod Team", false},
+		{"hermes", "AWS_CONFIG_FILE", "/etc/aws/prod team", false},
+		{"pi", "AWS_CONFIG_FILE", "aws/config", false},
 		{"hermes", "VERTEX_PROJECT_ID", "example.com:my-project", false},
 		{"hermes", "HERMES_INFERENCE_PROVIDER", "custom:local", false},
 		{"claude-code", "AWS_PROFILE", "team " + key, true},

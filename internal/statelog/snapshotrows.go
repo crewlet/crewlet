@@ -264,6 +264,14 @@ func CheckTables(ctx context.Context, db Estate, d Domain, spec StreamSpec) erro
 		if _, err := t.anchor(ctx, tx, t.subjectOf(rec.Subject), at.Generation); err != nil {
 			return fmt.Errorf("the arbitration anchor's own read: %w", err)
 		}
+		//nolint:govet // shadow: scoped to this block; see .golangci.yml
+		if err := t.writeConsumed(ctx, tx, []Record{rec}, db.Caps().MaxVariables); err != nil {
+			return fmt.Errorf("the names of the records consumed: %w", err)
+		}
+		//nolint:govet // shadow: scoped to this block; see .golangci.yml
+		if _, err := t.holds(ctx, tx, AskedRecord{ConsumedRecord: ConsumedRecord{StoredAt: rec.StoredAt}}); err != nil {
+			return fmt.Errorf("the names of the records consumed, read back: %w", err)
+		}
 		return probe
 	})
 	if errors.Is(err, probe) {

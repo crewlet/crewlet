@@ -18,14 +18,13 @@ var ErrSeatMoved = errors.New("seat: the seat moved to another node")
 // Fence is the per-round ownership check for work starting now on handle.
 //
 // Admission ([Host.MayStart]) proves the seat was held when work STARTED, but
-// a turn outlives it by minutes and detaching a queue stops no running
-// handler: the fence is the abandoning half. Its common firing is the
-// placement sweep handing a seat back (`ReasonPlacement`) with turns running.
-// A RUNNING executor run is deliberately not fenced (an ordinary rebalance
-// would kill an hour of work); its LAUNCH (the engine's seatFence), RESUME and
-// each tool-bridge call (internal/api/mcpbridge) are, and a person's stop ends
-// it through sandbox.Coordinator.StopSeat, never this fence. A nil Host, or a
-// handle no grant covers (the single-node case), returns a nil, open fence.
+// a turn outlives it by minutes: the fence is the abandoning half, for a turn whose
+// seat's lease is lost under it. A voluntary release is not one, since the seat's
+// turns end first ([Host.Release]). A RUNNING executor run is deliberately not fenced
+// (an ordinary rebalance would kill an hour of work); its LAUNCH (the engine's
+// seatFence), RESUME and each tool-bridge call (internal/api/mcpbridge) are, and a
+// person's stop ends it through sandbox.Coordinator.StopSeat, never this fence. A nil
+// Host, or a handle no grant covers (the single-node case), returns a nil, open fence.
 func (h *Host) Fence(handle string) func() error {
 	if h == nil {
 		return nil

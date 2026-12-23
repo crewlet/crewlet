@@ -151,6 +151,7 @@ func TestAJoinCollectsADrainingNodesOffer(t *testing.T) {
 		},
 		Newest: func() (statelog.Manifest, bool) { return statelog.Manifest{}, false },
 		Path:   func(statelog.Manifest) string { return "" },
+		Holds:  holdsNothing,
 	})
 	if err != nil {
 		t.Fatalf("NewDonor: %v", err)

@@ -290,9 +290,9 @@ func TestAMeetsDeferralIsToldToTheSeatHost(t *testing.T) {
 		var told []string
 		d := &Dispatcher{
 			NoteDeferred: func(handle string) { told = append(told, handle) },
-			Meet: func(context.Context, string, []*events.Event, inbox.Conditions, inbox.Screening) (queue.Result,
-				bool) {
-				return tc.result, true
+			Meet: func(context.Context, string, []*events.Event, inbox.Conditions, inbox.Screening) (
+				*sandbox.RoomClaim, queue.Result, bool) {
+				return nil, tc.result, true
 			},
 		}
 		got := d.Dispatch(t.Context(), "swe", []*events.Event{

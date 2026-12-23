@@ -67,12 +67,14 @@ const (
 )
 
 // meetVerdict is one decision: its act, the run a note goes to, whether that
-// run joins the meet with the note, and why the seat leaves.
+// run joins the meet with the note, why the seat leaves, and the room the turn it
+// starts was given.
 type meetVerdict struct {
 	act   meetAct
 	run   sandbox.PendingRun
 	joins bool
 	why   meet.Reason
+	room  *sandbox.RoomClaim
 }
 
 // meetSeat is what the node holding a seat knows of it as it decides one
@@ -336,57 +338,57 @@ func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox
 
 // dispatchMeet decides a delivery of one meet's message on the inbox as it
 // flows ([Dispatcher.Meet]), screened as screening: every rule but the turn of
-// rule 5 settles it here, and decided false hands that turn to the dispatch.
-// One event a delivery: each wake is a partition of its own.
+// rule 5 settles it here, and decided false hands that turn to the dispatch, with the
+// room its run was given. One event a delivery: each wake is a partition of its own.
 func (e *Engine) dispatchMeet(ctx context.Context, handle string, evs []*events.Event, c inbox.Conditions,
-	screening inbox.Screening) (queue.Result, bool) {
+	screening inbox.Screening) (*sandbox.RoomClaim, queue.Result, bool) {
 
 	if len(evs) != 1 {
-		return queue.Result{}, false
+		return nil, queue.Result{}, false
 	}
 	ev := evs[0]
 	msg, ok := meetWake(ev)
 	switch {
 	case !ok:
-		return queue.Result{}, false
+		return nil, queue.Result{}, false
 	case screening.Action == inbox.ActionDrop || screening.Action == inbox.ActionDefer:
-		return screening.Result(), true
+		return nil, screening.Result(), true
 	case e.meetSettled(ctx, handle, ev):
-		return queue.Ack(), true
+		return nil, queue.Ack(), true
 	}
 	m, err := e.meetOf(ctx, handle, ev, msg)
 	switch {
 	case errors.Is(err, meet.ErrNoMeet):
-		return queue.Ack(), true
+		return nil, queue.Ack(), true
 	case err != nil:
-		return queue.NakNode(fmt.Errorf("%w: a message of meet %s to %s: %w",
+		return nil, queue.NakNode(fmt.Errorf("%w: a message of meet %s to %s: %w",
 			errMeetSilent, msg.MeetID, msg.For, err)), true
 	}
 	key, ok := meetKeyFor(ctx, handle, msg, m)
 	if !ok {
 		e.settleMeet(ctx, handle, ev, meetTurn(msg.MeetID))
-		return queue.Ack(), true
+		return nil, queue.Ack(), true
 	}
 	listed, err := e.runSteers.store.ListActiveForSeat(ctx, handle)
 	if err != nil {
-		return nakFailure(ctx, err), true
+		return nil, nakFailure(ctx, err), true
 	}
 	s := e.meetSeatOf(handle, key, listed, c)
 	s.hear = e.meetHearing(ctx, handle, key, ev, msg, listed)
 	v := decideMeet(m, s, msg.From, func() meetVerdict { return e.meetRoom(ctx, m, c, handle) })
 	switch e.actOnMeet(ctx, s, ev, msg, m, v) {
 	case meetWaits:
-		return e.meetWordAside(ctx, handle, v.run), true
+		return nil, e.meetWordAside(ctx, handle, v.run), true
 	case meetSilent:
-		return queue.NakNode(fmt.Errorf("%w: message %d of meet %s to %s is not decided yet",
+		return nil, queue.NakNode(fmt.Errorf("%w: message %d of meet %s to %s is not decided yet",
 			errMeetSilent, msg.Seq, msg.MeetID, msg.For)), true
 	case meetUndecided:
-		return queue.Defer(queue.DeferExecutorHolds, "engine: "+handle+": this node may not decide the seat's mail now"),
-			true
+		return nil, queue.Defer(queue.DeferExecutorHolds,
+			"engine: "+handle+": this node may not decide the seat's mail now"), true
 	case meetStart:
-		return queue.Result{}, false
+		return v.room, queue.Result{}, false
 	}
-	return queue.Ack(), true
+	return nil, queue.Ack(), true
 }
 
 // errMeetSilent is a meet's record, or a run's row, that did not answer. NAKED AS THE NODE'S OWN
@@ -445,7 +447,9 @@ func (e *Engine) handBackWords(ctx context.Context, handle, turn string) {
 // meetRoom is rule 5's half of the order on the inbox as it flows: a turn of
 // its own where the seat has room for one, else the seat leaves with why.
 // The seat's cap and the turn's own checks ([Engine.meetMayStart]) are the
-// ones a meet's call is decided by.
+// ones a meet's call is decided by. ITS RUN'S ROOM IS TAKEN HERE: asked for
+// again as the turn starts it could be gone, and the message would stand in
+// line in a meet that is told nothing.
 func (e *Engine) meetRoom(ctx context.Context, m meet.Meet, c inbox.Conditions, handle string) meetVerdict {
 	switch {
 	case c.SeatHeldBySandbox:
@@ -456,7 +460,11 @@ func (e *Engine) meetRoom(ctx context.Context, m meet.Meet, c inbox.Conditions, 
 	if why := e.meetMayStart(ctx, m.Conversation, handle); why != "" {
 		return meetVerdict{act: meetLeave, why: why}
 	}
-	return meetVerdict{act: meetStart}
+	room, err := e.meetRunRoom(ctx, handle, "")
+	if err != nil {
+		return meetVerdict{act: meetLeave, why: claimRefusal(err)}
+	}
+	return meetVerdict{act: meetStart, room: room}
 }
 
 // meetOf is the record of the meet msg is in, an error where it could not be

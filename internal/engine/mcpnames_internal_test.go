@@ -180,7 +180,7 @@ roles:
 		if err != nil && (strings.Contains(err.Error(), "docs.example.com") || strings.Contains(err.Error(), "hunter2")) {
 			t.Errorf("%s: the refusal quotes the address: %v", tc.url, err)
 		}
-		boxed, _ := sandboxMCP(env, company, seat, gate, nil)
+		boxed, _ := sandboxMCP(t.Context(), env, company, seat, gate, nil)
 		if _, given := boxed["docs"]; given != tc.dialed {
 			t.Errorf("%s: the box is given the server: %v, want %v", tc.url, given, tc.dialed)
 		}

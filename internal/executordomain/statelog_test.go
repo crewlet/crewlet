@@ -315,6 +315,13 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeFailed,
 				SpentSessions: []executorkeep.SpentSession{{Session: "session-" + id,
 					Loss: executorkeep.LossRequestRefused}}}}
+	case "End.Ending.Unstarted":
+		// A TURN WHOSE RUN DID NOT START IN ITS SESSION: an older build retains
+		// the end rather than lose the count.
+		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
+		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeFailed,
+				Unstarted: &executorkeep.Unstarted{Session: "session-" + id, Times: 1}}}
 	case "End.Ending.Summary":
 		// A TURN WHOSE BOX READ KEPT ITS NEWEST SUMMARY: an older build retains
 		// the end rather than leave the summary's object named by no row.

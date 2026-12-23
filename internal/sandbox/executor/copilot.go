@@ -298,9 +298,11 @@ var copilotProviders = slices.Concat(
 )
 
 // copilotHosts is where Copilot's GitHub sign-in and API requests go
-// (`copilot help environment`, 1.0.129), left as the box or the entry sets
-// them: the agent's gh reads GH_HOST too.
-var copilotHosts = routes(roleEndpoint, "COPILOT_GH_HOST", "GH_HOST")
+// (`copilot help environment`, 1.0.129, and two API addresses that help leaves
+// out, measured), left as the box or the entry sets them: the agent's gh reads
+// GH_HOST too.
+var copilotHosts = routes(roleEndpoint, "COPILOT_GH_HOST", "GH_HOST", "COPILOT_API_URL",
+	"COPILOT_DEBUG_GITHUB_API_URL")
 
 // routing answers [router] with [copilotProviders] and [copilotHosts].
 func (Copilot) routing() []routeVar { return slices.Concat(copilotProviders, copilotHosts) }

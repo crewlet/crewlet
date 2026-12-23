@@ -164,8 +164,8 @@ type SeatPosture struct {
 
 	// Full says the seat's runs in flight fill its sandbox.max_concurrent_runs:
 	// with one of them parked, its other items are held until a person
-	// answers ([FlowCauseParkedElsewhere]). A seat with a run's slot free
-	// takes other work beside a parked run.
+	// answers ([FlowCauseParkedElsewhere]). A seat with a run's slot free, or
+	// that no number limits, takes other work beside a parked run.
 	Full bool
 
 	// Stop is why the seat cannot take a turn, the projection's first by

@@ -132,7 +132,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			h.runner.SnapshotKeptOut([]statelog.LostRows{{Stream: "CREWLET_OTHER", From: 4, To: 9},
 				{Stream: "CREWLET_THIRD", To: 2}})
 			return halted(t, h, statelog.ErrGenerationPassed)
-		}, "with the records 4 to 9 of CREWLET_OTHER and records of CREWLET_THIRD up to 2, which"},
+		}, "with the records 4 to 9 of CREWLET_OTHER and records of CREWLET_THIRD up to 2, which no other node is known to hold and nobody has given up"},
 		{statelog.StopUndecidedRebuilt, func(t *testing.T) *applyHarness {
 			h := newApplyHarness(t, probeDomain{})
 			h.rebuild(probeDomain{}, born)
@@ -142,7 +142,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			passByPeer(t, h)
 			h.runner.SnapshotKeptOut([]statelog.LostRows{{Stream: "CREWLET_OTHER", From: 4, To: 9}})
 			return h
-		}, "with the records 4 to 9 of CREWLET_OTHER, which"},
+		}, "with the records 4 to 9 of CREWLET_OTHER, which no other node is known to hold and nobody has given up"},
 	} {
 		t.Run(string(tc.cause), func(t *testing.T) {
 			t.Parallel()

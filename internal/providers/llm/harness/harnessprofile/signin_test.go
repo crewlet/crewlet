@@ -31,6 +31,27 @@ func TestASignInOrLimitFieldTheEngineCannotUseIsRefused(t *testing.T) {
 			overrides: map[string]any{"sign_in_env": []any{"MY-TOKEN"}},
 			want:      "not an environment variable name",
 		},
+		"two sign-in routes of one id": {
+			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a"}, map[string]any{"id": "a"}}},
+			want:      "sign_in_routes[1] needs an id of its own",
+		},
+		"a sign-in route's name outside the grammar": {
+			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a", "address": []any{"MY-URL"}}}},
+			want:      `sign_in_routes[0] "MY-URL"`,
+		},
+		"a regional service whose variable is no endpoint of its route": {
+			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a", "endpoint": []any{"AWS_ENDPOINT_URL"},
+				"regional": map[string]any{"variable": "AWS_ENDPOINT_URL_S3", "service": "s3", "over": []any{"AWS_ENDPOINT_URL"}}}}},
+			want: "sign_in_routes[0] regional needs a service",
+		},
+		"a switch that skips signing and may not sign its route in": {
+			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a", "skip": "SKIP_AUTH"}}},
+			want:      `sign_in_routes[0] skip "SKIP_AUTH"`,
+		},
+		"a provider named on a harness of one": {
+			overrides: map[string]any{"provider_named_by": "model"},
+			want:      "provider_named_by is set without env_sign_in",
+		},
 		"overlapping prefixes": {
 			overrides: map[string]any{"token_prefix": "sk-ant-", "api_key_prefix": "sk-ant-api03-"},
 			want:      "overlap",

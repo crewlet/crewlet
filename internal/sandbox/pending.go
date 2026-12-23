@@ -1177,6 +1177,11 @@ type PendingRun struct {
 	// other's in Extra.
 	SpentSessions []executorkeep.SpentSession `json:"spent_sessions,omitempty"`
 
+	// Unstarted is what the turn's jobs learned of a session they could not
+	// start in ([UnstartedMark], unstarted.go), which the turn's end says. The
+	// TURN'S, kept by every relaunch.
+	Unstarted *UnstartedMark `json:"unstarted,omitempty"`
+
 	// Summary is the newest compaction summary a box read of the turn's jobs
 	// kept ([SummaryStamp], summary.go), which the turn's end names on the
 	// executor log. The TURN'S, kept by every relaunch; moved only to a newer
@@ -2393,6 +2398,10 @@ type PendingStore interface {
 	// nothing; a gone row is no error.
 	RetireSessions(ctx context.Context, turnID string, loss executorkeep.Loss, sessions []string) error
 
+	// MarkUnstarted writes [PendingRun.Unstarted], on a row in any state, as
+	// [PendingStore.RetireSessions] writes.
+	MarkUnstarted(ctx context.Context, turnID string, mark UnstartedMark) error
+
 	// OweEnd records on the row the end its turn owes the executor log
 	// ([PendingRun.OwedEnd]), answering the row as it stands after the write and
 	// whether this call wrote it.
@@ -2536,13 +2545,18 @@ type PendingStore interface {
 	MoveToFinishing(ctx context.Context, turnID, ending string) (bool, error)
 
 	// HastenPasses brings the bound of job launch's passes forward to within
-	// from now on the store's clock, for a message waiting on them
-	// ([RunPasses.ForMail]): a FINISHING run's, or a RESUMED one's, whose caller
-	// says that its frame waits on them ([Coordinator.FinishingOn]). ONCE PER JOB,
-	// so the first message times it and no later one, and no next holder of the
-	// seat, puts it off. FALSE IS NOT AN ERROR: brought forward already, due
-	// sooner, ended, or another job's.
-	HastenPasses(ctx context.Context, turnID, launch string, within time.Duration) (bool, error)
+	// from now on the store's clock, for why ([RunPasses.Hastened]).
+	//
+	// [HasteForMail] takes a FINISHING run's, or a RESUMED one's, whose caller
+	// says that its frame waits on them ([Coordinator.FinishingOn]): never one
+	// whose answer waits. [HasteForRoom] takes that one alone, a RUNNING run with
+	// no ending: a launch waiting for the room they hold may be what its answer
+	// waits behind, and once claimed the answer waits for nothing.
+	//
+	// ONCE PER JOB, whatever for, so the first message times it and no later one,
+	// and no next holder of the seat, puts it off. FALSE IS NOT AN ERROR: brought
+	// forward already, due sooner, ended, or another job's.
+	HastenPasses(ctx context.Context, turnID, launch string, why PassHaste, within time.Duration) (bool, error)
 
 	// EndPasses records the engine's end of job launch's passes ([RunPasses.Over]):
 	// their bound, a stop, a loss. THE FIRST END STANDS. FALSE IS NOT AN ERROR:
@@ -3760,6 +3774,11 @@ type BoxRef struct {
 	// command, the one write saying the job exists.
 	Handed string
 
+	// SignInID is what the job's harness signs in as ([LaunchRecord.SignInID]),
+	// written with the command as Handed is: it is read with those secrets,
+	// right before the box is made.
+	SignInID string
+
 	// Brief is which brief the launch handed the job's run ([LaunchRecord.Brief]),
 	// written with the command as Handed is, and NotContinued its verdict on the
 	// session it did not continue ([LaunchRecord.NotContinued]); Handover and
@@ -3855,6 +3874,10 @@ type PriorBox struct {
 	// under ([LaunchRecord.Entry]): the one its copy of the session continues
 	// under, where its harness is not launch-routed ([EntryContinues]).
 	Entry string
+	// SignInID is what the job that used the box was signed in as
+	// ([LaunchRecord.SignInID]); "" for one whose job never started. After a
+	// [NoSignIn] job a login the engine did not seed is the agent's own.
+	SignInID string
 	// Writer is the release that wrote that copy, as the job's record's count named it
 	// ([LaunchRecord.CountRelease]): what the box's point is paired with where
 	// the copy is continued in place. "" where none was named.
@@ -4030,7 +4053,9 @@ type LaunchRecord struct {
 	ProviderKey string `json:"provider_key,omitempty"`
 
 	// SignInID is the sign-in identity the harness was handed at launch: the entry's
-	// harness SignInID, a keyed digest naming no credential. Empty where none.
+	// harness SignInID, a keyed digest naming no credential. Written by the attach
+	// naming the job's command ([BoxRef.SignInID]), so empty before the job exists;
+	// [NoSignIn] where none of the entry's does.
 	//
 	// WHY THE ROW CARRIES IT: a credential replaced while a job runs cannot reach it
 	// (a process's environment cannot change), so the job can end refused on the OLD

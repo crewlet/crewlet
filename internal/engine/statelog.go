@@ -521,10 +521,11 @@ var errNoDonor = errors.New("engine: no peer could donate a usable snapshot")
 var errJoinUnable = errors.New("engine: this node could not adopt a peer's " +
 	"snapshot, for a fault of its own")
 
-// errKeptOut reports a runtime join that asked nobody ([joinKeptOut]). Retried
-// like [errNoDonor]: a reanchor elsewhere ends it with nothing said to this node.
-var errKeptOut = errors.New("engine: this node's rows hold records a log lost, which " +
-	"a peer's snapshot would replace")
+// errKeptOut reports a runtime join that left this node its rows for what only they are
+// known to hold ([joinKeptOut]). Retried like [errNoDonor]: a reanchor elsewhere, or a
+// donor that holds them, ends it with nothing said to this node.
+var errKeptOut = errors.New("engine: this node's rows hold records no other node is known " +
+	"to hold, which a peer's snapshot would replace")
 
 // estate is the replicated estate's file as the runtime hands it to the
 // framework and domains: resolved through this node's handle on every call,
@@ -2101,12 +2102,7 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 				"peer's snapshot at the generation named")
 	}
 	if len(need.kept) > 0 {
-		log.ErrorContext(ctx, "statelog_adoption_undecided",
-			"node", s.nodeID, "domains", slices.Concat(behind, passed), "kept", statelog.LostRowsSaid(need.kept),
-			"detail", "this node needs a peer's snapshot, which replaces its whole "+
-				"database, and its rows hold these records that their logs lost, so it "+
-				"asks for none until they are given up: re-anchor those logs on the "+
-				"node whose rows go on, or move this node's replicated database aside")
+		s.sayUndecided(ctx, need, "their logs lost them, so it asks for no snapshot")
 		return joinKeptOut, need, nil
 	}
 
@@ -2163,7 +2159,13 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 				"they could not account for, the domains that gate seat "+
 				"admission keep it from claiming work it cannot answer for, "+
 				"and it asks again on a widening interval")
-		return need.unanswered(none), need, nil
+		outcome := need.unanswered(none)
+		if outcome == joinKeptOut {
+			need.kept = need.notHeld(none.NotHeld)
+			s.sayUndecided(ctx, need, "no node that answered is shown to hold them, so it adopted no "+
+				"snapshot and asks again on a widening interval")
+		}
+		return outcome, need, nil
 	case errors.Is(err, statelog.ErrAdoptionUnrecorded):
 		// Adopted (see the doc comment). The adopter has logged
 		// `statelog_adopted` and the history row it could not advance.
@@ -2228,8 +2230,9 @@ const (
 	// answer with an error beside it: the fault.
 	joinUnable joinOutcome = "unable"
 
-	// joinKeptOut: this node is behind and asked nobody, since its rows hold
-	// what a log lost and an artefact replaces them all ([joinNeed.kept]).
+	// joinKeptOut: this node is behind, and its rows hold what an artefact would lose
+	// ([joinNeed.kept]): what a log lost that nobody re-anchored, so nobody was asked, or
+	// what no donor that answered is shown to hold.
 	joinKeptOut joinOutcome = "kept_out"
 )
 
@@ -2257,6 +2260,8 @@ func (n joinNeed) unanswered(none *statelog.NoOffer) joinOutcome {
 		return joinDonorUnready
 	case none.Unfit:
 		return joinUnfit
+	case len(none.NotHeld) > 0:
+		return joinKeptOut
 	}
 	return joinNoDonor
 }
@@ -2577,7 +2582,8 @@ func (s *stateLog) resetConsumers(ctx context.Context, live func(name string) (t
 func (s *stateLog) requestRejoin(now time.Time) {
 	s.rejoinMu.Lock()
 	defer s.rejoinMu.Unlock()
-	if s.rejoin == nil || s.rejoining {
+	rejoin := s.rejoin
+	if rejoin == nil || s.rejoining {
 		return
 	}
 	lost := !s.estateOpen()
@@ -2595,7 +2601,7 @@ func (s *stateLog) requestRejoin(now time.Time) {
 		}
 		asked := err == nil && ask
 		if asked {
-			err = s.rejoin(s.run)
+			err = rejoin(s.run)
 		}
 		s.rejoinMu.Lock()
 		defer s.rejoinMu.Unlock()
@@ -2643,9 +2649,9 @@ type joinNeed struct {
 	want           statelog.OfferRequest
 	rows           []coord.NodePositions
 
-	// kept is what this node's rows hold that a log lost and no peer has
-	// re-anchored past, where it is behind or passed on any log
-	// ([stateLog.undecided]).
+	// kept is what keeps this node from adopting: what its rows hold that a log lost and
+	// no peer has re-anchored past ([stateLog.undecided]), or, once donors have answered,
+	// what none of them is shown to hold ([joinNeed.notHeld]).
 	kept []statelog.LostRows
 }
 
@@ -2776,11 +2782,11 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 	}
 	need := joinNeed{behind: behind, passed: passed, want: want, rows: rows}
 	if len(behind)+len(passed) > 0 {
-		kept, err := s.undecided(ctx, logs, want.StreamCreatedAt, ends, fleet)
+		kept, holding, err := s.undecided(ctx, logs, want.StreamCreatedAt, ends, fleet)
 		if err != nil {
 			return joinNeed{}, err
 		}
-		need.kept = kept
+		need.kept, need.want.Holding = kept, holding
 	}
 	return need, nil
 }
@@ -3365,6 +3371,9 @@ func (s *stateLog) donorDeps(root string, dial statelog.Dialer) statelog.DonorDe
 			// The name the manifest carries, never re-derived: a second take
 			// could land on the previous pair's name ([statelog.Manifest.Artifact]).
 			return filepath.Join(root, m.Artifact)
+		},
+		Holds: func(ctx context.Context, asked map[string]statelog.AskedRecord) (map[string]bool, error) {
+			return statelog.HoldsConsumed(ctx, s.estate().Reader(), s.registered(), asked)
 		},
 	}
 }
@@ -4285,6 +4294,33 @@ func (s *stateLog) opsLedgers() map[string]maintenance.OpsHorizon {
 			Ledger:    domainLedger{runner: running.runner},
 			Retention: entry.OpsRetention,
 			Kinds:     entry.OpsKindRetention,
+		}
+	}
+	return out
+}
+
+// consumedNames is the sweep of `statelog_consumed` for every log that claims identity,
+// each node its own rows.
+//
+// UP TO WHAT A TRIM WAS LICENSED TO REMOVE ([coord.TrimFloor.TrimTo]), never the floor: a
+// blocked tick publishes a floor where the log starts, and it's blocked for a node still
+// to be counted, which is the one that asks for these. NOR ONE OF ANOTHER GENERATION than
+// the rows': it was licensed over nodes these rows are not among, which can still be asked.
+func (s *stateLog) consumedNames() map[string]func(ctx context.Context) (int64, error) {
+	out := map[string]func(ctx context.Context) (int64, error){}
+	for _, running := range s.running() {
+		if running.runner == nil || !running.domain.ClaimsIdentity() {
+			continue
+		}
+		name, runner := running.domain.Name(), running.runner
+		out[name] = func(ctx context.Context) (int64, error) {
+			floor, published, err := readFloorsOf(ctx, s.fleet, []string{name}).row(name)
+			if err != nil || !published || floor.TrimTo == 0 ||
+				floor.Generation != runner.Committed().Generation {
+				return 0, err
+			}
+			return runner.PurgeConsumed(ctx, statelog.Position{Stream: running.spec.Name,
+				Generation: floor.Generation, Seq: floor.TrimTo - 1})
 		}
 	}
 	return out

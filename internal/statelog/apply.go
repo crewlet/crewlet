@@ -1401,7 +1401,7 @@ func (r *Runner) SnapshotAsked(waits StopCause) {
 	r.updatePassed(func(p *passedGeneration) { p.waits, p.kept, p.unasked = waits, "", failures{} })
 }
 
-// SnapshotKeptOut records that this node asked for no snapshot, since one replaces
+// SnapshotKeptOut records that this node adopts no snapshot, since one replaces
 // every row and only an operator can give up kept ([RowsTheLogLost]).
 func (r *Runner) SnapshotKeptOut(kept []LostRows) {
 	said := LostRowsSaid(kept)
@@ -2532,7 +2532,7 @@ func (r *Runner) decode(ctx context.Context, batch []Message) ([]Record, error) 
 // applyRun commits as much of run as the budget allows, then does the four
 // things that must happen after the commit, in order.
 func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([]Record, error) {
-	var consumed []Record
+	var consumed, held []Record
 	var committedAt Position
 	var committedRecord, newest time.Time
 	var tally results
@@ -2554,7 +2554,7 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 		// work, and a note kept from an abandoned attempt would announce a
 		// retention that may not have committed.
 		consumed, committedAt, tally, rows, boundBy = consumed[:0], Position{}, results{}, 0, ""
-		notes = notes[:0]
+		notes, held = notes[:0], held[:0]
 		committedRecord, newest = time.Time{}, time.Time{}
 		txStart := r.now()
 
@@ -2661,6 +2661,9 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 			}
 
 			consumed = append(consumed, rec)
+			if r.holdsRecord(rec) {
+				held = append(held, rec)
+			}
 			highWater = rec.Position
 			switch {
 			case rows >= ApplyTxRowBudget:
@@ -2697,6 +2700,9 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 			if rec.Position.Packed() > before.Packed() {
 				newest = later(newest, rec.StoredAt)
 			}
+		}
+		if err := r.tables.writeConsumed(ctx, tx, held, opts.MaxVariables); err != nil {
+			return err
 		}
 		return r.tables.setCursor(ctx, tx, committedAt, r.StreamCreatedAt(),
 			committedRecord, newest, r.now(), tally.version)

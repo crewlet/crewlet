@@ -233,7 +233,7 @@ func TestAJobContinuingInItsTurnsBoxScrubsWhatTheJobsBeforeItWereHanded(t *testi
 				var relaunch LaunchResult
 				rig.resumer.during = func(ctx context.Context, r PendingRun) {
 					req := launchReq(r.TurnID)
-					req.Secrets = []string{"the-relaunchs-own-token"}
+					req.Given = gives(Given{Secrets: []string{"the-relaunchs-own-token"}})
 					res, err := rig.coordinator.Launch(ctx, rig.manager, req)
 					if err != nil {
 						t.Errorf("relaunch: %v", err)

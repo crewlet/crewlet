@@ -229,6 +229,16 @@ func (GenerationRecord) GenerationSubject(gen uint32) (statelog.Subject, bool) {
 	return statelog.Subject{Kind: string(subject.Kind), ID: subject.ID}, true
 }
 
+// GenerationDecided is whose rows a generation record decided about.
+func (GenerationRecord) GenerationDecided(payload []byte) (statelog.Decided, error) {
+	rec, err := Decode(payload)
+	if err != nil {
+		return statelog.Decided{}, err
+	}
+	body, err := DecodeGeneration(rec.Mutation)
+	return statelog.Decided{From: body.From, GivenUp: body.GivenUp}, err
+}
+
 // GenerationRecord encodes the reanchor's record for the NEW generation,
 // create-only on its own subject so exactly one of two operators deriving the
 // same number lands. The op id names the writer
@@ -248,6 +258,8 @@ func (GenerationRecord) GenerationRecord(f statelog.GenerationFacts) (statelog.G
 		V:                  GateRecordVersion,
 		Generation:         f.Generation,
 		PrevLastSeqSeen:    f.Inputs.Highest,
+		From:               f.Inputs.Through,
+		GivenUp:            f.GivenUp,
 		NewStreamCreatedAt: f.Inputs.StreamCreatedAt.UTC(),
 		By:                 author,
 	})

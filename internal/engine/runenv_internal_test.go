@@ -113,7 +113,7 @@ func TestARunWaitingForAMintedCredentialSaysWhatItWaitsFor(t *testing.T) {
 	seat := c.Org.AgentSeatByHandle("swe")
 	e := &Engine{}
 
-	run := e.runEnvironment(t.Context(), c, seat, &org.RoleSandbox{
+	run := launchEnvironment(t.Context(), e, c, seat, &org.RoleSandbox{
 		Env: map[string]string{"GITLAB_TOKEN": "${GITLAB_TOKEN_SWE}"}}, nil, nil)
 	if run.gap == nil || !run.gap.waiting() {
 		t.Fatalf("gap = %+v: want a run waiting for the gitlab integration", run.gap)
@@ -127,7 +127,7 @@ func TestARunWaitingForAMintedCredentialSaysWhatItWaitsFor(t *testing.T) {
 		t.Errorf("sandbox_env_unresolved = %v: want one line at INFO", lines)
 	}
 
-	nobody := e.runEnvironment(t.Context(), c, seat, &org.RoleSandbox{
+	nobody := launchEnvironment(t.Context(), e, c, seat, &org.RoleSandbox{
 		Env: map[string]string{"OTHER_TOKEN": "${SWE_NOBODY_SETS}"}}, nil, nil)
 	nobody.logGap(t.Context(), seat.Handle(), "the run starts without them")
 	if lines := logs.records("sandbox_env_unresolved", "swe"); len(lines) != 2 ||
@@ -149,7 +149,7 @@ func TestARunWaitingForAMintedCredentialSaysWhatItWaitsFor(t *testing.T) {
 			Detail: "the GitLab admin token did not resolve"})); err != nil {
 		t.Fatalf("save: %v", err)
 	}
-	stopped := blocked.runEnvironment(t.Context(), c, seat, &org.RoleSandbox{
+	stopped := launchEnvironment(t.Context(), blocked, c, seat, &org.RoleSandbox{
 		Env: map[string]string{"GITLAB_TOKEN": "${GITLAB_TOKEN_SWE}"}}, nil, nil)
 	if stopped.gap == nil || stopped.gap.waiting() {
 		t.Fatalf("gap = %+v: want a run the blocked gitlab pass will not mint for", stopped.gap)
@@ -165,7 +165,7 @@ func TestARunWaitingForAMintedCredentialSaysWhatItWaitsFor(t *testing.T) {
 	// DECLARED OPTIONAL, IT IS STILL WAITED FOR: the declaration is for a
 	// value nothing will supply, and started without its code-host identity
 	// the run would spend its box cloning nothing.
-	declared := e.runEnvironment(t.Context(), c, seat, &org.RoleSandbox{
+	declared := launchEnvironment(t.Context(), e, c, seat, &org.RoleSandbox{
 		Env:          map[string]string{"GITLAB_TOKEN": "${GITLAB_TOKEN_SWE}"},
 		OptionalKeys: []string{"GITLAB_TOKEN"}}, nil, nil)
 	if declared.gap == nil || !declared.gap.waiting() {
@@ -222,7 +222,7 @@ func TestAMintGitHubDidNotAnswerIsAWaitAndOneItRefusedIsAPersons(t *testing.T) {
 		builder := co.Org.AgentSeatByHandle("builder")
 		env := map[string]string{"GITHUB_TOKEN": "${GITHUB_APP_TOKEN_BUILDER}"}
 		maps.Copy(env, c.also)
-		run := appEngine(t, co).runEnvironment(t.Context(), co, builder,
+		run := launchEnvironment(t.Context(), appEngine(t, co), co, builder,
 			&org.RoleSandbox{Env: env}, nil, nil)
 		if run.gap == nil {
 			t.Errorf("%s: the run was given a token GitHub did not issue", name)
@@ -279,7 +279,7 @@ roles:
 	e := &Engine{}
 	seat := c.Org.AgentSeatByHandle("swe")
 	defaults := setupSteps(c.Config.Providers.Sandbox.Setup)
-	run := e.runEnvironment(t.Context(), c, seat, seat.Sandbox, defaults, nil)
+	run := launchEnvironment(t.Context(), e, c, seat, seat.Sandbox, defaults, nil)
 	if run.gap != nil {
 		t.Fatalf("a run whose every unresolved value the document declares optional has a "+
 			"gap: %s", run.gap.reason())
@@ -288,7 +288,7 @@ roles:
 	undeclared := *seat.Sandbox
 	undeclared.Setup = []org.SandboxSetupStep{seat.Sandbox.Setup[0]}
 	undeclared.Setup[0].OptionalKeys = []string{"PIP_INDEX_URL"}
-	run = e.runEnvironment(t.Context(), c, seat, &undeclared, defaults, nil)
+	run = launchEnvironment(t.Context(), e, c, seat, &undeclared, defaults, nil)
 	if want := `ca.pem under the optional_keys of role.sandbox.setup step "certs"`; run.gap == nil ||
 		!strings.Contains(run.gap.reason(), want) {
 		t.Errorf("gap = %v: want it to say %q", run.gap, want)
@@ -350,7 +350,7 @@ func TestARunsOptionalValuesAreLeftOutByTheLayerThatWroteThem(t *testing.T) {
 	}}
 	gate := &org.RoleSandbox{Env: map[string]string{"NPM_TOKEN": "${SWE_NPM_TOKEN}"}}
 
-	run := e.runEnvironment(t.Context(), c, seat, gate, defaults, nil)
+	run := launchEnvironment(t.Context(), e, c, seat, gate, defaults, nil)
 	if run.gap == nil {
 		t.Fatal("no gap: the seat's own unset NPM_TOKEN and the step's unset ca.pem")
 	}
@@ -431,7 +431,7 @@ func TestASetupFileWhoseSecretIsEmptyIsTheRunsGap(t *testing.T) {
 		Name: "certs", Files: map[string]string{"certs/ca.pem": "${CA_PEM}"},
 	}}
 
-	run := e.runEnvironment(t.Context(), c, seat, nil, steps, nil)
+	run := launchEnvironment(t.Context(), e, c, seat, nil, steps, nil)
 	if run.gap == nil || !strings.Contains(run.gap.reason(), "${CA_PEM} is set to an empty value") {
 		t.Fatalf("gap = %+v: want ${CA_PEM} named as set to an empty value", run.gap)
 	}
@@ -461,7 +461,7 @@ func TestBoxDefaultsSitBelowEveryLayerAPersonWrites(t *testing.T) {
 		{Kind: integration.KindExpo, Env: "CLI_UNSET", Value: "${NOBODY_SETS_THIS}"},
 	}
 	step := []sandbox.SetupStep{{Name: "tools", Env: map[string]string{"CLI_PROJECT": "from-step"}}}
-	run := e.runEnvironment(t.Context(), c, seat,
+	run := launchEnvironment(t.Context(), e, c, seat,
 		&org.RoleSandbox{Env: map[string]string{"CLI_ZONE": "nl-ams-1"}}, step, defaults)
 	for key, want := range map[string]string{
 		"CLI_PROJECT": "from-step", "CLI_ZONE": "nl-ams-1", "CREWLET_AGENT_HANDLE": "qa",
@@ -518,8 +518,8 @@ func TestTheLaunchSetsEveryNameAsTheDeclaredMergeWinsIt(t *testing.T) {
 	}
 
 	e := &Engine{environ: config.MapSource{"REF_VALUE": "resolved"}}
-	run := e.runEnvironment(t.Context(), nil, seat, settings, defaults, boxDefaults)
-	if got := resolvedValues(e.resolver(), view); !maps.Equal(run.env, got) {
+	run := launchEnvironment(t.Context(), e, nil, seat, settings, defaults, boxDefaults)
+	if got, absent := resolvedValues(e.resolver(), view); !maps.Equal(run.env, got) || !maps.Equal(run.absent, absent) {
 		t.Errorf("the launch sets %v, the declared merge %v: want the same names at the same values", run.env, got)
 	}
 	if _, gone := run.env["GONE"]; gone || run.env["REF"] != "resolved" {

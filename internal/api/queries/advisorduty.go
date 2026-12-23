@@ -23,15 +23,17 @@ import (
 // reads [Sources.advisorRead] makes, with the atlas read as the engine reads it.
 
 // AdvisorDuty is the Advisor's duty over this node's sources, writing to log,
-// holding claim (nil on a node with no fleet); its deep run asks the
-// engine's questions through ask (ADR-0166).
+// holding claim (nil on a node with no fleet); its deep run and its looks
+// ask the engine's questions through ask (ADR-0166).
 func (s Sources) AdvisorDuty(log duty.Log, claim func(context.Context) (bool, error), ask AskQuestion) *duty.Duty {
 	d := &duty.Duty{Log: log, Read: advisorObserver{s: s, ask: ask}, Claim: claim, NewID: uuid.NewString,
-		Now: s.clock, Zone: s.zone, Fleet: s.FleetTime}
+		Now: s.reading, Zone: s.zone, Fleet: s.FleetTime}
 	if s.AdvisorModel != nil {
 		d.Model = &modelpass.Service{Models: s.AdvisorModel, Read: s.advisorModelData}
 		d.Deep = &modelpass.DeepService{Models: s.AdvisorModel, Read: s.advisorDeepData(ask),
 			Bounds: advisorDeepBounds}
+		d.Look = &modelpass.LookService{Models: s.AdvisorModel, Read: s.advisorLookData(ask),
+			Bounds: advisorLookBounds}
 	}
 	return d
 }
@@ -218,7 +220,7 @@ func (o advisorObserver) Holds(ctx context.Context, p advisor.Premise) (bool, er
 	if !slices.ContainsFunc(advisorReads, func(q modelpass.Question) bool { return q.Name == p.Read }) {
 		return false, errors.New("queries: a premise reads " + p.Read + ", which is not a read the Advisor may ask")
 	}
-	answer, err := deepReads{ask: o.ask}.Answer(ctx, p.Read, p.Params)
+	answer, err := advisorAsks{ask: o.ask, may: advisorReads}.Answer(ctx, p.Read, p.Params)
 	if err != nil {
 		return false, err
 	}

@@ -52,6 +52,11 @@ const (
 // kubeSize is the size a seat's next box asks for, from its kept uses at now.
 func kubeSize(uses []coord.BoxUse, now time.Time, floor, ceiling KubeSize) KubeSize {
 	used, _ := SeatUse(uses, now)
+	return kubeSizeFor(used, floor, ceiling)
+}
+
+// kubeSizeFor is the size a seat's next box asks for whose last boxes used used at most.
+func kubeSizeFor(used coord.BoxUse, floor, ceiling KubeSize) KubeSize {
 	return KubeSize{
 		CPUMillicores: kubeGrown(used.CPUMillicores, kubeCPUStep, floor.CPUMillicores, ceiling.CPUMillicores),
 		MemoryMiB:     kubeGrown(used.MemoryMiB, kubeMemoryStep, floor.MemoryMiB, ceiling.MemoryMiB),

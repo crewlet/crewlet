@@ -22,7 +22,7 @@ func TestAPiRunsEnvironmentHoldsItsSignInAndTheSeatsCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatalf("harness.New: %v", err)
 	}
-	run := newExecutorRun(provider, runEnv{env: map[string]string{"NPM_TOKEN": "npm-not-real"}})
+	run := newExecutorEnv(provider, runEnv{env: map[string]string{"NPM_TOKEN": "npm-not-real"}})
 	if run.env["ANTHROPIC_API_KEY"] == "" || run.env["NPM_TOKEN"] == "" {
 		t.Fatalf("the run's environment is %v", run.env)
 	}
