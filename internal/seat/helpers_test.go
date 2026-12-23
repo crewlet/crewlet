@@ -141,6 +141,28 @@ func (f *fleet) leaseOf(resource string) *coord.Lease {
 	return lease
 }
 
+// beats moves the clock on by d, a heartbeat at a time and each host's beat with it, so
+// that nothing they hold lapses for want of one.
+func (f *fleet) beats(d time.Duration, hosts ...*Host) {
+	f.t.Helper()
+	for ; d > 0; d -= HeartbeatInterval {
+		f.clock.Advance(min(d, HeartbeatInterval))
+		for _, h := range hosts {
+			h.Heartbeat(f.ctx)
+		}
+	}
+}
+
+// lastNode is the node a seat's lease last named, held or not.
+func (f *fleet) lastNode(handle string) string {
+	f.t.Helper()
+	named, err := f.store.PreferredNodes(f.ctx, coord.ClassSeat)
+	if err != nil {
+		f.t.Fatalf("read the hints: %v", err)
+	}
+	return named[seatResource(handle)]
+}
+
 // --- seat providers --------------------------------------------------------
 
 func seatsNamed(handles ...string) func() []placement.Seat {
@@ -317,13 +339,3 @@ func testSeatID(handle string) uuid.UUID {
 
 // seatResource is that seat's lease name.
 func seatResource(handle string) string { return coord.SeatResource(testSeatID(handle)) }
-
-// seatIndex is what a sweep hands the claim path: the company's seats by
-// handle, so the claim can name each one's lease.
-func seatIndex(handles []string) map[string]placement.Seat {
-	out := make(map[string]placement.Seat, len(handles))
-	for _, handle := range handles {
-		out[handle] = testSeat(handle)
-	}
-	return out
-}

@@ -32,7 +32,7 @@ type Epochs struct {
 	// that is behind would mint a token some tenure already holds.
 	read *leaderReader
 	// list is the bucket over the READ client, settled, for the placement
-	// hints a listing scans ([Store.PreferredResources]).
+	// hints a listing scans ([Store.PreferredNodes]).
 	list jetstream.KeyValue
 }
 

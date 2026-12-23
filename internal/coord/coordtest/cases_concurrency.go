@@ -258,7 +258,7 @@ var concurrencyCases = []testCase{
 					if _, err := h.b.ListOwned(ctx, "node-0:1"); err != nil {
 						unanswered()
 					}
-					if _, err := h.b.PreferredResources(ctx, coord.ClassSeat, "node-0:1"); err != nil {
+					if _, err := h.b.PreferredNodes(ctx, coord.ClassSeat); err != nil {
 						unanswered()
 					}
 					if _, _, err := h.b.FleetProtocolFloor(ctx); err != nil {
@@ -366,10 +366,9 @@ var concurrencyCases = []testCase{
 
 	{"a_hint_rewritten_throughout_a_listing_is_in_every_listing", func(h *harness) {
 		// The stickiness hint's record is rewritten whenever its resource
-		// changes tenure, and a restarted node reads the hints to find
-		// the seats it had warm. A listing that dropped a hint whose
-		// record was mid-rewrite sends those seats to whichever node
-		// sweeps first — the one thing the hint exists to prevent.
+		// changes tenure, and every node reads the hints to work out where a
+		// free seat goes. A listing that dropped a hint whose record was
+		// mid-rewrite sends that seat elsewhere than its peers' listings do.
 		seats := []string{"seat:s0", "seat:s1", "seat:s2", "seat:s3", "seat:s4"}
 		// A cell per seat rather than a map of leases: the map is only
 		// READ once the rewriters start, and each rewriter writes its own
@@ -401,15 +400,15 @@ var concurrencyCases = []testCase{
 			return nil
 		})
 		raced, wrong := c.readThrough(h.ctx, func() (string, bool) {
-			hints, err := h.b.PreferredResources(h.ctx, coord.ClassSeat, "node-a")
+			hints, err := h.b.PreferredNodes(h.ctx, coord.ClassSeat)
 			if err != nil {
-				return fmt.Sprintf("PreferredResources: %v", err), true
+				return fmt.Sprintf("PreferredNodes: %v", err), true
 			}
 			if got := slices.Sorted(maps.Keys(hints)); !slices.Equal(got, seats) {
 				return fmt.Sprintf("%v", got), false
 			}
 			return "", false
 		})
-		c.verdict(h.t, "PreferredResources", raced, wrong)
+		c.verdict(h.t, "PreferredNodes", raced, wrong)
 	}},
 }
