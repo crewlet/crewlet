@@ -1989,10 +1989,11 @@ func (p *harnessPlanner) removeEntry(path, key string) error {
 // every removal has freed its own ([executorkeep.LeftOverSet]), filling in
 // [executorkeep.FileRank]'s order, each rank by path. A file with no room takes
 // that of stored files its harness never loads, then, where nothing writes it
-// again, of those a harness does ([executorkeep.WrittenAgain]), oldest first and
-// each named ([executorkeep.LeftEvicted]), where that makes room: a set ages as
-// the harness's own home does. No other loaded file is displaced, nor one whose
-// removal is held. A FILE THE TURN CHANGED KEEPS ITS STORED COPY'S ROOM until its
+// again, of those a harness does ([executorkeep.WrittenAgain]), oldest first, the
+// ones the turn changed last, since a consolidation may rewrite every one, and each
+// named ([executorkeep.LeftEvicted]), where that makes room: a set ages as the
+// harness's own home does. No other loaded file is displaced, nor one whose removal
+// is held. ANY OTHER FILE THE TURN CHANGED KEEPS ITS STORED COPY'S ROOM until its
 // own place, or a new file before it takes it and the change is lost for a file
 // with no room itself. Turn is the turn's changes.
 func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
@@ -2019,15 +2020,18 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 		kept, keyed = kept+int64(by)*f.KeptBytes, keyed+by*keyedOf(f.Entries)
 	}
 	again := func(path string) bool { return executorkeep.WrittenAgain(p.kept, path) }
-	var evictable, rewritten []HarnessFile
+	var evictable, rewritten, changedAgain []HarnessFile
 	for _, f := range p.snap.set.Files {
 		if removed[f.Path] {
 			continue
 		}
 		room(&f, 1)
 		switch {
-		case f.Binary, planned[f.Path], p.pins[f.Path], heldRemoval[f.Path]:
+		case f.Binary, p.pins[f.Path], heldRemoval[f.Path]:
 			// A STORE IS NEVER EVICTED: its harness loads it.
+		case planned[f.Path] && again(f.Path) && !f.Unloaded:
+			changedAgain = append(changedAgain, f)
+		case planned[f.Path]:
 		case f.Unloaded:
 			evictable = append(evictable, f)
 		case again(f.Path):
@@ -2039,6 +2043,8 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 	}
 	slices.SortStableFunc(evictable, oldest)
 	slices.SortStableFunc(rewritten, oldest)
+	slices.SortStableFunc(changedAgain, oldest)
+	rewritten = append(rewritten, changedAgain...)
 	ranked := slices.Clone(p.puts)
 	slices.SortStableFunc(ranked, func(a, b plannedPut) int {
 		return executorkeep.FileRank(a.store != nil, again(a.path), a.unloaded) -
@@ -2060,6 +2066,9 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 	}
 	left := map[string]bool{}
 	for _, put := range ranked {
+		if left[put.path] {
+			continue // its room went to a file ranked before it
+		}
 		cost, store := put.cost(), put.store != nil
 		n := 0
 		for _, g := range put.entries {
@@ -2090,6 +2099,7 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 					p.removes = append(p.removes, f.Path)
 					p.goneMark(f.Path)
 					p.leave(f.Path, executorkeep.LeftEvicted)
+					left[f.Path] = true
 				}
 				unloaded := min(at, len(evictable))
 				evictable, rewritten = evictable[unloaded:], rewritten[at-unloaded:]
