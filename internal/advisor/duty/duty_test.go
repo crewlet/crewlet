@@ -31,7 +31,8 @@ type fakeLog struct {
 	order   []string
 	// explained is every explanation written.
 	explained []advisor.Explained
-	// progress is every deep run's progress line, as "run: text".
+	// mu guards what a run beside the ticks writes too. progress is every deep run's
+	// progress line, as "run: text".
 	mu       sync.Mutex
 	progress []string
 	// checkpoints is the newest checkpoint each run wrote.
@@ -41,14 +42,34 @@ type fakeLog struct {
 	lines []duty.Line
 	// started is the start each run's lines carry.
 	started map[string]fleettime.Started
+	// looks is every look begun, ended by its run's record, and looked every answer kept.
+	looks  []advisor.LookRun
+	looked []advisor.Looked
+	// keepErr is why the log refuses an answer, given is when each answer it was asked to
+	// keep was given, and clock what it stamps a look's begin with.
+	keepErr func(advisor.Looked) error
+	given   []time.Time
+	clock   interface{ Now() time.Time }
 }
 
-func (l *fakeLog) Live(context.Context) ([]advisor.Stored, error)      { return l.live, nil }
+func (l *fakeLog) Live(context.Context) ([]advisor.Stored, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.live), nil
+}
+
 func (l *fakeLog) Dismissed(context.Context) ([]advisor.Stored, error) { return nil, nil }
-func (l *fakeLog) Requested(context.Context) ([]duty.Request, error)   { return l.requested, nil }
 func (l *fakeLog) Expire(context.Context, time.Time) error             { l.expired++; return nil }
 
+func (l *fakeLog) Requested(context.Context) ([]duty.Request, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.requested, nil
+}
+
 func (l *fakeLog) LastDone(context.Context) (map[string]fleettime.Started, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	out := map[string]fleettime.Started{}
 	for _, r := range l.runs {
 		for _, s := range r.Scopes {
@@ -116,7 +137,15 @@ func (l *fakeLog) Record(_ context.Context, t advisor.Transition, _ time.Time) e
 }
 
 func (l *fakeLog) RecordRun(_ context.Context, r duty.Run) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.runs = append(l.runs, r)
+	if i := slices.IndexFunc(l.looks, func(k advisor.LookRun) bool { return k.ID == r.ID }); i >= 0 {
+		summary, said := r.Model.(lookSummary)
+		l.looks[i].Ended, l.looks[i].Failed = r.EndedAt.Shown(), r.Status != duty.RunDone
+		l.looks[i].Spent = !said || summary.spent
+		return nil
+	}
 	l.requested = nil
 	l.order = append(l.order, "run")
 	return nil
@@ -135,11 +164,43 @@ func (l *fakeLog) Explain(_ context.Context, e advisor.Explained) error {
 	return nil
 }
 
+func (l *fakeLog) Looks(context.Context) ([]advisor.LookRun, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.looks), nil
+}
+
+func (l *fakeLog) BeginLook(_ context.Context, run string, findings []string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.looks = append(l.looks, advisor.LookRun{ID: run, Findings: findings, Began: l.lookClock()})
+	return nil
+}
+
+// KeepLook keeps k, which its finding stands as looked into from then on.
+func (l *fakeLog) KeepLook(_ context.Context, given time.Time, k advisor.Looked) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.given = append(l.given, given)
+	if l.keepErr != nil {
+		if err := l.keepErr(k); err != nil {
+			return err
+		}
+	}
+	l.looked = append(l.looked, k)
+	if i := slices.IndexFunc(l.live, func(s advisor.Stored) bool { return s.ID == k.ID }); i >= 0 {
+		l.live[i].Look = &advisor.PastLook{Severity: k.Severity, Outcome: k.Outcome, Cause: k.Cause, At: l.lookClock()}
+	}
+	return nil
+}
+
 func (l *fakeLog) Tally(context.Context, time.Time, time.Time) (advisor.Tally, error) {
 	return l.tally, nil
 }
 
 func (l *fakeLog) WriteReport(_ context.Context, r advisor.Report) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if l.reports == nil {
 		l.reports = map[string]advisor.Report{}
 	}

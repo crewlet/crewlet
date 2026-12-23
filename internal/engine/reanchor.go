@@ -352,8 +352,7 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 			// 1), is in another number space and says nothing about who went
 			// further along the stream this node's rows came from.
 			at, runs := row.Domains[domain]
-			if !runs || at.Generation != in.Generation ||
-				!sameStream(at.StreamCreatedAt, in.KeyedTo) || at.Seq <= in.Highest {
+			if !runs || at.Generation != in.Generation || !sameStream(at.StreamCreatedAt, in.KeyedTo) {
 				continue
 			}
 			// AND ONLY A PEER HOLDING HISTORY THE LOG DOES NOT: one whose
@@ -371,7 +370,12 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 					"and it decides whether that peer holds history a reanchor "+
 					"would lose. Check the broker and re-run", row.NodeID, at.Seq, stream)
 			}
-			if !onLog {
+			if onLog {
+				continue
+			}
+			in.Ahead = append(in.Ahead, statelog.GivenUp{Node: row.NodeID, Generation: at.Generation,
+				Seq: at.Seq, StoredAt: at.CheckpointStoredAt})
+			if at.Seq > in.Highest {
 				in.Highest, in.HighestPeer = at.Seq, row.NodeID
 			}
 		}
@@ -390,6 +394,12 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 		if evicted[writer] {
 			in.Abandoned = max(in.Abandoned, gen)
 		}
+	}
+	if in.Through, err = statelog.WentThrough(ctx, c.log.estate().Reader(), running.domain, running.spec, enc,
+		running.standing(), in.Generation); err != nil {
+		return statelog.ReanchorInputs{}, reanchorUnread(err, "which generations of %s this node's rows went "+
+			"through couldn't be read, and a node of one it leaves out would wait for a decision made here. "+
+			"Check the broker and re-run", stream)
 	}
 	if err := e.restoredTail(ctx, running, c, enc, &in); err != nil {
 		return statelog.ReanchorInputs{}, err

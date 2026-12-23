@@ -209,6 +209,11 @@ jobs:
           node-version: latest
       - name: the Playwright tree's recipe's own suite
         run: scripts/playwright-tree_test.sh
+      # The own suite of the script each scheduled check keeps its one issue
+      # with (`make keep-issue-test`), against a stand-in for GitHub: no
+      # network.
+      - name: the scheduled checks' issue script's own suite
+        run: node --test scripts/keep-issue_test.mjs
       # Keeps only what this job created or used, by THE EPOCH: without it every
       # save carries forward all it restored, and the go command trims only
       # entries five days unused, so each cache would grow to five days of

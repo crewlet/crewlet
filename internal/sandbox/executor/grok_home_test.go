@@ -121,7 +121,7 @@ func TestAGrokRunsRequestsGoWhereAPersonsWould(t *testing.T) {
 	const entry, image = "https://gateway.example.com/v1", "http://image.example.com"
 	// THE MEASURED LIST, kept here, and the runner's declaration held to it.
 	routing := []string{"GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL", "GROK_CODE_XAI_API_KEY",
-		"GROK_AUTH_PROVIDER_COMMAND"}
+		"GROK_AUTH_PROVIDER_COMMAND", "CURSOR_API_ENDPOINT"}
 	if got := slices.Sorted(slices.Values(executor.GrokRouting)); !slices.Equal(got,
 		slices.Sorted(slices.Values(routing))) {
 		t.Errorf("the Grok runner declares %v, and 1.0 was measured routing by %v", got, routing)

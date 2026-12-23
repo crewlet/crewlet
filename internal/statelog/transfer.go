@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"slices"
@@ -112,6 +113,11 @@ type OfferRequest struct {
 	// carries it. Zero is NO CLAIM: a joiner that could not read its
 	// stream's instant asks without one rather than refusing every donor.
 	StreamCreatedAt map[string]time.Time `json:"stream_created_at,omitempty"`
+
+	// Holding is, for each log a peer re-anchored past the joiner's rows, the newest
+	// record they hold ([NewestConsumed]). An artefact without it would lose what only
+	// this node has, so an offer that doesn't say it holds it is no use.
+	Holding map[string]AskedRecord `json:"holding,omitempty"`
 }
 
 // Offer is what a donor answers with: the artefact it holds, or — with no
@@ -130,6 +136,25 @@ type Offer struct {
 	// Fetch is the subject to fetch this artefact from, and empty on a
 	// decline.
 	Fetch string `json:"fetch,omitempty"`
+
+	// Holds is which of [OfferRequest.Holding] the donor's own rows hold. Absent is no
+	// answer, which a joiner takes as a no. It spares a transfer: the artefact, which can be
+	// older than those rows, is asked itself before it is installed.
+	Holds map[string]bool `json:"holds,omitempty"`
+}
+
+// lacks is the logs of the request whose newest record this offer doesn't say it holds.
+func (o Offer) lacks(req OfferRequest) []string { return notHeld(req.Holding, o.Holds) }
+
+// notHeld is the logs asked about that held doesn't answer for, sorted.
+func notHeld(asked map[string]AskedRecord, held map[string]bool) []string {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(asked)) {
+		if !held[name] {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // Declined reports an answer from a donor that holds nothing to offer.
@@ -251,6 +276,11 @@ type DonorDeps struct {
 	// Path answers where an artefact's bytes are, given its manifest.
 	Path func(Manifest) string
 
+	// Holds answers which of a joiner's newest records this node's rows hold
+	// ([HoldsConsumed]). Required: a donor that can't say keeps every joiner it is
+	// asked by out.
+	Holds func(ctx context.Context, asked map[string]AskedRecord) (map[string]bool, error)
+
 	// MaxTransfers bounds how many fetches this node streams at once; zero
 	// takes [DefaultMaxTransfers]. Each transfer holds a goroutine, an open
 	// file and a credit window, and every joiner in a fleet restarting
@@ -296,6 +326,8 @@ func NewDonor(d DonorDeps) (*Donor, error) {
 		return nil, fmt.Errorf("statelog: a donor cannot open a transfer connection")
 	case d.Newest == nil || d.Path == nil:
 		return nil, fmt.Errorf("statelog: a donor has nothing to offer")
+	case d.Holds == nil:
+		return nil, fmt.Errorf("statelog: a donor cannot say which records its rows hold")
 	}
 	logger := loggerOr(d.Logger)
 	limit := d.MaxTransfers
@@ -480,12 +512,24 @@ func (d *Donor) Serving() bool { return d.serving.Load() }
 // [OfferWindow]. The commonest such donor is the joiner's own, on a node that
 // has never snapshotted.
 //
-// THE REQUEST IS NOT READ: every data node keeps the one replicated estate,
-// and whether an offer is usable is the joiner's to judge ([Offer.Usable]).
+// OF THE REQUEST ONLY THE JOINER'S RECORDS ARE READ ([OfferRequest.Holding]), which
+// this node's rows alone can answer for. Whether an offer is usable is the joiner's
+// to judge ([Offer.Usable]), and so is a question nobody here could answer.
 func (d *Donor) answerOffer(ctx context.Context, msg *nats.Msg) {
 	answer := Offer{Donor: d.deps.NodeID}
 	if m, ok := d.deps.Newest(); ok {
 		answer.Manifest, answer.Fetch = m, d.FetchSubject()
+		var req OfferRequest
+		err := json.Unmarshal(msg.Data, &req)
+		if err == nil && len(req.Holding) > 0 {
+			answer.Holds, err = d.deps.Holds(ctx, req.Holding)
+		}
+		if err != nil {
+			d.log.WarnContext(ctx, "statelog_snapshot_offer_unanswered",
+				"node", d.deps.NodeID, "error", err.Error(),
+				"detail", "whether this node's rows hold what the asking node's do "+
+					"couldn't be read, so it doesn't take the snapshot and asks again")
+		}
 	}
 	body, err := json.Marshal(answer)
 	if err != nil {

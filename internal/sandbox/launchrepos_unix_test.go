@@ -39,7 +39,7 @@ exit 0`)
 	operator := []SetupStep{{Name: "operator", Commands: []string{"echo applied >> provisioned"}}}
 
 	first := launchReq("t1")
-	first.Spec.Env, first.Setup = env, operator
+	first.Given = gives(Given{Env: env, Setup: operator})
 	res, err := rig.launchVia(t.Context(), manager, first)
 	if err != nil {
 		t.Fatalf("the first launch: %v", err)
@@ -60,7 +60,7 @@ exit 0`)
 
 	// A ROUND CARRIED ON, which keeps the first job's grant.
 	second := withRepos(t, launchReq("t1"), granted("web", webRepoID))
-	second.Spec.Env, second.Setup = env, operator
+	second.Given = gives(Given{Env: env, Setup: operator})
 	resumeInItsBox(t, rig)
 	again, err := rig.launchVia(t.Context(), manager, second)
 	if err != nil {

@@ -230,8 +230,30 @@ type NoOffer struct {
 	// it is held against, the transfer or its inspection.
 	Unfit bool
 
+	// NotHeld is the logs whose newest record here some donor's rows were not shown to
+	// hold ([OfferRequest.Holding]), sorted.
+	NotHeld []string
+
 	// refusals is each donor's own reason.
 	refusals []error
+}
+
+// lost is a refusal for the records of some logs that adopting would lose.
+type lost struct{ logs []string }
+
+func (l *lost) Error() string {
+	return "its rows aren't shown to hold the newest record this node has of " + words.And(l.logs) +
+		", which adopting them would lose"
+}
+
+// notHeld files err's logs where it is that refusal.
+func (n *NoOffer) notHeld(err error) bool {
+	var l *lost
+	if !errors.As(err, &l) {
+		return false
+	}
+	n.NotHeld = slices.Compact(slices.Sorted(slices.Values(append(n.NotHeld, l.logs...))))
+	return true
 }
 
 func (n *NoOffer) Error() string {
@@ -359,7 +381,7 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 			none.refusals = append(none.refusals, fmt.Errorf("%s: %w", offer.Manifest.NodeID, err))
 			// AN ARTEFACT OF A HISTORY THE LOG HAS LEFT, by its generation or by
 			// the record at its checkpoint: the donor's next may be of the log's.
-			if offer.before(req) || weighed[i].held {
+			if !none.notHeld(err) && (offer.before(req) || weighed[i].held) {
 				none.Unready = append(none.Unready, offer.Donor)
 			}
 			none.Unfit = none.Unfit || weighed[i].held
@@ -374,7 +396,7 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 				"detail", "refused from the manifest and the logs, before any transfer")
 			continue
 		}
-		release, err := a.adopt(ctx, offer, weighed[i].places, began)
+		release, err := a.adopt(ctx, offer, req, weighed[i].places, began)
 		if release != nil {
 			// THE ARTEFACT IS THE LIVE DATABASE. Checked before the
 			// cancellation below: a caller that gave up after the rename
@@ -407,9 +429,13 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 				offer.Manifest.NodeID, err)
 		}
 		none.refusals = append(none.refusals, fmt.Errorf("%s: %w", offer.Manifest.NodeID, err))
-		if errors.Is(err, errDonorBusy) {
+		switch {
+		case errors.As(err, new(*lost)):
+			// The donor's rows hold them, so a later artefact of its will.
+			none.Unready = append(none.Unready, offer.Donor)
+		case errors.Is(err, errDonorBusy):
 			none.Busy = true
-		} else {
+		default:
 			none.Unfit = true
 		}
 		a.log.WarnContext(ctx, "statelog_adoption_refused",
@@ -425,7 +451,7 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 // the pin on its tail, beside any failure; nil means nothing was installed and
 // the pin is released. A failure before the rename that is this node's own is
 // marked [ownFault], which is how [Adopter.Join] tells it from the offer's.
-func (a *Adopter) adopt(ctx context.Context, offer Offer, places map[string]Placement,
+func (a *Adopter) adopt(ctx context.Context, offer Offer, req OfferRequest, places map[string]Placement,
 	began time.Time) (keep func(), err error) {
 
 	// 1. THE HOLD, BEFORE THE FETCH ([AdoptDeps.Hold]).
@@ -498,6 +524,11 @@ func (a *Adopter) adopt(ctx context.Context, offer Offer, places map[string]Plac
 	}
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
 	if err := a.verifyPositions(ctx, part, offer.Manifest); err != nil {
+		return nil, err
+	}
+	// AND THAT NOTHING ONLY THIS NODE HAS GOES WITH THE INSTALL: the donor answered from
+	// rows that can be newer than its artefact.
+	if err = a.verifyHolding(ctx, part, req.Holding); err != nil {
 		return nil, err
 	}
 
@@ -606,6 +637,8 @@ func (a *Adopter) adopt(ctx context.Context, offer Offer, places map[string]Plac
 // transfer, whatever their number: forty-one seconds, one leader read at its worst
 // (the last ask of its thirty and that ask's answer). A log unanswered by then is
 // asked again after the transfer, so a slow broker costs a boot this and no offer.
+//
+// The engine asks every log what its own rows hold that the log lost inside the same.
 const WeighBudget = 41 * time.Second
 
 // weighing is what a join knows of one offer before any transfer: why it is refused,
@@ -626,6 +659,10 @@ func (a *Adopter) weigh(ctx context.Context, offers []Offer, req OfferRequest, k
 	for i, offer := range offers {
 		if err := offer.Usable(req, a.deps.Domains, known); err != nil {
 			out[i].refusal = err
+			continue
+		}
+		if logs := offer.lacks(req); len(logs) > 0 {
+			out[i].refusal = &lost{logs: logs}
 			continue
 		}
 		if a.deps.Weigh != nil {
@@ -669,6 +706,21 @@ func (a *Adopter) rollback(ctx context.Context, part string, cause error) error 
 			ErrEstateNotRestored, cause, err)
 	}
 	return cause
+}
+
+// verifyHolding refuses an artefact whose rows do not hold this node's newest records.
+func (a *Adopter) verifyHolding(ctx context.Context, path string, asked map[string]AskedRecord) error {
+	if len(asked) == 0 {
+		return nil
+	}
+	held, err := holdsInFile(ctx, path, a.deps.Domains, asked)
+	if err != nil {
+		return fmt.Errorf("statelog: read which records the artefact holds: %w", err)
+	}
+	if logs := notHeld(asked, held); len(logs) > 0 {
+		return &lost{logs: logs}
+	}
+	return nil
 }
 
 // verifyPositions re-reads every checkpoint FROM THE FILE and compares it with

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -376,16 +377,6 @@ type limitReporter interface {
 // out.
 type limitGate interface {
 	limitExit(code int) bool
-}
-
-// resumeRefuser is a harness that refuses a session it is asked to resume on its
-// error stream, where no decoder reads it ([Pi.refusedResume]). Asked only of a
-// run that exited on a failure having shown no request and no words, for
-// [sandbox.Result.ResumeRefused].
-type resumeRefuser interface {
-	// refusedResume is what the run's failure says where the stream's end holds
-	// that refusal as its release was measured to print it, "" where it does not.
-	refusedResume(stderr string) string
 }
 
 // windowReporter is a decoder that reads off its run's stream the context
@@ -1638,8 +1629,10 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	var refused []string
 
 	var (
-		result    sandbox.Result
-		ended     bool
+		result sandbox.Result
+		ended  bool
+		// begun is [decodedStream.begun]; a harness with no stream shows no start.
+		begun     = !out.Events
 		spent     *runSpend
 		request   contextRead
 		window    int64
@@ -1676,7 +1669,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		result, spent, request = streamed.result, streamed.spent, streamed.request
 		gap, gapWhy, subagents = streamed.gap, streamed.gapWhy, streamed.subagents
 		shells, more = streamed.shells, streamed.shellsMore
-		window, limits, ended = streamed.window, streamed.limits, streamed.ended
+		window, limits, ended, begun = streamed.window, streamed.limits, streamed.ended, streamed.begun
 		requests, main = streamed.requests, streamed.main
 		unheld, inFlight = streamed.unheld, streamed.inFlight
 		undecided, last, lost = streamed.undecided, streamed.last, streamed.lost
@@ -1723,7 +1716,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			if err != nil {
 				return sandbox.Result{}, err
 			}
-			spent, requests, gap, gapWhy = markTotal(spent, requests, total, gap, gapWhy)
+			spent, requests, gap, gapWhy = markTotal(spent, requests, total.answered(got.spent), gap, gapWhy)
 		}
 	}
 	// AND ONE WHOSE SESSION STORE DOES ([storeCounted]), asked as its live count
@@ -1829,6 +1822,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 				parsed.TranscriptElidedLines = result.TranscriptElidedLines
 				parsed.TranscriptElidedBytes = result.TranscriptElidedBytes
 				parsed.Steps, parsed.StepsDropped = result.Steps, result.StepsDropped
+				parsed.ModelAnswered = result.ModelAnswered
 			}
 			result = parsed
 			ended = ended || r.endsRun(raw)
@@ -2065,10 +2059,19 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		if tailErr != nil {
 			return sandbox.Result{}, tailErr
 		}
-		if h, ok := r.harness.(resumeRefuser); ok && crashed && !cutOff && requests+undecided == 0 {
-			if why := h.refusedResume(tail.shown); why != "" {
+		// KNOWN NOT TO HAVE STARTED ([sandbox.Result.NotStarted]): its harness exited
+		// on a failure of its own, and everything it could have shown a turn or a
+		// request in was read and shows neither.
+		result.NotStarted = crashed && !killedOutside(code) && !cutOff && !begun &&
+			requests+undecided+doubted == 0 && len(refused) == 0 && !stepsUnknown &&
+			(result.SpendGap == "" || slices.Contains(unsaidBeforeTurn, result.SpendGapWhy))
+		if h, ok := r.harness.(resumeRefuser); ok && rec.continued && result.NotStarted {
+			if why := refusedResume(h.resumeRefusals(), result.Error, tail.shown); why != "" {
 				result.ResumeRefused, result.Error = true, why
 			}
+		}
+		if h, ok := r.harness.(modelUnreacher); ok && result.NotStarted {
+			result.ModelUnreached = refusedIn(h.unreached(), result.Error) || refusedIn(h.unreached(), tail.shown)
 		}
 		said = append(said, result.Error, tail.note())
 		errStream, unread = strings.TrimSpace(tail.shown), tail.before
@@ -2593,8 +2596,9 @@ type decodedStream struct {
 	window int64
 	// limits is the run's last limit report line ([limitReporter]).
 	limits string
-	// ended is whether the stream said how the run ended ([Decoder.Ended]).
-	ended bool
+	// ended is whether the stream said how the run ended ([Decoder.Ended]), and
+	// begun whether its harness's turn began, or may have ([turnWatch]).
+	ended, begun bool
 	// requests is the model requests the stream shows ([Decoder.Requests]), and
 	// main its main agent's, where it tells them apart ([mainRequester]).
 	requests, main int

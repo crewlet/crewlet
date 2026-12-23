@@ -57,6 +57,7 @@ func TestEveryConstructorGivenNoLoggerWritesThroughThePackagesOwn(t *testing.T) 
 		Dial:   func(context.Context) (*nats.Conn, error) { return nil, nil },
 		Newest: func() (Manifest, bool) { return Manifest{}, false },
 		Path:   func(Manifest) string { return "" },
+		Holds:  func(context.Context, map[string]AskedRecord) (map[string]bool, error) { return nil, nil },
 	})
 	if err != nil {
 		t.Fatalf("NewDonor: %v", err)

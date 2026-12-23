@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -377,6 +378,45 @@ func TestAGenerationRecordIsKeptExactlyWhereIdentityIsClaimed(t *testing.T) {
 			!strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s with %T answered %v, want a refusal naming it and "+
 				"saying %q", c.domain, c.record, err, c.want)
+		}
+	}
+}
+
+// EVERY GENERATION RECORD SAYS WHOSE ROWS IT DECIDED ABOUT: the generations its rows went
+// through, 0 included, and whose the operator gave up. A log that loses either leaves those nodes
+// waiting for a decision already made. A record without the first says so, and not 0.
+func TestEveryGenerationRecordSaysWhoseRowsItDecidedAbout(t *testing.T) {
+	t.Parallel()
+	want := []statelog.GivenUp{
+		{Node: "node-b", Generation: 0, Seq: 58, StoredAt: time.Date(2026, 9, 10, 12, 0, 0, 123_456_000, time.UTC)},
+		{Node: "node-c", Generation: 0, Seq: 61, StoredAt: time.Date(2026, 9, 10, 12, 1, 0, 0, time.UTC)},
+	}
+	for _, entry := range register() {
+		for i, given := range [][]statelog.GivenUp{nil, want} {
+			through := []uint32{0, 1, 3}[:1+2*i]
+			rec, keeps, err := entry.Generation.GenerationRecord(statelog.GenerationFacts{
+				Generation: 4, Case: statelog.ReanchorRestored, By: "ops-1", Writer: "node-a", At: time.Now(), GivenUp: given,
+				Inputs: statelog.ReanchorInputs{Stream: entry.Domain.Stream().Name, StreamCreatedAt: time.Now(), KeyedTo: time.Now(),
+					Generation: 3, Through: through},
+			})
+			if err != nil || !keeps {
+				if err != nil || entry.Domain.ClaimsIdentity() {
+					t.Errorf("%s encodes no generation record: %v", entry.Domain.Name(), err)
+				}
+				continue
+			}
+			got, err := entry.Generation.GenerationDecided(rec.Payload)
+			if err != nil || !slices.Equal(got.GivenUp, given) {
+				t.Errorf("%s's record gives up %+v (%v), want %+v", entry.Domain.Name(), got.GivenUp, err, given)
+			}
+			if !slices.Equal(got.From, through) {
+				t.Errorf("%s's record says its rows went through %v, want %v", entry.Domain.Name(), got.From, through)
+			}
+			said := []string{`,"from":[0]`, `,"from":[0,1,3]`}[i]
+			if got, err = entry.Generation.GenerationDecided([]byte(strings.Replace(string(rec.Payload), said, "", 1))); err != nil ||
+				got.From != nil || !strings.Contains(string(rec.Payload), said) {
+				t.Errorf("%s's record without %s says %v (%v), want nothing", entry.Domain.Name(), said, got.From, err)
+			}
 		}
 	}
 }

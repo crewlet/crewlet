@@ -23,9 +23,8 @@ import (
 // The bounds on a seat's follow-ups, each with its reason (ADR-0212).
 const (
 	// MaxPendingFollowUps is the most follow-ups a seat may hold pending. A
-	// seat runs at most its sandbox.max_concurrent_runs (two by default) at
-	// once and one turn per conversation, so more than ten waiting is a
-	// backlog, not follow-ups; and the list fits one answer, as
+	// seat works a few conversations at once and one turn in each, so more than
+	// ten waiting is a backlog, not follow-ups; and the list fits one answer, as
 	// internal/watch's MaxPerSeat does.
 	MaxPendingFollowUps = 10
 

@@ -402,7 +402,7 @@ func TestAHarnessIsNotOfferedAServerWhoseSeatCredentialIsMissing(t *testing.T) {
 	env := config.NewResolver(config.MapSource{"CEO_TRACKER_TOKEN": "tracker-ceo"})
 	gate := &org.RoleSandbox{MCP: org.RoleSandboxMCP{Servers: []string{"atlassian", "tracker"}}}
 
-	got, withheld := sandboxMCP(env, company, seat, gate, &seatMint{kinds: (&Engine{}).mintedFor(company, "ceo")})
+	got, withheld := sandboxMCP(t.Context(), env, company, seat, gate, &seatMint{kinds: (&Engine{}).mintedFor(company, "ceo")})
 	if _, offered := got["atlassian"]; offered {
 		t.Error("the box was offered the atlassian server with the seat's credentials missing")
 	}
@@ -462,7 +462,7 @@ roles:
 	})
 	gate := &org.RoleSandbox{MCP: org.RoleSandboxMCP{Servers: []string{"search", "docs"}}}
 
-	got, withheld := sandboxMCP(env, company, seat, gate, nil)
+	got, withheld := sandboxMCP(t.Context(), env, company, seat, gate, nil)
 	if len(withheld) != 0 {
 		t.Fatalf("withheld = %+v: every reference resolves", withheld)
 	}
@@ -512,7 +512,7 @@ roles:
 	seat := company.Org.AgentSeatByHandle("ceo")
 	gate := &org.RoleSandbox{MCP: org.RoleSandboxMCP{Servers: []string{"handbook", "tracker"}}}
 
-	got, withheld := sandboxMCP(config.NewResolver(nil), company, seat, gate, nil)
+	got, withheld := sandboxMCP(t.Context(), config.NewResolver(nil), company, seat, gate, nil)
 	if len(withheld) != 0 || len(got) != 2 {
 		t.Fatalf("the box was given %+v and %+v withheld: want both servers, neither reading a value",
 			got, withheld)

@@ -1,0 +1,177 @@
+package executor
+
+import (
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/events/types"
+)
+
+// resumeRefuser is a harness that says so where it refuses a session it is
+// asked to resume, on its stream or its error stream. Asked only of a run that
+// continued one and is known not to have started ([sandbox.Result.NotStarted]), for
+// [sandbox.Result.ResumeRefused]. A harness that starts an empty session
+// instead (Kimi Code) or whose restore already falls back (OpenCode) is none.
+type resumeRefuser interface {
+	// resumeRefusals are the lines it refuses in, as its releases were measured
+	// to print them.
+	resumeRefusals() []resumeRefusal
+}
+
+// resumeRefusal is one line a harness refuses a resume in, or says in that its
+// model was not reached: how it opens and, where what follows names the session
+// or its file, what else it holds. A LINE'S OPENING, never words anywhere in it,
+// so a line that quotes a refusal is none.
+// Only a refusal every later launch meets again: one that can pass (Grok Build's
+// background service failing to answer) is not listed.
+type resumeRefusal struct{ opens, holds string }
+
+// resumeRefusedWords is how the failure of a run whose resume was refused opens.
+const resumeRefusedWords = "the harness refused to resume the session this run continues, so the run never started"
+
+// refusedResume is what the failure of a run says whose own error, said, or
+// whose error stream's end, stderr, holds one of refusals, "" where neither
+// does. A refusal on the error stream is shown with it, so said, which may only
+// guess at why nothing started, gives way; one that said alone holds is quoted.
+func refusedResume(refusals []resumeRefusal, said, stderr string) string {
+	switch {
+	case refusedIn(refusals, stderr):
+		return resumeRefusedWords
+	case refusedIn(refusals, said):
+		return resumeRefusedWords + ": " + said
+	}
+	return ""
+}
+
+// refusedIn reports whether a line of text is one of refusals.
+func refusedIn(refusals []resumeRefusal, text string) bool {
+	for line := range strings.Lines(text) {
+		for _, r := range refusals {
+			if rest, ok := strings.CutPrefix(line, r.opens); ok && strings.Contains(rest, r.holds) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// killedOutside reports whether an exit code is of a run something outside it
+// killed (SIGKILL, SIGTERM), which says nothing of the session it was to run in.
+func killedOutside(code string) bool { return code == "137" || code == "143" }
+
+// unsaidBeforeTurn are the spend gaps a run that ended before its turn began
+// leaves by itself: its harness never came to state a result, or a
+// usage total its counted requests do not rest on (Qwen Code's). Any other gap
+// says a record of the run was not read, so its count of none is not known.
+var unsaidBeforeTurn = []types.SpendGapWhy{types.SpendWhyStreamMissing, types.SpendWhyNoResult,
+	types.SpendWhyEndedUnsaid, types.SpendWhyUsageLineMissing, types.SpendWhyUsageTotalUnread}
+
+// modelUnreacher is a harness that ends a run by itself where nothing answers at
+// its model's address, for [sandbox.Result.ModelUnreached]. One that retries
+// until it is ended (Claude Code, Codex, OpenCode, Hermes, Antigravity CLI)
+// needs none: a run ended on request already says nothing of its session.
+type modelUnreacher interface {
+	// unreached are the lines it says so in, as its releases were measured to
+	// print them.
+	unreached() []resumeRefusal
+}
+
+var (
+	_ modelUnreacher = QwenCode{}
+	_ modelUnreacher = Copilot{}
+	_ modelUnreacher = Kimi{}
+	_ modelUnreacher = Muse{}
+)
+
+// unreached implements [modelUnreacher] (0.31.0).
+func (QwenCode) unreached() []resumeRefusal {
+	return []resumeRefusal{{opens: "Connection error. (cause: fetch failed)"}}
+}
+
+// unreached implements [modelUnreacher] (1.0.129).
+func (Copilot) unreached() []resumeRefusal {
+	return []resumeRefusal{{opens: "Could not connect to local model provider at "}}
+}
+
+// unreached implements [modelUnreacher] (2.10.2).
+func (Kimi) unreached() []resumeRefusal { return []resumeRefusal{{opens: "fetch failed"}} }
+
+// unreached implements [modelUnreacher] (1.5.1).
+func (Muse) unreached() []resumeRefusal {
+	return []resumeRefusal{{opens: "failed to fetch model catalog: transport error: "}}
+}
+
+// None of the refusals is printed for a refused key, a rate limit or an
+// unreachable model. Each was measured with no model request made and exit status 1.
+var (
+	_ resumeRefuser = Codex{}
+	_ resumeRefuser = QwenCode{}
+	_ resumeRefuser = Copilot{}
+	_ resumeRefuser = Grok{}
+	_ resumeRefuser = ClaudeCode{}
+	_ resumeRefuser = Muse{}
+	_ resumeRefuser = AntigravityCLI{}
+	_ resumeRefuser = Hermes{}
+	_ resumeRefuser = Pi{}
+)
+
+// resumeRefusals implements [resumeRefuser]: what the note helper prints of
+// app-server's answer (0.171.0 and 0.179.0), for an id it does not hold and for
+// a rollout whose first line is no header.
+func (Codex) resumeRefusals() []resumeRefusal {
+	const opens = "notehelper: resuming the Codex session on this launch's model: codex refused thread "
+	return []resumeRefusal{{opens, "no rollout found for thread id"}, {opens, "does not start with session metadata"}}
+}
+
+// resumeRefusals implements [resumeRefuser]: the helper's end line for an id
+// Qwen Code does not hold (0.28.4 and 0.31.0).
+func (QwenCode) resumeRefusals() []resumeRefusal {
+	return []resumeRefusal{{opens: "session/load: Resource not found: session:"}}
+}
+
+// resumeRefusals implements [resumeRefuser]: a file Copilot does not read as a
+// session (1.0.129).
+func (Copilot) resumeRefusals() []resumeRefusal {
+	return []resumeRefusal{{"Error: Session '", "was found but could not be loaded."}}
+}
+
+// resumeRefusals implements [resumeRefuser]: an id Grok Build does not hold and
+// a store it cannot read (2.0.15 and 2.0.25).
+func (Grok) resumeRefusals() []resumeRefusal {
+	return []resumeRefusal{
+		{opens: "No session found with ID: "},
+		{opens: "Couldn't create session: file is not a database"},
+		{opens: "Couldn't create session: Host session ID root blob does not decode"},
+	}
+}
+
+// resumeRefusals implements [resumeRefuser]: an id Claude Code does not hold,
+// or a transcript with lines of a kind it does not know (2.1.310 and 2.1.355).
+func (ClaudeCode) resumeRefusals() []resumeRefusal {
+	return []resumeRefusal{{opens: "No conversation found with session ID: "}}
+}
+
+// resumeRefusals implements [resumeRefuser]: a log Muse Code cannot replay, by a
+// line or a schema version it does not read (1.4.25 and 1.5.1).
+func (Muse) resumeRefusals() []resumeRefusal {
+	return []resumeRefusal{{opens: "retained session cannot be replayed: typed resume target is invalid: "}}
+}
+
+// resumeRefusals implements [resumeRefuser]: a conversation Antigravity CLI does
+// not hold or cannot read (1.5.30 and 1.6.2).
+func (AntigravityCLI) resumeRefusals() []resumeRefusal {
+	return []resumeRefusal{{`error: conversation "`, `" not found`}}
+}
+
+// resumeRefusals implements [resumeRefuser]: an id Hermes does not hold (0.23.3
+// and 1.0.8), and a resume its own client dropped ([hermesDisconnected]).
+func (Hermes) resumeRefusals() []resumeRefusal {
+	return []resumeRefusal{{opens: "No session found matching '"}, {opens: hermesDisconnected}}
+}
+
+// resumeRefusals implements [resumeRefuser]: the backstop of [piWholeProgram],
+// for a session file it could not check (1.6.0 and 1.11.0). A missing key exits
+// 1 in other words, and a refused key, a rate limit and an unreachable provider
+// exit 0 with the error in the stream (1.11.0).
+func (Pi) resumeRefusals() []resumeRefusal {
+	return []resumeRefusal{{opens: "Error: Session file is not a valid pi session: "}}
+}

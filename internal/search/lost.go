@@ -334,7 +334,8 @@ type storedRow struct {
 // THE BODY SAYS WHICH: a withdrawal the log kept is a record on the subject too. One
 // signed under a key this node dropped since says neither, and is withdrawn: these rows
 // consumed it and hold nothing of it, so at worst that repeats a withdrawal. As a
-// failure it would come back on every tick, and no comparison would finish.
+// failure it would come back on every tick, and no comparison would finish. One whose
+// key was never here is retained, and a node that retains any compares nothing.
 func (e *Embedder) withdrawAgain(ctx context.Context, c comparison, held map[string]bool, limit int) (published int, more bool, err error) {
 	ours := map[string]bool{}
 	for _, corpus := range e.deps.Corpora {

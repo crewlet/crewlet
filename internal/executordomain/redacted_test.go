@@ -68,6 +68,7 @@ func TestASessionsRowIsShownRedacted(t *testing.T) {
 			LastWord: &executorkeep.CapturePlace{LaunchSeq: 2, CaptureSeq: 4},
 			SpentSessions: []executorkeep.SpentSession{{Session: plantedToken,
 				Loss: executorkeep.LossContextExhausted}},
+			Unstarted: &executorkeep.Unstarted{Session: plantedToken, Times: 1},
 			NotContinued: []executorkeep.NotContinued{{Loss: executorkeep.LossTooLarge,
 				Instead: executorkeep.InsteadFresh, Detail: said}},
 			Summary: summary(), KeptOn: "node-a"},

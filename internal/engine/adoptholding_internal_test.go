@@ -1,0 +1,367 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/worklet"
+)
+
+// WHAT ONLY A NODE BACK FROM BEING DOWN HOLDS IS NEVER REPLACED, in the orders where its
+// position doesn't show it: a peer that re-anchored is as far, or further, on another
+// history. Each stages one, keeps what B alone acknowledged, and says so on the log.
+
+// stopNode stops a node a case has done with.
+func stopNode(e *Engine, back *Backends) {
+	e.Stop(context.Background())
+	back.Close(context.Background())
+}
+
+// retitle writes one acknowledged edit of task on e.
+func retitle(t *testing.T, e *Engine, op, task, title string) {
+	t.Helper()
+	mustApply(t, "the edit "+title, func() (worklet.WriteResult, error) {
+		return e.native.Load().writer.UpdateTask(t.Context(), op, task, "ENG", worklet.NoIfMatch,
+			worklet.TaskPatch{Title: &title}, worklet.ChangeFields, nil)
+	})
+}
+
+// trackerStands is where e's rows stand on the tracker's log.
+func trackerStands(e *Engine) statelog.Position {
+	return e.core.Load().log.Domain(worklet.Domain{}.Name()).runner.Committed()
+}
+
+// reanchorsAndOffers boots node on its broker, re-anchors what it is ahead on, and stops it
+// with its snapshot ready to offer: what it stood at on the tracker's log before, and that.
+func reanchorsAndOffers(t *testing.T, node *config.Bootstrap, cfg *config.Company) (statelog.Position, func(*Backends)) {
+	t.Helper()
+	e, back := bootNode(t, node, cfg)
+	s := e.core.Load().log
+	tracker := s.Domain(worklet.Domain{}.Name())
+	waitUntil(t, 20*time.Second, node.Node.ID+" to find its tracker past the log", func() bool {
+		s.publishPositions(t.Context())
+		return tracker.runner.StreamIdentity() != nil
+	})
+	was := trackerStands(e)
+	reanchorWhatItIsAheadOn(t, e)
+	s.publishPositions(t.Context())
+	offered := snapshotOf(t, e, node.Node.ID)
+	stopNode(e, back)
+	return was, offered
+}
+
+// keepsItsRows boots b with a peer's snapshot on offer, and holds it to its own title of
+// task and to saying which log's records keep it from adopting, stopped by cause.
+func keepsItsRows(t *testing.T, b *config.Bootstrap, cfg *config.Company, offered func(*Backends), cause statelog.StopCause,
+	task, title string) {
+	t.Helper()
+	e, _ := bootNodeWith(t, b, cfg, offered)
+	got := "no such task"
+	if countRows(t, e, `SELECT COUNT(*) FROM tracker_tasks WHERE id = ?`, task) > 0 {
+		got = taskState(t, e, task).title
+	}
+	if got != title {
+		t.Fatalf("the node holds the task as %q, want %q, which it alone acknowledged: it stands at %s", got, title, trackerStands(e))
+	}
+	s := e.core.Load().log
+	waitUntil(t, 20*time.Second, "the node to say which records keep it from adopting", func() bool {
+		s.publishPositions(t.Context())
+		halt, stands := s.Domain(worklet.Domain{}.Name()).runner.Halted(time.Now())
+		return stands && halt.Cause == cause &&
+			strings.Contains(halt.Kept, "records of "+worklet.Domain{}.Stream().Name+" up to ")
+	})
+}
+
+// THE BROKER WAS RESTORED TWICE, and the second took the first reanchor's record with it:
+// nothing on the log says any more that B left generation 0, nor over what.
+//
+// Mutation: adopt where the log holds no record of the reanchor.
+func TestANodeDownAcrossTwoRestoresKeepsItsRows(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredBroker(t)
+	loseAlarmsOfA(t, d)
+	alone, again := d.b, d.a
+	restoreBroker(t, d.a.Stream.StoreDir, &alone)
+	restoreBroker(t, d.a.Stream.StoreDir, &again)
+
+	eb, backB := bootNode(t, &alone, d.cfg)
+	waitUntil(t, 20*time.Second, "B to admit seats", hydrated(t, eb))
+	last := ""
+	for i := 0; trackerStands(eb).Seq < d.checkpoint.at.Seq+4; i++ {
+		last = fmt.Sprintf("on B alone %d", i)
+		retitle(t, eb, fmt.Sprintf("op-b-%d", i), "t-1", last)
+	}
+	stopNode(eb, backB)
+
+	reanchorsAndOffers(t, &d.a, d.cfg)
+	ea, backA := bootNode(t, &d.a, d.cfg)
+	for i := range 3 {
+		retitle(t, ea, fmt.Sprintf("op-a2-%d", i), "t-1", fmt.Sprintf("after the first reanchor %d", i))
+	}
+	stopNode(ea, backA)
+	_, offered := reanchorsAndOffers(t, &again, d.cfg)
+
+	d.b.Stream.StoreDir = again.Stream.StoreDir
+	keepsItsRows(t, &d.b, d.cfg, offered, statelog.StopUndecided, "t-1", last)
+}
+
+// AN EMPTY BROKER CAME FIRST, and a node with no rows wrote there before the copy was
+// restored: its records are on another stream, at positions the peer passed long before.
+//
+// Mutation: ask by position.
+func TestANodeThatWroteOnAnEmptyBrokerKeepsItsRows(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredBroker(t)
+	loseAlarmsOfA(t, d)
+	left := d.left()
+	e, back := bootNode(t, &left, d.cfg)
+	waitUntil(t, 20*time.Second, "A to admit seats", hydrated(t, e))
+	for i := range 25 {
+		retitle(t, e, fmt.Sprintf("op-a-more-%d", i), "t-1", fmt.Sprintf("more on A %d", i))
+	}
+	stopNode(e, back)
+
+	fresh := d.b
+	fresh.Stream.StoreDir = filepath.Join(brokertest.TempDir(t), "empty")
+	for _, file := range []string{"", "-wal", "-shm"} {
+		if err := os.Remove(store.ReplicatedPath(d.b.Store.Path, "") + file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("empty B's database: %v", err)
+		}
+	}
+	eb, backB := bootNode(t, &fresh, d.cfg)
+	waitUntil(t, 20*time.Second, "B to admit seats", hydrated(t, eb))
+	at := time.Now().UTC()
+	mustApply(t, "B's project", func() (worklet.WriteResult, error) {
+		return eb.native.Load().writer.WriteDocument(t.Context(), "op-b-project", worklet.ProjectSubject("ENG"), "",
+			worklet.Project{V: worklet.DocumentVersion, Key: "ENG", Name: "Engineering", CreatedAt: at, UpdatedAt: at},
+			worklet.ChangeProjectCreated, nil)
+	})
+	const only = "acknowledged on the empty broker"
+	mustApply(t, "B's task", func() (worklet.WriteResult, error) {
+		return eb.native.Load().writer.CreateTask(t.Context(), "op-b-create", worklet.Task{V: worklet.DocumentVersion,
+			ID: "t-only-b", Project: "ENG", Type: "task", Title: only, Status: worklet.StatusTodo,
+			StatusGroup: worklet.GroupNotStarted, Priority: worklet.PriorityNormal, CreatedAt: at, UpdatedAt: at}, nil)
+	})
+	stood := trackerStands(eb)
+	stopNode(eb, backB)
+
+	was, offered := reanchorsAndOffers(t, &d.a, d.cfg)
+	if was.Seq < stood.Seq {
+		t.Fatalf("A re-anchored at %s, below B's %s, so a position would tell them apart: the premise fails", was, stood)
+	}
+	keepsItsRows(t, &d.b, d.cfg, offered, statelog.StopUndecidedRebuilt, "t-only-b", only)
+}
+
+// THE BROKER WAS RESTORED TWICE AND B WROTE IN BETWEEN: one stream, two histories, and A
+// further along its own.
+//
+// Mutation: compare the positions without the broker's instants.
+func TestANodeThatWroteBetweenTwoRestoresKeepsItsRows(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredBroker(t)
+	loseAlarmsOfA(t, d)
+	againA, againB := d.a, d.b
+	restoreBroker(t, d.a.Stream.StoreDir, &againA, &againB)
+
+	eb, backB := bootNode(t, &d.b, d.cfg)
+	waitUntil(t, 20*time.Second, "B to admit seats", hydrated(t, eb))
+	const only = "acknowledged after the first restore"
+	retitle(t, eb, "op-b-branch", "t-1", only)
+	stood := trackerStands(eb)
+	stopNode(eb, backB)
+
+	was, offered := reanchorsAndOffers(t, &againA, d.cfg)
+	if was.Seq < stood.Seq {
+		t.Fatalf("A re-anchored at %s, below B's %s, so a position would tell them apart: the premise fails", was, stood)
+	}
+	keepsItsRows(t, &againB, d.cfg, offered, statelog.StopUndecided, "t-1", only)
+}
+
+// THE RESTORE TOOK B'S READMISSION AND LEFT ITS EVICTION. The operator's last word was to
+// take B back, and B's own rows say so.
+//
+// Mutation: read an eviction off the log alone.
+func TestARestoredEvictionDoesNotGiveUpAReadmittedNodesRows(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredBroker(t)
+	base, left := filepath.Dir(filepath.Dir(d.a.Store.Path)), d.left()
+	copyDir := filepath.Join(base, "copy-evicted")
+
+	e, back := bootNode(t, &left, d.cfg)
+	waitUntil(t, 20*time.Second, "A to admit seats", hydrated(t, e))
+	mustApply(t, "B's eviction", func() (worklet.WriteResult, error) {
+		return e.native.Load().writer.EvictNode(t.Context(), "op-evict-b", d.b.Node.ID)
+	})
+	stopNode(e, back)
+	copyStoppedBroker(t, copyDir, left.Stream.StoreDir)
+
+	e, back = bootNode(t, &left, d.cfg)
+	waitUntil(t, 20*time.Second, "A to admit seats", hydrated(t, e))
+	mustApply(t, "B's readmission", func() (worklet.WriteResult, error) {
+		return e.native.Load().writer.ReadmitNode(t.Context(), "op-readmit-b", d.b.Node.ID)
+	})
+	retitle(t, e, "op-a-after", "t-1", "after the readmission")
+	stopNode(e, back)
+
+	// B is A at that moment, on a broker of its own that goes on.
+	alone := d.b
+	alone.Stream.StoreDir = filepath.Join(base, "left-b")
+	copyStoppedBroker(t, alone.Stream.StoreDir, left.Stream.StoreDir)
+	becomes(t, &d.b, &d.a)
+	loseAlarmsOfA(t, d)
+	eb, backB := bootNode(t, &alone, d.cfg)
+	waitUntil(t, 20*time.Second, "B to admit seats", hydrated(t, eb))
+	last := ""
+	for i := range 6 {
+		last = fmt.Sprintf("on B alone %d", i)
+		retitle(t, eb, fmt.Sprintf("op-b-%d", i), "t-1", last)
+	}
+	stopNode(eb, backB)
+
+	restoreBroker(t, copyDir, &d.a, &d.b)
+	_, offered := reanchorsAndOffers(t, &d.a, d.cfg)
+	keepsItsRows(t, &d.b, d.cfg, offered, statelog.StopUndecided, "t-1", last)
+}
+
+// becomes gives node the rows of from, whose engine is stopped.
+func becomes(t *testing.T, node, from *config.Bootstrap) {
+	t.Helper()
+	if err := os.RemoveAll(filepath.Dir(node.Store.Path)); err != nil {
+		t.Fatalf("empty %s's store: %v", node.Node.ID, err)
+	}
+	if err := os.CopyFS(filepath.Dir(node.Store.Path), os.DirFS(filepath.Dir(from.Store.Path))); err != nil {
+		t.Fatalf("copy %s's store as %s's: %v", from.Node.ID, node.Node.ID, err)
+	}
+}
+
+// AN ORDINARY RESTORE NEEDS NOBODY: with every node equally far, B adopts by itself. Its
+// newest records are long out of every operation ledger, as a sign-in is after an hour, the
+// trim passed all but the newest, and the logs end in read barriers.
+//
+// Mutations: ask the operation ledger; ask for a barrier too; sweep the newest name.
+func TestAnOrdinaryRestoreNeedsNobody(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredBroker(t)
+	left := d.left()
+	e, back := bootNode(t, &left, d.cfg)
+	waitUntil(t, 20*time.Second, "A to admit seats", hydrated(t, e))
+	quietHeartbeat(e.core.Load().log)
+	swept := 0
+	for _, running := range e.core.Load().log.running() {
+		if !running.domain.ClaimsIdentity() {
+			continue
+		}
+		index, err := statelog.NewReadIndex(running.domain, running.spec, running.log, running.log.Members,
+			running.signer, running.reserve, barrierEncoder(running.domain),
+			func() uint32 { return running.runner.Committed().Generation }, nil)
+		if err != nil {
+			t.Fatalf("build %s's read index: %v", running.spec.Name, err)
+		}
+		at, err := index.Read(t.Context())
+		if err != nil {
+			t.Fatalf("read %s's end: %v", running.spec.Name, err)
+		}
+		waitUntil(t, 10*time.Second, running.spec.Name+"'s barrier to be consumed", func() bool {
+			return running.runner.Committed().Packed() >= at.Packed()
+		})
+		if _, err := running.runner.PurgeOps(t.Context(), time.Now().AddDate(1, 0, 0)); err != nil {
+			t.Fatalf("empty %s's ledger: %v", running.spec.Name, err)
+		}
+		if _, err := running.runner.PurgeConsumed(t.Context(), running.runner.Committed()); err != nil {
+			t.Fatalf("sweep %s's names: %v", running.spec.Name, err)
+		}
+		newest, found, err := statelog.NewestConsumed(t.Context(), e.backends.Store.Replicated().Reader(), running.domain)
+		if err != nil {
+			t.Fatalf("read %s's newest name: %v", running.spec.Name, err)
+		}
+		if found && newest.Seq < at.Seq {
+			swept++
+		}
+	}
+	if swept < 2 {
+		t.Fatalf("%d logs name a record below a barrier at their end, want the tracker's and another: the premise fails", swept)
+	}
+	was := trackerStands(e)
+	stopNode(e, back)
+	becomes(t, &d.b, &d.a)
+
+	_, offered := reanchorsAndOffers(t, &d.a, d.cfg)
+	eb, _ := bootNodeWith(t, &d.b, d.cfg, offered)
+	if at := trackerStands(eb); at.Generation != 1 {
+		need, err := eb.core.Load().log.replayable(t.Context(), eb.core.Load().log.openLogs())
+		t.Fatalf("B stands at %s after %s, want A's generation 1: it asks for %+v and keeps %v (%v)", at, was,
+			need.want.Holding, need.kept, err)
+	}
+	if got := taskState(t, eb, "t-1"); got != d.before {
+		t.Errorf("B holds the task as %+v, want A's %+v", got, d.before)
+	}
+}
+
+// THE NAMES ARE SWEPT BY WHAT A TRIM WAS LICENSED TO REMOVE. A blocked tick licenses
+// nothing and still publishes a floor, where the log starts, and the node it's blocked for
+// can be the very one that asks for its newest record.
+//
+// Mutations: sweep to the floor; sweep the record at the bound too; sweep by a floor of
+// another generation.
+func TestTheNamesOfRecordsAreSweptByWhatATrimLicensed(t *testing.T) {
+	t.Parallel()
+	e, back, running := trimmedTracker(t)
+	var last uint64
+	for i := range 3 {
+		last = appendEviction(t, running, fmt.Sprintf("op-evict-%d", i), fmt.Sprintf("node-%d", i))
+	}
+	waitUntil(t, 20*time.Second, "the node to apply them", func() bool { return trackerStands(e).Seq >= last })
+	name := running.domain.Name()
+	names := func() int {
+		t.Helper()
+		return countRows(t, e, `SELECT COUNT(*) FROM statelog_consumed WHERE stream = ?`, running.spec.Name)
+	}
+	sweep := func(when string, floor coord.TrimFloor) {
+		t.Helper()
+		floor.Domain, floor.At, floor.By = name, time.Now().UTC(), "node-a"
+		floor.Generation += trackerStands(e).Generation
+		if err := back.Fleet.PutFloor(t.Context(), floor); err != nil {
+			t.Fatalf("%s: publish the floor: %v", when, err)
+		}
+		if _, err := e.core.Load().log.consumedNames()[name](t.Context()); err != nil {
+			t.Fatalf("%s: sweep: %v", when, err)
+		}
+	}
+	if held := names(); held != 3 {
+		t.Fatalf("the rows name %d records, want the 3 evictions: the premise fails", held)
+	}
+	sweep("blocked", coord.TrimFloor{Floor: last + 1, BlockedBy: string(statelog.TermApplied)})
+	if held := names(); held != 3 {
+		t.Errorf("after a blocked tick whose floor is past them all the rows name %d records, want all 3", held)
+	}
+	sweep("up to the last", coord.TrimFloor{TrimTo: last, Floor: last})
+	if held := names(); held != 2 {
+		t.Errorf("after a trim up to the last record the rows name %d records, want it and the one before", held)
+	}
+	sweep("past the last", coord.TrimFloor{TrimTo: last + 1, Floor: last + 1})
+	newest, found, err := statelog.NewestConsumed(t.Context(), e.backends.Store.Replicated().Reader(), running.domain)
+	if err != nil || !found || newest.Seq != last || names() != 1 {
+		t.Errorf("after a trim past them all the rows name %d records, the newest %+v (%v), want the one at %d",
+			names(), newest, err, last)
+	}
+
+	// A PEER RE-ANCHORED THE LOG and its floor is of a generation these rows never reached.
+	last = appendEviction(t, running, "op-evict-later", "node-later")
+	waitUntil(t, 20*time.Second, "the node to apply it", func() bool { return trackerStands(e).Seq >= last })
+	sweep("at the next generation", coord.TrimFloor{Generation: 1, TrimTo: last + 1, Floor: last + 1})
+	if held := names(); held != 2 {
+		t.Errorf("after a trim at a later generation the rows name %d records, want both they had", held)
+	}
+}

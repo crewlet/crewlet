@@ -118,12 +118,17 @@ const (
 	ruleIntakeFailed      routeRule = "intake_failed"
 	ruleIntakeDue         routeRule = "intake_due"
 	ruleIntakeSpent       routeRule = "intake_spent"
+	// The run of its turn has no room yet ([Engine.takeRoom]): on the node, or in the
+	// quota of its boxes' namespace.
+	ruleRoom  routeRule = "room"
+	ruleQuota routeRule = "quota"
 )
 
 // routeRules is the closed set.
 var routeRules = []routeRule{ruleConversation, ruleWorkItem, ruleRead, ruleWrote, ruleLead, ruleNone, ruleRun,
 	rulePaused, ruleClosed, ruleSpent, ruleTooLarge,
-	ruleIntakeNow, ruleIntakeFinishFirst, ruleIntakeSaveUsage, ruleIntakeFailed, ruleIntakeDue, ruleIntakeSpent}
+	ruleIntakeNow, ruleIntakeFinishFirst, ruleIntakeSaveUsage, ruleIntakeFailed, ruleIntakeDue, ruleIntakeSpent,
+	ruleRoom, ruleQuota}
 
 // Valid reports whether r is one of [routeRules].
 func (r routeRule) Valid() bool { return slices.Contains(routeRules, r) }

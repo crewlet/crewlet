@@ -448,6 +448,10 @@ var neverCrosses = map[string]string{
 	"statelog.NoOffer": "what the donors answered a join that found no snapshot, " +
 		"read by the engine that asked: a join runs on the node joining and " +
 		"answers nobody over the wire, and its message is every refusal's own",
+	"statelog.lost": "an offer refused because adopting it would lose this node's " +
+		"records, read by Adopter.Join alone, which files its logs in " +
+		"NoOffer.NotHeld: a join runs on the node joining and answers nobody " +
+		"over the wire",
 	"statelog.stopError": "why an applier stopped, which the runner holding the " +
 		"stop alone asks for (Runner.Halted) to raise this node's own alarm: its " +
 		"message is the error it wraps, and what it is crosses as that error's " +

@@ -64,7 +64,7 @@ func TestAnExpoSeatsTokenReachesItsBoxAsExpoToken(t *testing.T) {
 	if seatSandbox(c, "qa") != nil {
 		t.Fatal("the agent writes box settings, so this would not prove Crewlet sets the token")
 	}
-	run := e.runEnvironment(t.Context(), c, seat, nil, nil, e.boxDefaults(c.Config, "qa"))
+	run := launchEnvironment(t.Context(), e, c, seat, nil, nil, e.boxDefaults(c.Config, "qa"))
 	if run.gap == nil || !run.gap.waiting() {
 		t.Fatalf("gap = %+v: want a run waiting for the expo integration", run.gap)
 	}
@@ -78,7 +78,7 @@ func TestAnExpoSeatsTokenReachesItsBoxAsExpoToken(t *testing.T) {
 	e.secretsMu.Lock()
 	e.installSecrets(map[string]string{"EXPO_TOKEN_QA": "fake-expo-seat-token"})
 	e.secretsMu.Unlock()
-	run = e.runEnvironment(t.Context(), c, seat, nil, nil, e.boxDefaults(c.Config, "qa"))
+	run = launchEnvironment(t.Context(), e, c, seat, nil, nil, e.boxDefaults(c.Config, "qa"))
 	if run.gap != nil || run.credentials["EXPO_TOKEN"] != "fake-expo-seat-token" {
 		t.Fatalf("credentials = %v, gap = %+v: want the sealed token as EXPO_TOKEN", run.credentials, run.gap)
 	}

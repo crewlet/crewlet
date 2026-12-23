@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -40,9 +41,9 @@ import (
 // decided yet about the pages only B holds.
 //
 // NOR ABOUT THE ALARMS IT KEPT: a node writes each one it raises to the advisor's log
-// by itself, so B is ahead there as well. Every log that keeps B out is named, and it
-// adopts once each is decided. A may be ahead there too, whose reanchor decides it, or
-// have lost nothing and leave B's alarm kept: both are staged, neither left to timing.
+// by itself, so B is ahead there as well. Every log that keeps B out is named. A may be
+// ahead there too and re-anchor it, or have lost nothing and leave B's alarm kept: both
+// are staged, neither left to timing.
 func TestAPeersReanchorOfOneLogKeepsWhatOnlyThisNodeHoldsOfAnother(t *testing.T) {
 	t.Parallel()
 	for name, alarmKept := range map[string]bool{"the peer decided about the alarms": false, "the peer lost no alarm": true} {
@@ -64,21 +65,16 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 		return countRows(t, e, `SELECT COUNT(*) FROM pages_containers WHERE purpose = ?`, onlyOnB)
 	}
 
-	// THE ADVISOR'S LOG: A raises an alarm on the broker it left, which the copy lacks,
-	// or the restored broker has that log as A left it.
-	left := d.a
-	left.Stream.StoreDir = filepath.Join(filepath.Dir(filepath.Dir(d.a.Store.Path)), "stream")
+	// THE ADVISOR'S LOG: A raises more alarms on the broker it left than B will, which the
+	// copy lacks, or the restored broker has that log as A left it.
 	if alarmKept {
 		restored := streamDir(t, d.a.Stream.StoreDir, advisorLog)
 		if err := os.RemoveAll(restored); err != nil {
 			t.Fatalf("remove the restored advisor's log: %v", err)
 		}
-		copyStoppedBroker(t, restored, streamDir(t, left.Stream.StoreDir, advisorLog))
+		copyStoppedBroker(t, restored, streamDir(t, d.left().Stream.StoreDir, advisorLog))
 	} else {
-		e, back := bootNode(t, &left, d.cfg)
-		raiseAlarmOn(t, e, d.a.Node.ID)
-		e.Stop(context.Background())
-		back.Close(context.Background())
+		loseAlarmsOfA(t, d)
 	}
 
 	// B'S TAIL of the knowledge base, on a broker of its own that starts from the
@@ -95,7 +91,7 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 		}
 	}
 	waitUntil(t, 10*time.Second, "node B to hold its pages", func() bool { return held(eb) == written })
-	raiseAlarmOn(t, eb, d.b.Node.ID)
+	raiseAlarmsOn(t, eb, d.b.Node.ID, 1)
 	eb.Stop(context.Background())
 	backB.Close(context.Background())
 
@@ -103,6 +99,7 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 	// snapshot its peers adopt.
 	ea, backA := bootNode(t, &d.a, d.cfg)
 	a := ea.core.Load().log
+	alarmsAt := a.Domain(advisordomain.Domain{}.Name()).runner.Committed().Seq
 	reanchored := reanchorWhatItIsAheadOn(t, ea)
 	if at := a.Domain(tracker).runner.Committed(); at.Generation != 1 {
 		t.Fatalf("A re-anchored %v and its tracker stands at %s, want generation 1", reanchored, at)
@@ -130,6 +127,9 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 		!errors.Is(err, statelog.ErrLogDiverged) {
 		t.Fatalf("B's knowledge base is %v, want its rows past the log or on another record: it kept nothing "+
 			"that had to be decided", err)
+	}
+	if at := b.Domain(advisordomain.Domain{}.Name()).runner.Committed().Seq; !alarmKept && at > alarmsAt {
+		t.Fatalf("B stands at %d on the advisor's log and A at %d, want A as far, so that its reanchor decides B's alarm", at, alarmsAt)
 	}
 
 	// SOMEBODY IS TOLD, on the log the peer re-anchored, and which records keep it out.
@@ -181,23 +181,46 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 			t.Fatalf("publish A's row: %v", err)
 		}
 		if need, err = b.replayable(t.Context(), b.openLogs()); err != nil || len(need.kept) != was-1 ||
-			slices.ContainsFunc(need.kept, names(stream)) || !slices.Contains(need.passed, domain) {
-			t.Fatalf("replayable = %+v, %v once A re-anchored %s too, want that log no longer kept", need, err, stream)
+			slices.ContainsFunc(need.kept, names(stream)) || !slices.Contains(need.passed, domain) ||
+			need.want.Holding[domain].Seq == 0 {
+			t.Fatalf("replayable = %+v, %v once A re-anchored %s too, want that log no longer kept and its newest "+
+				"record asked for", need, err, stream)
 		}
 	}
 }
 
-// raiseAlarmOn has e write an alarm of node's to the advisor's log.
-func raiseAlarmOn(t *testing.T, e *Engine, node string) {
+// left is node A on the broker it wrote to before the restore.
+func (d divergedBroker) left() config.Bootstrap {
+	left := d.a
+	left.Stream.StoreDir = filepath.Join(filepath.Dir(filepath.Dir(d.a.Store.Path)), "stream")
+	return left
+}
+
+// loseAlarmsOfA has A write alarms on the broker it left, so that it lost more of the
+// advisor's log than a node that raises one or two by itself.
+func loseAlarmsOfA(t *testing.T, d divergedBroker) {
+	t.Helper()
+	left := d.left()
+	e, back := bootNode(t, &left, d.cfg)
+	raiseAlarmsOn(t, e, d.a.Node.ID, 8)
+	e.Stop(context.Background())
+	back.Close(context.Background())
+}
+
+// raiseAlarmsOn has e write n alarms of node's to the advisor's log.
+func raiseAlarmsOn(t *testing.T, e *Engine, node string, n int) {
 	t.Helper()
 	alarms, ok := e.AdvisorWrites()
 	if !ok {
 		t.Fatalf("%s reaches no advisor log", node)
 	}
-	if res, err := alarms.RaiseAlarm(t.Context(), advisordomain.Call{By: duty.Engine, OpID: statelog.NewOpID(time.Now(), "alarm-on-"+node)},
-		advisordomain.AlarmRaise{Node: node, Kind: string(statelog.KindPoolStarved), Instance: "raised-on-" + node + "-alone",
-			RaisedAt: time.Now().UTC()}); err != nil || res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("an alarm of %s: %+v, %v", node, res, err)
+	for i := range n {
+		name := fmt.Sprintf("raised-on-%s-alone-%d", node, i)
+		if res, err := alarms.RaiseAlarm(t.Context(), advisordomain.Call{By: duty.Engine, OpID: statelog.NewOpID(time.Now(), name)},
+			advisordomain.AlarmRaise{Node: node, Kind: string(statelog.KindPoolStarved), Instance: name,
+				RaisedAt: time.Now().UTC()}); err != nil || res.Outcome != statelog.OutcomeApplied {
+			t.Fatalf("an alarm of %s: %+v, %v", node, res, err)
+		}
 	}
 }
 
@@ -214,6 +237,296 @@ func streamDir(t *testing.T, root, stream string) string {
 		t.Fatalf("%s is kept at %v under %s (%v), want one directory", stream, found, root, err)
 	}
 	return found[0]
+}
+
+// A NODE THAT WAS DOWN KEEPS WHAT NOBODY ELSE HOLDS. B wrote further along the
+// tracker's log than A before the restore, and the register came back as old as the log,
+// so A re-anchors as the furthest there is. B's rows past A's are in no other database
+// then, and only somebody who knows of them can give them up: by evicting B, for as long
+// as it stays evicted. Even so they stand until a snapshot is there to replace them.
+//
+// Mutations: adopt wherever a peer re-anchored; leave B's standing on the log out; let a
+// readmission give rows up; answer for every copy of the usage days.
+func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredBroker(t)
+	tracker, trackerLog := worklet.Domain{}.Name(), worklet.Domain{}.Stream().Name
+	loseAlarmsOfA(t, d)
+
+	// B'S TAIL, on a broker of its own that starts from the same copy.
+	alone := d.b
+	restoreBroker(t, d.a.Stream.StoreDir, &alone)
+	eb, backB := bootNode(t, &alone, d.cfg)
+	waitUntil(t, 20*time.Second, "node B to admit seats", hydrated(t, eb))
+	last := ""
+	for i := 0; eb.core.Load().log.Domain(tracker).runner.Committed().Seq < d.checkpoint.at.Seq+4; i++ {
+		last = fmt.Sprintf("on B alone %d", i)
+		mustApply(t, "an edit on B", func() (worklet.WriteResult, error) {
+			return eb.native.Load().writer.UpdateTask(t.Context(), fmt.Sprintf("op-b-%d", i), "t-1", "ENG",
+				worklet.NoIfMatch, worklet.TaskPatch{Title: &last}, worklet.ChangeFields, nil)
+		})
+	}
+	eb.Stop(context.Background())
+	backB.Close(context.Background())
+
+	// A RE-ANCHORS every log it is ahead on.
+	ea, backA := bootNode(t, &d.a, d.cfg)
+	a := ea.core.Load().log
+	if did := reanchorWhatItIsAheadOn(t, ea); !slices.Contains(did, tracker) {
+		t.Fatalf("A re-anchored %v, want the tracker among them", did)
+	}
+	a.publishPositions(t.Context())
+	offered := snapshotOf(t, ea, d.a.Node.ID)
+	ea.Stop(context.Background())
+	backA.Close(context.Background())
+
+	// B COMES BACK with A's snapshot on offer.
+	eb, backB = bootNodeWith(t, &d.b, d.cfg, offered)
+	b := eb.core.Load().log
+	if got := taskState(t, eb, "t-1").title; got != last {
+		t.Fatalf("B's task reads %q, want %q: A's snapshot replaced what only B held, and nobody decided that", got, last)
+	}
+	b.publishPositions(t.Context())
+	waitUntil(t, 20*time.Second, "B to say what keeps it from adopting", func() bool {
+		halt, stands := b.Domain(tracker).runner.Halted(time.Now())
+		return stands && halt.Cause == statelog.StopUndecided && strings.Contains(halt.Kept, trackerLog)
+	})
+	quietHeartbeat(b)
+	asks := func() statelog.AskedRecord {
+		t.Helper()
+		need, err := b.replayable(t.Context(), b.openLogs())
+		if err != nil || !slices.Contains(need.passed, tracker) || len(need.kept) != 0 {
+			t.Fatalf("replayable = %+v, %v, want the tracker re-anchored past B and every log decided", need, err)
+		}
+		return need.want.Holding[tracker]
+	}
+	newest := b.Domain(tracker).runner.Committed().Seq
+	if got := asks(); got.Seq == 0 || got.Seq > newest || got.StoredAt.IsZero() {
+		t.Fatalf("B asks for %+v, want its newest record of the tracker, up to %d", got, newest)
+	}
+
+	// EVICTING B GIVES ITS ROWS UP, and readmitting it before it adopted takes that back.
+	appendEviction(t, b.Domain(tracker), "op-evict-b", d.b.Node.ID)
+	if got := asks(); got != (statelog.AskedRecord{}) {
+		t.Errorf("evicted, B still asks for %+v", got)
+	}
+	appendReadmission(t, b.Domain(tracker), "op-readmit-b", d.b.Node.ID)
+	if got := asks(); got.Seq == 0 {
+		t.Error("readmitted before it adopted, B gives its rows up")
+	}
+	appendEviction(t, b.Domain(tracker), "op-evict-b-again", d.b.Node.ID)
+	if got := asks(); got != (statelog.AskedRecord{}) {
+		t.Errorf("evicted again, B still asks for %+v", got)
+	}
+	eb.Stop(context.Background())
+	backB.Close(context.Background())
+
+	// WITH NO SNAPSHOT ON OFFER B empties nothing. Its event log holds a day that no
+	// other node has.
+	eb, backB = bootNode(t, &d.b, d.cfg)
+	if got := taskState(t, eb, "t-1").title; got != last {
+		t.Errorf("with nobody to adopt from, B's task reads %q, want its own %q", got, last)
+	}
+	day := spendFiveDaysBack(t, eb)
+	eb.Stop(context.Background())
+	backB.Close(context.Background())
+
+	// WITH A'S IT TAKES A'S ROWS, and what only B can still say comes back.
+	eb, _ = bootNodeWith(t, &d.b, d.cfg, offered)
+	if got := taskState(t, eb, "t-1"); got != d.before {
+		t.Errorf("evicted, B holds the task as %+v, want A's %+v", got, d.before)
+	}
+	waitForSpendOf(t, eb, day)
+}
+
+// WHO GAVE A NODE'S ROWS UP: an eviction in force, and a reanchor that names them. A
+// readmission takes an eviction back, before the reanchor or after. One these rows hold the
+// readmission of counts no more, though a restored log lost that record. A reanchor names
+// rows as far as its operator knew them, and one of a node since evicted decides nothing.
+//
+// Mutations: never read the evictions; take any standing for an eviction; read the log's
+// alone; believe a record of an evicted writer; skip the generation records.
+func TestWhoGivesANodesRowsUp(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	s := e.core.Load().log
+	running := s.Domain(worklet.Domain{}.Name())
+	from := running.runner.Committed().Generation
+	stored := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
+	cp := statelog.Checkpoint{At: statelog.Position{Stream: running.spec.Name, Generation: from, Seq: 900}, StoredAt: stored}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if err := s.estate().Tx(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), query, args...)
+			return err
+		}); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+	exec(`INSERT INTO statelog_consumed (stream, position, stored_at) VALUES (?, ?, ?)`, running.spec.Name,
+		cp.At.Packed(), store.EncodeTime(stored))
+	reanchor := func(gen uint32, writer string, given ...statelog.GivenUp) {
+		t.Helper()
+		appendGeneration(t, running, gen, []uint32{from}, writer, nil, given...)
+	}
+	asks := func(when string, gen uint32, want bool) {
+		t.Helper()
+		got, err := s.asksFor(t.Context(), running.domain, running.log, cp, gen)
+		if err != nil || (got != nil) != want || got != nil && got.Seq != cp.At.Seq {
+			t.Errorf("%s, the node asks for %+v (%v), want its newest record: %v", when, got, err, want)
+		}
+	}
+	mine := statelog.GivenUp{Node: s.nodeID, Generation: from, Seq: 900, StoredAt: stored}
+
+	reanchor(from+1, "node-x")
+	asks("with nobody having decided", from+1, true)
+	appendEviction(t, running, "op-evict", s.nodeID)
+	asks("evicted", from+1, false)
+	appendReadmission(t, running, "op-readmit", s.nodeID)
+	asks("readmitted", from+1, true)
+
+	known := mine
+	known.Seq = 899
+	other := mine
+	other.Node = "node-c"
+	reanchor(from+2, "node-x", known, other)
+	asks("known one record less far", from+2, true)
+	reanchor(from+3, "node-y", other, mine)
+	asks("named as far as it is", from+3, false)
+	appendEviction(t, running, "op-evict-y", "node-y")
+	asks("named by a node evicted since", from+3, true)
+
+	// THE LOG CAME BACK WITH THE EVICTION AND WITHOUT THE READMISSION these rows hold.
+	at := appendEviction(t, running, "op-evict-again", s.nodeID)
+	asks("evicted again", from+3, false)
+	_, _, evictedAt, _, err := running.log.At(t.Context(), at)
+	if err != nil {
+		t.Fatalf("read the eviction: %v", err)
+	}
+	for _, c := range []struct {
+		when  string
+		rowAt time.Time
+		want  bool
+	}{
+		{"with the readmission of that eviction in its rows", evictedAt, true},
+		{"with the readmission of an earlier one", evictedAt.Add(-time.Hour), false},
+	} {
+		exec(`DELETE FROM tracker_evictions WHERE node_id = ?`, s.nodeID)
+		exec(`INSERT INTO tracker_evictions (node_id, log_stream, from_position, at, readmitted_position, readmitted_at)
+			VALUES (?, ?, 1, ?, 2, ?)`, s.nodeID, running.spec.Name, store.EncodeTime(c.rowAt), store.EncodeTime(c.rowAt))
+		asks(c.when, from+3, c.want)
+	}
+}
+
+// THE LOG SAYS WHO DECIDED, where it still holds all the rows do. A reanchor whose rows went
+// through a node's generation decided about every record below its own, so nobody has to be
+// asked. It says nothing where its rows did not, though they stood at one of that number
+// another opener began, or where it doesn't say. Nor where the node's rows go on past it,
+// where the log lost their checkpoint's record, or where they consumed nothing of their
+// generation but what its opener kept.
+//
+// Mutations: believe a record that went elsewhere, or says nothing; believe one below the
+// checkpoint; leave the checkpoint's record, or the generation's opener, out.
+func TestTheLogDecidesTheRowsItStillHolds(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	s := e.core.Load().log
+	running := s.Domain(worklet.Domain{}.Name())
+	from := running.runner.Committed().Generation
+	on := func(gen uint32, op, node string) statelog.Checkpoint {
+		t.Helper()
+		seq := appendEviction(t, running, op, node)
+		_, _, stored, _, err := running.log.At(t.Context(), seq)
+		if err != nil {
+			t.Fatalf("read the record at %d: %v", seq, err)
+		}
+		return statelog.Checkpoint{At: statelog.Position{Stream: running.spec.Name, Generation: gen, Seq: seq}, StoredAt: stored}
+	}
+	asks := func(when string, cp statelog.Checkpoint, newest statelog.Position, gen uint32, want bool) {
+		t.Helper()
+		if err := s.estate().Tx(t.Context(), func(tx *sql.Tx) error {
+			if _, err := tx.ExecContext(t.Context(), `DELETE FROM statelog_consumed WHERE stream = ?`, running.spec.Name); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(t.Context(), `INSERT INTO statelog_consumed (stream, position, stored_at) VALUES (?, ?, ?)`,
+				running.spec.Name, newest.Packed(), store.EncodeTime(cp.StoredAt))
+			return err
+		}); err != nil {
+			t.Fatalf("%s: name the newest record: %v", when, err)
+		}
+		got, err := s.asksFor(t.Context(), running.domain, running.log, cp, gen)
+		if err != nil || (got != nil) != want || got != nil && got.Seq != newest.Seq {
+			t.Errorf("%s, the node asks for %+v (%v), want its newest record: %v", when, got, err, want)
+		}
+	}
+	unsaid := func(payload []byte) []byte {
+		said := fmt.Sprintf(`,"from":[%d]`, from)
+		if !strings.Contains(string(payload), said) {
+			t.Fatalf("the record says no %s: %s", said, payload)
+		}
+		return []byte(strings.Replace(string(payload), said, "", 1))
+	}
+
+	cp := on(from, "op-evict-z", "node-z")
+	asks("with no reanchor above", cp, cp.At, from+1, true)
+	appendGeneration(t, running, from+1, []uint32{from}, "node-x", unsaid)
+	asks("under one that doesn't say which it went through", cp, cp.At, from+1, true)
+	appendGeneration(t, running, from+2, []uint32{from + 1}, "node-x", nil)
+	asks("under one that went through another generation alone", cp, cp.At, from+2, true)
+	appendGeneration(t, running, from+3, []uint32{from, from + 2}, "node-y", nil)
+	asks("under one that went through its own, and further", cp, cp.At, from+3, false)
+
+	lost := cp
+	lost.StoredAt = cp.StoredAt.Add(-time.Minute)
+	asks("with another record where its checkpoint stands", lost, cp.At, from+3, true)
+
+	on(from, "op-evict-y", "node-y")
+	asks("under one of a node evicted since", cp, cp.At, from+3, true)
+	appendGeneration(t, running, from+4, []uint32{from}, "node-x", nil)
+	asks("under one more", cp, cp.At, from+4, false)
+	past := on(from, "op-evict-w", "node-w")
+	asks("with rows that go on past every reanchor", past, past.At, from+4, true)
+
+	// AT A GENERATION SOMEBODY OPENED, its opener's record stands between what it kept, which
+	// is on no log, and what it consumed since.
+	since := on(from+4, "op-evict-v", "node-v")
+	// A REANCHOR FROM ROWS THAT STOOD AT THAT NUMBER, which another opener of it began.
+	appendGeneration(t, running, from+5, []uint32{from}, "node-x", nil)
+	asks("under one whose own rows came through another opener of it", since, since.At, from+5, true)
+	appendGeneration(t, running, from+6, []uint32{from, from + 4}, "node-x", nil)
+	asks("with its newest record above its generation's own", since, since.At, from+6, false)
+	kept := since.At
+	kept.Seq = cp.At.Seq
+	asks("with its newest record below its generation's own", since, kept, from+6, true)
+	kept.Generation, kept.Seq = from, since.At.Seq
+	asks("with nothing consumed since its generation's own", since, kept, from+6, true)
+}
+
+// appendGeneration appends to running's log the record that opens gen from rows that went
+// through the generations given, as writer's reanchor does, changed by edit where there is one.
+func appendGeneration(t *testing.T, running *runningLog, gen uint32, through []uint32, writer string, edit func([]byte) []byte,
+	given ...statelog.GivenUp) {
+	t.Helper()
+	stats, err := running.log.Stats(t.Context())
+	if err != nil {
+		t.Fatalf("read %s: %v", running.spec.Name, err)
+	}
+	record, _, err := worklet.GenerationRecord{}.GenerationRecord(statelog.GenerationFacts{
+		Generation: gen, Case: statelog.ReanchorRestored, By: "ops-1", Writer: writer, At: time.Now().UTC(), GivenUp: given,
+		Inputs: statelog.ReanchorInputs{Stream: running.spec.Name, StreamCreatedAt: stats.CreatedAt,
+			KeyedTo: stats.CreatedAt, Generation: slices.Max(through), Through: through},
+	})
+	if err != nil {
+		t.Fatalf("encode generation %d's record: %v", gen, err)
+	}
+	if edit != nil {
+		record.Payload = edit(record.Payload)
+	}
+	zero := uint64(0)
+	if _, _, err := running.log.Append(t.Context(), running.spec.SubjectPrefix+"."+record.Subject.String(),
+		record.OpID, &zero, running.signer.Seal(record.Payload)); err != nil {
+		t.Fatalf("append generation %d's record: %v", gen, err)
+	}
 }
 
 // reanchorWhatItIsAheadOn re-anchors on e every log that refuses its rows, giving up
@@ -269,6 +582,16 @@ func snapshotOf(t *testing.T, e *Engine, node string) func(*Backends) {
 		manifest, err = snapper.Take(t.Context())
 		return err == nil
 	})
+	// ITS ROWS ANSWER FOR IT, off a copy of the artefact once the node is stopped.
+	domains, file := s.registered(), filepath.Join(t.TempDir(), "rows.db")
+	if err := copyFile(file, filepath.Join(dir, manifest.Artifact)); err != nil {
+		t.Fatalf("copy the artefact: %v", err)
+	}
+	rows, err := store.OpenEstate(t.Context(), store.EstateReplicated, file, store.Options{})
+	if err != nil {
+		t.Fatalf("open the artefact's rows: %v", err)
+	}
+	t.Cleanup(func() { _ = rows.Close() })
 	return func(back *Backends) {
 		q := back.Queue.(*jetstream.Queue)
 		claimPresences(t, back.Coord, map[string][]string{node: {"data"}})
@@ -277,6 +600,9 @@ func snapshotOf(t *testing.T, e *Engine, node string) func(*Backends) {
 			Dial:   func(context.Context) (*nats.Conn, error) { return q.DialOwned() },
 			Newest: func() (statelog.Manifest, bool) { return manifest, true },
 			Path:   func(m statelog.Manifest) string { return filepath.Join(dir, m.Artifact) },
+			Holds: func(ctx context.Context, asked map[string]statelog.AskedRecord) (map[string]bool, error) {
+				return statelog.HoldsConsumed(ctx, rows, domains, asked)
+			},
 		})
 	}
 }
@@ -460,24 +786,9 @@ func TestADatabaseMovedAsideOwesEveryUsageDay(t *testing.T) {
 	copied := filepath.Join(base, "copy")
 	copyStoppedBroker(t, copied, b.Stream.StoreDir)
 
-	// A DAY FIVE DAYS BACK that no ordinary tick sends and the restored log lacks.
+	// A DAY FIVE DAYS BACK that the restored log lacks.
 	e, back = bootNode(t, &b, cfg)
-	at := time.Now().UTC().Add(-5 * 24 * time.Hour)
-	day := period.At(period.Day, at, e.Zone()).Label
-	payload, err := json.Marshal(map[string]any{
-		"agent_id": "seat-1", "turn_id": "turn-1", "phase": "execute", "model": "m-1", "provider_key": "primary",
-		"input_tokens": 321, "output_tokens": 12, "total_tokens": 333,
-		"spend_days": []any{map[string]any{"day": day, "input_tokens": 321, "output_tokens": 12, "total_tokens": 333}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := e.backends.Store.Events().Append(t.Context(), store.EventRecord{
-		ID: "phase-1", Type: "agent_phase_completed", Category: "agent", Time: at,
-		Tags: map[string]string{"agent_id": "seat-1", "turn_id": "turn-1"}, Payload: payload,
-	}); err != nil {
-		t.Fatalf("append a phase: %v", err)
-	}
+	day := spendFiveDaysBack(t, e)
 	if again := copyAnswered(t, e); again != first {
 		t.Fatalf("a restart took the file from %q to %q, want its name kept: every start would publish every day",
 			first, again)
@@ -494,6 +805,35 @@ func TestADatabaseMovedAsideOwesEveryUsageDay(t *testing.T) {
 	if anew := copyAnswered(t, e); anew == "" || anew == first {
 		t.Errorf("the new file is named %q and the old one was %q, want a name of its own", anew, first)
 	}
+	waitForSpendOf(t, e, day)
+}
+
+// spendFiveDaysBack puts a turn's tokens five days back into e's own event log, on a day
+// no ordinary tick of the usage publisher sends, and answers that day.
+func spendFiveDaysBack(t *testing.T, e *Engine) string {
+	t.Helper()
+	at := time.Now().UTC().Add(-5 * 24 * time.Hour)
+	day := period.At(period.Day, at, e.Zone()).Label
+	payload, err := json.Marshal(map[string]any{
+		"agent_id": "seat-1", "turn_id": "turn-1", "phase": "execute", "model": "m-1", "provider_key": "primary",
+		"input_tokens": 321, "output_tokens": 12, "total_tokens": 333,
+		"spend_days": []any{map[string]any{"day": day, "input_tokens": 321, "output_tokens": 12, "total_tokens": 333}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.backends.Store.Events().Append(t.Context(), store.EventRecord{
+		ID: "phase-1", Type: "agent_phase_completed", Category: "agent", Time: at,
+		Tags: map[string]string{"agent_id": "seat-1", "turn_id": "turn-1"}, Payload: payload,
+	}); err != nil {
+		t.Fatalf("append a phase: %v", err)
+	}
+	return day
+}
+
+// waitForSpendOf waits until e's rows hold what [spendFiveDaysBack] spent on day.
+func waitForSpendOf(t *testing.T, e *Engine, day string) {
+	t.Helper()
 	waitUntil(t, 30*time.Second, "the day five days back to be published again", func() bool {
 		rows, err := usage.Spend(t.Context(), e.backends.Store.Replicated(), usage.SpendQuery{From: day, To: day})
 		return err == nil && len(rows) == 1 && rows[0].Input == 321
@@ -521,4 +861,80 @@ func copyAnswered(t *testing.T, e *Engine) string {
 		return err == nil && ok && answered.EstateInstance == instance
 	})
 	return instance
+}
+
+// ONE BUDGET HOLDS EVERY LOG'S ANSWER, for a boot waits for them all and what one log is
+// asked grows with its generations. A log that answers none of it is an error, never "its
+// rows lost nothing", and every such log is named.
+//
+// Mutations: give each question its own time; drop the budget; name the first alone.
+func TestTheLogsAnswerWhatTheRowsHoldInsideOneBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		domains, began := registeredDomains(), time.Now()
+		answered := make([]bool, len(domains))
+		err := askEveryLog(t.Context(), domains, func(ctx context.Context, i int, _ statelog.Domain) (bool, error) {
+			if i != 1 && i != 3 {
+				answered[i] = true
+				return false, nil
+			}
+			for range 3 {
+				select {
+				case <-ctx.Done():
+					return false, ctx.Err()
+				case <-time.After(statelog.WeighBudget - time.Second):
+				}
+			}
+			return false, nil
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), domains[1].Name()+": ") ||
+			!strings.Contains(err.Error(), domains[3].Name()+": ") {
+			t.Errorf("logs that never finished answering said %v, want both names and the deadline", err)
+		}
+		if took := time.Since(began); took != statelog.WeighBudget {
+			t.Errorf("the logs were asked for %s, want %s for all of them", took, statelog.WeighBudget)
+		}
+		for i, ok := range answered {
+			if !ok && i != 1 && i != 3 {
+				t.Errorf("%s was not asked", domains[i].Name())
+			}
+		}
+	})
+}
+
+// ONE LOG THAT SETTLES IT NEEDS NO OTHER. The node stays out over what that one lost, so a
+// log still silent once they are called late is waited for no longer, and refuses nothing.
+// Until then the others may add theirs, which the operator reads.
+//
+// Mutations: wait for every log; cut the others off at once; refuse over the silent one.
+func TestALogThatLostTheRowsEndsTheWaitForASilentOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		domains, began := registeredDomains(), time.Now()
+		answered := make([]bool, len(domains))
+		err := askEveryLog(t.Context(), domains, func(ctx context.Context, i int, _ statelog.Domain) (bool, error) {
+			switch i {
+			case 0:
+				return true, nil
+			case 1:
+				<-ctx.Done()
+				return false, ctx.Err()
+			case 2:
+				select {
+				case <-ctx.Done():
+					return false, ctx.Err()
+				case <-time.After(logLateAfter - time.Second):
+				}
+			}
+			answered[i] = true
+			return false, nil
+		})
+		if err != nil {
+			t.Errorf("with one log's word that settles it the logs said %v, want nothing refused", err)
+		}
+		if took := time.Since(began); took != logLateAfter {
+			t.Errorf("the logs were waited for %s, want %s", took, logLateAfter)
+		}
+		if !answered[2] {
+			t.Error("a log that answers before they are called late was cut off")
+		}
+	})
 }

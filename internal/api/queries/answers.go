@@ -285,9 +285,12 @@ type Sources struct {
 
 	// Advisor is the advisor log's reads (ADR-0164), nil on a node that
 	// reaches no copy, which leaves the findings, the run and the notices
-	// unregistered. AdvisorModel is what the Advisor's model pass runs on.
+	// unregistered. AdvisorModel is what the Advisor's model runs on, and EngineDocs the
+	// engine's documentation its look into a finding searches, nil where this process
+	// carries none.
 	Advisor      AdvisorLog
 	AdvisorModel modelpass.Models
+	EngineDocs   modelpass.Docs
 
 	// Machines is the same log's reads of what each node's machine did, nil where
 	// Advisor is, which leaves both questions of it unregistered.
@@ -633,6 +636,10 @@ type Sources struct {
 	// counts. Empty reads as the default, `engine`.
 	BackupFloor config.BackupFloor
 
+	// LogGenerations is the generation each log is at, by stream, which chooses its
+	// newest backup ([coord.NewestBackupOf]). A log not in it goes by time alone.
+	LogGenerations func(ctx context.Context) map[string]uint32
+
 	// GoneNodes is the data nodes the fleet still counts that are not there
 	// ([engine.Engine.GoneNodes]). Nil leaves the Advisor's source of them unread.
 	GoneNodes func(ctx context.Context) ([]advisor.GoneNode, error)
@@ -740,13 +747,18 @@ func (s Sources) withheld(f coord.Feature) error {
 	return err
 }
 
-// clock reads the injected time, or the wall clock, in UTC either way. It is
-// the only read of the wall clock in this package — see [Sources.Now].
-func (s Sources) clock() time.Time {
+// clock is [Sources.reading] in UTC, which every instant this package answers
+// or compares is in.
+func (s Sources) clock() time.Time { return s.reading().UTC() }
+
+// reading reads the injected time, or the wall clock with its monotonic
+// reading, which UTC would strip and the age of a lease's claim is judged on.
+// It is the only read of the wall clock in this package — see [Sources.Now].
+func (s Sources) reading() time.Time {
 	if s.Now == nil {
-		return time.Now().UTC()
+		return time.Now()
 	}
-	return s.Now().UTC()
+	return s.Now()
 }
 
 // trackerNow is the instant a tracker read is asked at ([worklet.TrackerNow]):

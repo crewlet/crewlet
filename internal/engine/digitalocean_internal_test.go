@@ -67,7 +67,7 @@ func TestADigitalOceanSeatsTokenReachesItsBox(t *testing.T) {
 	if seatSandbox(c, "sre") != nil {
 		t.Fatal("the agent writes box settings, so this would not prove Crewlet sets the token")
 	}
-	run := e.runEnvironment(t.Context(), c, seat, nil, nil, e.boxDefaults(c.Config, "sre"))
+	run := launchEnvironment(t.Context(), e, c, seat, nil, nil, e.boxDefaults(c.Config, "sre"))
 	if run.gap == nil || !run.gap.waiting() {
 		t.Fatalf("gap = %+v: want a run waiting for the digitalocean integration", run.gap)
 	}
@@ -78,7 +78,7 @@ func TestADigitalOceanSeatsTokenReachesItsBox(t *testing.T) {
 	e.secretsMu.Lock()
 	e.installSecrets(map[string]string{"DIGITALOCEAN_TOKEN_SRE": "fake-digitalocean-seat-token"})
 	e.secretsMu.Unlock()
-	run = e.runEnvironment(t.Context(), c, seat, nil, nil, e.boxDefaults(c.Config, "sre"))
+	run = launchEnvironment(t.Context(), e, c, seat, nil, nil, e.boxDefaults(c.Config, "sre"))
 	if run.gap != nil || run.credentials["DIGITALOCEAN_ACCESS_TOKEN"] != "fake-digitalocean-seat-token" {
 		t.Fatalf("credentials = %v, gap = %+v: want the sealed token as DIGITALOCEAN_ACCESS_TOKEN",
 			run.credentials, run.gap)
@@ -163,7 +163,7 @@ func TestASeatsToolCredentialInTheBoxNeverSignsOpenCodeIn(t *testing.T) {
 		e.secretsMu.Unlock()
 
 		seat := c.Org.AgentSeatByHandle("sre")
-		run := e.runEnvironment(t.Context(), c, seat, seatSandbox(c, "sre"), nil, e.boxDefaults(c.Config, "sre"))
+		run := launchEnvironment(t.Context(), e, c, seat, seatSandbox(c, "sre"), nil, e.boxDefaults(c.Config, "sre"))
 		if tc.line != "" && !slices.Equal(run.tools, []string{tc.env}) {
 			t.Fatalf("%s: tools = %v, want %s alone", tc.name, run.tools, tc.env)
 		}
@@ -175,7 +175,7 @@ func TestASeatsToolCredentialInTheBoxNeverSignsOpenCodeIn(t *testing.T) {
 		if agent.Harness() != string(config.HarnessOpenCode) {
 			t.Fatalf("%s: the entry is not OpenCode, so this case tests nothing", tc.name)
 		}
-		executor := newExecutorRun(agent, run)
+		executor := newExecutorEnv(agent, run)
 		if executor.env[tc.env] != "fake-seat-tool-token" {
 			t.Errorf("%s: the tool's token did not reach the box: %v", tc.name, executor.env)
 		}
