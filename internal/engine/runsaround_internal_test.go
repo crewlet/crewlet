@@ -827,4 +827,16 @@ func TestARunIsToldItsSeatsEndedTurnsWhoeverAsked(t *testing.T) {
 			t.Errorf("turn %d is told as %+v, want %+v with its words", i, s, want)
 		}
 	}
+
+	read := at(5).Packed()
+	r.begin(t, sandbox.PendingRun{TurnID: "run-b", AgentID: sweAgent, AgentHandle: "swe", Role: "SWE",
+		Harness: "claude-code", Requester: "ana", TaskDescription: "carry on", ConversationKey: "chatlet:c1",
+		TraceID: "tr-1", CreatedAt: time.Now().UTC(), Base: &sandbox.ConversationBase{ReadThrough: read},
+		Steer: sandbox.RunSteer{Seat: r.steers.anchor("run-b", sweAgent, "swe")}})
+	if _, err := r.desk.Meanwhile(t.Context(), "run-b", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if asked.After != read || len(asked.Except) != 0 {
+		t.Errorf("a turn that read its conversation through %d asks after %d, but for %v", read, asked.After, asked.Except)
+	}
 }
