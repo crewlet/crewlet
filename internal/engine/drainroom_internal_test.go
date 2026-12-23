@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -67,6 +68,7 @@ func TestAMessageWhoseLaunchADrainEndsIsThereWhenItsOnlyNodeIsBack(t *testing.T)
 	peak, _ := executor.ResidentPeakOn(executor.ClaudeCodeName, sandbox.Direct)
 	room := sandbox.BoxRoom{Memory: peak.Base(), CPU: firstRunCPU}
 	r, turns := newDrainRig(t), &heardTurns{}
+	r.doc = fmt.Sprintf(sandboxCompanyDoc, "")
 	r.room, r.entry = room, harnessProvider(t, chainMember{key: "default", agent: executor.ClaudeCodeName,
 		model: "claude-golden", runIn: config.PlacementDirect})
 	boots := func(onStart func()) *Engine {
