@@ -72,50 +72,65 @@ func TestARunsOwnEndLeavesNoLockOfItsHolds(t *testing.T) {
 	}
 }
 
-// A STOP BEFORE THE HARNESS STARTS PUTS BACK WHAT THE RUN'S START WROTE in the
-// home, and exits as the signal says: the script holds nothing yet, but Codex's,
-// Copilot's and Muse Code's settings were written before it began (Kimi Code's
-// servers too, which wait for the next run's clear). It is stopped as it has
-// published itself, by a function: a busybox that prefers its applets passes
-// over a stand-in on PATH.
+// A RUN THAT ENDS BEFORE ITS HARNESS STARTS PUTS BACK WHAT ITS START WROTE in the
+// home, stopped, exiting as the signal says, or refused for its harness's
+// release: the script holds nothing yet, but Codex's, Copilot's, Grok Build's
+// and Muse Code's settings were written before it began (Kimi Code's servers
+// too, which wait for the next run's clear). It is stopped as it has published
+// itself, and its release answered, by functions: a busybox that prefers its
+// applets passes over a stand-in on PATH.
 //
-// Mutation: set the traps of any of the three only where its harness starts.
-func TestAStopBeforeAHarnessStartsPutsTheHomeBack(t *testing.T) {
+// Mutation: set the traps of any of the four only where its harness starts.
+func TestARunThatEndsBeforeItsHarnessStartsPutsTheHomeBack(t *testing.T) {
 	t.Parallel()
+	own := func(home string, p executor.Paths) map[string]string {
+		return map[string]string{p.CopilotSettings(): `{"model":"own"}`, p.CopilotInstructions(): "OWN\n",
+			p.MuseSettings(): `{"own":1}`, p.CodexLiveConfig(): "model = \"own\"\n", p.GrokConfig(): "own = 1\n",
+			home + "/.claude/CLAUDE.md": "OWN\n", home + "/.qwen/QWEN.md": "OWN\n"}
+	}
+	stopped := `mv() { command mv "$@" || return; case "$3" in */job-script) kill -s TERM $$;; esac; }` + "\n"
+	programs := map[string]string{executor.CodexName: "codex", executor.CopilotName: "copilot", executor.GrokName: "grok",
+		executor.MuseName: "muse"}
 	for name, boxed := range creditBoxes {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			forEachShell(t, func(t *testing.T, sh boxShell) {
-				runner, box := boxed(t)
-				if err := runner.Install(t.Context(), box); err != nil {
-					t.Fatal(err)
+		for how, exits := range map[string]string{"stopped": "143\n", "refused": "1\n"} {
+			prelude := stopped
+			if how == "refused" {
+				if programs[name] == "" {
+					continue
 				}
-				runsUnder(t, box, sh, `mv() { command mv "$@" || return; case "$3" in */job-script) kill -s TERM $$;; esac; }`+"\n")
-				p := executor.PathsFor(box)
-				own := map[string]string{p.CopilotSettings(): `{"model":"own"}`, p.CopilotInstructions(): "OWN\n",
-					p.MuseSettings(): `{"own":1}`, p.CodexLiveConfig(): "model = \"own\"\n",
-					box.Home() + "/.claude/CLAUDE.md": "OWN\n", box.Home() + "/.qwen/QWEN.md": "OWN\n"}
-				for file, text := range own {
-					plantFile(t, file, text)
-				}
-				handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go", System: "Work well."})
-				if err != nil {
-					t.Fatalf("Start: %v", err)
-				}
-				awaitOver(t, runner, box, handle, time.Minute, "its script stops itself")
-				if done := boxFile(t, box, p.Done()); done != "143\n" {
-					t.Errorf("stopped as it began the script exited %q, want 143", done)
-				}
-				for file, text := range own {
-					if got := boxFile(t, box, file); got != text {
-						t.Errorf("the run ended with the home's own %s holding %q", file, got)
+				prelude = programs[name] + "() { echo '" + programs[name] + "-cli 0.0.1'; }\n"
+			}
+			t.Run(name+"/"+how, func(t *testing.T) {
+				t.Parallel()
+				forEachShell(t, func(t *testing.T, sh boxShell) {
+					runner, box := boxed(t)
+					if err := runner.Install(t.Context(), box); err != nil {
+						t.Fatal(err)
 					}
-				}
-				if left := heldBeside(t, box.Home()); len(left) != 0 {
-					t.Errorf("the run ended and left of its holds %q", left)
-				}
+					runsUnder(t, box, sh, prelude)
+					p := executor.PathsFor(box)
+					for file, text := range own(box.Home(), p) {
+						plantFile(t, file, text)
+					}
+					handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go", System: "Work well."})
+					if err != nil {
+						t.Fatalf("Start: %v", err)
+					}
+					awaitOver(t, runner, box, handle, time.Minute, "its script ends before its harness starts")
+					if done := boxFile(t, box, p.Done()); done != exits {
+						t.Errorf("%s as it began the script exited %q, want %q", how, done, exits)
+					}
+					for file, text := range own(box.Home(), p) {
+						if got := boxFile(t, box, file); got != text {
+							t.Errorf("the run ended with the home's own %s holding %q", file, got)
+						}
+					}
+					if left := heldBeside(t, box.Home()); len(left) != 0 {
+						t.Errorf("the run ended and left of its holds %q", left)
+					}
+				})
 			})
-		})
+		}
 	}
 }
 
