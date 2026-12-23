@@ -490,6 +490,34 @@ test("a trace narrows the pages, the axis and the live rows", async () => {
   location.hash = "#/";
 });
 
+// ONE MEET IS THE ENGINE'S FILTER TOO, and a page's rows are kept by the meet
+// each names, as the live ones are: a page read back from the store named none,
+// so the log a meet's page links to dropped every row the engine had answered.
+//
+// Mutation: narrow the rows by another field, or drop `meet_id` from the
+// filters.
+test("a meet narrows the pages, the axis and every row, live or read back", async () => {
+  const stored = liveRow("s-1", "swe joined the meet", { meet_id: "m-1", type: "meet_joined" });
+  const asked = await mountAt(
+    "#/live/events?meet=m-1&window=30d",
+    [
+      liveRow("l-1", "pm spoke in the meet", { meet_id: "m-1" }),
+      liveRow("l-2", "another meet", { meet_id: "m-2" }),
+    ],
+    (what) =>
+      what === "events"
+        ? { events: [stored], next: null, exhausted: true }
+        : { bucket: "day", bars: [], total: 0, failed: 0, by_category: {} },
+  );
+  for (const what of ["events", "event_series"]) {
+    expect(asked.find((a) => a.what === what)?.params.meet_id).toBe("m-1");
+  }
+  expect(screen.getByText("swe joined the meet")).toBeTruthy();
+  expect(screen.getByText("pm spoke in the meet")).toBeTruthy();
+  expect(screen.queryByText("another meet")).toBeNull();
+  location.hash = "#/";
+});
+
 // "FAILURES ONLY" IS ASKED OF THE ENGINE, on the pages and the axis alike.
 //
 // It narrowed the rows this tab held, so the axis counted every event in the

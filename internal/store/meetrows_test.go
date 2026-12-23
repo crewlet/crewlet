@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"database/sql"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -9,17 +10,17 @@ import (
 	"github.com/crewlet/crewlet/internal/store"
 )
 
-// A MEET'S ROW IS FOUND BY THE MEET AND BY EVERY SEAT IT NAMES, and only a
-// meet's row lends those fields that meaning.
-//
-// A meet's rows name their seats in fields of their own (`sender`, `seat`,
-// `caller`, each addressee in `to`, each seat in `seats`), which on a row of
-// no meet (a fleet move's `to`, a code read's `seat`) name nobody. The meet's
-// id is the row's `meet_id` column, off the tag the writer's rule lifts.
+// A MEET'S ROW IS FOUND BY THE MEET AND BY EVERY SEAT IT NAMES, and a listed one
+// names its meet, since a log narrowed to one meet keeps a row by it. Only a
+// meet's row lends its seats' fields (`sender`, `seat`, `caller`, `to`, `seats`)
+// that meaning: on a row of no meet (a fleet move's `to`, a code read's `seat`)
+// they name nobody. The meet's id is the row's `meet_id` column, off the tag the
+// writer's rule lifts.
 //
 // Mutation: drop the meet's seats from the parties, and each seat finds only
 // the rows its tags name; read them on every row, and ops is a party to the
-// row of no meet; write no meet_id column, and the column reads empty.
+// row of no meet; write no meet_id column, and the column reads empty; leave
+// MeetID off the read row, and the listing names no meet.
 func TestAMeetsRowIsFoundByTheMeetAndEverySeatItNames(t *testing.T) {
 	t.Parallel()
 	db := open(t)
@@ -87,5 +88,16 @@ func TestAMeetsRowIsFoundByTheMeetAndEverySeatItNames(t *testing.T) {
 		if columns[id] != meet {
 			t.Errorf("row %s has meet_id %q, want %q", id, columns[id], meet)
 		}
+	}
+	listed, err := log.List(t.Context(), store.ListQuery{FloorAt: time.Now(), At: time.Now(), Limit: 10})
+	if err != nil {
+		t.Fatalf("list every row: %v", err)
+	}
+	named := map[string]string{}
+	for _, row := range listed {
+		named[row.ID] = row.MeetID
+	}
+	if !maps.Equal(named, want) {
+		t.Errorf("the listed rows name meets %v, want %v", named, want)
 	}
 }
