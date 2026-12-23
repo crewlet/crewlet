@@ -244,17 +244,15 @@ func piHolds(file string) string {
 // piWholeProgram exits 0 where pi would continue the session file its first
 // argument names, under the id its second gives, with no message lost, and
 // [piDamaged] where it would not: another header, a parent missing or named by none
-// on the way from its last entry to the root (pi writes null for a root), or a
-// message entry there that holds nothing, on which pi ends. NO MESSAGE IS LOST above
-// the file's first one, the system message holding the whole prompt, nor past what
-// the newest compaction kept; but there pi starts from its default tools and the
-// system messages it still reaches, so the session's are printed for `--tools`: the
-// compaction's own, as every later one changed them, and the rest of [piTools] as
-// off. READ AS PI READS IT, by JSON.parse, lines ending at a newline alone and one
-// that does not parse passed over. Any other exit is no answer.
-// AN ENTRY OF A KIND PI DOES NOT KNOW IS LEFT OUT without a word (measured on 1.6.0
-// and 1.11.0): how many of those the model would be told are none of [piKinds] is
-// printed last, after a space, and a session with nothing else to tell is no whole one.
+// on the way from its last entry to the root (null for a root), or an empty message
+// there, on which pi ends. NO MESSAGE IS LOST above the first, the system message, nor
+// past what the newest compaction kept; but there pi starts from its default tools, so
+// the session's are printed for `--tools`: the compaction's own, as later ones changed
+// them, and the rest of [piTools] as off. READ AS PI READS IT: lines end at a newline
+// alone, and one that does not parse is passed over. Any other exit is no answer.
+// AN ENTRY OF A KIND PI DOES NOT KNOW IS LEFT OUT without a word (1.6.0 and 1.11.0): how
+// many the model would be told are none of [piKinds] is printed last, after a space, and
+// a session with nothing else to tell is no whole one.
 const piWholeProgram = `const fs = require("fs"), [, file, id] = process.argv, up = new Map()
 const own = "` + piTools + `".split(" "), kinds = "` + piKinds + `".split(" ")
 let head, last, first
