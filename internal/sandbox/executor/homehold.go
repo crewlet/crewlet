@@ -411,8 +411,8 @@ func putBackHomeAt(live, held, box string, kind sandbox.HomeLeftKind) string {
 // file where its record is not a file. A RUN WHOSE OWN ENTRY IS GONE (the one
 // its token names, else the one naming its box and held path) changes nothing,
 // saying so where a record of its own stands: a host that dropped it as lapsed,
-// a box paused past the lease, may have put the person's own back since. A
-// subshell, for the lock's trap; the records go last, for a rerun.
+// or this run, stopped before its records went, may have put the person's own
+// back since. A subshell, for the lock's trap; the records go last, for a rerun.
 func sharedRelease(restore bool) string {
 	failed, gone, lost, back := "$crt was not released", `"$cro" "$crt"`, "", ""
 	if restore {
@@ -424,7 +424,7 @@ func sharedRelease(restore bool) string {
 		"STANDS", sharedStands(`"$t"`), "NONE", heldNone, "SHARED", heldShared,
 		"TARGET", homeTarget(`"$crl"`, "t"), "LAPSED", `crr=; for f in "$crh" "$crn" "$crt" "$cro"; do `+
 			`{ [ ! -e "$f" ] && [ ! -L "$f" ]; } || crr=1; done; [ -z "$crr" ] || echo "crewlet: $crl was no longer held `+
-			`by the run, its entry gone (dropped as lapsed), so nothing was written back" >&2`).Replace(
+			`by the run, its entry gone, so nothing was written back" >&2`).Replace(
 		`( t=; if [ -f "$crt" ] && [ ! -L "$crt" ]; then t=$(cat "$crt") || t=; fi; [ -n "$t" ] || TARGET; ` +
 			`o=; if [ -f "$cro" ] && [ ! -L "$cro" ]; then o=$(cat "$cro") || o=; fi; ` +
 			// ITS STEPS IN A SUBSHELL OF THEIR OWN, so the lock goes however they
