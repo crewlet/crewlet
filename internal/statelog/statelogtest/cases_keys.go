@@ -87,9 +87,10 @@ func Keys(c Candidate, ops, kinds, roster []string) []error {
 	return out
 }
 
-// rowOf reports whether a row of the table names the key where it stands.
+// rowOf reports whether a row of the table names the key where it stands. A
+// retired row states no path, so it names none.
 func (k recordKey) rowOf(row statelog.VersionedField) bool {
-	return !row.Retired && row.Equals == k.equals && (row.Op == "" || row.Op == k.op || k.equals != "") &&
+	return row.Equals == k.equals && (row.Op == "" || row.Op == k.op || k.equals != "") &&
 		slices.Equal(row.Path, k.path)
 }
 

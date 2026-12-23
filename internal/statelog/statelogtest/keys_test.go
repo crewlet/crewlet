@@ -72,8 +72,8 @@ func keyed() statelogtest.Candidate {
 // without the field, and no other case sees it.
 //
 // Mutations: judge a key by its type alone, so a row at one path covers two;
-// ignore the op a row is narrowed to; count a retired row; skip an embedded
-// struct's keys, or those beneath a map or a list.
+// ignore the op a row is narrowed to; skip an embedded struct's keys, or those
+// beneath a map or a list.
 func TestTheSuiteNamesAKeyWithNoRow(t *testing.T) {
 	t.Parallel()
 	ops, kinds := []string{"begin", "patch"}, []string{"file", "page"}

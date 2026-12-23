@@ -1,0 +1,76 @@
+atlasdomain.Claim.denied
+atlasdomain.Claim.entry
+atlasdomain.Claim.external
+atlasdomain.Claim.facet
+atlasdomain.Claim.fact
+atlasdomain.Claim.id
+atlasdomain.Claim.name
+atlasdomain.Claim.observed_at
+atlasdomain.Claim.relation
+atlasdomain.Claim.slot
+atlasdomain.Claim.source
+atlasdomain.Claim.target
+atlasdomain.Claim.value
+atlasdomain.Eviction.evicted_at
+atlasdomain.Eviction.evicted_by
+atlasdomain.Eviction.node_id
+atlasdomain.Eviction.readmitted
+atlasdomain.Expire.through
+atlasdomain.Generation.by
+atlasdomain.Generation.from
+atlasdomain.Generation.generation
+atlasdomain.Generation.given_up
+atlasdomain.Generation.prev_highest
+atlasdomain.Generation.stream_created_at
+atlasdomain.MutationRecord.actor
+atlasdomain.MutationRecord.actor_kind
+atlasdomain.MutationRecord.mutation
+atlasdomain.MutationRecord.operator_id
+atlasdomain.Read.claims
+atlasdomain.Read.observed_at
+atlasdomain.Read.source
+atlasdomain.Read.withdrawn
+atlasdomain.RecordEnvelope.created_at
+atlasdomain.RecordEnvelope.gen
+atlasdomain.RecordEnvelope.needs
+atlasdomain.RecordEnvelope.op
+atlasdomain.RecordEnvelope.op_id
+atlasdomain.RecordEnvelope.scope
+atlasdomain.RecordEnvelope.subject
+atlasdomain.RecordEnvelope.writer
+atlasdomain.Ref.key
+atlasdomain.Ref.kind
+atlasdomain.ScopeSet.Subject
+atlasdomain.ScopeSet.Terms
+atlasdomain.ScopeTerm.e
+atlasdomain.ScopeTerm.k
+atlasdomain.Source.evidence
+atlasdomain.Source.kind
+atlasdomain.Source.name
+atlasdomain.Source.turn
+atlasdomain.Subject.i
+atlasdomain.Subject.k
+atlasdomain.Target.id
+atlasdomain.Target.key
+atlasdomain.Target.kind
+atlasdomain.Value.private
+atlasdomain.Value.text
+atlasdomain.Value.type
+kind barrier
+kind entry
+kind eviction
+kind expiry
+kind generation
+kind trimmed
+kind value
+op barrier
+op claim
+op eviction
+op expire
+op generation
+op purge
+op trimmed
+statelog.GivenUp.generation
+statelog.GivenUp.node
+statelog.GivenUp.seq
+statelog.GivenUp.stored_at
