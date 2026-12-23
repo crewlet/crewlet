@@ -45,7 +45,7 @@ func (g *guarding) asking(t *testing.T, url string, n, past int) int {
 // A KEY IS JUDGED ONCE THE BROWSER HAS SETTLED WHERE THE FOCUS IS: a person's
 // word on a page lets their text into the page; with a Tab on its way into
 // another site's frame whose process the case holds, text, a named key and a
-// chord are each refused page_unresponsive once control.event_ms passed, the
+// chord are each refused no_answer once control.event_ms passed, the
 // word notwithstanding; and once the frame goes on, text is judged by the
 // field the Tab reached there. Neither page hears any of them. On each pin, on
 // the probe's clock, moved once the guard waits for the frame.
@@ -117,7 +117,7 @@ fetch('/beacon/frame-ready')
 				t.Fatalf("%s was judged while the frame did not answer: %+v", w.what, c.outcome(t, c.seq))
 			}
 			g.probe.Do(map[string]any{"op": "advance", "ms": bound}, &struct{}{})
-			refusedAt(t, w.what+" while the frame does not answer", c.outcome(t, c.seq), 0, browser.RefusedPageUnresponsive)
+			refusedAt(t, w.what+" while the frame does not answer", c.outcome(t, c.seq), 0, browser.RefusedNoAnswer)
 		}
 		g.page.Release("frame")
 		awaitBeacon(t, g.page, "frame-focus")

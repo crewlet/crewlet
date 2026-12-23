@@ -74,7 +74,7 @@ const PRESSABLE = /^[\x20-\x7e]$/
 export const REASONS = Object.freeze([
   ...["dialog_open", "tab_changed", "frame_unknown", "out_of_view", "sensitive_field", "unknown_field"],
   ...["keys_only", "no_selection", "picker_hidden", "no_dialog", "no_select", "option_unknown", "no_tab"],
-  ...["nav_failed", "page_crashed", "boot_changed", "not_held", "page_unresponsive", "undeclared"],
+  ...["nav_failed", "page_crashed", "boot_changed", "not_held", "no_answer", "page_unresponsive", "undeclared"],
 ])
 
 // NAVIGATE is the page's method each navigation calls.
@@ -540,7 +540,7 @@ export class Input {
         // Nothing is offered of a read past its bound or its hold: what it
         // holds is let go once it comes.
         void reading.then(drop)
-        return read === LATE ? "page_unresponsive" : "not_held"
+        return read === LATE ? "no_answer" : "not_held"
       }
       if (read.value === PICKER) return "picker_hidden"
       if (read.value?.held !== undefined) {
@@ -555,7 +555,7 @@ export class Input {
     }
     if (e.kind === "mouse" && e.button === "middle" && press) {
       const armed = await this.within(unpaste(record, x, y, this.log))
-      if (armed === LATE || !this.holds()) return armed === LATE ? "page_unresponsive" : "not_held"
+      if (armed === LATE || !this.holds()) return armed === LATE ? "no_answer" : "not_held"
     }
     let why = await this.modifiers(record, e.modifiers ?? [])
     why ??= await this.call(record, () => page.mouse.move(x, y))
@@ -586,7 +586,7 @@ export class Input {
   // nothing, as a press on a node gone would.
   async pressBack(record, back, x, y) {
     const landing = await this.within(lands(record, back, { x, y }, this.log))
-    if (landing === LATE || !this.holds()) return landing === LATE ? "page_unresponsive" : "not_held"
+    if (landing === LATE || !this.holds()) return landing === LATE ? "no_answer" : "not_held"
     if (landing.value === "picker") return "picker_hidden"
     if (landing.value === "moved") return undefined
     const clicks = back.e.clicks ?? 1
@@ -693,7 +693,7 @@ export class Input {
   async finding(turn, record) {
     if (turn.found !== undefined && turn.on === record) return undefined
     const read = await this.within(this.guard.check(record))
-    if (read === LATE || read.error !== undefined) return "page_unresponsive"
+    if (read === LATE || read.error !== undefined) return "no_answer"
     if (!this.holds()) return "not_held"
     turn.found = read.value
     turn.on = record
@@ -720,7 +720,7 @@ export class Input {
     if (record.crashed) return "page_crashed"
     if (this.prompts.dialogOn(record.page)) return "dialog_open"
     const read = await this.within(this.guard.check(record, { copy: this.bounds.text_chars }))
-    if (read === LATE || read.error !== undefined) return "page_unresponsive"
+    if (read === LATE || read.error !== undefined) return "no_answer"
     if (!this.holds()) return "not_held"
     turn.found = read.value
     turn.on = record

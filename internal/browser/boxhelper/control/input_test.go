@@ -790,7 +790,7 @@ func TestARelaunchForgetsWhatWasPressed(t *testing.T) {
 // A HUNG CALL IS ANSWERED AND LATER BATCHES GO ON: a call on the page that
 // never returns is answered page_unresponsive at its event once
 // control.event_ms has passed, and the next batch applies; a press whose
-// popup select's read runs past that bound is answered alike, nothing
+// popup select's read runs past that bound is no_answer, never sent, nothing
 // offered, and the frame session the read opened is let go once it comes.
 // On the probe's clock, its bound set here, on each Node.
 //
@@ -820,8 +820,8 @@ func TestAHungCallIsAnsweredAndLaterBatchesGoOn(t *testing.T) {
 		p.send(3, leftPress())
 		p.do("advance", eventMS)
 		p.do("apply_done")
-		if got := p.last.answers(3); len(got) != 1 || got[0].Reason != browser.RefusedPageUnresponsive {
-			t.Errorf("a press whose popup read hung was answered %+v, want page_unresponsive", got)
+		if got := p.last.answers(3); len(got) != 1 || got[0].Reason != browser.RefusedNoAnswer {
+			t.Errorf("a press whose popup read hung was answered %+v, want no_answer", got)
 		}
 		if got := p.last.calls(from); !slices.Equal(got, []string{"read", "detach"}) {
 			t.Errorf("a popup read past its bound called the page %q, want its frame's session let go as it came", got)
@@ -1178,7 +1178,7 @@ func TestTheGuardIsReadOnceABatchUntilFocusMayMove(t *testing.T) {
 
 // A KEY OR TEXT WAITS FOR THE GUARD, BOUNDED AS A PAGE'S CALL IS: on a page
 // showing a dialog it is dialog_open, the guard never asked; a read of the
-// field that outlasts control.event_ms is page_unresponsive; and a hold that
+// field that outlasts control.event_ms is no_answer; and a hold that
 // ended while the guard read refuses it not_held. None is inserted. On the
 // probe's clock, its bound set here, over a stand-in page and guard, on each
 // Node.
@@ -1215,7 +1215,7 @@ func TestAKeyOrTextWaitsForTheGuardBoundedAsAPagesCallIs(t *testing.T) {
 			t.Fatalf("text waiting on the guard was answered %+v before control.event_ms", a.answers(1))
 		}
 		p.do("advance", 1)
-		refused("text the guard read past control.event_ms", 1, browser.RefusedPageUnresponsive, "check")
+		refused("text the guard read past control.event_ms", 1, browser.RefusedNoAnswer, "check")
 
 		p.do("new", map[string]any{"event_ms": eventMS})
 		p.do("held", jobA, 1, browser.HoldHeld)

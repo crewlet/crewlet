@@ -10174,10 +10174,10 @@ and `no_tab`, an id the box does not have open, or a page when none is in view;
 `option_unknown`, a `value` the select did not offer; `nav_failed`, a
 navigation that did not commit; `page_crashed`; `boot_changed`, a batch read
 from another boot of the browser, at its first event; `not_held`, no held hold
-of the batch's epoch; `page_unresponsive`, an event the browser did not finish
-in time, which may still take effect, or a key, text or copy, never sent, where
-a frame did not say in time whether it has the focus; and `undeclared`, a batch the box's build
-cannot read whole.
+of the batch's epoch; `no_answer`, an event never sent, as the page, or a frame
+of another site that may have the focus, did not answer in time;
+`page_unresponsive`, an event the browser did not finish in time, which may
+still take effect; and `undeclared`, a batch the box's build cannot read whole.
 
 **Retry rule.** Send one batch at a time for a hold, each the next `seq`. A
 batch answered `503` with `outcome: unknown`, or not answered at all, is sent
