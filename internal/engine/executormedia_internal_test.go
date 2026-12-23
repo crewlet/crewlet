@@ -381,8 +381,8 @@ func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 	if reads > sandbox.MediaReadersRoom {
 		t.Errorf("the gate's reads take %v at the floor, past its room, %v", reads, sandbox.MediaReadersRoom)
 	}
-	if got := reads.Round(100 * time.Millisecond).String(); got != "24.7s" {
-		t.Errorf("the gate's reads take %s at the floor, and sandbox.MediaReadersRoom's doc states 24.7s: "+
+	if got := reads.Round(100 * time.Millisecond).String(); got != "26s" {
+		t.Errorf("the gate's reads take %s at the floor, and sandbox.MediaReadersRoom's doc states 26s: "+
 			"restate it", got)
 	}
 }

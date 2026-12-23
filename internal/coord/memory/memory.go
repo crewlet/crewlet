@@ -666,11 +666,10 @@ func (b *Backend) list(ctx context.Context, keep func(*record, time.Time) bool) 
 	return out, nil
 }
 
-// PreferredResources returns resources of this class whose hint names nodeID,
-// lapsed ones included — that is the hint's whole purpose. A live-only read
-// would answer nothing in exactly the case it exists for: a node coming back
-// from a restart looking for the seats it had warm.
-func (b *Backend) PreferredResources(ctx context.Context, class coord.Class, nodeID string) (map[string]struct{}, error) {
+// PreferredNodes returns the node each resource of this class was last claimed
+// for, lapsed ones included — that is the hint's whole purpose. A live-only read
+// would answer nothing in exactly the case it exists for: a resource nobody holds.
+func (b *Backend) PreferredNodes(ctx context.Context, class coord.Class) (map[string]string, error) {
 	if err := checkClass(class); err != nil {
 		return nil, err
 	}
@@ -679,10 +678,10 @@ func (b *Backend) PreferredResources(ctx context.Context, class coord.Class, nod
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	out := map[string]struct{}{}
+	out := map[string]string{}
 	for _, r := range b.rows {
-		if class.Holds(r.resource) && r.preferred == nodeID {
-			out[r.resource] = struct{}{}
+		if class.Holds(r.resource) && r.preferred != "" {
+			out[r.resource] = r.preferred
 		}
 	}
 	return out, nil

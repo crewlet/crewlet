@@ -249,10 +249,11 @@ func joinBroker(t *testing.T) *server.Server {
 func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 	t.Parallel()
 	const domain, other, vectors, untouched = "tracker", "knowledge_base", "vectors", "chat"
+	live := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	holds := func(generations map[string]uint32) coord.NodePositions {
 		row := coord.NodePositions{NodeID: "holder", Domains: map[string]coord.DomainPosition{}}
 		for name, generation := range generations {
-			row.Domains[name] = coord.DomainPosition{Generation: generation}
+			row.Domains[name] = coord.DomainPosition{Generation: generation, StreamCreatedAt: live}
 		}
 		return row
 	}
@@ -266,6 +267,13 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 		Domains: map[string]coord.DomainPosition{domain: {Generation: 1}, other: {Generation: 1},
 			vectors: {Generation: 3}, untouched: {}}}
 	unready := func(nodes ...string) *statelog.NoOffer { return &statelog.NoOffer{Unready: nodes} }
+	on := func(stream time.Time) coord.NodePositions {
+		row := holder("")
+		at := row.Domains[domain]
+		at.StreamCreatedAt = stream
+		row.Domains[domain] = at
+		return row
+	}
 	for name, tc := range map[string]struct {
 		none  *statelog.NoOffer
 		rows  []coord.NodePositions
@@ -284,6 +292,10 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 		// ONE NOBODY EVER RE-ANCHORED, whose missing entry reads as generation 0 too.
 		"a holder that does not run one of the logs": {unready("holder"),
 			[]coord.NodePositions{holds(map[string]uint32{domain: 2, other: 1, vectors: 3})}, statelog.StopNoDonor},
+		// THE NUMBER ASKED FOR, of the stream the log had before it was built again.
+		"a holder on a stream that was deleted": {unready("holder"),
+			[]coord.NodePositions{on(live.Add(-time.Hour))}, statelog.StopNoDonor},
+		"a holder on the live stream":       {unready("holder"), []coord.NodePositions{on(live)}, ""},
 		"a node the register does not hold": {unready("holder"), nil, statelog.StopNoDonor},
 		"a donor at its transfer limit":     {&statelog.NoOffer{Busy: true}, nil, ""},
 		"an artefact that did not survive": {&statelog.NoOffer{Unfit: true},
@@ -310,7 +322,7 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 			[]coord.NodePositions{holder("licence_expired")}, statelog.StopNoDonor},
 	} {
 		need := joinNeed{passed: []string{domain}, rows: tc.rows,
-			want: statelog.OfferRequest{Generations: needed}}
+			want: statelog.OfferRequest{Generations: needed, StreamCreatedAt: map[string]time.Time{domain: live}}}
 		if got := need.unanswered(tc.none).waits(); got != tc.waits {
 			t.Errorf("%s: the node waits over %q, want %q", name, got, tc.waits)
 		}

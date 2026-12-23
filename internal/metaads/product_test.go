@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -618,6 +619,27 @@ func TestEveryObjectARequestNamesIsHeldToTheSeat(t *testing.T) {
 	a := answer.(metaads.Answer)
 	if strings.Contains(a.Document, "999") || !strings.Contains(a.Document, "702") || a.Withheld != 1 {
 		t.Errorf("an audience's ads across ad accounts answered %+v", a)
+	}
+}
+
+// AN ID IS NEVER DOTS ALONE: a path parameter of dots is refused as invalid
+// before a request names it.
+//
+// Mutation: hold an ID to its letters alone, and this fails.
+func TestAnIDIsNeverDotsAlone(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{".", "..", "...", " .. "} {
+		fx := newFixture(t, "operate", true)
+		_, err := fx.p.Run(t.Context(), fx.call(metaads.ToolRead, map[string]any{"operation": "campaign.get",
+			"path": map[string]any{"campaign_id": id}}))
+		refusedAs(t, err, growth.RefusedInvalid, "campaign_id")
+		fx.f.mu.Lock()
+		for _, r := range fx.f.requests {
+			if slices.Contains(strings.Split(r.URL.Path, "/"), strings.TrimSpace(id)) {
+				t.Errorf("the campaign %q was asked for at %s", id, r.URL.Path)
+			}
+		}
+		fx.f.mu.Unlock()
 	}
 }
 

@@ -38,10 +38,7 @@ func TestANodeAPeerReanchoredPastIsSentToAdopt(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
 	s := e.core.Load().log
-	if res, err := e.native.Load().writer.EvictNode(t.Context(), "op-1", "node-x"); err != nil ||
-		res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("a write: %+v, %v", res, err)
-	}
+	mustEvict(t, e, "a write", "op-1", "node-x")
 	logs := map[string]*jetstream.DomainLog{}
 	for _, name := range s.held().order {
 		logs[name] = s.Domain(name).log
@@ -156,10 +153,7 @@ func TestANodeLeftOnARebuiltLogAdoptsTheReanchoredGeneration(t *testing.T) {
 	quietTheCollector(e)
 	s := e.core.Load().log
 	running := s.Domain(worklet.Domain{}.Name())
-	if res, err := e.native.Load().writer.EvictNode(t.Context(), "op-before", "node-x"); err != nil ||
-		res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("a write before the rebuild: %+v, %v", res, err)
-	}
+	mustEvict(t, e, "a write before the rebuild", "op-before", "node-x")
 	rows := copyEstate(t, back)
 
 	js, err := natsjs.New(q.Conn())
@@ -228,10 +222,8 @@ func TestANodeLeftOnARebuiltLogAdoptsTheReanchoredGeneration(t *testing.T) {
 		t.Fatalf("the runner is keyed to %s, want the rebuilt stream's %s", got, live)
 	}
 	waitUntil(t, 30*time.Second, "the node to admit seats again", hydrated(t, e))
-	res, err := e.native.Load().writer.EvictNode(t.Context(), "op-after", "node-y")
-	if err != nil || res.Outcome != statelog.OutcomeApplied || res.Position.Generation != next {
-		t.Fatalf("a write after the adoption: %+v, %v — want it applied in generation %d",
-			res, err, next)
+	if res := mustEvict(t, e, "a write after the adoption", "op-after", "node-y"); res.Position.Generation != next {
+		t.Fatalf("the write after the adoption landed at %s, want generation %d", res.Position, next)
 	}
 }
 
@@ -257,10 +249,7 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 	quietTheCollector(e)
 	s := e.core.Load().log
 	running := s.Domain(worklet.Domain{}.Name())
-	res, err := e.native.Load().writer.EvictNode(t.Context(), "op-before", "node-x")
-	if err != nil || res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("a write: %+v, %v", res, err)
-	}
+	res := mustEvict(t, e, "a write", "op-before", "node-x")
 	stance := running.runner.Stance()
 	rows := copyEstate(t, back)
 	// THE RUNNER'S STANCE ACROSS THE COPY tells apart the two ways the copy can
@@ -400,8 +389,8 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 	}
 	// A DONOR THAT IS NOT READY ENDS NO FAULT OF THIS NODE'S OWN, a full volume say:
 	// the alarm would clear at one ask and fire again at the next.
-	s.snapshotAsked(joinUnable, nil)
-	s.snapshotAsked(joinDonorUnready, nil)
+	s.snapshotAsked(joinUnable, joinNeed{})
+	s.snapshotAsked(joinDonorUnready, joinNeed{})
 	if halt, stands := running.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopNotInstalled {
 		t.Fatalf("Halted = %+v (%v) once a busy donor answered, want %s", halt, stands, statelog.StopNotInstalled)
 	}

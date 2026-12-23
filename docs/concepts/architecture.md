@@ -426,7 +426,7 @@ most of a fleet's mail.
 
 **The mailbox exists whether or not the seat is running.** A seat's inbox is a
 durable consumer created with nothing attached; it retains what is
-published while no node holds the seat. So a rolling upgrade, a seat moving between nodes and a node still booting lose nothing. Every node creates a mailbox for *every* seat in the company, not its own share: the mailbox streams use interest retention, so a
+published while no node holds the seat. So a rolling upgrade, a seat moving between nodes and a node still booting lose nothing. Every node creates a mailbox for *every* seat in the company, not only for those it runs: the mailbox streams use interest retention, so a
 publish to a subject no durable consumer covers is dropped silently.
 
 **One trace covers the whole path.** The webhook edge starts the span, the wake
@@ -662,7 +662,7 @@ days keep none.
 | **`access_told`** · `access_certificates` · `access_commands` · `access_verdicts` · `access_growth` · `access_seat_removals` · … | Each seat's access history, derived from `CREWLET_ACCESS_LOG`: what each turn of a seat was told about its own access (the snapshot it ran under and the changes since the seat's previous told record, the newest of which is the seat's baseline), every SSH certificate the engine signed (its public facts, never a key) and every SSH command it ran or a person denied, the command's text sealed under the fleet keyring and only its stdin's and output's sizes and digests kept, and every verdict on a [delegated request](../guides/delegated-decisions.md), its subject and its giver's words sealed the same way, and every step of a growth act (a call made, a held call's ask, answer and outcome), with digests, bounded values and money in micros, never a credential, a person's data or published text. Kept for the company's `access_history.retention_days` ([ADR-0103](../../adr/0103-a-seats-access-and-its-ssh-sessions-are-records-on-a-log-of-their-own.md)) |
 | **`atlas_entries`** · `atlas_claims` · `atlas_purges` · … | What people record about what the company runs on, derived from `CREWLET_ATLAS_LOG`: each entry a claim was made about, every claim with its source and when it was seen (a voice's newer claim on a fact replaces its older one, which stays as history), and a marker per purged entry or value that keeps it from coming back. What the engine already keeps is never copied here: the [atlas](atlas.md) computes it when it is read. |
 | **`advisor_findings`** · `advisor_keys` · `advisor_finding_history` · `advisor_runs` · `advisor_reports` · `advisor_alarm_episodes` · `advisor_machines` · … | What the [Advisor](../guides/advisor.md) found and what became of it, derived from `CREWLET_ADVISOR_LOG`: each finding key with its hold and the fixes that did not take, every episode of it with its current revision, what the Advisor's model found when it looked into it and its history (who moved it, when, and the facts that moved), the Advisor's runs, its weekly reports, the alarm episodes its detectors read and what each node's machine did, added up by the minute, by five minutes and by half hour. Kept on the domain's own retention: closed episodes 90 days, runs, alarm episodes and what the machines did 30, reports 26 weeks |
-| `statelog_cursor` · each domain's operation ledger and deferred records · `statelog_ops_lost` · `statelog_ops_lost_kind` · `statelog_consumed` · `statelog_estate` | Where this node is on each log, which operations have already been applied — a record that travels inside a snapshot — and how far back that record may have lost rows to the sweep, so a retry older than that is answered `unknown` rather than applied twice. A ledger that sweeps one kind of operation sooner than the rest — the identity estate's sessions, after an hour — records that kind's loss on its own, so every other kind is still vouched for over the month. Any record a newer build wrote that this one cannot decode. Which records of each log the rows hold, by position and broker instant, back to what the trim removed: a node that would adopt a snapshot asks whether it holds its own newest one. And the one framework row that differs on every data node: which **copy** of the estate this file is, a random name minted for every snapshot a join installs, before the install, and for a file the node created itself, when the engine first opens it — so what a node derives from these rows by a walk that only moves forward, the chat keyword index and the index of changes' words, can tell its rows were replaced or started anew, and the usage publisher that every day is owed again |
+| `statelog_cursor` · each domain's operation ledger and deferred records · `statelog_ops_lost` · `statelog_ops_lost_kind` · `statelog_consumed` · `statelog_reanchored` · `statelog_estate` | Where this node is on each log, which operations have already been applied — a record that travels inside a snapshot — and how far back that record may have lost rows to the sweep, so a retry older than that is answered `unknown` rather than applied twice. A ledger that sweeps one kind of operation sooner than the rest — the identity estate's sessions, after an hour — records that kind's loss on its own, so every other kind is still vouched for over the month. Any record a newer build wrote that this one cannot decode. Which records of each log the rows hold, by position and broker instant, back to what the trim removed: a node that would adopt a snapshot asks whether it holds its own newest one. Every re-anchoring the rows stand after: which older records it made void, and the record that opened its generation. And the one framework row that differs on every data node: which **copy** of the estate this file is, a random name minted for every snapshot a join installs, before the install, and for a file the node created itself, when the engine first opens it — so what a node derives from these rows by a walk that only moves forward, the chat keyword index and the index of changes' words, can tell its rows were replaced or started anew, and the usage publisher that every day is owed again |
 
 **The whole company — coordination KV.**
 
@@ -811,20 +811,17 @@ Reading `node:*` back is all of fleet discovery (no gossip, coordinator or
 registry), so adding a node is starting a process and removing one is stopping
 it. A drain's first act is dropping that row.
 
-**Placement is deliberately dumb.** Every node greedily claims up to a fair
-share, `ceil(seats / live nodes)`. Live nodes are the presence leases of nodes
-that run seats and have not withdrawn from placement because they cannot serve
-them. The share is computed **per placement group**, not fleet-wide, because one
-global ratio strands pinned seats. Each group's share bounds that group alone (a
-node may not spend room in one group on another's seats, or unpinned seats crowd
-out a pinned one only it can run), and a seat whose teardown failed is charged
-against the least constrained groups first. Every node computes the same numbers
-from the same table and stops there; the lease, not the arithmetic, settles two
-nodes racing for the last seat. It converges in **both** directions, because
-claiming alone only converges for a shrinking fleet. A `preferred` hint
-*orders* the attempt and never gates it, so a rolling deploy tends to land seats
-where their MCP children are warm, and a seat whose preferred node is gone is
-still taken.
+**Seats are spread by load, with no coordinator.** Every node works out the same
+arrangement of the whole fleet from the same tables: which nodes are live and
+what they have for runs, who holds what, and what each seat's runs use on
+average. It does only its own part of it, taking the free seats that fall to it
+and giving away those that leave the fleet more even elsewhere; the lease, not
+the arithmetic, settles two nodes reaching for one seat. It converges in **both**
+directions, because claiming alone only converges for a shrinking fleet. A free
+seat goes back to the node its lease last named (`preferred`) where that leaves
+the fleet even enough, so a restarted node tends to get its agents back where
+their caches and kept boxes are; a node that does not take its seat is passed over.
+The rule is in [Seat Ownership](seat-ownership.md#placement).
 
 **Acquire, equip, then attach, and release in reverse.** A seat is not serving
 until its instance is spawned, its budget loaded, its MCP children up and its

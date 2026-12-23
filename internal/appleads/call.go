@@ -37,6 +37,9 @@ var (
 	placeholder = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\{([A-Za-z]+)\}`) })
 )
 
+// isID reports whether v has the shape of an object's ID, never dots alone.
+func isID(v string) bool { return !growth.DotsOnly(v) && pathValue().MatchString(v) }
+
 // target is one request of a write or a read, made concrete.
 type target struct {
 	op     growth.Operation
@@ -178,10 +181,10 @@ func uploadOf(raw any) (*Upload, error) {
 	switch {
 	case err != nil || len(file) == 0 || len(file) > maxUploadBytes:
 		return nil, invalid("`body.file_base64` is the image, standard base64, of at most %d MiB.", maxUploadBytes>>20)
-	case !pathValue().MatchString(name) || !slices.ContainsFunc([]string{".png", ".jpg", ".jpeg", ".heic"},
+	case !isID(name) || !slices.ContainsFunc([]string{".png", ".jpg", ".jpeg", ".heic"},
 		func(ext string) bool { return strings.HasSuffix(strings.ToLower(name), ext) }):
 		return nil, invalid("`body.file_name` is the image's name, ending .png, .jpg or .heic.")
-	case !pathValue().MatchString(id) || kind == "":
+	case !isID(id) || kind == "":
 		return nil, invalid("`body.promotedObjectId` and `body.promotedObjectType` name the brand the image is for.")
 	}
 	return &Upload{Name: name, Data: file, Fields: map[string]string{"promotedObjectId": id, "promotedObjectType": kind}}, nil
@@ -335,8 +338,8 @@ func fillPath(template string, raw any) (string, error) {
 	out := placeholder().ReplaceAllStringFunc(template, func(ph string) string {
 		name := strings.Trim(ph, "{}")
 		v, _ := vals[name].(string)
-		if !pathValue().MatchString(v) {
-			bad = invalid("`path.%s` is the object's ID: letters, digits and . _ ~ : - only.", name)
+		if !isID(v) {
+			bad = invalid("`path.%s` is the object's ID: letters, digits and . _ ~ : - only, and never dots alone.", name)
 			return ph
 		}
 		used++

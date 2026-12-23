@@ -71,8 +71,9 @@ each run's box there from one reading of its machine to the next, and once a
 reading finds the run over (its box gone, kept for its conversation's next turn,
 or already at work for that turn) it appends the most CPU and memory the box
 used to the seat's record, and the CPU it used on average over the time it used
-any. A run that starts and ends between two readings is not seen, and a node
-that restarts follows the boxes it finds from then on. So a seat moved to
+any. The record also adds up what those runs came to, which seats are spread over
+the nodes by (ADR-3245). A run that starts and ends between two readings is not seen,
+and a node that restarts follows the boxes it finds from then on. So a seat moved to
 Kubernetes starts at the size its work already needed.
 
 **The seat rides the pod.** The pod carries its seat's agent id as the

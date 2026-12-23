@@ -893,6 +893,27 @@ func (s *stateLog) resumeApplier(ctx context.Context, name string) {
 	s.launchApplier(name)
 }
 
+// restartLifted starts running's loop again once the verdict it stopped over is gone
+// ([statelog.Runner.StopLifted]). Beside the heartbeat, whose row must not wait for a
+// reader's reset; where a recovery is under way, which starts the loop itself or leaves
+// it stopped, the next beat asks again.
+func (s *stateLog) restartLifted(running *runningLog) {
+	if !s.recovering.TryLock() {
+		return
+	}
+	s.done.Add(1)
+	go func() {
+		defer s.done.Done()
+		defer s.recovering.Unlock()
+		if !s.estateOpen() || !running.runner.StopLifted() {
+			return
+		}
+		name := running.domain.Name()
+		s.haltApplier(name)
+		s.resumeApplier(s.run, name)
+	}()
+}
+
 // launchApplier starts one log's loop again under the set's context. A no-op
 // while the set is halted (the launch that ends the halt starts every log) and
 // while the log already has a loop running.
@@ -1046,6 +1067,7 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 		// names: what this node publishes and verifies before its loop has
 		// loaded the row.
 		Checkpoint: at, CheckpointKeyedTo: checkpoint.KeyedTo, CheckpointStoredAt: checkpoint.StoredAt, NewestStoredAt: checkpoint.NewestAt,
+		CheckpointOpener: checkpoint.Opener,
 		// The same stream read by position: how the applier establishes
 		// that the log still holds the record it consumed at its checkpoint.
 		Log: appendTo, Removed: s.removedOf(domain),
@@ -1623,6 +1645,7 @@ func (s *stateLog) readmissionBound(ctx context.Context, running *runningLog,
 	}
 	return statelog.ReadmissionBound{
 		Domain: running.domain.Name(), Generation: generation, Floor: floor, First: first,
+		StreamCreatedAt: running.runner.StreamCreatedAt(),
 	}, nil
 }
 
@@ -1664,9 +1687,10 @@ func (s *stateLog) observeEnd(ctx context.Context, domain string,
 	case established:
 		log.ErrorContext(ctx, "statelog_ahead_of_log",
 			"node", s.nodeID, "domain", domain,
-			"checkpoint", at.At.Seq, "last_seq", last,
-			"detail", "this node's checkpoint is past the log's end, so its rows "+
-				"hold records at sequences the log has never issued — a stream "+
+			"checkpoint", at.At.Seq, "opener", at.Opener.Seq, "last_seq", last,
+			"detail", "this node's checkpoint is past the log's end, or the record of "+
+				"its last reanchor is (`opener`, 0 for one its rows have read), so its "+
+				"rows hold what the log has never issued — a stream "+
 				"rebuilt under it, or a broker restored from a copy older than "+
 				"those rows; this node refuses every read and every write of it, "+
 				"each naming `wrong_stream`, while the end stays below the "+
@@ -1722,14 +1746,15 @@ func (s *stateLog) logDiverged(ctx context.Context, domain string, established e
 		"node", s.nodeID, "domain", domain,
 		"error", established.Error(),
 		"detail", "the log's record at this node's checkpoint is not the one it "+
-			"consumed there: the broker was restored from a copy older than these "+
+			"consumed there, or the record of its last reanchor, which its rows had "+
+			"still to read, is another node's: the broker was restored from a copy older than these "+
 			"rows and has been written since at their checkpoint's sequence or below "+
 			"it, so the log continues a history they are not. This node "+
 			"applies nothing past its checkpoint, remembers the finding across a "+
 			"restart, "+
 			"refuses every read and every write of the domain naming "+
 			"`wrong_stream`, and donates no snapshot of it; an operator re-anchors "+
-			"it (crewlet retention reanchor — the restored case) or replaces its "+
+			"it (crewlet retention reanchor) or replaces its "+
 			"rows with a peer's")
 }
 
@@ -1956,7 +1981,7 @@ func (s *stateLog) observeWith(ctx context.Context, running *runningLog,
 	// Its diverged half, from the runner's own verdict rather than the first
 	// finding the identity names, so a node both diverged and re-anchored
 	// past reports both. Read with it: a reanchor clears both at once.
-	health.LogDiverged = identity.Diverged
+	health.LogDiverged, health.OpenerLost = identity.Diverged, identity.OpenerLost
 	lag := uint64(0)
 	if end > at.Seq {
 		lag = end - at.Seq
@@ -2278,7 +2303,8 @@ func (n joinNeed) donates(node string) bool {
 		return false
 	}
 	for name, needs := range n.want.Generations {
-		if at, named := n.rows[i].Domains[name]; !named || at.Generation != needs {
+		if at, named := n.rows[i].Domains[name]; !named || at.Generation != needs ||
+			!sameStream(at.StreamCreatedAt, n.want.StreamCreatedAt[name]) {
 			return false
 		}
 	}
@@ -2418,10 +2444,10 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 	outcome, need, err := e.join(ctx, s, s.openLogs())
 	switch {
 	case outcome != "":
-		s.snapshotAsked(outcome, need.kept)
+		s.snapshotAsked(outcome, need)
 	case errors.Is(err, statelog.ErrEstateNotRestored):
 		// Fetched, and no database left open: this node's own fault too.
-		s.snapshotAsked(joinUnable, nil)
+		s.snapshotAsked(joinUnable, joinNeed{})
 	case err != nil && ctx.Err() == nil:
 		// Nobody answered: no log was asked for a snapshot, whichever read failed.
 		for _, running := range s.running() {
@@ -2465,10 +2491,10 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 // ([statelog.Runner.SnapshotAsked]): an artefact covers every log, so its absence
 // keeps every passed one waiting. A donor that is not ready says nothing of a
 // fault of this node's own, which only an install ends.
-func (s *stateLog) snapshotAsked(outcome joinOutcome, kept []statelog.LostRows) {
+func (s *stateLog) snapshotAsked(outcome joinOutcome, need joinNeed) {
 	for _, running := range s.running() {
 		if outcome == joinKeptOut {
-			running.runner.SnapshotKeptOut(kept)
+			running.runner.SnapshotKeptOut(need.kept, need.unread)
 			continue
 		}
 		if outcome == joinDonorUnready {
@@ -2651,8 +2677,10 @@ type joinNeed struct {
 
 	// kept is what keeps this node from adopting: what its rows hold that a log lost and
 	// no peer has re-anchored past ([stateLog.undecided]), or, once donors have answered,
-	// what none of them is shown to hold ([joinNeed.notHeld]).
-	kept []statelog.LostRows
+	// what none of them is shown to hold ([joinNeed.notHeld]). unread is the streams that
+	// gave no answer to the first, so kept may lack what they lost.
+	kept   []statelog.LostRows
+	unread []string
 }
 
 // replayable answers, for every registered domain, whether this node can reach
@@ -2694,7 +2722,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 	}
 	ends := map[string]statelog.LogEnds{}
 	floors := s.readFloors(ctx)
-	fleet, unread := s.fleetGenerations(ctx, rows, floors, logs, above)
+	fleet, _, unread := s.fleetGenerations(ctx, rows, floors, logs, above)
 	// Every domain: an artefact covers them all, so a join with any domain
 	// unanswered cannot say what to ask for.
 	for _, name := range registeredNames() {
@@ -2782,11 +2810,11 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 	}
 	need := joinNeed{behind: behind, passed: passed, want: want, rows: rows}
 	if len(behind)+len(passed) > 0 {
-		kept, holding, err := s.undecided(ctx, logs, want.StreamCreatedAt, ends, fleet)
+		kept, holding, unread, err := s.undecided(ctx, logs, want.StreamCreatedAt, ends, fleet)
 		if err != nil {
 			return joinNeed{}, err
 		}
-		need.kept, need.want.Holding = kept, holding
+		need.kept, need.want.Holding, need.unread = kept, holding, unread
 	}
 	return need, nil
 }
@@ -3895,12 +3923,12 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	// ([stateLog.fleetGenerations]). These floors also build the gauges below.
 	rows, rowsErr := s.fleet.Positions(ctx)
 	floors := s.readFloors(ctx)
-	generations, unreadGen := map[string]uint32(nil), map[string]error{}
+	generations, given, unreadGen := map[string]uint32(nil), map[string]uint32(nil), map[string]error{}
 	var own *clockRow
 	var peers []clockRow
 	if rowsErr == nil {
 		s.observeUsageGenerations(rows)
-		generations, unreadGen = s.fleetGenerations(ctx, rows, floors, s.openLogs(), above)
+		generations, given, unreadGen = s.fleetGenerations(ctx, rows, floors, s.openLogs(), above)
 		for _, row := range rows {
 			if c := positionsClock(row); row.NodeID != s.nodeID {
 				peers = append(peers, c)
@@ -3958,8 +3986,20 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		// the remedy its refusals name moves (evicting the peer that opened
 		// it leaves nothing to adopt, [statelog.Runner.RecheckPassed]).
 		if genErr(name) == nil {
-			if _, err := running.runner.RecheckPassed(ctx, generations[name], s.runs); err != nil &&
-				ctx.Err() == nil {
+			_, lifted, err := running.runner.RecheckPassed(ctx, s.passedHolders(running, generations[name], given[name]))
+			if lifted {
+				log.InfoContext(ctx, "statelog_generation_not_passed",
+					"node", s.nodeID, "domain", name, "stream", running.spec.Name, "generation", at.Generation,
+					"detail", "no node's row stands past this node's generation of this log any more, "+
+						"and the log holds no record that opened a later one: this node goes on "+
+						"from its own rows")
+			}
+			// ON EVERY BEAT until it runs, and not through the join: that asks the
+			// fleet for a snapshot nobody needs here, and waits out its pause first.
+			if running.runner.StopLifted() {
+				s.restartLifted(running)
+			}
+			if err != nil && ctx.Err() == nil {
 				log.WarnContext(ctx, "statelog_generation_holder_unread",
 					"node", s.nodeID, "domain", name, "error", err.Error(),
 					"detail", "whether the node that opened the generation this "+
@@ -3977,6 +4017,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		pos := coord.DomainPosition{
 			Seq: at.Seq, Generation: at.Generation, AppliedThrough: at.Seq,
 			StreamCreatedAt: stance.KeyedTo, CheckpointStoredAt: record,
+			OpenerSeq: stance.Opener.Seq, OpenerStoredAt: stance.Opener.StoredAt,
 			// Which records this build reads, so a writer of a kind older
 			// builds cannot defer waits for every node to read it
 			// ([coord.DomainPosition.RecordVersion]).

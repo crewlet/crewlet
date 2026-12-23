@@ -282,13 +282,12 @@ func TestTheHermesProfileDeniesItsToolsAndReadsItsRealTokens(t *testing.T) {
 //   - agent.coding_context "off": a project marker above the working directory
 //     would switch on a coding brief naming tools the call lacks.
 //   - auxiliary.title_generation.enabled false: no billed request for a title.
-//   - memory.memory_enabled and memory.user_profile_enabled false: else MEMORY.md
-//     and USER.md are read into every prompt.
+//   - memory.memory_enabled, memory.user_profile_enabled false: neither in a prompt.
+//   - updates.check false: no command waits while a newer release is looked for.
 //   - gateway.unmanaged_idle_exit_seconds 5: a dead engine's gateway ends soon.
 //
-// NO `model` SECTION (a login's provider lives in auth.json, which travels) and
-// no toolsets (`--toolsets web` on argv is the denial). Mutation: drop a
-// setting, or add a `model:` section, and this is red.
+// NO `model` SECTION (a login's provider is auth.json's) and no toolsets (argv's).
+// Mutation: drop a setting, or add a `model:` section, and this is red.
 func assertHermesSeedKeepsACallToItself(t *testing.T, p harnessprofile.Profile) {
 	t.Helper()
 	if home := p.ConfigEnv["HERMES_HOME"]; home != ".hermes" {
@@ -321,6 +320,7 @@ func assertHermesSeedKeepsACallToItself(t *testing.T, p harnessprofile.Profile) 
 		{[]string{"auxiliary", "title_generation", "enabled"}, false},
 		{[]string{"memory", "memory_enabled"}, false},
 		{[]string{"memory", "user_profile_enabled"}, false},
+		{[]string{"updates", "check"}, false},
 		{[]string{"gateway", "unmanaged_idle_exit_seconds"}, 5},
 	} {
 		if got := at(want.path...); got != want.value {

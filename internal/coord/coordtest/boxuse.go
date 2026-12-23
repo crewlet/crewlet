@@ -2,6 +2,7 @@ package coordtest
 
 import (
 	"slices"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 )
@@ -24,6 +25,12 @@ var boxUseCases = []fleetCase{
 			{Seat: swe, Boxes: []coord.BoxUse{box(500, -1)}},
 			{Seat: swe, Boxes: []coord.BoxUse{{CPUAverageMillicores: -1, At: h.now()}}},
 			{Seat: swe, Boxes: []coord.BoxUse{{CPUMillicores: 500}}},
+			{Seat: swe, Boxes: []coord.BoxUse{box(500, 1024)}, Runs: coord.RunsUse{CPUSeconds: 5}},
+			{Seat: swe, Boxes: []coord.BoxUse{box(500, 1024)}, Runs: coord.RunsUse{CPUSeconds: 5, At: h.now()}},
+			{Seat: swe, Boxes: []coord.BoxUse{box(500, 1024)},
+				Runs: coord.RunsUse{CPUSeconds: -5, Since: h.now(), At: h.now()}},
+			{Seat: swe, Boxes: []coord.BoxUse{box(500, 1024)},
+				Runs: coord.RunsUse{MemoryMiBSeconds: -5, Since: h.now(), At: h.now()}},
 		} {
 			if err := h.f.PutSeatBoxUse(h.ctx, bad); err == nil {
 				h.t.Errorf("PutSeatBoxUse(%+v) was kept, want a refusal", bad)
@@ -34,7 +41,8 @@ var boxUseCases = []fleetCase{
 		}
 		latest := box(1500, 0)
 		latest.CPUAverageMillicores = 700
-		second := coord.SeatBoxUse{Seat: swe, Boxes: []coord.BoxUse{box(500, 1024), latest}}
+		second := coord.SeatBoxUse{Seat: swe, Boxes: []coord.BoxUse{box(500, 1024), latest},
+			Runs: coord.RunsUse{CPUSeconds: 1800.5, MemoryMiBSeconds: 4e6, Since: h.now().Add(-time.Hour), At: h.now()}}
 		for _, u := range []coord.SeatBoxUse{
 			{Seat: swe, Boxes: []coord.BoxUse{box(500, 1024)}},
 			second,
@@ -48,6 +56,10 @@ var boxUseCases = []fleetCase{
 		if err != nil || !ok || len(got.Boxes) != 2 || got.Boxes[1].CPUMillicores != 1500 ||
 			got.Boxes[1].CPUAverageMillicores != 700 || got.Boxes[1].MemoryMiB != 0 || !got.Boxes[1].At.Equal(h.now()) {
 			h.t.Fatalf("swe's box use is %+v, %v (%v), want the second record kept", got, ok, err)
+		}
+		if r, want := got.Runs, second.Runs; r.CPUSeconds != want.CPUSeconds || !r.Since.Equal(want.Since) ||
+			r.MemoryMiBSeconds != want.MemoryMiBSeconds || !r.At.Equal(want.At) {
+			h.t.Errorf("what swe's runs used is kept as %+v, want %+v", r, want)
 		}
 		all, err := h.f.ListSeatBoxUses(h.ctx)
 		if err != nil || len(all) != 2 || !slices.ContainsFunc(all, func(u coord.SeatBoxUse) bool { return u.Seat == qa }) {

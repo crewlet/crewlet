@@ -108,7 +108,8 @@ func WidestPositionsRecords() []PositionsWidest {
 	for i := range coord.MaxLogDomains {
 		node.Domains[numbered(i, coord.MaxDomainNameBytes)] = coord.DomainPosition{
 			Seq: math.MaxUint64, Generation: math.MaxUint32, AppliedThrough: math.MaxUint64,
-			StreamCreatedAt: widestAt, CheckpointStoredAt: widestAt, SnapshotSeq: math.MaxUint64,
+			StreamCreatedAt: widestAt, CheckpointStoredAt: widestAt, OpenerSeq: math.MaxUint64, OpenerStoredAt: widestAt,
+			SnapshotSeq:        math.MaxUint64,
 			SnapshotGeneration: math.MaxUint32, SnapshotAt: widestAt, Deferred: math.MinInt64,
 			RecordVersion: math.MinInt64, LogDiverged: true}
 	}
@@ -291,7 +292,8 @@ func WidestPositionsRecords() []PositionsWidest {
 			return f.PutBoxReading(ctx, past)
 		}})
 
-	uses := coord.SeatBoxUse{Seat: seat}
+	uses := coord.SeatBoxUse{Seat: seat, Runs: coord.RunsUse{CPUSeconds: math.MaxFloat64,
+		MemoryMiBSeconds: math.MaxFloat64, Since: widestAt, At: widestAt}}
 	for range coord.MaxSeatBoxUses {
 		uses.Boxes = append(uses.Boxes, coord.BoxUse{CPUMillicores: math.MaxInt64, CPUAverageMillicores: math.MaxInt64,
 			MemoryMiB: math.MaxInt64, At: widestAt})

@@ -77,7 +77,7 @@ func TestARestoredReanchorOverRecordsWrittenAfterTheRestoreAsksTheOperator(t *te
 		return countRows(t, e, "SELECT COUNT(*) FROM tracker_log_generations "+
 			"WHERE generation = ? AND reason LIKE ?", plan.Generation, "%discarded%") == 1
 	})
-	res := mustApply(t, "an edit after the reanchor", func() (worklet.WriteResult, error) {
+	res := mustApply(t, e, "an edit after the reanchor", func() (worklet.WriteResult, error) {
 		title := "after the reanchor"
 		return e.native.Load().writer.UpdateTask(t.Context(), "op-a-after", "t-1", "ENG",
 			worklet.NoIfMatch, worklet.TaskPatch{Title: &title}, worklet.ChangeFields, nil)
@@ -127,7 +127,7 @@ func TestASecondRestoredReanchorNamesNoRecordTheRowsHold(t *testing.T) {
 			if named, err := reanchor(e); err != nil || named != nil {
 				t.Fatalf("the first reanchor = %v, naming %v", err, named)
 			}
-			mustApply(t, "an edit after the first reanchor", func() (worklet.WriteResult, error) {
+			mustApply(t, e, "an edit after the first reanchor", func() (worklet.WriteResult, error) {
 				title := "after the first reanchor"
 				return e.native.Load().writer.UpdateTask(t.Context(), "op-a-between", "t-1", "ENG",
 					worklet.NoIfMatch, worklet.TaskPatch{Title: &title}, worklet.ChangeFields, nil)
@@ -139,7 +139,7 @@ func TestASecondRestoredReanchorNamesNoRecordTheRowsHold(t *testing.T) {
 			if written {
 				eb, backB := bootNode(t, &other, d.cfg)
 				waitUntil(t, 20*time.Second, "node B to admit seats", hydrated(t, eb))
-				mustApply(t, "B's write after the second restore", func() (worklet.WriteResult, error) {
+				mustApply(t, eb, "B's write after the second restore", func() (worklet.WriteResult, error) {
 					title := "written after the second restore"
 					return eb.native.Load().writer.UpdateTask(t.Context(), "op-b-since", "t-1", "ENG",
 						worklet.NoIfMatch, worklet.TaskPatch{Title: &title}, worklet.ChangeFields, nil)
