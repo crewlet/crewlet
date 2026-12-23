@@ -190,6 +190,13 @@ type End struct {
 
 	Ending executorkeep.Ending `json:"ending"`
 
+	// WorkItem is the reference of the work item the turn was charged to, ""
+	// for none, and WorkedFor whom it worked for, nil where its end could not
+	// say. A run of the seat carried on later is told of the turn by either
+	// ([Reader.EndedSince]).
+	WorkItem  string                  `json:"work_item,omitempty"`
+	WorkedFor *executorkeep.WorkedFor `json:"worked_for,omitempty"`
+
 	// Served is every OTHER conversation the turn served, by key: each whose
 	// wake its run read (ADR-3065), at most [MaxServed], none twice, never the
 	// turn's own. Each then reads the turn's row as a turn of its own that

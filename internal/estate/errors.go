@@ -417,6 +417,7 @@ var typedKinds = []typedKind{
 	{"artifactdata.RateLimited", reflect.TypeFor[*artifactdata.RateLimited]()},
 
 	{"executordomain.PartOfSkillError", reflect.TypeFor[*executordomain.PartOfSkillError]()},
+	{"executordomain.TakenError", reflect.TypeFor[*executordomain.TakenError]()},
 
 	{"estate.ErrUnserved", reflect.TypeFor[*ErrUnserved]()},
 

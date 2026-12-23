@@ -1131,6 +1131,7 @@ func runRecordOf(run sandbox.PendingRun, account runAccount) runner.RunRecord {
 		ProviderKey:   run.Launch.ProviderKey,
 		Model:         run.Launch.Model,
 		LaunchID:      run.LaunchID,
+		LaunchSeq:     run.LaunchSeq,
 		DeliveredRefs: account.DeliveredRefs,
 		RefsElided:    account.RefsElided,
 		Pushed:        account.Pushed,

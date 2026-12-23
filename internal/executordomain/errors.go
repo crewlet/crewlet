@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"unicode/utf8"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 // The sentinels, each a fact a caller acts on differently.
@@ -126,6 +128,22 @@ func (e *PartOfSkillError) Error() string {
 }
 
 func (e *PartOfSkillError) Unwrap() error { return ErrInvalid }
+
+// TakenError is a read of a turn whose row a later turn's end took: how it ended,
+// as is kept for a run that waited ([Reader.EndedSince]), and CarriedIn, the head of
+// its conversation now, whose session carries it on, "" where it has none. It is an
+// [ErrNotFound]: the turn keeps no session.
+type TakenError struct {
+	Handle, Turn string
+	Ending       executorkeep.Ending
+	CarriedIn    string
+}
+
+func (e *TakenError) Error() string {
+	return fmt.Sprintf("%v: %s's turn %s, whose row a later turn's end took", ErrNotFound, e.Handle, e.Turn)
+}
+
+func (e *TakenError) Unwrap() error { return ErrNotFound }
 
 // invalid is an [ErrInvalid] naming what to change.
 func invalid(format string, args ...any) error {

@@ -69,11 +69,15 @@ func (a *appliedLog) Capture(ctx context.Context, c CaptureRecord) (LogAnswer, e
 }
 
 // End applies e as the log carries an end: its ask cut and its ending fitted to
-// the log's bounds, as the engine's writer cuts and fits them.
+// the log's bounds, and one naming what no record may refused whole, as the
+// engine's writer does.
 func (a *appliedLog) End(ctx context.Context, e EndRecord) (LogAnswer, error) {
 	a.mu.Lock()
 	a.ends = append(a.ends, e)
 	a.mu.Unlock()
+	if err := e.Ending.Fit().Validate(); err != nil {
+		return LogRefused, err
+	}
 	if err := a.log.End(ctx, executordomain.End{Handle: e.Handle, Turn: e.Turn,
 		ConversationKey: e.ConversationKey, WorkKey: e.WorkKey,
 		AskExcerpt: textcut.Within(e.Ask, executordomain.AskExcerptMaxBytes), Ending: e.Ending.Fit()}); err != nil {

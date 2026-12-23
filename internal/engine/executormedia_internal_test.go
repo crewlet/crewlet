@@ -319,6 +319,17 @@ func TestATakeNamesAShedOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 	logReaderGate(t, executordomain.ShedCaptureNeeds(), func(p sandbox.SessionPolicy) bool { return p.ShedRead })
 }
 
+// AN END SAYS WHOM ITS TURN WORKED FOR ONLY ONCE EVERY LOG READER READS IT, as a
+// take names a shed: an older applier would defer the end, and its seat's
+// releases with it.
+//
+// Mutation: answer workedFor whatever, or read it off another field, and a
+// case goes red.
+func TestAnEndSaysWhomItWorkedForOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
+	t.Parallel()
+	logReaderGate(t, executordomain.WorkedForEndNeeds(), func(p sandbox.SessionPolicy) bool { return p.WorkedForRead })
+}
+
 // logReaderGate holds the policy's answer got to the executor log's readers
 // of needs, the fields a gated record states, whatever the stamp readers answer.
 func logReaderGate(t *testing.T, needs []string, got func(sandbox.SessionPolicy) bool) {

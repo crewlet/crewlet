@@ -119,12 +119,12 @@
 // full and the turn's brief told are carried on the turn's begin and its
 // captures, and the turn's end absorbs exactly them. So every ended row a
 // conversation holds is one no ended turn was shown, and the next read shows
-// every one of them, whether it ended before the head or after it: a turn
+// all of them, whether ended before the head or after it: a turn
 // parked on a person's answer, beside which a later turn read the conversation
 // and ended, ends after that turn, and is told and offered to the turn after
 // both beside the head the later one left. A read bounded at [MaxEndings]
-// leaves the oldest out, for the turn after it, never absorbed by an end not
-// shown them.
+// leaves the oldest out, never absorbed by an end not shown them;
+// [keepEnded] keeps an absorbed one.
 //
 // # The head is the turn that read the conversation last
 //

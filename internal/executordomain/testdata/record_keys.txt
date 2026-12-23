@@ -196,6 +196,8 @@ executorkeep.Unkept.launch_seq
 executorkeep.Unkept.reason
 executorkeep.Unstarted.session
 executorkeep.Unstarted.times
+executorkeep.WorkedFor.kind
+executorkeep.WorkedFor.name
 kind barrier
 kind conversation
 kind eviction

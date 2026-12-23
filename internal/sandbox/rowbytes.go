@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -670,7 +671,7 @@ func ShownOutput(output string, outputBytes int) (shown string, shownBytes int) 
 // the log holds every writer to it again as it keeps a call or an entry
 // ([keptCallID]), whatever bridge, or build, handed it.
 func ValidCallID(id string) bool {
-	return id != "" && len(id) <= MaxBridgeCallIDBytes && !strings.ContainsFunc(id, outsideIDCharset)
+	return id != "" && len(id) <= MaxBridgeCallIDBytes && !strings.ContainsFunc(id, executorkeep.OutsideIDCharset)
 }
 
 // keptCallID is id as the log keeps it: whole where [ValidCallID] holds it,

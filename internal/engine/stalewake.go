@@ -145,6 +145,13 @@ func seatEndOf(ev *events.Event) worklet.SeatEnd {
 	return worklet.SeatEndOf(n)
 }
 
+// endedIn is the turn of the seat's own that made the end ev tells of, "" for any other
+// event ([worklet.EndedIn]).
+func endedIn(ev *events.Event) string {
+	n, _ := events.DataAs[*types.ExternalNotification](ev)
+	return worklet.EndedIn(n)
+}
+
 // tellsOwnEnd reports whether ev is the notice that a task the seat held is over for
 // it, whatever else it is to the seat ([worklet.SeatEnd]).
 func tellsOwnEnd(ev *events.Event) bool { return seatEndOf(ev) != "" }

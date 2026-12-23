@@ -900,8 +900,10 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	around := r.runsAround(ctx)
 	colleagues := r.mayCallColleagues(ctx)
 	meets := r.meetTools(around, colleagues)
-	user = user.Then(prompts.KeyRunsAround, prompts.RunsAround(around, r.cfg.Turn.Context.FenceBoundary(),
-		runsMeet(meets, colleagues)))
+	// AND, WHERE A REVIEW SENT THE ROUND BACK, what the seat did since the
+	// run's last brief, as every relaunch is told it ([Runner.besideWork]).
+	beside := r.besideWork(ctx, around, runsMeet(meets, colleagues))
+	user = beside.then(user)
 	built, err := r.surfaceWith(phase.Execute, round, snapshot, submit,
 		slices.Concat(executorActive(snapshot, r.boxServers()), r.runTools(around), meets))
 	if err != nil {
@@ -930,8 +932,8 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 		// it is held, and as one its harness may hand its model as a summary,
 		// the launch picking between them in its box ([firstRequest.judged]).
 		briefs.kept, briefs.keptHolds, briefs.exact = r.keptTellings(ctx, basis, collected,
-			round, nil, history, built, fresh, "").led(ctx, r, withLost(withTaskLeft(r.sendBackLead(notes).Text, left), contSection),
-			reviewLead(history))
+			round, nil, history, built, fresh, "").beside(beside, basis, r.cfg.Resume).led(ctx, r,
+			withLost(withTaskLeft(r.sendBackLead(notes).Text, left), contSection), reviewLead(history))
 		// THE COLLECTED JOB'S STATE AS ITS SESSION HOLDS IT ([Resume.parked]):
 		// the session this continues is that job's, and holds the skills its
 		// launch armed only where its box said it took them up.
@@ -1031,7 +1033,7 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	r.steerBriefed(ctx, round, launched.LaunchID, fresh)
 
 	r.recordAgentSuspension(round, surface, history, began, time.Since(began), handed, launched.BridgeFrom,
-		decided.skills())
+		decided.skills(), beside.through)
 	return turn.Work{Calls: calls(surface), Suspended: true}, describe(surface), nil
 }
 
@@ -1092,7 +1094,20 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// this log from its first one.
 	round := roundCalls{of: state.Round, bridged: bridgedCalls, unfinished: inAdmissionOrder(r.cfg.Resume.Unfinished),
 		elided: elided, lateElided: r.cfg.Resume.LateElided}
-	built, err := r.rebuiltSurface(state, snapshot, submit, history, round)
+	// AND THE RUNS IN FLIGHT AROUND IT NOW, read again as a first launch reads
+	// them, for its briefs and for the tools that reach them: the ones it was
+	// launched beside may have left, and others begun, while it waited. A tool
+	// it was offered before stays offered.
+	around := r.runsAround(ctx)
+	colleagues := r.mayCallColleagues(ctx)
+	meets := r.meetTools(around, colleagues)
+	offering := state
+	for _, name := range slices.Concat(r.runTools(around), meets) {
+		if !slices.Contains(offering.ActiveTools, name) {
+			offering.ActiveTools = append(slices.Clone(offering.ActiveTools), name)
+		}
+	}
+	built, err := r.rebuiltSurface(offering, snapshot, submit, history, round)
 	if err != nil {
 		return turn.Work{}, turn.Surface{}, err
 	}
@@ -1160,16 +1175,17 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// as a session its harness may hand its model as a summary and, where the
 	// session's count has a bound a box can judge, the held one; their lead
 	// comes once the approved call is made.
+	beside := r.besideWork(ctx, around, runsMeet(meets, colleagues))
 	var kept keptTellings
 	if carry.keeps() {
 		kept = r.keptTellings(ctx, basis, round, state.Round, leadsHeld(carry, state.Round), history, built, fresh,
-			carry.branch())
+			carry.branch()).beside(beside, basis, r.cfg.Resume)
 	}
 	// AND WHAT THE JOB'S OWN COPY OF ITS SESSION MAY LACK, for the launch
 	// that carries the round on in the job's box rather than from its kept
 	// capture, built here for the same reason ([Runner.inPlaceAfter]), with
 	// the notes it tells after them ([Runner.inPlaceNotes]).
-	inPlace := r.inPlaceTellings(carry, basis, round, state.Round, history, built, fresh)
+	inPlace := r.inPlaceTellings(carry, basis, round, state.Round, history, built, fresh).beside(beside)
 	// AND THE TURN'S ANSWERS BEFORE THE ONE CARRYING THE ROUND ON NOW, for a
 	// run that starts a session of its own ([Runner.turnsAnswers]): it holds
 	// none of the briefs before it, so told only the newest carry's lead, an
@@ -1255,8 +1271,8 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// remembers none of it. Each a section of its own, so the prompt published
 	// as the phase's opening frame where the box starts a session of its own
 	// keeps its outline ([prompts.Prompt.Then]).
-	head := user.Then(prompts.KeyAnswersBefore, answers.section.Text).Then(prompts.KeyCarriedOn, carry.reseed(fence)).
-		Then(prompts.KeyTaskLeft, left)
+	head := beside.then(user.Then(prompts.KeyAnswersBefore, answers.section.Text).
+		Then(prompts.KeyCarriedOn, carry.reseed(fence))).Then(prompts.KeyTaskLeft, left)
 	reseedWith := func(section string) prompts.Prompt {
 		return head.Then(prompts.KeyLostSession, section).Then(prompts.KeyRoundSoFar, prompts.CalledBefore(freshTold))
 	}
@@ -1396,7 +1412,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	}
 	r.recordAgentSuspension(state.Round, surface, history, launchedAt,
 		time.Duration(state.LaunchMS)*time.Millisecond+time.Since(began), handed, launched.BridgeFrom,
-		decided.skills())
+		decided.skills(), beside.through)
 	// THE ROUND'S CALLS SO FAR, the run's before it asked or was cut off:
 	// they happened and stay on the round's record, as an EARLIER ATTEMPT's
 	// ([turn.Work.Inherited]) — the job before made them, and a retry of this
@@ -1411,6 +1427,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 // ([launchDecided.skills]).
 func (r *Runner) recordAgentSuspension(round int, surface *tools.Surface, history []ledger.Iteration,
 	began time.Time, launched time.Duration, handed HandedSkills, bridgeFrom int, armed []string,
+	endedThrough int64,
 ) {
 	state := execstate.State{
 		Version:     execstate.Version,
@@ -1437,8 +1454,11 @@ func (r *Runner) recordAgentSuspension(round int, surface *tools.Surface, histor
 		// and [execstate.State.LaunchedAt].
 		LaunchMS:   int(launched / time.Millisecond),
 		LaunchedAt: began.UTC(),
-		Iterations: history,
-		Task:       r.cfg.Task,
+		// AND THE SEAT'S ENDED TURNS ITS BRIEF TOLD, for the next brief to
+		// begin after. See [execstate.State.EndedThrough].
+		EndedThrough: endedThrough,
+		Iterations:   history,
+		Task:         r.cfg.Task,
 		// AND WHAT THE TURN STARTED WITH, for the launches after it. See
 		// [execstate.State.Context].
 		Context: frozen(r.cfg.Context, r.cfg.dispatched()),

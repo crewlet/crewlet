@@ -89,7 +89,8 @@ import (
 // and GOES WITH THE LATER TURN THAT WAS HANDED IT once that turn lands a capture
 // of its own and ends (an end deletes the rows its read handed out). It also
 // goes past the retention and with its seat, so a session read after its row
-// went is `not_found`, said as one that may have gone any of these ways.
+// went is `not_found`, naming the turn that carries its conversation on where a
+// later end took the row, else said as one that may have gone any of these ways.
 
 // A PAGE READS THE COORDINATION STORE ONCE: one listing of the seat's live runs
 // ([SessionRuns.ListActiveForSeat], bounded by the fleet's concurrent runs),
