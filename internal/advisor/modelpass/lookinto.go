@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/enginesource"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/tools/toolschema"
@@ -33,6 +35,12 @@ type Docs interface {
 	Read(path, section string) (title, text string, err error)
 }
 
+// Source is Crewlet's own source at the build this node runs ([enginesource.Source]).
+type Source interface {
+	Search(ctx context.Context, text, in string) (string, error)
+	Read(ctx context.Context, path string, from int) (enginesource.Passage, error)
+}
+
 // LookData is what one look reads.
 type LookData struct {
 	Company *config.Company
@@ -43,8 +51,10 @@ type LookData struct {
 	// First are the reads the engine asks before the model's first round, each as the
 	// model would ask it.
 	First []FirstRead
-	// Docs is nil on a node that carries no documentation.
-	Docs Docs
+	// Docs is nil on a node that carries no documentation, and Source on one whose build
+	// has no public source.
+	Docs   Docs
+	Source Source
 }
 
 // FirstRead is one read asked before a look begins.
@@ -76,10 +86,12 @@ type LookRun struct {
 // The look's own tools, beside [ListReadsTool], [ReadTool] and [LookTool]. The documentation's
 // two are named as Ask Crewlet's are, whose answers name them.
 const (
-	SearchDocsTool = "search_engine_docs"
-	ReadDocTool    = "read_engine_doc"
-	AnswerTool     = "answer"
-	DoneTool       = "done"
+	SearchDocsTool   = "search_engine_docs"
+	ReadDocTool      = "read_engine_doc"
+	SearchSourceTool = "search_engine_source"
+	ReadSourceTool   = "read_engine_source"
+	AnswerTool       = "answer"
+	DoneTool         = "done"
 )
 
 // RunLook looks into d's findings within b, telling answered what each came to. A finding
@@ -140,8 +152,9 @@ type lookSurface struct {
 	// given is each finding answered, by its id, and sent how often each was sent back.
 	given map[string]bool
 	sent  map[string]int
-	// pages is each page of the documentation it read, as it is said.
-	pages []string
+	// pages is each page of the documentation it read, as it is said, and files each file
+	// of the engine's source.
+	pages, files []string
 }
 
 var _ toolloop.Surface = (*lookSurface)(nil)
@@ -182,18 +195,32 @@ func (s *lookSurface) ToolDefs() []llm.ToolDef {
 		{Name: DoneTool, Description: "End the look, once every finding has its answer.",
 			Parameters: toolschema.Object(map[string]any{})},
 	}
-	if s.data.Docs == nil {
-		return defs
+	if s.data.Docs != nil {
+		defs = append(defs,
+			llm.ToolDef{Name: SearchDocsTool, Description: "Search Crewlet's own documentation and decision records, " +
+				"as this build ships them: what an alarm, an error's name or a setting means, and what ends it. " +
+				"Answers the matching sections, best first.",
+				Parameters: toolschema.Object(map[string]any{"query": str("What to find, in plain words.")}, "query")},
+			llm.ToolDef{Name: ReadDocTool, Description: "Read one section of Crewlet's documentation, by the page and " +
+				"section the search gave.",
+				Parameters: toolschema.Object(map[string]any{"path": str("The page's path, docs/... or adr/..."),
+					"section": str("The section's heading or anchor.")}, "path")})
 	}
-	return append(defs,
-		llm.ToolDef{Name: SearchDocsTool, Description: "Search Crewlet's own documentation and decision records, as " +
-			"this build ships them: what an alarm, an error's name or a setting means, and what ends it. Answers " +
-			"the matching sections, best first.",
-			Parameters: toolschema.Object(map[string]any{"query": str("What to find, in plain words.")}, "query")},
-		llm.ToolDef{Name: ReadDocTool, Description: "Read one section of Crewlet's documentation, by the page and " +
-			"section the search gave.",
-			Parameters: toolschema.Object(map[string]any{"path": str("The page's path, docs/... or adr/..."),
-				"section": str("The section's heading or anchor.")}, "path")})
+	if s.data.Source != nil {
+		defs = append(defs,
+			llm.ToolDef{Name: SearchSourceTool, Description: "Find each line of Crewlet's own source, at the build " +
+				"that runs, that holds a text as you write it: an error's name, a setting, a function. Answers " +
+				"each with its file and its number.",
+				Parameters: toolschema.Object(map[string]any{"text": str("A name or a phrase of one line, exactly."),
+					"in": str("A directory or a file to look in, such as internal/backup. All of it without one.")}, "text")},
+			llm.ToolDef{Name: ReadSourceTool, Description: "Read a part of one file of Crewlet's source, or what a " +
+				"directory of it holds.",
+				Parameters: toolschema.Object(map[string]any{
+					"path": str("The file, with the line a search gave to read around it (internal/backup/take.go:120), " +
+						"or a directory."),
+					"from": map[string]any{"type": "integer", "description": "The line to read from instead."}}, "path")})
+	}
+	return defs
 }
 
 func (s *lookSurface) AnnotationsOf(name string) mcp.Annotations {
@@ -228,6 +255,10 @@ func (s *lookSurface) Admit(name string, _ map[string]any) toolloop.Admitted {
 		case SearchDocsTool, ReadDocTool:
 			if s.data.Docs != nil {
 				return s.docs(name, call.Arguments), nil
+			}
+		case SearchSourceTool, ReadSourceTool:
+			if s.data.Source != nil {
+				return s.source(ctx, name, call.Arguments), nil
 			}
 		}
 		return toolloop.ToolResult{Output: fmt.Sprintf("there is no tool %q", name), Failed: true,
@@ -270,6 +301,34 @@ func (s *lookSurface) docs(name string, args map[string]any) toolloop.ToolResult
 		s.mu.Unlock()
 	}
 	return toolloop.ToolResult{Output: text}
+}
+
+// source answers one of the source's two tools. What it reads is the engine's own words too,
+// but none of the numbers its lines stand under, which are no measure of anything.
+func (s *lookSurface) source(ctx context.Context, name string, args map[string]any) toolloop.ToolResult {
+	arg := func(k string) string {
+		v, _ := args[k].(string)
+		return v
+	}
+	var read enginesource.Passage
+	var err error
+	if name == SearchSourceTool {
+		read.Text, err = s.data.Source.Search(ctx, arg("text"), arg("in"))
+	} else {
+		// A NUMBER HOWEVER IT CAME, and from where the path says for anything else.
+		from, _ := strconv.Atoi(fmt.Sprint(args["from"]))
+		read, err = s.data.Source.Read(ctx, arg("path"), from)
+	}
+	if err != nil {
+		return toolloop.ToolResult{Failed: true, Cause: mcp.RefusalInvalid, Output: err.Error()}
+	}
+	if read.File != "" {
+		s.mu.Lock()
+		s.shown.Source(read.File, read.Lines)
+		s.files = append(s.files, "Crewlet's source: "+read.File)
+		s.mu.Unlock()
+	}
+	return toolloop.ToolResult{Output: read.Text}
 }
 
 // maxSentBack is how many times an answer is sent back for its words before only its
@@ -351,7 +410,7 @@ func (s *lookSurface) left() []advisor.Lookable {
 }
 
 // said is what the run read so far, in the engine's words, each once, within what the log
-// keeps of it.
+// keeps of it. A file is named as the engine's source names it.
 func (s *lookSurface) said() []string {
 	var all, once []string
 	for _, r := range s.reading.keeps() {
@@ -359,7 +418,7 @@ func (s *lookSurface) said() []string {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, words := range append(all, s.pages...) {
+	for _, words := range slices.Concat(all, s.pages, s.files) {
 		words = cut(strings.Join(strings.Fields(words), " "), advisordomain.MaxLookReadBytes)
 		if !slices.Contains(once, words) && len(once) < advisordomain.MaxLookReads {
 			once = append(once, words)
@@ -392,7 +451,11 @@ func (s *lookSurface) opening(ctx context.Context, b DeepBounds) []llm.Message {
 		}
 		fmt.Fprintf(&text, "\nRead for you, %s:\n%s\n", s.reading.words(first.Name, first.Params), said)
 	}
-	return []llm.Message{{Role: llm.RoleSystem, Content: lookSystem}, {Role: llm.RoleUser, Content: text.String()}}
+	system := lookSystem
+	if s.data.Source != nil {
+		system += lookSource
+	}
+	return []llm.Message{{Role: llm.RoleSystem, Content: system}, {Role: llm.RoleUser, Content: text.String()}}
 }
 
 // lookSystem is what a look is told.
@@ -430,6 +493,16 @@ How each answer is checked before anybody sees it:
 - No markup, and no read's or tool's name. Call a server by its id, an agent by its handle, a setting by its path as
   the configuration names it, with an entry of a list by its name (roles.sre.sandbox), never by a number in brackets.
 - Prefer unclear to a guess. An answer that is wrong costs the administrator more than none.`
+
+// lookSource is what a look is told where it may read the engine's source.
+const lookSource = `
+
+You may read Crewlet's own source too, at the release this company runs:
+- Where the documentation does not settle a finding, search the source for the name of its error or alarm
+  (search_engine_source) and read around the line that says it (read_engine_source). That shows what the engine was
+  doing, what it met there, and what it does next.
+- Answer bug only when the source shows Crewlet doing what it should not. Its cause may name the file you read, and a
+  function by its own name and its file: Take in internal/backup/take.go, not backup.Take.`
 
 // LookService is the look over the duty ([duty.LookPass]).
 type LookService struct {

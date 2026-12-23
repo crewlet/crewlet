@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/iotest"
+	"testing/synctest"
 	"time"
 	"weak"
 
@@ -561,122 +562,131 @@ func (g *gatedBody) Read(p []byte) (int, error) {
 //
 // The bucket holds every request for its latency, so the parts an upload has
 // sent overlap at the bucket for as long as the upload keeps them in flight,
-// and the most at once is what the bucket counts.
+// and the most at once is what the bucket counts. In a bubble
+// ([openInProcess]), where that latency ends only once every part the upload
+// would send has arrived, however long a loaded machine took over it (#2667).
 func TestALargeUploadKeepsItsPartsInFlightTogether(t *testing.T) {
 	t.Parallel()
 	srv := s3fake.Start(t, "files")
 	srv.Latency = 200 * time.Millisecond
-	b := open(t, srv, "")
-	const parts = 3 * s3obj.PartsInFlight
-	body := make([]byte, parts*part)
-	for i := range body {
-		body[i] = byte(i / part)
-	}
-	if err := b.Put(t.Context(), "wide", iotest.HalfReader(bytes.NewReader(body)), objstore.PutMeta{}); err != nil {
-		t.Fatal(err)
-	}
-	if got := srv.MostPartsAtOnce(); got != s3obj.PartsInFlight {
-		t.Fatalf("the upload had at most %d parts in flight at once, want %d", got, s3obj.PartsInFlight)
-	}
-	if got := srv.Parts("wide"); got != parts {
-		t.Fatalf("%d bytes went up in %d parts, want %d", len(body), got, parts)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	r, err := b.Get(ctx, "wide", 0, -1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	if got, err := io.ReadAll(r); err != nil || !bytes.Equal(got, body) {
-		t.Fatalf("the object read back %d bytes, %v, not the body in order", len(got), err)
-	}
-	if held := s3obj.SparesHeld(b); held != 0 {
-		t.Fatalf("a finished upload kept %d of the node's spare part buffers", held)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		b := openInProcess(t, srv)
+		const parts = 3 * s3obj.PartsInFlight
+		body := make([]byte, parts*part)
+		for i := range body {
+			body[i] = byte(i / part)
+		}
+		if err := b.Put(t.Context(), "wide", iotest.HalfReader(bytes.NewReader(body)), objstore.PutMeta{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := srv.MostPartsAtOnce(); got != s3obj.PartsInFlight {
+			t.Fatalf("the upload had at most %d parts in flight at once, want %d", got, s3obj.PartsInFlight)
+		}
+		if got := srv.Parts("wide"); got != parts {
+			t.Fatalf("%d bytes went up in %d parts, want %d", len(body), got, parts)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		r, err := b.Get(ctx, "wide", 0, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		if got, err := io.ReadAll(r); err != nil || !bytes.Equal(got, body) {
+			t.Fatalf("the object read back %d bytes, %v, not the body in order", len(got), err)
+		}
+		if held := s3obj.SparesHeld(b); held != 0 {
+			t.Fatalf("a finished upload kept %d of the node's spare part buffers", held)
+		}
+	})
 }
 
 // UPLOADS SHARE THE NODE'S SPARE PART BUFFERS, and none waits for one: past
 // its own first buffer an upload takes a spare only while the node has one
 // free, so however many large uploads run at once the parts in flight never
 // exceed one per upload plus [s3obj.SpareParts] — and every upload still
-// finishes on the buffers it got.
+// finishes on the buffers it got. In a bubble, as the case above.
 func TestUploadsShareTheNodesSpareParts(t *testing.T) {
 	t.Parallel()
 	srv := s3fake.Start(t, "files")
 	srv.Latency = 200 * time.Millisecond
-	b := open(t, srv, "")
-	// MORE UPLOADS THAN THE SPARES CAN WIDEN, so the allowance runs out
-	// while every one of them still wants more.
-	const uploads = s3obj.SpareParts/(s3obj.PartsInFlight-1) + 2
-	body := bytes.Repeat([]byte("shared "), 2*s3obj.PartsInFlight*part/7+1)
-	errs := make([]error, uploads)
-	var wg sync.WaitGroup
-	for i := range uploads {
-		wg.Go(func() {
-			errs[i] = b.Put(t.Context(), fmt.Sprintf("shared-%d", i), bytes.NewReader(body), objstore.PutMeta{})
-		})
-	}
-	wg.Wait()
-	if err := errors.Join(errs...); err != nil {
-		t.Fatal(err)
-	}
-	if most, limit := srv.MostPartsAtOnce(), int64(uploads+s3obj.SpareParts); most > limit || most <= uploads {
-		t.Fatalf("%d uploads had %d parts in flight at once; want more than one each and "+
-			"at most one each plus the node's %d spares, %d", uploads, most, s3obj.SpareParts, limit)
-	}
-	if held := s3obj.SparesHeld(b); held != 0 {
-		t.Fatalf("finished uploads kept %d of the node's spare part buffers", held)
-	}
-	for i := range uploads {
-		if got := srv.Parts(fmt.Sprintf("shared-%d", i)); got == 0 {
-			t.Fatalf("upload %d was not assembled from parts", i)
+	synctest.Test(t, func(t *testing.T) {
+		b := openInProcess(t, srv)
+		// MORE UPLOADS THAN THE SPARES CAN WIDEN, so the allowance runs out
+		// while every one of them still wants more.
+		const uploads = s3obj.SpareParts/(s3obj.PartsInFlight-1) + 2
+		body := bytes.Repeat([]byte("shared "), 2*s3obj.PartsInFlight*part/7+1)
+		errs := make([]error, uploads)
+		var wg sync.WaitGroup
+		for i := range uploads {
+			wg.Go(func() {
+				errs[i] = b.Put(t.Context(), fmt.Sprintf("shared-%d", i), bytes.NewReader(body), objstore.PutMeta{})
+			})
 		}
-	}
+		wg.Wait()
+		if err := errors.Join(errs...); err != nil {
+			t.Fatal(err)
+		}
+		if most, want := srv.MostPartsAtOnce(), int64(uploads+s3obj.SpareParts); most != want {
+			t.Fatalf("%d uploads had at most %d parts in flight at once; want one each and the node's %d "+
+				"spares, %d", uploads, most, s3obj.SpareParts, want)
+		}
+		if held := s3obj.SparesHeld(b); held != 0 {
+			t.Fatalf("finished uploads kept %d of the node's spare part buffers", held)
+		}
+		for i := range uploads {
+			if got := srv.Parts(fmt.Sprintf("shared-%d", i)); got == 0 {
+				t.Fatalf("upload %d was not assembled from parts", i)
+			}
+		}
+	})
 }
 
 // A CLIENT OF ONE UPLOAD HOLDS ONE UPLOAD'S BUFFERS, however many run: a large one has
 // its parts in flight together as on the node's own client, and the next waits until
 // it is done. So what the node's memory counts for it, [s3obj.OneUploadBytes], is those
-// parts and the connections it is capped at.
+// parts and the connections it is capped at. In a bubble, as the cases above.
 //
 // Mutation: open it as any other, and the parts of all four are there at once.
 func TestAClientOfOneUploadHoldsOnesBuffers(t *testing.T) {
 	t.Parallel()
 	srv := s3fake.Start(t, "files")
 	srv.Latency = 100 * time.Millisecond
-	cfg := fakeConfig(srv, "")
-	cfg.OneUpload = true
-	b, err := s3obj.Open(t.Context(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s3obj.CutParts(b, part)
-	body := bytes.Repeat([]byte("one "), 2*s3obj.PartsInFlight*part/4)
-	errs := make([]error, 4)
-	var wg sync.WaitGroup
-	for i := range errs {
-		wg.Go(func() {
-			errs[i] = b.Put(t.Context(), fmt.Sprintf("one-%d", i), bytes.NewReader(body), objstore.PutMeta{})
-		})
-	}
-	wg.Wait()
-	if err = errors.Join(errs...); err != nil {
-		t.Fatal(err)
-	}
-	if most := srv.MostPartsAtOnce(); most != s3obj.PartsInFlight {
-		t.Errorf("four uploads had %d parts in flight at once, want one's %d", most, s3obj.PartsInFlight)
-	}
-	engine, _, err := s3obj.Transports(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if engine.MaxConnsPerHost != s3obj.OneUploadConns {
-		t.Errorf("it is capped at %d connections, want %d", engine.MaxConnsPerHost, s3obj.OneUploadConns)
-	}
-	if want := s3obj.PartsInFlight*s3obj.PartHeldBytes + engine.MaxConnsPerHost*s3obj.ConnectionHeldBytes; s3obj.OneUploadBytes != want {
-		t.Errorf("OneUploadBytes is %d, and its parts and connections hold %d", s3obj.OneUploadBytes, want)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		cfg := fakeConfig(srv, "")
+		cfg.OneUpload = true
+		b, err := s3obj.Open(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s3obj.CutParts(b, part)
+		s3obj.ServeOver(b, srv.InProcess())
+		body := bytes.Repeat([]byte("one "), 2*s3obj.PartsInFlight*part/4)
+		errs := make([]error, 4)
+		var wg sync.WaitGroup
+		for i := range errs {
+			wg.Go(func() {
+				errs[i] = b.Put(t.Context(), fmt.Sprintf("one-%d", i), bytes.NewReader(body), objstore.PutMeta{})
+			})
+		}
+		wg.Wait()
+		if err = errors.Join(errs...); err != nil {
+			t.Fatal(err)
+		}
+		if most := srv.MostPartsAtOnce(); most != s3obj.PartsInFlight {
+			t.Errorf("four uploads had %d parts in flight at once, want one's %d", most, s3obj.PartsInFlight)
+		}
+		engine, _, err := s3obj.Transports(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if engine.MaxConnsPerHost != s3obj.OneUploadConns {
+			t.Errorf("it is capped at %d connections, want %d", engine.MaxConnsPerHost, s3obj.OneUploadConns)
+		}
+		if want := s3obj.PartsInFlight*s3obj.PartHeldBytes + engine.MaxConnsPerHost*s3obj.ConnectionHeldBytes; s3obj.OneUploadBytes != want {
+			t.Errorf("OneUploadBytes is %d, and its parts and connections hold %d", s3obj.OneUploadBytes, want)
+		}
+	})
 }
 
 // A BUCKET OPENED TO READ IS READ WITH A CREDENTIAL THAT MAY NOT WRITE, which refuses

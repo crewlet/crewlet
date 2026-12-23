@@ -149,6 +149,7 @@
   - `internal/engine.TestAnEndTakenBackIsNoEnd`
   - `internal/engine.TestTheEndOfATaskTheSeatFiledStartsItsReportersTurn`
   - `internal/engine.TestARunThatBeganAfterAnEndIsNotToldOfIt`
+  - `internal/engine.TestARunHearsOfAnEndThatCameAsItLaunched`
   - `internal/worklet.TestTheNoticeOfAnEndStartsATurnForTheSeatsOtherRole`
   - `internal/worklet.TestAnEndBehindTheHistoryReadNamesNobody`
   - `internal/worklet.TestASubtaskRestoredWithItsParentWakesItsHolder`

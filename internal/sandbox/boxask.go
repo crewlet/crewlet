@@ -248,7 +248,8 @@ func (c *Coordinator) SealAsked(ctx context.Context, ask ArchiveAsk) BoxArchiveR
 		return c.namedOr(ctx, reply, req, "no box is kept here for the turn")
 	case r.Handle != req.Handle:
 		return refused("the turn's box is kept for another seat")
-	case r.TakenBy != "" && r.TakenBy != req.Turn:
+	case r.TakenBy != "":
+		// THE ASKING TURN'S OWN TAKE TOO: the box is no longer as it was kept.
 		return unsealed(executorkeep.BoxTaken, "a turn on this node took the box")
 	case r.Gone != "":
 		// NAMED ON THE LOG as its record was closed ([Coordinator.sealBox]), or
@@ -258,14 +259,6 @@ func (c *Coordinator) SealAsked(ctx context.Context, ask ArchiveAsk) BoxArchiveR
 			named.Loss = r.Gone
 		}
 		return named
-	}
-	if r.TakenBy != "" {
-		switch left, err := c.ownTake(ctx, r); {
-		case err != nil:
-			return unsealed(executorkeep.BoxFailed, "the turn's run could not be read: "+err.Error())
-		case !left:
-			return unsealed(executorkeep.BoxTaken, "the turn itself runs in the box on this node")
-		}
 	}
 	keeper := keeperIn(m, r.Placement)
 	if why := c.sealOff(ctx, keeper); why != "" {
@@ -328,25 +321,6 @@ func (c *Coordinator) namedOr(ctx context.Context, reply BoxArchiveReply, req Bo
 	}
 	reply.Code, reply.Loss, reply.Detail = BoxArchiveUnsealed, executorkeep.BoxGone, why
 	return reply
-}
-
-// ownTake reports whether r's box, which the asking turn itself took here, was
-// left by a launch cut before the turn ran in it: no launch of the turn is under
-// way on this node, and its row does not name the box. Such a box is as its last
-// turn left it, so it moves to the turn's launch made again elsewhere, as a
-// launch made again here takes it back ([KeptBox.WaitsFor]).
-func (c *Coordinator) ownTake(ctx context.Context, r KeptBox) (bool, error) {
-	c.kept.mu.Lock()
-	launching := c.kept.taking[r.TakenBy] > 0
-	c.kept.mu.Unlock()
-	if launching {
-		return false, nil
-	}
-	run, found, err := c.pending.Get(ctx, r.TakenBy)
-	if err != nil {
-		return false, err
-	}
-	return !found || run.SandboxID != r.Box, nil
 }
 
 // askLicensed is why the ask may not seal r, "" where it may: the base turn's
