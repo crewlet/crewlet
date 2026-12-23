@@ -142,6 +142,80 @@ func TestAHungSeatsFollowUpsHoldUpNobodyElse(t *testing.T) {
 	})
 }
 
+// TWO HUNG SEATS' FOLLOW-UPS TAKE TURNS, as their schedules' fires do. Mutation:
+// take the ones behind as they came due, and the second is asked once and never
+// again.
+func TestHungSeatsFollowUpsTakeTurns(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		boxes := hangMailboxes("s0", "s1")
+		book := &followUpBook{}
+		book.put(followUpOf("s0", tickAt(9, 0, 0), ""))
+		book.put(followUpOf("s1", tickAt(9, 0, 5), ""))
+		h := build(t, seatsOrg(2), withBook(book), func(o *Options) { o.Mailboxes = boxes })
+		for i := range 5 {
+			h.tick(tickAt(9, 0, 10+10*i))
+		}
+		if want := []string{"s0", "s1", "s0", "s1", "s0"}; !slices.Equal(boxes.asked, want) {
+			t.Fatalf("the hung mailboxes were asked in the order %v, want %v", boxes.asked, want)
+		}
+	})
+}
+
+// A SEAT IS BEHIND UNTIL A TICK SENDS ITS FIRES AND HOLDS UP NONE: one whose first
+// schedule's claim hangs and whose second is sent on the same tick still goes last
+// on the next, and in its own place once nothing of it waits. Mutation: take any
+// fire sent for the end of it, and its hung claim comes before the other seat's
+// fires every time; never take it for one, and it goes last for good.
+func TestASeatIsBehindUntilNothingOfItWaits(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		fleet := &silentFleet{Fleet: memory.NewFleet(), unreadable: seatScopeID("s0") + "|a",
+			stall: func(context.Context) { time.Sleep(6 * time.Second) }}
+		h, _ := onFleet(t, fleet, seatsOrg(2, org.Schedule{Name: "a", Cron: "* * * * *", Task: "x"},
+			org.Schedule{Name: "b", Cron: "* * * * *", Task: "x"}))
+		h.seed(tickAt(8, 59, 30))
+		if got := h.tick(tickAt(9, 0, 10)); got != 3 {
+			t.Fatalf("Tick = %d, want every fire but the hung one", got)
+		}
+		h.tick(tickAt(9, 1, 10))
+		s0, s1 := seatInbox("s0"), seatInbox("s1")
+		if got := h.q.inboxTopics()[3:]; !slices.Equal(got, []string{s1, s1}) {
+			t.Fatalf("the second tick sent to %v, want the other seat's two fires", got)
+		}
+		fleet.unreadable = ""
+		if got := h.tick(tickAt(9, 1, 20)); got != 3 {
+			t.Fatalf("Tick = %d once the claim answered, want the three that waited", got)
+		}
+		h.tick(tickAt(9, 2, 10))
+		if got := h.q.inboxTopics()[8:]; !slices.Equal(got, []string{s0, s0, s1, s1}) {
+			t.Fatalf("the seat nothing waits for was sent to in the order %v", got)
+		}
+	})
+}
+
+// NOR IS IT BEHIND FOR LONGER THAN A FIRE MAY WAIT: one whose fires were recorded
+// as missed is sent none that would end it. Mutation: keep it there, and it goes
+// last on every tick until its next fire is sent.
+func TestASeatIsNotBehindPastTheCeiling(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		boxes := hangMailboxes("s0")
+		h := build(t, seatsOrg(2, org.Schedule{Name: "a", Cron: "0 9,14 * * *", Task: "x"}),
+			func(o *Options) { o.Mailboxes = boxes })
+		h.seed(tickAt(8, 59, 30))
+		h.tick(tickAt(9, 0, 10))
+		h.tick(tickAt(9, 0, 20))
+		h.tick(tickAt(11, 1, 0))
+		clear(boxes.seats)
+		h.tick(tickAt(14, 0, 10))
+		s0, s1 := seatInbox("s0"), seatInbox("s1")
+		if got := h.q.inboxTopics(); !slices.Equal(got, []string{s1, s0, s1}) {
+			t.Fatalf("the seats were sent to in the order %v, want s1 at 09:00 and both in their own order at 14:00", got)
+		}
+	})
+}
+
 // THE FOLLOW-UPS HAVE A BUDGET OF THEIR OWN, on their claims too: a store that
 // answers nothing costs the tick that much for them, and none is lost. Mutation:
 // send them without one, and the tick takes as long as there are follow-ups.
