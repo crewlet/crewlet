@@ -145,11 +145,12 @@ func Declaration(c Candidate) []error {
 		add("%s hands out its own versioned-field table — its encoder stamps by it, so a "+
 			"caller's write would change every record: answer with RecordFields.Clone", name)
 	}
-	if len(fields) != 0 && c.Carrying == nil {
+	stated := slices.DeleteFunc(slices.Clone(fields), func(f statelog.VersionedField) bool { return f.Retired })
+	if len(stated) != 0 && c.Carrying == nil {
 		add("%s declares %d versioned field(s) and no record carrying one — the "+
 			"stamp is certified by encoding a record that carries each field, so "+
 			"a table without Carrying is a table nothing checks the paths of",
-			name, len(fields))
+			name, len(stated))
 	}
 
 	// The name is a durable key in three places unaware of each other: the

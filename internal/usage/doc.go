@@ -102,8 +102,7 @@
 // carried a pack, a code tool's answer, which that node records a reader's
 // reads of a flush at a time (types.CodeFetched, internal/gitlet/readaudit) —
 // with how often and how many bytes, capped at [ReadersPerRepoDay] with the
-// remainder counted
-// ([KindRepoRead]). A record is always the cumulative value; an
+// remainder counted ([KindRepoRead]). A record is always the cumulative value; an
 // apply REPLACES under a monotone position guard, so a republished day is
 // harmless and a replayed older one a no-op.
 //

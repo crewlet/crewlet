@@ -285,8 +285,9 @@
 // and only records that install or lift a node's gate land between: an eviction, its readmission,
 // a reanchor's generation record. A PURGE IS NOT one: it frees nothing until the trim runs and
 // nothing bounds how many an operator issues, so it could spend the room an eviction is kept for.
-// Only a log that claims identity keeps a reserve ([ReservationOf]), the larger of the FLEET TERM ([GateReserveFleet] peers' largest appends in
-// flight, plus [GateRoom]) and a sixteenth of the ceiling ([GateReserveDivisor]).
+// Only a log that claims identity keeps a reserve ([ReservationOf]), the larger of the FLEET TERM
+// ([GateReserveFleet] peers' largest appends in flight, plus [GateRoom]) and a sixteenth of the
+// ceiling ([GateReserveDivisor]).
 //
 // # The capacity operation's state machine
 //

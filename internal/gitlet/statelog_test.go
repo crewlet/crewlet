@@ -59,9 +59,8 @@ const unreadField = "suite.Unread"
 
 // carryingSuiteRecord is a record carrying field, and beside it only the field
 // it cannot do without, through the production encoder, which names them. Each
-// case is the
-// smallest real write that carries it, on the subject and scope its writer
-// uses; a new op's field is a record of that op.
+// case is the smallest real write that carries it, on the subject and scope its
+// writer uses; a new op's field is a record of that op.
 func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	const repo = "0190f3c4-0000-7000-8000-00000000c0de"
 	founder := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder"}

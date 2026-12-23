@@ -83,10 +83,10 @@ type barrierRun struct {
 // election is involved.
 //
 // Five seconds is two orders of magnitude past a healthy barrier's p99 (3.6 ms
-// measured), so a barrier still uncommitted is the member's own stalled write, `broker_stalled` ([ReadIndex.unconfirmed]).
-// Not lengthened for a stalling disk: a budget that outlasts one holds every
-// linearizable read on the node as long, where a refusal naming the stall is
-// one its caller can act on.
+// measured), so a barrier still uncommitted is the member's own stalled write,
+// `broker_stalled` ([ReadIndex.unconfirmed]). Not lengthened for a stalling disk:
+// a budget that outlasts one holds every linearizable read on the node as long,
+// where a refusal naming the stall is one its caller can act on.
 const SoloBarrierBudget = 5 * time.Second
 
 // ElectionBarrierBudget bounds a barrier on a log SEVERAL members store: one

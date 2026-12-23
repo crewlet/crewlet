@@ -83,8 +83,7 @@ func (GenerationRecord) GenerationRecord(f statelog.GenerationFacts) (statelog.G
 	// gate reads the node that wrote it.
 	encoded, err := Encode(MutationRecord{
 		// NEEDS NOTHING: the encoder refuses a generation carrying a
-		// versioned field
-		// ([RecordEnvelope.readByEveryBuild]).
+		// versioned field ([RecordEnvelope.readByEveryBuild]).
 		RecordEnvelope: RecordEnvelope{
 			OpID: opID, Subject: subject, Op: OpGeneration,
 			CreatedAt: f.At.UTC(), Gen: f.Generation, Writer: f.Writer,

@@ -2623,7 +2623,7 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 				// Same disposition as a record from a newer build: "cannot read
 				// this yet". Retained under its own scope, so later records on the
 				// same objects wait behind it. A gate is still a STOP, as in the
-				// version arm.
+				// arm for a field this build does not read.
 				if r.domain.InstallsGate(rec.Envelope) {
 					return stopFor(StopUnknownKey, fmt.Errorf("%w: %s at %s installs an apply gate and is "+
 						"signed under a key this node does not hold (it holds %s) "+
