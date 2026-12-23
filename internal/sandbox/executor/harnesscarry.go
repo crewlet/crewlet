@@ -476,66 +476,64 @@ type memoryRead struct {
 }
 
 // leftIndexes makes of each index of row's, as the box holds it in one file or
-// two, the one the run left ([memoryRead.joinIndexes]). ENDED IS THAT THE RUN
-// ENDED BY ITSELF: only one that did says by a line's absence that it took the
-// line out, so of any other each line it was laid whose note is still there
-// stands ([executorkeep.KeepClaudeIndex]), and one whose note is gone goes with
-// the note. But where the launch restored no index (first), a first take's
-// place, and where the take cannot read it.
-func (m *memoryRead) leftIndexes(row memoryStore, rec memoryLaunch, ended bool, first func(index string) bool) {
-	if ended {
-		m.joinIndexes(row, rec)
-		return
+// two, the one the run left ([memoryRead.joinIndexes]).
+//
+// A FILE THAT IS GONE, EMPTY OR NOT REACHED SAYS NOTHING OF ITS LINES, however the
+// run ended, and none does of a run that did not end by itself: each line such a
+// file was laid stays while its note does ([executorkeep.KeepClaudeIndex]). A
+// note is gone where the launch restored it and the whole listing lacks it, so
+// one a launch had to leave out keeps its line. Passed is an index the launch laid
+// nothing of where the take reads: a first take's place, a scope not read.
+func (m *memoryRead) leftIndexes(row memoryStore, rec memoryLaunch, ended bool, passed func(index string) bool) {
+	listed := m.listed()
+	stands := func(p string) bool {
+		_, restored := rec.Base[p]
+		return listed[p] || !restored || slices.ContainsFunc(m.unlisted, func(s string) bool { return within(p, s) })
 	}
-	laid := map[string]string{}
-	for index, text := range rec.First {
-		if first(index) {
+	for index, first := range rec.First {
+		if passed(index) {
 			continue
 		}
-		more := rec.More[index]
-		laid[index] = executorkeep.JoinClaudeIndex(text, &more, more)
 		beside, _ := row.moreFor(index)
-		for _, p := range []string{index, beside} {
-			if content, whole := m.files[p]; whole && !rec.delivers(p) {
-				m.files[p] = executorkeep.WholeIndexLines(content, laid[index])
+		halves := []struct{ at, laid, other string }{{index, first, beside}, {beside, rec.More[index], index}}
+		if !ended {
+			for _, h := range halves {
+				if content, whole := m.files[h.at]; whole && !rec.delivers(h.at) {
+					m.files[h.at] = executorkeep.WholeIndexLines(content, first+rec.More[index])
+				}
+			}
+		}
+		for _, h := range halves {
+			content, whole := m.files[h.at]
+			if listed[h.at] && !whole || rec.delivers(h.at) || ended && strings.TrimSpace(content) != "" {
+				continue
+			}
+			kept, back := executorkeep.KeepClaudeIndex(content, h.laid, m.files[h.other], func(note string) bool {
+				return stands(path.Join(path.Dir(index), note))
+			})
+			if back || whole && !ended {
+				m.files[h.at] = kept
 			}
 		}
 	}
 	m.joinIndexes(row, rec)
-	listed := m.listed()
-	for index, given := range laid {
-		left, whole := m.files[index]
-		if listed[index] && !whole {
-			continue
-		}
-		stand := false
-		kept := executorkeep.KeepClaudeIndex(left, given, func(note string) bool {
-			there := listed[path.Join(path.Dir(index), note)]
-			stand = stand || there
-			return there
-		})
-		if whole || stand {
-			m.files[index] = kept
-		}
-	}
 }
 
-// joinIndexes makes one file of each index of row's a launch may have cut in
-// two ([executorkeep.JoinClaudeIndex]), so everything after reads what the seat
+// joinIndexes makes one file of each index of row's, in one part or in two
+// ([executorkeep.JoinClaudeIndex]), so everything after reads what the seat
 // stores: one index, under its own path. One either part of which cannot be
 // taken is as that part is, whole. With both gone, the index is.
 func (m *memoryRead) joinIndexes(row memoryStore, rec memoryLaunch) {
-	joined := map[string]bool{}
-	for _, more := range slices.Sorted(maps.Keys(m.listed())) {
-		if index, ok := row.moreOf(more); ok && !rec.delivers(more) {
-			m.joinIndex(index, more, rec.More[index])
-			joined[index] = true
+	indexes := map[string]string{} // each index's other file, "" where it has none
+	for p := range m.listed() {
+		if index, ok := row.moreOf(p); ok && !rec.delivers(p) {
+			indexes[index] = p
+		} else if _, ok = row.moreFor(p); ok && indexes[p] == "" && !rec.delivers(p) {
+			indexes[p] = ""
 		}
 	}
-	for index, laid := range rec.More {
-		if _, whole := m.files[index]; whole && !joined[index] {
-			m.joinIndex(index, "", laid)
-		}
+	for index, more := range indexes {
+		m.joinIndex(index, more, rec.More[index])
 	}
 }
 
@@ -543,7 +541,7 @@ func (m *memoryRead) joinIndexes(row memoryStore, rec memoryLaunch) {
 // lines are in more, "" where the box holds no such file.
 func (m *memoryRead) joinIndex(index, more, laid string) {
 	first, whole := m.files[index]
-	text, moreWhole := m.files[more]
+	text := m.files[more]
 	delete(m.files, more)
 	delete(m.executable, more)
 	for _, unfit := range []*[]string{&m.tooLarge, &m.unread} {
@@ -553,19 +551,15 @@ func (m *memoryRead) joinIndex(index, more, laid string) {
 			return
 		}
 	}
-	var left *string
-	if moreWhole {
-		left = &text
-	}
-	joined := executorkeep.JoinClaudeIndex(first, left, laid)
+	joined := executorkeep.JoinClaudeIndex(first, text, laid)
 	if len(joined) > executorkeep.HarnessFileMaxBytes {
 		m.tooLarge = append(m.tooLarge, index)
-		if whole {
-			delete(m.files, index)
-		}
+		delete(m.files, index)
 		return
 	}
-	m.files[index] = joined
+	if whole || joined != "" {
+		m.files[index] = joined
+	}
 }
 
 // listed is every path the listing named.
@@ -2422,7 +2416,8 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	}
 	read.leftIndexes(row, rec, ended, func(index string) bool {
 		scope, _ := row.scopeOf(paths, index)
-		return atAlso[scope.Dir].first
+		_, placed := scope.inBox(places)
+		return atAlso[scope.Dir].first || skipped[scope.stored()] || !placed
 	})
 	for p := range maps.Clone(fresh) {
 		if index, ok := row.moreOf(p); ok {

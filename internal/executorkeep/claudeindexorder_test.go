@@ -35,7 +35,7 @@ func sortedLines(content string) []string {
 	return slices.Sorted(strings.SplitSeq(strings.TrimSuffix(content, "\n"), "\n"))
 }
 
-// AN INDEX IS LAID FOR ITS RUN: the notes of no project, the run's, then the
+// AN INDEX IS LAID FOR ITS RUN: the notes of no project, the run's, nobody's, then the
 // others', each the newest first, two of one instant in the stored order and one
 // the set does not hold last of its group; what stands before the first line
 // stays there, and a line keeps what is wrapped under it.
@@ -49,13 +49,14 @@ func TestAnIndexIsLaidInItsRunsOrder(t *testing.T) {
 		"b.md":    {Written: time.Unix(30, 0)},
 		"gone.md": {},
 		"o1.md":   {Standing: executorkeep.NoteOfAnother, Written: time.Unix(99, 0)},
+		"u1.md":   {Standing: executorkeep.NoteUnclaimed, Written: time.Unix(5, 0)},
 		"r1.md":   {Standing: executorkeep.NoteOfRun, Written: time.Unix(20, 0)},
 		"r2.md":   {Standing: executorkeep.NoteOfRun, Written: time.Unix(20, 0)},
 	}
-	got, sorted := executorkeep.OrderClaudeIndex("# Memory\n\n- [O](o1.md) — o\n- [Gone](gone.md) — g\n- [R1](r1.md) — r\n"+
+	got, sorted := executorkeep.OrderClaudeIndex("# Memory\n\n- [O](o1.md) — o\n- [U](u1.md) — u\n- [Gone](gone.md) — g\n- [R1](r1.md) — r\n"+
 		"  wrapped\n- [A](a.md) — a\n- [R2](r2.md) — r\n- [B](b.md) — b", func(f string) executorkeep.IndexedNote { return notes[f] })
 	want := "# Memory\n\n- [B](b.md) — b\n- [A](a.md) — a\n- [Gone](gone.md) — g\n- [R1](r1.md) — r\n  wrapped\n" +
-		"- [R2](r2.md) — r\n- [O](o1.md) — o\n"
+		"- [R2](r2.md) — r\n- [U](u1.md) — u\n- [O](o1.md) — o\n"
 	if !sorted || got != want {
 		t.Errorf("the index is laid (sorted %v) as\n%s\nwant\n%s", sorted, got, want)
 	}
@@ -105,10 +106,64 @@ func TestALongIndexLoadsWhatTheRunNeeds(t *testing.T) {
 				!strings.Contains(last, fmt.Sprintf(" %d more", strings.Count(more, "\n"))) {
 				t.Errorf("MEMORY.md ends on %q, want the way to the other %d lines", last, strings.Count(more, "\n"))
 			}
-			if joined := executorkeep.JoinClaudeIndex(first, &more, more); joined != ordered {
+			if joined := executorkeep.JoinClaudeIndex(first, more, more); joined != ordered {
 				t.Error("the two files untouched do not join as the index laid")
 			}
 		})
+	}
+}
+
+// A FILE NAMED TWICE IS SORTED AS ONE NOTE, both its lines together, and the two
+// are never cut apart. Mutations, each red: refuse to sort such an index; read the
+// second line as text of nobody's; cut between the two.
+func TestAFileNamedTwiceIsSortedAsOneNote(t *testing.T) {
+	t.Parallel()
+	const again = "- [Again](own-003.md) — says it again\n"
+	ordered, sorted := executorkeep.OrderClaudeIndex(indexLines("own", 5)+indexLines("general", 3)+again, aboutByName)
+	want := "- [own 003](own-003.md) — says 3\n" + again + "- [own 002](own-002.md) — says 2\n"
+	if !sorted || !strings.Contains(ordered, want) {
+		t.Errorf("the index is laid (sorted %v) as\n%s", sorted, ordered)
+	}
+	for n := range 3 { // the pair at, before and past the last line there is room for
+		lines := strings.SplitAfter(indexLines("general", 200), "\n")
+		at := executorkeep.ClaudeIndexLines - 3 + n
+		lines[at] += "- [Again](general-" + fmt.Sprintf("%03d", at) + ".md) — says it again\n"
+		laid := strings.Join(lines, "")
+		first, more := executorkeep.CutClaudeIndex(laid)
+		if got := strings.Count(first, "\n"); got < executorkeep.ClaudeIndexLines-1 || got > executorkeep.ClaudeIndexLines {
+			t.Errorf("MEMORY.md is laid %d lines, want its room", got)
+		}
+		if joined := executorkeep.JoinClaudeIndex(first, more, more); joined != laid {
+			t.Errorf("with the pair at line %d, the files untouched do not join as the index laid", at)
+		}
+	}
+}
+
+// ONE LINE TOO LONG FOR THE ROOM KEEPS NO OTHER OUT: it is passed over, and what
+// comes after it is loaded. Mutation, red: stop at the first that does not fit, in
+// any of the groups.
+func TestALineTooLongForTheRoomIsPassedOver(t *testing.T) {
+	t.Parallel()
+	long := func(name string, chars int) string {
+		return "- [Long](" + name + "-999.md) — " + strings.Repeat("w", chars) + "\n"
+	}
+	for name, c := range map[string]struct{ general, own, other string }{
+		"the newest of no project":   {general: long("general", 18_000)},
+		"the newest of the run's":    {own: long("own", 9_000)},
+		"the newest of all":          {long("general", 18_000), long("own", 18_000), long("other", 18_000)},
+		"a line longer than the lot": {other: long("other", 60_000)},
+	} {
+		stored := indexLines("general", 100) + c.general + indexLines("own", 5) + c.own + indexLines("other", 200) + c.other
+		ordered, sorted := executorkeep.OrderClaudeIndex(stored, aboutByName)
+		first, more := executorkeep.CutClaudeIndex(ordered)
+		if !sorted || !slices.Equal(sortedLines(ordered), sortedLines(stored)) || more == "" {
+			t.Fatalf("%s: the index is laid (sorted %v), %d lines elsewhere", name, sorted, strings.Count(more, "\n"))
+		}
+		general, own, other := strings.Count(first, "(general-"), strings.Count(first, "(own-"), strings.Count(first, "(other-")
+		if general < 100 || own < 5 || other < 20 || len([]rune(first)) > executorkeep.ClaudeIndexChars {
+			t.Errorf("%s: MEMORY.md holds %d, %d and %d lines in %d characters, want all 100 and 5 and some others",
+				name, general, own, other, len([]rune(first)))
+		}
 	}
 }
 
@@ -122,7 +177,7 @@ func TestAnIndexIsCutByItsCharactersToo(t *testing.T) {
 		t.Errorf("a hundred wide lines leave %d characters in MEMORY.md and %d elsewhere, want just under %d and the rest",
 			n, len(more), executorkeep.ClaudeIndexChars)
 	}
-	if joined := executorkeep.JoinClaudeIndex(first, &more, more); joined != wide {
+	if joined := executorkeep.JoinClaudeIndex(first, more, more); joined != wide {
 		t.Error("the two files untouched do not join as the index laid")
 	}
 	whole := indexLines("general", executorkeep.ClaudeIndexLines)
@@ -132,16 +187,15 @@ func TestAnIndexIsCutByItsCharactersToo(t *testing.T) {
 }
 
 // AN INDEX WITH MORE THAN ITS LINES KEEPS ITS ORDER, and is cut all the same: a
-// heading belongs to the lines under it, a nested line to the one above it, and
-// a file named twice has no one line. Mutations, each red: sort past a heading;
-// sort nested lines; leave such an index whole.
+// heading belongs to the lines under it, and a nested line to the one above it.
+// Mutations, each red: sort past a heading; sort nested lines; leave such an index
+// whole.
 func TestAnIndexWithMoreThanItsLinesKeepsItsOrder(t *testing.T) {
 	t.Parallel()
 	for name, odd := range map[string]string{
-		"a heading":          "## Later\n",
-		"a line of prose":    "See also the wiki.\n",
-		"a nested line":      "  - [Sub](sub.md) — under it\n",
-		"a file named twice": "- [Again](general-003.md) — says it again\n",
+		"a heading":       "## Later\n",
+		"a line of prose": "See also the wiki.\n",
+		"a nested line":   "  - [Sub](sub.md) — under it\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -163,46 +217,51 @@ func TestAnIndexWithMoreThanItsLinesKeepsItsOrder(t *testing.T) {
 
 // WHAT A RUN LEAVES IN TWO FILES IS ONE INDEX: each change to either is that
 // change alone, a line moved is none, one copied and rewritten is the copy, and
-// the pointer is nobody's line, whatever the run did to it. A second file that is
-// gone says nothing of its lines; emptied, they are removed.
+// the pointer is nobody's line, whatever the run did to it. A FILE NAMED AGAIN IS ONE
+// ENTRY, in one file or across the two: the same line goes, another stands under
+// the first.
 //
-// Mutations, each red: read a missing file as an empty one, or an empty one as
-// missing; keep the laid copy of a line copied to the other file; keep the
-// pointer; run a new line into one that ended without a newline.
+// Mutations, each red: keep the laid copy of a line copied to the other file; keep
+// the pointer; drop what is under it with it; run a new line into one that ended
+// without a newline; leave a second line for a file where it is; keep an identical
+// one, or drop another.
 func TestWhatARunLeavesInTwoFilesIsOneIndex(t *testing.T) {
 	t.Parallel()
 	const pointer = "- [More notes](" + executorkeep.ClaudeIndexMore + ") — 2 more\n"
 	const a, b, c, d = "- [A](a.md) — a\n", "- [B](b.md) — b\n", "- [C](c.md) — c\n", "- [D](d.md) — d\n"
 	const n = "- [N](n.md) — new\n"
-	text := func(s string) *string { return &s }
 	for name, tc := range map[string]struct {
 		first string
-		more  *string
+		more  string
 		want  string
 	}{
-		"untouched":                       {a + b + pointer, text(c + d), a + b + c + d},
-		"a line added after the pointer":  {a + b + pointer + n, text(c + d), a + b + n + c + d},
-		"a line added to the other file":  {a + b + pointer, text(c + d + n), a + b + c + d + n},
-		"a line removed from each":        {b + pointer, text(d), b + d},
-		"the other file gone":             {a + b + pointer, nil, a + b + c + d},
-		"the other file and a line gone":  {a + pointer, nil, a + c + d},
-		"the other file emptied":          {a + b + pointer, text(""), a + b},
-		"a line moved up":                 {a + b + d + pointer, text(c), a + b + d + c},
-		"a line moved down":               {a + pointer, text(c + d + b), a + c + d + b},
-		"a line copied up and rewritten":  {a + b + "- [D](d.md) — d now\n" + pointer, text(c + d), a + b + "- [D](d.md) — d now\n" + c},
-		"a line copied down and reworded": {a + b + pointer, text(c + d + "- [A](a.md) — a now\n"), b + c + d + "- [A](a.md) — a now\n"},
-		"the pointer dropped":             {a + b, text(c + d), a + b + c + d},
-		"the pointer reworded":            {a + "- [Rest](./" + executorkeep.ClaudeIndexMore + ") — x\n" + b, text(c + d), a + b + c + d},
-		"text left under the pointer":     {a + b + pointer + "Mine.\n", text(c + d), a + b + "Mine.\n" + c + d},
-		"no newline at either end":        {a + b + pointer + strings.TrimSpace(n), text(c + strings.TrimSpace(d)), a + b + n + c + strings.TrimSpace(d)},
-		"MEMORY.md gone":                  {"", text(c + d), c + d},
+		"untouched":                          {a + b + pointer, c + d, a + b + c + d},
+		"a line added after the pointer":     {a + b + pointer + n, c + d, a + b + n + c + d},
+		"a line added to the other file":     {a + b + pointer, c + d + n, a + b + c + d + n},
+		"a line removed from each":           {b + pointer, d, b + d},
+		"the other file emptied":             {a + b + pointer, "", a + b},
+		"a line moved up":                    {a + b + d + pointer, c, a + b + d + c},
+		"a line moved down":                  {a + pointer, c + d + b, a + c + d + b},
+		"a line copied up and rewritten":     {a + b + "- [D](d.md) — d now\n" + pointer, c + d, a + b + "- [D](d.md) — d now\n" + c},
+		"a line copied down and reworded":    {a + b + pointer, c + d + "- [A](a.md) — a now\n", b + c + d + "- [A](a.md) — a now\n"},
+		"the pointer dropped":                {a + b, c + d, a + b + c + d},
+		"the pointer reworded":               {a + "- [Rest](./" + executorkeep.ClaudeIndexMore + ") — x\n" + b, c + d, a + b + c + d},
+		"text left under the pointer":        {a + b + pointer + "Mine.\n", c + d, a + b + "Mine.\n" + c + d},
+		"no newline at either end":           {a + b + pointer + strings.TrimSpace(n), c + strings.TrimSpace(d), a + b + n + c + strings.TrimSpace(d)},
+		"MEMORY.md gone":                     {"", c + d, c + d},
+		"an indented line under the pointer": {a + pointer + "  mine\n" + b, c, a + "  mine\n" + b + c},
+		"a line written twice":               {a + b + a + pointer, c + d + c, a + b + c + d},
+		"two lines for one file":             {a + b + "- [A](a.md) — more of a\n" + pointer, c + d, a + "- [A](a.md) — more of a\n" + b + c + d},
+		"two lines for one file, a heading between": {a + "## B\n" + b + "- [A](a.md) — more of a", "",
+			a + "- [A](a.md) — more of a\n" + "## B\n" + b},
 	} {
 		if got := executorkeep.JoinClaudeIndex(tc.first, tc.more, c+d); got != tc.want {
 			t.Errorf("%s: joined as\n%s\nwant\n%s", name, got, tc.want)
 		}
 	}
-	if got := executorkeep.JoinClaudeIndex(a+b, nil, ""); got != a+b {
-		t.Errorf("an index laid in one file is joined as\n%s", got)
+	twice := a + b + "- [A](a.md) — more of a\n"
+	if _, err := executorkeep.ClaudeMemoryIndex.Split(executorkeep.JoinClaudeIndex(twice, "", "")); err != nil {
+		t.Errorf("an index naming a file twice does not merge by line: %v", err)
 	}
 }
 
@@ -234,7 +293,7 @@ func TestARunsOrderIsNeverStored(t *testing.T) {
 	}
 	apply := func(onto string, r run, first, more string) string {
 		t.Helper()
-		left := executorkeep.JoinClaudeIndex(first, &more, r.more)
+		left := executorkeep.JoinClaudeIndex(first, more, r.more)
 		m, err := executorkeep.Merge(executorkeep.ClaudeMemoryIndex, &onto, &r.laid, &left)
 		if err != nil || m.Content == nil {
 			t.Fatalf("the merge answered %+v, %v", m, err)
@@ -270,7 +329,7 @@ func TestARunsOrderIsNeverStored(t *testing.T) {
 // a note names one, and a description no YAML reader takes hides none.
 //
 // Mutations, each red: read `project:` in the body; under another key; stop at a
-// colon in a description; read `type: project` as a name.
+// colon in a description; read `type: project`, a comment or `none` as a name.
 func TestANotesProjectsAreItsHeaders(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -288,6 +347,10 @@ func TestANotesProjectsAreItsHeaders(t *testing.T) {
 		"no header":                       {"project: ENG\n", nil},
 		"a header that never ends":        {"---\nproject: ENG\n", nil},
 		"no text":                         {"", nil},
+		"no project, said so":             {"---\nmetadata:\n  project: none\n---\n", nil},
+		"YAML's words for nothing":        {"---\nmetadata:\n  project: [~, null, Null, \"\"]\n---\n", nil},
+		"a comment behind it":             {"---\nmetadata:\n  project: ENG # the api's\n---\n", []string{"ENG"}},
+		"a comment alone":                 {"---\nmetadata:\n  project: # none yet\n---\n", nil},
 	} {
 		if got := executorkeep.NoteProjects(tc.note); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: the note names %q, want %q", name, got, tc.want)
@@ -296,8 +359,10 @@ func TestANotesProjectsAreItsHeaders(t *testing.T) {
 }
 
 // OF A RUN STOPPED AS IT WROTE, A FILE IS READ WITHOUT THE LINE IT STOPS INSIDE,
-// and a whole last line that ends without a newline is a line all the same.
-// Mutations, each red: keep a half line; drop every line with no newline.
+// inside a character even, which would leave the whole index out as no text; a
+// whole last line that ends without a newline is a line all the same. Mutations,
+// each red: keep a half line; keep half a character, or text of no note; drop
+// every line with no newline, or a laid one.
 func TestAFileIsReadWithoutTheLineItStopsInside(t *testing.T) {
 	t.Parallel()
 	const laid = "# Memory\n- [A](a.md) — a\n- [B](b.md) — b\n"
@@ -310,9 +375,42 @@ func TestAFileIsReadWithoutTheLineItStopsInside(t *testing.T) {
 		"- [A](a.md) — a\n- [New](ne":                   "- [A](a.md) — a\n",
 		"- [A](a.md) — a\n- [New](new.md) — new":        "- [A](a.md) — a\n- [New](new.md) — new",
 		"- [A](a.md) — a\n- [B](b.md) — said otherwise": "- [A](a.md) — a\n- [B](b.md) — said otherwise",
+		"- [A](a.md) — a\n- [B](b.md) — b":              "- [A](a.md) — a\n- [B](b.md) — b",
+		"- [A](a.md) — a\n- [New](new.md) \xe2\x80":     "- [A](a.md) — a\n",
+		"- [A](a.md) — a\nSome wo":                      "- [A](a.md) — a\n",
 	} {
 		if got := executorkeep.WholeIndexLines(left, laid); got != want {
 			t.Errorf("%q is read as %q, want %q", left, got, want)
+		}
+	}
+}
+
+// WHAT A FILE OF AN INDEX LACKS IS PUT BACK, each line of it whose note stands,
+// but for one the other file names, which the run moved; what the run changed is
+// left as it is, and the head of an emptied file is back with its lines.
+//
+// Mutations, each red: put back a line whose note is gone, or one that moved;
+// say a line was put back where none was; lose the head; put the pointer back.
+func TestWhatAFileLacksIsPutBack(t *testing.T) {
+	t.Parallel()
+	const head, a, b, c = "# Memory\n", "- [A](a.md) — a\n", "- [B](b.md) — b\n", "- [C](c.md) — c\n"
+	const pointer = "- [More notes](" + executorkeep.ClaudeIndexMore + ") — 2 more\n"
+	stands := func(note string) bool { return note != "c.md" }
+	for name, tc := range map[string]struct {
+		left, laid, other string
+		want              string
+		back              bool
+	}{
+		"emptied":                 {"", head + a + b + c + pointer, "", head + a + b, true},
+		"a blank line left":       {"\n", a, "", a, true},
+		"a line missing":          {b, a + b, "", b + a, true},
+		"no newline at its end":   {"- [New](new.md) — n", a, "", "- [New](new.md) — n\n" + a, true},
+		"nothing missing":         {"- [A](a.md) — now\n", a, "", "- [A](a.md) — now\n", false},
+		"moved to the other file": {"", a + b, a, b, true},
+		"every note gone":         {"", head + c, "", head, false},
+	} {
+		if kept, back := executorkeep.KeepClaudeIndex(tc.left, tc.laid, tc.other, stands); kept != tc.want || back != tc.back {
+			t.Errorf("%s: kept as\n%s(back %v)\nwant\n%s(%v)", name, kept, back, tc.want, tc.back)
 		}
 	}
 }

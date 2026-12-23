@@ -34,10 +34,12 @@ const (
 // lists them.
 type NoteStanding int
 
-// A note of no project holds everywhere; one of the run's; one of another's.
+// A note of no project holds everywhere; one of the run's; one of a project nobody
+// is known to have, by a name misspelled or since changed perhaps; one of another's.
 const (
 	NoteGeneral NoteStanding = iota
 	NoteOfRun
+	NoteUnclaimed
 	NoteOfAnother
 )
 
@@ -49,17 +51,19 @@ type IndexedNote struct {
 }
 
 // OrderClaudeIndex is content, an index, with its lines ordered for a run: the
-// notes of no project, the run's, then the others', each the newest first, one
-// with no time last. Where they do not fit `MEMORY.md` ([CutClaudeIndex]), THE
+// notes of no project, the run's, nobody's, then the others', each the newest
+// first, one with no time last. Where they do not fit `MEMORY.md` ([CutClaudeIndex]), THE
 // RUN'S PROJECT HAS HALF THE ROOM and the notes of no project the other half,
 // each taking what the other leaves: in a seat whose many notes carry no label,
-// a new note of its project would otherwise never be loaded.
+// a new note of its project would otherwise never be loaded. A line too long for
+// what is left is passed over, never the end of what is loaded.
 //
-// Sorted is false, and content as it was, for an index with text between its
-// lines, a heading say, which belongs to the lines around it and would follow
-// the one before it elsewhere; one whose lines are not of one depth; and one
-// naming a file twice.
+// Sorted is false, and content in its own order, for an index with text between
+// its lines, a heading say, which belongs to the lines around it and would follow
+// the one before it elsewhere; and one whose lines are not of one depth. Two
+// lines for one file are one note's either way ([gathered]).
 func OrderClaudeIndex(content string, about func(file string) IndexedNote) (ordered string, sorted bool) {
+	content = textOf(gathered(content))
 	entries, err := ClaudeMemoryIndex.Split(content)
 	if err != nil {
 		return content, false
@@ -71,7 +75,7 @@ func OrderClaudeIndex(content string, about func(file string) IndexedNote) (orde
 	var groups [NoteOfAnother + 1][]Entry
 	notes := make(map[string]IndexedNote, len(entries))
 	for _, e := range entries {
-		if looseText(e.Text) != "" || indent(e.Text) != indent(entries[0].Text) {
+		if _, loose := cutLoose(e.Text); loose != "" || indent(e.Text) != indent(entries[0].Text) {
 			return content, false
 		}
 		n := about(e.Key)
@@ -81,17 +85,18 @@ func OrderClaudeIndex(content string, about func(file string) IndexedNote) (orde
 	for _, g := range groups {
 		slices.SortStableFunc(g, func(a, b Entry) int { return notes[b.Key].Written.Compare(notes[a.Key].Written) })
 	}
-	general, own := groups[NoteGeneral], groups[NoteOfRun]
+	general, own, others := groups[NoteGeneral], groups[NoteOfRun], slices.Concat(groups[NoteUnclaimed], groups[NoteOfAnother])
 	out := slices.Clone(head)
 	if !sizeOf(entries...).plus(sizeOf(head...)).within(indexRoom) {
 		room := indexRoom.less(sizeOf(claudeIndexPointer(len(entries)))).less(sizeOf(head...))
-		var ahead, runs int
-		ahead = fitting(general, room.half().most(room.less(sizeOf(own...))))
-		runs = fitting(own, room.less(sizeOf(general[:ahead]...)))
-		out = slices.Concat(out, general[:ahead], own[:runs])
-		general, own = general[ahead:], own[runs:]
+		var ahead, runs, last, rest []Entry
+		ahead, general = fitting(general, room.half().most(room.less(sizeOf(own...))))
+		room = room.less(sizeOf(ahead...))
+		runs, own = fitting(own, room)
+		last, rest = fitting(slices.Concat(general, own, others), room.less(sizeOf(runs...)))
+		return ClaudeMemoryIndex.Join(slices.Concat(out, ahead, runs, last, rest)), true
 	}
-	return ClaudeMemoryIndex.Join(slices.Concat(out, general, own, groups[NoteOfAnother])), true
+	return ClaudeMemoryIndex.Join(slices.Concat(out, general, own, others)), true
 }
 
 // CutClaudeIndex is content, an index, as a launch lays it: what `MEMORY.md`
@@ -103,70 +108,56 @@ func CutClaudeIndex(content string) (first, more string) {
 	if sizeOf(Entry{Text: content}).within(indexRoom) {
 		return content, ""
 	}
-	lines := strings.SplitAfter(content, "\n")
-	notes := 0
-	for _, line := range lines {
-		if _, ok := claudeMemoryTarget(line); ok {
-			notes++
-		}
+	entries := indexEntries(content)
+	notes := len(entries)
+	if entries[0].Key == "" {
+		notes--
 	}
 	room := indexRoom.less(sizeOf(claudeIndexPointer(notes)))
 	var laid indexSize
-	at, cut, before, seen := 0, 0, 0, 0
-	for _, line := range lines {
-		if _, ok := claudeMemoryTarget(line); ok {
-			if !laid.within(room) {
-				break
-			}
-			cut, before = at, seen
-			seen++
+	for i, e := range entries {
+		if laid = laid.plus(sizeOf(e)); laid.within(room) || i == 0 {
+			continue
 		}
-		laid, at = laid.plus(sizeOf(Entry{Text: line})), at+len(line)
+		if !laid.less(sizeOf(e)).within(room) || i == 1 && entries[0].Key == "" {
+			break // no note fits before a cut here
+		}
+		return textOf(entries[:i]) + claudeIndexPointer(len(entries)-i).Text, textOf(entries[i:])
 	}
-	if cut == 0 {
-		return content, ""
-	}
-	return content[:cut] + claudeIndexPointer(notes-before).Text, content[cut:]
+	return content, ""
 }
 
-// claudeIndexPointer is the last line of a cut `MEMORY.md`, for n lines elsewhere.
+// IndexNotes is each file an index names, in its order.
+func IndexNotes(content string) []string {
+	var out []string
+	for _, e := range indexEntries(content) {
+		if e.Key != "" && e.Key != ClaudeIndexMore {
+			out = append(out, e.Key)
+		}
+	}
+	return out
+}
+
+// claudeIndexPointer is the last line of a cut `MEMORY.md`, for n notes elsewhere.
 func claudeIndexPointer(n int) Entry {
 	return Entry{Key: ClaudeIndexMore, Text: fmt.Sprintf("- [More notes](%s) — %d more, one line each: search it too. "+
-		"To shorten this file, move lines there instead of dropping them.\n", ClaudeIndexMore, n)}
+		"To shorten this file, move lines there instead of dropping them; the next launch sorts both anew.\n", ClaudeIndexMore, n)}
 }
 
 // JoinClaudeIndex is the one index a run left in the two files: first is its
-// `MEMORY.md` and more its [ClaudeIndexMore], nil where the box holds none, and
+// `MEMORY.md` and more its [ClaudeIndexMore], "" where the box holds none, and
 // laid what the launch put there. The pointer's line is in neither, however the
-// run left it.
-//
-// A SECOND FILE THAT IS GONE SAYS NOTHING OF ITS LINES, so they stand as laid,
-// where a line gone from a file that is there was removed. A note both files name is
-// one line, the one in the file the launch did not put it in: the run wrote that
-// one, moving it.
-func JoinClaudeIndex(first string, more *string, laid string) string {
-	if more == nil {
-		more = &laid
-	}
-	was := map[string]bool{}
-	for _, e := range indexChunks(laid) {
-		was[e.Key] = true
-	}
-	ahead, behind := indexChunks(first), indexChunks(*more)
-	names := func(entries []Entry) map[string]bool {
-		out := map[string]bool{}
-		for _, e := range entries {
-			out[e.Key] = e.Key != ""
-		}
-		return out
-	}
-	inFirst, inMore := names(ahead), names(behind)
+// run left it. A note both files name is one line, the one in the file the
+// launch did not put it in: the run wrote that one, moving it.
+func JoinClaudeIndex(first, more, laid string) string {
+	ahead, behind := gathered(withoutPointer(first)), gathered(withoutPointer(more))
+	was, inFirst, inMore := namedIn(indexEntries(laid)), namedIn(ahead), namedIn(behind)
 	var b strings.Builder
 	write := func(entries []Entry, drop func(key string) bool) {
 		for _, e := range entries {
 			text := e.Text
-			if e.Key == ClaudeIndexMore || drop(e.Key) {
-				text = looseText(text)
+			if drop(e.Key) {
+				_, text = cutLoose(text)
 			}
 			if text != "" && b.Len() > 0 && !strings.HasSuffix(b.String(), "\n") {
 				b.WriteByte('\n')
@@ -179,55 +170,63 @@ func JoinClaudeIndex(first string, more *string, laid string) string {
 	return b.String()
 }
 
-// A RUN STOPPED AS IT WROTE AN INDEX leaves it emptied, or cut anywhere, and
-// nothing in the file tells that from one the run meant so. So of a run that did
-// not end by itself, [WholeIndexLines] is what each file is read as before the
-// two are joined, and [KeepClaudeIndex] the index they make: what the run added
-// or changed is in it, and a laid line it lacks is gone only where its note is.
+// A FILE OF AN INDEX THAT IS GONE OR EMPTY SAYS NOTHING OF ITS LINES, and one a
+// stopped run was writing says nothing of those it lacks: nothing in it tells a
+// line the run took out from one it had not written again. So before the two are
+// joined, [KeepClaudeIndex] puts back what such a file lacks of what it was laid,
+// and [WholeIndexLines] is what a stopped run's file is first read as.
 
 // WholeIndexLines is content, a file of an index as laid, without a last line it
-// stops inside: the beginning of a laid line, or of one naming no note yet.
+// stops inside: the beginning of a laid line, one that stops inside a
+// character, or one naming no note, which nothing says is whole.
 func WholeIndexLines(content, laid string) string {
 	at := strings.LastIndexByte(content, '\n') + 1
 	last := content[at:]
 	if last == "" {
 		return content
 	}
-	_, whole := claudeMemoryTarget(last)
-	begun := slices.ContainsFunc(strings.SplitAfter(laid, "\n"), func(l string) bool { return strings.HasPrefix(l, last) })
-	if begun || !whole && strings.HasPrefix(strings.TrimLeft(last, " \t"), "-") {
+	_, names := claudeMemoryTarget(last)
+	begun := false
+	for line := range strings.Lines(laid) {
+		if strings.TrimSuffix(line, "\n") == last {
+			return content
+		}
+		begun = begun || strings.HasPrefix(line, last)
+	}
+	if begun || !names || !utf8.ValidString(last) {
 		return content[:at]
 	}
 	return content
 }
 
-// KeepClaudeIndex is left, the index a run's files join to, with each line of
-// laid it lacks whose note stands put back, and with what stood before laid's
-// first line where nothing is left. Where a line is put back decides nothing:
-// the merge leaves an unchanged one where it is stored.
-func KeepClaudeIndex(left, laid string, stands func(note string) bool) string {
-	has := map[string]bool{"": left != ""}
-	for _, e := range indexChunks(left) {
-		has[e.Key] = true
+// KeepClaudeIndex is left, a file of an index, with each line of laid it lacks
+// put back whose note stands and which other, the index's other file, does not
+// name: moved is not lost. What stood before laid's first line is back where left
+// is empty. Back says a line was; where in the file decides nothing, since the
+// merge leaves an unchanged line where it is stored.
+func KeepClaudeIndex(left, laid, other string, stands func(note string) bool) (kept string, back bool) {
+	if strings.TrimSpace(left) == "" {
+		left = ""
 	}
-	var head, tail strings.Builder
-	for _, e := range indexChunks(laid) {
-		to := &tail
+	here, there := namedIn(indexEntries(left)), namedIn(indexEntries(other))
+	var head, tail []Entry
+	for _, e := range gathered(withoutPointer(laid)) {
 		switch {
-		case has[e.Key] || e.Key != "" && !stands(e.Key):
-			continue
-		case e.Key == "":
-			to = &head
-		}
-		if to.WriteString(e.Text); !strings.HasSuffix(e.Text, "\n") {
-			to.WriteByte('\n')
+		case e.Key == "" && left == "":
+			head = append(head, e)
+		case e.Key != "" && !here[e.Key] && !there[e.Key] && stands(e.Key):
+			tail = append(tail, e)
 		}
 	}
-	if left != "" && tail.Len() > 0 && !strings.HasSuffix(left, "\n") {
+	if len(tail) > 0 && left != "" && !strings.HasSuffix(left, "\n") {
 		left += "\n"
 	}
-	return head.String() + left + tail.String()
+	return textOf(head) + left + textOf(tail), len(tail) > 0
 }
+
+// noProject is what a note about no project may say for its name, YAML's own
+// words for nothing among them.
+var noProject = []string{"", "~", "null", "none"}
 
 // NoteProjects is the projects a Claude Code note's header says it is about:
 // `project` under `metadata`, where Claude Code 2.1.357 moves an unknown key of
@@ -243,13 +242,15 @@ func NoteProjects(content string) []string {
 	}
 	var out []string
 	add := func(name string) {
-		if name = strings.Trim(strings.TrimSpace(name), `"'`); name != "" && !slices.Contains(out, name) {
+		name = strings.Trim(strings.TrimSpace(name), `"'`)
+		if !slices.Contains(noProject, strings.ToLower(name)) && !slices.Contains(out, name) {
 			out = append(out, name)
 		}
 	}
 	metadata, listing := false, false
 	for _, line := range lines[1:] {
-		word := strings.TrimSpace(line)
+		word, _, _ := strings.Cut(line, " #") // a comment
+		word = strings.TrimSpace(word)
 		if word == "---" {
 			return out
 		}
@@ -278,35 +279,106 @@ func NoteProjects(content string) []string {
 	return nil // a header that never ends is none
 }
 
-// indexChunks is an index's entries as [splitMemoryIndex] parts them, a file
-// named twice included.
+// indexEntries is an index's entries as [splitMemoryIndex] parts them, whatever
+// they name.
+func indexEntries(content string) []Entry {
+	var out []Entry
+	for _, e := range indexChunks(content) {
+		if n := len(out) - 1; n >= 0 && e.Key == out[n].Key {
+			out[n].Text += e.Text
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// indexChunks is an index's lines naming a file, each with what stands under it,
+// after what stands before the first.
 func indexChunks(content string) []Entry {
 	var out []Entry
-	for _, line := range strings.SplitAfter(content, "\n") {
+	for line := range strings.Lines(content) {
 		target, ok := claudeMemoryTarget(line)
-		switch {
-		case line == "":
-		case ok, len(out) == 0:
-			out = append(out, Entry{Key: target, Text: line})
-		default:
-			out[len(out)-1].Text += line
+		if len(out) == 0 || ok {
+			out = append(out, Entry{Key: target})
+		}
+		out[len(out)-1].Text += line
+	}
+	return out
+}
+
+// gathered is an index's entries with one to a file: a second line naming it
+// goes under the first, and an identical one goes. Left apart the two are a copy
+// the format cannot key ([ErrUnsplit]), whose every change is held against every
+// other run's.
+func gathered(content string) []Entry {
+	var out []Entry
+	at := map[string]int{}
+	for _, e := range indexChunks(content) {
+		i, again := at[e.Key]
+		if !again {
+			at[e.Key] = len(out)
+			out = append(out, e)
+			continue
+		}
+		own, loose := cutLoose(e.Text)
+		out[len(out)-1].Text += loose
+		if own = strings.TrimSuffix(own, "\n") + "\n"; !strings.Contains("\n"+out[i].Text, "\n"+own) {
+			first, rest := cutLoose(out[i].Text)
+			out[i].Text = first + own + rest
 		}
 	}
 	return out
 }
 
-// looseText is what of an entry's text is not its own, which is its line with
-// the indented and blank ones after it: all from the first that is neither, a
-// heading or text of no line's.
-func looseText(text string) string {
-	at := 0
-	for i, line := range strings.SplitAfter(text, "\n") {
-		if i > 0 && strings.TrimSpace(line) != "" && indent(line) == 0 {
-			return text[at:]
+// withoutPointer is content without the pointer's line; what a run left under it
+// is the run's.
+func withoutPointer(content string) string {
+	if !strings.Contains(content, ClaudeIndexMore) {
+		return content
+	}
+	var b strings.Builder
+	for line := range strings.Lines(content) {
+		if target, _ := claudeMemoryTarget(line); target != ClaudeIndexMore {
+			b.WriteString(line)
+		}
+	}
+	return b.String()
+}
+
+// namedIn is the files entries name.
+func namedIn(entries []Entry) map[string]bool {
+	out := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		out[e.Key] = e.Key != ""
+	}
+	return out
+}
+
+// textOf is entries as they stand, one after another.
+func textOf(entries []Entry) string {
+	var b strings.Builder
+	for _, e := range entries {
+		b.WriteString(e.Text)
+	}
+	return b.String()
+}
+
+// cutLoose parts an entry's text into its own, which is its lines naming the
+// file with the indented and blank ones after them, and the rest: all from the
+// first that is neither, a heading or text of no line's.
+func cutLoose(text string) (own, loose string) {
+	at, first := 0, ""
+	for line := range strings.Lines(text) {
+		target, ok := claudeMemoryTarget(line)
+		if at == 0 {
+			first = target
+		} else if strings.TrimSpace(line) != "" && indent(line) == 0 && (!ok || target != first) {
+			return text[:at], text[at:]
 		}
 		at += len(line)
 	}
-	return ""
+	return text, ""
 }
 
 // indent is how many spaces and tabs text opens with.
@@ -343,13 +415,16 @@ func (s indexSize) most(o indexSize) indexSize {
 	return indexSize{max(s.lines, o.lines), max(s.chars, o.chars)}
 }
 
-// fitting is how many of entries, from the first, room holds.
-func fitting(entries []Entry, room indexSize) int {
+// fitting parts entries into those room holds, one after another, each that does
+// not fit passed over, and the rest.
+func fitting(entries []Entry, room indexSize) (in, rest []Entry) {
 	var s indexSize
-	for i, e := range entries {
-		if s = s.plus(sizeOf(e)); !s.within(room) {
-			return i
+	for _, e := range entries {
+		if with := s.plus(sizeOf(e)); with.within(room) {
+			s, in = with, append(in, e)
+		} else {
+			rest = append(rest, e)
 		}
 	}
-	return len(entries)
+	return in, rest
 }

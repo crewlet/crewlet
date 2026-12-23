@@ -16,9 +16,9 @@ import (
 // so a topic file's delete takes its line and the index never names a file
 // that is gone.
 //
-// A line naming a file twice, or a name past [ValidEntryKey], is a copy the
-// format does not key ([ErrUnsplit]), which merges whole rather than lose
-// a line two keys cannot tell apart.
+// Lines naming one file together are one entry. One named again further on, or a
+// name past [ValidEntryKey], is a copy the format does not key ([ErrUnsplit]),
+// which merges whole; a take leaves no file named again ([JoinClaudeIndex]).
 var ClaudeMemoryIndex Index = claudeMemoryIndex{}
 
 type claudeMemoryIndex struct{}
@@ -45,6 +45,8 @@ func splitMemoryIndex(content string, link func(line string) (string, bool)) ([]
 		}
 		target, ok := link(line)
 		switch {
+		case ok && len(out) > 0 && out[len(out)-1].Key == target:
+			out[len(out)-1].Text += line
 		case ok && seen[target]:
 			return nil, fmt.Errorf("the index names %q twice", target)
 		case ok && !ValidEntryKey(target):

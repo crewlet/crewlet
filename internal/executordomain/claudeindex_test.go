@@ -52,7 +52,7 @@ func TestTwoRunsLaidTheirOwnOrderOfOneIndexBothLand(t *testing.T) {
 				strings.Count(rest, "\n"), strings.Count(first, "\n"))
 		}
 		f, m := edit(first, rest)
-		left := executorkeep.JoinClaudeIndex(f, &m, rest)
+		left := executorkeep.JoinClaudeIndex(f, m, rest)
 		c := change("MEMORY.md", executorkeep.ClaudeMemoryIndex, &laid, &left)
 		c.Base.Digest = executorkeep.FileDigest(seed) // as a take sends it
 		return c

@@ -56,12 +56,11 @@ func takenIndex(t *testing.T, r *Runner, box sandbox.Sandbox, stored string, end
 // harness loads whole and asks nobody to shorten, the rest beside it; a run that
 // touched neither changes nothing, and one that saved a note leaves 301 lines
 // stored, in the order they were stored in. What a run moves or drops of either
-// file is that alone, a second file that is gone drops nothing, and with both
-// gone the index is.
+// file is that alone, and a file that is gone, one or both, drops nothing.
 //
 // Mutations, each red: lay the index in one file; take the second file as a
-// note; take the first alone; read a second file that is gone as emptied; keep
-// no copy of it in the launch's record.
+// note; take the first alone; read a file that is gone as emptied; keep no copy of
+// it in the launch's record.
 func TestASeatsLongIndexIsLaidInTwoFilesAndKeptAsOne(t *testing.T) {
 	t.Parallel()
 	const saved = "- [New](new.md) — [ENG] new\n"
@@ -109,8 +108,7 @@ func TestASeatsLongIndexIsLaidInTwoFilesAndKeptAsOne(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-			},
-			want: func(string) string { return "" }},
+			}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -136,16 +134,17 @@ func TestASeatsLongIndexIsLaidInTwoFilesAndKeptAsOne(t *testing.T) {
 	}
 }
 
-// A RUN STOPPED AS IT WROTE ITS INDEX TAKES NO LINE OUT OF IT WHOSE NOTE STANDS: a
-// shell empties a file before it writes it, so a file of the index missing, empty
-// or cut in the middle of a line is what the run had not written yet, in one file
-// or in two. What it added or changed lands, and a note it deleted takes its line
-// along. A RUN THAT ENDED BY ITSELF MEANT WHAT IT LEFT.
+// NO LINE WHOSE NOTE STANDS GOES WITH A FILE THAT IS GONE OR EMPTY, however the run
+// ended and whether the index was laid in one file or two. A RUN THAT ENDED BY
+// ITSELF takes a line out of a file that still holds some; one stopped as it wrote
+// takes none, since a shell empties a file before it writes it, so what is cut
+// short is what the run had not written yet. What it added or changed lands, and a
+// note it deleted takes its line along.
 //
 // Mutations, each red: judge a stopped run's index as an ended one's, or an ended
-// one's as a stopped one's; keep the line a file stops inside; put back a line
-// whose note is gone; read one of the two files alone; put none back in a file
-// that is missing.
+// one's as a stopped one's; read an empty file of an ended run's as its word; keep
+// the line a file stops inside; put back a line whose note is gone; read one of
+// the two files alone; put none back in a file that is missing.
 func TestOnlyARunThatEndedTakesALineOutOfItsIndex(t *testing.T) {
 	t.Parallel()
 	const newest, saved = "- [Note 299](n299.md) — says 299\n", "- [New](new.md) — new\n"
@@ -176,16 +175,17 @@ func TestOnlyARunThatEndedTakesALineOutOfItsIndex(t *testing.T) {
 		// case says nothing of it.
 		ended func(stored string) string
 	}{
-		"one file emptied": {3, func(t *testing.T, dir string) { put(t, dir, first, "") }, same,
-			func(string) string { return "" }},
-		"one file missing": {3, func(t *testing.T, dir string) { remove(t, dir, first) }, same,
-			func(string) string { return "" }},
+		"one file emptied":                    {3, func(t *testing.T, dir string) { put(t, dir, first, "") }, same, same},
+		"one file missing":                    {3, func(t *testing.T, dir string) { remove(t, dir, first) }, same, same},
 		"cut in the middle of a line's name":  {300, func(t *testing.T, dir string) { cut(t, dir, first, "- [Note 250](n2", "") }, same, nil},
 		"cut in the middle of a line's words": {300, func(t *testing.T, dir string) { cut(t, dir, first, "(n250.md) — sa", "") }, same, nil},
-		"the second cut":                      {300, func(t *testing.T, dir string) { cut(t, dir, second, "(n050.md) — sa", "") }, same, nil},
-		"the first emptied":                   {300, func(t *testing.T, dir string) { put(t, dir, first, "") }, same, nil},
-		"the second emptied":                  {300, func(t *testing.T, dir string) { put(t, dir, second, "") }, same, nil},
-		"both missing":                        {300, func(t *testing.T, dir string) { remove(t, dir, first, second) }, same, nil},
+		"cut inside a character": {300, func(t *testing.T, dir string) {
+			cut(t, dir, first, "(n250.md) ", "\xe2\x80")
+		}, same, nil},
+		"the second cut":     {300, func(t *testing.T, dir string) { cut(t, dir, second, "(n050.md) — sa", "") }, same, nil},
+		"the first emptied":  {300, func(t *testing.T, dir string) { put(t, dir, first, "") }, same, same},
+		"the second emptied": {300, func(t *testing.T, dir string) { put(t, dir, second, "") }, same, same},
+		"both missing":       {300, func(t *testing.T, dir string) { remove(t, dir, first, second) }, same, same},
 		"a line taken out": {300, func(t *testing.T, dir string) { cut(t, dir, first, "(n250.md) — says 250\n", "") }, same,
 			func(s string) string { // the pointer was cut with the rest of the file
 				for i := 161; i < 250; i++ {
@@ -199,7 +199,8 @@ func TestOnlyARunThatEndedTakesALineOutOfItsIndex(t *testing.T) {
 		"a note deleted, then the file emptied": {300, func(t *testing.T, dir string) {
 			remove(t, dir, "n299.md")
 			put(t, dir, first, "")
-		}, func(s string) string { return strings.Replace(s, newest, "", 1) }, nil},
+		}, func(s string) string { return strings.Replace(s, newest, "", 1) },
+			func(s string) string { return strings.Replace(s, newest, "", 1) }},
 	} {
 		for _, ended := range []bool{false, true} {
 			want := tc.want
@@ -230,32 +231,113 @@ func TestOnlyARunThatEndedTakesALineOutOfItsIndex(t *testing.T) {
 
 // A NOTE STANDS BY ITS PATH IN THE LISTING ALONE, whatever is known of its text: a
 // read may name a note it did not read, or could not. Mutation, red: ask for its
-// text.
+// text. And only one the launch restored is gone where the listing lacks it: one it
+// had to leave out keeps its line. Mutation, red: take that one's too.
 func TestANoteStandsByItsPathAlone(t *testing.T) {
 	t.Parallel()
-	const a, b, c, gone = "- [A](a.md) — a\n", "- [B](b.md) — b\n", "- [C](c.md) — c\n", "- [Gone](gone.md) — g\n"
+	const a, b, c, d = "- [A](a.md) — a\n", "- [B](b.md) — b\n", "- [C](c.md) — c\n", "- [Left out](d.md) — d\n"
+	const gone = "- [Gone](gone.md) — g\n"
 	row, _ := memoryOf(ClaudeCodeName)
 	read := memoryRead{files: map[string]string{cm + claudeMemoryIndex: "", cm + "a.md": ""},
 		tooLarge: []string{cm + "b.md"}, unread: []string{cm + "c.md"}}
-	read.leftIndexes(row, memoryLaunch{First: map[string]string{cm + claudeMemoryIndex: a + b + c + gone}}, false,
+	read.leftIndexes(row, memoryLaunch{First: map[string]string{cm + claudeMemoryIndex: a + b + c + gone + d},
+		Base: map[string]executorkeep.FileBase{cm + "a.md": {}, cm + "b.md": {}, cm + "c.md": {}, cm + "gone.md": {}}}, false,
 		func(string) bool { return false })
-	if got := read.files[cm+claudeMemoryIndex]; got != a+b+c {
-		t.Errorf("the index reads as\n%s\nwant the line of each note listed:\n%s", got, a+b+c)
+	if got := read.files[cm+claudeMemoryIndex]; got != a+b+c+d {
+		t.Errorf("the index reads as\n%s\nwant the line of each note listed:\n%s", got, a+b+c+d)
 	}
 }
 
-// A CHANGE THE INDEX'S FORMAT CANNOT SPLIT IS JUDGED ON THE COPY THE SET HOLDS,
-// not on the order the box was given: a run that named a file twice has its index
-// merged whole, and on the box's own digest nobody's change would read as
-// another's, the run's index lost. A person's removal of the file is asked the
-// same. Mutations, each red: send the box's digest with the change; with the
-// removal.
-func TestAnIndexNamingAFileTwiceIsJudgedOnTheStoredCopy(t *testing.T) {
+// A LISTING THAT ENDED BEFORE A FILE OF THE INDEX SAYS NOTHING OF IT, nor of a note
+// it does not name, though the run ended by itself; and of a scope the take does
+// not read, or a first take's place, nothing is made up. Mutations, each red: read
+// the file not reached as empty; a note not reached as gone; put lines back where
+// the launch laid none.
+func TestAnIndexTheListingDidNotReachKeepsItsLines(t *testing.T) {
+	t.Parallel()
+	row, _ := memoryOf(ClaudeCodeName)
+	const index, more = cm + claudeMemoryIndex, cm + executorkeep.ClaudeIndexMore
+	const saved = "- [New](new.md) — new\n"
+	_, laid := laidIndex(300)
+	first, rest := executorkeep.CutClaudeIndex(laid.Content)
+	rec := memoryLaunch{First: map[string]string{index: first}, More: map[string]string{index: rest},
+		Base: map[string]executorkeep.FileBase{}}
+	for i := range 300 {
+		rec.Base[fmt.Sprintf("%sn%03d.md", cm, i)] = executorkeep.FileBase{}
+	}
+	never := func(string) bool { return false }
+	read := memoryRead{files: map[string]string{more: rest + saved, cm + "new.md": "new\n"},
+		unlisted: []string{strings.TrimSuffix(cm, "/")}}
+	read.leftIndexes(row, rec, true, never)
+	if got := read.files[index]; got != laid.Content+saved {
+		t.Errorf("with MEMORY.md not reached the index reads as %d lines, want the 300 laid and the one saved", strings.Count(got, "\n"))
+	}
+	for _, ended := range []bool{false, true} {
+		var none memoryRead
+		none.files = map[string]string{}
+		none.leftIndexes(row, memoryLaunch{First: rec.First, More: rec.More}, ended, func(string) bool { return true })
+		if len(none.files) != 0 {
+			t.Errorf("a scope not read gives an index of %d bytes, ended %v", len(none.files[index]), ended)
+		}
+	}
+}
+
+// WHAT A KILLED WRITE OF CLAUDE CODE'S OWN LEAVES BESIDE A NOTE IS NOBODY'S NOTE: the
+// file it moves over the one it writes, and the one it rebuilds an index in.
+// Mutation, red: declare neither name.
+func TestAFileAKilledWriteLeftIsNoNote(t *testing.T) {
+	t.Parallel()
+	r, box, dir := memoryBox(t)
+	_, laid := laidIndex(3)
+	launchClaudeMemory(t, r, box, &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{laid}})
+	for _, name := range []string{"MEMORY.md.tmp.4242.9f3ac01b", "n001.md.tmp.4242.9f3ac01b", ".MEMORY.md.backfill-4242.tmp"} {
+		put(t, dir, name, "half a no")
+	}
+	put(t, dir, "tmp.md", "a note\n")
+	take, err := r.TakeMemory(t.Context(), box, nil, nil, false)
+	if err != nil {
+		t.Fatalf("TakeMemory: %v", err)
+	}
+	if got := changesByPath(take); len(got) != 1 || got[cm+"tmp.md"].Path == "" {
+		t.Errorf("the take hands on %+v, want the one note", got)
+	}
+}
+
+// AN INDEX A RUN NAMES A FILE IN TWICE MERGES BY LINE like any other: the same line
+// again is none, another stands under the file's first, and what another run stored
+// meanwhile lands beside it. Mutation, red: leave the second line where it is.
+func TestAnIndexNamingAFileTwiceMergesByLine(t *testing.T) {
 	t.Parallel()
 	r, box, dir := memoryBox(t)
 	stored, laid := laidIndex(3)
 	launchClaudeMemory(t, r, box, &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{laid}})
-	put(t, dir, claudeMemoryIndex, laid.Content+"- [Again](n001.md) — says it again\n")
+	const one, again = "- [Note 001](n001.md) — says 1\n", "- [Again](n001.md) — says it again\n"
+	const theirs, saved = "- [Theirs](theirs.md) — another run's\n", "- [New](new.md) — new\n"
+	put(t, dir, claudeMemoryIndex, laid.Content+one+again+saved)
+	_, got := takenIndex(t, r, box, stored+theirs, true)
+	// A new line is stored after the one it stood after in the run's order.
+	want := strings.Replace(stored, one, saved+one+again, 1) + theirs
+	if got != want {
+		t.Errorf("the index is stored as\n%s\nwant\n%s", got, want)
+	}
+}
+
+// A CHANGE THE INDEX'S FORMAT CANNOT SPLIT IS JUDGED ON THE COPY THE SET HOLDS,
+// not on the order the box was given: a run that named a file by a name no key takes has its index
+// merged whole, and on the box's own digest nobody's change would read as
+// another's, the run's index lost. A person's removal of the file is asked the
+// same. Mutations, each red: send the box's digest with the change; with the
+// removal.
+func TestAnIndexThatDoesNotSplitIsJudgedOnTheStoredCopy(t *testing.T) {
+	t.Parallel()
+	r, box, dir := memoryBox(t)
+	stored, laid := laidIndex(3)
+	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{laid}}
+	for i := range 3 {
+		mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: fmt.Sprintf("%sn%03d.md", cm, i), Content: "a note\n"})
+	}
+	launchClaudeMemory(t, r, box, mem)
+	put(t, dir, claudeMemoryIndex, laid.Content+"- [Odd](a,b.md) — odd\n")
 	at := func() *executorkeep.FileBase {
 		t.Helper()
 		take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
@@ -271,8 +353,10 @@ func TestAnIndexNamingAFileTwiceIsJudgedOnTheStoredCopy(t *testing.T) {
 	if base := at(); executorkeep.ChangedMeanwhile(executorkeep.FileDigest(stored), base.Digest, "the run's") {
 		t.Error("the run's index reads as made on a copy somebody has replaced")
 	}
-	if err := os.Remove(filepath.Join(dir, claudeMemoryIndex)); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{claudeMemoryIndex, "n000.md", "n001.md", "n002.md"} { // its lines go with the notes
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if base := at(); base.Digest != executorkeep.FileDigest(stored) {
 		t.Error("the removal names another copy than the stored one")
