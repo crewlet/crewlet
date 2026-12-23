@@ -200,3 +200,23 @@ func TestACheckoutGoesWithoutItsSkillsPastTheRunsWait(t *testing.T) {
 		t.Errorf("a checkout cloned after it was handed %v and said %q, want it to wait anew", handed, said)
 	}
 }
+
+// A WAIT DATED AFTER NOW STARTS AGAIN, the clock set back since: the checkout goes
+// without its skills once the run waited as long from there, not an hour later.
+//
+// Mutation: go on with a wait dated after now, and it goes red.
+func TestAWaitDatedAfterNowStartsAgain(t *testing.T) {
+	t.Parallel()
+	r := newWaitRig(t, map[string]string{"repo/.git/": "", "repo/AGENTS.md": "REPO",
+		"repo/.codex/skills/s/SKILL.md": "---\nname: s\ndescription: S.\n---\n"})
+	writeAt(t, r.lock(), "another")
+	r.fire(t)
+	r.waited(t, -time.Hour, -time.Hour)
+	if handed, said := r.fire(t); len(handed) != 0 || len(said) != 0 {
+		t.Fatalf("the firing after the clock was set back handed %v and said %q, want it to wait", handed, said)
+	}
+	r.waited(t, lockGiveUp, lockGiveUp)
+	if handed, said := r.fire(t); len(handed) != 1 || len(said) != 1 {
+		t.Errorf("past the wait from there the firing handed %v and said %q, want the checkout, its skill left out", handed, said)
+	}
+}
