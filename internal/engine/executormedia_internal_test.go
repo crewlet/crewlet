@@ -753,7 +753,7 @@ func TestTheMediaGateAgesAnEvictionOnTheExecutorLogsClock(t *testing.T) {
 	for _, running := range identityLogs(t, s) {
 		at := running.runner.Committed()
 		row.Domains[running.domain.Name()] = coord.DomainPosition{Generation: at.Generation,
-			Seq: at.Seq, AppliedThrough: at.Seq}
+			Seq: at.Seq, AppliedThrough: at.Seq, StreamCreatedAt: running.runner.KeyedTo()}
 	}
 	below := row.Domains[exec]
 	below.RecordVersion = executordomain.MediaCaptureVersion - 1

@@ -846,7 +846,8 @@ func publishCaughtUp(t *testing.T, back *Backends, identity []*runningLog, node 
 	for _, running := range identity {
 		at := running.runner.Committed()
 		row.Domains[running.domain.Name()] = coord.DomainPosition{
-			Generation: at.Generation, Seq: at.Seq, AppliedThrough: at.Seq}
+			Generation: at.Generation, Seq: at.Seq, AppliedThrough: at.Seq,
+			StreamCreatedAt: running.runner.KeyedTo()}
 	}
 	if err := back.Fleet.PutPositions(t.Context(), row); err != nil {
 		t.Fatalf("publish %s's position: %v", node, err)

@@ -779,7 +779,7 @@ func TestTheFloorIsPublishedBeforeThePurgeItLicenses(t *testing.T) {
 		statelog.TrimDecision{
 			To:    to,
 			Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: to, Known: true}},
-		}, statelog.LogEnds{First: first, Last: last}, logMade, time.Time{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
+		}, statelog.LogEnds{First: first, Last: last}, running.runner.StreamCreatedAt(), time.Time{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -855,7 +855,7 @@ func TestAFloorThatCouldNotBePublishedPurgesNothing(t *testing.T) {
 		running.runner.Committed().Generation, statelog.TrimDecision{
 			To:    last,
 			Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: last, Known: true}},
-		}, statelog.LogEnds{First: first, Last: last}, logMade, time.Time{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
+		}, statelog.LogEnds{First: first, Last: last}, running.runner.StreamCreatedAt(), time.Time{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
 	if err == nil {
 		t.Fatal("a tick whose floor could not be published reported success")
 	}
@@ -929,6 +929,7 @@ func TestEachLogsTrimWaitsOnItsOwnWakeFeed(t *testing.T) {
 					NodeID: "node-a", At: now,
 					Domains: map[string]coord.DomainPosition{name: {
 						Generation: committed.Generation, Seq: committed.Seq,
+						StreamCreatedAt: running.runner.KeyedTo(),
 					}},
 				}},
 				backups: []coord.BackupPoint{{
@@ -2212,7 +2213,8 @@ func TestTheRetentionReportShowsOnlyAFloorAtTheDomainsGeneration(t *testing.T) {
 		gen := s.Domain(name).runner.Committed().Generation
 		if err := e.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{
 			Domain: name, Generation: gen, Floor: 918_100_000,
-			BlockedBy: string(statelog.TermBackupFloor),
+			RemovedFrom: s.Domain(name).runner.StreamCreatedAt(),
+			BlockedBy:   string(statelog.TermBackupFloor),
 			Terms: []coord.TrimTerm{{
 				Name: string(statelog.TermBackupFloor), Known: false,
 			}},
@@ -2237,45 +2239,52 @@ func TestTheRetentionReportShowsOnlyAFloorAtTheDomainsGeneration(t *testing.T) {
 		t.Fatalf("Reanchor: %v", err)
 	}
 
-	report := r.Report(t.Context())
-	rows := map[string]statelog.DomainReport{}
-	for _, d := range report.Domains {
-		rows[d.Domain] = d
+	// WHAT THE REANCHOR LEFT, then each of the two that hide it alone: the number, as a
+	// reanchor that keeps its stream leaves one behind, and the stream, at this number.
+	left, found, err := e.backends.Fleet.Floor(t.Context(), pagesName)
+	if err != nil || !found {
+		t.Fatalf("read the pages floor: %v, %v", found, err)
 	}
-	if got := rows[trackerName]; got.TrimFloor != 918_100_000 || got.BlockedBy == "" {
-		t.Fatalf("the tracker's row is %+v, want its own generation's floor and "+
-			"blocking term — the rule hides only another generation's", got)
-	}
-	got := rows[pagesName]
-	if got.Generation != 1 {
-		t.Fatalf("the pages row is at generation %d, want 1 after the reanchor", got.Generation)
-	}
-	if got.TrimFloor != 0 || got.TrimTo != 0 || got.BlockedBy != "" ||
-		len(got.Terms) != 0 || !got.BlockedSince.IsZero() {
-		t.Fatalf("the pages row is %+v — a floor, terms or a blocking term from "+
-			"generation 0 printed beside the adopted stream's sequences", got)
-	}
-	if slices.Contains(report.Blocked(), pagesName) {
-		t.Fatal("the report calls the pages trim blocked on a conclusion about " +
-			"the stream the reanchor left")
-	}
-	// AND IT SAYS SO, rather than leaving zeros that read as "floor 0 ·
-	// advancing", and encodes no terms as an empty list: null crashed both
-	// retention screens.
-	if got.TrimFloorState != statelog.TrimFloorNoneAtGeneration {
-		t.Errorf("the reanchored pages row's floor state is %q, want %q",
-			got.TrimFloorState, statelog.TrimFloorNoneAtGeneration)
-	}
-	if rows[trackerName].TrimFloorState != statelog.TrimFloorPublished {
-		t.Errorf("the tracker row's floor state is %q, want %q",
-			rows[trackerName].TrimFloorState, statelog.TrimFloorPublished)
-	}
-	encoded, err := json.Marshal(got)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(encoded), `"terms":[]`) {
-		t.Errorf("the reanchored pages row encodes %s, want an empty terms list", encoded)
+	behind, deleted := left, left
+	behind.RemovedFrom, deleted.Generation = live, 1
+	for name, floor := range map[string]coord.TrimFloor{
+		"left by the reanchor": left, "of the generation before": behind, "of the deleted stream": deleted,
+	} {
+		if err := e.backends.Fleet.PutFloor(t.Context(), floor); err != nil {
+			t.Fatalf("%s: publish the pages floor: %v", name, err)
+		}
+		report := r.Report(t.Context())
+		rows := map[string]statelog.DomainReport{}
+		for _, d := range report.Domains {
+			rows[d.Domain] = d
+		}
+		if got := rows[trackerName]; got.TrimFloor != 918_100_000 || got.BlockedBy == "" ||
+			got.TrimFloorState != statelog.TrimFloorPublished {
+			t.Errorf("%s: the tracker's row is %+v, want its own generation's floor and "+
+				"blocking term", name, got)
+		}
+		got := rows[pagesName]
+		if got.Generation != 1 {
+			t.Fatalf("%s: the pages row is at generation %d, want 1 after the reanchor", name, got.Generation)
+		}
+		// AND IT SAYS SO, rather than leaving zeros that read as "floor 0 · advancing".
+		if got.TrimFloor != 0 || got.TrimTo != 0 || got.BlockedBy != "" || len(got.Terms) != 0 ||
+			!got.BlockedSince.IsZero() || got.TrimFloorState != statelog.TrimFloorNoneAtGeneration {
+			t.Errorf("%s: the pages row is %+v — another number space's floor beside the "+
+				"adopted stream's sequences", name, got)
+		}
+		if slices.Contains(report.Blocked(), pagesName) {
+			t.Errorf("%s: the report calls the pages trim blocked on a conclusion about "+
+				"another number space", name)
+		}
+		// NO TERMS ARE AN EMPTY LIST: null crashed both retention screens.
+		encoded, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(encoded), `"terms":[]`) {
+			t.Errorf("%s: the pages row encodes %s, want an empty terms list", name, encoded)
+		}
 	}
 }
 

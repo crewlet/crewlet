@@ -162,6 +162,7 @@ func TestANodeBelowThePublishedFloorRefusesToServe(t *testing.T) {
 		if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{
 			Domain: worklet.Domain{}.Name(), Generation: at.Generation,
 			TrimTo: floor, Floor: floor, At: time.Now().UTC(), By: "peer",
+			RemovedFrom: running.runner.StreamCreatedAt(),
 		}); err != nil {
 			t.Fatalf("publish a floor: %v", err)
 		}
@@ -628,12 +629,13 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 		t.Helper()
 		domains := map[string]coord.DomainPosition{
 			running.domain.Name(): {Generation: generation, Seq: trackerSeq,
-				AppliedThrough: trackerSeq},
-			vectors.domain.Name(): {Generation: vectors.runner.Committed().Generation},
+				AppliedThrough: trackerSeq, StreamCreatedAt: running.runner.KeyedTo()},
+			vectors.domain.Name(): {Generation: vectors.runner.Committed().Generation,
+				StreamCreatedAt: vectors.runner.KeyedTo()},
 		}
 		for _, r := range others {
 			domains[r.domain.Name()] = coord.DomainPosition{
-				Generation: r.runner.Committed().Generation}
+				Generation: r.runner.Committed().Generation, StreamCreatedAt: r.runner.KeyedTo()}
 		}
 		if err := back.Fleet.PutPositions(t.Context(), coord.NodePositions{
 			NodeID: away, At: time.Now().UTC(), Domains: domains,
@@ -650,6 +652,7 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 		if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{
 			Domain: r.domain.Name(), Generation: r.runner.Committed().Generation,
 			TrimTo: f, Floor: f, At: time.Now().UTC(), By: "peer",
+			RemovedFrom: r.runner.StreamCreatedAt(),
 		}); err != nil {
 			t.Fatalf("publish %s's floor: %v", r.domain.Name(), err)
 		}
@@ -1100,6 +1103,7 @@ func TestTheWiredWriteFencesRefuseOnThePublishedFloorAlone(t *testing.T) {
 			if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{
 				Domain: tc.domain, Generation: at.Generation,
 				TrimTo: floor, Floor: floor, At: time.Now().UTC(), By: "peer",
+				RemovedFrom: running.runner.StreamCreatedAt(),
 			}); err != nil {
 				t.Fatalf("publish %s's floor: %v", tc.domain, err)
 			}
