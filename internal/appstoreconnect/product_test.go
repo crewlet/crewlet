@@ -52,6 +52,8 @@ type store struct {
 	vendor string
 	// prices is each read of a subscription's price points, "ID territories cursor".
 	prices []string
+	// bodies is each request that carried a body, "METHOD path body".
+	bodies []string
 	// answers, where it holds a read's path, is what that read answers.
 	answers map[string]string
 	// refuse, where set, is the status Apple refuses a request with, 0 for none.
@@ -128,6 +130,9 @@ func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	body, _ := io.ReadAll(r.Body)
 	s.kids = append(s.kids, r.Method+" "+r.URL.Path+" "+kidOf(r))
+	if len(body) > 0 {
+		s.bodies = append(s.bodies, r.Method+" "+r.URL.Path+" "+string(body))
+	}
 	if s.hang != nil && r.Method != "GET" {
 		<-s.hang
 		return
