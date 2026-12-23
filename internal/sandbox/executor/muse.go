@@ -487,7 +487,9 @@ mwp=$!
 // museChildrenNamed defines the script's `musechildren`: every subagent's
 // record under the session directory $1, with its lines at the launch, named
 // in [Paths.MuseChildRecords]; none where those lines were not counted, and as
-// they stood where this naming was not whole ([threadsNamed]).
+// they stood where this naming could not read them or write a name ([threadsNamed]).
+// A find THAT STOPS MIDWAY names what it reached, the next naming the rest: the
+// count is only the live one's, and its collection lists them itself.
 func museChildrenNamed(paths Paths) string {
 	q := shellword.Quote
 	children := q(paths.MuseChildRecords())

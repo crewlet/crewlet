@@ -475,14 +475,16 @@ func (p Paths) ClaudeAgentRecords() string { return p.WorkDir() + "/claude-agent
 
 // claudeThreads is the part of a run's script, once its session s is settled,
 // that counts the lines every sub-agent's transcript of it holds already and
-// defines what its watcher names them by ([threadsNamed]). BY NAME, NOT find: an
-// image may hold none, and a session files an agent at two places alone.
+// defines what its watcher names them by ([threadsNamed]): no file where one could
+// not be counted or its count not written, so none is named from wrong lines. BY
+// NAME, NOT find: an image may hold none, and a session files an agent at two
+// places alone.
 func claudeThreads(paths Paths) string {
 	q := shellword.Quote
 	lines := q(paths.ClaudeThreadLines())
 	dir := q(paths.ClaudeConfigDir()+"/projects") + `/*/"$s"/subagents`
 	list := `printf '%s\n' ` + dir + `/agent-*.jsonl ` + dir + `/workflows/*/agent-*.jsonl`
 	return unreadRecordShell + `{ ` + list + `; } | { cl=; while IFS= read -r f; do [ -f "$f" ] || continue; ` +
-		`n=$(wc -l < "$f") || cl=1; printf '%s %s\n' "${n##* }" "$f"; done > ` + lines + `; [ -z "$cl" ] || rm -f ` + lines + `; }
+		`n=$(wc -l < "$f") && printf '%s %s\n' "${n##* }" "$f" || cl=1; done > ` + lines + `; [ -z "$cl" ] || rm -f ` + lines + `; }
 ` + threadsNamed(paths, list, "", paths.ClaudeThreadLines(), paths.ClaudeAgentRecords())
 }

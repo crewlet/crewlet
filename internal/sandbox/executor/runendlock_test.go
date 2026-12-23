@@ -212,34 +212,42 @@ func TestAMuseCodeRunWhoseSettingsAreBackLeavesTheNextRunsAlone(t *testing.T) {
 	}
 }
 
-// A STOP AFTER ITS HARNESS PUTS A MUSE CODE HOME BACK TOO, and exits as the signal
-// says: its settings go back as muse stops, its records read and its session packed
-// after, so one stop comes while they are and the other while the settings
-// themselves are put back, to the script and to the put-back's own shell, as a
-// teardown's signal to the job does.
+// A STOP AFTER ITS HARNESS PUTS THE HOME BACK TOO, and exits as the signal says:
+// Muse Code's settings go back as muse stops, its records read and its session
+// packed after, so one stop comes while they are; the others while the home's own
+// file, Kimi Code's servers or those settings, is put back, to the script and to the
+// put-back's own shell, as a teardown's signal to the job does.
 //
-// Mutation: drop the traps once the harness is gone, and the second leaves the
-// run's settings.
-func TestAStopAfterMuseCodePutsItsHomeBack(t *testing.T) {
+// Mutation: drop the traps once the harness is gone, and the file put back is the
+// run's.
+func TestAStopAfterItsHarnessPutsTheHomeBack(t *testing.T) {
 	t.Parallel()
-	held := filepath.Base(executor.Paths{}.MuseSettings()) + ".crewlet-shared"
-	for when, stops := range map[string]string{
-		"its records read": `printf() { command printf "$@"; case "$*" in *'` + executor.RecordsReadMark + `'*) : > "$HOME/stopped"; kill -s TERM $$;; esac; }`,
-		"its settings put back": `cat() { case "$1" in */` + held + `) if ( set -C; : > "$HOME/stopped" ) 2> /dev/null; then kill -s TERM $$; exit 1; fi;; esac; ` +
-			`command cat "$@"; }`,
+	const own = `{"mcpServers":{},"own":1}`
+	putBack := func(file string) string {
+		return `cat() { case "$1" in */` + filepath.Base(file) + `.crewlet-shared) if ( set -C; : > "$HOME/stopped" ) 2> /dev/null; ` +
+			`then kill -s TERM $$; exit 1; fi;; esac; command cat "$@"; }`
+	}
+	for when, c := range map[string]struct {
+		harness, stops string
+		file           func(p executor.Paths) string
+	}{
+		"muse's records read": {executor.MuseName, `printf() { command printf "$@"; case "$*" in *'` + executor.RecordsReadMark +
+			`'*) : > "$HOME/stopped"; kill -s TERM $$;; esac; }`, executor.Paths.MuseSettings},
+		"muse's settings put back": {executor.MuseName, putBack(executor.Paths{}.MuseSettings()), executor.Paths.MuseSettings},
+		"kimi's servers put back":  {executor.KimiName, putBack(executor.Paths{}.KimiMCPConfig()), executor.Paths.KimiMCPConfig},
 	} {
 		t.Run(when, func(t *testing.T) {
 			t.Parallel()
 			forEachShell(t, func(t *testing.T, sh boxShell) {
-				runner, box := creditBoxes[executor.MuseName](t)
+				runner, box := creditBoxes[c.harness](t)
 				if err := runner.Install(t.Context(), box); err != nil {
 					t.Fatal(err)
 				}
-				runsUnder(t, box, sh, stops+"\n")
+				runsUnder(t, box, sh, c.stops+"\n")
 				p := executor.PathsFor(box)
-				const own = `{"own":1}`
-				plantFile(t, p.MuseSettings(), own)
-				handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go", System: "Work well."})
+				plantFile(t, c.file(p), own)
+				handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go", System: "Work well.",
+					MCPServers: map[string]sandbox.MCPServer{"desk": {Transport: sandbox.TransportHTTP, URL: "http://127.0.0.1:1/mcp"}}})
 				if err != nil {
 					t.Fatalf("Start: %v", err)
 				}
@@ -250,8 +258,8 @@ func TestAStopAfterMuseCodePutsItsHomeBack(t *testing.T) {
 				if _, err := os.Stat(box.Home() + "/stopped"); err != nil {
 					t.Fatalf("the script was not stopped there: %v", err)
 				}
-				if got := boxFile(t, box, p.MuseSettings()); got != own {
-					t.Errorf("the run ended with the home's own settings holding %q", got)
+				if got := boxFile(t, box, c.file(p)); got != own {
+					t.Errorf("the run ended with the home's own %s holding %q", filepath.Base(c.file(p)), got)
 				}
 			})
 		})
