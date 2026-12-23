@@ -38,7 +38,7 @@ func claudeSwitches(t *testing.T, over map[string]string) map[string]string {
 }
 
 // pinnedAddresses runs the script's step under sh and env over settings, and
-// returns the `env` of the file it leaves.
+// returns the `env` of the file it leaves, nil for a file with none.
 func pinnedAddresses(t *testing.T, sh boxShell, seeded bool, env map[string]string, settings string) map[string]string {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "claude settings.json")
@@ -77,7 +77,7 @@ func pinnedAddresses(t *testing.T, sh boxShell, seeded bool, env map[string]stri
 // that brings no sign-in names none of them, so the home's address stands, and a
 // cloud's keys that sign no route in are its tools'. Under every sh a box may have.
 //
-// Mutations, each red: pin whatever the launch brings; leave out a seeded login;
+// Mutations, each red: leave an empty block; pin whatever the launch brings; leave out a seeded login;
 // count a cloud's keys with its switch off; leave a switch or an on cloud's
 // address out; write a value unescaped.
 func TestAClaudeRunsSettingsHoldTheAddressItsLaunchSignsInAt(t *testing.T) {
@@ -124,17 +124,19 @@ func TestAClaudeRunsSettingsHoldTheAddressItsLaunchSignsInAt(t *testing.T) {
 			for _, rest := range []map[string]string{nil, {"NO_PROXY": "a", "DISABLE_AUTOUPDATER": "1"}} {
 				block := map[string]string{executor.ClaudeAddressHolder: ""}
 				maps.Copy(block, rest)
-				raw, err := json.MarshalIndent(map[string]any{"cleanupPeriodDays": 36500, "env": block}, "", "  ")
+				raw, err := json.MarshalIndent(struct {
+					Env  map[string]string `json:"env"`
+					Days int               `json:"cleanupPeriodDays"`
+				}{block, 36500}, "", "  ")
 				if err != nil {
 					t.Fatal(err)
 				}
-				want := maps.Clone(tc.want)
-				if want == nil {
-					want = map[string]string{}
-				}
+				want := map[string]string{}
+				maps.Copy(want, tc.want)
 				maps.Copy(want, rest)
-				if got := pinnedAddresses(t, sh, tc.seeded, tc.env, string(raw)); !maps.Equal(got, want) {
-					t.Errorf("%s, beside %v: the settings hold %v, want %v", tc.name, rest, got, want)
+				got := pinnedAddresses(t, sh, tc.seeded, tc.env, string(raw))
+				if !maps.Equal(got, want) || (got == nil) != (len(want) == 0) {
+					t.Errorf("%s, beside %v: the settings hold %#v, want %v, and no block for none", tc.name, rest, got, want)
 				}
 			}
 		}

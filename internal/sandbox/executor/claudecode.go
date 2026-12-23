@@ -1191,12 +1191,13 @@ const claudeRetentionDays = 36500
 // 1.0.61. A settings file the harness cannot validate is ignored silently, so it
 // holds no other field.
 type claudeSettings struct {
-	CleanupPeriodDays int `json:"cleanupPeriodDays"`
-
 	// Env is the settings pin ([claudeSettingsPin]) in a file's pinned copy,
 	// and in the file itself the run's addresses ([claudeAddressPin]) and its
-	// NO_PROXY list ([claudeNoProxyMerge]) alone.
+	// NO_PROXY list ([claudeNoProxyMerge]) alone: a run with neither is handed
+	// none. FIRST, so the script can take out an empty block whole.
 	Env map[string]string `json:"env,omitempty"`
+
+	CleanupPeriodDays int `json:"cleanupPeriodDays"`
 }
 
 // newClaudeSettings is every Claude Code run's settings, with env as its `env`
