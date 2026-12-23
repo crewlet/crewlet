@@ -1,6 +1,7 @@
 package es256_test
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -12,6 +13,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 
@@ -63,6 +65,53 @@ func TestATokenVerifiesUnderItsKeysPublicHalf(t *testing.T) {
 		if _, err := es256.ParseKey(bad); err == nil {
 			t.Errorf("%s read as a P-256 key", name)
 		}
+	}
+}
+
+// A token whose verifier is handed the key itself names none: an empty key id
+// is left out, never sent as an empty one.
+//
+// Mutation: write the empty id, and a push service is told of a key that has no
+// name.
+func TestATokenWithNoKeyIDNamesNone(t *testing.T) {
+	t.Parallel()
+	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tok, err := es256.Sign(priv, "", "JWT", map[string]any{"exp": 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, _, _ := strings.Cut(tok, ".")
+	if raw, _ := base64.RawURLEncoding.DecodeString(head); string(raw) != `{"alg":"ES256","typ":"JWT"}` {
+		t.Errorf("the header is %s", raw)
+	}
+}
+
+// One secret derives one key, asked again only where its value is no scalar of
+// the curve, and never for ever.
+//
+// Mutation: take the first value whatever it is, and one secret in 2^32 leaves
+// a company with no key.
+func TestASecretDerivesOneKey(t *testing.T) {
+	t.Parallel()
+	past := bytes.Repeat([]byte{0xff}, 32) // past the curve's order
+	good := bytes.Repeat([]byte{7}, 32)
+	want, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tries []int
+	got, err := es256.Derive(func(try int) []byte {
+		tries = append(tries, try)
+		if try < 2 {
+			return past
+		}
+		return good
+	})
+	if err != nil || !got.Equal(want) || !slices.Equal(tries, []int{0, 1, 2}) {
+		t.Errorf("derived %v on tries %v (%v)", got, tries, err)
+	}
+	if _, err := es256.Derive(func(int) []byte { return past }); err == nil {
+		t.Error("a secret with no scalar in it derived a key")
 	}
 }
 

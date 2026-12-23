@@ -122,6 +122,42 @@ func TestAPickupIsOnTheItemItHandsItsSeat(t *testing.T) {
 	}
 }
 
+// A FOLLOW-UP'S FIRE IS ON THE ITEM ITS SCHEDULING TURN WAS ON (ADR-0212), so the
+// check a seat asked of its later self is charged to the work it is about. One
+// naming no item, or an item without its id, is on nothing, and so is a
+// schedule's fire.
+//
+// Mutation: leave the fire out of workItemOfEvent, and the turn is on nothing;
+// hand out the event's own item, and one reader's change reaches the next.
+func TestAFollowUpsFireIsOnTheItemItsTurnWasOn(t *testing.T) {
+	t.Parallel()
+	followUp := func(item *types.WorkItem) types.TaskAssigned {
+		return types.TaskAssigned{RoleName: "SWE", ScopeType: types.ScheduleScopeFollowUp,
+			FollowUp: &types.FollowUpFire{ID: "f-1", Seat: "swe", Turn: "turn-1", Task: "Check the deploy.",
+				WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody}, WorkItem: item}}
+	}
+	named := workletTask
+	fire := events.New(followUp(&named), events.TraceContext{})
+	start, summary, done := turnRecords(t, fire)
+	charged(t, workletTask, types.BasisTrigger, start, summary, done)
+
+	if item, _ := workItemOfEvent(fire); item != nil {
+		item.Key = "OPS-9"
+	}
+	if item, _ := workItemOfEvent(fire); item == nil || *item != workletTask {
+		t.Errorf("the fire names %+v once a reader changed what it was handed, want %+v", item, workletTask)
+	}
+	for name, other := range map[string]types.TaskAssigned{
+		"a follow-up of a turn on no item":  followUp(nil),
+		"a follow-up on an item with no id": followUp(&types.WorkItem{Backend: types.WorkWorklet, Key: "ENG-1"}),
+		"a schedule's fire":                 {RoleName: "SWE", Schedule: "nightly", Description: "Read the alerts."},
+	} {
+		if item, basis := workItemOfEvent(events.New(other, events.TraceContext{})); item != nil || basis != "" {
+			t.Errorf("%s is on %+v (%q), want nothing", name, item, basis)
+		}
+	}
+}
+
 // codeWake is the wake swe is given of a comment that mentions it on a change
 // that implements item — nil for a change that names none — as the code log's
 // feed relays the record and the code parser routes it.

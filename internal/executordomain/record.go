@@ -230,6 +230,15 @@ const unstartedVersion = 28
 // would be handed it there. Gated as [HarnessRecordVersion] is.
 const harnessUnmergedVersion = 29
 
+// followUpItemVersion stamps a follow-up naming the work item its scheduling
+// turn was on ([FollowUpSet.WorkItem]), which the apply keeps on its row. An
+// older build retains it: applied without it, its row would say the follow-up is
+// about no work, and a fire read from that row would be charged to none. Named
+// only once every node applying the log reads it (statelog.Readers,
+// internal/engine's follow-up port), so a rolling upgrade defers none of a
+// seat's records.
+const followUpItemVersion = 30
+
 // workedForVersion stamps an end naming the work item its turn was charged to
 // ([End.WorkItem]) or whom it worked for ([End.WorkedFor]), which the apply
 // keeps on the turn's row. An older build retains it: applied without them, its
@@ -238,11 +247,16 @@ const harnessUnmergedVersion = 29
 // written only once every node applying the log reads them (internal/sandbox's
 // SessionPolicy.WorkedForRead, from statelog.Readers), and a rolling upgrade
 // defers no end.
-const workedForVersion = 30
+const workedForVersion = 31
 
-// FollowUpRecordVersion is what every follow-up record is stamped at, exported
-// for the gate that writes one only once every reader reads it.
+// FollowUpRecordVersion is what every follow-up record is stamped at but one
+// naming its work item, exported for the gate that writes one only once every
+// reader reads it.
 const FollowUpRecordVersion = followUpVersion
+
+// FollowUpItemRecordVersion is what a follow-up naming its work item is stamped
+// at, exported for the gate that names it only once every reader reads it.
+const FollowUpItemRecordVersion = followUpItemVersion
 
 // PlanResetRecordVersion is what a plan reset is stamped at, exported for the
 // gate that writes one only once every reader reads it.
@@ -369,6 +383,8 @@ var versionedFields = statelog.RecordFields{
 		Equals: string(OpFollowUpCancel)},
 	{Name: "RecordEnvelope.Op followup_fired", Since: followUpVersion, Path: []string{"op"},
 		Equals: string(OpFollowUpFired)},
+	{Name: "FollowUpSet.WorkItem", Since: followUpItemVersion, Op: string(OpFollowUpSet),
+		Path: []string{"mutation", "work_item"}},
 }
 
 // OpKind is what a record does.

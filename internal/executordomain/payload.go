@@ -421,10 +421,11 @@ type PlansReset struct {
 }
 
 // FollowUpSet is a follow-up a seat scheduled of its own seat (package doc, "A
-// seat's follow-ups"), on the seat's subject, at [FollowUpRecordVersion]. The
-// seat is the record's actor. Next is the first fire as the writer computed it
-// from At or the cron in Timezone ("" is UTC), since the applier reads no zone
-// database; Until ends a recurrence.
+// seat's follow-ups"), on the seat's subject, at [FollowUpRecordVersion], or at
+// [FollowUpItemRecordVersion] where it names its work item. The seat is the
+// record's actor. Next is the first fire as the writer computed it from At or
+// the cron in Timezone ("" is UTC), since the applier reads no zone database;
+// Until ends a recurrence.
 type FollowUpSet struct {
 	V               int    `json:"v"`
 	Handle          string `json:"handle"`
@@ -439,7 +440,9 @@ type FollowUpSet struct {
 	Timezone   string            `json:"timezone,omitempty"`
 	Until      time.Time         `json:"until"`
 	WorkingFor *types.WorkingFor `json:"working_for,omitempty"`
-	Next       time.Time         `json:"next"`
+	// WorkItem is the work item the scheduling turn was on, nil for none.
+	WorkItem *types.WorkItem `json:"work_item,omitempty"`
+	Next     time.Time       `json:"next"`
 }
 
 // FollowUpCancel takes one of a seat's pending follow-ups off, on the seat's

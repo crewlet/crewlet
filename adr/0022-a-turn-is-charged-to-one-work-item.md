@@ -5,6 +5,7 @@
 - **Enforced-by:**
   - `internal/engine.TestTaskSpendNeverExceedsTheRollup`
   - `internal/engine.TestAPickupIsOnTheItemItHandsItsSeat`
+  - `internal/engine.TestAFollowUpsFireIsOnTheItemItsTurnWasOn`
   - `internal/engine.TestTheOneItemARunsCallsWroteIsTheTurns`
 - **Cost-when-tried:** `worklet.Writer.RecordTurn` existed with the applier behind it and had no caller, so every task's `spend_*` columns read zero for every task in every company while the docs promised "spend is on the task". The turn records that should have named the item declared a `task_id` nothing assigned. And the applier gated a purge's marker for the task's own records only: a turn decided while its task existed and landing after the task's purge found no row, which the applier reads as a writer's bug and stops on, on every node, since every node applies the same log in the same order.
 - **Tag-status:** unreleased
