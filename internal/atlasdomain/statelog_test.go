@@ -205,6 +205,10 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		claim.Source = atlasdomain.Source{Kind: atlas.SourceAgent, Name: "sre", Turn: "run-1",
 			Evidence: atlas.EvidenceCall, Tool: "ssh_read"}
 		return rawRecord(entryOn(id), "suite-node", "suite-carrying-tool", atlasdomain.OpClaim, sentinel(), claim)
+	case "Read.Claims.Source.Tool":
+		read := readOf(id, "suite-carrying-read-tool")
+		read.Claims[0].Source.Tool = "zones"
+		return rawRecord(entryOn(id), "suite-node", "suite-carrying-read-tool", atlasdomain.OpRead, sentinel(), read)
 	case "Read.Source code":
 		read := readOf(id, "suite-carrying-code")
 		read.Source = atlasdomain.Source{Kind: atlas.SourceCode, Name: "shop"}
