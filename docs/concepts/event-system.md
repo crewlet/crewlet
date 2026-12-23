@@ -588,8 +588,8 @@ session_plans_reset        # a person reset the plans a seat's conversation
                            # reset_by_kind, operator_id, position), published
                            # once the executor log's record landed
 seat_memory_deleted        # a person deleted a file a seat's harness keeps,
-                           # or one entry of it (harness, path, entry,
-                           # deleted_by, deleted_by_kind, operator_id,
+                           # one entry of it, or one text of it not merged
+                           # yet (harness, path, entry, unmerged, deleted_by, deleted_by_kind, operator_id,
                            # position, records_kept: a deleted skill's
                            # record files it could not read or key, or
                            # whose skill files it could not read), published

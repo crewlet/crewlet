@@ -123,7 +123,8 @@ func (o *overlayObjects) PutHarnessFile(_ context.Context, _, _, _, content stri
 
 // after is s once record has landed at the instant at, as [applyHarness] writes it,
 // each file one of contents holds inline. An entry names its turn and not what that
-// turn had read.
+// turn had read, and the texts no run has merged are not followed: a launch restores
+// none.
 func (s harnessSnap) after(record HarnessFiles, contents map[string]string, by string, at time.Time) (harnessSnap,
 	error) {
 

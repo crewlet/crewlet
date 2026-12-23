@@ -59,6 +59,12 @@ func (h *harnessLog) HarnessFile(ctx context.Context, handle, harness, path stri
 	return h.log.HarnessFile(ctx, handle, harness, path)
 }
 
+func (h *harnessLog) HarnessUnmerged(ctx context.Context, handle, harness, path, digest string,
+	_ statelog.Freshness) (executordomain.HarnessUnmerged, error) {
+	h.asked, h.handle = true, handle
+	return h.log.HarnessUnmerged(ctx, handle, harness, path, digest)
+}
+
 func (h *harnessLog) OpenHarnessFile(ctx context.Context, f executordomain.HarnessFile) (string, error) {
 	return h.store.OpenHarnessFile(ctx, f)
 }
@@ -77,6 +83,12 @@ func (emptyHarness) HarnessFile(_ context.Context, handle, harness, path string,
 	_ statelog.Freshness) (executordomain.HarnessFile, error) {
 	return executordomain.HarnessFile{}, fmt.Errorf("%w: %s's %s file %q", executordomain.ErrNotFound, handle,
 		harness, path)
+}
+
+func (emptyHarness) HarnessUnmerged(_ context.Context, handle, harness, path, digest string,
+	_ statelog.Freshness) (executordomain.HarnessUnmerged, error) {
+	return executordomain.HarnessUnmerged{}, fmt.Errorf("%w: %s's %s file %q, text %s", executordomain.ErrNotFound,
+		handle, harness, path, digest)
 }
 
 func (emptyHarness) OpenHarnessFile(context.Context, executordomain.HarnessFile) (string, error) {
@@ -393,6 +405,50 @@ func TestADeliveredRefusalIsShownAfterItsRunIsGone(t *testing.T) {
 	}
 	if l := left["codex"]; l == nil || len(l) != 0 {
 		t.Errorf("codex's set shows %+v left out, want an empty list", l)
+	}
+}
+
+// A TEXT NO RUN HAS MERGED IS LISTED AND READ, the file it is of standing: the
+// listing names it with its turn, what that turn had read and its size, no text; its
+// digest reads it whole, redacted; and one the set does not keep is not found.
+//
+// Mutations, each red: leave it off the set; answer the file's text for it; show its
+// secret; answer an unknown digest.
+func TestATextNoRunHasMergedIsListedAndRead(t *testing.T) {
+	t.Parallel()
+	h := newHarnessLog(t)
+	whole := executorkeep.WholeFile.Name()
+	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Turn: anyTurn(), Handle: "ana",
+		Harness: "claude-code", Put: []executordomain.HarnessPut{inline("memory/a.md", whole, "stands", wholeBy(""))}})
+	lost := "deploy with sk-ant-" + strings.Repeat("a1B2", 12) + " on Thursday"
+	turn := &executorkeep.TurnProvenance{Turn: uuid.NewString(), Web: true}
+	digest := executorkeep.FileDigest(lost)
+	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Turn: turn, Handle: "ana",
+		Harness: "claude-code", Unmerged: []executordomain.HarnessUnmerged{{Path: "memory/a.md",
+			Kind: executorkeep.FileMemory, Digest: digest, Size: int64(len(lost)), Turn: turn.Turn, Content: lost}}})
+	s := harnessSources(t, h)
+	listed, err := askHolding(t, s, "ana", "seat_harness_memory", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := listed.(queries.HarnessMemoryAnswer).Harnesses[0].Unmerged
+	if len(rows) != 1 || rows[0].Path != "memory/a.md" || rows[0].Digest != digest || rows[0].Turn != turn.Turn ||
+		rows[0].Read == nil || !rows[0].Read.Web || rows[0].Size != int64(len(lost)) || rows[0].At.IsZero() {
+		t.Fatalf("the listing shows %+v to merge; want the one text with its turn", rows)
+	}
+	ask := func(digest string) (queries.HarnessFileAnswer, error) {
+		got, err := askHolding(t, s, "ana", "seat_harness_file",
+			map[string]any{"harness": "claude-code", "path": "memory/a.md", "unmerged": digest})
+		answer, _ := got.(queries.HarnessFileAnswer)
+		return answer, err
+	}
+	text, err := ask(digest)
+	if err != nil || text.Unmerged != digest || len(text.Parts) != 1 || text.Parts[0].Turn != turn.Turn ||
+		!strings.HasSuffix(text.Parts[0].Text, " on Thursday") || strings.Contains(text.Parts[0].Text, "a1B2a1B2") {
+		t.Errorf("the text reads %+v (%v); want it whole, redacted, with its turn", text, err)
+	}
+	if _, err = ask(executorkeep.FileDigest("another")); !errors.Is(err, queries.ErrNotFound) {
+		t.Errorf("a text the set does not keep: %v; want not found", err)
 	}
 }
 
@@ -873,6 +929,7 @@ func TestTheHarnessMemoryViewDeclaresEveryHarnessWrittenField(t *testing.T) {
 		"HarnessFileAnswer.Whole": provenance.FieldFence, "HarnessFileAnswer.Unreadable": provenance.FieldFence,
 		"HarnessLeftOutFile.Path": provenance.FieldName, "HarnessMemoryLeftOut.Path": provenance.FieldName,
 		"HarnessMemoryFile.Skill":        provenance.FieldName,
+		"HarnessMemoryUnmerged.Path":     provenance.FieldName,
 		"HarnessMemoryFile.SkillRecords": provenance.FieldName,
 	}
 	// THE ENGINE'S OWN: the seat it resolved, the harness it keys by, the
@@ -883,6 +940,8 @@ func TestTheHarnessMemoryViewDeclaresEveryHarnessWrittenField(t *testing.T) {
 		"HarnessFilePart.Turn": true, "HarnessMemoryAnswer.Next": true, "HarnessFileRow.Kind": true,
 		"HarnessAuthor.Kind": true, "HarnessMemoryAnswer.ReadLevel": true, "HarnessFileAnswer.ReadLevel": true,
 		"HarnessMemoryLeftOut.Turn": true, "HarnessMemoryLeftOut.Why": true, "HarnessLeftOutFile.Why": true,
+		"HarnessMemoryUnmerged.Kind": true, "HarnessMemoryUnmerged.Digest": true, "HarnessMemoryUnmerged.Turn": true,
+		"HarnessFileAnswer.Unmerged": true,
 	}
 	got := map[string]string{}
 	for _, typ := range []reflect.Type{
@@ -893,6 +952,7 @@ func TestTheHarnessMemoryViewDeclaresEveryHarnessWrittenField(t *testing.T) {
 		reflect.TypeFor[queries.HarnessFileAnswer](), reflect.TypeFor[queries.HarnessFilePart](),
 		reflect.TypeFor[queries.HarnessMemoryLeftOut](), reflect.TypeFor[queries.HarnessLeftOutFile](),
 		reflect.TypeFor[queries.RunMemoryLeftOut](), reflect.TypeFor[queries.HarnessMemoryWaiting](),
+		reflect.TypeFor[queries.HarnessMemoryUnmerged](),
 	} {
 		for i := range typ.NumField() {
 			field := typ.Field(i)
@@ -957,7 +1017,8 @@ func (c *contractHarness) HarnessSets(context.Context, string, string,
 		LeftOuts: []executordomain.HarnessLeftOut{{Turn: uuid.NewString(), At: time.Now().UTC(),
 			LeftOuts: executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "skills/x/SKILL.md",
 				Why: executorkeep.LeftDelivered}, {Path: "state.sqlite", Why: executorkeep.LeftStoreRefused,
-				Size: 1 << 20}}, More: 1}}}}
+				Size: 1 << 20}}, More: 1}}},
+		Unmerged: []executordomain.HarnessUnmerged{c.unmerged("CLAUDE.md", "d1")}}
 	for _, path := range slices.Sorted(maps.Keys(c.files)) {
 		set.Files = append(set.Files, c.files[path])
 	}
@@ -967,6 +1028,18 @@ func (c *contractHarness) HarnessSets(context.Context, string, string,
 func (c *contractHarness) HarnessFile(_ context.Context, _, _, path string,
 	_ statelog.Freshness) (executordomain.HarnessFile, error) {
 	return c.files[path], nil
+}
+
+func (c *contractHarness) HarnessUnmerged(_ context.Context, _, _, path, digest string,
+	_ statelog.Freshness) (executordomain.HarnessUnmerged, error) {
+	return c.unmerged(path, digest), nil
+}
+
+// unmerged is a text of path no run has merged, its turn's provenance named.
+func (c *contractHarness) unmerged(path, digest string) executordomain.HarnessUnmerged {
+	entry := c.files["CLAUDE.md"].Entries[0]
+	return executordomain.HarnessUnmerged{Path: path, Kind: executorkeep.FileInstructions, Digest: digest, Size: 9,
+		Content: "one run's", Turn: entry.Turn, Provenance: entry.Provenance, KeptAt: time.Now().UTC()}
 }
 
 func (c *contractHarness) VendorKept(string) []string {
@@ -999,11 +1072,13 @@ func TestTheHarnessMemoryScreenReadsWhatTheAnswersSend(t *testing.T) {
 	holdShape(t, "HarnessMemoryWaiting", []map[string]any{asMap(t, page["waiting"])}, false)
 	sets := rowsOf(t, page["harnesses"])
 	holdShape(t, "HarnessMemorySet", sets, false)
-	var leftOuts []map[string]any
+	var leftOuts, unmerged []map[string]any
 	for _, set := range sets {
 		leftOuts = append(leftOuts, rowsOf(t, set["left_outs"])...)
+		unmerged = append(unmerged, rowsOf(t, set["unmerged"])...)
 	}
 	holdShape(t, "HarnessMemoryLeftOut", leftOuts, false)
+	holdShape(t, "HarnessMemoryUnmerged", unmerged, false)
 	var files, entries, reads, authors []map[string]any
 	collect := func(entryRows []map[string]any) {
 		for _, e := range entryRows {
@@ -1037,6 +1112,12 @@ func TestTheHarnessMemoryScreenReadsWhatTheAnswersSend(t *testing.T) {
 		}
 		rows = append(rows, asMap(t, answer["file"]))
 	}
+	text, err := askHolding(t, harnessSources(t, h), "ana", "seat_harness_file",
+		map[string]any{"harness": "claude-code", "path": "CLAUDE.md", "unmerged": "d1"})
+	if err != nil {
+		t.Fatalf("read the unmerged text: %v", err)
+	}
+	answers = append(answers, asMap(t, text))
 	collect(parts)
 	holdShape(t, "HarnessFileAnswer", answers, false)
 	holdShape(t, "HarnessFilePart", parts, false)

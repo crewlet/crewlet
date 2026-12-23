@@ -4267,7 +4267,7 @@ REST route calls, so the two surfaces cannot diverge:
 | `agent` | `{id, history}` | `GET /agents/{id}`: config, live state and `llm_history`. `history=false` answers the seat and its live state with an empty `llm_history` and no `next`, for a caller asking what a seat is doing rather than what it said: the finished calls' payloads are whole transcripts |
 | `live_call` | `{agent_id}` | `GET /query/live_call?agent_id=…`. `{agent_id, handle, live_calls, live_call_seq}`: the seat's calls in flight, one per turn it runs, each with every field and its `versions`, or `live_calls: []` while it has none (a seat the projection has never seen included, at `live_call_seq` 0), and the seat's `live_call_seq` beside it either way, which the tab orders the answer by against the pushes that may overtake it. Asked and answered by the seat's AGENT ID, the key every overlay is merged by, and never by its name, which two seats may share; `handle` is a label. From the projection alone, so it costs what a push does — the REPAIR a tab makes when an `agents` push names a version of a heavy field newer than the copy it holds: the push that carried the field was dropped (see [What the projection carries, and what the wire sends](#what-the-projection-carries-and-what-the-wire-sends)) |
 | `seat_harness_memory` | `{id, cursor, read_level, …}` | `GET /agents/{id}/memory/harness`. A seat's trail, so it takes `audit.seat.read` — the seat's lead, or `admin`. The files each of the seat's harnesses keeps between turns, a page of whole harnesses in name order with `next_cursor`, read through the estate router at the caller's freshness. No contents. See [the route](#get-agentsidmemoryharness) |
-| `seat_harness_file` | `{id, harness, path, parts_bytes, read_level, …}` | `GET /agents/{id}/memory/harness/{harness}/file`. Decided as `seat_harness_memory` is. One file's text, split into entries by its format and redacted, its parts at most 7 MiB as sent (`cut` past it). See [the route](#get-agentsidmemoryharnessharnessfile) |
+| `seat_harness_file` | `{id, harness, path, unmerged, parts_bytes, read_level, …}` | `GET /agents/{id}/memory/harness/{harness}/file`. Decided as `seat_harness_memory` is. One file's text, split into entries by its format and redacted, its parts at most 7 MiB as sent (`cut` past it). See [the route](#get-agentsidmemoryharnessharnessfile) |
 | `seat_followups` | `{handle, read_level, …}` | A seat's pending FOLLOW-UPS, the turns it scheduled for itself ([Scheduling § A seat's follow-ups](../concepts/scheduling.md#a-seats-follow-ups)): a seat's trail, so it takes `audit.seat.read`, and an absent `handle` is the caller's own seat; a person refused it is answered the ones that work for them, and still refused where none does. `{handle, followups}`, each `{handle, id, turn_id, conversation_key, task, at, cron, timezone, until, next_fire, last_fire, working_for, scheduled_by, scheduled_by_kind, scheduled_at}`, by id, at most ten: `task` is the seat's own words, redacted where they were recorded; `at` a one-shot's instant, null for a recurrence, which fires on `cron` in `timezone` until `until`; `working_for` whom the scheduling turn worked for, always set: `{kind}`, one of `seat`, `credential`, `stranger` or `nobody` (that turn worked for nobody but the seat), with `seat` and `grants` (every grant that turn held for them, which no fire exceeds) for a seat, `login` and `apps` for a credential. Read through the estate router at the caller's freshness |
 | `followups_for_me` | `{cursor, read_level, …}` | The pending follow-ups of every agent seat that work for the caller's own seat, in one read rather than one a seat: `followups.for_me.read`, a person's own alone (an agent seat, and a credential bound to no seat, are refused). `{followups, next_cursor}`, each row as `seat_followups` answers it, by seat then id, at most 64 a page; `next_cursor`, absent on the last page, is the `cursor` of the page after. Read through the estate router at the caller's freshness |
 | `executor_sessions` | `{handle, cursor, limit, read_level, …}` | `GET /agents/{id}/sessions`. The seat's EXECUTOR SESSIONS, the latest begun first: a row per turn whose executor captured its harness's session or that read its conversation, naming the sealed object in the fleet's object store that holds the session its harness kept when its run ended — the whole record of what the run read, called and wrote — and how the turn ended. A seat's trail, so it takes `audit.seat.read` — the seat, its lead or `admin`, the verb an executor's tail is decided by — and an absent `handle` is the caller's own seat. Read through the estate router, so any node answers, at the caller's freshness (`read_level`; this surface's own when absent). A page of `limit` rows (25 when absent, 100 at most) with `next_cursor`, the cursor of the page after it, absent on the last; `read_level` and `position` say how it was read, and `complete: false` that the answering copy holds a record of the log it could not read. Each row says which launch would continue it (`continued_by`: `relaunch` while its turn is live, `next_turn` once it has ended, `next_fire` once a fire of a schedule has), whether it would (`continuable`, `null` where that cannot be said now), where (`continues_in`: `any_box` or `parked_box`) and where not, why (`not_continuable`), the session its turn's first launch was handed (`base_turn`), whether it is in progress (`in_progress`: its turn has not ended and its row names a kept session, with the engine's sentence for one, `in_progress_note`) and the engine's note on a session its turn went on past (`kept_note`: kept up to a session its turn went on past, or of a turn that was lost). See [the route](#get-agentsidsessions) |
@@ -5115,15 +5115,15 @@ It answers `{"handle", "turn_id", "conversation", "harness", "outcome", "recorde
 
 ### Deleting a seat's harness memory
 
-`delete_seat_memory` deletes a file a seat's harness keeps between launches, or one entry of it: the seat's next launch, on any node, starts without it, and a job running now keeps what its harness loaded until it ends. Deleting a file also deletes every index line of the harness's other files that points to it; deleting a file's last entry deletes the file, and deleting a database deletes the files its harness made from it, never a note a person asked for. A skill is one entry: its directory's `path` deletes it with every file in it, and a file inside it is refused alone, naming the directory. Deleting a skill its harness loads also deletes its curation record (Hermes Agent's `.usage.json` member) unless another kept skill carries its name; an archived skill's delete keeps it, as does a delete under a skill's support directory (`references/`, `templates/`, `assets/`, `scripts/`). See [Code Sandbox § Deleting a seat's harness memory](../concepts/code-sandbox.md#deleting-a-seats-harness-memory).
+`delete_seat_memory` deletes a file a seat's harness keeps between launches, one entry of it, or one text of it [not merged yet](../concepts/code-sandbox.md#a-text-two-runs-changed): the seat's next launch, on any node, starts without it, and a job running now keeps what its harness loaded until it ends. Deleting a file also deletes every index line of the harness's other files that points to it and every text of it not merged yet; deleting a file's last entry deletes the file, and deleting a database deletes the files its harness made from it, never a note a person asked for. A skill is one entry: its directory's `path` deletes it with every file in it, and a file inside it is refused alone, naming the directory. Deleting a skill its harness loads also deletes its curation record (Hermes Agent's `.usage.json` member) unless another kept skill carries its name; an archived skill's delete keeps it, as does a delete under a skill's support directory (`references/`, `templates/`, `assets/`, `scripts/`). See [Code Sandbox § Deleting a seat's harness memory](../concepts/code-sandbox.md#deleting-a-seats-harness-memory).
 
 | Tool | Arguments |
 |---|---|
-| `delete_seat_memory` | `handle` — the agent seat; `harness` — the harness keeping the file (`claude-code`); `path` — the file's path in its harness's home, or a skill's directory (`skills/<name>`); `entry` — one entry's key, optional, to delete that entry alone. Each as [`seat_harness_memory`](#get-agentsidmemoryharness) lists it |
+| `delete_seat_memory` | `handle` — the agent seat; `harness` — the harness keeping the file (`claude-code`); `path` — the file's path in its harness's home, or a skill's directory (`skills/<name>`); `entry` — one entry's key, optional, to delete that entry alone; `unmerged` — the digest of one text not merged yet, optional, to delete that text alone, never with `entry`. Each as [`seat_harness_memory`](#get-agentsidmemoryharness) lists it |
 
 **Who may**: the seat's holder, whoever leads it, or `admin`; never a seat. Ask Crewlet proposes it (`delete_agent_memory`) for the person to approve.
 
-It answers `{"handle", "harness", "path", "entry", "outcome", "position", "recorded", "applies", "with", "with_why", "records_kept", "records_kept_why"}` (`entry` only where one was named, `with` only where the file is a database other files are made from, the list of each file and directory deleted with it, with why, `records_kept` only where a deleted skill's record file still holds its record because the delete could not read or key it, or could not read a kept skill's `SKILL.md` to tell the name, with why): `applied` means the delete is on the executor log, written by the engine for the caller, who is recorded on it, and announced as `seat_memory_deleted`; `recorded` is false where a later write brought the file back. The request's `Idempotency-Key` names the delete, so the request sent again is the same record. It refuses `not_found` for a handle naming no agent seat, a harness keeping no files, a path its harness does not hold and an entry its file lacks, each naming what to check, and a delete of what is already gone the same way; `invalid` for a harness or path no seat's memory can name; and `unavailable` while a node applying the executor log does not read a seat's harness files yet, during a rolling upgrade.
+It answers `{"handle", "harness", "path", "entry", "unmerged", "outcome", "position", "recorded", "applies", "with", "with_why", "records_kept", "records_kept_why"}` (`entry` and `unmerged` only where one was named, `with` only where the file is a database other files are made from, the list of each file and directory deleted with it, with why, `records_kept` only where a deleted skill's record file still holds its record because the delete could not read or key it, or could not read a kept skill's `SKILL.md` to tell the name, with why): `applied` means the delete is on the executor log, written by the engine for the caller, who is recorded on it, and announced as `seat_memory_deleted`; `recorded` is false where a later write brought the file back. The request's `Idempotency-Key` names the delete, so the request sent again is the same record. It refuses `not_found` for a handle naming no agent seat, a harness keeping no files, a path its harness does not hold, an entry its file lacks and a text its harness does not keep, each naming what to check, and a delete of what is already gone the same way; `invalid` for a harness or path no seat's memory can name, or `entry` and `unmerged` together; and `unavailable` while a node applying the executor log does not read a seat's harness files yet, during a rolling upgrade.
 
 ### Running a schedule now
 
@@ -7521,7 +7521,11 @@ own), on every page, empty for none.
       "left_outs": [
         { "path": "skills/deploy/SKILL.md", "why": "delivered", "size": null,
           "files": 1, "takes": 3, "turn_id": "<turn>", "at": "2026-12-14T09:12:03Z",
-          "newest": true } ] }
+          "newest": true } ],
+      "unmerged": [
+        { "path": "memory/release.md", "kind": "memory", "digest": "<sha-256>",
+          "size": 398, "turn_id": "<turn>", "read": { "…": "as an entry's" },
+          "at": "2026-12-14T09:14:41Z" } ] }
   ],
   "vendor_kept": [],
   "waiting": { "runs": 1, "since": "2026-12-14T11:40:00Z", "unread": 0 },
@@ -7563,7 +7567,12 @@ other, and for a file the run emptied): the file's in the box, with its
 write-ahead log's, for `store_refused` and `still_running`; the stored copy's
 for `not_restored`; the turn's copy for `changed_meanwhile`, or the copy that
 stands where the turn removed it; the disk space all in the directory takes for
-`other_key`; and the rebuilt copy's for any other reason. `waiting` is the
+`other_key`; and the rebuilt copy's for any other reason. A harness's `unmerged`
+is each text [a run left that another change stands in the place
+of](../concepts/code-sandbox.md#a-text-two-runs-changed), in path order: the
+file's `path` and `kind`, the text's `digest` (the next route and a delete name it
+by that) and `size`, the turn that wrote it, what that turn had read, and when the
+log recorded it (`at`). It is `null` where `left_outs` is. `waiting` is the
 seat's memory [waiting for a
 node](../concepts/code-sandbox.md#harness-memory-that-waits-for-a-node) that can
 apply it, on every page and in no harness's `files` yet: from how many `runs`,
@@ -7574,7 +7583,7 @@ the coordination store did not say. No text: one file's is the next route.
 ### `GET /agents/{id}/memory/harness/{harness}/file`
 
 One harness file's text, its path in `?path=` (a path holds slashes no segment
-may). Also the `seat_harness_file` query, which takes `{id, harness, path, parts_bytes}`.
+may). Also the `seat_harness_file` query, which takes `{id, harness, path, unmerged, parts_bytes}`.
 Decided as `GET /agents/{id}/memory/harness` is.
 
 ```json
@@ -7607,6 +7616,11 @@ crosses it ends on a character boundary, the parts after it are counted in
 reader may ask for less with `parts_bytes` (never more): the assistant's read
 asks for 4 KiB, the file's opening, so what it is sent arrives whole in the
 16 KiB its model reads of a step, which reads the answer encoded once more.
+With `unmerged`, a digest off the listing, the answer is that text of the file
+[not merged yet](../concepts/code-sandbox.md#a-text-two-runs-changed) instead,
+whole as one part: `unmerged` names it, and `file` is the text's own row, its
+`written_by` empty and its `written_at` when the log recorded it. One the harness
+does not keep is `not_found`.
 A database
 (`file.binary`) answers one part of no text, naming the turn that wrote it. Any
 other file kept

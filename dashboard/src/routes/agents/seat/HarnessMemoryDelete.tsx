@@ -23,7 +23,8 @@ import { useAct } from "~/lib/useAct.ts";
 
 /** What one delete names: a file, one entry of it where `entry` is set, or a
  *  skill where `skill` is set and `path` is its directory, with the files its
- *  delete takes its record out of (`records`, the listing's `skill_records`). */
+ *  delete takes its record out of (`records`, the listing's `skill_records`), or
+ *  one text of the file not merged yet by its digest (`unmerged`), with its turn. */
 export interface MemoryTarget {
   handle: string;
   harness: string;
@@ -31,11 +32,14 @@ export interface MemoryTarget {
   entry?: string;
   skill?: boolean;
   records?: readonly string[];
+  unmerged?: string;
+  turn?: string;
 }
 
 /** The delete's object, as a sentence names it. */
 export function memoryTargetLabel(t: MemoryTarget): string {
   if (t.skill) return `the skill ${t.path}`;
+  if (t.unmerged) return `turn ${t.turn ?? "unknown"}'s text of ${t.path}`;
   return t.entry ? `the entry “${t.entry}” of ${t.path}` : t.path;
 }
 
@@ -44,6 +48,12 @@ export function deleteMemoryWords(t: MemoryTarget): string {
   const loaded =
     "A job running now keeps what its harness already loaded until its next launch. " +
     "Nothing brings it back.";
+  if (t.unmerged) {
+    return (
+      `Only this text, which is not merged yet, is deleted. If ${t.handle} still has the file ` +
+      `${t.path}, it stays as it is. Nothing brings the text back.`
+    );
+  }
   if (t.skill) {
     const record = t.records?.length
       ? `, and its record in ${t.records.join(", ")}, unless another skill it keeps carries its name`
@@ -62,7 +72,8 @@ export function deleteMemoryWords(t: MemoryTarget): string {
   }
   return (
     `${t.handle}'s next launch starts without it, and every line of its other ${t.harness} ` +
-    `files that points to it, as an index does, goes with it. ${loaded}`
+    `files that points to it, as an index does, goes with it, as does every text of it not ` +
+    `merged yet. ${loaded}`
   );
 }
 
@@ -132,10 +143,18 @@ function DeleteMemoryDialog({
   const submit = async () => {
     if (!pressable(write, undefined)) return;
     const args = { handle: target.handle, harness: target.harness, path: target.path };
-    const result = await write.run(target.entry ? { ...args, entry: target.entry } : args, {
-      done: `Deleted ${label} from ${target.handle}'s memory`,
-      landed: alsoLandedWords,
-    });
+    const part = target.unmerged
+      ? { unmerged: target.unmerged }
+      : target.entry
+        ? { entry: target.entry }
+        : {};
+    const result = await write.run(
+      { ...args, ...part },
+      {
+        done: `Deleted ${label} from ${target.handle}'s memory`,
+        landed: alsoLandedWords,
+      },
+    );
     if (result && (result.kind === "applied" || result.kind === "pending")) onClose();
   };
   return (
