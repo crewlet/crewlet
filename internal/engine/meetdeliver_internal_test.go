@@ -129,7 +129,9 @@ func TestAMessageACutWaitHasNoRoomForIsToldToItsWriter(t *testing.T) {
 func (r *meetRig) dispatch(t *testing.T, ev *events.Event, c inbox.Conditions) (queue.Result, bool) {
 	t.Helper()
 	evs := []*events.Event{ev}
-	return r.e.dispatchMeet(t.Context(), "swe", evs, c, inbox.Screen(c, evs))
+	room, result, decided := r.e.dispatchMeet(t.Context(), "swe", evs, c, inbox.Screen(c, evs))
+	room.Release()
+	return result, decided
 }
 
 // THE CALL PUTS EVERY RUN IT JOINS IN THE MEET ON ITS ROW: the caller's and the

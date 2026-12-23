@@ -56,6 +56,7 @@ func (e *Engine) readMachine(ctx context.Context, meter *machine.Meter, unread s
 	reading, since, err := meter.Read(ctx)
 	e.machine.latest.Store(&reading)
 	recordMachine(e.metrics, reading, since)
+	e.tellRoom(reading)
 	e.keepRunUses(ctx, since.Over)
 	return sayFailing(ctx, unread, err, "machine_unread", "machine_read_again", "these figures of this node's "+
 		"machine are shown as not measured until they read again; the others are not affected")

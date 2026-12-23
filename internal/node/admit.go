@@ -154,6 +154,16 @@ func (n *Node) seatLimit(handle string) int {
 // [ErrConversationBusy], [ErrDraining] or the caller's own context error, and
 // the release is nil: there is nothing to give back.
 func (n *Node) AdmitTurn(ctx context.Context, handle, conversation string) (context.Context, func(), error) {
+	return n.AdmitTurnHolding(ctx, handle, conversation, nil)
+}
+
+// AdmitTurnHolding is [Node.AdmitTurn] for a turn that comes holding something turns
+// with a slot may wait for, as a meet's start does its run's room: letGo gives it back,
+// and is called before the turn waits for a slot, never where one is free. A turn that
+// waited holding it could wait for one that waits for it, and neither would ever go on.
+func (n *Node) AdmitTurnHolding(ctx context.Context, handle, conversation string,
+	letGo func()) (context.Context, func(), error) {
+
 	// A MAILBOX DELIVERY'S TURN ([mailboxTurn]) waits for a busy seat rather
 	// than being refused, and takes no hold on the inbox it is itself being
 	// dispatched from.
@@ -171,7 +181,7 @@ func (n *Node) AdmitTurn(ctx context.Context, handle, conversation string) (cont
 		// on a seat this node has lost must not sit in the queue for a slot
 		// it has no business taking: the successor is already entitled to
 		// the work.
-		free, ok := n.turns.acquire(ctx)
+		free, ok := n.turns.acquire(ctx, letGo)
 		if !ok {
 			if err := ctx.Err(); err != nil {
 				return nil, nil, fmt.Errorf("node: admitting a turn on %q: %w", handle, err)

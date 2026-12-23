@@ -1231,8 +1231,9 @@ against the engine's memory; a `container` box's count against the machine's. Th
 node starts a run only where it has room for what the runs before it used
 ([How many runs a node takes](#how-many-runs-a-node-takes)). Size it for the rest
 too: its host-run harness calls (each `providers.llm` entry's `max_concurrent` of
-them, at 120–630 MiB a call) and a build larger than its agent's last runs made,
-which nothing counts (see [Replica count](#replica-count)). A `container` box can be bounded
+them, at 120–630 MiB a call) and a build larger than its agent's last runs made (see
+[Replica count](#replica-count)). What those take holds the next run back, and stops
+none already at work. A `container` box can be bounded
 with `run_args: ["--memory", "4g"]`; one that outgrows it is
 killed inside its container and nowhere else. A browser seat's box holds
 its browser beside the harness, 300 to 600 MiB as measured
@@ -1456,12 +1457,14 @@ the git lanes do.
 
 No setting names a number of runs. A node starts a run in a box on its own machine
 where it has room for it, in memory and in processors, beside the runs at work
-there; one that does not fit waits its turn. Each is counted by what its agent's
-last runs used ([A launch waits for room on its
-node](../concepts/code-sandbox.md#a-launch-waits-for-room-on-its-node)).
+there and whatever else the machine is doing; the message for one that does not fit
+waits on its agent's inbox. Each run is counted by what its agent's last runs used
+([A message waits for room on its
+node](../concepts/code-sandbox.md#a-message-waits-for-room-on-its-node)).
 
-The room is all the engine leaves. Where the machine runs something else too, give
-the agents' runs less of it, in Tier A:
+The room is all the engine leaves. The node sees by itself what another program
+takes now; to keep some for what one may take later, give the agents' runs less of
+the machine, in Tier A:
 
 | Setting | The most the runs are given at once | Unset |
 |---|---|---|
@@ -1473,8 +1476,9 @@ the agents' runs less of it, in Tier A:
 - **They decide when a run starts, and stop none that grows.** What holds a running
   box is the kernel: a `container` box's own `--memory` and `--cpus`, or the limit on
   the engine's container or unit for `direct` boxes.
-- **A check of a change is not counted.** `gitlet.max_checks` says how many of those
-  run at once ([What a check costs](../concepts/gitlet.md#what-a-check-costs)).
+- **A check of a change is not one of the runs.** `gitlet.max_checks` says how many of
+  those go at once ([What a check costs](../concepts/gitlet.md#what-a-check-costs)),
+  and what they use counts as any other program's does.
 - **Boxes on Kubernetes are not counted.** They run on the cluster's nodes, within
   their namespace's quota ([Kubernetes boxes](../concepts/code-sandbox.md#kubernetes-boxes)).
 - A node whose `max_memory_mib` is less than one run takes does not start, and
@@ -1482,9 +1486,9 @@ the agents' runs less of it, in Tier A:
   is measured once, as the node starts.
 
 `crewlet.executor.box_room.memory_bytes` and `.cores` show how much is held, and
-`.wait` how long launches waited. One waiting past ten minutes raises
+`.wait` how long runs waited to start. One waiting past ten minutes raises
 `box_room_held`, naming the seat waiting longest and what the first in line is short
-of; a node whose launches keep waiting is the Advisor's `sandbox.box_room_held`. A
+of; a node whose agents keep waiting is the Advisor's `sandbox.box_room_held`. A
 harness whose largest resumed session the node has no room for raises
 `box_line_short`, naming the largest session it resumes there and the memory to add
 ([Alarms](../reference/alarms.md)).

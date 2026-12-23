@@ -43,48 +43,13 @@ roles:
 func TestAMessageBehindALeavingSeatsTurnShowsAsQueued(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	company, err := NewCompany(parseCompany(t, leavingCompany))
-	if err != nil {
-		t.Fatalf("NewCompany: %v", err)
-	}
-	e := &Engine{dispatch: &Dispatcher{}}
-	e.epoch.current.Store(company)
+	e := leavingEngine(t)
+	swe, qa := placedSeat(t, e, "swe"), placedSeat(t, e, "qa")
 	e.SetChatLive(ctx, newRecordingHub())
 	t.Cleanup(func() { e.stopNotifications(context.Background()) })
-	swe, qa := placedSeat(t, e, "swe"), placedSeat(t, e, "qa")
-
-	q := memory.New()
-	if err := q.Start(ctx); err != nil {
-		t.Fatalf("start the queue: %v", err)
-	}
-	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(ctx)) })
-	e.node, err = node.New(node.Config{
-		Queue: q, Coord: coordmemory.New(), NodeID: "node-a", Owner: "node-a:1",
-		Seats: func() []placement.Seat { return []placement.Seat{swe} },
-		Turn:  func(context.Context, string, []*events.Event) queue.Result { return queue.Ack() },
-	})
-	if err != nil {
-		t.Fatalf("node.New: %v", err)
-	}
-	if err := e.node.Start(ctx); err != nil {
-		t.Fatalf("start the node: %v", err)
-	}
-	t.Cleanup(func() { e.node.Stop(context.WithoutCancel(ctx)) })
-	waitHeld(t, e, "swe")
-
-	_, release, err := e.node.AdmitTurn(ctx, "swe", "")
-	if err != nil {
-		t.Fatalf("AdmitTurn: %v", err)
-	}
-	defer release()
 	e.dispatch.enter("swe")
 	e.dispatch.enter("qa")
-	if e.node.Host().Release(ctx, "swe", seatpkg.ReasonUnprepared) {
-		t.Fatal("the premise: a seat with a turn at work is kept until the turn is over")
-	}
-	if _, may := e.node.Host().MayStart("swe"); may {
-		t.Fatal("the premise: a seat this node is giving up starts no turn")
-	}
+	giveUpAtWork(t, e, "swe")
 
 	message, ok := events.DataAs[*types.ExternalNotification](chatletTrigger(true))
 	if !ok {
@@ -103,6 +68,55 @@ func TestAMessageBehindALeavingSeatsTurnShowsAsQueued(t *testing.T) {
 	}
 	if shown := heard(swe); shown != 1 {
 		t.Errorf("a message waiting for a leaving seat's turn shows %d queued lines, want one", shown)
+	}
+}
+
+// leavingEngine is an engine of [leavingCompany] whose node runs swe, and not qa.
+func leavingEngine(t *testing.T) *Engine {
+	t.Helper()
+	ctx := t.Context()
+	company, err := NewCompany(parseCompany(t, leavingCompany))
+	if err != nil {
+		t.Fatalf("NewCompany: %v", err)
+	}
+	e := &Engine{dispatch: &Dispatcher{}}
+	e.epoch.current.Store(company)
+	swe := placedSeat(t, e, "swe")
+	q := memory.New()
+	if err := q.Start(ctx); err != nil {
+		t.Fatalf("start the queue: %v", err)
+	}
+	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(ctx)) })
+	e.node, err = node.New(node.Config{
+		Queue: q, Coord: coordmemory.New(), NodeID: "node-a", Owner: "node-a:1",
+		Seats: func() []placement.Seat { return []placement.Seat{swe} },
+		Turn:  func(context.Context, string, []*events.Event) queue.Result { return queue.Ack() },
+	})
+	if err != nil {
+		t.Fatalf("node.New: %v", err)
+	}
+	if err := e.node.Start(ctx); err != nil {
+		t.Fatalf("start the node: %v", err)
+	}
+	t.Cleanup(func() { e.node.Stop(context.WithoutCancel(ctx)) })
+	waitHeld(t, e, "swe")
+	return e
+}
+
+// giveUpAtWork has e's node give handle's seat up with a turn of it at work, which
+// lasts as long as the test.
+func giveUpAtWork(t *testing.T, e *Engine, handle string) {
+	t.Helper()
+	_, release, err := e.node.AdmitTurn(t.Context(), handle, "")
+	if err != nil {
+		t.Fatalf("AdmitTurn: %v", err)
+	}
+	t.Cleanup(release)
+	if e.node.Host().Release(t.Context(), handle, seatpkg.ReasonUnprepared) {
+		t.Fatal("the premise: a seat with a turn at work is kept until the turn is over")
+	}
+	if _, may := e.node.Host().MayStart(handle); may {
+		t.Fatal("the premise: a seat this node is giving up starts no turn")
 	}
 }
 

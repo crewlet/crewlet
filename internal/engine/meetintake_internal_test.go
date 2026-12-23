@@ -557,7 +557,8 @@ func TestAWorkingSeatThatWasNotAskedNeverJoinsUnasked(t *testing.T) {
 		"its cap": {stands: func(t *testing.T, r *meetRig) func() {
 			var claims []uuid.UUID
 			for !r.rt.coordinator.SeatCount("qa").Full() {
-				claim, err := r.rt.coordinator.ClaimMeet("qa", "meet:"+uuid.NewString(), uuid.New())
+				claim, err := r.rt.coordinator.ClaimMeet(t.Context(),
+					sandbox.MeetAsk{Handle: "qa", Conversation: "meet:" + uuid.NewString(), Meet: uuid.New()})
 				if err != nil {
 					t.Fatalf("the premise: qa's slots could not be filled: %v", err)
 				}

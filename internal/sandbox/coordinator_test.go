@@ -368,6 +368,9 @@ type coordRig struct {
 	audience   *audienceSpy
 	// pushes is what the coordinator reads a collected run's pushes from.
 	pushes *pushSpy
+	// line is what the engine says of each seat's next turn, in a case of the line for
+	// room ([lineRig]).
+	line *lineSeats
 
 	mu      sync.Mutex
 	stopped []string

@@ -9,11 +9,16 @@ import (
 	"github.com/google/uuid"
 )
 
+// meetAsk is a meet asking a turn of swe in conversation that needs no room.
+func meetAsk(conversation string) MeetAsk {
+	return MeetAsk{Handle: "swe", Conversation: conversation, Meet: uuid.New()}
+}
+
 // claim claims one of swe's slots for a meet in conversation, failing the case
 // where the seat is refused.
 func claim(t *testing.T, c *Coordinator, conversation string) uuid.UUID {
 	t.Helper()
-	id, err := c.ClaimMeet("swe", conversation, uuid.New())
+	id, err := c.ClaimMeet(t.Context(), meetAsk(conversation))
 	if err != nil {
 		t.Fatalf("ClaimMeet(%s) = %v, want claimed", conversation, err)
 	}
@@ -51,7 +56,7 @@ func TestAMeetClaimIsAReservationOnlyItsOwnLaunchPasses(t *testing.T) {
 	if err := enter(c, "t3", "meet-work"); !errors.Is(err, ErrConversationBusy) {
 		t.Fatalf("a launch in the claimed conversation = %v, want ErrConversationBusy", err)
 	}
-	if _, err := c.ClaimMeet("swe", "other", uuid.New()); !errors.Is(err, ErrSeatFull) {
+	if _, err := c.ClaimMeet(t.Context(), meetAsk("other")); !errors.Is(err, ErrSeatFull) {
 		t.Fatalf("a second claim at the cap = %v, want ErrSeatFull", err)
 	}
 
@@ -142,7 +147,7 @@ func TestAnUntakenClaimFreesItsSlotAtItsLapse(t *testing.T) {
 func TestAMeetClaimIsRefusedOnASeatThisNodeDoesNotHold(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.Lease = notLeased })
-	if _, err := rig.coordinator.ClaimMeet("swe", "m", uuid.New()); !errors.Is(err, ErrSeatNotHeld) {
+	if _, err := rig.coordinator.ClaimMeet(t.Context(), meetAsk("m")); !errors.Is(err, ErrSeatNotHeld) {
 		t.Fatalf("a claim on a seat not held = %v, want ErrSeatNotHeld", err)
 	}
 	if got := rig.coordinator.SeatCount("swe"); got.Reserved != 0 {

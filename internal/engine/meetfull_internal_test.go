@@ -96,7 +96,7 @@ func fullMeetRig(t *testing.T, full bool) (*routerRig, meet.Meet, *silentMeets) 
 // decide has swe's inbox decide msg, delivered to it as ev.
 func (r *routerRig) decide(t *testing.T, ev *events.Event) queue.Result {
 	t.Helper()
-	got, decided := r.e.dispatchMeet(t.Context(), "swe", []*events.Event{ev},
+	_, got, decided := r.e.dispatchMeet(t.Context(), "swe", []*events.Event{ev},
 		inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true}, inbox.Screening{})
 	if !decided {
 		t.Fatal("a meet's message was left to start a turn")
@@ -320,7 +320,7 @@ func TestAWaitInAMeetHearsTheWordSetAsideForItsRun(t *testing.T) {
 			inboxOf := func(ctx context.Context, evs []*events.Event) queue.Result {
 				got := queue.Aside(sandbox.RunKey("run-1"), "it waits on the run")
 				if evs[0].ID != other.ID {
-					got, _ = r.e.dispatchMeet(ctx, "swe", evs,
+					_, got, _ = r.e.dispatchMeet(ctx, "swe", evs,
 						inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true}, inbox.Screening{})
 				}
 				mu.Lock()
@@ -369,7 +369,7 @@ func TestAWaitInAMeetHearsTheWordSetAsideForItsRun(t *testing.T) {
 // routesMeets has d decide the meets' messages as r's engine does.
 func routesMeets(r *routerRig, d *Dispatcher) {
 	d.Meet = func(ctx context.Context, seat string, evs []*events.Event, _ inbox.Conditions,
-		s inbox.Screening) (queue.Result, bool) {
+		s inbox.Screening) (*sandbox.RoomClaim, queue.Result, bool) {
 		return r.e.dispatchMeet(ctx, seat, evs,
 			inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true}, s)
 	}

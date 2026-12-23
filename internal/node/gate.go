@@ -86,7 +86,9 @@ func newGate(size int) *gate {
 	return &gate{slots: make(chan struct{}, TurnsAtOnce(size)), closed: make(chan struct{})}
 }
 
-// acquire takes a slot, returning the release and whether one was taken.
+// acquire takes a slot, returning the release and whether one was taken. waits, where
+// it is given, is called before a turn waits for one, and not where one is free
+// ([Node.AdmitTurnHolding]).
 //
 // False means the node is draining or the delivery's context is done. Both
 // are the caller's cue to hand the delivery back rather than run it, and
@@ -96,16 +98,19 @@ func newGate(size int) *gate {
 // The release is nil when false, and calling it is never required in that
 // case — returning a no-op instead would be a release the caller could
 // deadlock on by holding, since it releases a slot it never took.
-func (g *gate) acquire(ctx context.Context) (func(), bool) {
+func (g *gate) acquire(ctx context.Context, waits func()) (func(), bool) {
 	g.mu.Lock()
 	barrier := g.closed
 	g.mu.Unlock()
 
-	// THE BARRIER FIRST, in its own select, because a select over several
-	// ready channels picks uniformly at random: a draining node with a
-	// free slot would admit roughly half the turns arriving at it.
+	// THE BARRIER FIRST, and a context already done, in their own select,
+	// because a select over several ready channels picks uniformly at random:
+	// a draining node with a free slot would admit roughly half the turns
+	// arriving at it.
 	select {
 	case <-barrier:
+		return nil, false
+	case <-ctx.Done():
 		return nil, false
 	default:
 	}
@@ -113,18 +118,31 @@ func (g *gate) acquire(ctx context.Context) (func(), bool) {
 	defer g.waiting.Add(-1)
 	select {
 	case g.slots <- struct{}{}:
-		g.running.Begin()
-		var once sync.Once
-		return func() {
-			once.Do(func() {
-				g.running.End()
-				<-g.slots
-			})
-		}, true
+		return g.taken(), true
+	default:
+	}
+	if waits != nil {
+		waits()
+	}
+	select {
+	case g.slots <- struct{}{}:
+		return g.taken(), true
 	case <-barrier:
 		return nil, false
 	case <-ctx.Done():
 		return nil, false
+	}
+}
+
+// taken counts a slot just taken, and is its release.
+func (g *gate) taken() func() {
+	g.running.Begin()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			g.running.End()
+			<-g.slots
+		})
 	}
 }
 

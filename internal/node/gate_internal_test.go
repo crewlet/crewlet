@@ -26,11 +26,11 @@ func TestTheGateAdmitsExactlyItsSize(t *testing.T) {
 	t.Parallel()
 	g := newGate(2)
 
-	first, ok := g.acquire(t.Context())
+	first, ok := g.acquire(t.Context(), nil)
 	if !ok {
 		t.Fatal("the first turn was refused by an open gate")
 	}
-	second, ok := g.acquire(t.Context())
+	second, ok := g.acquire(t.Context(), nil)
 	if !ok {
 		t.Fatal("the second turn was refused under a cap of 2")
 	}
@@ -42,7 +42,7 @@ func TestTheGateAdmitsExactlyItsSize(t *testing.T) {
 	// absence of an answer while both slots are held.
 	admitted := make(chan struct{})
 	go func() {
-		release, ok := g.acquire(context.Background())
+		release, ok := g.acquire(context.Background(), nil)
 		if ok {
 			close(admitted)
 			release()
@@ -65,13 +65,43 @@ func TestTheGateAdmitsExactlyItsSize(t *testing.T) {
 	second()
 }
 
+// WHAT A TURN COMES HOLDING IS LET GO BEFORE IT WAITS FOR A SLOT, and kept where one is
+// free: the turn with the slot may be waiting for it, and neither would go on.
+//
+// Mutations, each red: let go once the turn has its slot; let go where a slot is free.
+func TestATurnLetsGoOfWhatItHoldsBeforeItWaitsForASlot(t *testing.T) {
+	t.Parallel()
+	g := newGate(1)
+	first, ok := g.acquire(t.Context(), func() { t.Error("a turn let go of what it holds with a slot free") })
+	if !ok {
+		t.Fatal("refused by an open gate")
+	}
+	letGo, admitted := make(chan struct{}), make(chan bool, 1)
+	go func() {
+		release, ok := g.acquire(context.Background(), func() { close(letGo) })
+		if ok {
+			release()
+		}
+		admitted <- ok
+	}()
+	select {
+	case <-letGo:
+	case <-time.After(gateWait): //fixedwait:liveness
+		t.Fatal("a turn waits for a slot holding what the turn with it may wait for")
+	}
+	first()
+	if !<-admitted {
+		t.Error("the turn that let go was refused the slot it waited for")
+	}
+}
+
 // A RELEASE IS IDEMPOTENT. A handler that returns twice down two paths — a
 // defer plus an explicit call — would otherwise free a slot it never took,
 // and the cap would drift upward for the life of the process.
 func TestReleasingTwiceFreesOneSlot(t *testing.T) {
 	t.Parallel()
 	g := newGate(1)
-	release, ok := g.acquire(t.Context())
+	release, ok := g.acquire(t.Context(), nil)
 	if !ok {
 		t.Fatal("refused by an open gate")
 	}
@@ -91,12 +121,12 @@ func TestReleasingTwiceFreesOneSlot(t *testing.T) {
 		t.Fatalf("in flight = %d, want 0", got)
 	}
 	// The cap still holds afterwards: a second slot must not have appeared.
-	if _, ok := g.acquire(t.Context()); !ok {
+	if _, ok := g.acquire(t.Context(), nil); !ok {
 		t.Fatal("the freed slot was not reusable")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
-	if _, ok := g.acquire(ctx); ok {
+	if _, ok := g.acquire(ctx, nil); ok {
 		t.Fatal("a double release widened the gate")
 	}
 }
@@ -108,7 +138,7 @@ func TestReleasingTwiceFreesOneSlot(t *testing.T) {
 func TestDrainingReleasesEveryWaiter(t *testing.T) {
 	t.Parallel()
 	g := newGate(1)
-	held, ok := g.acquire(t.Context())
+	held, ok := g.acquire(t.Context(), nil)
 	if !ok {
 		t.Fatal("refused by an open gate")
 	}
@@ -120,7 +150,7 @@ func TestDrainingReleasesEveryWaiter(t *testing.T) {
 	for range waiters {
 		go func() {
 			ready.Done()
-			_, ok := g.acquire(context.Background())
+			_, ok := g.acquire(context.Background(), nil)
 			refused <- ok
 		}()
 	}
@@ -153,7 +183,7 @@ func TestADrainingGateRefusesWhileIdle(t *testing.T) {
 	g := newGate(4)
 	g.close()
 	for range 20 {
-		if _, ok := g.acquire(t.Context()); ok {
+		if _, ok := g.acquire(t.Context(), nil); ok {
 			t.Fatal("an idle draining gate admitted a turn")
 		}
 	}
@@ -166,7 +196,7 @@ func TestClosingTwiceDoesNotPanic(t *testing.T) {
 	g := newGate(1)
 	g.close()
 	g.close()
-	if _, ok := g.acquire(t.Context()); ok {
+	if _, ok := g.acquire(t.Context(), nil); ok {
 		t.Fatal("a re-closed gate admitted a turn")
 	}
 }
@@ -178,21 +208,21 @@ func TestAResumedGateServesAgain(t *testing.T) {
 	t.Parallel()
 	g := newGate(2)
 	g.close()
-	if _, ok := g.acquire(t.Context()); ok {
+	if _, ok := g.acquire(t.Context(), nil); ok {
 		t.Fatal("a draining gate admitted a turn")
 	}
 	g.open()
-	release, ok := g.acquire(t.Context())
+	release, ok := g.acquire(t.Context(), nil)
 	if !ok {
 		t.Fatal("a resumed gate still refuses every turn")
 	}
 	release()
 	// And the cap is the one it was built with, not a fresh unbounded one.
-	a, _ := g.acquire(t.Context())
-	b, _ := g.acquire(t.Context())
+	a, _ := g.acquire(t.Context(), nil)
+	b, _ := g.acquire(t.Context(), nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
-	if _, ok := g.acquire(ctx); ok {
+	if _, ok := g.acquire(ctx, nil); ok {
 		t.Fatal("resuming widened the gate")
 	}
 	a()
@@ -204,11 +234,11 @@ func TestAResumedGateServesAgain(t *testing.T) {
 func TestOpeningAnOpenGateStrandsNobody(t *testing.T) {
 	t.Parallel()
 	g := newGate(1)
-	held, _ := g.acquire(t.Context())
+	held, _ := g.acquire(t.Context(), nil)
 
 	admitted := make(chan struct{})
 	go func() {
-		release, ok := g.acquire(context.Background())
+		release, ok := g.acquire(context.Background(), nil)
 		if ok {
 			release()
 		}
@@ -232,13 +262,13 @@ func TestOpeningAnOpenGateStrandsNobody(t *testing.T) {
 func TestACancelledDeliveryLeavesTheQueue(t *testing.T) {
 	t.Parallel()
 	g := newGate(1)
-	held, _ := g.acquire(t.Context())
+	held, _ := g.acquire(t.Context(), nil)
 	defer held()
 
 	ctx, cancel := context.WithCancel(t.Context())
 	left := make(chan bool, 1)
 	go func() {
-		_, ok := g.acquire(ctx)
+		_, ok := g.acquire(ctx, nil)
 		left <- ok
 	}()
 	cancel()
@@ -263,7 +293,7 @@ func TestAnUnsetSizeTakesTheDefault(t *testing.T) {
 	g := newGate(0)
 	releases := make([]func(), 0, DefaultMaxConcurrent)
 	for i := range DefaultMaxConcurrent {
-		release, ok := g.acquire(t.Context())
+		release, ok := g.acquire(t.Context(), nil)
 		if !ok {
 			t.Fatalf("turn %d of %d was refused", i+1, DefaultMaxConcurrent)
 		}
@@ -271,7 +301,7 @@ func TestAnUnsetSizeTakesTheDefault(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
-	if _, ok := g.acquire(ctx); ok {
+	if _, ok := g.acquire(ctx, nil); ok {
 		t.Fatalf("an unset size admitted more than %d turns — it is unbounded",
 			DefaultMaxConcurrent)
 	}
@@ -286,13 +316,13 @@ func TestAnUnsetSizeTakesTheDefault(t *testing.T) {
 func TestANegativeSizeIsOneSlotNotNone(t *testing.T) {
 	t.Parallel()
 	g := newGate(-1)
-	release, ok := g.acquire(t.Context())
+	release, ok := g.acquire(t.Context(), nil)
 	if !ok {
 		t.Fatal("a negative size admitted nothing, wedging the node")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
-	if _, ok := g.acquire(ctx); ok {
+	if _, ok := g.acquire(ctx, nil); ok {
 		t.Error("a negative size became an unbounded gate")
 	}
 	release()

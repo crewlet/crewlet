@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/runner"
@@ -35,16 +36,27 @@ type hostRun struct {
 
 // hostRun is what a run on member in cell is judged by; false for a box that is not
 // on this node's machine, and on a node that keeps no room for any.
-func (l *agentLauncher) hostRun(company *config.Company, member *harness.Provider,
+func (e *Engine) hostRun(company *config.Company, member *harness.Provider,
 	cell sandbox.Placement) (hostRun, bool) {
 
-	kept := l.engine.boxMemory.Load()
+	kept := e.boxMemory.Load()
 	if kept == nil || kept.room.Memory == 0 || member == nil || !config.OnHost(config.Placement(cell)) {
 		return hostRun{}, false
 	}
 	peak, ok := executor.ResidentPeakOn(member.Harness(), cell)
 	run := company.HostRun(member.Harness(), config.Placement(cell))
 	return hostRun{peak: peak, room: kept.room, most: run.Holds(kept.room.Memory)}, ok
+}
+
+// needs is the room a run is given that its harness's figures have holding memory bytes
+// at most, its agent's last runs having used used.
+//
+// HELD TO ALL IT MAY HAVE: a run that needs more, or one past a room a later
+// revision outgrew ([Engine.boxesWanted]), runs alone rather than never.
+func (r hostRun) needs(memory int64, used coord.BoxUse) sandbox.BoxRoom {
+	needs := sandbox.BoxRoom{Memory: min(max(memory, used.MemoryMiB<<20), r.most),
+		CPU: cmp.Or(used.CPUAverageMillicores, firstRunCPU)}
+	return needs.Within(r.room)
 }
 
 // tooHeavy is req less each session it offers whose run, counted, would hold
@@ -56,7 +68,7 @@ func (l *agentLauncher) hostRun(company *config.Company, member *harness.Provide
 func (l *agentLauncher) tooHeavy(ctx context.Context, req runner.AgentRunRequest, company *config.Company,
 	member *harness.Provider, cell sandbox.Placement, inBox bool) runner.AgentRunRequest {
 
-	run, ok := l.hostRun(company, member, cell)
+	run, ok := l.engine.hostRun(company, member, cell)
 	if !ok {
 		return req
 	}
@@ -111,13 +123,10 @@ func (l *agentLauncher) tooHeavy(ctx context.Context, req runner.AgentRunRequest
 // still offers where that is more, since a conversation grown longer holds more than
 // it did. A session nobody counted is taken at the largest its harness resumes. ITS
 // PROCESSORS are what those runs used on average ([sandbox.BoxRoom]).
-//
-// HELD TO ALL IT MAY HAVE: a run that needs more, or one past a room a later
-// revision outgrew ([Engine.boxesWanted]), runs alone rather than never.
 func (l *agentLauncher) needs(ctx context.Context, req runner.AgentRunRequest, company *Company,
 	member *harness.Provider, cell sandbox.Placement, inBox bool) sandbox.BoxRoom {
 
-	run, ok := l.hostRun(company.Config, member, cell)
+	run, ok := l.engine.hostRun(company.Config, member, cell)
 	if !ok {
 		return sandbox.BoxRoom{}
 	}
@@ -128,15 +137,35 @@ func (l *agentLauncher) needs(ctx context.Context, req runner.AgentRunRequest, c
 	if c := req.Continue; c != nil && c.SessionID != "" && inBox {
 		memory = max(memory, run.peak.Resuming(c.PlainBytes))
 	}
-	used := l.engine.lastRuns(ctx, company, l.seat.Handle())
-	needs := sandbox.BoxRoom{Memory: min(max(memory, used.MemoryMiB<<20), run.most),
-		CPU: cmp.Or(used.CPUAverageMillicores, firstRunCPU)}
-	return needs.Within(run.room)
+	return run.needs(memory, l.engine.lastRuns(ctx, company, l.seat.Handle()))
+}
+
+// runsUsed is what each seat's last runs used, by handle, as this node last read it
+// ([Engine.lastRuns]).
+type runsUsed struct {
+	mu   sync.Mutex
+	read map[string]coord.BoxUse
+}
+
+func (r *runsUsed) last(handle string) coord.BoxUse {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.read[handle]
+}
+
+func (r *runsUsed) keep(handle string, used coord.BoxUse) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.read == nil {
+		r.read = map[string]coord.BoxUse{}
+	}
+	r.read[handle] = used
 }
 
 // lastRuns is what the last runs of company's seat handle used, as far as it speaks
-// for its next ([sandbox.SeatUse]). A STORE THAT DOES NOT ANSWER is an agent whose
-// runs nothing is known of: the launch goes on, on its harness's own figures.
+// for its next ([sandbox.SeatUse]). A STORE THAT DOES NOT ANSWER is answered for by
+// what this node read of them last: the launch goes on, on its harness's own figures
+// where it read nothing.
 func (e *Engine) lastRuns(ctx context.Context, company *Company, handle string) coord.BoxUse {
 	uses := e.kubeUses()
 	if uses == nil || company.Org == nil {
@@ -149,8 +178,11 @@ func (e *Engine) lastRuns(ctx context.Context, company *Company, handle string) 
 	kept, _, err := uses.SeatBoxUse(ctx, seat)
 	if err != nil {
 		log.WarnContext(ctx, "run_use_unread", "agent", handle, "error", err.Error(),
-			"detail", "the run is given the room its harness takes, not what its agent's last runs used")
+			"detail", "the run is given room by what this node last read of its agent's runs, or by what "+
+				"its harness takes")
+		return e.runsUsed.last(handle)
 	}
 	used, _ := sandbox.SeatUse(kept.Boxes, time.Now())
+	e.runsUsed.keep(handle, used)
 	return used
 }

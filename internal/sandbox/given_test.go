@@ -39,7 +39,7 @@ func waitingForMemoryWith(t *testing.T, set func(*LaunchRequest), waited func())
 	t.Helper()
 	budget := NewBoxBudget(memoryRoom(4), nil)
 	rig = newCoordRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = budget })
-	held, err := budget.Admit(t.Context(), memoryRoom(4), nil)
+	held, err := budget.Admit(t.Context(), memoryRoom(4), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

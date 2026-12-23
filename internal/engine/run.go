@@ -352,6 +352,10 @@ type Engine struct {
 	// over. See budgetpark.go.
 	budgetParks budgetParks
 
+	// runsUsed is what each seat's last runs used, as this node last read it
+	// (boxroom.go).
+	runsUsed runsUsed
+
 	// floorWaits is every delivery whose launch parked its seat for below its
 	// floor, by seat and the ids of the delivery's events, with the window the
 	// park waited on, for the next launch to read. See budgetpark.go.
@@ -2690,6 +2694,9 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	}
 	if d.Beside == nil {
 		d.Beside = e.beside
+	}
+	if d.Room == nil {
+		d.Room = e.takeRoom
 	}
 	if d.Intake == nil {
 		d.Intake = e.intake

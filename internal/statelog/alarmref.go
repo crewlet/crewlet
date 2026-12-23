@@ -254,10 +254,11 @@ var alarmMeaning = map[Kind]string{
 		"the size that fits starts fresh rather than continuing. It names the harness, that " +
 		"size and the memory to add, and clears once the run fits or no seat runs that " +
 		"harness on the node's host.",
-	KindBoxRoomHeld: "A launch on this node has waited more than " + spoken(BoxRoomHeldAlarm) + " for the " +
-		"memory and processors its run needs, which the runs at work hold. It names how many " +
-		"wait, the seat waiting longest and what the first in line is short of, and clears " +
-		"when no launch has waited that long.",
+	KindBoxRoomHeld: "A run on this node has waited more than " + spoken(BoxRoomHeldAlarm) + " to start for " +
+		"want of the memory and processors it needs, which the runs at work hold or something else on the " +
+		"machine uses. An agent with a run going is not counted, since it is at work. It names how many " +
+		"wait, the seat waiting longest and what the first in line is short of, and clears when none has " +
+		"waited that long.",
 	KindRunHoldTurnedAway: "A run this node launched is held open for work its agent left running, and the engine " +
 		"has turned away every report its box made for a whole check interval (two hours unless set otherwise), so " +
 		"its agent has not been asked whether to go on. It names how many and the seat longest without a report " +

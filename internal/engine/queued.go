@@ -103,4 +103,5 @@ func (e *Engine) settleWaiting(ctx context.Context, handle string, wakes []strin
 func (e *Engine) deliveryGone(ctx context.Context, handle string, gone []*events.Event) {
 	e.budgetDeliveryGone(ctx, handle, gone)
 	e.intakes.forget(handle, wakeIDsOf(gone))
+	e.leaveRoomLine(handle, gone)
 }

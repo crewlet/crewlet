@@ -459,7 +459,8 @@ func TestTheFreshRunWaitsForRoomAndAStopEndsIt(t *testing.T) {
 					t.Fatalf("ClaimForResume = %v, %v", won, err)
 				}
 
-				other, err := budget.Admit(t.Context(), memoryRoom(4), func() { t.Error("the job that did not start holds its room") })
+				other, err := budget.Admit(t.Context(), memoryRoom(4), nil,
+					func() { t.Error("the job that did not start holds its room") })
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -148,9 +148,9 @@ const (
 	// volume hovering at the raise keeps one alarm up rather than flapping.
 	VolumeClearFactor = 1.25
 
-	// BoxRoomHeldAlarm is how long a launch may wait for room on its node
+	// BoxRoomHeldAlarm is how long a run may wait for room on its node
 	// before the node is the problem. A JUDGEMENT CALL, as no run's length is
-	// measured to anchor it: ten minutes is past a burst of launches waiting
+	// measured to anchor it: ten minutes is past a burst of messages waiting
 	// on runs about to end, and short of a working day lost to a full node.
 	// Lower, a busy healthy node alarms; higher, a starved one stays quiet.
 	BoxRoomHeldAlarm = 10 * time.Minute
@@ -679,11 +679,11 @@ type Reading struct {
 	BoxLineHarness                       string
 	BoxLine, BoxLineMost, BoxLineResumes int64
 
-	// BoxRoomHeld is how many launches on this node wait for room now,
-	// BoxRoomHeldSeat the seat of the one waiting longest and BoxRoomHeldFor how
-	// long it has. BoxRoomLacksMemory and BoxRoomLacksCPU are what the first in
-	// line needs past what is free, in bytes and thousandths of a core. Zero where
-	// none waits.
+	// BoxRoomHeld is how many runs wait for room on this node now, each a launch's
+	// or that of an agent with none whose messages wait, BoxRoomHeldSeat the seat of
+	// the one waiting longest and BoxRoomHeldFor how long it has. BoxRoomLacksMemory
+	// and BoxRoomLacksCPU are what the first in line needs past what is free, in
+	// bytes and thousandths of a core. Zero where none waits.
 	BoxRoomHeld                         int
 	BoxRoomHeldSeat                     string
 	BoxRoomHeldFor                      time.Duration
@@ -2109,18 +2109,19 @@ var table = []rule{
 		person: "Agents on this server wait to start because other agents' runs fill it. Give it more " +
 			"memory or processors, or add another server.",
 		fires: func(r Reading) (string, bool) {
-			return fmt.Sprintf("%d launch(es) wait for room on this node, %s's for %s, past %s%s",
+			return fmt.Sprintf("%d run(s) wait for room on this node, %s's for %s, past %s%s",
 					r.BoxRoomHeld, r.BoxRoomHeldSeat, spoken(r.BoxRoomHeldFor), spoken(BoxRoomHeldAlarm),
 					roomLacked(r.BoxRoomLacksMemory, r.BoxRoomLacksCPU)),
 				r.BoxRoomHeld > 0 && r.BoxRoomHeldFor > BoxRoomHeldAlarm
 		},
 		remedy: "Each run in a box on the node's machine holds the memory it may need, and the processors " +
-			"its agent's runs use on average, while its job is at work, and launches wait for both in " +
-			"arrival order; a finished run holds none, whatever its box is kept for. Give the node more " +
-			"memory or processors, raising node.boxes where that sets less than it has, and restart it; " +
-			"or add a node that runs seats. The wait is crewlet.executor.box_room.wait, and each waiting " +
-			"run's record says room_wait_since. See docs/concepts/code-sandbox.md, A launch waits for " +
-			"room on its node.",
+			"its agent's runs use on average, while its job is at work; a finished run holds none, " +
+			"whatever its box is kept for. A message whose run has no room waits on its agent's inbox, " +
+			"and what else the machine is busy with counts against it. Give the node more memory or " +
+			"processors, raising node.boxes where that sets less than it has, and restart it; or add a " +
+			"node that runs seats. The wait is crewlet.executor.box_room.wait, and sandbox_turn_waits_for_room " +
+			"and sandbox_launch_waits_for_room log what each run needs, what is held and the room there " +
+			"is. See docs/concepts/code-sandbox.md, A message waits for room on its node.",
 	},
 	{
 		kind:  KindRunHoldTurnedAway,

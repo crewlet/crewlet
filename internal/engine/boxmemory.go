@@ -28,7 +28,7 @@ import (
 // of it no longer fits, and told the node reserves less than it wants until it
 // restarts. Two of the node's own alarms read it ([Engine.boxReading]):
 // `box_line_short`, a harness whose largest resumed session it cannot hold, and
-// `box_room_held`, launches waiting for it.
+// `box_room_held`, runs waiting for it.
 
 // ErrBoxMemoryShort is a node whose memory cannot hold the engine's lines and
 // the floor of its boxes' runs beside them.
@@ -301,13 +301,14 @@ func holdsTurnedAway(h sandbox.HoldsTurnedAway, now time.Time, out *statelog.Rea
 	out.HoldsTurnedAwayFor = max(now.Sub(h.Since), 0)
 }
 
-// boxRoomHeld fills out with the launches waiting for room at now, and what the
-// first in line lacks; nothing where none waits.
+// boxRoomHeld fills out with the runs waiting for room at now, those a launch waits
+// for and those an agent's messages do, and what the first in line lacks; nothing
+// where none waits.
 func boxRoomHeld(w sandbox.RoomWaits, now time.Time, out *statelog.Reading) {
-	if w.Launches == 0 {
+	if w.Launches+w.Agents == 0 {
 		return
 	}
-	out.BoxRoomHeld, out.BoxRoomHeldSeat = w.Launches, w.Seat
+	out.BoxRoomHeld, out.BoxRoomHeldSeat = w.Launches+w.Agents, w.Seat
 	out.BoxRoomHeldFor = max(now.Sub(w.Since), 0)
 	out.BoxRoomLacksMemory, out.BoxRoomLacksCPU = w.Short.Memory, w.Short.CPU
 }

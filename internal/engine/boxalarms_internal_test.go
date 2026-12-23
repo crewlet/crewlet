@@ -111,26 +111,29 @@ func TestBoxLineShortNamesTheHarnessFurthestPastTheLine(t *testing.T) {
 	}
 }
 
-// BOX_ROOM_HELD READS THE LAUNCHES WAITING NOW: how many, the seat waiting
-// longest and for how long at the reading's instant, and what the first in line is
-// short of; nothing where none waits.
+// BOX_ROOM_HELD READS THE RUNS WAITING NOW, a launch's and those an agent with none has
+// mail waiting for alike: how many, the seat waiting longest and for how long at the
+// reading's instant, and what the first in line is short of; nothing where none waits.
 //
-// Mutations, each red: measure the wait from the reading's start; leave out what is
-// short; fill a reading where none waits.
-func TestBoxRoomHeldReadsTheLaunchesWaitingNow(t *testing.T) {
+// Mutations, each red: count the launches alone, or the agents; measure the wait from
+// the reading's start; leave out what is short; fill a reading where none waits.
+func TestBoxRoomHeldReadsTheRunsWaitingNow(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
-	var r statelog.Reading
-	boxRoomHeld(sandbox.RoomWaits{Launches: 2, Seat: "qa", Since: now.Add(-25 * time.Minute),
-		Short: sandbox.BoxRoom{Memory: 1 << 30, CPU: 250}}, now, &r)
-	if r.BoxRoomHeld != 2 || r.BoxRoomHeldSeat != "qa" || r.BoxRoomHeldFor != 25*time.Minute ||
-		r.BoxRoomLacksMemory != 1<<30 || r.BoxRoomLacksCPU != 250 || !raisedOn(r, statelog.KindBoxRoomHeld) {
-		t.Errorf("two launches, qa's waiting 25m, read %+v, want them raised", r)
+	for _, waits := range []sandbox.RoomWaits{{Launches: 2}, {Agents: 2}, {Launches: 1, Agents: 1}} {
+		waits.Seat, waits.Since = "qa", now.Add(-25*time.Minute)
+		waits.Short = sandbox.BoxRoom{Memory: 1 << 30, CPU: 250}
+		var r statelog.Reading
+		boxRoomHeld(waits, now, &r)
+		if r.BoxRoomHeld != 2 || r.BoxRoomHeldSeat != "qa" || r.BoxRoomHeldFor != 25*time.Minute ||
+			r.BoxRoomLacksMemory != 1<<30 || r.BoxRoomLacksCPU != 250 || !raisedOn(r, statelog.KindBoxRoomHeld) {
+			t.Errorf("%+v, qa's waiting 25m, read %+v, want two runs raised", waits, r)
+		}
 	}
 	var none statelog.Reading
 	boxRoomHeld(sandbox.RoomWaits{}, now, &none)
 	if none.BoxRoomHeld != 0 || none.BoxRoomHeldSeat != "" || none.BoxRoomHeldFor != 0 || none.BoxRoomLacksMemory != 0 {
-		t.Errorf("no waiting launch filled %d, %q, %s", none.BoxRoomHeld, none.BoxRoomHeldSeat,
+		t.Errorf("no waiting run filled %d, %q, %s", none.BoxRoomHeld, none.BoxRoomHeldSeat,
 			none.BoxRoomHeldFor)
 	}
 }

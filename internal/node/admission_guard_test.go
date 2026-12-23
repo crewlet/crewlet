@@ -330,7 +330,7 @@ func admissionRules() []admissionRule {
 		},
 		{
 			// A MEET'S STARTED TURN takes the node's admission itself
-			// (admitResume), then runs: the one frame beside the dispatcher.
+			// (admitHolding), then runs: the one frame beside the dispatcher.
 			dir: "internal/engine", what: "Engine.runTurn",
 			reaches: selects("runTurn"),
 			within:  []string{"internal/engine.Engine.buildDispatcher", "internal/engine.Engine.runMeetStart"},
@@ -416,7 +416,7 @@ func admissionRules() []admissionRule {
 		{
 			dir: "internal/node", what: "a concurrency slot",
 			reaches: selects("acquire"),
-			within:  []string{"internal/node.Node.AdmitTurn"},
+			within:  []string{"internal/node.Node.AdmitTurnHolding"},
 		},
 		{
 			// ANY USE but New's check that it was set.

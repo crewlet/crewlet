@@ -204,11 +204,11 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 				BoxLineResumes: 180 << 20},
 			"claude-code resumes a session at up to 2.7 GiB",
 		},
-		"a launch waiting past the threshold for memory and processors": {
+		"a run waiting past the threshold for memory and processors": {
 			statelog.KindBoxRoomHeld,
 			statelog.Reading{BoxRoomHeld: 2, BoxRoomHeldSeat: "swe", BoxRoomHeldFor: 25 * time.Minute,
 				BoxRoomLacksMemory: 3 << 29, BoxRoomLacksCPU: 251},
-			"2 launch(es) wait for room on this node, swe's for 25m, past 10m: the first in line is short of " +
+			"2 run(s) wait for room on this node, swe's for 25m, past 10m: the first in line is short of " +
 				"1.5 GiB of memory and 0.26 cores",
 		},
 		"a held run's reports turned away for a check interval": {
