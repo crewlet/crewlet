@@ -2,6 +2,7 @@ package executor_test
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"os/exec"
@@ -73,7 +74,8 @@ func pinnedAddresses(t *testing.T, sh boxShell, dir string, seeded bool, env map
 	return doc.Env
 }
 
-// filesIn writes files, each content by its path under the directory it answers.
+// filesIn writes files, each content by its path under the directory it answers; one
+// that begins "-> " is a link to the rest.
 func filesIn(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -81,7 +83,11 @@ func filesIn(t *testing.T, files map[string]string) string {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, rel)), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, rel), []byte(content), 0o600); err != nil {
+		err := os.WriteFile(filepath.Join(dir, rel), []byte(content), 0o600)
+		if target, link := strings.CutPrefix(content, "-> "); link {
+			err = errors.Join(os.Remove(filepath.Join(dir, rel)), os.Symlink(target, filepath.Join(dir, rel)))
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -319,7 +325,7 @@ func TestAWSsEndpointsAreTheRegionsARunCalls(t *testing.T) {
 // Mutations, each red: write nothing where no file names an endpoint; write the region's
 // address in every run; read one of AWS's files alone, or at its usual place alone; pass
 // over one a settings file chose; leave its path unwritten, or as it was spelled; ask a
-// file for FIPS; pass over the launch's; write over a managed file's choice.
+// file for FIPS; pass over the launch's or a link; write over a managed file's choice.
 func TestWhatSendsARunsCallsToAWSIsItsLaunchsOwn(t *testing.T) {
 	t.Parallel()
 	const none, region = "blank", "the region's"
@@ -344,6 +350,11 @@ func TestWhatSendsARunsCallsToAWSIsItsLaunchsOwn(t *testing.T) {
 		"a service's section there":              {files: vars{config: "[services s]\nbedrock =\n  endpoint_url=https://e.example.com\n"}, want: region},
 		"a no-break space before it":             {files: vars{config: "[default]\n\u00a0endpoint_url = https://e.example.com\n"}, want: region},
 		"AWS's credentials":                      {files: vars{credentials: names}, want: region},
+		"a configuration kept behind links": {files: vars{config: "-> ../dotfiles/config", "dotfiles/config": "-> ../" + elsewhere,
+			elsewhere: names}, want: region},
+		"a link to nothing": {files: vars{config: "-> ../dotfiles/config", settings: "-> gone"}, want: none},
+		"settings kept behind a link": {files: vars{settings: "-> ../dotfiles/s", "dotfiles/s": set("AWS_CONFIG_FILE", elsewhere)},
+			want: region, also: vars{"AWS_CONFIG_FILE": elsewhere}},
 		"a configuration the launch names": {env: vars{"AWS_CONFIG_FILE": elsewhere}, files: vars{elsewhere: names},
 			want: region, also: vars{"AWS_CONFIG_FILE": elsewhere}},
 		"another configuration read": {env: vars{"AWS_CONFIG_FILE": elsewhere}, files: vars{config: names},
