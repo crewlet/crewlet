@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -288,6 +289,39 @@ func TestAPiSessionOpensInTheBoxsWorkingDirectory(t *testing.T) {
 			t.Fatalf("the gate settled %q", got)
 		}
 	})
+}
+
+// A PI COPY STANDING BY FOR AN ARCHIVE THAT CANNOT BE RESTORED is held to the
+// release that wrote it, not the archive's: one a newer Pi wrote, in a box
+// downgraded since, is not taken up in the archive's place.
+//
+// Mutation: let the copy stand by whoever wrote it, and the first row goes red.
+func TestAPiCopyStandingByIsHeldToTheReleaseThatWroteIt(t *testing.T) {
+	t.Parallel()
+	piGateTools(t)
+	const id = "22222222-2222-4222-8222-222222222222"
+	for writer, want := range map[string][]string{
+		"99.0.0":      {"fresh-1", "no", "its archive could not be restored"},
+		piSupported(): {id, "yes", ""},
+	} {
+		t.Run(writer, func(t *testing.T) {
+			t.Parallel()
+			paths := Paths{Home: t.TempDir()}
+			for path, body := range map[string][]byte{
+				paths.PiSessionFile(id): piFixture(t, "steered.session.jsonl"),
+				paths.SessionCarried():  []byte("no archive"),
+			} {
+				if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, body, 0o600)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			session := Session{ID: id, Continues: true, Fresh: "fresh-1", Writer: writer, CarriedWriter: piSupported()}
+			got, said := piGateUnder(t, os.Getenv("PATH"), paths.Home, t.TempDir(), piSupported(), session)
+			if len(got) < 3 || !slices.Equal(got[:3], want) {
+				t.Errorf("the gate settled %q and says %q, want %q", got, said, want)
+			}
+		})
+	}
 }
 
 // A PI SESSION IS CONTINUED ONLY WHERE PI READS ALL OF IT, the box's own copy
