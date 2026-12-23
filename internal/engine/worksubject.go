@@ -122,8 +122,9 @@ func resumedWorkItem(run sandbox.PendingRun) (*types.WorkItem, types.WorkItemBas
 // was on from dispatch, or — rule 4 — the one item its writes committed to.
 //
 // A parked segment concludes no sole write: the resumed segment may write a
-// second item. The writes before a park ride execstate.State.Written into the
-// resumed segment's set, so "exactly one" is judged over the whole turn.
+// second item. "Exactly one" is judged over the whole turn: the writes before a
+// park ride execstate.State.Written into the resumed segment's set, and the
+// run's own calls' are read off its log beside them ([Engine.describeResume]).
 func completedWorkItem(item *types.WorkItem, basis types.WorkItemBasis,
 	written *turnctx.Written, suspended bool,
 ) (*types.WorkItem, types.WorkItemBasis) {

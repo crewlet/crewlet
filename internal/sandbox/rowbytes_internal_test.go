@@ -1230,10 +1230,16 @@ func worstLog(t *testing.T) BridgeLog {
 		bridged.InFlight = append(bridged.InFlight, worstEntry(t, i))
 	}
 	// THE WRITTEN SET AT ITS BOUND, each id at its own in the bytes that escape
-	// the most, and one record more, refused, which marks it ([BridgeLog.wrote]).
-	for i := range types.MaxWrittenRecords + 1 {
+	// the most, and one record more, refused, which marks it ([BridgeLog.wrote]):
+	// the first an item, kept whole beside the set with its key and project at
+	// theirs.
+	widest := strings.Repeat("<", types.MaxWrittenIDBytes)
+	item := types.WorkItem{Backend: types.WorkWorklet, Key: widest, Project: widest}
+	item.ID = widest[len(item.Ref()):]
+	bridged.wrote([]types.WrittenRecord{types.ItemWritten(item)}, &item)
+	for i := range types.MaxWrittenRecords {
 		bridged.wrote([]types.WrittenRecord{{Kind: types.WrittenConversation,
-			ID: fmt.Sprintf("%04d", i) + strings.Repeat("<", types.MaxWrittenIDBytes-4)}})
+			ID: fmt.Sprintf("%04d", i) + strings.Repeat("<", types.MaxWrittenIDBytes-4)}}, nil)
 	}
 	return bridged
 }

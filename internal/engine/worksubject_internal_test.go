@@ -12,7 +12,9 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/changefeed"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -25,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/slack"
+	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -101,9 +104,6 @@ func TestATrackerWakeNamesItsItem(t *testing.T) {
 	charged(t, workletTask, types.BasisTrigger, start, summary, done)
 }
 
-// codeWake is the wake swe is given of a comment that mentions it on a change
-// that implements item — nil for a change that names none — as the code log's
-// feed relays the record and the code parser routes it.
 // A PICKUP IS ON THE ITEM IT HANDS ITS SEAT (ADR-0112), as a tracker wake about
 // the item is, so its turn's spend, its run and the commits that run makes are
 // the item's; one naming no item is on nothing.
@@ -122,6 +122,9 @@ func TestAPickupIsOnTheItemItHandsItsSeat(t *testing.T) {
 	}
 }
 
+// codeWake is the wake swe is given of a comment that mentions it on a change
+// that implements item — nil for a change that names none — as the code log's
+// feed relays the record and the code parser routes it.
 func codeWake(t *testing.T, item *types.WorkItem) *events.Event {
 	t.Helper()
 	const repo, change = "repo-1", "change-1"
@@ -427,6 +430,82 @@ func TestTheWritesBeforeAParkCountAtTheEnd(t *testing.T) {
 		done.WorkItemBasis != types.BasisSoleWrite {
 		t.Errorf("the finishing segment names %+v (%q), want the item written "+
 			"before the park, as a sole write", done.WorkItem, done.WorkItemBasis)
+	}
+}
+
+// itemsLogged is the log of a run each of whose calls wrote one of items, as the
+// bridge's ledger records them in the run's store.
+func itemsLogged(t *testing.T, items ...types.WorkItem) sandbox.BridgeLog {
+	t.Helper()
+	store := sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)
+	row, err := store.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "run-1", AgentHandle: "swe",
+		AgentID: "a-1", Role: "SWE", Harness: "claude-code"}, sandbox.Fence{})
+	if err != nil {
+		t.Fatalf("BeginLaunch: %v", err)
+	}
+	ledger := newBridgeLedger(store)
+	ledger.bind(sandbox.OpenedJob{LaunchID: row.LaunchID, Round: row.Round})
+	for i, item := range items {
+		if err := ledger.Record(t.Context(), "run-1", mcpbridge.Call{Call: tools.Call{Name: "update_work_item"},
+			Seq: i + 1, StartedAt: time.Date(2026, 11, 21, 9, i, 0, 0, time.UTC),
+			Wrote: []types.WrittenRecord{types.ItemWritten(item)}, WroteItem: &item}); err != nil {
+			t.Fatalf("Record: %v", err)
+		}
+	}
+	logged, err := store.BridgeLog(t.Context(), row)
+	if err != nil {
+		t.Fatalf("BridgeLog: %v", err)
+	}
+	return logged
+}
+
+// THE ONE ITEM A RUN'S CALLS WROTE IS THE TURN'S, AND A SECOND LEAVES IT ON
+// NONE. An executor's calls are made on the bridge, after the park recorded the
+// turn's own set, so the segment that finishes the turn reads them off the run's
+// log beside it.
+//
+// Mutation: rebuild the set from the park alone, or drop the item from the
+// ledger's append, and the one item's turn is on nothing; ignore that the log
+// holds more, and two items charge the first.
+func TestTheOneItemARunsCallsWroteIsTheTurns(t *testing.T) {
+	t.Parallel()
+	other := types.WorkItem{Backend: types.WorkWorklet, ID: "task-2", Key: "ENG-2", Project: "ENG"}
+	for name, tc := range map[string]struct {
+		parked, logged []types.WorkItem
+		want           *types.WorkItem
+	}{
+		"one item, written twice":          {logged: []types.WorkItem{workletTask, workletTask}, want: &workletTask},
+		"two items":                        {logged: []types.WorkItem{workletTask, other}},
+		"the item written before the park": {[]types.WorkItem{workletTask}, []types.WorkItem{workletTask}, &workletTask},
+		"another than the park's":          {parked: []types.WorkItem{workletTask}, logged: []types.WorkItem{other}},
+		"none":                             {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, p := starting(t, refusingModels(t))
+			company := e.Company()
+			if err := e.resumeTurn(t.Context(), resumeInput{
+				Company: company,
+				Run: sandbox.PendingRun{TurnID: "run-1", AgentHandle: "swe", Reply: "tool",
+					TaskDescription: "fix the failing test", DelegationDepth: 3},
+				Bridged: itemsLogged(t, tc.logged...),
+				State:   execstate.State{Written: tc.parked},
+				Turn: &turnctx.Turn{RunID: "run-1", Seat: company.Org.AgentSeatByHandle("swe"),
+					Org: company.Org},
+				Answer:  "done",
+				Trigger: chatTrigger("D0ANA"),
+			}); err != nil {
+				t.Fatalf("resumeTurn: %v", err)
+			}
+			done := only[*types.TurnCompleted](t, p, "turn_completed")
+			basis := types.BasisSoleWrite
+			if tc.want == nil {
+				basis = ""
+			}
+			if !reflect.DeepEqual(done.WorkItem, tc.want) || done.WorkItemBasis != basis {
+				t.Errorf("the turn is on %+v (%q), want %+v (%q)", done.WorkItem, done.WorkItemBasis, tc.want, basis)
+			}
+		})
 	}
 }
 

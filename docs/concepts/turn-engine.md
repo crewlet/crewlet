@@ -945,9 +945,11 @@ somebody's list) count for nothing.
 
 **Every turn parks on its executor's run**, so a turn is one turn in several
 segments. What it wrote before the park travels on its parked state
-(`execstate`, `Written`), and a segment that parks concludes no sole write (the
-resumed half may write a second item), so the segment that finishes the turn
-judges "exactly one" over the whole turn.
+(`execstate`, `Written`), what the run's own calls wrote is on the run's call log,
+and a segment that parks concludes no sole write (the resumed half may write a
+second item), so the segment that finishes the turn judges "exactly one" over the
+whole turn. A person's stop ends the turn the same way; a log that could not be
+read then may hold another item, so the turn is on none.
 
 **A Worklet item is charged for the turn.** Each completed segment adds what it
 spent to the task's own counters: its phases and, on a resumed segment, the

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/execstate"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
@@ -42,9 +44,15 @@ func halfwayPlay(context.Context, sandbox.RunRequest) sandbox.Result {
 // parkOnRun runs swe's turn on a task to its park on its executor's run.
 func parkOnRun(t *testing.T, e *Engine) {
 	t.Helper()
+	parkWoken(t, e, taskWake("task-9", "ENG-9"))
+}
+
+// parkWoken is [parkOnRun] for the turn wake starts.
+func parkWoken(t *testing.T, e *Engine, wake *events.Event) {
+	t.Helper()
 	res, err := e.runTurn(t.Context(), Request{
 		Handle: "swe", WorkKey: "wk-1", RunID: "run-1", WorkSince: time.Now().UTC(),
-		Events: []*events.Event{taskWake("task-9", "ENG-9")},
+		Events: []*events.Event{wake},
 	})
 	if err != nil || !res.Suspended {
 		t.Fatalf("runTurn = %+v, %v; want the turn parked on its executor's run", res, err)
@@ -258,6 +266,61 @@ func TestAStoppedTurnsCloseIsTheSameRecordsEveryTime(t *testing.T) {
 	turns, ops := served.recorded()
 	if len(turns) != 3 || ops[1] != ops[2] {
 		t.Fatalf("two closes charged the task as %v, want the one segment twice under one operation", ops)
+	}
+}
+
+// A STOPPED TURN IS CHARGED TO THE ONE ITEM ITS RUN'S CALLS WROTE, as one that
+// finished is, paying what every segment spent; and to none where its log could
+// not be read, since a call no reader saw may have written another.
+//
+// Mutation: close the turn on the park's set alone, and the item is charged
+// nothing; read an unread log as one that wrote nothing, and a turn that may
+// have written two items is charged to the first.
+func TestAStoppedTurnIsChargedToTheOneItemItsRunWrote(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		parked []types.WorkItem
+		calls  func(t *testing.T) sandbox.RunCalls
+		want   string
+	}{
+		"its calls wrote one item": {calls: func(t *testing.T) sandbox.RunCalls {
+			return sandbox.RunCalls{Log: itemsLogged(t, workletTask)}
+		}, want: workletTask.ID},
+		"its log could not be read": {parked: []types.WorkItem{workletTask}, calls: func(*testing.T) sandbox.RunCalls {
+			return sandbox.RunCalls{Unread: errors.New("the coordination store is electing a leader")}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, served := spendingEngine(t)
+			rig := rigRuns(t, e, halfwayPlay)
+			parkWoken(t, e, chatTrigger("D0ANA"))
+			row := rig.row(t, "run-1")
+			state, ok, err := execstate.Decode(row.ExecuteState)
+			if err != nil || !ok {
+				t.Fatalf("decode the suspension: ok=%v err=%v", ok, err)
+			}
+			state.Written = tc.parked
+			if row.ExecuteState, err = execstate.Encode(state); err != nil {
+				t.Fatal(err)
+			}
+			row.Ending = &sandbox.RecordedEnding{ID: "ending-1", At: time.Now().UTC(), Reclaim: true}
+			row.Stop = &sandbox.RunStop{By: "jane", ByKind: "human", Collected: true, InputTokens: 4000, OutputTokens: 600}
+			if _, err := e.closeStoppedTurn(t.Context(), row, tc.calls(t)); err != nil {
+				t.Fatalf("closeStoppedTurn: %v", err)
+			}
+			turns, _ := served.recorded()
+			if tc.want == "" {
+				if len(turns) != 0 {
+					t.Fatalf("the close charged %+v, want no item", turns)
+				}
+				return
+			}
+			if len(turns) != 1 || turns[0].Task != tc.want || turns[0].Outcome != segmentStopped ||
+				turns[0].Spend.Turns != 1 || turns[0].Spend.Input < 4000 {
+				t.Fatalf("the close charged %+v, want one stopped segment on %s paying the whole turn", turns, tc.want)
+			}
+		})
 	}
 }
 

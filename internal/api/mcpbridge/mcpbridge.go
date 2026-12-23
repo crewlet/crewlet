@@ -682,8 +682,11 @@ type Call struct {
 
 	// Wrote is the records the call's committed writes created or wrote
 	// (turnctx.Written.Wrote), named as a wake about each is, which the run's
-	// router reads to hand such a wake to the running run (ADR-3065).
-	Wrote []types.WrittenRecord
+	// router reads to hand such a wake to the running run (ADR-3065). WroteItem
+	// is the first work item among them, whole, which a turn on no item is
+	// charged to when it wrote no other (ADR-0022).
+	Wrote     []types.WrittenRecord
+	WroteItem *types.WorkItem
 
 	// Abandoned marks a call NOBODY WAITED FOR when it returned: its harness
 	// cancelled or hung up ([toolsession.Call.Abandoned]), or its opening ended
@@ -2324,13 +2327,14 @@ func (o *binding) conclude(c *bridgedCall, r ran) (answer, func()) {
 	if res.Unkept {
 		output = tools.UnkeptOutput(output)
 	}
+	wrote := r.written.RecordsSince(r.wroteBefore)
 	after := o.record(Call{
 		Call: tools.Call{Name: r.name, Args: recorded, Output: output, Failed: res.Failed,
 			Images: crewletmcp.ImageRecords(res.Images), Cause: res.Cause},
 		Seq: r.seq, StartedAt: r.started.UTC(), Duration: r.took,
 		Origin: res.Origin, Server: res.Server, Source: res.Source, Held: res.Held,
 		Digest: digest, CallID: r.callID, Committed: r.written.Since(r.before),
-		Wrote: r.written.RecordsSince(r.wroteBefore), Abandoned: abandoned, Read: res.Read,
+		Wrote: wrote, WroteItem: r.written.ItemAmong(wrote), Abandoned: abandoned, Read: res.Read,
 	}, r.until)
 	return answer{result: toolsession.Result{Output: res.Output, Failed: res.Failed, Images: res.Images},
 		own: own}, after
