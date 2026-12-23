@@ -515,8 +515,8 @@ func TestTheVersionProbeReadsNoHeldStdout(t *testing.T) {
 	p.termGrace = witnessGrace
 	holderOf(t, pidFile)
 
-	if got, err := p.probeVersion(t.Context()); err != nil || got != "" {
-		t.Errorf("version = %q (%v), want none from a stdout a helper held", got, err)
+	if got, failed, err := p.probeVersion(t.Context()); err != nil || got != "" || !strings.Contains(failed, "held its stdout open") {
+		t.Errorf("version = %q, failed %q (%v), want none from a stdout a helper held, and that said", got, failed, err)
 	}
 }
 

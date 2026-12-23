@@ -111,7 +111,7 @@
 //     in the contract suite, near-zero coverage of the code implementing it,
 //     and the number looks perfect. Measured: FOUR of eight verbs in the twin
 //     could lose their context guard with nothing failing — Renew, Release,
-//     PreferredResources and FleetProtocolFloor.
+//     PreferredNodes and FleetProtocolFloor.
 //
 //     That number was published as five until it was landing-checked, which
 //     is the entry above earning its place on this list. ListOwned was in the
@@ -565,13 +565,16 @@ func (h *harness) listLive(class coord.Class) []coord.Lease {
 	return leases
 }
 
-func (h *harness) preferred(class coord.Class, nodeID string) map[string]struct{} {
+// requireHints holds the hints of class to want, each resource to its node.
+func (h *harness) requireHints(class coord.Class, want map[string]string) {
 	h.t.Helper()
-	got, err := h.b.PreferredResources(h.ctx, class, nodeID)
+	got, err := h.b.PreferredNodes(h.ctx, class)
 	if err != nil {
-		h.t.Fatalf("PreferredResources(%q, %q): unexpected error: %v", class, nodeID, err)
+		h.t.Fatalf("PreferredNodes(%q): unexpected error: %v", class, err)
 	}
-	return got
+	if !maps.Equal(got, want) {
+		h.t.Fatalf("the hints of %q are %v, want %v", class, got, want)
+	}
 }
 
 func (h *harness) floor() (int, bool) {
@@ -787,15 +790,6 @@ func (h *harness) requireResources(what string, got []coord.Lease, want ...strin
 	h.t.Helper()
 	gotNames := resources(got)
 	slices.Sort(gotNames)
-	slices.Sort(want)
-	if !slices.Equal(gotNames, want) {
-		h.t.Fatalf("%s = %v, want %v", what, gotNames, want)
-	}
-}
-
-func (h *harness) requireSet(what string, got map[string]struct{}, want ...string) {
-	h.t.Helper()
-	gotNames := slices.Sorted(maps.Keys(got))
 	slices.Sort(want)
 	if !slices.Equal(gotNames, want) {
 		h.t.Fatalf("%s = %v, want %v", what, gotNames, want)

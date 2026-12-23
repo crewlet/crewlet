@@ -316,6 +316,65 @@ func TestARecountCorrectsOnlyWhatTheBudgetMissed(t *testing.T) {
 	}
 }
 
+// A LAUNCH'S HOLD IS COUNTED ONCE between its row naming its box and the hold
+// moving onto that box, in a box of its own and in one whose last job's end the
+// budget missed: that one's room goes, as the miss it is.
+//
+// Mutation: hold the box the row names beside the admission, and the launch
+// counts twice.
+func TestARecountCountsALaunchOnceBeforeItsHoldIsBound(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ missed, corrected int64 }{
+		"in a box of its own":           {},
+		"in one whose release was lost": {missed: 3, corrected: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := sandbox.NewBoxBudget(memoryRoom(10), nil)
+			b.Recount(b.Mark(), nil)
+			if tc.missed > 0 {
+				before, err := b.Admit(t.Context(), memoryRoom(tc.missed), nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				before.Bind("box", "job-1")
+			}
+			a, err := b.Admit(t.Context(), memoryRoom(6), nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.OpenedAs("job-2")
+			if got := b.Recount(b.Mark(), says("box", "job-2", 6)); got != tc.corrected || b.Held() != memoryRoom(6) {
+				t.Errorf("before the bind a recount corrected %d and holds %+v, want %d and 6", got, b.Held(), tc.corrected)
+			}
+			a.Bind("box", "job-2")
+			if got := b.Recount(b.Mark(), says("box", "job-2", 6)); got != 0 || b.Holds("box") != memoryRoom(6) || b.Held() != memoryRoom(6) {
+				t.Errorf("once bound a recount corrected %d and holds %+v, want 0 and 6", got, b.Held())
+			}
+		})
+	}
+}
+
+// AN ADMISSION GIVEN BACK SPEAKS FOR ITS LAUNCH NO MORE: where the row still
+// names that launch at work, the recount counts by the row again.
+//
+// Mutation: leave a given-back admission among the granted ones, and the job's
+// room is counted by nobody.
+func TestARecountCountsByTheRowOnceAnAdmissionIsGivenBack(t *testing.T) {
+	t.Parallel()
+	b := sandbox.NewBoxBudget(memoryRoom(10), nil)
+	b.Recount(b.Mark(), nil)
+	a, err := b.Admit(t.Context(), memoryRoom(6), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.OpenedAs("job")
+	a.Release()
+	if got := b.Recount(b.Mark(), says("box", "job", 6)); got != 6 || b.Holds("box") != memoryRoom(6) || b.Held() != memoryRoom(6) {
+		t.Errorf("a recount corrected %d and holds %+v, want the row's 6 counted again", got, b.Held())
+	}
+}
+
 // A NODE KEEPING NO MEMORY FOR ITS BOXES ADMITS EVERY LAUNCH AT ONCE and holds
 // nothing.
 func TestANodeKeepingNoRoomAdmitsEveryLaunch(t *testing.T) {

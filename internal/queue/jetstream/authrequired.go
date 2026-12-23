@@ -63,17 +63,18 @@ func requiresAuthentication(server string, info []byte) error {
 		ErrUnauthenticatedBroker, server)
 }
 
-// heldToAuthentication hands nc back where the INFO of the server it is
-// connected to admits it, and closes it and answers the refusal where it does
-// not ([heldToTheContract]'s shape). recorded is the dialer nc dialled
-// through, and url the stream.url it dialled.
+// heldToItsInfo hands nc back where the INFO of the server it is connected to
+// admits it, by [requiresAuthentication] and then [requiresASupportedRelease],
+// and closes it and answers the refusal where it does not
+// ([heldToTheContract]'s shape). recorded is the dialer nc dialled through,
+// and url the stream.url it dialled.
 //
 // The INFO judged is the one whose server_id the client says it is on, not the
 // dialer's newest: nats.go redials the next member at once when a server drops
 // (a rolling restart, lame-duck), so the newest may be one whose INFO is
 // unread. A client on no server at all is refused as that, not as a server
 // that sent no INFO.
-func heldToAuthentication(nc *nats.Conn, recorded *infoDialer, url string) (*nats.Conn, error) {
+func heldToItsInfo(nc *nats.Conn, recorded *infoDialer, url string) (*nats.Conn, error) {
 	id := nc.ConnectedServerId()
 	info := recorded.sealedInfo(id)
 	var err error
@@ -84,7 +85,10 @@ func heldToAuthentication(nc *nats.Conn, recorded *infoDialer, url string) (*nat
 			"wait out the client's reconnect, so dial again once that cluster is serving",
 			serverAddresses(url))
 	} else {
-		err = requiresAuthentication(serverOf(nc, false), info)
+		server := serverOf(nc, false)
+		if err = requiresAuthentication(server, info); err == nil {
+			err = requiresASupportedRelease(server, info)
+		}
 	}
 	if err != nil {
 		nc.Close()

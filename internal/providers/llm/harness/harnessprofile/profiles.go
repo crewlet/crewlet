@@ -123,6 +123,7 @@ func Builtin(name string) (Profile, bool) {
 func (p Profile) Clone() Profile {
 	out := p
 	out.VersionArgs = append([]string(nil), p.VersionArgs...)
+	out.PrepareArgs = append([]string(nil), p.PrepareArgs...)
 	out.CompleteArgs = append([]string(nil), p.CompleteArgs...)
 	out.ModelArgs = append([]string(nil), p.ModelArgs...)
 	out.KeyArgs = append([]string(nil), p.KeyArgs...)

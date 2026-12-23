@@ -41,10 +41,11 @@ func hermesStream(t *testing.T, stream, requests string, extra ...string) []byte
 	return out
 }
 
-// A HERMES RUN IS REFUSED BY ITS RELEASE BEFORE ANYTHING IS WRITTEN INTO THE
-// HERMES HOME: the release gate comes before the plugin, the skills and the
-// plugin's enabling, so a box on a release the runner does not drive keeps its
-// home as it was. And WriteConfig itself writes only under the work directory.
+// A HERMES RUN IS REFUSED BY ITS RELEASE BEFORE ANYTHING OF THE RUN'S IS WRITTEN
+// INTO THE HERMES HOME: the release gate comes before the plugin, the skills and
+// the plugin's enabling, so a box on a release the runner does not drive has
+// nothing there but what Hermes itself put in a home it had not started in. And
+// WriteConfig itself writes only under the work directory.
 //
 // Mutation: install before the refusal, or have WriteConfig write the plugin
 // or a skill into the Hermes home, and this goes red.
@@ -64,7 +65,7 @@ func TestAHermesRunIsRefusedBeforeItWritesTheHermesHome(t *testing.T) {
 	}
 	script := hermesScript(req, Session{ID: "s"}, p, hermesRunTimes())
 	refusal := strings.Index(script, "the hermes runner drives")
-	for _, step := range []string{"cp -R", "hcarry plugon", "hermes chat"} {
+	for _, step := range []string{hermesInstall(req, p), "hcarry plugon", "hermes chat"} {
 		if at := strings.Index(script, step); at < 0 || at < refusal {
 			t.Errorf("%q comes before the release refusal (at %d, refusal at %d)", step, at, refusal)
 		}

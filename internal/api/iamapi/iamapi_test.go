@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -209,8 +210,10 @@ type fakeDirectory struct {
 	sessions []iamdomain.SessionRecord
 	err      error
 
-	// history is the trail `GET /iam/audit` pages.
+	// history is the trail `GET /iam/audit` pages, and trail the last
+	// query it asked of it.
 	history []iamdomain.HistoryRow
+	trail   iamdomain.HistoryQuery
 
 	// bindings is who the directory binds to which seat and seatInvites
 	// every invitation naming one; claimsErr is a directory this node
@@ -324,9 +327,10 @@ func (d *fakeDirectory) Sessions(context.Context, string) (
 	return d.sessions, d.err
 }
 
-func (d *fakeDirectory) History(context.Context, iamdomain.HistoryQuery) (
+func (d *fakeDirectory) History(_ context.Context, q iamdomain.HistoryQuery) (
 	iamdomain.HistoryPage, error) {
 
+	d.trail = q
 	return iamdomain.HistoryPage{Entries: d.history}, d.err
 }
 
@@ -2685,6 +2689,29 @@ func TestTheTrailServesTheCredentialBesideTheActor(t *testing.T) {
 	if _, present := own["operator_id"]; present {
 		t.Errorf("an entry naming no credential serves operator_id %v",
 			own["operator_id"])
+	}
+}
+
+// THE TRAIL TAKES A POSITION A LOG CAN HAVE, 2^63-1 at most: the largest
+// reaches the directory, and one past it is refused with nothing read, as a
+// time is. Mutation: parse the two at 64 bits, and it is read.
+func TestTheTrailRefusesAPositionPastTheLargestALogHas(t *testing.T) {
+	t.Parallel()
+	for name, read := range map[string]func(iamdomain.HistoryQuery) uint64{
+		"since":  func(q iamdomain.HistoryQuery) uint64 { return q.Since },
+		"before": func(q iamdomain.HistoryQuery) uint64 { return q.Before },
+	} {
+		r := newRig(t)
+		got := r.as(administrator(), http.MethodGet, "/iam/audit?"+name+"=9223372036854775807", nil)
+		if at := read(r.directory.trail); got.status != http.StatusOK || at != math.MaxInt64 {
+			t.Errorf("the largest %s answered %d and was read as %d", name, got.status, at)
+		}
+		r = newRig(t)
+		got = r.as(administrator(), http.MethodGet, "/iam/audit?"+name+"=9223372036854775808", nil)
+		if at := read(r.directory.trail); got.status != http.StatusBadRequest ||
+			got.body["error"] != "bad_params" || at != 0 {
+			t.Errorf("a %s past the largest answered %d %v and was read as %d", name, got.status, got.body, at)
+		}
 	}
 }
 

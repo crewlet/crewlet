@@ -7,6 +7,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // carriesTheContract refuses a connection held to a max_payload below
@@ -99,8 +100,8 @@ func heldToTheContract(nc *nats.Conn, embedded bool) (*nats.Conn, error) {
 
 // reconnectWatch is every connection's reconnect handler,
 // [reconnectWatch.reconnected]: it names a reconnected-to server holding the
-// connection below the contract, the half of [carriesTheContract] a boot
-// cannot reach.
+// connection below the contract, or of a release a dial refuses
+// ([releaseFloors]), the half of both checks a boot cannot reach.
 //
 // A LOG LINE AND NOT A REFUSAL: the node is serving with its seats leased over
 // this connection, and closing it would turn one misconfigured member into an
@@ -111,12 +112,28 @@ func heldToTheContract(nc *nats.Conn, embedded bool) (*nats.Conn, error) {
 type reconnectWatch struct {
 	log      *slog.Logger
 	embedded bool
+
+	// named is the servers, by server_id, already named for their release: a
+	// link that flaps would repeat a line only an upgrade ends. An id lasts as
+	// long as the server's process, so one restarted unupgraded is named
+	// again. No lock: a connection's client runs its handlers one at a time.
+	// Nil on an embedded connection, whose server is this build's own.
+	named map[string]bool
 }
 
-// reconnected logs where the member this connection reached holds it below
-// the contract. A failed round trip says nothing, deliberately: the connection
-// has gone again, and the next reconnect asks whichever member it reaches.
+// newReconnectWatch is the watch of one connection to an external server.
+func newReconnectWatch(log *slog.Logger) reconnectWatch {
+	return reconnectWatch{log: log, named: map[string]bool{}}
+}
+
+// reconnected logs where the member this connection reached is of a release a
+// dial refuses, and where it holds the connection below the contract. A failed
+// round trip says nothing, deliberately: the connection has gone again, and
+// the next reconnect asks whichever member it reaches.
 func (w reconnectWatch) reconnected(nc *nats.Conn) {
+	if !w.embedded {
+		w.nameRelease(nc)
+	}
 	// Both named before the round trip, as [carriesTheContract] does; the
 	// attribute is the address a reader filters on.
 	address := "embedded"
@@ -132,6 +149,23 @@ func (w reconnectWatch) reconnected(nc *nats.Conn) {
 		w.log.Error("jetstream_max_payload_below_contract",
 			"server", address, "max_payload", announced,
 			"needed", queue.MaxPayloadBytes, "error", err)
+	}
+}
+
+// nameRelease logs, once for each server, that the one nc reached is of a
+// release a dial refuses ([runsASupportedRelease]). An empty id or version is
+// a link that dropped before the client was asked for it, not a server whose
+// version cannot be read: the next reconnect asks again.
+func (w reconnectWatch) nameRelease(nc *nats.Conn) {
+	id, announced := nc.ConnectedServerId(), nc.ConnectedServerVersion()
+	if id == "" || announced == "" || w.named[id] {
+		return
+	}
+	if err := runsASupportedRelease(serverOf(nc, false), announced); err != nil {
+		w.named[id] = true
+		w.log.Error("jetstream_server_release_unsupported",
+			"server", connectedServer(nc), "connection", nc.Opts.Name,
+			"version", textcut.Ellipsis(announced, 64), "needed", releasesNeeded, "error", err)
 	}
 }
 

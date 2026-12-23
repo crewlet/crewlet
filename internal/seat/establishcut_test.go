@@ -30,8 +30,7 @@ import (
 // the claim holds for the whole hook, so the heartbeat goroutine would wait
 // for the hook, its beat freeze, and past one TTL the watchdog end the
 // process. Here the hook waits for its context, which only a cut ends, and the
-// heartbeat must return, naming the seat lost; the claim then gives it back,
-// backed off like any lost lease.
+// heartbeat must return, naming the seat lost; the claim then gives it back.
 //
 // Mutation: drop an establishing seat through dropLostSeat, and this hangs to
 // its -timeout (a mutex wait is not durably blocked to a bubble).
@@ -68,10 +67,33 @@ func TestALeaseLostWhileASeatIsEstablishingCutsItsHookAndNeverHoldsTheHeartbeat(
 		wantStrings(t, hook.establishedSeats(), nil, "seats established")
 		wantStrings(t, hook.released(), []string{"ceo:" + ReasonAcquireFailed.String()},
 			"releases: the seat cut while it was being taken is given back as never established")
-		if !backedOff(h, "ceo") {
-			t.Error("a seat whose lease was lost while it established is not backed off: " +
-				"this node would take it straight back from the peer that holds it")
-		}
+	})
+}
+
+// TestALeaseNotKeptWhileItsSeatEstablishesIsLeftToAPeer is the same loss where the
+// store went on answering this node: as for a seat it held, a peer takes it at once
+// rather than wait for a node that would lose it again.
+//
+// Mutation: cut the hook and count nothing against this node, and every node deals
+// the seat back to it.
+func TestALeaseNotKeptWhileItsSeatEstablishesIsLeftToAPeer(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFleet(t)
+		cut, hook := &renewCut{Backend: f.store}, newCutHook(t)
+		a := f.newHost("node-a", Config{Backend: cut, Seats: seatsNamed("ceo"), Hooks: hook})
+		b := f.newHost("node-b", Config{Seats: seatsNamed("ceo")})
+		a.renewNodePresence(f.ctx)
+		swept := make(chan SweepResult, 1)
+		go func() { swept <- a.Sweep(f.ctx) }()
+		<-hook.entered
+
+		cut.cut.Store(true)
+		f.beats(SeatLeaseTTL, a, b)
+		<-swept
+		wantHeld(t, a)
+		b.Sweep(f.ctx)
+		wantHeld(t, b, "ceo")
 	})
 }
 

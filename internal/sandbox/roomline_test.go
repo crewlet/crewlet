@@ -138,6 +138,13 @@ func asks(t *testing.T, rig *coordRig, handle, wake string, needs RunRoom) (*Roo
 	return claim, again
 }
 
+// later moves the rig's clock on by d, once the line has been judged on all that moved: its
+// loop reads the clock beside the case.
+func later(rig *coordRig, d time.Duration) {
+	synctest.Wait()
+	rig.now = rig.now.Add(d)
+}
+
 // calledSeats is every seat whose mail that waits for room was handed back since the
 // last look, once the line has been judged on all that moved.
 func calledSeats(holds *holdSpy) []string {
@@ -273,7 +280,7 @@ func TestTheLineIsTheFewestRunsThenTheLongestWait(t *testing.T) {
 			if claim, _ := asksRoom(t, rig, handle, "a message to "+handle, 3); claim != nil {
 				t.Fatalf("%s was given room on a full node", handle)
 			}
-			rig.now = rig.now.Add(time.Minute)
+			later(rig, time.Minute)
 		}
 		runOver(rig, "swe", "box-1")
 		for _, want := range []string{"zoe", "late", "busy"} {
@@ -302,13 +309,13 @@ func TestAHeavyRunInLineIsNeverPassed(t *testing.T) {
 		runsIn(t, rig, "swe", "box-1", 5)
 		runsIn(t, rig, "qa", "box-2", 5)
 		asksRoom(t, rig, "heavy", "w1", 8)
-		rig.now = rig.now.Add(time.Minute)
+		later(rig, time.Minute)
 		asksRoom(t, rig, "light", "w2", 2)
 		runOver(rig, "qa", "box-2")
 		if got := calledSeats(holds); len(got) != 0 {
 			t.Fatalf("%v called past a heavier run ahead, want nobody", got)
 		}
-		rig.now = rig.now.Add(time.Minute)
+		later(rig, time.Minute)
 		if toldRoom(t, rig, "new", hostRoom(2)) {
 			t.Error("a turn is told it has the room a heavier run ahead waits for")
 		}
@@ -338,7 +345,7 @@ func TestACalledSeatKeepsItsPlaceForAsLongAsACallLasts(t *testing.T) {
 		if got := calledSeats(holds); !slices.Equal(got, []string{"qa"}) {
 			t.Fatalf("%v called, want qa", got)
 		}
-		rig.now = rig.now.Add(roomCallLife - time.Second)
+		later(rig, roomCallLife-time.Second)
 		if claim, _ := asksRoom(t, rig, "pm", "w2", 3); claim != nil {
 			t.Fatal("a message behind took the room qa was called for")
 		}
@@ -347,7 +354,7 @@ func TestACalledSeatKeepsItsPlaceForAsLongAsACallLasts(t *testing.T) {
 		if got := calledSeats(holds); len(got) != 0 {
 			t.Fatalf("%v called with qa's mail on its way, want nobody", got)
 		}
-		rig.now = rig.now.Add(time.Second)
+		later(rig, time.Second)
 		rig.coordinator.boxBudget.Observe(unread, nil)
 		if got := calledSeats(holds); !slices.Equal(got, []string{"pm"}) {
 			t.Fatalf("%v called once qa's call lapsed, want pm", got)
@@ -445,7 +452,7 @@ func TestASeatThatCouldNotStartHoldsNobodyBack(t *testing.T) {
 		rig, holds := lineRig(t, 4, map[string]SeatStart{"swe": {}, "held": {Held: true}, "qa": {}})
 		runsIn(t, rig, "swe", "box-1", 3)
 		asksRoom(t, rig, "held", "w1", 3)
-		rig.now = rig.now.Add(time.Minute)
+		later(rig, time.Minute)
 		asksRoom(t, rig, "qa", "w2", 3)
 		runOver(rig, "swe", "box-1")
 		if got := calledSeats(holds); !slices.Equal(got, []string{"qa"}) {
@@ -457,8 +464,7 @@ func TestASeatThatCouldNotStartHoldsNobodyBack(t *testing.T) {
 // MAIL THAT NO LONGER WAITS FOR ROOM LEAVES THE LINE: gone, waiting for something else,
 // or its seat handed on, it keeps no place, and the one behind it is called.
 //
-// Mutations, each red: leave the wakes in line; judge the line at no leaving; keep a
-// released seat's place.
+// Mutations, each red: leave the wakes in line; judge the line at no leaving.
 func TestMailThatNoLongerWaitsForRoomLeavesTheLine(t *testing.T) {
 	t.Parallel()
 	for name, leaves := range map[string]func(*Coordinator){
@@ -471,7 +477,7 @@ func TestMailThatNoLongerWaitsForRoomLeavesTheLine(t *testing.T) {
 				rig, holds := lineRig(t, 10, map[string]SeatStart{"swe": {}, "first": {}, "second": {}})
 				runsIn(t, rig, "swe", "box-1", 5)
 				asksRoom(t, rig, "first", "w1", 9)
-				rig.now = rig.now.Add(time.Minute)
+				later(rig, time.Minute)
 				asksRoom(t, rig, "second", "w2", 5)
 				if got := calledSeats(holds); len(got) != 0 {
 					t.Fatalf("%v called past the first in line, want nobody", got)
@@ -483,6 +489,27 @@ func TestMailThatNoLongerWaitsForRoomLeavesTheLine(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A SEAT THAT COMES BACK TO THE NODE HAS NOTHING IN LINE. What waited when it was let go went
+// with it, and new mail behind that would wait for what never comes back.
+//
+// Mutation: keep a released seat's place.
+func TestASeatThatComesBackHasNothingInLine(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		rig, _ := lineRig(t, 10, map[string]SeatStart{"swe": {}, "qa": {}})
+		runsIn(t, rig, "swe", "box-1", 5)
+		if claim, _ := asksRoom(t, rig, "qa", "w1", 9); claim != nil {
+			t.Fatal("the premise: the first message was given room beside a run it does not fit")
+		}
+		rig.coordinator.ReleaseSeat("qa")
+		runOver(rig, "swe", "box-1")
+		rig.coordinator.attachInbox("qa", rigInbox)
+		if claim, _ := asksRoom(t, rig, "qa", "w2", 9); claim == nil {
+			t.Error("a new message waits behind one the seat took with it, on a node with room for it")
+		}
+	})
 }
 
 // A WAITING AGENT IS JUDGED BY WHAT ITS RUN NEEDS NOW, whatever its message asked for:
@@ -510,7 +537,7 @@ func TestAWaitingAgentIsJudgedByWhatItsRunNeedsNow(t *testing.T) {
 				rig, holds := lineRig(t, 10, map[string]SeatStart{"swe": {}, "qa": {}, "pm": {}})
 				runsIn(t, rig, "swe", "box-1", 7)
 				asksRoom(t, rig, "qa", "w1", 5)
-				rig.now = rig.now.Add(time.Minute)
+				later(rig, time.Minute)
 				asksRoom(t, rig, "pm", "w2", 3)
 				if got := calledSeats(holds); len(got) != 0 {
 					t.Fatalf("the premise: %v called behind a run that does not fit, want nobody", got)
@@ -562,7 +589,7 @@ func TestAnAgentWithNoRunWaitingForRoomIsCounted(t *testing.T) {
 		asksRoom(t, rig, "swe", "w0", 3)
 		began := rig.now.Add(time.Minute)
 		for _, ask := range [][2]string{{"qa", "w1"}, {"pm", "w2"}, {"qa", "w3"}} {
-			rig.now = rig.now.Add(time.Minute)
+			later(rig, time.Minute)
 			asksRoom(t, rig, ask[0], ask[1], 3)
 		}
 		if got, want := rig.coordinator.RoomWaits(),

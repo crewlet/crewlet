@@ -3,7 +3,10 @@ package queries_test
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -332,6 +335,56 @@ func TestTheCompanyFeedMergesItsSources(t *testing.T) {
 	if _, err := askNative(t, sources, "company_feed",
 		map[string]any{"kinds": "gossip"}); !errors.Is(err, queries.ErrBadParams) {
 		t.Errorf("an unknown kind = %v, want bad params", err)
+	}
+}
+
+// A POSITION PAST THE LARGEST A LOG HAS (2^63-1, a composed position being an
+// int64) IS REFUSED like any other value that is no position, wherever a page of
+// the page log or the company feed takes one; the largest reaches the reader.
+//
+// Mutation: parse any of the four at 64 bits, and it is answered.
+func TestAPositionPastTheLargestALogHasIsRefused(t *testing.T) {
+	t.Parallel()
+	const largest, past = "9223372036854775807", "9223372036854775808"
+	feedCursor := func(source, position string) map[string]any {
+		body, err := json.Marshal(map[string]string{source: position})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return map[string]any{"cursor": base64.RawURLEncoding.EncodeToString(body)}
+	}
+	for name, tc := range map[string]struct {
+		what   string
+		params func(position string) map[string]any
+		read   func(*stubWork, *stubPages) uint64
+	}{
+		"the page log's since": {"page_activity",
+			func(at string) map[string]any { return map[string]any{"since": at} },
+			func(_ *stubWork, p *stubPages) uint64 { return p.activity.Since }},
+		"the page log's cursor": {"page_activity",
+			func(at string) map[string]any { return map[string]any{"cursor": at} },
+			func(_ *stubWork, p *stubPages) uint64 { return p.activity.Cursor }},
+		"the feed's cursor over pages": {"company_feed",
+			func(at string) map[string]any { return feedCursor("pages", at) },
+			func(_ *stubWork, p *stubPages) uint64 { return p.activity.Cursor }},
+		"the feed's cursor over work": {"company_feed",
+			func(at string) map[string]any { return feedCursor("work", "1:"+at) },
+			func(w *stubWork, _ *stubPages) uint64 { return w.feedQuery.Before.Seq }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			work, pages := &stubWork{}, &stubPages{}
+			sources := queries.Sources{FleetTime: fleettime.New(nil, nil), Work: work, Pages: pages}
+			if _, err := askNative(t, sources, tc.what, tc.params(past)); !errors.Is(err, queries.ErrBadParams) {
+				t.Errorf("%s answered %v, want bad params", past, err)
+			}
+			if _, err := askNative(t, sources, tc.what, tc.params(largest)); err != nil {
+				t.Fatalf("%s answered %v", largest, err)
+			}
+			if got := tc.read(work, pages); got != math.MaxInt64 {
+				t.Errorf("%s reached the reader as %d", largest, got)
+			}
+		})
 	}
 }
 
