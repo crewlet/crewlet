@@ -3,12 +3,14 @@
  * EACH SERVER'S OWN WORDS, since one name can come of two causes on two of them.
  *
  * THE ERROR MAY BE OVER before its finding closes, which the Advisor's next check
- * does: the page then says it stopped, rather than showing nothing.
+ * does: the page then says it stopped, rather than showing nothing. One an alarm
+ * explains by now says which, since what ends it is what ends that alarm.
  */
 
 import { Text } from "@crewlethq/ui";
 import { AgoTime } from "~/components/AgoTime.tsx";
 import { QueryState } from "~/components/common.tsx";
+import { alarmTitle } from "~/lib/alarms.ts";
 import { plural } from "~/lib/format.ts";
 import type { EngineErrorNode } from "~/contract/engineErrors.ts";
 import type { AdvisorFindingDetail } from "~/protocol/advisorFindings.ts";
@@ -16,7 +18,8 @@ import { useEngineErrors } from "./api.ts";
 
 export function LoggedError({ finding: f }: { finding: AdvisorFindingDetail }) {
   const read = useEngineErrors();
-  const nodes = read.data?.errors.find((e) => e.name === f.item)?.nodes ?? [];
+  const row = read.data?.errors.find((e) => e.name === f.item);
+  const nodes = row?.nodes ?? [];
   const silent = read.data?.silent ?? [];
   return (
     <section className="col gap-2" aria-labelledby="advisor-logged">
@@ -36,6 +39,12 @@ export function LoggedError({ finding: f }: { finding: AdvisorFindingDetail }) {
             ))}
           </ul>
         ) : null}
+        {row && row.explained_by.length > 0 ? (
+          <Text as="p" variant="caption" tone="secondary">
+            Put down to {row.explained_by.length === 1 ? "an alarm" : "alarms"}:{" "}
+            {row.explained_by.map(alarmTitle).join(", ")}.
+          </Text>
+        ) : null}
         {read.data && nodes.length === 0 ? (
           <Text as="p" variant="caption" tone="secondary">
             No server that is running logged it in the last hour, so it may be over. The Advisor's
@@ -53,7 +62,7 @@ export function LoggedError({ finding: f }: { finding: AdvisorFindingDetail }) {
 }
 
 /** One server's newest line of it, under how often it came there. */
-function SaidRow({ said: n }: { said: EngineErrorNode }) {
+export function SaidRow({ said: n }: { said: EngineErrorNode }) {
   return (
     <li className="run step-mark">
       <div className="run-head">

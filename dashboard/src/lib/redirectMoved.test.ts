@@ -29,7 +29,7 @@ const server: AdvisorRegisteredClient = {
   at: "2026-01-01T09:00:00Z",
 };
 const notices: AdvisorNotice[] = [
-  { class: "alarm", subject: { kind: "alarm", name: "backup_age" } },
+  { class: "engine.alarm", subject: { kind: "alarm", name: "volume_low" } },
   {
     class: "oauth_redirect_moved",
     subject: { kind: "company" },

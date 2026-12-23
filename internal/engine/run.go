@@ -4033,7 +4033,7 @@ func (e *Engine) nodeStatus(ctx context.Context) (coord.NodeStatus, error) {
 	// publishes no alarms, which a peer reads as "not saying", not a quiet node
 	// ([coord.NodeStatus.AlarmsEvaluated]).
 	if tracker := e.alarms.Load(); tracker != nil {
-		status.Alarms, status.AlarmsEvaluated = tracker.Marks()
+		status.Alarms, status.AlarmsLapsed, status.AlarmsEvaluated = tracker.Marks()
 	}
 	if fn := e.posture.Load(); fn != nil {
 		// A posture read that did not answer says nothing, however it failed. The

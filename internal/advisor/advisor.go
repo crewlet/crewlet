@@ -349,8 +349,8 @@ type Silence struct {
 }
 
 // [Answer.Unread]'s words: integrations whose last reconcile, the tracker's
-// work patterns, the turn ledger, the alarms (this node's evaluation or the
-// fleet's marks), the seats' pauses, the executor runs' records, the schedules'
+// work patterns, the turn ledger, this node's own evaluation of its alarms (the
+// backups'), the seats' pauses, the executor runs' records, the schedules'
 // fires, the held conversations, the budget refusals and the merge
 // escalations that could not be read.
 const (
@@ -384,6 +384,8 @@ const (
 	UnreadDefects = "engine_defects"
 	// UnreadErrors is what the nodes logged at error, by name.
 	UnreadErrors = "engine_errors"
+	// UnreadFleetAlarms is which alarms stand on each live node, as its heartbeat says.
+	UnreadFleetAlarms = "fleet_alarms"
 )
 
 // Inputs is what one answer is read from.
@@ -428,12 +430,14 @@ func readEach(in Inputs) Answer {
 // dropped findings (the path its findings name, and whether the drop may have
 // taken findings a person owes (Owed) and findings nobody does (Unowed), from
 // the record's counts), or one Class whose source some of the fleet has not
-// said yet.
+// said yet, or the one finding of a Class about Name ([Finding.Focus], or its
+// subject's name) that this run does not judge.
 type Cut struct {
 	Path   string
 	Owed   bool
 	Unowed bool
 	Class  Class
+	Name   string
 }
 
 // Holds reports whether c may have missed f, so a reading that does not
@@ -443,7 +447,7 @@ type Cut struct {
 // record at all.
 func (c Cut) Holds(f Finding) bool {
 	if c.Class != "" {
-		return f.Class == c.Class
+		return f.Class == c.Class && (c.Name == "" || c.Name == cmp.Or(f.Focus, f.Subject.Name))
 	}
 	if f.Source != SourceReconcile || f.Path != c.Path {
 		return false

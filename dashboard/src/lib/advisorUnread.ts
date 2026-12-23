@@ -48,6 +48,8 @@ const UNREAD_WORDS: Readonly<Record<string, string>> = {
     "The record of the bugs the engine finds in itself couldn't be read, so one may be missing.",
   engine_errors:
     "What the nodes logged at error couldn't be read, so an error that keeps coming back may be missing.",
+  fleet_alarms:
+    "Which alarms the nodes have couldn't be read, so one that has stood for a while may be missing.",
   growth_signals:
     "What the nodes met at the growth vendors couldn't be read, so a clock off from a vendor's, or a vendor API a node was told is retiring, may be missing.",
   oauth_grants:
@@ -81,6 +83,7 @@ const UNREAD_NAMES: Readonly<Record<string, string>> = {
   gone_nodes: "which nodes are gone",
   engine_defects: "the bugs the engine found in itself",
   engine_errors: "the errors the nodes logged",
+  fleet_alarms: "the nodes' alarms",
   growth_signals: "what the nodes met at the growth vendors",
   oauth_grants: "the company's OAuth sign-ins",
 };

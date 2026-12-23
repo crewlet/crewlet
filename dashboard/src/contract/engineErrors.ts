@@ -17,6 +17,12 @@ export interface EngineErrorNode {
   said: string;
 }
 
+/** One alarm an error is put down to: its kind, and its name in words. */
+interface EngineErrorAlarm {
+  kind: string;
+  title: string;
+}
+
 /** One error, over every live node that logged it. */
 interface EngineErrorRow {
   /** Its fixed name, and the subsystem that logs it. */
@@ -28,6 +34,8 @@ interface EngineErrorRow {
   recurring: boolean;
   /** The node that logged it most first. */
   nodes: EngineErrorNode[];
+  /** The alarms it is put down to, none where it comes back without one. */
+  explained_by: EngineErrorAlarm[];
 }
 
 export interface EngineErrorsAnswer {
