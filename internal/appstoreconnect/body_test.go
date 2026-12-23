@@ -293,6 +293,47 @@ func TestAnAttributeNamingAResourceIsHeld(t *testing.T) {
 	}
 }
 
+// ONLY A LINK APPLE ANSWERS AS NULL PUTS A RESOURCE IN NO APP, and so in the
+// team's: one it leaves out, or answers as anything but one resource, says
+// nothing of the app, and the call is refused with no write.
+//
+// Mutation: take a link left out, or one that can't be read, as null, and this
+// fails.
+func TestOnlyANullLinkPutsAResourceInNoApp(t *testing.T) {
+	t.Parallel()
+	capability := object{"data": object{"type": "bundleIdCapabilities", "attributes": object{"capabilityType": "ICLOUD"},
+		"relationships": object{"bundleId": related(named("bundleIds", "B9"))}}}
+	ask := func(relationships string, team bool) (*store, error) {
+		s := &store{answers: map[string]string{
+			"/v1/bundleIds/B9": `{"data": {"type": "bundleIds", "id": "B9"` + relationships + `}}`}}
+		return s, prepare(t, s, team, appstoreconnect.ToolAdmin, "bundleIdCapabilities_createInstance", "", capability)
+	}
+	const null = `, "relationships": {"app": {"data": null}}`
+	if _, err := ask(null, true); err != nil {
+		t.Errorf("a bundle ID in no app, for an agent with the team's resources = %v, want it taken", err)
+	}
+	if _, err := ask(null, false); refusal(err) != growth.RefusedForbidden {
+		t.Errorf("a bundle ID in no app, for an agent without them = %v, want it refused as forbidden", err)
+	}
+	for name, relationships := range map[string]string{
+		"no relationships":  "",
+		"no link to an app": `, "relationships": {"profiles": {"data": null}}`,
+		"a link of no data": `, "relationships": {"app": {"links": {"related": "https://api.example.com/v1/bundleIds/B9/app"}}}`,
+		"an empty resource": `, "relationships": {"app": {"data": {}}}`,
+		"no ID":             `, "relationships": {"app": {"data": {"type": "apps"}}}`,
+		"no type":           `, "relationships": {"app": {"data": {"id": "111"}}}`,
+		"an empty list":     `, "relationships": {"app": {"data": []}}`,
+		"a list":            `, "relationships": {"app": {"data": [{"type": "apps", "id": "111"}]}}`,
+		"a text":            `, "relationships": {"app": {"data": "111"}}`,
+	} {
+		s, err := ask(relationships, true)
+		if refusal(err) != growth.RefusedUnavailable || !strings.Contains(err.Error(), "bundleIds B9") ||
+			!strings.HasSuffix(err.Error(), "No call was made.") || len(s.writes) != 0 {
+			t.Errorf("a bundle ID answered with %s = %v, want it refused, naming it and saying no call was made", name, err)
+		}
+	}
+}
+
 // priceOf is the body that prices a subscription at point, in the territory or
 // "" for none named.
 func priceOf(subscription, point, territory string) object {

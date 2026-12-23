@@ -52,6 +52,8 @@ type store struct {
 	vendor string
 	// prices is each read of a subscription's price points, "ID territories cursor".
 	prices []string
+	// answers, where it holds a read's path, is what that read answers.
+	answers map[string]string
 	// tap, where set, sees each request once its answer is read in full, and
 	// fails it with its error as a lost connection would.
 	tap atomic.Pointer[func(*http.Request) error]
@@ -122,6 +124,10 @@ func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, refused.body)
 			return
 		}
+	}
+	if answer, ok := s.answers[r.URL.Path]; ok && r.Method == "GET" {
+		_, _ = io.WriteString(w, answer)
+		return
 	}
 	switch {
 	case r.Method == "GET" && r.URL.Path == "/v1/apps/111/perfPowerMetrics":

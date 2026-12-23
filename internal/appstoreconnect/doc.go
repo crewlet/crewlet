@@ -73,7 +73,8 @@
 // price in every territory, so one is looked for below the product the call
 // names alone, first in the territories it names; a call naming no product is
 // refused with the read that shows whose the price point is. An owned resource
-// whose links are all empty is in no app, and the team's. Every placement read
+// whose links are all null is in no app, and the team's; one whose link Apple
+// leaves out is refused, since the answer doesn't say. Every placement read
 // goes through the calling agent's own key.
 //
 // The cache of placements is filled only from placements and from answers

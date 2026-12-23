@@ -207,7 +207,7 @@ func (pl placer) appOf(ctx context.Context, typ, id string, apps []string) (stri
 		parent, err := pl.up(ctx, link, typ, id)
 		if err != nil || parent == nil {
 			if err == nil {
-				// EVERY LINK TO AN APP IS EMPTY: the resource is in no app.
+				// EVERY LINK TO AN APP IS NULL: the resource is in no app.
 				return found(teamOwned)
 			}
 			return "", err
@@ -218,7 +218,9 @@ func (pl placer) appOf(ctx context.Context, typ, id string, apps []string) (stri
 	return "", fmt.Errorf("%w: %s %s", ErrUnplaced, typ, id)
 }
 
-// up reads typ/id's first non-empty to-one link toward its app.
+// up reads typ/id's first to-one link toward its app that names a resource:
+// nil where Apple answers null for every one, and a refusal where none names a
+// resource and one is left out or can't be read, which says nothing of its app.
 func (pl placer) up(ctx context.Context, link upLink, typ, id string) (*resourceRef, error) {
 	path := strings.Replace(link.path, "{id}", url.PathEscape(id), 1)
 	if !mayRead(pl.key.role, path) {
@@ -244,10 +246,21 @@ func (pl placer) up(ctx context.Context, link upLink, typ, id string) (*resource
 	if err := json.Unmarshal(resp.Body, &doc); err != nil {
 		return nil, fmt.Errorf("appstoreconnect: read %s %s: %w", typ, id, err)
 	}
+	told := true
 	for _, rel := range link.rels {
-		if refs := refsOf(doc.Data.Relationships[rel].Data); len(refs) == 1 && refs[0].ID != "" {
-			return &refs[0], nil
+		var to *resourceRef
+		switch err := json.Unmarshal(doc.Data.Relationships[rel].Data, &to); {
+		case err == nil && to == nil:
+		case err == nil && to.Type != "" && to.ID != "":
+			return to, nil
+		default:
+			told = false
 		}
+	}
+	if !told {
+		return nil, growth.Refuse(growth.RefusedUnavailable, fmt.Sprintf("App Store Connect did not say which app "+
+			"%s %s is in, so the call can't be held to this agent's apps. Try again, and tell a person if it stays "+
+			"so. No call was made.", typ, id))
 	}
 	return nil, nil
 }
