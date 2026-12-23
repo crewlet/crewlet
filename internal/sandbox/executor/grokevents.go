@@ -607,6 +607,18 @@ func grokSpawnEnd(status string, output json.RawMessage) grokSpawnCall {
 	return grokSpawnCall{}
 }
 
+// grokServerSaid is what a server's tool answered a call, off its final update, whose
+// `content` holds nothing of it (measured on 2.0.25).
+func grokServerSaid(output json.RawMessage) string {
+	var out struct {
+		Output struct {
+			Okay string `json:"OkayOutput"`
+		} `json:"output"`
+	}
+	_ = json.Unmarshal(output, &out) // no such answer is none
+	return out.Output.Okay
+}
+
 // updated adds a call's end: a final status's, `completed` or `failed`, its
 // text the reason of one that failed. An update with no status is the call
 // starting.
@@ -632,7 +644,7 @@ func (d *grokEvents) updated(e grokEvent) {
 		code, printed := grokExit(e.RawOutput)
 		d.transcript.exited(call.seq, code, printed, activityline.Took{})
 		if meetToolOf(call.tool).hears {
-			d.transcript.answeredInMeet(e.text())
+			d.transcript.answeredInMeet(grokServerSaid(e.RawOutput))
 		}
 	case "failed":
 		d.calls.take(e.ToolCallID)

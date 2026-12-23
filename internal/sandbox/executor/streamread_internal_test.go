@@ -299,7 +299,7 @@ func TestAnEventStreamsReadEndedByItsContextIsAnError(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stream.close()
-	read, refusal, err := runner.decodeStream(ctx, &collectionPieces{stream: stream}, false)
+	read, refusal, err := runner.decodeStream(ctx, &collectionPieces{stream: stream, told: &piece{}}, false)
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("a stream read whose context ended decoded %d bytes of answer, refusal %q, error %v; "+
 			"want the context's end as the error", len(read.result.Text), refusal, err)

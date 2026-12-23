@@ -44,6 +44,16 @@ func asJSON(text string) string {
 // asTextBlock is text as a tool's answer of one text block.
 func asTextBlock(text string) string { return `[{"type":"text","text":` + asJSON(text) + `}]` }
 
+// hermesAnswered is Hermes's line for what a tool answered, which shows its first
+// 5,000 characters.
+func hermesAnswered(id, tool, answer string) string {
+	if shown := []rune(answer); len(shown) > 5000 {
+		answer = string(shown[:5000]) + "..."
+	}
+	return `{"type":"tool_result","name":"` + tool + `","tool_call_id":"` + id + `","output":` + asJSON(answer) +
+		`,"duration_ms":7,"is_error":false}`
+}
+
 // heardArgs is the arguments every call was made with, as text and as an object.
 const heardArgs = `{"meet_id":"` + heardMeet + `","text":"Good, thanks.\nThe <flag> stays.","to":["r&d"]}`
 
@@ -69,8 +79,9 @@ var heardStreams = map[string]heardStream{
 				[]executor.HookNote{note})), &out); err != nil {
 				panic(err)
 			}
-			return `{"type":"system","subtype":"informational","content":` + asJSON("PostToolBatch says: "+out.SystemMessage) +
-				`,"level":"notice"}`
+			const event = "PostToolBatch says: "
+			return `{"type":"system","subtype":"informational","content":` +
+				asJSON(event+strings.ReplaceAll(out.SystemMessage, "\n", "\n"+event)) + `,"level":"notice"}`
 		},
 	},
 	executor.CodexName: {
@@ -111,8 +122,9 @@ var heardStreams = map[string]heardStream{
 				`{"type":"tool_call","toolCallId":"` + id + `","title":"use_tool","kind":"use_tool","status":"pending",` +
 					`"toolName":"use_tool","rawInput":{"tool_name":"` + server + `_ab12cd__` + tool + `","tool_input":` + heardArgs +
 					`},"content":[],"locations":[]}`,
-				`{"type":"tool_call_update","toolCallId":"` + id + `","status":"completed","content":[{"type":"content","content":` +
-					`{"type":"text","text":` + asJSON(answer) + `}}],"rawOutput":{"type":"Text","text":` + asJSON(answer) + `},"locations":[]}`,
+				`{"type":"tool_call_update","toolCallId":"` + id + `","status":"completed","content":[],"rawOutput":{"type":"MCP",` +
+					`"tool_name":"` + tool + `","server_name":"` + server + `_ab12cd","output":{"OkayOutput":` + asJSON(answer) +
+					`}},"locations":[]}`,
 			}
 		},
 	},
@@ -120,8 +132,7 @@ var heardStreams = map[string]heardStream{
 		called: func(id, server, tool, answer string) []string {
 			return []string{
 				`{"type":"tool_use","name":"mcp__` + server + `__` + tool + `","tool_call_id":"` + id + `","input":` + heardArgs + `}`,
-				`{"type":"tool_result","name":"mcp__` + server + `__` + tool + `","tool_call_id":"` + id + `","output":` +
-					asJSON(answer) + `,"is_error":false}`,
+				hermesAnswered(id, "mcp__"+server+"__"+tool, `{"result": `+asJSON(answer)+`}`),
 			}
 		},
 	},
@@ -285,6 +296,97 @@ func TestWhatAColleagueSaidInAMeetIsInTheTranscriptOfTheRunThatHeardIt(t *testin
 	}
 }
 
+// heardCut is the note under an answer whose harness showed only its start.
+const heardCut = "[note] the harness showed only the start of this answer: what else the run heard is not here"
+
+// AN ANSWER A HARNESS CUTS SHORT IS HEARD AS FAR AS IT GOES, wherever it is cut: each
+// message and each answer that is there whole, none in part, and a note that there may
+// be more until all the run heard is there. One that shows no meet yet says nothing.
+//
+// Mutation: read the answer only where it is whole, drop the note, or say it where only
+// the engine's own words after what was heard are cut.
+func TestAnAnswerCutShortIsHeardAsFarAsItGoes(t *testing.T) {
+	t.Parallel()
+	claude := executor.Registered()[slices.Index(executor.Names(), executor.ClaudeCodeName)]
+	stream := heardStreamOf(t, claude)
+	next := heardAnswer("Keep the flag.\nIt stays.", "ops left the meet.", "not before Friday")
+	// By the key the engine's own words open on, after what was heard.
+	for after, answer := range map[string]string{
+		`"next"`:         next,
+		`"not_answered"`: strings.Replace(next, `"next"`, `"not_answered":["pm"],"next"`, 1),
+	} {
+		t.Run(after, func(t *testing.T) {
+			t.Parallel()
+			before := func(what string) int {
+				at := strings.Index(answer, what)
+				if at < 0 {
+					t.Fatalf("the answer holds no %s:\n%s", what, answer)
+				}
+				return at
+			}
+			// Where each thing the run heard is whole, and the lines heard by then.
+			heardBy := []struct{ at, lines int }{
+				{0, 0}, {before(`,{"seq":3`), 2}, {before(`],"answers"`), 3}, {before(`,{"seat":"ops"`), 4}, {before(`],` + after), 5},
+			}
+			meet, over := before(`,"wait"`), before(after)+len(after)
+			var whole []string
+			for cut := len(answer); cut >= 0; cut-- {
+				heard, rest := heardLines(claude, stream.called("1", "crewlet", toolname.WaitInMeet, answer[:cut])...)
+				if cut == len(answer) {
+					if whole = heard; len(whole) != 5 {
+						t.Fatalf("the whole answer is heard as %d lines, want 5:\n%s", len(whole), strings.Join(whole, "\n"))
+					}
+				}
+				for heardBy[len(heardBy)-1].at > cut {
+					heardBy = heardBy[:len(heardBy)-1]
+				}
+				if want := whole[:heardBy[len(heardBy)-1].lines]; !slices.Equal(heard, want) {
+					t.Fatalf("cut to %q the answer is heard as\n%s\nwant\n%s", answer[:cut], strings.Join(heard, "\n"),
+						strings.Join(want, "\n"))
+				}
+				if said, want := slices.Contains(rest, heardCut), cut >= meet && cut < over; said != want {
+					t.Fatalf("cut to %q the transcript says it is cut: %t, want %t", answer[:cut], said, want)
+				}
+			}
+		})
+	}
+}
+
+// A LONG ANSWER IS HEARD TOO, eight messages at their longest: whole on every runner
+// but the one whose stream shows an answer's first characters alone, which hears those
+// it shows and says there may be more.
+//
+// Mutation: read nothing of an answer Hermes cut.
+func TestALongAnswerIsHeardAsFarAsItsHarnessShowsIt(t *testing.T) {
+	t.Parallel()
+	b := provenance.NewBoundary()
+	var messages, want []string
+	for i := range 8 {
+		words := "Point " + strconv.Itoa(i+1) + ":" + strings.Repeat(" the flag \"dry\" stays é", 40)
+		messages = append(messages, `{"seq":`+strconv.Itoa(i+2)+`,"from":"lead","text":`+asJSON(provenance.Fence(b,
+			provenance.SourceMeetMessage, provenance.TrustColleague, []provenance.Author{{Kind: iam.ActorAgent, Seat: "lead"}},
+			words))+`}`)
+		want = append(want, "[heard "+strconv.Itoa(i+1)+" lead] "+words)
+	}
+	answer := `{"meet_id":"` + heardMeet + `","wait":"messages","messages":[` + strings.Join(messages, ",") + `],"next":"Weigh it."}`
+	for _, h := range executor.Registered() {
+		t.Run(h.Name(), func(t *testing.T) {
+			t.Parallel()
+			want, cut := want, false
+			if h.Name() == executor.HermesName {
+				want, cut = want[:3], true
+			}
+			heard, rest := heardLines(h, heardStreamOf(t, h).called("1", "crewlet", toolname.WaitInMeet, answer)...)
+			if !slices.Equal(heard, want) {
+				t.Errorf("the run heard %d messages, want %d:\n%s", len(heard), len(want), strings.Join(heard, "\n"))
+			}
+			if got := slices.Contains(rest, heardCut); got != cut {
+				t.Errorf("the transcript says the answer is cut: %t, want %t", got, cut)
+			}
+		})
+	}
+}
+
 // WHAT A RUN SAYS IN A MEET LEADS THE CALL IT SAYS IT WITH, as a command leads a
 // shell's, on every registered runner whose stream says what a call was given: its words
 // whole, then the rest of its input. A tool that says nothing in a meet shows its input
@@ -338,8 +440,8 @@ func meetWake(words string) executor.HookNote {
 // person's note.
 func TestAMeetsMessageHandedToARunAtWorkIsHeardInItsTranscript(t *testing.T) {
 	t.Parallel()
-	wake := meetWake("Keep the flag.\nIt goes in the next release.")
-	want := []string{"[heard 1 lead] Keep the flag.", "[heard 1 lead] It goes in the next release."}
+	wake := meetWake("Keep the flag.\n\nIt goes in the next release.")
+	want := []string{"[heard 1 lead] Keep the flag.", "[heard 1 lead]", "[heard 1 lead] It goes in the next release."}
 	pasted := executor.HookNote{By: "ada", Message: prompts.SteerMessage("ada", "See this:\n"+wake.Message)}
 	for _, h := range executor.Registered() {
 		stream := heardStreamOf(t, h)

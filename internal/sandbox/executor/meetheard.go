@@ -88,33 +88,42 @@ func saidInMeet(tool string, input []byte) string {
 // own word, and each seat's answer to the outcome the run closed the meet with. Every
 // text is one whole fence.
 type meetHeard struct {
-	Meet     string `json:"meet_id"`
-	Messages []struct {
-		From string `json:"from"`
-		Text string `json:"text"`
-	} `json:"messages"`
-	Answers []struct {
-		Seat    string       `json:"seat"`
-		Verdict meet.Verdict `json:"verdict"`
-		Reason  string       `json:"reason"`
-	} `json:"answers"`
+	meet     string
+	messages []meetSaid
+	answers  []meetAnswered
 }
 
+type meetSaid struct {
+	From string `json:"from"`
+	Text string `json:"text"`
+}
+
+type meetAnswered struct {
+	Seat    string       `json:"seat"`
+	Verdict meet.Verdict `json:"verdict"`
+	Reason  string       `json:"reason"`
+}
+
+// meetHeardCut stands where a harness showed only the start of such an answer.
+const meetHeardCut = "the harness showed only the start of this answer: what else the run heard is not here"
+
 // answeredInMeet adds what answer, a call's that hears, says the run heard. Read
-// from its first brace on, whatever the harness writes around it.
+// from its first brace on, whatever the harness writes around it; of one the harness
+// cut short, each message it holds whole, and a note that there may be more.
 func (t *transcriptLines) answeredInMeet(answer string) {
 	at := strings.IndexByte(answer, '{')
 	if at < 0 {
 		return
 	}
 	var said meetHeard
-	if json.NewDecoder(strings.NewReader(answer[at:])).Decode(&said) != nil || said.Meet == "" {
+	whole := said.read(answer[at:])
+	if said.meet == "" {
 		return
 	}
-	for _, m := range said.Messages {
+	for _, m := range said.messages {
 		t.heard(m.From, unfenced(m.Text))
 	}
-	for _, a := range said.Answers {
+	for _, a := range said.answers {
 		switch a.Verdict {
 		case meet.VerdictConfirm:
 			t.heard(a.Seat, "confirmed the outcome")
@@ -122,6 +131,58 @@ func (t *transcriptLines) answeredInMeet(answer string) {
 			t.heard(a.Seat, "objected to the outcome: "+unfenced(a.Reason))
 		}
 	}
+	if !whole {
+		t.add(activityline.Words(activityline.TagNote, meetHeardCut))
+	}
+}
+
+// read reads the answer that text opens on into h, as far as text goes, and reports
+// whether that is all the run heard: what the engine writes after it may be cut.
+func (h *meetHeard) read(text string) (whole bool) {
+	d := json.NewDecoder(strings.NewReader(text))
+	if open, err := d.Token(); err != nil || open != json.Delim('{') {
+		return false
+	}
+	for d.More() {
+		key, err := d.Token()
+		switch key {
+		case "meet_id":
+			err = d.Decode(&h.meet)
+		case "messages":
+			h.messages, err = eachWhole[meetSaid](d)
+		case "answers":
+			h.answers, err = eachWhole[meetAnswered](d)
+		case "not_answered", "next":
+			return true
+		default:
+			if err == nil {
+				err = d.Decode(new(json.RawMessage))
+			}
+		}
+		if err != nil {
+			return false
+		}
+	}
+	_, err := d.Token()
+	return err == nil
+}
+
+// eachWhole is each value of d's next array that is there whole.
+func eachWhole[T any](d *json.Decoder) ([]T, error) {
+	open, err := d.Token()
+	if err != nil || open != json.Delim('[') {
+		return nil, err
+	}
+	var read []T
+	for d.More() {
+		var v T
+		if err = d.Decode(&v); err != nil {
+			return read, err
+		}
+		read = append(read, v)
+	}
+	_, err = d.Token()
+	return read, err
 }
 
 // unfenced is the words of text, one fence of a meet's words, or text itself where it

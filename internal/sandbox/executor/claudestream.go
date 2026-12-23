@@ -857,9 +857,10 @@ func (d *claudeEvents) Result() sandbox.Result {
 }
 
 // claudeSteerPrefix opens the `system/informational` line a hook of the run's
-// own prints as it hands the model a note or a late call ([ClaudeCode.hookAnswer]):
-// the event that fired it, before its system message (measured on 2.1.263,
-// 2.1.310 and 2.1.330).
+// own prints as it hands the model a note, a message or a late call
+// ([ClaudeCode.hookAnswer]): the event that fired it, before its system message
+// (measured on 2.1.263, 2.1.310 and 2.1.330), and before EVERY LINE of one that
+// has several (2.1.357).
 var claudeSteerPrefix = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`^(?:` + claudeEventToolBatch + `|` + claudeEventFinish + `) says: `)
 })
@@ -883,11 +884,11 @@ func claudeSteerSaid(subtype string, raw json.RawMessage) (string, bool) {
 	if wireDecode(raw, &content) != nil {
 		return "", false
 	}
-	loc := claudeSteerPrefix().FindStringIndex(content)
-	if loc == nil {
+	event := claudeSteerPrefix().FindString(content)
+	if event == "" {
 		return "", false
 	}
-	return claudeHookSaid(content[loc[1]:])
+	return claudeHookSaid(strings.ReplaceAll("\n"+content, "\n"+event, "\n")[len("\n"):])
 }
 
 // claudeHookSaid is what the run's own hook said, of its system message AS
