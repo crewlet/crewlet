@@ -31,14 +31,25 @@ const waitingRoomsLimit = MaxRailChannels
 // Activity's unread counts both take ([waiting]).
 type tally struct {
 	places map[waitPlace]int
+	// newest is each place's newest waiting message, for [Reader.Waiting].
+	newest map[waitPlace]waitMessage
 	// floors are the rooms whose count stopped at their window.
 	floors map[string]bool
 	// mentions and replies are the waiting rows Activity lists, by kind.
 	mentions, replies int
-	capped            bool
+	// cut says rooms were left out ([waitingRoomsLimit]), and capped that some
+	// count is a floor, by that or by a window.
+	cut, capped bool
 }
 
 type waitPlace struct{ channel, root string }
+
+// waitMessage is one waiting message and when it came to wait, as the store
+// encodes it.
+type waitMessage struct {
+	id string
+	at int64
+}
 
 // waitRoom is one room a count reads.
 type waitRoom struct {
@@ -71,7 +82,8 @@ func (t tally) list() []Waiting {
 func waiting(ctx context.Context, tx *sql.Tx, who string, marks ReaderMarks,
 	known map[string]*MessagePreview) (tally, error) {
 
-	t := tally{places: map[waitPlace]int{}, floors: map[string]bool{}}
+	t := tally{places: map[waitPlace]int{}, newest: map[waitPlace]waitMessage{},
+		floors: map[string]bool{}}
 	if !marks.Known {
 		return t, nil
 	}
@@ -79,7 +91,7 @@ func waiting(ctx context.Context, tx *sql.Tx, who string, marks ReaderMarks,
 	if err != nil {
 		return tally{}, err
 	}
-	t.capped = cut
+	t.cut, t.capped = cut, cut
 	follows := waitFollows(marks)
 	for _, room := range rooms {
 		if marks.Muted[room.id] {
@@ -203,15 +215,17 @@ func waitingRooms(ctx context.Context, tx *sql.Tx, who string,
 }
 
 // roomWaitingStatement is one room's newest [UnreadLimit] messages, each with
-// whether it names the reader and whether they spoke in or were named in its
-// thread. LEFT JOINs over the window, never a correlated EXISTS the driver may
-// decorrelate over the whole table ([storetest.Decorrelated]).
+// whether it names the reader, whether they spoke in or were named in its
+// thread, and when it was said or, where it names them, when it did. LEFT
+// JOINs over the window, never a correlated EXISTS the driver may decorrelate
+// over the whole table ([storetest.Decorrelated]).
 const roomWaitingStatement = `
 	SELECT t.id, t.version, t.thread_root, t.author_handle, t.author_kind,
 	       t.deleted_at IS NOT NULL, t.collective,
-	       n.handle IS NOT NULL, tp.handle IS NOT NULL, f.handle IS NOT NULL
+	       n.handle IS NOT NULL, tp.handle IS NOT NULL, f.handle IS NOT NULL,
+	       COALESCE(n.named_at, t.created_at)
 	  FROM (SELECT id, version, thread_root, author_handle, author_kind,
-	               deleted_at, collective, channel_seq
+	               deleted_at, collective, channel_seq, created_at
 	          FROM chat_messages
 	         WHERE channel_id = ? AND event = ''
 	         ORDER BY channel_seq DESC
@@ -243,11 +257,11 @@ func (t *tally) room(ctx context.Context, tx *sql.Tx, who string, room waitRoom,
 	for rows.Next() {
 		var (
 			id, root, author, authorKind              string
-			version                                   int64
+			version, at                               int64
 			deleted, collective, named, spoke, follow bool
 		)
 		if err := rows.Scan(&id, &version, &root, &author, &authorKind, &deleted,
-			&collective, &named, &spoke, &follow); err != nil {
+			&collective, &named, &spoke, &follow, &at); err != nil {
 			return fmt.Errorf("chatlet: scan what waits on %s in room %s: %w", who, room.id, err)
 		}
 		seen++
@@ -271,7 +285,11 @@ func (t *tally) room(ctx context.Context, tx *sql.Tx, who string, room waitRoom,
 		default:
 			continue
 		}
-		t.places[waitPlace{room.id, root}]++
+		place := waitPlace{room.id, root}
+		t.places[place]++
+		if newest, ok := t.newest[place]; !ok || at > newest.at {
+			t.newest[place] = waitMessage{id, at}
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("chatlet: count what waits on %s in room %s: %w", who, room.id, err)

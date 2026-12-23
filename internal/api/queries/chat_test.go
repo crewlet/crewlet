@@ -117,6 +117,7 @@ type stubChat struct {
 	page     chatlet.TranscriptQuery
 	thread   chatlet.ThreadQuery
 	activity chatlet.ActivityQuery
+	waiting  chatlet.WaitingQuery
 	saved    chatlet.SavedQuery
 
 	// reads counts every call that reached this reader, so a case about a
@@ -128,6 +129,7 @@ type stubChat struct {
 	transcript chatlet.Transcript
 	replies    chatlet.Thread
 	feed       chatlet.Activity
+	waits      chatlet.WaitingMessages
 	detail     chatlet.ChannelDetail
 
 	err error

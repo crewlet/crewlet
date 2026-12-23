@@ -27,6 +27,8 @@ import (
 type ChatReaderViews interface {
 	Activity(ctx context.Context, viewer string, q chatlet.ActivityQuery,
 		fresh statelog.Freshness) (chatlet.Activity, error)
+	Waiting(ctx context.Context, viewer string, q chatlet.WaitingQuery,
+		fresh statelog.Freshness) (chatlet.WaitingMessages, error)
 	Threads(ctx context.Context, viewer string, q chatlet.ThreadsQuery,
 		fresh statelog.Freshness) (chatlet.FollowedThreads, error)
 	Saved(ctx context.Context, viewer string, q chatlet.SavedQuery,

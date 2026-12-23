@@ -8,14 +8,16 @@ import (
 )
 
 // ChatReaderViews are the reader's own views of the engine's chat: Activity,
-// followed threads, saves, what they sent, a room's shared links, and one
-// message read in place. Each is answered for its viewer as every chat read is
-// ([ChatReader]); the reader's own record (cursors, thread marks, saves)
-// crosses as a value the asking node read from coordination, which is the
-// fleet's, while the rows are the copy's.
+// what waits on them, followed threads, saves, what they sent, a room's shared
+// links, and one message read in place. Each is answered for its viewer as every
+// chat read is ([ChatReader]); the reader's own record (cursors, thread marks,
+// saves) crosses as a value the asking node read from coordination, which is
+// the fleet's, while the rows are the copy's.
 type ChatReaderViews interface {
 	Activity(ctx context.Context, viewer string, q chatlet.ActivityQuery,
 		fresh statelog.Freshness) (chatlet.Activity, error)
+	Waiting(ctx context.Context, viewer string, q chatlet.WaitingQuery,
+		fresh statelog.Freshness) (chatlet.WaitingMessages, error)
 	Threads(ctx context.Context, viewer string, q chatlet.ThreadsQuery,
 		fresh statelog.Freshness) (chatlet.FollowedThreads, error)
 	Saved(ctx context.Context, viewer string, q chatlet.SavedQuery,
@@ -40,6 +42,20 @@ var opChatActivity = define("chat.activity", opRead, chatDomain, false,
 			return chatlet.Activity{}, errNoHalf
 		}
 		return b.Chat.Activity(ctx, a.Viewer, a.Query, a.Fresh)
+	}).rowsTo(statelog.AnswerBytes)
+
+type chatWaitingArgs struct {
+	Viewer string
+	Query  chatlet.WaitingQuery
+	Fresh  statelog.Freshness
+}
+
+var opChatWaiting = define("chat.waiting", opRead, chatDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a chatWaitingArgs) (chatlet.WaitingMessages, error) {
+		if b.Chat == nil {
+			return chatlet.WaitingMessages{}, errNoHalf
+		}
+		return b.Chat.Waiting(ctx, a.Viewer, a.Query, a.Fresh)
 	}).rowsTo(statelog.AnswerBytes)
 
 type chatThreadsArgs struct {
@@ -116,6 +132,13 @@ var opChatMessage = define("chat.message", opRead, chatDomain, false,
 func (c Chat) Activity(ctx context.Context, viewer string, q chatlet.ActivityQuery,
 	fresh statelog.Freshness) (chatlet.Activity, error) {
 	return call(ctx, c.r, opChatActivity, nil, chatActivityArgs{Viewer: viewer, Query: q, Fresh: fresh})
+}
+
+// Waiting answers each place something waits on the viewer in, with its newest
+// waiting message.
+func (c Chat) Waiting(ctx context.Context, viewer string, q chatlet.WaitingQuery,
+	fresh statelog.Freshness) (chatlet.WaitingMessages, error) {
+	return call(ctx, c.r, opChatWaiting, nil, chatWaitingArgs{Viewer: viewer, Query: q, Fresh: fresh})
 }
 
 // Threads answers a page of the threads the viewer follows.
