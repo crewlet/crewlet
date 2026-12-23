@@ -3,6 +3,7 @@
 package sandbox
 
 import (
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"maps"
@@ -18,12 +19,28 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// steppedContainer is [containerLocal] whose runtime also runs what a box is asked to
-// run, in the box's home as the host has it.
-func steppedContainer(t *testing.T) *Local {
+// steppedContainer is [containerLocal] over [steppedRuntime].
+func steppedContainer(t *testing.T, volumes ...string) *Local {
 	t.Helper()
 	state := t.TempDir()
-	runtime, mounts := filepath.Join(t.TempDir(), "docker"), stubRuntime(t, state, true)
+	return &Local{opts: LocalOptions{Placement: Container, Image: "img"}, root: state,
+		cli: containerCLI{path: steppedRuntime(t, state, volumes...)}}
+}
+
+// steppedRuntime is [stubRuntime] that also runs what the box in state is asked to run,
+// in the box's home as the host has it, and says that volumes, paths below its home, are
+// mounts of their own.
+func steppedRuntime(t *testing.T, state string, volumes ...string) string {
+	t.Helper()
+	mounts := []map[string]string{{"Type": "bind", "Destination": DefaultHome}}
+	for _, volume := range volumes {
+		mounts = append(mounts, map[string]string{"Type": "volume", "Destination": DefaultHome + "/" + volume})
+	}
+	said, err := json.Marshal(mounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime, faithful := filepath.Join(t.TempDir(), "docker"), stubRuntime(t, state, true)
 	writeExecutable(t, runtime, `#!/bin/sh
 case "$1:$*" in
 exec:*mount-probe*) ;;
@@ -31,10 +48,11 @@ exec:*)
   while [ "$1" != /bin/sh ]; do shift; done
   for box in `+shellword.Quote(filepath.Join(state, "boxes"))+`/*; do export HOME="$box/home"; done
   cd "$HOME" && exec "$@" ;;
+container:*.Mounts*) echo `+shellword.Quote(string(said))+`; exit ;;
 esac
-exec `+shellword.Quote(mounts)+` "$@"
+exec `+shellword.Quote(faithful)+` "$@"
 `)
-	return &Local{opts: LocalOptions{Placement: Container, Image: "img"}, root: state, cli: containerCLI{path: runtime}}
+	return runtime
 }
 
 // linkedLogin is one thing a setup step does to the harness's login path.
@@ -46,6 +64,8 @@ type linkedLogin struct {
 	at string
 	// inContainer is at in a container, where that is another place.
 	inContainer string
+	// volume is a directory of the home that is a mount of its own, in a container.
+	volume string
 	// shut is one in the home the engine cannot get at, so a drop that recorded a login
 	// there fails.
 	shut bool
@@ -75,6 +95,9 @@ var linkedLogins = map[string]linkedLogin{
 		step: `[ -L .claude ] || { rm -r .claude && ln -s nothing .claude; }`},
 	"a file that is not there": {at: "nothing.json",
 		step: `[ -L ` + loginRel + ` ] || ln -sf ../nothing.json ` + loginRel},
+	"a volume at the directory": {volume: ".claude", step: "true"},
+	"a link into a volume": {volume: "shared",
+		step: `[ -L .claude ] || { mkdir -p shared && mv .claude shared/claude && ln -s shared/claude .claude; }`},
 
 	"the directory, out of the box":   {step: `rm -r .claude; ln -s "$OUT" .claude`},
 	"the file, out of the box":        {step: `ln -sf "$OUT/.credentials.json" ` + loginRel},
@@ -132,6 +155,9 @@ func (l *linkedLaunch) theirs() string { return filepath.Join(l.outside, ".crede
 func (l *linkedLaunch) provider(t *testing.T) *Local {
 	t.Helper()
 	if l.cell == Container {
+		if l.link.volume != "" {
+			return steppedContainer(t, l.link.volume)
+		}
 		return steppedContainer(t)
 	}
 	return newDirect(t)
@@ -189,6 +215,9 @@ func (l *linkedLaunch) holds(t *testing.T, rig *coordRig, local *Local, turn str
 			t.Errorf("the login lies in %v (%v), want a file at %s", info, err, l.at)
 		}
 	}
+	if l.link.volume != "" && slices.Contains(l.logins(t, home), firstLogin) {
+		t.Error("the entry's login was kept out, and a file beneath the volume holds it")
+	}
 	if names, err := os.ReadDir(l.outside); err != nil || len(names) != 1 || readOr(t, l.theirs()) != otherLogin {
 		t.Errorf("the directory beside the box holds %v (%v), want its login as it was", names, err)
 	}
@@ -228,11 +257,15 @@ func (l *linkedLaunch) relaunch(t *testing.T, rig *coordRig, change func(*Launch
 //
 // Mutations, each red: resolve a container's links by the host's name for the home;
 // take a loop, a path only the box has or a pipe for the home's failure; seed nothing
-// where a link leads to nothing.
+// where a link leads to nothing; take a volume for the home; leave what was seeded
+// beneath one.
 func TestALinkedLoginEndsNoLaunch(t *testing.T) {
 	t.Parallel()
 	for name, link := range linkedLogins {
 		for _, cell := range []Placement{Direct, Container} {
+			if cell == Direct && link.volume != "" {
+				continue // no cell of the host's own has one
+			}
 			t.Run(name+", "+string(cell), func(t *testing.T) {
 				t.Parallel()
 				l := newLinkedLaunch(t, cell, link)
@@ -966,5 +999,63 @@ func TestAnotherHarnesssLinkedLogin(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// VOLUMES THAT CANNOT BE ASKED END NO LAUNCH: it is said, and the login is judged as in
+// a box with none.
+//
+// Not parallel: it captures the process-wide logger. Mutation: fail the box's making.
+func TestVolumesTheRuntimeDoesNotNameEndNoLaunch(t *testing.T) {
+	logs, l := captureLogs(t), newLinkedLaunch(t, Container, linkedLogins["no link"])
+	rig, local := newCoordRig(t), containerLocal(t) // whose runtime answers an inspect with nothing
+	l.over(t, rig, local)
+	req := l.spec(launchReq("t1"))
+	req.Given = gives(Given{SignInID: linkedSignIn})
+	if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	l.holds(t, rig, local, "t1")
+	if !strings.Contains(logs.String(), "local_sandbox_volumes_unread") {
+		t.Errorf("nothing says the volumes are not known: %q", logs.String())
+	}
+}
+
+// WHAT IS MOUNTED BELOW THE HOME IS EVERY MOUNT THE RUNTIME NAMES THERE, the home itself
+// and what lies beside it left out.
+func TestTheVolumesOfAContainerAreThoseBelowItsHome(t *testing.T) {
+	t.Parallel()
+	local := steppedContainer(t, ".claude", "a/b/", "../users", "../../srv")
+	got, err := local.volumesBelowHome(t.Context(), "box")
+	if want := []string{".claude", "a/b"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("the volumes are %q (%v), want %q", got, err, want)
+	}
+}
+
+// A CONTAINER MADE AGAIN IS ASKED AGAIN, since what it is made from may mount others than
+// its last one had.
+//
+// Mutation: ask as the box is made alone.
+func TestAContainerMadeAgainIsAskedForItsVolumes(t *testing.T) {
+	t.Parallel()
+	local := steppedContainer(t)
+	b := newLoginBox(t, local, true)
+	home, err := b.layout.openHome()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = home.Close() }()
+	if at, placeErr := b.layout.loginPlace(home, loginRel); placeErr != nil || at != loginRel {
+		t.Fatalf("the premise: the login lies at %q (%v), want %q", at, placeErr, loginRel)
+	}
+	local.cli.path = steppedRuntime(t, local.root, ".claude")
+	outcome, err := local.restart(t.Context(), &containerBox{layout: b.layout, cli: local.cli,
+		container: local.containerName(b.ID())}, "img")
+	if err != nil || outcome != executorkeep.BoxRecreated {
+		t.Fatalf("restart = %q, %v", outcome, err)
+	}
+	var unplaced *unplacedLoginError
+	if at, placeErr := b.layout.loginPlace(home, loginRel); !errors.As(placeErr, &unplaced) {
+		t.Errorf("the login lies at %q (%v), want it in no place of the home's", at, placeErr)
 	}
 }

@@ -1626,6 +1626,7 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 		box.discard(ctx)
 		return nil, err
 	}
+	l.recordVolumes(ctx, layout, name)
 	localLog.Info("local_sandbox_created",
 		"sandbox_id", id, "placement", string(Container), "image", l.opts.Image, "container", name)
 	return box, nil

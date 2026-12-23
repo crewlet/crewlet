@@ -30,7 +30,8 @@ func (e *unplacedLoginError) Error() string { return e.path + " " + e.why }
 // so an absolute one to the home by the name the box has for it stays in the home.
 // The rule is the home files' ([homeResolveScript]), walked from here since a box's
 // end has nothing left to ask: from the first element not there on, the rest is
-// appended, so a link to nothing answers what it names.
+// appended, so a link to nothing answers what it names. A volume mounted in the home is
+// out of it, since the host sees only the directory beneath ([volumesRecord]).
 //
 // The answer holds no link, and is opened through home again: one put there since is
 // refused by that open, never followed out. An [unplacedLoginError] says why there
@@ -59,6 +60,9 @@ func (l boxLayout) loginPlace(home *os.Root, rel string) (string, error) {
 			continue
 		}
 		next := filepath.Join(at, part)
+		if in, _ := strings.CutPrefix(next, strings.TrimSuffix(top, "/")+"/"); l.volumeAt(in) != "" {
+			return "", &unplacedLoginError{path: rel, why: "lies in a volume mounted at ~/" + l.volumeAt(in)}
+		}
 		mode, target, err := l.look(home, top, next)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):

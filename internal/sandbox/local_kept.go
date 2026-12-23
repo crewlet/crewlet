@@ -332,6 +332,7 @@ func (l *Local) restart(ctx context.Context, box *containerBox, image string) (e
 		return "", fmt.Errorf("sandbox: making kept box %s's container again from image %s: %w",
 			box.layout.id, image, err)
 	}
+	l.recordVolumes(ctx, box.layout, box.container)
 	localLog.Info("local_sandbox_kept_recreated", "sandbox_id", box.layout.id, "image", image,
 		"was", state)
 	return executorkeep.BoxRecreated, nil

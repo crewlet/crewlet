@@ -287,6 +287,14 @@ var allowed = []Allowance{
 			"links is proven beside it on a stand-in runtime.",
 	},
 	{
+		Package: "internal/sandbox",
+		Test:    "TestARealContainersVolumeHoldsNoLogin",
+		When:    Environment,
+		Why: "Needs a usable docker or podman. It is the only case that asks a real runtime for a container's " +
+			"mounts, an image's own VOLUME among them; what the launch does with the answer is proven beside it " +
+			"on a stand-in runtime.",
+	},
+	{
 		Package: "internal/imagetest",
 		Test:    "TestABuildThatFailsSaysWhy",
 		When:    Environment,

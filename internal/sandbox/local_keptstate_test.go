@@ -96,9 +96,9 @@ func TestAKeptBoxIsTakenFromTheStateItIsIn(t *testing.T) {
 		{name: "paused", state: "paused", want: executorkeep.BoxInPlace, asked: []string{"ps", "unpause"}},
 		{name: "stopped", state: "exited", want: executorkeep.BoxInPlace, asked: []string{"ps", "start"}},
 		{name: "its container gone", state: "", want: executorkeep.BoxRecreated,
-			asked: []string{"ps", "info", "run", "exec"}},
+			asked: []string{"ps", "info", "run", "exec", "container"}},
 		{name: "its start refused", state: "exited", start: "1", want: executorkeep.BoxRecreated,
-			asked: []string{"ps", "start", "rm", "info", "run", "exec"}},
+			asked: []string{"ps", "start", "rm", "info", "run", "exec", "container"}},
 		{name: "its home gone", state: "exited", homeGone: true, gone: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {

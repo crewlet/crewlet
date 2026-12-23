@@ -5,28 +5,55 @@ package sandbox
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/imagetest"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// realContainer is the container cell on this machine's own runtime, running image. Its
-// boxes end with the test, on a failure too.
-func realContainer(t *testing.T, image string) *Local {
+// realContainer is the container cell on this machine's own runtime, running image, each
+// box with a new volume mounted at each of volumes, paths below its home. Its boxes end
+// with the test and their volumes are removed, on a failure too.
+func realContainer(t *testing.T, image string, volumes ...string) *Local {
 	t.Helper()
+	runtime := imagetest.Require(t)
+	var args, made []string
+	for _, at := range volumes {
+		name := "crewlet-test-" + uuid.NewString()
+		args, made = append(args, "-v", name+":"+DefaultHome+"/"+at), append(made, name)
+	}
 	local, err := NewLocal(LocalOptions{Placement: Container, StateDir: t.TempDir(), Image: image,
-		Runtime: imagetest.Require(t)})
+		Runtime: runtime, RunArgs: args})
 	if err != nil {
 		t.Fatalf("NewLocal: %v", err)
 	}
+	t.Cleanup(func() {
+		for _, name := range made { // once no container has it, below
+			if out, err := exec.Command(runtime, "volume", "rm", "-f", name).CombinedOutput(); err != nil {
+				t.Errorf("removing volume %s: %v: %s", name, err, out)
+			}
+		}
+	})
 	t.Cleanup(func() {
 		boxes, err := os.ReadDir(filepath.Join(local.root, "boxes"))
 		if err != nil && !os.IsNotExist(err) {
 			t.Error(err)
 		}
 		for _, box := range boxes {
+			// THE IMAGE'S OWN VOLUMES have no name of the test's, and outlive their container.
+			out, err := exec.Command(runtime, "container", "inspect", "--format",
+				`{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}} {{end}}{{end}}`, local.containerName(box.Name())).Output()
+			if err == nil {
+				made = append(made, slices.DeleteFunc(strings.Fields(string(out)), func(name string) bool {
+					return slices.Contains(made, name)
+				})...)
+			}
 			if err := local.Kill(context.WithoutCancel(t.Context()), box.Name()); err != nil {
 				t.Errorf("ending %s: %v", box.Name(), err)
 			}
@@ -85,4 +112,63 @@ func TestARealContainersLinkedLoginIsRefreshedWhereItLeads(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A LOGIN PATH A REAL CONTAINER HAS A VOLUME ON HOLDS NONE OF THE ENTRY'S, however the
+// volume came there: run_args names one at the harness's directory, or elsewhere in the
+// home where a setup step's link leads, or the image's own VOLUME line makes one no
+// command line names. The runtime names each and the box itself agrees, the job is not
+// signed in by its entry, and neither the volume nor the directory beneath it holds the
+// login.
+//
+// Mutation: ask the runtime for no mounts.
+func TestARealContainersVolumeHoldsNoLogin(t *testing.T) {
+	t.Parallel()
+	imagetest.Require(t)
+	imagetest.Pull(t, imagetest.SandboxImage())
+	for name, tc := range map[string]struct {
+		image  func(testing.TB) string
+		mounts []string // run_args'
+		at     string   // the volume the runtime is to name
+		step   string
+	}{
+		"at the directory": {mounts: []string{".claude"}, at: ".claude", step: "true"},
+		"where a link leads": {mounts: []string{"shared"}, at: "shared",
+			step: `rm -r .claude && ln -s shared/claude .claude`},
+		"the image's own": {image: volumeImage, at: ".claude", step: "true"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			image := imagetest.SandboxImage()
+			if tc.image != nil {
+				image = tc.image(t)
+			}
+			l := newLinkedLaunch(t, Container, linkedLogin{volume: tc.at, step: tc.step})
+			rig, local := newCoordRig(t), realContainer(t, image, tc.mounts...)
+			l.over(t, rig, local)
+			if _, err := rig.coordinator.Launch(t.Context(), rig.manager, l.spec(launchReq("t1"))); err != nil {
+				t.Fatalf("Launch: %v", err)
+			}
+			l.holds(t, rig, local, "t1")
+			box := rig.get("t1").SandboxID
+			got, err := local.volumesBelowHome(t.Context(), local.containerName(box))
+			if err != nil || !slices.Equal(got, []string{tc.at}) {
+				t.Errorf("the runtime names the volumes %q (%v), want %q alone", got, err, tc.at)
+			}
+			// THE BOX'S OWN ANSWER, which tells a volume beyond the home ([landedEmptyScript]).
+			if said := inBox(t, local, box, "df -P -- "+tc.at); !strings.HasSuffix(strings.TrimSpace(said), " "+DefaultHome+"/"+tc.at) {
+				t.Errorf("the box says %s lies in %q, want a filesystem of its own", tc.at, said)
+			}
+			if held := inBox(t, local, box, "find "+tc.at+" -mindepth 1"); held != "" {
+				t.Errorf("the volume holds %q, want nothing", held)
+			}
+		})
+	}
+}
+
+// volumeImage is the sandbox image with a volume at Claude Code's directory.
+func volumeImage(t testing.TB) string {
+	base := imagetest.SandboxImage()
+	return imagetest.Provide(t, imagetest.Image{Repo: "crewlet-sandbox-volume", Name: base,
+		Text: "FROM " + base + "\nVOLUME " + DefaultHome + "/.claude\n"})
 }
