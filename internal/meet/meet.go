@@ -257,6 +257,9 @@ const (
 	ReasonOutOfBudget   Reason = "out_of_budget"
 	ReasonModelsAtLimit Reason = "models_at_limit"
 	ReasonAtCapacity    Reason = "at_capacity"
+	// ReasonNoRoom: there is no room for another of its runs now, on its node or in the
+	// quota of its boxes' namespace.
+	ReasonNoRoom Reason = "no_room"
 	// ReasonBusyOnWork: its run on this work cannot take a message now:
 	// parked on a person, or a harness that reads no notes.
 	ReasonBusyOnWork Reason = "busy_on_work"
@@ -295,7 +298,7 @@ const (
 // Reasons is every reason this build knows, the set a reader that words one
 // is held to.
 var Reasons = []Reason{ReasonPaused, ReasonCompanyHeld, ReasonNoTurnEngine, ReasonOutOfBudget,
-	ReasonModelsAtLimit, ReasonAtCapacity, ReasonBusyOnWork, ReasonDepth, ReasonNotReachable,
+	ReasonModelsAtLimit, ReasonAtCapacity, ReasonNoRoom, ReasonBusyOnWork, ReasonDepth, ReasonNotReachable,
 	ReasonUnavailable, ReasonNoNode, ReasonConversationHeld, ReasonFinishingWork, ReasonSavingUsage,
 	ReasonEnded, ReasonLost, ReasonStopped, ReasonLeft}
 

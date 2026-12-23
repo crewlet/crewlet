@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
+	"reflect"
 	"slices"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 )
@@ -79,14 +82,13 @@ func (h *Host) Resweep() {
 
 // --- the sweep ------------------------------------------------------------
 
-// Sweep runs one placement pass: converge on a fair share, rate-limited,
-// in BOTH directions.
+// Sweep runs one placement pass: this node's own part of how the fleet's seats
+// are spread ([placement.Spread]), rate-limited, in BOTH directions.
 //
 // Claiming alone is only half of placement, and the half that does nothing
-// for a fleet that grows: a node that booted alone holds every seat, and
-// every peer that joins later computes a share it can never reach because
-// the seats it should take are already held by a node with no reason to let
-// go. Scaling out would then do nothing at all until something died.
+// for a fleet that grows: a node that booted alone holds every seat, and a peer
+// that joins later finds none free, held by a node with no reason to let go.
+// Scaling out would then do nothing at all until something died.
 func (h *Host) Sweep(ctx context.Context) SweepResult {
 	h.sweepMu.Lock()
 	defer h.sweepMu.Unlock()
@@ -97,6 +99,7 @@ func (h *Host) Sweep(ctx context.Context) SweepResult {
 		// would decommission every role on this node — the one misreading
 		// with a catastrophic direction — so the pass does nothing at all
 		// and the next one tries again.
+		h.seen.spread.Forget()
 		last, _ := h.LastSweep()
 		return last
 	}
@@ -107,52 +110,67 @@ func (h *Host) Sweep(ctx context.Context) SweepResult {
 	// because the answer changes the plan: a node that cannot serve its
 	// seats' work gives every one of them back and claims none, so it is not
 	// placing seats, and it says so to its peers ([placement.NodeProfile.Withdrawn])
-	// rather than leaving them to keep its share free for it.
+	// rather than leaving a seat to wait for it.
 	//
-	// It is a separate question from the readiness gate lower down because
-	// the two have opposite directions: readiness withholds CLAIMS and
-	// deliberately keeps what is held, and this gives back what is held
-	// whether or not anything is claimable. See [Config.Serviceable]. Not
-	// asked while draining, which gives everything back anyway.
+	// It is a separate question from the readiness gate because the two have
+	// opposite directions: readiness withholds CLAIMS and deliberately keeps
+	// what is held, and this gives back what is held whether or not anything is
+	// claimable. See [Config.Serviceable]. Not asked while draining, which gives
+	// everything back anyway.
 	var unfit bool
 	var unfitReason string
 	if !draining {
 		unfit, unfitReason = h.unserviceable(ctx)
 	}
-	h.setWithdrawn(ctx, unfit)
 
-	plan, liveNodes, peers := h.plan(ctx, seats, unfit)
+	// AND WHETHER IT TAKES ANY NOW, as its peers are to know before they deal a
+	// free seat to it.
+	peers, older, read := h.roster(ctx)
+	withheld := !draining && (unfit || !h.admits(ctx))
+	var blocked bool
+	var floor int
+	if !draining && !unfit {
+		blocked, floor = h.heldBack(ctx, older)
+	}
+	h.setStanding(ctx, unfit, withheld || blocked)
+	plan := placement.Compute(seats, h.self(), peers)
 
 	byHandle := make(map[string]placement.Seat, len(seats))
-	placeable := make(map[string]struct{}, len(seats))
+	runnable := make(map[uuid.UUID]struct{}, len(seats)) // here, withdrawn or not
 	for _, s := range seats {
 		byHandle[s.Handle] = s
-		placeable[s.Handle] = struct{}{}
-	}
-	for _, handle := range plan.Unplaceable {
-		delete(placeable, handle)
+		if s.Placement.Matches(h.nodeID, h.profile.Labels) {
+			runnable[s.ID] = struct{}{}
+		}
 	}
 	h.mu.Lock()
-	h.placeable = placeable
+	h.plan = plan
+	h.failures.Keep(func(id uuid.UUID) bool { _, may := runnable[id]; return may })
 	h.mu.Unlock()
 	eligible := make(map[string]struct{}, len(plan.Eligible))
 	for _, handle := range plan.Eligible {
 		eligible[handle] = struct{}{}
 	}
 
+	// EVERY SEAT THIS PASS GIVES UP goes through letGo. One whose turn is still at work
+	// is kept, and released by the pass that finds none ([Host.Release]), so a release
+	// is logged and counted once it is PROVEN, never as it is asked for: Release also
+	// reports false when teardown could not be confirmed and the seat went undead,
+	// still leased and still renewed.
 	var released []string
+	going := map[string]struct{}{}
+	letGo := func(handle string, reason ReleaseReason) bool {
+		going[handle] = struct{}{}
+		return h.Release(ctx, handle, reason)
+	}
 	for _, handle := range h.Held() {
 		seat, still := byHandle[handle]
 		if !still {
 			// A role the org no longer has: a live config apply deleted it,
 			// and holding its lease afterwards would look like ownership of
 			// something that no longer exists.
-			log.InfoContext(ctx, "seat_released_role_gone", "seat", handle)
-			// Only if the release was PROVEN. Release reports false when
-			// teardown could not be confirmed and the seat went undead —
-			// still leased, still renewed, and reported as released is
-			// exactly backwards.
-			if h.Release(ctx, handle, ReasonRoleGone) {
+			if letGo(handle, ReasonRoleGone) {
+				log.InfoContext(ctx, "seat_released_role_gone", "seat", handle)
 				released = append(released, handle)
 			}
 			continue
@@ -166,25 +184,28 @@ func (h *Host) Sweep(ctx context.Context) SweepResult {
 		if _, may := eligible[handle]; !may {
 			// Still a seat, no longer OURS to run: the placement selector
 			// changed under a live apply, or this node's labels or roles
-			// did. Released before the capacity shed, because an ineligible
-			// seat is not a question of how many we hold — no amount of
-			// spare capacity makes it ours again, and holding it means an
+			// did. No spare room makes it ours again, and holding it means an
 			// eligible peer cannot take it.
-			log.InfoContext(ctx, "seat_released_not_placeable_here", "seat", handle, "node", h.nodeID,
-				"placement", seat.Placement.String())
-			if h.Release(ctx, handle, ReasonPlacement) {
+			if letGo(handle, ReasonPlacement) {
+				log.InfoContext(ctx, "seat_released_not_placeable_here", "seat", handle, "node", h.nodeID,
+					"placement", seat.Placement.String())
+				released = append(released, handle)
+			}
+			continue
+		}
+		if h.leavingFor(handle) == ReasonUnprepared {
+			// Asked by whoever failed to prepare it, with its turn at work then.
+			if letGo(handle, ReasonUnprepared) {
 				released = append(released, handle)
 			}
 		}
 	}
 
-	// THE UNSERVICEABLE SHED, BEFORE the capacity one. A node that cannot
-	// serve its seats' work gives back EVERY seat, so there is no share
-	// left to converge on and the capacity pass below has nothing to
-	// divide.
+	// A node that cannot serve its seats' work gives back EVERY seat, so it has no
+	// part left in how the rest are spread.
 	if unfit {
 		for _, handle := range h.Held() {
-			if h.Release(ctx, handle, ReasonUnserviceable) {
+			if letGo(handle, ReasonUnserviceable) {
 				released = append(released, handle)
 			}
 		}
@@ -199,53 +220,39 @@ func (h *Host) Sweep(ctx context.Context) SweepResult {
 				"clears")
 	}
 
-	if !draining {
-		released = append(released, h.shedToCapacity(ctx, plan)...)
-	}
+	h.keepAllBut(going)
 
+	// NOTHING IS TAKEN OR GIVEN ON A ROSTER THIS PASS COULD NOT READ: what falls to
+	// this node rests on who else is there, and the last one known may be a node
+	// short or a node over.
 	var claimed []string
-	var blocked int
-	var fleetFull bool
-	// AFTER the shed above, deliberately: a node that is not ready must
-	// still give back seats it holds beyond its share, or a fleet whose
-	// newest member is mid-hydration cannot rebalance onto it and its
-	// oldest member stays over-subscribed for as long as that takes.
-	withheld := !draining && (unfit || !h.admits(ctx))
-	if !draining && !withheld {
-		// ONE BOUND PER GROUP, and nothing else: room in one group is never
-		// room in another, or a node matching a pinned seat's group and the
-		// unpinned one fills up on unpinned seats and strands the pinned one.
-		// The undead seats are already in it — [placement.Plan.Room]
-		// charges them first and squeezes the least constrained groups —
-		// so there is no total beside it to disagree with (see the
-		// placement package doc).
-		h.mu.Lock()
-		groupRoom := h.roomLocked(plan)
-		h.mu.Unlock()
-		room := 0
-		for _, r := range groupRoom {
-			room += max(r, 0)
-		}
-		room = min(room, h.claimLimit)
-		switch {
-		case room <= 0:
-		case h.fleetHoldsEverySeat(seats, plan, peers):
-			// NOTHING IS FREE, and the fleet's own counts say so: see
-			// [Host.fleetHoldsEverySeat]. Trying every seat to learn it
-			// is the standing cost this skips.
-			fleetFull = true
-		default:
-			claimed, blocked = h.claimUpTo(ctx, byHandle, plan.Groups, groupRoom, room)
+	full := read && h.fleetHoldsEverySeat(len(plan.Placeable()), peers)
+	closed := withheld || blocked
+	if !read || draining || unfit {
+		h.seen.spread.Forget()
+	} else {
+		part := h.look(ctx, plan, !full && !closed)
+		// GIVEN BACK EVEN WHILE THIS NODE TAKES NONE, or a fleet whose oldest
+		// member waits for its copy to catch up could not even out onto a newer.
+		released = append(released, h.giveAway(ctx, part.Give)...)
+		if !closed {
+			var refused bool
+			if claimed, refused = h.claim(ctx, byHandle, part.Claim); refused {
+				// An older node that is draining has no row, so only the gate knew
+				// of it: peers are told not to wait for this one either.
+				blocked, floor = h.heldBack(ctx, 0)
+				h.setStanding(ctx, false, blocked)
+			}
 		}
 	}
-
-	// WHAT THIS PASS TOOK, ADVERTISED NOW rather than at the next
-	// heartbeat, so a peer deciding whether anything is free counts it:
-	// otherwise that peer goes on trying every seat for up to a heartbeat.
-	// What a pass GIVES BACK is advertised by the release itself (see
-	// [Host.finishRelease]), whichever path releases it.
-	if len(claimed) > 0 {
-		h.renewNodePresence(ctx)
+	if full {
+		floor = 0 // nothing is free, so nothing is held back
+	} else if blocked {
+		log.WarnContext(ctx, "seat_claims_blocked_by_older_protocol", "node", h.nodeID,
+			"fleet_floor", floor, "this_node", h.protocol,
+			"hint", "an older-protocol node is still live or still holds seats; this node will claim nothing "+
+				"until it drains. Finish the rolling upgrade — do NOT roll back across a protocol "+
+				"bump without stopping the fleet first.")
 	}
 
 	if withheld {
@@ -263,7 +270,7 @@ func (h *Host) Sweep(ctx context.Context) SweepResult {
 		holding := len(h.held)
 		h.mu.Unlock()
 		log.DebugContext(ctx, "seat_claims_withheld", "node", h.nodeID,
-			"held", holding, "capacity", plan.Capacity,
+			"held", holding,
 			"hint", "this node is not ready to run new seats yet; it keeps what "+
 				"it holds and claims nothing until it is")
 	}
@@ -280,14 +287,13 @@ func (h *Host) Sweep(ctx context.Context) SweepResult {
 	h.mu.Lock()
 	result := SweepResult{
 		Held:              len(h.held),
-		Capacity:          plan.Capacity,
-		LiveNodes:         liveNodes,
+		LiveNodes:         len(plan.Nodes),
 		Claimed:           claimed,
 		Lost:              released,
 		Unplaceable:       plan.Unplaceable,
-		BlockedByProtocol: blocked,
+		BlockedByProtocol: floor,
 		Withheld:          withheld,
-		FleetFull:         fleetFull,
+		FleetFull:         full,
 	}
 	// A copy, never &result: a heartbeat appends to the stored record, and
 	// the value returned here would otherwise be the same object.
@@ -295,28 +301,28 @@ func (h *Host) Sweep(ctx context.Context) SweepResult {
 	h.last = &stored
 	h.mu.Unlock()
 
-	if len(claimed) > 0 || len(released) > 0 || blocked > 0 {
-		log.InfoContext(ctx, "seat_sweep", "node", h.nodeID, "held", result.Held, "capacity", plan.Capacity,
-			"live_nodes", liveNodes, "claimed", claimed, "released", released,
-			"blocked_by_protocol", blocked)
+	if len(claimed) > 0 || len(released) > 0 || floor > 0 {
+		log.InfoContext(ctx, "seat_sweep", "node", h.nodeID, "held", result.Held,
+			"live_nodes", result.LiveNodes, "claimed", claimed, "released", released,
+			"blocked_by_protocol", floor)
 	}
 	return result
 }
 
-// setWithdrawn records whether this node is placing seats, and tells its peers
-// the moment that changes rather than at the next heartbeat.
+// setStanding records whether this node has stepped out of placement and whether
+// it takes any seat now, and tells its peers the moment either changes rather than
+// at the next heartbeat.
 //
 // THE PEERS ARE WHO NEED IT. A node that cannot serve its seats gives them all
 // back and claims none, but its presence lease stays live — it is still a
-// member of the fleet — and a peer that went on counting it would leave its
-// share of every group free for it: those seats would sit unclaimed with no
-// node reporting anything, and a seat only it matches would never be called
-// unplaceable. Advertised, its peers divide by the nodes actually placing
-// seats and take the seats up, and a group only it matches is reported.
-func (h *Host) setWithdrawn(ctx context.Context, withdrawn bool) {
+// member of the fleet — and a peer that went on counting it would leave free
+// seats to a node that never takes one, and never call a seat only it matches
+// unplaceable. One that takes none for now keeps what it holds, and its peers deal
+// it no more than what was its own.
+func (h *Host) setStanding(ctx context.Context, withdrawn, closed bool) {
 	h.mu.Lock()
-	changed := h.withdrawn != withdrawn
-	h.withdrawn = withdrawn
+	changed := h.withdrawn != withdrawn || h.closed != closed
+	h.withdrawn, h.closed = withdrawn, closed
 	h.mu.Unlock()
 	if changed {
 		h.renewNodePresence(ctx)
@@ -365,130 +371,225 @@ func (h *Host) pruneSeatLocks(seats map[string]placement.Seat) {
 	}
 }
 
-// shedToCapacity hands back seats held above this node's fair share.
-//
-// When a peer joins every incumbent's share drops, and only this acts on it.
-// PER GROUP, like claiming: room is not fungible across groups (placement
-// package doc), so a node over its share of one group gives back seats of THAT
-// group whatever room it has in another.
-//
-// AND THE UNDEAD, through the same number: a seat whose teardown could not be
-// proven still counts, and [placement.Plan.Room] charges it first. VOLUNTARY:
-// the in-flight turn finishes before the consumer detaches. CONVERGENT: shares
-// are ceil(group size / eligible nodes), so a shed node cannot re-claim.
-func (h *Host) shedToCapacity(ctx context.Context, plan placement.Plan) []string {
-	h.mu.Lock()
-	candidates := h.overCapacityLocked(plan)
-	h.mu.Unlock()
+// --- this node's part ------------------------------------------------------
 
-	limit := min(h.releaseLimit, len(candidates))
-	var shed []string
-	for _, handle := range candidates[:limit] {
-		h.mu.Lock()
-		held := len(h.held)
-		h.mu.Unlock()
-		log.InfoContext(ctx, "seat_released_over_capacity", "seat", handle, "held", held, "capacity", plan.Capacity)
-		h.Release(ctx, handle, ReasonDrain)
-
-		// A release whose teardown could not be proven keeps the lease —
-		// the seat leaves the held set but lands among the undead, so no
-		// peer can take it. Reporting that as shed would claim the
-		// rebalance made room it did not make, and this node would shed a
-		// second seat next sweep on top of one it is still serving.
-		h.mu.Lock()
-		_, stillHeld := h.held[handle]
-		_, stillDead := h.undead[handle]
-		h.mu.Unlock()
-		if !stillHeld && !stillDead {
-			shed = append(shed, handle)
+// look works out what this node takes and gives now ([placement.Spread]), nothing
+// where nothing can have changed it. free is that a seat it could take is free.
+//
+// NOT ON EVERY PASS. A look lists every seat's lease and what it uses, two messages a
+// seat on every node, and the rows this pass has already read say whether a seat is free
+// and whether any node changed. So a node looks where one it could take is free, where the
+// rows are not the ones it last looked at, where a move of its own is still to come, and
+// every [LookInterval], since what agents use moves without any row changing.
+//
+// A LOOK THAT COULD NOT BE READ WHOLE IS NONE: a seat dealt without its lease's
+// last node, or on half the leases, falls elsewhere than its peers have it. What the
+// agents use is the exception ([placement.Look.Unread]).
+func (h *Host) look(ctx context.Context, plan placement.Plan, free bool) placement.Arrangement {
+	if len(plan.Eligible) == 0 {
+		return placement.Arrangement{} // it may run none of them, so it has no part
+	}
+	now := h.now()
+	if !free && !h.seen.unsettled && elapsed(now, h.seen.at) < LookInterval &&
+		reflect.DeepEqual(plan.Nodes, h.seen.nodes) {
+		h.seen.spread.Forget()
+		return placement.Arrangement{}
+	}
+	unread := func(err error) placement.Arrangement {
+		log.WarnContext(ctx, "seat_holders_unavailable", "node", h.nodeID, "error", err)
+		h.seen.spread.Forget()
+		return placement.Arrangement{}
+	}
+	holders, err := h.holders(ctx, plan)
+	if err != nil {
+		return unread(err)
+	}
+	// AFTER THE LEASES. A node that gives a seat away names its next one and then
+	// lets go, so a hint read before a lease that is gone may still name the giver.
+	var last map[string]string
+	if len(holders) < len(plan.Placeable()) {
+		if last, err = h.lastNodes(ctx, plan); err != nil {
+			return unread(err)
 		}
 	}
-	return shed
+	loads, err := h.readLoads(ctx)
+	part := h.seen.spread.Arrange(now, plan, placement.Look{
+		Holders: holders, Last: last, Staying: h.staying(holders), Loads: loads, Unread: err != nil})
+	h.seen.at, h.seen.nodes, h.seen.unsettled = now, plan.Nodes, part.Unsettled
+	return part
 }
 
-// overCapacityLocked is every running seat this node holds beyond what
-// [placement.Plan.Room] lets it keep, in the order they are given back:
-// least constrained groups first, so when the release limit cuts a pass
-// short a pinned seat — the one with the fewest other homes — is the last
-// to go. The caller holds h.mu.
+// holders is the node that holds each held seat, by handle: by the seats' leases
+// for every other node, and BY THIS NODE'S OWN BOOKS FOR ITS OWN, which are ahead
+// of any listing.
 //
-// Sorted within a group, and NOT ordered by the preferred hint the way
-// claiming is. The hint records the last node to claim a seat, which for
-// every seat this node holds is this node — so it cannot discriminate among
-// them, and ordering by it would only look like it was doing something. A
-// stable order is what matters: it makes a shed reproducible, and two nodes
-// rebalancing at once hold disjoint sets, so they cannot collide.
-func (h *Host) overCapacityLocked(plan placement.Plan) []string {
-	running := make([][]string, len(plan.Groups))
-	for i, g := range plan.Groups {
-		for _, handle := range g.Handles {
-			if _, ok := h.held[handle]; ok {
-				running[i] = append(running[i], handle)
-			}
-		}
-		slices.Sort(running[i])
+// A LEASE OF ITS OWN THAT ITS BOOKS DO NOT HAVE is of a claim whose answer was lost, and the
+// seat is free to it; or, naming another node, of a seat it gave away and could not let go
+// of. That one is held until it lapses: as a free seat it would lie, and the node it names,
+// which every other node reads it as kept from, would be given none for it.
+func (h *Host) holders(ctx context.Context, plan placement.Plan) (map[string]string, error) {
+	leases, err := h.backend.ListLive(ctx, coord.ClassSeat)
+	if err != nil {
+		return nil, err
 	}
+	at := make(map[string]string, len(leases))
+	for _, lease := range leases {
+		if lease.Owner != h.owner || lease.Preferred != h.nodeID {
+			at[lease.Resource] = incarnation.Node(lease.Owner)
+		}
+	}
+	out := make(map[string]string, len(leases))
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, seat := range plan.Placeable() {
+		if h.holdsLeaseLocked(seat.Handle) {
+			out[seat.Handle] = h.nodeID
+		} else if node, held := at[coord.SeatResource(seat.ID)]; held {
+			out[seat.Handle] = node
+		}
+	}
+	return out, nil
+}
 
-	room := h.roomLocked(plan)
-	var out []string
-	for i := len(room) - 1; i >= 0; i-- {
-		// Room only ever reads negative by running seats of the group —
-		// the undead ones are what it charged first, not what it counts
-		// down — so the surplus is always theirs to give.
-		out = append(out, running[i][:max(-room[i], 0)]...)
+// lastNodes is the node each seat's lease last named, by handle.
+func (h *Host) lastNodes(ctx context.Context, plan placement.Plan) (map[string]string, error) {
+	named, err := h.backend.PreferredNodes(ctx, coord.ClassSeat)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(named))
+	for _, seat := range plan.Placeable() {
+		if node, ok := named[coord.SeatResource(seat.ID)]; ok {
+			out[seat.Handle] = node
+		}
+	}
+	return out, nil
+}
+
+// staying is the seats this node has the lease of and cannot give to another now: one with a
+// turn at work, one whose teardown is unproven, one it gave away already, and one its last
+// process still has the lease of. None is still being taken: that is this pass's own work, and
+// comes after.
+func (h *Host) staying(holders map[string]string) map[string]struct{} {
+	out := map[string]struct{}{}
+	for handle, node := range holders {
+		if node != h.nodeID {
+			continue
+		}
+		// Asked before the lock: whoever answers may be asking this host something.
+		working := h.atWork != nil && h.atWork(handle)
+		h.mu.Lock()
+		_, held := h.held[handle]
+		h.mu.Unlock()
+		if working || !held {
+			out[handle] = struct{}{}
+		}
 	}
 	return out
 }
 
-// roomLocked is [placement.Plan.Room] over what this node holds: the seats it
-// runs, and the undead ones it cannot give back. The caller holds h.mu.
-func (h *Host) roomLocked(plan placement.Plan) []int {
-	return plan.Room(func(handle string) bool {
-		_, ok := h.held[handle]
-		return ok
-	}, slices.Collect(maps.Keys(h.undead)))
+// readLoads is what each seat's runs use ([Config.Loads]), and what was read before beside the
+// error where it cannot be read now. Where nobody measures it every seat weighs alike.
+//
+// IN EVERY LOOK, as the leases are: two nodes that go by averages of different ages work out
+// different moves, and give a seat back and forth.
+func (h *Host) readLoads(ctx context.Context) (map[uuid.UUID]placement.Load, error) {
+	if h.loads == nil {
+		return nil, nil
+	}
+	loads, err := h.loads(ctx)
+	if err != nil {
+		log.WarnContext(ctx, "seat_loads_unavailable", "node", h.nodeID, "error", err,
+			"hint", "free seats are dealt by what was last read of what agents use; where nothing "+
+				"was, by number. No seat is moved until it can be read")
+		return h.seen.loads, err
+	}
+	h.seen.loads = loads
+	return loads, nil
 }
 
-// claimUpTo takes at most room seats in all and at most groupRoom[i] of
-// groups[i], and reports the fleet's protocol floor when the mixed-version
-// gate stopped it.
+// giveAway hands each seat to the node its move names, and reports those that left.
 //
-// A SEAT IS TAKEN ONLY AGAINST ITS OWN GROUP'S ROOM, never another group's
-// spare share, or a pinned seat would be stranded. THE FLOOR IS ASKED ONLY WHEN
-// THE GATE REFUSED A CLAIM, never because a pass took nothing: it spans every
-// live lease, so asked each sweep the node took in the fleet's heartbeats (about
-// 670 messages a second at ten thousand seats). A GATE REFUSAL ENDS THE PASS:
-// the gate is fleet-wide (coord.Refusal).
-//
-// byHandle maps handle to seat: a claim needs the id its lease is named by.
-func (h *Host) claimUpTo(ctx context.Context, byHandle map[string]placement.Seat,
-	groups []placement.Group, groupRoom []int, room int) ([]string, int) {
-
-	var claimed []string
-	for _, c := range h.claimOrder(ctx, byHandle, groups, groupRoom) {
-		if len(claimed) >= room {
-			break
-		}
-		if groupRoom[c.group] <= 0 {
+// ONE WHOSE TURN BEGAN SINCE THIS NODE LOOKED STAYS ([Host.closeForItsTurns]). THE NODE IS
+// NAMED IN THE LEASE as it is let go ([Host.finishRelease]), so every node deals the free
+// seat to the same one.
+func (h *Host) giveAway(ctx context.Context, moves []placement.Move) []string {
+	var gone []string
+	for _, m := range moves {
+		// A teardown that could not be proven keeps the lease, so no peer can take
+		// the seat, and reporting it as given would claim room this node has not made.
+		if !h.releaseTo(ctx, m.Seat, ReasonRebalance, m.To) {
 			continue
 		}
-		took, refused, stop := h.tryClaim(ctx, c.seat)
-		if took {
-			claimed = append(claimed, c.seat.Handle)
-			groupRoom[c.group]--
+		log.InfoContext(ctx, "seat_given_away", "seat", m.Seat, "node", h.nodeID, "to", m.To,
+			"level", math.Round(m.Level*100)/100, "to_level", math.Round(m.ToLevel*100)/100)
+		gone = append(gone, m.Seat)
+	}
+	return gone
+}
+
+// claim takes the free seats that fell to this node, in their order and at most
+// [Config.ClaimLimit] of them, and reports whether the mixed-version gate refused.
+//
+// A GATE REFUSAL ENDS THE PASS: the gate is fleet-wide (coord.Refusal). A seat this node
+// could not start or keep waits out its backoff.
+//
+// THE PEERS ARE TOLD AT ONCE that this node takes seats and, as it is done, which it took: a
+// start can take a minute, in which it is given no more ([placement.NodeProfile.Starting]),
+// and a peer that counted them as free would go on listing every seat's lease. What a pass
+// gives back is told by the release itself ([Host.finishRelease]).
+func (h *Host) claim(ctx context.Context, byHandle map[string]placement.Seat, handles []string) (claimed []string, refused bool) {
+	defer func() {
+		h.mu.Lock()
+		said := h.starting
+		h.starting = false
+		h.mu.Unlock()
+		if said || len(claimed) > 0 {
+			h.renewNodePresence(ctx)
 		}
-		if refused == coord.RefusedProtocol {
-			// "An older-protocol node is live and this build refuses to
-			// claim beside it" — an upgrade that has stalled, and
-			// invisible without this — rather than "peers hold
-			// everything", which is normal.
-			return claimed, h.protocolBlock(ctx)
+	}()
+	now := h.now()
+	h.mu.Lock()
+	maps.DeleteFunc(h.acquireBackoffs, func(_ string, until time.Time) bool { return !until.After(now) })
+	handles = slices.DeleteFunc(slices.Clone(handles), func(handle string) bool {
+		_, waits := h.acquireBackoffs[handle]
+		return waits
+	})
+	h.mu.Unlock()
+
+	for _, handle := range handles {
+		if len(claimed) >= h.claimLimit {
+			break
+		}
+		h.sayStarting(ctx, byHandle[handle].ID)
+		took, why, stop := h.tryClaim(ctx, byHandle[handle])
+		if took {
+			claimed = append(claimed, handle)
+		}
+		if why == coord.RefusedProtocol {
+			h.seen.refused = true
+			return claimed, true
 		}
 		if stop {
 			break
 		}
 	}
-	return claimed, 0
+	return claimed, false
+}
+
+// sayStarting tells the peers that this pass takes seats, before the first it takes.
+//
+// NOT OF ONE THIS NODE LATELY FAILED TO START ([placement.Failures.Count]): it is tried again
+// every [AcquireBackoff] for as long as no node can start it, and each time the fleet would
+// put off what it was about to even out.
+func (h *Host) sayStarting(ctx context.Context, seat uuid.UUID) {
+	h.mu.Lock()
+	say := !h.starting && h.failures.Count(h.now(), seat) == 0
+	h.starting = h.starting || say
+	h.mu.Unlock()
+	if say {
+		h.renewNodePresence(ctx)
+	}
 }
 
 // tryClaim takes one seat, reporting whether it was established, why it was
@@ -605,6 +706,7 @@ func (h *Host) tryClaim(ctx context.Context, seat placement.Seat) (took bool, re
 	if cutBy == "" && err == nil {
 		entry.establishing = false
 		entry.cut = nil
+		h.failures.Started(h.now(), seat.ID)
 	}
 	h.mu.Unlock()
 	if cutBy != "" && err == nil {
@@ -619,10 +721,9 @@ func (h *Host) tryClaim(ctx context.Context, seat placement.Seat) (took bool, re
 		// an MCP fork each time.
 		//
 		// A CUT IS SAID AS ONE, not as a hook that failed: a drain's is the
-		// node leaving, and a lost lease's is a peer holding the seat. The
-		// drain's alone is not backed off, because the node is leaving and a
-		// backoff speaks only about a claim it will not make; a lost lease
-		// is, as [Host.dropLostSeat] backs off any lease it lost.
+		// node leaving, and a lost lease's is a peer holding the seat. Neither
+		// is a failure of the start: whether this node could have kept the
+		// lease, the heartbeat that cut it has said ([heldSeat.unkept]).
 		switch cutBy {
 		case cutDrained:
 			log.InfoContext(ctx, "seat_acquire_cut", "seat", handle, "epoch", lease.Epoch,
@@ -631,13 +732,11 @@ func (h *Host) tryClaim(ctx context.Context, seat placement.Seat) (took bool, re
 			log.WarnContext(ctx, "seat_acquire_cut", "seat", handle, "epoch", lease.Epoch,
 				"cause", string(cutBy), "error", err,
 				"hint", "the seat's lease was lost while it was being taken, so a peer may "+
-					"hold it; this node gives it back and stands back for one backoff")
+					"hold it; this node gives it back")
 		default:
 			log.ErrorContext(ctx, "seat_acquire_hook_failed", "seat", handle, "epoch", lease.Epoch, "error", err)
-		}
-		if cutBy != cutDrained {
 			h.mu.Lock()
-			h.acquireBackoffs[handle] = h.now().Add(h.acquireBackoff)
+			h.standBackLocked(seat)
 			h.mu.Unlock()
 		}
 		// Fenced, and already inside this seat's lock. The reason tells the
@@ -656,7 +755,7 @@ func (h *Host) tryClaim(ctx context.Context, seat placement.Seat) (took bool, re
 		if cutBy == cutDrained {
 			stop = WithStopBudget(stop, drainStop)
 		}
-		h.releaseLocked(WithinStop(stop, h.ttl), handle, ReasonAcquireFailed)
+		h.releaseLocked(WithinStop(stop, h.ttl), handle, ReasonAcquireFailed, "")
 		return false, "", false
 	}
 
@@ -688,208 +787,120 @@ func (h *Host) giveBackUnattached(ctx context.Context, handle string, lease coor
 	}
 }
 
-// candidate is a seat a pass may try, and the index of its group in the
-// plan — the room it is claimed against.
-type candidate struct {
-	seat  placement.Seat
-	group int
-}
-
-// claimOrder is the unheld seats this node may run, in the groups it has room
-// in, most constrained group first and its preferred ones first within each.
+// heldBack reports whether an older-protocol node keeps this one from taking any
+// seat, and at which protocol (zero where the fleet's floor could not be read).
+// older is the lowest below this node's among the live nodes' rows, zero for none.
 //
-// The plan's groups arrive already filtered by placement: eligibility is not a
-// preference to sort. A group with no room contributes nothing.
-//
-// GROUPS BEFORE HINTS: fewest eligible nodes first, so a claim limit that cuts a
-// pass short has taken the seats with the fewest other homes. The hint orders
-// seats WITHIN a group, stickiness only: never a claim precondition or a reason
-// to skip, since it outlives the node that set it. Sorted so every node walks
-// the list alike and none collides forever; recent failures wait out a backoff.
-func (h *Host) claimOrder(ctx context.Context, byHandle map[string]placement.Seat,
-	groups []placement.Group, groupRoom []int) []candidate {
-
-	now := h.now()
-	h.mu.Lock()
-	for handle, until := range h.acquireBackoffs {
-		if !until.After(now) {
-			delete(h.acquireBackoffs, handle)
-		}
+// THE FLOOR IS ASKED ONLY ONCE THE GATE HAS REFUSED A CLAIM, for a node that is
+// draining and so has no row: it spans every live lease, so asked each sweep the
+// node took in the fleet's heartbeats (about 670 messages a second at ten thousand
+// seats).
+func (h *Host) heldBack(ctx context.Context, older int) (blocked bool, floor int) {
+	if older > 0 {
+		return true, older
 	}
-	perGroup := make([][]string, len(groups))
-	total := 0
-	orderable := false
-	for i, g := range groups {
-		if groupRoom[i] <= 0 {
-			continue
-		}
-		for _, handle := range g.Handles {
-			if _, skip := h.held[handle]; skip {
-				continue
-			}
-			if _, skip := h.undead[handle]; skip {
-				continue
-			}
-			if _, skip := h.acquireBackoffs[handle]; skip {
-				continue
-			}
-			perGroup[i] = append(perGroup[i], handle)
-		}
-		slices.Sort(perGroup[i])
-		total += len(perGroup[i])
-		orderable = orderable || len(perGroup[i]) >= 2
+	if !h.seen.refused {
+		return false, 0
 	}
-	h.mu.Unlock()
-
-	// NOTHING TO ORDER, so nothing to read. The hint orders seats within a
-	// group, so a pass where no group has two candidates has exactly one
-	// ordering, and the hint read below is a walk of the epochs
-	// bucket — which has no TTL and is never pruned, so it holds a record
-	// for every resource the deployment has ever leased. Paying that on the
-	// five-second sweep to sort a list that cannot be sorted is waste in the
-	// one state it is most likely to be in: a node one seat short of
-	// capacity, or one whose every remaining candidate is in acquire
-	// backoff. The second is the case the backoff exists to calm, so
-	// spending a full-bucket read there works directly against it.
-	var hinted map[string]struct{}
-	if orderable {
-		got, err := h.backend.PreferredResources(ctx, coord.ClassSeat, h.nodeID)
-		if err == nil {
-			hinted = got
-		}
-	}
-
-	out := make([]candidate, 0, total)
-	for i, handles := range perGroup {
-		var rest []candidate
-		for _, handle := range handles {
-			c := candidate{seat: byHandle[handle], group: i}
-			// The hint is on the LEASE, which is named by the seat's id.
-			if _, ok := hinted[coord.SeatResource(c.seat.ID)]; ok {
-				out = append(out, c)
-				continue
-			}
-			rest = append(rest, c)
-		}
-		out = append(out, rest...)
-	}
-	return out
-}
-
-// protocolBlock reports the fleet's protocol floor once the mixed-version gate
-// has refused one of this pass's claims, and zero when the floor it names is no
-// longer below this node's.
-//
-// Asked only then, which is what makes it cheap: the claim the gate refused
-// has just judged the same view, so the floor is read from a view that is
-// already running rather than one started to answer it.
-func (h *Host) protocolBlock(ctx context.Context) int {
-	const hint = "an older-protocol node is still live or still holds seats; this node will claim nothing " +
-		"until it drains. Finish the rolling upgrade — do NOT roll back across a protocol " +
-		"bump without stopping the fleet first."
 	floor, found, err := h.backend.FleetProtocolFloor(ctx)
 	switch {
 	case err != nil:
-		// The gate DID refuse — that much the claim said — so the stall
-		// is reported even when the floor to name could not be read.
-		log.WarnContext(ctx, "seat_claims_blocked_by_older_protocol", "node", h.nodeID,
-			"fleet_floor", "unknown", "this_node", h.protocol, "error", err, "hint", hint)
-		return 0
+		// The gate DID refuse, and nothing says it would not again.
+		log.WarnContext(ctx, "fleet_protocol_floor_unavailable", "node", h.nodeID, "error", err)
+		return true, 0
 	case !found || floor >= h.protocol:
-		// The older lease went between the refusal and this read: the
-		// next pass claims.
-		return 0
+		h.seen.refused = false
+		return false, 0
 	}
-	log.WarnContext(ctx, "seat_claims_blocked_by_older_protocol", "node", h.nodeID,
-		"fleet_floor", floor, "this_node", h.protocol, "hint", hint)
-	return floor
+	return true, floor
 }
 
 // --- membership -----------------------------------------------------------
 
-// plan works out what this node may claim and how much, plus the live
-// seat-running node count.
+// roster reads the live nodes' rows, and the lowest protocol below this node's
+// among them (zero for none).
 //
-// When the fleet cannot be read, the LAST KNOWN membership is reused rather
-// than assuming a fleet of one: a partial store failure would otherwise turn
-// every node into "I should own everything", and whoever sweeps first would
-// take the claim limit each pass until it holds the lot. Before the first
-// successful read a fleet of one, this node, is the honest assumption.
-//
-// The third result is the PEERS AS READ BY THIS PASS, and nil when the read
-// failed: a stale roster is good enough to size a share by, and not good
-// enough to conclude from that nothing is free ([Host.fleetHoldsEverySeat]).
-func (h *Host) plan(ctx context.Context, seats []placement.Seat,
-	withdrawn bool) (placement.Plan, int, []placement.NodeProfile) {
-
-	var live, peers []placement.NodeProfile
-
+// When they cannot be read the LAST KNOWN ones come back, and false: good enough to
+// say which seats this node may keep and which nobody may run, and not good enough
+// to take a seat or give one away by.
+func (h *Host) roster(ctx context.Context) (live []placement.NodeProfile, older int, read bool) {
 	leases, err := h.backend.ListLive(ctx, coord.ClassNode)
 	if err != nil {
 		h.mu.Lock()
 		live = slices.Clone(h.liveProfiles)
 		h.mu.Unlock()
-		log.WarnContext(ctx, "seat_capacity_unavailable", "node", h.nodeID,
+		log.WarnContext(ctx, "seat_roster_unavailable", "node", h.nodeID,
 			"assumed_live_nodes", max(1, len(live)), "error", err)
-	} else {
-		live = make([]placement.NodeProfile, 0, len(leases))
-		for _, lease := range leases {
-			if profile, ok := placement.FromLease(lease); ok {
-				live = append(live, profile)
-			}
-		}
-		h.mu.Lock()
-		h.liveProfiles = live
-		h.mu.Unlock()
-		peers = live
+		return live, 0, false
 	}
+	live = make([]placement.NodeProfile, 0, len(leases))
+	for _, lease := range leases {
+		if profile, ok := placement.FromLease(lease); ok {
+			live = append(live, profile)
+		}
+		if lease.Protocol < h.protocol && (older == 0 || lease.Protocol < older) {
+			older = lease.Protocol
+		}
+	}
+	h.mu.Lock()
+	h.liveProfiles = live
+	h.mu.Unlock()
+	h.checkFleetRoles(append(slices.Clone(live), h.profile))
+	return live, older, true
+}
 
+// self is this node as its peers are to see it now: what it is, and how it stands.
+func (h *Host) self() placement.NodeProfile {
 	me := h.profile
-	me.Withdrawn = withdrawn
-	plan := placement.Compute(seats, me, live)
-	h.checkFleetRoles(append(slices.Clone(live), me))
-	return plan, plan.SeatNodes, peers
-}
-
-// fleetHoldsEverySeat reports whether the live seat-running nodes, by their
-// own counts, hold every seat any of them may run — in which case a pass with
-// room has nothing to claim and tries nothing.
-//
-// It asks the advertised counts rather than trying every seat (about four
-// thousand messages per pass at two thousand seats). Safe to be wrong: a claim
-// is still the lease's compare-and-set, and it errs toward TRYING. It reads FULL
-// with a seat free only while a count outlives what its node holds, which a
-// renewal or release ([Host.finishRelease]) corrects. Only leases on placeable
-// seats count, or an undead seat whose role is gone would stand in for a free
-// one ([Host.placedCount]). OWN COUNT FROM MEMORY, never this node's own row, a
-// renewal old.
-func (h *Host) fleetHoldsEverySeat(seats []placement.Seat, plan placement.Plan,
-	peers []placement.NodeProfile) bool {
-
-	if peers == nil {
-		return false
+	if h.room != nil {
+		me.Room = h.room()
 	}
-	held := h.placedCount()
-	for _, p := range peers {
-		if p.ID == h.nodeID || !p.RunsSeats() {
-			continue
-		}
-		held += p.Held
-	}
-	return held >= len(seats)-len(plan.Unplaceable)
-}
-
-// placedCount is how many seat leases this node holds on seats some live node
-// may run ([Host.placeable]): the seats it runs and the undead ones it is
-// still renewing, less any lease on a seat outside that set.
-func (h *Host) placedCount() int {
+	now := h.now()
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	me.Withdrawn, me.Closed, me.Starting = h.withdrawn, h.closed, h.starting
+	me.Held = h.placedLocked()
+	me.Failed, me.Failing = h.failures.Row(now), h.failures.Failing(now, h.plan)
+	return me
+}
+
+// fleetHoldsEverySeat reports whether the live nodes placing seats, by their
+// own counts, hold every one of the placeable seats — in which case there is none
+// to look for.
+//
+// Safe to be wrong: a claim is still the lease's compare-and-set, and it errs
+// toward LOOKING. It reads FULL with a seat free only while a count outlives what
+// its node holds, which a renewal or release ([Host.finishRelease]) corrects. Only
+// leases on placeable seats count, or an undead seat whose role is gone would stand
+// in for a free one ([Host.placedLocked]). OWN COUNT FROM MEMORY, never this node's
+// own row, a renewal old.
+func (h *Host) fleetHoldsEverySeat(placeable int, peers []placement.NodeProfile) bool {
+	h.mu.Lock()
+	held := h.placedLocked()
+	h.mu.Unlock()
+	for _, p := range peers {
+		if p.ID != h.nodeID && p.RunsSeats() {
+			held += p.Held
+		}
+	}
+	return held >= placeable
+}
+
+// holdsLeaseLocked reports whether this node has the seat's lease in the store: it
+// runs the seat, or could not prove its teardown. The caller holds h.mu.
+func (h *Host) holdsLeaseLocked(handle string) bool {
+	_, held := h.held[handle]
+	_, undead := h.undead[handle]
+	return held || undead
+}
+
+// placedLocked is how many seat leases this node holds on seats some live node
+// may run ([placement.Plan.Placeable]): the seats it runs and the undead ones it is
+// still renewing, less any lease on a seat outside that set. The caller holds h.mu.
+func (h *Host) placedLocked() int {
 	n := 0
-	for handle := range h.placeable {
-		if _, ok := h.held[handle]; ok {
-			n++
-		} else if _, ok := h.undead[handle]; ok {
+	for _, seat := range h.plan.Placeable() {
+		if h.holdsLeaseLocked(seat.Handle) {
 			n++
 		}
 	}
@@ -980,27 +991,20 @@ func (h *Host) fleetRoleEdges(live []placement.NodeProfile) roleEdges {
 	return out
 }
 
-// PresenceMeta is what a node's presence lease carries: the placement half —
-// its profile's roles, labels and broker, how many seats it holds
-// (placement.HeldKey) and, only while it is, its withdrawal
-// (placement.WithdrawnKey) — then, on a Gitlet node, what its git cache gives
-// its background work ([coord.GitBackgroundKey]; nil on a node without the
-// gitlet role, which writes no key), and its status core under its own key
+// PresenceMeta is what a node's presence lease carries: its profile, what it is and
+// how it stands ([placement.NodeProfile.Meta]), then, on a Gitlet node, what its git
+// cache gives its background work ([coord.GitBackgroundKey]; nil on a node without
+// the gitlet role, which writes no key), and its status core under its own key
 // ([coord.StatusKey]; nil where the node did not say, which writes none).
 //
 // PURE, AND THE ONE ASSEMBLER: the beat builds its presence through it, and so
 // does internal/engine's TestThePresenceLeaseAtItsWorstFitsItsBound, which
 // derives [coord.MaxLeaseMetaBytes] from every input at its limit — so the
 // bound and the beat cannot assemble a presence two ways.
-func PresenceMeta(profile placement.NodeProfile, held int, withdrawn bool, gitBackground *int64,
-	status *coord.NodeStatus) map[string]any {
+func PresenceMeta(profile placement.NodeProfile, gitBackground *int64, status *coord.NodeStatus) map[string]any {
 	// [placement.NodeProfile.Meta] returns a fresh map per call, so the
 	// payload is built for this beat and belongs to no one else.
 	meta := profile.Meta()
-	meta[placement.HeldKey] = held
-	if withdrawn {
-		meta[placement.WithdrawnKey] = true
-	}
 	if gitBackground != nil {
 		meta[coord.GitBackgroundKey] = *gitBackground
 	}
@@ -1013,25 +1017,21 @@ func PresenceMeta(profile placement.NodeProfile, held int, withdrawn bool, gitBa
 // presenceMeta is what this node advertises to its peers ([PresenceMeta]),
 // both halves re-sent on every heartbeat. A node with no status hook publishes
 // only the placement half, so readers tell "did not say" from "said zero".
-// The seat count ([Host.fleetHoldsEverySeat]), the withdrawal and a Gitlet
-// node's budget, zero included ([coord.GitBackgroundKey]), are written
-// unconditionally: the host's own facts. The hook is BOUNDED, since a wedged
+// How the node stands ([Host.self]) and a Gitlet node's budget, zero included
+// ([coord.GitBackgroundKey]), are written unconditionally: the host's own facts. The hook is BOUNDED, since a wedged
 // store would hold this presence-renewing beat until the watchdog shot the
 // process; one that does not answer ([Config].Status) publishes the placement
 // half alone. AND THE WHOLE IS MEASURED: the store refuses a Meta past
 // [coord.MaxLeaseMetaBytes] and a refused beat renews nothing, so such a status
 // is dropped like an unanswered hook, said at ERROR; only the column is lost.
 func (h *Host) presenceMeta(ctx context.Context, logger *slog.Logger) map[string]any {
-	h.mu.Lock()
-	withdrawn := h.withdrawn
-	h.mu.Unlock()
 	var git *int64
 	if h.gitBackground != nil {
 		budget := h.gitBackground()
 		git = &budget
 	}
-	held := h.placedCount()
-	placed := PresenceMeta(h.profile, held, withdrawn, git, nil)
+	me := h.self()
+	placed := PresenceMeta(me, git, nil)
 	if h.status == nil {
 		return placed
 	}
@@ -1045,7 +1045,7 @@ func (h *Host) presenceMeta(ctx context.Context, logger *slog.Logger) map[string
 	if err != nil {
 		return placed
 	}
-	whole := PresenceMeta(h.profile, held, withdrawn, git, &status)
+	whole := PresenceMeta(me, git, &status)
 	size, err := coord.LeaseMetaBytes(whole)
 	if err == nil && size <= coord.MaxLeaseMetaBytes {
 		return whole
@@ -1087,7 +1087,7 @@ func (h *Host) statusBudget() time.Duration {
 //
 // Ungated: presence is membership, not work. Through the mixed-version gate a
 // newer-protocol node would be invisible during the rolling upgrade the gate
-// exists for, and its peers would divide the seats by a count excluding it.
+// exists for, and so would everything it says of itself.
 func (h *Host) renewNodePresence(ctx context.Context) {
 	if h.Draining() {
 		return
@@ -1127,7 +1127,8 @@ func (h *Host) renewNodePresence(ctx context.Context) {
 	if lease == nil {
 		log.WarnContext(ctx, "node_presence_refused", "node", h.nodeID,
 			"hint", "another process holds this node id's presence lease; two processes "+
-				"sharing one node id will miscount the fleet and each compute too small a share")
+				"sharing one node id look like one to the fleet, which spreads its agents by what "+
+				"only one of them says")
 		return
 	}
 

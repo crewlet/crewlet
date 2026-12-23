@@ -1,0 +1,223 @@
+name: harnesses
+
+# EVERY HARNESS'S NEWEST RELEASE, DRIVEN EVERY DAY AS THE ENGINE DRIVES IT.
+# A box runs whatever release its harness updated itself to, so a release that
+# changes what the engine reads of it is met here within a day: `go doc
+# ./internal/harnesscheck` says what is held, and CONTRIBUTING.md ("Every
+# harness's newest release is checked every day") what to do about an issue.
+# Never a required check: a vendor's release is no fault of a pull request's.
+#
+# Each leg installs one harness by its vendor's own one line and runs the check
+# on it against a stand-in model on the same machine: no vendor is asked, and
+# there is no key to hold. A release is never named, here or in the check.
+#
+# WHAT A VENDOR SHIPPED TODAY IS UNTRUSTED CODE. It runs as a user of its own,
+# without the runner's sudo, docker group or home, in a job whose token reads
+# nothing and which restores and saves no cache. What it leaves is text, read
+# as that user and bounded. The one job that may write (issues, nothing else)
+# starts after it on another machine, and runs only this repository's script.
+#
+# Exit 0 is a harness that holds. Exit 1 is one that does not: ONE issue per
+# harness, titled `<harness>: its newest release fails the daily check`, says
+# what broke (scripts/keep-issue.cjs opens, rewrites and closes it). Anything
+# else is a leg that could not tell (an installer that failed, a check that
+# never ended), which fails and leaves its issue as it was.
+
+on:
+  schedule:
+    # 04:43 UTC, off the hour, where every repository's schedule queues.
+    - cron: '43 4 * * *'
+  # On any branch: how a fix to a runner or a profile is tried on them all.
+  workflow_dispatch:
+  # The check's own files alone, to try a change to it on the real harnesses.
+  pull_request:
+    paths:
+      - "internal/harnesscheck/**"
+      - "internal/providers/llm/wiretest/**"
+      - ".github/workflows/harnesses.yml"
+
+permissions: {}
+
+# main's runs wait for each other, since two would each open an issue, and for
+# no other branch's.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  build:
+    name: the check
+    # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # Compiled once for every leg, its note helper beside it and stamped as
+      # `make crewlet` builds an engine's.
+      - name: compile the check
+        run: |
+          go run ./scripts/notehelper -out check -digest-file "$RUNNER_TEMP/digest"
+          go test -c -vet=off -o check/harnesscheck.test -ldflags \
+            "-X github.com/crewlet/crewlet/internal/notehelper/helpersource.digest=$(cat "$RUNNER_TEMP/digest")" \
+            ./internal/harnesscheck
+          tar --mode=a+rX -cf check.tar check # for each leg's own user to run
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: check
+          path: check.tar
+          retention-days: 1
+
+  check:
+    name: ${{ matrix.harness }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      # sed's script for what the vendor's code printed: the runner takes a
+      # command from a line that starts with `::` or holds `##[`.
+      AS_TEXT: 's/^/| /; s/##\[/## [/g'
+    strategy:
+      fail-fast: false
+      # Held to the harnesses this build drives by
+      # TestEveryHarnessHasALegThatInstallsIt.
+      matrix:
+        include:
+          - harness: claude-code
+            install: npm install -g @anthropic-ai/claude-code@latest
+          - harness: codex
+            install: npm install -g @openai/codex@latest
+          - harness: qwen-code
+            install: npm install -g @qwen-code/qwen-code@latest
+          - harness: opencode
+            install: npm install -g @opencode/cli@latest
+          - harness: copilot
+            install: npm install -g @github/copilot@latest
+          - harness: grok
+            install: curl -fsSL https://x.ai/cli/unified/install.sh | bash
+          - harness: muse-code
+            install: curl -fsSL https://dev.meta.ai/install.sh | bash
+          - harness: kimi-code
+            install: npm install -g @moonshot-ai/kimi-code@latest
+          - harness: hermes
+            install: curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash -s -- --skip-setup
+          - harness: pi
+            install: npm install -g @earendil-works/pi-coding-agent@latest
+          - harness: antigravity-cli
+            install: curl -fsSL https://antigravity.google/cli/install.sh | bash
+    steps:
+      # The LTS, which the vendors build for: a release that fails on a Node
+      # prerelease says nothing of the harness.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: check
+          path: ${{ runner.temp }}
+      - name: a user of its own for the vendor's code
+        run: |
+          chmod o= "$HOME"
+          # An empty skeleton: the runner image's own holds its toolchains.
+          mkdir "$RUNNER_TEMP/skel"
+          sudo useradd --create-home --skel "$RUNNER_TEMP/skel" --shell /bin/bash vendor
+          sudo tar -xf "$RUNNER_TEMP/check.tar" -C /home/vendor --no-same-owner
+          cat > "$RUNNER_TEMP/as-vendor" <<EOF
+          #!/bin/sh
+          cd /home/vendor && exec sudo --user=vendor env -i HOME=/home/vendor USER=vendor LANG=C.UTF-8 \\
+            PATH="/home/vendor/.local/bin:$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin" \\
+            npm_config_prefix=/home/vendor/.local npm_config_update_notifier=false npm_config_fund=false "\$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/as-vendor"
+      - name: install the newest release
+        shell: bash # for its pipefail: an installer that failed ends the leg here
+        env:
+          INSTALL: ${{ matrix.install }}
+        run: '"$RUNNER_TEMP/as-vendor" bash -o pipefail -c "$INSTALL" </dev/null 2>&1 | sed "$AS_TEXT"'
+      # Forty minutes is every bound of the check's own, spent: a harness that
+      # hangs is told as broken, never as a check that could not tell. Its log and
+      # report are read as the vendor's user, so a link left in their place
+      # reaches nothing of the runner's.
+      - name: hold it to what the engine reads of it
+        env:
+          HARNESS: ${{ matrix.harness }}
+        run: |
+          status=0
+          "$RUNNER_TEMP/as-vendor" CREWLET_CHECK_HARNESS="$HARNESS" CREWLET_CHECK_REPORT=/home/vendor/report.txt \
+            sh -c 'timeout --kill-after=10 2400 check/harnesscheck.test -test.v -test.timeout=0 \
+              -test.run="^TestTheHarnessOnPathDoesWhatThisBuildReads$" >check.log 2>&1 </dev/null' || status=$?
+          sudo pkill -KILL -u vendor || true
+          "$RUNNER_TEMP/as-vendor" head -c 1000000 check.log | sed "$AS_TEXT"
+          report="$RUNNER_TEMP/report/$HARNESS" # a name of its own, for the job that merges them
+          mkdir "$RUNNER_TEMP/report"
+          "$RUNNER_TEMP/as-vendor" head -c 20000 report.txt >"$report.txt" || status=2
+          echo "$status" >"$report.status"
+          sed 's/^/    /' "$report.txt" >>"$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: report-${{ matrix.harness }}
+          path: ${{ runner.temp }}/report
+          if-no-files-found: ignore
+          retention-days: 14
+
+  issues:
+    name: one issue per harness that fails
+    needs: check
+    if: always() && needs.check.result != 'cancelled' && needs.check.result != 'skipped' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: report-*
+          path: ${{ runner.temp }}/reports
+          merge-multiple: true
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          REPORTS: ${{ runner.temp }}/reports
+        with:
+          retries: 3 # the calls a retry cannot double (scripts/keep-issue.cjs)
+          script: |
+            const fs = require('fs');
+            const keepIssue = require('./scripts/keep-issue.cjs');
+            const { REPORTS } = process.env;
+            const run = `[run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`;
+            for (const file of fs.existsSync(REPORTS) ? fs.readdirSync(REPORTS).sort() : []) {
+              if (!file.endsWith('.status')) continue;
+              const harness = file.replace(/\.status$/, '');
+              const status = fs.readFileSync(`${REPORTS}/${file}`, 'utf8').trim();
+              const report = fs.readFileSync(`${REPORTS}/${harness}.txt`, 'utf8').trim();
+              const [, broken] = /^broken: ([a-z]+(?:, [a-z]+)*)$/m.exec(report) || [];
+              if (status !== '0' && !(status === '1' && broken)) {
+                core.warning(`${harness}: the check could not tell; its issue is left as it was`);
+                continue;
+              }
+              await keepIssue({ github, context, core }, {
+                title: `${harness}: its newest release fails the daily check`,
+                labels: ['bug'],
+                body: status === '0' ? '' : [
+                  `The daily check, \`.github/workflows/harnesses.yml\`, drove the newest release of \`${harness}\` as the engine drives it, against a stand-in model, and found:`,
+                  // Indented, never fenced: a harness's own words cannot end it.
+                  '', report.replace(/^/gm, '    '), '',
+                  '`CONTRIBUTING.md` ("Every harness\'s newest release is checked every day") says how to run it by hand and what to change.',
+                ].join('\n'),
+                about: broken,
+                moved: `It now breaks ${broken}: this ${run} rewrites the description with what it found.`,
+                closed: `Its newest release holds again (${run}).`,
+              });
+            }

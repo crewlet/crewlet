@@ -8,35 +8,26 @@
 // placement half — claiming, holding and letting go. What a node DOES with an
 // owned seat is the engine's business, and it arrives here as [Hooks].
 //
-// # The policy is deliberately dumb
+// # The policy has no coordinator
 //
 // A cleverer one is a standing temptation, so the reasons are worth stating:
 //
-//   - Greedy claim up to a fair share. Capacity is ceil(seats / live nodes),
-//     live nodes being the node:* presence leases of nodes that run seats
-//     and have not withdrawn from placement because they cannot serve them.
-//     No membership service, no gossip, no coordinator — every node
-//     computes the same number from the same table and stops there. Two nodes
-//     racing for the last seat is resolved by the lease, not by the
-//     arithmetic. With role placement in play the share is computed per
-//     placement GROUP, because one fleet-wide ratio strands pinned seats,
-//     and it bounds that group alone: a node holds at most its share OF EACH
-//     group it matches, claiming and shedding against each separately,
-//     because a total it could spend on any of them lets unpinned seats
-//     crowd out a pinned one. Seats it cannot give back are charged first,
-//     against the least constrained groups, through the same per-group
-//     numbers — never a second, pooled bound. See [placement.Compute] and
-//     [placement.Plan.Room].
+//   - Every node works out how the whole fleet's seats are to be spread, by what
+//     the agents' runs use, from tables they all read alike, and does its own part:
+//     it takes the free seats that fall to it and gives away the ones the fleet is
+//     better off with elsewhere. The rule is internal/seat/placement's; reading the
+//     tables and doing the part is this package's ([Host.Sweep]). No membership
+//     service, no gossip, no duty to elect. Two nodes that read a moment apart and
+//     try for one seat are told apart by its lease, not by the arithmetic.
 //   - Converge in BOTH directions. Claiming alone only converges for a fleet
 //     that SHRINKS: a node that booted alone holds every seat, and a peer
-//     joining later computes a share it can never reach because the seats it
-//     should take are held by a node with no reason to let go. Scaling out
-//     would then do nothing at all until something died.
-//   - preferred ORDERS the attempt and never gates it. A seat whose hint
-//     names this node is tried first, so a rolling deploy tends to land seats
-//     back where their MCP children and caches are already warm. Treating a
-//     matching hint as a reason to WAIT would strand every seat a dead node
-//     used to hold, because the hint outlives the node that set it.
+//     joining later finds none free, held by a node with no reason to let go.
+//     Scaling out would then do nothing at all until something died.
+//   - The lease's hint says where a free seat goes FIRST, and only while a node
+//     of that name is live. A restarted node gets its agents back where their
+//     caches and kept boxes are, and a seat given away goes to the node its giver
+//     named. It is waited for only so long ([placement.Wait]): the hint outlives the
+//     node that set it, so a wait without end would strand a dead node's seats.
 //   - Claims and give-backs are rate-limited per sweep. The cost of a
 //     takeover is not the lease — measured at 4.9 ms to attach a consumer —
 //     it is spawning that seat's stdio MCP children. A node absorbing a dead
@@ -79,7 +70,8 @@
 //     so a membership check can be a full TTL stale — exactly the window an
 //     ownership check exists to close.
 //   - Release has two modes, because loss and drain are opposites. Voluntary
-//     still owns the lease and can take its time; fenced has neither time nor
+//     still owns the lease, so the seat starts no more turns and goes once the
+//     ones at work are over ([Host.Release]); fenced has neither time nor
 //     exclusivity, so in-flight work is abandoned and nothing is republished.
 //   - Release fails CLOSED. A teardown that cannot be PROVEN keeps the lease
 //     and keeps renewing it rather than handing the seat on. A lease held a
@@ -194,14 +186,23 @@ const (
 	// more than four subprocess trees in one tick.
 	ClaimLimitPerSweep = 4
 
-	// ReleaseLimitPerSweep is how many seats one sweep may hand back to
-	// rebalance.
+	// ReleaseLimitPerSweep is how many seats one sweep may give to other nodes
+	// to even the fleet out.
 	//
 	// The mirror of the claim limit: a release is an MCP teardown and, on the
 	// taking node, a spawn. Two rather than four because a release interrupts
-	// a live agent at a turn boundary and nothing is dark during a rebalance
-	// (the wrong node serves meanwhile), so there is no deadline.
+	// a live agent at a turn boundary and nothing is dark until its turn comes
+	// (the fuller node serves meanwhile), so there is no deadline.
+	//
+	// THE SAME ON EVERY NODE of a fleet: each works the others' moves out with it
+	// ([placement.Spread]).
 	ReleaseLimitPerSweep = 2
+
+	// LookInterval is how often a node looks at how the whole fleet's seats are
+	// spread while no row says that anything changed. What moves meanwhile is what the
+	// agents use, an average over days, so ten minutes late is soon, and a look costs
+	// two messages a seat on every node.
+	LookInterval = 10 * time.Minute
 
 	// AcquireBackoff is how long a seat whose acquire pipeline failed is
 	// not re-attempted HERE; a peer, which this failure never backs off, may
@@ -210,7 +211,8 @@ const (
 	// itself, and a broker's passing answer is asked again inside the hook
 	// within that read's own bound. Retrying on the next sweep spins claim,
 	// spawn, fail, release, an MCP fork each time; a TTL cuts twelve attempts
-	// a minute to one. Not permanent: config changes.
+	// a minute to one. Not permanent: config changes. A seat whose lease this
+	// node could not keep waits as long ([Host.standBackLocked]).
 	//
 	// ONE TTL, not the number 45: a host with a shorter TTL derives its
 	// backoff from it. This is the value at the shipped TTL.
@@ -258,8 +260,10 @@ var unmannedHints = map[placement.NodeRole]string{
 // ReleaseReason is why a seat is being given up. The two families are
 // opposites.
 //
-// VOLUNTARY: the lease is still held. Quiesce, let the in-flight handler
-// finish under a bounded wait, then detach and release.
+// VOLUNTARY: the lease is still held. The seat starts no more turns, those at work
+// finish, and it is detached and released on the pass that finds none ([Host.Release]).
+// NO BOUND, as a drain has none: a turn in a model's round makes progress no timer can
+// see.
 //
 // FENCED: the lease is gone or treated as gone, so NO time and no
 // exclusivity: in-flight work is abandoned and nothing republished, which
@@ -267,19 +271,24 @@ var unmannedHints = map[placement.NodeRole]string{
 type ReleaseReason string
 
 const (
-	// ReasonDrain is a graceful shutdown or a capacity rebalance.
-	// Voluntary.
+	// ReasonDrain is a graceful shutdown. Voluntary.
 	ReasonDrain ReleaseReason = "drain"
 
-	// ReasonRoleGone is a decommissioned role. Voluntary, but it must not
-	// defer at all: the events are for a role that no longer exists.
+	// ReasonRebalance is a seat given to a node with more room for it, which its
+	// lease then names ([placement.Spread]). Voluntary, and never of a seat with a
+	// turn at work: another of the node's goes, or this one later.
+	ReasonRebalance ReleaseReason = "rebalance"
+
+	// ReasonRoleGone is a decommissioned role. Voluntary: a turn at work ends as
+	// any seat's does, for the reason its mailbox is kept a day, a role removed by
+	// mistake that comes back (docs/concepts/seat-ownership.md).
 	ReasonRoleGone ReleaseReason = "role_gone"
 
 	// ReasonPlacement is this node no longer matching the seat's
 	// placement — the selector changed under a live apply, or this node's
 	// labels did. Voluntary: the lease is still held, so the in-flight turn
 	// finishes and an eligible peer picks the seat up. Distinct from
-	// ReasonDrain only so the log says which of the two happened; a
+	// ReasonRebalance only so the log says which of the two happened; a
 	// rebalance and a pin change look identical otherwise, and one of them
 	// is an operator action they will want to see land.
 	ReasonPlacement ReleaseReason = "placement"
@@ -319,9 +328,10 @@ const (
 	//
 	// VOLUNTARY, for the reason ReasonUnserviceable is: the lease is good
 	// and the turn in flight runs against a node that is still correct, so
-	// it finishes; the seat goes back so that its next acquisition, here or
-	// on a peer, runs the whole preparation that failed — exactly as an
-	// acquisition failing the same step is refused.
+	// it finishes; the seat goes back so that its next acquisition runs the
+	// whole preparation that failed. It counts as a start this node failed,
+	// exactly as an acquisition failing the same step does, so a peer that may
+	// run the seat gets it first.
 	ReasonUnprepared ReleaseReason = "unprepared"
 )
 
@@ -457,13 +467,8 @@ type SweepResult struct {
 	// the undead by design — nothing new starts on a seat whose teardown
 	// was never proven.
 	Held int
-	// Capacity is this node's fair share: the sum of its shares of the
-	// placement groups it is eligible for. Each share bounds only its own
-	// group, so this is how many seats the node may hold in all, never how
-	// many of any one group. Zero while it is withdrawn.
-	Capacity int
-	// LiveNodes is how many live nodes are placing seats — running seats,
-	// and not withdrawn — the denominator.
+	// LiveNodes is how many live nodes are placing seats: running seats, and
+	// not withdrawn.
 	LiveNodes int
 	// Claimed are the seats this pass newly established. A seat is counted
 	// only once its acquire hook succeeded.
@@ -475,16 +480,15 @@ type SweepResult struct {
 	// seats and then lost a third reported only the third.
 	Lost []string
 	// Unplaceable are the seats whose placement matches no live node
-	// placing seats, read off the same per-group shares the claims are
-	// bounded by. Nothing this node can act on — a pin to a node that is
+	// placing seats. Nothing this node can act on — a pin to a node that is
 	// down or withdrawn, a label nobody carries — but it is the one
 	// placement failure that is otherwise invisible: the seat is simply
 	// not served, and every node in the fleet reports a perfectly healthy
 	// sweep.
 	Unplaceable []string
-	// BlockedByProtocol is the fleet's protocol floor when an
-	// older-protocol peer holds a presence or seat lease and this node is
-	// therefore refusing to claim; zero when nothing is blocking (no protocol is zero — see
+	// BlockedByProtocol is the fleet's protocol floor when a seat is free and an
+	// older-protocol peer's presence or seat lease keeps this node from claiming
+	// it; zero when nothing is blocking (no protocol is zero — see
 	// coord.ProtocolVersion). Without it, a node stalled by the
 	// mixed-version gate is indistinguishable from one whose peers simply
 	// hold every seat.
@@ -492,15 +496,13 @@ type SweepResult struct {
 	// Withheld says this node declined to claim because it is not ready to
 	// run new seats — see [Config.Ready]. Distinct from every other reason
 	// a pass claims nothing, and the one that is otherwise invisible: a
-	// node at capacity, a node whose peers hold everything and a node
+	// node whose peers hold everything, one that no free seat falls to and one
 	// waiting for its own copy to catch up with its logs all report an
 	// identical empty sweep.
 	Withheld bool
-	// FleetFull says this node had room and tried no claim, because the
-	// live seat-running nodes' own counts say they hold every seat any of
-	// them may run ([Host.fleetHoldsEverySeat]). The ordinary state of a
-	// node whose share did not come out even, and distinct from Withheld:
-	// this node is ready, and there is simply nothing to take.
+	// FleetFull says there was nothing to claim, because the live nodes' own
+	// counts say they hold every seat any of them may run
+	// ([Host.fleetHoldsEverySeat]): the ordinary state of a fleet at rest.
 	FleetFull bool
 }
 

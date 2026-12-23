@@ -43,8 +43,7 @@ func TestTheProfileAlwaysNamesThisNode(t *testing.T) {
 	t.Parallel()
 	// The presence row is keyed by the node id, so a profile naming a
 	// different node would make this node invisible to itself: it would
-	// find zero eligible nodes for every group and report every seat
-	// unplaceable.
+	// find no node for any seat and report every one unplaceable.
 	f := newFleet(t)
 	h := f.newHost("node-a", Config{Profile: placement.NodeProfile{ID: "somebody-else"}})
 	if h.profile.ID != "node-a" {
@@ -52,7 +51,7 @@ func TestTheProfileAlwaysNamesThisNode(t *testing.T) {
 	}
 }
 
-// --- the fair share --------------------------------------------------------
+// --- what falls to a node --------------------------------------------------
 
 func TestASingleNodeTakesEverySeat(t *testing.T) {
 	t.Parallel()
@@ -63,14 +62,13 @@ func TestASingleNodeTakesEverySeat(t *testing.T) {
 
 	result := h.Sweep(f.ctx)
 	wantInt(t, result.LiveNodes, 1, "live nodes")
-	wantInt(t, result.Capacity, 3, "capacity")
 	wantHeld(t, h, "ceo", "eng", "ops")
 }
 
 func TestTwoNodesSplitTheSeats(t *testing.T) {
 	t.Parallel()
-	// ceil(seats / live nodes), computed identically by both, from the same
-	// table, with no coordinator and no gossip.
+	// Worked out alike by both, from the same tables, with no coordinator and
+	// no gossip.
 	f := newFleet(t)
 	a := f.newHost("node-a", Config{})
 	b := f.newHost("node-b", Config{})
@@ -80,8 +78,6 @@ func TestTwoNodesSplitTheSeats(t *testing.T) {
 	ra, rb := a.Sweep(f.ctx), b.Sweep(f.ctx)
 	wantInt(t, ra.LiveNodes, 2, "node-a live nodes")
 	wantInt(t, rb.LiveNodes, 2, "node-b live nodes")
-	wantInt(t, ra.Capacity, 2, "node-a capacity")
-	wantInt(t, rb.Capacity, 2, "node-b capacity")
 
 	held := append(a.Held(), b.Held()...)
 	wantInt(t, len(held), 3, "seats held across the fleet")
@@ -97,40 +93,36 @@ func TestTwoNodesSplitTheSeats(t *testing.T) {
 // Invariant 2: presence leases ARE membership.
 func TestAnUnclaimedFleetStillCountsItsNodes(t *testing.T) {
 	t.Parallel()
-	// Inferring the fleet size from SEAT ownership cannot work: a fleet
-	// where nobody has claimed anything yet reads as zero nodes, and every
-	// node then believes it should take every seat. Nothing here holds a
-	// seat, and the answer must still be two.
+	// Inferring the fleet from SEAT ownership cannot work: a fleet where nobody
+	// has claimed anything yet reads as no nodes at all, and every node then
+	// takes every seat. Nothing here holds one, and node-a must still leave
+	// node-b its part.
 	f := newFleet(t)
-	a := f.newHost("node-a", Config{})
+	a := f.newHost("node-a", Config{Seats: numberedSeats(4)})
 	a.renewNodePresence(f.ctx)
 	f.present("node-b", time.Minute, placement.NodeProfile{})
 
-	plan, live, _ := a.plan(f.ctx, a.seats(), false)
-	wantInt(t, live, 2, "live seat-running nodes")
-	wantInt(t, plan.Capacity, 2, "capacity with nothing claimed anywhere")
+	wantInt(t, a.Sweep(f.ctx).LiveNodes, 2, "live seat-running nodes")
+	wantHeld(t, a, "s0", "s2")
 }
 
-func TestCapacityWidensWhenAPeerDies(t *testing.T) {
+func TestADeadPeersSeatsFallToTheRest(t *testing.T) {
 	t.Parallel()
-	// A dead node stops counting toward the divisor as soon as its presence
-	// lease lapses — which is what lets survivors widen instead of leaving
-	// the seats dark.
+	// A dead node stops counting as soon as its presence lease lapses, which is
+	// what lets the others take its seats instead of leaving them dark.
 	f := newFleet(t)
 	a := f.newHost("node-a", Config{})
 	a.renewNodePresence(f.ctx)
 	f.present("node-b", 5*time.Second, placement.NodeProfile{})
+	a.Sweep(f.ctx)
+	wantHeld(t, a, "ceo", "ops")
 
-	wantInt(t, a.Sweep(f.ctx).Capacity, 2, "capacity with a peer")
 	f.clock.Advance(6 * time.Second)
-
-	result := a.Sweep(f.ctx)
-	wantInt(t, result.LiveNodes, 1, "live nodes after the peer died")
-	wantInt(t, result.Capacity, 3, "capacity after the peer died")
+	wantInt(t, a.Sweep(f.ctx).LiveNodes, 1, "live nodes after the peer died")
 	wantHeld(t, a, "ceo", "eng", "ops")
 }
 
-func TestANodeNeverExceedsItsShare(t *testing.T) {
+func TestANodeTakesOnlyWhatFallsToIt(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
 	a := f.newHost("node-a", Config{Seats: numberedSeats(10)})
@@ -138,51 +130,59 @@ func TestANodeNeverExceedsItsShare(t *testing.T) {
 	f.present("node-b", time.Minute, placement.NodeProfile{})
 	f.present("node-c", time.Minute, placement.NodeProfile{})
 
-	// Sweep repeatedly; the cap must hold regardless of how many passes.
+	// However many passes, while the others are still given their time.
 	for range 6 {
 		a.Sweep(f.ctx)
 	}
-	wantInt(t, len(a.Held()), 4, "seats held") // ceil(10 / 3)
+	wantInt(t, len(a.Held()), 4, "seats held of ten, by one node of three")
 }
 
-// Invariant 3: a membership read that fails reuses the last known fleet.
-func TestAMembershipReadFailureReusesTheLastKnownFleet(t *testing.T) {
+// rosterCut fails only the listing of the live nodes: everything a pass would do
+// next still answers, so what it does not do is its own choice.
+type rosterCut struct {
+	coord.Backend
+	cut atomic.Bool
+}
+
+func (r *rosterCut) ListLive(ctx context.Context, class coord.Class) ([]coord.Lease, error) {
+	if class == coord.ClassNode && r.cut.Load() {
+		return nil, coord.ErrUnavailable
+	}
+	return r.Backend.ListLive(ctx, class)
+}
+
+// Invariant 3: a pass that cannot read who else is live takes and gives nothing.
+func TestAPassThatCannotReadTheFleetTakesAndGivesNothing(t *testing.T) {
 	t.Parallel()
-	// Assuming a fleet of one on an unreadable node count turns every node
-	// into "I should own everything" simultaneously. Mutual exclusion still
-	// prevents double ownership, but the fleet degenerates to whoever
-	// sweeps first taking the claim limit every 5 s until it holds the lot,
-	// undoing the balance for no reason.
+	// What falls to a node rests on who else is there. Taken for a fleet of one,
+	// an unreadable roster turns every node into "everything is mine" at the same
+	// moment; the last one known may be a node short, or a node over. That one is
+	// good for one thing: a seat pinned to a peer is not reported lost because the
+	// store blinked.
 	f := newFleet(t)
-	faulty := coordtest.NewFaulty(f.store)
-	a := f.newHost("node-a", Config{Backend: faulty, Seats: numberedSeats(4)})
+	store := &rosterCut{Backend: f.store}
+	seats := placed(map[string]placement.SeatPlacement{"pin": {Node: "node-b"}},
+		"s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "pin")
+	a := f.newHost("node-a", Config{Backend: store, ClaimLimit: 8, Seats: seats})
+	b := f.newHost("node-b", Config{Seats: seats})
 	a.renewNodePresence(f.ctx)
-	f.present("node-b", time.Minute, placement.NodeProfile{})
 
-	plan, live, _ := a.plan(f.ctx, a.seats(), false)
-	wantInt(t, plan.Capacity, 2, "capacity while the store answers")
-	wantInt(t, live, 2, "live nodes while the store answers")
+	store.cut.Store(true)
+	wantStrings(t, a.Sweep(f.ctx).Claimed, nil, "claimed before the fleet was ever read")
+	store.cut.Store(false)
+	a.Sweep(f.ctx)
+	wantInt(t, len(a.Held()), 8, "seats held alone")
 
-	faulty.Break(nil)
-	plan, live, _ = a.plan(f.ctx, a.seats(), false)
-	wantInt(t, plan.Capacity, 2, "capacity during a blip")
-	wantInt(t, live, 2, "live nodes during a blip")
-}
-
-func TestBeforeAnyReadTheHonestAssumptionIsAFleetOfOne(t *testing.T) {
-	t.Parallel()
-	// There is nothing to reuse yet, and a node that cannot see itself
-	// finds zero eligible nodes for every group, claims nothing, and
-	// reports every seat unplaceable.
-	f := newFleet(t)
-	faulty := coordtest.NewFaulty(f.store)
-	faulty.Break(nil)
-	a := f.newHost("node-a", Config{Backend: faulty})
-
-	plan, live, _ := a.plan(f.ctx, a.seats(), false)
-	wantInt(t, plan.Capacity, 3, "capacity with no membership at all")
-	wantInt(t, live, 1, "live nodes with no membership at all")
-	wantInt(t, len(plan.Unplaceable), 0, "unplaceable seats")
+	b.renewNodePresence(f.ctx)
+	wantStrings(t, b.Sweep(f.ctx).Claimed, []string{"pin"}, "taken by the peer that joined")
+	wantInt(t, len(a.Sweep(f.ctx).Lost), 1, "seats given to it")
+	wantInt(t, len(b.Sweep(f.ctx).Claimed), 1, "given seats it took")
+	store.cut.Store(true)
+	result := a.Sweep(f.ctx)
+	wantStrings(t, result.Lost, nil, "given while the fleet cannot be read")
+	wantStrings(t, result.Unplaceable, nil, "unplaceable while the fleet cannot be read")
+	store.cut.Store(false)
+	wantInt(t, len(a.Sweep(f.ctx).Lost), 1, "seats given once it can")
 }
 
 // Invariant 2: the profile rides on presence, and a seat claim must not
@@ -244,12 +244,9 @@ func TestTheProfileIsResentOnEveryPresenceRenew(t *testing.T) {
 // Invariant 2: presence is released on drain and NOT renewed while draining.
 func TestADrainingNodeStaysOutOfTheFleetCount(t *testing.T) {
 	t.Parallel()
-	// A draining node in the divisor makes peers reserve capacity for a
-	// node that will never claim again. On the posture-shed path — which
-	// can last minutes, not seconds — that is real stranded work: with 3
-	// nodes and 10 seats the healthy peers each compute ceil(10/3) = 4, and
-	// 2 of the drained node's seats are claimable by nobody until it comes
-	// back.
+	// Counted, a draining node would have its own seats fall back to it as it
+	// gives them up, each waiting for a node that will never claim again. On the
+	// posture-shed path, which can last minutes, that is real stranded work.
 	f := newFleet(t)
 	h := f.newHost("node-a", Config{Seats: seatsNamed("ceo")})
 	h.renewNodePresence(f.ctx)
@@ -266,8 +263,8 @@ func TestADrainingNodeStaysOutOfTheFleetCount(t *testing.T) {
 	// held seats alive while their turns finish.
 	h.Heartbeat(f.ctx)
 	if f.leaseOf(coord.NodeResource("node-a")) != nil {
-		t.Fatal("the heartbeat re-announced a draining node, putting it back in every peer's " +
-			"capacity divisor")
+		t.Fatal("the heartbeat re-announced a draining node, putting it back among the nodes " +
+			"seats fall to")
 	}
 	wantHeld(t, h, "ceo")
 }
@@ -306,11 +303,10 @@ func TestResumingFromAShedAnnouncesTheNodeAgain(t *testing.T) {
 	}
 }
 
-func TestADrainingNodeDoesNotShedTwice(t *testing.T) {
+func TestADrainingNodeGivesNoSeatAwayBesides(t *testing.T) {
 	t.Parallel()
-	// ReleaseAll is already giving every seat back; a capacity shed on top
-	// of it only slows the drain down and logs a rebalance that is not
-	// happening.
+	// ReleaseAll is already giving every seat back; evening the fleet out on top
+	// of it only slows the drain down and logs a move that is not happening.
 	f := newFleet(t)
 	a := f.newHost("node-a", Config{})
 	a.renewNodePresence(f.ctx)
@@ -319,11 +315,11 @@ func TestADrainingNodeDoesNotShedTwice(t *testing.T) {
 
 	a.BeginDrain(f.ctx)
 	result := a.Sweep(f.ctx)
-	wantInt(t, len(result.Lost), 0, "seats shed while draining")
+	wantInt(t, len(result.Lost), 0, "seats given while draining")
 	wantInt(t, len(a.Held()), 3, "seats still held while draining")
 }
 
-// --- claiming: rate, order, backoff ----------------------------------------
+// --- claiming: rate, stickiness, backoff -----------------------------------
 
 // Invariant 8: claims are rate-limited per sweep.
 func TestClaimsAreRateLimitedPerSweep(t *testing.T) {
@@ -344,31 +340,33 @@ func TestClaimsAreRateLimitedPerSweep(t *testing.T) {
 	wantInt(t, len(h.Held()), 10, "seats held after four sweeps")
 }
 
-// Invariant 7: preferred ORDERS the claim.
-func TestPreferredSeatsAreTriedFirst(t *testing.T) {
+// Invariant 7: a free seat goes back to the node its lease last named.
+func TestARestartedNodeGetsItsSeatsBack(t *testing.T) {
 	t.Parallel()
-	// A restart should land seats back where their MCP children were
-	// already spawned. The hinted seats here sort LAST, so a host that
-	// ignored the hint would visibly take the other two.
+	// A restart should land seats back where their MCP children were already
+	// spawned and their boxes kept. Without the hint every one of these falls to
+	// the other node, seat for seat.
 	f := newFleet(t)
-	f.seedHint("gamma", "node-a")
-	f.seedHint("delta", "node-a")
-
-	h := f.newHost("node-a", Config{
-		Seats:      seatsNamed("alpha", "beta", "gamma", "delta"),
-		ClaimLimit: 2,
-	})
-	h.renewNodePresence(f.ctx)
-
-	wantStrings(t, h.Sweep(f.ctx).Claimed, []string{"delta", "gamma"}, "claimed")
+	seats := seatsNamed("alpha", "beta", "gamma", "delta")
+	for handle, node := range map[string]string{
+		"alpha": "node-b", "beta": "node-a", "delta": "node-b", "gamma": "node-a",
+	} {
+		f.seedHint(handle, node)
+	}
+	a, b := f.newHost("node-a", Config{Seats: seats}), f.newHost("node-b", Config{Seats: seats})
+	a.renewNodePresence(f.ctx)
+	b.renewNodePresence(f.ctx)
+	a.Sweep(f.ctx)
+	b.Sweep(f.ctx)
+	wantHeld(t, a, "beta", "gamma")
+	wantHeld(t, b, "alpha", "delta")
 }
 
-// Invariant 7: preferred NEVER gates the claim.
+// Invariant 7: the hint of a node that is gone gates nothing.
 func TestAStaleHintNeverBlocksAClaim(t *testing.T) {
 	t.Parallel()
-	// The hint outlives the node that set it. Treating a foreign preferred
-	// as a reason to wait would strand every seat a dead node used to hold
-	// — permanently.
+	// The hint outlives the node that set it. Waiting for that one would strand
+	// every seat a dead node used to hold, permanently.
 	f := newFleet(t)
 	f.seedHint("alpha", "dead-node")
 	f.seedHint("beta", "dead-node")
@@ -429,10 +427,7 @@ func TestASeatWhoseAcquireFailedIsNotReportedAsClaimed(t *testing.T) {
 	t.Parallel()
 	// Claimed is the pass's ledger, and it counted seats nothing runs.
 	// Appending before the hook meant a failed takeover still burned a
-	// claim slot, still logged as claimed, and still made the pass
-	// non-empty — which suppresses the protocol-block probe, so a stalled
-	// mixed-version upgrade reported no block beside a claim that never
-	// happened.
+	// claim slot and still logged as claimed.
 	f := newFleet(t)
 	hooks := &hookLog{acquireErr: func(string, int) error { return errors.New("no such MCP command") }}
 	h := f.newHost("node-a", Config{Seats: seatsNamed("ceo"), Hooks: hooks})
@@ -449,10 +444,9 @@ func TestASeatWhoseAcquireFailedIsNotReportedAsClaimed(t *testing.T) {
 func TestANodeThatBootedAloneMakesRoomWhenAPeerJoins(t *testing.T) {
 	t.Parallel()
 	// Claiming alone converges only for a fleet that SHRINKS. A node that
-	// booted first holds every seat, and a peer joining later computes a
-	// share it can never reach — every seat it wants is held by a node with
-	// no reason to let go. Without the give-back, adding a node to a
-	// running company does nothing at all until something dies.
+	// booted first holds every seat, and a peer joining later finds none free,
+	// held by a node with no reason to let go. Without the give-back, adding a
+	// node to a running company does nothing at all until something dies.
 	f := newFleet(t)
 	a := f.newHost("node-a", Config{})
 	a.renewNodePresence(f.ctx)
@@ -463,7 +457,6 @@ func TestANodeThatBootedAloneMakesRoomWhenAPeerJoins(t *testing.T) {
 	b.renewNodePresence(f.ctx)
 
 	result := a.Sweep(f.ctx)
-	wantInt(t, result.Capacity, 2, "capacity once a peer joined")
 	wantInt(t, len(a.Held()), 2, "seats held after the give-back")
 	wantInt(t, len(result.Lost), 1, "seats handed back")
 
@@ -475,10 +468,9 @@ func TestANodeThatBootedAloneMakesRoomWhenAPeerJoins(t *testing.T) {
 
 func TestTheGiveBackSettlesInsteadOfPingPonging(t *testing.T) {
 	t.Parallel()
-	// Shares are ceil(seats / nodes), so they sum to at least the seat
-	// count and a node at its share has no room to re-claim what it just
-	// shed. A rebalance that oscillated would respawn MCP children on every
-	// tick forever.
+	// A seat is given only where the taker ends up well under the giver, so
+	// what was given is never worth giving back. A rebalance that oscillated
+	// would respawn MCP children on every tick forever.
 	f := newFleet(t)
 	a := f.newHost("node-a", Config{Seats: numberedSeats(5)})
 	b := f.newHost("node-b", Config{Seats: numberedSeats(5)})
@@ -493,7 +485,7 @@ func TestTheGiveBackSettlesInsteadOfPingPonging(t *testing.T) {
 	held := append(a.Held(), b.Held()...)
 	wantInt(t, len(held), 5, "seats served across the fleet")
 	if len(a.Held()) > 3 || len(b.Held()) > 3 {
-		t.Fatalf("a node exceeded its share: a=%v b=%v", a.Held(), b.Held())
+		t.Fatalf("five seats on two nodes rest uneven: a=%v b=%v", a.Held(), b.Held())
 	}
 
 	beforeA, beforeB := a.Held(), b.Held()
@@ -522,33 +514,69 @@ func TestTheGiveBackIsRateLimitedLikeClaiming(t *testing.T) {
 		f.present(node, time.Minute, placement.NodeProfile{})
 	}
 
-	result := a.Sweep(f.ctx) // capacity is now ceil(10/4) = 3
-	wantInt(t, result.Capacity, 3, "capacity")
+	result := a.Sweep(f.ctx)
 	wantInt(t, len(result.Lost), ReleaseLimitPerSweep, "seats shed in one pass")
 	wantInt(t, len(a.Held()), 10-ReleaseLimitPerSweep, "seats still held")
 }
 
-// Invariant 7: the shed order is plain sorted.
-func TestTheShedOrderIsPlainSorted(t *testing.T) {
+// THE GIVER NAMES THE NODE A SEAT GOES TO, in its lease and before it lets go: the
+// hint would otherwise still name the giver, and every node would deal the seat
+// straight back to it.
+//
+// Mutation: release without naming, and node-a takes ceo back.
+func TestAGivenSeatIsNamedToTheNodeItGoesTo(t *testing.T) {
 	t.Parallel()
-	// Deliberately NOT ordered by the preferred hint, the way claiming is:
-	// the hint records the last node to claim a seat, so for every seat
-	// this node holds it names this node. Ordering by it would look like
-	// stickiness and do nothing.
 	f := newFleet(t)
-	a := f.newHost("node-a", Config{})
+	hooks := &hookLog{}
+	a := f.newHost("node-a", Config{Hooks: hooks})
+	b := f.newHost("node-b", Config{})
 	a.renewNodePresence(f.ctx)
 	a.Sweep(f.ctx)
-	wantHeld(t, a, "ceo", "eng", "ops")
-	for _, handle := range a.Held() {
-		if hint := f.leaseOf(seatResource(handle)).Preferred; hint != "node-a" {
-			t.Fatalf("hint for %q is %q; the hint names the last claimer, so it cannot rank "+
-				"a node's own seats", handle, hint)
-		}
-	}
+	b.renewNodePresence(f.ctx)
 
-	f.present("node-b", time.Minute, placement.NodeProfile{})
-	wantStrings(t, a.Sweep(f.ctx).Lost, []string{"ceo"}, "shed")
+	wantStrings(t, a.Sweep(f.ctx).Lost, []string{"ceo"}, "given")
+	wantStrings(t, hooks.released(), []string{"ceo:rebalance"}, "releases")
+	if f.leaseOf(seatResource("ceo")) != nil {
+		t.Fatal("the given seat is still leased, so nobody can take it")
+	}
+	if named := f.lastNode("ceo"); named != "node-b" {
+		t.Fatalf("ceo's lease last named %q, want the node it was given to", named)
+	}
+	wantStrings(t, a.Sweep(f.ctx).Claimed, nil, "claimed by the node that gave it")
+	wantStrings(t, b.Sweep(f.ctx).Claimed, []string{"ceo"}, "claimed by the node it was given to")
+}
+
+// A SEAT THAT CANNOT BE NAMED LEAVES ALL THE SAME: its teardown is done, and a
+// lease kept for the sake of a hint is an agent nobody runs.
+func TestAGivenSeatLeavesThoughItCouldNotBeNamed(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t)
+	store := &claimCut{Backend: f.store}
+	a := f.newHost("node-a", Config{Backend: store})
+	a.renewNodePresence(f.ctx)
+	a.Sweep(f.ctx)
+	f.present("node-b", time.Hour, placement.NodeProfile{})
+
+	store.cut.Store(true)
+	wantStrings(t, a.Sweep(f.ctx).Lost, []string{"ceo"}, "given")
+	if f.leaseOf(seatResource("ceo")) != nil {
+		t.Fatal("a seat that could not be named kept its lease")
+	}
+}
+
+// claimCut refuses to answer a claim of a seat, a held one's too.
+type claimCut struct {
+	coord.Backend
+	cut atomic.Bool
+}
+
+func (c *claimCut) TryAcquire(ctx context.Context, resource string,
+	opts coord.AcquireOptions) (*coord.Lease, coord.Refusal, error) {
+
+	if c.cut.Load() && coord.ClassSeat.Holds(resource) {
+		return nil, "", coord.ErrUnavailable
+	}
+	return c.Backend.TryAcquire(ctx, resource, opts)
 }
 
 // --- the org changing underneath -------------------------------------------
@@ -717,24 +745,27 @@ func TestASeatThatStopsMatchingIsHandedBack(t *testing.T) {
 func TestAnIngressOnlyNodeClaimsNothingButIsStillPresent(t *testing.T) {
 	t.Parallel()
 	// It must be visible to the fleet (the dashboard lists it, and it holds
-	// worker duties if it has that role) while never appearing in the seat
-	// denominator.
+	// worker duties if it has that role) while no seat ever falls to it.
 	f := newFleet(t)
+	counter := &readCounter{Backend: f.store}
 	ingress := f.newHost("ingress", Config{
+		Backend: counter,
 		Seats:   seatsNamed("ceo", "eng"),
 		Profile: placement.NodeProfile{Roles: placement.Roles(placement.RoleIngress)},
 	})
 	ingress.renewNodePresence(f.ctx)
-	result := ingress.Sweep(f.ctx)
+	ingress.Sweep(f.ctx)
 	wantHeld(t, ingress)
-	wantInt(t, result.Capacity, 0, "capacity of a node that runs no seats")
 
 	worker := f.newHost("node-b", Config{Seats: seatsNamed("ceo", "eng")})
 	worker.renewNodePresence(f.ctx)
-	result = worker.Sweep(f.ctx)
-	// Two live nodes, but only one runs seats — so the share is both seats,
-	// not one. Counting the ingress node would strand the other.
-	wantInt(t, result.Capacity, 2, "capacity")
+	// Free as they are, it lists no lease for seats that are not its to take.
+	ingress.Sweep(f.ctx)
+	if n := counter.seats.Load(); n != 0 {
+		t.Errorf("a node that runs no seats listed their leases %d times", n)
+	}
+	// Two live nodes, but only one runs seats, so both fall to it.
+	wantInt(t, worker.Sweep(f.ctx).LiveNodes, 1, "live seat-running nodes")
 	wantHeld(t, worker, "ceo", "eng")
 }
 
@@ -752,12 +783,10 @@ func pinnedTo(label string) placement.SeatPlacement {
 	return placement.SeatPlacement{Labels: map[string]string{"seat": label}}
 }
 
-// A SHARE BOUNDS ITS OWN GROUP. The satellite matches its pinned seat's group
-// AND the unpinned one, so its capacity is 1 + 1 = 2. When that was one
-// number it could spend on either, a satellite sweeping first took two
-// unpinned seats — they sort first — and sat at capacity with the pinned seat
-// unclaimed: no other node may run it, and no node reported it unplaceable,
-// because every node's arithmetic said the fleet had room for it.
+// A PINNED SEAT IS NEVER CROWDED OUT. The satellite may run its pinned seat and
+// every unpinned one, and by a count it might fill up on those first: they sort
+// before it, and no other node may take the one it left. Every node would report a
+// healthy sweep with an agent served by nobody.
 func TestAPinnedSeatIsNeverCrowdedOutByUnpinnedOnes(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
@@ -822,134 +851,81 @@ func TestEveryPodHoldsExactlyItsOwnPinnedSeat(t *testing.T) {
 	wantHeld(t, core)
 }
 
-// A NODE OVER ITS SHARE OF ONE GROUP GIVES THAT GROUP BACK, even when its
-// total is within capacity. It is also how a fleet already stranded by a
-// pooled capacity heals: the satellite holds two unpinned seats — its whole
-// capacity of 2 — so a shed that looked only at the total saw nothing to do,
-// and its pinned seat waited for room that never came.
-func TestAGroupHeldPastItsShareIsShedEvenWhenTheTotalFits(t *testing.T) {
-	t.Parallel()
-	f := newFleet(t)
-	seats := placed(map[string]placement.SeatPlacement{"zed": pinnedTo("zed")}, "aaron", "bob", "zed")
-	// The pinned seat's first takeover fails, so the satellite — alone, and
-	// backing off it — fills up on the unpinned seats.
-	failed := false
-	hooks := &hookLog{acquireErr: func(handle string, _ int) error {
-		if handle == "zed" && !failed {
-			failed = true
-			return errors.New("the seat's MCP server is not up yet")
-		}
-		return nil
-	}}
-	sat := f.newHost("sat-zed", Config{
-		Seats: seats, Profile: satellite("zed"), Hooks: hooks, AcquireBackoff: time.Second,
-	})
-	sat.renewNodePresence(f.ctx)
-	sat.Sweep(f.ctx)
-	wantHeld(t, sat, "aaron", "bob")
-
-	// A core joins: the unpinned share drops to 1 and the pinned one stays
-	// 1, so the satellite may hold 2 — and holds 2, both unpinned.
-	f.present("core-1", time.Hour, placement.NodeProfile{})
-	f.clock.Advance(2 * time.Second)
-	sat.renewNodePresence(f.ctx)
-	result := sat.Sweep(f.ctx)
-	wantInt(t, result.Capacity, 2, "capacity")
-	wantStrings(t, result.Lost, []string{"aaron"}, "shed from the over-full group")
-	wantStrings(t, result.Claimed, []string{"zed"}, "claimed with the room that made")
-	wantHeld(t, sat, "bob", "zed")
-}
-
 // The seats with the fewest possible holders are taken first, so a pass the
 // claim limit cuts short has spent itself on the seats nobody else can run.
 // The pinned seat sorts last here; a plain sorted walk would take an unpinned
-// one — on a satellite alone as much as on one beside a core.
+// one.
 func TestTheMostConstrainedSeatIsClaimedFirst(t *testing.T) {
 	t.Parallel()
-	for _, peers := range [][]string{nil, {"core-1"}} {
-		t.Run(fmt.Sprintf("peers=%v", peers), func(t *testing.T) {
-			t.Parallel()
-			f := newFleet(t)
-			seats := placed(map[string]placement.SeatPlacement{"zed": pinnedTo("zed")}, "aaron", "bob", "zed")
-			for _, peer := range peers {
-				f.present(peer, time.Hour, placement.NodeProfile{})
-			}
-			sat := f.newHost("sat-zed", Config{Seats: seats, Profile: satellite("zed"), ClaimLimit: 1})
-			sat.renewNodePresence(f.ctx)
-			wantStrings(t, sat.Sweep(f.ctx).Claimed, []string{"zed"}, "first claim")
-		})
-	}
+	f := newFleet(t)
+	seats := placed(map[string]placement.SeatPlacement{"zed": pinnedTo("zed")}, "aaron", "bob", "zed")
+	f.present("core-1", time.Hour, placement.NodeProfile{})
+	sat := f.newHost("sat-zed", Config{Seats: seats, Profile: satellite("zed"), ClaimLimit: 1})
+	sat.renewNodePresence(f.ctx)
+	wantStrings(t, sat.Sweep(f.ctx).Claimed, []string{"zed"}, "first claim")
 }
 
-// A PASS NEVER TAKES MORE OF A GROUP THAN ITS SHARE, even with room left in
-// its total. The eu group comes first (two eligible nodes against three), and
-// a pass that spent its total room on it would take both eu seats and none of
-// the unpinned ones — leaving the other eu node nothing to take, and this
-// node's share of the unpinned group unspent.
-func TestAPassNeverTakesMoreOfAGroupThanItsShare(t *testing.T) {
+// AN UNDEAD SEAT GOES ON WEIGHING ON ITS NODE, and is given to nobody: this process
+// may still be serving it, so a node that counted it gone would take on as much
+// again beside a seat it cannot put down.
+func TestAnUndeadSeatGoesOnWeighingOnItsNode(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
-	eu := placement.SeatPlacement{Labels: map[string]string{"zone": "eu"}}
-	seats := placed(map[string]placement.SeatPlacement{"eu0": eu, "eu1": eu}, "eu0", "eu1", "f0", "f1", "f2")
-	f.present("node-b", time.Hour, placement.NodeProfile{Labels: map[string]string{"zone": "eu"}})
-	f.present("node-c", time.Hour, placement.NodeProfile{})
-
-	a := f.newHost("node-a", Config{Seats: seats, Profile: placement.NodeProfile{
-		Labels: map[string]string{"zone": "eu"},
-	}})
+	hooks := &hookLog{releaseErr: stuckTeardown("still consuming")}
+	a := f.newHost("node-a", Config{Hooks: hooks, Seats: numberedSeats(4)})
+	b := f.newHost("node-b", Config{Seats: numberedSeats(4)})
 	a.renewNodePresence(f.ctx)
-	result := a.Sweep(f.ctx)
-	wantInt(t, result.Capacity, 2, "capacity")
-	wantStrings(t, result.Claimed, []string{"eu0", "f0"}, "claimed")
+	b.renewNodePresence(f.ctx)
+	a.Sweep(f.ctx)
+	b.Sweep(f.ctx)
+	wantHeld(t, a, "s0", "s2")
+	if a.Release(f.ctx, "s0", ReasonDrain) {
+		t.Fatal("a release whose teardown failed reported proven")
+	}
+
+	for range 4 {
+		wantStrings(t, a.Sweep(f.ctx).Claimed, nil, "claimed beside the undead seat")
+		wantStrings(t, b.Sweep(f.ctx).Lost, nil, "given to a node with an undead seat")
+	}
+	wantStrings(t, a.Unproven(), []string{"s0"}, "undead")
+	wantHeld(t, a, "s2")
+	wantHeld(t, b, "s1", "s3")
 }
 
-// An undead seat whose role this node may no longer run sits in no group —
-// and still counts against capacity, because this process may still be
-// serving it. With the shares per group it would otherwise count against
-// nothing, and the node would take on a full share beside a seat it cannot
-// put down.
-func TestAnUndeadSeatOutsideEveryGroupStillCountsAgainstCapacity(t *testing.T) {
+// A SEAT A NODE CANNOT PUT DOWN KEEPS NO OTHER WITH IT. The fleet's one order names it to
+// go, since no other node knows that it cannot: it stays, and the next goes in its place.
+//
+// Mutation: count it among those that can go, and it is the one given at every pass.
+func TestASeatANodeCannotPutDownKeepsNoOtherWithIt(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
-	var pin atomic.Value
-	pin.Store(placement.SeatPlacement{})
 	hooks := &hookLog{releaseErr: func(handle string, _ ReleaseReason, _ int) error {
-		if handle == "s3" {
+		if handle == "s0" {
 			return errors.New("still consuming")
 		}
 		return nil
 	}}
-	h := f.newHost("node-a", Config{Hooks: hooks, Seats: func() []placement.Seat {
-		return []placement.Seat{
-			{ID: testSeatID("s0"), Handle: "s0"}, {ID: testSeatID("s1"), Handle: "s1"},
-			{ID: testSeatID("s2"), Handle: "s2"},
-			{ID: testSeatID("s3"), Handle: "s3", Placement: pin.Load().(placement.SeatPlacement)},
-		}
-	}})
-	h.renewNodePresence(f.ctx)
-	h.Sweep(f.ctx)
-	wantHeld(t, h, "s0", "s1", "s2", "s3")
-
-	pin.Store(placement.SeatPlacement{Node: "node-b"})
-	result := h.Sweep(f.ctx)
-	wantStrings(t, h.Unproven(), []string{"s3"}, "unproven")
-	wantInt(t, result.Capacity, 3, "capacity")
-	wantStrings(t, result.Lost, []string{"s0"}, "shed to make room for the undead seat")
-	wantHeld(t, h, "s1", "s2")
-
-	// Settled: the room the undead seat takes is not claimed back.
-	wantStrings(t, h.Sweep(f.ctx).Claimed, nil, "claimed beside the undead seat")
-	wantHeld(t, h, "s1", "s2")
+	a := f.newHost("node-a", Config{Hooks: hooks, Seats: numberedSeats(4)})
+	a.renewNodePresence(f.ctx)
+	a.Sweep(f.ctx)
+	if a.Release(f.ctx, "s0", ReasonDrain) {
+		t.Fatal("a release whose teardown failed reported proven")
+	}
+	b := f.newHost("node-b", Config{Seats: numberedSeats(4)})
+	b.renewNodePresence(f.ctx)
+	for range 3 {
+		a.Sweep(f.ctx)
+		b.Sweep(f.ctx)
+	}
+	wantStrings(t, a.Unproven(), []string{"s0"}, "undead")
+	wantHeld(t, a, "s3")
+	wantHeld(t, b, "s1", "s2")
 }
 
-// AN UNDEAD SEAT NEVER CROWDS OUT A PINNED ONE. The satellite holds an
-// unpinned seat and an undead one whose role it may no longer run, which is
-// its whole capacity of 2 — so a total kept beside the per-group bounds read
-// "full", claimed nothing, and shed nothing, because no group was over its
-// share. Its pinned seat sat unclaimed and unreported for as long as the
-// teardown kept failing, while an idle core could have taken the unpinned
-// seat. The undead seat is charged first and squeezes the least constrained
-// group: the unpinned seat goes to the core, the pinned one is claimed.
+// AN UNDEAD SEAT CROWDS NOTHING OUT. The satellite holds an unpinned seat and an
+// undead one whose role it may no longer run, as its own pinned seat arrives and an
+// idle core joins: the pinned one is claimed whatever else the satellite holds, and
+// the unpinned one goes to the core, for as long as the teardown keeps failing.
 func TestAnUndeadSeatNeverCrowdsOutAPinnedOne(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
@@ -987,93 +963,13 @@ func TestAnUndeadSeatNeverCrowdsOutAPinnedOne(t *testing.T) {
 	wantHeld(t, core, "aaron")
 }
 
-// The give-back takes the LEAST constrained group first, so when the release
-// limit cuts a pass short the seat with the fewest other homes is the one
-// still being served. Both groups are over here — a second satellite for the
-// pinned seats and a core joined at once — and one release per pass.
-func TestTheLeastConstrainedSeatIsGivenBackFirst(t *testing.T) {
-	t.Parallel()
-	f := newFleet(t)
-	zed := pinnedTo("zed")
-	seats := placed(map[string]placement.SeatPlacement{"z0": zed, "z1": zed}, "a0", "a1", "z0", "z1")
-	sat := f.newHost("sat-zed", Config{Seats: seats, Profile: satellite("zed"), ReleaseLimit: 1})
-	sat.renewNodePresence(f.ctx)
-	sat.Sweep(f.ctx)
-	wantHeld(t, sat, "a0", "a1", "z0", "z1")
-
-	// Pinned share 1 (two satellites), unpinned share 1 (three nodes).
-	f.present("sat-zed-2", time.Hour, satellite("zed"))
-	f.present("core-1", time.Hour, placement.NodeProfile{})
-	wantStrings(t, sat.Sweep(f.ctx).Lost, []string{"a0"}, "first give-back")
-	wantStrings(t, sat.Sweep(f.ctx).Lost, []string{"z0"}, "second give-back")
-	wantHeld(t, sat, "a1", "z1")
-}
-
-// AN UNDEAD SEAT USES ITS OWN GROUP'S SHARE FIRST. The satellite's share of
-// the pinned group is 1 and that one is undead, so the pass claims from the
-// unpinned group — taking the second pinned seat instead would put this
-// node past its share of the pinned group, leaving the other satellite
-// nothing to take, and its unpinned share unspent.
-func TestAnUndeadSeatUsesItsOwnGroupsShareFirst(t *testing.T) {
-	t.Parallel()
-	f := newFleet(t)
-	zed := pinnedTo("zed")
-	seats := placed(map[string]placement.SeatPlacement{"z0": zed, "z1": zed}, "a0", "a1", "z0", "z1")
-	hooks := &hookLog{releaseErr: stuckTeardown("still consuming")}
-	f.present("sat-zed-2", time.Hour, satellite("zed"))
-	f.present("core-1", time.Hour, placement.NodeProfile{})
-	sat := f.newHost("sat-zed", Config{Seats: seats, Profile: satellite("zed"), Hooks: hooks, ClaimLimit: 1})
-	sat.renewNodePresence(f.ctx)
-	wantStrings(t, sat.Sweep(f.ctx).Claimed, []string{"z0"}, "first claim")
-
-	if sat.Release(f.ctx, "z0", ReasonDrain) {
-		t.Fatal("a release whose teardown failed reported proven")
-	}
-	wantStrings(t, sat.Sweep(f.ctx).Claimed, []string{"a0"}, "claimed beside the undead pinned seat")
-	wantStrings(t, sat.Sweep(f.ctx).Claimed, nil, "claimed once each group is at its share")
-}
-
-// A GROUP HELD PAST ITS SHARE BY AN UNDEAD SEAT AND A RUNNING ONE gives the
-// running one back: the undead one cannot go, and it fills the group's share.
-// The satellite held both pinned seats alone; a second satellite and a core
-// join, and one of its pinned seats will not tear down.
-func TestAGroupHeldPastItsShareByAnUndeadSeatShedsItsRunningOne(t *testing.T) {
-	t.Parallel()
-	f := newFleet(t)
-	zed := pinnedTo("zed")
-	seats := placed(map[string]placement.SeatPlacement{"z0": zed, "z1": zed}, "a0", "a1", "z0", "z1")
-	hooks := &hookLog{releaseErr: func(handle string, _ ReleaseReason, _ int) error {
-		if handle == "z0" {
-			return errors.New("still consuming")
-		}
-		return nil
-	}}
-	sat := f.newHost("sat-zed", Config{Seats: seats, Profile: satellite("zed"), Hooks: hooks})
-	sat.renewNodePresence(f.ctx)
-	sat.Sweep(f.ctx)
-	wantHeld(t, sat, "a0", "a1", "z0", "z1")
-
-	f.present("sat-zed-2", time.Hour, satellite("zed"))
-	f.present("core-1", time.Hour, placement.NodeProfile{})
-	if sat.Release(f.ctx, "z0", ReasonDrain) {
-		t.Fatal("a release whose teardown failed reported proven")
-	}
-	// Capacity 2, one of it the undead z0 — in the pinned group, whose
-	// share it fills. So z1 is surplus, and of the unpinned group the
-	// satellite keeps the one its capacity has left.
-	result := sat.Sweep(f.ctx)
-	wantInt(t, result.Capacity, 2, "capacity")
-	wantStrings(t, result.Lost, []string{"a0", "z1"}, "given back")
-	wantHeld(t, sat, "a1")
-}
-
 // A NODE THAT CANNOT SERVE ITS SEATS STEPS OUT OF PLACEMENT, and says so. It
 // gives every seat back, and while its presence lease stays live a peer that
-// went on counting it left its share free: those seats sat unclaimed and no
-// node reported anything, and a seat pinned to it was never called
-// unplaceable. Advertised, its peer takes the share up and reports the pinned
-// seat; recovered, it is counted again and the share comes back to it.
-func TestAWithdrawnNodesShareIsTakenUpByItsPeers(t *testing.T) {
+// went on counting it would leave them to it: they would sit unclaimed with no
+// node reporting anything, and a seat pinned to it would never be called
+// unplaceable. Advertised, its peer takes them and reports the pinned seat;
+// recovered, it counts again and gets its part back.
+func TestAWithdrawnNodesSeatsFallToItsPeers(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
 	seats := placed(map[string]placement.SeatPlacement{"pin": {Node: "node-a"}}, "s0", "s1", "s2", "s3", "pin")
@@ -1092,14 +988,14 @@ func TestAWithdrawnNodesShareIsTakenUpByItsPeers(t *testing.T) {
 		}
 	}
 	sweepBoth()
-	wantHeld(t, a, "pin", "s0", "s1")
-	wantHeld(t, b, "s2", "s3")
+	wantHeld(t, a, "pin", "s1", "s3")
+	wantHeld(t, b, "s0", "s2")
 
 	fit.Store(false)
 	sweepBoth()
 	wantHeld(t, a)
 	result := b.Sweep(f.ctx)
-	wantInt(t, result.LiveNodes, 1, "nodes node-b divides by")
+	wantInt(t, result.LiveNodes, 1, "nodes node-b counts")
 	wantStrings(t, result.Unplaceable, []string{"pin"}, "unplaceable while node-a is withdrawn")
 	wantHeld(t, b, "s0", "s1", "s2", "s3")
 
@@ -1107,13 +1003,13 @@ func TestAWithdrawnNodesShareIsTakenUpByItsPeers(t *testing.T) {
 	for range 3 {
 		sweepBoth()
 	}
-	wantHeld(t, a, "pin", "s0", "s1")
-	wantHeld(t, b, "s2", "s3")
+	wantHeld(t, a, "pin", "s0")
+	wantHeld(t, b, "s1", "s2", "s3")
 }
 
 // A NODE THAT WITHDRAWS HOLDING NOTHING SAYS SO AT ONCE. No release
 // advertises it then, so a peer would go on counting it until its next
-// heartbeat and leave its share free that long — every sweep of it.
+// heartbeat and leave seats free for it that long.
 func TestAWithdrawnNodeSaysSoAtOnceEvenHoldingNothing(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
@@ -1127,7 +1023,7 @@ func TestAWithdrawnNodeSaysSoAtOnceEvenHoldingNothing(t *testing.T) {
 
 	wantStrings(t, a.Sweep(f.ctx).Lost, nil, "given back by a node holding nothing")
 	result := b.Sweep(f.ctx)
-	wantInt(t, result.LiveNodes, 1, "nodes node-b divides by")
+	wantInt(t, result.LiveNodes, 1, "nodes node-b counts")
 	wantHeld(t, b, "ceo", "eng")
 }
 
@@ -1189,9 +1085,8 @@ func TestPresenceSurvivesAnOlderProtocolPeer(t *testing.T) {
 	t.Parallel()
 	// The gate exists for the rolling upgrade; it must not make the
 	// upgrading node invisible during one. A node that cannot register
-	// presence is missing from the membership read, so its peers divide the
-	// seats by a count that excludes it and each take a larger share — and
-	// its own capacity excludes it too.
+	// presence is missing from the membership read, with the seats it holds
+	// and whatever else it says of itself.
 	f := newFleet(t)
 	if _, _, err := f.store.TryAcquire(f.ctx, seatResource("ceo"), coord.AcquireOptions{
 		Owner: "old-node:1", TTL: time.Minute, Protocol: 1,
@@ -1225,73 +1120,81 @@ func (c *floorCounter) FleetProtocolFloor(ctx context.Context) (int, bool, error
 
 // A SWEEP OVER SEATS ITS PEERS HOLD JUDGES NO GATE.
 //
-// A node with room and nothing free to take (the steady state of most of a
-// fleet) must not read the fleet's protocol floor each sweep: the KV view
-// answering it takes in every seat-lease write while asked, so a node asking
-// every five seconds ingests the fleet's heartbeats (about 670 messages a
-// second at ten thousand seats). So here every seat is held, by a peer and by
-// a node that gave up its presence, and sweeps must read no floor. The gate
-// half stands: with an older-protocol lease live and a seat free, the floor
-// is read and the stall reported.
-func TestASweepOverSeatsItsPeersHoldJudgesNoGate(t *testing.T) {
+// The KV view that answers the fleet's protocol floor takes in every seat-lease
+// write while asked, so a node asking every five seconds ingests the fleet's
+// heartbeats (about 670 messages a second at ten thousand seats). An older node
+// says its protocol on its own row, which each sweep reads anyway; one that is
+// draining has no row, and only then is the floor read, once the gate has refused a
+// claim and for as long as it would refuse the next.
+func TestTheProtocolFloorIsReadOnlyOnceTheGateRefused(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
 	// The fleet speaks protocol 2 so that a protocol-1 lease below is the
 	// OLDER build — the idiom of the gate's other cases here, since this
 	// build's own protocol has nothing below it to stage.
 	const fleet, older = 2, 1
-	peer := f.newHost("node-a", Config{Seats: seatsNamed("ceo", "eng", "ops"), Protocol: fleet})
-	peer.renewNodePresence(f.ctx)
 	counter := &floorCounter{Backend: f.store}
-	h := f.newHost("node-b", Config{Backend: counter, Seats: seatsNamed("ceo", "eng", "ops"),
-		Protocol: fleet})
+	h := f.newHost("node-b", Config{Backend: counter, Seats: seatsNamed("ceo", "eng"), Protocol: fleet})
 	h.renewNodePresence(f.ctx)
-	peer.Sweep(f.ctx)
-	// The seat the peer's share left over, held by a node no longer
-	// counted in the fleet.
-	lease, _, err := f.store.TryAcquire(f.ctx, seatResource("ops"), coord.AcquireOptions{
-		Owner: "draining:1", TTL: time.Hour, Protocol: fleet,
-	})
-	if err != nil || lease == nil {
-		t.Fatalf("stage a draining holder: lease=%v err=%v", lease, err)
-	}
-
-	for range 3 {
-		result := h.Sweep(f.ctx)
-		wantInt(t, len(result.Claimed), 0, "claims")
-		if result.Capacity <= len(h.Held()) {
-			t.Fatalf("the host has no room (capacity %d, holding %d), so the case "+
-				"tests nothing", result.Capacity, len(h.Held()))
+	hold := func(resource, owner string, protocol int) *coord.Lease {
+		t.Helper()
+		lease, _, err := f.store.TryAcquire(f.ctx, resource, coord.AcquireOptions{
+			Owner: owner, TTL: time.Hour, Protocol: protocol, Ungated: true,
+		})
+		if err != nil || lease == nil {
+			t.Fatalf("stage %s: lease=%v err=%v", resource, lease, err)
 		}
-		if result.Blocked() {
-			t.Fatal("peers holding everything was reported as a protocol block")
+		return lease
+	}
+	drop := func(lease *coord.Lease) {
+		t.Helper()
+		if ok, err := f.store.Release(f.ctx, lease.Resource, lease.Owner, lease.Epoch); err != nil || !ok {
+			t.Fatalf("release %s: ok=%v err=%v", lease.Resource, ok, err)
 		}
 	}
-	if n := counter.floors.Load(); n != 0 {
-		t.Fatalf("three sweeps over seats peers hold read the protocol floor %d times", n)
+	sweeps := func(what string, blockedBy int, floors int64) {
+		t.Helper()
+		counter.floors.Store(0)
+		for range 3 {
+			result := h.Sweep(f.ctx)
+			wantInt(t, len(result.Claimed), 0, what+": claims")
+			wantInt(t, result.BlockedByProtocol, blockedBy, what+": the floor it is blocked at")
+		}
+		if n := counter.floors.Load(); n != floors {
+			t.Errorf("%s: three sweeps read the floor %d times, want %d", what, n, floors)
+		}
 	}
 
-	// An older build's lease lands and a seat comes free: now the gate is
-	// what refuses, and the stall is named.
-	if _, _, err := f.store.TryAcquire(f.ctx, coord.NodeResource("old"), coord.AcquireOptions{
-		Owner: "old:1", TTL: time.Hour, Protocol: older, Ungated: true,
-	}); err != nil {
-		t.Fatalf("stage an older build: %v", err)
+	ceo := hold(seatResource("ceo"), "draining:1", fleet)
+	eng := hold(seatResource("eng"), "draining:1", fleet)
+	sweeps("nodes that are leaving hold every seat", 0, 0)
+
+	row := hold(coord.NodeResource("old"), "old:1", older)
+	drop(eng)
+	sweeps("a seat is free beside an older node's row", older, 0)
+
+	// It begins to drain: no row, and a lease that still speaks for it.
+	drop(row)
+	drop(ceo)
+	ceo = hold(seatResource("ceo"), "old:1", older)
+	sweeps("beside an older node that is draining", older, 3)
+	if profile, ok := placement.FromLease(presenceOf(t, f, "node-b")); !ok || !profile.Closed {
+		t.Error("a node the gate holds back does not say that it takes no seat")
 	}
-	if ok, err := f.store.Release(f.ctx, seatResource("ops"), "draining:1", lease.Epoch); err != nil || !ok {
-		t.Fatalf("free a seat: ok=%v err=%v", ok, err)
-	}
-	result := h.Sweep(f.ctx)
-	wantInt(t, len(result.Claimed), 0, "claims beside an older build")
-	wantInt(t, result.BlockedByProtocol, 1, "protocol floor")
+
+	drop(ceo)
+	counter.floors.Store(0)
+	h.Sweep(f.ctx)
+	wantHeld(t, h, "ceo", "eng")
+	h.Sweep(f.ctx)
 	if n := counter.floors.Load(); n != 1 {
-		t.Fatalf("a sweep the gate stopped read the protocol floor %d times, want once", n)
+		t.Errorf("once the older node is gone the floor was read %d times, want once", n)
 	}
 }
 
 func TestSweepResultReportsBlockedOnlyWhenAFloorIsSet(t *testing.T) {
 	t.Parallel()
-	if (SweepResult{Capacity: 1, LiveNodes: 1}).Blocked() {
+	if (SweepResult{LiveNodes: 1}).Blocked() {
 		t.Error("an unset floor read as blocked")
 	}
 	if !(SweepResult{BlockedByProtocol: 1}).Blocked() {
@@ -1317,7 +1220,7 @@ func TestStartClaimsBeforeTheLoopsSpin(t *testing.T) {
 	wantHeld(t, h)
 }
 
-func TestStopReleasesPresenceSoPeersReDivide(t *testing.T) {
+func TestStopReleasesPresenceSoPeersCountItNoMore(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
 	a := f.newHost("node-a", Config{
@@ -1481,48 +1384,150 @@ func (r *renewCut) Renew(
 	return r.Backend.Renew(ctx, resource, owner, epoch, ttl)
 }
 
-func TestASeatLostToAnUnrenewableLeaseIsNotImmediatelyRetaken(t *testing.T) {
+// A SEAT A NODE CANNOT KEEP GOES TO A PEER AT ONCE, where the store answers the node and its
+// renewals fail all the same, whether the last does too or is answered once the lease is gone.
+// Dealt back, it was claimed at epochs 107, 108 and 109 in six seconds of the fleet suite, its
+// runtime respawned and its work abandoned each time, and the healthy node beside it never got it.
+//
+// Mutations: count nothing against this node, and its peers go on dealing it the seat; or only a
+// renewal that fails as the lease is lost.
+func TestASeatANodeCannotKeepGoesToAPeerAtOnce(t *testing.T) {
 	t.Parallel()
-	// The thrash: a node whose renews fail while its claims succeed drops
-	// the seat when the TTL runs out and re-takes it on its very next
-	// sweep, roughly a hundred milliseconds later. It then loses it again
-	// one TTL on, forever — tearing down and respawning that seat's whole
-	// runtime each cycle and abandoning its in-flight work, while a healthy
-	// peer never wins a race for it. Every log line reads like a node doing
-	// its job.
-	//
-	// Measured in the fleet suite before the backoff existed: node-a
-	// claimed at epoch 107, 108, 109 in six seconds and node-b, idle and
-	// healthy throughout, never got the seat.
+	for name, answered := range map[string]bool{"its renewals fail": false, "the last is answered": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFleet(t)
+			cut := &renewCut{Backend: f.store}
+			a := f.newHost("node-a", Config{Backend: cut, Seats: seatsNamed("ceo")})
+			b := f.newHost("node-b", Config{Seats: seatsNamed("ceo")})
+			a.renewNodePresence(f.ctx)
+			a.Sweep(f.ctx)
+			cut.cut.Store(true)
+			for lapsed := 4; lapsed > 0; lapsed-- { // the beats of a TTL, as often as they come
+				wantHeld(t, a, "ceo")
+				cut.cut.Store(lapsed > 1 || !answered)
+				f.clock.Advance(a.renewPeriod())
+				a.Heartbeat(f.ctx)
+				b.Heartbeat(f.ctx)
+			}
+			a.Sweep(f.ctx)
+			wantHeld(t, a)
+			b.Sweep(f.ctx)
+			wantHeld(t, b, "ceo")
+		})
+	}
+}
+
+// WITH NO PEER TO TAKE IT, it is tried again here one backoff on: sooner, and the node only loses
+// it once more; never, and nothing serves the seat.
+//
+// Mutation: take it back at the next pass.
+func TestASeatANodeCannotKeepIsTriedThereAgainOneBackoffOn(t *testing.T) {
+	t.Parallel()
 	f := newFleet(t)
 	cut := &renewCut{Backend: f.store}
 	h := f.newHost("node-a", Config{Backend: cut, Seats: seatsNamed("ceo")})
 	h.renewNodePresence(f.ctx)
 	h.Sweep(f.ctx)
-	wantHeld(t, h, "ceo")
-
-	// The store degrades and the TTL runs out, so the seat is dropped:
-	// this node can no longer prove it owns it.
 	cut.cut.Store(true)
-	f.clock.Advance(SeatLeaseTTL + time.Second)
-	wantStrings(t, h.Heartbeat(f.ctx), []string{"ceo"}, "dropped")
+	f.beats(SeatLeaseTTL, h)
+	h.Sweep(f.ctx)
 	wantHeld(t, h)
 
-	// The next sweep must NOT take it straight back, even though the claim
-	// would succeed — the seat is unclaimed and this node's TryAcquire
-	// still works.
-	h.Sweep(f.ctx)
-	if held := h.Held(); len(held) != 0 {
-		t.Fatalf("the seat was retaken immediately (held=%v); a node that just proved it "+
-			"cannot renew must stand back so a peer gets the next attempt", held)
-	}
-
-	// And it is a backoff, not a ban: once it expires the node may serve
-	// the seat again, which matters when there is no peer to take it.
-	f.clock.Advance(AcquireBackoff + time.Second)
 	cut.cut.Store(false)
+	f.beats(AcquireBackoff, h)
 	h.Sweep(f.ctx)
 	wantHeld(t, h, "ceo")
+}
+
+// A SEAT LOST WHILE THE STORE ANSWERED NOTHING, OR THE NODE SLEPT, COMES BACK AT ONCE: neither says
+// that this node cannot keep it, and it has the seat's caches. Still free, no peer took it.
+//
+// Mutations: stand back from every seat lost; from one whose node claimed its presence since the
+// last renewal, though no beat went by, or though no renewal failed after it; from one whose
+// renewals failed for a while and then did not.
+func TestASeatLostWithTheStoreOutOfReachComesBackAtOnce(t *testing.T) {
+	t.Parallel()
+	for name, lose := range map[string]func(*fleet, *coordtest.Faulty, *renewCut, *Host){
+		"the store was gone": func(f *fleet, store *coordtest.Faulty, _ *renewCut, h *Host) {
+			f.clock.Advance(HeartbeatInterval / 2)
+			h.renewNodePresence(f.ctx) // as a pass that has something to say does
+			store.Break(nil)
+			f.beats(SeatLeaseTTL, h)
+			store.Heal()
+		},
+		"the store came back as the lease lapsed": func(f *fleet, store *coordtest.Faulty, _ *renewCut, h *Host) {
+			store.Break(nil)
+			f.beats(SeatLeaseTTL-HeartbeatInterval, h)
+			store.Heal()
+			f.clock.Advance(HeartbeatInterval)
+			h.renewNodePresence(f.ctx) // a pass comes before the heartbeat
+			h.Heartbeat(f.ctx)
+		},
+		"the node slept": func(f *fleet, _ *coordtest.Faulty, _ *renewCut, h *Host) {
+			f.clock.Advance(time.Hour)
+			h.renewNodePresence(f.ctx) // a pass comes before the heartbeat
+			h.Heartbeat(f.ctx)
+		},
+		"the store was gone once the lease was kept again": func(f *fleet, store *coordtest.Faulty, cut *renewCut, h *Host) {
+			cut.cut.Store(true)
+			f.beats(HeartbeatInterval, h)
+			f.clock.Advance(HeartbeatInterval / 3)
+			h.renewNodePresence(f.ctx)
+			h.Heartbeat(f.ctx)
+			cut.cut.Store(false)
+			h.Heartbeat(f.ctx)
+			store.Break(nil)
+			f.beats(SeatLeaseTTL, h)
+			store.Heal()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFleet(t)
+			store := coordtest.NewFaulty(f.store)
+			cut := &renewCut{Backend: store}
+			h := f.newHost("node-a", Config{Backend: cut, Seats: seatsNamed("ceo")})
+			h.renewNodePresence(f.ctx)
+			h.Sweep(f.ctx)
+			wantHeld(t, h, "ceo")
+
+			lose(f, store, cut, h)
+			wantHeld(t, h)
+			h.Sweep(f.ctx)
+			wantHeld(t, h, "ceo")
+		})
+	}
+}
+
+// ONE NEVER PROVEN TORN DOWN IS LEFT TO A PEER however its lease was lost: taken again, it would
+// run beside what this process may still do for it.
+//
+// Mutation: count nothing against this node, and the seat falls back to it.
+func TestASeatNeverTornDownIsLeftToAPeerOnceItsLeaseIsLost(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t)
+	store := coordtest.NewFaulty(f.store)
+	a := f.newHost("node-a", Config{Backend: store, Seats: seatsNamed("ceo"),
+		Hooks: &hookLog{releaseErr: func(string, ReleaseReason, int) error {
+			return errors.New("consumer still draining")
+		}}})
+	a.renewNodePresence(f.ctx)
+	a.Sweep(f.ctx)
+	a.Release(f.ctx, "ceo", ReasonPlacement)
+	wantStrings(t, a.Unproven(), []string{"ceo"}, "undead")
+
+	store.Break(nil)
+	f.beats(SeatLeaseTTL, a)
+	store.Heal()
+	wantStrings(t, a.Unproven(), nil, "undead once the lease is lost")
+	a.Heartbeat(f.ctx)
+	b := f.newHost("node-b", Config{Seats: seatsNamed("ceo")})
+	b.renewNodePresence(f.ctx)
+	a.Sweep(f.ctx)
+	wantHeld(t, a)
+	b.Sweep(f.ctx)
+	wantHeld(t, b, "ceo")
 }
 
 func TestTheHeartbeatFollowsTheConfiguredTTL(t *testing.T) {
@@ -1627,58 +1632,69 @@ func TestTheHeartbeatAlwaysFitsInsideTheLease(t *testing.T) {
 	}
 }
 
-// seatClaimCounter counts the seat claims a host tries.
-type seatClaimCounter struct {
-	coord.Backend
-	claims atomic.Int64
-}
-
-func (c *seatClaimCounter) TryAcquire(ctx context.Context, resource string,
-	opts coord.AcquireOptions) (*coord.Lease, coord.Refusal, error) {
-
-	if coord.ClassSeat.Holds(resource) {
-		c.claims.Add(1)
-	}
-	return c.Backend.TryAcquire(ctx, resource, opts)
-}
-
-// A NODE WHOSE PEERS HOLD EVERY SEAT TRIES NONE OF THEM.
+// A FLEET AT REST IS NOT LOOKED AT.
 //
-// A node whose share did not come out even has room for one more seat and
-// nothing free — the steady state of most of a fleet — and it learned that
-// nothing was free by trying every seat it may run, every sweep: on the KV
-// backend a leader read each plus a walk of the epochs bucket, about four
-// thousand messages to that node per pass at two thousand seats. Every node
-// advertises how many seats it holds on the presence row each sweep already
-// lists, so a sweep that finds the counts cover every seat tries none.
-func TestANodeWhosePeersHoldEverySeatTriesNone(t *testing.T) {
+// A look lists every seat's lease and walks the hints of every seat there ever was,
+// on every node. The rows a sweep reads anyway say whether a seat is free and
+// whether any node changed, so a node looks where one of them does, and otherwise
+// once a [LookInterval], for what the agents use moves without any row changing.
+//
+// Mutation: look on every pass, or never without a change, and the counts are red.
+func TestAFleetAtRestIsNotLookedAt(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
+	counter := &readCounter{Backend: f.store}
 	a := f.newHost("node-a", Config{})
-	counter := &seatClaimCounter{Backend: f.store}
 	b := f.newHost("node-b", Config{Backend: counter})
 	a.renewNodePresence(f.ctx)
 	b.renewNodePresence(f.ctx)
-	a.Sweep(f.ctx)
-	b.Sweep(f.ctx)
-	if got := len(a.Held()) + len(b.Held()); got != 3 {
-		t.Fatalf("the fleet holds %d of its 3 seats, so the case tests nothing", got)
+	looks := func(what string, seats, hints int64) {
+		t.Helper()
+		counter.seats.Store(0)
+		counter.hints.Store(0)
+		for range 3 {
+			f.beats(SweepInterval, a, b)
+			b.Sweep(f.ctx)
+		}
+		if s, h := counter.seats.Load(), counter.hints.Load(); s != seats || h != hints {
+			t.Errorf("%s: three sweeps listed the seats %d times and the hints %d times, want %d and %d",
+				what, s, h, seats, hints)
+		}
 	}
 
-	counter.claims.Store(0)
-	for range 3 {
-		result := b.Sweep(f.ctx)
-		if result.Capacity <= len(b.Held()) {
-			t.Fatalf("node-b has no room (capacity %d, holding %d), so the case tests "+
-				"nothing", result.Capacity, len(b.Held()))
-		}
-		if !result.FleetFull {
-			t.Error("a sweep over a fleet that holds every seat did not say so")
-		}
+	looks("two seats are node-a's to take", 3, 3)
+	a.Sweep(f.ctx)
+	wantInt(t, len(a.Held())+len(b.Held()), 3, "seats held")
+	looks("node-a took them", 1, 0)
+	looks("at rest", 0, 0)
+	if last, _ := b.LastSweep(); !last.FleetFull {
+		t.Error("a sweep over a fleet that holds every seat did not say so")
 	}
-	if n := counter.claims.Load(); n != 0 {
-		t.Fatalf("three sweeps over a fleet holding every seat tried %d seat claims, want none", n)
+
+	f.present("node-c", time.Hour, placement.NodeProfile{Closed: true})
+	looks("a node joined", 1, 0)
+	f.present("node-c", time.Hour, placement.NodeProfile{Closed: true, Room: placement.Load{CPU: 1000, Memory: 1024}})
+	looks("it says its room", 1, 0)
+	f.beats(LookInterval-3*SweepInterval, a, b)
+	looks("a look interval has passed", 1, 0)
+}
+
+// readCounter counts how often a host lists the seats' leases and their hints.
+type readCounter struct {
+	coord.Backend
+	seats, hints atomic.Int64
+}
+
+func (c *readCounter) ListLive(ctx context.Context, class coord.Class) ([]coord.Lease, error) {
+	if class == coord.ClassSeat {
+		c.seats.Add(1)
 	}
+	return c.Backend.ListLive(ctx, class)
+}
+
+func (c *readCounter) PreferredNodes(ctx context.Context, class coord.Class) (map[string]string, error) {
+	c.hints.Add(1)
+	return c.Backend.PreferredNodes(ctx, class)
 }
 
 // A SEAT A PEER GIVES BACK IS TAKEN AT THE NEXT SWEEP.
@@ -1716,8 +1732,8 @@ func TestASeatAPeerGivesBackIsTakenAtTheNextSweep(t *testing.T) {
 //
 // A row that carries no count readably reads as zero, and the one thing that
 // silence must never do is make a free seat look held. The silent peer holds a
-// seat here; the others' counts do not cover the fleet, so a node with room
-// goes on trying.
+// seat here; the others' counts do not cover the fleet, so a node goes on looking,
+// and finds that seat held.
 func TestAPeerThatSaysNothingNeverMakesTheFleetFull(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
@@ -1727,15 +1743,17 @@ func TestAPeerThatSaysNothingNeverMakesTheFleetFull(t *testing.T) {
 	}); err != nil || lease == nil {
 		t.Fatalf("stage the silent peer's seat: lease=%v err=%v", lease, err)
 	}
-	counter := &seatClaimCounter{Backend: f.store}
+	counter := &readCounter{Backend: f.store}
 	b := f.newHost("node-b", Config{Backend: counter, Seats: seatsNamed("ceo")})
 	b.renewNodePresence(f.ctx)
 
-	result := b.Sweep(f.ctx)
-	if result.FleetFull {
-		t.Error("a seat a silent peer holds made the fleet read as full")
+	for range 3 {
+		if result := b.Sweep(f.ctx); result.FleetFull || len(result.Claimed) > 0 {
+			t.Errorf("a pass beside a silent peer that holds the only seat: full %v, claimed %v",
+				result.FleetFull, result.Claimed)
+		}
 	}
-	if n := counter.claims.Load(); n != 1 {
-		t.Errorf("node-b tried %d seat claims, want the one it may run", n)
+	if n := counter.seats.Load(); n != 3 {
+		t.Errorf("node-b listed the seats %d times in three passes, want each", n)
 	}
 }

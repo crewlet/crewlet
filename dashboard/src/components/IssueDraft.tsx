@@ -1,7 +1,8 @@
 /**
  * An issue drafted for Crewlet's tracker (`lib/issueDraft.ts`), about a step a
- * review marked ([StepIssueDraft]) or about a bug the engine found in itself: its
- * title and its text, to edit, open in GitHub's form or copy.
+ * review marked ([StepIssueDraft]), a bug the engine found in itself, or a finding the
+ * Advisor's model put down to one: its title and its text, to edit, open in GitHub's
+ * form or copy.
  *
  * IT FOLLOWS THE PAGE UNTIL A PERSON CHANGES IT. A finding is checked again
  * every hour and its counts move, which belongs in a draft nobody has touched

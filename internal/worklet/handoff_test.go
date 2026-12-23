@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -512,5 +514,145 @@ func TestALeadIsOfferedUnownedWorkByWhatItsWriteMoved(t *testing.T) {
 	n = worklet.Wake{Kind: worklet.ChangeStatus, Before: unowned, After: raised}.Notify(leads)
 	if got = handles(worklet.Route(worklet.Candidates(n), everyone, "ana")); len(got) != 0 {
 		t.Errorf("a priority written beside its status as it was reaches %v, want nobody", got)
+	}
+}
+
+// A SEAT A TASK WAS TAKEN FROM GETS THE NOTICE ON ITS QUEUE, whoever holds the task
+// now, though it starts no turn: a run of the seat at work on the task hears it there.
+// It says whether somebody else has the task. Nobody is told of what they did
+// themselves, and a person, who has no run, and a seat that is gone get none.
+//
+// Mutations: route only what starts a turn, and the seat's queue gets nothing; ask
+// neither for the actor nor for the chart, and the other rows go red.
+func TestAHandOffReachesTheQueueOfTheSeatItLeft(t *testing.T) {
+	t.Parallel()
+	before := worklet.Task{ID: "t-1", Key: "ENG-1", Project: "ENG", Title: "wire it",
+		Status: worklet.StatusInProgress, Assignee: "cy"}
+	for name, c := range map[string]struct {
+		to, actor string
+		human     bool
+		staff     []string
+		says      string
+	}{
+		"to a colleague": {to: "bo", actor: "ana", staff: []string{"ana", "bo", "cy"},
+			says: "went to somebody else"},
+		"to nobody":                {actor: "ana", staff: []string{"ana", "bo", "cy"}, says: "nobody holds it now"},
+		"by itself":                {to: "bo", actor: "cy", staff: []string{"ana", "bo", "cy"}},
+		"from a seat that is gone": {to: "bo", actor: "ana", staff: []string{"ana", "bo"}},
+		"from a person":            {to: "bo", actor: "ana", human: true, staff: []string{"ana", "bo"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			after := before
+			after.Assignee = c.to
+			record := parseRecord(worklet.Wake{Kind: worklet.ChangeAssignee, Before: before, After: after}.Notify(nil))
+			record.Actor = c.actor
+			o := &org.Organization{Name: "nimbus"}
+			for _, handle := range c.staff {
+				o.Roles = append(o.Roles, &org.Role{Name: strings.ToUpper(handle), DeclaredHandle: handle})
+			}
+			if c.human {
+				o.Roles = append(o.Roles, &org.Role{Name: "CY", DeclaredHandle: "cy", Kind: org.KindHuman})
+			}
+			o.Normalize()
+			routed, err := worklet.NewParser(worklet.ParserOptions{}).Parse(t.Context(), delivery(t, record),
+				notify.NewRegistry(o, nil))
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			said := ""
+			for _, r := range routed {
+				if r.To.Handle == "cy" && !r.Held {
+					if r.Metadata[worklet.MetaVia] != string(worklet.ReasonUnassigned) || r.Happened == nil {
+						t.Fatalf("the notice is routed as %q and states %v", r.Metadata[worklet.MetaVia], r.Happened)
+					}
+					said += r.Happened.Did
+				}
+			}
+			if (said != "") != (c.says != "") || !strings.Contains(said, c.says) {
+				t.Errorf("the seat's queue gets %q, want what says %q", said, c.says)
+			}
+		})
+	}
+}
+
+// toldItWasTaken reports the notice that a task was taken from its seat and starts it no
+// turn: on its queue for a run at work on the task, and no wake a reader of wakes counts.
+func toldItWasTaken(r notify.Routed) bool {
+	return r.Metadata[worklet.MetaVia] == string(worklet.ReasonUnassigned) &&
+		r.Metadata[worklet.MetaSeatEnd] == string(worklet.SeatEndTold)
+}
+
+// WHAT ELSE THE SEAT IS TO THE TASK STILL STARTS ITS TURN, however the task ended for it:
+// as its reporter it verifies the outcome, and a collaborator or its parent's holder is
+// woken as one that never held it is. Its notice is one, whatever it is for, and says
+// which it is; a holder that is nothing else to the task gets no turn, nor does one whose
+// watch is all it has besides. A task taken from the seat and left with nobody is read in
+// the inbox alone, whoever filed it.
+//
+// Mutations: mark every end as asking for nothing, and nobody checks what the seat filed;
+// publish the notice of a hand-off beside the wake it already is, and the seat gets two
+// under one id; count the holder's own wake as another role's, and every end starts a turn.
+func TestTheNoticeOfAnEndStartsATurnForTheSeatsOtherRole(t *testing.T) {
+	t.Parallel()
+	ends := map[string]struct {
+		kind worklet.ChangeKind
+		set  func(*worklet.Task)
+	}{
+		"handed on": {worklet.ChangeAssignee, func(task *worklet.Task) { task.Assignee = "bo" }},
+		"handed on and finished": {worklet.ChangeStatus, func(task *worklet.Task) {
+			task.Assignee, task.Status, task.StatusGroup = "bo", worklet.StatusDone, worklet.GroupDone
+		}},
+		"finished": {worklet.ChangeStatus, func(task *worklet.Task) {
+			task.Status, task.StatusGroup = worklet.StatusDone, worklet.GroupDone
+		}},
+		"cancelled": {worklet.ChangeStatus, func(task *worklet.Task) {
+			task.Status, task.StatusGroup = worklet.StatusCancelled, worklet.StatusCancelled.Group()
+		}},
+		"removed":        {worklet.ChangeRemoved, func(*worklet.Task) {}},
+		"left to nobody": {worklet.ChangeAssignee, func(task *worklet.Task) { task.Assignee = "" }},
+	}
+	roles := map[string]struct {
+		set   func(*worklet.Task)
+		wakes bool
+	}{
+		"only its holder": {func(*worklet.Task) {}, false},
+		"its reporter":    {func(task *worklet.Task) { task.Reporter = "cy" }, true},
+		"a collaborator":  {func(task *worklet.Task) { task.Collaborators = []string{"cy"} }, true},
+		"a watcher":       {func(task *worklet.Task) { task.Watchers = []string{"cy"} }, false},
+	}
+	for ended, end := range ends {
+		for named, role := range roles {
+			t.Run(ended+", "+named, func(t *testing.T) {
+				t.Parallel()
+				before := worklet.Task{ID: "t-1", Key: "ENG-1", Project: "ENG", Title: "wire it",
+					Status: worklet.StatusInProgress, StatusGroup: worklet.GroupActive, Assignee: "cy"}
+				role.set(&before)
+				after := before
+				end.set(&after)
+				record := parseRecord(worklet.Wake{Kind: end.kind, Before: before, After: after}.Notify(nil))
+				record.Actor = "ana"
+				// AS THE TRACKER'S WRITER STATES IT.
+				record.Notify.Snapshot.LeftUnassigned = after.Assignee == ""
+				routed, err := worklet.NewParser(worklet.ParserOptions{}).Parse(t.Context(), delivery(t, record),
+					registry(t, "ana", "bo", "cy"))
+				if err != nil {
+					t.Fatalf("Parse: %v", err)
+				}
+				var got []string
+				for _, r := range routed {
+					if r.To.Handle == "cy" && !r.Held {
+						got = append(got, r.Metadata[worklet.MetaSeatEnd])
+					}
+				}
+				want := worklet.SeatEndTold
+				if role.wakes && ended != "left to nobody" {
+					want = worklet.SeatEndWakes
+				}
+				if !slices.Equal(got, []string{string(want)}) {
+					t.Errorf("the seat's queue gets %q, want one notice, %q", got, want)
+				}
+			})
+		}
 	}
 }

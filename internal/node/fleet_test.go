@@ -166,9 +166,8 @@ type fleet struct {
 	mkQueue func(*testing.T) queue.EventQueue
 	backend coord.Backend
 
-	// pinned constrains a seat's placement, for the cases about a seat
-	// nobody can claim. Written before any node starts, read by the
-	// hosts' sweeps afterwards, so it needs no lock of its own.
+	// pinned constrains a seat's placement, under mu: a case may send a seat
+	// elsewhere with the fleet running, as an applied revision does.
 	pinned map[string]placement.SeatPlacement
 
 	// holdOnAcquire names the pause holds every node's seat preparation
@@ -176,6 +175,11 @@ type fleet struct {
 	// attachment the node hands it, for the cases about a seat a person
 	// paused. Set before any node starts.
 	holdOnAcquire func(seat uuid.UUID) []string
+
+	// during, when set, runs inside every turn before it is recorded, under
+	// the turn's own context, for the cases about what happens to a seat with
+	// a turn at work. Set before any node starts.
+	during func(ctx context.Context, node, handle string)
 
 	// queues is each started node's own broker client, by node id: a pause
 	// hold lives on the client that took it.
@@ -199,6 +203,8 @@ func newFleet(t *testing.T, sub substrate, seats ...string) *fleet {
 }
 
 func (f *fleet) seatList() []placement.Seat {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	out := make([]placement.Seat, len(f.seats))
 	for i, h := range f.seats {
 		out[i] = placement.Seat{ID: seatID(h), Handle: h, Placement: f.pinned[h]}
@@ -206,9 +212,11 @@ func (f *fleet) seatList() []placement.Seat {
 	return out
 }
 
-// pin sends a seat somewhere no node in this fleet is, so it stays unclaimed
-// for the life of the test.
+// pin sends a seat to one node alone: one that is not in the fleet, so that it
+// stays unclaimed, or another than the one that holds it, so that it moves.
 func (f *fleet) pin(handle, node string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.pinned == nil {
 		f.pinned = map[string]placement.SeatPlacement{}
 	}
@@ -253,7 +261,10 @@ func (f *fleet) start(id string) *node.Node {
 		HeartbeatInterval: fleetTTL / 4,
 		SweepInterval:     fleetTTL / 8,
 		SeatReady:         f.seatReady(q),
-		Turn: func(_ context.Context, handle string, evs []*events.Event) queue.Result {
+		Turn: func(ctx context.Context, handle string, evs []*events.Event) queue.Result {
+			if f.during != nil {
+				f.during(ctx, id, handle)
+			}
 			work := make([]string, len(evs))
 			for i, e := range evs {
 				if p, ok := events.DataAs[*trigger](e); ok {
@@ -301,12 +312,31 @@ func (f *fleet) send(handle string, work ...string) {
 	f.t.Helper()
 	q := f.mkQueue(f.t)
 	for _, w := range work {
-		ev := events.New(trigger{Work: w}, events.TraceContext{})
-		ev.Payload = map[string]any{notify.PartitionField: "c/" + handle}
-		if err := q.Publish(f.t.Context(), inbox(handle), ev); err != nil {
+		if err := f.publish(q, handle, w); err != nil {
 			f.t.Fatalf("Publish(%s, %s): %v", handle, w, err)
 		}
 	}
+}
+
+// sendBeside sends an item whose turn the case keeps at work, off the test
+// goroutine: the in-memory broker runs a turn inside the publish that brings
+// it. What it returns waits for that publish, for once the turn may end.
+func (f *fleet) sendBeside(handle, work string) (sent func()) {
+	f.t.Helper()
+	q, published := f.mkQueue(f.t), make(chan error, 1)
+	go func() { published <- f.publish(q, handle, work) }()
+	return func() {
+		f.t.Helper()
+		if err := <-published; err != nil {
+			f.t.Errorf("Publish(%s, %s): %v", handle, work, err)
+		}
+	}
+}
+
+func (f *fleet) publish(q queue.EventQueue, handle, work string) error {
+	ev := events.New(trigger{Work: work}, events.TraceContext{})
+	ev.Payload = map[string]any{notify.PartitionField: "c/" + handle}
+	return q.Publish(f.t.Context(), inbox(handle), ev)
 }
 
 func (f *fleet) records() []turnRecord {
@@ -570,6 +600,73 @@ func TestFleet(t *testing.T) {
 				last := f.records()[len(f.records())-1]
 				if last.node != "node-b" {
 					t.Errorf("the post-handoff turn ran on %s, want node-b", last.node)
+				}
+			})
+
+			// A SEAT MOVES BETWEEN TURNS, NEVER UNDER ONE.
+			//
+			// The company sends ceo to node-b with a turn of its at work on
+			// node-a. Released there and then, the seat's mailbox detaches and
+			// the broker ends the turn it was delivering: node-b started the
+			// work over, or dropped it where the turn had already written
+			// outside the engine.
+			//
+			// Mutation: release without asking what is at work, and ceo is gone
+			// from node-a while its turn runs.
+			t.Run("a_seat_moves_once_its_turn_is_over", func(t *testing.T) {
+				t.Parallel()
+				f := newFleet(t, sub, "ceo", "cto")
+				f.ensureMailboxes()
+				finish := make(chan struct{})
+				endTurns := sync.OnceFunc(func() { close(finish) })
+				defer endTurns()
+				var working, cut atomic.Int32
+				f.during = func(ctx context.Context, node, _ string) {
+					if node != "node-a" {
+						return
+					}
+					working.Add(1)
+					select {
+					case <-finish:
+					case <-ctx.Done():
+						cut.Add(1)
+					}
+				}
+				a := f.start("node-a")
+				eventually(t, "node-a to hold both seats", func() bool {
+					return len(a.Attached()) == 2
+				})
+				ceo, cto := f.sendBeside("ceo", "w1"), f.sendBeside("cto", "w1")
+				eventually(t, "both turns to be at work", func() bool { return working.Load() == 2 })
+
+				b := f.start("node-b")
+				f.pin("ceo", "node-b")
+				a.Host().Sweep(t.Context())
+				if held := a.Attached(); len(held) != 2 || cut.Load() != 0 {
+					t.Errorf("node-a is attached to %v with %d of its turns cut, want ceo "+
+						"kept until its turn is over", held, cut.Load())
+				}
+
+				endTurns()
+				ceo()
+				cto()
+				eventually(t, "node-b to take the seat given up", func() bool {
+					return slices.Equal(b.Attached(), []string{"ceo"}) && slices.Equal(a.Attached(), []string{"cto"})
+				})
+				// A SECOND ITEM EACH, worked after everything a seat still had:
+				// a turn started over would stand between the two.
+				f.send("ceo", "w2")
+				f.send("cto", "w2")
+				for _, handle := range f.seats {
+					eventually(t, handle+"'s second turn", func() bool {
+						return slices.Contains(f.workSeen(handle), "w2")
+					})
+					if got := f.workSeen(handle); !slices.Equal(got, []string{"w1", "w2"}) {
+						t.Errorf("%s worked %v, want each item once", handle, got)
+					}
+				}
+				if got := cut.Load(); got != 0 {
+					t.Errorf("%d turns were ended by their seat's release", got)
 				}
 			})
 

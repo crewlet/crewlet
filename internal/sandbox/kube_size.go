@@ -52,6 +52,11 @@ const (
 // kubeSize is the size a seat's next box asks for, from its kept uses at now.
 func kubeSize(uses []coord.BoxUse, now time.Time, floor, ceiling KubeSize) KubeSize {
 	used, _ := SeatUse(uses, now)
+	return kubeSizeFor(used, floor, ceiling)
+}
+
+// kubeSizeFor is the size a seat's next box asks for whose last boxes used used at most.
+func kubeSizeFor(used coord.BoxUse, floor, ceiling KubeSize) KubeSize {
 	return KubeSize{
 		CPUMillicores: kubeGrown(used.CPUMillicores, kubeCPUStep, floor.CPUMillicores, ceiling.CPUMillicores),
 		MemoryMiB:     kubeGrown(used.MemoryMiB, kubeMemoryStep, floor.MemoryMiB, ceiling.MemoryMiB),
@@ -130,7 +135,7 @@ func (k *KubeBoxes) appendUse(ctx context.Context, seat uuid.UUID, used coord.Bo
 		return ctx.Err()
 	}
 	defer unlock()
-	return KeepSeatUse(ctx, k.uses, seat, used)
+	return KeepSeatUse(ctx, k.uses, seat, used, RunSpent{})
 }
 
 // lockSeat holds seat's record for one keep, so two boxes of the seat ending

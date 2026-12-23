@@ -508,8 +508,11 @@ walks it end to end.
 
 ## Placement
 
-By default any node that runs seats may hold any seat, and the fleet converges
-on a fair share. `role.placement` narrows that:
+By default any node that runs seats may hold any seat, and the fleet spreads
+them by [how much their agents' runs use and how much each node has](../concepts/seat-ownership.md#placement):
+a bigger node takes more, and an agent that builds large projects counts for more
+than one that writes messages. Nobody sets a number. `role.placement` narrows
+where a seat may go:
 
 ```yaml
 # Tier B, on a role
@@ -543,54 +546,32 @@ carry is refused at company validation rather than left unserved:
 A document with several bad keys reports every one, in the same order on every
 run, on both sides of the match.
 
-**The share is computed per placement group.** With nine seats pinned to one
-node and one free, across three nodes, a fleet-wide `ceil(10/3)` would let the
-pinned node take four of its nine and strand five, while every node reported a
-healthy sweep. Each group's share is `ceil(group size / nodes eligible for it)`,
-and a node's capacity is the sum over the groups it belongs to.
-
-**Each share is spent on its own group only.** A node holds at most its share
-*of each group*; room in one group is never room in another. A satellite
-labelled for one pinned seat also matches the unpinned seats, so with two cores
-beside it its capacity is 2: one for its pinned seat, one for its third of three
-unpinned ones. With a single number, a satellite that swept first could fill it
-with two unpinned seats and never claim the pinned one, which no other node may
-run. A node over its share of a group gives the surplus back even when its total
-is within capacity, and the groups with the fewest eligible nodes are claimed
-first.
-
-**A seat whose teardown failed still counts.** A node that could not prove a
-seat torn down keeps renewing its lease (see
-[Seat Ownership](../concepts/seat-ownership.md#establishing-a-seat-and-giving-it-back)),
-and the seat counts against its capacity wherever it sits. It is charged first,
-and the rest goes to the node's groups most constrained first, so the cost
-falls on its unpinned seats (which go to a peer) before the pinned seat only it
-may run.
+**A pinned seat is never crowded out.** How full a node is decides which of the
+nodes a seat matches takes it, and never whether one does. So a satellite
+labelled for one agent runs that agent however busy its host already is, and
+seats that others may run go to them instead.
 
 **A node that cannot serve its seats steps out.** A node whose seats' calls
 cannot reach the estate gives every seat back (`seats_shed_unserviceable`) and
-says so on its presence row. Peers stop counting it in any share until it
-recovers and take up the seats, and a seat only it matches is reported
-unplaceable rather than left waiting.
+says so on its presence row. No seat falls to it until it recovers: its peers
+take them up, and a seat only it matches is reported unplaceable rather than
+left waiting.
 
 **A seat no live node matches is not served.** The engine will not widen a
 selector, so it logs `seats_unplaceable` with the handles and leaves them.
 Expect this after a pinned node dies: the pin is a constraint, and a constraint
-has a cost. The warning is computed from the same shares the claims are bounded
-by, so it covers every group no live node placing seats matches. Two states
-leave a share unclaimed for a while without it. A node that is not ready yet
-(catching up, `seat_claims_withheld`) still counts, since it keeps serving what
-it holds and takes its share once level. A node whose teardown keeps failing
-holds its share down by the stuck seats, and re-raises that alarm until the
-teardown succeeds or it is restarted.
+has a cost. A pinned seat can also wait without that warning for a node that is
+live and not ready yet (catching up, `seat_claims_withheld`), which takes it once
+level.
 
 **A seat that stops matching is handed back.** Narrow a selector under a node
-holding the seat, or change that node's labels, and it releases the seat at the
-next sweep: the in-flight turn finishes, then an eligible peer picks it up.
+holding the seat, or change that node's labels, and from the next sweep the node
+starts no new turn on it: a turn already at work finishes first, however long it
+has to go, then the node releases the seat and an eligible peer picks it up.
 
-**A placement narrows a seat, not a node.** A satellite that runs seats is
-eligible for every *unpinned* seat too and takes its share of them. If a seat
-needs something only the core has, pin it to the core.
+**A placement narrows a seat, not a node.** *Unpinned* seats fall to a satellite
+that runs seats too, as they do to any other node. If a seat needs something only
+the core has, pin it to the core.
 
 ### Placement and sandboxes
 

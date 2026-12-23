@@ -1,0 +1,275 @@
+package harnesscheck
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/crewlet/crewlet/internal/providers/llm/harness"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
+	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
+)
+
+// rig is how a person points one harness at a provider of their own: its
+// providers.llm entry's model, sign-in and environment, and the files of the
+// harness's home. {URL} in any of them is the stand-in's, and {HOME} in a box's
+// files that box's home.
+type rig struct {
+	model string
+	// listed asks the harness which of the models it knows it would start on,
+	// which the runs name in model's place: Codex hands most of those its tools
+	// another way than it hands a stranger's.
+	listed func(t *testing.T) (string, error)
+	auth   harness.Auth
+	env    map[string]string
+	// home is written in a box's home before its first run, by path, and
+	// seeded in the entry's own on the engine's host.
+	home map[string]string
+	// hostArgs and hostSeeds name the stand-in there where the profile has its
+	// harness read no configuration of a home's: arguments, and keys added to
+	// the file the profile seeds under a path.
+	hostArgs  []string
+	hostSeeds map[string]string
+	// wholeNames is an API whose model names an MCP server's tool by its whole
+	// name, where OpenAI's states the server beside it ([wiretest.Tool.Whole]).
+	wholeNames bool
+	// spent is what its provider refuses a spent account with, where that is not
+	// what most serving its API say ([spentAccounts]).
+	spent wiretest.Refusal
+	// staysPut is a harness that continues a session only at the path it began
+	// at: its boxes all have one path, as a container's and a pod's do.
+	staysPut bool
+	// receiptsByResume is a harness whose session shows a note only as this
+	// build knows its release to rebuild one ([takenSession.resumeRead]).
+	receiptsByResume bool
+}
+
+// spentAccounts is how the vendor of each API refuses a request of an account
+// that has spent what it may: the words the harnesses pass on, which the
+// profiles read it by (harnessprofile's limit_markers and limit_events).
+var spentAccounts = map[wiretest.API]wiretest.Refusal{
+	wiretest.Messages: {Status: http.StatusTooManyRequests, Body: `{"type":"error","error":{"type":"rate_limit_error",` +
+		`"message":"This request would exceed your organization's rate limit."}}`},
+	wiretest.Responses:   {Status: http.StatusTooManyRequests, Body: spentQuota},
+	wiretest.Completions: {Status: http.StatusTooManyRequests, Body: spentQuota},
+	wiretest.Gemini: {Status: http.StatusTooManyRequests, Body: `{"error":{"code":429,"status":"RESOURCE_EXHAUSTED",` +
+		`"message":"You exceeded your current quota.","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure",` +
+		`"violations":[{"quotaMetric":"generativelanguage.googleapis.com/generate_content_requests",` +
+		`"quotaId":"GenerateRequestsPerDayPerProjectPerModel"}]}]}}`},
+}
+
+// spentQuota is OpenAI's, which the providers serving its APIs copy.
+const spentQuota = `{"error":{"message":"You exceeded your current quota, please check your plan and billing details.",` +
+	`"type":"insufficient_quota","param":null,"code":"insufficient_quota"}}`
+
+// openCodeProvider is the stand-in as OpenCode's configuration names one.
+const openCodeProvider = `{"providers":{"standin":{"package":"@opencode/ai/providers/openai-compatible",` +
+	`"name":"standin","settings":{"baseURL":"{URL}/v1"},` +
+	`"models":{"stand-in":{"limit":{"context":100000,"output":8000}}}}}}`
+
+// hermesProvider is the stand-in as Hermes's configuration names one: an
+// OpenRouter of the person's own.
+const hermesProvider = "model:\n  provider: openrouter\n  base_url: \"{URL}/v1\"\n  default: stand-in\n" +
+	"  context_length: 100000\n"
+
+// key is the one credential every rig signs in with: a word, since nothing
+// checks it.
+const key = "stand-in-not-a-key"
+
+// rigs are every harness this build drives, by its providers.llm name.
+var rigs = map[string]rig{
+	executor.ClaudeCodeName: {
+		model: "claude-sonnet-4-5",
+		auth:  harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
+		// Its tool search on, as Anthropic's own host has it and another's does not.
+		env:              map[string]string{"ANTHROPIC_BASE_URL": "{URL}", "ENABLE_TOOL_SEARCH": "true"},
+		receiptsByResume: true,
+	},
+	executor.CodexName: {
+		model:  "stand-in",
+		listed: codexModel,
+		auth:   harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
+		home: map[string]string{".codex/config.toml": "model_provider = \"standin\"\nmodel_context_window = 100000\n\n" +
+			"[model_providers.standin]\nname = \"standin\"\nbase_url = \"{URL}/v1\"\nwire_api = \"responses\"\n"},
+		hostArgs: []string{"-c", `model_provider="standin"`, "-c",
+			`model_providers.standin={name="standin",base_url="{URL}/v1",wire_api="responses"}`},
+	},
+	executor.QwenCodeName: {
+		model: "stand-in",
+		auth:  harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
+		env:   map[string]string{"OPENAI_BASE_URL": "{URL}/v1"},
+	},
+	executor.OpenCodeName: {
+		model:     "standin/stand-in",
+		home:      map[string]string{".config/opencode/opencode.json": openCodeProvider},
+		hostSeeds: map[string]string{".crewlet-config/opencode.json": openCodeProvider},
+	},
+	executor.CopilotName: {
+		model: "gpt-4.1",
+		env: map[string]string{"COPILOT_PROVIDER_BASE_URL": "{URL}/v1", "COPILOT_PROVIDER_TYPE": "openai",
+			"COPILOT_PROVIDER_API_KEY": key, "COPILOT_PROVIDER_MAX_PROMPT_TOKENS": "100000"},
+	},
+	executor.GrokName: {
+		model: "stand-in",
+		auth:  harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
+		env:   map[string]string{"GROK_XAI_API_BASE_URL": "{URL}/v1", "GROK_MODELS_BASE_URL": "{URL}/v1"},
+		spent: wiretest.Refusal{Status: http.StatusTooManyRequests, Body: `{"code":"Some resource has been exhausted",` +
+			`"error":"Your team has used all available credits or reached its monthly spending limit."}`},
+	},
+	executor.MuseName: {
+		model:      "stand-in",
+		wholeNames: true,
+		spent: wiretest.Refusal{Status: http.StatusPaymentRequired, Body: `{"error":{"message":"Billing verification failed.",` +
+			`"type":"billing_error","param":null,"code":"billing_error"}}`},
+		home: map[string]string{
+			".config/muse/settings.json": `{"schema_version":1}`,
+			".config/muse/auth.json": `{"schema_version":1,"providers":{"meta":{"access_token":"` + key +
+				`","api_base_url":"{URL}","api_key":"` + key + `","expires_at":4102444800,"mechanism":"oauth",` +
+				`"obtained_via":"device_code","refresh_token":"` + key + `","subs_active":false}}}`,
+		},
+	},
+	executor.KimiName: {
+		model: "stand-in",
+		auth:  harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
+		// Loading tools as it goes is among what its model can do: Kimi Code keeps a
+		// server's tools back from such a model alone, so to any other the runner's
+		// word that the engine's are not to be is worth nothing.
+		env: map[string]string{"KIMI_MODEL_BASE_URL": "{URL}/v1",
+			"KIMI_MODEL_CAPABILITIES": "image_in,thinking,tool_use,dynamically_loaded_tools"},
+		// Moonshot's, as Kimi Code's own code names it.
+		spent: wiretest.Refusal{Status: http.StatusTooManyRequests, Body: `{"error":{"message":"You exceeded your ` +
+			`current token quota, please check your account balance","type":"exceeded_current_quota_error"}}`},
+	},
+	executor.HermesName: {
+		model:    "openrouter/stand-in",
+		env:      map[string]string{"OPENROUTER_API_KEY": key},
+		staysPut: true,
+		// It loads the skills of a repository its person trusts, by its path; and
+		// its tool search is on, which it is otherwise only past so many tools.
+		home: map[string]string{".hermes/config.yaml": hermesProvider + "tools:\n  tool_search:\n    enabled: \"on\"\n" +
+			"skills:\n  trusted_project_dirs: [\"{HOME}/" + sandbox.WorkspaceSubdir + "/" + cloneName + "\"]\n"},
+		hostSeeds: map[string]string{".hermes/config.yaml": hermesProvider},
+	},
+	executor.PiName: {
+		model: "standin/stand-in",
+		home: map[string]string{".pi/agent/models.json": `{"providers":{"standin":{"baseUrl":"{URL}",` +
+			`"api":"anthropic-messages","apiKey":"` + key + `","models":[{"id":"stand-in","name":"stand-in",` +
+			`"contextWindow":100000,"maxTokens":8000,"cost":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0}}]}}}`},
+	},
+	executor.AntigravityCLIName: {
+		auth: harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
+		env:  map[string]string{"GOOGLE_GEMINI_BASE_URL": "{URL}"},
+	},
+}
+
+// codexModel is the model Codex starts on where nothing names one: the first of
+// those its own list offers, asked as the engine asks for it (the compaction
+// point), with no sign-in and so of no vendor.
+func codexModel(t *testing.T) (string, error) {
+	t.Helper()
+	ask := exec.CommandContext(t.Context(), "codex", "debug", "models")
+	ask.Env = append(os.Environ(), "CODEX_HOME="+t.TempDir())
+	said, err := ask.Output()
+	if err != nil {
+		return "", fmt.Errorf("codex debug models: %w", err)
+	}
+	var list struct {
+		Models []struct {
+			Slug       string `json:"slug"`
+			Visibility string `json:"visibility"`
+			Priority   int    `json:"priority"`
+		} `json:"models"`
+	}
+	if err = json.Unmarshal(said, &list); err != nil {
+		return "", fmt.Errorf("codex debug models: %w", err)
+	}
+	first, at := "", 0
+	for _, m := range list.Models {
+		if m.Visibility == "list" && (first == "" || m.Priority < at) {
+			first, at = m.Slug, m.Priority
+		}
+	}
+	if first == "" {
+		return "", errors.New("codex debug models: none is listed")
+	}
+	return first, nil
+}
+
+// at is r with its {URL} written.
+func (r rig) at(url string) rig {
+	fill := func(in map[string]string) map[string]string {
+		out := maps.Clone(in)
+		for name, value := range out {
+			out[name] = strings.ReplaceAll(value, "{URL}", url)
+		}
+		return out
+	}
+	r.env, r.home, r.hostSeeds, r.hostArgs = fill(r.env), fill(r.home), fill(r.hostSeeds), slices.Clone(r.hostArgs)
+	for i, arg := range r.hostArgs {
+		r.hostArgs[i] = strings.ReplaceAll(arg, "{URL}", url)
+	}
+	return r
+}
+
+// overrides are the entry's, which put the rig's home on the engine's host:
+// each file seeded beside the profile's own, whose list an override replaces
+// whole, and a login's kept where `crewlet llm login` keeps one, in state.
+func (r rig) overrides(t *testing.T, name, state string) map[string]any {
+	t.Helper()
+	profile, ok := harnessprofile.Builtin(name)
+	if !ok {
+		t.Fatalf("this build has no profile named %q", name)
+	}
+	home, seeds := maps.Clone(r.home), []any{}
+	for _, seed := range profile.SeedFiles {
+		content := seed.Content
+		if more := r.hostSeeds[seed.Path]; more != "" {
+			content = joined(t, content, more)
+		}
+		seeds = append(seeds, map[string]any{"path": seed.Path, "in": string(seed.Scope()), "content": content})
+		delete(home, seed.Path)
+	}
+	for path, body := range home {
+		if slices.Contains(profile.CredentialPaths, path) {
+			writeFile(t, filepath.Join(state, name, "credentials", filepath.Base(path)), body)
+			continue
+		}
+		seeds = append(seeds, map[string]any{"path": path, "content": body})
+	}
+	out := map[string]any{"seed_files": seeds}
+	if len(r.hostArgs) > 0 {
+		args := []any{}
+		for _, arg := range slices.Concat(profile.ModelArgs, r.hostArgs) {
+			args = append(args, arg)
+		}
+		out["model_args"] = args
+	}
+	return out
+}
+
+// joined is file with the keys of more added, as JSON, which YAML holds too.
+func joined(t *testing.T, file, more string) string {
+	t.Helper()
+	var into, from map[string]any
+	if err := errors.Join(yaml.Unmarshal([]byte(file), &into), yaml.Unmarshal([]byte(more), &from)); err != nil {
+		t.Fatalf("a file the profile seeds is no object to add the stand-in to: %v", err)
+	}
+	maps.Copy(into, from)
+	raw, err := json.Marshal(into)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}

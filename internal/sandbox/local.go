@@ -270,8 +270,8 @@ func (l boxLayout) mkdirHome(rel string) error {
 func (l boxLayout) pidFile() string { return filepath.Join(l.records(), pidRecord) }
 
 // aliveFile is the keepalive stamp the orphan reaper reads ([lastSeen]) of a box
-// that records neither a run nor a check ([recordedRun]): one whose record did
-// not land.
+// that records neither a run nor a check ([recordedRun]): a cached home's build
+// box, or one a crash cut off as it was made.
 //
 // A directory's mtime does NOT move on writes inside its subdirectories, so
 // the box root's timestamp is its creation time for life. This file is touched
@@ -1396,10 +1396,10 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 		if err = recordRun(layout, boxRun{TurnID: spec.TurnID, Check: spec.Check, Placement: l.opts.Placement,
 			Seat: spec.Seat}); err != nil {
 
-			// LOST, the box is one its host's waiter or check runner cannot tell
-			// is still in use, so neither reclaims it — only, once nothing runs
-			// in it, the orphan reaper. Worth saying; not worth the box.
-			localLog.Warn("local_sandbox_run_unrecorded", "sandbox_id", layout.id, "error", err.Error())
+			// NO BOX WITHOUT IT: until its job starts nothing else says whose the
+			// box is, so one left by a crash would stand unclaimed.
+			_ = os.RemoveAll(layout.root)
+			return nil, localErrorf("could not record what local sandbox %s is made for: %v", id, err)
 		}
 	}
 	touchAlive(layout)

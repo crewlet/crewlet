@@ -222,7 +222,7 @@ test("a seat that could not join says why in a sentence", async () => {
         }),
       }),
   });
-  expect(await screen.findByText("Every run it has room for is on other work.")).toBeTruthy();
+  expect(await screen.findByText("Every run it may have at once is on other work.")).toBeTruthy();
   expect(screen.queryByText("at_capacity")).toBeNull();
 });
 

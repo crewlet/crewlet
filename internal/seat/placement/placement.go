@@ -8,62 +8,75 @@
 // quietly do different things, which is the same reason the topic grammar
 // lives in exactly one place.
 //
-// Everything here is a pure function over plain data. No I/O, no goroutines,
-// no clock: the seat host is testable precisely because the arithmetic it
-// runs every sweep can be exercised without a store.
+// Everything here works over plain data. No I/O, no goroutines, and no clock but
+// the instant a caller hands in: the seat host is testable precisely because the
+// arithmetic it runs every sweep can be exercised without a store.
 //
-// # The capacity math is the part that is easy to get wrong
+// # Seats are spread by load, not by number
 //
-// Placement is not a filter you bolt onto a fair share computed over the
-// whole fleet. Nine seats pinned to one node and one seat free, across three
-// nodes: the fleet-wide share is ceil(10/3) = 4, so the pinned node claims
-// four of its nine and the remaining five are claimable by nobody — stranded
-// forever, while every node in the fleet reports a perfectly healthy sweep.
+// One agent reads and writes text and another builds and tests a large project, so
+// an even number of seats a node is an uneven fleet (ADR-3245). A node's LEVEL is how
+// full its seats leave it: the more of two shares, the processor time they use of the
+// cores it has for runs and the memory they use of its memory ([Load]). What a seat uses
+// is what its runs used on average over the last days, and a little for being held at
+// all; what a node has for runs is what its row says ([NodeProfile.Room]).
 //
-// The share is therefore computed per placement GROUP, over the nodes
-// eligible for that group. A fleet with no placements anywhere collapses to
-// one group and the plain ceil(seats / nodes): the unconstrained company is
-// the degenerate case, not a second code path. See [Compute].
+// NOBODY DECIDES FOR ANOTHER. Every node works the whole fleet's arrangement out
+// from the same tables (the rows, the seats' leases, what each seat's runs used) and
+// does only its own part of it ([Spread]): it takes the free seats that fall to it,
+// and gives away those of its own the fleet is better off with elsewhere. So there
+// is no coordinator to elect, and no stored plan to outlive the fleet it was made
+// for. The lease alone says who holds a seat: two nodes that read the tables a
+// moment apart cost one refused claim.
 //
-// # A share bounds its own group and nothing else
+// # A free seat falls to one node
 //
-// Summing the per-group shares into one number a node may fill with any
-// seat it is eligible for brings the stranding back by another door. A
-// satellite labelled for one pinned seat also matches the unpinned group, so
-// its capacity is 1 (the pinned seat) + 1 (its third of three unpinned
-// seats) = 2. Fill those two with unpinned seats — they sort first — and it
-// is at capacity with the pinned seat unclaimed, while no other node may run
-// that seat and every node's arithmetic says the fleet has room for it: no
-// sweep claims it and nothing is reported unplaceable.
+// To the node its lease last named, unless another would be under three quarters as
+// full with it; else to the one it leaves least full. The seats are dealt in one
+// order, those with the fewest nodes to run them first and then the heaviest, each
+// counted where it last was until it is dealt and on its new node from then on. Every
+// seat some live node may run falls to one, so a seat pinned to a node is never
+// crowded out of it.
 //
-// So a node holds at most its share OF EACH GROUP, and capacity is not
-// fungible across groups: [Plan.Room] is per group, and the host claims and
-// sheds against it and against nothing else. Every group is then covered on
-// its own terms — its eligible nodes' shares sum to at least its size, and
-// nothing outside the group can occupy them — which is also what lets
-// [Plan.Unplaceable] be read off the same arithmetic: a group is unplaceable
-// exactly when its eligible nodes' shares cannot reach its size, and the only
-// way that happens is when it has none.
+// WHAT A NODE WILL NOT TAKE IT SAYS ITSELF, in its row: that it takes no seat now
+// ([NodeProfile.Closed]), and which it failed to start or could not keep
+// ([NodeProfile.Failed]), so that those fall to another. Its peers judge one thing for
+// themselves: a seat still free after [Wait] falls to the next node, for as long as it
+// stays free. A node that takes none now is waited for just as long where the seat was
+// its own, and one that goes on taking others for longer: to [Patience] where another is
+// ready for one, or the last of many slow starts would wait for minutes. In simulated
+// restarts of a whole fleet, its nodes ready within 20 seconds of each other, every agent
+// went back where it was; two in three did where nobody waited for the slower nodes, and two
+// in five without the hint.
 //
-// # A total kept beside the groups strands the same seat
+// A FAILURE COUNTS FOR LONGER EACH TIME ([Failures]), so that a seat its node
+// cannot start is tried there once a day at the end and not at every chance. Another
+// node takes it first meanwhile. While it is free, or being tried again, such a seat
+// weighs nothing: it falls from node to node, and every other seat's answer would move
+// along with it.
 //
-// A node also holds leases it cannot give back — a seat whose teardown it
-// could not prove — and those count against what it may hold, wherever they
-// sit. A second, pooled bound for them (capacity less everything held) is the
-// fungible capacity again by the back door: a satellite holding one unpinned
-// seat and one such lease is "full" while its pinned group has room, and
-// sheds nothing because no group is over. So there is no second bound. The
-// leases that cannot be given back are charged first, and what capacity is
-// left is handed to the groups most constrained first, each up to its share
-// — one number per group, which both the claim and the give-back read.
+// # A seat is given away where that is worth an interrupted agent
+//
+// Only where both nodes end up less full than the giving one was, and the taking one
+// under three quarters of it. Without a margin that wide, agents whose load drifts
+// from one week to the next are passed back and forth for a gain nobody would notice.
+// The moves are worked out in one order for the whole fleet, the fullest node's
+// first, and a node makes its own once they hold of the fleet as it is, or two nodes
+// would each give the same emptier one a seat. THE GIVER NAMES THE TAKER in the
+// seat's lease as it lets go, so that every node deals the free seat to that one.
+//
+// ONLY TO A NODE THAT WILL START IT, or that is an agent stopped for nothing: one that
+// takes seats, has started one since it last failed ([NodeProfile.Failing]), lately
+// failed neither this seat nor to take one that was its own ([Rest]). And one seat at a
+// time, to a node whose level is not about to change: while it is starting seats, or a
+// free one falls to it, it looks emptier than it is and would be given several. So where
+// such a node would draw the seat once it is free, it is given to no other in its place.
 //
 // # Who counts
 //
-// The nodes a share divides by are the live nodes PLACING seats: they run
-// seats, and have not withdrawn ([NodeProfile.Withdrawn]). A node that holds
-// none and claims none while it stays live is a share nobody takes up — its
-// peers leave it free for a node that will never claim it, and every one of
-// them reports a healthy sweep.
+// The live nodes PLACING seats: they run seats, and have not withdrawn
+// ([NodeProfile.Withdrawn]). A seat only others may run is unplaceable, and is
+// reported rather than believed served.
 package placement
 
 import (
@@ -117,7 +130,7 @@ const (
 
 	// RoleSeats runs agents: claims seat leases, spawns the instances,
 	// consumes the inboxes, executes turns. It is the only role this
-	// package's arithmetic counts.
+	// package spreads anything over.
 	RoleSeats NodeRole = "seats"
 
 	// RoleWorkers runs the company-wide singleton duties behind
@@ -153,8 +166,9 @@ var ErrUnknownRole = errors.New("unknown node role")
 //
 // THE NIL SET MEANS EVERY ROLE, not none, deliberately breaking Go's "a nil map
 // reads as empty": a peer whose row this build cannot read would otherwise drop
-// out of the seat denominator and every other node would compute too large a
-// share. "Declared nothing" and "does nothing" must never be the same answer.
+// out of the nodes the seats are spread over, and every other node would count the
+// seats it holds as nobody's. "Declared nothing" and "does nothing" must never be
+// the same answer.
 // An empty non-nil set reads the same way, and a "roles": [] row round-trips to
 // every role. Treat a RoleSet as immutable once it is in a profile.
 type RoleSet map[NodeRole]struct{}
@@ -281,9 +295,9 @@ func (p SeatPlacement) Matches(nodeID string, labels map[string]string) bool {
 	return true
 }
 
-// Key is the group identity: seats with the same key share one fair share.
-// Quoting each half keeps the encoding injective, so two different
-// placements cannot collide into one group and halve each other's share.
+// Key is the placement's identity: seats with the same key may run on the same
+// nodes. Quoting each half keeps the encoding injective, so two different
+// placements cannot collide into one and send each other's seats astray.
 func (p SeatPlacement) Key() string {
 	var b strings.Builder
 	b.WriteString(strconv.Quote(p.Node))
@@ -317,70 +331,105 @@ func (p SeatPlacement) String() string {
 	return strings.Join(parts, " ")
 }
 
-// NodeProfile is a live node as its peers see it: what it does and how it is
-// labelled.
+// NodeProfile is a live node as its peers see it: what it does and its labels.
 //
 // It rides on the node's own presence lease (node:{id}) so every peer can
 // answer "who is eligible for this seat" with no membership service. A node
-// PRESENT but not running seats must not count in the seat denominator, or it
-// would shrink everyone's share and strand the difference.
+// PRESENT but not running seats must not count among those the seats are spread
+// over, or some would fall to a node that never takes one.
 //
 // The zero value does everything and carries no labels; see [RoleSet]. NOTHING
 // ABOUT THE OBJECT STORE rides here: the fleet shares one. THE BROKER DOES, a
-// fact about the PROCESS that starts and stops with the node's lease.
+// fact about the PROCESS that starts and stops with the node's lease. The first
+// four fields are the node's configuration; the rest is how it stands, which its
+// seat host writes on every beat.
 type NodeProfile struct {
 	ID     string
 	Roles  RoleSet
 	Labels map[string]string
-
-	// Held is how many seat leases the node says it holds on PLACEABLE seats
-	// (running, or undead, less any on a seat no live node may run), as of its
-	// last presence renewal (see [HeldKey]). The fleet's sum is compared with
-	// the placeable seats, so a lease on any other seat would stand in for a
-	// free one. An unreadable count reads zero, which errs toward trying: a low
-	// sum costs a pass, never a seat.
-	Held int
 
 	// Broker is how this node's broker takes part in the fleet's. Read off
 	// a peer's row, [BrokerUnknown] means the row did not say — see
 	// [BrokerKind] for why that is never read as a leaf.
 	Broker BrokerKind
 
+	// Held is how many seat leases the node says it holds on PLACEABLE seats
+	// (running, or undead, less any on a seat no live node may run), as of its
+	// last presence renewal. The fleet's sum is compared with the placeable
+	// seats, so a lease on any other seat would stand in for a free one. An
+	// unreadable count reads zero, which errs toward looking: a low sum costs a
+	// listing, never a seat.
+	Held int
+
 	// Withdrawn says the node runs seats but has stepped out of placement
 	// for now: it cannot serve its seats' work, so it gives back every seat
-	// and claims none until that clears. It is not counted in the nodes a
-	// group's share divides by ([Compute]), so peers take up its share, and a
-	// group only it matches is reported unplaceable. Written beside the
-	// profile (see [WithdrawnKey]); a row that does not say reads as not
+	// and claims none until that clears. Seats fall to its peers, and one only
+	// it may run is reported unplaceable. A row that does not say reads as not
 	// withdrawn.
 	//
-	// NOT a node merely not ready to claim yet: that one keeps serving every
-	// seat it holds, so counting it out would make peers report a group it
-	// serves as unplaceable.
+	// NOT a node merely not ready to claim yet ([NodeProfile.Closed]): that one
+	// keeps serving every seat it holds, so counting it out would make peers
+	// report a seat it serves as unplaceable.
 	Withdrawn bool
+
+	// Closed says the node takes no seat now: its claim gate is shut, or a live
+	// lease at an older protocol holds every newer node back. It keeps the seats
+	// it holds and may give them away.
+	Closed bool
+
+	// Starting says that the node is taking seats as its row is read, so that what it
+	// holds is about to change. Not said for a seat it lately failed to start, which it
+	// tries again and again.
+	Starting bool
+
+	// Failing says that the node lately failed to start seats that others may start, and has
+	// started none since ([Failures.Failing]): it takes those that fall to it and is given none.
+	Failing bool
+
+	// Room is what the node's machine has for its agents' runs. Zero where it
+	// says none, which a [Spread] reads as the mean of the nodes that do.
+	Room Load
+
+	// Failed is how often in a row the node lately failed to start or to keep each of the
+	// seats it failed to, by seat id, at most [MaxFailed] of them: zero for one it failed
+	// before that and may try again ([Failures.Row]).
+	Failed map[uuid.UUID]int
 }
 
-// HeldKey is where a presence row carries [NodeProfile.Held].
-//
-// ON THE PRESENCE ROW because it is the one read every sweep already makes:
-// a node with room for one more seat and nothing free — the steady state of
-// any fleet whose seats do not divide evenly — used to learn that nothing was
-// free by trying every seat it may run, a leader read each, every five
-// seconds. The fleet's own counts answer it from the listing the sweep has
-// already taken. Written by the seat host, beside the profile rather than in
-// it, because it is live state and the profile is configuration.
-const HeldKey = "seats_held"
+// failures is how often the node's row says it lately failed the seat: one for a seat that a row
+// counting as many as it has room for cannot name.
+func (n NodeProfile) failures(seat uuid.UUID) int {
+	if times, named := n.Failed[seat]; named {
+		return times
+	}
+	counted := 0
+	for _, times := range n.Failed {
+		counted += min(times, 1)
+	}
+	return counted / MaxFailed
+}
 
-// WithdrawnKey is where a presence row carries [NodeProfile.Withdrawn]:
-// present, and true, only while the node is withdrawn. Live state written by
-// the seat host beside the profile, for the reason [HeldKey] is.
-const WithdrawnKey = "seats_withdrawn"
+// Where a presence row carries how its node stands: [NodeProfile.Held], Withdrawn, Closed,
+// Starting, Failing, Room and Failed, each but the first only where it says something.
+//
+// ON THE PRESENCE ROW because it is the one read every sweep already makes, so a
+// fleet at rest lists nothing else: with every seat held, the counts alone say that
+// nothing is free.
+const (
+	HeldKey      = "seats_held"
+	WithdrawnKey = "seats_withdrawn"
+	ClosedKey    = "seats_closed"
+	StartingKey  = "seats_starting"
+	FailingKey   = "seats_failing"
+	RoomKey      = "seats_room"
+	FailedKey    = "seats_failed"
+)
 
 // RunsSeats reports whether this node is configured to run seats at all.
 func (n NodeProfile) RunsSeats() bool { return n.Roles.Has(RoleSeats) }
 
 // PlacesSeats reports whether this node takes part in seat placement now: it
-// runs seats and has not withdrawn. It is the denominator test.
+// runs seats and has not withdrawn.
 func (n NodeProfile) PlacesSeats() bool { return n.RunsSeats() && !n.Withdrawn }
 
 // RunsWorkers reports whether this node runs the company-wide singleton
@@ -415,55 +464,109 @@ func (n NodeProfile) Meta() map[string]any {
 	meta := map[string]any{
 		"roles":  n.Roles.Names(),
 		"labels": maps.Clone(n.Labels),
+		HeldKey:  n.Held,
 	}
 	if n.Broker.Valid() {
 		meta["broker"] = string(n.Broker)
 	}
+	for key, stands := range map[string]bool{WithdrawnKey: n.Withdrawn, ClosedKey: n.Closed,
+		StartingKey: n.Starting, FailingKey: n.Failing} {
+		if stands {
+			meta[key] = true
+		}
+	}
+	if n.Room.says() {
+		meta[RoomKey] = map[string]any{roomCPU: n.Room.CPU, roomMemory: n.Room.Memory}
+	}
+	if len(n.Failed) > 0 {
+		failed := make(map[string]any, len(n.Failed))
+		for id, k := range n.Failed {
+			failed[id.String()] = k
+		}
+		meta[FailedKey] = failed
+	}
 	return meta
 }
+
+// roomCPU and roomMemory are the two halves of a row's [RoomKey].
+const (
+	roomCPU    = "cpu_millicores"
+	roomMemory = "memory_mib"
+)
 
 // FromMeta reads a peer's profile back off its presence lease.
 //
 // It returns no error, deliberately: every malformed shape has one correct
 // reading (a node that does everything, labelled with nothing), and the tempting
-// wrong body, skipping the peer, drops a live seat-running node from the
-// denominator so every other node claims more than its share. The broker's safe
-// reading is [BrokerUnknown], which a count of members treats as one.
+// wrong body, skipping the peer, drops a live seat-running node from the fleet
+// so no seat falls to it. The broker's safe reading is [BrokerUnknown], which a
+// count of members treats as one.
 func FromMeta(nodeID string, meta map[string]any) NodeProfile {
 	return NodeProfile{
 		ID:     nodeID,
 		Roles:  rolesFromMeta(meta["roles"]),
 		Labels: labelsFromMeta(meta["labels"]),
-		Held:   heldFromMeta(meta[HeldKey]),
 		Broker: brokerFromMeta(meta["broker"]),
+		Held:   int(countFromMeta(meta[HeldKey])),
 		// Only a real true. Anything else — absent, a string, a number — is
-		// the reading a build that never wrote the key gives: the node is
-		// counted, and the worst that costs is the share it leaves free.
+		// the reading a build that never wrote the key gives: the node counts
+		// and takes seats, and the worst that costs is a seat's [Wait].
 		Withdrawn: meta[WithdrawnKey] == true,
+		Closed:    meta[ClosedKey] == true,
+		Starting:  meta[StartingKey] == true,
+		Failing:   meta[FailingKey] == true,
+		Room:      roomFromMeta(meta[RoomKey]),
+		Failed:    failedFromMeta(meta[FailedKey]),
 	}
 }
 
-// heldFromMeta accepts the int this build writes and the float64 a JSON round
-// trip through the lease store returns, and reads anything else — absent, a
-// string, a negative or fractional count — as ZERO: the only reader sums the
-// counts to decide whether to try claiming at all, and a count too low only
-// sends it to try (see [NodeProfile.Held]).
-func heldFromMeta(raw any) int {
-	var n int
+// countFromMeta accepts the whole number this build writes and the float64 a
+// JSON round trip through the lease store returns, and reads anything else —
+// absent, a string, a negative or fractional number — as ZERO, which every reader
+// takes for a node that did not say.
+func countFromMeta(raw any) int64 {
 	switch v := raw.(type) {
 	case int:
-		n = v
+		return max(int64(v), 0)
 	case int64:
-		n = int(v)
+		return max(v, 0)
 	case float64:
-		if v != float64(int(v)) {
+		if v != float64(int64(v)) {
 			return 0
 		}
-		n = int(v)
+		return max(int64(v), 0)
 	default:
 		return 0
 	}
-	return max(n, 0)
+}
+
+// roomFromMeta is the room a row says, whole or not at all: half of one would
+// weigh the node by the half alone.
+func roomFromMeta(raw any) Load {
+	said, _ := raw.(map[string]any)
+	room := Load{CPU: countFromMeta(said[roomCPU]), Memory: countFromMeta(said[roomMemory])}
+	if !room.says() {
+		return Load{}
+	}
+	return room
+}
+
+// failedFromMeta is the seats a row says its node failed to start, less any entry that names
+// none. A count that cannot be read is one that no longer counts.
+func failedFromMeta(raw any) map[uuid.UUID]int {
+	said, _ := raw.(map[string]any)
+	var out map[uuid.UUID]int
+	for key, count := range said {
+		id, err := uuid.Parse(key)
+		if err != nil {
+			continue
+		}
+		if out == nil {
+			out = make(map[uuid.UUID]int, len(said))
+		}
+		out[id] = int(countFromMeta(count))
+	}
+	return out
 }
 
 // FromLease reads a peer's profile off a presence lease, reporting false for
@@ -551,227 +654,94 @@ type Seat struct {
 	Placement SeatPlacement
 }
 
-// Group is one placement group this node may claim from: the seats that share
-// a placement, and how many of them this node may hold.
-type Group struct {
-	// Placement is the constraint every seat in the group carries.
-	Placement SeatPlacement
-
-	// Handles are the group's seats, in the order the seats were given.
-	Handles []string
-
-	// Nodes is how many live nodes placing seats ([NodeProfile.PlacesSeats])
-	// match the placement, this one included.
-	Nodes int
-
-	// Share is how many of THIS GROUP's seats this node may hold:
-	// ceil(len(Handles) / Nodes). It bounds the group and nothing else —
-	// room left in one group is never room in another (see the package
-	// doc).
-	Share int
-}
-
-// Plan is what this node may claim, how much of it, and what nobody can.
+// Plan is what the live nodes' rows alone say of a company's seats: which of them
+// this node may run and which nobody may. Who takes which is a [Spread]'s answer,
+// which reads the seats' leases too.
 type Plan struct {
-	// Capacity is the sum of this node's per-group shares — how many seats
-	// it may hold in all, leases it cannot give back included. Never room
-	// to spend on any one group: [Plan.Room] hands it out group by group.
-	// Zero for a node that is not placing seats.
-	Capacity int
-
-	// Groups are the placement groups this node may claim from, MOST
-	// CONSTRAINED FIRST: fewest eligible nodes, a placement before
-	// "anywhere" at a tie, then the order the seats were given. A group few
-	// nodes may serve has the fewest ways to be served, so when a pass can
-	// claim only so many seats (the per-sweep claim limit) its seats are
-	// the ones taken first. Coverage does not depend on this order —
-	// [Plan.Room] does that — only how soon it is reached. It is also the
-	// order [Plan.Room] hands out capacity in when a node holds leases it
-	// cannot give back, so those squeeze the least constrained groups.
-	Groups []Group
-
 	// Eligible are the seat handles this node is allowed to hold, in the
 	// order the seats were given. Eligibility is not a preference to be
 	// sorted: a seat outside this list is one this node may never claim,
-	// however much capacity it has spare.
+	// however empty it is.
 	Eligible []string
 
-	// Unplaceable are the seats the fleet's claim bounds cannot reach: a
-	// group whose eligible nodes' shares sum to less than its size, which —
-	// shares being ceilings — is exactly a group no live node placing seats
-	// matches, such as a pin to a node that is down or withdrawn, or a label
-	// nobody carries. Not something the engine can fix, since widening the
-	// selector is exactly what the operator asked it not to do, but it must
-	// be reported rather than dropped: the seat is simply not being served,
-	// and every node's sweep otherwise looks perfectly healthy. The host
-	// logs seats_unplaceable from this.
+	// Unplaceable are the seats no live node placing seats may run: a pin to a
+	// node that is down or withdrawn, or a label nobody carries. Not something
+	// the engine can fix, since widening the selector is exactly what the
+	// operator asked it not to do, but it must be reported rather than dropped:
+	// the seat is simply not being served, and every node's sweep otherwise
+	// looks perfectly healthy. The host logs seats_unplaceable from this.
 	Unplaceable []string
 
-	// SeatNodes is how many live nodes are placing seats — the denominator
-	// that used to be "every live node".
-	SeatNodes int
+	// Nodes are the live nodes placing seats, by id, this one's own profile among
+	// them where it is one.
+	Nodes []NodeProfile
+
+	me      string
+	seats   []Seat               // the placeable ones, by handle
+	homes   map[string][]int     // by handle: the indexes of the nodes that may run it
+	handles map[uuid.UUID]string // the placeable ones' handles
 }
 
-// Room is how many more seats this node may claim in each of [Plan.Groups],
-// index for index. NEGATIVE is how many of that group's running seats it
-// holds past what it may keep — exactly what the host gives back. It is the
-// ONE bound: claiming and giving back both read it, with no total beside it
-// (package doc). running reports a seat this node runs. stuck are the leases it cannot give
-// back yet (a teardown it could not prove, still renewed so no peer runs the
-// seat twice), in a group or in none. They count against what it may hold and
-// are charged FIRST, being unable to be put down. What is left of
-// [Plan.Capacity] goes to the groups most constrained first, each up to its
-// share less its own stuck seats, so a stuck lease squeezes the least
-// constrained group before a pinned seat with no other home.
-func (p Plan) Room(running func(handle string) bool, stuck []string) []int {
-	index := make(map[string]int)
-	for i, g := range p.Groups {
-		for _, h := range g.Handles {
-			index[h] = i
-		}
-	}
-	stuckIn := make([]int, len(p.Groups))
-	for _, h := range stuck {
-		if i, ok := index[h]; ok {
-			stuckIn[i]++
-		}
-	}
+// Placeable are the seats some live node placing seats may run, by handle.
+func (p Plan) Placeable() []Seat { return p.seats }
 
-	budget := max(p.Capacity-len(stuck), 0)
-	room := make([]int, len(p.Groups))
-	for i, g := range p.Groups {
-		keep := min(max(g.Share-stuckIn[i], 0), budget)
-		budget -= keep
-		room[i] = keep
-		for _, h := range g.Handles {
-			if running(h) {
-				room[i]--
-			}
-		}
-	}
-	return room
+// elsewhere reports whether a node other than this one may start the seat: it may run it, takes
+// seats, and has not lately failed it.
+func (p Plan) elsewhere(seat uuid.UUID) bool {
+	return slices.ContainsFunc(p.homes[p.handles[seat]], func(i int) bool {
+		n := p.Nodes[i]
+		return n.ID != p.me && !n.Closed && n.failures(seat) == 0
+	})
 }
 
-// Compute works out this node's share of a placement-constrained company.
+// Compute reads a company's seats against the live nodes.
 //
 // me is always counted as live whether or not the presence read returned it
 // (no row exists before the first renew). A node that does not place seats, or
 // has withdrawn, is eligible for nothing, as its peers compute it. me also WINS
 // over any profile for its id in live: the row may be its previous
 // incarnation's, with roles or labels this process no longer has.
-//
-// Each group's share is ceil(group size / nodes eligible for it), a bound on
-// that group alone (package doc: a fungible capacity strands a pinned seat).
-// The CEILING makes the give-back settle: shares sum to at least the size, so
-// a node shed down to its share cannot re-claim what it let go.
 func Compute(seats []Seat, me NodeProfile, live []NodeProfile) Plan {
-	seatNodes := seatRunners(me, live)
-
-	groups := make(map[string]*Group)
-	var groupOrder []string
-	handleOrder := make([]string, 0, len(seats))
-
+	plan := Plan{Nodes: seatRunners(me, live), me: me.ID, homes: make(map[string][]int, len(seats)),
+		handles: make(map[uuid.UUID]string, len(seats))}
+	byPlacement := map[string][]int{}
 	for _, seat := range seats {
 		key := seat.Placement.Key()
-		g, ok := groups[key]
-		if !ok {
-			g = &Group{Placement: seat.Placement}
-			groups[key] = g
-			groupOrder = append(groupOrder, key)
-		}
-		g.Handles = append(g.Handles, seat.Handle)
-		handleOrder = append(handleOrder, seat.Handle)
-	}
-
-	plan := Plan{SeatNodes: len(seatNodes)}
-	eligible := make(map[string]struct{})
-	unplaceable := make(map[string]struct{})
-
-	for _, key := range groupOrder {
-		g := groups[key]
-		for _, node := range seatNodes {
-			if g.Placement.Matches(node.ID, node.Labels) {
-				g.Nodes++
+		homes, known := byPlacement[key]
+		if !known {
+			for i, node := range plan.Nodes {
+				if seat.Placement.Matches(node.ID, node.Labels) {
+					homes = append(homes, i)
+				}
 			}
+			byPlacement[key] = homes
 		}
-		// Per group, over the nodes eligible for THIS group. A fleet-wide
-		// ratio here is the stranding bug the package doc opens with.
-		g.Share = share(len(g.Handles), g.Nodes)
-
-		// THE SAME ARITHMETIC THE CLAIMS RUN ON. Every eligible node holds
-		// at most Share of this group, so Nodes × Share is all of it the
-		// fleet will ever hold; a group that bound cannot cover is one no
-		// sweep will finish, and it is reported rather than believed served.
-		if g.Nodes*g.Share < len(g.Handles) {
-			for _, h := range g.Handles {
-				unplaceable[h] = struct{}{}
-			}
+		if len(homes) == 0 {
+			plan.Unplaceable = append(plan.Unplaceable, seat.Handle)
 			continue
 		}
-		if !me.PlacesSeats() || !g.Placement.Matches(me.ID, me.Labels) {
-			continue
-		}
-
-		plan.Capacity += g.Share
-		plan.Groups = append(plan.Groups, *g)
-		for _, h := range g.Handles {
-			eligible[h] = struct{}{}
+		plan.homes[seat.Handle] = homes
+		plan.handles[seat.ID] = seat.Handle
+		plan.seats = append(plan.seats, seat)
+		if slices.ContainsFunc(homes, func(i int) bool { return plan.Nodes[i].ID == me.ID }) {
+			plan.Eligible = append(plan.Eligible, seat.Handle)
 		}
 	}
-
-	// Fewest eligible nodes first. At a tie a placement goes before
-	// "anywhere": both have the same homes today, but every node that joins
-	// is a home for the unconstrained seat and few are for the placed one.
-	// Stable beyond that, so groups as constrained as each other keep the
-	// org's order and every node walks them the same way.
-	slices.SortStableFunc(plan.Groups, func(a, b Group) int {
-		if a.Nodes != b.Nodes {
-			return a.Nodes - b.Nodes
-		}
-		return boolOrder(a.Placement.IsAnywhere()) - boolOrder(b.Placement.IsAnywhere())
-	})
-
-	for _, h := range handleOrder {
-		if _, ok := eligible[h]; ok {
-			plan.Eligible = append(plan.Eligible, h)
-		}
-		if _, ok := unplaceable[h]; ok {
-			plan.Unplaceable = append(plan.Unplaceable, h)
-		}
-	}
+	slices.SortFunc(plan.seats, func(a, b Seat) int { return strings.Compare(a.Handle, b.Handle) })
 	return plan
 }
 
-// boolOrder sorts false before true.
-func boolOrder(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
-// share is how many of a group's seats each of its eligible nodes may hold.
-// A group no node is eligible for gives nobody any of it, so the
-// fleet's bound on it is zero and [Compute] reports it unplaceable by the
-// same comparison that judges every other group.
-func share(seats, nodes int) int {
-	if nodes == 0 {
-		return 0
-	}
-	return (seats + nodes - 1) / nodes
-}
-
-// seatRunners resolves the fleet this node divides the seats by: live peers
-// plus me, deduplicated by id with me authoritative about itself, then
-// filtered to the nodes placing seats ([NodeProfile.PlacesSeats]).
+// seatRunners resolves the fleet the seats are spread over: live peers plus me,
+// deduplicated by id with me authoritative about itself, then filtered to the nodes
+// placing seats ([NodeProfile.PlacesSeats]) and put in one order, by id.
 func seatRunners(me NodeProfile, live []NodeProfile) []NodeProfile {
 	index := make(map[string]int, len(live)+1)
 	fleet := make([]NodeProfile, 0, len(live)+1)
 
 	for _, node := range live {
 		if node.ID == "" {
-			// A presence row with no id names no node; counting it would
-			// inflate the denominator with a peer nothing can be placed on.
+			// A presence row with no id names no node, and no seat may fall
+			// to one nobody runs.
 			continue
 		}
 		if i, ok := index[node.ID]; ok {
@@ -793,5 +763,6 @@ func seatRunners(me NodeProfile, live []NodeProfile) []NodeProfile {
 			runners = append(runners, node)
 		}
 	}
+	slices.SortFunc(runners, func(a, b NodeProfile) int { return strings.Compare(a.ID, b.ID) })
 	return runners
 }

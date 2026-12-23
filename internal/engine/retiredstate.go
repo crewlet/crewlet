@@ -52,11 +52,10 @@ func finishedItem(ctx context.Context, tasks taskReader, run sandbox.PendingRun)
 	}
 	detail, err := tasks.Task(ctx, item.ID, worklet.DetailWants{},
 		statelog.Freshness{Level: statelog.DefaultReadLevel(statelog.SurfaceSeat)})
-	switch {
-	case errors.Is(err, worklet.ErrNoTask):
-	case err != nil:
-		return nil, fmt.Errorf("engine: reading work item %s of parked run %s: %w", item.ID, run.TurnID, err)
-	case !detail.Task.Status.Group().Finished():
+	if taskEnded(detail, err) == "" {
+		if err != nil {
+			return nil, fmt.Errorf("engine: reading work item %s of parked run %s: %w", item.ID, run.TurnID, err)
+		}
 		return nil, nil
 	}
 	return &sandbox.Unresumable{Reason: types.ExecutorFailureItemFinished, Detail: "the work item " +

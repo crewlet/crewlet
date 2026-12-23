@@ -13,7 +13,9 @@ import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, QueryError, Store } from "~/protocol/index.ts";
 import { FindingPage } from "./FindingPage.tsx";
 import type {
+  AdvisorAction,
   AdvisorFindingDetail,
+  AdvisorLook,
   AdvisorStep,
   AdvisorSteps,
 } from "~/protocol/advisorFindings.ts";
@@ -52,6 +54,8 @@ function detail(patch: Partial<AdvisorFindingDetail> = {}): AdvisorFindingDetail
     path: "",
     entries: null,
     explanation: null,
+    look: null,
+    looking: false,
     state: "open",
     close_reason: null,
     ineffective: null,
@@ -84,6 +88,9 @@ const json = (body: unknown, status = 200) =>
 /** What the page asked over the socket, by question, since the last test, and with what. */
 const asked: string[] = [];
 const askedWith: Record<string, unknown> = {};
+
+/** Each question a press put in Ask Crewlet's box, since the last test. */
+const questions: string[] = [];
 
 /** What the engine answers over the socket now: a test changes it as a later check would, or has it refuse. */
 let engine: {
@@ -142,7 +149,9 @@ function mount(
     unavailable: null,
     toggle: () => {},
     ask: () => {},
-    askAbout: () => {},
+    askAbout: (question) => {
+      questions.push(question);
+    },
   };
   render(
     <ClientContext.Provider value={{ store, socket }}>
@@ -164,6 +173,7 @@ afterEach(() => {
   cleanup();
   sessionStorage.clear();
   asked.length = 0;
+  questions.length = 0;
   vi.unstubAllGlobals();
 });
 
@@ -182,6 +192,78 @@ test("the model's explanation is headed as the model's, and a model finding is m
   expect(
     within(screen.getByRole("region", { name: "Why" })).queryByText(/One failed disk/),
   ).toBeNull();
+});
+
+/** What the Advisor's model found when it looked into a finding 20.5 minutes ago. */
+const look = (over: Partial<AdvisorLook> = {}): AdvisorLook => ({
+  at: ago(20.5),
+  outcome: "setting",
+  cause: "The backups' bucket is in another region.",
+  advice: "Set backup.bucket.region to eu-west-1.",
+  read: ["the engine's errors", "what changed, 20 Dec 10:00 to 21 Dec 10:00 UTC"],
+  ...over,
+});
+
+const found = () => screen.findByRole("region", { name: "What the Advisor's model found" });
+
+// WHAT A LOOK FOUND STANDS AS THE MODEL'S, under when it looked and what it read, so a
+// reader can tell how old it is and what it rests on. A finding nobody looked into has no
+// such part.
+//
+// Mutations, each red: leave the advice out; say no time; leave what it read out; head an
+// empty part.
+test("what a look found is the model's words, with when and from what", async () => {
+  mount(detail({ look: look() }));
+  const part = await found();
+  expect(within(part).getByText("The backups' bucket is in another region.")).toBeDefined();
+  expect(within(part).getByText("backup.bucket.region").tagName).toBe("CODE");
+  expect(part.textContent).toContain("Set backup.bucket.region to eu-west-1.");
+  expect(part.textContent).toContain(
+    "Looked into 20 minutes ago. It read: the engine's errors · what changed, 20 Dec 10:00 to 21 Dec 10:00 UTC.",
+  );
+  cleanup();
+  mount(detail());
+  await screen.findByRole("region", { name: "Why" });
+  expect(screen.queryByRole("region", { name: "What the Advisor's model found" })).toBeNull();
+});
+
+// A LOOK WITH LITTLE OR NOTHING TO SAY SAYS WHAT IT CAME TO, never a heading over a time
+// alone: a reader would take that for a page that did not load.
+//
+// Mutations, each red: say what it came to only where it has words; say of a setting it
+// named that its words could not be shown.
+test.each([
+  ["unclear", "", "It found no cause it could be sure of."],
+  ["unclear", "The disk has room.", "It found no cause it could be sure of.The disk has room."],
+  [
+    "passed",
+    "The disk was full.",
+    "The disk was full.It was over by then, with nothing left to do.",
+  ],
+  [
+    "bug",
+    "A write is tried for ever.",
+    "A write is tried for ever.It looks like a bug in Crewlet, which no setting ends.",
+  ],
+  ["setting", "", "It found that a setting ends this, but not in words that may be shown here."],
+  ["by_hand", "", "It found that somebody has to act, but not in words that may be shown here."],
+  ["by_hand", "The sign-in ran out.", "The sign-in ran out.Looked into"],
+])("a look that came to %s with the words %j says so", async (outcome, cause, says) => {
+  mount(detail({ look: look({ outcome, cause, advice: "", read: [] }) }));
+  const part = await found();
+  expect(part.textContent).toContain(says);
+  expect(part.textContent).not.toContain("It read");
+});
+
+// Mutation: say it only where nothing has looked into it yet.
+test("a finding that is being looked into says so", async () => {
+  mount(detail({ looking: true }));
+  expect((await found()).textContent).toContain("It is looking into this now");
+  cleanup();
+  mount(detail({ looking: true, look: look() }));
+  const again = await found();
+  expect(again.textContent).toContain("It is looking into this again now.");
+  expect(again.textContent).toContain("The backups' bucket is in another region.");
 });
 
 // A FIX WITH NO PRESS OF ITS OWN keeps its menu on its sentence's line.
@@ -416,6 +498,93 @@ test("a step most reviews call a bug in Crewlet is drafted as an issue that name
     expect(title + description().value).not.toContain(theirs);
   }
   expect(screen.queryByRole("link", { name: "Draft the issue" })).toBeNull();
+});
+
+/** A press of the engine's, every key sent. */
+const press = (over: Partial<AdvisorAction>): AdvisorAction => ({
+  kind: "ask",
+  label: "",
+  option: null,
+  items: null,
+  to: null,
+  page: null,
+  target: null,
+  setting: null,
+  url: null,
+  question: null,
+  ...over,
+});
+
+/** An error on two servers that a look put down to a bug in Crewlet, as the engine answers it. */
+const bugLooked = (over: Partial<AdvisorFindingDetail> = {}) =>
+  detail({
+    class: "engine.error",
+    title: "Crewlet keeps hitting the same error.",
+    item: "store_write_failed",
+    look: look({ outcome: "bug", cause: "A write that fails is tried for ever.", advice: "" }),
+    evidence: {
+      window: { from: ago(60), to: ago(0) },
+      facts: [{ key: "error_nodes", label: "Servers", value: 2, unit: "count" }],
+      records: [],
+    },
+    fix: {
+      kind: "ask_crewlet",
+      sentence: "Let Ask Crewlet find out.",
+      options: [],
+      prompt: "Why?",
+    },
+    actions: {
+      primary: press({ kind: "fix", label: "Draft the issue" }),
+      secondary: [
+        press({ label: "Ask Crewlet to draft it", question: "Why? Start from its look." }),
+      ],
+    },
+    ...over,
+  });
+
+// A BUG IN CREWLET THAT A LOOK FOUND IS DRAFTED FROM THE MODEL'S WORDS and the finding's
+// numbers. Of what the finding names, the error's own name alone goes in, which is the
+// engine's: a seat's, a server's or the finding's id is the company's. The question stays
+// the page's press, as the engine words it, which tells Ask Crewlet of the look.
+//
+// Mutations, each red: draft an issue for whatever a look came to; put the subject in it;
+// ask the fix's own question.
+test("a bug a look found is drafted as an issue that names nobody, beside the question", async () => {
+  mount(bugLooked());
+  const part = await draft();
+  const title = screen.getByRole<HTMLInputElement>("textbox", { name: "Title" }).value;
+  expect(title).toBe("store_write_failed: A write that fails is tried for ever.");
+  expect(description().value).toContain("Servers: 2\nCause: A write that fails is tried for ever.");
+  for (const theirs of ["Agent ", "agent-swe", ID, location.host]) {
+    expect(title + description().value).not.toContain(theirs);
+  }
+  const reported = within(part).getByRole("link", { name: /whether somebody has reported it/ });
+  expect(new URL(reported.getAttribute("href") ?? "").searchParams.get("q")).toBe(
+    "is:issue store_write_failed",
+  );
+  expect(screen.queryByRole("link", { name: "Draft the issue" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Ask Crewlet to draft it" }));
+  expect(questions).toEqual(["Why? Start from its look."]);
+  cleanup();
+  mount(bugLooked({ look: look(), actions: { primary: null, secondary: [] } }));
+  await found();
+  expect(screen.queryByRole("region", { name: "The draft issue" })).toBeNull();
+});
+
+// A REPEATED STEP A LOOK CALLED A BUG IS DRAFTED FROM THE LOOK: its reviewers blamed
+// something else, and a draft from their steps would say that they called it one.
+//
+// Mutation: draft every step's finding from its steps.
+test("a repeated step a look called a bug is drafted from the look, not from its reviews", async () => {
+  mount({ ...bugLooked(), class: "step.repeated", item: "4 turns of 2 agents" }, undefined, {
+    steps: [step("turn-a", "Agent SWE")],
+    turns: 1,
+    coverage: WHOLE,
+  });
+  await screen.findByText("gh is not in the box of Agent SWE");
+  expect(description().value).toContain("Cause: A write that fails is tried for ever.");
+  expect(description().value).not.toContain("reviewer");
+  expect(description().value).not.toContain("4 turns of 2 agents");
 });
 
 // THE FIELD SOMEBODY WRITES IN OUTLIVES THE NEXT CHECK, which every hour may name
