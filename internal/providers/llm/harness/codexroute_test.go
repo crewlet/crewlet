@@ -21,7 +21,10 @@ import (
 // arguments, each call's id in `_meta` as `callId`, the record in the rollout
 // file under CODEX_HOME — response items, then a token_usage_record ending
 // each response — and `exec --json` events on stdout (measured on 0.171.0; see
-// the profile).
+// the profile). Its model is one codex's own catalogue lists, so a server
+// whose tools the arguments leave to codex's tool search is not offered at
+// all, and one they leave to its code mode is called from inside a program
+// ([codexOmits]; measured on 0.180.0).
 func init() {
 	fakeHarnesses["codex"] = fakeHarness{
 		server: func() (string, []string, error) {
@@ -29,6 +32,9 @@ func init() {
 			rawArgs, okArgs := argAfterPrefix("mcp_servers.crewlet.args=")
 			if !ok || !okArgs {
 				return "", nil, fmt.Errorf("no -c mcp_servers.crewlet.command and .args")
+			}
+			if !codexOmits("deferred") {
+				return "", nil, fmt.Errorf("its tools are behind tool_search alone")
 			}
 			var command string
 			var args []string
@@ -40,9 +46,25 @@ func init() {
 			}
 			return command, args, nil
 		},
-		meta:     func(id string) sdk.Meta { return sdk.Meta{"callId": id} },
+		meta: func(id string) sdk.Meta {
+			if !codexOmits("code_mode") {
+				// The id the program makes up, which its rollout shows only
+				// once the call is over.
+				id = "exec-" + id
+			}
+			return sdk.Meta{"callId": id}
+		},
 		recorder: newCodexRecorder,
 	}
+}
+
+// codexOmits reports whether the arguments keep the crewlet server's tools out
+// of surface, one of the places codex offers a server's tools
+// (`omit_tools_from`).
+func codexOmits(surface string) bool {
+	raw, _ := argAfterPrefix("mcp_servers.crewlet.omit_tools_from=")
+	var omitted []string
+	return json.Unmarshal([]byte(raw), &omitted) == nil && slices.Contains(omitted, surface)
 }
 
 type codexRecorder struct {
@@ -100,8 +122,13 @@ func (c *codexRecorder) asked(_ int, r fakeResponse, ids []string) {
 	for j, call := range r.Calls {
 		args, _ := json.Marshal(orEmpty(call.Args))
 		item := map[string]any{"type": "function_call", "name": call.Name, "arguments": string(args), "call_id": ids[j]}
-		if !call.Own {
+		switch {
+		case call.Own:
+		case codexOmits("code_mode"):
 			item["namespace"] = "mcp__crewlet"
+		default:
+			item = map[string]any{"type": "custom_tool_call", "name": "exec", "call_id": ids[j],
+				"input": fmt.Sprintf("text(await tools.mcp__crewlet__%s(%s));", call.Name, args)}
 		}
 		_ = c.rollout.Encode(codexItem(item))
 	}
@@ -129,18 +156,18 @@ func (c *codexRecorder) end(script fakeScript, total fakeUsage, _ string) int {
 	return 0
 }
 
-// CODEX'S RUN IS READ FROM ITS ROLLOUT, AND ONLY ITS OWN. `exec --json` prints
-// no line that tells one model request from the next, so each request is read
-// from the rollout file codex keeps under the seat's home — its prose and calls
-// as they arrive, its counts where it ends — and each call is joined to its
-// request by the id codex hands the server with it. That home is every
-// concurrent call's of the seat, and codex names the file after a thread id
-// it mints itself: the run's own is the one whose first line names the call's
-// directory, and a concurrent run's rollout beside it is never read.
+// CODEX'S RUN IS READ FROM ITS ROLLOUT, AND ONLY ITS OWN. `exec --json` tells
+// no model request from the next, so each is read from the rollout file codex
+// keeps under the seat's home, each call joined to it by the id codex hands the
+// server with the call. That home is every concurrent call's of the seat, and
+// codex mints the file's name: the run's own is the one whose first line names
+// the call's directory, and a concurrent run's beside it is never read.
 //
 // Mutation: drop the profile's owner, and the other run's FOREIGN response and
 // its 999 tokens are this run's; drop closes from the usage rule, and the two
-// responses are read as one request.
+// responses are read as one request; leave the server's tools to codex's code
+// mode, and no request shows its call, or to its tool search, and the run has
+// none.
 func TestCodexsRunIsReadFromItsOwnRollout(t *testing.T) {
 	t.Parallel()
 	script := routeCase

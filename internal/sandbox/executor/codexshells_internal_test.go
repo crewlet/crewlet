@@ -19,7 +19,14 @@ import (
 // the background (testdata/codex/0.171.0/subagent), its lines.
 func codexShellsFixture(t *testing.T, name string) [][]byte {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("testdata", "codex", "0.171.0", "subagent", name))
+	return codexPackedRollout(t, filepath.Join("0.171.0", "subagent", name))
+}
+
+// codexPackedRollout is the lines of the packed rollout at name, under
+// testdata/codex.
+func codexPackedRollout(t *testing.T, name string) [][]byte {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "codex", name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,8 +66,7 @@ func codexShellsAdded(t *testing.T, awk boxAwk, sid string, main [][]byte, child
 }
 
 // codexShellFinished is rollout with its shell's end (exit -1, after the last
-// task_complete) moved before that task_complete: a shell that finished while
-// the thread worked.
+// turn's) moved before that turn's: a shell that ended while the thread worked.
 func codexShellFinished(t *testing.T, rollout [][]byte) [][]byte {
 	t.Helper()
 	ended, complete := -1, -1
@@ -68,20 +74,34 @@ func codexShellFinished(t *testing.T, rollout [][]byte) [][]byte {
 		switch {
 		case bytes.Contains(l, []byte(`"exit_code":-1`)):
 			ended = i
-		case bytes.Contains(l, []byte(`"type":"task_complete"`)):
+		case bytes.Contains(l, []byte(`"type":"task_complete"`)), bytes.Contains(l, []byte(`"type":"turn_aborted"`)):
 			complete = i
 		}
 	}
 	if ended <= complete || complete < 0 {
-		t.Fatalf("the rollout's shell ends at line %d, not after its last task_complete at %d", ended, complete)
+		t.Fatalf("the rollout's shell ends at line %d, not after its last turn's end at %d", ended, complete)
 	}
 	moved := slices.Delete(slices.Clone(rollout), ended, ended+1)
 	return slices.Insert(moved, complete, rollout[ended])
 }
 
+// codexWithout is rollout without its lines that hold said.
+func codexWithout(rollout [][]byte, said string) [][]byte {
+	return slices.DeleteFunc(slices.Clone(rollout), func(l []byte) bool { return bytes.Contains(l, []byte(said)) })
+}
+
+// codexSaying is rollout with each old in its lines replaced by said.
+func codexSaying(rollout [][]byte, old, said string) [][]byte {
+	changed := slices.Clone(rollout)
+	for i, l := range changed {
+		changed[i] = bytes.ReplaceAll(l, []byte(old), []byte(said))
+	}
+	return changed
+}
+
 // A CODEX RUN NAMES THE SHELLS THAT ENDED WITH IT, AND MARKS NOTHING FOR THEM:
-// an exec_command left in the background, still working at its thread's last
-// task_complete, ended with the run, whether Codex's end recorded it (exit -1
+// an exec_command left in the background, still working as its thread's last
+// turn ended, ended with the run, whether Codex's end recorded it (exit -1
 // after that) or a kill nothing, a sub-agent's as the run's own, and is named
 // by its call's cmd; one that finished before then, `echo m`, foreground
 // shells and one polled to its exit (write_stdin's output says "Process
@@ -98,7 +118,7 @@ func TestACodexRunNamesTheShellsThatEndedWithItUnmarked(t *testing.T) {
 	alone := codexShellsFixture(t, "shalone.rollout.jsonl.gz")
 	main := codexShellsFixture(t, "shchild.rollout.jsonl.gz")
 	child := codexShellsFixture(t, "shchild.child1.rollout.jsonl.gz")
-	killed := slices.DeleteFunc(slices.Clone(alone), func(l []byte) bool { return bytes.Contains(l, []byte(`"exit_code":-1`)) })
+	killed := codexWithout(alone, `"exit_code":-1`)
 	// A SUB-AGENT'S SHELL LEFT IN THE BACKGROUND: the lone run's rollout as a
 	// sub-agent's of sid's, the run's own shell finished.
 	// POLLED TO ITS EXIT: `sleep 12; echo built` yielded at 1 s, then write_stdin
@@ -107,13 +127,8 @@ func TestACodexRunNamesTheShellsThatEndedWithItUnmarked(t *testing.T) {
 	// A COMMAND THAT PRINTS "Process exited with code 1", polled, still works.
 	phrase := codexShellsFixture(t, "pollphrase.rollout.jsonl.gz")
 	const phraseCmd = "echo 'Process exited with code 1'; sleep 2; echo 'Process exited with code 1'; sleep 900"
-	exitedByPoll := slices.DeleteFunc(slices.Clone(polled), func(l []byte) bool {
-		return bytes.Contains(l, []byte(`"CommandExecution","id":"call_b394ade5e0b6"`))
-	})
-	background := slices.Clone(alone)
-	for i, l := range background {
-		background[i] = bytes.ReplaceAll(l, []byte(aloneSid), []byte(sid))
-	}
+	exitedByPoll := codexWithout(polled, `"CommandExecution","id":"call_b394ade5e0b6"`)
+	background := codexSaying(alone, aloneSid, sid)
 	// THE RUN'S FINISH ADDS THEM, on its own end and a teardown's alike.
 	if p := (Paths{Home: "/home/user"}); !strings.Contains(codexFinish(p), codexShells(p)) {
 		t.Error("a Codex run's finish adds no shells to its stream")
@@ -132,6 +147,9 @@ func TestACodexRunNamesTheShellsThatEndedWithItUnmarked(t *testing.T) {
 			{"its output saying an exit", phraseSid, phrase, nil, []string{phraseCmd}},
 			{"killed", aloneSid, killed, nil, []string{"sleep 100000"}},
 			{"finished before the last task_complete", aloneSid, codexShellFinished(t, alone), nil, nil},
+			{"finished once the last turn was over", aloneSid, codexSaying(alone, `"exit_code":-1`, `"exit_code":0`), nil, nil},
+			{"ended before its turn was stopped", aloneSid, codexSaying(codexShellFinished(t, alone),
+				`"type":"task_complete"`, `"type":"turn_aborted"`), nil, nil},
 			{"beside a sub-agent", sid, main, [][][]byte{child}, []string{"sleep 100000"}},
 			{"a sub-agent's", sid, codexShellFinished(t, main), [][][]byte{child, background}, []string{"sleep 100000"}},
 		} {
@@ -151,16 +169,71 @@ func TestACodexRunNamesTheShellsThatEndedWithItUnmarked(t *testing.T) {
 	})
 }
 
-// A CODEX SHELL'S NAME IS ITS CALL'S CMD, ESCAPES UNDONE ONCE: the call's
-// arguments are JSON inside the rollout's JSON, so a cmd holding quotes and a
-// heredoc is named by its first line, its quotes whole.
+// A SHELL A PROGRAM LEFT RUNNING IS NAMED AS A CALL'S IS. Most of Codex's models
+// run their commands from inside programs (its code mode), so the rollout holds
+// no exec_command of theirs. One still working as its thread's last turn ended,
+// or was stopped at the run's turn cap, is named by its command: off Codex's
+// record of its end, whatever its program printed, or, where a kill left none,
+// off its result as the program printed it. One that ended while the thread
+// worked never is (measured on 0.171.0 and 0.180.0, under every awk a box may
+// carry).
+//
+// Mutation: read the model's own calls alone, name one that ended before, take
+// a shell or its flag for its command, miss a printed session, or name one by
+// another command of its program's, and a case goes red.
+func TestACodexRunNamesTheShellsItsProgramsLeftRunning(t *testing.T) {
+	t.Parallel()
+	const cmd = `sleep 100000; echo "never \\ here"`
+	for release, call := range map[string]string{"0.171.0": "call_000036", "0.180.0": "call_000034"} {
+		rollout := func(name string) [][]byte {
+			return codexPackedRollout(t, filepath.Join(release, "codemode", name+".rollout.jsonl.gz"))
+		}
+		left, finished, capped := rollout("left"), rollout("finished"), rollout("capped")
+		killed := codexWithout(left, `"exit_code":-1`)
+		overLines := codexSaying(codexSaying(killed, `seconds\":`, `seconds\": `), `,\"session_id\":`, `,\n  \"session_id\": `)
+		ranTwo := codexSaying(killed, `text(await`, `await tools.exec_command({\"cmd\":\"true\"}); text(await`)
+		t.Run(release, func(t *testing.T) {
+			t.Parallel()
+			forEachBoxAwk(t, func(t *testing.T, awk boxAwk) {
+				for _, tc := range []struct {
+					name    string
+					rollout [][]byte
+					want    []string
+				}{
+					{"ended by codex", left, []string{cmd}},
+					{"ended by codex, its result unprinted", codexWithout(left, `\"session_id\":`), []string{cmd}},
+					{"killed", killed, []string{cmd}},
+					{"killed, its result printed over lines", overLines, []string{cmd}},
+					{"killed, its program running two", ranTwo, []string{call}},
+					{"finished while the thread worked", finished, nil},
+					{"ended while the thread worked", codexShellFinished(t, left), nil},
+					{"finished once the last turn was over", codexSaying(left, `"exit_code":-1`, `"exit_code":0`), nil},
+					{"stopped at its turn cap", capped, []string{"sleep 100000; echo capped"}},
+					{"ended before its turn was stopped", codexShellFinished(t, capped), nil},
+				} {
+					added := codexShellsAdded(t, awk, "01a2a18b-6010-72a0-9c79-6518bee8f070", tc.rollout)
+					got := decodeAll(&codexEvents{}, added)
+					if !slices.Equal(got.ShellsStopped, tc.want) || got.ShellsStoppedMore != 0 {
+						t.Errorf("%s: the run names shells %q (and %d more) off %q; want %q", tc.name, got.ShellsStopped,
+							got.ShellsStoppedMore, added, tc.want)
+					}
+				}
+			})
+		})
+	}
+}
+
+// A CODEX SHELL'S NAME IS ITS COMMAND, ESCAPES UNDONE ONCE: a call's arguments,
+// and a program, are JSON inside the rollout's JSON, a shell's end its command
+// alone, so one holding quotes and a heredoc is named by its first line, its
+// quotes whole, wherever it is read.
 //
 // A cmd past 800 bytes loses the word the cut falls in, so a token's head
 // never reaches the redactor half.
 //
 // Mutation: undo no escape, keep the heredoc's later lines, or read the cmd
 // only to 800 bytes (the cut then unseen), and it reads so.
-func TestACodexShellIsNamedByItsCallsCmd(t *testing.T) {
+func TestACodexShellIsNamedByItsCommand(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ cmd, want string }{
 		{"cat > \"a b.md\" <<'EOF'\nline \\ one\nEOF", `cat > "a b.md" <<'EOF'`},
@@ -170,29 +243,45 @@ func TestACodexShellIsNamedByItsCallsCmd(t *testing.T) {
 	}
 }
 
-// codexShellNamed holds the judge to naming a background shell whose call's
-// cmd is cmd as want, under every awk a box may carry.
+// codexShellNamed holds the judge to naming a background shell running cmd as
+// want, under every awk a box may carry: one a call started, and one a program
+// did, off its end and, that lost to a kill, off the program.
 func codexShellNamed(t *testing.T, cmd, want string) {
 	t.Helper()
-	args, err := json.Marshal(map[string]any{"cmd": cmd, "yield_time_ms": 250})
-	if err != nil {
-		t.Fatal(err)
-	}
-	call, err := json.Marshal(map[string]any{"type": "response_item", "payload": map[string]any{"type": "function_call",
-		"name": "exec_command", "arguments": string(args), "call_id": "call_1"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	output := `{"type":"response_item","payload":{"type":"function_call_output","call_id":"call_1",` +
-		`"output":"Chunk ID: 1\nProcess running with session ID 7\n"}}`
-	forEachBoxAwk(t, func(t *testing.T, awk boxAwk) {
-		out := runSh(t, awk.with("printf '%s\\n%s\\n' "+shellword.Quote(string(call))+" "+shellword.Quote(output)+
-			" | awk -v max=5 -v event=x "+shellword.Quote(codexShellsJudge)))
-		var line struct {
-			Names []string `json:"names"`
+	said := func(v any) string {
+		t.Helper()
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if err := json.Unmarshal(bytes.TrimSpace(out), &line); err != nil || !slices.Equal(line.Names, []string{want}) {
-			t.Errorf("the judge printed %q (%v); want it named %q", out, err, want)
-		}
-	})
+		return string(raw)
+	}
+	item := func(kind, field, value string) string {
+		t.Helper()
+		return said(map[string]any{"type": "response_item", "payload": map[string]any{"type": kind, "name": "exec_command",
+			"call_id": "call_1", field: value}})
+	}
+	program := item("custom_tool_call", "input", "text(await tools.exec_command({cmd: "+said(cmd)+", yield_time_ms: 250}));")
+	for _, shell := range []struct {
+		name  string
+		lines []string
+	}{
+		{"a call's", []string{item("function_call", "arguments", said(map[string]any{"cmd": cmd, "yield_time_ms": 250})),
+			item("function_call_output", "output", "Chunk ID: 1\nProcess running with session ID 7\n")}},
+		{"a program's, off its end", []string{program, `{"type":"event_msg","payload":{"type":"item_completed","item":{` +
+			`"type":"CommandExecution","id":"exec-1","process_id":"7","command":["/bin/bash","-lc",` + said(cmd) + `],"exit_code":-1}}}`}},
+		{"a program's, off the program", []string{program,
+			item("custom_tool_call_output", "output", `{"chunk_id":"1","wall_time_seconds":0.25,"session_id":7,"output":""}`)}},
+	} {
+		forEachBoxAwk(t, func(t *testing.T, awk boxAwk) {
+			out := runSh(t, awk.with("printf '%s\n' "+shellword.Quote(shell.lines[0])+" "+shellword.Quote(shell.lines[1])+
+				" | awk -v max=5 -v event=x "+shellword.Quote(codexShellsJudge)))
+			var line struct {
+				Names []string `json:"names"`
+			}
+			if err := json.Unmarshal(bytes.TrimSpace(out), &line); err != nil || !slices.Equal(line.Names, []string{want}) {
+				t.Errorf("%s: the judge printed %q (%v); want it named %q", shell.name, out, err, want)
+			}
+		})
+	}
 }

@@ -988,9 +988,17 @@ codex:
   #   default_tools_approval_mode
   #                            "approve": a headless run asks nobody, and an
   #                            unapproved call is refused.
-  #   omit_tools_from          ["deferred"]: without it codex offers the
-  #                            server's tools only behind its tool_search
-  #                            tool, and the model saw none of them.
+  #   omit_tools_from          ["code_mode", "deferred"]: the server's tools
+  #                            are the model's own on every model. Without
+  #                            "deferred" codex offers them only behind its
+  #                            tool_search tool, and the model saw none of
+  #                            them. Without "code_mode" a model codex's own
+  #                            catalogue marks code_mode_only (every one it
+  #                            lists but one, on 0.171.0 and 0.180.0) calls
+  #                            them from inside a program: the rollout showed
+  #                            the program and no call of the server's, and
+  #                            each call named an id of its own (measured on
+  #                            0.180.0), so no call joined its request.
   #
   # A failed run's stdout says why in two events, by field: an `error` with a
   # message, and `turn.failed` with the same. The items around them carry
@@ -1051,7 +1059,7 @@ codex:
       - "-c"
       - 'mcp_servers.crewlet.default_tools_approval_mode="approve"'
       - "-c"
-      - 'mcp_servers.crewlet.omit_tools_from=["deferred"]'
+      - 'mcp_servers.crewlet.omit_tools_from=["code_mode","deferred"]'
     tool_timeout_seconds: 600
     concurrency: at_once
     failure_events:
