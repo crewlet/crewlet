@@ -165,10 +165,11 @@ func TestEachSourceRegistersItsOwnQuestions(t *testing.T) {
 		// of them, which the dashboard used to fake by paging the raw
 		// feed; `phases` is the company-wide phase record WITH its
 		// payloads, which the event listing deliberately cannot serve;
-		// and `event_series` is the log's own time axis, which a page of
-		// rows has no dimension for.
+		// `event_series` is the log's own time axis, which a page of
+		// rows has no dimension for; and `changes` is what moved, which the
+		// log holds as records of three types a listing asks for one at a time.
 		{"the fleet's history alone", queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(db.Events())},
-			[]string{"event", "event_series", "events", "phases", "references",
+			[]string{"changes", "event", "event_series", "events", "phases", "references",
 				"trace", "turn", "turns", "viewer"}},
 		// `token_series` is the spend with a time axis, which the
 		// breakdown has no dimension for — folded from the usage domain's
@@ -184,7 +185,7 @@ func TestEachSourceRegistersItsOwnQuestions(t *testing.T) {
 				"token_series", "turn_outcomes", "viewer"}},
 		{"all of them", queries.Sources{FleetTime: fleettime.New(nil, nil),
 			State: state, Events: fleetOf(db.Events()), Usage: usage.Reader{Estate: db.Replicated()},
-		}, []string{"agent", "company_feed", "event", "event_series", "events", "live_call",
+		}, []string{"agent", "changes", "company_feed", "event", "event_series", "events", "live_call",
 			"page_reads", "phases", "references", "schedule_runs", "seat_activity", "token_series",
 			"tokens", "trace", "turn", "turn_outcomes", "turns", "viewer"}},
 	} {

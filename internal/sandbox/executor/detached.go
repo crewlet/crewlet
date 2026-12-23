@@ -593,17 +593,16 @@ func (r *Runner) noteInstruction() string {
 }
 
 // Install prepares the box: the artefact directory every file of a run's is
-// written under ([Paths.WorkDir]), and the box's own bin directory first on
+// written under ([Paths.WorkDir]), no other account's to write whatever the
+// box's umask ([Paths.CodexSocket]), and the box's own bin directory first on
 // the run's PATH ([Paths.BinDir]). The harness ships in the image, which makes
 // a coding box a template rather than a per-run build, and provisioning (git
 // auth, registry credentials, toolchains) is the launch's setup steps, which
 // the manager applies after this returns.
 func (r *Runner) Install(ctx context.Context, box sandbox.Sandbox) error {
 	paths := PathsFor(box)
-	if _, err := box.Exec(ctx, "mkdir -p "+shellword.Quote(paths.BinDir()), sandbox.ExecOptions{}); err != nil {
-		return fmt.Errorf("executor: preparing %s: %w", paths.BinDir(), err)
-	}
-	return nil
+	return execOK(ctx, box, "mkdir -p "+shellword.Quote(paths.BinDir())+" && chmod go-w "+shellword.Quote(paths.WorkDir()),
+		"preparing "+paths.BinDir())
 }
 
 // ClearArtifacts removes what a previous run left in a reused box but the

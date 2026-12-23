@@ -203,6 +203,14 @@ func (s Sources) advisorEvidence(ctx context.Context, company *config.Company, n
 		log.WarnContext(ctx, "advisor_engine_defects_unreadable", "error", err.Error())
 		ev.DefectsUnread = true
 	}
+	if ev.Errors, ev.ErrorsSilent, err = s.recurringErrors(ctx); err != nil {
+		log.WarnContext(ctx, "advisor_engine_errors_unreadable", "error", err.Error())
+		ev.ErrorsUnread = true
+	}
+	if ev.Alarms, err = s.standingAlarms(ctx); err != nil {
+		log.WarnContext(ctx, "advisor_fleet_alarms_unreadable", "error", err.Error())
+		ev.FleetAlarmsUnread = true
+	}
 	if ev.Paused, err = s.pausedSeats(ctx, company); err != nil {
 		log.WarnContext(ctx, "advisor_seat_pauses_unreadable", "error", err.Error())
 		ev.PausesUnread = true
@@ -341,33 +349,6 @@ func (s Sources) pausedSeats(ctx context.Context, company *config.Company) ([]ad
 	return out, nil
 }
 
-// fleetAlarms is every live node's alarm marks as its last heartbeat carried
-// them, from the nodes whose table has run; false where the fleet cannot be
-// read, or a live node has not evaluated yet and may hold one unsaid.
-func (s Sources) fleetAlarms(ctx context.Context) ([]notice.NodeAlarms, bool) {
-	if s.Coord == nil {
-		return nil, false
-	}
-	leases, err := s.Coord.ListLive(ctx, coord.ClassNode)
-	if err != nil {
-		log.WarnContext(ctx, "advisor_fleet_alarms_unread", "error", err.Error())
-		return nil, false
-	}
-	var out []notice.NodeAlarms
-	complete := true
-	for _, lease := range leases {
-		status, ok := coord.StatusFromMeta(lease.Meta)
-		// A NODE SAYING NOTHING YET (no status, or none evaluated) may hold an
-		// alarm unsaid, as a node just started does.
-		if !ok || !status.AlarmsEvaluated {
-			complete = false
-			continue
-		}
-		out = append(out, notice.NodeAlarms{Node: nameIn(coord.ClassNode, lease.Resource), Marks: status.Alarms})
-	}
-	return out, complete
-}
-
 // backupEvidence is whether the latest evaluation holds the backup alarm, and
 // over how many logs.
 func backupEvidence(alarms []statelog.Alarm) advisor.Backup {
@@ -385,8 +366,8 @@ func backupEvidence(alarms []statelog.Alarm) advisor.Backup {
 }
 
 // ownBackups is what the live nodes say of their own backups, by id. ONE THAT HAS SAID
-// NOTHING YET leaves the source unread, as a node just started does: read as clear, it
-// would close what the last run found of it.
+// NOTHING YET, as a node just started, is named: read as clear, it would close what the
+// last run found of it.
 func (s Sources) ownBackups(ctx context.Context) (advisor.OwnBackups, error) {
 	if s.Coord == nil || s.NodeStatuses == nil {
 		return advisor.OwnBackups{}, errors.New("queries: this node reads no status record to tell how the " +
@@ -402,7 +383,9 @@ func (s Sources) ownBackups(ctx context.Context) (advisor.OwnBackups, error) {
 	elsewhere := s.BackupFloor == config.BackupFloorOperator
 	for _, n := range nodes {
 		if !n.said {
-			return advisor.OwnBackups{}, fmt.Errorf("queries: %s has not said yet how its backups stand", n.id)
+			// IT MAY BE THE ONE THAT COPIES, so nothing says none does.
+			out.Silent, elsewhere = append(out.Silent, n.id), true
+			continue
 		}
 		if n.backups == nil {
 			continue

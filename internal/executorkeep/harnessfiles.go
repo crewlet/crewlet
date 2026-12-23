@@ -162,13 +162,17 @@ const (
 	// keeps what fits and names the rest ([LeftOut]).
 	HarnessSetMaxBytes = 2 << 20
 
-	// HarnessSetMaxFiles bounds the files of one harness a seat keeps, each
-	// a row and a write into the box at restore, whose metadata at its caps
-	// fills the read answer's half the contents leave. Claude Code and Qwen
-	// Code show 200 index lines; a Hermes skill is a median one or two files
-	// (p90 11 to 21, measured on 0.23.3), so skills reach the bytes first;
-	// Muse Code's three scopes, 256 names each, are the store this cuts first.
-	HarnessSetMaxFiles = 256
+	// HarnessSetMaxFiles bounds the files of one harness a seat keeps, each a row and
+	// a write into the box at restore, whose metadata at its caps fills the half of the
+	// read answer the contents leave. Muse Code's three scopes, 256 names each, are the
+	// store it cuts first. CODEX KEEPS 256 summaries of its threads by default, beside
+	// its database, baseline and two texts, so 320: those 260, and sixty of the seat's
+	// own notes and skills. THAT LEAVES ABOUT 4% OF THE ANSWER, 540 bytes a file: a
+	// field added to a file or an entry takes from it, and past it this bound gives,
+	// never the text's. ONE TAKE IS ONE RECORD and names fewer where paths are long:
+	// 280 new files at paths of 84 bytes, Codex's 260 at up to some 119. RAISED, it
+	// takes a record version of its own (internal/executordomain, harnessWideVersion).
+	HarnessSetMaxFiles = 320
 
 	// HarnessSetMaxEntries bounds the entries a set's files hold in all, in
 	// the formats that have entries ([Format]), each a row naming the turn
@@ -178,9 +182,11 @@ const (
 	HarnessSetMaxEntries = 2 * HarnessSetMaxFiles
 
 	// HarnessSetMaxRemovals bounds the removed files a set keeps the instant of,
-	// the oldest going first: a whole set removed twice. One without its instant
-	// counts as removed after whatever waits, so past the bound a file stays gone.
-	HarnessSetMaxRemovals = 2 * HarnessSetMaxFiles
+	// the oldest going first: more than a whole set. One without its instant counts
+	// as removed after whatever waits, so past the bound a file stays gone. A NUMBER
+	// OF ITS OWN, which never moves with the files': every node trims by it at each
+	// apply, and no record's version tells a build that trims by another.
+	HarnessSetMaxRemovals = 512
 
 	// EntryKeyMaxBytes bounds an entry's key, the format's own name for it
 	// (the file an index line points at, a digest of a line): a SHA-256 in
@@ -233,11 +239,10 @@ var HarnessSealedMaxBytes = secrets.SealedStreamSize(HarnessFileMaxBytes,
 	strings.Repeat("k", secrets.MaxStreamKeyIDBytes))
 
 // HarnessStoresMaxBytes bounds the stores a set keeps, together, each as big
-// as its file ([FileChange]'s Binary): 128 MiB, what the collector's grace
-// leaves beside the text a write uploads (executordomain's
-// HarnessWriteSealedMaxBytes, about 150 MiB at the store's pacing floor),
-// rounded down to a power of two, as a capture uploads each store once and
-// every plan reuses it. It holds Codex's memories_v2_1.sqlite at its
+// as its file ([FileChange]'s Binary): 128 MiB, which a capture uploads once,
+// about an hour at the store's pacing floor, beside the eight its write's text
+// may take of the twelve a record may name an upload in (executordomain's
+// HarnessWriteSealedMaxBytes). It holds Codex's memories_v2_1.sqlite at its
 // 4,096-row clamp (about 38 MB) and its state_5 at about 1.75 KB a thread.
 // The take holds the copies in one take's room, so a set at it is kept where
 // it packs past 1.36 times.
@@ -626,6 +631,12 @@ const (
 	// with what is kept with it ([LeftOutReason.ForWith]). What the run changed there is not known, and the stored
 	// copy stands.
 	LeftUntaken LeftOutReason = "untaken"
+
+	// LeftUnanswered is a store, or a file kept with one ([Together]), of which
+	// nothing answered whether it may be kept, however often the take asked what
+	// the harness had left. The stored copy stands, and so does what the turn
+	// removed: its text may lie in what was given up.
+	LeftUnanswered LeftOutReason = "unanswered"
 )
 
 // leftOutHolds answers, for each reason, whether a file left out for it is one
@@ -649,6 +660,7 @@ var leftOutHolds = map[LeftOutReason]bool{
 	LeftPending:      true,
 	LeftStillRunning: true,
 	LeftUntaken:      true, // not read: a file it changed may lie there
+	LeftUnanswered:   true, // read, and given up: likewise
 
 	LeftEvicted:           false, // the writer's own, for the set's room
 	LeftRemovalHeld:       false, // what holding leaves
@@ -723,7 +735,7 @@ var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, Lef
 	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted, LeftOutsideHome,
 	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed,
 	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile, LeftRemovalHeld, LeftStateFile,
-	LeftRebuilt, LeftUntaken}
+	LeftRebuilt, LeftUntaken, LeftUnanswered}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }

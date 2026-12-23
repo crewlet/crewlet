@@ -29,13 +29,13 @@ import (
 // shape survives a rolling upgrade both ways.
 //
 // Version 1: an embed and a forget of a page or a task, and the semantic
-// index's records ([IndexSource]: [OpCentroids], [OpReassign], [OpMeasure]),
-// ADR-0028.
+// index's records ([IndexSource], ADR-0028). Version 2: the index's name in
+// [ReassignRecord] and [MeasureRecord].
 //
 // A record is WRITTEN at the lowest version that expresses it ([versionedFields]),
 // and this is the highest version that table names (held by the framework's
 // conformance suite), so no kind is written at a version no build reads.
-const RecordVersion = 1
+const RecordVersion = 2
 
 // Source is where an embedded document came from.
 //
@@ -83,8 +83,8 @@ const (
 	// on the subject [IndexCentroids]. See [IndexRecord].
 	OpCentroids Op = "centroids"
 
-	// OpReassign re-files one batch of the rollout of the index installed
-	// at [ReassignRecord.Index].
+	// OpReassign re-files one batch of the rollout of the index
+	// [ReassignRecord.Name] names.
 	OpReassign Op = "reassign"
 
 	// OpMeasure records a later measurement of the installed index, and the
@@ -99,18 +99,21 @@ var Ops = []Op{OpEmbed, OpForget, OpCentroids, OpReassign, OpMeasure}
 func (o Op) Valid() bool { return slices.Contains(Ops, o) }
 
 // versionedFields is the vector domain's field table: the record version each
-// operation and subject kind after the base format was introduced at, which a
-// record carrying it is written at ([statelog.RecordFields]); the framework's
+// field, operation and subject kind after the base format was introduced at,
+// which a record carrying it is written at ([statelog.RecordFields]); the
 // conformance suite holds a build to reading exactly the highest it names.
 //
-// A ROW FOR EVERY OPERATION AND KIND ABOVE THE BASE FORMAT (every member of
+// EVERY OPERATION AND KIND ABOVE THE BASE FORMAT HAS A ROW (every member of
 // [Ops], [Sources] and [IndexSource] needs none), naming its VALUE
 // ([statelog.VersionedField.Equals]): a key-only row would stamp every record.
 // A test holds the table to every other member, so a kind added without a row
 // fails there, not as a record older builds refuse as a writer fault (they must
 // defer it). Written at the LOWEST version that expresses a record, never
 // [RecordVersion]: else peers on the previous version defer every vector.
-var versionedFields = statelog.RecordFields{}
+var versionedFields = statelog.RecordFields{
+	{Name: "ReassignRecord.Name", Since: 2, Path: []string{"reassign", "name"}},
+	{Name: "MeasureRecord.Name", Since: 2, Path: []string{"measure", "name"}},
+}
 
 // minimumVersion is the lowest version r may be stamped at under
 // [versionedFields]: one where it carries nothing the base format lacked.

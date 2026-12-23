@@ -354,6 +354,9 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 			existing.RoundLosses++
 		}
 		existing.Lost = nil
+		// NOR ITS WEIGHT: the box the row still names holds nothing of its node's
+		// box line until the attach says what this job holds ([PendingRun.BoxWeight]).
+		existing.BoxWeight = 0
 		// THE PREVIOUS JOB'S COMMAND AND SESSION ARE NOT THIS JOB'S, nor what its
 		// box was handed: the set beside the row names its job, so it reads as
 		// none here, and the attach writes its own, carrying the old forward

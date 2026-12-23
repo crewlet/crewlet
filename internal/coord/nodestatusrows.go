@@ -50,11 +50,15 @@ const (
 	// `box_pods_status.<node>`: a row of its own, since one node of the fleet
 	// writes it, and that node's machine row is near its bound already.
 	NodeStatusBoxPods NodeStatusClass = "box_pods_status"
+	// NodeStatusErrors keys the errors a node logged within the last hour,
+	// `error_status.<node>`: a row of their own, since [MaxNodeErrors] of them take most
+	// of [MaxNodeStatusRowBytes] alone and one reader wants them.
+	NodeStatusErrors NodeStatusClass = "error_status"
 )
 
 // NodeStatusClasses is every class, the node's own first.
 var NodeStatusClasses = []NodeStatusClass{NodeStatusOwn, NodeStatusMCP, NodeStatusModel, NodeStatusGrowth,
-	NodeStatusMachine, NodeStatusBoxPods}
+	NodeStatusMachine, NodeStatusBoxPods, NodeStatusErrors}
 
 // Valid reports whether c is a class this build names.
 func (c NodeStatusClass) Valid() bool { return slices.Contains(NodeStatusClasses, c) }
@@ -155,7 +159,7 @@ func NodeStatusRowEpoch(value []byte) (int64, bool) {
 // NodeStatusRead is which classes a listing reads beside every node's own row,
 // which it always reads: a reader of one part pays for that part alone.
 type NodeStatusRead struct {
-	MCP, Models, Growth, Machine, BoxPods bool
+	MCP, Models, Growth, Machine, BoxPods, Errors bool
 }
 
 // Classes is the classes the listing reads, the node's own first: read
@@ -177,15 +181,18 @@ func (r NodeStatusRead) Classes() []NodeStatusClass {
 	if r.BoxPods {
 		out = append(out, NodeStatusBoxPods)
 	}
+	if r.Errors {
+		out = append(out, NodeStatusErrors)
+	}
 	return out
 }
 
 // Rows is the record as its rows, in the order a writer writes them: every
-// MCP, model, growth, machine and box-pods row, then the node's own LAST. A row
-// naming no server or entry is left out, as a reader would drop it, and so are the
-// growth row of a node that met nothing, the machine row of one that has read none
-// and the box-pods row of one that does not count them. Each row is within
-// [MaxNodeStatusRowBytes].
+// MCP, model, growth, machine, box-pods and error row, then the node's own LAST. A
+// row naming no server or entry is left out, as a reader would drop it, and so are
+// the growth row of a node that met nothing, the machine row of one that has read
+// none, the box-pods row of one that does not count them and the error row of one
+// that logged none. Each row is within [MaxNodeStatusRowBytes].
 func (r NodeStatusRecord) Rows() ([]NodeStatusRow, error) {
 	if err := r.Check(); err != nil {
 		return nil, err
@@ -230,6 +237,11 @@ func (r NodeStatusRecord) Rows() ([]NodeStatusRow, error) {
 	}
 	if r.BoxPods != nil {
 		if err := add(NodeStatusBoxPods, "", map[string]any{"box_pods": r.BoxPods}); err != nil {
+			return nil, err
+		}
+	}
+	if errs := errorsMeta(r.Errors); errs != nil {
+		if err := add(NodeStatusErrors, "", errs); err != nil {
 			return nil, err
 		}
 	}
@@ -319,6 +331,8 @@ func AssembleNodeStatusRecords(rows []NodeStatusRow) []NodeStatusRecord {
 			r.Machine = partOf[machine.Reading](row.Value, "machine")
 		case NodeStatusBoxPods:
 			r.BoxPods = partOf[BoxPods](row.Value, "box_pods")
+		case NodeStatusErrors:
+			r.Errors = errorsFromMeta(meta)
 		}
 	}
 	out := make([]NodeStatusRecord, 0, len(byNode))

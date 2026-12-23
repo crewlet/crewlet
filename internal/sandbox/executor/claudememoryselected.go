@@ -132,7 +132,7 @@ cm=; if at ` + floorArgs(claudeSelectorFloor) + `; then [ ! -s "$cmdir"/` + q(cl
 // 2.1.330), which cmselected reads whole. Its output goes nowhere, so a sleep
 // it leaves behind holds none of the script's.
 func claudeMemoryWatch() string {
-	return `cmw=; if at ` + floorArgs(claudeLocalGCFloor) + `; then ( while kill -0 $$ 2> /dev/null; do cmmain; sleep ` +
+	return `cmw=; if at ` + floorArgs(claudeLocalGCFloor) + `; then ( while ! gone $$; do cmmain; sleep ` +
 		spawnedRecordsPoll + `; done ) > /dev/null 2>&1 & cmw=$!; fi
 `
 }

@@ -14,7 +14,10 @@ import (
 
 // chatCountHarness is how the differential counts one harness's chat file: a
 // fresh count on the walk and its whole-line oracle, its fixtures and
-// variants, the archive member its take names, and its release.
+// variants, the archive member its take names, and its release; twices, none
+// for a count that takes a key's last value as its harness's own read does;
+// and lines holding media of n bytes in every place it writes it, a figure of
+// it none's (media) or the medium's own (sized).
 type chatCountHarness struct {
 	name             string
 	walk             func() chatCounter
@@ -22,20 +25,28 @@ type chatCountHarness struct {
 	fixtures         []chatFixture
 	base             string
 	variants, twices []string
+	media, sized     func(n int) []string
 	member           func(string) bool
 	memberName       string
 	release          string
 }
 
-// chatCountHarnesses is Qwen Code's.
+// chatCountHarnesses is Qwen Code's and Copilot CLI's.
 func chatCountHarnesses(t *testing.T) []chatCountHarness {
 	t.Helper()
 	return []chatCountHarness{
 		{name: "qwen", walk: func() chatCounter { return new(qwenCounting) },
 			whole:    func() countWhole { return new(qwenCountingWhole) },
 			fixtures: chatFixtures(t, "qwen/0.28.4", "chat-*.jsonl"), base: qwenCountBase,
-			variants: qwenCountVariants(), twices: qwenCountTwices(), member: qwenChatMember,
+			variants: qwenCountVariants(), twices: qwenCountTwices(),
+			media: qwenMediaLines, sized: qwenCountMediaLines, member: qwenChatMember,
 			memberName: qwenMember.Name, release: qwenRelease()},
+		{name: "copilot", walk: func() chatCounter { return newCopilotCounting(nil) },
+			whole:    func() countWhole { return new(copilotCountingWhole) },
+			fixtures: chatFixtures(t, "copilot/1.0.129", "*.events*.jsonl"), base: copilotCountBase,
+			variants: copilotCountVariants(), media: copilotMediaLines, sized: func(int) []string { return nil },
+			member:     func(name string) bool { return copilotJournal(copilotCountSession, name) },
+			memberName: copilotSessionState + "/" + copilotCountSession + "/events.jsonl", release: "1.0.129"},
 	}
 }
 
@@ -131,6 +142,98 @@ func qwenCountVariants() []string {
 		`{"type":"user","Message":{"parts":[{"text":"another key"}]}}`)
 }
 
+// copilotCountSession is the session whose journal the differential packs, and
+// copilotCountBase names its model, its tools' size and then its own.
+const (
+	copilotCountSession = "55555555-5555-4555-8555-555555555555"
+	copilotCountBase    = `{"type":"session.start","data":{"selectedModel":"a-model","contextTier":"default"},"id":"s0"}` + "\n" +
+		`{"type":"session.usage_record","data":{"usage":{"interactionType":"conversation-agent",` +
+		`"toolTokenCount":7594}},"id":"b0"}` + "\n" +
+		`{"type":"session.shutdown","data":{"systemTokens":4807,"conversationTokens":130},"id":"b1"}`
+)
+
+// copilotMediaLines are the journal lines that hold media of n bytes: the one
+// place 1.0.129 writes an image, which the lines showing it name.
+func copilotMediaLines(n int) []string {
+	return []string{`{"type":"session.binary_asset","data":{"assetId":"sha256:0a","type":"image","mimeType":"image/png",` +
+		`"data":"` + strings.Repeat("A", n) + `","byteLength":7},"id":"m1"}`}
+}
+
+// copilotCountVariants is a line of every shape Copilot's count reads, each
+// member in every shape its whole-line decode takes or refuses.
+func copilotCountVariants() []string {
+	at, past := strings.Repeat("r", sandbox.RestartIDMaxBytes), strings.Repeat("r", sandbox.RestartIDMaxBytes+1)
+	long := strings.Repeat("i", transcriptNameMaxBytes+1)
+	object := func(members ...string) string {
+		return "{" + strings.Join(slices.DeleteFunc(members, func(m string) bool { return m == "" }), ",") + "}"
+	}
+	event := func(kind, data string) string {
+		return `{"type":"` + kind + `","data":` + data + `,"id":"e1","timestamp":"2026-12-19T22:12:30.134Z","parentId":null}`
+	}
+	ids := []string{`"a0"`, `"` + at + `"`, `"` + past + `"`, `"` + long + `"`, `""`, `5`, `null`, `["a"]`}
+	var out []string
+	for _, figures := range []string{``, `"systemTokens":5,"conversationTokens":6`, `"systemTokens":5`,
+		`"conversationTokens":6`, `"systemTokens":0,"conversationTokens":6`, `"systemTokens":5,"conversationTokens":0`,
+		`"systemTokens":-5,"conversationTokens":6`, `"systemTokens":5.5,"conversationTokens":6`,
+		`"systemTokens":"5","conversationTokens":6`, `"systemTokens":null,"conversationTokens":6`,
+		`"systemTokens":5e1,"conversationTokens":6`, `"systemTokens":99999999999999999999,"conversationTokens":6`,
+		`"systemTokens":[5],"conversationTokens":{"n":6}`} {
+		out = append(out, event("session.shutdown", object(figures)))
+		for _, success := range []string{``, `"success":true`, `"success":false`, `"success":null`, `"success":"false"`} {
+			out = append(out, event("session.compaction_complete", object(success, `"compactionAttemptId":"c0"`, figures)))
+		}
+	}
+	for _, id := range ids {
+		out = append(out, event("session.compaction_complete", object(`"compactionAttemptId":`+id,
+			`"systemTokens":5,"conversationTokens":6`, `"summaryContent":"<overview>é 😀</overview>"`)))
+		for _, kind := range []string{"session.context_cleared", "session.truncation", "session.snapshot_rewind", "user.message"} {
+			out = append(out, `{"id":`+id+`,"type":"`+kind+`","data":{"messagesCleared":7}}`,
+				`{"type":"`+kind+`","data":{"content":"w"},"agentId":`+id+`,"id":"e2"}`)
+		}
+	}
+	for _, word := range append(ids, `"vendor/a model"`, `"a \"quoted\" model"`, `"é"`) {
+		out = append(out, event("session.start", object(`"selectedModel":`+word, `"contextTier":null`)),
+			event("session.resume", object(`"contextTier":`+word, `"selectedModel":"another"`)),
+			event("session.model_change", object(`"previousModel":"a-model"`, `"newModel":`+word, `"contextTier":"long_context"`)),
+			`{"type":"session.model_change","agentId":"a1","data":{"newModel":`+word+`}}`)
+	}
+	for _, usage := range []string{`null`, `"x"`, `[]`, `{}`, `{"toolTokenCount":9000}`,
+		`{"interactionType":"conversation-agent","toolTokenCount":9000}`, `{"interactionType":"conversation-agent"}`,
+		`{"toolTokenCount":9000,"interactionType":"conversation-agent","inputTokens":5}`,
+		`{"interactionType":"conversation-agent","toolTokenCount":100}`,
+		`{"interactionType":"conversation-agent","toolTokenCount":9000.5}`,
+		`{"interactionType":"conversation-agent","toolTokenCount":"9000"}`,
+		`{"interactionType":"conversation-subagent","toolTokenCount":9000}`, `{"interactionType":5,"toolTokenCount":9000}`,
+		`{"interactionType":null,"toolTokenCount":9000}`} {
+		out = append(out, event("session.usage_record", object(`"usage":`+usage)))
+	}
+	out = append(out, `{"type":"session.usage_record","agentId":"a1","data":{"usage":{"interactionType":`+
+		`"conversation-agent","toolTokenCount":9000}}}`)
+	for _, list := range []string{`null`, `"x"`, `{}`, `[]`, `[{"toolCallId":"c1"}]`, `[1,null,"x",[2,3]]`} {
+		out = append(out, event("assistant.message", object(`"content":"w"`, `"toolRequests":`+list)),
+			event("user.message", object(`"content":"w"`, `"attachments":`+list)),
+			event("tool.execution_complete", object(`"toolCallId":"c1"`, `"result":{"content":"o","binaryResultsForLlm":`+list+`}`)),
+			event("tool.execution_complete", object(`"success":false`, `"result":`+list)))
+	}
+	for _, data := range []string{`null`, `"x"`, `[1]`, `7`, `{}`, `{"content":"w"}`, `{"clientTurnId":5}`, `{"clientTurnId":"t"}`,
+		`{"delivery":true}`, `{"delivery":null}`, `{"retainedInputMessages":3}`, `{"data":"AA=="}`, `{"data":{"a":1}}`,
+		`{"hookInvocationId":"h","hookType":"agentStop","success":true}`,
+		`{"hookInvocationId":"h","hookType":"agentStop","success":true,"output":{"a":"b"}}`} {
+		for _, kind := range []string{"hook.end", "hook.start", "user.message", "system.message", "session.binary_asset",
+			"session.info", "session.start", "session.tool_baseline", "assistant.turn_end", "tool.execution_start",
+			"session.kind_of_a_later_release"} {
+			out = append(out, event(kind, data))
+		}
+	}
+	out = append(out, copilotMediaLines(chatMediaKB)...)
+	return append(out, `{"data":{"content":"no type"}}`, `{"type":null,"data":{}}`, `{"type":5}`, `{"type":""}`,
+		`{"type":"`+long+`","data":{}}`, `{"type":"hook.end"}`, `{"type":"user.message"}`,
+		`{"type":"user.message","timestamp":5}`, `{"type":"user.message","Data":{"clientTurnId":5}}`,
+		`{"data":{"systemTokens":5,"conversationTokens":6},"id":"late","type":"session.shutdown"}`,
+		`{"data":{"assetId":"sha256:0a","data":"AAAA"},"type":"session.binary_asset"}`,
+		` { "type" : "user.message" , "data" : { "content" : "spaced \u0001 \"quoted\" ☃" } } `)
+}
+
 // qwenCountTwices is a line of every member Qwen Code's count reads written
 // twice ([twice]).
 func qwenCountTwices() []string {
@@ -202,17 +305,17 @@ func eachChatCountRecord(t *testing.T, h chatCountHarness, check func(t *testing
 	each("a last line past the bound, torn", func() string { return h.base + "\n" + pad(codexRolloutLineMaxBytes+1) })
 }
 
-// A CHAT COUNT ON THE WALK IS ITS WHOLE-LINE READ: Qwen Code's count, read on
-// the walk holding no line, is its whole-line read's
-// (chatcountwhole_internal_test.go) over every recorded chat file and a line
-// of every shape it reads, alone, torn, after each count recording and all at
-// once, at and past the line bound; with what a take's scrub took out and
-// without; and the meter reads the same in 17-byte pieces. A COUNT BELOW ITS
-// ORACLE'S would hand a call a held telling never owed: no case may differ.
+// A CHAT COUNT ON THE WALK IS ITS WHOLE-LINE READ (chatcountwhole_internal_test.go):
+// Qwen Code's and Copilot CLI's, over every recorded file and a line of every
+// shape each reads, alone, torn, after each count recording and all at once, at
+// and past the line bound, with what a take's scrub took out and without; and the
+// meter reads the same in 17-byte pieces. A COUNT BELOW ITS ORACLE'S would hand a
+// call a held telling never owed: no case may differ.
 //
 // Mutation: a Qwen Code message a byte short; a part's answer, a call or a
-// compression's summary dropped; a line one member refuses read; or images
-// counted in parts that do not read.
+// compression's summary dropped; or images counted in parts that do not read. A
+// Copilot line's break left out, a torn one that is whole dropped, or a subagent's
+// model taken for the session's.
 func TestAChatCountOnTheWalkIsItsWholeLineRead(t *testing.T) {
 	t.Parallel()
 	for _, h := range chatCountHarnesses(t) {
@@ -236,6 +339,13 @@ func TestAChatCountOnTheWalkIsItsWholeLineRead(t *testing.T) {
 						err, countString(want), wantErr)
 				}
 			}
+			// WHAT IT WAS MADE UNDER, of a harness whose count is made under one.
+			type anchored interface{ anchor() string }
+			if whole, ok := whole.(anchored); ok {
+				if got := walk.(anchored).anchor(); got != whole.anchor() {
+					t.Errorf("%s %s: made under %q, want %q", h.name, name, got, whole.anchor())
+				}
+			}
 			read, err := chatMeter(t.Context(), h.walk(), &exportPieces{r: bytes.NewReader(tarGzOf(t, h.memberName,
 				[]byte(record))), n: 17}, h.member, h.release, h.release, new(passBudget))
 			if want := whole.count(wantMarks, 0); (!twiced || read.count.Mark != sandbox.CountUnread) &&
@@ -250,8 +360,8 @@ func TestAChatCountOnTheWalkIsItsWholeLineRead(t *testing.T) {
 // A CHAT COUNT'S KEY WRITTEN TWICE LEAVES IT UNREAD: the whole-line decode
 // merged an object written twice where the walk keeps the last, so neither
 // reading is the one a harness's JSON.parse makes; no harness writes one, and
-// a count that cannot say which is no bound. Every member either count reads
-// is written twice, after an anchor.
+// a count that cannot say which is no bound. Every member Qwen Code's count
+// reads is written twice, after an anchor; Copilot's keeps the last throughout.
 //
 // Mutation: drop the twice check of any one member: its row goes red.
 func TestAChatCountsKeyWrittenTwiceLeavesItUnread(t *testing.T) {

@@ -19,8 +19,9 @@ import (
 // the duty minted ("last plus one") can be minted twice by a publish of unknown
 // outcome or a lease moving mid-training, and a replay would hold the second's
 // centroids under the number every live node filed its rows against the first's.
-// A position is minted once by the broker, identically everywhere: two trainings
-// are two generations, and a row filed under the earlier is stale, not wrong.
+// Its sequence is minted once by the broker, and the generation before it is each
+// node's own ([indexName]): on every node two trainings are two positions, and a
+// row filed under the earlier is stale, not wrong.
 
 // The re-filing is records too: a node re-filing itself would do it at one log
 // point live and another on replay, and a snapshot between would carry half of
@@ -30,12 +31,12 @@ import (
 // centroids record ([IndexRecord] Rollout): cut afresh per publication, a
 // re-publication after new ids shifted every boundary, and a compacted log
 // holding a mix of two cuts no longer tiled the key space, leaving rows unfiled
-// for ever unnoticed. With ranges a function of the generation, every
+// for ever unnoticed. With ranges a function of the index, every
 // publication of batch n says the same thing, so any mix tiles.
 
-// Each batch's subject names its GENERATION as well as its number, so a batch
-// of one index never supersedes another's, even from a second publisher that
-// had not seen its index replaced. A retired generation's batches leave with the
+// Each batch's subject names its INDEX ([indexName]) as well as its number, so a
+// batch of one index never supersedes another's, even from a second publisher that
+// had not seen its index replaced. A retired index's batches leave with the
 // stream's age bound ([VectorLogMaxAge]) and apply as nothing meanwhile.
 //
 // Everything about an index NESTS under its centroids ([IndexScopePath]): a
@@ -55,21 +56,30 @@ const IndexSource Source = "ivf"
 // compacted log keeps exactly the current one.
 var IndexCentroids = Subject{Source: IndexSource, ID: "centroids"}
 
-// ReassignSubject is batch n of the rollout of the index at generation index.
+// ReassignSubject is batch n of the rollout of the index named index ([indexName]).
 //
-// QUALIFIED BY THE GENERATION: see the file's doc. The compaction keeps one
-// record per (index, batch), which is exactly one statement of one range.
-func ReassignSubject(index int64, batch int) Subject {
-	return Subject{Source: IndexSource,
-		ID: "reassign." + strconv.FormatInt(index, 10) + "." + strconv.Itoa(batch)}
+// QUALIFIED BY THE INDEX: see the file's doc. The compaction keeps one record
+// per (index, batch), which is exactly one statement of one range.
+func ReassignSubject(index string, batch int) Subject {
+	return Subject{Source: IndexSource, ID: "reassign." + index + "." + strconv.Itoa(batch)}
 }
 
-// MeasureSubject is where the measurements of the index at generation index
-// are published: one subject per generation, so the compaction keeps the
-// newest measurement of each index and none of one index can replace
-// another's.
-func MeasureSubject(index int64) Subject {
-	return Subject{Source: IndexSource, ID: "measure." + strconv.FormatInt(index, 10)}
+// MeasureSubject is where the measurements of one index are published: one
+// subject per index, so the compaction keeps the newest measurement of each and
+// none of one index can replace another's.
+func MeasureSubject(index string) Subject {
+	return Subject{Source: IndexSource, ID: "measure." + index}
+}
+
+// indexName names the index a centroids record installed, the same on every node:
+// the record's sequence and the start of its centroids' digest.
+//
+// NEVER THE GENERATION. Each data node re-anchors its own copy of this log, so one
+// record is applied under two generations in one fleet, and a batch named by the
+// publisher's would re-file nothing on the other. The digest is what tells two
+// indexes at one sequence apart, which a log restored from an older copy can hold.
+func indexName(generation int64, digest string) string {
+	return fmt.Sprintf("%d-%.12s", generation%statelog.GenerationStride, digest)
 }
 
 // IndexScopeRoot is the scope level every index record lives under.
@@ -94,7 +104,7 @@ func IndexScopePath(subject Subject) string {
 // the verdict that it has none.
 type IndexRecord struct {
 	// Log is the vector log the index was trained for, and Basis the
-	// generation it replaces — zero for the first. Seed is the training's
+	// generation it replaces, as the trainer holds it — zero for the first. Seed is the training's
 	// seed, [IVFSeed] of the two: carried so an operator, or a test, can
 	// re-train it bit for bit.
 	Log   string `json:"log"`
@@ -327,10 +337,9 @@ func validateRollout(rollout []RolloutRange) error {
 // centroids record fixed ([IndexRecord] Rollout), so no publication of a batch
 // can say anything but what every other publication of it said.
 type ReassignRecord struct {
-	// Index is the generation the rows are re-filed under: the packed
-	// position of the centroids record that installed it. A batch naming
-	// any other generation applies nothing — its index has been replaced.
-	Index int64 `json:"index"`
+	// Name is the index the rows are re-filed under ([IndexHead.Name]).
+	// A batch naming any other applies nothing: its index has been replaced.
+	Name string `json:"name"`
 
 	// Batch is which range of the index's rollout this re-files, and
 	// Batches how many the rollout has, for an operator reading the log.
@@ -340,17 +349,17 @@ type ReassignRecord struct {
 
 // validate refuses a batch that cannot re-file anything.
 func (r ReassignRecord) validate(subject Subject) error {
-	if r.Index <= 0 {
-		return fmt.Errorf("search: a reassign record names no index")
+	if !isToken(r.Name) {
+		return fmt.Errorf("search: a reassign record names no index (%q)", r.Name)
 	}
 	if r.Batch < 0 || r.Batch >= r.Batches {
 		return fmt.Errorf("search: reassign batch %d of %d", r.Batch, r.Batches)
 	}
-	if subject != ReassignSubject(r.Index, r.Batch) {
-		return fmt.Errorf("search: reassign batch %d of index %d on subject %s — "+
+	if subject != ReassignSubject(r.Name, r.Batch) {
+		return fmt.Errorf("search: reassign batch %d of index %s on subject %s — "+
 			"each batch of each index has its own subject, %s, so the compaction "+
-			"keeps one statement of each", r.Batch, r.Index, subject,
-			ReassignSubject(r.Index, r.Batch))
+			"keeps one statement of each", r.Batch, r.Name, subject,
+			ReassignSubject(r.Name, r.Batch))
 	}
 	return nil
 }
@@ -364,9 +373,9 @@ func (r ReassignRecord) validate(subject Subject) error {
 // centroids record is a new generation, and every row of the corpus would
 // be re-filed to change one number.
 type MeasureRecord struct {
-	// Index is the generation measured. Any other generation's measurement
-	// applies nothing.
-	Index int64 `json:"index"`
+	// Name is the index measured ([IndexHead.Name]). Any other index's
+	// measurement applies nothing.
+	Name string `json:"name"`
 
 	// Probes is the smallest probe count that met the floor with no head
 	// miss, which searches read from the moment this applies.
@@ -378,13 +387,13 @@ type MeasureRecord struct {
 
 // validate refuses a measurement that could not have come from a measuring.
 func (m MeasureRecord) validate(subject Subject) error {
-	if m.Index <= 0 || m.Probes < 1 {
-		return fmt.Errorf("search: a measurement of index %d at %d probes", m.Index, m.Probes)
+	if !isToken(m.Name) || m.Probes < 1 {
+		return fmt.Errorf("search: a measurement of index %q at %d probes", m.Name, m.Probes)
 	}
-	if subject != MeasureSubject(m.Index) {
-		return fmt.Errorf("search: a measurement of index %d on subject %s — "+
-			"each index's measurements have their own subject, %s", m.Index,
-			subject, MeasureSubject(m.Index))
+	if subject != MeasureSubject(m.Name) {
+		return fmt.Errorf("search: a measurement of index %s on subject %s — "+
+			"each index's measurements have their own subject, %s", m.Name,
+			subject, MeasureSubject(m.Name))
 	}
 	return m.Measurement.validate()
 }

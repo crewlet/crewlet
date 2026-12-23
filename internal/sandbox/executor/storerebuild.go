@@ -552,6 +552,8 @@ type rebuild struct {
 	room, held int64
 	// sequenced says the store holds sqlite_sequence.
 	sequenced bool
+	// wrote is every text and blob the scrub wrote ([rebuild.readBack]).
+	wrote *writtenValues
 }
 
 // driverTablePrefix begins the name of every object the driver keeps of its
@@ -572,6 +574,7 @@ const storeCopyPageFloor = 4096
 
 // run writes the copy.
 func (r *rebuild) run(ctx context.Context, pageSize int) error {
+	r.wrote = newWrittenValues()
 	var userVersion, appID int64
 	if err := r.from.QueryRowContext(ctx, "PRAGMA user_version").Scan(&userVersion); err != nil {
 		return refusedRead(r.e, err)
@@ -640,6 +643,9 @@ func (r *rebuild) run(ctx context.Context, pageSize int) error {
 		return err
 	}
 	if err = r.fold(ctx); err != nil {
+		return err
+	}
+	if err = r.readBack(ctx); err != nil {
 		return err
 	}
 	var integrity string
@@ -807,6 +813,7 @@ func (r *rebuild) exec(ctx context.Context, o storeObject) error {
 	if err != nil {
 		return err
 	}
+	r.wrote.add(scrubbed)
 	if !oneStatementOf(o.kind, string(scrubbed)) {
 		return errStoreRefused(r.e.name, "its %s %s is not one statement making a %s", keptString(r.s, o.kind),
 			keptString(r.s, o.name), keptString(r.s, o.kind))
@@ -1040,15 +1047,9 @@ func (r *rebuild) copyRow(ctx context.Context, row *storeRow, insert *sql.Stmt, 
 	return r.account(ctx)
 }
 
-// columns are table's columns as `SELECT *` names them, read off a statement
-// that reads no row.
+// columns are the columns of a table of the store's.
 func (r *rebuild) columns(ctx context.Context, table string) ([]string, error) {
-	rows, err := r.from.QueryContext(ctx, "SELECT * FROM "+quoteIdent(table)+" LIMIT 0")
-	if err != nil {
-		return nil, refusedRead(r.e, err)
-	}
-	defer func() { _ = rows.Close() }()
-	cols, err := rows.Columns()
+	cols, err := columnsOf(ctx, r.from, table)
 	if err != nil {
 		return nil, refusedRead(r.e, err)
 	}
@@ -1068,6 +1069,7 @@ func (c *storeCell) Scan(src any) error {
 // scrubbedName is a table's name as the copy's scrubbed CREATE text names it.
 func (r *rebuild) scrubbedName(ctx context.Context, name string) (string, error) {
 	scrubbed, err := scrubStoreValue(ctx, []byte(name), r.s, r.marks, r.buffers)
+	r.wrote.add(scrubbed)
 	return string(scrubbed), err
 }
 
@@ -1080,10 +1082,13 @@ func (r *rebuild) scrubbed(ctx context.Context, v any) (any, error) {
 	switch x := v.(type) {
 	case string:
 		out, err := scrubStoreValue(ctx, []byte(x), r.s, r.marks, r.buffers)
+		r.wrote.add(out)
 		return handOver(out), err
 	case []byte:
 		// The driver's bytes, which the scrub may not write.
-		return scrubStoreValue(ctx, slices.Clone(x), r.s, r.marks, r.buffers)
+		out, err := scrubStoreBlob(ctx, slices.Clone(x), r.s, r.marks, r.buffers)
+		r.wrote.add(out)
+		return out, err
 	}
 	return v, nil
 }
@@ -1169,75 +1174,33 @@ func ownMarker(b []byte) bool {
 	return true
 }
 
-// scrubStoreValue is one value of a store scrubbed at its own length: every
+// scrubStoreValue is one text of a store scrubbed at its own length: every
 // engine value taken out, then every shape of a secret redacted, as a text's
 // are ([scrubber], redact), each marker from the store's own ([storeMarkers]).
-// A value's length is its record's layout, and a blob's (a protobuf's frames)
-// its own, so nothing moves. Its redaction writes through a set of buffers
-// lent by buffers and given back: a stream's own are sized to its stages'
-// bounds, whose allocation took most of a small row's rebuild. v is the
-// caller's own copy, which the scrub writes over.
+// A value's length is its record's layout, so nothing moves. v is the caller's
+// own copy, which the scrub writes over.
 func scrubStoreValue(ctx context.Context, v []byte, s scrubber, marks *storeMarkers,
 	buffers *redact.StageBuffers) ([]byte, error) {
-	out := v
-	if s.values != nil {
-		for at, escaped := 0, false; at < len(out); {
-			matched := s.values.Match(out[at:], escaped)
-			if matched == 0 {
-				escaped = out[at] == '\\' && !escaped
-				at++
-				continue
-			}
-			escaped = false
-			copy(out[at:], marks.fit(out[at:at+matched]))
-			at += matched
+	takeStoreValues(v, s, marks)
+	return redactStoreValue(ctx, v, nil, marks, buffers)
+}
+
+// takeStoreValues writes over each engine value v holds with its marker.
+func takeStoreValues(v []byte, s scrubber, marks *storeMarkers) {
+	if s.values == nil {
+		return
+	}
+	for at, escaped := 0, false; at < len(v); {
+		matched := s.values.Match(v[at:], escaped)
+		if matched == 0 {
+			escaped = v[at] == '\\' && !escaped
+			at++
+			continue
 		}
+		escaped = false
+		copy(v[at:], marks.fit(v[at:at+matched]))
+		at += matched
 	}
-	pieces := &storePieces{in: out, out: make([]byte, 0, len(out)), marks: marks}
-	set, err := buffers.Take(ctx)
-	if err != nil {
-		return nil, err
-	}
-	stream := redact.NewPieceStream(pieces)
-	stream.Resume(set)
-	defer stream.Park()
-	_, err = stream.Write(out)
-	if cerr := stream.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errRedaction, err)
-	}
-	if len(pieces.out) != len(v) {
-		return nil, fmt.Errorf("%w: a store's value scrubbed to %d bytes of its %d", errRedaction, len(pieces.out),
-			len(v))
-	}
-	return pieces.out, nil
-}
-
-// storePieces writes a redaction's pieces ([redact.PieceWriter]) of in, each
-// marker the store's own for the text it stands for.
-type storePieces struct {
-	in, out []byte
-	marks   *storeMarkers
-}
-
-// WritePiece writes text, or for a marker the store's marker for what it
-// replaced.
-func (p *storePieces) WritePiece(text []byte, from, to int, marker bool) error {
-	if !marker {
-		p.out = append(p.out, text...)
-		return nil
-	}
-	if from < 0 || to > len(p.in) || from > to {
-		return fmt.Errorf("executor: a redaction marked %d..%d of a value of %d bytes", from, to, len(p.in))
-	}
-	if stretch := p.in[from:to]; ownMarker(stretch) {
-		p.out = append(p.out, stretch...)
-	} else {
-		p.out = append(p.out, p.marks.fit(stretch)...)
-	}
-	return nil
 }
 
 // windowBytes is the length of the stretches of each engine value the check
@@ -1250,17 +1213,19 @@ const windowBytes = 12
 
 // checkRebuilt checks a rebuilt store's file byte by byte, its free space and
 // its pages' slack among them, refusing it where it holds an engine value, a
-// stretch of one of [windowBytes], or a shape of a secret that is not one of
-// the store's own markers ([ownMarker]).
+// stretch of one of [windowBytes], or a token ([redact.NewTokenStream]), which a
+// marker leaves none of. A value a key names and a key's block are the child's to
+// find, in each value by itself ([rebuild.readBack]): here a page's end cuts a
+// value in two and the next record follows it, so their reading would run on.
 func checkRebuilt(name, p string, s scrubber) error {
 	f, err := os.Open(p) //nolint:gosec // the take's own spool directory
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	found := &rawHits{file: f}
+	found := &rawHits{}
 	values := &valueStream{w: io.Discard, values: s.values, edits: found}
-	shapes := redact.NewPieceStream(found)
+	shapes := redact.NewTokenStream(found)
 	windows := engineWindows(s)
 	var tail []byte
 	buf := make([]byte, 1<<20)
@@ -1297,9 +1262,8 @@ func checkRebuilt(name, p string, s scrubber) error {
 	switch {
 	case found.values > 0 || found.window:
 		return errStoreRefused(name, "its rebuilt file still holds a value the scrub takes out")
-	case found.shapes > 0:
-		return errStoreRefused(name, "its rebuilt file still holds %d shapes of a secret outside its values",
-			found.shapes)
+	case found.tokens > 0:
+		return errStoreRefused(name, "its rebuilt file still holds %d tokens the scrub takes out", found.tokens)
 	}
 	return nil
 }
@@ -1321,40 +1285,19 @@ func engineWindows(s scrubber) map[[windowBytes]byte]struct{} {
 	return windows
 }
 
-// rawHits counts what the check of a rebuilt store finds: each engine value
-// the value pass takes out ([valueEdits]) and each marker the redaction
-// writes for what is not the store's own marker, read back off the file.
+// rawHits counts what the check of a rebuilt store finds: each engine value the
+// value pass takes out ([valueEdits]) and each token's marker.
 type rawHits struct {
-	file           *os.File
-	values, shapes int
+	values, tokens int
 	window         bool
 }
 
 func (h *rawHits) took(int64) { h.values++ }
 
-// WritePiece counts a marker standing for anything but the store's own. A
-// stretch the store's own marker begins is one a value's scrub wrote, which
-// the file reads on into the bytes of the record beside it.
-func (h *rawHits) WritePiece(_ []byte, from, to int, marker bool) error {
-	if !marker || to <= from {
-		return nil
-	}
-	stretch := make([]byte, to-from)
-	if _, err := h.file.ReadAt(stretch, int64(from)); err != nil {
-		return err
-	}
-	if !ownMarkerBegins(stretch) {
-		h.shapes++
+// WritePiece counts a marker.
+func (h *rawHits) WritePiece(_ []byte, _, _ int, marker bool) error {
+	if marker {
+		h.tokens++
 	}
 	return nil
-}
-
-// ownMarkerBegins says whether b begins with a marker [storeMarkers.fit]
-// writes: a `*` or a whole `[r<N>]`.
-func ownMarkerBegins(b []byte) bool {
-	if len(b) > 0 && b[0] == '*' {
-		return true
-	}
-	end := bytes.IndexByte(b, ']')
-	return end > 0 && ownMarker(b[:end+1])
 }

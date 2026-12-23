@@ -578,28 +578,12 @@ var coordinatorEntries = map[string][]entryDrive{
 		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.MemoryWaits() },
 	}},
 	"BoxPass": {{
-		// A pass reclaims a paused box only through the pause reaper's own
-		// flip (reapPause), so a refused flip leaves the run as it was.
-		name: "a launch waiting on the node's memory this run's box holds",
-		arrange: func(t *testing.T, rig *coordRig) {
-			run, _, _ := rig.pending.Get(t.Context(), "t1")
-			budget := NewBoxBudget(4, nil)
-			rig.coordinator.boxBudget = budget
-			held, err := budget.Admit(t.Context(), "", 4, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if run.SandboxID != "" {
-				held.Bind(run.SandboxID)
-			}
-			queued := make(chan struct{})
-			go func() { _, _ = budget.Admit(t.Context(), "", 4, func() { close(queued) }) }()
-			<-queued
-		},
+		// A recount reads the rows it is handed and moves none of them.
+		name:    "a pass recounting what this run's box holds",
+		arrange: func(_ *testing.T, rig *coordRig) { rig.coordinator.boxBudget = NewBoxBudget(4, nil) },
 		call: func(t *testing.T, rig *coordRig) {
 			run, _, _ := rig.pending.Get(t.Context(), "t1")
 			run.BoxWeight = 4
-			run.Capture = &SessionCapture{LaunchSeq: run.LaunchSeq, Final: true, State: CaptureLanded}
 			budget := rig.coordinator.BoxBudget()
 			rig.coordinator.BoxPass(t.Context(), budget.Mark(), []PendingRun{run})
 		},

@@ -20,7 +20,7 @@ import (
 // cut takes out.
 //
 // Mutation: drop any tally, count length less kept length, or have Claude
-// Code, Qwen Code or Codex charge no member, and a case goes red.
+// Code, Qwen Code, Codex or Copilot CLI charge no member, and a case goes red.
 func TestACountIsNeverBelowWhatTheScrubTookOut(t *testing.T) {
 	t.Parallel()
 	long := "sk-engine-" + strings.Repeat("Q7x", 100)
@@ -56,6 +56,9 @@ func TestACountIsNeverBelowWhatTheScrubTookOut(t *testing.T) {
 			release: "2.1.322", values: []string{ltServer}, archive: claude(ltRecord("2.1.322", "", ltRenamed, ltEcho))},
 		"a Codex rollout": {carries: Codex{}, release: codexCarryRelease, values: []string{long, short},
 			archive: codexArchive(t, codex)},
+		"a Copilot CLI journal": {carries: Copilot{}, session: copilotCountSession, release: "1.0.129",
+			values: []string{long, short}, archive: tarGzOf(t, copilotSessionState+"/"+copilotCountSession+"/events.jsonl",
+				[]byte(copilotCountBase+"\n"+`{"type":"user.message","data":{"content":"`+planted+`"},"id":"p1"}`+"\n"))},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
