@@ -110,6 +110,7 @@ func peerHoldsPast(ctx context.Context, on *runningLog, rows []coord.NodePositio
 	if !runs || at.LogDiverged {
 		return true, nil
 	}
+	at = at.Judged()
 	stats, err := on.log.Stats(ctx)
 	if err != nil {
 		return false, err

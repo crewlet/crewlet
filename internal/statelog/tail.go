@@ -20,8 +20,8 @@ import (
 // record), costing a refusal the operator overrides ([ReanchorGuard.Discard]); no
 // answer skips a record unsaid.
 
-// TailRecord is one record on a log, as a restored reanchor names it: the
-// newest record that writes rows and that this node's rows do not hold.
+// TailRecord is one record on a log, as a reanchor names it: the newest that writes
+// rows this node's do not hold, or that it makes void ([VoidedTail]).
 type TailRecord struct {
 	Seq      uint64    `json:"seq"`
 	Kind     string    `json:"kind"`
@@ -109,6 +109,45 @@ func UnheldTail(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, l
 			Seq: seq, Kind: env.Kind, Subject: env.Subject.String(), Writer: env.Writer,
 			OpID: env.OpID, StoredAt: storedAt.UTC(), LedgerLostBefore: lostBefore,
 		}, nil
+	}
+	return nil, nil
+}
+
+// VoidedTail walks a log back from last to generation gen's opener, and answers the
+// newest record written in that generation, the opener itself where there is no later one,
+// or nil where the log holds none: what a reanchor done again makes void, gen being the
+// number its lost record had ([ReanchorRepeated]).
+//
+// BY THE GENERATION A RECORD SAYS, NEVER ITS PLACE: one that a node which had not learned
+// of that opener wrote after it, in a lower one, is the history these rows go on along.
+// Where that opener was a restored log's its writer may have been told it was overtaken.
+// A retry under the operation's id still lands once: one written in the opener's generation
+// is void here, and a later one finds the first in the ledger.
+func VoidedTail(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log StandingLog,
+	gen uint32, last uint64) (*TailRecord, error) {
+
+	opener, _, err := generationAt(ctx, d, spec, enc, log, gen)
+	if err != nil {
+		return nil, err
+	}
+	for seq := last; opener.seq > 0 && seq >= opener.seq; seq-- {
+		_, payload, storedAt, ok, err := log.At(ctx, seq)
+		if err != nil {
+			return nil, fmt.Errorf("statelog: read %s's record at %d: %w", spec.Name, seq, err)
+		}
+		if !ok {
+			continue
+		}
+		env, err := d.Envelope(payload)
+		if err != nil {
+			return nil, fmt.Errorf("statelog: %s's record at %d does not decode, so which "+
+				"generation it was written in cannot be told: %w", spec.Name, seq, err)
+		}
+		if frameworkRecord(env.Subject.Kind) || env.Gen != gen {
+			continue
+		}
+		return &TailRecord{Seq: seq, Kind: env.Kind, Subject: env.Subject.String(), Writer: env.Writer,
+			OpID: env.OpID, StoredAt: storedAt.UTC()}, nil
 	}
 	return nil, nil
 }

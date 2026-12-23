@@ -27,6 +27,7 @@ func TestAPositionsRowAndAFloorAreThePinnedBytes(t *testing.T) {
 			"tracker": {
 				Seq: 7, Generation: 1, AppliedThrough: 6,
 				StreamCreatedAt: created, CheckpointStoredAt: stored,
+				OpenerSeq: 8, OpenerStoredAt: at,
 				SnapshotSeq: 5, SnapshotGeneration: 1, SnapshotAt: snapped,
 				Deferred: 1, RecordVersion: 13, LogDiverged: true,
 			},
@@ -55,6 +56,7 @@ func TestAPositionsRowAndAFloorAreThePinnedBytes(t *testing.T) {
 			`"tracker":{"seq":7,"generation":1,"applied_through":6,` +
 			`"stream_created_at":"2026-09-01T08:00:00Z",` +
 			`"checkpoint_stored_at":"2026-09-28T11:59:00Z",` +
+			`"opener_seq":8,"opener_stored_at":"2026-09-28T12:00:00Z",` +
 			`"snapshot_seq":5,"snapshot_generation":1,"snapshot_at":"2026-09-28T03:00:00Z",` +
 			`"deferred":1,"record_version":13,"log_diverged":true}},` +
 			`"snapshot_bytes":4096,"snapshot_skip":"lagging"}`},

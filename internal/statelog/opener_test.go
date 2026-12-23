@@ -1,0 +1,487 @@
+package statelog_test
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
+)
+
+// A REANCHORED CHECKPOINT NAMES ITS OWN GENERATION RECORD, which stands above it, with
+// the broker's instant for it: in the row, to the runner, and nowhere on a log that
+// keeps none. A row that has reached the record names none.
+//
+// Mutations: name no record; name one of a log that keeps none; read the row's past the
+// checkpoint reaching it; say a recreated log's was a restored one's.
+func TestAReanchoredCheckpointNamesItsGenerationRecord(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		restored, keeps bool
+		opened          uint64
+	}{
+		"a recreated log": {keeps: true, opened: 1},
+		"a restored one":  {restored: true, keeps: true, opened: 7_001},
+		"one with none":   {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newReanchorFixture(t)
+			seedCursor(t, f.estate, probeStream,
+				statelog.Position{Stream: probeStream, Generation: 1, Seq: 9_000}, reanchorCreated)
+			in := reanchorInputs()
+			if tc.restored {
+				in.KeyedTo, in.FirstSeq, in.LastSeq = reanchorCreated, 1, 7_000
+				f.log.seq = 6_999
+				f.log.put("probe.object.last", "op-last", probeBody(t, 7_000, "op-last"))
+				holdRecord(t, f.estate, 7_000, "op-last")
+			}
+			deps := f.deps(probeDomain{})
+			deps.Record = probeGeneration{keeps: tc.keeps}
+			if _, err := statelog.Reanchor(t.Context(), deps, in, confirmed()); err != nil {
+				t.Fatalf("Reanchor: %v", err)
+			}
+			var want statelog.Opener
+			if tc.opened > 0 {
+				_, _, stored, _, _ := f.log.At(t.Context(), tc.opened)
+				want = statelog.Opener{Seq: tc.opened, StoredAt: statelog.AppliedInstant(stored), From: 1, Restored: tc.restored}
+			}
+			cp, _, err := statelog.CheckpointOf(t.Context(), f.estate, probeStream)
+			if err != nil || cp.Opener != want {
+				t.Errorf("the checkpoint row names %+v (%v), want %+v", cp.Opener, err, want)
+			}
+			if len(f.runner.openers) != 1 || f.runner.openers[0] != want {
+				t.Errorf("the runner was told of %+v, want %+v", f.runner.openers, want)
+			}
+			if judged := cp.Judged(); tc.opened > 0 && (judged.At.Seq != tc.opened || !judged.StoredAt.Equal(want.StoredAt)) ||
+				tc.opened == 0 && judged != cp {
+				t.Errorf("the checkpoint %+v is judged as %+v", cp, judged)
+			}
+
+			placeCursor(t, f.estate, `UPDATE statelog_cursor SET seq = ?`, max(tc.opened, cp.At.Seq))
+			if cp, _, err = statelog.CheckpointOf(t.Context(), f.estate, probeStream); err != nil ||
+				cp.Opener != (statelog.Opener{}) || cp.Judged() != cp {
+				t.Errorf("a row that reached the record still names it: %+v (%v)", cp, err)
+			}
+		})
+	}
+}
+
+// placeCursor changes the probe's checkpoint row as statement says.
+func placeCursor(t *testing.T, db store.ReplicatedHandle, statement string, args ...any) {
+	t.Helper()
+	if err := db.Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), statement, args...)
+		return err
+	}); err != nil {
+		t.Fatalf("place the checkpoint: %v", err)
+	}
+}
+
+// reanchoredBelow is a node restarted at 3, over a reanchor of its own whose record it
+// was still to read at 5, stored when the probe stores that one. The log is empty.
+func reanchoredBelow(t *testing.T) *applyHarness {
+	t.Helper()
+	h := appliedThrough(t, 3)
+	placeCursor(t, h.estate, `UPDATE statelog_cursor SET generation = 2`)
+	placeReanchor(t, h.estate, 2, 1, 0, statelog.Opener{Seq: 5, StoredAt: probeStoredAt(5)})
+	h.rebuild(probeDomain{}, time.Time{})
+	return h
+}
+
+// placeReanchor writes the row of a reanchor from one generation into another, by hand.
+func placeReanchor(t *testing.T, db store.ReplicatedHandle, opened, from uint32, staleAfter uint64, opener statelog.Opener) {
+	t.Helper()
+	openerAt := int64(0)
+	if !opener.StoredAt.IsZero() {
+		openerAt = store.EncodeTime(opener.StoredAt)
+	}
+	placeCursor(t, db, `INSERT INTO statelog_reanchored
+		(stream, generation, from_generation, stale_after, opener_seq, opener_stored_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		probeStream, int64(opened), int64(from), int64(staleAfter), int64(opener.Seq), openerAt)
+}
+
+// reanchorsOf is every reanchor the probe's rows stand after, the oldest first.
+func reanchorsOf(t *testing.T, db statelog.ReadEstate) []string {
+	t.Helper()
+	var out []string
+	if err := db.Read(t.Context(), func(tx *sql.Tx) error {
+		out = nil
+		rows, err := tx.QueryContext(t.Context(), `SELECT generation, from_generation, stale_after
+			FROM statelog_reanchored WHERE stream = ? ORDER BY generation`, probeStream)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var opened, from, staleAfter int64
+			if err := rows.Scan(&opened, &from, &staleAfter); err != nil {
+				return err
+			}
+			said := fmt.Sprintf("%d to %d", from, opened)
+			if staleAfter > 0 {
+				said += fmt.Sprintf(", stale after %d", staleAfter)
+			}
+			out = append(out, said)
+		}
+		return rows.Err()
+	}); err != nil {
+		t.Fatalf("read the reanchors: %v", err)
+	}
+	return out
+}
+
+// offerThrough queues the probe's own records from one sequence through another.
+func (h *applyHarness) offerThrough(from, through uint64) {
+	h.t.Helper()
+	for seq := from; seq <= through; seq++ {
+		id := string(rune('0' + seq))
+		h.fetch.offer(seq, env(seq, "edit", id, "op-"+id, 1))
+	}
+}
+
+// UNTIL THE ROWS HAVE READ THE RECORD OF THEIR REANCHOR, THE LOG IS JUDGED BY IT. Every
+// copy of the log holds the record at the checkpoint, so that one is no evidence: another
+// record in the opener's place is another history, and nothing past the checkpoint is
+// applied, the ones below the opener included. The node's own record there lets it on.
+//
+// Mutations: judge by the checkpoint's record; keep judging by the opener once it is read;
+// forget it at a restart; drop the recorded finding at one.
+func TestTheLogIsJudgedByTheRecordTheReanchorAppended(t *testing.T) {
+	t.Parallel()
+
+	t.Run("its own", func(t *testing.T) {
+		t.Parallel()
+		h := reanchoredBelow(t)
+		h.offerThrough(3, 6)
+		if s := h.runner.Stance(); s.Opener.Seq != 5 {
+			t.Fatalf("the restarted runner stands at %+v, want the record at 5 outstanding", s)
+		}
+		if err := h.run(6); err != nil {
+			t.Fatalf("the loop over this node's own record: %v", err)
+		}
+		if s := h.runner.Stance(); s.Opener != (statelog.Opener{}) || !appliedAt(h, 4) {
+			t.Fatalf("past the record the runner stands at %+v, applied at 4: %v", s, appliedAt(h, 4))
+		}
+		// READ, IT IS A RECORD LIKE ANY OTHER, which a later write of its subject replaces.
+		h.fetch.rewrite(5, otherHistory)
+		if diverged, err := h.runner.VerifyCheckpoint(t.Context()); err != nil || diverged != nil {
+			t.Fatalf("once read, the record is still what the log is judged by: %v, %v", diverged, err)
+		}
+	})
+
+	t.Run("another node's", func(t *testing.T) {
+		t.Parallel()
+		h := reanchoredBelow(t)
+		h.offerThrough(3, 4)
+		h.fetch.offerStored(5, otherHistory, env(5, "edit", "5", "op-other-5", 1))
+		if err := h.run(5); !errors.Is(err, statelog.ErrLogDiverged) {
+			t.Fatalf("the loop over another node's record in its place = %v, want the divergence stop", err)
+		}
+		if appliedAt(h, 4) || appliedAt(h, 5) || h.runner.Committed().Seq != 3 {
+			t.Fatalf("the other history was applied: %v", h.applier.seen())
+		}
+		for _, want := range []string{"generation 2", "at sequence 5", "restored", "reanchor"} {
+			if msg := h.runner.StreamIdentity().Error(); !strings.Contains(msg, want) {
+				t.Errorf("the refusal %q does not name %q", msg, want)
+			}
+		}
+		// RECALLED at a restart, over a log that no longer holds the record it was found by.
+		h.rebuild(probeDomain{}, time.Time{})
+		h.fetch.offerStored(9, otherHistory.Add(time.Second), env(9, "edit", "9", "op-other-9", 1))
+		if recalled, err := h.runner.VerifyCheckpoint(t.Context()); err != nil ||
+			!errors.Is(recalled, statelog.ErrLogDiverged) || !strings.Contains(recalled.Error(), "generation 2") {
+			t.Fatalf("a restarted node's finding = %v (%v), want the same one", recalled, err)
+		}
+	})
+}
+
+// A LOG THAT ENDS BELOW THE REANCHOR'S RECORD LOST IT, whatever it holds at the
+// checkpoint: neither a read nor a write is answered until the end reaches the record
+// again. Seen through the health too, whose position the log still holds.
+//
+// Mutations: compare the end with the checkpoint alone; clear the verdict at the
+// checkpoint; leave the health to its position.
+func TestALogThatLostTheReanchorsRecordIsNotLevel(t *testing.T) {
+	t.Parallel()
+	h := reanchoredBelow(t)
+	h.offerThrough(1, 4)
+	stance := h.runner.Stance()
+	if established, _ := h.runner.ObserveEnd(stance, 4); !established {
+		t.Fatal("a log ending at 4 is not found to have lost the record at 5")
+	}
+	identity := h.runner.Identity()
+	if !errors.Is(identity.Err, statelog.ErrAheadOfLog) || !identity.OpenerLost ||
+		!strings.Contains(identity.Err.Error(), "recorded at sequence 5") {
+		t.Fatalf("the identity is %+v, want the lost record named", identity)
+	}
+	last := uint64(4)
+	health := statelog.Health{Position: stance.At, LastSeq: &last, OpenerLost: identity.OpenerLost}
+	if !health.AheadOfLog() {
+		t.Fatal("the health reads as level with a log that lost the reanchor's record")
+	}
+	if _, reached := h.runner.ObserveEnd(stance, 4); reached {
+		t.Fatal("the same end cleared the verdict")
+	}
+	if _, reached := h.runner.ObserveEnd(stance, 5); !reached || h.runner.Identity().OpenerLost {
+		t.Fatal("the end reaching the record did not clear the verdict")
+	}
+}
+
+// A TRIM PAST THE RECORD IS NOT ANOTHER HISTORY. The rows account for everything up to the
+// record, whose instant is the newest of all of it: judged by what they consumed alone, a
+// trim that removed it reads as one of a record they never saw.
+//
+// Mutation: leave the newest instant at the checkpoint's.
+func TestATrimPastTheReanchorsRecordIsNoDivergence(t *testing.T) {
+	t.Parallel()
+	log := &timedLog{first: 7, last: 9, stored: map[uint64]time.Time{7: probeStoredAt(7), 9: probeStoredAt(9)}}
+	cp := statelog.Checkpoint{At: statelog.Position{Stream: "S", Generation: 2, Seq: 3}, KeyedTo: reanchorCreated,
+		StoredAt: probeStoredAt(3), NewestAt: probeStoredAt(3),
+		Opener: statelog.Opener{Seq: 5, StoredAt: probeStoredAt(5), From: 1}}
+	for removed, want := range map[uint64]bool{5: false, 6: true} {
+		_, another, err := statelog.CheckpointDiverged(t.Context(), log, cp,
+			func(context.Context, time.Time, uint64) (statelog.Removed, error) {
+				// WHAT THE TRIM REMOVED AT 5 OR BELOW, by the newest instant: the record's own,
+				// or a later one in its place.
+				return statelog.Removed{Below: 6, NewestAt: probeStoredAt(removed)}, nil
+			})
+		if err != nil || another != want {
+			t.Errorf("a trim that removed one stored at %s up to the record at 5 is another history: %v (%v), want %v",
+				probeStoredAt(removed), another, err, want)
+		}
+	}
+}
+
+// WHETHER THE ROWS CAN GO ON FROM WHERE THEY STAND once the log lost their reanchor's
+// record: only where it still holds the record they stand on and everything past it, and
+// not after a restored reanchor, whose checkpoint stood at an end they held it all below.
+//
+// Mutations, one a row: each condition dropped; answer once the record was read.
+func TestAReanchorIsRepeatedOnlyWhereTheRowsCanGoOn(t *testing.T) {
+	t.Parallel()
+	cp := func(edit func(*statelog.Checkpoint)) statelog.Checkpoint {
+		c := statelog.Checkpoint{At: statelog.Position{Stream: "S", Generation: 2, Seq: 30},
+			Opener: statelog.Opener{Seq: 40, From: 1}}
+		if edit != nil {
+			edit(&c)
+		}
+		return c
+	}
+	for name, tc := range map[string]struct {
+		cp      statelog.Checkpoint
+		first   uint64
+		last    uint64
+		another bool
+		repeats bool
+	}{
+		"the log holds all past them":  {cp(nil), 1, 35, false, true},
+		"it ends at them":              {cp(nil), 1, 30, false, true},
+		"it begins right past them":    {cp(nil), 31, 35, false, true},
+		"it is trimmed past them":      {cp(nil), 32, 35, false, false},
+		"it ends below them":           {cp(nil), 1, 29, false, false},
+		"another record is under them": {cp(nil), 1, 35, true, false},
+		"a restored one": {cp(func(c *statelog.Checkpoint) { c.Opener.Restored = true }),
+			1, 35, false, false},
+		"they read the record":  {cp(func(c *statelog.Checkpoint) { c.At.Seq = 40 }), 1, 45, false, false},
+		"no reanchor placed it": {cp(func(c *statelog.Checkpoint) { c.Opener = statelog.Opener{} }), 1, 35, false, false},
+	} {
+		got := statelog.RepeatOf(tc.cp, statelog.LogEnds{First: tc.first, Last: tc.last}, tc.another)
+		if (got != nil) != tc.repeats || got != nil && got.From != 1 {
+			t.Errorf("%s: RepeatOf = %+v, want one: %v", name, got, tc.repeats)
+		}
+	}
+}
+
+// repeatedInputs is a node at 30 of generation 2, whose reanchor there from 1 a restore
+// took from the log, which another node has written up to 45 since.
+func repeatedInputs() statelog.ReanchorInputs {
+	in := reanchorInputs()
+	in.KeyedTo = reanchorCreated.Truncate(time.Microsecond)
+	in.FirstSeq, in.LastSeq, in.Position, in.Highest = 1, 45, 30, 30
+	in.Generation, in.Opener, in.Diverged = 2, 40, true
+	in.Repeats = &statelog.Repeat{From: 1}
+	return in
+}
+
+// A REPEATED REANCHOR FOLLOWS THE LOG FROM WHERE THE LOST ONE DID, with that one's number
+// void as well as its own predecessors'. What another node wrote under the number is
+// discarded only on the operator's word. Where the rows can't go on it is the restored case.
+//
+// Mutations: send it to the log's end; void from the lost generation on, not after the
+// one before it; discard unasked; compare a peer's reach with the checkpoint alone.
+func TestARepeatedReanchorGoesOnFromTheRowsOwnCheckpoint(t *testing.T) {
+	t.Parallel()
+	in := repeatedInputs()
+	plan, err := statelog.PermitReanchor(in, confirmed())
+	if err != nil || plan.Case != statelog.ReanchorRepeated || !plan.Case.Valid() || plan.Cursor != 30 ||
+		plan.Generation != 3 || plan.From != 1 {
+		t.Fatalf("PermitReanchor = %+v (%v), want it repeated from 30, into 3 and voiding after 1", plan, err)
+	}
+
+	in.Diverged, in.LastSeq = false, 39
+	if which, at, err := in.Case(); which != statelog.ReanchorRepeated || at != 30 || err != nil {
+		t.Errorf("over a log ending one below the lost record: %s at %d (%v), want it repeated at 30", which, at, err)
+	}
+	in.LastSeq = 40
+	if _, _, err := in.Case(); !errors.Is(err, statelog.ErrReanchorRefused) {
+		t.Errorf("over a log that reaches the record and is not another's: %v, want nothing to re-anchor", err)
+	}
+
+	in = repeatedInputs()
+	in.Unheld = &statelog.TailRecord{Seq: 44, Kind: "edit", Subject: "object.x", Writer: "node-c", OpID: "op-lost"}
+	if _, err := statelog.PermitReanchor(in, confirmed()); !errors.Is(err, statelog.ErrReanchorRefused) ||
+		!strings.Contains(err.Error(), "op-lost") || !strings.Contains(err.Error(), "discard flag") ||
+		!strings.Contains(err.Error(), statelog.MoveAside) {
+		t.Errorf("unasked over another node's record = %v, want it named with both ways out", err)
+	}
+	guard := confirmed()
+	guard.Discard = true
+	if plan, err := statelog.PermitReanchor(in, guard); err != nil || plan.Discarded == nil || plan.Discarded.Seq != 44 {
+		t.Errorf("on the operator's word = %+v (%v), want the record at 44 discarded", plan, err)
+	}
+
+	in.Repeats = nil
+	if which, at, err := in.Case(); which != statelog.ReanchorRestored || at != 45 || err != nil {
+		t.Errorf("where the rows can't go on: %s at %d (%v), want the restored case at the end", which, at, err)
+	}
+
+	// A PEER BETWEEN THE CHECKPOINT AND THE LOST RECORD holds nothing past what these rows
+	// were to read.
+	in = repeatedInputs()
+	in.Highest, in.HighestPeer, in.Ahead = 35, "node-c", []statelog.GivenUp{{Node: "node-c", Seq: 35}}
+	if _, err := statelog.PermitReanchor(in, confirmed()); err != nil {
+		t.Errorf("a peer at 35, below the lost record: %v", err)
+	}
+	in.Highest, in.Ahead[0].Seq = 41, 41
+	if _, err := statelog.PermitReanchor(in, confirmed()); !errors.Is(err, statelog.ErrReanchorRefused) ||
+		!strings.Contains(err.Error(), "this node is at 40") {
+		t.Errorf("a peer past the lost record: %v, want the refusal to say this node reaches 40", err)
+	}
+}
+
+// voidedLog is a log another node re-anchored at sequence 2 under generation 2: a record
+// before its opener, then what each generation given after it wrote, from node-c.
+func voidedLog(t *testing.T, f *reanchorFixture, after ...uint32) {
+	t.Helper()
+	write := func(gen uint32) {
+		seq := f.log.seq + 1
+		e := env(seq, "edit", "c", "op-"+string(rune('a'+seq)), 1)
+		e.Gen, e.Writer = gen, "node-c"
+		body, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.log.put("probe.object.c", e.OpID, body)
+	}
+	write(1)
+	rec, _, err := probeGeneration{keeps: true}.GenerationRecord(statelog.GenerationFacts{Generation: 2, Writer: "node-b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.log.put(probePrefix+"."+rec.Subject.String(), rec.OpID, rec.Payload)
+	for _, gen := range after {
+		write(gen)
+	}
+}
+
+// WHAT A REPEATED REANCHOR MAKES VOID IS THE LOST NUMBER'S GENERATION, by what each record
+// says and not by where it stands: one a node wrote in the generation before, right past
+// the other opener, is history these rows go on along. The opener counts, since writing it
+// is all another node may have done.
+//
+// Mutations: name whatever stands past the opener; take no generation but a later one;
+// skip the opener; walk on below it.
+func TestTheRecordsARepeatedReanchorVoidsAreNamedByTheirGeneration(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		after []uint32
+		last  uint64
+		want  uint64
+	}{
+		"nothing past the opener":              {nil, 2, 2},
+		"the older generation's past it":       {[]uint32{1}, 3, 2},
+		"the lost number's right past it":      {[]uint32{2, 1}, 4, 3},
+		"a later generation's":                 {[]uint32{2, 5}, 4, 3},
+		"only what stands below where it asks": {[]uint32{2, 2}, 3, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newReanchorFixture(t)
+			voidedLog(t, f, tc.after...)
+			got, err := statelog.VoidedTail(t.Context(), probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true},
+				f.log, 2, tc.last)
+			if err != nil || got == nil || got.Seq != tc.want {
+				t.Fatalf("VoidedTail = %+v (%v), want the record at %d", got, err, tc.want)
+			}
+		})
+	}
+	f := newReanchorFixture(t)
+	voidedLog(t, f, 2)
+	if got, err := statelog.VoidedTail(t.Context(), probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true},
+		f.log, 4, 3); err != nil || got != nil {
+		t.Errorf("under a number no node opened = %+v (%v), want none", got, err)
+	}
+}
+
+// THE REPEATED TRANSITION, WHOLE: the consumer and the checkpoint stay at the rows'
+// position, the row voids every generation after the one before the lost reanchor and
+// names the new record, and what lands in the other generation between the reading and
+// the append is asked about too.
+//
+// Mutations: put the checkpoint below its own record; void lower generations past it, as a
+// restored one does; skip the second walk; finish without the word.
+func TestARepeatedReanchorsTransitionKeepsTheCheckpoint(t *testing.T) {
+	t.Parallel()
+	stage := func(t *testing.T) (*reanchorFixture, statelog.ReanchorInputs) {
+		t.Helper()
+		f := newReanchorFixture(t)
+		seedCursor(t, f.estate, probeStream, statelog.Position{Stream: probeStream, Generation: 2, Seq: 1}, reanchorCreated)
+		voidedLog(t, f, 2, 1)
+		in := repeatedInputs()
+		in.LastSeq, in.Position, in.Highest, in.Opener = 2, 1, 1, 7
+		return f, in
+	}
+
+	t.Run("unasked", func(t *testing.T) {
+		t.Parallel()
+		f, in := stage(t)
+		if _, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, confirmed()); !errors.Is(err, statelog.ErrReanchorRefused) ||
+			!strings.Contains(err.Error(), "discard flag") {
+			t.Fatalf("over a record landed since the reading = %v, want a refusal naming the flag", err)
+		}
+		if at, _ := cursorOf(t, f.estate, probeStream); at.Generation != 2 || len(f.consumer.after) != 0 {
+			t.Fatalf("a refused reanchor moved the checkpoint to %s and the consumer to %v", at, f.consumer.after)
+		}
+	})
+
+	t.Run("on the operator's word", func(t *testing.T) {
+		t.Parallel()
+		f, in := stage(t)
+		guard := confirmed()
+		guard.Discard = true
+		plan, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, guard)
+		if err != nil || plan.Case != statelog.ReanchorRepeated || plan.Generation != 3 || plan.Discarded == nil ||
+			plan.Discarded.Seq != 3 {
+			t.Fatalf("Reanchor = %+v (%v), want it repeated into 3, discarding the record at 3", plan, err)
+		}
+		if len(f.consumer.after) != 1 || f.consumer.after[0] != 1 {
+			t.Errorf("the consumer resumes after %v, want 1", f.consumer.after)
+		}
+		if got, want := reanchorsOf(t, f.estate), []string{"1 to 3"}; !slices.Equal(got, want) {
+			t.Errorf("the rows stand after the reanchors %v, want %v", got, want)
+		}
+		cp, _, err := statelog.CheckpointOf(t.Context(), f.estate, probeStream)
+		if err != nil || cp.At != (statelog.Position{Stream: probeStream, Generation: 3, Seq: 1}) ||
+			cp.Opener.Seq != 5 || cp.Opener.From != 1 || cp.Opener.Restored {
+			t.Errorf("the checkpoint is %+v (%v), want generation 3 at 1 following the log to 5", cp, err)
+		}
+	})
+}

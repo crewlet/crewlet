@@ -44,6 +44,15 @@ func generationReason(f statelog.GenerationFacts) string {
 		return "the log continued in a generation only an evicted node held; it " +
 			"is followed from these rows' checkpoint and that generation's " +
 			"records are void"
+	case statelog.ReanchorRepeated:
+		reason := "the broker was restored from a copy older than this node's last reanchor " +
+			"of the log, before these rows had read its record; the log is followed from their " +
+			"checkpoint again"
+		if f.Discarded != nil {
+			reason += fmt.Sprintf(", and what another node wrote in the generation it opened since "+
+				"is void on the operator's word, the newest being %s", *f.Discarded)
+		}
+		return reason
 	}
 	return "the stream was recreated and its sequences restarted"
 }

@@ -1155,6 +1155,32 @@ func TestAReanchorThatWouldDiscardSaysSoAndOffersTheFlag(t *testing.T) {
 	}
 }
 
+// A REANCHOR DONE AGAIN SAYS WHERE IT GOES ON AND WHOSE RECORDS IT LEAVES OUT: from the
+// node's own checkpoint, so nothing is said of the log's end or of records its rows lack,
+// which it applies.
+//
+// Mutation: print the recreated case's words, or the restored one's of what is discarded.
+func TestAReanchorDoneAgainSaysWhereItGoesOn(t *testing.T) {
+	t.Parallel()
+	node := newFakeCapacityNode(t)
+	base := bootstrapForURL(t, node.server.URL)
+	node.reanchorCase, node.reanchorCursor, node.reanchorDiscards = "repeated", 30, true
+	stdout, _, err := cli(t, "retention", "reanchor", base, "-stream", "CREWLET_TRACKER_LOG")
+	if err == nil {
+		t.Fatal("a reanchor with no confirmation was accepted")
+	}
+	if !strings.Contains(stdout, "THIS NODE'S LAST REANCHOR") || !strings.Contains(stdout, "CHECKPOINT, after sequence 30") ||
+		!strings.Contains(stdout, "-discard") || strings.Contains(stdout, "RECREATED") {
+		t.Errorf("the prompt says:\n%s", stdout)
+	}
+	stdout, _, err = cli(t, "retention", "reanchor", base,
+		"-stream", "CREWLET_TRACKER_LOG", "-confirm", "2031-04-02T03:00:00Z", "-discard")
+	if err != nil || !strings.Contains(stdout, "own checkpoint again, after sequence 30") ||
+		!strings.Contains(stdout, "op-b-1") || strings.Contains(stdout, "did not hold") {
+		t.Errorf("the reanchor answered %v:\n%s", err, stdout)
+	}
+}
+
 // TestVerifyRestoreExitsNonZeroPastItsCadence is what turns a lapsed restore
 // test into a failing check somebody's cron notices, rather than a paragraph
 // in a runbook nobody read. The artefact is a real backup, verified and its

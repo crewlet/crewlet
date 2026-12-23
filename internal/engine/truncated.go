@@ -91,6 +91,7 @@ func (s *stateLog) truncation(ctx context.Context, running *runningLog,
 	found := map[string]*statelog.Truncation{}
 	for _, row := range in.rows {
 		pos, runs := row.Domains[name]
+		pos = pos.Judged()
 		// THE SAME STREAM AND GENERATION ONLY: a sequence in another is in
 		// another number space and past nothing this log holds.
 		if !runs || row.NodeID == s.nodeID || pos.Generation != in.at.Generation ||

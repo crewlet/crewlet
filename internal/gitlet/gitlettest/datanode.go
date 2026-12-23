@@ -242,7 +242,8 @@ func (d *DataNode) start(t testing.TB, q *js.Queue) *dataIncarnation {
 		Domain: gitlet.Domain{}, Spec: spec, Applier: applier, Fetch: p.consumer,
 		Verifier: verifier, Log: p.log, Node: p.db, DB: p.estate,
 		Checkpoint: checkpoint.At, CheckpointStoredAt: checkpoint.StoredAt, NewestStoredAt: checkpoint.NewestAt,
-		StreamCreatedAt: stats.CreatedAt.UTC(), NodeID: d.o.ID,
+		CheckpointOpener: checkpoint.Opener,
+		StreamCreatedAt:  stats.CreatedAt.UTC(), NodeID: d.o.ID,
 		// WHOM THE FLEET HAS EVICTED, from this node's own rows: the fence's
 		// reading of any writer's row, this node's included.
 		Evicted: func(ctx context.Context, node string) (bool, error) {

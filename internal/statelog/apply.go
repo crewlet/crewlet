@@ -162,9 +162,9 @@ type RunnerDeps struct {
 	// Checkpoint is THIS DOMAIN's committed checkpoint as its row holds it
 	// (stream, generation, sequence). CheckpointKeyedTo is the creation instant
 	// of the stream it is on, CheckpointStoredAt the broker's instant for the
-	// record at it, each zero where the row names none, and NewestStoredAt the
-	// row's [Checkpoint.NewestAt]. Only a reanchor moves it under a running
-	// process ([Runner.Reanchored]).
+	// record at it, each zero where the row names none, NewestStoredAt the row's
+	// [Checkpoint.NewestAt] and CheckpointOpener its [Checkpoint.Opener]. Only a
+	// reanchor moves it under a running process ([Runner.Reanchored]).
 	//
 	// THE WHOLE CHECKPOINT, never its generation alone: until the loop loads the
 	// row, the heartbeat, a peer's truncation fence and the verification read
@@ -174,6 +174,7 @@ type RunnerDeps struct {
 	CheckpointKeyedTo  time.Time
 	CheckpointStoredAt time.Time
 	NewestStoredAt     time.Time
+	CheckpointOpener   Opener
 
 	// StreamCreatedAt is this stream's creation instant ([StreamCreatedAt]) AS A
 	// READING OF THE STREAM REPORTS IT NOW, to detect a recreated stream (which
@@ -299,6 +300,10 @@ type Runner struct {
 	// newestAt is the checkpoint's [Checkpoint.NewestAt], zero for unknown. UNDER mu,
 	// set with the row and only raised as records are consumed.
 	newestAt time.Time
+	// opener is the checkpoint's [Checkpoint.Opener], judged by only while it stands
+	// above cursor ([Checkpoint.Judged]). UNDER mu, set wherever checkpointAt is set
+	// with another row's.
+	opener Opener
 	// rows counts the times the rows under the checkpoint may have been replaced
 	// or re-keyed (every load, reanchor, join), so a verification can tell its
 	// finding is about a copy this runner no longer holds
@@ -312,11 +317,10 @@ type Runner struct {
 	// back, not applied, reached or deduplicated ([Runner.Run]'s unwind). A
 	// verification settles only the doubt it was asked under. UNDER mu.
 	doubts uint64
-	// void is what the reanchor that placed the checkpoint made void, read by
-	// [Runner.loadCursor]: a record of an ABANDONED generation, or one a restored
-	// reanchor OVERTOOK, is consumed into no row ([ReanchorPlan.From],
-	// [ReanchorPlan.StaleAfter]).
-	void      voidRange
+	// reanchors are the reanchors these rows stand after, read by
+	// [Runner.loadCursor]: a record one of them made void is consumed into no row
+	// ([reanchorRows.voids]).
+	reanchors reanchorRows
 	deferred  Deferral
 	hasDefer  bool
 	appliedAt time.Time
@@ -526,6 +530,7 @@ func NewRunner(d RunnerDeps) (*Runner, error) {
 		reached:      checkpoint,
 		checkpointAt: d.CheckpointStoredAt,
 		newestAt:     d.NewestStoredAt,
+		opener:       d.CheckpointOpener,
 	}, nil
 }
 
@@ -658,10 +663,13 @@ func (r *Runner) reachedThrough(run []Record) bool {
 // would let a restart resume below a purged floor. ONE READ under one lock
 // ([Runner.checkpointAt], [Runner.ObserveTruncation]). The unexported reached
 // is for [Runner.ObserveEnd] alone, read BEFORE the end; nothing publishes it.
+//
+// Opener is the checkpoint's [Checkpoint.Opener], zero once the rows consumed it.
 type Stance struct {
 	At       Position
 	StoredAt time.Time
 	KeyedTo  time.Time
+	Opener   Opener
 	rows     uint64
 	reached  Position
 }
@@ -670,7 +678,17 @@ type Stance struct {
 func (r *Runner) Stance() Stance {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return Stance{At: r.cursor, StoredAt: r.checkpointAt, KeyedTo: r.keyedLocked(), rows: r.rows, reached: r.reached}
+	s := Stance{At: r.cursor, StoredAt: r.checkpointAt, KeyedTo: r.keyedLocked(), rows: r.rows, reached: r.reached}
+	if r.opener.Seq > r.cursor.Seq {
+		s.Opener = r.opener
+	}
+	return s
+}
+
+// checkpointLocked is the whole checkpoint the rows stand at, under r.mu.
+func (r *Runner) checkpointLocked() Checkpoint {
+	return Checkpoint{At: r.cursor, KeyedTo: r.keyedLocked(), StoredAt: r.checkpointAt,
+		NewestAt: r.newestAt, Opener: r.opener}
 }
 
 // StreamCreatedAt is the creation instant of the stream this runner's positions
@@ -728,7 +746,7 @@ func (r *Runner) Reanchored(cp Checkpoint) error {
 			"generation it has not been in", r.spec.Name, at.Generation, r.cursor)
 	}
 	r.created = created
-	r.cursor, r.checkpointAt = at, cp.StoredAt
+	r.cursor, r.checkpointAt, r.opener = at, cp.StoredAt, cp.Opener
 	r.newestAt = later(r.newestAt, later(cp.StoredAt, cp.NewestAt))
 	r.reached = at
 	r.rows++
@@ -817,7 +835,8 @@ func (r *Runner) RecreationStale(live time.Time) bool {
 // where this applier stood as the caller read it BEFORE asking the broker
 // ([Runner.Stance]; a checkpoint read after the end passes it on a healthy busy
 // log): established is true the one time a reading finds the checkpoint past
-// the end, reached the one time a later one finds the end at or past it.
+// the end, reached the one time a later one finds the end at or past it. The
+// checkpoint reaches as far as its [Opener], which a log ending below it lost.
 //
 // An end below the reached position owes a verification ([Runner.doubtLocked])
 // even short of the checkpoint. Once a restored log is written past the
@@ -834,26 +853,27 @@ func (r *Runner) ObserveEnd(s Stance, last uint64) (established, reached bool) {
 		// a number the node never stands at again.
 		return false, false
 	}
-	if pastEnd(s.reached.Seq, last) {
+	opener := s.Opener.Seq
+	if pastEnd(max(s.reached.Seq, opener), last) {
 		// Reached is never below the checkpoint, so this covers a checkpoint
 		// past the end too.
 		r.doubtLocked()
 	}
-	if pastEnd(at.Seq, last) {
+	if pastEnd(max(at.Seq, opener), last) {
 		since := r.now()
 		if established = r.ahead == nil; !established {
 			since = r.ahead.since
 		}
-		r.ahead = &aheadOfLog{at: at, last: last, since: since}
+		r.ahead = &aheadOfLog{at: at, opener: opener, last: last, since: since}
 		return established, false
 	}
 	if r.ahead == nil {
 		return false, false
 	}
-	if pastEnd(r.ahead.at.Seq, last) {
+	if pastEnd(r.ahead.reach(), last) {
 		// Still past it: moves only the end. A NEW value, never a write through
 		// the shared pointer ([Runner.StreamIdentity] reads it unlocked).
-		r.ahead = &aheadOfLog{at: r.ahead.at, last: last, since: r.ahead.since}
+		r.ahead = &aheadOfLog{at: r.ahead.at, opener: r.ahead.opener, last: last, since: r.ahead.since}
 		return false, false
 	}
 	r.ahead = nil
@@ -884,16 +904,20 @@ type IdentityReading struct {
 	// Diverged is [Runner.Diverged], held even where Err names another
 	// finding first. When it is true, Err is never nil.
 	Diverged bool
+
+	// OpenerLost is that the log ends below the generation record this node's rows
+	// follow it to ([Opener]), which their position does not show ([Health.AheadOfLog]).
+	OpenerLost bool
 }
 
-// Identity reads [Runner.StreamIdentity] and [Runner.Diverged] together.
+// Identity reads [Runner.StreamIdentity] and what stands behind it together.
 func (r *Runner) Identity() IdentityReading {
 	r.mu.Lock()
 	foreign, passed, diverged, ahead := r.foreign, r.passed, r.diverged, r.ahead
 	r.mu.Unlock()
 	return IdentityReading{
 		Err:      identityOf(r.domain.Name(), r.spec.Name, foreign, passed, diverged, ahead),
-		Diverged: diverged != nil,
+		Diverged: diverged != nil, OpenerLost: ahead != nil && ahead.opener > ahead.at.Seq,
 	}
 }
 
@@ -1035,8 +1059,7 @@ func (r *Runner) VerifyCheckpoint(ctx context.Context) (established, err error) 
 // a divergence, never a reading of the log.
 func (r *Runner) recallDiverged(ctx context.Context) (*divergedLog, error) {
 	r.mu.Lock()
-	at, consumed, held, stored, rows := r.cursor, r.checkpointAt, r.diverged,
-		r.divergedStored, r.rows
+	cp, held, stored, rows := r.checkpointLocked(), r.diverged, r.divergedStored, r.rows
 	r.mu.Unlock()
 	if held != nil {
 		if stored {
@@ -1058,7 +1081,7 @@ func (r *Runner) recallDiverged(ctx context.Context) (*divergedLog, error) {
 	}
 	// A verdict is only reached against a checkpoint naming a record, so a row
 	// naming another, or none, is another file's.
-	if !recorded.about(at, consumed) {
+	if !recorded.about(cp) {
 		return nil, clearDiverged(ctx, r.node, r.spec.Name, recorded)
 	}
 	r.mu.Lock()
@@ -1067,6 +1090,7 @@ func (r *Runner) recallDiverged(ctx context.Context) (*divergedLog, error) {
 		// Re-keyed under the read: the next call judges it afresh.
 		return nil, nil
 	}
+	recorded.opener = recorded.at != cp.At
 	r.diverged, r.divergedStored = &recorded, true
 	return &recorded, nil
 }
@@ -1076,9 +1100,11 @@ func (r *Runner) recallDiverged(ctx context.Context) (*divergedLog, error) {
 func (r *Runner) checkCheckpoint(ctx context.Context) (checkpointCheck, *divergedLog, error) {
 	// The pair under one lock, read together or not at all.
 	r.mu.Lock()
-	at, keyed, consumed, newest, rows := r.cursor, r.keyedLocked(), r.checkpointAt, r.newestAt, r.rows
+	stands, rows := r.checkpointLocked(), r.rows
 	r.mu.Unlock()
-	if at.Seq > 0 && consumed.IsZero() {
+	cp := stands.Judged()
+	at := cp.At
+	if at.Seq > 0 && cp.StoredAt.IsZero() {
 		// A checkpoint naming no record (a reanchor placed it where the log held
 		// none) is compared with nothing; past the end it is unreached.
 		_, last, err := r.log.Bounds(ctx)
@@ -1091,8 +1117,7 @@ func (r *Runner) checkCheckpoint(ctx context.Context) (checkpointCheck, *diverge
 		}
 		return checkpointSettled, nil, nil
 	}
-	check, held, err := compareCheckpoint(ctx, r.log,
-		Checkpoint{At: at, KeyedTo: keyed, StoredAt: consumed, NewestAt: newest}, r.removed)
+	check, held, err := compareCheckpoint(ctx, r.log, cp, r.removed)
 	if err != nil || check != checkpointDiverged {
 		return check, nil, err
 	}
@@ -1105,7 +1130,7 @@ func (r *Runner) checkCheckpoint(ctx context.Context) (checkpointCheck, *diverge
 	}
 	var established *divergedLog
 	if r.diverged == nil {
-		established = &divergedLog{at: at, consumed: consumed, held: held}
+		established = &divergedLog{at: at, opener: at != stands.At, consumed: cp.StoredAt, held: held}
 		r.diverged, r.divergedStored = established, false
 	}
 	r.mu.Unlock()
@@ -1132,6 +1157,7 @@ func CheckpointDiverged(ctx context.Context, log CheckpointLog, cp Checkpoint, r
 func compareCheckpoint(ctx context.Context, log CheckpointLog, cp Checkpoint, removed RemovedOf) (
 	checkpointCheck, time.Time, error) {
 
+	cp = cp.Judged()
 	if cp.At.Seq == 0 || cp.StoredAt.IsZero() {
 		return checkpointSettled, time.Time{}, nil
 	}
@@ -1143,10 +1169,12 @@ func compareCheckpoint(ctx context.Context, log CheckpointLog, cp Checkpoint, re
 	return compareRecord(ctx, log, cp, LogEnds{First: first, Last: last}, removed)
 }
 
-// compareRecord is [compareCheckpoint] over ends the caller already read.
+// compareRecord is [compareCheckpoint] over ends the caller already read, of cp by the
+// record it is judged by ([Checkpoint.Judged]).
 func compareRecord(ctx context.Context, log CheckpointLog, cp Checkpoint, ends LogEnds, removed RemovedOf) (
 	checkpointCheck, time.Time, error) {
 
+	cp = cp.Judged()
 	at := cp.At
 	if at.Seq == 0 || cp.StoredAt.IsZero() {
 		return checkpointSettled, time.Time{}, nil
@@ -1502,7 +1530,7 @@ func (r *Runner) Rejoined(at Position, keyed, live time.Time) error {
 	// with it; one at the SAME position stays (clearing it would let a write
 	// through) and [Runner.loadCursor] re-derives it.
 	if moved {
-		r.checkpointAt, r.newestAt = time.Time{}, time.Time{}
+		r.checkpointAt, r.newestAt, r.opener = time.Time{}, time.Time{}, Opener{}
 		if r.diverged != nil && r.diverged.at != at {
 			r.diverged, r.divergedStored = nil, false
 		}
@@ -2134,13 +2162,13 @@ func (r *Runner) loadCursor(ctx context.Context) error {
 		defer r.mu.Unlock()
 		// The abandoned generations travel with the checkpoint: this loop may be
 		// resuming part-way through them, after a restart or over a peer's snapshot.
-		r.void = row.void
+		r.reanchors = row.reanchors
 		if found {
 			if at.Packed() != r.cursor.Packed() {
 				r.stopped = nil // another file's rows: the stop was over the last one's
 			}
 			// Together, for [Runner.checkpointAt]'s reason.
-			r.cursor, r.checkpointAt, r.newestAt = at, row.storedAt, row.newest
+			r.cursor, r.checkpointAt, r.newestAt, r.opener = at, row.storedAt, row.newest, row.opener
 		}
 		r.rows++
 		// A starting run owes a verification of that record before applying past
@@ -2199,8 +2227,7 @@ func (r *Runner) loadCursor(ctx context.Context) error {
 		}
 		// A divergence is judged by the record the row names: same checkpoint and
 		// record are the same rows, anything else is a file an adoption replaced.
-		if r.diverged != nil && found &&
-			(r.diverged.at != at || !SameRecord(row.storedAt, r.diverged.consumed)) {
+		if r.diverged != nil && found && !r.diverged.about(row.checkpoint()) {
 			r.diverged, r.divergedStored = nil, false
 		}
 		if r.diverged != nil {
@@ -2830,18 +2857,12 @@ type applyResult struct {
 func (r *Runner) applyOne(ctx context.Context, tx *sql.Tx, rec Record, opts ApplyOptions) (applyResult, error) {
 	started := r.now()
 	opts.StoredAt = rec.StoredAt
-	// The framework's gates first, the checkpoint's rules: a generation the
-	// placing reanchor abandoned, and one a restored reanchor overtook. Asked of
+	// The framework's gates first, the reanchors' rules: a generation one
+	// abandoned, and a record a restored one overtook. Asked of
 	// the record's OWN generation (the writer's stamp), never the loop's composed
 	// position, which carries the checkpoint's generation for every record.
-	var reason Reason
-	var gated bool
-	switch {
-	case r.void.abandons(rec.Gen):
-		reason, gated = ReasonAbandoned, true
-	case r.void.overtakes(rec.Position.Seq, rec.Gen):
-		reason, gated = ReasonOvertaken, true
-	default:
+	reason, gated := r.reanchors.voids(rec.Gen, rec.Position.Seq)
+	if !gated {
 		var err error
 		reason, gated, err = r.applier.Gated(ctx, tx, rec)
 		if err != nil {
@@ -2943,19 +2964,13 @@ func (r *Runner) announce(ctx context.Context, notes []applyNote) {
 }
 
 // Voided reports whether this applier drops a record stamped with generation gen
-// at sequence seq under a rule the placing reanchor made (abandoned or
+// at sequence seq under a rule a reanchor made (abandoned or
 // overtaken), and which: the rules applyOne asks ([Voids]).
 func (r *Runner) Voided(gen uint32, seq uint64) (Reason, bool) {
 	r.mu.Lock()
-	void := r.void
+	reanchors := r.reanchors
 	r.mu.Unlock()
-	switch {
-	case void.abandons(gen):
-		return ReasonAbandoned, true
-	case void.overtakes(seq, gen):
-		return ReasonOvertaken, true
-	}
-	return "", false
+	return reanchors.voids(gen, seq)
 }
 
 // gatedRecord says that a durable record applies nowhere, and under which gate.

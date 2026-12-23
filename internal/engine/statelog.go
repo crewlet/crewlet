@@ -1043,6 +1043,7 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 		// names: what this node publishes and verifies before its loop has
 		// loaded the row.
 		Checkpoint: at, CheckpointKeyedTo: checkpoint.KeyedTo, CheckpointStoredAt: checkpoint.StoredAt, NewestStoredAt: checkpoint.NewestAt,
+		CheckpointOpener: checkpoint.Opener,
 		// The same stream read by position: how the applier establishes
 		// that the log still holds the record it consumed at its checkpoint.
 		Log: appendTo, Removed: s.removedOf(domain),
@@ -1661,9 +1662,10 @@ func (s *stateLog) observeEnd(ctx context.Context, domain string,
 	case established:
 		log.ErrorContext(ctx, "statelog_ahead_of_log",
 			"node", s.nodeID, "domain", domain,
-			"checkpoint", at.At.Seq, "last_seq", last,
-			"detail", "this node's checkpoint is past the log's end, so its rows "+
-				"hold records at sequences the log has never issued — a stream "+
+			"checkpoint", at.At.Seq, "opener", at.Opener.Seq, "last_seq", last,
+			"detail", "this node's checkpoint is past the log's end, or the record of "+
+				"its last reanchor is (`opener`, 0 for one its rows have read), so its "+
+				"rows hold what the log has never issued — a stream "+
 				"rebuilt under it, or a broker restored from a copy older than "+
 				"those rows; this node refuses every read and every write of it, "+
 				"each naming `wrong_stream`, while the end stays below the "+
@@ -1719,14 +1721,15 @@ func (s *stateLog) logDiverged(ctx context.Context, domain string, established e
 		"node", s.nodeID, "domain", domain,
 		"error", established.Error(),
 		"detail", "the log's record at this node's checkpoint is not the one it "+
-			"consumed there: the broker was restored from a copy older than these "+
+			"consumed there, or the record of its last reanchor, which its rows had "+
+			"still to read, is another node's: the broker was restored from a copy older than these "+
 			"rows and has been written since at their checkpoint's sequence or below "+
 			"it, so the log continues a history they are not. This node "+
 			"applies nothing past its checkpoint, remembers the finding across a "+
 			"restart, "+
 			"refuses every read and every write of the domain naming "+
 			"`wrong_stream`, and donates no snapshot of it; an operator re-anchors "+
-			"it (crewlet retention reanchor — the restored case) or replaces its "+
+			"it (crewlet retention reanchor) or replaces its "+
 			"rows with a peer's")
 }
 
@@ -1953,7 +1956,7 @@ func (s *stateLog) observeWith(ctx context.Context, running *runningLog,
 	// Its diverged half, from the runner's own verdict rather than the first
 	// finding the identity names, so a node both diverged and re-anchored
 	// past reports both. Read with it: a reanchor clears both at once.
-	health.LogDiverged = identity.Diverged
+	health.LogDiverged, health.OpenerLost = identity.Diverged, identity.OpenerLost
 	lag := uint64(0)
 	if end > at.Seq {
 		lag = end - at.Seq
@@ -3977,6 +3980,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		pos := coord.DomainPosition{
 			Seq: at.Seq, Generation: at.Generation, AppliedThrough: at.Seq,
 			StreamCreatedAt: stance.KeyedTo, CheckpointStoredAt: record,
+			OpenerSeq: stance.Opener.Seq, OpenerStoredAt: stance.Opener.StoredAt,
 			// Which records this build reads, so a writer of a kind older
 			// builds cannot defer waits for every node to read it
 			// ([coord.DomainPosition.RecordVersion]).

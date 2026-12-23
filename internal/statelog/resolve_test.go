@@ -599,12 +599,12 @@ func reanchorRules(t *testing.T, generation, voidAfter, voidBefore uint32,
 	}
 	if err := h.estate.Tx(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `
-			UPDATE statelog_cursor SET generation = ?, void_after = ?, void_before = ?,
-				stale_after = ?`, generation, voidAfter, voidBefore, staleAfter)
+			UPDATE statelog_cursor SET generation = ?`, generation)
 		return err
 	}); err != nil {
-		t.Fatalf("place the reanchor's rules: %v", err)
+		t.Fatalf("place the reanchor's checkpoint: %v", err)
 	}
+	placeReanchor(t, h.estate, voidBefore, voidAfter, staleAfter, statelog.Opener{})
 	h.upgrade(probeDomain{})
 	if err := h.boot(0); err != nil {
 		t.Fatalf("boot: %v", err)

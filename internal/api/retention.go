@@ -403,9 +403,9 @@ func (a *App) mountCapacity(mount func(string, authz.Effect, http.HandlerFunc)) 
 
 // serveReanchorStatus answers GET /worklet/retention/reanchor: the stream's own
 // creation instant, which the confirmation has to echo, the case a reanchor would
-// answer now (`recreated`, `restored` or `abandoned`, [statelog.ReanchorCase]) and the
-// sequence the checkpoint would go to, or why there is nothing to re-anchor. A
-// restored log holding records this node's rows lack also answers `discards` (the
+// answer now ([statelog.ReanchorCase]) and the
+// sequence the checkpoint would go to, or why there is nothing to re-anchor. One that
+// would apply records of the log on no node also answers `discards` (the
 // newest) and `discarding`, why a reanchor refuses them without `discard=true`;
 // `splitting` is why it refuses whatever is passed, a peer having re-anchored
 // another log.

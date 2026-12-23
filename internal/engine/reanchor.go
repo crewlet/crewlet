@@ -20,11 +20,8 @@ import (
 // `expect = 0`, a lower client cursor is refused by name). ONE DOMAIN, the one
 // named, and NO RESTART: only its loop halts and restarts, and every other
 // domain stays put ([statelog.Reanchor]). Old-stream records never applied here
-// are not recovered. The case ([statelog.ReanchorCase]) sets where the log is
-// followed FROM: RECREATED (another instant) from its first record; RESTORED (an
-// older copy, same instant) from its END, as replaying the prefix rolls every
-// object back; ABANDONED (a generation only an evicted peer held) from the rows'
-// own checkpoint, that generation's records void.
+// are not recovered. The case sets where the log is followed FROM
+// ([statelog.ReanchorCase] says where, and why).
 
 // ReanchorRequest is what an operator asked for.
 type ReanchorRequest struct {
@@ -263,6 +260,19 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 	// checkpoint's record, without which a node every read and write refuses
 	// would have nothing to re-anchor.
 	in.Diverged = in.Diverged || running.runner.Diverged()
+	if in.Opener = checkpoint.Opener.Seq; in.Opener > 0 {
+		// THE RECORD THE ROWS STAND ON, by itself, now that the log is judged by the one
+		// above it: whether they can go on from there ([statelog.RepeatOf]).
+		stands := checkpoint
+		stands.Opener = statelog.Opener{}
+		_, another, standsErr := statelog.CheckpointDiverged(ctx, running.log, stands, s.removedOf(running.domain))
+		if standsErr != nil {
+			return statelog.ReanchorInputs{}, reanchorUnread(standsErr, "whether %s still holds the record "+
+				"this node's rows stand on couldn't be read, and it decides whether they can go on from "+
+				"there. Check the broker and re-run", stream)
+		}
+		in.Repeats = statelog.RepeatOf(checkpoint, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, another)
+	}
 	in.ClaimsIdentity = running.domain.ClaimsIdentity()
 	if !in.ClaimsIdentity {
 		// NO FLEET GUARD APPLIES, and no generation is anybody's but this
@@ -352,6 +362,7 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 			// 1), is in another number space and says nothing about who went
 			// further along the stream this node's rows came from.
 			at, runs := row.Domains[domain]
+			at = at.Judged()
 			if !runs || at.Generation != in.Generation || !sameStream(at.StreamCreatedAt, in.KeyedTo) {
 				continue
 			}
@@ -407,8 +418,8 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 	return in, nil
 }
 
-// restoredTail fills in what a RESTORED reanchor of an identity-claiming domain
-// would discard: this node's own record opening the next generation, when an
+// restoredTail fills in what a RESTORED or a REPEATED reanchor of an identity-claiming
+// domain would discard: this node's own record opening the next generation, when an
 // earlier attempt already appended it ([statelog.ReanchorInputs.Opened]), and
 // the newest record below that — or below the log's end — that writes rows
 // these do not hold ([statelog.ReanchorInputs.Unheld]).
@@ -420,9 +431,10 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 func (e *Engine) restoredTail(ctx context.Context, running *runningLog, c *core,
 	enc statelog.GenerationEncoder, in *statelog.ReanchorInputs) error {
 
-	// ONLY THE RESTORED CASE has a tail to fill — and a case that cannot be
+	// ONLY THESE CASES have a tail to fill — and a case that cannot be
 	// decided names none, since the transition refuses it in its own words.
-	if which, _, _ := in.Case(); which != statelog.ReanchorRestored {
+	which, _, _ := in.Case()
+	if which != statelog.ReanchorRestored && which != statelog.ReanchorRepeated {
 		return nil
 	}
 	stream := running.spec.Name
@@ -437,6 +449,15 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, c *core,
 	bound := in.LastSeq
 	if own {
 		in.Opened, bound = opened, opened-1
+	}
+	if which == statelog.ReanchorRepeated {
+		in.Unheld, err = statelog.VoidedTail(ctx, running.domain, running.spec, enc, running.standing(),
+			in.Generation, bound)
+		if err != nil {
+			return reanchorUnread(err, "what another node wrote to %s in the generation this reanchor would "+
+				"make void couldn't be read. Check the broker and re-run", stream)
+		}
+		return nil
 	}
 	in.Unheld, err = statelog.UnheldTail(ctx, running.domain, running.spec,
 		c.log.estate().Reader(), running.standing(), in.Generation, in.FirstSeq, bound)
@@ -525,8 +546,8 @@ type ReanchorView struct {
 	Generation uint32
 
 	// Case is what a reanchor run now would answer — the log recreated,
-	// restored from an older copy, or continuing in a generation only an
-	// evicted peer held — and Cursor the sequence it would put the new
+	// restored from an older copy, continuing in a generation only an evicted
+	// peer held, or to be re-anchored again — and Cursor the sequence it would put the new
 	// checkpoint at. Case is empty when there is nothing to re-anchor, and
 	// Refusal then says why, in the transition's own words.
 	Case    statelog.ReanchorCase

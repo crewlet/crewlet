@@ -1,0 +1,265 @@
+package engine
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/worklet"
+)
+
+// A NODE THAT ENDS BEFORE ITS ROWS READ THEIR OWN REANCHOR'S RECORD, over a broker that is
+// then restored again from the same copy. Its checkpoint stands on a record every copy of
+// the log holds, so only the record above it tells its history from the one another node
+// opens in its place, under the same number.
+
+// endsHere is the applier of a process that ends once its reanchor's checkpoint committed.
+type endsHere struct{}
+
+func (endsHere) Reanchored(statelog.Checkpoint) error { return nil }
+
+// addsATask writes a new task on e.
+func addsATask(t *testing.T, e *Engine, id, project, title string) {
+	t.Helper()
+	at := time.Now().UTC()
+	mustApply(t, "the task "+title, func() (worklet.WriteResult, error) {
+		return e.native.Load().writer.CreateTask(t.Context(), "op-"+id, worklet.Task{V: worklet.DocumentVersion, ID: id,
+			Project: project, Type: "task", Title: title, Status: worklet.StatusTodo, StatusGroup: worklet.GroupNotStarted,
+			Priority: worklet.PriorityNormal, CreatedAt: at, UpdatedAt: at}, nil)
+	})
+}
+
+// findsItsTrackerElsewhere waits until e refuses its tracker's rows over the log it is on.
+func findsItsTrackerElsewhere(t *testing.T, e *Engine) *runningLog {
+	t.Helper()
+	s := e.core.Load().log
+	tracker := s.Domain(worklet.Domain{}.Name())
+	waitUntil(t, 20*time.Second, "the node to find its tracker on another history", func() bool {
+		s.publishPositions(t.Context())
+		return tracker.runner.StreamIdentity() != nil
+	})
+	return tracker
+}
+
+// reanchorsAndEnds boots node, re-anchors what refuses its rows, its tracker into opens,
+// and ends it with each checkpoint committed and no record above one read.
+func reanchorsAndEnds(t *testing.T, node *config.Bootstrap, cfg *config.Company, opens uint32) {
+	t.Helper()
+	e, back := bootNode(t, node, cfg)
+	tracker, s := findsItsTrackerElsewhere(t, e), e.core.Load().log
+	for _, running := range s.running() {
+		if running.runner.StreamIdentity() == nil {
+			continue
+		}
+		s.haltApplier(running.domain.Name())
+		in, err := e.reanchorInputs(t.Context(), running)
+		if err != nil {
+			t.Fatalf("read what %s would be re-anchored from: %v", running.spec.Name, err)
+		}
+		record, err := generationEncoder(running.domain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = statelog.Reanchor(t.Context(), statelog.ReanchorDeps{
+			Domain: running.domain, Spec: running.spec, Stream: reanchorStreamOf(running), Record: record,
+			Consumer: running.consumer, Runner: endsHere{}, Evicted: running.evicted, DB: s.estate(),
+			By: reanchorOperator.Name, ByKind: reanchorOperator.Kind, OperatorID: reanchorOperator.OperatorID,
+			NodeID: node.Node.ID,
+		}, in, statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(in.StreamCreatedAt), Discard: true}); err != nil {
+			t.Fatalf("re-anchor %s: %v", running.spec.Name, err)
+		}
+	}
+	if cp, _, err := statelog.CheckpointOf(t.Context(), s.estate().Reader(), tracker.spec.Name); err != nil ||
+		cp.At.Generation != opens || cp.Opener.Seq <= cp.At.Seq {
+		t.Fatalf("the node ended at %+v (%v), want its reanchor's record still to read: the premise fails", cp, err)
+	}
+	stopNode(e, back)
+}
+
+// thirdNodesCopy starts node C with no rows on an empty broker, has it write a project and
+// a task there, and answers C stopped with a copy of that broker.
+func thirdNodesCopy(t *testing.T, d divergedBroker) (config.Bootstrap, string) {
+	t.Helper()
+	c := d.a
+	c.Node.ID = "node-c"
+	c.Store.Path = filepath.Join(brokertest.TempDir(t), "c", "crewlet.db")
+	c.Stream.StoreDir = filepath.Join(brokertest.TempDir(t), "empty")
+	SeedStore(t, &c)
+	e, back := bootNode(t, &c, d.cfg)
+	waitUntil(t, 20*time.Second, "C to admit seats", hydrated(t, e))
+	at := time.Now().UTC()
+	mustApply(t, "C's project", func() (worklet.WriteResult, error) {
+		return e.native.Load().writer.WriteDocument(t.Context(), "op-c-project", worklet.ProjectSubject("NEW"), "",
+			worklet.Project{V: worklet.DocumentVersion, Key: "NEW", Name: "New", CreatedAt: at, UpdatedAt: at},
+			worklet.ChangeProjectCreated, nil)
+	})
+	addsATask(t, e, "t-c", "NEW", "on C before the other reanchor")
+	stopNode(e, back)
+	copied := filepath.Join(brokertest.TempDir(t), "copy-of-new")
+	copyStoppedBroker(t, copied, c.Stream.StoreDir)
+	return c, copied
+}
+
+// holdsExactly holds e to those of the staged tasks named, and to none of the others.
+func holdsExactly(t *testing.T, e *Engine, ids ...string) {
+	t.Helper()
+	want := map[string]int{}
+	for _, id := range ids {
+		want[id] = 1
+	}
+	for _, id := range []string{onlyOnB, "t-a", "t-c", "t-c-later"} {
+		if got := countRows(t, e, `SELECT COUNT(*) FROM tracker_tasks WHERE id = ?`, id); got != want[id] {
+			t.Errorf("at %s the rows hold %s %d time(s), want %d", trackerStands(e), id, got, want[id])
+		}
+	}
+}
+
+// B RE-ANCHORS AND ENDS, the broker is restored from the same copy again, A opens the same
+// generation there, and B comes back. It never goes on along A's history: it stops, keeps
+// what it alone holds, and refuses to discard what was written in A's generation unasked.
+// On the operator's word it goes on from where its lost reanchor had it. Then A, whose
+// generation B never went through, keeps what A alone holds in turn, and says so.
+//
+// On a REBUILT log B's rows still lack what C wrote there in the generation before: the
+// record right below A's opener is applied, and the one by C right after it is void.
+//
+// Mutations: judge the log by the record at the checkpoint; send the rebuilt log's
+// reanchor to the end; void from the lost generation on; say B went through generation 1.
+func TestAReanchorLostToASecondRestoreIsDoneAgain(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		rebuilt bool
+		which   statelog.ReanchorCase
+		writer  string
+		holds   []string
+	}{
+		"a restored log": {false, statelog.ReanchorRestored, "node-a", []string{onlyOnB}},
+		"a rebuilt log":  {true, statelog.ReanchorRepeated, "node-c", []string{onlyOnB, "t-c"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := stageRestoredBroker(t)
+			loseAlarmsOfA(t, d)
+			alone := d.b
+			restoreBroker(t, d.a.Stream.StoreDir, &alone)
+			copied := filepath.Join(brokertest.TempDir(t), "copy-again")
+			copyStoppedBroker(t, copied, d.a.Stream.StoreDir)
+			keepsATaskAlone(t, &alone, d.cfg, 0)
+			var c config.Bootstrap
+			project := "ENG"
+			if tc.rebuilt {
+				c, copied = thirdNodesCopy(t, d)
+				project = "NEW"
+			}
+
+			restoreBroker(t, copied, &d.b)
+			reanchorsAndEnds(t, &d.b, d.cfg, 1)
+
+			restoreBroker(t, copied, &d.a, &d.b, &c)
+			ea, backA := bootNode(t, &d.a, d.cfg)
+			findsItsTrackerElsewhere(t, ea)
+			reanchorWhatItIsAheadOn(t, ea)
+			tracker := ea.core.Load().log.Domain(worklet.Domain{}.Name())
+			waitUntil(t, 20*time.Second, "A to apply the whole log", func() bool {
+				stats, err := tracker.log.Stats(t.Context())
+				return err == nil && trackerStands(ea).Seq >= stats.LastSeq
+			})
+			addsATask(t, ea, "t-a", project, "on A since")
+			ea.core.Load().log.publishPositions(t.Context())
+			offeredA := snapshotOf(t, ea, d.a.Node.ID)
+			stopNode(ea, backA)
+			if tc.rebuilt {
+				ec := adoptsTheOffer(t, &c, d.cfg, offeredA, 1)
+				waitUntil(t, 20*time.Second, "C to admit seats", hydrated(t, ec))
+				addsATask(t, ec, "t-c-later", "NEW", "on C after the other reanchor")
+				stopNode(ec, ec.backends)
+			}
+
+			eb, backB := bootNodeWith(t, &d.b, d.cfg, offeredA)
+			stream := findsItsTrackerElsewhere(t, eb).spec.Name
+			holdsExactly(t, eb, onlyOnB)
+			view, err := eb.ReanchorStatus(t.Context(), stream)
+			if err != nil || view.Case != tc.which || view.Discards == nil || view.Discards.Writer != tc.writer {
+				t.Fatalf("ReanchorStatus = %+v (%v), want the %s case discarding %s's newest", view, err, tc.which, tc.writer)
+			}
+			if _, err = eb.Reanchor(t.Context(), ReanchorRequest{Stream: stream, Confirm: statelog.ConfirmationOf(view.CreatedAt),
+				By: reanchorOperator}); err == nil || !strings.Contains(err.Error(), view.Discards.OpID) {
+				t.Fatalf("unasked, B's reanchor = %v, want it to refuse over %s", err, view.Discards.OpID)
+			}
+			reanchorWhatItIsAheadOn(t, eb)
+			s := eb.core.Load().log
+			again := s.Domain(worklet.Domain{}.Name())
+			waitUntil(t, 20*time.Second, "B to follow the log to its end", func() bool {
+				stats, err := again.log.Stats(t.Context())
+				return err == nil && trackerStands(eb).Generation == 2 && trackerStands(eb).Seq >= stats.LastSeq
+			})
+			holdsExactly(t, eb, tc.holds...)
+			s.publishPositions(t.Context())
+			offeredB := snapshotOf(t, eb, d.b.Node.ID)
+			stopNode(eb, backB)
+
+			keepsItsRows(t, &d.a, d.cfg, offeredB, statelog.StopUndecided, "t-a", "on A since")
+		})
+	}
+}
+
+// THE SECOND RESTORE LOSES THE RECORD AND NOBODY WRITES IN ITS PLACE. The log ends where, or
+// past where, B's rows stand, so nothing at the checkpoint tells. B reads and writes nothing
+// over it, and is re-anchored with nothing to discard. It happens twice here, and the case
+// is the first one's again: the reanchor done again kept what the lost one rested on.
+//
+// Mutations: compare the log's end with the checkpoint alone; ask for a discard; say a
+// reanchor done again was a restored log's.
+func TestAReanchorsRecordLostWithNoneInItsPlaceIsDoneAgain(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		rebuilt bool
+		which   statelog.ReanchorCase
+		holds   []string
+	}{
+		"a restored log": {false, statelog.ReanchorRestored, []string{onlyOnB}},
+		"a rebuilt log":  {true, statelog.ReanchorRepeated, []string{onlyOnB, "t-c"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := stageRestoredBroker(t)
+			alone := d.b
+			restoreBroker(t, d.a.Stream.StoreDir, &alone)
+			copied := filepath.Join(brokertest.TempDir(t), "copy-again")
+			copyStoppedBroker(t, copied, d.a.Stream.StoreDir)
+			keepsATaskAlone(t, &alone, d.cfg, 0)
+			if tc.rebuilt {
+				_, copied = thirdNodesCopy(t, d)
+			}
+			for opens := range uint32(2) {
+				restoreBroker(t, copied, &d.b)
+				reanchorsAndEnds(t, &d.b, d.cfg, opens+1)
+			}
+
+			restoreBroker(t, copied, &d.b)
+			e, _ := bootNode(t, &d.b, d.cfg)
+			tracker := findsItsTrackerElsewhere(t, e)
+			if h, err := e.core.Load().log.observe(t.Context(), tracker); err != nil || !h.AheadOfLog() {
+				t.Errorf("B's health is %+v (%v), want it past the log it lost its reanchor's record from", h, err)
+			}
+			view, err := e.ReanchorStatus(t.Context(), tracker.spec.Name)
+			if err != nil || view.Case != tc.which || view.Discards != nil {
+				t.Fatalf("ReanchorStatus = %+v (%v), want the %s case with nothing discarded", view, err, tc.which)
+			}
+			plan, err := e.Reanchor(t.Context(), ReanchorRequest{Stream: tracker.spec.Name,
+				Confirm: statelog.ConfirmationOf(view.CreatedAt), By: reanchorOperator})
+			if err != nil || plan.Generation != 3 {
+				t.Fatalf("B's reanchor = %+v (%v), want generation 3", plan, err)
+			}
+			waitUntil(t, 20*time.Second, "B to follow the log to its end", func() bool {
+				stats, err := tracker.log.Stats(t.Context())
+				return err == nil && trackerStands(e).Seq >= stats.LastSeq
+			})
+			holdsExactly(t, e, tc.holds...)
+		})
+	}
+}

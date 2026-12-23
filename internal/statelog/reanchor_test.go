@@ -794,6 +794,7 @@ type reanchorRunner struct {
 	created []time.Time
 	names   []time.Time
 	newest  []time.Time
+	openers []statelog.Opener
 	order   *[]string
 	during  func()
 }
@@ -811,6 +812,7 @@ func (r *reanchorRunner) Reanchored(cp statelog.Checkpoint) error {
 	r.created = append(r.created, cp.KeyedTo)
 	r.names = append(r.names, cp.StoredAt)
 	r.newest = append(r.newest, cp.NewestAt)
+	r.openers = append(r.openers, cp.Opener)
 	return nil
 }
 
@@ -1732,7 +1734,8 @@ func reanchorTheRunner(t *testing.T, h *applyHarness, born, rebuilt time.Time) {
 
 	// THE LOOP RESUMES on the adopted stream, from its head, in the new
 	// generation — the same runner, with no rebuild.
-	h.fetch.offer(1, env(1, "edit", "c", "op-3", 1))
+	// Its first record is the one the reanchor appended, by the instant that log gives it.
+	h.fetch.offerStored(1, reanchorCreated.Add(time.Second), env(1, "edit", "c", "op-3", 1))
 	h.fetch.offer(2, env(2, "edit", "d", "op-4", 1))
 	if err := h.run(2); err != nil {
 		t.Fatalf("the re-anchored loop: %v", err)
@@ -2397,16 +2400,8 @@ func TestAnAbandonedGenerationsRecordsAreVoidWhereItsReanchorIsFollowed(t *testi
 		t.Fatalf("the plan is %+v, want the abandoned case into generation 3 at the "+
 			"rows' own checkpoint, 10, abandoning what lies between 1 and 3", plan)
 	}
-	var after, before int64
-	if err := f.estate.Read(t.Context(), func(tx *sql.Tx) error {
-		return tx.QueryRowContext(t.Context(), `
-			SELECT void_after, void_before FROM statelog_cursor WHERE stream = ?`,
-			probeStream).Scan(&after, &before)
-	}); err != nil {
-		t.Fatalf("read the checkpoint: %v", err)
-	}
-	if after != 1 || before != 3 {
-		t.Fatalf("the checkpoint abandons (%d, %d), want (1, 3)", after, before)
+	if got, want := reanchorsOf(t, f.estate), []string{"1 to 3"}; !slices.Equal(got, want) {
+		t.Fatalf("the rows stand after the reanchors %v, want %v", got, want)
 	}
 
 	// THE APPLIER DROPS THE ABANDONED GENERATION'S RECORDS, over a checkpoint
@@ -2415,14 +2410,14 @@ func TestAnAbandonedGenerationsRecordsAreVoidWhereItsReanchorIsFollowed(t *testi
 	if err := h.estate.Tx(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `
 			INSERT INTO statelog_cursor
-				(stream, generation, seq, stream_created_at, updated_at,
-				 void_after, void_before, applied_version)
-			VALUES (?, 3, 0, ?, ?, 1, 3, 0)`,
+				(stream, generation, seq, stream_created_at, updated_at, applied_version)
+			VALUES (?, 3, 0, ?, ?, 0)`,
 			probeStream, store.EncodeTime(reanchorCreated), store.EncodeTime(reanchorCreated))
 		return err
 	}); err != nil {
 		t.Fatalf("seed the checkpoint: %v", err)
 	}
+	placeReanchor(t, h.estate, 3, 1, 0, statelog.Opener{})
 	stamped := func(seq uint64, id string, gen uint32) statelog.Envelope {
 		e := env(seq, "edit", id, "op-"+id, 1)
 		e.Gen = gen
@@ -2828,16 +2823,8 @@ func TestARestoredReanchorsLowerGenerationsAfterItsRecordAreVoid(t *testing.T) {
 	if plan.StaleAfter != 7_001 {
 		t.Fatalf("the plan voids old-generation records after %d, want 7001 — its generation record", plan.StaleAfter)
 	}
-	var staleAfter int64
-	if err := f.estate.Read(t.Context(), func(tx *sql.Tx) error {
-		return tx.QueryRowContext(t.Context(),
-			`SELECT stale_after FROM statelog_cursor WHERE stream = ?`, probeStream).
-			Scan(&staleAfter)
-	}); err != nil {
-		t.Fatalf("read the checkpoint: %v", err)
-	}
-	if staleAfter != 7_001 {
-		t.Fatalf("the checkpoint voids old-generation records after %d, want 7001", staleAfter)
+	if got, want := reanchorsOf(t, f.estate), []string{"1 to 2, stale after 7001"}; !slices.Equal(got, want) {
+		t.Fatalf("the rows stand after the reanchors %v, want %v", got, want)
 	}
 
 	// THE APPLIER VOIDS THEM, over a checkpoint carrying the rule.
@@ -2845,14 +2832,14 @@ func TestARestoredReanchorsLowerGenerationsAfterItsRecordAreVoid(t *testing.T) {
 	if err := h.estate.Tx(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `
 			INSERT INTO statelog_cursor
-				(stream, generation, seq, stream_created_at, updated_at,
-				 void_after, void_before, stale_after, applied_version)
-			VALUES (?, 2, 10, ?, ?, 1, 2, 11, 0)`,
+				(stream, generation, seq, stream_created_at, updated_at, applied_version)
+			VALUES (?, 2, 10, ?, ?, 0)`,
 			probeStream, store.EncodeTime(reanchorCreated), store.EncodeTime(reanchorCreated))
 		return err
 	}); err != nil {
 		t.Fatalf("seed the checkpoint: %v", err)
 	}
+	placeReanchor(t, h.estate, 2, 1, 11, statelog.Opener{})
 	stamped := func(seq uint64, id string, gen uint32) statelog.Envelope {
 		e := env(seq, "edit", id, "op-"+id, 1)
 		e.Gen = gen
@@ -2882,34 +2869,18 @@ func TestARestoredReanchorsLowerGenerationsAfterItsRecordAreVoid(t *testing.T) {
 //
 // A peer that adopts the re-anchoring node's snapshot before either got past the
 // records a copy-age node wrote in the old generation follows the log from the
-// same checkpoint, and must void them too — so the rule is on the checkpoint
-// row, which every artefact carries whole.
+// same checkpoint, and must void them too, so every artefact carries the
+// reanchor's row beside the checkpoint's.
 func TestARestoredCheckpointsRuleTravelsInASnapshot(t *testing.T) {
 	t.Parallel()
 	h := newJoinHarnessFrom(t, joinDonor{seed: func(t *testing.T, db store.ReplicatedHandle) {
-		t.Helper()
-		if err := db.Tx(t.Context(), func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(t.Context(), `
-				UPDATE statelog_cursor SET void_after = 0, void_before = 1,
-					stale_after = 4201 WHERE stream = ?`, probeStream)
-			return err
-		}); err != nil {
-			t.Fatalf("seed the donor's rule: %v", err)
-		}
+		placeReanchor(t, db, 1, 0, 4201, statelog.Opener{})
 	}})
 	if _, err := h.adopter(t).Join(t.Context()); err != nil {
 		t.Fatalf("Join: %v", err)
 	}
-	var staleAfter int64
-	if err := h.joinEstate.Read(t.Context(), func(tx *sql.Tx) error {
-		return tx.QueryRowContext(t.Context(),
-			`SELECT stale_after FROM statelog_cursor WHERE stream = ?`, probeStream).
-			Scan(&staleAfter)
-	}); err != nil {
-		t.Fatalf("read the adopted checkpoint: %v", err)
-	}
-	if staleAfter != 4_201 {
-		t.Fatalf("the adopted checkpoint voids old-generation records after %d, want the donor's 4201", staleAfter)
+	if got, want := reanchorsOf(t, h.joinEstate), []string{"0 to 1, stale after 4201"}; !slices.Equal(got, want) {
+		t.Fatalf("the adopted rows stand after the reanchors %v, want the donor's %v", got, want)
 	}
 }
 

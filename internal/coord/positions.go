@@ -49,6 +49,13 @@ type DomainPosition struct {
 	// as history the log may not hold.
 	CheckpointStoredAt time.Time `json:"checkpoint_stored_at,omitzero"`
 
+	// OpenerSeq and OpenerStoredAt name the generation record of the reanchor that
+	// placed this node's checkpoint, while its rows have not consumed it: every copy of
+	// the log holds the record at that checkpoint, and only this node's history holds
+	// this one. Zero for none. [DomainPosition.Judged] is how a peer reads them.
+	OpenerSeq      uint64    `json:"opener_seq,omitempty"`
+	OpenerStoredAt time.Time `json:"opener_stored_at,omitzero"`
+
 	// Snapshot is the newest VERIFIED snapshot this node holds, and its
 	// generation travels with it: a snapshot from before a reanchor is not
 	// a donor for a node that needs one after it, and a bare sequence
@@ -80,6 +87,16 @@ type DomainPosition struct {
 	// log refuses its own writes while this says so, as for a peer past the
 	// log's end, until the operator picks the history the fleet keeps.
 	LogDiverged bool `json:"log_diverged,omitempty"`
+}
+
+// Judged is the position by the record that says whether the log holds this node's
+// history: the one at its checkpoint, or the opener its rows have still to consume. Its
+// Seq is how far the node's rows reach on the log, never what they consumed.
+func (p DomainPosition) Judged() DomainPosition {
+	if p.OpenerSeq > p.Seq {
+		p.Seq, p.CheckpointStoredAt = p.OpenerSeq, p.OpenerStoredAt
+	}
+	return p
 }
 
 // NodePositions is one node's row in the register: every domain it runs, and

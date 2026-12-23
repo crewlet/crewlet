@@ -2518,7 +2518,7 @@ confirmation means *I looked at the thing I am re-anchoring*, which a verb feedi
 stamped into its configuration (`crewlet.created_at`), which a snapshot
 restore keeps.
 
-The three cases are where the log is followed **from**:
+The four cases are where the log is followed **from**:
 
 - **recreated**: the stream is not the one this node's rows are keyed to, so it
   is followed from its first surviving record;
@@ -2540,10 +2540,17 @@ The three cases are where the log is followed **from**:
   missing, but it continues in a generation only a peer the fleet has since
   **evicted** held; it is followed from this node's own checkpoint, in the
   generation after the evicted peer's, and every record of the generation it
-  skips is void.
+  skips is void;
+- **repeated**: it is the same stream, restored from a copy older than this
+  node's own last reanchor of it, before its rows had read that one's record.
+  It is followed from this node's own checkpoint again, as that reanchor had it.
+  What another node wrote in the generation it opened since is void, so the verb
+  names the newest such record and refuses unless you pass `-discard`. After a
+  *restored* reanchor the case is *restored* again.
 
 A same-stream log that reaches the checkpoint, holding there the record the
-checkpoint names, and continues in no abandoned generation is none of these:
+checkpoint names and the record of this node's last reanchor, and continues in
+no abandoned generation, is none of these:
 the verb prints that there is nothing to re-anchor. The answer names the case and the sequence the checkpoint went to, and,
 with `-discard`, the newest record it discarded.
 

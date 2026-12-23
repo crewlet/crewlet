@@ -522,7 +522,7 @@ func TestEstablishedRefusesEachSideForItsOwnReason(t *testing.T) {
 	}
 }
 
-// HEALTH IS NINETEEN FIELDS, DECLARED ONCE.
+// HEALTH IS TWENTY FIELDS, DECLARED ONCE.
 //
 // Copied per reader, it becomes lists that disagree, and the fields most
 // likely dropped are the NILABLE ones, which carry "unknown" rather than
@@ -532,12 +532,12 @@ func TestEstablishedRefusesEachSideForItsOwnReason(t *testing.T) {
 // register's heartbeat carries the divergence as a flag, so neither reads it.
 // The nineteenth, KeyedTo, is read by whoever judges the floor, and by none of the
 // four: they take the floor as judged, and the heartbeat publishes the instant of its
-// own [statelog.Stance].
+// own [statelog.Stance]. The twentieth, OpenerLost, is read through AheadOfLog, as LastSeq is.
 func TestHealthCarriesEveryFieldItsContractsCite(t *testing.T) {
 	t.Parallel()
 	typ := reflect.TypeFor[statelog.Health]()
-	if got := typ.NumField(); got != 19 {
-		t.Fatalf("Health has %d fields, want 19 — this struct is cited from the "+
+	if got := typ.NumField(); got != 20 {
+		t.Fatalf("Health has %d fields, want 20 — this struct is cited from the "+
 			"framework's contracts, the readiness gate, the operator surface and "+
 			"the register's heartbeat, and a field added here without a reason "+
 			"is a field one of them will not know about", got)
