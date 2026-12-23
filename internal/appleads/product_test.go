@@ -728,6 +728,33 @@ func TestABodyNamingAnotherAccountsObjectIsRefused(t *testing.T) {
 	}
 }
 
+// A BODY'S ID IS HELD TO THE PATH'S SHAPE: one an object's path could not take
+// is refused as invalid and no ad group is asked for, while an ID in digits,
+// written as a number or as text, is read.
+//
+// Mutation: read a body's ID as the call wrote it, and this fails.
+func TestABodysIDIsHeldToThePathsShape(t *testing.T) {
+	t.Parallel()
+	prepare := func(id any) (*apple, error) {
+		a := newApple()
+		p, _ := product(t, a, company("operate", true))
+		_, err := p.Prepare(t.Context(), call("k1", appleads.ToolSpend, map[string]any{"operation": "keywordsPost",
+			"body": map[string]any{"adGroupId": id, "text": "notes", "matchType": "EXACT"}, "reason": "grow"}))
+		return a, err
+	}
+	for _, id := range []any{"801/ads", "801?fields=id", "801#1", "801%2Fads", "..", []any{801}} {
+		if a, err := prepare(id); refusal(err) != growth.RefusedInvalid || a.asked("/v1/adgroups/") {
+			t.Errorf("the ad group %v = %v after the requests %v, want it refused as invalid before one", id, err,
+				a.requests)
+		}
+	}
+	for _, id := range []any{801, "801"} {
+		if a, err := prepare(id); refusal(err) == growth.RefusedInvalid || !a.asked("/v1/adgroups/801 ") {
+			t.Errorf("the ad group %v = %v after the requests %v, want it read", id, err, a.requests)
+		}
+	}
+}
+
 // A creative no ad serves is changed at once; one an ad serves is public.
 //
 // Mutation: lower the class without reading the ads, and a creative customers
