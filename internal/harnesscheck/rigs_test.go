@@ -48,6 +48,9 @@ type rig struct {
 	// spent is what its provider refuses a spent account with, where that is not
 	// what most serving its API say ([spentAccounts]).
 	spent wiretest.Refusal
+	// staysPut is a harness that continues a session only at the path it began
+	// at: its boxes all have one path, as a container's and a pod's do.
+	staysPut bool
 	// receiptsByResume is a harness whose session shows a note only as this
 	// build knows its release to rebuild one ([takenSession.resumeRead]).
 	receiptsByResume bool
@@ -150,8 +153,9 @@ var rigs = map[string]rig{
 			`current token quota, please check your account balance","type":"exceeded_current_quota_error"}}`},
 	},
 	executor.HermesName: {
-		model: "openrouter/stand-in",
-		env:   map[string]string{"OPENROUTER_API_KEY": key},
+		model:    "openrouter/stand-in",
+		env:      map[string]string{"OPENROUTER_API_KEY": key},
+		staysPut: true,
 		// It loads the skills of a repository its person trusts, by its path; and
 		// its tool search is on, which it is otherwise only past so many tools.
 		home: map[string]string{".hermes/config.yaml": hermesProvider + "tools:\n  tool_search:\n    enabled: \"on\"\n" +
