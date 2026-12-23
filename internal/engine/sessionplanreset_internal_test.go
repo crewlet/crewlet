@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -34,7 +35,7 @@ func TestTheResetGateWaitsForEveryReader(t *testing.T) {
 			mediaRow("data-a", reset), mediaRow("data-b", reset)}},
 		"a log reader that reads all but it": {rows: []fieldReader{mediaRow("data-a", reset),
 			mediaRow("data-b", readsWithout(reset...))}, seatStamp: sandbox.MediaStampVersion,
-			want: "node data-b does not read " + reset[0]},
+			want: fmt.Sprintf("node data-b does not read %q", reset[0])},
 		"a log reader that has not said": {rows: []fieldReader{mediaRow("data-a", reset),
 			mediaRow("data-b", nil)}, seatStamp: sandbox.MediaStampVersion, want: "node data-b has not said"},
 		"a live log reader with no row": {rows: []fieldReader{mediaRow("data-a", reset)},
