@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -268,6 +269,48 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
 				t.Errorf("the run's error stream says %q of a login, want %q", got, want)
 			}
 		})
+	}
+}
+
+// A START ITS SCRIPT REFUSES OVER A LINKED DIRECTORY RECORDS NO SESSION: the box
+// could not make a directory of its own, so no harness was asked for the session the
+// run was to continue. Its collection says it continued none, where one that did and
+// never began its turn counts against that session, and the next start continues it.
+//
+// Mutation, red: write the record before the script settles the directory.
+func TestAClaudeStartRefusedOverALinkedDirectoryRecordsNoSession(t *testing.T) {
+	t.Parallel()
+	runner, box := sessionBox(t, "2.1.330")
+	p := executor.PathsFor(box)
+	if err := os.Symlink(t.TempDir(), p.ClaudeConfigDir()); err != nil {
+		t.Fatal(err)
+	}
+	_, ran := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "begin"})
+	if ran.SessionID == "" || !ran.Success {
+		t.Fatalf("the first run: %+v\n%s", ran, boxFile(t, box, p.Err()))
+	}
+	goOn := sandbox.RunRequest{Brief: "carry on", Resume: ran.SessionID}
+	refuses, started := p.BinDir()+"/ln", filepath.Join(box.Home(), "argv")
+	writeBoxStandIn(t, box, refuses, "#!/bin/sh\ncase \"$*\" in *'"+p.ClaudeRunConfig()+"/projects') exit 1 ;; esac\nexec /bin/ln \"$@\"\n")
+	if err := errors.Join(os.RemoveAll(p.ClaudeRunConfig()), os.Remove(started)); err != nil {
+		t.Fatal(err)
+	}
+	_, res := runToEnd(t, runner, box, goOn)
+	said := boxFile(t, box, p.Err())
+	if _, err := os.Stat(started); !os.IsNotExist(err) || !strings.Contains(said, "/projects, so the run does not start\n") {
+		t.Fatalf("the script refused no start (%v): %s", err, said)
+	}
+	if record, err := os.ReadFile(p.SessionRecord()); !os.IsNotExist(err) { //nolint:gosec // the case's own file
+		t.Errorf("a start its script refused left the record %q (%v)", record, err)
+	}
+	if res.Success || res.Continued {
+		t.Errorf("a start its script refused is collected as success %v, continued %v, want neither", res.Success, res.Continued)
+	}
+	if err := os.Remove(refuses); err != nil {
+		t.Fatal(err)
+	}
+	if _, res = runToEnd(t, runner, box, goOn); !res.Continued || !res.Success {
+		t.Errorf("the next start has continued %v, success %v, want both:\n%s", res.Continued, res.Success, boxFile(t, box, p.Err()))
 	}
 }
 

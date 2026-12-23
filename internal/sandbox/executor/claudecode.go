@@ -256,7 +256,8 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	}
 	b.WriteString(claudeSessionGate(session, paths, req.FreshWiring != nil && configPath != ""))
 	// WHERE IT KEEPS ITS STATE, before what the totals read off it, and whose
-	// sign-in it uses, before the record that says so.
+	// sign-in it uses, before the record that says so: a start refused here leaves
+	// none, or it would count against a session no harness was asked for.
 	b.WriteString(claudeHome(paths, true) + uncheckedShell + claudeSignInSaid(req, paths))
 	// THE RECORD, before the harness starts, so a run killed before it reported
 	// anything still says which session it took up, and why it began again
