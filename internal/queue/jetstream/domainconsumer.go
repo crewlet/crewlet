@@ -839,9 +839,8 @@ func (d consumerDrift) firstMatters() bool {
 // driftOf is how a consumer that has delivered through `delivered`,
 // acknowledged every record through `ackFloor` and holds `inFlight`
 // unacknowledged deliveries stands against a checkpoint at `after`, on a stream
-// whose first record past the lower of `delivered` and `after` is `first` (zero
-// when unknown). Pure over values, so which consumers are kept is tested without
-// a broker.
+// whose first record past the lower of `delivered` and `after` is `first`, zero
+// when unknown. Pure over values, so it is tested without a broker.
 //
 // The order is the order of harm: acknowledged-past no waiting repairs,
 // delivered-past stalls a strict log for the ack window, in-flight holds
