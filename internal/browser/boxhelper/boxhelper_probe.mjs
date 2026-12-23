@@ -541,7 +541,8 @@
 //   {"op":"framed","url":U,"gone":G}       answer once a frame of the page in
 //                                          view of that supervisor is at U, or
 //                                          with G true once none is, as
-//                                          Playwright tells the page
+//                                          Playwright tells the page, and the
+//                                          browser has it there too
 //   {"op":"asking","url":U,"n":N}          answer once that supervisor's guard
 //                                          waits for N answers of the page in
 //                                          view's frame at U
@@ -1407,6 +1408,29 @@ function focusing(doc, depth, node, tag) {
     },
     detach: async () => {},
   }
+}
+
+// browserAt settles once the browser itself has page's frame at url, which
+// Playwright and the page's server may hear of before it, a batch sent by then
+// going unanswered. A frame drawn in its page's process is no target of the
+// browser's, so its page's word is all there is.
+async function browserAt(page, url) {
+  const frame = page.frames().find((f) => f.url() === url)
+  if (frame === undefined) return
+  try {
+    await (await page.context().newCDPSession(frame === page.mainFrame() ? page : frame)).detach()
+  } catch (err) {
+    if (String(err?.message).includes("part of the parent frame's session")) return
+    throw err
+  }
+  console.error(`framed: waiting for the browser to have ${url}`)
+  const session = await page.context().browser().newBrowserCDPSession()
+  await new Promise((resolve, reject) => {
+    const told = ({ targetInfo }) => targetInfo.url === url && resolve()
+    for (const event of ["Target.targetCreated", "Target.targetInfoChanged"]) session.on(event, told)
+    session.send("Target.setDiscoverTargets", { discover: true }).catch(reject)
+  })
+  await session.detach()
 }
 
 const commands = {
@@ -2390,20 +2414,24 @@ const commands = {
   },
   // framed answers once a frame of the page in view is at url, or with gone
   // once none is: Playwright sets a frame's address, or forgets the frame, as
-  // it tells the page, in one turn.
+  // it tells the page, in one turn. Until then each telling goes to stderr
+  // with where the frames are, which a case that waits in vain fails with. A
+  // frame at url is waited for in the browser too (browserAt).
   async framed({ url, gone = false }) {
     const page = attachedControl?.view.pages.view?.page
     if (page === undefined) throw new Error("no page is in view")
     const tells = ["framenavigated", "framedetached"]
     await new Promise((resolve) => {
       const told = () => {
-        if (page.frames().some((frame) => frame.url() === url) === gone) return
+        const at = page.frames().map((frame) => frame.url())
+        if (at.includes(url) === gone) return void console.error(`framed: the page's frames are at ${at.join(", ")}`)
         for (const event of tells) page.off(event, told)
         resolve()
       }
       for (const event of tells) page.on(event, told)
       told()
     })
+    if (!gone) await browserAt(page, url)
     return { url }
   },
   // asking answers once the guard waits for n answers of the frame at url.
