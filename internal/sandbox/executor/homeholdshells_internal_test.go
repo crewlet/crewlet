@@ -321,8 +321,9 @@ func TestAnEditTakenBackIsSaidOnlyForADeadHolder(t *testing.T) {
 }
 
 // THE PERSON'S OWN HOME FILE STAYS HELD WHERE IT COULD NOT GO BACK, UNDER EVERY SHELL
-// A BOX MAY RUN: a launch that fails as it gives it back for a dead run leaves it to
-// the next, which holds it, never the dead run's text.
+// A BOX MAY RUN: a launch that fails as it gives it back for a dead run, the file
+// emptied for it by then, leaves the shared copy whole, and the next launch gives
+// that back and holds it, never what stands in the file.
 //
 // Mutation: remove the dead run's entry before the person's own is back.
 func TestAPersonsFileThatCouldNotGoBackStaysHeld(t *testing.T) {
@@ -339,8 +340,12 @@ func TestAPersonsFileThatCouldNotGoBackStaysHeld(t *testing.T) {
 		p := s.paths[1]
 		code, _, said := saidUnder(t, argv, "", `cat() { case $1 in *`+heldShared+`) return 1;; esac; command cat "$@"; }; `+
 			holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box))
-		if code == 0 || !strings.Contains(said, "was not put back") || readAt(s.target) != run {
+		if code == 0 || !strings.Contains(said, "was not put back") || readAt(s.target) != "" {
 			t.Fatalf("the premise: the hold ended %d saying %q, the file reading %q", code, said, readAt(s.target))
+		}
+		if kept := readAt(s.target + heldShared); kept != person || len(s.entries()) != 1 {
+			t.Errorf("past it the shared copy reads %q beside %d entries, want the person's own and the dead run's entry",
+				kept, len(s.entries()))
 		}
 		s.back(1, true)
 		s.hold(1)
