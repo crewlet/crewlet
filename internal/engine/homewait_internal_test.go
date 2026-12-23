@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -130,7 +131,7 @@ func TestAStartWaitingForASilentClusterEndsWithItsTurn(t *testing.T) {
 			k.ctx = ctx
 
 			l := k.launcher("t2", k.read("t2"))
-			l.fence = k.e.seatFence(k.seat.Handle())
+			l.fence, l.handsBack = k.e.seatFence(k.seat.Handle()), true
 			basis := l.ProbeSession(k.ctx)
 			if !basis.ContinuesBase() {
 				t.Fatalf("the launch continues %+v, want the conversation's last turn", basis)
@@ -143,22 +144,100 @@ func TestAStartWaitingForASilentClusterEndsWithItsTurn(t *testing.T) {
 			if kind := runner.ErrorKind(err); !tc.ended(err) || kind != tc.kind {
 				t.Errorf("the launch = %v, recorded as %q; want it ended by the stop, as %q", err, kind, tc.kind)
 			}
-			d := &Dispatcher{NoteDeferred: func(string) {},
-				Turn: func(context.Context, Request) (turn.Result, error) { return turn.Result{}, err },
-				Failure: func(context.Context, string, error) (string, bool, error) {
-					t.Error("the seat was counted a failure")
-					return "", false, nil
-				}}
-			got := d.Dispatch(t.Context(), k.seat.Handle(), []*events.Event{
-				events.New(types.TaskAssigned{TaskID: "task-1"}, events.TraceContext{})})
-			if got.Outcome != tc.mail.Outcome || got.Cause != tc.mail.Cause {
-				t.Errorf("its mail was answered %s (%q), want %s (%q)",
-					got.Outcome, got.Cause, tc.mail.Outcome, tc.mail.Cause)
-			}
+			k.settles(t, err, tc.mail)
 			if jobs := k.jobs.Started(); len(jobs) != 0 {
 				t.Errorf("%d jobs started, want none", len(jobs))
 			}
 		})
+	}
+}
+
+// A DRAIN ENDS A LAUNCH'S WAIT FOR ROOM ONLY WHERE ITS TURN'S MESSAGES CAN GO BACK, for
+// the seat's next node to start the turn on. Any other waits on and starts once there is
+// room, since ended it would lose the turn: a relaunch, made as the turn resumes, with
+// what its runs did; a meet's turn, whose message was settled before it ran; and one with
+// a message on its last delivery.
+//
+// Mutations, each red: hand no launch word of the drain, or every one; judge by whether
+// the turn resumed; or leave out the last delivery.
+func TestADrainEndsAWaitForRoomOnlyWhereTheTurnsMessagesCanGoBack(t *testing.T) {
+	t.Parallel()
+	ev := events.New(types.TaskAssigned{TaskID: "task-1"}, events.TraceContext{})
+	for name, tc := range map[string]struct {
+		req     Request
+		left    int
+		resumed *sandbox.BudgetWindow
+		goes    bool
+	}{
+		"a message's turn":      {req: Request{HandsBack: true}, left: 7, goes: true},
+		"on its last delivery":  {req: Request{HandsBack: true}},
+		"a meet's turn":         {left: 7},
+		"a resumed turn's next": {left: 7, resumed: &sandbox.BudgetWindow{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				room := sandbox.BoxRoom{Memory: 8 << 30, CPU: 8000}
+				budget := sandbox.NewBoxBudget(room, nil)
+				k := newConversingLaunch(t, 0, 0, func(o *sandbox.CoordinatorOptions) { o.BoxBudget = budget })
+				k.e.boxMemory.Store(&boxMemory{room: room})
+				held, err := budget.Admit(t.Context(), room, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				l := k.launcher("t1", nil)
+				tc.req.Events = []*events.Event{ev}
+				l.handsBack = handsBack(queue.WithHeadroom(t.Context(), []queue.Headroom{{ID: ev.ID, Left: tc.left}}),
+					tc.req)
+				l.relaunchRefusedIn = tc.resumed
+				// A BOUND FOR A WAIT NOTHING ENDS, which the case then fails by.
+				ctx, cancel := context.WithTimeout(k.ctx, time.Hour)
+				defer cancel()
+				k.ctx = ctx
+				ended := make(chan error, 1)
+				go func() {
+					_, err := k.launch(t, l, runner.SessionBasis{}, "")
+					ended <- err
+				}()
+				synctest.Wait()
+				coordinator := k.e.sandbox.Load().coordinator
+				if waits := coordinator.RoomWaits(); waits.Launches != 1 {
+					t.Fatalf("the premise: the launch waits for room, read %+v", waits)
+				}
+				drains(k)
+				time.Sleep(time.Minute)
+				waits := coordinator.RoomWaits().Launches
+				held.Release()
+				err = <-ended
+				if jobs := len(k.jobs.Started()); !tc.goes && (waits != 1 || err != nil || jobs != 1) {
+					t.Errorf("a minute into the drain %d launches waited, and the launch ended %v with %d jobs "+
+						"started; want it waiting, then started", waits, err, jobs)
+				} else if tc.goes && (waits != 0 || !byDrain(err) || jobs != 0) {
+					t.Errorf("a minute into the drain %d launches waited, and the launch ended %v with %d jobs "+
+						"started; want it ended by the drain", waits, err, jobs)
+				}
+				if tc.goes {
+					k.settles(t, err, queue.Result{Outcome: queue.OutcomeDefer, Cause: queue.DeferDraining})
+				}
+			})
+		})
+	}
+}
+
+// settles asserts that the mail of a turn whose launch ended with err is answered as
+// want, with no failure of the seat's counted.
+func (k conversingLaunch) settles(t *testing.T, err error, want queue.Result) {
+	t.Helper()
+	d := &Dispatcher{NoteDeferred: func(string) {},
+		Turn: func(context.Context, Request) (turn.Result, error) { return turn.Result{}, err },
+		Failure: func(context.Context, string, error) (string, bool, error) {
+			t.Error("the seat was counted a failure")
+			return "", false, nil
+		}}
+	got := d.Dispatch(t.Context(), k.seat.Handle(), []*events.Event{
+		events.New(types.TaskAssigned{TaskID: "task-1"}, events.TraceContext{})})
+	if got.Outcome != want.Outcome || got.Cause != want.Cause {
+		t.Errorf("its mail was answered %s (%q), want %s (%q)", got.Outcome, got.Cause, want.Outcome, want.Cause)
 	}
 }
 
@@ -205,7 +284,7 @@ func TestALaunchEndsOnTheHomeItsLeadCouldNotAskFor(t *testing.T) {
 				unasked: sandbox.Because(sandbox.WhyProviderUnavailable, errors.New("the API server is away"))})
 
 			l := k.launcher("t2", k.read("t2"))
-			l.fence = k.e.seatFence(k.seat.Handle())
+			l.fence, l.handsBack = k.e.seatFence(k.seat.Handle()), true
 			basis := l.ProbeSession(k.ctx)
 			if !basis.ContinuesBase() || basis.Base.HomeUnread == nil || !basis.Base.HomeUnread.Waited || asked != 1 {
 				t.Fatalf("the premise: the lead read %+v after asking %d times, want its home unread after one wait",

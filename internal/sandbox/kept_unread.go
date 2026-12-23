@@ -2,10 +2,8 @@ package sandbox
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 )
@@ -15,7 +13,7 @@ import (
 // ([Coordinator.KeptBoxOf]), which says whether the run may find it, and by the
 // launch, which takes it. Where the API holding it does not answer, only the
 // cell the launch would take is asked again, and a lead whose wait ran out ends
-// the launch ([keptTake].err), so the start waits once.
+// the launch ([Coordinator.lostAtLead]), so the start waits once.
 
 // HomeReader is who a turn's home is looked for on behalf of.
 type HomeReader struct {
@@ -51,61 +49,20 @@ func (u *HomeUnread) Error() string {
 
 func (u *HomeUnread) Unwrap() error { return u.Err }
 
-// keptWaitEvery is how often a wait for a home asks whether it is over: a
-// person's stop reaches the turn within a second, and each ask reads this
-// node's memory.
-const keptWaitEvery = time.Second
-
-// waitOver is why the wait of req's launch for a cluster is over, nil while it
-// is not: the launch's own end, or its node draining. A DRAIN ENDS IT though no
-// fence closes on one, since it waits for every running turn and has no limit of
-// its own, so the host's cutoff would meet a turn that did nothing but wait; its
-// trigger goes to the seat's next node.
-func (c *Coordinator) waitOver(ctx context.Context, req LaunchRequest) error {
-	if err := c.launchOver(ctx, req); err != nil {
-		return err
+// lostAtLead ends req's launch where its lead waited for the home it would take and
+// was not told of it ([HomeUnread.Waited]), nil for any other: waiting as long again
+// would only hold the turn twice as long. Asked by [Coordinator.Launch] before it reads
+// what its box is given, which nobody would use.
+func (c *Coordinator) lostAtLead(ctx context.Context, m *Manager, req LaunchRequest, opened PendingRun) error {
+	want := req.Session
+	if hostRecordsIn(m) == nil || want == nil || !want.Base || want.HomeUnread == nil || !want.HomeUnread.Waited {
+		return nil
 	}
-	if req.Draining != nil {
-		return req.Draining()
+	keeper := keeperIn(m, req.Spec.Placement)
+	if !c.takesLeft(keeper, opened) || recordsHome(keeper, opened) == nil {
+		return nil
 	}
-	return nil
-}
-
-// whileWaiting is ctx, ended with [Coordinator.waitOver]'s answer as its cause
-// once the wait of req's launch is over. The turn's context ends for neither a
-// stop, a seat that moved nor a drain, so a wait that asked nothing would hold
-// each for its whole length.
-func (c *Coordinator) whileWaiting(ctx context.Context, req LaunchRequest) (context.Context, func()) {
-	ctx, end := context.WithCancelCause(ctx)
-	go func() {
-		tick := time.NewTicker(keptWaitEvery)
-		defer tick.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-tick.C:
-				if why := c.waitOver(ctx, req); why != nil {
-					end(why)
-					return
-				}
-			}
-		}
-	}()
-	return ctx, func() { end(context.Canceled) }
-}
-
-// askedUntil is err, a home's cell not answering under ctx
-// ([Coordinator.whileWaiting]). A WAIT SOMETHING ENDED IS THAT END, a call its
-// caller gave up on ([context.Canceled]), and never the cluster's failure:
-// marked as one, a person's stop or a drain would be told as an outage. So err
-// is told in words and never wrapped.
-func askedUntil(ctx context.Context, err error) error {
-	why := context.Cause(ctx)
-	if err == nil || errors.Is(ctx.Err(), why) {
-		return err // nothing ended it, or its caller's own end
-	}
-	return fmt.Errorf("the wait for it was ended: %w (%w: %s)", why, ctx.Err(), err.Error())
+	return c.homeUnread(ctx, req, want.HomeUnread).err
 }
 
 // homeLeft is the record of the home turn left in a cell keeping its own
@@ -142,7 +99,7 @@ func (c *Coordinator) homeOf(ctx context.Context, own selfRecording, placement P
 	defer end()
 	r, found, err := recordOf(asking, store, turn)
 	if unasked(asking, err) {
-		return KeptBox{}, false, &HomeUnread{Waited: at == 0, Err: askedUntil(asking, err)}
+		return KeptBox{}, false, &HomeUnread{Waited: at == 0, Err: waitedUntil(asking, err)}
 	}
 	if err != nil || found {
 		return r, found, err

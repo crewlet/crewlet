@@ -201,6 +201,40 @@ func (n *KeptHomesNode) KeepOnDisk(t *testing.T, base string) func() (KeptBox, b
 	}
 }
 
+// Launching opens turn's row as its launch does before it has a box: launching,
+// naming none.
+func (n *KeptHomesNode) Launching(t *testing.T, turn string) {
+	t.Helper()
+	run, err := n.rig.pending.BeginLaunch(t.Context(), PendingRun{
+		TurnID: turn, AgentHandle: "swe", AgentID: sweID, Role: "SWE", Harness: "claude-code",
+		ConversationKey: "chat:D1", CreatedAt: n.rig.now, LaunchNode: n.rig.coordinator.node,
+		Placement: string(Kubernetes),
+	}, Fence{})
+	if err != nil || run.Status != StatusLaunching || run.SandboxID != "" {
+		t.Fatalf("BeginLaunch = %s, box %q, %v; want it launching, with none", run.Status, run.SandboxID, err)
+	}
+}
+
+// Ended ends turn's row and deletes it, as the seat's next holder ends a launch
+// its last left.
+func (n *KeptHomesNode) Ended(t *testing.T, turn string) {
+	t.Helper()
+	finish(t, n.rig, turn)
+}
+
+// Sweep is one pass of the node's waiter over the boxes on its host
+// ([Waiter.sweep]).
+func (n *KeptHomesNode) Sweep(t *testing.T) {
+	t.Helper()
+	manager := func() *Manager { return n.manager }
+	waiter, err := NewWaiter(WaiterOptions{Fleet: fleetOf(nil), Queue: n.rig.queue, Pending: n.rig.pending,
+		Manager: manager, Kept: n.rig.coordinator, Readings: nodeReadings(t, manager)})
+	if err != nil {
+		t.Fatalf("NewWaiter: %v", err)
+	}
+	waiter.sweep(t.Context(), n.manager, nil, "")
+}
+
 // CapturedLogs is what the process logs from here to t's end, for a case that
 // runs alone: the logger is the process's.
 func CapturedLogs(t *testing.T) func() string {
@@ -270,6 +304,10 @@ func (n *KeptHomesNode) TakeUnder(ctx context.Context, base, turn string, spec S
 	req.Fence, req.Draining = n.Fence, n.Draining
 	req.holds = &launchHolds{of: &n.rig.coordinator.boxClaims}
 	defer req.holds.end()
+	// AS ITS LAUNCH ASKS FIRST ([Coordinator.Launch]).
+	if err := n.rig.coordinator.lostAtLead(ctx, n.manager, req, opened); err != nil {
+		return false, "", err
+	}
 	took := n.rig.coordinator.takeKept(ctx, n.manager, req, opened)
 	return took.box != nil, took.reason, took.err
 }

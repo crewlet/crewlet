@@ -1740,7 +1740,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 		// its job's record, so this segment's relaunch waits for its brief's
 		// room no longer than that window ([agentLauncher.continuedFloor]).
 		Launcher: e.agentRunFor(company, in.Turn.Handle(), turnIdentity.Context, nil, nil,
-			nil, notes, &refusedIn),
+			nil, false, notes, &refusedIn),
 		Budget: tel.budget.budget(),
 
 		// THE SAME FENCE THE DISPATCH PATH GETS, and a parked run needs it

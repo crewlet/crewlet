@@ -1293,3 +1293,46 @@ func TestTheSweepDeletesOnlyAClaimANodeLeftUnchanged(t *testing.T) {
 		t.Errorf("claims %v after two passes, want %s swept, %s and %s's kept", claims, left, written, kept)
 	}
 }
+
+// A HOME A LAUNCH TOOK STAYS WHILE THE RUN IS LAUNCHING, though its row names no
+// box and the home's record names the old one: the host's sweep leaves the pod
+// that owns the home, in the take and until the job starts. Once the run is over
+// both are the sweep's to end, and the home's next turn is told it was taken.
+//
+// Mutation: free a launching run's box ([sandbox.Waiter]'s sweep), and the home
+// goes from under its launch.
+func TestTheHostsSweepLeavesATakenHomeWhileItsRunIsLaunching(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	homes := f.homes(t, "f1eet/node-1")
+	_, record := keepOneOf(t, homes, sandbox.KeptBox{Handle: "swe", Harness: "claude-code", MemoryLaunch: "m-1",
+		BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
+	node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
+	swept := func(when string) {
+		t.Helper()
+		before := f.cluster.Pods()
+		if len(before) != 1 {
+			t.Fatalf("pods %v %s, want the launch's alone", before, when)
+		}
+		node.Sweep(t)
+		if pods, claims := f.cluster.Pods(), f.cluster.Claims(); !slices.Equal(pods, before) || len(claims) != 1 {
+			t.Errorf("the sweep %s left pods %v and claims %v, want %v on its home", when, pods, claims, before)
+		}
+	}
+	taking := false
+	node.RevertsSetup(t, "", func() error { taking = true; swept("in the take"); return nil })
+	node.Launching(t, "t2")
+	has, reason, err := node.TakeUnder(t.Context(), record.Turn, "t2", conversing("t2"))
+	if err != nil || !has || !taking {
+		t.Fatalf("the launch has the home %v (%q, %v), swept in its take %v; want both", has, reason, err, taking)
+	}
+	swept("between the take and the job's start")
+	node.Ended(t, "t2")
+	node.Sweep(t)
+	if pods, claims := f.cluster.Pods(), f.cluster.Claims(); len(pods) != 0 || len(claims) != 0 {
+		t.Errorf("the sweep left pods %v and claims %v of a run that is over, want none", pods, claims)
+	}
+	if got := lossOf(t, f, "t1"); got != executorkeep.BoxTaken {
+		t.Errorf("the record says the home went as %q, want taken", got)
+	}
+}

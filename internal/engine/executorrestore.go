@@ -569,7 +569,7 @@ func (l *agentLauncher) boxesLeft(coordinator *sandbox.Coordinator, manager *san
 		}
 	}
 	return seatBoxesLeft{coordinator, sandbox.HomeReader{Cells: append(ready, sitting...),
-		Fence: l.fence, Draining: l.engine.draining}}
+		Fence: l.fence, Draining: l.draining()}}
 }
 
 // keptBoxBasis is basis with the box its conversation's last turn left, where

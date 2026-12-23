@@ -21,9 +21,11 @@ import (
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -598,8 +600,10 @@ func TestTheEnginesViewOfASeatsToolsSaysWhichWritesItPresumes(t *testing.T) {
 // broke, or as its first launch failed once its run was recorded, ends failed
 // saying so, its error redacted in its own account before any path to the log redacts it.
 //
+// One a drain or its seat's move ended is told as let go, for nothing of it broke.
+//
 // Mutation: read the decision off LastReview, drop the breach's account, leave
-// the stop's author off, or quote an abandoned turn's or launch's error
+// the stop's author off, tell a launch let go as abandoned, or quote an abandoned turn's or launch's error
 // unredacted, and a field below says something else.
 func TestTheEndCarriesTheTurnsOwnDecisionAndBreach(t *testing.T) {
 	t.Parallel()
@@ -634,6 +638,13 @@ func TestTheEndCarriesTheTurnsOwnDecisionAndBreach(t *testing.T) {
 		strings.Contains(launchEnd.Failure, leakedToken) {
 		t.Fatalf("the abandoned launch's ending is %+v, want it failed, saying why, its error redacted",
 			launchEnd)
+	}
+	for _, end := range []error{node.ErrDraining, seat.ErrSeatMoved} {
+		letGo := launchAbandonedEnding(turn.Result{}, reply, fmt.Errorf("sandbox: %w", end))
+		if !strings.Contains(letGo.Failure, "let go before its run started") ||
+			!strings.Contains(letGo.Failure, end.Error()) || strings.Contains(letGo.Failure, "abandoned") {
+			t.Errorf("a launch ended by %q is told as %q, want it let go", end, letGo.Failure)
+		}
 	}
 	stop := &stopError{pause: coord.SeatPause{By: "jane", Reason: "wrong repository", StopRunning: true}}
 	stopped := stoppedEnding(turn.Result{Decision: phase.Done}, reply, stop)

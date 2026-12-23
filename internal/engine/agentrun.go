@@ -94,6 +94,11 @@ type agentLauncher struct {
 	// [agentLauncher.refusedIn].
 	delivery []uuid.UUID
 
+	// handsBack is whether the turn's messages can go back to its seat's inbox
+	// ([handsBack]), so that a drain may end what its launch waits for
+	// ([agentLauncher.draining]). False on a resumed segment, which has none left.
+	handsBack bool
+
 	// fence is the turn's, built with the launcher as the turn's own is: what
 	// the probe, which is handed none, asks while it waits for a cluster.
 	fence func() error
@@ -545,7 +550,7 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		// [sandbox.LaunchRequest.Fence]: a stop that lands while this
 		// launch is being built either finds the row or is refused here.
 		Fence:    req.Fence,
-		Draining: e.draining,
+		Draining: l.draining(),
 	}))
 	holds.settle(err)
 	if err != nil {
@@ -841,6 +846,23 @@ func (l *agentLauncher) droppedAlone(ctx context.Context, s *runner.SessionConti
 // resumed reports whether a resumed segment makes l's launches, by the window
 // only its launcher holds ([agentLauncher.relaunchRefusedIn]).
 func (l *agentLauncher) resumed() bool { return l.relaunchRefusedIn != nil }
+
+// draining is what a launch of l's waits by once its node drains
+// ([sandbox.LaunchRequest.Draining]): [node.ErrDraining], which hands the turn's
+// messages to the seat's next node. NIL WHERE THEY CANNOT GO BACK
+// ([agentLauncher.handsBack]): ending it would lose the turn, a resumed one with what
+// its runs did, where a launch that waits on may still start.
+func (l *agentLauncher) draining() func() error {
+	if !l.handsBack {
+		return nil
+	}
+	return func() error {
+		if l.engine.ShuttingDown() {
+			return node.ErrDraining
+		}
+		return nil
+	}
+}
 
 // refusedIn is every window an earlier try of this launcher's work was refused
 // below its floor in, none where none is known: on a resumed segment, the one
@@ -1449,11 +1471,12 @@ func bridgeServers(endpoint string, s *mcpbridge.Session, wait time.Duration) ma
 //
 // conversation and delivery are set for a dispatched segment (its first launch
 // continues and freezes the conversation), notes and relaunchRefusedIn for a
-// resumed one; nil otherwise. See [agentLauncher.delivery],
+// resumed one; nil otherwise. handsBack is [handsBack] of a dispatched segment's
+// request, false for a resumed one. See [agentLauncher.delivery],
 // [agentLauncher.notes] and [agentLauncher.relaunchRefusedIn].
 func (e *Engine) agentRunFor(company *Company, handle string, t *turnctx.Turn,
 	conversation *conversationRead, told *toldTurn, delivery []uuid.UUID,
-	notes *rowSource, relaunchRefusedIn *sandbox.BudgetWindow,
+	handsBack bool, notes *rowSource, relaunchRefusedIn *sandbox.BudgetWindow,
 ) runner.AgentLauncher {
 	if t == nil || company == nil || company.Models == nil {
 		return nil
@@ -1463,18 +1486,8 @@ func (e *Engine) agentRunFor(company *Company, handle string, t *turnctx.Turn,
 		return nil
 	}
 	return &agentLauncher{engine: e, turn: t, seat: seat, company: company,
-		conversation: conversation, told: told, delivery: delivery, notes: notes,
+		conversation: conversation, told: told, delivery: delivery, handsBack: handsBack, notes: notes,
 		relaunchRefusedIn: relaunchRefusedIn, fence: e.seatFence(handle)}
-}
-
-// draining is [node.ErrDraining] once this node drains, nil before: what a
-// launch's wait for something outside the node ends by
-// ([sandbox.LaunchRequest.Draining]).
-func (e *Engine) draining() error {
-	if e.ShuttingDown() {
-		return node.ErrDraining
-	}
-	return nil
 }
 
 // agentPlacement is the cell an executor entry runs in: its own `run_in`, then

@@ -47,20 +47,24 @@ func whileStarting(f *kubeFixture, do func()) (repair func()) {
 	}
 }
 
-// assertGivenBack fails unless the one home waits, as its keep left it, for the
-// turn after t1.
-func assertGivenBack(t *testing.T, f *kubeFixture, homes *sandbox.KubeHomes, box string) {
+// assertGivenBack fails unless the one home waits, as its keep left it in
+// record, for the turn after t1: of record's box, and as old.
+func assertGivenBack(t *testing.T, f *kubeFixture, homes *sandbox.KubeHomes, record sandbox.KeptBox) {
 	t.Helper()
 	left := leftHome(t, f, homes)
-	if left.Turn != "t1" || left.TakenBy != "" || left.Box != box {
+	if left.Turn != "t1" || left.TakenBy != "" || left.Box != record.Box {
 		t.Errorf("the home is %s's, kept for the turn after %q, taken by %q; want %s's, t1's, waiting", left.Box,
-			left.Turn, left.TakenBy, box)
+			left.Turn, left.TakenBy, record.Box)
+	}
+	if !left.BoxSince.Equal(record.BoxSince) || !left.KeptAt.Equal(record.KeptAt) {
+		t.Errorf("the home's box is dated %s and its keep %s, want %s and %s, as before the take", left.BoxSince,
+			left.KeptAt, record.BoxSince, record.KeptAt)
 	}
 	c, _ := f.cluster.Claim(f.cluster.Claims()[0])
 	if len(c.OwnerReferences) != 0 || c.DeletionTimestamp != nil || c.Labels[keptLabel] != "waiting" ||
-		c.Labels[keptBoxLabel] != box {
+		c.Labels[keptBoxLabel] != record.Box {
 		t.Errorf("the claim is owned by %+v, deleting %v, labelled %v; want it nobody's, waiting, named for %s",
-			c.OwnerReferences, c.DeletionTimestamp != nil, c.Labels, box)
+			c.OwnerReferences, c.DeletionTimestamp != nil, c.Labels, record.Box)
 	}
 	if got := lossOf(t, f, "t1"); got != executorkeep.BoxGone {
 		t.Errorf("the record says the home went as %q, want gone until a reason says otherwise", got)
@@ -71,10 +75,12 @@ func assertGivenBack(t *testing.T, f *kubeFixture, homes *sandbox.KubeHomes, box
 // nothing of the home: the launch cancelled, no pod made, or one made that owned
 // the claim by then, right up to its setup's first step. It ends with that error,
 // goes on in no new box, and leaves no pod; and the next launch has the home,
-// UNDER ANOTHER TURN'S ID, which a trigger delivered again always has.
+// UNDER ANOTHER TURN'S ID, which a trigger delivered again always has. The home
+// is as old as it was, or turns that each fail to take it would keep it for good.
 //
-// Mutation: delete the home, go on in a new box, or leave the taker's name, the
-// box's label or the pod's hold on the claim, and a row goes red.
+// Mutation: delete the home, go on in a new box, leave the taker's name, the
+// box's label or the pod's hold on the claim, or date the box or its keep anew,
+// and a row goes red.
 func TestALaunchThatEndsInItsTakeGivesTheHomeBack(t *testing.T) {
 	t.Parallel()
 	forbidden := apierrors.NewForbidden(corev1.Resource("pods"), "", errors.New("refused"))
@@ -129,8 +135,9 @@ func TestALaunchThatEndsInItsTakeGivesTheHomeBack(t *testing.T) {
 			t.Parallel()
 			f := newKeptKube(t)
 			homes := f.homes(t, "f1eet/node-1")
-			kept, record := keepOneOf(t, homes, sandbox.KeptBox{Handle: "swe", Harness: "claude-code",
+			_, record := keepOneOf(t, homes, sandbox.KeptBox{Handle: "swe", Harness: "claude-code",
 				MemoryLaunch: "m-1", BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
+			f.cluster.Advance(time.Hour) // A DATE WRITTEN FROM HERE ON is another
 			if !c.cancelled {
 				sandbox.WaitKubeHomesWithin(homes.KubeBoxes, 2*time.Second, time.Hour, time.Second, time.Hour)
 			}
@@ -165,7 +172,7 @@ func TestALaunchThatEndsInItsTakeGivesTheHomeBack(t *testing.T) {
 			if pods := f.cluster.Pods(); len(pods) != 0 {
 				t.Errorf("the launch left pods %v, want none", pods)
 			}
-			assertGivenBack(t, f, homes, kept)
+			assertGivenBack(t, f, homes, record)
 			next := sandbox.NewKeptHomesNode(t, f.homes(t, "f1eet/node-2"), f.cluster.Now())
 			if has, reason, err := next.TakeUnder(t.Context(), "t1", "t3", conversing("t3")); err != nil || !has {
 				t.Fatalf("the next launch has the home: %v (%q, %v); want it", has, reason, err)

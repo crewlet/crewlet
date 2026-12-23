@@ -939,17 +939,31 @@ func (c *Coordinator) takeKept(ctx context.Context, m *Manager, req LaunchReques
 	return took
 }
 
+// takesLeft reports whether the launch of opened in keeper's cell takes the box its
+// conversation's last turn left. Not in a cell that keeps none, nor where no kept
+// session is continued, nor for a turn with a session or box of its own, which goes on
+// instead ([Coordinator.continueBase]).
+func (c *Coordinator) takesLeft(keeper boxKeeper, opened PendingRun) bool {
+	return keeper != nil && c.continuesNoKept() == "" && opened.Kept == nil && opened.Prior.SandboxID == ""
+}
+
+// recordsHome is keeper where it records itself the box opened's base turn left; nil
+// where none was left, or on a node's disk.
+func recordsHome(keeper boxKeeper, opened PendingRun) selfRecording {
+	if opened.Base == nil || opened.Base.Session == nil || opened.Base.Session.KeptOn != "" {
+		return nil
+	}
+	own, _ := keeper.(selfRecording)
+	return own
+}
+
 // takeKeptBox is [Coordinator.takeKept]'s take, for a launch continuing its
 // conversation's last turn's session.
 func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchRequest, opened PendingRun,
 	want SessionContinuation) keptTake {
 
 	keeper, store := keeperAndRecordsIn(m, req.Spec.Placement)
-	switch {
-	case keeper == nil, c.continuesNoKept() != "":
-		return keptTake{reason: executorkeep.BoxUnkept}
-	case opened.Kept != nil || opened.Prior.SandboxID != "":
-		// THE TURN'S OWN SESSION OR BOX goes on instead ([Coordinator.continueBase]).
+	if !c.takesLeft(keeper, opened) {
 		return keptTake{reason: executorkeep.BoxUnkept}
 	}
 	steps, rest := splitCredentials(req.given.Setup)
@@ -972,14 +986,9 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	if disk := onDisk(keeper); disk != nil {
 		c.roomFor(ctx, m, disk, 0)
 	}
-	own, _ := keeper.(selfRecording)
-	if own != nil && opened.Base.Session.KeptOn != "" {
-		store, own = m.KeptBoxes(), nil // KEPT ON A NODE'S DISK, so not in this cell
-	}
-	if own != nil && want.HomeUnread != nil && want.HomeUnread.Waited {
-		// ITS LEAD WAITED THE WAIT OUT, and waiting as long again would only hold
-		// the turn twice as long.
-		return c.homeUnread(ctx, req, want.HomeUnread)
+	own := recordsHome(keeper, opened)
+	if opened.Base.Session.KeptOn != "" {
+		store = m.KeptBoxes() // KEPT ON A NODE'S DISK, so not in this cell
 	}
 	asking, end := ctx, func() {}
 	if own != nil {
@@ -991,7 +1000,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	if own != nil && unasked(asking, err) {
 		// NOT KNOWN IS NOT NONE: a launch that went on would end its turn past the
 		// home, which no later turn then continues in.
-		return c.homeUnread(ctx, req, askedUntil(asking, err))
+		return c.homeUnread(ctx, req, waitedUntil(asking, err))
 	}
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_kept_unread", "turn_id", req.Turn.TurnID, "error", err.Error(),
