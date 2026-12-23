@@ -28,9 +28,9 @@ type KeptHomesNode struct {
 	NoLead bool
 	KeptOn string
 	// Cells are the cells the seat's launch can land in, the kubernetes one
-	// alone unset, and Waits what its waits for the cluster ask.
-	Cells []Placement
-	Waits func() error
+	// alone unset, and Fence and Draining what its waits for the cluster ask.
+	Cells           []Placement
+	Fence, Draining func() error
 	// unread is what the last lead's read could not learn of the home, which the
 	// launch after it is handed.
 	unread *HomeUnread
@@ -267,7 +267,7 @@ func (n *KeptHomesNode) TakeUnder(ctx context.Context, base, turn string, spec S
 	if req.Session.HomeUnread = n.unread; n.NoLead || n.unread != nil {
 		req.Session.Brief = ""
 	}
-	req.Waits = n.Waits
+	req.Fence, req.Draining = n.Fence, n.Draining
 	req.holds = &launchHolds{of: &n.rig.coordinator.boxClaims}
 	defer req.holds.end()
 	took := n.rig.coordinator.takeKept(ctx, n.manager, req, opened)
@@ -310,8 +310,9 @@ func (n *KeptHomesNode) LeadRead(t *testing.T, base, keptOn string) error {
 }
 
 func (n *KeptHomesNode) reader() HomeReader {
-	if n.Cells == nil {
-		return HomeReader{Cells: []Placement{Kubernetes}, Waits: n.Waits}
+	cells := n.Cells
+	if cells == nil {
+		cells = []Placement{Kubernetes}
 	}
-	return HomeReader{Cells: n.Cells, Waits: n.Waits}
+	return HomeReader{Cells: cells, Fence: n.Fence, Draining: n.Draining}
 }

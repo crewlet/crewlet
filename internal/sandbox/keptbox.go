@@ -984,7 +984,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	asking, end := ctx, func() {}
 	if own != nil {
 		store = own.TakeRecords()
-		asking, end = whileWaiting(ctx, req.Waits)
+		asking, end = c.whileWaiting(ctx, req)
 	}
 	defer end()
 	records, err := store.List(asking)
@@ -1347,7 +1347,7 @@ func (c *Coordinator) KeptBoxOf(ctx context.Context, turn, keptOn string, by Hom
 		if !ok {
 			continue
 		}
-		if r, found, err := homeOf(ctx, own, placement, turn, by); err != nil || found {
+		if r, found, err := c.homeOf(ctx, own, placement, turn, by); err != nil || found {
 			return r, found, err
 		}
 	}

@@ -94,10 +94,9 @@ type agentLauncher struct {
 	// [agentLauncher.refusedIn].
 	delivery []uuid.UUID
 
-	// waits ends a wait of the launch, or of the probe before it, for a cluster
-	// that does not answer: the turn's fence, built with the launcher as the
-	// turn's own is, and the node's drain, which no fence closes on.
-	waits func() error
+	// fence is the turn's, built with the launcher as the turn's own is: what
+	// the probe, which is handed none, asks while it waits for a cluster.
+	fence func() error
 
 	// run is the launch past the turn's fence, nil for [agentLauncher.launch]:
 	// a case's stand-in for the sandbox.
@@ -577,8 +576,8 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		// THE SAME FENCE, asked again once the run's row exists — see
 		// [sandbox.LaunchRequest.Fence]: a stop that lands while this
 		// launch is being built either finds the row or is refused here.
-		Fence: req.Fence,
-		Waits: l.waits,
+		Fence:    req.Fence,
+		Draining: e.draining,
 	}))
 	holds.settle(err)
 	if err != nil {
@@ -1495,20 +1494,17 @@ func (e *Engine) agentRunFor(company *Company, handle string, t *turnctx.Turn,
 	}
 	return &agentLauncher{engine: e, turn: t, seat: seat, company: company,
 		conversation: conversation, told: told, delivery: delivery, notes: notes,
-		relaunchRefusedIn: relaunchRefusedIn, waits: e.turnWaits(handle)}
+		relaunchRefusedIn: relaunchRefusedIn, fence: e.seatFence(handle)}
 }
 
-// turnWaits is whether a turn on handle, admitted now, may go on waiting for
-// something outside the node: [Engine.seatFence], or the node draining, whose
-// stop waits for every running turn and whose seats a peer takes over.
-func (e *Engine) turnWaits(handle string) func() error {
-	fence := e.seatFence(handle)
-	return func() error {
-		if e.ShuttingDown() {
-			return node.ErrDraining
-		}
-		return fence()
+// draining is [node.ErrDraining] once this node drains, nil before: what a
+// launch's wait for something outside the node ends by
+// ([sandbox.LaunchRequest.Draining]).
+func (e *Engine) draining() error {
+	if e.ShuttingDown() {
+		return node.ErrDraining
 	}
+	return nil
 }
 
 // agentPlacement is the cell an executor entry runs in: its own `run_in`, then

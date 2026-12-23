@@ -112,24 +112,63 @@ func TestASeatDoesNotWaitForAClusterItsLaunchDoesNotRunIn(t *testing.T) {
 	}
 }
 
-// A LEAD READS WHAT A HOME LEFT ELSEWHERE BECAME: the reason its cell recorded,
-// or that it no longer fits, so the launch has a lead for a box let go.
+// WHAT A HOME LEFT ELSEWHERE BECAME IS TOLD BY WHAT THE STORE SAYS: the reason
+// it went where one was recorded, that it no longer fits where none was, and
+// neither where the store does not answer, the launch then counted as one whose
+// record was not read. The cluster is asked by neither.
 //
-// Mutation: read a home left in a cell outside the chain as none, or answer the
-// placeholder its record holds while it waits, and this goes red.
-func TestALeadIsWrittenForAHomeLeftInACellTheSeatLeft(t *testing.T) {
+// Mutation: read a home left in a cell outside the chain as none, answer the
+// placeholder its record holds while it waits, say every home left elsewhere no
+// longer fits, or read a store that did not answer as none, and a case goes red.
+func TestAHomeLeftInACellTheSeatLeftIsToldByItsRecord(t *testing.T) {
 	t.Parallel()
-	f := newKeptKube(t)
-	homes := f.homes(t, "f1eet/node-1")
-	keepOneFor(t, f, homes, "swe")
-	node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
-	node.BesideContainers(t)
-	node.Cells = []sandbox.Placement{sandbox.Container}
-	if r, found := node.Left(t, "t1"); !found || r.Gone != executorkeep.BoxMismatch {
-		t.Errorf("the lead reads %+v, %v; want a box that no longer fits", r, found)
-	}
-	if r, found := node.Left(t, "t-kept-nothing"); found {
-		t.Errorf("the lead reads %+v of a turn that left no home, want none", r)
+	for name, tc := range map[string]struct {
+		taken, down bool
+		want        executorkeep.BoxLoss
+	}{
+		"nothing said of it since": {want: executorkeep.BoxMismatch},
+		"another turn took it":     {taken: true, want: executorkeep.BoxTaken},
+		"the store away":           {down: true, want: executorkeep.BoxFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newKeptKube(t)
+			uses := &lossUses{KubeUses: f.uses}
+			homes := f.homesOver(t, "f1eet/node-1", time.Time{}, uses)
+			_, read := keepOneFor(t, f, homes, "swe")
+			node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
+			node.BesideContainers(t)
+			node.Cells = []sandbox.Placement{sandbox.Container}
+			if tc.taken {
+				if lost, err := homes.KeptRecords().Take(t.Context(), read.Box, "t1", "t7"); err != nil || lost != "" {
+					t.Fatalf("Take = %q, %v", lost, err)
+				}
+			}
+			var asked atomic.Int64
+			onClaims(f, "list", func(k8stesting.Action) (bool, error) {
+				asked.Add(1)
+				return true, errors.New("the API server is away")
+			})
+			uses.down.Store(tc.down)
+			if tc.down {
+				if err := node.LeadRead(t, "t1", ""); err == nil {
+					t.Error("the lead's read = nil with the store away, want its error")
+				}
+			} else if r, found := node.Left(t, "t1"); !found || r.Gone != tc.want {
+				t.Errorf("the lead reads %+v, %v; want %q", r, found, tc.want)
+			}
+			if loss, counted := node.Take(t, "t1", "t2", inContainer("t2")); loss != tc.want ||
+				counted != "fresh/"+string(tc.want) {
+				t.Errorf("the launch = %q, counted %q; want %q", loss, counted, tc.want)
+			}
+			if n := asked.Load(); n != 0 {
+				t.Errorf("the cluster was asked %d times, want never", n)
+			}
+			uses.down.Store(false)
+			if r, found := node.Left(t, "t-kept-nothing"); found {
+				t.Errorf("the lead reads %+v of a turn that left no home, want none", r)
+			}
+		})
 	}
 }
 
@@ -187,20 +226,28 @@ func TestAStartWaitsForASilentClusterOnce(t *testing.T) {
 func TestAStopEndsTheWaitForASilentCluster(t *testing.T) {
 	t.Parallel()
 	errStopped := errors.New("a person stopped the seat")
-	for name, atLaunch := range map[string]bool{"at the lead": false, "at the launch": true} {
+	for name, tc := range map[string]struct{ atLaunch, drain bool }{
+		"a closed fence, at the lead":   {},
+		"a closed fence, at the launch": {atLaunch: true},
+		"a drain, at the lead":          {drain: true},
+		"a drain, at the launch":        {atLaunch: true, drain: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				c := newSilentCluster(t)
 				// STOPPED ONCE THE CLUSTER WAS ASKED TWICE, so the wait is under way.
-				c.node.Waits = func() error {
+				stopped := func() error {
 					if c.asked.Load() < 2 {
 						return nil
 					}
 					return errStopped
 				}
+				if c.node.Fence = stopped; tc.drain {
+					c.node.Fence, c.node.Draining = nil, stopped
+				}
 				began := time.Now()
-				if !atLaunch {
+				if !tc.atLaunch {
 					if err := c.node.LeadRead(t, "t1", ""); !errors.Is(err, errStopped) {
 						t.Errorf("the lead's read = %v, want it ended by the stop", err)
 					}
@@ -212,7 +259,7 @@ func TestAStopEndsTheWaitForASilentCluster(t *testing.T) {
 				if waited := time.Since(began); waited >= homeWait {
 					t.Errorf("the start waited %s, want it ended by the stop", waited)
 				}
-				c.node.Waits = nil
+				c.node.Fence, c.node.Draining = nil, nil
 				c.ended(t, has, reason, err)
 			})
 		})

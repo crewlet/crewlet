@@ -24,9 +24,16 @@ type HomeReader struct {
 	// and a cell outside them never, since no launch of the seat takes a home
 	// there.
 	Cells []Placement
-	// Waits ends that wait with why it answers, nil while it may go on
-	// ([LaunchRequest.Waits]). Nil waits the wait out.
-	Waits func() error
+	// Turn, Fence and Draining are its launch's own, which that wait asks
+	// whether it is over ([Coordinator.waitOver]).
+	Turn     string
+	Fence    func() error
+	Draining func() error
+}
+
+// launch is by's launch, as far as a wait asks of one.
+func (by HomeReader) launch() LaunchRequest {
+	return LaunchRequest{Turn: TurnRef{TurnID: by.Turn}, Fence: by.Fence, Draining: by.Draining}
 }
 
 // HomeUnread is a home whose cell did not say whether it holds one: not known,
@@ -44,19 +51,31 @@ func (u *HomeUnread) Error() string {
 
 func (u *HomeUnread) Unwrap() error { return u.Err }
 
-// keptWaitEvery is how often a wait for a home asks whether it may go on: a
+// keptWaitEvery is how often a wait for a home asks whether it is over: a
 // person's stop reaches the turn within a second, and each ask reads this
 // node's memory.
 const keptWaitEvery = time.Second
 
-// whileWaiting is ctx, ended with waits' own error as its cause once waits
-// answers one. The turn's context ends for neither a stop, a seat that moved
-// nor a drain, so a wait that asked nothing would hold each for its whole
-// length. Nil waits ends nothing.
-func whileWaiting(ctx context.Context, waits func() error) (context.Context, func()) {
-	if waits == nil {
-		return ctx, func() {}
+// waitOver is why the wait of req's launch for a cluster is over, nil while it
+// is not: the launch's own end, or its node draining. A DRAIN ENDS IT though no
+// fence closes on one, since it waits for every running turn and has no limit of
+// its own, so the host's cutoff would meet a turn that did nothing but wait; its
+// trigger goes to the seat's next node.
+func (c *Coordinator) waitOver(ctx context.Context, req LaunchRequest) error {
+	if err := req.fenced(); err != nil {
+		return err
 	}
+	if req.Draining != nil {
+		return req.Draining()
+	}
+	return nil
+}
+
+// whileWaiting is ctx, ended with [Coordinator.waitOver]'s answer as its cause
+// once the wait of req's launch is over. The turn's context ends for neither a
+// stop, a seat that moved nor a drain, so a wait that asked nothing would hold
+// each for its whole length.
+func (c *Coordinator) whileWaiting(ctx context.Context, req LaunchRequest) (context.Context, func()) {
 	ctx, end := context.WithCancelCause(ctx)
 	go func() {
 		tick := time.NewTicker(keptWaitEvery)
@@ -66,7 +85,7 @@ func whileWaiting(ctx context.Context, waits func() error) (context.Context, fun
 			case <-ctx.Done():
 				return
 			case <-tick.C:
-				if why := waits(); why != nil {
+				if why := c.waitOver(ctx, req); why != nil {
 					end(why)
 					return
 				}
@@ -76,8 +95,8 @@ func whileWaiting(ctx context.Context, waits func() error) (context.Context, fun
 	return ctx, func() { end(context.Canceled) }
 }
 
-// askedUntil is err, a home's cell not answering under ctx ([whileWaiting]),
-// with why the wait was ended where something ended it: still a cluster that did
+// askedUntil is err, a home's cell not answering under ctx
+// ([Coordinator.whileWaiting]), with why the wait was ended where something ended it: still a cluster that did
 // not answer, whichever call the end cut short.
 func askedUntil(ctx context.Context, err error) error {
 	why := context.Cause(ctx)
@@ -89,7 +108,7 @@ func askedUntil(ctx context.Context, err error) error {
 
 // homeOf is the record of the home turn left in the cell own at placement, as
 // by reads it.
-func homeOf(ctx context.Context, own selfRecording, placement Placement, turn string,
+func (c *Coordinator) homeOf(ctx context.Context, own selfRecording, placement Placement, turn string,
 	by HomeReader) (KeptBox, bool, error) {
 
 	at := slices.Index(by.Cells, placement)
@@ -100,7 +119,7 @@ func homeOf(ctx context.Context, own selfRecording, placement Placement, turn st
 	store, asking, end := own.KeptRecords(), ctx, func() {}
 	if at == 0 {
 		store = own.TakeRecords()
-		asking, end = whileWaiting(ctx, by.Waits)
+		asking, end = c.whileWaiting(ctx, by.launch())
 	}
 	defer end()
 	r, found, err := recordOf(asking, store, turn)

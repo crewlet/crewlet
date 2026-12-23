@@ -116,7 +116,7 @@ func TestAStartWaitingForASilentClusterEndsWithItsTurn(t *testing.T) {
 			k.ctx = ctx
 
 			l := k.launcher("t2", k.read("t2"))
-			l.waits = k.e.turnWaits(k.seat.Handle())
+			l.fence = k.e.seatFence(k.seat.Handle())
 			basis := l.ProbeSession(k.ctx)
 			if !basis.ContinuesBase() {
 				t.Fatalf("the launch continues %+v, want the conversation's last turn", basis)
