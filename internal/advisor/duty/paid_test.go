@@ -368,7 +368,8 @@ func TestAnOlderReadingNeverReplacesANewerOne(t *testing.T) {
 	for name, newer := range map[string]func(d *duty.Duty, l *fickleLog, c *clock){
 		"this holder's investigation": func(d *duty.Duty, l *fickleLog, _ *clock) {
 			d.Deep = &paidDeep{run: concluded("newer")}
-			l.requested = []duty.Request{{Run: "pressed", By: "owner", Kind: advisordomain.RunKindDeep}}
+			// WHAT WAITS IS WRITTEN IN THE ORDER OF ITS IDS, so the older one's turn comes first.
+			l.requested = []duty.Request{{Run: "the-press", By: "owner", Kind: advisordomain.RunKindDeep}}
 			_ = d.Step(context.Background())
 			d.WaitDeep()
 			d.Deep = nil

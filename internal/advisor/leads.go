@@ -155,7 +155,9 @@ func (s *Shown) leads(name string) bool {
 	}
 }
 
-// host reports whether part, a name with more of its address right behind it, is a host's.
+// host reports whether part, a name with more of its address right behind it, is a host's. An
+// address in numbers that the engine's own words have is a server's, and so is what is behind
+// it: it is nobody's name.
 func (s *Shown) host(part, more string) bool {
 	lower := strings.ToLower(part)
 	labels, port := strings.Split(lower, "."), portBehind().MatchString(more)
