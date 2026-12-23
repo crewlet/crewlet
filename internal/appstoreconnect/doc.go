@@ -67,11 +67,13 @@
 // instance read can include one, which is exact; it searches down from the
 // seat's apps through owned types alone only where none exists, by the lists
 // of the parents each type is made under, since any other list holds only some
-// of them. A product has a price point for every price in every territory, so
-// one is looked for below the product the call names alone, first in the
-// territories it names. An owned resource whose links are all empty is in no
-// app, and the team's. Every placement read goes through the calling agent's
-// own key.
+// of them. Where Apple has an instance read in more than one version, the
+// lowest is read, v1 before v2, though Apple has deprecated some of those
+// (gameCenterAchievements, for one). A product has a price point for every
+// price in every territory, so one is looked for below the product the call
+// names alone, first in the territories it names. An owned resource whose links
+// are all empty is in no app, and the team's. Every placement read goes through
+// the calling agent's own key.
 //
 // The cache of placements is filled only from placements and from answers
 // rooted at the seat's app through owned hops, never from an answer rooted at
