@@ -180,7 +180,7 @@
   - `internal/sandbox.TestAJobWhoseHarnessRefusedItsResumeIsRecordedAndRetiresItsSession`
   - `internal/sandbox.TestOnlyAFailedJobThatContinuedASessionHadItsResumeRefused`
   - `internal/sandbox.TestTheLaunchAfterARefusedResumeStartsFreshSayingSo`
-  - `internal/sandbox/executor.TestAHermesResumeItsClientDroppedIsARefusedResume`
+  - `internal/sandbox/executor.TestAResumeItsHarnessRefusesIsARefusedResume`
   - `internal/engine.TestARunWhoseResumeItsHarnessRefusedIsRelaunchedFreshOnce`
   - `internal/agent/runner.TestARoundWhoseSessionCouldNotBeTakenUpIsCarriedOnFresh`
   - `internal/executordomain.TestAnEndWhoseCaptureGoesWithItAbsorbsNothing`
