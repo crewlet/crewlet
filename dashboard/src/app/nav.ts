@@ -378,7 +378,7 @@ const ACCOUNT: WorkspaceRow = {
   label: "Account",
   icon: "user",
   path: ["account"],
-  hint: "Your profile, password, two-step verification, sessions and personal access tokens",
+  hint: "Your profile, password, two-step verification, notifications, sessions and personal access tokens",
   // WHAT A PERSON TYPES WHEN THEY LOOK FOR IT. Only "account" found it, so
   // a reader searching for their password or their second factor was told
   // nothing matched — while the hint under the row named both.
@@ -393,6 +393,8 @@ const ACCOUNT: WorkspaceRow = {
     "authenticator",
     "recovery codes",
     "security",
+    "notifications",
+    "push",
     "sessions",
     "sign out",
     "personal access token",
