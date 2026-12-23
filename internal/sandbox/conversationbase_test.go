@@ -331,7 +331,7 @@ func (l *conversationLog) Session(ctx context.Context, handle, turn string) (exe
 	if unread {
 		return executorkeep.TurnRow{}, errors.New("the log did not answer")
 	}
-	return l.row(ctx, handle, turn)
+	return l.turnRow(ctx, handle, turn)
 }
 
 // CopiedSession reads a turn's row off a copy of the log.
@@ -342,11 +342,11 @@ func (l *conversationLog) CopiedSession(ctx context.Context, handle, turn string
 	if behind {
 		return executorkeep.TurnRow{}, ErrTurnRowNotFound
 	}
-	return l.row(ctx, handle, turn)
+	return l.turnRow(ctx, handle, turn)
 }
 
-// row is the row the log holds for turn.
-func (l *conversationLog) row(ctx context.Context, handle, turn string) (executorkeep.TurnRow, error) {
+// turnRow is the row the log holds of handle's turn, as either read answers it.
+func (l *conversationLog) turnRow(ctx context.Context, handle, turn string) (executorkeep.TurnRow, error) {
 	// A READ UNDER A CONTEXT THAT ENDED IS NOT ANSWERED, as the estate
 	// router's is not: a fake that answered it settled what a wait whose
 	// time had run out could not have read.

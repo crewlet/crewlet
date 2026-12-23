@@ -62,6 +62,11 @@ func (k *keptLog) Session(_ context.Context, handle, turn string) (executorkeep.
 	return row.Kept(), nil
 }
 
+// CopiedSession is Session: this log is one copy, never behind itself.
+func (k *keptLog) CopiedSession(ctx context.Context, handle, turn string) (executorkeep.TurnRow, error) {
+	return k.Session(ctx, handle, turn)
+}
+
 func (k *keptLog) Open(_ context.Context, row executorkeep.TurnRow) (io.ReadCloser, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
