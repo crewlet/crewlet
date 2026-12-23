@@ -64,6 +64,10 @@ units:
 			t.Errorf("%q passes for a setting", name)
 		}
 	}
+	// AN ENTRY WITH NO NAME YET is said by none, rather than by nothing between two dots.
+	if config.NamesSetting("units..name", &config.Company{Units: []config.Unit{{Name: "Loose"}}}) {
+		t.Error("units..name passes for a setting where a unit has no id")
+	}
 	// NO COMPANY YET, its entries are only left out.
 	if !config.NamesSetting("roles.sandbox", nil) || config.NamesSetting("roles.sre.sandbox", nil) {
 		t.Error("with no company, want a place without its entry known and an entry's own unknown")

@@ -211,9 +211,17 @@ func TestALookReadsEveryAnswerAsSomebodyElsesWords(t *testing.T) {
 	toldAsTheEngines(t, results[1:3]...)
 }
 
-// WHAT AN INVESTIGATION READS REACHES ITS MODEL SO TOO: the company's snapshot, each answer
-// and each part of one, since a task's title is whatever somebody typed and a look's cause
-// what a model made of an error. Mutation: hand an answer over as it came.
+// longReads answers more of the engine's errors than a run is told whole.
+type longReads struct{ lookReads }
+
+func (*longReads) Answer(context.Context, string, map[string]any) (any, error) {
+	return map[string]any{"errors": slices.Repeat([]any{map[string]any{"name": "backup_upload_failed",
+		"said": vendorSaid}}, 200)}, nil
+}
+
+// WHAT AN INVESTIGATION READS REACHES ITS MODEL SO TOO: the company's snapshot, each answer,
+// whole or in outline, and each part of one, since a task's title is whatever somebody typed and
+// a look's cause what a model made of an error. Mutation: hand an answer over as it came.
 func TestADeepRunReadsEveryAnswerAsSomebodyElsesWords(t *testing.T) {
 	t.Parallel()
 	prov := &llmtest.Script{Runs: []llmtest.Run{{Responses: []llmtest.Response{
@@ -232,6 +240,14 @@ func TestADeepRunReadsEveryAnswerAsSomebodyElsesWords(t *testing.T) {
 		}
 	}
 	toldAsTheEngines(t, results[3:5]...)
+	outline, err := newReading(&longReads{}, subjects{}, func(Progress) {}, func() {}).ask(t.Context(),
+		map[string]any{"name": "engine_errors"})
+	if err != nil || !strings.Contains(outline.Output, "look at read_1.errors[3] and on") {
+		t.Fatalf("premise: a long answer is told as %.300s (%v), want its outline", outline.Output, err)
+	}
+	if !asOutsiders(t, "an outline", outline.Output) {
+		t.Errorf("an outline hands the vendor's words over as the engine's: %.300s", outline.Output)
+	}
 }
 
 // A FINDING A MODEL WROTE REACHES THE NEXT RUN AS SOMEBODY ELSE'S WORDS TOO, a look's and the

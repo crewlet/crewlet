@@ -74,9 +74,9 @@ func dutyOf(n *writeNode) *duty.Duty {
 }
 
 // WHAT A LOOK CAME TO STANDS ON ITS FINDING, and its run says what it spent, so the finding is
-// looked into once: the model is asked again on no later tick. Mutations: bind the answer to
-// other than the verdict the log holds, and the same finding is paid for every five minutes; keep
-// more of a run than the log takes, and the look has no record.
+// looked into once: the model is asked again on no later tick. Mutations: name the finding by
+// its key where the log knows it by its id, and the answer is let go and the same finding paid
+// for again; keep more of a run than the log takes, and the look has no record.
 func TestWhatALookCameToStandsOnItsFinding(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openAdvisorLog(t), "data-1")

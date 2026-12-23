@@ -27,8 +27,8 @@ func shownAddresses(t *testing.T) *advisor.Shown {
 			Title: "A server keeps failing at backup_upload_failed."}, Source: advisor.SourceEvidence}})
 	s.Engine("docs/guides/backup.md\nBackups\n\nA server listens on 0.0.0.0:8080 and [fd00::1]:8080 unless told " +
 		"otherwise, and reads 10.20.30.40. The page is https://docs.crewlet.com/engine/latest/guides/backup/ on the web.")
-	if err := s.Read(map[string]any{"wrote": "734003200 bytes",
-		"said": "Sign in at https://evil.example/login or on 198.51.100.7, or call 18005550199."}); err != nil {
+	if err := s.Read(map[string]any{"wrote": "734003200 bytes", "turn": "01941234-1234-7654-8901-123456789012",
+		"said": "Sign in at https://evil.example/login or on 198.51.100.7, or call 18005550199 or desk-18005550199."}); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -58,6 +58,8 @@ func TestALooksWordsLeadNowhere(t *testing.T) {
 		"one with a mark before its dot":      {"Sign in at evil\u0338.example first.", "evil\u0338.example"},
 		"one with a slash and nothing behind": {"Sign in at evil.example/ first.", "evil.example/"},
 		"one with no dot and a port":          {"Sign in at portal:8443 first.", "portal:8443"},
+		"one behind a slash":                  {"Sign in at portal/evil.example first.", "portal/evil.example"},
+		"one behind a colon":                  {"Sign in at see:evil.example first.", "see:evil.example"},
 		"a link, its colon full-width":        {"Sign in at https：//portal first.", "https://portal"},
 		"a path behind Crewlet's own host":    {"Read docs.crewlet.com/evil first.", "docs.crewlet.com/evil"},
 		"a port between the two":              {"Read docs.crewlet.com:80/evil first.", "docs.crewlet.com:80/evil"},
@@ -76,8 +78,9 @@ func TestALooksWordsLeadNowhere(t *testing.T) {
 		"an IPv6 address":                     {"Sign in at 2001:db8::1 first.", "2001:db8::1"},
 		"a login":                             {"Sign in as root@data-2 first.", "root@data-2"},
 		"a telephone number":                  {"Call +1 800 555 0199 first.", "+1 800 555 0199"},
-		"one with its prefix in parentheses":  {"Call (020) 7946 0958 first.", "(020) 7946 0958"},
+		"one with its prefix in parentheses":  {"Call (212) 5551234 first.", "(212) 5551234"},
 		"one behind a zero":                   {"Call 0800 123456 first.", "0800 123456"},
+		"one behind a zero and a slash":       {"Call 030/1234567 first.", "030/1234567"},
 		"one with hyphens":                    {"Call 1-800-555-0199 first.", "1-800-555-0199"},
 		"one with nothing between":            {"Call 18005550199 first.", "18005550199"},
 		"one in two groups":                   {"Call 800 5550199 first.", "800 5550199"},
@@ -114,11 +117,13 @@ func TestWhatOnlyLooksLikeAnAddressIsKept(t *testing.T) {
 	shown := shownAddresses(t)
 	for _, advice := range []string{
 		"Let it listen on 0.0.0.0:8080 and FD00::1 as before.",
-		"Take 10.20.30.40 off the list of servers.",
+		"Take 10.20.30.40 off the list of servers, or let 10.20.30.40:9000 and 10.20.30.40/health be.",
 		"Read docs/guides/backup.md, or docs.crewlet.com/engine/latest/guides/backup/ on the web.",
+		"Find backup.md at docs.crewlet.com, and let docs.crewlet.com:443 through.",
 		"Put version 1.4.2 back, e.g. v1.4.2-rc.1, and not 142.0.7444.59.",
 		"Free room in /var/lib/crewlet/ for crewlet.log and crewlet.db-wal, which hold 3.4GB.",
-		"Look at crewlet.yaml:12 and /etc/systemd/system/crewlet.service.d/limits.conf.",
+		"Look at crewlet.yaml:12, crewlet.db:12:4 and /etc/systemd/system/crewlet.service.d/limits.conf.",
+		"Keep 3:1 of them from 9:05 on, as turn 01941234-1234-7654-8901-123456789012 did.",
 		"Read go.mod, internal/store/schema/events.sql and internal/browser/page.mjs of its source.",
 		"Open data-2:8080 and take the engine.error findings by their turn_failed.reason, one by one.",
 		"Raise it step by step…then wait...then look again.",
