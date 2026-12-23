@@ -57,11 +57,12 @@ func createdHere(text string) bool {
 // THE LOG, NEVER A REMOTE-TRACKING BRANCH: a shallow or a single-branch clone
 // records none for a branch it pushes, and a run that only checked the branch
 // out holds one. No git runs in the box, so no repository's configuration is
-// honoured and a partial clone fetches nothing. A checkout that keeps no text
-// log (core.logAllRefUpdates off, a reftable repository) or lies outside the
-// workspace made nothing this can tell. The box prints the lines naming id and
-// this process reads them: its words are a run's, and decide only which of its
-// own seat's runs hears of the commit.
+// honoured and a partial clone fetches nothing. NOTHING THIS CAN TELL was made in a
+// checkout that keeps no text log (core.logAllRefUpdates off, a reftable
+// repository), or whose repository is outside the workspace or not in a .git (a
+// bare clone's worktrees). The box prints the lines naming id and this process
+// reads them: its words are a run's, and decide only which of its own seat's runs
+// hears of the commit.
 func MadeCommit(ctx context.Context, box Sandbox, id string) (bool, error) {
 	if !gitref.ValidOID(id) {
 		return false, errors.New("sandbox: a commit is asked about by its whole id")
