@@ -17,8 +17,10 @@
  * drafted here from those steps ([DraftIssue]). A bug the engine found in itself
  * is drafted from the engine's own record of it ([DefectReport]). An error the engine
  * keeps logging shows what each server said ([LoggedError]), and an alarm where it
- * stands ([StandingAlarm]). Each with no ready fix shows what changed just before it
- * ([ChangedBefore]).
+ * stands ([StandingAlarm]). Each with no ready fix shows what the Advisor's model found
+ * when it looked into it ([LookedInto]) and what changed just before it
+ * ([ChangedBefore]); one the model put down to a bug in Crewlet is drafted as an issue
+ * from its words ([DraftLooked]).
  *
  * WHERE IT STANDS IS ITS TAG: Open, Snoozed until a time (with End the
  * snooze), Applied, or how it closed. A dismissed one offers Reopen, which
@@ -29,14 +31,15 @@ import { useCallback, useMemo, useState } from "react";
 import { Button, Callout, Link, Tag, Text, Timeline, TimelineItem } from "@crewlethq/ui";
 import { QueryState } from "~/components/common.tsx";
 import { CoverageNote } from "~/components/CoverageNote.tsx";
-import { IssueDrafts, StepIssueDraft } from "~/components/IssueDraft.tsx";
+import { IssueDraft, IssueDrafts, StepIssueDraft } from "~/components/IssueDraft.tsx";
 import { StepMarkRow } from "~/components/StepMarkRow.tsx";
 import { usePageLabels } from "~/app/Shell.tsx";
 import { href } from "~/app/router.tsx";
 import { useNow } from "~/lib/clock.ts";
 import { fmtAt, fmtDateCompact, fmtDateTime, plural, relTime } from "~/lib/format.ts";
-import { keptIssue } from "~/lib/issueDraft.ts";
+import { issuesAbout, keptIssue, lookDraft } from "~/lib/issueDraft.ts";
 import { stepMark } from "~/lib/phases.ts";
+import { useLastHealth } from "~/lib/useLastHealth.ts";
 import { marked } from "~/ui/Problems.tsx";
 import { ApplyPanel } from "./ApplyPanel.tsx";
 import { useFinding, useFindingSteps } from "./api.ts";
@@ -44,6 +47,7 @@ import { useAskAbout, useDecisions } from "./decisions.tsx";
 import { ChangedBefore } from "./ChangedBefore.tsx";
 import { DefectReport } from "./DefectReport.tsx";
 import { LoggedError } from "./LoggedError.tsx";
+import { LookedInto } from "./LookedInto.tsx";
 import { StandingAlarm } from "./StandingAlarm.tsx";
 import {
   ActionButton,
@@ -59,7 +63,7 @@ import {
 } from "./rows.tsx";
 import type { AdvisorFindingDetail, AdvisorSteps } from "~/protocol/advisorFindings.ts";
 import { CLOSE_REASONS, STATE_WORDS, severityWord, toneOf } from "./words.ts";
-import { findingView, withoutSubject } from "./view.ts";
+import { draftsIssue, findingView, pageActions, withoutSubject } from "./view.ts";
 
 /** What each transition is called on the timeline; one this build does not know is said by its name. */
 const EVENTS: Readonly<Record<string, string>> = {
@@ -72,6 +76,7 @@ const EVENTS: Readonly<Record<string, string>> = {
   useful: "Marked useful",
   closed: "Closed",
   explained: "Explained",
+  looked: "Looked into by the Advisor's model",
   // A DISMISSAL'S HOLD LIFTED: the episode stays closed, and the condition
   // comes back as a new finding if it still holds.
   released: "Dismissal lifted",
@@ -127,12 +132,11 @@ function Finding({ finding: f, reload }: { finding: AdvisorFindingDetail; reload
   // AN ISSUE ONCE OFFERED STAYS WHILE THIS PAGE IS OPEN, as the last check that
   // offered it left the finding, and one somebody wrote in comes back with it: a
   // later check may find most reviews blaming something else.
-  const drafting = f.fix.kind === "draft_issue";
+  const drafting = draftsIssue(f);
   const [offered, setOffered] = useState(() => (keptIssue(draftOf(f.id)) ? f : null));
   if (drafting && offered !== f) setOffered(f);
   const view = findingView(f);
-  // A DRAFT'S PRESS OPENS THIS PAGE, so here it is none.
-  const press = drafting ? null : view.actions.primary;
+  const press = pageActions(view).primary;
   const actions: RowActions = {
     apply: (_, option) => setApplying({ id: f.id, option }),
     review: () => setReviewing(true),
@@ -203,6 +207,8 @@ function Finding({ finding: f, reload }: { finding: AdvisorFindingDetail; reload
         </section>
       ) : null}
 
+      <LookedInto finding={f} />
+
       {f.class === STEP_REPEATED ? <Steps read={steps} /> : null}
       {f.class === ENGINE_ERROR ? <LoggedError finding={f} /> : null}
       {f.class === ENGINE_ALARM ? <StandingAlarm finding={f} /> : null}
@@ -256,7 +262,11 @@ function Finding({ finding: f, reload }: { finding: AdvisorFindingDetail; reload
 
       {f.class === ENGINE_DEFECT ? <DefectReport finding={f} about={draftOf(f.id)} /> : null}
       {offered && f.class !== ENGINE_DEFECT ? (
-        <DraftIssue finding={offered} steps={steps.data} />
+        fromSteps(offered) ? (
+          <DraftIssue finding={offered} steps={steps.data} />
+        ) : (
+          <DraftLooked finding={offered} />
+        )
       ) : null}
 
       {f.history.length > 0 ? (
@@ -313,6 +323,10 @@ function Finding({ finding: f, reload }: { finding: AdvisorFindingDetail; reload
     </article>
   );
 }
+
+/** Whether a finding's draft is made of its turns' steps, rather than of what a look found. */
+const fromSteps = (f: AdvisorFindingDetail) =>
+  f.class === STEP_REPEATED && f.look?.outcome !== "bug";
 
 /** The steps an answer holds, the newest first, each with its mark as every list reads one. */
 function markedSteps(answer: AdvisorSteps | null) {
@@ -407,6 +421,45 @@ function DraftIssue({
           Its steps have left the event log, so there is nothing to draft an issue from.
         </Text>
       )}
+    </section>
+  );
+}
+
+/**
+ * The issue drafted for a finding the Advisor's model put down to a bug in Crewlet, from
+ * its numbers and the model's words. Of what the finding names, an error's name alone goes
+ * in: it is the engine's own, where every other is one of the company's.
+ */
+function DraftLooked({ finding: f }: { finding: AdvisorFindingDetail }) {
+  const version = useLastHealth()?.version ?? "";
+  const named = f.class === ENGINE_ERROR ? f.item : "";
+  const draft = lookDraft(
+    {
+      title: f.title,
+      named,
+      counted: f.evidence.facts.map((x) => statWords({ ...x, was: null, better: null })),
+      cause: f.look?.cause ?? "",
+    },
+    { version },
+  );
+  return (
+    <section className="col gap-2" aria-labelledby="advisor-draft">
+      <Text as="h3" variant="label" id="advisor-draft">
+        The draft issue
+      </Text>
+      <Text as="p" variant="caption" tone="secondary">
+        Written from this finding's numbers and the model's words.
+        {named ? (
+          <>
+            {" "}
+            <Link href={issuesAbout(named)} external size="caption" className="prose-link">
+              See whether somebody has reported it
+            </Link>{" "}
+            first.
+          </>
+        ) : null}
+      </Text>
+      <IssueDraft about={draftOf(f.id)} topic={f.title} draft={draft} />
     </section>
   );
 }

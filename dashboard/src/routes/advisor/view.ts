@@ -283,6 +283,17 @@ export const PAGE_FIXES: Readonly<
  */
 export const REASSIGN = -1;
 
+/** A finding's own page. */
+const pageOf = (f: AdvisorKeptFinding) => href(["advisor", "findings", f.id]);
+
+/**
+ * Whether a finding's page drafts an issue for Crewlet: its fix is one, or the Advisor's
+ * model looked into it and put it down to a bug in Crewlet, in words to draft it from.
+ */
+export function draftsIssue(f: AdvisorKeptFinding): boolean {
+  return f.fix.kind === "draft_issue" || (f.look?.outcome === "bug" && f.look.cause !== "");
+}
+
 /**
  * A press as the page routes it, or null for one this page does not route: a
  * reassignment naming no item or no seat, and an `open` naming a page or a
@@ -314,11 +325,9 @@ export function actionView(a: AdvisorAction, f: AdvisorKeptFinding): ViewAction 
     case "ask":
       return a.question ? { kind: "ask", label: a.label, question: a.question } : null;
     case "fix":
-      // THE DRAFT OF AN ISSUE IS ON THE FINDING'S OWN PAGE, beside the steps
-      // it is about.
-      if (f.fix.kind === "draft_issue") {
-        return { kind: "open", label: a.label, href: href(["advisor", "findings", f.id]) };
-      }
+      // THE DRAFT OF AN ISSUE IS ON THE FINDING'S OWN PAGE, beside what it is
+      // drafted from.
+      if (draftsIssue(f)) return { kind: "open", label: a.label, href: pageOf(f) };
       if (f.fix.kind !== "atlas_act") return null;
       // AN ATLAS FIX IS SENT WITH THE ATLAS'S OWN TOOLS on the entries the
       // finding names; a reader the engine names none (no atlas app) is
@@ -390,6 +399,17 @@ export function findingView(f: AdvisorKeptFinding): ViewFinding {
  */
 export function acts(a: ViewAction): boolean {
   return a.kind === "open" ? a.acts === true : a.kind !== "ask";
+}
+
+/**
+ * A finding's presses on its own page: one that only opens that page gives its place to
+ * the next.
+ */
+export function pageActions(v: ViewFinding): ViewFinding["actions"] {
+  const { primary, secondary } = v.actions;
+  return primary?.kind === "open" && primary.href === pageOf(v.finding)
+    ? { primary: secondary[0] ?? null, secondary: secondary.slice(1) }
+    : v.actions;
 }
 
 /**

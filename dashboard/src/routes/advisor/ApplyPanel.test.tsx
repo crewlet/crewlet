@@ -44,6 +44,7 @@ const FINDING: AdvisorKeptFinding = {
   path: "",
   entries: null,
   explanation: null,
+  look: null,
   state: "open",
   close_reason: null,
   ineffective: null,

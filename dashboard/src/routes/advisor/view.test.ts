@@ -16,9 +16,11 @@ import {
   actionView,
   chartColumns,
   chartShape,
+  draftsIssue,
   explainer,
   findingView,
   firstSentence,
+  pageActions,
   rowActions,
   snapshotView,
   stripOf,
@@ -68,6 +70,7 @@ function finding(patch: Partial<AdvisorKeptFinding> = {}): AdvisorKeptFinding {
     path: "",
     entries: null,
     explanation: null,
+    look: null,
     state: "open",
     close_reason: null,
     ineffective: null,
@@ -364,6 +367,57 @@ test("a primary this page does not route gives its place to the first secondary 
     primary: { kind: "open", label: "Open the seat", href: "#/company/org/seats/dev" },
     secondary: [{ kind: "ask", label: "Ask Crewlet", question: "Why?" }],
   });
+});
+
+/** What the Advisor's model came to when it looked into a finding, in `cause`'s words. */
+const looked = (outcome: string, cause: string) => ({
+  at: "2026-11-20T03:00:00Z",
+  outcome,
+  cause,
+  advice: "",
+  read: [],
+});
+
+// A BUG THE ADVISOR'S MODEL FOUND IN CREWLET IS DRAFTED ON THE FINDING'S PAGE: from a list
+// its press opens that page, and there it gives its place to the question, since a press
+// that opens the page one is on does nothing. One with no words has nothing to draft.
+//
+// Mutations, each red: draft one for whatever a look came to; draft one from no words;
+// keep the press on its own page.
+test("a bug a look found is drafted on the finding's page, whose press is then the question", () => {
+  const ask = action({ kind: "ask", label: "Ask Crewlet to draft it", question: "Why?" });
+  const fix = { kind: "ask_crewlet", sentence: "Ask.", options: [], prompt: "Why?" };
+  const drafted = (look: ReturnType<typeof looked>) =>
+    findingView(
+      finding({
+        fix,
+        look,
+        actions: { primary: action({ kind: "fix", label: "Draft the issue" }), secondary: [ask] },
+      }),
+    );
+  const bug = drafted(looked("bug", "It tries a write for ever."));
+  expect(draftsIssue(bug.finding)).toBe(true);
+  expect(bug.actions.primary).toEqual({
+    kind: "open",
+    label: "Draft the issue",
+    href: "#/advisor/findings/f-1",
+  });
+  expect(rowActions(bug.actions).secondary.map((a) => a.label)).toEqual([
+    "Draft the issue",
+    "Ask Crewlet to draft it",
+  ]);
+  const asked = { kind: "ask", label: "Ask Crewlet to draft it", question: "Why?" };
+  expect(pageActions(bug)).toEqual({ primary: asked, secondary: [] });
+  for (const none of [looked("bug", ""), looked("setting", "The bucket is elsewhere.")]) {
+    expect(draftsIssue(drafted(none).finding)).toBe(false);
+  }
+  const seat = finding({
+    actions: {
+      primary: action({ label: "Open the seat", page: "seat", target: "dev" }),
+      secondary: [],
+    },
+  });
+  expect(pageActions(findingView(seat)).primary?.label).toBe("Open the seat");
 });
 
 // A LIST ROW'S BUTTON ACTS: a press that only opens a page ("Open the seat")

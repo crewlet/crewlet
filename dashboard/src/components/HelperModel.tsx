@@ -35,7 +35,8 @@ export const HELPERS: Readonly<
   advisor: {
     name: "Advisor",
     settingKey: "advisor.model",
-    without: "Its checks still run, with no explanations or report summary",
+    without:
+      "Its checks still run, but nothing explains a finding, looks into its cause or sums up the week",
     off: "Run the Advisor with no model",
   },
 };

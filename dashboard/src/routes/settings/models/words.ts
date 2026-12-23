@@ -164,7 +164,7 @@ export const ASSISTANT_USE = {
 /** The Advisor: the model it explains its findings and writes its weekly summary with. */
 export const ADVISOR_USE = {
   label: "Advisor",
-  tip: "Sets advisor.model. The Advisor is the company's, so no seats are picked; its checks run without a model too, with no explanations.",
+  tip: "Sets advisor.model. The Advisor is the company's, so no seats are picked; its checks run without a model too, but nothing then explains a finding or looks into its cause.",
 } as const;
 
 /** Every seat job at once. */

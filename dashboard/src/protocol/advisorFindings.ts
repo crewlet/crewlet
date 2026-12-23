@@ -95,6 +95,8 @@ export interface AdvisorKeptFinding {
   entries: AdvisorAtlasEntry[] | null;
   /** The model's words for this revision, null until written. */
   explanation: string | null;
+  /** What the model found when it last looked into it, null where it has not. */
+  look: AdvisorLook | null;
   state: AdvisorState;
   close_reason: AdvisorCloseReason | null;
   /** A fix that was applied and did not clear it, never offered again. */
@@ -130,6 +132,19 @@ export interface AdvisorKeptFinding {
   actions: { primary: AdvisorAction | null; secondary: AdvisorAction[] };
   /** When its premise last held, null until premises are re-checked. */
   premise_checked_at: string | null;
+}
+
+/**
+ * What the Advisor's model found when it looked into a finding the rules have no fix
+ * for (`internal/advisor`'s LookOutcome). Its words are the model's, "" where the
+ * engine kept none; `read` is in the engine's.
+ */
+export interface AdvisorLook {
+  at: string;
+  outcome: "setting" | "by_hand" | "passed" | "bug" | "unclear" | (string & {});
+  cause: string;
+  advice: string;
+  read: string[];
 }
 
 /** What a stat's number counts. */
@@ -319,6 +334,7 @@ export interface AdvisorHistoryEntry {
     | "useful"
     | "closed"
     | "explained"
+    | "looked"
     | "released"
     | (string & {});
   by: { kind: "engine" | "person" | (string & {}); handle: string };
@@ -327,6 +343,8 @@ export interface AdvisorHistoryEntry {
 
 /** `GET /advisor/findings/{id}`: one finding, its history and its key's earlier episodes. */
 export interface AdvisorFindingDetail extends AdvisorKeptFinding {
+  /** Whether the Advisor's model is looking into it now. */
+  looking: boolean;
   history: AdvisorHistoryEntry[];
   episodes: {
     id: string;
