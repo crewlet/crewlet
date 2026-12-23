@@ -3898,6 +3898,13 @@ hermes:
   # body, and a start with no credential.
   written_for: "Hermes Agent 0.23.3, measured on 0.23.3 (`hermes --version`)"
   version_args: ["--version"]
+  # EACH HOME HAS A PYTHON ENVIRONMENT OF ITS OWN where Hermes's installer put
+  # it on the machine, made by the first start there: 12 to 14 s, from the
+  # network. `--version` never makes it, and in a home without one it prints
+  # nothing and exits 1 (all measured on 0.23.3 and 1.0.8). This start makes it
+  # and prints Python's own `this`; an install every home shares, as the vendor's
+  # image has, answers `--version` at once and is never started for it.
+  prepare_args: ["--run-module", "this"]
   # THE DENIAL IS ON ARGV, and `--toolsets` is the whole of it. A top-level
   # flag whose help says it "Applies to -z/--oneshot": `web` resolves to
   # exactly `web_search` and `web_extract` (toolsets.py), and measured, those
@@ -3945,6 +3952,9 @@ hermes:
   #     the usage report below is read from.
   #   - memory.memory_enabled and memory.user_profile_enabled false.
   #     memories/MEMORY.md and USER.md otherwise reach the prompt (measured).
+  #   - updates.check false. Hermes otherwise looks for a newer release from
+  #     each home once a day, on GitHub, and `--version` waits for the answer:
+  #     15 to 61 s (measured), past the doctor's limit.
   #   - gateway.unmanaged_idle_exit_seconds 5. The gateway home_daemon names
   #     (below) ends itself once idle this long; the engine stops it as each
   #     call releases the home, so this only bounds one an engine that died
@@ -3990,6 +4000,8 @@ hermes:
         memory:
           memory_enabled: false
           user_profile_enabled: false
+        updates:
+          check: false
         gateway:
           unmanaged_idle_exit_seconds: 5
         tools:
@@ -4284,11 +4296,12 @@ hermes:
     ALIBABA_CODING_PLAN_CN_BASE_URL, ANTHROPIC_BASE_URL, ANTHROPIC_BEDROCK_BASE_URL,
     ANTHROPIC_BEDROCK_MANTLE_BASE_URL, ANTHROPIC_FOUNDRY_BASE_URL, ANTHROPIC_GOOGLE_CLOUD_BASE_URL,
     ANTHROPIC_VERTEX_BASE_URL, ARCEE_BASE_URL, AWS_BEDROCK_BASE_URL, AWS_CONFIG_FILE, AWS_DEFAULT_PROFILE,
-    AWS_DEFAULT_REGION, AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_BEDROCK_RUNTIME, AWS_PROFILE, AWS_REGION,
-    AZURE_FOUNDRY_BASE_URL, AZURE_OPENAI_ENDPOINT, BEDROCK_BASE_URL, BROWSER_USE_GATEWAY_URL,
-    COMMANDCODE_ANTHROPIC_BASE_URL, COMMANDCODE_BASE_URL, CONNECTOR_GATEWAY_URL, CUSTOM_BASE_URL,
-    DASHSCOPE_BASE_URL, DASHSCOPE_CN_BASE_URL, DEEPINFRA_BASE_URL, DEEPSEEK_BASE_URL, FAL_QUEUE_GATEWAY_URL,
-    FIRECRAWL_GATEWAY_URL, GCLOUD_PROJECT, GEMINI_BASE_URL, GLM_BASE_URL, GMI_BASE_URL, GOOGLE_CLOUD_PROJECT,
+    AWS_DEFAULT_REGION, AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_BEDROCK, AWS_ENDPOINT_URL_BEDROCK_RUNTIME,
+    AWS_PROFILE, AWS_REGION, AZURE_FOUNDRY_BASE_URL, AZURE_OPENAI_ENDPOINT, BEDROCK_BASE_URL,
+    BROWSER_USE_GATEWAY_URL, COMMANDCODE_ANTHROPIC_BASE_URL, COMMANDCODE_BASE_URL, CONNECTOR_GATEWAY_URL,
+    CUSTOM_BASE_URL, DASHSCOPE_BASE_URL, DASHSCOPE_CN_BASE_URL, DEEPINFRA_BASE_URL, DEEPSEEK_BASE_URL,
+    FAL_QUEUE_GATEWAY_URL, FIRECRAWL_GATEWAY_URL, GCLOUD_PROJECT, GEMINI_BASE_URL, GLM_BASE_URL, GMI_BASE_URL,
+    GOOGLE_CLOUD_PROJECT,
     HERMES_CODEX_BASE_URL, HERMES_INFERENCE_PROVIDER, HERMES_PORTAL_BASE_URL, HERMES_QWEN_BASE_URL,
     HERMES_XAI_BASE_URL, HF_BASE_URL, KILOCODE_BASE_URL, KIMI_BASE_URL, KREA_GATEWAY_URL, LM_BASE_URL,
     META_BASE_URL, MINIMAX_BASE_URL, MINIMAX_CN_BASE_URL, MODAL_GATEWAY_URL, NEBIUS_BASE_URL,
@@ -4358,9 +4371,12 @@ hermes:
          OPENAI_AUDIO_GATEWAY_URL, PERPLEXITY_GATEWAY_URL, TOOL_GATEWAY_DOMAIN], signs: [NOUS_API_KEY]}
     - {id: openai-codex, address: [HERMES_CODEX_BASE_URL]}
     - {id: qwen-oauth, address: [HERMES_QWEN_BASE_URL], signs: [QWEN_API_KEY]}
+    # Two clients of AWS's SDK: one makes the calls (BEDROCK_RUNTIME), one asks
+    # which model an inference profile runs (BEDROCK).
     - {id: bedrock,
        address: [BEDROCK_BASE_URL, AWS_BEDROCK_BASE_URL, ANTHROPIC_BEDROCK_BASE_URL,
-         ANTHROPIC_BEDROCK_MANTLE_BASE_URL], endpoint: [AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_BEDROCK_RUNTIME],
+         ANTHROPIC_BEDROCK_MANTLE_BASE_URL],
+       endpoint: [AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_BEDROCK, AWS_ENDPOINT_URL_BEDROCK_RUNTIME],
        place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE, AWS_DEFAULT_PROFILE, AWS_CONFIG_FILE],
        signs: [AWS_BEARER_TOKEN_BEDROCK],
        may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN]}

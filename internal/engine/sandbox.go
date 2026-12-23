@@ -1729,6 +1729,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 		// which no write of the turn precedes: its row keeps that instant
 		// across every relaunch (ADR-0122).
 		PickupAnswer: e.pickupAnswerFor(in.Run.AgentHandle, in.Run.CreatedAt, resumedReply),
+		TaskLeft:     e.taskLeftFor(in.Run),
 		Publisher:    e.backends.Queue,
 		Turn:         turnIdentity,
 		Sessions:     e.sessions,
@@ -3420,7 +3421,8 @@ func (h seatHold) Release(ctx context.Context, handle string, at queue.Attachmen
 
 // Readmit hands back the seat's mail set aside under key, freed by turn's run
 // leaving it ([queue.EventQueue.Readmit]): seat_wake_readmitted names both. With
-// no turn, whoever ended the wait says so ([Engine.handBackIntakes]).
+// no turn, whoever ended the wait says so ([Engine.handBackIntakes],
+// [Engine.handBackAsked]).
 func (h seatHold) Readmit(ctx context.Context, handle, key, turn string) (int, error) {
 	subject, group, err := h.inboxOf(handle)
 	if err != nil {

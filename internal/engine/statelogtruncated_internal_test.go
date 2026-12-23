@@ -88,7 +88,7 @@ func TestANodeWhosePeerStandsPastARestoredLogRefusesItsWrites(t *testing.T) {
 	if err := running.runner.Truncated(); err != nil {
 		t.Fatalf("with node A evicted, node B's writes still refuse: %v", err)
 	}
-	mustApply(t, "node B's write once node A is evicted", func() (worklet.WriteResult, error) {
+	mustApply(t, eb, "node B's write once node A is evicted", func() (worklet.WriteResult, error) {
 		title := "after the eviction"
 		return eb.native.Load().writer.UpdateTask(t.Context(), "op-b-after", "t-1", "ENG",
 			worklet.NoIfMatch, worklet.TaskPatch{Title: &title}, worklet.ChangeFields, nil)
@@ -208,10 +208,7 @@ func TestWhichPeersHoldWhatTheLogLost(t *testing.T) {
 	s := e.core.Load().log
 	running := s.Domain(worklet.Domain{}.Name())
 	for i := range 3 {
-		if res, err := e.native.Load().writer.EvictNode(t.Context(), fmt.Sprintf("op-%d", i),
-			fmt.Sprintf("gone-%d", i)); err != nil || res.Outcome != statelog.OutcomeApplied {
-			t.Fatalf("a write: %+v, %v", res, err)
-		}
+		mustEvict(t, e, "a write", fmt.Sprintf("op-%d", i), fmt.Sprintf("gone-%d", i))
 	}
 	stats, err := running.log.Stats(t.Context())
 	if err != nil {
@@ -384,10 +381,7 @@ func TestAFindingIsAskedAboutPastAnAnswerFromBeforeIt(t *testing.T) {
 	e, _ := aRunningNode(t)
 	s := e.core.Load().log
 	running := s.Domain(worklet.Domain{}.Name())
-	if res, err := e.native.Load().writer.EvictNode(t.Context(), "op-1", "gone-1"); err != nil ||
-		res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("a write: %+v, %v", res, err)
-	}
+	mustEvict(t, e, "a write", "op-1", "gone-1")
 	stats, err := running.log.Stats(t.Context())
 	if err != nil {
 		t.Fatalf("read the log: %v", err)
@@ -516,10 +510,7 @@ func TestAHeartbeatInFlightCannotPutAReanchoredNodesOldGenerationBack(t *testing
 	s := e.core.Load().log
 	running := s.Domain(worklet.Domain{}.Name())
 	spec := running.spec
-	if res, err := e.native.Load().writer.EvictNode(t.Context(), "op-before", "node-x"); err != nil ||
-		res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("a write before the rebuild: %+v, %v", res, err)
-	}
+	mustEvict(t, e, "a write before the rebuild", "op-before", "node-x")
 	gen := running.runner.Committed().Generation
 	rebuildLog(t, js, spec)
 	view, err := e.ReanchorStatus(t.Context(), spec.Name)
@@ -613,10 +604,7 @@ func TestTheTruncationFenceStaysUntilThePassedVerdictReplacesIt(t *testing.T) {
 
 	s := e.core.Load().log
 	running := s.Domain(worklet.Domain{}.Name())
-	if res, err := e.native.Load().writer.EvictNode(t.Context(), "op-before", "node-x"); err != nil ||
-		res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("a write: %+v, %v", res, err)
-	}
+	mustEvict(t, e, "a write", "op-before", "node-x")
 	stats, err := running.log.Stats(t.Context())
 	if err != nil {
 		t.Fatalf("read the log: %v", err)

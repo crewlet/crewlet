@@ -18,6 +18,11 @@ type RunUse struct {
 	// and MostCores the most between two readings. Absent where no two tell: of a run
 	// that was going at this process's first reading and was over by its next.
 	Cores, MostCores *float64
+	// Spent is the processor time it had in all, and Held the memory it held times
+	// how long, in bytes times seconds: what it took of the machine, where Cores and
+	// MostMemory say how much of it at a time.
+	Spent time.Duration
+	Held  float64
 }
 
 // following is the runs at work, each by its box.
@@ -26,8 +31,8 @@ type following map[string]*followed
 // followed is a run's box as the readings so far have it.
 type followed struct {
 	RunUse
-	// spent is the processor time it had, and in the time in which it had it.
-	spent, in time.Duration
+	// in is the time in which it had what it Spent.
+	in time.Duration
 }
 
 // read takes in the next count of the boxes, and is what each run that is over used.
@@ -73,7 +78,7 @@ func (f following) over(boxes []CountedBox) []RunUse {
 			continue
 		}
 		if run.in > 0 {
-			run.Cores = new(float64(run.spent) / float64(run.in))
+			run.Cores = new(float64(run.Spent) / float64(run.in))
 		}
 		over = append(over, run.RunUse)
 		delete(f, id)
@@ -86,6 +91,9 @@ func (f following) over(boxes []CountedBox) []RunUse {
 // STOOD STILL IS IN NO AVERAGE, which is of a run at work.
 func (r *followed) saw(before, now *procgroup.Use, elapsed time.Duration) {
 	r.MostMemory = max(r.MostMemory, now.Memory)
+	if before != nil && elapsed > 0 {
+		r.Held += float64(now.Memory) * elapsed.Seconds()
+	}
 	spent, told := spentBetween(before, now)
 	if !told || elapsed <= 0 {
 		return
@@ -94,6 +102,6 @@ func (r *followed) saw(before, now *procgroup.Use, elapsed time.Duration) {
 		r.MostCores = &cores
 	}
 	if spent > 0 {
-		r.spent, r.in = r.spent+spent, r.in+elapsed
+		r.Spent, r.in = r.Spent+spent, r.in+elapsed
 	}
 }

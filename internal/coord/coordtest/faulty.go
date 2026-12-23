@@ -121,12 +121,12 @@ func (f *Faulty) WatchLive(ctx context.Context, class coord.Class) (<-chan coord
 	return f.inner.WatchLive(ctx, class)
 }
 
-// PreferredResources delegates, or fails with the configured error.
-func (f *Faulty) PreferredResources(ctx context.Context, class coord.Class, nodeID string) (map[string]struct{}, error) {
+// PreferredNodes delegates, or fails with the configured error.
+func (f *Faulty) PreferredNodes(ctx context.Context, class coord.Class) (map[string]string, error) {
 	if err := f.fault(); err != nil {
 		return nil, err
 	}
-	return f.inner.PreferredResources(ctx, class, nodeID)
+	return f.inner.PreferredNodes(ctx, class)
 }
 
 // FleetProtocolFloor delegates, or fails with the configured error.

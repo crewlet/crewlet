@@ -890,8 +890,8 @@ func TestEveryCommandFindsTheTemporaryDirectoryItIsHanded(t *testing.T) {
 	if got := strings.TrimSpace(out.String()); got != want {
 		t.Errorf("a login command's child reported %q, want %q", got, want)
 	}
-	if got, err := p.probeVersion(t.Context()); err != nil || got != want {
-		t.Errorf("the version probe's child reported %q (%v), want %q", got, err, want)
+	if got, failed, err := p.probeVersion(t.Context()); err != nil || got != want {
+		t.Errorf("the version probe's child reported %q (%s%v), want %q", got, failed, err, want)
 	}
 }
 

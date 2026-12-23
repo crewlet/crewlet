@@ -89,14 +89,14 @@ const maxStatusDetail = 200
 // THE EXIT IS THE ANSWER: 0 is [LoginSignedIn], 1 [LoginSignedOut], anything else
 // [LoginUnknown] with the first stderr line as detail; the JSON's status_fields add
 // how and as whom, or, naming signed_in, answer instead ([Provider.readStatusDocument]).
-// It runs IN THE LOGIN HOME, as `crewlet llm status` does, and as a command that
-// makes no login ([syncRefresh]): a refreshed token is carried back over the
-// login it was seeded from only.
+// It runs IN THE LOGIN HOME, as `crewlet llm status` does, as a command that makes no
+// login ([syncRefresh]): a refreshed token goes back only over the one it was seeded from.
 // AN ERROR IS A STATUS THAT COULD NOT BE ASKED, never an answer: no status command
-// ([ErrNoLoginCommand]), the login home held, a harness or home that failed. A
-// command that ran and did not say is [LoginUnknown]. Bounded by [loginStatusTimeout].
+// ([ErrNoLoginCommand]), the login home held, a harness or home that failed. A command
+// that ran and did not say is [LoginUnknown]. Bounded by [loginStatusTimeout], and by
+// more for a harness that prepares a new home first ([Provider.startLimit]).
 func (p *Provider) LoginStatus(ctx context.Context) (LoginStatus, error) {
-	return p.loginStatus(ctx, loginStatusTimeout)
+	return p.loginStatus(ctx, p.startLimit(loginStatusTimeout))
 }
 
 // loginStatus is [Provider.LoginStatus] within a budget of the caller's, which

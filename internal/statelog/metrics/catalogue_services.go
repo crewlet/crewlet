@@ -192,8 +192,10 @@ func serviceInstruments() []Instrument {
 				"and `started` for each related to no " +
 				"run, which starts a turn beside them. `rule` names what decided: " +
 				"for a comment on the run's work or an event about it, whoever caused it, its " +
-				"`conversation`, `work_item` or `wrote` (a " +
-				"record the run created or wrote); `lead` for a message a lead of " +
+				"`conversation`, `work_item`, `read` (another conversation " +
+				"the run read a message of), `wrote` (a " +
+				"record the run created or wrote) or `commit` (a check that " +
+				"failed on a commit the run's box made); `lead` for a message a lead of " +
 				"the seat put to it about none of its runs' work; what kept either " +
 				"from the run: `paused` while the seat or its " +
 				"company is, `record_closed` for a job that had ended, `wakes_spent` " +

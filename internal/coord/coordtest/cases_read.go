@@ -241,8 +241,8 @@ var readCases = []testCase{
 					"a key must be refused, because an empty answer reads as an "+
 					"empty class", class, resources(leases))
 			}
-			if hints, err := h.b.PreferredResources(h.ctx, class, "node-a"); err == nil {
-				h.t.Fatalf("PreferredResources(%q) answered %v, want a refusal", class, hints)
+			if hints, err := h.b.PreferredNodes(h.ctx, class); err == nil {
+				h.t.Fatalf("PreferredNodes(%q) answered %v, want a refusal", class, hints)
 			}
 			if now, err := h.b.Now(h.ctx, class); err == nil {
 				h.t.Fatalf("Now(%q) answered %v, want a refusal: no lease is on that class's clock",
@@ -283,8 +283,7 @@ var readCases = []testCase{
 		if read := h.mustHold("seat:ceo", "node-a:1"); read.Preferred != "node-a" {
 			h.t.Fatalf("Get returned preferred %q", read.Preferred)
 		}
-		h.requireSet("hints for node-a", h.preferred(coord.ClassSeat, "node-a"), "seat:ceo")
-		h.requireSet("hints for node-b", h.preferred(coord.ClassSeat, "node-b"))
+		h.requireHints(coord.ClassSeat, map[string]string{"seat:ceo": "node-a"})
 	}},
 
 	{"the_preferred_hint_orders_and_never_gates", func(h *harness) {
@@ -320,15 +319,32 @@ var readCases = []testCase{
 		if taken.Preferred != "node-b" {
 			h.t.Fatalf("hint is %q after a claim that named node-b", taken.Preferred)
 		}
-		h.requireSet("hints for node-a", h.preferred(coord.ClassSeat, "node-a"))
-		h.requireSet("hints for node-b", h.preferred(coord.ClassSeat, "node-b"), "seat:ceo")
+		h.requireHints(coord.ClassSeat, map[string]string{"seat:ceo": "node-b"})
 	}},
 
-	{"preferred_resources_include_lapsed_and_released_ones", func(h *harness) {
+	{"an_owner_names_the_node_its_resource_is_to_go_to", func(h *harness) {
+		// A node that gives a resource to another names it first, in a claim of
+		// its own within its tenure: the token stays the one its writes are
+		// fenced with, and the name outlives the release, or whoever reads the
+		// free resource sends it back to the node that gave it.
+		held := h.claim("seat:ceo", coord.AcquireOptions{
+			Owner: "node-a:1", TTL: LongTTL, Preferred: "node-a",
+		})
+		named := h.claim("seat:ceo", coord.AcquireOptions{
+			Owner: "node-a:1", TTL: LongTTL, Preferred: "node-b",
+		})
+		if named.Epoch != held.Epoch || named.Preferred != "node-b" {
+			h.t.Fatalf("naming node-b left epoch %d (was %d) and hint %q", named.Epoch, held.Epoch, named.Preferred)
+		}
+		h.requireHints(coord.ClassSeat, map[string]string{"seat:ceo": "node-b"})
+		h.release("seat:ceo", "node-a:1", held.Epoch)
+		h.requireHints(coord.ClassSeat, map[string]string{"seat:ceo": "node-b"})
+	}},
+
+	{"preferred_nodes_include_lapsed_and_released_ones", func(h *harness) {
 		// The whole point of the hint. A live-only read would answer
-		// nothing in exactly the case it exists for: a node coming back
-		// from a restart looking for the seats whose MCP children and
-		// caches it had warm.
+		// nothing in exactly the case it exists for: a seat nobody holds,
+		// whose last node may have its caches warm.
 		// The short-TTL claim goes LAST, immediately before the lapse.
 		// On a backend whose clock the suite cannot move, everything
 		// between the two is real time spent against that TTL, and this
@@ -348,19 +364,26 @@ var readCases = []testCase{
 		h.lapse()
 
 		h.requireResources("live seats", h.listLive(coord.ClassSeat), "seat:pm")
-		h.requireSet("hints for node-a", h.preferred(coord.ClassSeat, "node-a"),
-			"seat:ceo", "seat:cto")
+		h.requireHints(coord.ClassSeat, map[string]string{
+			"seat:ceo": "node-a", "seat:cto": "node-a", "seat:pm": "node-b",
+		})
 	}},
 
-	{"preferred_resources_are_scoped_to_the_prefix", func(h *harness) {
+	{"a_resource_no_claim_named_a_node_for_has_no_hint", func(h *harness) {
+		// ABSENT, never the empty name: a reader takes what it finds for a node.
+		h.claim("seat:ceo", coord.AcquireOptions{Owner: "node-a:1", TTL: LongTTL})
+		h.requireHints(coord.ClassSeat, map[string]string{})
+	}},
+
+	{"preferred_nodes_are_scoped_to_the_class", func(h *harness) {
 		h.claim("seat:ceo", coord.AcquireOptions{
 			Owner: "node-a:1", TTL: LongTTL, Preferred: "node-a",
 		})
 		h.claim(coord.WorkerResource("scheduler"), coord.AcquireOptions{
 			Owner: "node-a:1", TTL: LongTTL, Preferred: "node-a",
 		})
-		h.requireSet("seat hints", h.preferred(coord.ClassSeat, "node-a"), "seat:ceo")
-		h.requireSet("worker hints", h.preferred(coord.ClassWorker, "node-a"), "worker:scheduler")
+		h.requireHints(coord.ClassSeat, map[string]string{"seat:ceo": "node-a"})
+		h.requireHints(coord.ClassWorker, map[string]string{"worker:scheduler": "node-a"})
 	}},
 
 	// --- meta: what the holder IS ---

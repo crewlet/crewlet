@@ -15,6 +15,9 @@ import (
 // parserMethod is a notification parser's one method, as every source spells it.
 var parserMethod = regexp.MustCompile(`(?s)\) Parse\([^{]*\[\]notify\.Routed, error\) \{`)
 
+// eventStated is a source stating what happened, on a commit or on none.
+var eventStated = regexp.MustCompile(`notify\.Happening(At)?\(`)
+
 // EVERY SOURCE SAYS WHETHER ITS WAKES CAN BE COMMENTS, AND WHETHER IT STATES ITS
 // EVENTS. Only a declared comment ([types.ExternalNotification.Comment]) or a
 // stated event ([types.ExternalNotification.Happened]) reaches a run about whose
@@ -46,7 +49,7 @@ func TestEverySourceSaysWhatARunIsToldOfItsWakes(t *testing.T) {
 		parses[pkg] = parses[pkg] || parserMethod.Match(source)
 		declares[pkg] = declares[pkg] || strings.Contains(string(source), "notify.Commented(") ||
 			strings.Contains(string(source), "&types.NotificationComment{}")
-		if strings.Contains(string(source), "notify.Happening(") {
+		if eventStated.Match(source) {
 			states[pkg] = true
 		}
 		return nil

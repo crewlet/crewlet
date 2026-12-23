@@ -73,14 +73,14 @@ func stageRestoredBroker(t *testing.T) divergedBroker {
 	e, back := bootNode(t, &d.a, cfg)
 	waitUntil(t, 20*time.Second, "node A to admit seats", hydrated(t, e))
 	at := time.Now().UTC()
-	mustApply(t, "the project", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "the project", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.WriteDocument(t.Context(), "op-project",
 			worklet.ProjectSubject("ENG"), "", worklet.Project{
 				V: worklet.DocumentVersion, Key: "ENG", Name: "Engineering",
 				CreatedAt: at, UpdatedAt: at,
 			}, worklet.ChangeProjectCreated, nil)
 	})
-	mustApply(t, "the task", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "the task", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.CreateTask(t.Context(), "op-create", worklet.Task{
 			V: worklet.DocumentVersion, ID: "t-1", Project: "ENG", Type: "task",
 			Title: "copied", Status: worklet.StatusTodo,
@@ -88,7 +88,7 @@ func stageRestoredBroker(t *testing.T) divergedBroker {
 			CreatedAt: at, UpdatedAt: at,
 		}, nil)
 	})
-	mustApply(t, "the first edit", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "the first edit", func() (worklet.WriteResult, error) {
 		title := "in the copy"
 		return e.native.Load().writer.UpdateTask(t.Context(), "op-edit-1", "t-1", "ENG",
 			worklet.NoIfMatch, worklet.TaskPatch{Title: &title}, worklet.ChangeFields, nil)
@@ -111,7 +111,7 @@ func stageRestoredBroker(t *testing.T) divergedBroker {
 	e2, back2 := bootNode(t, &d.a, cfg)
 	waitUntil(t, 20*time.Second, "node A to admit seats again", hydrated(t, e2))
 	for i := range 3 {
-		mustApply(t, "an edit after the copy", func() (worklet.WriteResult, error) {
+		mustApply(t, e2, "an edit after the copy", func() (worklet.WriteResult, error) {
 			title, done := fmt.Sprintf("after the copy %d", i), worklet.StatusDone
 			return e2.native.Load().writer.UpdateTask(t.Context(), fmt.Sprintf("op-edit-2-%d", i),
 				"t-1", "ENG", worklet.NoIfMatch,
@@ -220,7 +220,7 @@ func (d *divergedBroker) writePast(t *testing.T) {
 			break
 		}
 		d.written++
-		mustApply(t, "B's write after the restore", func() (worklet.WriteResult, error) {
+		mustApply(t, eb, "B's write after the restore", func() (worklet.WriteResult, error) {
 			title := fmt.Sprintf("written after the restore %d", d.written)
 			return eb.native.Load().writer.UpdateTask(t.Context(),
 				fmt.Sprintf("op-b-%d", d.written), "t-1", "ENG", worklet.NoIfMatch,
