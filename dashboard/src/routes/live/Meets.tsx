@@ -44,6 +44,7 @@ import { MessageSquareGlyph, MessagesSquareGlyph, UsersGlyph } from "@crewlethq/
 import { MEET_CLOSE_REASONS, MEET_REASONS } from "~/contract/meet.ts";
 import { useEvents, useOrg } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
+import { eventLogOf } from "~/lib/eventLog.ts";
 import { indexOrg, useSeatBadgeOf } from "~/lib/seats.ts";
 import { fmtCount, plural, relTime, tsKey } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
@@ -335,7 +336,8 @@ function Outcome({
 
 /** The event log narrowed to one meet. */
 export function meetEventsHref(id: string): string {
-  return href(["live", "events"], { meet: id });
+  const { path, query } = eventLogOf({ meet: id });
+  return href(path, query);
 }
 
 /** Why a meet the reader was sent to is not in the record, as far as the answer can say. */

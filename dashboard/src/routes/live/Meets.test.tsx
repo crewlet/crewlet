@@ -196,8 +196,11 @@ test("a meet gone from the record still draws the messages the log holds", async
 test("an id neither the record nor the log holds is one not-found state", async () => {
   mount({ meet: () => answer({ meet: null }) });
   expect(await screen.findByText("No such meet in the record")).toBeTruthy();
+  // OVER ALL THE LOG KEEPS: naming no window, the log opens on the one its
+  // reader last chose there, and a meet older than that shows nothing.
+  // Mutation: drop the window from the address.
   expect(screen.getByRole("link", { name: "Open in the event log" }).getAttribute("href")).toBe(
-    `#/live/events?meet=${ID}`,
+    `#/live/events?meet=${ID}&window=30d`,
   );
 });
 
