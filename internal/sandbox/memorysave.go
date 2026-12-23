@@ -1,0 +1,320 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+)
+
+// A SEAT'S HARNESS MEMORY IS SAVED WHILE ITS JOB WORKS (ADR-0211): the box sends
+// the files its harness changed since the last save, the node driving the box
+// scrubs them as a take does and applies them, and the answer carries each text
+// that stands in their place, for the job's agent to merge. The final take is the
+// last save: what a save could not keep is still in the box for it.
+
+// MemorySaver is a runner whose harness's memory is saved while its job works.
+type MemorySaver interface {
+	MemoryTaker
+
+	// SavedMemoryDir is the directory whose files are saved, as the seat's set
+	// names it, and false for a harness whose memory is taken at the end alone.
+	SavedMemoryDir() (string, bool)
+
+	// SaveMemory is sent as a take of box reads the same files: scrubbed of scrub,
+	// each against what the launch restored, what is no note of the seat's left out.
+	SaveMemory(ctx context.Context, box Sandbox, scrub []string, sent []MemorySent) (MemoryTake, error)
+
+	// TakeSavedMemory is [MemoryTaker.TakeMemory] of a job that saved: saved is each
+	// file's base as the job saved it last, by path, nil for one it no longer held,
+	// and takes the place of what the launch restored.
+	TakeSavedMemory(ctx context.Context, box Sandbox, scrub []string, room MemoryRoom,
+		saved map[string]*executorkeep.FileBase) (MemoryTake, error)
+}
+
+// MemorySent is one file of a save as its box sent it, its path the seat's set's.
+type MemorySent struct {
+	Path       string
+	Content    string
+	Executable bool
+	Removed    bool
+}
+
+// MemoryText names one text of a file the seat's set holds or keeps beside it.
+type MemoryText struct {
+	Path   string
+	Digest string
+}
+
+// MemoryHanded is a text the job's agent was handed to merge into a file, and
+// whether it said it did.
+type MemoryHanded struct {
+	Digest string `json:"digest"`
+	Merged bool   `json:"merged,omitempty"`
+}
+
+// MemoryOpenText is a text an earlier run of the seat's left that nobody merged, which
+// a launch hands its agent.
+type MemoryOpenText struct {
+	MemoryText
+	Content string `untrusted:"fence"`
+}
+
+// MemorySave is what one save of a job's memory asks.
+type MemorySave struct {
+	Files []MemorySent
+
+	// Handed is each stored text the agent was handed, by path, and Past each text
+	// kept beside the set that Files hold now.
+	Handed map[string]MemoryHanded
+	Past   []MemoryText
+}
+
+// MemoryJob is what a capture says of its job, for one that saves
+// ([MemorySave]).
+type MemoryJob struct {
+	// Running is a save, under an operation of its own that ID names; its final
+	// take is not.
+	Running bool
+	ID      string
+
+	Handed map[string]MemoryHanded
+	Past   []MemoryText
+
+	// Shown is each text an earlier run left that the job was shown and did not
+	// merge: a final take's.
+	Shown []MemoryText
+}
+
+// MemoryStanding is a file a save changed that stands as stored: Wrote the digest of
+// what the job wrote, Stored that of what is stored ("" for a file removed
+// meanwhile) and Content its text, empty where the answer has no room for it.
+type MemoryStanding struct {
+	Path    string
+	Wrote   string
+	Stored  string
+	Content string `untrusted:"fence"`
+}
+
+// MemorySaved is what came of a save: what stands in its place, and each file that
+// waits for the next, one record holding no more.
+type MemorySaved struct {
+	Standing []MemoryStanding
+	Later    []string
+}
+
+// ErrMemoryNotSaved is a save this node does not make, for good or for now: the job
+// is over or another's, its harness saves none, or another node drives its box. The
+// job's final take keeps what it asked.
+var ErrMemoryNotSaved = errors.New("sandbox: the run's memory is not saved here now; its end keeps it")
+
+// memorySaveWait bounds one save, past the few seconds its box waits for the answer:
+// the box's login and record read, the scrub and one apply through the router. A
+// save that needs more is worth less than the next, which holds all it did.
+const memorySaveWait = 30 * time.Second
+
+// memorySaves keeps a job's saves and its take apart, by launch: one at a time, and
+// a take ends the save under way, whose files its box still holds.
+type memorySaves struct {
+	mu   sync.Mutex
+	jobs map[string]*memoryHold
+}
+
+// memoryHold is one job's: turn holds a token while nobody does, users how many hold
+// it or wait for it, and end ends the save that holds it.
+type memoryHold struct {
+	turn  chan struct{}
+	users int
+	end   context.CancelFunc
+}
+
+// hold waits for launch's turn until ctx ends. taking is a take's, which ends the
+// save that has it. The context it answers is ctx, for a save ended by such a take.
+func (s *memorySaves) hold(ctx context.Context, launch string, taking bool) (context.Context, func(), error) {
+	s.mu.Lock()
+	if s.jobs == nil {
+		s.jobs = map[string]*memoryHold{}
+	}
+	job := s.jobs[launch]
+	if job == nil {
+		job = &memoryHold{turn: make(chan struct{}, 1)}
+		job.turn <- struct{}{}
+		s.jobs[launch] = job
+	}
+	job.users++
+	if taking && job.end != nil {
+		job.end()
+	}
+	s.mu.Unlock()
+	leave := func() {
+		if job.users--; job.users == 0 {
+			delete(s.jobs, launch)
+		}
+	}
+	select {
+	case <-job.turn:
+	case <-ctx.Done():
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		leave()
+		return nil, nil, ctx.Err()
+	}
+	held, end := context.WithCancel(ctx)
+	s.mu.Lock()
+	if !taking {
+		job.end = end
+	}
+	s.mu.Unlock()
+	return held, func() {
+		end()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		job.end = nil
+		job.turn <- struct{}{}
+		leave()
+	}, nil
+}
+
+// SavedMemoryDir is the directory harness's memory is saved in while a job works, as
+// a seat's set names it, and false where this node saves none.
+func (c *Coordinator) SavedMemoryDir(harness string) (string, bool) {
+	manager := c.mgr()
+	if c.memory == nil || c.keep == nil || manager == nil {
+		return "", false
+	}
+	runner, err := manager.RunnerFor(harness)
+	saver, ok := runner.(MemorySaver)
+	if err != nil || !ok {
+		return "", false
+	}
+	return saver.SavedMemoryDir()
+}
+
+// SaveMemory saves what the job of launch, run turnID's, changed of its seat's
+// harness memory, or answers [ErrMemoryNotSaved]. IT OUTLASTS ctx, the box's request,
+// which waits only seconds: a save the box gave up on still counts, and its next asks
+// for the same answer.
+func (c *Coordinator) SaveMemory(ctx context.Context, turnID, launch string, save MemorySave) (MemorySaved, error) {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return MemorySaved{}, fmt.Errorf("%w: this node is stopping", ErrMemoryNotSaved)
+	}
+	c.inflight.Add(1)
+	c.mu.Unlock()
+	defer c.inflight.Done()
+	saving, cancel := context.WithTimeout(context.WithoutCancel(ctx), memorySaveWait)
+	defer cancel()
+	defer context.AfterFunc(c.life, cancel)()
+	saving, release, err := c.memorySaves.hold(saving, launch, false)
+	if err != nil {
+		return MemorySaved{}, fmt.Errorf("%w: an earlier save of the job goes on: %w", ErrMemoryNotSaved, err)
+	}
+	defer release()
+	return c.saveMemory(saving, turnID, launch, save)
+}
+
+// saveMemory is [Coordinator.SaveMemory] once the job's turn is its own.
+func (c *Coordinator) saveMemory(ctx context.Context, turnID, launch string, save MemorySave) (MemorySaved, error) {
+	row, saver, box, err := c.memorySaveOf(ctx, turnID, launch)
+	if err != nil {
+		return MemorySaved{}, err
+	}
+	scrub, err := c.scrubValues(ctx, row, box)
+	if err != nil {
+		return MemorySaved{}, fmt.Errorf("sandbox: saving run %s's memory: %w", turnID, err)
+	}
+	due := memoryDue{row: row}
+	due.mintedAt, err = c.memory.MintedAt(ctx, row.TurnID, row.LaunchID, row.Launch.StartedAt)
+	if err != nil {
+		return MemorySaved{}, fmt.Errorf("sandbox: saving run %s's memory: %w", turnID, err)
+	}
+	take, err := saver.SaveMemory(ctx, box, scrub, save.Files)
+	switch {
+	case err != nil:
+		return MemorySaved{}, fmt.Errorf("sandbox: saving run %s's memory: %w", turnID, err)
+	case take.Launch == "" || take.Launch != row.Launch.MemoryLaunch:
+		// AS A TAKE JUDGES IT ([Coordinator.readMemory]): no merge can trust a base
+		// the run may have rewritten.
+		return MemorySaved{}, fmt.Errorf("%w: its box holds another record of its launch than the launch wrote",
+			ErrMemoryNotSaved)
+	case take.Empty() && len(save.Past) == 0:
+		return MemorySaved{}, nil
+	}
+	capture := due.capture(take, "")
+	capture.Job = &MemoryJob{Running: true, ID: uuid.NewString(), Handed: save.Handed, Past: save.Past}
+	saved, err := c.memory.SaveMemory(ctx, capture)
+	if err != nil {
+		return MemorySaved{}, fmt.Errorf("sandbox: saving run %s's memory: %w", turnID, err)
+	}
+	return saved, nil
+}
+
+// memorySaveOf is the row, the runner and the box a save of launch reads, where this
+// node may make one: the job runs, nothing has taken its memory, and its box is this
+// node's to drive, whose sign-in the scrub reads.
+func (c *Coordinator) memorySaveOf(ctx context.Context, turnID, launch string) (PendingRun, MemorySaver, Sandbox,
+	error) {
+
+	refused := func(why string) (PendingRun, MemorySaver, Sandbox, error) {
+		return PendingRun{}, nil, nil, fmt.Errorf("%w: %s", ErrMemoryNotSaved, why)
+	}
+	manager := c.mgr()
+	if c.memory == nil || c.keep == nil || manager == nil {
+		return refused("this node keeps no harness memory")
+	}
+	read, cancel := c.rowReadContext(ctx, c.recordBudget)
+	row, found, err := c.pending.Get(read, turnID)
+	cancel()
+	switch {
+	case err != nil:
+		return PendingRun{}, nil, nil, fmt.Errorf("sandbox: reading run %s to save its memory: %w", turnID, err)
+	case !found || row.LaunchID != launch:
+		return refused("the run's record is gone or another job's")
+	case row.Status != StatusRunning || row.Ending != nil || !row.Launch.Started || row.Launch.MemoryTaken:
+		return refused("the job is over, or its start is not recorded")
+	case row.LaunchNode != c.node:
+		return refused("node " + row.LaunchNode + " drives its box")
+	}
+	box, runner, err := manager.Attach(ctx, Placement(row.Placement), row.SandboxID, row.Harness)
+	if err != nil {
+		return PendingRun{}, nil, nil, fmt.Errorf("sandbox: attaching run %s's box to save its memory: %w", turnID, err)
+	}
+	saver, ok := runner.(MemorySaver)
+	if ok {
+		_, ok = saver.SavedMemoryDir()
+	}
+	if !ok {
+		return refused("its harness's memory is kept at its end alone")
+	}
+	return row, saver, box, nil
+}
+
+// takeJobMemory is due's take of box, a job's that may have saved: against what it
+// saved last, and with what its take says of the job. Where that cannot be read the
+// take goes by what the launch restored, and the apply, which judges by the same
+// copies, by them ([MemoryWrites.ApplyMemory]).
+func (c *Coordinator) takeJobMemory(ctx context.Context, due *memoryDue, box Sandbox,
+	room MemoryRoom) (MemoryTake, error) {
+
+	saver, ok := due.taker.(MemorySaver)
+	if ok {
+		_, ok = saver.SavedMemoryDir()
+	}
+	if !ok {
+		return due.taker.TakeMemory(ctx, box, due.scrub, room)
+	}
+	saved, err := c.memory.SavedMemory(ctx, due.row.AgentHandle, due.row.Harness, due.row.LaunchID)
+	if err != nil {
+		log.WarnContext(ctx, "harness_memory_saves_unread", "seat", due.row.AgentHandle, "run", due.row.TurnID,
+			"harness", due.row.Harness, "detail", err.Error())
+	}
+	take, takeErr := saver.TakeSavedMemory(ctx, box, due.scrub, room, saved)
+	take.Saved = err != nil || len(saved)+len(take.Handed)+len(take.Past)+len(take.Shown) > 0
+	return take, takeErr
+}

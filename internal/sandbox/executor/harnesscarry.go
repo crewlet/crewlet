@@ -2191,12 +2191,13 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	if !on {
 		return sandbox.MemoryTake{}, nil
 	}
-	return r.takeRow(ctx, box, scrub, room, row)
+	return r.takeRow(ctx, box, scrub, room, row, nil)
 }
 
-// takeRow is [Runner.TakeMemory] for the harness's row.
+// takeRow is [Runner.TakeMemory] for the harness's row, or of a job that saved
+// ([Runner.TakeSavedMemory]).
 func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []string, room sandbox.MemoryRoom,
-	row memoryStore) (sandbox.MemoryTake, error) {
+	row memoryStore, saved map[string]*executorkeep.FileBase) (sandbox.MemoryTake, error) {
 	paths := PathsFor(box)
 	raw, err := box.ReadFile(ctx, paths.memoryLaunchRecord())
 	// WHAT A RUN LEFT IN THE RECORD'S PLACE reads as a record that does not
@@ -2216,6 +2217,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	if rec.Unread {
 		return sandbox.MemoryTake{}, nil // nothing was restored, so nothing is the seat's to take
 	}
+	rec.savedAs(saved)
 	row = row.recorded(rec)
 	places, left := row.recordedPlaces(rec.Places, rec.Left)
 	also := row.recordedAlso(paths, rec.Also, places)

@@ -1,0 +1,270 @@
+package executor
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// restoredBox is [memoryBox] with files, by name, restored as the seat's notes.
+func restoredBox(t *testing.T, files map[string]string) (*Runner, sandbox.Sandbox, string, string) {
+	t.Helper()
+	r, box, dir := memoryBox(t)
+	mem := &sandbox.HarnessMemory{}
+	for name, content := range files {
+		mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: cm + name, Content: content})
+	}
+	req := sandbox.RunRequest{Memory: mem}
+	cleared, err := r.clearMemory(t.Context(), box, PathsFor(box), req, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := r.restoreMemory(t.Context(), box, PathsFor(box), req, cleared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r, box, dir, digest
+}
+
+// A SAVE IS READ AS A TAKE OF THE SAME FILES IS: scrubbed of what the job was handed,
+// each against what the launch restored, and a file outside the directory saved, or
+// that no set may hold, passed over.
+//
+// Mutations, each red: skip the scrub; hand back no base; take a file of another
+// directory.
+func TestASaveIsReadAsATakeIs(t *testing.T) {
+	t.Parallel()
+	r, box, dir, digest := restoredBox(t, map[string]string{"build.md": "make build\n", "gone.md": "old\n"})
+	const secret = "sk-test-handed-to-the-job-0123456789"
+	text := "make build\nmake test, token " + secret + "\n"
+	got, err := r.SaveMemory(t.Context(), box, []string{secret}, []sandbox.MemorySent{
+		{Path: cm + "gone.md", Removed: true}, {Path: cm + "build.md", Content: text}, {Path: cm + "new.md", Content: "new"},
+		{Path: ".claude/settings.json", Content: "{}"}, {Path: cm + "../../settings.json", Content: "{}"},
+		{Path: cm + "binary.md", Content: "\xff"}})
+	if err != nil || got.Launch != digest {
+		t.Fatalf("SaveMemory = launch %q, %v, want %q", got.Launch, err, digest)
+	}
+	put(t, dir, "build.md", text)
+	put(t, dir, "new.md", "new")
+	if err := os.Remove(filepath.Join(dir, "gone.md")); err != nil {
+		t.Fatal(err)
+	}
+	take, err := r.TakeMemory(t.Context(), box, []string{secret}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asJSON := func(files []executorkeep.FileChange) string {
+		slices.SortFunc(files, func(a, b executorkeep.FileChange) int { return strings.Compare(a.Path, b.Path) })
+		raw, _ := json.Marshal(files)
+		return string(raw)
+	}
+	if saved, taken := asJSON(got.Changes), asJSON(take.Changes); saved != taken || strings.Contains(saved, secret) {
+		t.Errorf("a save read\n%s\nwhere a take reads\n%s", saved, taken)
+	}
+}
+
+// A TAKE OF A JOB THAT SAVED IS OF WHAT CHANGED SINCE: a file as it was saved is no
+// change, one saved as removed is new when it is back, and one never saved is judged
+// against what the launch restored.
+//
+// Mutation: judge every file against what the launch restored.
+func TestATakeIsOfWhatChangedSinceTheLastSave(t *testing.T) {
+	t.Parallel()
+	r, box, dir, _ := restoredBox(t, map[string]string{"a.md": "one\n", "b.md": "one\n", "c.md": "one\n"})
+	put(t, dir, "a.md", "two\n")
+	put(t, dir, "b.md", "back\n")
+	put(t, dir, "c.md", "changed\n")
+	take, err := r.TakeSavedMemory(t.Context(), box, nil, nil, map[string]*executorkeep.FileBase{
+		cm + "a.md": {Digest: executorkeep.FileDigest("two\n")}, cm + "b.md": nil})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := changesByPath(take)
+	if _, again := got[cm+"a.md"]; again || len(got) != 2 {
+		t.Errorf("the take handed back %+v, want what changed since the save alone", got)
+	}
+	if b := got[cm+"b.md"]; b.Base != nil {
+		t.Errorf("a file saved as removed came back against %+v", b.Base)
+	}
+	if c := got[cm+"c.md"]; c.Base == nil || c.Base.Digest != executorkeep.FileDigest("one\n") {
+		t.Errorf("a file never saved came back against %+v", c.Base)
+	}
+}
+
+// ONLY A RUN WHOSE LAUNCH GAVE IT A ROUTE AND ITS NOTES SAVES, and only where its box
+// runs the hook: anywhere else it starts as it did, and its end keeps every note.
+//
+// Mutations, each red: start the plugin where the helper could not look; where hooks
+// are off; on an older release.
+func TestARunSavesItsNotesOnlyWhereItsBoxCan(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		version string
+		edit    func(t *testing.T, p Paths, req *sandbox.RunRequest)
+		starts  bool
+	}{
+		"it can":            {starts: true},
+		"an older release":  {version: "2.1.309 (Claude Code)"},
+		"no route":          {edit: func(_ *testing.T, _ Paths, req *sandbox.RunRequest) { req.MemorySaves = "" }},
+		"no memory":         {edit: func(_ *testing.T, _ Paths, req *sandbox.RunRequest) { req.Memory = nil }},
+		"hooks are off":     {edit: func(t *testing.T, p Paths, _ *sandbox.RunRequest) { put(t, "/", p.ClaudeHooksOffBy(), "settings") }},
+		"no helper":         {edit: func(t *testing.T, p Paths, _ *sandbox.RunRequest) { remove(t, p.ClaudeNoteHelper()) }},
+		"no directory":      {edit: func(t *testing.T, p Paths, _ *sandbox.RunRequest) { remove(t, p.memoryAnnounced()) }},
+		"it could not look": {edit: func(t *testing.T, p Paths, _ *sandbox.RunRequest) { helperStub(t, p, "exit 1") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := Paths{Home: t.TempDir()}
+			put(t, "/", p.memoryAnnounced(), "/notes\n")
+			helperStub(t, p, "exit 0")
+			req := sandbox.RunRequest{Brief: "x", MemorySaves: "https://engine.example.com/memory",
+				Memory: &sandbox.HarnessMemory{}}
+			if tc.edit != nil {
+				tc.edit(t, p, &req)
+			}
+			version := tc.version
+			if version == "" {
+				version = "2.1.330 (Claude Code)"
+			}
+			bin := t.TempDir()
+			put(t, bin, "claude", "#!/bin/sh\n[ \"$1\" != --version ] || { echo '"+version+"'; exit 0; }\nprintf '%s\\n' \"$@\" > '"+
+				bin+"/argv'\n")
+			if err := os.Chmod(filepath.Join(bin, "claude"), 0o700); err != nil { //nolint:gosec // the stand-in runs
+				t.Fatal(err)
+			}
+			cmd := exec.Command("sh", "-c", claudeScript(req, Session{ID: "s"}, p, "", sandbox.JobStopGrace)) //nolint:gosec // the script under test
+			cmd.Env, cmd.Stdin = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "HOME=" + p.Home}, strings.NewReader("x")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("the script: %v\n%s", err, out)
+			}
+			argv, err := os.ReadFile(filepath.Join(bin, "argv")) //nolint:gosec // the case's own dir
+			if err != nil {
+				t.Fatal(err)
+			}
+			if starts := strings.Contains(string(argv), p.claudeMemoryPlugin()); starts != tc.starts {
+				t.Errorf("the plugin started: %t, want %t", starts, tc.starts)
+			}
+		})
+	}
+}
+
+func remove(t *testing.T, p string) {
+	t.Helper()
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// helperStub is a note helper that does does for the memory adapter and nothing else.
+func helperStub(t *testing.T, p Paths, does string) {
+	t.Helper()
+	put(t, "/", p.ClaudeNoteHelper(), "#!/bin/sh\n[ \"$2\" != claude-memory ] || "+does+"\nexit 0\n")
+	if err := os.Chmod(p.ClaudeNoteHelper(), 0o700); err != nil { //nolint:gosec // the stand-in runs
+		t.Fatal(err)
+	}
+}
+
+// THE HELPER A LAUNCH WRITES SAVES A RUN'S NOTES AND HANDS IT WHAT TO MERGE, and the
+// take reads back what the agent did: an earlier run's text whose file it removed is
+// past, one it left was shown, and another run's text it merged after its last save is
+// handed with the take.
+//
+// Mutations, each red: write the texts by the path the set names; read a text whose
+// file is still there as merged; pass over one the agent was never told of.
+func TestTheTakeReadsBackWhatTheAgentMerged(t *testing.T) {
+	t.Parallel()
+	r, box, dir, _ := restoredBox(t, map[string]string{"deploy.md": "as restored\n"})
+	p := PathsFor(box)
+	var saves []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		raw, _ := io.ReadAll(req.Body)
+		saves = append(saves, string(raw))
+		_, _ = io.WriteString(w, `{"standing":[{"path":"deploy.md","wrote":"mine","stored":"abcdef0123","content":"theirs"}]}`)
+	}))
+	t.Cleanup(server.Close)
+	open := func(name, digest string) sandbox.MemoryOpenText {
+		return sandbox.MemoryOpenText{MemoryText: sandbox.MemoryText{Path: name, Digest: digest}, Content: "text " + digest}
+	}
+	req := sandbox.RunRequest{MemorySaves: server.URL, Memory: &sandbox.HarnessMemory{Open: []sandbox.MemoryOpenText{
+		open(cm+"a.md", "d1"), open(cm+"a.md", "d2"), open(".claude/skills/x/SKILL.md", "d3")}}}
+	if err := writeNoteHelper(t.Context(), box, p.ClaudeNoteHelper()); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeClaudeMemorySaves(t.Context(), box, req, Session{ID: "s"}, p); err != nil {
+		t.Fatal(err)
+	}
+	fire := func(stdin, what string) string {
+		t.Helper()
+		cmd := exec.Command("sh", "-c", "chmod 700 "+p.ClaudeNoteHelper()+" && "+claudeMemoryHelper(p)+" "+what) //nolint:gosec // the hook's own command
+		var errs strings.Builder
+		cmd.Stdin, cmd.Stderr = strings.NewReader(stdin), &errs
+		out, err := cmd.Output()
+		if err != nil || errs.Len() > 0 {
+			t.Fatalf("the helper: %v\n%s", err, errs.String())
+		}
+		return string(out)
+	}
+	fire("", "-left")
+	put(t, dir, "deploy.md", "ours, longer\n")
+	told := fire(`{}`, "-event "+claudeEventFinish)
+	if len(saves) != 1 || !strings.Contains(saves[0], "ours, longer") {
+		t.Fatalf("the notes were saved as %q", saves)
+	}
+	for _, want := range []string{"text d1", "text d2", "theirs"} {
+		if !strings.Contains(told, want) {
+			t.Errorf("the agent was not handed %q: %s", want, told)
+		}
+	}
+	if strings.Contains(told, "text d3") {
+		t.Error("the agent was handed a text of a file no save covers")
+	}
+	remove(t, path.Join(p.memoryMerge(), "1-a.md"))
+	remove(t, path.Join(p.memoryMerge(), "deploy.abcdef01.md"))
+	take, err := r.TakeSavedMemory(t.Context(), box, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(take.Past, []sandbox.MemoryText{{Path: cm + "a.md", Digest: "d1"}, {Path: cm + "deploy.md", Digest: "mine"}}) ||
+		!slices.Equal(take.Shown, []sandbox.MemoryText{{Path: cm + "a.md", Digest: "d2"}}) ||
+		len(take.Handed) != 1 || take.Handed[cm+"deploy.md"] != (sandbox.MemoryHanded{Digest: "abcdef0123", Merged: true}) {
+		t.Errorf("the take says past %+v, shown %+v, handed %+v", take.Past, take.Shown, take.Handed)
+	}
+}
+
+// A SESSION THE SCRIPT STARTS OF ITS OWN SAVES UNDER ITS OWN TOKEN, as it asks and is
+// steered under it; a wiring with no route for it is refused.
+func TestASessionOfItsOwnSavesUnderItsOwnToken(t *testing.T) {
+	t.Parallel()
+	box := sandbox.NewFakeSandbox("b")
+	p := PathsFor(box)
+	continued := Session{ID: "s", Continues: true, Fresh: "f"}
+	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySaves: "https://engine.example.com/a/memory",
+		FreshWiring: &sandbox.Wiring{MemorySaves: "https://engine.example.com/b/memory"}}
+	if err := writeClaudeMemorySaves(t.Context(), box, req, continued, p); err != nil {
+		t.Fatal(err)
+	}
+	for file, want := range map[string]string{p.memorySavesURL(): req.MemorySaves,
+		p.memorySavesURLFresh(): req.FreshWiring.MemorySaves} {
+		if got, err := box.ReadFile(t.Context(), file); err != nil || string(got) != want {
+			t.Errorf("%s holds %q (%v), want %q", file, got, err, want)
+		}
+	}
+	if gate := claudeMemorySavesRoute(req, continued, p); gate != freshRoute(p.memorySavesURL(), p.memorySavesURLFresh()) {
+		t.Errorf("the gate is %q", gate)
+	}
+	req.FreshWiring.MemorySaves = ""
+	if err := writeClaudeMemorySaves(t.Context(), box, req, continued, p); err == nil {
+		t.Error("a wiring with no route for the session's own token was taken")
+	}
+}

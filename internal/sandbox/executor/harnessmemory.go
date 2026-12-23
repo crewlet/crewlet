@@ -245,6 +245,11 @@ type memoryStore struct {
 	// script to find the harness's memory by ([claudeMemorySelected]).
 	Announces string
 
+	// SavedAsItWorks is a harness whose hooks run a command after each batch of tool
+	// calls and as the run finishes, so the files of its announced scope are saved
+	// then ([sandbox.MemorySaver]); any other's are taken at the run's end alone.
+	SavedAsItWorks bool
+
 	// Installs, where set, is what the run's script writes into a scope
 	// after the restore, from its request: each file by stored path, with
 	// its content, in a directory the script replaces whole. A restore
@@ -613,7 +618,8 @@ var harnessMemory = map[string]memoryStore{
 		StatedScope: claudeAutoMemoryStored,
 		Move: &memoryMove{Name: claudeMemoryOverride, Value: claudeMovedMemory,
 			Scopes: map[string]string{claudeAutoMemoryStored: claudeMovedMemory}},
-		Announces: claudeAutoMemoryStored,
+		Announces:      claudeAutoMemoryStored,
+		SavedAsItWorks: true,
 		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
 			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
 			"policy or the start directory's .claude decides as it would in their own session (read, the " +

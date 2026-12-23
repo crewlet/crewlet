@@ -235,6 +235,8 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	// checkout's skills ([claudeCheckoutsGate]), started only where hooks run
 	// or another hook of the engine's has the run refused.
 	b.WriteString(claudeCheckoutsGate(paths))
+	// AND WHAT SAVES THE RUN'S NOTES AS IT WORKS, by the helper that gate readied.
+	b.WriteString(claudeMemorySavesGate(req, paths))
 	// NO HOOK OF THE ENGINE'S STARTED SWITCHED OFF: refused, naming the file
 	// and key, where the box's settings would run none ([claudeHooksOffGate]).
 	// After every gate that starts one; the launch found nothing where the run
@@ -255,6 +257,7 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 		line(`if at %s; then set -- "$@" --effort %s; fi`, floorArgs(claudeEffortFloor), shellword.Quote(req.Effort))
 	}
 	b.WriteString(claudeSessionGate(session, paths, req.FreshWiring != nil && configPath != ""))
+	b.WriteString(claudeMemorySavesRoute(req, session, paths))
 	// THE RECORD, before the harness starts, so a run killed before it reported
 	// anything still says which session it took up, and why it began again
 	// where it did. The release last, as the harness printed it
@@ -907,7 +910,7 @@ func floorArgs(version string) string {
 // load-reporting hook ([writeClaudeSkills]), its checkouts' hook another
 // ([writeClaudeCheckouts]). EVERY SETTINGS FILE HAS A PINNED COPY BESIDE IT
 // ([claudeSettingsPin]), handed to a release that takes it ([claudePinGate]).
-func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,
+func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, session Session,
 	paths Paths) (string, error) {
 	if req.System != "" {
 		if err := box.WriteFile(ctx, paths.System(), []byte(req.System)); err != nil {
@@ -942,6 +945,9 @@ func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sa
 	}
 	helped, err := writeClaudeCheckouts(ctx, box, req, paths)
 	if err != nil {
+		return "", err
+	}
+	if err = writeClaudeMemorySaves(ctx, box, req, session, paths); err != nil {
 		return "", err
 	}
 	guarded := len(crewletServers(req.MCPServers)) > 0
@@ -1977,11 +1983,13 @@ func (ClaudeCode) artifactFiles(p Paths) []string {
 		p.ClaudeSettingsGuarded() + ".np", p.ClaudeNotesSettingsGuarded() + ".np",
 		p.ClaudeCheckoutLaunch(), p.ClaudeNoteHelper(), p.ClaudeRepoInstructions(),
 		p.ClaudeThreadLines(), p.ClaudeAgentRecords(), p.ClaudeAgentRecords() + ".next",
-		p.ClaudeDebugLog(), p.ClaudeMarks(), p.claudeMemorySeen()}
+		p.ClaudeDebugLog(), p.ClaudeMarks(), p.claudeMemorySeen(),
+		p.memorySavesURL(), p.memorySavesURLFresh()}
 }
 
 // artifactDirs is the directories a Claude Code run leaves in its box of its
 // own.
 func (ClaudeCode) artifactDirs(p Paths) []string {
-	return []string{p.ClaudeSkillsPlugin(), p.ClaudeCheckoutsPlugin(), p.claudeMemoryLooks()}
+	return []string{p.ClaudeSkillsPlugin(), p.ClaudeCheckoutsPlugin(), p.claudeMemoryLooks(),
+		p.memorySaves(), p.claudeMemoryPlugin()}
 }

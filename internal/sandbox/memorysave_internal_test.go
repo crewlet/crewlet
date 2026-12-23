@@ -1,0 +1,206 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+)
+
+// savingRunner is a runner whose harness saves its memory as it works: save answers
+// each save, and its takes are told what the job saved.
+type savingRunner struct {
+	*FakeRunner
+	save  func(ctx context.Context, sent []MemorySent) (MemoryTake, error)
+	taken func(saved map[string]*executorkeep.FileBase) MemoryTake
+}
+
+func (savingRunner) SavedMemoryDir() (string, bool) { return "notes", true }
+
+func (r savingRunner) SaveMemory(ctx context.Context, _ Sandbox, _ []string, sent []MemorySent) (MemoryTake, error) {
+	return r.save(ctx, sent)
+}
+
+func (r savingRunner) TakeSavedMemory(_ context.Context, _ Sandbox, _ []string, _ MemoryRoom,
+	saved map[string]*executorkeep.FileBase) (MemoryTake, error) {
+	return r.taken(saved), nil
+}
+
+// saveRig is [memoryRig] whose t1 runs in a harness that saves as it works.
+//
+//fixedwait:bubble
+func saveRig(t *testing.T) (*coordRig, *memoryApplies, *savingRunner) {
+	t.Helper()
+	rig, writes, _ := memoryRig(t)
+	runner := &savingRunner{FakeRunner: rig.runner, save: func(_ context.Context, sent []MemorySent) (MemoryTake, error) {
+		take := MemoryTake{Harness: "claude-code", Launch: "launch-digest"}
+		for _, f := range sent {
+			take.Changes = append(take.Changes, memoryChange(f.Path, f.Content))
+		}
+		return take, nil
+	}, taken: func(map[string]*executorkeep.FileBase) MemoryTake {
+		return MemoryTake{Harness: "claude-code", Launch: "launch-digest"}
+	}}
+	manager, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: rig.provider},
+		Runners: map[string]Runner{"claude-code": runner}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rig.coordinator.SetManager(manager)
+	return rig, writes, runner
+}
+
+// A RUNNING JOB'S SAVE IS APPLIED AS ITS OWN, under no operation another save or its
+// take has, and answers what stands in its place; one of a job this node may not save
+// is declined, never failed: its end keeps the notes.
+//
+// Mutations, each red: save a job whose launch is another; save one whose box holds
+// another record of its launch; save once the memory was taken.
+func TestARunningJobsNotesAreSaved(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		ctx := t.Context()
+		rig, writes, runner := saveRig(t)
+		writes.standing = MemorySaved{Standing: []MemoryStanding{{Path: "notes/a.md", Stored: "theirs"}}}
+		job := rig.get("t1").LaunchID
+		save := MemorySave{Files: []MemorySent{{Path: "notes/a.md", Content: "a"}},
+			Handed: map[string]MemoryHanded{"notes/a.md": {Digest: "d", Merged: true}}, Past: []MemoryText{{Path: "notes/a.md"}}}
+		var ids []string
+		for range 2 {
+			got, err := rig.coordinator.SaveMemory(ctx, "t1", job, save)
+			if err != nil || len(got.Standing) != 1 {
+				t.Fatalf("SaveMemory = %+v, %v", got, err)
+			}
+		}
+		for _, c := range writes.saves {
+			if c.Job == nil || !c.Job.Running || c.Launch != job || !c.Job.Handed["notes/a.md"].Merged || len(c.Job.Past) != 1 {
+				t.Fatalf("the save was handed over as %+v of %+v", c, c.Job)
+			}
+			ids = append(ids, c.Job.ID)
+		}
+		if len(ids) != 2 || ids[0] == ids[1] || ids[0] == "" {
+			t.Errorf("two saves are named %q", ids)
+		}
+		if got := writes.applied(); len(got) != 0 {
+			t.Errorf("a save was applied as a take: %+v", got)
+		}
+		declined := func(name, launch string) {
+			t.Helper()
+			if _, err := rig.coordinator.SaveMemory(ctx, "t1", launch, save); !errors.Is(err, ErrMemoryNotSaved) {
+				t.Errorf("%s: SaveMemory = %v, want it declined", name, err)
+			}
+		}
+		declined("another job's", "another")
+		whole := runner.save
+		runner.save = func(ctx context.Context, sent []MemorySent) (MemoryTake, error) {
+			take, err := whole(ctx, sent)
+			take.Launch = "rewritten"
+			return take, err
+		}
+		declined("a box whose record of its launch is another", job)
+		runner.save = whole
+		if n := len(writes.saves); n != 2 {
+			t.Fatalf("%d saves were handed over, want the two", n)
+		}
+	})
+}
+
+// A JOB'S TAKE ENDS THE SAVE UNDER WAY AND IS THE LAST: the save it met lands nothing
+// after it, and a later one is declined.
+//
+// Mutation: let a save go on beside its take, and the take waits for one that never
+// ends.
+func TestATakeEndsTheSaveUnderWay(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, _, runner := saveRig(t)
+		job := rig.get("t1").LaunchID
+		began := make(chan struct{})
+		runner.save = func(ctx context.Context, _ []MemorySent) (MemoryTake, error) {
+			close(began)
+			<-ctx.Done()
+			return MemoryTake{}, ctx.Err()
+		}
+		ended := make(chan error, 1)
+		go func() {
+			_, err := rig.coordinator.SaveMemory(t.Context(), "t1", job, MemorySave{Files: []MemorySent{{Path: "notes/a.md"}}})
+			ended <- err
+		}()
+		<-began
+		_, release, err := rig.coordinator.memorySaves.hold(t.Context(), job, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := <-ended; !errors.Is(err, context.Canceled) {
+			t.Errorf("the save under way ended with %v", err)
+		}
+		release()
+		if n := len(rig.coordinator.memorySaves.jobs); n != 0 {
+			t.Errorf("%d jobs are still held", n)
+		}
+	})
+}
+
+// A SAVE THAT WAITS FOR ANOTHER GIVES UP WITH ITS TIME, and holds nothing.
+func TestASaveBehindASlowOneGivesUp(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		var saves memorySaves
+		_, release, err := saves.hold(t.Context(), "job", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waiting, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if _, _, err := saves.hold(waiting, "job", false); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("the second save = %v", err)
+		}
+		release()
+		if len(saves.jobs) != 0 {
+			t.Error("a job nobody saves is still held")
+		}
+	})
+}
+
+// A JOB THAT SAVED IS TAKEN AGAINST WHAT IT SAVED LAST, and its take is applied though
+// it changed nothing since: that ends what the log keeps of its saves. Where what it
+// saved cannot be read, the take is made all the same.
+//
+// Mutations, each red: take it as a job that never saved; pass over a take that
+// changes nothing.
+func TestAJobThatSavedIsTakenAgainstItsLastSave(t *testing.T) {
+	t.Parallel()
+	for name, unread := range map[string]error{"": nil, "what it saved does not read": errors.New("no log")} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, writes, runner := saveRig(t)
+				writes.saved, writes.unread = map[string]*executorkeep.FileBase{"notes/a.md": {Digest: "saved"}}, unread
+				if unread != nil {
+					writes.saved = nil
+				}
+				var told map[string]*executorkeep.FileBase
+				runner.taken = func(saved map[string]*executorkeep.FileBase) MemoryTake {
+					told = saved
+					return MemoryTake{Harness: "claude-code", Launch: "launch-digest",
+						Shown: []MemoryText{{Path: "notes/b.md", Digest: "d"}}}
+				}
+				run := rig.get("t1")
+				due, err := rig.coordinator.dueMemory(t.Context(), run, nil, runner, nil)
+				if err != nil || due == nil {
+					t.Fatalf("the job's take is due as %+v, %v", due, err)
+				}
+				rig.coordinator.takeMemory(t.Context(), due, nil, true)
+				got := writes.applied()
+				if len(got) != 1 || got[0].Job == nil || got[0].Job.Running || len(got[0].Job.Shown) != 1 {
+					t.Fatalf("the take was applied as %+v", got)
+				}
+				if (told["notes/a.md"] == nil) != (unread != nil) {
+					t.Errorf("the take was told the job saved %v", told)
+				}
+			})
+		})
+	}
+}

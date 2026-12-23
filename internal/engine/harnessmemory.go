@@ -87,6 +87,9 @@ func (e *Engine) launchMemory(ctx context.Context, handle, harness string) *sand
 			"detail", err.Error())
 		return nil
 	}
+	if executor.SavesMemory(harness) {
+		mem.Open = openTexts(ctx, e.router.ExecutorReads(), handle, harness)
+	}
 	return mem
 }
 
@@ -173,6 +176,7 @@ const harnessObjectRefBytes = 1 << 10
 // harnessMemoryWrites applies a take of a seat's memory ([sandbox.MemoryWrites]).
 type harnessMemoryWrites struct {
 	log     harnessLogWrites
+	saved   harnessSaveReads
 	objects func() (harnessObjects, error)
 
 	// readers is whether every node applying the executor log reads a
@@ -199,7 +203,8 @@ func harnessMemoryOf(e *Engine) sandbox.MemoryWrites {
 	if e.router == nil {
 		return nil
 	}
-	writes := harnessMemoryWrites{log: e.router.ExecutorWrites(), rebases: e.rebases, now: time.Now,
+	writes := harnessMemoryWrites{log: e.router.ExecutorWrites(), saved: e.router.ExecutorReads(),
+		rebases: e.rebases, now: time.Now,
 		objects: func() (harnessObjects, error) {
 			store, err := e.ExecutorSessions()
 			if err != nil || store == nil {
@@ -365,7 +370,8 @@ func (w harnessMemoryWrites) apply(ctx context.Context, c sandbox.MemoryCapture,
 // is asked to apply it.
 func harnessTurnOf(c sandbox.MemoryCapture, changes []executorkeep.FileChange, filedAt time.Time) executordomain.HarnessTurn {
 	return executordomain.HarnessTurn{Handle: c.Handle, Harness: c.Harness, Provenance: c.Provenance,
-		Files: changes, LeftOut: c.LeftOut, Beside: c.Beside, Together: c.Together, FiledAt: filedAt}
+		Files: changes, LeftOut: c.LeftOut, Beside: c.Beside, Together: c.Together, FiledAt: filedAt,
+		Job: harnessJobOf(c.Launch, c.Job)}
 }
 
 // sealStores is c with each store it changed sealed into its object. One that

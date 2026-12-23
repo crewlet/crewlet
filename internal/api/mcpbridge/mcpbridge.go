@@ -475,6 +475,10 @@ type Session struct {
 	// route answers 404 and finish_run is not listed.
 	Hold func(ctx context.Context, report sandbox.HoldReport) (HoldWord, error)
 
+	// Memory saves what the run's harness wrote in its own memory (memory.go). Nil
+	// where its box sends none (sandbox.MemorySaver): the route answers 404.
+	Memory func(ctx context.Context, save MemorySave) (MemorySaved, error)
+
 	// Started is told which session the job's box started, the first time a
 	// request of the job reaches an opening of its session, BEFORE that
 	// request is served: fellBack where it came on the job's other token

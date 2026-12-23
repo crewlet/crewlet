@@ -27,6 +27,10 @@ import (
 // it to the box: every file whole, at its path under the runner's root.
 type HarnessMemory struct {
 	Files []HarnessMemoryFile
+
+	// Open is each text beside the set that the run's agent is handed to merge, for a
+	// harness that saves as it works ([MemorySaver]).
+	Open []MemoryOpenText
 }
 
 // HarnessMemoryFile is one stored file of a [HarnessMemory].
@@ -91,6 +95,16 @@ type MemoryTake struct {
 	// TAKE'S READER ([MemoryTake.Asked]), once the box's record is known for the
 	// launch's own (Launch), which the asking goes by.
 	Check func(ctx context.Context) (string, error)
+
+	// Saved says the job saved while it ran, or that nobody could say whether it did
+	// ([Coordinator.takeJobMemory]): its take is then applied though it changes
+	// nothing, which ends what the log keeps of its saves.
+	Saved bool
+
+	// Handed, Past and Shown are what a job that saves says of the texts its agent
+	// was handed ([MemoryJob]).
+	Handed      map[string]MemoryHanded
+	Past, Shown []MemoryText
 
 	// Web says the run's stream shows the harness's own web tool, which reads
 	// words nobody in the company wrote and no fence names.
@@ -219,6 +233,9 @@ type MemoryCapture struct {
 	Launch   string
 	State    executorkeep.TakeState
 	MintedAt time.Time
+
+	// Job is the job's word on its saves, nil for one that saved nothing.
+	Job *MemoryJob
 }
 
 // MemoryWrites applies a turn's take of its harness memory onto the
@@ -245,6 +262,14 @@ type MemoryWrites interface {
 	// [executorkeep.LeftUnapplied].
 	ApplyMemory(ctx context.Context, c MemoryCapture) (left executorkeep.LeftOuts, as executorkeep.TakeState,
 		waits bool)
+
+	// SaveMemory applies c, a running job's save ([MemoryJob]), once: it never waits,
+	// and yields to the job's final take. An error is nothing known to be kept.
+	SaveMemory(ctx context.Context, c MemoryCapture) (MemorySaved, error)
+
+	// SavedMemory is each file's base as the job of launch saved it last, by path, nil
+	// for one its box no longer held, and none for a job that saved nothing.
+	SavedMemory(ctx context.Context, handle, harness, launch string) (map[string]*executorkeep.FileBase, error)
 }
 
 // memoryDue is a take of a run's harness memory that is due, with what the
@@ -397,6 +422,11 @@ func (c *Coordinator) takeMemory(ctx context.Context, due *memoryDue, box Sandbo
 	}
 	taking, cancel := c.memoryContext(ctx, due.sessionBy)
 	defer cancel()
+	// NO SAVE BESIDE IT, where it cannot be waited out neither: the apply judges by
+	// what the log holds then, and a save yields to it.
+	if _, release, err := c.memorySaves.hold(taking, due.row.LaunchID, true); err == nil {
+		defer release()
+	}
 	room := memorySpool{c: c}
 	defer room.release()
 	take, state, err := c.readMemory(taking, due, box, over, &room)
@@ -428,7 +458,7 @@ func (c *Coordinator) takeMemory(ctx context.Context, due *memoryDue, box Sandbo
 				c.recordMemoryTake(ctx, due, MemoryOutcome{LeftOut: left, Taken: true, OpID: c.appliedAs(untaken, as)})
 			}
 		}
-	case take.Empty():
+	case take.Empty() && (!take.Saved || state != executorkeep.TakeFinal):
 		// NOTHING GOES ON THE LOG for a job no read spoke of before. One whose
 		// earlier read named files there, kept as that take's row, is applied
 		// naming none: the row is the job's word until its next, and this is it.
@@ -475,7 +505,7 @@ func (c *Coordinator) readMemory(ctx context.Context, due *memoryDue, box Sandbo
 	if !over {
 		rebuildIn = nil // nothing of it is kept, so its stores are measured alone
 	}
-	take, err := due.taker.TakeMemory(ctx, box, due.scrub, rebuildIn)
+	take, err := c.takeJobMemory(ctx, due, box, rebuildIn)
 	switch {
 	case err != nil:
 		return MemoryTake{}, "", err
@@ -543,9 +573,13 @@ func halfLeft(ctx context.Context) (context.Context, context.CancelFunc) {
 func (d *memoryDue) capture(take MemoryTake, state executorkeep.TakeState) MemoryCapture {
 	prov := d.row.MemoryAuthors.TurnProvenance
 	prov.Turn, prov.Web = d.row.TurnID, prov.Web || take.Web
-	return MemoryCapture{Handle: d.row.AgentHandle, Harness: take.Harness, Provenance: prov, Changes: take.Changes,
+	out := MemoryCapture{Handle: d.row.AgentHandle, Harness: take.Harness, Provenance: prov, Changes: take.Changes,
 		LeftOut: take.LeftOut, Beside: take.Beside, Stores: take.Stores, Together: take.Together,
 		Launch: d.row.LaunchID, State: state, MintedAt: d.mintedAt}
+	if state == executorkeep.TakeFinal && (take.Saved || len(take.Handed)+len(take.Past)+len(take.Shown) > 0) {
+		out.Job = &MemoryJob{Handed: take.Handed, Past: take.Past, Shown: take.Shown}
+	}
+	return out
 }
 
 // memoryUnread names run's harness memory untaken where its box was read by

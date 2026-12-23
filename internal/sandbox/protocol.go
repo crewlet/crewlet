@@ -1644,6 +1644,11 @@ type RunRequest struct {
 	// PERSISTED, for the reason Steer is not.
 	Hold string
 
+	// MemorySaves is where the run's box sends the notes its harness writes while it
+	// works ([MemorySaver]): the URL of the job's memory route, kept as Hold is. Empty
+	// for a runner whose memory is taken at the end alone.
+	MemorySaves string
+
 	// ReportedRepos are the repositories on Gitlet this
 	// run may push to ([Pushable]), by the names it was given them under.
 	// What it pushes there the engine reads from the push record and reports
@@ -1850,6 +1855,8 @@ type Wiring struct {
 	Hold       string
 	SkillLoads SkillWiring
 	Browser    BrowserWiring
+
+	MemorySaves string
 }
 
 // BrowserWiring is where a run's browser relay posts its browser's screen:

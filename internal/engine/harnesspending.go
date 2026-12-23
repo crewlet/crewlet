@@ -145,6 +145,19 @@ type pendingBody struct {
 	// Together came with version 2 ([coord.HarnessPendingVersion]): a build that
 	// did not read it would keep the capture's files without their stores.
 	Together []executorkeep.Together `json:"together,omitempty"`
+
+	// Job is the word of a job that saved while it ran on the texts beside the set.
+	// UNDER NO VERSION OF ITS OWN: a build that does not read it applies the same
+	// files, and leaves the job's saved copies to age out.
+	Job *pendingJob `json:"job,omitempty"`
+}
+
+// pendingJob is [sandbox.MemoryJob] of a final take.
+type pendingJob struct {
+	Handed map[string]sandbox.MemoryHanded `json:"handed,omitempty"`
+
+	Past  []executordomain.HarnessUnmergedText `json:"past,omitempty"`
+	Shown []executordomain.HarnessUnmergedText `json:"shown,omitempty"`
 }
 
 // pendingChange is one change of it, File's content sealed apart.
@@ -169,6 +182,9 @@ func sealPending(cipher secrets.Cipher, id coord.HarnessPendingID, c sandbox.Mem
 	}
 	body := pendingBody{Provenance: c.Provenance, MintedAt: c.MintedAt, LeftOut: c.LeftOut, Beside: c.Beside,
 		Together: c.Together, Changes: make([]pendingChange, 0, len(c.Changes))}
+	if c.Job != nil {
+		body.Job = &pendingJob{Handed: c.Job.Handed, Past: unmergedTexts(c.Job.Past), Shown: unmergedTexts(c.Job.Shown)}
+	}
 	head := coord.HarnessPendingHead{ID: id, V: coord.HarnessPendingVersion, Turn: c.Provenance.Turn,
 		Launch: c.Launch, Changes: len(c.Changes)}
 	keyed := func(id string) {
@@ -220,6 +236,9 @@ func openPending(cipher secrets.Cipher, p coord.HarnessPending) (sandbox.MemoryC
 	c := sandbox.MemoryCapture{Handle: p.ID.Handle, Harness: p.ID.Harness, Provenance: body.Provenance,
 		LeftOut: body.LeftOut, Beside: body.Beside, Together: body.Together, Launch: p.Launch, State: executorkeep.TakeFinal,
 		MintedAt: body.MintedAt, Changes: make([]executorkeep.FileChange, 0, len(body.Changes))}
+	if j := body.Job; j != nil {
+		c.Job = &sandbox.MemoryJob{Handed: j.Handed, Past: memoryTexts(j.Past), Shown: memoryTexts(j.Shown)}
+	}
 	for _, change := range body.Changes {
 		f := change.File
 		if change.Sealed != nil {

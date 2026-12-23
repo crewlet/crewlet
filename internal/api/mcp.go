@@ -60,9 +60,13 @@ func mountBridge(mux httpjson.Router, bridge *mcpbridge.Bridge) {
 	// AND ITS HOLD ROUTE, the same way: a box whose main agent rests with work
 	// still running asks there what to do (internal/api/mcpbridge, hold.go).
 	mux.Handle(mcpbridge.HoldPattern, bridge.HoldHandler())
+	// AND ITS MEMORY ROUTE, the same way: a hook of the run's saves there what its
+	// harness wrote in its own memory (internal/api/mcpbridge, memory.go).
+	mux.Handle(mcpbridge.MemoryPattern, bridge.MemoryHandler())
 	log.Info("mcp_bridge_mounted", "path", mcpbridge.PathPrefix+"{token}",
 		"servers", mcpbridge.ServerPattern, "notes", mcpbridge.SteerPattern,
-		"skills", mcpbridge.SkillPattern, "browser", mcpbridge.BrowserPattern, "hold", mcpbridge.HoldPattern)
+		"skills", mcpbridge.SkillPattern, "browser", mcpbridge.BrowserPattern, "hold", mcpbridge.HoldPattern,
+		"memory", mcpbridge.MemoryPattern)
 }
 
 // mountOperator registers the operator surface's two transports — MCP for an
