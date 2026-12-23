@@ -108,10 +108,12 @@ func LeaderTerm(b *Backend, filter string) time.Duration { return b.leaderFor(fi
 func MetaSubject(name string) string  { return metaSubject(name) }
 func PieceSubject(nuid string) string { return pieceSubject(nuid) }
 
-// ObjectHeader is [objectHeader].
+// ObjectHeader is [objectHeader], and NameToken [nameToken].
 const ObjectHeader = objectHeader
 
-// NamedPiece is a put's first piece of the object name, on the pieces nuid,
+func NameToken(name string) string { return nameToken(name) }
+
+// NamedPiece is a piece of a put of the object name, on the pieces nuid,
 // carrying data ([objectHeader]).
 func NamedPiece(name, nuid string, data []byte) *nats.Msg {
 	return &nats.Msg{Subject: pieceSubject(nuid), Data: data,

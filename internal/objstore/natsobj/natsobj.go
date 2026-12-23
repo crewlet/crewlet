@@ -167,7 +167,7 @@
 //     pieces no metadata names, which a put killed before its last message
 //     and a delete interrupted between its purges both leave, and which no
 //     listing of the names shows. The library has no word for them at all.
-//     A put's first piece names its object ([objectHeader]), so the
+//     Every piece of a put names its object ([objectHeader]), so the
 //     collector can ask whether anything still does.
 //   - A LISTING IS AN ORDERED CONSUMER OF ITS OWN over the metadata subjects,
 //     never the library's List, which gathers the company's whole inventory
@@ -191,9 +191,8 @@
 //     leader holds and cannot read fails it ([Backend.eachMeta]). A LEADER
 //     WHOSE INDEX IS ITSELF SHORT, rebuilt without a damaged or missing file,
 //     passes (crewlet/crewlet#3267): a finished object is then answered as an
-//     unfinished upload under the name its first piece says, which the
-//     collector keeps while anything names it. NOT COVERED: pieces whose first
-//     is lost too, or says no name.
+//     unfinished upload under the name its pieces say, which the collector
+//     keeps while anything names it.
 //
 // # The window across a link
 //
@@ -2230,7 +2229,7 @@ const pieceSubjects = "$O." + Bucket + ".C.>"
 
 // Pending implements [objstore.Backend]: every subject holding pieces that no
 // object's metadata names, dated by its oldest piece, its piece identifier as
-// ID and the name its first piece says ([Backend.pendingOf]). A put that died
+// ID and the name that piece says ([Backend.pendingOf]). A put that died
 // before its metadata leaves them, or a delete interrupted between its two
 // purges ([Backend.Delete]).
 //

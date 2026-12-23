@@ -213,8 +213,8 @@ type Info struct {
 // abandons one only once it is older than any upload is allowed to take.
 type Pending struct {
 	// Name is what the upload was being stored under, verbatim — or empty
-	// where the backend cannot say: broker pieces whose oldest does not name
-	// their object, as an older build's put or another client's left them.
+	// where the backend cannot say: broker pieces that do not name their
+	// object, as an older build's put or another client's left them.
 	Name string
 
 	// Leftover is whether the backend KNOWS these bytes are no finished

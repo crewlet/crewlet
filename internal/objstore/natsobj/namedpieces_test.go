@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +17,8 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
+	js "github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
 // uploads is every upload b answers as never finished.
@@ -31,8 +34,8 @@ func uploads(t *testing.T, b objstore.Backend) []objstore.Pending {
 	return out
 }
 
-// leave publishes the first piece of an upload of name that goes no further,
-// and is its identifier.
+// leave publishes one piece of an upload of name that goes no further, and is
+// its identifier.
 func leave(t *testing.T, client jetstream.JetStream, name string) string {
 	t.Helper()
 	id := nuid.Next()
@@ -42,13 +45,13 @@ func leave(t *testing.T, client jetstream.JetStream, name string) string {
 	return id
 }
 
-// AN UPLOAD STILL RUNNING IS PENDING UNDER ITS NAME, which only its first piece
+// AN UPLOAD STILL RUNNING IS PENDING UNDER ITS NAME, which every piece of it
 // says, and the finished object is read by the client's own library as before:
 // a header on a piece is no part of the object.
 //
-// Mutation: put no name on the first piece, and the upload is answered without
-// one; put it on every piece, and the second carries it.
-func TestAnUploadsFirstPieceNamesItsObject(t *testing.T) {
+// Mutation: put no name on the pieces, and the upload is answered without one;
+// put it on the first alone, and the others carry none.
+func TestEveryPieceNamesItsObject(t *testing.T) {
 	t.Parallel()
 	client := memberClient(t)
 	b := open(t, client)
@@ -90,11 +93,11 @@ func TestAnUploadsFirstPieceNamesItsObject(t *testing.T) {
 			t.Fatal(err)
 		}
 		if msg.Subject == natsobj.PieceSubject(running[0].ID) {
-			named = append(named, msg.Header.Get(natsobj.ObjectHeader) != "")
+			named = append(named, msg.Header.Get(natsobj.ObjectHeader) == natsobj.NameToken(name))
 		}
 	}
-	if !slices.Equal(named, []bool{true, false, false}) {
-		t.Errorf("the pieces that name their object are %v, want the first alone", named)
+	if !slices.Equal(named, []bool{true, true, true}) {
+		t.Errorf("the pieces that name their object are %v, want every one", named)
 	}
 	bucket, err := client.ObjectStore(t.Context(), natsobj.Bucket)
 	if err != nil {
@@ -197,8 +200,8 @@ func TestPiecesTheirOwnNameHoldsAreNoUnfinishedUpload(t *testing.T) {
 // leads: abandoning the pieces would have taken them from that member too. An
 // upload nothing names still goes, in the same sweep.
 //
-// Mutation: put no name on the first piece, or abandon an upload under a key
-// without asking what names it, and the file's bytes are gone.
+// Mutation: put no name on the pieces, or abandon an upload under a key without
+// asking what names it, and the file's bytes are gone.
 func TestAFileWhoseMetadataTheLeaderLostKeepsItsPieces(t *testing.T) {
 	t.Parallel()
 	client := memberClient(t)
@@ -226,14 +229,7 @@ func TestAFileWhoseMetadataTheLeaderLostKeepsItsPieces(t *testing.T) {
 	if err := stream.Purge(t.Context(), jetstream.WithPurgeSubject(meta.Subject)); err != nil {
 		t.Fatal(err)
 	}
-	c, err := collect.New(collect.Options{Store: store,
-		Now: func() time.Time { return time.Now().Add(later) },
-		References: collect.References{collect.Records("rows",
-			func(context.Context) ([]objstore.Key, error) { return []objstore.Key{file.Key}, nil })}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := c.Collect(deadline(t))
+	r, err := collected(t, store, later, file.Key)
 	if err != nil || r.Abandoned != 1 || !strings.Contains(r.SweepError, file.Key.Name()) {
 		t.Fatalf("the collection = %+v, %v; want the dead upload %s alone abandoned and %s reported",
 			r, err, died, file.Key.Name())
@@ -249,6 +245,98 @@ func TestAFileWhoseMetadataTheLeaderLostKeepsItsPieces(t *testing.T) {
 	if read, err := io.ReadAll(got); err != nil || !bytes.Equal(read, data) {
 		t.Fatalf("the file read back %d of %d bytes, %v", len(read), len(data), err)
 	}
+}
+
+// A FILE THAT LOST BOTH ENDS KEEPS WHAT IS LEFT: on a member restarted without
+// the block file holding the file's first piece and the one holding its
+// metadata, the pieces between them still say whose they are.
+//
+// Mutation: name the object on the first piece alone, and they are abandoned.
+func TestAFileThatLostItsFirstPieceAndItsMetadataKeepsTheRest(t *testing.T) {
+	t.Parallel()
+	dir := brokertest.TempDir(t)
+	// The server keeps a bucket of this ceiling in files of four megabytes:
+	// the case's file ends in the third, and the one after it in the fourth.
+	start := func() (*js.Server, jetstream.JetStream, *natsobj.Backend) {
+		srv, err := js.StartServer(t.Context(), js.Config{ServerName: "member", StoreDir: dir,
+			StoreMaxBytes: brokertest.StoreMaxBytes})
+		if err != nil {
+			t.Fatalf("start the member: %v", err)
+		}
+		t.Cleanup(srv.Shutdown)
+		c := client(t, srv)
+		return srv, c, openWith(t, c, natsobj.Config{MaxBytes: 20 << 20, Replicas: 1})
+	}
+	const later = 48 * time.Hour
+	stored := func(b *natsobj.Backend) *objstore.Store {
+		store, err := objstore.NewStore(laterBackend{Backend: b, by: later})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store
+	}
+	srv, _, b := start()
+	var keys []objstore.Key
+	for _, size := range []int{10 << 20, 3 << 20} {
+		o, err := stored(b).Put(t.Context(), bytes.NewReader(patterned(size)), int64(size), objstore.PutMeta{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, o.Key)
+	}
+	blocks := blockFiles(t, dir)
+	if len(blocks) != 4 {
+		t.Fatalf("the bucket is kept in %d files, want four: %q", len(blocks), blocks)
+	}
+	srv.Shutdown()
+	for _, file := range []string{blocks[0], blocks[2]} {
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, c, b := start()
+	left := uploads(t, b)
+	if len(left) != 1 || left[0].Name != keys[0].Name() || left[0].Leftover {
+		t.Fatalf("without its two ends the file is pending as %+v; want it alone, under its name", left)
+	}
+	subject := natsobj.PieceSubject(left[0].ID)
+	held := func() uint64 {
+		stream, err := c.Stream(t.Context(), natsobj.Stream)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := stream.Info(t.Context(), jetstream.WithSubjectFilter(subject))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.State.Subjects[subject]
+	}
+	before := held()
+	if before == 0 || before >= 10<<20/natsobj.MessageBytes {
+		t.Fatalf("the member holds %d of the file's pieces, want some lost and some left", before)
+	}
+	r, err := collected(t, stored(b), later, keys...)
+	if err != nil || r.Abandoned != 0 || !strings.Contains(r.SweepError, keys[0].Name()) {
+		t.Fatalf("the collection = %+v, %v; want nothing abandoned and %s reported", r, err, keys[0].Name())
+	}
+	if after := held(); after != before {
+		t.Errorf("the member holds %d of the file's pieces after the collection, %d before it", after, before)
+	}
+}
+
+// collected is one collection of store by from now, over rows naming keys.
+func collected(t *testing.T, store *objstore.Store, by time.Duration, keys ...objstore.Key) (
+	collect.CollectionReport, error) {
+
+	t.Helper()
+	c, err := collect.New(collect.Options{Store: store,
+		Now: func() time.Time { return time.Now().Add(by) },
+		References: collect.References{collect.Records("rows",
+			func(context.Context) ([]objstore.Key, error) { return keys, nil })}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.Collect(deadline(t))
 }
 
 // laterBackend is a backend whose clock reads by ahead of what it stamps, so
