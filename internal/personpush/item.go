@@ -1,6 +1,7 @@
 package personpush
 
 import (
+	"errors"
 	"slices"
 	"time"
 )
@@ -101,8 +102,16 @@ type Partial struct {
 	Err error
 }
 
+// ErrLeftOut is a source the reader was asked to leave out.
+var ErrLeftOut = errors.New("personpush: left out of this read")
+
 // Whole reports whether everything src holds for the person is in w.Items, so
 // that what is missing from them no longer waits.
 func (w Waits) Whole(src Source) bool {
 	return !slices.ContainsFunc(w.Partial, func(p Partial) bool { return p.Source == src })
+}
+
+// Answered reports whether src was read, whole or not.
+func (w Waits) Answered(src Source) bool {
+	return !slices.ContainsFunc(w.Partial, func(p Partial) bool { return p.Source == src && p.Err != nil })
 }

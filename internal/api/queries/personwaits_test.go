@@ -3,6 +3,7 @@ package queries_test
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -12,6 +13,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/advisor"
+	"github.com/crewlet/crewlet/internal/advisor/duty"
+	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/artifacts"
@@ -710,6 +714,54 @@ func TestAPartReadShortIsSaidToHoldMore(t *testing.T) {
 			tc.cut(&w)
 			same(asAda(t), t, w.Sources, but(), map[personpush.Source]bool{tc.source: false})
 		})
+	}
+}
+
+// halfSeen is an Advisor whose latest run could not read one of its sources.
+type halfSeen struct{ emptyAdvisor }
+
+func (halfSeen) LatestRun(context.Context, statelog.Freshness) (advisordomain.RunRow, bool, error) {
+	classes, err := json.Marshal([]duty.ScopeRecord{{Class: "work/" + advisor.UnreadFlow,
+		Status: advisordomain.ClassUnread}})
+	return advisordomain.RunRow{ID: "r", Status: advisordomain.RunDone, Classes: classes}, true, err
+}
+
+// WHAT THE ADVISOR'S LATEST RUN COULD NOT READ HIDES NO NOTICE, so the part is
+// whole: one it no longer holds has cleared, on a company whose every run leaves
+// something unread as on any other.
+//
+// Mutation: call the part whole only where the run read everything.
+func TestAnAdvisorsRunThatReadLessHidesNoNotice(t *testing.T) {
+	t.Parallel()
+	w := everyWait(t)
+	w.Advisor = halfSeen{}
+	same(asAda(t), t, w.Sources, but(), nil)
+}
+
+// A PART LEFT OUT IS NOT READ, and is said to be: nothing of it is told, and
+// nobody takes that for nothing waiting there.
+//
+// Mutation: read it all the same, or leave it out without a word.
+func TestAPartLeftOutIsNotRead(t *testing.T) {
+	t.Parallel()
+	w := everyWait(t)
+	got, err := w.PersonWaits(asAda(t), personpush.SourceChat, personpush.SourceCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inboxed := slices.ContainsFunc(w.host.asked, func(q gitlet.ReadQuery) bool { return q.Kind == gitlet.ReadInbox })
+	if inboxed || w.rooms.reads != 0 {
+		t.Errorf("Gitlet was asked for an inbox %t and chat %d times, both left out", inboxed, w.rooms.reads)
+	}
+	for _, source := range personpush.Sources() {
+		out := source == personpush.SourceChat || source == personpush.SourceCode
+		if got.Whole(source) == out || got.Answered(source) == out {
+			t.Errorf("%s is whole %t and answered %t, left out %t", source, got.Whole(source), got.Answered(source), out)
+		}
+	}
+	if len(got.Partial) != 2 || !errors.Is(got.Partial[0].Err, personpush.ErrLeftOut) ||
+		len(got.Items) != len(adasWaits)-2 {
+		t.Errorf("the read answered %d things and is short of %+v", len(got.Items), got.Partial)
 	}
 }
 

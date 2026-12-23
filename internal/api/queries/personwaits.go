@@ -28,7 +28,8 @@ import (
 // PersonWaits is what waits on the person ctx acts for, in the words their own
 // devices are told it in ([personpush]). It reads each part of the engine
 // something can wait in as that person, through the reads their Inbox and chat
-// are drawn from.
+// are drawn from, but for those named in without ([personpush.ErrLeftOut]): a
+// reader that asks every few seconds asks for the dearer ones less often.
 //
 // ONE PART THAT CANNOT BE READ LEAVES THE REST TOLD, and is named beside them
 // ([personpush.Waits.Partial]); a part that is not theirs to read holds nothing
@@ -36,7 +37,7 @@ import (
 // anything to wait on.
 //
 // NO QUESTION OF THE API'S: a screen asks for the rows, not for these words.
-func (s Sources) PersonWaits(ctx context.Context) (personpush.Waits, error) {
+func (s Sources) PersonWaits(ctx context.Context, without ...personpush.Source) (personpush.Waits, error) {
 	principal, err := caller(ctx, "what waits on a person")
 	if err != nil {
 		return personpush.Waits{}, err
@@ -61,6 +62,10 @@ func (s Sources) PersonWaits(ctx context.Context) (personpush.Waits, error) {
 		{personpush.SourceBudgets, r.budgets},
 		{personpush.SourcePlatform, r.platform},
 	} {
+		if slices.Contains(without, part.source) {
+			out.Partial = append(out.Partial, personpush.Partial{Source: part.source, Err: personpush.ErrLeftOut})
+			continue
+		}
 		items, whole, err := part.read(ctx)
 		if err != nil || !whole {
 			out.Partial = append(out.Partial, personpush.Partial{Source: part.source, Err: err})
@@ -343,12 +348,12 @@ func (r personReader) platform(ctx context.Context) ([]personpush.Item, bool, er
 	if r.s.Advisor == nil || !r.principal.Can(iam.GrantAdmin) {
 		return nil, true, nil
 	}
-	answer := r.s.platformNotices(ctx)
+	answer, whole := r.s.platformNotices(ctx)
 	var items []personpush.Item
 	for _, n := range answer.Notices {
 		if item, told := personpush.Platform(n); told {
 			items = append(items, item)
 		}
 	}
-	return items, len(answer.Unread) == 0, nil
+	return items, whole, nil
 }

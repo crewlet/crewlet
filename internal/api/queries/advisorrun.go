@@ -443,17 +443,22 @@ type AdvisorNotices struct {
 
 // advisorNotices answers `advisor_notices`.
 func (s Sources) advisorNotices(ctx context.Context, _ Params) (any, error) {
-	return s.platformNotices(ctx), nil
+	answer, _ := s.platformNotices(ctx)
+	return answer, nil
 }
 
 // platformNotices reads what `advisor_notices` answers. A SOURCE THAT FAILS IS
 // NAMED, never the whole answer lost: an alarm is said whether or not the
 // advisor log could be read.
-func (s Sources) platformNotices(ctx context.Context) AdvisorNotices {
+//
+// whole is false where one of those reads failed, so that a notice may stand
+// unsaid. What the Advisor's latest run could not read is named beside them and
+// hides none: a finding stands until a run that did read its source closes it.
+func (s Sources) platformNotices(ctx context.Context) (out AdvisorNotices, whole bool) {
 	now := s.clock()
 	fleet, fleetKnown := s.noticedAlarms(ctx)
 	held, heldKnown := s.heldConversations(ctx)
-	out := AdvisorNotices{Unread: []string{}}
+	out.Unread = []string{}
 	var listed []notice.Listed
 	rows, err := s.Advisor.NonClosed(ctx, advisorFresh)
 	if err == nil {
@@ -488,7 +493,7 @@ func (s Sources) platformNotices(ctx context.Context) AdvisorNotices {
 		out.Unread = append(out.Unread, UnreadOAuthGrants)
 	}
 	out.Notices = notice.WithFindings(notice.Read(findings, fleet, held, vendors, redirects, now), listed)
-	return out
+	return out, err == nil && fleetKnown && heldKnown && vendorsKnown && redirectsKnown
 }
 
 // noticeable is every live finding a notice may be raised for: open, and
