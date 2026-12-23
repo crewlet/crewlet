@@ -152,6 +152,40 @@ func TestASeatSchedulesAFollowUpOfItsOwnSeatAlone(t *testing.T) {
 	}
 }
 
+// A FOLLOW-UP IS ON THE WORK ITEM ITS SCHEDULING TURN IS ON, and on none where
+// that turn is on none: the engine's own charge for the turn, never an argument,
+// since a seat that names what its later turns are charged to could charge
+// anybody's work.
+//
+// Mutation: leave the turn's item out, and what each fire spends is charged to
+// nothing.
+func TestAFollowUpIsOnTheSchedulingTurnsWorkItem(t *testing.T) {
+	t.Parallel()
+	for name, item := range map[string]*types.WorkItem{
+		"on a task": {Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1", Project: "ENG"},
+		"on none":   nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ledger := &followUpLedger{}
+			tool := registered(t, builtin.Deps{FollowUps: ledger.deps()}, builtin.ScheduleFollowUpTool)
+			turn := followUpTurn(t, "agent-cto")
+			turn.WorkItem = item
+			if got := callAsTurn(t, tool, turn, map[string]any{"task": "check the deploy", "after": "2h",
+				"work_item": "ENG-9"}); !got.Failed {
+				t.Errorf("a call naming a work item was answered %q, want refused", got.Output)
+			}
+			if got := callAsTurn(t, tool, turn, map[string]any{"task": "check the deploy",
+				"after": "2h"}); got.Failed {
+				t.Fatalf("schedule_followup refused: %s", got.Output)
+			}
+			if w := ledger.written(); len(w) != 1 || !reflect.DeepEqual(w[0].WorkItem, item) {
+				t.Errorf("recorded %+v, want one follow-up on %+v", w, item)
+			}
+		})
+	}
+}
+
 // A FOLLOW-UP WORKS FOR WHOEVER ITS SCHEDULING TURN DID, AND NOBODY WIDER.
 //
 // The carrier is the call's bound ceiling (ADR-0109), never an argument: a
