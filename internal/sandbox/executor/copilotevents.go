@@ -451,7 +451,7 @@ func (d *copilotEvents) Line(line []byte) {
 			d.answer = data.Content
 		}
 		if text := strings.TrimSpace(data.Content); text != "" {
-			d.transcript.add(text)
+			d.transcript.said(text)
 		}
 	case "user.message":
 		if strings.HasPrefix(data.ClientTurnID, copilotTurnPrefix) {

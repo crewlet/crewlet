@@ -109,6 +109,31 @@ func TestARunWhoseResumeItsHarnessRefusedIsRelaunchedFreshOnce(t *testing.T) {
 	}
 }
 
+// A SESSION TWO RUNS IN A ROW COULD NOT START IN IS LEFT FOR A FRESH ONE, ONCE,
+// by the carry a refused resume takes and under its one guard; its collection
+// already counted (internal/sandbox's unstarted.go).
+//
+// Mutation: drop the case from sessionRefused, name another cause, or carry on a
+// round that called a tool, and it goes red.
+func TestARunNoneStartedInIsRelaunchedFreshOnce(t *testing.T) {
+	t.Parallel()
+	ended := sandbox.RunEnding{Error: "the harness exited with status 1", Unstarted: true, At: time.Now()}
+	run := sandbox.PendingRun{TurnID: "t0", AgentHandle: "swe", SessionID: "sess-1", SandboxID: "box-1",
+		Launch: sandbox.LaunchRecord{ProviderKey: "plan"}}
+	got := sessionRefused(t.Context(), resumeInput{Run: run, Ended: ended})
+	if want := (runner.Refused{Cause: executorkeep.LossResumeUnstarted, BoxKept: true}); got == nil || *got != want {
+		t.Fatalf("the carried round = %+v, want %+v", got, want)
+	}
+	acted := sandbox.BridgeLog{Calls: []sandbox.BridgeCall{{Name: "send_message"}}}
+	if got = sessionRefused(t.Context(), resumeInput{Run: run, Ended: ended, Bridged: acted}); got != nil {
+		t.Fatalf("a round that acted is relaunched to act again: %+v", got)
+	}
+	run.Launch.FollowUp = sandbox.FollowUpSessionRefused
+	if got = sessionRefused(t.Context(), resumeInput{Run: run, Ended: ended}); got != nil {
+		t.Fatalf("a relaunch is relaunched again: %+v", got)
+	}
+}
+
 // A RUN WHOSE CONTINUED SESSION NO LONGER FITS ITS MODEL IS RELAUNCHED FRESH,
 // ONCE, where it ended on that before any work: by the same carry a provider's
 // refusal takes and under its one guard. A session written under a larger window

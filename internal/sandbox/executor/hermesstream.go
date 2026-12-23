@@ -391,7 +391,7 @@ func (d *hermesEvents) asked(process, output string) {
 // sayWords adds the model's words since its last call as one entry.
 func (d *hermesEvents) sayWords() {
 	if text := strings.TrimSpace(d.words.String()); text != "" {
-		d.transcript.add(text)
+		d.transcript.said(text)
 	}
 	d.words.Reset()
 }
@@ -472,7 +472,6 @@ func (d *hermesEvents) Result() sandbox.Result {
 			"answer is read to)", humanSize(int64(d.answerDropped)), humanSize(int64(d.bound()))))
 	}
 	res.Success = d.done && d.exitCode == 0 && d.failure == "" && d.answer != "" && !d.roundCapped()
-	res.ResumeRefused = !res.Success && d.record.requests == 0 && d.failure == hermesDisconnected
 	d.transcript.hand(&res)
 	if !res.Success {
 		switch {
@@ -494,7 +493,7 @@ func (d *hermesEvents) Result() sandbox.Result {
 // harness refused: the gateway's `session.resume` answer carries the whole
 // history in one frame, and the client drops one past its 8 MiB bound
 // (gateway_client.py:330), so the session fails so on every launch (measured:
-// exit 1, no request, [hermesEvents.Result]'s ResumeRefused).
+// exit 1, no request, [Hermes.resumeRefusals]).
 const hermesDisconnected = "Gateway disconnected; turn outcome is unknown. Resume the printed session ID " +
 	"to check whether it completed or was interrupted; do not resend the work."
 

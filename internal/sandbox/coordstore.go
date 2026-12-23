@@ -998,6 +998,22 @@ func (s *CoordStore) RetireSessions(ctx context.Context, turnID string, loss exe
 	return nil
 }
 
+// MarkUnstarted records what a job of the turn says of a session it could not
+// start in. See the contract on [PendingStore].
+func (s *CoordStore) MarkUnstarted(ctx context.Context, turnID string, mark UnstartedMark) error {
+	_, _, err := s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
+		if run.Unstarted != nil && *run.Unstarted == mark {
+			return false
+		}
+		run.Unstarted = &mark
+		return true
+	})
+	if err != nil {
+		return fmt.Errorf("sandbox: recording what run %s says of session %s: %w", turnID, mark.Session, err)
+	}
+	return nil
+}
+
 // OweEnd records the end the run's turn owes the executor log. See the contract
 // on [PendingStore].
 //

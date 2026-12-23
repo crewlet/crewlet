@@ -297,3 +297,59 @@ func TestAnEndsSpentSessionsAreStampedForTheBuildThatRetiresThem(t *testing.T) {
 			spentSessionsVersion-1)
 	}
 }
+
+// THE NEXT TURN READS HOW MANY RUNS IN A ROW COULD NOT START IN THE HEAD'S
+// SESSION off the newest end that says of it: an end that says nothing leaves
+// the count, one that clears it clears it, and one of another session's is not
+// the head's.
+//
+// Mutation: take the first end that says, the newest whether it says or not, or
+// any session's, and a step goes red.
+func TestAHeadSaysHowManyRunsCouldNotStartInItsSession(t *testing.T) {
+	t.Parallel()
+	e := newEstate(t)
+	first := newTurn()
+	e.capture(capturingSession("ana", "chat:room", first, "s-1", 1))
+	e.end(ending("ana", "chat:room", first, "", completed))
+	says := func(session string, times int) executorkeep.Ending {
+		return executorkeep.Ending{Outcome: executorkeep.OutcomeFailed,
+			Unstarted: &executorkeep.Unstarted{Session: session, Times: times}}
+	}
+	for _, step := range []struct {
+		name string
+		end  executorkeep.Ending
+		want int
+	}{
+		{"one that did not start", says("s-1", 1), 1},
+		{"one that says nothing", executorkeep.Ending{Outcome: executorkeep.OutcomeFailed}, 1},
+		{"one of another session", says("s-2", 2), 1},
+		{"a second", says("s-1", 2), 2},
+		{"one that clears it", says("s-1", 0), 0},
+	} {
+		e.end(ending("ana", "chat:room", newTurn(), "", step.end))
+		kept := e.head("ana", "chat:room").Kept()
+		if kept.Session == nil || kept.Session.SessionID != "s-1" || kept.Unstarted != step.want {
+			t.Fatalf("after %s the head counts %d of %+v, want %d of s-1", step.name, kept.Unstarted, kept.Session,
+				step.want)
+		}
+	}
+
+	// A TURN THAT CONTINUES THE HEAD ABSORBS THE ENDS THAT SAID, so what its own
+	// end says is all the next one reads.
+	for _, step := range []struct {
+		name string
+		end  executorkeep.Ending
+		want int
+	}{{"one that carries the count", says("s-1", 1), 1}, {"one that says nothing", completed, 0}} {
+		turn := newTurn()
+		next := capturingSession("ana", "chat:room", turn, "s-1", 1)
+		next.ReadThrough, next.Absorbs = e.at().Packed(), e.head("ana", "chat:room").Absorbs()
+		e.capture(next)
+		e.end(ending("ana", "chat:room", turn, "", step.end))
+		if kept := e.head("ana", "chat:room").Kept(); kept.Session == nil || kept.Session.Turn != turn ||
+			kept.Unstarted != step.want {
+			t.Fatalf("after a turn whose end is %s the head counts %d of %+v, want %d", step.name, kept.Unstarted,
+				kept.Session, step.want)
+		}
+	}
+}

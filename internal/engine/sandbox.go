@@ -3043,7 +3043,10 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// AND A JOB'S BRIDGE CONNECTION THIS NODE HOLDS is settled before its
 		// row is read for collection (connectmarks.go).
 		ConnectSettled: e.connectMarks.settle,
-		Unresumable:    e.parkedRunRecovered,
+		// AND WHETHER A RUN THAT NEVER STARTED SAID WHY is the entry's own
+		// classification of its ending, which a call's failure takes too.
+		EndingKnown: e.endingKnown,
+		Unresumable: e.parkedRunRecovered,
 		// AND EVERY NOTE A PERSON SENT THE TURN THAT NO STEP REPORTED
 		// READING is recorded by the ending, as the run's record knows it
 		// (delivered where a later launch told it again, unconfirmed, missed
@@ -4612,15 +4615,15 @@ func underlay(env, defaults map[string]string) map[string]string {
 // sessionRefused decides whether a collected run is carried on because the
 // session it CONTINUED was refused before the model did any work: its provider
 // refused the request it made (sandbox.RunEnding.Refused), its harness refused
-// to resume it (sandbox.RunEnding.ResumeRefused), or it no longer fits its
-// model's context (sandbox.RunEnding.ContextExhausted). That session is retired
-// at the collection, so the round is relaunched once in a session of its own.
+// to resume it (sandbox.RunEnding.ResumeRefused), two runs in a row could not
+// start in it (sandbox.RunEnding.Unstarted), or it no longer fits its model's
+// context (sandbox.RunEnding.ContextExhausted). The collection retired it or set
+// it aside, so the round is relaunched once in a session of its own.
 //
 // ALL OF IT MUST HOLD: a completion; a refused ending; and a job not itself
 // such a relaunch, whatever refused it (once per round). A provider's refusal
 // also needs a session its box said it continued (one it started leaves a
-// fresh one nothing to drop; [refusedSaid]); the other two's collection judged
-// that already (internal/sandbox's resumeRefused, outgrewItsModel).
+// fresh one nothing to drop; [refusedSaid]); the others' collection judged it.
 func sessionRefused(ctx context.Context, in resumeInput) *runner.Refused {
 	run := in.Run
 	if in.Asked != nil || in.Lost != nil || run.Launch.FollowUp == sandbox.FollowUpSessionRefused {
@@ -4632,6 +4635,9 @@ func sessionRefused(ctx context.Context, in resumeInput) *runner.Refused {
 		refused.Cause, refused.Said = executorkeep.LossRequestRefused, refusedMessage(in.Ended)
 	case in.Ended.ResumeRefused:
 		refused.Cause = executorkeep.LossResumeRefused
+	case in.Ended.Unstarted && len(in.Bridged.Calls) == 0:
+		// A ROUND THAT ACTED is not carried on for this, or it acts twice.
+		refused.Cause = executorkeep.LossResumeUnstarted
 	case in.Ended.ContextExhausted && len(in.Bridged.Calls) == 0 && in.OutputTokens == 0 &&
 		in.SpendGap != types.SpendUnknown:
 		// ONLY WHERE THE RUN IS KNOWN TO HAVE DONE NOTHING: one that worked and
@@ -4644,7 +4650,7 @@ func sessionRefused(ctx context.Context, in resumeInput) *runner.Refused {
 	log.InfoContext(ctx, "run_relaunched_fresh_session", "turn_id", run.TurnID, "seat", run.AgentHandle,
 		"provider_key", run.Launch.ProviderKey, "launch_id", run.LaunchID, "session", run.SessionRan(),
 		"cause", string(refused.Cause), "detail", "the session the run continued was refused ("+
-			refused.Cause.Words()+"); it is retired and the round is carried on once in a fresh one")
+			refused.Cause.Words()+"); the round is carried on once in a fresh one")
 	return refused
 }
 
@@ -4669,6 +4675,27 @@ func refusedMessage(ended sandbox.RunEnding) string {
 		return "the provider gave no message"
 	}
 	return events.Diagnostic(said)
+}
+
+// endingKnown is [sandbox.CoordinatorOptions.EndingKnown]: whether the entry the
+// run launched on classifies how it ended (a limit, a refused sign-in), so its
+// session is not what it failed on.
+func (e *Engine) endingKnown(_ context.Context, run sandbox.PendingRun, ended sandbox.RunEnding) bool {
+	c := e.Company()
+	if c == nil || c.Models == nil {
+		return false
+	}
+	provider, ok := c.Models.Provider(run.Launch.ProviderKey)
+	if !ok {
+		return false
+	}
+	agent, isHarness := provider.(*harness.Provider)
+	if !isHarness {
+		return false
+	}
+	_, classified := agent.EndedKind(harness.RunEnd{Answer: ended.Text, Error: ended.Error, Failed: !ended.Success,
+		Event: ended.Event, Limits: ended.Limits, NoLimit: ended.NoLimitExit, At: ended.At})
+	return classified
 }
 
 // signInReplaced decides whether a collected run is carried on because a

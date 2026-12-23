@@ -655,7 +655,7 @@ func (d *qwenEvents) keepAnswer(chunk string) {
 // flushSaid writes the assistant's text so far to the transcript as one entry.
 func (d *qwenEvents) flushSaid() {
 	if text := strings.TrimSpace(d.said.String()); text != "" {
-		d.transcript.add(text)
+		d.transcript.said(text)
 	}
 	d.said.Reset()
 }

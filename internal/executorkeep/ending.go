@@ -147,6 +147,11 @@ type Ending struct {
 	// keeping that loss on the row, so the next turn says it exactly.
 	SpentSessions []SpentSession `json:"spent_sessions,omitempty"`
 
+	// Unstarted is what the turn's runs learned of whether a session can still be
+	// started in ([Unstarted]). Nil where they learned nothing: the newest end
+	// that says is the count.
+	Unstarted *Unstarted `json:"unstarted,omitempty"`
+
 	// NotContinued is what the turn's runs did not continue, and why
 	// ([NotContinued]): at most [NotContinuedMaxEntries], its first (what the
 	// conversation lost going into the turn) and its newest (what its final
@@ -166,12 +171,34 @@ type Ending struct {
 }
 
 // SpentSession is a session a launch of a turn could not go on in, and how
-// ([Loss]): [LossContextExhausted], [LossRequestRefused] or [LossResumeRefused]
-// as this build says it, a newer build's loss a value held to its bound
-// ([Loss.Within]).
+// ([Loss]): [LossContextExhausted], [LossRequestRefused], [LossResumeRefused] or
+// [LossResumeUnstarted] as this build says it, a newer build's loss a value held
+// to its bound ([Loss.Within]).
 type SpentSession struct {
 	Session string `json:"session"`
 	Loss    Loss   `json:"loss"`
+}
+
+// UnstartedLimit is how many runs in a row may end in a session without starting
+// before one is tried in a fresh session. TWO: one can be a fault that passes,
+// and each more is a turn that fails for the person who asked.
+const UnstartedLimit = 2
+
+// Unstarted is how many runs in a row ended in Session before their turn began,
+// with nothing to say why. A run that ended on a known cause (a limit, a
+// refused key, an unreachable model) neither counts nor clears: its end says the
+// count again. One its model answered clears, and so does a fresh one that ended
+// as they did, which clears the session of the blame: both say zero Times.
+type Unstarted struct {
+	Session string `json:"session"`
+	Times   int    `json:"times"`
+}
+
+// Within reports whether u names a session inside its bound and a count from
+// zero to [UnstartedLimit].
+func (u Unstarted) Within() bool {
+	return u.Session != "" && len(u.Session) <= SessionIDMaxBytes && utf8.ValidString(u.Session) &&
+		u.Times >= 0 && u.Times <= UnstartedLimit
 }
 
 // SpentWhy is why no launch continues session, which a launch of turn spent by
@@ -300,6 +327,10 @@ func (e Ending) Validate() error {
 		return fmt.Errorf("the ending names %d spent sessions, and it holds at most %d, each a valid "+
 			"UTF-8 id of 1 to %d bytes spent by a loss word of 1 to %d that JSON writes as itself",
 			len(e.SpentSessions), SpentMaxSessions, SessionIDMaxBytes, WordMaxBytes)
+	}
+	if u := e.Unstarted; u != nil && !u.Within() {
+		return fmt.Errorf("the ending counts %d runs that did not start in a session, and it holds 0 to %d of a "+
+			"valid UTF-8 id of 1 to %d bytes", u.Times, UnstartedLimit, SessionIDMaxBytes)
 	}
 	return nil
 }

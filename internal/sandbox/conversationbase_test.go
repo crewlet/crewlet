@@ -165,8 +165,18 @@ func (l *conversationLog) End(_ context.Context, e EndRecord) (LogAnswer, error)
 	ending := e.Ending
 	row.Ending, row.Ended, row.EndedAt, row.EndedSeq = &ending, true, time.Now().UTC(), l.nextLocked()
 	l.rows[e.Turn], l.tombs[e.Turn] = row, true
-	// Only a turn that landed a capture absorbs, and never a row a live turn holds.
-	if row.LaunchSeq > 0 {
+	// A session the end spends goes off every ended row naming it, and a turn whose
+	// own went absorbs nothing. Only a turn that landed a capture absorbs, and never
+	// a row a live turn holds.
+	for _, spent := range ending.SpentSessions {
+		for turn, named := range l.rows {
+			if named.Ended && named.ConversationKey == e.ConversationKey && named.SessionID == spent.Session {
+				named.Object = objstore.Object{}
+				l.rows[turn] = named
+			}
+		}
+	}
+	if row.LaunchSeq > 0 && l.rows[e.Turn].HasObject() {
 		for _, turn := range row.Absorbs {
 			if absorbed, ok := l.rows[turn]; ok && absorbed.Ended && !l.heldLocked(turn) {
 				delete(l.rows, turn)
@@ -222,6 +232,67 @@ func (l *conversationLog) head(conversationKey string) string {
 		return ""
 	}
 	return head.Turn
+}
+
+// headRow is the conversation's head and how its turn ended.
+func (l *conversationLog) headRow(conversationKey string) (executorkeep.TurnRow, executorkeep.Ending) {
+	turn := l.head(conversationKey)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	row, ok := l.rows[turn]
+	if !ok {
+		return executorkeep.TurnRow{}, executorkeep.Ending{}
+	}
+	return row.TurnRow, *row.Ending
+}
+
+// endingOf is how turn ended, the zero ending where the log holds none.
+func (l *conversationLog) endingOf(turn string) executorkeep.Ending {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if row := l.rows[turn]; row.Ending != nil {
+		return *row.Ending
+	}
+	return executorkeep.Ending{}
+}
+
+// says puts what turn's end learned of a session on its row.
+func (l *conversationLog) says(turn string, learned executorkeep.Unstarted) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.rows[turn].Ending.Unstarted = &learned
+}
+
+// holdsArchive gives the capture turn landed the bytes its object names, which a
+// capture alone leaves with the rig's keep, so that a later turn can restore it.
+func (l *conversationLog) holdsArchive(turn, body string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	row := l.rows[turn]
+	l.archives[row.Object.Key.String()] = []byte(body)
+}
+
+// readOf is a dispatch's read of the conversation now: its head, every ended
+// row it holds to absorb, and the head's session's count as the newest end that
+// says of it leaves it, as internal/executordomain's Head reads it
+// (TestAHeadSaysHowManyRunsCouldNotStartInItsSession).
+func (l *conversationLog) readOf(conversationKey string) *ConversationBase {
+	head, _ := l.headRow(conversationKey)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	read := executorkeep.ConversationHead{Session: &head, ReadThrough: l.seq}
+	var at int64
+	for turn, row := range l.rows {
+		if row.ConversationKey != conversationKey || !row.Ended {
+			continue
+		}
+		read.Absorbs = append(read.Absorbs, turn)
+		if u := row.Ending.Unstarted; u != nil && u.Session == head.SessionID && row.EndedSeq >= at {
+			at, read.Unstarted = row.EndedSeq, u.Times
+		}
+	}
+	slices.Sort(read.Absorbs)
+	return NewConversationBase(read, read.Absorbs)
 }
 
 // begun is every begin recorded, in order.
@@ -296,7 +367,16 @@ func continuingBase(turnID string, read *ConversationBase) LaunchRequest {
 //fixedwait:bubble
 func conversingRig(t *testing.T) (*coordRig, *conversationLog, *sessionKeep) {
 	t.Helper()
-	rig, _, keep := keepingRig(t)
+	return conversingRigWith(t, nil)
+}
+
+// conversingRigWith is [conversingRig] whose coordinator is built with what with
+// sets on its options ([newCoordRigWith]).
+//
+//fixedwait:bubble
+func conversingRigWith(t *testing.T, with func(*CoordinatorOptions)) (*coordRig, *conversationLog, *sessionKeep) {
+	t.Helper()
+	rig, _, keep := keepingRigWith(t, with)
 	logbook := newConversationLog()
 	rig.coordinator.sessions, rig.coordinator.restore = logbook, logbook
 	rig.coordinator.beginBudget = 2 * time.Second

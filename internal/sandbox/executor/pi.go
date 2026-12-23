@@ -51,7 +51,6 @@ var (
 	_ sessionJudge          = Pi{}
 	_ skillHolder           = Pi{}
 	_ recordTrimmer         = Pi{}
-	_ resumeRefuser         = Pi{}
 )
 
 // NewPi returns the runner.
@@ -343,24 +342,6 @@ const (
 	piBehind = "the archive of the Pi session carried to this box could not be used, so the run continues from this box's own " +
 		"copy, and what the session did after that may be missing"
 )
-
-// piNotASession opens the one line pi prints on its error stream, before the
-// file's path, where the file `--session` names has no valid header: exit 1, no
-// request and nothing on its own stream (measured on 1.6.0 and 1.11.0). A missing
-// key exits 1 in other words, and a refused key, a rate limit and an unreachable
-// provider exit 0 with the error in the stream (1.11.0).
-const piNotASession = "Error: Session file is not a valid pi session: "
-
-// refusedResume implements [resumeRefuser]: the backstop of [piWholeProgram],
-// for a session it could not check.
-func (Pi) refusedResume(stderr string) string {
-	for line := range strings.Lines(stderr) {
-		if strings.HasPrefix(line, piNotASession) {
-			return "pi refused to resume the session, whose file it does not read as one, so the run never started"
-		}
-	}
-	return ""
-}
 
 // piSessionGate is the part of a run's script that names the session its
 // harness runs in (s), whether it continues the one asked (k) and, where it

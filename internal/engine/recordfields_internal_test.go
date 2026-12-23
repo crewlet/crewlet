@@ -123,6 +123,7 @@ var fieldsRead = map[string][]string{
 		"End.Ending.Summary",
 		"End.Ending.Summary.Place",
 		"End.Ending.Unkept.Loss",
+		"End.Ending.Unstarted",
 		"End.Ending.WentOn",
 		"End.Served",
 		"HarnessFiles.AsOf",
