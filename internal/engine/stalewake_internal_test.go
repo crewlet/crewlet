@@ -26,6 +26,7 @@ type staleTasks struct {
 	blocked map[string]bool
 	failing map[string]bool
 	flows   map[string]*worklet.Flow
+	history []worklet.HistoryEntry
 	live    bool
 	err     error
 	floors  [][]statelog.Position
@@ -44,7 +45,8 @@ func (s *staleTasks) Task(_ context.Context, id string, _ worklet.DetailWants,
 	if !ok {
 		return worklet.TaskDetail{}, worklet.ErrNoTask
 	}
-	return worklet.TaskDetail{Task: t, Blocked: s.blocked[id], Flow: s.flows[id], FlowLive: s.live}, nil
+	return worklet.TaskDetail{Task: t, Blocked: s.blocked[id], Flow: s.flows[id], FlowLive: s.live,
+		History: s.history}, nil
 }
 
 // staleWakeAt is the position a test wake's change was committed at.

@@ -3884,7 +3884,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		// The seat's own writes since the turn began answer a pickup (ADR-0122).
 		PickupAnswer: e.pickupAnswerFor(req.Handle, tel.startedAt, reply),
 		TaskLeft: e.taskLeftFor(req.Handle, req.RunID, tel.workItem,
-			cmp.Or(tel.workSince, tel.startedAt)),
+			cmp.Or(tel.workSince, tel.startedAt), tel.wakeIDs),
 		// Bounded at render: newest endings whole while they fit, the rest
 		// counted ([prompts.EndingsMaxBytes]), frozen on every park.
 		Endings: conversation.endingsBlock(),
