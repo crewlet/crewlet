@@ -212,6 +212,14 @@ func (r *runRig) calls(t *testing.T, turnID string) sandbox.BridgeLog {
 // control-topic delivery would be NAKed on.
 func (r *runRig) collect(t *testing.T, turnID string) error {
 	t.Helper()
+	completion, ev := r.finished(t, turnID)
+	return r.engine.sandbox.Load().coordinator.OnCompleted(t.Context(), completion, ev)
+}
+
+// finished plays turnID's run if not yet, and answers its completion and the
+// announcement of it, as the waiter's poll makes them, delivered to nobody.
+func (r *runRig) finished(t *testing.T, turnID string) (types.ExecutorFinished, *events.Event) {
+	t.Helper()
 	row := r.row(t, turnID)
 	if row.Status != sandbox.StatusRunning {
 		t.Fatalf("run %s is %s, want it running: the turn did not park on it", turnID, row.Status)
@@ -226,7 +234,12 @@ func (r *runRig) collect(t *testing.T, turnID string) error {
 		state != sandbox.JobEnded {
 		t.Fatalf("polling run %s: %v, %v; want it ended", turnID, state, err)
 	}
-	row = r.row(t, turnID)
+	return completionOf(r.row(t, turnID))
+}
+
+// completionOf is the completion of row's job and the announcement of it, as
+// the waiter driving its box makes them.
+func completionOf(row sandbox.PendingRun) (types.ExecutorFinished, *events.Event) {
 	completion := types.ExecutorFinished{
 		Agent: row.AgentID, AgentHandle: row.AgentHandle, RoleName: row.Role,
 		TurnID: row.TurnID, WorkKey: row.WorkKey, LaunchID: row.LaunchID,
@@ -234,7 +247,7 @@ func (r *runRig) collect(t *testing.T, turnID string) error {
 	}
 	ev := events.New(completion, events.TraceContext{TraceID: row.TraceID, ParentSpanID: row.SpanID})
 	ev.Source = row.Role
-	return r.engine.sandbox.Load().coordinator.OnCompleted(t.Context(), completion, ev)
+	return completion, ev
 }
 
 // runToItsEnd runs req's turn through its executor's run (park on launch,

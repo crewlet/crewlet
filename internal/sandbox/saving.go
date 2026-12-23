@@ -71,6 +71,16 @@ func (r PendingRun) jobOver() bool {
 		job.EndedAtDeadline || job.beingEnded() || job.Collected || job.CollectFailures > 0 || job.RefusalOwed != "" || r.Lost != nil
 }
 
+// ToolsOver reports whether the row says nothing of its run may call its seat's
+// tools any more: its ending is decided, its job is over ([PendingRun.jobOver]),
+// or its turn's answer is ready and only its harness's own passes run
+// ([PendingRun.JobPasses]). What a node taking the run over asks before it serves
+// the job its tools again, since a row whose turn waits to go on reads running,
+// as a job at work does.
+func (r PendingRun) ToolsOver() bool {
+	return r.Ending != nil || r.jobOver() || r.JobPasses() != nil
+}
+
 // licensesSave is why run's row refuses save's reservation as of now, empty
 // where it licenses it ([PendingStore.ReserveSave]; the package doc's "A
 // save's license"): each conjunct a fact the row states, decided on the row

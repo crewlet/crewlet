@@ -820,8 +820,10 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 	case pollDone, pollGone, pollLostJob, pollLostBox, pollLostBoxMemory, pollCollected:
 		// UNREACHED FOR THE GIVE-UP WINDOW, the completion goes out anyway,
 		// so the coordinator frees the seat and settles the run (its
-		// collection fails to reach the box too) instead of it hanging.
-		return w.announce(ctx, run, read)
+		// collection fails to reach the box too) instead of it hanging. It
+		// SAYS SO, unless the row knows the job is over: such a job may still
+		// be working ([types.ExecutorFinished.Unreached]).
+		return w.announceAs(ctx, run, read, state == pollGone && !run.jobOver())
 	}
 	return false
 }
@@ -838,19 +840,27 @@ func (w *Waiter) keepReading(run PendingRun, state pollState) {
 	}
 }
 
-// announce announces run's job's completion where its schedule makes one due
-// ([Waiter.announcing]), reporting whether it did; read is when the store was
-// asked for the row run was read from ([rowAskedField]).
+// announce announces run's job's completion, the job seen over, where its
+// schedule makes one due ([Waiter.announcing]), reporting whether it did; read is
+// when the store was asked for the row run was read from ([rowAskedField]).
 func (w *Waiter) announce(ctx context.Context, run PendingRun, read time.Time) bool {
-	first, due := w.announcing(run)
+	return w.announceAs(ctx, run, read, false)
+}
+
+// announceAs is [Waiter.announce] for a job seen over or, with unreached, one
+// given up with its box out of reach ([types.ExecutorFinished.Unreached]).
+func (w *Waiter) announceAs(ctx context.Context, run PendingRun, read time.Time, unreached bool) bool {
+	first, due := w.announcing(run, unreached)
 	if !due {
 		return false
 	}
-	publish := w.publishCompletion
+	var err error
 	if run.announcesOver() {
-		publish = w.publishOver
+		err = w.publishOver(ctx, run, first, read)
+	} else {
+		err = w.publishCompletion(ctx, run, first, read, unreached)
 	}
-	if err := publish(ctx, run, first, read); err != nil {
+	if err != nil {
 		w.unannounce(run.TurnID)
 		log.WarnContext(ctx, "sandbox_completion_publish_failed",
 			"turn_id", run.TurnID, "error", err.Error())
@@ -1342,8 +1352,9 @@ func (w *Waiter) reapOne(ctx context.Context, manager *Manager, run PendingRun) 
 // coordinator ([Coordinator.RecoverSeat]), so the two never say the job
 // differently. at is the announcement's instant, one reading of the mint
 // ([instant]): a waiter publishes it twice and a coordinator hands it to a
-// resume as its trigger, so the queue never stamps it.
-func announcementOf(run PendingRun, at time.Time) (types.ExecutorFinished, *events.Event) {
+// resume as its trigger, so the queue never stamps it. unreached is
+// [types.ExecutorFinished.Unreached].
+func announcementOf(run PendingRun, at time.Time, unreached bool) (types.ExecutorFinished, *events.Event) {
 	completion := types.ExecutorFinished{
 		Agent:       run.AgentID,
 		AgentHandle: run.AgentHandle,
@@ -1356,6 +1367,7 @@ func announcementOf(run PendingRun, at time.Time) (types.ExecutorFinished, *even
 		SandboxID: run.SandboxID,
 		Harness:   run.Harness,
 		Finishing: run.JobPasses() != nil,
+		Unreached: unreached,
 	}
 	// Carry the original trace so the completion turn nests under the turn
 	// that started the job rather than opening a root of its own.
@@ -1384,8 +1396,10 @@ func instant(mint func() fleettime.Started) time.Time {
 // announcement the dashboard's running-sandboxes panel watches, and the
 // per-seat control copy is a command to the one node holding the seat, which a
 // fleet-wide group would hand to a non-owner (N-1)/N of the time.
-func (w *Waiter) publishCompletion(ctx context.Context, run PendingRun, public bool, read time.Time) error {
-	completion, announcement := announcementOf(run, instant(w.mint))
+func (w *Waiter) publishCompletion(ctx context.Context, run PendingRun, public bool, read time.Time,
+	unreached bool,
+) error {
+	completion, announcement := announcementOf(run, instant(w.mint), unreached)
 	askedRow(announcement, read)
 
 	// THE EVENTS COPY ONCE PER JOB: it is the record that the job finished,

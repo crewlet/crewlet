@@ -31,6 +31,11 @@ const reannounceCeilingPolls = 20
 type announced struct {
 	launch string
 	over   bool
+	// unreached is whether the job was given up with its box out of reach
+	// ([types.ExecutorFinished.Unreached]) rather than seen over.
+	unreached bool
+	// holder is the lease the run was held under when it was announced.
+	holder Fence
 	at     time.Time
 	times  int
 }
@@ -38,16 +43,20 @@ type announced struct {
 // announcing reports whether run's completion is due to be announced now, and
 // whether this is its job's first announcement, recording it as made. The
 // first is due at once; each one after it waits twice as long as the one
-// before, from the waiter's interval to [reannounceCeilingPolls] of them. A new
-// job of the same turn starts again.
-func (w *Waiter) announcing(run PendingRun) (first, due bool) {
+// before, from the waiter's interval to [reannounceCeilingPolls] of them. It is
+// due at once again where it says what its seat's holder has not heard, on whose
+// word that holder closes the job's tools: a job given up unreached is now seen
+// over, or the run has a new holder, which may have opened them again. A new job
+// of the same turn starts again.
+func (w *Waiter) announcing(run PendingRun, unreached bool) (first, due bool) {
 	now := w.now()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	last, seen := w.announced[run.TurnID]
-	over := run.announcesOver()
+	over, holder := run.announcesOver(), Fence{Owner: run.Owner, Epoch: run.OwnerEpoch}
 	if !seen || last.launch != run.LaunchID || last.over != over {
-		w.announced[run.TurnID] = announced{launch: run.LaunchID, over: over, at: now, times: 1}
+		w.announced[run.TurnID] = announced{launch: run.LaunchID, over: over, unreached: unreached,
+			holder: holder, at: now, times: 1}
 		return true, true
 	}
 	ceiling := w.interval * reannounceCeilingPolls
@@ -55,10 +64,13 @@ func (w *Waiter) announcing(run PendingRun) (first, due bool) {
 	if wait <= 0 || wait > ceiling {
 		wait = ceiling
 	}
-	if now.Sub(last.at) < wait {
+	unheard := (last.unreached && !unreached) || last.holder != holder
+	if !unheard && now.Sub(last.at) < wait {
 		return false, false
 	}
-	w.announced[run.TurnID] = announced{launch: run.LaunchID, over: over, at: now, times: last.times + 1}
+	last.unreached, last.holder = last.unreached && unreached, holder
+	last.at, last.times = now, last.times+1
+	w.announced[run.TurnID] = last
 	return false, true
 }
 

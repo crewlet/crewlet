@@ -443,6 +443,15 @@ type CoordinatorOptions struct {
 	// the bridge (drain.go).
 	Ended func(runID string)
 
+	// JobOver is called for each completion of a job this node hears as its
+	// seat's holder ([Coordinator.OnCompleted]), before the turn's admission is
+	// asked, so more than once per job, and for an earlier job of a run launched
+	// again: it is idempotent and takes the job, not the run. It exists for what
+	// Ended does. A completion can wait for hours on its seat's conditions, and
+	// what is left of a job that is over calls nothing meanwhile. Nil closes
+	// nothing before the collection.
+	JobOver func(runID, launchID string)
+
 	// Recovered is told of each run this node takes over still RUNNING in its
 	// box, as it recovers the seat ([Coordinator.RecoverSeat]): before the seat's
 	// mailbox opens, once the run is fenced to this lease or could not be written
@@ -855,6 +864,8 @@ type Coordinator struct {
 	// pushes is [CoordinatorOptions.Pushes].
 	pushes RunPushes
 	ended  func(runID string)
+	// jobOver is [CoordinatorOptions.JobOver].
+	jobOver func(runID, launchID string)
 	// recovered is [CoordinatorOptions.Recovered].
 	recovered func(ctx context.Context, run PendingRun)
 	// connectSettled is [CoordinatorOptions.ConnectSettled].
@@ -1233,6 +1244,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		answers:            opts.Answers,
 		leads:              opts.Leads,
 		ended:              opts.Ended,
+		jobOver:            opts.JobOver,
 		recovered:          opts.Recovered,
 		connectSettled:     opts.ConnectSettled,
 		unresumable:        opts.Unresumable,
@@ -1823,6 +1835,16 @@ func (c *Coordinator) OnCompleted(ctx context.Context, ev types.ExecutorFinished
 		// holder; the poll fires it again while the job's row runs.
 		return fmt.Errorf("%w: %w", ErrResumeElsewhere,
 			notHeld(ctx, ev.AgentHandle, ev.TurnID, "claiming a completion"))
+	}
+	// THE JOB IS OVER, AND SO ARE ITS TOOLS, whatever becomes of its completion
+	// from here: a full node keeps it waiting inside the admission below, and a
+	// seat at a limit or paused refuses it for as long as that lasts. NOT SOONER,
+	// since nothing knows the job is over before the poll that finds it so, a poll
+	// interval after its end at most, or minutes while its box's host does not
+	// answer. A job given up unreached may still be working, and keeps its tools
+	// until its collection ends it.
+	if c.jobOver != nil && !ev.Unreached {
+		c.jobOver(ev.TurnID, ev.LaunchID)
 	}
 	// ADMITTED BEFORE THE CLAIM, held through the resume ([TurnGate]). A refusal
 	// leaves the run unclaimed and running, and the waiter announces again
@@ -5925,7 +5947,9 @@ func (c *Coordinator) rearmOwed(ctx context.Context, runs []PendingRun) {
 			if c.carriedLocked(run.TurnID) {
 				continue
 			}
-			ev, trigger := announcementOf(run, instant(c.mint))
+			// OF A JOB THAT IS OVER: none given up unreached is owed
+			// ([Coordinator.oweRefused]).
+			ev, trigger := announcementOf(run, instant(c.mint), false)
 			kept := refusedCompletion{cond: run.Launch.RefusalOwed, ev: ev, trigger: trigger}
 			c.keepLocked(kept)
 			c.refireLocked(kept)

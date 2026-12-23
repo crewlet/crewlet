@@ -163,6 +163,11 @@ type ExecutorFinished struct {
 	// ([ExecutorPassesOver] says when they are over): the turn's answer is
 	// ready, and its box is not yet free.
 	Finishing bool `json:"finishing"`
+	// Unreached says the job was given up, its box out of reach for the poll's
+	// give-up window, rather than seen over: it may still be working. Kept
+	// here, since the seat's holder closes the tools of a job that is over as
+	// this reaches it, and nothing else tells the two apart.
+	Unreached bool `json:"unreached"`
 }
 
 // EventType is the "executor_finished" wire type.

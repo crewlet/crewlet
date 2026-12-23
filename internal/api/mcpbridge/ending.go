@@ -23,7 +23,7 @@ type ending string
 const (
 	// runEnded is an end after which the opening's run is over for its box:
 	// the run settled, was stopped, reclaimed or cut, or its launch failed
-	// ([Bridge.Close]); or a relaunch replaced the job the opening served
+	// ([Bridge.Close]); its job is over ([Bridge.CloseJob]); or a relaunch replaced the job the opening served
 	// ([Bridge.Open] of another job of the run), and its own box carries the
 	// run on.
 	runEnded ending = "run_ended"
