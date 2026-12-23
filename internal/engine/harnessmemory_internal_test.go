@@ -568,7 +568,7 @@ func TestAStoreReachesTheSeatsNextBoxByteForByte(t *testing.T) {
 	room := t.TempDir()
 	take, err := first.TakeMemory(t.Context(), nil, nil, func(context.Context) (sandbox.SessionSpool, error) {
 		return sandbox.SessionSpool{Dir: room}, nil
-	})
+	}, true)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -294,3 +294,25 @@ func TestANotesProjectsAreItsHeaders(t *testing.T) {
 		}
 	}
 }
+
+// OF A RUN STOPPED AS IT WROTE, A FILE IS READ WITHOUT THE LINE IT STOPS INSIDE,
+// and a whole last line that ends without a newline is a line all the same.
+// Mutations, each red: keep a half line; drop every line with no newline.
+func TestAFileIsReadWithoutTheLineItStopsInside(t *testing.T) {
+	t.Parallel()
+	const laid = "# Memory\n- [A](a.md) — a\n- [B](b.md) — b\n"
+	for left, want := range map[string]string{
+		"":                                   "",
+		laid:                                 laid,
+		"# Me":                               "",
+		"# Memory\n- [A](a.md) — a\n- [B](b": "# Memory\n- [A](a.md) — a\n",
+		"# Memory\n- [A](a.md) — a\n- [B](b.md) — ":     "# Memory\n- [A](a.md) — a\n",
+		"- [A](a.md) — a\n- [New](ne":                   "- [A](a.md) — a\n",
+		"- [A](a.md) — a\n- [New](new.md) — new":        "- [A](a.md) — a\n- [New](new.md) — new",
+		"- [A](a.md) — a\n- [B](b.md) — said otherwise": "- [A](a.md) — a\n- [B](b.md) — said otherwise",
+	} {
+		if got := executorkeep.WholeIndexLines(left, laid); got != want {
+			t.Errorf("%q is read as %q, want %q", left, got, want)
+		}
+	}
+}

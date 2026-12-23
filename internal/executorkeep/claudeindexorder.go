@@ -179,6 +179,56 @@ func JoinClaudeIndex(first string, more *string, laid string) string {
 	return b.String()
 }
 
+// A RUN STOPPED AS IT WROTE AN INDEX leaves it emptied, or cut anywhere, and
+// nothing in the file tells that from one the run meant so. So of a run that did
+// not end by itself, [WholeIndexLines] is what each file is read as before the
+// two are joined, and [KeepClaudeIndex] the index they make: what the run added
+// or changed is in it, and a laid line it lacks is gone only where its note is.
+
+// WholeIndexLines is content, a file of an index as laid, without a last line it
+// stops inside: the beginning of a laid line, or of one naming no note yet.
+func WholeIndexLines(content, laid string) string {
+	at := strings.LastIndexByte(content, '\n') + 1
+	last := content[at:]
+	if last == "" {
+		return content
+	}
+	_, whole := claudeMemoryTarget(last)
+	begun := slices.ContainsFunc(strings.SplitAfter(laid, "\n"), func(l string) bool { return strings.HasPrefix(l, last) })
+	if begun || !whole && strings.HasPrefix(strings.TrimLeft(last, " \t"), "-") {
+		return content[:at]
+	}
+	return content
+}
+
+// KeepClaudeIndex is left, the index a run's files join to, with each line of
+// laid it lacks whose note stands put back, and with what stood before laid's
+// first line where nothing is left. Where a line is put back decides nothing:
+// the merge leaves an unchanged one where it is stored.
+func KeepClaudeIndex(left, laid string, stands func(note string) bool) string {
+	has := map[string]bool{"": left != ""}
+	for _, e := range indexChunks(left) {
+		has[e.Key] = true
+	}
+	var head, tail strings.Builder
+	for _, e := range indexChunks(laid) {
+		to := &tail
+		switch {
+		case has[e.Key] || e.Key != "" && !stands(e.Key):
+			continue
+		case e.Key == "":
+			to = &head
+		}
+		if to.WriteString(e.Text); !strings.HasSuffix(e.Text, "\n") {
+			to.WriteByte('\n')
+		}
+	}
+	if left != "" && tail.Len() > 0 && !strings.HasSuffix(left, "\n") {
+		left += "\n"
+	}
+	return head.String() + left + tail.String()
+}
+
 // NoteProjects is the projects a Claude Code note's header says it is about:
 // `project` under `metadata`, where Claude Code 2.1.357 moves an unknown key of
 // the header's own as it writes the note, or at the top, where a shell left it;
