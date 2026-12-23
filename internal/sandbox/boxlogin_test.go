@@ -607,7 +607,8 @@ func loginLaunch(files map[string]string, own bool) LaunchRequest {
 // A BOX IS MADE WITH AND CONTINUED IN BY WHAT SIGNS ITS JOB IN: one whose agent
 // signs in itself is seeded with no login and loses every one it holds, the ones
 // at its harness's paths only after a job of the entry's; any other holds its
-// entry's, and is told where the job before was another entry's.
+// entry's, and is told where the job before was another entry's. No setup step ran
+// in it again, so nothing judges it a second time.
 //
 // Mutations, each red: seed the login all the same; take none out; name the paths
 // after a job the agent signed in itself; leave an entry with a key the last login;
@@ -647,7 +648,7 @@ func TestABoxHoldsALoginOnlyForTheJobItSignsIn(t *testing.T) {
 			}
 			got := box.Login()
 			if got.Dropped != tc.want.Dropped || got.Held != tc.want.Held || got.Another != tc.want.Another ||
-				!maps.Equal(got.Files, tc.want.Files) || !slices.Equal(got.Paths, tc.want.Paths) {
+				!maps.Equal(got.Files, tc.want.Files) || !slices.Equal(got.Paths, tc.want.Paths) || got.Stepped != 0 {
 				t.Errorf("the box continued in was told %+v; want %+v", got, tc.want)
 			}
 		})

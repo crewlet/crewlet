@@ -349,11 +349,13 @@ func launchBase(t *testing.T, rig *coordRig, m *Manager, logbook *conversationLo
 // turn's settled ending keeps its box rather than reclaim it, scrubbed of what
 // its launch handed it, and names this node on its end; the next turn's launch
 // takes it, restores the kept session INTO it over the box's own copy, hands
-// the in-place lead and counts `in_place`; a later turn continuing the same
+// the in-place lead and counts `in_place`, its login judged once its setup steps ran
+// again, as the new box's was; a later turn continuing the same
 // session gets a new box, told another turn took the box.
 //
 // Mutation: reclaim at the keep, hand Replaced in the kept box, restore without
-// Replace, or take a box another turn took, and this goes red.
+// Replace, take a box another turn took, or judge a new box's login alone, and this
+// goes red.
 func TestAConversationsNextTurnContinuesInTheBoxItsLastTurnLeft(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
@@ -393,6 +395,9 @@ func TestAConversationsNextTurnContinuesInTheBoxItsLastTurnLeft(t *testing.T) {
 		}
 		if last := started[len(started)-1]; last.Brief != "in the box your last turn left, then the fresh brief" {
 			t.Errorf("the next turn was handed %q, want the in-place lead", last.Brief)
+		}
+		if judged := provider.Box(box).Login().Stepped; judged != 2 {
+			t.Errorf("the box's login was judged after its setup steps in %d of its two turns", judged)
 		}
 		carried := rig.runner.Carried()
 		if c := carried[len(carried)-1]; !c.Replace || string(c.Body) != "t2's" {

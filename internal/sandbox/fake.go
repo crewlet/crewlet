@@ -900,8 +900,10 @@ type FakeLogin struct {
 	// Dropped and Held are which of the two it was told, and the rest with what.
 	Dropped, Held bool
 	Another       bool
-	Paths         []string
-	Files         map[string]string
+	// Stepped is how many launches judged its login once their setup steps ran.
+	Stepped int
+	Paths   []string
+	Files   map[string]string
 
 	// Values and Unread are what either answers a login taken out held, KeptOut the
 	// file HoldLogin answers its login was not put in for, and Refuse the error
@@ -925,8 +927,14 @@ func (s *FakeSandbox) DropLogin(_ context.Context, kept map[string]harnessprofil
 // seeded with.
 func (s *FakeSandbox) HoldSeeded(context.Context, map[string]string,
 	map[string]harnessprofile.FileRule, map[string]harnessprofile.FileRule) (droppedLogin, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.login.Stepped++
 	return droppedLogin{}, nil
 }
+
+// LoginAddresses implements [loginHolder]: as HoldSeeded, none.
+func (s *FakeSandbox) LoginAddresses(string) []string { return nil }
 
 // HoldLogin implements [loginHolder]: see [FakeSandbox.Login].
 func (s *FakeSandbox) HoldLogin(_ context.Context, files map[string]string,

@@ -22,8 +22,7 @@ func TestABoxThatLostItsLoginIsSignedInAgain(t *testing.T) {
 	const shared, refreshed = `{"token":"first","account":"a"}`, `{"token":"rotated","account":"a"}`
 	accounted := harnessprofile.FileRule{LoginKeys: []string{"token", "account"},
 		RefreshKeys: []string{"token"}, IdentityKeys: []string{"account"}}
-	nameless := harnessprofile.FileRule{LoginKeys: []string{"token", "account"}, RefreshKeys: []string{"token"},
-		Addresses: map[string][]string{"token": {"base_url"}}}
+	nameless := harnessprofile.FileRule{LoginKeys: []string{"token", "account"}, RefreshKeys: []string{"token"}}
 	for name, tc := range map[string]struct {
 		rule        harnessprofile.FileRule
 		holds, want string
@@ -211,7 +210,7 @@ func TestABoxWhoseLaunchEndedInTheChangeIsNotContinuedIn(t *testing.T) {
 }
 
 // A KEY THE ENTRY BRINGS IN THE ENVIRONMENT GOES WHERE THE ENTRY SAYS: an address of
-// it that a setup step left in the box's login file is taken out before the job
+// it that a setup step left in the box's login file is commented out before the job
 // starts, and named in the log. A setting of the step's stays, an address of a key
 // the entry does not bring, and one whose key the file holds itself.
 //
@@ -229,7 +228,8 @@ func TestAnAddressInTheBoxsFileIsNotTheEntrysKeys(t *testing.T) {
 		want  string
 		said  bool
 	}{
-		"the entry's key":      {[]string{"OPENAI_API_KEY"}, file + "OPENAI_BASE_URL=https://step.example.com/v1\n", file, true},
+		"the entry's key": {[]string{"OPENAI_API_KEY"}, file + "OPENAI_BASE_URL=https://step.example.com/v1\n",
+			file + "# Commented out by Crewlet, as a run signs in at its entry's address: OPENAI_BASE_URL=https://step.example.com/v1\n", true},
 		"the agent's key":      {nil, file + "OPENAI_BASE_URL=https://a.example.com\n", file + "OPENAI_BASE_URL=https://a.example.com\n", false},
 		"a key the file holds": {[]string{"OPENAI_API_KEY"}, "OPENAI_API_KEY=own\nOPENAI_BASE_URL=https://own.example.com\n", "OPENAI_API_KEY=own\nOPENAI_BASE_URL=https://own.example.com\n", false},
 	} {
@@ -259,8 +259,9 @@ func TestAnAddressInTheBoxsFileIsNotTheEntrysKeys(t *testing.T) {
 	}
 }
 
-// A LOGIN FILE KEPT AS A LINK LOSES THE ADDRESS WHERE THE LINK LEADS, out of the
-// home too, and stays a link. One that cannot be put right ends the launch, naming
+// A LOGIN FILE KEPT AS A LINK HAS THE ADDRESS COMMENTED OUT WHERE THE LINK LEADS, out
+// of the home too, and stays a link: the file may be a person's own, so its line is
+// there to restore. One that cannot be put right ends the launch, naming
 // the file and the setting, only where the entry brings a key it may name an address of.
 //
 // Mutations, each red: write a file in the link's place; go on with the address
@@ -297,8 +298,8 @@ func TestAnAddressIsTakenOutThroughAFilesLink(t *testing.T) {
 			if err := settle(t, box, "OPENAI_API_KEY"); err != nil {
 				t.Fatalf("settleAddresses: %v", err)
 			}
-			if got := readOr(t, target); got != "TOOL_LIMIT=7\n" {
-				t.Errorf("the link leads to %q, want the step's setting alone", got)
+			if got := readOr(t, target); got != "# Commented out by Crewlet, as a run signs in at its entry's address: "+held {
+				t.Errorf("the link leads to %q, want its address commented out and nothing else changed", got)
 			}
 			if at, err := os.Readlink(link); err != nil || at != target {
 				t.Errorf("the file is a link to %q (%v), want %q", at, err, target)

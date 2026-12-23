@@ -1336,13 +1336,12 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 			return LaunchResult{}, fmt.Errorf("sandbox: writing the run's Gitlet credential into its box: %w", err)
 		}
 	}
-	made := !reused && took.box == nil
-	settled, err := c.settleAddresses(ctx, req, box, made)
+	settled, err := c.settleAddresses(ctx, req, box, !reused)
 	if err != nil {
 		c.abandon(ctx, m, req, fence, box.ID())
 		return LaunchResult{}, err
 	}
-	if made {
+	if !reused {
 		dropped = settled
 	}
 	if dropped.keptOut != "" {
