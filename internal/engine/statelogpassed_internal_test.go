@@ -82,8 +82,9 @@ func TestANodeAPeerReanchoredPastIsSentToAdopt(t *testing.T) {
 	if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{
 		NodeID: "reanchored-peer", At: time.Now().UTC(),
 		Domains: map[string]coord.DomainPosition{
-			trackerName: {Generation: own.Generation + 1, Seq: 1, AppliedThrough: 1},
-			vectorsName: {Generation: 1, Seq: 1, AppliedThrough: 1},
+			trackerName: {Generation: own.Generation + 1, Seq: 1, AppliedThrough: 1,
+				StreamCreatedAt: running.runner.StreamCreatedAt()},
+			vectorsName: {Generation: 1, Seq: 1, AppliedThrough: 1, StreamCreatedAt: vstats.CreatedAt},
 		},
 	}); err != nil {
 		t.Fatalf("publish the peer's row: %v", err)
