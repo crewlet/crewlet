@@ -138,17 +138,26 @@ func WorkedOn(run PendingRun) (string, *executorkeep.WorkedFor) {
 		}
 	}
 	p := runPrincipal(run)
-	worked := &executorkeep.WorkedFor{Kind: workedForKinds[p.kind], Name: p.id}
+	worked := &executorkeep.WorkedFor{Kind: workedForKind(p.kind), Name: p.id}
 	if !worked.Within() {
 		return item, nil
 	}
 	return item, worked
 }
 
-// workedForKinds is each kind of [principal] as an end records it.
-var workedForKinds = map[string]executorkeep.WorkedForKind{
-	principalOwn: executorkeep.WorkedForOwn, principalSeat: executorkeep.WorkedForSeat,
-	principalCredential: executorkeep.WorkedForCredential, principalStranger: executorkeep.WorkedForStranger,
+// workedForKind is a kind of [principal] as an end records it, "" for none.
+func workedForKind(kind string) executorkeep.WorkedForKind {
+	switch kind {
+	case principalOwn:
+		return executorkeep.WorkedForOwn
+	case principalSeat:
+		return executorkeep.WorkedForSeat
+	case principalCredential:
+		return executorkeep.WorkedForCredential
+	case principalStranger:
+		return executorkeep.WorkedForStranger
+	}
+	return ""
 }
 
 // The bounds of a wait on another run, each refused naming the bound, never
