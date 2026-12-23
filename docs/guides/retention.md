@@ -129,11 +129,12 @@ remove them from the members that still hold them too. That lasts until a member
 that holds them leads (`nats stream cluster step-down <stream> --preferred
 <member>`, on an embedded fleet with the
 [operator key](deployment.md#reaching-an-embedded-fleets-broker-with-the-nats-tool))
-or they are all older than `min_age`. A backup is no log's stamp: the node that
-takes it stamps the copy's start on the fleet's time, and `backup_floor` judges
-it there, at the latest the fleet's time can be, so no node whose beat has
-measured its clock trims on a copy older than `backup_max_age`, whichever way
-that clock runs.
+or they are all older than `min_age`. Where they are the log's last ones, a
+record written after them has to be that old too, so an idle log waits for a new
+one. A backup is no log's stamp: the node that takes it stamps the copy's start
+on the fleet's time, and `backup_floor` judges it there, at the latest the
+fleet's time can be, so no node whose beat has measured its clock trims on a
+copy older than `backup_max_age`, whichever way that clock runs.
 
 A position a node reported **on another history** than the log's (its row names a
 stream that was deleted, or says the log diverged) is unknown rather than low, and

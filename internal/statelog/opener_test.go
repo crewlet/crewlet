@@ -579,23 +579,22 @@ func TestARepeatedReanchorNamesTheNewestRecordItsRowMakesVoid(t *testing.T) {
 	}
 }
 
-// A SEQUENCE THAT HOLDS NONE IS NOT PASSED OVER, from the log's first on: the log keeps
-// every record between its ends, so the broker lost it, and it may be the very record the
-// reanchor would make void. Below the first the trim took them, which is said apart
-// ([statelog.ReanchorInputs.Gone]).
+// A SEQUENCE THAT HOLDS NONE IS NOT PASSED OVER: the log keeps every record between its
+// ends, so the broker lost it, and it may be the very record the reanchor would make void.
+// What the rows consumed already is not asked about, so none is missed there.
 //
-// Mutations: step over the one the broker lost; stop at those the trim took.
+// Mutations: step over the one the broker lost; walk back to the record the rows stand on.
 func TestARepeatedReanchorStopsAtARecordTheBrokerLost(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		lost  []uint64
-		first uint64
+		after uint64
 		stops uint64
 	}{
-		"between its ends":       {lost: []uint64{3}, first: 1, stops: 3},
-		"at its first":           {lost: []uint64{3}, first: 3, stops: 3},
-		"below what it holds":    {lost: []uint64{1, 2, 3}, first: 4},
-		"none, on a trimmed log": {lost: []uint64{1, 2}, first: 3},
+		"between two it holds":       {lost: []uint64{3}, after: 1, stops: 3},
+		"right past the rows":        {lost: []uint64{3}, after: 2, stops: 3},
+		"where the rows stand":       {lost: []uint64{3}, after: 3},
+		"below them, as a trim does": {lost: []uint64{1, 2}, after: 3},
 	} {
 		f := newReanchorFixture(t)
 		for range 4 {
@@ -603,7 +602,7 @@ func TestARepeatedReanchorStopsAtARecordTheBrokerLost(t *testing.T) {
 		}
 		f.log.forget(tc.lost...)
 		got, err := statelog.VoidedTail(t.Context(), probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true}, f.log,
-			statelog.RepeatVoids{From: 1, Opens: 3, First: tc.first, Last: 4, Node: "node-a"})
+			statelog.RepeatVoids{From: 1, Opens: 3, After: tc.after, Last: 4, Node: "node-a"})
 		var missing *statelog.MissingRecord
 		if got != nil || errors.As(err, &missing) != (tc.stops > 0) || tc.stops == 0 && err != nil ||
 			missing != nil && missing.Seq != tc.stops {
