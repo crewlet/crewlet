@@ -46,9 +46,10 @@ type taskReader interface {
 }
 
 // finishedItem is [Engine.itemFinished] over tasks. AN END SINCE THE RUN ASKED,
-// never the item as it stands ([worklet.LeftSeat]): a turn may begin on an item
-// already over (a comment on a closed task, a follow-up scheduled on one), and a
-// run that ended its item itself still means what it asked.
+// never the item as it stands nor an end before it ([worklet.TaskLeft.Before]):
+// a turn may begin on an item already over (a comment on a closed task, a
+// follow-up scheduled on one), and a run that ended its item itself still means
+// what it asked.
 func finishedItem(ctx context.Context, tasks taskReader, run sandbox.PendingRun) (*sandbox.Unresumable, error) {
 	item := run.WorkItem
 	if item == nil || item.Backend != types.WorkWorklet || item.ID == "" {
@@ -64,8 +65,8 @@ func finishedItem(ctx context.Context, tasks taskReader, run sandbox.PendingRun)
 		return nil, fmt.Errorf("engine: reading work item %s of parked run %s: %w", item.ID, run.TurnID, err)
 	default:
 		// A HAND-OVER IS NO END: the item is open, so its question may stand.
-		left, ok := worklet.LeftSeat(detail, run.AgentHandle, run.TurnID, run.AskedAt)
-		if !ok || left.Status == "" && !left.Removed {
+		left, ok := worklet.LeftSeat(detail, run.AgentHandle, run.TurnID, run.AskedAt, run.WakeIDs)
+		if !ok || left.Before || left.Status == "" && !left.Removed {
 			return nil, nil
 		}
 	}

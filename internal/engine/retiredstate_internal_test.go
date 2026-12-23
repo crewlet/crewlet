@@ -141,8 +141,8 @@ func present(ctx context.Context, t *testing.T, backend coord.Backend, node stri
 // its item itself. An open item, whoever holds it, an item on another tracker, a
 // run on no item, and an item that cannot be read settle nothing.
 //
-// Mutation: judge the item as it stands, read it without its history, or count a
-// hand-over as an end, and a case goes red.
+// Mutation: count an end before the ask ([worklet.TaskLeft.Before]), read the item
+// without its history, or count a hand-over as an end, and a case goes red.
 func TestAParkedRunIsSettledWhenItsItemEndsWhileItWaits(t *testing.T) {
 	t.Parallel()
 	asked := time.Unix(1_700_000_000, 0).UTC()
