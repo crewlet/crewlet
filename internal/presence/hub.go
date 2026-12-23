@@ -766,13 +766,8 @@ func (h *Hub) heard(_ string, payload []byte) {
 // be believed. A frame the fleet did not seal shows nobody.
 func (h *Hub) open(payload []byte) (Frame, bool) {
 	f, d, err := h.wire.Open(payload, h.now())
-	switch d {
-	case signedask.Admitted:
-	case signedask.Tampered, signedask.KeyUnknown:
-		log.Warn("presence_frame_refused", "disposition", string(d), "error", err.Error())
-		return Frame{}, false
-	default:
-		log.Debug("presence_frame_refused", "disposition", string(d), "error", err.Error())
+	if d != signedask.Admitted {
+		refused(d, err)
 		return Frame{}, false
 	}
 	if err := f.check(); err != nil {
@@ -780,6 +775,17 @@ func (h *Hub) open(payload []byte) (Frame, bool) {
 		return Frame{}, false
 	}
 	return f, true
+}
+
+// refused logs why this node does not believe a frame it heard. One the fleet
+// did not seal, or sealed under a key this node lacks, is somebody's to look
+// into; one that came too late, or from a newer build, is not.
+func refused(d signedask.Disposition, err error) {
+	if d == signedask.Tampered || d == signedask.KeyUnknown {
+		log.Warn("presence_frame_refused", "disposition", string(d), "error", err.Error())
+		return
+	}
+	log.Debug("presence_frame_refused", "disposition", string(d), "error", err.Error())
 }
 
 // apply lands one peer's frame on the room it names.

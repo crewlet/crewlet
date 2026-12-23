@@ -434,8 +434,10 @@ of its own, and its stream shows no turn begun and no model request. A turn begu
 and not answered, as an outage, a spent quota or a refused key ends, neither
 counts nor clears the count. Nor does a run whose stream this build cannot read,
 one that called one of the seat's tools, one killed from outside, or one that
-ended on a cause its harness or the engine names. So a wrong key or an outage
-never costs a conversation.
+ended on a cause its harness or the engine names. Nor does one that Crewlet's own
+script ended before it asked the harness for the session, as where the box's home
+could not be prepared or a file not be written. So a wrong key, an outage or a full
+disk never costs a conversation.
 
 **A fresh run's session is kept only if its model answered**: the run succeeded,
 wrote tokens, or its stream shows the model's own words or a tool call, the

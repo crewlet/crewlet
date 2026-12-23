@@ -1554,7 +1554,7 @@ A session's start record keeps the browser that opened it, its `User-Agent` clip
 
 ### A device outlives the session it was added from
 
-A **device** is a browser its person turned push notifications on in: the address its push service gave it, and which of `needs_you`, `messages` and `finished` it is told. It is one record of the [coordination store](coordination.md), its address and keys sealed under the keyring, and a browser holds one whoever uses it, so the next person to turn notifications on there takes it over. A person has at most ten.
+A **device** is a browser its person turned push notifications on in: the address its push service gave it, and which of `needs_you`, `messages` and `finished` it is told ([what each tells, and when](humans-in-the-org.md#on-a-laptop-or-a-phone)). It is one record of the [coordination store](coordination.md), its address and keys sealed under the keyring, and a browser holds one whoever uses it, so the next person to turn notifications on there takes it over. A person has at most ten.
 
 A sign-in runs out in days, sooner than a phone is always opened again, so a device stays on once the session it was added from has **run out**. Whatever ends a session sooner ends its devices: signing out there, signing out everywhere, a changed password, a reset second factor, a suspension or a removal, `crewlet iam invalidate-all`. Nothing looks them up for that. The record keeps what its session's cookie states, and the [table a cookie goes through](#validation-is-three-valued-twice) judges it without the deadlines, so a node that cannot say ends nothing; the maintenance sweep then removes the record within a quarter of an hour. A device is over too once its browser has not opened the dashboard for 90 days.
 

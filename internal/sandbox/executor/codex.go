@@ -496,7 +496,7 @@ func codexSignIn(paths Paths) string {
 // earlier one. A run that cannot is not started, never run on the earlier one.
 func codexResume(paths Paths, thread string) string {
 	return `if [ "$k" = yes ]; then
-` + codexAsk("codex-resume", map[string]any{"socket": paths.CodexSocket(), "wait_seconds": waitSeconds(codexAskWait),
+` + askSession(paths) + codexAsk("codex-resume", map[string]any{"socket": paths.CodexSocket(), "wait_seconds": waitSeconds(codexAskWait),
 		"thread": thread}, "Codex would not resume the session on this launch's model") + `fi
 `
 }

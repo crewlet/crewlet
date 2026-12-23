@@ -50,6 +50,12 @@ type store struct {
 	hang chan struct{}
 	// vendor is the vendor number the last sales read named.
 	vendor string
+	// prices is each read of a subscription's price points, "ID territories cursor".
+	prices []string
+	// answers, where it holds a read's path, is what that read answers.
+	answers map[string]string
+	// refuse, where set, is the status Apple refuses a request with, 0 for none.
+	refuse func(*http.Request) int
 	// tap, where set, sees each request once its answer is read in full, and
 	// fails it with its error as a lost connection would.
 	tap atomic.Pointer[func(*http.Request) error]
@@ -104,6 +110,19 @@ func (s *store) asked(segment string) bool {
 	})
 }
 
+// reads counts the requests whose path begins with prefix.
+func (s *store) reads(prefix string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, k := range s.kids {
+		if strings.HasPrefix(strings.Fields(k)[1], prefix) {
+			n++
+		}
+	}
+	return n
+}
+
 func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -121,11 +140,24 @@ func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if s.refuse != nil {
+		if status := s.refuse(r); status != 0 {
+			// PAST WHAT A CALL WAITS OUT, so a 429 is answered at once.
+			w.Header().Set("Retry-After", "3600")
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, `{"errors": [{"code": "REFUSED", "title": "Not now.", "detail": "Ask again later."}]}`)
+			return
+		}
+	}
+	if answer, ok := s.answers[r.URL.Path]; ok && r.Method == "GET" {
+		_, _ = io.WriteString(w, answer)
+		return
+	}
 	switch {
 	case r.Method == "GET" && r.URL.Path == "/v1/apps/111/perfPowerMetrics":
 		w.Header().Set("Content-Type", "application/vnd.apple.xcode-metrics+json")
 		_, _ = io.WriteString(w, `{"version": "1.0", "productData": [{"platform": "IOS", "metricCategories": [{"identifier": "LAUNCH"}]}]}`)
-	case r.Method == "GET" && r.URL.Path == "/v1/apps/111/inAppPurchases":
+	case r.Method == "GET" && r.URL.Path == "/v1/apps/111/inAppPurchasesV2":
 		_, _ = io.WriteString(w, `{"data": [{"type": "inAppPurchases", "id": "IAP1"}]}`)
 	case r.Method == "GET" && r.URL.Path == "/v2/inAppPurchases/IAP1/offerCodes":
 		_, _ = io.WriteString(w, `{"data": [{"type": "inAppPurchaseOfferCodes", "id": "OC1"}]}`)
@@ -196,6 +228,10 @@ func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/a-gzip")
 		_, _ = w.Write(salesReport(r.URL.Query().Get("filter[reportType]")))
 	default:
+		if answer := s.subscriptions(r); answer != "" {
+			_, _ = io.WriteString(w, answer)
+			return
+		}
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = io.WriteString(w, `{"errors": [{"status": "404", "code": "NOT_FOUND", "title": "not found"}]}`)
 	}
@@ -1021,6 +1057,40 @@ func TestAnApplyEndsWithinItsLease(t *testing.T) {
 		}
 		if f := failedAs(t, a); f != growth.FailureUnknownOutcome {
 			t.Errorf("the cut write is recorded as %q, want %q", f, growth.FailureUnknownOutcome)
+		}
+	})
+}
+
+// POSTING REPLIES ENDS WITHIN ITS LEASE as every other act does, and a reply
+// cut there is told as one whose outcome is unknown, never as failed.
+//
+// Mutation: post on the caller's context, and this fails.
+func TestPostingRepliesEndsWithinItsLease(t *testing.T) {
+	t.Parallel()
+	// ON THE BUBBLE'S CLOCK, as above.
+	synctest.Test(t, func(t *testing.T) {
+		s := &store{state: "READY_FOR_SALE", reviewed: "It crashes.", hang: make(chan struct{})}
+		time.AfterFunc(10*growth.ApplyBound, func() { close(s.hang) })
+		p, a, _ := productOver(t, s, httpxtest.InProcess(t, s).Transport, "https://api.example.com", "operate", false,
+			"Customer Support")
+		call := growth.Call{Handle: "growth", Tool: appstoreconnect.ToolReply, Args: map[string]any{"app": "111",
+			"replies": []any{map[string]any{"review": "R1", "text": "Fixed in 2.1."}}, "reason": "answer the crash report"}}
+		hold, err := p.Prepare(t.Context(), call)
+		if err != nil {
+			t.Fatal(err)
+		}
+		call.HeldCall, call.Approver = "h1", "founder"
+		start := time.Now()
+		answer, err := p.Apply(t.Context(), call, hold.Binding)
+		posted, _ := answer.(appstoreconnect.Posted)
+		if err != nil || len(posted.Replies) != 1 || posted.Replies[0].Status != "unknown" {
+			t.Errorf("a reply past the lease's bound = %+v, %v, want its outcome unknown", answer, err)
+		}
+		if took := time.Since(start); took != growth.ApplyBound {
+			t.Errorf("the act ended after %s, want it cut at %s", took, growth.ApplyBound)
+		}
+		if f := failedAs(t, a); f != growth.FailureUnknownOutcome {
+			t.Errorf("the cut reply is recorded as %q, want %q", f, growth.FailureUnknownOutcome)
 		}
 	})
 }

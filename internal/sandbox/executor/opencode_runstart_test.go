@@ -137,8 +137,9 @@ func TestAContinuedRunRecordsWhereItsSessionStoodBeforeItBegan(t *testing.T) {
 // that could not be asked, an empty page that names another, or an empty list
 // inside a message, says nothing of it.
 //
-// Mutation: start the run all the same, or take a call that failed or an empty page
-// that names another for an empty session, and a case goes red.
+// Mutation: start the run all the same, take a call that failed or an empty page
+// that names another for an empty session, or record no ask for it, and a case goes
+// red.
 func TestAnEmptyOpenCodeSessionIsNotContinued(t *testing.T) {
 	t.Parallel()
 	const said = "crewlet: OpenCode holds no message of the session this run continues: " + carriedOpenCode
@@ -162,7 +163,11 @@ func TestAnEmptyOpenCodeSessionIsNotContinued(t *testing.T) {
 				if tc.page != "" {
 					o.pages = map[string]string{"first": tc.page}
 				}
-				run := startScript(t, o).wait()
+				j := startScript(t, o)
+				run := j.wait()
+				if asked, err := os.ReadFile(j.paths.SessionAsked()); err != nil || len(asked) == 0 {
+					t.Errorf("the run records no ask for its session: %q, %v", asked, err)
+				}
 				if started := run.callIndex("run ") >= 0; started == tc.empty || strings.Contains(run.stderr, said) != tc.empty ||
 					(run.code == 1) != tc.empty {
 					t.Errorf("exit %d, run started: %v, want an end before it: %v:\n%s", run.code, started, tc.empty, run.stderr)

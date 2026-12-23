@@ -738,7 +738,7 @@ func (r *Runner) launchClears(p Paths) []string {
 		p.Launch(), p.HarnessScript(), p.ClearScript(), p.SessionRecord(), p.SessionRecord() + ".next", p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
 		p.MCPConfig(), p.MCPConfigFresh(),
 		p.BrowserRelay(), p.BrowserRelayContinued(), p.BrowserRelayFresh(), p.BrowserRelayLog(),
-		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next", p.HeldRefresh(), p.HeldRefresh() + ".next", p.JobClaim(), p.JobRefused(),
+		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next", p.HeldRefresh(), p.HeldRefresh() + ".next", p.JobClaim(), p.JobRefused(), p.SessionAsked(),
 		p.CountRecord(), p.CountRecord() + ".next", p.Over(), p.RunSkillsUnchanged(),
 		// THE ERROR STREAM TOO, and the event stream below, so each job
 		// writes them as new files: a `>` into the last job's would cut it
@@ -2072,10 +2072,19 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		}
 		// KNOWN NOT TO HAVE STARTED ([sandbox.Result.NotStarted]): its harness exited
 		// on a failure of its own, and everything it could have shown a turn or a
-		// request in was read and shows neither.
-		result.NotStarted = crashed && !killedOutside(code) && !cutOff && !begun &&
-			requests+undecided+doubted == 0 && len(refused) == 0 && !stepsUnknown &&
-			(result.SpendGap == "" || slices.Contains(unsaidBeforeTurn, result.SpendGapWhy))
+		// request in was read and shows neither. Or its own script ended before it
+		// asked its harness for anything ([Paths.SessionAsked]), whatever records of
+		// the run are then missing.
+		if crashed && !killedOutside(code) && !cutOff && !begun &&
+			requests+undecided+doubted == 0 && len(refused) == 0 && !stepsUnknown {
+			asked, unread, askedErr := readWhole(ctx, box, paths.SessionAsked(), "whether its harness was asked for the session")
+			if askedErr != nil {
+				return sandbox.Result{}, askedErr
+			}
+			result.NotStarted = asked == "" && unread == "" || result.SpendGap == "" ||
+				slices.Contains(unsaidBeforeTurn, result.SpendGapWhy)
+			result.SessionUnasked = result.NotStarted && asked == ""
+		}
 		if h, ok := r.harness.(resumeRefuser); ok && rec.continued && result.NotStarted {
 			if why := refusedResume(h.resumeRefusals(), result.Error, tail.shown); why != "" {
 				result.ResumeRefused, result.Error = true, why

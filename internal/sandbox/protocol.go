@@ -835,11 +835,18 @@ type Result struct {
 
 	// NotStarted says the run's harness exited on a failure of its own and is
 	// KNOWN to have ended before its turn began: its stream shows nothing past
-	// what comes before one, and its count, read whole, no request. NEVER JUDGED
+	// what comes before one, and its count, read whole, no request, or its script
+	// ended before it asked its harness for anything (SessionUnasked). NEVER JUDGED
 	// BY THE REQUESTS ALONE, which most harnesses show only once answered, so an
 	// outage would read as a run that did not start. False where any of it is not
 	// known. What counts against the session it was to run in (unstarted.go).
 	NotStarted bool
+
+	// SessionUnasked says a run that is NotStarted ended in its own script, or is
+	// not known to have got past it, before its harness was asked for the session:
+	// a home that could not be prepared, a file that could not be written. It says
+	// nothing of the session, so it does not count against it (unstarted.go).
+	SessionUnasked bool
 
 	// ModelUnreached says a run that is NotStarted ended because nothing answered at
 	// its model's address, in its harness's measured words

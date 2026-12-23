@@ -467,7 +467,7 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, c *core,
 	}
 	if which == statelog.ReanchorRepeated {
 		in.Unheld, err = statelog.VoidedTail(ctx, running.domain, running.spec, enc, running.standing(),
-			statelog.RepeatVoids{From: in.Repeats.From, Opens: next, After: in.Position, First: in.FirstSeq, Last: bound,
+			statelog.RepeatVoids{From: in.Repeats.From, Opens: next, After: in.Position, Last: bound,
 				Node: c.nodeID, Evicted: running.evictedPeer(c.log)})
 		if err != nil {
 			return reanchorUnread(err, "what other nodes wrote to %s in the generations this reanchor would "+

@@ -237,8 +237,8 @@ func TestACodexRunThatContinuesItsSessionIsChargedOnlyItsOwnTurns(t *testing.T) 
 // so, and one it reads nothing of is not continued by a later run either; a run
 // in a session of its own loads none.
 //
-// Mutation: drop the script's codex-resume step, go on where it failed, or run
-// it where the gate started a new session, and this goes red.
+// Mutation: drop the script's codex-resume step, go on where it failed, run it where
+// the gate started a new session, or record no ask before it, and this goes red.
 func TestAContinuedCodexRunRunsOnItsLaunchsModel(t *testing.T) {
 	t.Parallel()
 	const thread = "019a1f00-0000-7000-8000-000000000003"
@@ -279,6 +279,10 @@ func TestAContinuedCodexRunRunsOnItsLaunchsModel(t *testing.T) {
 			}
 			if res.ResumeRefused != c.nothing {
 				t.Errorf("its session was refused for good: %v (%s), want %v", res.ResumeRefused, res.Error, c.nothing)
+			}
+			if res.NotStarted == c.runs || res.SessionUnasked {
+				t.Errorf("known not to have started %v, its session never asked for %v, want %v and false: Codex was asked "+
+					"to load it", res.NotStarted, res.SessionUnasked, !c.runs)
 			}
 			if server := recorded(t, record, "server-argv"); !slices.Contains(server, `model="gpt-launch"`) {
 				t.Errorf("the server is not on the launch's model: %q", server)

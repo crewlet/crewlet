@@ -55,14 +55,16 @@ var platformCases = map[string]struct {
 }
 
 // AN ADMINISTRATOR IS TOLD A PLATFORM NOTICE IN THE WORDS IT HAS, a finding's
-// where its fix ends it, and a press opens the Inbox's own row of it.
+// where its fix ends it, and a press opens the Inbox's own row of it. It is told
+// undated: the condition stood before it was theirs to hear of.
 //
-// Mutation: open a finding's row by its class, and nothing is there.
+// Mutation: open a finding's row by its class, and nothing is there; date one by
+// its condition, and an administrator who looked in between is not told.
 func TestHowAPlatformNoticeIsSaid(t *testing.T) {
 	t.Parallel()
 	for name, tc := range platformCases {
 		tc.notice.Since = noon
-		want := Item{Source: SourcePlatform, ID: tc.id, Group: GroupNeedsYou, At: noon, Title: tc.title, Text: tc.text,
+		want := Item{Source: SourcePlatform, ID: tc.id, Group: GroupNeedsYou, Title: tc.title, Text: tc.text,
 			Open: tc.open}
 		if got, told := Platform(tc.notice); !told || got != want {
 			t.Errorf("%s: said (told: %v)\n%+v, want\n%+v", name, told, got, want)

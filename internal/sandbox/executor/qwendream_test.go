@@ -291,7 +291,7 @@ func qwenDreamRequest(memory *sandbox.HarnessMemory, searched ...sandbox.Searche
 // record of what the seat's dreams were handed, its one change.
 func dreamRecordOf(t *testing.T, runner *executor.Runner, box sandbox.Sandbox) string {
 	t.Helper()
-	take, err := runner.TakeMemory(t.Context(), box, nil, nil)
+	take, err := runner.TakeMemory(t.Context(), box, nil, nil, true)
 	if err != nil || len(take.Changes) != 1 || take.Changes[0].Path != qwenDreamStored || take.Changes[0].Captured == nil ||
 		!take.Changes[0].StateFile || !take.Changes[0].Unloaded || !take.LeftOut.Empty() {
 		t.Fatalf("the memory's take is %+v (%v), want the record of what was handed, and nothing of the sessions", take, err)
@@ -459,7 +459,7 @@ exit 0
 	if got := chatsIn(t, chats); !slices.Equal(got, []string{answer.SessionID + ".jsonl"}) {
 		t.Errorf("the run leaves the chats %v, want its own", got)
 	}
-	take, err := runner.TakeMemory(t.Context(), box, nil, nil)
+	take, err := runner.TakeMemory(t.Context(), box, nil, nil, true)
 	if err != nil {
 		t.Fatalf("TakeMemory: %v", err)
 	}

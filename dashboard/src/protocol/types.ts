@@ -6967,6 +6967,7 @@ export interface WorkInboxNotice {
   ask?: WorkAskView;
   read: boolean;
   snoozed?: boolean;
+  /** When its snooze ends; with `snoozed` false, when the notice came back. */
   snoozed_until?: string;
 }
 
@@ -7024,6 +7025,7 @@ export interface CodeInboxNotice {
   change?: CodeNoticeChange;
   read: boolean;
   snoozed?: boolean;
+  /** When its snooze ends; with `snoozed` false, when the notice came back. */
   snoozed_until?: string;
 }
 
@@ -7079,6 +7081,7 @@ export interface ArtifactInboxNotice {
   thread_state?: ArtifactNoticeThread;
   read: boolean;
   snoozed?: boolean;
+  /** When its snooze ends; with `snoozed` false, when the notice came back. */
   snoozed_until?: string;
 }
 
@@ -7106,6 +7109,7 @@ export interface InboxNoticeOf<S extends string, E> {
   actor_kind?: string;
   read: boolean;
   snoozed?: boolean;
+  /** When its snooze ends; with `snoozed` false, when the notice came back. */
   snoozed_until?: string;
   extra: E;
 }

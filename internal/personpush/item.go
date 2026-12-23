@@ -1,6 +1,7 @@
 package personpush
 
 import (
+	"errors"
 	"slices"
 	"time"
 )
@@ -62,13 +63,16 @@ func (g Group) Valid() bool { return slices.Contains(Groups(), g) }
 type Item struct {
 	Source Source
 	// ID names the thing within its source, the same at every read of it.
-	ID string
-	// Mark rises when the same thing has something new to say, and is
-	// otherwise the same at every read.
-	Mark  int64
+	ID    string
 	Group Group
-	// At is when it came to wait; zero where nothing says.
+	// At is when it came to wait on them, later each time it has something new
+	// to say. ZERO WHERE ITS SOURCE CANNOT SAY: most conditions are dated by
+	// when they began or were last seen, never by when they became this
+	// person's to act on.
 	At time.Time
+	// Mark rises when an undated thing has something new to say, and is
+	// otherwise the same at every read.
+	Mark int64
 
 	// Title is who and about what, one line; Text what they said, or what to
 	// do about it, empty where the title says it all.
@@ -98,8 +102,16 @@ type Partial struct {
 	Err error
 }
 
+// ErrLeftOut is a source the reader was asked to leave out.
+var ErrLeftOut = errors.New("personpush: left out of this read")
+
 // Whole reports whether everything src holds for the person is in w.Items, so
 // that what is missing from them no longer waits.
 func (w Waits) Whole(src Source) bool {
 	return !slices.ContainsFunc(w.Partial, func(p Partial) bool { return p.Source == src })
+}
+
+// Answered reports whether src was read, whole or not.
+func (w Waits) Answered(src Source) bool {
+	return !slices.ContainsFunc(w.Partial, func(p Partial) bool { return p.Source == src && p.Err != nil })
 }

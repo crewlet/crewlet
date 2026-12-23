@@ -1494,6 +1494,12 @@ func (p Paths) SessionDigests() string { return p.WorkDir() + "/session-digests"
 // Removed by the clear before every run.
 func (p Paths) JobClaim() string { return p.WorkDir() + "/job-claim" }
 
+// SessionAsked is where a run's script records that its harness is asked for the
+// session, just before: as it is launched, or as a step before the launch has it
+// open one ([askSession]). A run that failed without it was refused by its own
+// script ([sandbox.Result.SessionUnasked]). Removed by the clear before every run.
+func (p Paths) SessionAsked() string { return p.WorkDir() + "/session-asked" }
+
 // JobRefused is made by a launch's put-back, before it reads [Paths.JobScript],
 // where its job took the claim though the start failed ([Runner.endBegun]). A
 // run's script reads it once it has published itself there ([endPrologue]) and

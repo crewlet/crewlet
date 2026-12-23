@@ -623,6 +623,37 @@ func WidestPositionsRecords() []PositionsWidest {
 			return err
 		}})
 
+	// WHAT ONE PERSON WAS TOLD at both of its bounds, each entry at its longest.
+	told := coord.PushTold{Person: uuid.Max.String(), Before: widestAt,
+		Dated: map[string]map[string]time.Time{}, Marked: map[string]map[string]int64{}}
+	for i := range coord.MaxPushToldSources {
+		source := string(rune('a'+i)) + strings.Repeat("s", coord.MaxPushToldSourceBytes-1)
+		told.Dated[source], told.Marked[source] = map[string]time.Time{}, map[string]int64{}
+		for j := range coord.MaxPushToldDated / coord.MaxPushToldSources {
+			told.Dated[source][numbered(j, coord.PushToldEntryBytes)] = widestAt
+		}
+		for j := range coord.MaxPushToldMarked / coord.MaxPushToldSources {
+			told.Marked[source][numbered(j, coord.PushToldEntryBytes)] = math.MinInt64
+		}
+	}
+	add(PositionsWidest{Class: coord.PushToldClass, Key: coord.PushToldKey(told.Person),
+		Bound: coord.SmallValueBytes, Record: told,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.PutPushTold(ctx, told)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := told
+			past.Marked = maps.Clone(told.Marked)
+			for source, entries := range told.Marked {
+				past.Marked[source] = maps.Clone(entries)
+				past.Marked[source]["pastpast"] = 1
+				break
+			}
+			_, _, err := f.PutPushTold(ctx, past)
+			return err
+		}})
+
 	// THE WIDEST EXPORT: failed with every part named at its widest, the
 	// longest failure, the sealed recipient at its bound and a person's id.
 	widestExport := coord.CompanyExport{Seq: math.MaxUint64, ID: uuid.Max, State: coord.CompanyExportFailed,

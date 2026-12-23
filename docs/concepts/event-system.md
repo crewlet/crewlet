@@ -70,6 +70,12 @@ crewlet.config.revision_applied
 crewlet.rooms.{artifact|chat}.{id}
 crewlet.rooms.ask
 
+# Who is using the dashboard now, on whichever node serves it (ADR-0038): one
+# fleet-wide subject every node tells the others on, at most every fifteen
+# seconds per person. Ephemeral, sealed and outside every log's wildcard, as the
+# rooms are
+crewlet.people.using
+
 # A seat's browser, watched (ADR-0182) and handed back (ADR-0191): two
 # subjects per node, on which a person's node asks the node holding the seat,
 # SIGNED, to watch or read a job's browser, or to carry out their input to it,
@@ -323,7 +329,7 @@ So a trigger aimed at a seat nobody is running yet **waits** instead of vanishin
 - during boot and during a rollout, where seats are claimed a few per sweep and the rest are briefly unowned;
 - for a seat whose placement no live node matches (a role pinned to a node that is down, or carrying a label nobody has). The sweep reports those as `seats_unplaceable`; their work accumulates and drains the moment a matching node appears.
 
-When the resolved target is a **[human seat](humans-in-the-org.md)**, the event is skipped: a human has no inbox and no turn to wake, and the engine never sends as itself. These internal events route to agents only; the human is notified natively by the PM tool / Slack where the work lives (and agents reach humans through their own colleague-surface tools with an @-mention). Inbound external-surface webhooks addressed to a human are likewise recorded as an info-level skip, not an undeliverable warning.
+When the resolved target is a **[human seat](humans-in-the-org.md)**, the event is skipped: a human has no mailbox and no turn to wake, and on a vendor's surface the engine never sends as itself. These internal events route to agents only; the human is notified natively by the PM tool / Slack where the work lives (and agents reach humans through their own colleague-surface tools with an @-mention). Inbound external-surface webhooks addressed to a human are likewise recorded as an info-level skip, not an undeliverable warning.
 
 ---
 

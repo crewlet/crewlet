@@ -12,6 +12,8 @@
   - `internal/presence.TestALateFullFrameFillsInAndNeverUndoes`
   - `internal/presence.TestAReplayedUpsertLastsOnlyUntilTheNodesNextRebroadcast`
   - `internal/engine.TestAPresenceFrameSealedOnAClockAnHourBehindIsShown`
+  - `internal/presence.TestSomebodyUsingOneNodesDashboardIsUsingItOnEveryNode`
+  - `internal/presence.TestANodeThatHasJustBegunToListenCannotSaySomebodyIsAway`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -72,6 +74,15 @@ storage.
   land in, naming its turn and the phrase the room shows — raised by the node
   running the turn and withdrawn when the turn lets go. The working indicator
   is presence, never a record and never a channel of its own.
+
+- **Who is using the dashboard is told the same way.** What waits on a person
+  is sent to their devices unless a dashboard is showing it to them, and the
+  node that sends it need not be the one that serves them. So a tab says when its
+  reader types, points or scrolls, never that it is merely open, and its node
+  tells the others, sealed in a key domain of its own on one subject
+  (`crewlet.people.using`). Each node keeps when it last heard of each person, by
+  its own clock. One that has not listened for a whole minute answers that it
+  cannot say, never that nobody is there.
 
 Who may be in a room is decided like a read of what the room is of. Joining an
 artifact's room asks `get_artifact`, three-valued, and the decision is taken

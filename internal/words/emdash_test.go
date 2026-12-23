@@ -37,6 +37,8 @@ var personFacing = []string{
 	"internal/engine/nodegate.go",
 	"internal/engine/reanchor.go",
 	"internal/personpush",
+	"internal/pushdevice",
+	"internal/pushduty",
 	"internal/statelog/eviction.go",
 	"internal/statelog/publish.go",
 	"internal/statelog/reanchor.go",

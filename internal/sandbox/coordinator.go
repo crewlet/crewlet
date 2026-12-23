@@ -2696,7 +2696,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	if err != nil {
 		return Result{}, false, &boxAnsweredError{err: err, end: at.harnessEnd()}
 	}
-	c.takeMemory(ctx, memory, box, at.final)
+	c.takeMemory(ctx, memory.of(result), box, at.final)
 	// ITS NEWEST SUMMARY, which the take keeps beside the session (summary.go).
 	at.summary = c.foundSummary(ctx, run, runner, asked, reading.Summary)
 	spooled, kept := c.takeCapture(ctx, run, box, runner, at)

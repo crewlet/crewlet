@@ -218,7 +218,7 @@ func TestHowAnArtifactsCommentIsSaid(t *testing.T) {
 // wait once it is more than the one. A message later than the last is news of
 // the same place, and a thread is a place of its own.
 //
-// Mutation: mark a place by how many wait, and one read and one new say nothing.
+// Mutation: date a place by its oldest message, and a later one says nothing new.
 func TestHowAPlaceInChatIsSaid(t *testing.T) {
 	t.Parallel()
 	place := func(edit func(*chatlet.WaitingMessage)) chatlet.WaitingMessage {
@@ -265,7 +265,7 @@ func TestHowAPlaceInChatIsSaid(t *testing.T) {
 		}), "Crewlet to you and Developer"},
 	} {
 		w := place(tc.edit)
-		want := Item{Source: SourceChat, ID: "ch-1", Mark: noon.UnixMicro(), Group: GroupMessages, At: noon,
+		want := Item{Source: SourceChat, ID: "ch-1", Group: GroupMessages, At: noon,
 			Title: tc.title, Text: "It is live.", Open: "#/chatlet/ch-1?message=m-9"}
 		if w.RootID != "" {
 			want.ID, want.Open = "ch-1/m-1", "#/chatlet/ch-1?message=m-1&pane=thread:ch-1:m-1"
@@ -276,8 +276,8 @@ func TestHowAPlaceInChatIsSaid(t *testing.T) {
 	}
 	next := place(func(w *chatlet.WaitingMessage) { w.MessageID, w.At = "m-10", noon.Add(time.Second) })
 	first := Chat(company, "ana", place(func(*chatlet.WaitingMessage) {}))
-	if Chat(company, "ana", next).Mark <= first.Mark {
-		t.Error("a later message in the room has nothing new to say of it")
+	if got := Chat(company, "ana", next); got.Key() != first.Key() || !got.At.Equal(next.At) {
+		t.Errorf("a later message in the room is %s at %s, want news of %s", got.Key(), got.At, first.Key())
 	}
 }
 
@@ -343,10 +343,12 @@ func TestHowASpentLimitIsSaid(t *testing.T) {
 }
 
 // WHAT A NEWER REPORT CONTRADICTS IS SAID WITH BOTH VALUES, the person's own
-// first, and never a value a source only denies.
+// first, and never a value a source only denies. It carries no date: the review's
+// is its newest claim's, which every repeat of one report moves.
 //
 // Mutation: quote the first other claim whatever it says, and the denied value
-// is said to be what the newer report says.
+// is said to be what the newer report says; date it by the review and each
+// repeat of the report rings as a new one.
 func TestHowAContradictedFactIsSaid(t *testing.T) {
 	t.Parallel()
 	value := func(text string) atlas.Value { return atlas.Value{Type: atlas.TypeLabel, Text: text} }
@@ -370,7 +372,7 @@ func TestHowAContradictedFactIsSaid(t *testing.T) {
 		"a relation": {item(func(r *atlas.ReviewItem) { r.Relation = &atlas.Edge{} }),
 			"A newer report says otherwise about a relation you set."},
 	} {
-		want := Item{Source: SourceAtlas, ID: "0f0e", Group: GroupNeedsYou, At: noon,
+		want := Item{Source: SourceAtlas, ID: "0f0e", Group: GroupNeedsYou,
 			Title: "checkout-api: a newer report differs from what you set", Text: tc.text,
 			Open: "#/inbox/condition/atlas-drift-0f0e"}
 		if got := Drift(tc.waits); got != want {

@@ -753,7 +753,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 func openCodeRunStart(paths Paths, times openCodeTimes, ans string) string {
 	rec := shellword.Quote(paths.SessionRecord())
 	next := shellword.Quote(paths.SessionRecord() + ".next")
-	return fmt.Sprintf(`if [ "$k" = yes ] && bounded start %[1]d e opencode api --server "$url" session.message.list --param sessionID="$sid" --param order=desc --param limit=1 > %[2]s 2> /dev/null; then rs=$(listcursor %[2]s); [ -z "$rs" ] || { printf 'id %%s\ncontinued %%s\nwhy %%s\nfrom %%s\nrelease %%s\n' "$sid" "$k" "$w" "$rs" "$v" > %[4]s && mv -f %[4]s %[3]s && %[5]s=$rs; }; case "$rs$(head -c 64 %[2]s | tr -d '[:space:]')" in '{"data":[]'*) rm -f %[2]s; printf '%%s%%s\n' %[6]s "$sid" >&2; exit 1;; esac; fi; rm -f %[2]s %[4]s
+	return `[ "$k" != yes ] || ` + askSession(paths) + fmt.Sprintf(`if [ "$k" = yes ] && bounded start %[1]d e opencode api --server "$url" session.message.list --param sessionID="$sid" --param order=desc --param limit=1 > %[2]s 2> /dev/null; then rs=$(listcursor %[2]s); [ -z "$rs" ] || { printf 'id %%s\ncontinued %%s\nwhy %%s\nfrom %%s\nrelease %%s\n' "$sid" "$k" "$w" "$rs" "$v" > %[4]s && mv -f %[4]s %[3]s && %[5]s=$rs; }; case "$rs$(head -c 64 %[2]s | tr -d '[:space:]')" in '{"data":[]'*) rm -f %[2]s; printf '%%s%%s\n' %[6]s "$sid" >&2; exit 1;; esac; fi; rm -f %[2]s %[4]s
 `, secs(times.sessionCall), ans, rec, next, trimStartVar, shellword.Quote(openCodeNothingHeld))
 }
 

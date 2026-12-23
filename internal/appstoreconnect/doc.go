@@ -54,13 +54,31 @@
 // listed team-wide (territories, categories, repositories) are not owned.
 //
 // Every owned resource a call names, in its path, its query's ID filters and
-// its write body's data and relationships, is placed in one of the seat's
-// apps before anything is sent; any other resource it names needs the seat's
-// team_resources. Placement reads up the resource's to-one links to its app
-// where its instance read can include one, which is exact; it searches down
-// from the seat's apps through owned types alone only where none exists. An
-// owned resource whose links are all empty is in no app, and the team's.
-// Every placement read goes through the calling agent's own key.
+// anywhere in its write body, is placed in one of the seat's apps before
+// anything is sent; any other resource it names needs the seat's
+// team_resources. A body names resources in its data, its included items, the
+// relationships of either, and a few attributes (attributeRefs): a price
+// point's ID, and an app's bundle ID, which is held to the seat's apps and
+// places nothing. One the body itself creates, under an ID of Apple's
+// `${new-price}` shape, is in no app yet and passes. One call names at most
+// maxRefs that a read places, and a resource whose type or ID can't be read is
+// refused.
+//
+// Placement reads up the resource's to-one links to its app where its
+// instance read can include one, which is exact; it searches down from the
+// seat's apps through owned types alone only where none exists, by the lists
+// of the parents each type is made under, since any other list holds only some
+// of them. Where Apple has an instance read in more than one version, the
+// lowest is read, v1 before v2, though Apple has deprecated some of those
+// (gameCenterAchievements, for one). A product has a price point for every
+// price in every territory, so one is looked for below the product the call
+// names alone, first in the territories it names; a call naming no product is
+// refused with the read that shows whose the price point is. An owned resource
+// whose links are all null is in no app, and the team's; one whose link Apple
+// leaves out is refused, since the answer doesn't say. Every placement read
+// goes through the calling agent's own key; those up are made climbsAtOnce at a
+// time and each once for a call, and the first resource refused in the body's
+// order is the one the refusal names.
 //
 // The cache of placements is filled only from placements and from answers
 // rooted at the seat's app through owned hops, never from an answer rooted at

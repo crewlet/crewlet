@@ -34,7 +34,7 @@ func TestAHermesRunKeepsTheSeatsSkillItsLaunchRestored(t *testing.T) {
 	if got := hostFile(t, filepath.Join(executor.PathsFor(box).HermesHome(), stored)); got != seats {
 		t.Errorf("after the run the seat's skill reads %q, want it as the launch restored it %q", got, seats)
 	}
-	take, err := runner.TakeMemory(t.Context(), box, nil, nil)
+	take, err := runner.TakeMemory(t.Context(), box, nil, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -86,6 +86,10 @@ type HumanSurfaces struct {
 	// its tools changed — when this node's catalogue moves and when another
 	// node's does ([OperatorListens]).
 	Listens *OperatorListens
+
+	// Push is what telling people what is new on their devices takes of the
+	// engine, nil on a node that can send no push message ([pushOf]).
+	Push *Push
 }
 
 // NewHumanSurfaces builds a node's human surfaces over its engine and the Tier
@@ -138,7 +142,7 @@ func NewHumanSurfaces(boot *config.Bootstrap, e *engine.Engine) (HumanSurfaces, 
 	return HumanSurfaces{
 		SignIn: signIn, Sessions: sessions, Tokens: tokens,
 		Directory: directory, Work: work, Operator: operators,
-		Listens: listens,
+		Listens: listens, Push: pushOf(boot, e),
 	}, nil
 }
 
@@ -156,6 +160,7 @@ func (h HumanSurfaces) Mount(o *Options) {
 	o.Sessions, o.Tokens = h.Sessions, h.Tokens
 	o.IAM, o.Work = h.Directory, h.Work
 	o.Operator, o.OperatorListens = h.Operator, h.Listens
+	o.Push = h.Push
 }
 
 // signInSurface builds /auth and the session arm beside it.

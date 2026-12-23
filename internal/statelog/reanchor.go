@@ -1227,7 +1227,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 		// WALKED ON FOR THE SAME REASON: another node writes in its generation until it
 		// learns of this one. From where the first walk began, which asked about all below,
 		// unless the log came back shorter since.
-		walk := RepeatVoids{From: plan.From, Opens: gen, After: in.LastSeq, First: in.FirstSeq, Last: opened - 1,
+		walk := RepeatVoids{From: plan.From, Opens: gen, After: in.LastSeq, Last: opened - 1,
 			Node: d.NodeID, Evicted: d.PeerEvicted}
 		if in.Opened > 0 {
 			walk.After = in.Opened - 1
