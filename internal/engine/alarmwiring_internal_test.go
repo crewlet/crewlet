@@ -358,7 +358,7 @@ func TestTheDeferredOldAlarmFiresOnARunningNode(t *testing.T) {
 			continue
 		}
 		stream := r.state.Domain(tc.domain).spec.Name
-		unread := "needing " + tc.needs + ", which this build does not read"
+		unread := fmt.Sprintf("needing %q, which this build does not read", tc.needs)
 		if !strings.Contains(fired.Detail, "at "+stream+"@") ||
 			!strings.Contains(fired.Detail, unread) {
 			t.Errorf("the alarm reads %q; it names the position and the field the "+
