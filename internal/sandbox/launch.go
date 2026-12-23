@@ -383,8 +383,9 @@ type LaunchRequest struct {
 
 	// Draining answers why once the launch's node drains, nil before, and ends its
 	// waits for room and for a cluster that does not answer
-	// ([Coordinator.waitOver]). Nil asks nothing: a turn's LATER launch, whose turn
-	// would end with it and lose what its runs did, waits on through a drain.
+	// ([Coordinator.waitOver]). Nil asks nothing: a launch whose turn's messages cannot
+	// go back to its seat (a relaunch, a meet's turn) would lose the turn, and waits
+	// on through a drain.
 	Draining func() error
 
 	// SteerSeat is the turn's seat, sealed by the engine — the anchor a

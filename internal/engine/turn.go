@@ -1217,15 +1217,22 @@ func (d *Dispatcher) abandon(ctx context.Context, handle string, req Request, ca
 
 // goesBack reports whether the messages of req go back to its seat's inbox once
 // its turn ended on res and err, as [Dispatcher.Dispatch] decides when the turn
-// returns: it broke, nobody stopped it, [turn.Abandon] leaves it its retry, and none
-// of them is on its last delivery ([onLastDelivery]). SAID HERE TOO because the
+// returns: it broke, nobody stopped it, [turn.Abandon] leaves it its retry, and they
+// can go back ([handsBack]). SAID HERE TOO because the
 // turn's completion is published before that decision, and no later record says it.
 func goesBack(ctx context.Context, req Request, res turn.Result, err error) bool {
-	if !req.HandsBack || err == nil || turn.Stopped(err) {
+	if err == nil || turn.Stopped(err) {
 		return false
 	}
 	_, abandon := turn.Abandon(res, err)
-	return !abandon && !onLastDelivery(ctx, req.Events)
+	return !abandon && handsBack(ctx, req)
+}
+
+// handsBack reports whether the messages of req can go back to its seat's inbox at
+// all: not a meet's start's, settled before its turn ran, nor where one of them is on
+// its last delivery, which going back would retire ([onLastDelivery]).
+func handsBack(ctx context.Context, req Request) bool {
+	return req.HandsBack && !onLastDelivery(ctx, req.Events)
 }
 
 // recordUnrun records evs worked without a turn, so a redelivery is dropped.

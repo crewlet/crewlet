@@ -530,19 +530,20 @@ func TestTheLongestWaitingLaunchIsTheOneNamed(t *testing.T) {
 }
 
 // A LAUNCH'S WAIT FOR ROOM ENDS WITH THE LAUNCH, though the room never comes: at a
-// person's stop of its run, once its seat moved and once its node drains, each told
-// as what it is and as no failure of the box's cell. It is waiting nowhere after,
+// person's stop of its run, once its seat moved, once its node drains and as its
+// turn's own context ends (a drain cut short), each told as what it is and as no failure of the box's cell. It is waiting nowhere after,
 // makes no box, and the next in line is let in where it alone stood in the way. One
 // that nothing ends waits on for its room and gets it.
 //
-// Mutations, each red: wait under the turn's own context; ask after the stop and the
-// fence alone, or after the drain alone; tell the end as the context's alone; or
+// Mutations, each red: wait under the turn's own context, or under none that ends with
+// it; ask after the stop and the fence alone, or after the drain alone; tell the end as the context's alone; or
 // leave the launch let go in the line.
 func TestALaunchsWaitForRoomEndsWithTheLaunch(t *testing.T) {
 	t.Parallel()
 	moved, drains := errors.New("the seat moved"), errors.New("the node drains")
 	for name, want := range map[string]error{
-		"a person's stop": ErrRunEnding, "its seat moved": moved, "its node drains": drains, "nothing": nil,
+		"a person's stop": ErrRunEnding, "its seat moved": moved, "its node drains": drains,
+		"its turn was cut": context.Canceled, "nothing": nil,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -556,7 +557,7 @@ func TestALaunchsWaitForRoomEndsWithTheLaunch(t *testing.T) {
 						return nil
 					}
 				}
-				rig, free, _, ended := waitingForMemoryWith(t, func(req *LaunchRequest) {
+				rig, free, cut, ended := waitingForMemoryWith(t, func(req *LaunchRequest) {
 					req.Fence, req.Draining = once(moved), once(drains)
 				}, func() {})
 				budget := rig.coordinator.BoxBudget()
@@ -566,6 +567,9 @@ func TestALaunchsWaitForRoomEndsWithTheLaunch(t *testing.T) {
 				next := waiting(t, budget, 2)
 
 				over.Store(true)
+				if errors.Is(want, context.Canceled) {
+					cut()
+				}
 				if errors.Is(want, ErrRunEnding) {
 					if err := rig.coordinator.StopSeat(t.Context(), "swe", RunStop{By: "founder"}); err != nil {
 						t.Fatalf("StopSeat: %v", err)

@@ -131,7 +131,7 @@ func TestAStartWaitingForASilentClusterEndsWithItsTurn(t *testing.T) {
 			k.ctx = ctx
 
 			l := k.launcher("t2", k.read("t2"))
-			l.fence = k.e.seatFence(k.seat.Handle())
+			l.fence, l.handsBack = k.e.seatFence(k.seat.Handle()), true
 			basis := l.ProbeSession(k.ctx)
 			if !basis.ContinuesBase() {
 				t.Fatalf("the launch continues %+v, want the conversation's last turn", basis)
@@ -152,16 +152,28 @@ func TestAStartWaitingForASilentClusterEndsWithItsTurn(t *testing.T) {
 	}
 }
 
-// A DRAIN ENDS THE WAIT FOR ROOM OF A TURN'S FIRST LAUNCH ALONE, whose messages the
-// seat's next node starts the turn on. A LATER launch, made as the turn resumes, waits
-// on and starts once there is room: ended, it would take the turn with it, and what
-// the turn's runs did would never be answered for.
+// A DRAIN ENDS A LAUNCH'S WAIT FOR ROOM ONLY WHERE ITS TURN'S MESSAGES CAN GO BACK, for
+// the seat's next node to start the turn on. Any other waits on and starts once there is
+// room, since ended it would lose the turn: a relaunch, made as the turn resumes, with
+// what its runs did; a meet's turn, whose message was settled before it ran; and one with
+// a message on its last delivery.
 //
-// Mutations, each red: hand the first launch no word of the drain, or a later one the
-// same word.
-func TestADrainEndsTheWaitForRoomOfATurnsFirstLaunchAlone(t *testing.T) {
+// Mutations, each red: hand no launch word of the drain, or every one; judge by whether
+// the turn resumed; or leave out the last delivery.
+func TestADrainEndsAWaitForRoomOnlyWhereTheTurnsMessagesCanGoBack(t *testing.T) {
 	t.Parallel()
-	for name, later := range map[string]bool{"its first launch": false, "a later one": true} {
+	ev := events.New(types.TaskAssigned{TaskID: "task-1"}, events.TraceContext{})
+	for name, tc := range map[string]struct {
+		req     Request
+		left    int
+		resumed *sandbox.BudgetWindow
+		goes    bool
+	}{
+		"a message's turn":      {req: Request{HandsBack: true}, left: 7, goes: true},
+		"on its last delivery":  {req: Request{HandsBack: true}},
+		"a meet's turn":         {left: 7},
+		"a resumed turn's next": {left: 7, resumed: &sandbox.BudgetWindow{}},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
@@ -174,9 +186,10 @@ func TestADrainEndsTheWaitForRoomOfATurnsFirstLaunchAlone(t *testing.T) {
 					t.Fatal(err)
 				}
 				l := k.launcher("t1", nil)
-				if later {
-					l.relaunchRefusedIn = &sandbox.BudgetWindow{}
-				}
+				tc.req.Events = []*events.Event{ev}
+				l.handsBack = handsBack(queue.WithHeadroom(t.Context(), []queue.Headroom{{ID: ev.ID, Left: tc.left}}),
+					tc.req)
+				l.relaunchRefusedIn = tc.resumed
 				// A BOUND FOR A WAIT NOTHING ENDS, which the case then fails by.
 				ctx, cancel := context.WithTimeout(k.ctx, time.Hour)
 				defer cancel()
@@ -196,14 +209,14 @@ func TestADrainEndsTheWaitForRoomOfATurnsFirstLaunchAlone(t *testing.T) {
 				waits := coordinator.RoomWaits().Launches
 				held.Release()
 				err = <-ended
-				if jobs := len(k.jobs.Started()); later && (waits != 1 || err != nil || jobs != 1) {
+				if jobs := len(k.jobs.Started()); !tc.goes && (waits != 1 || err != nil || jobs != 1) {
 					t.Errorf("a minute into the drain %d launches waited, and the launch ended %v with %d jobs "+
 						"started; want it waiting, then started", waits, err, jobs)
-				} else if !later && (waits != 0 || !byDrain(err) || jobs != 0) {
+				} else if tc.goes && (waits != 0 || !byDrain(err) || jobs != 0) {
 					t.Errorf("a minute into the drain %d launches waited, and the launch ended %v with %d jobs "+
 						"started; want it ended by the drain", waits, err, jobs)
 				}
-				if !later {
+				if tc.goes {
 					k.settles(t, err, queue.Result{Outcome: queue.OutcomeDefer, Cause: queue.DeferDraining})
 				}
 			})
@@ -271,7 +284,7 @@ func TestALaunchEndsOnTheHomeItsLeadCouldNotAskFor(t *testing.T) {
 				unasked: sandbox.Because(sandbox.WhyProviderUnavailable, errors.New("the API server is away"))})
 
 			l := k.launcher("t2", k.read("t2"))
-			l.fence = k.e.seatFence(k.seat.Handle())
+			l.fence, l.handsBack = k.e.seatFence(k.seat.Handle()), true
 			basis := l.ProbeSession(k.ctx)
 			if !basis.ContinuesBase() || basis.Base.HomeUnread == nil || !basis.Base.HomeUnread.Waited || asked != 1 {
 				t.Fatalf("the premise: the lead read %+v after asking %d times, want its home unread after one wait",
