@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events"
@@ -546,6 +547,57 @@ func TestWhatIsAskedMeanwhileIsOneQuestionMore(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A CHECK THAT WAITS FOR THE BOXES TAKES NONE OF THE NODE'S ROOM: with room for one run,
+// a message that comes after it starts its turn while a box is asked, and the room is free
+// again after. The check no box made then starts its own turn, as any message does, once
+// the node has room for its run.
+//
+// Mutation: take a delivery's room before its boxes are asked, and keep it as the check is
+// set aside, and the message waits for the room.
+func TestACheckAwaitingTheBoxesTakesNoRoom(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		hangs, release := make(chan string, 1), make(chan struct{})
+		var left atomic.Bool
+		r := newRoomRigOn(t, 1, func(r *routerRig, opts *sandbox.CoordinatorOptions) {
+			provider := sandbox.NewFakeProvider()
+			manager, err := sandbox.NewManager(sandbox.ManagerOptions{
+				Providers: map[sandbox.Placement]sandbox.Provider{sandbox.Direct: provider},
+				Runners:   map[string]sandbox.Runner{"claude-code": sandbox.NewFakeRunner("claude-code")},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			box, err := provider.Create(t.Context(), sandbox.Spec{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			box.(*sandbox.FakeSandbox).ExecFunc = hangingBox(hangs, release, &left)
+			opts.Manager, r.e.Company().catalogue = manager, manager
+			r.runs.store = boxedRuns{PendingStore: r.store, boxes: map[string]string{"run-1": box.ID()}}
+		})
+		check := r.checkFailed(t, strings.Repeat("a", 40), "github:run:1").ID.String()
+		<-hangs
+		said := r.post(t, "lead", "chat:C2", "what is the build status", 7).ID.String()
+		synctest.Wait()
+		if ran := slices.Concat(r.ran()...); left.Load() || !slices.Equal(ran, []string{said}) {
+			t.Fatalf("turns ran on %v while a box was asked, want the message %s alone", ran, said)
+		}
+
+		busy := r.another(t)
+		close(release)
+		synctest.Wait()
+		if ran := slices.Concat(r.ran()...); len(ran) != 1 {
+			t.Fatalf("turns ran on %v, want the check to wait for its run's room", ran)
+		}
+		busy.Release()
+		synctest.Wait()
+		if ran := slices.Concat(r.ran()...); !slices.Equal(ran, []string{said, check}) {
+			t.Errorf("turns ran on %v, want the message and then the check %s", ran, check)
+		}
+	})
 }
 
 // A QUESTION ENDS WITH THE NODE'S ROUTERS, and with the seat's last run. The stop waits for
