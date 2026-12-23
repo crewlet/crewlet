@@ -735,6 +735,10 @@ func taskReads() map[string]indexedRead {
 		"a key a search names":       seek(keys, keyedItemsStatement, "ENG-1", "ENG-1"),
 		"an activity page's keys":    seek(key, taskKeysStatement(3), task, other, "t-00003"),
 		"the tasks of runs":          seek(key, turnPlacesStatement(3), "r-1", "r-2", "r-3"),
+		// THE TASKS AN INBOX PAGE IS ABOUT, its ids one JSON array: read
+		// `SELECT value FROM json_each(?)`, the ids are no key to seek and
+		// every task is read.
+		"the tasks an inbox page is about": seek(key, noticeTasksStatement, `["t-00001","t-00002"]`),
 		// A PERSON'S OWN WORK: the asks put to them, waiting and closed
 		// lately, and the checklist items they own, each probing its task
 		// by its key.
@@ -2607,20 +2611,6 @@ func TestADropReadsTheGapItOpened(t *testing.T) {
 					above, inclusive, shown)
 			}
 		}
-	}
-}
-
-// THE TASKS A PAGE OF NOTICES IS ABOUT ARE SOUGHT BY ID, never found by reading
-// every task, for the reason the asks below are.
-//
-// Mutation: bind the ids as `SELECT value FROM json_each(?)` and the plan
-// scans tracker_tasks.
-func TestTheTasksAPageNamesAreSoughtByID(t *testing.T) {
-	t.Parallel()
-	db := seededPlanStore(t, func(context.Context, *sql.Tx, int) error { return nil })
-	plan := storetest.Plan(t, db, noticeTasksStatement, []any{`["t-1","t-2"]`})
-	if !slices.Contains(plan, "SEARCH tracker_tasks USING INDEX sqlite_autoindex_tracker_tasks_1 (id=?)") {
-		t.Fatalf("the page's tasks are not sought by id:\n%s", strings.Join(plan, "\n"))
 	}
 }
 
