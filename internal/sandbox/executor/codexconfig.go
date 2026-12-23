@@ -446,7 +446,8 @@ func codexSkillPathsSame(ctx context.Context, box sandbox.Sandbox, entries []cod
 	same := map[[2]int]bool{}
 	if b.Len() > 0 {
 		b.WriteString("exit 0\n")
-		res, err := box.Exec(ctx, b.String(), sandbox.ExecOptions{})
+		// A FILE, since it has a line for each entry and each of the run's skills.
+		res, err := sourced(ctx, box, paths, b.String())
 		if err == nil && res.ExitCode != 0 {
 			err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 		}

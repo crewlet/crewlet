@@ -485,6 +485,13 @@ func unhelped(t *testing.T) (launch func(before func(string) string) error, file
 	}, file, reads
 }
 
+// asksOfFolders reports whether cmd is an unhelped start's question of the folders its
+// file lists, which it asks once it has read the file ([copilotTrustsLeft]).
+func asksOfFolders(cmd string) bool {
+	script, ok := strings.CutPrefix(cmd, ". ")
+	return ok && strings.Contains(readAt(strings.Trim(script, "'")), "printf 'shared")
+}
+
 // A SIGN-IN REFRESHED AS A START WITH NO NOTE HELPER DECIDES ITS FOLDERS IS KEPT: the
 // start reads the file again and decides anew, five times at most, and then fails
 // naming the file, which still holds the newest sign-in. No lock is left.
@@ -497,7 +504,7 @@ func TestASignInRefreshedAsAnUnhelpedStartDecidesIsKept(t *testing.T) {
 		launch, file, reads := unhelped(t)
 		asked, token := 0, "stale"
 		err := launch(func(cmd string) string {
-			if strings.Contains(cmd, "printf 'shared") { // the start has read the file, and asks of its folders
+			if asksOfFolders(cmd) {
 				if asked++; asked <= refreshes {
 					token = "refreshed-" + strconv.Itoa(asked)
 					putAt(t, file, reads(token, true))

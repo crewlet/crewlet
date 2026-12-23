@@ -3,12 +3,15 @@ package executor
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/copilottrust"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -179,6 +182,52 @@ func TestCodexsPutBackAndHoldAreNoArgument(t *testing.T) {
 		if !strings.Contains(script, step) {
 			t.Errorf("the script the box sourced (%d bytes) lacks the %s", len(script), what)
 		}
+	}
+}
+
+// NOR IS A QUESTION WITH A LINE FOR EACH ENTRY A PERSON WROTE: the folders a
+// config.json trusts, and the skill switches of a Codex configuration, each of which
+// a box's own shell answers however many there are.
+//
+// Mutations, each red: hand the box either question itself.
+func TestNoQuestionOfAPersonsListIsAnArgument(t *testing.T) {
+	t.Parallel()
+	b, p := directBoxHere(t)
+	folders := make([]string, 2000)
+	for i := range folders {
+		folders[i] = fmt.Sprintf("/srv/a-folder-a-person-trusts/of-many/%d", i)
+	}
+	below := sandbox.Workspace(p.Home) + "/app"
+	config, err := json.Marshal(map[string]any{"trustedFolders": append(slices.Clone(folders), below)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	putAt(t, p.CopilotConfig(), string(config))
+	left, changed, err := copilotTrustsLeft(t.Context(), b, p, config, true)
+	if err != nil || !changed {
+		t.Fatalf("of %d folders the start leaves, changed %t: %v", len(folders)+1, changed, err)
+	}
+	if got, err := copilottrust.Folders(left); err != nil || !slices.Equal(got, folders) {
+		t.Errorf("the start leaves %d folders (%v), want the person's %d", len(got), err, len(folders))
+	}
+
+	skills, entries := make([]runSkill, 15), make([]codexSkillEntry, 200)
+	for i := range skills {
+		skills[i] = runSkill{name: fmt.Sprintf("crewlet:a-skill-of-the-seat-%d", i)}
+	}
+	last := p.CodexSkills() + "/" + skills[14].name + "/SKILL.md"
+	putAt(t, last, "the skill")
+	for i := range entries {
+		at := fmt.Sprintf("/srv/skills-of-a-person/%d/SKILL.md", i)
+		entries[i].Path = &at
+	}
+	entries[199].Path = &last
+	same, err := codexSkillPathsSame(t.Context(), b, entries, skills, p)
+	if err != nil {
+		t.Fatalf("of %d switches and %d skills: %v", len(entries), len(skills), err)
+	}
+	if !same(199, skills[14].name) || same(198, skills[14].name) || same(199, skills[13].name) {
+		t.Error("the last switch does not name the last skill alone")
 	}
 }
 
