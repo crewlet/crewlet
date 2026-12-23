@@ -226,9 +226,9 @@
 //
 // # Launching a run
 //
-// The row is written and the box attached BEFORE the job starts, so no crash
-// leaves a box unnamed. A launch failing once its row may be written ends that
-// job ([UnopenedLaunchError]): a row left launching is claimed by nothing.
+// The row comes first and names the box right BEFORE its job starts; one a
+// crash leaves unnamed is its host's ([Waiter.sweep]). A launch failing once its
+// row may be written ends that job ([UnopenedLaunchError]): nothing claims it.
 //
 // # The seat is held from the row, not from the announcement
 //
