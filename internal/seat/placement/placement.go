@@ -15,10 +15,10 @@
 // # Seats are spread by load, not by number
 //
 // One agent reads and writes text and another builds and tests a large project, so
-// an even number of seats a node is an uneven fleet. A node's LEVEL is how full its
-// seats leave it: the more of two shares, the processor time they use of the cores
-// it has for runs and the memory they use of its memory ([Load]). What a seat uses is
-// what its runs used on average over the last days, and a little for being held at
+// an even number of seats a node is an uneven fleet (ADR-3245). A node's LEVEL is how
+// full its seats leave it: the more of two shares, the processor time they use of the
+// cores it has for runs and the memory they use of its memory ([Load]). What a seat uses
+// is what its runs used on average over the last days, and a little for being held at
 // all; what a node has for runs is what its row says ([NodeProfile.Room]).
 //
 // NOBODY DECIDES FOR ANOTHER. Every node works the whole fleet's arrangement out

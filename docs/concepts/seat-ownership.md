@@ -38,7 +38,7 @@ seat:{seat-id}   owner=node-a:9f3c1e70   epoch=7   acquired_at=…   expires_at=
 
 ## Placement
 
-Seats are spread by what their agents use, not by number: one agent reads and writes text and another builds a large project, so as many seats on each node is an uneven fleet. No node decides for another. Each works out the same arrangement of the whole fleet from the same tables and does only its own part of it, and the lease, not the arithmetic, settles who holds a seat. The rule is `internal/seat/placement`'s; reading the tables and doing the part is `internal/seat`'s.
+Seats are spread by what their agents use, not by number: one agent reads and writes text and another builds a large project, so as many seats on each node is an uneven fleet. No node decides for another. Each works out the same arrangement of the whole fleet from the same tables and does only its own part of it, and the lease, not the arithmetic, settles who holds a seat. The rule is `internal/seat/placement`'s; reading the tables and doing the part is `internal/seat`'s. [ADR-3245](https://github.com/crewlet/crewlet/blob/main/adr/3245-seats-are-spread-by-what-their-agents-use-not-by-number.md) says why, and what it was measured on.
 
 **Who counts.** Every node holds a `node:{id}` presence lease, renewed on the same heartbeat as its seats, whose row says what the node is and what it has room for. Counting the live rows is how a node learns the fleet: seat ownership cannot give it, since a fleet where nobody has claimed anything would read as no nodes, and every node would take every seat.
 
