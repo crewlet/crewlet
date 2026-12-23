@@ -1,6 +1,7 @@
 package procgroup
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"sync"
@@ -28,8 +29,8 @@ type Tally struct {
 	self int
 
 	mu sync.Mutex
-	// waiting is each child not waited for yet and the value it was started with.
-	waiting map[*os.Process]string
+	// waiting is each child not waited for yet.
+	waiting map[*os.Process]awaited
 	// spent is what those waited for had had, by value, and all what they had
 	// together; ended is how many they are.
 	spent map[string]time.Duration
@@ -37,10 +38,17 @@ type Tally struct {
 	ended int
 }
 
+// awaited is a child a [Tally] waits for: the value it was started with, and said,
+// closed once its wait has said what it had.
+type awaited struct {
+	value string
+	said  chan struct{}
+}
+
 // NewTally is the tally of the variable name, which has one for the life of this
 // process: a second would take what the first's children had for this process's.
 func NewTally(name string) *Tally {
-	return &Tally{name: name, self: os.Getpid(), waiting: map[*os.Process]string{}, spent: map[string]time.Duration{}}
+	return &Tally{name: name, self: os.Getpid(), waiting: map[*os.Process]awaited{}, spent: map[string]time.Duration{}}
 }
 
 // Wait is cmd's own Wait, for a child this process started with the variable set to
@@ -59,21 +67,23 @@ func (t *Tally) Wait(cmd *exec.Cmd, value string) error {
 func (t *Tally) waitsFor(child *os.Process, value string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.waiting[child] = value
+	t.waiting[child] = awaited{value: value, said: make(chan struct{})}
 	t.spent[value] += 0 // Kept from here until it is forgotten.
 }
 
 func (t *Tally) waited(child *os.Process, had time.Duration) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if value := t.waiting[child]; had > 0 {
+	ended := t.waiting[child]
+	if had > 0 {
 		t.all += had
-		if _, kept := t.spent[value]; kept {
-			t.spent[value] += had
+		if _, kept := t.spent[ended.value]; kept {
+			t.spent[ended.value] += had
 		}
 	}
 	delete(t.waiting, child)
 	t.ended++
+	close(ended.said)
 }
 
 // Forget drops what is kept for value, which nothing is started with again.
@@ -83,10 +93,10 @@ func (t *Tally) Forget(value string) {
 	delete(t.spent, value)
 }
 
-// Uses is what this process and everything below it use, and apart from that,
-// by each of values, what is used by everything started with it and all below
-// that, those that have ended and were waited for included. A value nothing was
-// started with is absent.
+// Uses is what this process and everything below it use, and apart from that, by
+// each of values, what everything started with it and all below that use, the
+// ended and waited for included; a value nothing was started with is absent. ctx
+// ends the wait for a child that has ended and is not told of yet ([saidWithin]).
 //
 // EACH PROCESS COUNTS ONCE, for the nearest to it, itself first, that was
 // started so or is this process. So what this process starts for a value is that
@@ -95,6 +105,6 @@ func (t *Tally) Forget(value string) {
 //
 // CPU CAN FALL: a process that ends takes its count with it where nothing counted
 // here waits for it, as one an earlier run of this program started.
-func (t *Tally) Uses(values map[string]bool) (own Use, by map[string]Use, err error) {
-	return t.uses(values)
+func (t *Tally) Uses(ctx context.Context, values map[string]bool) (own Use, by map[string]Use, err error) {
+	return t.uses(ctx, values)
 }

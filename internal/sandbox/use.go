@@ -77,7 +77,7 @@ func MachineUse(ctx context.Context, m *Manager) (own *procgroup.Use, boxes []Bo
 	failed = append(failed, err)
 	// LAST, since a runtime may take seconds, and a rate between two of these goes
 	// by when they were answered.
-	used, by, err := boxTally.Uses(direct)
+	used, by, err := boxTally.Uses(ctx, direct)
 	switch {
 	case err == nil:
 		own = &used
