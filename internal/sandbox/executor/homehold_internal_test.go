@@ -1101,8 +1101,10 @@ func TestARunRefusedForOneLapsedHoldGivesBackTheOthers(t *testing.T) {
 					t.Fatalf("the premise: %s reads %q before the script, want the run's", at, got)
 				}
 			}
-			res, err := box.Exec(t.Context(), c.harness.Script(sandbox.RunRequest{}, Session{ID: "s"}, p, ""),
-				sandbox.ExecOptions{})
+			// FROM A FILE, as a box runs it: one argument holds 128 KiB at most.
+			script := p.WorkDir() + "/refused.sh"
+			putAt(t, script, c.harness.Script(sandbox.RunRequest{}, Session{ID: "s"}, p, ""))
+			res, err := box.Exec(t.Context(), "sh "+shellword.Quote(script), sandbox.ExecOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
