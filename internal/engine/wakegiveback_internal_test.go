@@ -508,7 +508,7 @@ func TestAnAnswerCountsFromTheFirstReplyThatSawTheMessage(t *testing.T) {
 				ctx := t.Context()
 				r := newRouterRig(t)
 				asked := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
-				r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+				r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 				box := boundInbox(t, r.runs, r.store, "run-1", r.job)
 				viewHolds(t, box, 1)
 				served, seen := read(t, r, box)
@@ -554,7 +554,7 @@ func TestARunIsToldOfTheRunThatReadItsMessageBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.runs.claimingIn(marksFailing{r.ledger})
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 	if got := r.filed(t); len(got) != 0 {
 		t.Fatalf("the run was handed %v while the ledger did not answer", got)
 	}
@@ -1274,7 +1274,7 @@ func TestAnEarlierRunIsToldAllTheWayToTheReader(t *testing.T) {
 			time.Now().UTC()); err != nil {
 			t.Fatal(err)
 		}
-		r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+		r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
 		var filed []steer.Wake
 		for _, n := range mustRow(t, r.store, "run-1").Steer.Notes {
 			filed = append(filed, r.runs.openWakes("run-1", n)...)

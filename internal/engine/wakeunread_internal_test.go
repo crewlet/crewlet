@@ -55,13 +55,13 @@ func TestAnEventRefusedForRoomRunsThoughALaterWordWasRead(t *testing.T) {
 	for i := range holds {
 		r.tracked(t, fmt.Sprintf("op-%d", i), "ceo", personMention("t-1", fmt.Sprintf("c-%d", i)), uint64(10+i))
 	}
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 	refused := r.tracked(t, "op-cancelled", "ceo", cancelledTask("t-1", "qa"), 100)
 	if !byPosition(refused) {
 		t.Fatal("no position could drop the event, so the case proves nothing")
 	}
 	word := r.tracked(t, "op-word", "lead", personMention("t-1", "c-word"), 101)
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 	if filed := r.filed(t); slices.Contains(filed, refused.ID.String()) || !slices.Contains(filed, word.ID.String()) {
 		t.Fatalf("the record holds %v, want the requester's word and not the event", filed)
 	}
@@ -102,7 +102,7 @@ func TestAFiledEventNobodyReadRunsThoughALaterMessageWasRead(t *testing.T) {
 	r := newItemRig(t)
 	unread := r.tracked(t, "op-status", "ceo", statusNotice("t-1", nil), 100)
 	later := r.tracked(t, "op-later", "lead", personMention("t-1", "c-later"), 101)
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 	if filed := r.filed(t); len(filed) != 2 || !slices.Contains(filed, unread.ID.String()) {
 		t.Fatalf("the record holds %v, want the event and the comment", filed)
 	}
@@ -206,7 +206,7 @@ func TestAMootStateNoticeJoinsNoRun(t *testing.T) {
 			}
 			r.e.wakeTasks = &staleTasks{tasks: tasks, failing: map[string]bool{"t-1": c.failing}}
 			ev := r.tracked(t, "op", "ceo", c.notice, 40)
-			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
 			if joined := slices.Contains(r.filed(t), ev.ID.String()); joined != c.joins {
 				t.Errorf("the notice joined: %v, want %v", joined, c.joins)
 			}
@@ -240,7 +240,7 @@ func TestAMessageLeftToTheDispatcherIsToldItWaitsOnlyAtTheCap(t *testing.T) {
 			besideRigOf(t, r, c.limit)
 			chartRigFor(t, r)
 			ev := r.post(t, "ceo", "chat:C2", "and fix the logo", 8)
-			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
 			if filed := r.filed(t); len(filed) != 0 {
 				t.Fatalf("a message about other work joined the run: %v", filed)
 			}

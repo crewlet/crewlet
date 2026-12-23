@@ -130,6 +130,12 @@
   - `internal/github.TestAnEventStatesWhatHappened`
   - `internal/gitlet.TestEveryReasonStatesWhatHappenedToItsChange`
   - `internal/artifactsdomain.TestAThreadsEndIsStatedAndItsRemarksAreNot`
+  - `internal/engine.TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit`
+  - `internal/engine.TestTheSeatsBoxesAreAskedOneQuestionAtATime`
+  - `internal/engine.TestABoxThatDoesNotAnswerHoldsUpNoOtherMail`
+  - `internal/engine.TestEveryCheckArrivesOnceBesideTheQuestion`
+  - `internal/engine.TestAQuestionEndsWithWhatItIsFor`
+  - `internal/sandbox.TestACommitIsTheBoxsThatCreatedIt`
   - `internal/engine.TestAnEventRefusedForRoomRunsThoughALaterWordWasRead`
   - `internal/engine.TestAFiledEventNobodyReadRunsThoughALaterMessageWasRead`
   - `internal/engine.TestARunIsToldWhatItsTurnOwes`
@@ -166,7 +172,7 @@
 
 **An event joins as what happened, never as somebody's words.** An assignment, a closed issue, a review's verdict or a failed check says more than any words it carries, so its source states it (`ExternalNotification.Happened`): one sentence of the engine's own, holding nothing anybody else chose, and what it names (the item, its link, and what else the source says of it) as quoted facts. On GitHub and GitLab it says whether the item is the seat's own or one it only takes part in. The turn's prompt opens on the same sentence, so each source writes it once. The run is told it from the engine, with who did it, and any words it carries inside their fence. A wake its source neither declares nor states runs as a turn of its own, whose prompt says all of it: a mention in a description, a question put for a decision, and an answer that picks an option. The router never guesses.
 
-**About the run's work is an identity, never a likeness.** A wake is about a run when it was written in the run's own conversation (`conversation`), about the work item the run is charged to (`work_item`), in another conversation it read a message of (`read`), or about a record its calls created or wrote (`wrote`). A likeness, a model's or a matcher's, would let a wake's own words claim a run's work. A run nobody woke is joined as any other.
+**About the run's work is an identity, never a likeness.** A wake is about a run when it was written in the run's own conversation (`conversation`), about the work item the run is charged to (`work_item`), in another conversation it read a message of (`read`), about a record its calls created or wrote (`wrote`), or a check that failed on a commit the run's box made (`commit`), which the engine asks the boxes and no box reports: git logs each commit where it was created, so a run that only checked the branch out is not taken for its maker, as a remote-tracking branch would have it, and a shallow clone, which records none, is still told. A likeness, a model's or a matcher's, would let a wake's own words claim a run's work. A run nobody woke is joined as any other.
 
 **A lead's message to the seat joins wherever it was written** (`lead`). A lead is whoever the chart says leads the seat, a person or a seat; a seat writing for somebody counts as that person, and a credential leads nobody. A mention, a direct message, a question or anything else owed an answer, about none of the seat's runs' work, joins the run whose chat room it was written in, else the only run the seat has, a waiting one counted, else none: with several runs and nothing to say which was meant, it is a turn of its own, never the first run listed.
 
@@ -188,8 +194,9 @@
 
 1. An answer a parked run waits for, by the rule that matches one ([ADR-0109](0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)), is that run's and offered to no other.
 2. A message in a run's own conversation is asked of the run whose conversation it is, and stays undecided while that run is being collected or finishing.
-3. The runs charged to its work item.
-4. The runs that read or wrote where it was written. Here and in 3, a run that works takes what one that waits does not.
+3. The run whose box made the commit a check failed on. A box made it, did not, or could not be asked, and only the first decides: where none says so, or two do, the next in this order has it. The boxes are asked only where the answer could change which run is told, in one question for every commit a read of the inbox names, for ten seconds at most, one question of a seat at a time. The event waits aside for the answer, and the seat's other mail is decided meanwhile: neither the router nor the dispatcher asks where it reads. That a box could not say is remembered for its run's job alone, never as "did not".
+4. The runs charged to its work item.
+5. The runs that read or wrote where it was written. Here and in 4, a run that works takes what one that waits does not.
 
 **First a run that can take the message now, then the closer of two, and a run left to a person last.** A run that waits for another takes nothing until that one leaves, and that may be the very run a lead's "stop" is for. So the order above holds within each of three steps, and a run of a later step is asked only where no run of an earlier one is related:
 

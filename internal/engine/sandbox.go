@@ -3420,7 +3420,8 @@ func (h seatHold) Release(ctx context.Context, handle string, at queue.Attachmen
 
 // Readmit hands back the seat's mail set aside under key, freed by turn's run
 // leaving it ([queue.EventQueue.Readmit]): seat_wake_readmitted names both. With
-// no turn, whoever ended the wait says so ([Engine.handBackIntakes]).
+// no turn, whoever ended the wait says so ([Engine.handBackIntakes],
+// [Engine.handBackAsked]).
 func (h seatHold) Readmit(ctx context.Context, handle, key, turn string) (int, error) {
 	subject, group, err := h.inboxOf(handle)
 	if err != nil {

@@ -24,15 +24,15 @@ import (
 // seat decides for itself what it takes on (intake.go). At the cap the inbox is
 // held, as before.
 
-// besideAnswer is what a delivery below the seat's cap waits on: the key it
-// waits aside under, the run it waits behind (empty for a served conversation
-// whose run the listing did not name, and for the seat's own choice), the rule
-// its count names, whether that conversation's run is parked waiting on another
-// run (ADR-0176), which its writer is told, whether it only goes on waiting as
-// it did, with nothing to count or tell, and whether what was read before it may
-// have changed: a model was asked, which takes long enough, or the seat's mail
-// was held as it was read. An answer naming no key starts a turn beside the
-// seat's runs.
+// besideAnswer is what a delivery below the seat's cap waits on: the key it waits
+// aside under, the run it waits behind (empty for a served conversation whose run
+// the listing did not name, and for the seat's own choice), the rule its count
+// names, whether that conversation's run is parked waiting on another run
+// (ADR-0176), which its writer is told, whether there is nothing to count or tell
+// of it, as it only goes on waiting or waits on what a box says ([makerKey]), and
+// whether what was read before it may have changed: a model was asked, which
+// takes long enough, or the seat's mail was held as it was read. An answer naming
+// no key starts a turn beside the seat's runs.
 type besideAnswer struct {
 	Key, Run string
 	Rule     routeRule
@@ -75,7 +75,11 @@ func (d *Dispatcher) waitBeside(ctx context.Context, handle string, evs []*event
 		d.noteSkipped(ctx, handle, evs, surviving, skipped)
 		return queue.Ack(), true, false
 	}
-	return d.waitAside(ctx, handle, evs, at, "it waits for the seat's run it relates to"), true, false
+	reason := "it waits for the seat's run it relates to"
+	if at.Key == makerKey {
+		reason = "the seat's boxes are asked which of them made its commit"
+	}
+	return d.waitAside(ctx, handle, evs, at, reason), true, false
 }
 
 // waitAside sets evs aside on handle's inbox under at, for reason, or holds the
@@ -113,7 +117,9 @@ func (d *Dispatcher) waitAside(ctx context.Context, handle string, evs []*events
 // it, whether evs wait on one of its runs, each wake routed to the run it
 // relates to on the way ([Engine.routeWake]); the key a run names is checked
 // still held last, since the listing may trail the coordinator and a run parked
-// on a person holds none.
+// on a person holds none. An event whose commit a box has yet to speak for is
+// asked about beside the inbox and waits aside for the answer ([Engine.askMakers]);
+// what came with it is routed at once.
 func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event) (besideAnswer, error) {
 	rt := e.sandbox.Load()
 	if rt == nil {
@@ -155,7 +161,17 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 		answered := true
 		route.mu.Lock()
 		route.memo.prune(listed)
+		var asking []*events.Event
+		asks := boxAsks{}
 		for _, ev := range evs {
+			if e.findMaker(handle, listed, ev, false, false, route.memo, work, asks) {
+				asking = append(asking, ev)
+			}
+		}
+		for _, ev := range evs {
+			if slices.Contains(asking, ev) {
+				continue
+			}
 			about := e.relatedRuns(ctx, handle, listed, ev, work)
 			if len(about) == 0 {
 				continue
@@ -182,6 +198,10 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 		}
 		if !answered {
 			return besideAnswer{}, fmt.Errorf("engine: filing what is about %s's runs' work on them", handle)
+		}
+		if len(asks) > 0 {
+			e.askMakers(ctx, handle, route, asks)
+			return besideAnswer{Key: makerKey, Again: true}, nil
 		}
 	}
 	// MAIL ENDS A WAIT IN A MEET, and waits aside for the job it carries on.
