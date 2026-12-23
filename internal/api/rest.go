@@ -98,6 +98,8 @@ var namedRoutes = []struct {
 	{method: "GET", pattern: "/diagnostics/issue-reports", what: "issue_reports"},
 	// WHAT THE NODES LOGGED AT ERROR in the last hour, by name.
 	{method: "GET", pattern: "/diagnostics/errors", what: "engine_errors"},
+	// WHAT CHANGED in a window: the configuration, what each node runs on, its starts.
+	{method: "GET", pattern: "/diagnostics/changes", what: "changes"},
 	// THE OPERATING INSIGHTS: the consent, the catalogue and every record kept;
 	// the consent is the setting's own, `diagnostics.insights` under /config.
 	{method: "GET", pattern: "/diagnostics/insights", what: "diagnostics_insights"},

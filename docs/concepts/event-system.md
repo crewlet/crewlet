@@ -500,9 +500,9 @@ config_revision_applied    # one node's outcome, and how far it got
 # `operator_id` (pat:<id>, session:<lineage>, or the login). One per call,
 # whatever became of it; never the arguments. Written by the node the call
 # reached. The event store keeps the actor as the row's own column and
-# promotes actor_kind, operator_id, tool, repo and dir to tags (beside every
-# row's `node`), so a listing — which carries no payload — can still say who,
-# through what, which tool, where
+# promotes actor_kind, operator_id, tool, repo, dir and revision_id to tags
+# (beside every row's `node`), so a listing — which carries no payload — can
+# still say who, through what, which tool, where
 operator_acted             # an operator tool call that is not a proven read,
                            # on any of four transports — the dashboard's act
                            # route (act), a person's assistant over MCP (mcp),
