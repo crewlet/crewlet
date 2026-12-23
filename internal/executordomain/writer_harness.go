@@ -929,6 +929,7 @@ func (w *Writer) packHarness(ctx context.Context, c Call, objects HarnessObjects
 			putObject(len(record.Put) - 1)
 		}
 	}
+	record.Wide = record.isWide()
 	for {
 		var size int
 		if size, err = w.harnessRecordSize(c, p.op, record); err != nil {

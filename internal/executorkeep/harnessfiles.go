@@ -162,17 +162,16 @@ const (
 	// keeps what fits and names the rest ([LeftOut]).
 	HarnessSetMaxBytes = 2 << 20
 
-	// HarnessSetMaxFiles bounds the files of one harness a seat keeps, each
-	// a row and a write into the box at restore, whose metadata at its caps
-	// fills the read answer's half the contents leave. Claude Code and Qwen
-	// Code show 200 index lines; a Hermes skill is a median one or two files
-	// (p90 11 to 21, measured on 0.23.3), so skills reach the bytes first;
-	// Muse Code's three scopes, 256 names each, are the store this cuts first.
-	// CODEX KEEPS 256 summaries of its threads by default, beside its database,
-	// baseline and two texts, so 320: those 260, and room for sixty notes and
-	// skills of the seat's own. THAT LEAVES ABOUT 4% OF THE ANSWER, 540 bytes a
-	// file: a field added to a file or an entry takes from it, and past it this
-	// bound gives, never the text's, which is every seat's.
+	// HarnessSetMaxFiles bounds the files of one harness a seat keeps, each a row and
+	// a write into the box at restore, whose metadata at its caps fills the half of the
+	// read answer the contents leave. Muse Code's three scopes, 256 names each, are the
+	// store it cuts first. CODEX KEEPS 256 summaries of its threads by default, beside
+	// its database, baseline and two texts, so 320: those 260, and sixty of the seat's
+	// own notes and skills. THAT LEAVES ABOUT 4% OF THE ANSWER, 540 bytes a file: a
+	// field added to a file or an entry takes from it, and past it this bound gives,
+	// never the text's. ONE TAKE IS ONE RECORD and names fewer where paths are long:
+	// 280 new files at paths of 84 bytes, Codex's 260 at up to some 119. RAISED, it
+	// takes a record version of its own (internal/executordomain, harnessWideVersion).
 	HarnessSetMaxFiles = 320
 
 	// HarnessSetMaxEntries bounds the entries a set's files hold in all, in
@@ -183,9 +182,11 @@ const (
 	HarnessSetMaxEntries = 2 * HarnessSetMaxFiles
 
 	// HarnessSetMaxRemovals bounds the removed files a set keeps the instant of,
-	// the oldest going first: a whole set removed twice. One without its instant
-	// counts as removed after whatever waits, so past the bound a file stays gone.
-	HarnessSetMaxRemovals = 2 * HarnessSetMaxFiles
+	// the oldest going first: more than a whole set. One without its instant counts
+	// as removed after whatever waits, so past the bound a file stays gone. A NUMBER
+	// OF ITS OWN, which never moves with the files': every node trims by it at each
+	// apply, and no record's version tells a build that trims by another.
+	HarnessSetMaxRemovals = 512
 
 	// EntryKeyMaxBytes bounds an entry's key, the format's own name for it
 	// (the file an index line points at, a digest of a line): a SHA-256 in

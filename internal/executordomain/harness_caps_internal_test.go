@@ -1,8 +1,11 @@
 package executordomain
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -10,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -179,5 +183,72 @@ func TestAMovedFileIsSizedByItsOwnPut(t *testing.T) {
 	record.Put[1].Content, record.Put[1].Object, record.Put[1].ObjectSize = "", "2026/12/23/key", 900
 	if saved, own := whole-size(), put-putSize(record.Put[1]); saved != own || saved <= 0 {
 		t.Errorf("moving a file saves its record %d bytes, and its put is %d smaller", saved, own)
+	}
+}
+
+// A RECORD PAST WHAT AN EARLIER BUILD HOLDS SAYS SO, AND IS STAMPED ABOVE THAT BUILD:
+// one file written or removed past 256, or one keyed entry past 512, takes the version
+// such a build retains, and one at those counts does not. The apply writes no row for
+// a record that says it wrong, and names it, its place and its counts in the log.
+//
+// Mutations, each red: move either bound with a set's; leave the removals or the
+// entries out of the count; admit one that says it wrong; skip it without a word.
+func TestARecordPastAnEarlierBuildsBoundsSaysSo(t *testing.T) {
+	var logs bytes.Buffer
+	logging.Configure(slog.LevelInfo, logging.FormatText, &logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatText, os.Stderr) })
+	turn := executorkeep.TurnProvenance{Turn: newTurn()}
+	puts := func(files, entries int) []HarnessPut {
+		out := make([]HarnessPut, files)
+		for i := range out {
+			out[i] = HarnessPut{Path: fmt.Sprintf("n/%04d.md", i), Kind: executorkeep.FileMemory, Content: "n", Size: 1,
+				Format: executorkeep.WholeFile.Name(), Digest: executorkeep.FileDigest("n"),
+				Entries: []HarnessEntries{{Turn: turn.Turn, Keys: []string{""}}}}
+		}
+		for i := range entries {
+			out[0].Entries[0].Keys = append(out[0].Entries[0].Keys, fmt.Sprintf("%064d", i))
+		}
+		return out
+	}
+	gone := func(files int) []string {
+		out := make([]string, files)
+		for i := range out {
+			out[i] = fmt.Sprintf("gone/%04d.md", i)
+		}
+		return out
+	}
+	for name, c := range map[string]struct {
+		put    []HarnessPut
+		remove []string
+		wide   bool
+	}{
+		"256 files written": {put: puts(256, 0)}, "257 files written": {put: puts(257, 0), wide: true},
+		"256 files removed": {put: puts(1, 0), remove: gone(256)}, "257 files removed": {put: puts(1, 0), remove: gone(257), wide: true},
+		"512 entries": {put: puts(1, 512)}, "513 entries": {put: puts(1, 513), wide: true},
+	} {
+		for _, says := range []bool{c.wide, !c.wide} {
+			e := newEstate(t)
+			logs.Reset()
+			record := HarnessFiles{V: baseRecordVersion, Handle: "swe", Harness: "claude-code", Turn: &turn, Put: c.put,
+				Remove: c.remove, Wide: says}
+			subject := HarnessSubject("swe", "claude-code")
+			env, err := DecodeEnvelope(e.encode(subject, OpHarnessApply, harnessScope("swe"), record))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (env.V == harnessWideVersion) != says {
+				t.Errorf("%s, wide %t: stamped %d", name, says, env.V)
+			}
+			at, rows := e.apply(subject, OpHarnessApply, harnessScope("swe"), record)
+			said := logs.String()
+			if says == c.wide && (rows == 0 || strings.Contains(said, "executor_harness_record_skipped")) {
+				t.Errorf("%s: the apply wrote %d rows and logged %q; want its rows and no such line", name, rows, said)
+			}
+			if says != c.wide && (rows != 0 || !strings.Contains(said, "executor_harness_record_skipped") ||
+				!strings.Contains(said, at.String()) || !strings.Contains(said, fmt.Sprintf("writes %d files", len(c.put)))) {
+				t.Errorf("%s, said wrong: the apply at %s wrote %d rows and logged %q; want none, and the record named",
+					name, at, rows, said)
+			}
+		}
 	}
 }
