@@ -176,14 +176,16 @@ func (d *advisorDesk) Expire(_ context.Context, c advisordomain.Call, day time.T
 // advisorDomainReads answers every read with one row of each shape.
 type advisorDomainReads struct{}
 
-// advisorLook is what the model found in it, and advisorLooks the run that looked.
+// advisorLook is what the model found in it, and advisorLooks the run that looked, as its
+// row is read while it goes on.
 var (
 	advisorLook = advisordomain.Look{Episode: "0b6e3c52-7d1a-4f8e-9c2b-5a4d3e2f1a0b",
 		Run: "1f0e9d8c-7b6a-4594-8372-615041302f1e", Severity: advisordomain.SeverityCosts, VerdictDigest: "verdict",
 		Outcome: advisordomain.LookByHand, Cause: "Its login ended.", Advice: "Sign it in.",
 		Read: []string{"what it logged"}, For: 7 * 24 * time.Hour}
 	advisorLooks = []advisordomain.RunRow{{ID: advisorLook.Run, Trigger: advisordomain.TriggerEvent,
-		Kind: advisordomain.RunKindLook, Findings: []string{advisorLook.Episode}}}
+		Kind: advisordomain.RunKindLook, Findings: []string{advisorLook.Episode},
+		Classes: json.RawMessage("[]"), Model: json.RawMessage("null")}}
 )
 
 // advisorRow is the one finding the desk holds.
