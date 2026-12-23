@@ -337,8 +337,8 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 			}
 		}
 	}
-	if floorErr == nil && published && floor.Generation > in.Generation &&
-		floor.By != "" && floor.By != self {
+	floorPast := floorErr == nil && published && past.passed(floorStands(floor))
+	if floorPast && floor.By != "" && floor.By != self {
 		candidates = append(candidates, floor.By)
 		through = max(through, floor.Generation)
 	}
@@ -413,7 +413,7 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 		}
 	}
 	in.ReanchoredPeers = reanchoredPeers(rows, domain, past, openers, self, evicted)
-	if floorErr == nil && published && evicted[floor.By] && floor.Generation > in.Generation {
+	if floorPast && evicted[floor.By] {
 		in.Abandon(floor.Generation)
 	}
 	for gen, writer := range openers {
@@ -668,9 +668,13 @@ func (p pastRows) after() uint32 {
 }
 
 // passed is whether a peer standing at at re-anchored the log past the rows, or adopted
-// from one that did. A peer still on a stream the log had before counts by its number.
+// from one that did. A peer still on a stream the log had before counts by its number where
+// the rows are on one too, and is past none on the live stream.
 func (p pastRows) passed(at coord.DomainPosition) bool {
-	return at.Generation > p.own || p.rebuilt && at.Generation > 0 && sameStream(at.StreamCreatedAt, p.created)
+	if sameStream(at.StreamCreatedAt, p.created) {
+		return at.Generation > p.after()
+	}
+	return p.rebuilt && at.Generation > p.own
 }
 
 // reanchoredPeers names every peer that has already re-anchored this domain's

@@ -54,19 +54,21 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 }
 
 // aheadOf is whether this node stands past peer's generation of a log that claims
-// identity, by peer's row: peer can then adopt from nobody who isn't. False for a
-// peer with no row, and on a log rebuilt since this node's rows came from it, which peer
-// is on: those are past nobody's there.
+// identity, by peer's row: peer can then adopt from nobody who isn't. False for a peer
+// with no row. ON A LOG BUILT AGAIN whichever of the two is on the new stream is past the
+// other, whatever the numbers: this node's 1 there is past peer's 2 on the deleted one.
 func (s *stateLog) aheadOf(rows []coord.NodePositions, peer string) bool {
 	i := slices.IndexFunc(rows, func(row coord.NodePositions) bool { return row.NodeID == peer })
 	return i >= 0 && slices.ContainsFunc(s.running(), func(running *runningLog) bool {
 		at, runs := rows[i].Domains[running.domain.Name()]
 		stance := running.runner.Stance()
-		if errors.Is(running.runner.StreamIdentity(), statelog.ErrStreamRecreated) &&
-			!sameStream(at.StreamCreatedAt, stance.KeyedTo) {
+		switch {
+		case !runs || !running.domain.ClaimsIdentity():
 			return false
+		case sameStream(at.StreamCreatedAt, stance.KeyedTo):
+			return stance.At.Generation > at.Generation
 		}
-		return runs && running.domain.ClaimsIdentity() && stance.At.Generation > at.Generation
+		return stance.At.Generation > 0 && !errors.Is(running.runner.StreamIdentity(), statelog.ErrStreamRecreated)
 	})
 }
 

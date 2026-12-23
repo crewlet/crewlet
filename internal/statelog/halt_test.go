@@ -81,7 +81,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			// Nobody un-evicted holds the generation, so there is nothing to adopt.
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
-			if _, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil {
+			if _, _, err := h.runner.RecheckPassed(t.Context(), holds(1, everyNodeRuns)); err != nil {
 				t.Fatalf("RecheckPassed: %v", err)
 			}
 			return halted(t, h, statelog.ErrGenerationPassed)
@@ -90,7 +90,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 		// this node to ask by.
 		{statelog.StopNoDonor, func(t *testing.T) *applyHarness {
 			h := passedByRecord(t, "node-gone")
-			if _, err := h.runner.RecheckPassed(t.Context(), 1, noNodeRuns); err != nil {
+			if _, _, err := h.runner.RecheckPassed(t.Context(), holds(1, noNodeRuns)); err != nil {
 				t.Fatalf("RecheckPassed: %v", err)
 			}
 			return h
@@ -342,7 +342,7 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		h := passedByRecord(t, "node-peer")
 		recheck := func(fleet uint32, live func(context.Context, string) (bool, error)) {
 			t.Helper()
-			if _, err := h.runner.RecheckPassed(t.Context(), fleet, live); err != nil {
+			if _, _, err := h.runner.RecheckPassed(t.Context(), holds(fleet, live)); err != nil {
 				t.Fatalf("RecheckPassed: %v", err)
 			}
 		}
@@ -371,9 +371,9 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		// fleet that cannot answer.
 		h.runner.SnapshotAsked("")
 		waits("after another log's ask")
-		if _, err := h.runner.RecheckPassed(t.Context(), 1, func(context.Context, string) (bool, error) {
+		if _, _, err := h.runner.RecheckPassed(t.Context(), holds(1, func(context.Context, string) (bool, error) {
 			return true, errors.New("not listed yet")
-		}); err == nil {
+		})); err == nil {
 			t.Error("RecheckPassed told nobody that it could not tell who runs")
 		}
 		waits("on a beat that could not tell who runs")
@@ -409,7 +409,7 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 				"that the peer's eviction comes from elsewhere", said)
 		}
 		// ONCE ONLY EVICTED NODES HELD IT, the reanchor here is the answer to both.
-		if _, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil {
+		if _, _, err := h.runner.RecheckPassed(t.Context(), holds(1, everyNodeRuns)); err != nil {
 			t.Fatalf("RecheckPassed: %v", err)
 		}
 		halt, stands := h.runner.Halted(time.Now())
@@ -493,7 +493,7 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		h.runner.SnapshotAsked("")
 		quiet(t, h, "a node whose peer is taking its snapshot")
 		h.runner.SnapshotAsked(statelog.StopNoDonor)
-		if _, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil {
+		if _, _, err := h.runner.RecheckPassed(t.Context(), holds(1, everyNodeRuns)); err != nil {
 			t.Fatalf("RecheckPassed: %v", err)
 		}
 		if halt, stands := h.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopPassed {

@@ -1982,7 +1982,7 @@ func TestAPassedGenerationNamesTheRemedyThatExists(t *testing.T) {
 		says(t, h.runner.Stopped(), own, []string{"adopts a snapshot", "peer"})
 		// AND ONLY THE REANCHOR ENDS IT: no reading of the register makes
 		// this node's own record somebody else's.
-		if changed, err := h.runner.RecheckPassed(t.Context(), 5, everyNodeRuns); err != nil || changed {
+		if changed, _, err := h.runner.RecheckPassed(t.Context(), holds(5, everyNodeRuns)); err != nil || changed {
 			t.Fatalf("RecheckPassed on this node's own attempt = (%v, %v), want nothing", changed, err)
 		}
 		says(t, h.runner.StreamIdentity(), own, []string{"adopts a snapshot"})
@@ -1994,13 +1994,13 @@ func TestAPassedGenerationNamesTheRemedyThatExists(t *testing.T) {
 		h := passedBy(t, "node-peer", func(string) bool { return gone })
 		says(t, h.runner.StreamIdentity(), adopt, nil)
 		gone = true
-		if changed, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil || !changed {
+		if changed, _, err := h.runner.RecheckPassed(t.Context(), holds(1, everyNodeRuns)); err != nil || !changed {
 			t.Fatalf("RecheckPassed after the peer's eviction = (%v, %v), want the remedy moved",
 				changed, err)
 		}
 		says(t, h.runner.StreamIdentity(), nothingToAdopt, []string{"adopts a snapshot"})
 		gone = false
-		if changed, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil || !changed {
+		if changed, _, err := h.runner.RecheckPassed(t.Context(), holds(1, everyNodeRuns)); err != nil || !changed {
 			t.Fatalf("RecheckPassed after the readmission = (%v, %v), want it moved back",
 				changed, err)
 		}
@@ -2020,17 +2020,71 @@ func TestAPassedGenerationNamesTheRemedyThatExists(t *testing.T) {
 		says(t, h.runner.StreamIdentity(), adopt, nil)
 		// EVERY UN-EVICTED PEER NOW STANDS BELOW IT: the ones that held it
 		// were evicted, since a published row is withdrawn by nothing else.
-		if changed, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil || !changed {
+		if changed, _, err := h.runner.RecheckPassed(t.Context(), holds(1, everyNodeRuns)); err != nil || !changed {
 			t.Fatalf("RecheckPassed with no live holder = (%v, %v), want the remedy moved",
 				changed, err)
 		}
 		says(t, h.runner.StreamIdentity(), nothingToAdopt, []string{"adopts a snapshot"})
-		if changed, err := h.runner.RecheckPassed(t.Context(), 2, everyNodeRuns); err != nil || !changed {
+		if changed, _, err := h.runner.RecheckPassed(t.Context(), holds(2, everyNodeRuns)); err != nil || !changed {
 			t.Fatalf("RecheckPassed with a live peer at 2 = (%v, %v), want an adoption again",
 				changed, err)
 		}
 		says(t, h.runner.StreamIdentity(), adopt, nil)
 	})
+}
+
+// holds is a beat that read an evicted node at 2, whatever else stands there.
+func holds(fleet uint32, runs func(context.Context, string) (bool, error)) statelog.GenerationHolders {
+	return statelog.GenerationHolders{Fleet: fleet, Evicted: 2, Runs: runs}
+}
+
+// A VERDICT NOTHING STATES ANY MORE GOES. The register's row was the one thing that showed
+// a later generation, and it's gone: no snapshot is coming, and the reanchor an evicted
+// holder's verdict asks for would find nothing to do. Where the log holds the record that
+// opened it, its writer is who the verdict is about, this node's own attempt included.
+//
+// Mutations: call it evicted; lift it without asking the log; lift one an evicted node
+// still holds; lift one over an unread log.
+func TestARegisterVerdictNothingStatesAnyMoreGoes(t *testing.T) {
+	t.Parallel()
+	unread := errors.New("no answer")
+	for name, tc := range map[string]struct {
+		evicted uint32
+		opener  func(context.Context, uint32) (string, bool, error)
+		lifted  bool
+		says    string
+		err     error
+	}{
+		"neither row nor record": {0, func(context.Context, uint32) (string, bool, error) { return "", false, nil }, true, "", nil},
+		"a peer's record": {0, func(context.Context, uint32) (string, bool, error) { return "node-peer", true, nil }, false,
+			"node-peer", nil},
+		"this node's own record": {0, func(context.Context, uint32) (string, bool, error) { return "node-a", true, nil }, false,
+			"this node's own record", nil},
+		"an evicted node's row": {2, func(context.Context, uint32) (string, bool, error) {
+			return "", false, errors.New("asked over a row that says it")
+		}, false, "only nodes the fleet has evicted", nil},
+		"the log unread": {0, func(context.Context, uint32) (string, bool, error) { return "", false, unread }, false,
+			"adopts a snapshot", unread},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newApplyHarnessWith(t, probeDomain{}, func(d *statelog.RunnerDeps) { d.NodeID = "node-a" })
+			h.fetch.offer(1, env(1, "edit", "a", "op-a", 1))
+			if err := h.run(1); err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			passByPeer(t, h)
+			_, lifted, err := h.runner.RecheckPassed(t.Context(), statelog.GenerationHolders{Fleet: 1, Evicted: tc.evicted,
+				Runs: everyNodeRuns, Opener: tc.opener})
+			if !errors.Is(err, tc.err) || lifted != tc.lifted {
+				t.Fatalf("RecheckPassed = lifted %v (%v), want %v (%v)", lifted, err, tc.lifted, tc.err)
+			}
+			verdict := h.runner.StreamIdentity()
+			if tc.lifted != (verdict == nil) || verdict != nil && !strings.Contains(verdict.Error(), tc.says) {
+				t.Errorf("the verdict left is %v, want one that says %q (none where lifted)", verdict, tc.says)
+			}
+		})
+	}
 }
 
 // ANOTHER NODE OPENS A LOWER NUMBER MEANWHILE. On a log built again both start from their

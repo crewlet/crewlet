@@ -2813,6 +2813,12 @@ func TestOnALogBuiltAgainAnyOfItsNumbersIsPastTheRows(t *testing.T) {
 	if same := pastOf(3, old, old); same.after() != 3 || same.passed(rows[1].Domains["tracker"]) {
 		t.Errorf("over the stream the rows came from a peer at 1 is past rows at 3, or its openers read after %d", same.after())
 	}
+	// FROM ROWS ON THE NEW STREAM a higher number of the deleted one is past nothing.
+	// Mutation: compare the numbers whatever the stream.
+	got = reanchoredPeers(append(rows, row("later-on-the-new", 2, anew)), "tracker", pastOf(1, anew, anew), nil, "self", nil)
+	if want := []string{"later-on-the-new"}; !slices.Equal(got, want) {
+		t.Errorf("past rows at 1 of the new stream are %v, want %v", got, want)
+	}
 }
 
 // fleetStore is an alias so blindFleet can embed the memory fleet without the

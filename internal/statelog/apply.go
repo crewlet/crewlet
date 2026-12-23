@@ -1358,58 +1358,87 @@ func (r *Runner) holderOf(ctx context.Context, writer string) passedHolder {
 	return passedByEvicted
 }
 
-// RecheckPassed re-derives who holds the generation a passed verdict names,
-// given fleet, the generation the un-evicted peers stand at in the register now,
-// and live, whether a node runs; it reports whether that changed the verdict.
-//
-// The remedy moves while the verdict holds. A peer at the generation means
-// adoption; otherwise a record's writer is judged by its eviction, which leaves
-// nothing to adopt, then by whether it runs (one that does is still finishing its
-// reanchor, one that does not left no row to ask by), and a register-only verdict
-// lost its holders to eviction. This node's own attempt stays its own.
-func (r *Runner) RecheckPassed(ctx context.Context, fleet uint32,
-	live func(context.Context, string) (bool, error)) (bool, error) {
+// GenerationHolders is what stands past this node's generation of a log now, as one
+// heartbeat read it. Only what is on the live stream counts.
+type GenerationHolders struct {
+	// Fleet is the highest generation an un-evicted node's row or floor stands at, and
+	// Evicted the highest an evicted one's does.
+	Fleet   uint32
+	Evicted uint32
 
+	// Runs is whether a node runs, and Opener who wrote the record that opened a
+	// generation, false where the log holds none.
+	Runs   func(ctx context.Context, node string) (bool, error)
+	Opener func(ctx context.Context, gen uint32) (writer string, opened bool, err error)
+}
+
+// RecheckPassed re-derives who holds the generation a passed verdict names, given who
+// does now; it reports whether that changed the verdict, and whether it lifted it.
+//
+// A peer at the generation means adoption; otherwise a record's writer is judged by its
+// eviction, which leaves nothing to adopt, then by whether it runs (one that does not
+// left no row to ask by). ONE THAT NO ROW AND NO RECORD STATES ANY MORE GOES: called
+// evicted, it would ask for a reanchor that finds nothing to do. This node's own attempt
+// stays its own. A lifted verdict leaves the stop it caused, which refuses until the
+// loop is started again ([Runner.Rejoined]).
+func (r *Runner) RecheckPassed(ctx context.Context, now GenerationHolders) (changed, lifted bool, err error) {
 	r.mu.Lock()
 	held := r.passed
 	r.mu.Unlock()
 	if held == nil || held.holder == passedByOwnAttempt {
-		return false, nil
+		return false, false, nil
 	}
-	holder, vanished := passedByEvicted, false
-	switch {
-	case fleet >= held.fleet:
-		holder = passedByPeer
-	case held.writer != "":
-		if r.evicted == nil {
-			return false, nil
+	next := *held
+	next.holder, next.vanished, next.unread = passedByEvicted, false, failures{}
+	inRegister := now.Fleet >= held.fleet || now.Evicted >= held.fleet
+	if !inRegister && held.writer == "" {
+		var opened bool
+		if next.writer, opened, err = now.Opener(ctx, held.fleet); err != nil {
+			return false, false, fmt.Errorf("statelog: read who opened generation %d of %s: %w",
+				held.fleet, r.spec.Name, err)
 		}
-		evicted, err := r.evicted(ctx, held.writer)
+		if !opened {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if r.passed != held {
+				return false, false, nil
+			}
+			r.passed = nil
+			return true, true, nil
+		}
+	}
+	switch {
+	case now.Fleet >= held.fleet:
+		next.holder = passedByPeer
+	case next.writer == r.nodeID && next.writer != "":
+		next.holder = passedByOwnAttempt
+	case next.writer != "" && r.evicted == nil:
+		next.holder = passedByPeer // as [Runner.holderOf] answers where it cannot ask
+	case next.writer != "":
+		evicted, err := r.evicted(ctx, next.writer)
 		if err != nil {
-			return false, fmt.Errorf("statelog: read whether %s, which opened "+
-				"generation %d of %s, is evicted: %w", held.writer, held.fleet,
+			return false, false, fmt.Errorf("statelog: read whether %s, which opened "+
+				"generation %d of %s, is evicted: %w", next.writer, held.fleet,
 				r.spec.Name, err)
 		}
 		if !evicted {
-			holder = passedByPeer
-			var runs bool
-			if runs, err = live(ctx, held.writer); err != nil {
-				return false, fmt.Errorf("statelog: read whether %s, which opened "+
-					"generation %d of %s, is running: %w", held.writer, held.fleet,
+			next.holder = passedByPeer
+			runs, err := now.Runs(ctx, next.writer)
+			if err != nil {
+				return false, false, fmt.Errorf("statelog: read whether %s, which opened "+
+					"generation %d of %s, is running: %w", next.writer, held.fleet,
 					r.spec.Name, err)
 			}
-			vanished = !runs
+			next.vanished = !runs
 		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	next := *held
-	next.holder, next.vanished, next.unread = holder, vanished, failures{}
 	if r.passed != held || next == *held {
-		return false, nil
+		return false, false, nil
 	}
 	r.passed = &next
-	return next.holder != held.holder || next.vanished != held.vanished, nil
+	return next.holder != held.holder || next.vanished != held.vanished, false, nil
 }
 
 // PassedUnread records a heartbeat that could not read who holds the generation a

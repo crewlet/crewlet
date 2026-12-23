@@ -6196,7 +6196,8 @@ where to re-anchor: `node_id`, `seq` (its position), `rows` (`within` the log,
 whose rows reach furthest of those the log lost.
 
 Each node's per-domain row carries **`generation_state`**: `current`, `left`
-(a generation the log has since left), `ahead` (one above the answering node's)
+(a generation the log has since left, or a stream it had before it was built
+again), `ahead` (one above the answering node's)
 or `unknown` (a domain the answering node does not run). `lag` is present only
 where it is `current`, since a sequence from another generation is in another
 space. The row also carries the node's own **`log_diverged`**, and

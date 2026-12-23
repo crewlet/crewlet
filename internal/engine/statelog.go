@@ -1624,6 +1624,7 @@ func (s *stateLog) readmissionBound(ctx context.Context, running *runningLog,
 	}
 	return statelog.ReadmissionBound{
 		Domain: running.domain.Name(), Generation: generation, Floor: floor, First: first,
+		StreamCreatedAt: running.runner.StreamCreatedAt(),
 	}, nil
 }
 
@@ -2281,7 +2282,8 @@ func (n joinNeed) donates(node string) bool {
 		return false
 	}
 	for name, needs := range n.want.Generations {
-		if at, named := n.rows[i].Domains[name]; !named || at.Generation != needs {
+		if at, named := n.rows[i].Domains[name]; !named || at.Generation != needs ||
+			!sameStream(at.StreamCreatedAt, n.want.StreamCreatedAt[name]) {
 			return false
 		}
 	}
@@ -2699,7 +2701,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 	}
 	ends := map[string]statelog.LogEnds{}
 	floors := s.readFloors(ctx)
-	fleet, unread := s.fleetGenerations(ctx, rows, floors, logs, above)
+	fleet, _, unread := s.fleetGenerations(ctx, rows, floors, logs, above)
 	// Every domain: an artefact covers them all, so a join with any domain
 	// unanswered cannot say what to ask for.
 	for _, name := range registeredNames() {
@@ -3900,12 +3902,12 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	// ([stateLog.fleetGenerations]). These floors also build the gauges below.
 	rows, rowsErr := s.fleet.Positions(ctx)
 	floors := s.readFloors(ctx)
-	generations, unreadGen := map[string]uint32(nil), map[string]error{}
+	generations, given, unreadGen := map[string]uint32(nil), map[string]uint32(nil), map[string]error{}
 	var own *clockRow
 	var peers []clockRow
 	if rowsErr == nil {
 		s.observeUsageGenerations(rows)
-		generations, unreadGen = s.fleetGenerations(ctx, rows, floors, s.openLogs(), above)
+		generations, given, unreadGen = s.fleetGenerations(ctx, rows, floors, s.openLogs(), above)
 		for _, row := range rows {
 			if c := positionsClock(row); row.NodeID != s.nodeID {
 				peers = append(peers, c)
@@ -3963,8 +3965,17 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		// the remedy its refusals name moves (evicting the peer that opened
 		// it leaves nothing to adopt, [statelog.Runner.RecheckPassed]).
 		if genErr(name) == nil {
-			if _, err := running.runner.RecheckPassed(ctx, generations[name], s.runs); err != nil &&
-				ctx.Err() == nil {
+			_, lifted, err := running.runner.RecheckPassed(ctx, s.passedHolders(running, generations[name], given[name]))
+			if lifted {
+				log.InfoContext(ctx, "statelog_generation_not_passed",
+					"node", s.nodeID, "domain", name, "stream", running.spec.Name, "generation", at.Generation,
+					"detail", "no node's row stands past this node's generation of this log any more, "+
+						"and the log holds no record that opened a later one: this node goes on "+
+						"from its own rows")
+				// The join finds nothing to adopt and starts the applier again.
+				below = true
+			}
+			if err != nil && ctx.Err() == nil {
 				log.WarnContext(ctx, "statelog_generation_holder_unread",
 					"node", s.nodeID, "domain", name, "error", err.Error(),
 					"detail", "whether the node that opened the generation this "+

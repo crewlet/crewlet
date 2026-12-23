@@ -693,6 +693,8 @@ On a log that was deleted and rebuilt, a node left behind can't evict the peer: 
 
 Where two nodes re-anchor one rebuilt log at the same moment, the one whose record lands second refuses, names the other, and commits nothing: evict one of the two as the refusal says.
 
+A log built again counts its generations from 1 again. A position from the deleted log is therefore past nothing on the new one, whatever its number: it stops no node there, `crewlet retention status` shows it as `left`, a readmission is refused on it, and a node with such rows neither trims the new log nor publishes a floor for it.
+
 What the evicted peer applied that nobody else did (the tail it re-anchored from, anything written in its generation) is lost with its disk; the reanchor keeps everything else.
 
 **The refusal says which remedy applies**, and again as that changes. While a live peer holds the new generation, or nothing yet shows none does, it names the adoption and, beside it, the eviction and reanchor above for a peer that is gone. Once the only nodes that held that generation are evicted (the record's writer is, or no un-evicted peer's row or trim floor stands at it) it names the reanchor alone, since no snapshot is left to adopt. Every heartbeat judges this again, so a peer evicted after the refusal began, or readmitted, moves it (a beat that could not read whether the writer is evicted or still running logs `statelog_generation_holder_unread` and leaves it as it was). A record opening the next generation that **this node's own** reanchor appended before it failed (the command gave up, or the node restarted part-way) is refused naming that: nothing is adopted, and running the same `reanchor` again completes it from that record.

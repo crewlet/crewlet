@@ -111,6 +111,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			d.FirstSeq, d.LastSeq = stats.FirstSeq, stats.LastSeq
 			d.Bytes, d.MaxBytes, d.OldestAge = stats.Bytes, stats.MaxBytes, stats.OldestAge
 			d.StreamReadable = true
+			d.Rebuilt = statelog.IdentityOf(running.runner.KeyedTo(), stats.CreatedAt, true) == statelog.StreamRecreated
 		}
 		// THE TICK'S MEASUREMENT, read back rather than taken: see
 		// [retention.measureRates] for why a report never searches a log.
@@ -294,7 +295,7 @@ func (r *retention) presentGenerations(ctx context.Context, held []*runningLog,
 	if len(own) == 0 {
 		return own, own
 	}
-	fleet, unread := r.state.fleetGenerations(ctx, rows, floors, r.state.openLogs(), own)
+	fleet, _, unread := r.state.fleetGenerations(ctx, rows, floors, r.state.openLogs(), own)
 	present, upTo = make(map[string]uint32, len(own)), make(map[string]uint32, len(own))
 	for name, generation := range own {
 		present[name] = max(generation, fleet[name])

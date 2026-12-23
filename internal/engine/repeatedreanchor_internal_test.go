@@ -3,6 +3,7 @@ package engine
 import (
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -345,6 +346,110 @@ func TestAReanchorRefusesOverAnotherNodesOfALogBuiltAgain(t *testing.T) {
 			}
 			holdsExactly(t, eb, tc.holds...)
 		})
+	}
+}
+
+// B STANDS AT 2 OF THE LOG THAT WAS DELETED, A at 1 of the one built after, and neither
+// number says anything of the other. B publishes no floor over the new log. A goes on
+// beside B's row. B, its rows moved aside, takes A's and goes on with them, nobody
+// restarted. And with A gone the refusal's other way out keeps B's own rows: B evicts A
+// over the ones it took, gets its own back and re-anchors.
+//
+// Mutations: count a row, or this node's own, whatever stream it is of; let the trim of a
+// node keyed to the deleted stream publish.
+func TestARowOfTheDeletedLogStopsNobodyOnTheNewOne(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredBroker(t)
+	loseAlarmsOfA(t, d)
+	alone := d.b
+	restoreBroker(t, d.a.Stream.StoreDir, &alone)
+	keepsATaskAlone(t, &alone, d.cfg, 0)
+	_, copied := thirdNodesCopy(t, d)
+	for gen := uint32(1); gen <= 2; gen++ {
+		restoreBroker(t, copied, &d.b)
+		reanchorsAndEnds(t, &d.b, d.cfg, gen)
+	}
+	empty, name := filepath.Join(brokertest.TempDir(t), "built-again"), worklet.Domain{}.Name()
+	d.a.Stream.StoreDir, d.b.Stream.StoreDir = empty, empty
+	ea, backA := bootNode(t, &d.a, d.cfg)
+	findsItsTrackerElsewhere(t, ea)
+	reanchorWhatItIsAheadOn(t, ea)
+	addsATask(t, ea, "t-a", "ENG", "on A since")
+	ea.core.Load().log.publishPositions(t.Context())
+	offered := snapshotOf(t, ea, d.a.Node.ID)
+	stopNode(ea, backA)
+
+	eb, backB := bootNode(t, &d.b, d.cfg)
+	findsItsTrackerElsewhere(t, eb)
+	eb.core.Load().log.publishPositions(t.Context())
+	if at := trackerStands(eb); at.Generation != 2 {
+		t.Fatalf("B stands at %s, want generation 2: the premise fails", at)
+	}
+	trim := eb.retention.Load()
+	waitUntil(t, 20*time.Second, "B to hold the trim's duty", func() bool {
+		mine, err := trim.claim(t.Context())
+		return err == nil && mine
+	})
+	trim.tick(t.Context())
+	if floor, published, err := backB.Fleet.Floor(t.Context(), name); err != nil || published && floor.By == d.b.Node.ID {
+		t.Errorf("over rows of the deleted log B published the floor %+v (%v), want none", floor, err)
+	}
+	file := backB.Store.ReplicatedFile()
+	stopNode(eb, backB)
+
+	ea, backA = bootNode(t, &d.a, d.cfg)
+	goesOn(t, ea, "A, beside B's row")
+	addsATask(t, ea, "t-a-later", "ENG", "on A beside B's row")
+	stopNode(ea, backA)
+
+	movesRows(t, file, file+".aside")
+	eb, backB = bootNodeWith(t, &d.b, d.cfg, offered)
+	waitUntil(t, 60*time.Second, "B to take A's rows and follow the log", func() bool {
+		eb.core.Load().log.publishPositions(t.Context())
+		return trackerStands(eb).Generation == 1 && countRows(t, eb, `SELECT COUNT(*) FROM tracker_tasks WHERE id = 't-a-later'`) == 1
+	})
+	goesOn(t, eb, "B, over A's rows")
+	holdsExactly(t, eb, "t-a", "t-a-later")
+
+	res, err := eb.NodeGate().Evict(t.Context(), GateRequest{Node: d.a.Node.ID, OpID: statelog.NewOpID(time.Now(), "evict-a"),
+		By: gateOperator, Force: true})
+	if err != nil || !res.Complete() {
+		t.Fatalf("B's eviction of A over A's rows = %+v (%v), want every log to hold it", res, err)
+	}
+	stopNode(eb, backB)
+	movesRows(t, file, file+".taken")
+	movesRows(t, file+".aside", file)
+	eb, _ = bootNode(t, &d.b, d.cfg)
+	findsItsTrackerElsewhere(t, eb)
+	reanchorWhatItIsAheadOn(t, eb)
+	goesOn(t, eb, "B, over its own rows again")
+	holdsExactly(t, eb, onlyOnB)
+}
+
+// goesOn holds e to serving its tracker, over several beats.
+func goesOn(t *testing.T, e *Engine, who string) {
+	t.Helper()
+	s := e.core.Load().log
+	tracker := s.Domain(worklet.Domain{}.Name())
+	waitUntil(t, 30*time.Second, who+" to be up to date", hydrated(t, e))
+	for range 4 {
+		s.publishPositions(t.Context())
+		if verdict := tracker.runner.StreamIdentity(); verdict != nil {
+			t.Fatalf("%s refuses its rows: %v", who, verdict)
+		}
+	}
+	if stopped := tracker.runner.Stopped(); stopped != nil {
+		t.Fatalf("%s stopped applying: %v", who, stopped)
+	}
+}
+
+// movesRows is a stopped node's replicated database moved with the `-wal` beside it.
+func movesRows(t *testing.T, from, to string) {
+	t.Helper()
+	for _, end := range []string{"", "-wal"} {
+		if err := os.Rename(from+end, to+end); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
 	}
 }
 
