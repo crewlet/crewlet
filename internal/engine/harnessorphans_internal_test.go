@@ -441,6 +441,11 @@ func TestWhatEndsMakesRoomForTheNewOne(t *testing.T) {
 			}
 			r.waits("swe", "o3", "k1", 64<<10)
 		}, held: true, crowd: true, as: sized(40 << 10), ended: []string{"o1", "o3"}, left: 3, came: waits},
+		"one that opens here waits behind one that is held": {waits: func(r *pendingRig) {
+			r.waits("swe", "o1", "k3", 10)
+			r.waits("swe", "o2", "k2", 64<<10)
+			r.waits("swe", "o3", "k1", 64<<10)
+		}, crowd: true, as: sized(40 << 10), ended: []string{"o3"}, left: 3, came: waits},
 		"both bounds, and the seat's alone would take one": {waits: func(r *pendingRig) {
 			r.waits("swe", "o00", "k1", 10)
 			r.waits("swe", "o01", "k1", 64<<10)
@@ -738,6 +743,12 @@ func TestOneItsTakeHasNotMarkedMakesNoRoom(t *testing.T) {
 	}
 	r.lostAhead()
 	r.held()
+	r.log.judge = func(executordomain.HarnessTurn) error {
+		if len(r.log.turns) > coord.MaxHarnessPendingCaptures {
+			return errors.New("more ended than wait: the take makes room for ever")
+		}
+		return nil
+	}
 	left := r.take(r.run("new"))
 	if still := r.waiting(); came(left) != executorkeep.LeftPending || !slices.Equal(r.dropped(), []string{"f00"}) ||
 		len(still) != coord.MaxHarnessPendingCaptures || still[0] != "t0" {
