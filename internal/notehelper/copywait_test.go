@@ -90,40 +90,41 @@ func (r waitRig) waited(t *testing.T, all, stood time.Duration) {
 	writeAt(t, filepath.Join(r.state, lockWaitFile), string(raw))
 }
 
-// A CHECKOUT CLONED WHILE THE SKILLS' LOCK IS ANOTHER'S WAITS WHOLE FOR THE FIRING
-// THAT HAS IT: neither its instructions nor its skills are handed before, it is
-// not claimed, and no firing says so, while one with no skills is handed at once;
-// the firing that has the lock hands both.
+// A CHECKOUT CLONED WHILE THE SKILLS' LOCK IS ANOTHER'S IS HANDED ITS INSTRUCTIONS
+// AT ONCE, AND ITS SKILLS BY THE FIRING THAT HAS THE LOCK: each once, no firing
+// saying it waits, and under the names they would have had, though another
+// checkout of its tag was cloned meanwhile.
 //
-// Mutations, each red: claim before the lock is had; hand the instructions of one
-// that waits; say each wait; hold every checkout back.
-func TestACheckoutWaitsWholeForTheSkillsLock(t *testing.T) {
+// Mutations, each red: hold its instructions back; hand them again with the skills;
+// name the skills by the tag free as they land; forget what is owed; hand the
+// skills at every firing after; say each wait.
+func TestACheckoutsSkillsAloneWaitForTheirLock(t *testing.T) {
 	t.Parallel()
-	r := newWaitRig(t, map[string]string{"plain/.git/": "", "plain/AGENTS.md": "PLAIN", "repo/.git/": "", "repo/AGENTS.md": "REPO",
-		"repo/.codex/skills/s/SKILL.md": "---\nname: s\ndescription: S.\n---\n"})
+	const skill = "---\nname: s\ndescription: S.\n---\n"
+	r := newWaitRig(t, map[string]string{"plain/.git/": "", "plain/AGENTS.md": "PLAIN", "Repo/.git/": "", "Repo/AGENTS.md": "FIRST",
+		"Repo/.codex/skills/s/SKILL.md": skill})
 	writeAt(t, r.lock(), "another")
-	names := func(handed []handedCheckout) (names []string) {
+	hand := func(when string, fire func(*testing.T) ([]handedCheckout, []string), want ...string) {
+		t.Helper()
+		handed, said := fire(t)
+		var got []string
 		for _, h := range handed {
-			names = append(names, h.name)
+			one := h.name + ":" + strings.TrimSpace(h.text)
+			for _, s := range h.skills {
+				one += " " + s.name
+			}
+			got = append(got, one)
 		}
-		return names
-	}
-	for i, want := range [][]string{{"plain"}, nil, nil} {
-		handed, said := r.fire(t)
-		if got := names(handed); !slices.Equal(got, want) || len(said) != 0 {
-			t.Errorf("firing %d handed %q and said %q, want %q handed in silence", i, got, said, want)
+		if !slices.Equal(got, want) || len(said) != 0 {
+			t.Errorf("%s the firing handed %q and said %q, want %q handed in silence", when, got, said, want)
 		}
 	}
-	if got := read(t, filepath.Join(r.state, "handed")); strings.Contains(got, "repo") {
-		t.Errorf("the checkout that waits is claimed: %q", got)
-	}
-	handed, said := r.had(t)
-	if !slices.Equal(names(handed), []string{"repo"}) || len(said) != 0 {
-		t.Fatalf("with the lock free the firing handed %q and said %q", names(handed), said)
-	}
-	if !strings.Contains(handed[0].text, "REPO") || len(handed[0].skills) != 1 || handed[0].skills[0].name != "repo:s" {
-		t.Errorf("the checkout is handed with %q and the skills %v, want both", handed[0].text, handed[0].skills)
-	}
+	hand("with the lock another's", r.fire, "Repo:FIRST", "plain:PLAIN")
+	hand("with it another's still", r.fire)
+	r.add(t, map[string]string{"repo/.git/": "", "repo/AGENTS.md": "SECOND", "repo/.codex/skills/s/SKILL.md": skill})
+	hand("with it another's and a checkout cloned since", r.fire, "repo:SECOND")
+	hand("with the lock free", r.had, "Repo: repo:s", "repo: repo-2:s")
+	hand("with nothing owed", r.had)
 	if _, err := os.Lstat(filepath.Join(r.state, lockWaitFile)); !os.IsNotExist(err) {
 		t.Errorf("the wait's record is left once the lock was had (%v)", err)
 	}
@@ -184,20 +185,22 @@ func TestACheckoutGoesWithoutItsSkillsPastTheRunsWait(t *testing.T) {
 	r := newWaitRig(t, map[string]string{"repo/.git/": "", "repo/AGENTS.md": "REPO",
 		"repo/.codex/skills/s/SKILL.md": "---\nname: s\ndescription: S.\n---\n"})
 	writeAt(t, r.lock(), "another")
-	if handed, said := r.fire(t); len(handed) != 0 || len(said) != 0 {
-		t.Fatalf("the first firing handed %v and said %q, want it to wait", handed, said)
+	handed, said := r.fire(t)
+	if len(handed) != 1 || !strings.Contains(handed[0].text, "REPO") || len(handed[0].skills) != 0 || len(said) != 0 {
+		t.Fatalf("the first firing handed %v and said %q, want the checkout's instructions alone", handed, said)
 	}
 	r.waited(t, lockGiveUp, lockGiveUp)
-	handed, said := r.fire(t)
-	if len(handed) != 1 || !strings.Contains(handed[0].text, "REPO") || len(handed[0].skills) != 0 {
-		t.Fatalf("past the wait the firing handed %v, want the checkout's instructions", handed)
+	if handed, said = r.fire(t); len(handed) != 1 || handed[0].text != "" || len(handed[0].skills) != 0 {
+		t.Fatalf("past the wait the firing handed %v, want nothing of it again", handed)
 	}
 	if len(said) != 1 || !strings.Contains(said[0], "is left out") || !strings.Contains(said[0], "another run kept the lock") {
 		t.Errorf("it said %q, want its skill left out for the lock, once", said)
 	}
 	r.add(t, map[string]string{"next/.git/": "", "next/.codex/skills/n/SKILL.md": "---\nname: n\ndescription: N.\n---\n"})
-	if handed, said = r.fire(t); len(handed) != 0 || len(said) != 0 {
-		t.Errorf("a checkout cloned after it was handed %v and said %q, want it to wait anew", handed, said)
+	for i, want := range []int{1, 0} {
+		if handed, said = r.fire(t); len(handed) != want || len(said) != 0 {
+			t.Errorf("firing %d after another was cloned handed %v and said %q, want its skills to wait anew", i, handed, said)
+		}
 	}
 }
 

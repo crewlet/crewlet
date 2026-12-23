@@ -152,6 +152,45 @@ func refresherUnder(t *testing.T, argv []string, stands string) (p Paths, entry,
 		strings.Replace(script, begins, begins+stands, 1)
 }
 
+// A LOOK THAT WAITS ON NOBODY BREAKS A LOCK AS OLD AS A LEASE ONLY ONCE IT SAW IT
+// STAND ON, two seconds, UNDER EVERY SHELL A BOX MAY RUN: a machine that slept made
+// a live holder's as old. One let go of meanwhile is had, one another holder took
+// is left to it, and a young one is left at once.
+//
+// Mutations, each red: break it by its age alone; wait on for the new holder.
+func TestALookBreaksAnOldLockOnlyOnceItStoodOn(t *testing.T) {
+	t.Parallel()
+	const stands = heldLockBreak - heldLockSeen
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		for name, tc := range map[string]struct {
+			age   time.Duration
+			fifth string // what happens to the lock at the fifth sleep
+			polls int
+			had   bool
+		}{
+			"it stands on":             {time.Hour, ":", stands, true},
+			"it is let go of":          {time.Hour, `rm -f "$k.lock"`, 5, true},
+			"another holder takes it":  {time.Hour, `printf another > "$k.lock"`, stands, false},
+			"one younger than a lease": {time.Minute, ":", 0, false},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				k := t.TempDir() + "/settings.json" + heldShared
+				putAt(t, k+".lock", "first")
+				aged(t, k+".lock", tc.age)
+				code, out, said := saidUnder(t, argv, "", `n=0; sleep() { n=$((n+1)); echo .; [ "$n" != 5 ] || { `+tc.fifth+`; }; }; k=`+
+					shellword.Quote(k)+`; ( `+heldLockNow()+`; echo had )`)
+				if code != 0 || said != "" {
+					t.Fatalf("the look ended %d saying %q", code, said)
+				}
+				if polls, had := strings.Count(out, "."), strings.Contains(out, "had"); polls != tc.polls || had != tc.had {
+					t.Errorf("the look had the lock %v after %d polls, want %v after %d", had, polls, tc.had, tc.polls)
+				}
+			})
+		}
+	})
+}
+
 // A RUN RENEWS ITS LEASE BY THE CLOCK, UNDER EVERY SHELL A BOX MAY RUN: once a
 // minute has passed on it, however few sleeps did, as where its machine slept, and
 // once it was set back. Where no minute has passed, or no clock is read, sixty

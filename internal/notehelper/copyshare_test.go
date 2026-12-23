@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -185,12 +186,12 @@ func TestACopysListIsWrittenBeforeItLands(t *testing.T) {
 	}
 }
 
-// A FILE NO RUN LANDED AT A COPY'S PLACE IS A PERSON'S, though it reads as the
-// copy's own would and others there did land: the copy is left out, and the
-// file is never listed for a later clear to take.
+// A FILE NO LIST NAMES AT A COPY'S PLACE IS TOLD BY ITS TEXT: the copy's own
+// counts as landed, another is to be set aside, whether nothing or a part of the
+// copy is listed there.
 //
-// Mutation: take what reads the same for landed, and it goes red.
-func TestAFileTheListDoesNotNameIsNoCopys(t *testing.T) {
+// Mutations, each red: leave the copy out for either; land over the same text.
+func TestAFileNoListNamesIsToldByItsText(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	spec := checkoutSpec{Skills: filepath.Join(root, "skills"), Share: standInShare(filepath.Join(root, "state"))}
@@ -213,8 +214,14 @@ func TestAFileTheListDoesNotNameIsNoCopys(t *testing.T) {
 		if err = held.writeList("repo:s", listed); err != nil {
 			t.Fatal(err)
 		}
-		if at, err := held.stands("repo:s", list); err == nil || !strings.Contains(err.Error(), "which no run copied there") {
-			t.Errorf("with %q listed the copy stands as %q (%v), want a name taken", listed.lines, at.there, err)
+		for text, want := range map[string][]string{"TEXT": nil, "ANOTHER": {"a"}} {
+			writeAt(t, spec.Skills+"/repo:s/a", text)
+			at, err := held.stands("repo:s", list)
+			lands := slices.ContainsFunc(at.todo, func(line string) bool { return listedPath(line) == "a" })
+			if err != nil || !slices.Equal(at.changed, want) || lands != (want != nil) {
+				t.Errorf("with %q listed, a reading %s: %q are to be set aside and %q to land (%v), want %q set aside",
+					listed.lines, text, at.changed, at.todo, err, want)
+			}
 		}
 	}
 }

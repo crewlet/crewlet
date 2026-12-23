@@ -84,11 +84,13 @@ func TestARemovalWhoseLockWasBrokenTakesNothingMore(t *testing.T) {
 // A LOCK A KILLED RUN LEFT IS BROKEN BY FIRINGS THAT EACH WAIT LESS THAN IT STANDS:
 // the helper says how long the run saw it stand and with what holder, and the
 // shell goes on from there, so it is taken once the firings together waited as
-// long as one hold does; a holder come since is waited for from the start.
+// long as one hold does; a holder come since is waited for from the start. The
+// last two seconds the breaking firing sees itself, whatever it was told, as the
+// clock goes on while a machine sleeps with a live holder.
 //
 // Mutations, each red: count each wait from the start; count a new holder's from
 // the old one's; take a second for a poll; count one of any digits, or what is no
-// number, as it is.
+// number, as it is; break a lock on what was told alone.
 func TestALockIsBrokenByWhatARunsFiringsWaitedTogether(t *testing.T) {
 	t.Parallel()
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
@@ -97,10 +99,11 @@ func TestALockIsBrokenByWhatARunsFiringsWaitedTogether(t *testing.T) {
 		polls         int
 	}{
 		"the first firing":              {"", "", heldLockBreak},
-		"one that saw it stand 29 s":    {"29", "dead", heldLockBreak - 290},
-		"one that saw it stand 30 s":    {"30", "dead", 0},
+		"one that saw it stand 27 s":    {"27", "dead", heldLockBreak - 270},
+		"one that saw it stand 30 s":    {"30", "dead", heldLockBreak - heldLockSeen},
+		"an hour's sleep":               {"3600", "dead", heldLockBreak - heldLockSeen},
 		"one that saw another holder's": {"30", "gone", heldLockBreak},
-		"a clock set far forward":       {"100000000000000000000", "dead", 0},
+		"a clock set far forward":       {"100000000000000000000", "dead", heldLockBreak - heldLockSeen},
 		"no number":                     {"-5", "dead", heldLockBreak},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -148,9 +149,10 @@ type peekConfig struct {
 }
 
 // runHermesPeek prints, as {"roots": [...]}, the root of each checkout a
-// firing could claim now: finished ([cloneFinished]), not handed, in
-// [checkoutNames]' order, none once the run is ended. It claims nothing, so
-// the gate the run's Hermes then answers for them is read before any claim.
+// firing could claim now: finished ([cloneFinished]), not handed or still owed
+// its skills ([owedFile]), in [checkoutNames]' order, none once the run is ended.
+// It claims nothing, so the gate the run's Hermes then answers for them is read
+// before any claim.
 // With -left it prints instead, for a launch whose run has no nested hand,
 // the skip log's line for each, from the launch's gate on stdin
 // ([hermesLeft]). Exit 1 where it cannot say.
@@ -221,9 +223,13 @@ func hermesPeek(path string) ([]string, error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
+	owed, err := readNames(filepath.Join(c.State, owedFile))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
 	was := map[string]bool{}
 	for _, name := range seen {
-		was[name] = true
+		was[name] = !slices.Contains(owed, name)
 	}
 	names, err := checkoutNames(work, c.First)
 	if err != nil {

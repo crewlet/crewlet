@@ -366,8 +366,11 @@ func (h *heldCopies) land(ctx context.Context, built, name string, list copyList
 			return fmt.Errorf("the runs that use the copy of %s could not be read: %w", name, err)
 		}
 		if used {
-			return fmt.Errorf("another run in this home uses another version of %s, so this run's was not copied; "+
-				"the next run after it ends gets its own", name)
+			uses := "another version of " + name
+			if at.there != otherCopy {
+				uses = "the copy of " + name + ", a file of which was changed since"
+			}
+			return fmt.Errorf("another run in this home uses %s, so this run's was not copied; the next run after it ends gets its own", uses)
 		}
 		if at.there == otherCopy {
 			if err = h.gone(ctx, name); err == nil {
@@ -428,16 +431,17 @@ const (
 )
 
 // A place is what stands at a copy's name: there, how; todo, the lines still to
-// land, SKILL.md's last; and changed, the paths among them where a file a run
-// landed stands changed since, to be set aside first ([heldCopies.setAside]).
+// land, SKILL.md's last; and changed, the paths among them where a file of
+// another text stands, to be set aside first ([heldCopies.setAside]): one a run
+// changed since it landed, or one of its own that the repository tracks since.
 type place struct {
 	there         standing
 	todo, changed []string
 }
 
 // stands is what stands at name where list's copy is to land. A person's
-// directory there, or an entry at a place the copy would take that no list
-// names, or that cannot be read, is its error.
+// directory there, or an entry at a place the copy would take that is no file,
+// or cannot be read, is its error.
 func (h *heldCopies) stands(name string, list copyList) (place, error) {
 	final := filepath.Join(h.dir, name)
 	info, err := os.Lstat(final)
@@ -483,10 +487,10 @@ func (h *heldCopies) stands(name string, list copyList) (place, error) {
 		now, unread := listLine(path, rel)
 		as := landed[rel]
 		switch {
-		case unread == nil && now == line && (as == line || strings.HasPrefix(line, "d ")):
+		case unread == nil && now == line: // whoever put it there
 		case unread == nil && now == as && !strings.HasPrefix(as, "d "): // a remainder's, as it landed once
 			return place{there: otherCopy}, nil
-		case as == "" || strings.HasPrefix(as, "d ") || unread != nil || strings.HasPrefix(now, "d "):
+		case unread != nil || strings.HasPrefix(now, "d "):
 			return place{}, fmt.Errorf("the home's skills hold %s, which no run copied there as it stands; "+
 				"once it is removed the skill is copied again", filepath.Join(name, rel))
 		default:
@@ -532,6 +536,14 @@ func (h *heldCopies) fill(built, name string, list copyList, at place) error {
 	for _, rel := range at.changed {
 		if err = h.setAside(name, rel, brings); err != nil {
 			return errors.Join(err, h.writeList(name, was))
+		}
+	}
+	// What the ends of runs set aside of a SKILL.md (the executor's copyAside) counts here.
+	for _, line := range list.lines {
+		if rel := listedPath(line); filepath.Base(rel) == "SKILL.md" {
+			if err = h.dropOldest(name, rel, "", brings); err != nil {
+				return errors.Join(err, h.writeList(name, was))
+			}
 		}
 	}
 	final := filepath.Join(h.dir, name)
@@ -588,7 +600,7 @@ const (
 	changedKept = 8
 )
 
-// setAside moves rel, a file of the copy name changed since it landed, to a name
+// setAside moves rel, where the copy name has another text ([place]), to a name
 // by its text beside it, so the same text is there once however often a run
 // writes it, and removes the oldest past [changedKept]. Longer names are for a
 // text whose first digits another one there shares; brings is the copy's paths.
@@ -608,7 +620,7 @@ func (h *heldCopies) setAside(name, rel string, brings map[string]bool) error {
 			err = os.Rename(path, to) // the same text, its time the later one
 		}
 		if err == nil {
-			fmt.Fprintf(&h.said, "%s was changed since it was copied, so it is set aside as %s and the repository's own takes its place\n",
+			fmt.Fprintf(&h.said, "%s is not as the repository has it, so it is set aside as %s and the repository's own takes its place\n",
 				path, filepath.Base(to))
 			return h.dropOldest(name, rel, to, brings)
 		}
@@ -616,16 +628,17 @@ func (h *heldCopies) setAside(name, rel string, brings map[string]bool) error {
 			break
 		}
 	}
-	return fmt.Errorf("%s was changed since it was copied, and could not be set aside: %w", path, err)
+	return fmt.Errorf("%s is not as the repository has it, and could not be set aside: %w", path, err)
 }
 
 // dropOldest removes, of the texts of rel set aside in the copy name, the oldest
-// past [changedKept], never kept, just set aside. One whose text is no longer the
-// one its name gives was edited since: a person's, neither counted nor removed.
+// past [changedKept], never kept, just set aside ("" for none). One whose text is
+// no longer the one its name gives was edited since: a person's, neither counted
+// nor removed.
 func (h *heldCopies) dropOldest(name, rel, kept string, brings map[string]bool) error {
 	path := filepath.Join(h.dir, name, rel)
 	entries, err := os.ReadDir(filepath.Dir(path))
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	type aside struct {
@@ -643,7 +656,11 @@ func (h *heldCopies) dropOldest(name, rel, kept string, brings map[string]bool) 
 		}
 		old = append(old, aside{path: one, digits: digits, at: info.ModTime()})
 	}
-	if len(old) < changedKept { // read none where none can go
+	room := changedKept
+	if kept != "" {
+		room--
+	}
+	if len(old) <= room { // read none where none can go
 		return nil
 	}
 	old = slices.DeleteFunc(old, func(a aside) bool {
@@ -651,7 +668,7 @@ func (h *heldCopies) dropOldest(name, rel, kept string, brings map[string]bool) 
 		return unread != nil || !strings.HasPrefix(sum, a.digits)
 	})
 	slices.SortStableFunc(old, func(a, b aside) int { return a.at.Compare(b.at) })
-	for _, a := range old[:max(len(old)-changedKept+1, 0)] {
+	for _, a := range old[:max(len(old)-room, 0)] {
 		if err = h.ours(); err != nil {
 			return err
 		}

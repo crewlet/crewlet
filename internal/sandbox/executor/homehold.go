@@ -57,10 +57,14 @@ const heldDetailLimit = 9 << 10
 // hold's lock, polled every tenth of a second. What holds it does a few
 // copies of one file, or Muse Code's wiring ([launchedStands]), so a lock whose
 // holder (its content) has not changed in 30 s was left by a run killed holding
-// it and is broken; one not had in 60 s fails the hold, naming the file.
+// it and is broken; one not had in 60 s fails the hold, naming the file. A clock
+// tells of at most heldLockSeen of the 30 s: it goes on while a machine sleeps,
+// whose holder is live as it wakes, so whoever breaks a lock saw it stand for the
+// last two seconds itself.
 const (
 	heldLockPoll   = "0.1"
 	heldLockBreak  = 300
+	heldLockSeen   = heldLockBreak - 20
 	heldLockGiveUp = 600
 )
 
@@ -122,11 +126,12 @@ func heldLock(failed string) string {
 
 // heldLockNow is [heldLock] for a look that waits on nobody: it exits, saying
 // nothing, where the lock stands taken or can't be written, but breaks one as
-// old as a lease ([heldLapseSeconds], [heldLockAge]), whose holder was killed.
+// old as a lease ([heldLapseSeconds], [heldLockAge]) that stands on as it is for
+// what is left of the break ([heldLockSeen]), whose holder was killed.
 func heldLockNow() string {
 	return heldLockFrom(fmt.Sprintf(`hlc=%d hlb=0 hls=; if [ -e "$k.lock" ]; then %s; `+
-		`if [ "$hrg" -ge %d ]; then hlr=$(cat "$k.lock" 2> /dev/null) || hlr=; hls=:$hlr hlb=%d; fi; fi`,
-		heldLockGiveUp, heldLockAge(`"$k.lock"`), heldLapseSeconds, heldLockBreak), "exit 0", "exit 0")
+		`if [ "$hrg" -ge %d ]; then hlr=$(cat "$k.lock" 2> /dev/null) || hlr=; hls=:$hlr hlb=%d hlc=%d; fi; fi`,
+		heldLockGiveUp, heldLockAge(`"$k.lock"`), heldLapseSeconds, heldLockSeen, heldLockGiveUp-(heldLockBreak-heldLockSeen)), "exit 0", "exit 0")
 }
 
 // heldLockAge is the shell setting hrg to the age of the lock or a claim of it, at
@@ -433,13 +438,14 @@ func heldRefresh(paths Paths) string {
 	//
 	// IT BEGINS AGAIN WHERE ITS SHELL GIVES UP, the lease else ending with the run
 	// at work: one failed fork, in a box at its process limit, exits dash and
-	// busybox's sh, a longer limit bash too. As it exits it runs itself again in
-	// its own process, which takes no fork: so there is never a second one, its mark
-	// still names it, and it needs nobody to look for it. Told to end, its script
-	// gone or no `sleep` to run, it ends (hrz).
+	// busybox's sh, a longer limit bash too. As it exits it runs itself again in its
+	// own process, which takes no fork: so there is never a second one, and its mark
+	// still names it. Told to end, its script gone or no `sleep` to run, it ends
+	// (hrz). It closes 3 to 9 first: a failed `$( )` leaves its pipe open there, and
+	// some hundreds of them, handed on by each exec, would end it.
 	loop := goneFunction + fmt.Sprintf(`hm=$3 hx=$5 hs=$6 hw=$7 hrz=; trap '[ -n "$hrz" ] || exec sh -c "eval \"\$1\"" crewlet-held-refresh "$@"; `+
 		`[ "$(cat "$hm" 2> /dev/null)" != "$$ $hx" ] || rm -f "$hm"' EXIT; `+
-		`trap 'hrz=1; exit 0' HUP INT TERM; echo "$$" >&3; exec 3>&-; `+
+		`trap 'hrz=1; exit 0' HUP INT TERM; echo "$$" >&3; exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-; `+
 		`hrn=0 hrl=; while ! gone "$hs"; do hrw=$(date +%%s) || hrw=; hra=$hrl; %[7]s; `+
 		`if [ "$hrn" -le 0 ] || [ "$hrg" -ge %[1]d ] || [ "$hrg" -lt 0 ]; then hrn=%[1]d hrl=$hrw; for hrr in "$hw"/*%[2]s; do `+
 		`hrc=${hrr%%%[2]s}; [ -f "$hrr" ] && [ ! -L "$hrr" ] && [ -f "$hrc%[3]s" ] && [ ! -L "$hrc%[3]s" ] || continue; `+
@@ -675,7 +681,7 @@ func sharedRelease(restore bool, reap, look string) string {
 // dropDeadHold is the shell giving the file the shell word live names back
 // from a shared hold whose every lease has lapsed ([heldLeaseReapKept]), as the
 // next hold of it would ([holdHomeWith]), and removing the hold's records. It
-// waits for no lock ([heldLockNow]). A lock, or what a take of it left, that a
+// waits for no live run's lock ([heldLockNow]). A lock, or what a take of it left, that a
 // killed launch left with no hold beside it goes too. One a live run is in is left as it is, and
 // so is one whose person's own could not go back, for the next look or hold.
 func dropDeadHold(live string) string {
