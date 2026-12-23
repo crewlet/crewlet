@@ -578,6 +578,11 @@ type ReanchorView struct {
 	Discards   *statelog.TailRecord
 	Discarding string
 
+	// Gone is, for the restored case, the records the log lost to the trim that this
+	// node's rows never had ([statelog.ReanchorInputs.Gone]), nil when none: Discarding
+	// then says so, and going on without them takes [ReanchorRequest.Discard] as well.
+	Gone *statelog.GoneRecords
+
 	// Splitting says why a reanchor here would split the fleet, in the
 	// transition's own words: a peer already re-anchored another log
 	// ([statelog.ReanchorInputs.Elsewhere]). Empty when none did, and nothing the
@@ -622,7 +627,7 @@ func (e *Engine) ReanchorStatus(ctx context.Context, stream string) (ReanchorVie
 		view.Refusal = toldOrError(err)
 	}
 	if discarding := in.Discarding(); discarding != nil {
-		view.Discards, view.Discarding = in.Unheld, toldOrError(discarding)
+		view.Discards, view.Gone, view.Discarding = in.Unheld, in.Gone(), toldOrError(discarding)
 	}
 	if lacking := in.Lacking(); lacking != nil {
 		view.Lacking = toldOrError(lacking)

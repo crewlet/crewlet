@@ -2533,7 +2533,8 @@ The four cases are where the log is followed **from**:
   verb refuses unless `-force` goes on without them. If any other log
   also holds records the rows do **not** (written after the restore, by a node
   whose rows were the copy's age), they would be applied on no node, so the
-  verb names the newest and refuses unless you pass `-discard`. The
+  verb names the newest and refuses unless you pass `-discard`. It refuses the
+  same way, naming the range, where a trim has already taken some. The
   alternative is to keep them: do not re-anchor this node,
   replace its rows with a peer's instead;
 - **abandoned**: it is the same stream and holds every record the rows are

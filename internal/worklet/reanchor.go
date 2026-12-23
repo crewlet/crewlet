@@ -39,6 +39,10 @@ func generationReason(f statelog.GenerationFacts) string {
 				"that these rows did not hold were discarded on the operator's "+
 				"word, the newest being %s", *f.Discarded)
 		}
+		if f.Gone != nil {
+			reason += fmt.Sprintf("; its records from %d to %d were gone from it and in none of "+
+				"these rows, which the operator accepted", f.Gone.From, f.Gone.To)
+		}
 		return reason
 	case statelog.ReanchorAbandoned:
 		return "the log continued in a generation only an evicted node held; it " +

@@ -379,6 +379,50 @@ func TestARepeatedReanchorGoesOnFromTheRowsOwnCheckpoint(t *testing.T) {
 	}
 }
 
+// RECORDS A RESTORED LOG LOST TO THE TRIM ARE SAID, though nothing on it can name them any
+// more. The rows stand at 30, the log came back shorter than their reanchor's record and
+// was trimmed to 36 since: following it from its end would go on without 31 to 35.
+//
+// Mutations: go on without a word; say it where the log begins right past the rows, on a
+// domain whose nodes each follow from their own rows, or of a log followed from its start.
+func TestARestoredReanchorSaysWhichRecordsAreGone(t *testing.T) {
+	t.Parallel()
+	trimmed := func(first uint64) statelog.ReanchorInputs {
+		in := repeatedInputs()
+		in.FirstSeq, in.LastSeq, in.Repeats = first, 45, nil
+		return in
+	}
+	in := trimmed(36)
+	_, err := statelog.PermitReanchor(in, confirmed())
+	said, told := statelog.Tell(err)
+	if !errors.Is(err, statelog.ErrReanchorRefused) || !told || !strings.Contains(said, "from 31 to 35 are gone") ||
+		!strings.Contains(said, "discard flag") || !strings.Contains(said, statelog.MoveAside) {
+		t.Errorf("unasked over records that are gone = %v, want them said with both ways out", err)
+	}
+	guard := confirmed()
+	guard.Discard = true
+	if plan, err := statelog.PermitReanchor(in, guard); err != nil || plan.Discarded != nil ||
+		plan.Gone == nil || *plan.Gone != (statelog.GoneRecords{From: 31, To: 35}) {
+		t.Errorf("on the operator's word = %+v (%v), want it to go on without 31 to 35", plan, err)
+	}
+	in.Unheld = &statelog.TailRecord{Seq: 44, Kind: "edit", Subject: "object.x", Writer: "node-c", OpID: "op-lost"}
+	_, err = statelog.PermitReanchor(in, confirmed())
+	if said, _ := statelog.Tell(err); !strings.Contains(said, "op-lost") || !strings.Contains(said, "from 31 to 35") {
+		t.Errorf("over a record it holds as well the refusal says %q, want both", said)
+	}
+
+	own, recreated := trimmed(36), trimmed(36)
+	own.ClaimsIdentity, own.Start = false, 36
+	recreated.StreamCreatedAt = recreated.StreamCreatedAt.Add(time.Hour)
+	for name, in := range map[string]statelog.ReanchorInputs{
+		"it begins right past the rows": trimmed(31), "a log each node keeps": own, "a log built again": recreated,
+	} {
+		if gone := in.Gone(); gone != nil {
+			t.Errorf("%s: records from %d to %d are said to be gone, want none", name, gone.From, gone.To)
+		}
+	}
+}
+
 // writtenIn lands an ordinary record writer wrote in generation gen.
 func writtenIn(t *testing.T, f *reanchorFixture, gen uint32, writer string) uint64 {
 	t.Helper()

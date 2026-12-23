@@ -56,7 +56,8 @@ type ReanchorGuard struct {
 
 	// Discard accepts that a RESTORED log's records these rows do not hold
 	// (written after the restore by a node whose rows were the copy's age)
-	// are applied nowhere ([ReanchorInputs.Unheld]). Without it such a
+	// are applied nowhere ([ReanchorInputs.Unheld]), or are gone
+	// ([ReanchorInputs.Gone]). Without it such a
 	// reanchor refuses, naming the newest, since following the log from its
 	// end silently loses acknowledged writes. Not Force: Force answers "I
 	// cannot ask the fleet who is most caught up", which says nothing about
@@ -463,6 +464,10 @@ type ReanchorPlan struct {
 	// applied on no node from here, and nil when nothing is discarded.
 	Discarded *TailRecord
 
+	// Gone is what the operator accepted going on without ([ReanchorInputs.Gone]), nil
+	// where nothing is.
+	Gone *GoneRecords
+
 	// GivenUp is the peers further on whose rows the operator accepted losing over
 	// [ReanchorGuard.Force]. Each adopts though nobody else holds what it does
 	// ([GivenUp.Covers]). A peer whose rows the log holds needs no naming ([DecidedBy]).
@@ -562,17 +567,53 @@ func reanchoredPast(peers []string) (have, snapshot, evict string) {
 // the [Opener] they were still to consume.
 func (in ReanchorInputs) reach() uint64 { return max(in.Position, in.Opener) }
 
+// GoneRecords are the records of a log from the sequence From to To, which it no longer
+// holds and these rows never had.
+type GoneRecords struct {
+	From uint64 `json:"from"`
+	To   uint64 `json:"to"`
+}
+
+// String is the range as a log line carries it, empty for none.
+func (g *GoneRecords) String() string {
+	if g == nil {
+		return ""
+	}
+	return fmt.Sprintf("%d-%d", g.From, g.To)
+}
+
+// Gone is, for the RESTORED case of a domain that claims identity, what was written past
+// these rows' checkpoint and trimmed before anybody looked: following the log from its end
+// goes on without it, and nothing on the log can name it any more. Nil where the log begins
+// at or below the record after the checkpoint, as in every case that follows it from there.
+func (in ReanchorInputs) Gone() *GoneRecords {
+	which, _, err := in.Case()
+	if err != nil || which != ReanchorRestored || !in.ClaimsIdentity || Replayable(in.Position, in.FirstSeq) {
+		return nil
+	}
+	return &GoneRecords{From: in.Position + 1, To: in.FirstSeq - 1}
+}
+
 // Discarding is the refusal a reanchor of these facts makes unless the operator
 // accepts discarding what it names ([ReanchorGuard.Discard]), and nil when it
 // discards nothing: the restored case over a log holding records these rows do
-// not, and the repeated one over what other nodes wrote in the generations it skips
+// not, or that held some it has since lost ([ReanchorInputs.Gone]), and the repeated one over what other nodes wrote in the generations it skips
 // ([ReanchorInputs.Unheld]). A method of the facts, like
 // [ReanchorInputs.Case], so the status and the transition agree.
 func (in ReanchorInputs) Discarding() error {
 	// ONLY THESE TWO DISCARD; Case reports its own refusal.
 	which, _, caseErr := in.Case()
-	if caseErr != nil || in.Unheld == nil || which != ReanchorRestored && which != ReanchorRepeated {
+	gone := in.Gone()
+	if caseErr != nil || in.Unheld == nil && gone == nil || which != ReanchorRestored && which != ReanchorRepeated {
 		return nil //nolint:nilerr // see above: Case's refusal is reported by Case
+	}
+	if in.Unheld == nil {
+		return refuseReanchor("%s was restored from an older copy, written to since and trimmed: it "+
+			"starts at %d now. Its records from %d to %d are gone, and this node's rows never had them, "+
+			"so what they wrote is lost to whoever it was acknowledged to. If another node's rows hold "+
+			"them, keep them by not re-anchoring this node: replace its rows with that node's (stop it, "+
+			MoveAside+" and start it again), which gives up what only this node's rows hold. Or go on "+
+			"without them: re-run with the discard flag", in.Stream, in.FirstSeq, gone.From, gone.To)
 	}
 	if which == ReanchorRepeated {
 		return refuseReanchor("%s was restored from a copy older than this node's reanchor of "+
@@ -584,6 +625,11 @@ func (in ReanchorInputs) Discarding() error {
 			"hold. Or keep this node's rows: re-run with the discard flag", in.Stream,
 			*in.Unheld, in.Unheld.StoredAt.UTC().Format(time.RFC3339Nano))
 	}
+	lost := ""
+	if gone != nil {
+		lost = fmt.Sprintf(" Its records from %d to %d, which these rows never had either, are gone "+
+			"from it already.", gone.From, gone.To)
+	}
 	return refuseReanchor("%s was restored from an older copy and holds records "+
 		"this node's rows don't. The newest that writes rows is %s, stored at "+
 		"%s. A restored reanchor follows the log from its end, %d, so they would "+
@@ -593,9 +639,9 @@ func (in ReanchorInputs) Discarding() error {
 		"that followed the log (stop it, "+MoveAside+" and "+
 		"start it again: it replays the log or adopts a snapshot), which gives "+
 		"up what only this node's rows hold. Or discard them: re-run with the "+
-		"discard flag. %s", in.Stream, *in.Unheld,
+		"discard flag. %s%s", in.Stream, *in.Unheld,
 		in.Unheld.StoredAt.UTC().Format(time.RFC3339Nano), in.LastSeq,
-		unheldCaveat(*in.Unheld))
+		unheldCaveat(*in.Unheld), lost)
 }
 
 // unheldCaveat is what a restored reanchor's refusal says about how sure its
@@ -725,7 +771,7 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 		plan.From = min(plan.From, in.AbandonedFrom-1)
 	}
 	if in.Discarding() != nil {
-		plan.Discarded = in.Unheld
+		plan.Discarded, plan.Gone = in.Unheld, in.Gone()
 	}
 	if guard.Force {
 		plan.GivenUp = in.further()
@@ -758,6 +804,9 @@ type GenerationFacts struct {
 	// Discarded is the newest record the operator accepted discarding
 	// ([ReanchorPlan.Discarded]), nil when the transition discards none.
 	Discarded *TailRecord
+
+	// Gone is [ReanchorPlan.Gone].
+	Gone *GoneRecords
 
 	// GivenUp is [ReanchorPlan.GivenUp].
 	GivenUp []GivenUp
@@ -1015,13 +1064,13 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 		"stream", in.Stream, "stream_created_at", in.StreamCreatedAt,
 		"keyed_to", in.KeyedTo, "position", in.Position, "last_seq", in.LastSeq,
 		"cursor", plan.Cursor, "from_generation", plan.From, "forced", guard.Force,
-		"discarding", discardedSeq(plan))
+		"discarding", discardedSeq(plan), "gone", plan.Gone.String())
 
 	// THE RECORD, first-writer-wins at an expectation of zero on its own
 	// subject. A crash after it leaves the record: the re-run derives the
 	// same generation and finds its own record ([appendGeneration]).
 	record, keeps, err := d.Record.GenerationRecord(GenerationFacts{
-		Generation: gen, Case: plan.Case, Discarded: plan.Discarded, GivenUp: plan.GivenUp, Inputs: in,
+		Generation: gen, Case: plan.Case, Discarded: plan.Discarded, Gone: plan.Gone, GivenUp: plan.GivenUp, Inputs: in,
 		By: d.By, ByKind: d.ByKind, OperatorID: d.OperatorID, Writer: d.NodeID,
 		At: d.Now().UTC(),
 	})
@@ -1186,7 +1235,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 		"domain", d.Domain.Name(), "generation", gen, "case", string(plan.Case),
 		"stream", in.Stream, "stream_created_at", in.StreamCreatedAt,
 		"cursor", plan.Cursor, "prev_last_seq_seen", in.Highest,
-		"discarded", discardedSeq(plan),
+		"discarded", discardedSeq(plan), "gone", plan.Gone.String(),
 		"detail", reanchoredDetail(plan.Case, in.ClaimsIdentity))
 	return plan, nil
 }
