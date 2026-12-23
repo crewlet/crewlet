@@ -235,7 +235,7 @@ const harnessUnmergedVersion = 29
 // which its rows would never say either. An older build retains it: applied without it, its rows
 // would lack the job's copies, and the job's next save decided there would meet the
 // job's own text as another run's. Gated as [HarnessRecordVersion] is.
-const harnessSavedVersion = 30
+const harnessSavedVersion = 31
 
 // FollowUpRecordVersion is what every follow-up record is stamped at, exported
 // for the gate that writes one only once every reader reads it.
