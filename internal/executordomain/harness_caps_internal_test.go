@@ -125,3 +125,29 @@ func TestAHarnessSetAtEveryCapIsOneReadAnswer(t *testing.T) {
 	}
 	t.Logf("the worst set answers in %d of %d bytes", len(answer), statelog.AnswerBytes)
 }
+
+// WHAT MOVING A FILE INTO AN OBJECT SAVES ITS RECORD IS WHAT ITS OWN PUT LOSES,
+// whatever its text escapes to: the writer moves files by it until they should fit,
+// and encodes the whole record only then.
+//
+// Mutation, red: size a put by its content's length.
+func TestAMovedFileIsSizedByItsOwnPut(t *testing.T) {
+	t.Parallel()
+	w := &Writer{now: func() time.Time { return time.Unix(1796112000, 0).UTC() }}
+	record := HarnessFiles{V: baseRecordVersion, Handle: "swe", Harness: "claude-code", Put: []HarnessPut{
+		{Path: "memory/a.md", Kind: executorkeep.FileMemory, Content: "a"},
+		{Path: "memory/<b>.md", Kind: executorkeep.FileMemory, Content: strings.Repeat("<\"\n\u2028é", 100),
+			Entries: []HarnessEntries{{Turn: "t1", Keys: []string{"k"}}}}}}
+	size := func() int {
+		n, err := w.harnessRecordSize(Call{OpID: "op"}, OpHarnessApply, record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	whole, put := size(), putSize(record.Put[1])
+	record.Put[1].Content, record.Put[1].Object, record.Put[1].ObjectSize = "", "2026/12/23/key", 900
+	if saved, own := whole-size(), put-putSize(record.Put[1]); saved != own || saved <= 0 {
+		t.Errorf("moving a file saves its record %d bytes, and its put is %d smaller", saved, own)
+	}
+}

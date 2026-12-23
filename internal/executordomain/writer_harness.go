@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -936,8 +937,16 @@ func (w *Writer) packHarness(ctx context.Context, c Call, objects HarnessObjects
 		if size <= MaxRecordBytes {
 			break
 		}
-		if i := largestInline(record.Put); i >= 0 {
+		// EACH MOVE IS SIZED BY ITS OWN PUT, and the whole record encoded again only
+		// once they should do: encoded for every file of a full set, and again in
+		// every plan, one write took minutes.
+		moved := false
+		for i := largestInline(record.Put); i >= 0 && size > MaxRecordBytes; i = largestInline(record.Put) {
+			size -= putSize(record.Put[i])
 			putObject(i)
+			size, moved = size+putSize(record.Put[i]), true
+		}
+		if moved {
 			continue
 		}
 		if p.op != OpHarnessApply || len(record.Put) == 0 {
@@ -988,6 +997,12 @@ func (w *Writer) harnessRecordSize(c Call, op OpKind, record HarnessFiles) (int,
 		return 0, err
 	}
 	return len(decided.Payload), nil
+}
+
+// putSize is what put takes of its record, encoded.
+func putSize(put HarnessPut) int {
+	raw, _ := json.Marshal(put) // strings and numbers cannot fail to encode
+	return len(raw)
 }
 
 // largestInline is the put with the most content inline, -1 where none is.
