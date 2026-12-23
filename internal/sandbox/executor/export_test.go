@@ -21,6 +21,9 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
+// MaxCodexSocketPath is the longest socket path a Codex run is started with.
+const MaxCodexSocketPath = maxCodexSocketPath
+
 // ClearOf is the script box's clear wrote for its shell to source
 // ([Paths.ClearScript]), failing t where none was written and sourced.
 func ClearOf(t testing.TB, box *sandbox.FakeSandbox) string {

@@ -151,8 +151,8 @@ func TestNoPackOrSaveIsAnArgument(t *testing.T) {
 }
 
 // NOR IS CODEX'S PUT-BACK AND HOLD: a launch has the box's shell source both from
-// [Paths.ClearScript]. [TestNoLaunchIsAnArgument] does not reach them under its long
-// home, where Codex's socket is refused first.
+// [Paths.ClearScript]. [TestNoLaunchIsAnArgument] meets them under the longest home
+// Codex's socket allows alone, where one argument still holds both.
 //
 // Mutation: hand the box the script itself, and it is red.
 func TestCodexsPutBackAndHoldAreNoArgument(t *testing.T) {
