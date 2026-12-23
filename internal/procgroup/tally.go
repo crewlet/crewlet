@@ -97,7 +97,7 @@ func (t *Tally) Forget(value string) {
 // Uses is what this process and everything below it use, and apart from that, by each
 // of values, what is used by everything started with it and all below that, those that
 // have ended and were waited for included; a value nothing was started with is absent.
-// ctx bounds its one wait ([Tally.usesOf]).
+// ctx bounds its one wait, and needs a deadline ([Tally.usesOf]).
 //
 // EACH PROCESS COUNTS ONCE, for the nearest to it, itself first, that was
 // started so or is this process. So what this process starts for a value is that

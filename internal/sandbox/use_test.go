@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -390,6 +391,46 @@ func TestAHeldOutputBlindsNoReading(t *testing.T) {
 	if err := <-over; !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled, the command answered %v", err)
 	}
+}
+
+// endless tells nothing until its context ends.
+type endless struct{}
+
+func (endless) Uses(ctx context.Context, _ map[string]bool) (procgroup.Use, map[string]procgroup.Use, error) {
+	<-ctx.Done()
+	return procgroup.Use{}, nil, ctx.Err()
+}
+
+// A COUNT OF THE PROCESSES THAT DOES NOT END HOLDS NOTHING ELSE UP: within [useWait]
+// the node is told every box it has and what its containers use, and that this process
+// and the direct boxes could not be told.
+//
+// Mutation: count with the reading's own context, and this never ends.
+func TestACountThatDoesNotEndHoldsUpNothingElse(t *testing.T) {
+	t.Parallel()
+	root, r := t.TempDir(), newCountingRuntime(t)
+	r.says(t, "container", "/"+ContainerPrefix+"box1 "+containerID+" 0 exited\n")
+	l := containerCell(root, r, nil)
+	recorded(t, l, "box1", boxRun{TurnID: "t1", Placement: Container})
+	recorded(t, l, "box2", boxRun{TurnID: "t2", Placement: Direct})
+	m := &Manager{providers: map[Placement]Provider{Container: l}}
+	synctest.Test(t, func(t *testing.T) {
+		began := time.Now()
+		own, boxes, err := machineUse(t.Context(), m, endless{})
+		if took := time.Since(began); took != useWait {
+			t.Errorf("the reading took %s, want %s", took, useWait)
+		}
+		if own != nil || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("this process uses %+v, %v; want that it could not be told", own, err)
+		}
+		told := map[string]*procgroup.Use{}
+		for _, b := range boxes {
+			told[b.SandboxID] = b.Use
+		}
+		if len(told) != 2 || told["box1"] == nil || *told["box1"] != (procgroup.Use{}) || told["box2"] != nil {
+			t.Errorf("the boxes say %+v, want the container's figure and none for the direct one", told)
+		}
+	})
 }
 
 // selfTime is the processor time this process has had, none of a child's in it.

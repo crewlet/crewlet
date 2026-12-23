@@ -84,9 +84,8 @@ func TestANodesStatusRecordCarriesWhatItsMachineIsDoing(t *testing.T) {
 	})
 }
 
-// A NODE THAT STOPS WAITS FOR NO READING: the context its meter reads with ends as the
-// meter is stopped, which is the one bound of a reading that waits for a child's end to
-// be told ([procgroup.Tally.Uses]).
+// A NODE THAT STOPS WAITS FOR NO READING, however long its runtimes and its processes
+// still have to answer: the context its meter reads with ends as the meter is stopped.
 //
 // Mutation: read with the context the meter was started with, and the stop never
 // returns.

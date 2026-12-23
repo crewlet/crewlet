@@ -46,7 +46,9 @@ const settleWait = 50 * time.Millisecond
 // stands: that child's time may be in it twice, or as this process's own.
 //
 // SO IT WAITS UNTIL SUCH A CHILD'S OWN WAIT HAS SAID WHAT IT HAD, a goroutine's turn
-// away. ctx IS THE ONE BOUND OF THAT, so it is one that its caller's stop ends.
+// away. ctx IS THE ONE BOUND OF THAT, AND NEEDS A DEADLINE: a child that runs on where
+// /proc hides it (hidepid, for one that became another user's) reads as one that has
+// ended, and says nothing until it does.
 func (t *Tally) usesOf(ctx context.Context, sys processes, values map[string]bool) (Use, map[string]Use, error) {
 	until := time.Now().Add(settleWait)
 	for pause := time.Millisecond; ; pause = min(2*pause, settleWait) {
@@ -81,7 +83,9 @@ func (t *Tally) usesOf(ctx context.Context, sys processes, values map[string]boo
 		case <-said:
 		case <-again:
 		case <-ctx.Done():
-			return Use{}, nil, fmt.Errorf("procgroup: reading what processes use was called off: %w", ctx.Err())
+			return Use{}, nil, fmt.Errorf("procgroup: what processes use could not be read in time: a child of "+
+				"this process had ended each time and was not counted yet, or runs where /proc hides it "+
+				"(hidepid): %w", ctx.Err())
 		}
 	}
 }
