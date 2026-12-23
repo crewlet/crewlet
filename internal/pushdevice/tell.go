@@ -107,6 +107,9 @@ func (d *Devices) Tell(ctx context.Context, to To, m webpush.Message) webpush.Ou
 		return webpush.Retry
 	}
 	switch {
+	case answer.Outcome == webpush.Gone && !d.settled(ctx, rec):
+		d.rest(to.ID, leastRest)
+		return webpush.Retry
 	case answer.Outcome == webpush.Gone:
 		d.gone(ctx, rec, answer)
 	case refusesTheToken(answer):
@@ -134,6 +137,13 @@ func (d *Devices) Tell(ctx context.Context, to To, m webpush.Message) webpush.Ou
 // the message: 401 and 403 (RFC 8292, section 4.2).
 func refusesTheToken(a webpush.Answer) bool {
 	return a.Outcome == webpush.Refused && (a.Status == http.StatusUnauthorized || a.Status == http.StatusForbidden)
+}
+
+// settled reports whether a device was added long enough ago for its push
+// service to know it ([knownWithin]).
+func (d *Devices) settled(ctx context.Context, rec coord.PushDevice) bool {
+	now, err := coord.ReadStoreNow[coord.InPositions](ctx, d.o.Records)
+	return err == nil && rec.AddedAt.StoodFor(now, knownWithin)
 }
 
 // gone ends a device its push service has no subscription for any more. One
