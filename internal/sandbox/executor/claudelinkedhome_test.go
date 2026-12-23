@@ -13,46 +13,56 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
 
-// A CLAUDE CODE RUN STARTS ONLY WHERE THE HOME'S `.claude` REALLY LIES IN THE
-// BOX'S HOME, in a box of every backend: linked out, or behind a link to nothing,
-// neither the question a launch may ask first nor the launch itself writes a byte
-// in the home or where the link leads, a link standing there and what it leads to
-// included, and each names the directory. An absolute link that stays in the home
-// is no reason.
+// A CLAUDE CODE RUN OVER A `.claude` LINKED OUT OF THE HOME NEEDS A RELEASE THAT
+// KEEPS ITS SIGN-IN THERE, in a box of every backend: an older one, or a link to
+// nothing, refuses the question a launch may ask first and the launch itself, each
+// naming the directory and neither writing a byte in the home or where the link
+// leads, a link standing there and what it leads to included. A release that
+// cannot be read is no reason, and neither is an older one over a link that stays
+// in the home.
 //
-// Mutations, each red: ask the home of the question alone, or of the launch
-// alone; ask it after the launch's clear; pass over a link that leads out, or one
-// that leads nowhere; refuse every link.
-func TestAClaudeRunStartsOnlyWhereItsDirectoryLiesInTheHome(t *testing.T) {
+// Mutations, each red: ask it of the question alone, or of the launch alone; ask
+// it after the launch's clear; pass over an older release, or a link that leads
+// nowhere; refuse a release it cannot read; ask the release of every home.
+func TestAClaudeRunOverALinkedDirectoryNeedsAReleaseThatSignsInThere(t *testing.T) {
 	backends := homeBackends(t)
 	t.Parallel()
+	const old, printed = "2.1.143 (Claude Code)", `echo '2.1.322 (Claude Code)'; exit 0`
 	for _, b := range backends {
 		t.Run(b.name, func(t *testing.T) {
 			t.Parallel()
-			c := newLinkedCase(t, executor.ClaudeCodeName, b, b.box(t))
-			home := c.box.Home()
-			dir, stream := executor.PathsFor(c.box).ClaudeConfigDir(), executor.PathsFor(c.box).Stream()
-			row := linkedEntry{entry: ".claude", file: "CLAUDE.md", own: "Mine.\n"}
-			// THE CASE THAT STARTS A RUN IS LAST: the cases share the box, and a run's
-			// script still clears up behind the exit code that ends it.
 			for _, tc := range []struct {
 				name   string
-				to     linkPlace
+				in     bool // the link stays in the home, by an absolute path
 				gone   bool // nothing stands where the link leads
 				linked bool // a file of the directory is itself a link
+				prints string
+				exit   int
 				says   string
 			}{
-				{name: "linked out", to: linkPlace{c.dotfiles(t, false), false}, says: " leads out of the box's home"},
-				{name: "linked out, a link in it", to: linkPlace{c.dotfiles(t, false), false}, linked: true,
-					says: " leads out of the box's home"},
-				{name: "a link out to nothing", to: linkPlace{c.dotfiles(t, false), false}, gone: true,
+				{name: "an older release", prints: old, says: " leads out of the box's home, and this box runs Claude Code " +
+					"2.1.143, older than 2.1.144"},
+				{name: "an older release, a link in it", prints: old, linked: true, says: " leads out of the box's home, and"},
+				{name: "a link out to nothing", gone: true, prints: "2.1.322 (Claude Code)", says: " is a link the box cannot follow"},
+				{name: "a link in it to nothing", in: true, gone: true, prints: "2.1.322 (Claude Code)",
 					says: " is a link the box cannot follow"},
-				{name: "a link in it to nothing", to: linkPlace{c.dotfiles(t, true), true}, gone: true,
-					says: " is a link the box cannot follow"},
-				{name: "an absolute link in it", to: linkPlace{c.dotfiles(t, true), false}},
+				{name: "the oldest release", prints: "2.1.144 (Claude Code)"},
+				{name: "no release this reads", prints: "Claude Code, built from source"},
+				{name: "no release at all", exit: 3},
+				{name: "an older release in the home", in: true, prints: old},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
-					target := c.link(t, []linkedEntry{row}, tc.to.all)[0].target
+					c := newLinkedCase(t, executor.ClaudeCodeName, b, b.box(t))
+					home, paths := c.box.Home(), executor.PathsFor(c.box)
+					bin := paths.BinDir() + "/claude"
+					stand := hostFile(t, bin)
+					if strings.Count(stand, printed) != 1 {
+						t.Fatal("the stand-in prints its release otherwise, so no case sets one")
+					}
+					writeBoxStandIn(t, c.box, bin, strings.Replace(stand, printed,
+						fmt.Sprintf("echo '%s'; exit %d", tc.prints, tc.exit), 1))
+					row := linkedEntry{entry: ".claude", file: "CLAUDE.md", own: "Mine.\n"}
+					target := c.link(t, []linkedEntry{row}, linkPlace{c.dotfiles(t, tc.in), false}.all)[0].target
 					plantFile(t, filepath.Join(target, "settings.json"), "{\"theme\": \"dark\"}\n")
 					if tc.gone {
 						if err := os.RemoveAll(target); err != nil {
@@ -66,7 +76,7 @@ func TestAClaudeRunStartsOnlyWhereItsDirectoryLiesInTheHome(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					plantFile(t, stream, "an earlier run's\n") // which a launch's clear removes
+					plantFile(t, paths.Stream(), "an earlier run's\n") // which a launch's clear removes
 					ask := func() error {
 						_, err := c.run.ReadBoxPoint(t.Context(), c.box, sandbox.PointAsk{Release: "2.1.322"})
 						return err
@@ -75,7 +85,14 @@ func TestAClaudeRunStartsOnlyWhereItsDirectoryLiesInTheHome(t *testing.T) {
 						if err := ask(); err != nil {
 							t.Errorf("the question: %v", err)
 						}
-						c.ended(t, "the launch", c.run, c.req)
+						seen := filepath.Join(home, linkedDir, "seen")
+						if err := os.RemoveAll(seen); err != nil {
+							t.Fatal(err)
+						}
+						c.ended(t, "the launch", c.run, sandbox.RunRequest{Brief: "work", Placement: c.req.Placement})
+						if _, err := os.Stat(seen); err != nil {
+							t.Errorf("the launch started no harness (%v): %s", err, hostFile(t, paths.Err()))
+						}
 						return
 					}
 					start := func() error {
@@ -91,8 +108,8 @@ func TestAClaudeRunStartsOnlyWhereItsDirectoryLiesInTheHome(t *testing.T) {
 						name string
 						do   func() error
 					}{{"the question", ask}, {"the launch", start}} {
-						if err := step.do(); err == nil || !strings.Contains(err.Error(), dir+tc.says) {
-							t.Errorf("%s answers %v, want it refused with %q", step.name, err, dir+tc.says)
+						if err := step.do(); err == nil || !strings.Contains(err.Error(), paths.ClaudeConfigDir()+tc.says) {
+							t.Errorf("%s answers %v, want it refused with %q", step.name, err, paths.ClaudeConfigDir()+tc.says)
 						}
 						for _, at := range dirs {
 							if now := standsUnder(t, at, at != home); !maps.Equal(now, stood[at]) {
@@ -103,6 +120,30 @@ func TestAClaudeRunStartsOnlyWhereItsDirectoryLiesInTheHome(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+// A RUN THAT ENDS AS NOT SIGNED IN OVER A LINKED DIRECTORY'S SIGN-IN SAYS SO ON ITS
+// ERROR STREAM, naming its release, where a person reads why it failed.
+//
+// Mutation, red: leave the end's part out of the run's script.
+func TestAClaudeRunNotSignedInOverALinkedDirectorySaysWhy(t *testing.T) {
+	t.Parallel()
+	runner, box := realBox(t)
+	p, linked := executor.PathsFor(box), t.TempDir()
+	writeBoxStandIn(t, box, p.BinDir()+"/claude", `#!/bin/sh
+case "$1" in --version) echo '2.1.330 (Claude Code)'; exit 0;; esac
+echo '{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}'
+exit 1
+`)
+	plantFile(t, filepath.Join(linked, ".credentials.json"), `{"claudeAiOauth":{"accessToken":"sk-ant-placeholder"}}`)
+	if err := os.Symlink(linked, p.ClaudeConfigDir()); err != nil {
+		t.Fatal(err)
+	}
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"})
+	want := "crewlet: Claude Code 2.1.330 did not take the sign-in in " + p.ClaudeConfigDir() + ","
+	if said := boxFile(t, box, p.Err()); res.Success || !strings.Contains(said, want) {
+		t.Errorf("the run ended with success %v and says %q, want a failure and %q", res.Success, said, want)
 	}
 }
 

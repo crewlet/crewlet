@@ -261,8 +261,9 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	// ([parseSessionRecord]).
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$s" "$k" "$w" "$v" > %s`,
 		shellword.Quote(paths.SessionRecord()))
+	// WHERE IT KEEPS ITS STATE, before what the totals read off it.
+	b.WriteString(claudeHome(paths, true))
 	b.WriteString(claudeTotalsBefore(paths))
-	b.WriteString(claudeStateLink(paths))
 	// THE RUN'S OWN SERVER CONNECTED AS IT STARTS, or the run ended saying
 	// what switched it off ([claudeGuard]).
 	watch, unwatch := overWatch(paths, claudeOver(paths), overInterrupt)
@@ -291,6 +292,7 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 		unwatch + claudeOverLine(paths))
 	b.WriteString(guardAfter)
 	line(`lost`)
+	b.WriteString(claudeHomeEnded(paths))
 	b.WriteString(claudeCapture(paths))
 	line(`chome; trap - EXIT TERM INT HUP`)
 	line(`exit "$code"`)
@@ -1142,8 +1144,8 @@ const claudeProjectDir = "crewlet"
 // ([Harness.Pins]): CLAUDE_CONFIG_DIR, the box home's `.claude`
 // ([Paths.ClaudeConfigDir]), because the project directory is read only where it
 // is set (it moves `.claude.json` there, which the script links back to the
-// home's own, [claudeStateLink]; the login stays at `.claude/.credentials.json`,
-// where a local box is seeded); CLAUDE_CODE_PROJECT_DIR_NAME, [claudeProjectDir],
+// home's own; the login stays at `.claude/.credentials.json`, where a local box
+// is seeded; over a linked `.claude` the script moves both, [claudeHome]); CLAUDE_CODE_PROJECT_DIR_NAME, [claudeProjectDir],
 // so a transcript is `<config>/projects/crewlet/<session>.jsonl` whatever the
 // working directory (2.1.234+); no self-update (the package doc's "A box's
 // release is pinned"); [claudeWorkflowsOff] as [sandbox.RunRequest.WorkflowsOn]

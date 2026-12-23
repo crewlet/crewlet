@@ -8,9 +8,14 @@ package executor
 // login shell sources can move it.
 func (p Paths) ClaudeConfigDir() string { return p.Home + "/.claude" }
 
+// ClaudeRunConfig is the directory of the box's own a Claude Code run keeps its
+// state in where [Paths.ClaudeConfigDir] is a link out of the box's home, kept
+// from run to run ([claudeHome]).
+func (p Paths) ClaudeRunConfig() string { return p.WorkDir() + "/claude-home" }
+
 // ClaudeState is the home's own `.claude.json`, where Claude Code keeps its
 // state, user and local MCP servers among it, when CLAUDE_CONFIG_DIR is unset;
-// the run's [Paths.ClaudeConfigDir] links its own copy there ([claudeStateLink]).
+// the run's configuration directory links its `.claude.json` there ([claudeHome]).
 func (p Paths) ClaudeState() string { return p.Home + "/.claude.json" }
 
 // ClaudeNotesSystem is where a Claude Code run wired to its turn's notes has
