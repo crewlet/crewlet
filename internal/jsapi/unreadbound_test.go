@@ -11,6 +11,8 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+
+	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // requests is a connection whose every request it answers itself, by subject.
@@ -41,8 +43,8 @@ func TestAReadAndItsSecondQuestionShareOneBound(t *testing.T) {
 		Type: server.JSApiMsgGetResponseType, Error: server.NewJSNoMessageFoundError()}})
 	named := reply(server.JSApiStreamInfoResponse{
 		ApiResponse: server.ApiResponse{Type: server.JSApiStreamInfoResponseType},
-		StreamInfo: &server.StreamInfo{Config: server.StreamConfig{Storage: server.FileStorage},
-			State: server.StreamState{Subjects: map[string]uint64{"log.a": 1}}},
+		ApiPaged:    server.ApiPaged{Total: 1},
+		StreamInfo:  &server.StreamInfo{Config: server.StreamConfig{Storage: server.FileStorage}},
 	})
 	for name, read := range map[string]func(context.Context, *Leader) (Message, error){
 		"Last":        func(ctx context.Context, l *Leader) (Message, error) { return l.Last(ctx, "log.a") },
@@ -73,6 +75,46 @@ func TestAReadAndItsSecondQuestionShareOneBound(t *testing.T) {
 				msg, err := read(t.Context(), leader)
 				if took := time.Since(start); took != bound || !errors.Is(err, context.DeadlineExceeded) {
 					t.Errorf("the read ended after %v with %q, %v; want its deadline at %v", took, msg.Data, err, bound)
+				}
+			})
+		})
+	}
+}
+
+// THE INDEX IS ASKED AGAIN WHILE ITS GROUP ELECTS, as a message is, within the one
+// bound a read has: a member answers for itself then and names no leader, and every
+// create asks the index before anything else. EXACT, IN A BUBBLE: a leader elected
+// at 2.5 s answers the ask at 3, and with none elected the bound ends it at 5.
+//
+// Mutation: hand a leaderless page on ([ErrLeaderless]), and both end at once.
+func TestTheIndexIsAskedAgainWhileItsGroupElects(t *testing.T) {
+	t.Parallel()
+	const bound = 5 * time.Second
+	for name, c := range map[string]struct {
+		elected, took time.Duration
+		named         bool
+	}{
+		"a leader in time": {elected: 2500 * time.Millisecond, took: 3 * jsprovision.ReAsk, named: true},
+		"none in time":     {elected: time.Minute, took: bound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				leader := &Leader{stream: "LOG", info: "info", timeout: bound, paged: new(atomic.Int64),
+					conn: requests(func(context.Context, string) (*nats.Msg, error) {
+						cluster := &server.ClusterInfo{Name: "fleet"}
+						if time.Since(start) >= c.elected {
+							cluster.Leader = "member"
+						}
+						data, err := json.Marshal(server.JSApiStreamInfoResponse{ApiPaged: server.ApiPaged{Total: 1},
+							StreamInfo: &server.StreamInfo{Config: server.StreamConfig{Storage: server.FileStorage}, Cluster: cluster}})
+						return &nats.Msg{Data: data}, err
+					})}
+				named, err := leader.Names(t.Context(), "log.a")
+				if took := time.Since(start); took != c.took || named != c.named ||
+					errors.Is(err, context.DeadlineExceeded) == c.named {
+					t.Errorf("the index named it %v after %v, %v; want %v after %v", named, took, err, c.named, c.took)
 				}
 			})
 		})

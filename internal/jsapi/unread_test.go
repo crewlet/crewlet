@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -316,5 +317,39 @@ func answering(t *testing.T, answer func(context.Context) error) (over func()) {
 		if err := <-done; err != nil {
 			t.Errorf("answering the leader's requests: %v", err)
 		}
+	}
+}
+
+// THE INDEX'S ANSWER IS SMALL, HOWEVER MANY SUBJECTS IT NAMES: it is asked for where
+// no file opens, on any filter, and a page of a hundred thousand names is past what a
+// leaf's link takes, which closes on it.
+//
+// Mutation: ask for the first page, and every name comes with it.
+func TestTheIndexsAnswerNamesNothing(t *testing.T) {
+	t.Parallel()
+	_, nc := testBrokerIn(t, "jsapi-names-test", brokertest.TempDir(t))
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := js.CreateStream(t.Context(), jetstream.StreamConfig{Name: "LOG", Subjects: []string{"log.>"}}); err != nil {
+		t.Fatalf("create the stream: %v", err)
+	}
+	names := 0
+	for i := range 200 {
+		subject := fmt.Sprintf("log.%s.%d", strings.Repeat("s", 64), i)
+		published(t, js, subject, nil)
+		names += len(subject)
+	}
+	leader, err := jsapi.NewLeader(js, "LOG")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := nc.Stats().InBytes
+	if named, err := leader.Names(t.Context(), "log.>"); err != nil || !named {
+		t.Fatalf("Names of a filter that matches 200 subjects = %v, %v", named, err)
+	}
+	if took := nc.Stats().InBytes - before; took >= uint64(names) {
+		t.Errorf("the answer took %d bytes and its subjects' names are %d: it listed them", took, names)
 	}
 }

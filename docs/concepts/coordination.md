@@ -121,6 +121,9 @@ nothing pays for the second question. A write that must find nothing, such as a
 claim, asks the index first, because the server's own check misses such a record
 too. The state logs' records and the dead letters are read the same way; one asked
 for by its position is held against what follows it, since the index names keys.
+Two losses still read as absent: a record asked for by its position that is
+**damaged** in a file that opens, and any record of a file the leading member has
+**lost**, which its index then lacks though the other members hold it.
 
 One copy that is behind still answers as the leader, and the bound on it is
 stated rather than removed. A member cut off from its peers while it leads a
