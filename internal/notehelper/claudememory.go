@@ -668,7 +668,7 @@ func (m memorySaver) send(ctx context.Context, req memorySave, slow int) (memory
 // says nothing of what lies behind it. No link is followed: a take follows none.
 func lookAt(dir string) (out map[string]memoryFile, unread []string, err error) {
 	out = map[string]memoryFile{}
-	if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
+	if at, atErr := os.Lstat(dir); atErr == nil && !at.IsDir() {
 		// NEVER READ AS EMPTY, which would say every note was removed.
 		return nil, nil, errors.New("the memory directory is a link or a file, so its notes are kept at the run's end alone")
 	}
