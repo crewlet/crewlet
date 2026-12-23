@@ -812,11 +812,11 @@ func (w *Workspace) seed(
 			}
 			continue
 		}
-		// A MIXED FILE IS SEEDED AS ITS LOGIN ALONE ([harnessprofile.FileRule.Login]),
-		// so no setting in the shared copy reaches a seat home on the engine
+		// A MIXED FILE IS SEEDED AS ITS LOGIN AND WHERE THAT GOES
+		// ([harnessprofile.FileRule.SeatLogin]), so no other setting in the shared copy reaches a seat home on the engine
 		// host, where nothing sandboxes it (Kimi Code 2.7.2 runs a home's
 		// config.toml [[hooks]]); a box is handed the file whole.
-		handed, seedErr := w.profile.FileRule(name).Login(content)
+		handed, seedErr := w.profile.FileRule(name).SeatLogin(content)
 		if seedErr != nil {
 			return generation{}, fmt.Errorf("harness: seeding %q: %w", dst, seedErr)
 		}
@@ -1898,7 +1898,7 @@ func digestOf(content []byte) string {
 
 // seedDigests is [Workspace.seedDigest] of every file of a login, by name — a
 // [generation]'s baseline's form, so a login read now compares with the one a
-// home was seeded from, on its login alone.
+// home was seeded from, on what a home is seeded with alone.
 func (w *Workspace) seedDigests(login map[string][]byte) map[string]string {
 	out := make(map[string]string, len(login))
 	for name, content := range login {
@@ -1908,11 +1908,11 @@ func (w *Workspace) seedDigests(login map[string][]byte) map[string]string {
 }
 
 // seedDigest is the digest of the login content holds, a copy of the file
-// named name ([harnessprofile.FileRule.Login]): two copies whose login is one
-// have one, whatever settings beside it differ. A copy that cannot be read for
-// its login has "", no seed's.
+// named name, and of where it goes ([harnessprofile.FileRule.SeatLogin]): two
+// copies whose login is one have one, whatever other settings differ. A copy that
+// cannot be read for its login has "", no seed's.
 func (w *Workspace) seedDigest(name string, content []byte) string {
-	seed, err := w.profile.FileRule(name).Login(content)
+	seed, err := w.profile.FileRule(name).SeatLogin(content)
 	if err != nil {
 		return ""
 	}

@@ -462,18 +462,19 @@ func TestAMixedFilesLoginChangesWithItsSettings(t *testing.T) {
 // AN ADDRESS GOES WITH ITS KEY, in every harness whose login file holds settings
 // beside the keys. In a `.env` file, for each address or endpoint of each route:
 // one of the home's is gone once a login brings a key of that route, and goes out
-// with the key. Any other mixed file is decided here: its addresses are among the
-// login's own fields, or it names none.
+// with the key, and a seat's home gets it only with its key. Any other mixed file is
+// decided here: its addresses are among the login's own fields, or it names none.
 //
 // Mutations, each red: leave a route's may_sign names or its endpoints out of the
-// rule; give a profile a mixed file not decided here.
+// rule; seed a seat's home with its keys alone, or with every address; give a
+// profile a mixed file not decided here.
 func TestAnAddressGoesWithItsKeyInEveryMixedFile(t *testing.T) {
 	t.Parallel()
 	decided := map[string]string{
 		"kimi-code config.toml": "providers", // each provider's and service's address is in its login's tables
 		"copilot config.json":   "",          // its tokens are kept by their host, and it names no address
 	}
-	routed := 0
+	routed, seated := 0, 0
 	for _, name := range BuiltinNames() {
 		p, _ := Builtin(name)
 		for file := range p.LoginKeys {
@@ -504,12 +505,23 @@ func TestAnAddressGoesWithItsKeyInEveryMixedFile(t *testing.T) {
 						if err != nil || strings.Contains(string(out), address) || !strings.Contains(string(out), "OWN") {
 							t.Errorf("%s: with %s taken out the file holds %q (%v), want no %s", name, key, out, err, address)
 						}
+						if !slices.Contains(rule.LoginKeys, key) {
+							continue
+						}
+						seated++
+						seat, err := rule.SeatLogin([]byte(home + key + "=old\n"))
+						if err != nil || !strings.Contains(string(seat), address) || strings.Contains(string(seat), "OWN") {
+							t.Errorf("%s: a seat's home gets %q of %s (%v), want it with %s alone", name, seat, key, err, address)
+						}
+						if seat, err = rule.SeatLogin([]byte(home)); err != nil || strings.Contains(string(seat), address) {
+							t.Errorf("%s: without %s a seat's home gets %q (%v), want no %s", name, key, seat, err, address)
+						}
 					}
 				}
 			}
 		}
 	}
-	if routed == 0 {
+	if routed == 0 || seated == 0 {
 		t.Error("no harness's .env file names an address of a key")
 	}
 }
