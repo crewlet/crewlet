@@ -1159,30 +1159,27 @@ func TestARemovalRecordTakesDownOnlyARemarkTheNodeHolds(t *testing.T) {
 	}
 }
 
-// A HISTORY ROW KEEPS ITS WRITER'S APPS ONLY FROM THE VERSION THAT SAYS SO
-// (ADR-0112), on the rule a field the applier already copies is held to: a
-// record older than the marker keeps an empty column whichever build applies
-// it, so no two data nodes disagree about who an item's work is for.
+// A HISTORY ROW KEEPS THE APPS ITS WRITER'S CREDENTIAL USED (ADR-0112), which is
+// what the work pickup bounds a later turn by, and an empty column for a record
+// that carries none.
 //
-// Mutation: fill the column from any record carrying apps, and the version-2
-// record below keeps them here while a node that applied it on the previous
-// build holds none.
-func TestAHistoryRowKeepsAppsOnlyFromTheVersionThatSaysSo(t *testing.T) {
+// Mutation: drop the fill, and the credential's record keeps no apps; fill it
+// from a record carrying none, and the person's keeps "null".
+func TestAHistoryRowKeepsTheAppsItsRecordCarries(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t)
 	at := time.Unix(1_700_000_100, 0).UTC()
 	for _, c := range []struct {
-		id   string
-		v    int
-		kept bool
-		want string
+		id, actor string
+		kind      worklet.AuthorKind
+		apps      []iam.Grant
+		want      string
 	}{
-		{"older", 2, false, ""},
-		{"marked", worklet.AppsKeptVersion, true, `["worklet"]`},
+		{"by-a-credential", "token:ci", worklet.AuthorOperator, []iam.Grant{iam.GrantWorklet}, `["worklet"]`},
+		{"by-a-person", "ana", worklet.AuthorHuman, nil, ""},
 	} {
 		rec := taskRecord(c.id, worklet.OpCreate, newTask(c.id), nil)
-		rec.V, rec.Actor, rec.ActorKind, rec.OperatorID = c.v, "token:ci", worklet.AuthorOperator, "token:ci"
-		rec.ActorApps, rec.ActorAppsKept = []iam.Grant{iam.GrantWorklet}, c.kept
+		rec.Actor, rec.ActorKind, rec.OperatorID, rec.ActorApps = c.actor, c.kind, c.actor, c.apps
 		if _, err := h.apply(rec, at); err != nil {
 			t.Fatalf("%s: apply: %v", c.id, err)
 		}
@@ -1194,7 +1191,7 @@ func TestAHistoryRowKeepsAppsOnlyFromTheVersionThatSaysSo(t *testing.T) {
 			t.Fatalf("%s: read the history row: %v", c.id, err)
 		}
 		if got != c.want {
-			t.Errorf("a version-%d record's history row keeps apps %q, want %q", c.v, got, c.want)
+			t.Errorf("the history row of a write %s keeps apps %q, want %q", c.id, got, c.want)
 		}
 	}
 }
@@ -1244,23 +1241,20 @@ func TestAHistoryRowKeepsWhomAnAgentsWriteWasMadeFor(t *testing.T) {
 	}
 }
 
-// A NOTICE ROW KEEPS ITS AUTHOR'S STATEMENT ONLY FROM THE VERSION THAT SAYS SO:
-// a record an older build wrote, or replayed from before the rule, leaves it
-// NULL on every node, so no two nodes keep different rows for one record.
-func TestANoticeKeepsItsAuthorsStatementOnlyFromTheVersionThatSaysSo(t *testing.T) {
+// A NOTICE ROW KEEPS ITS AUTHOR'S STATEMENT of whether the comment asks, and
+// NULL where the author made none: a person's comment states nothing, which is
+// not "asks nothing".
+func TestANoticeKeepsItsAuthorsStatement(t *testing.T) {
 	t.Parallel()
 	yes, no := true, false
 	for _, c := range []struct {
 		name   string
-		v      int
-		kept   bool
 		stated *bool
 		want   sql.NullInt64
 	}{
-		{"a version-5 record, before the rule", 5, false, &yes, sql.NullInt64{}},
-		{"a version-6 record that asks", worklet.NoticeAsksVersion, true, &yes, sql.NullInt64{Int64: 1, Valid: true}},
-		{"a version-6 record that asks nothing", worklet.NoticeAsksVersion, true, &no, sql.NullInt64{Valid: true}},
-		{"a person's comment, which states nothing", worklet.NoticeAsksVersion, false, nil, sql.NullInt64{}},
+		{"a comment that asks", &yes, sql.NullInt64{Int64: 1, Valid: true}},
+		{"a comment that asks nothing", &no, sql.NullInt64{Valid: true}},
+		{"a comment that states nothing", nil, sql.NullInt64{}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -1275,7 +1269,7 @@ func TestANoticeKeepsItsAuthorsStatementOnlyFromTheVersionThatSaysSo(t *testing.
 				&worklet.Notify{Kind: worklet.ChangeComment, Mentions: []string{"qa"}, CommentID: "c-1",
 					Snapshot: worklet.Snapshot{Key: "ENG-1", CommentAuthorKind: worklet.AuthorAgent,
 						CommentAsks: c.stated, MentionedAgents: []string{"qa"}}})
-			rec.V, rec.Actor, rec.ActorKind, rec.NoticeAsksKept = c.v, "pm", worklet.AuthorAgent, c.kept
+			rec.Actor, rec.ActorKind = "pm", worklet.AuthorAgent
 			if _, err := h.apply(rec, at.Add(time.Second)); err != nil {
 				t.Fatalf("apply the comment: %v", err)
 			}
@@ -1293,22 +1287,22 @@ func TestANoticeKeepsItsAuthorsStatementOnlyFromTheVersionThatSaysSo(t *testing.
 	}
 }
 
-// A NOTICE KEEPS WHETHER IT WOKE ITS RECIPIENT ONLY FROM THE VERSION THAT SAYS
-// SO: an agent's comment that asks nothing tells the agent it names without
-// waking it, and only a marked record at that version writes so; an older or
-// unmarked one reads as waking, as every build before the rule wrote it.
-func TestANoticeKeepsWhetherItWokeOnlyFromTheVersionThatSaysSo(t *testing.T) {
+// A NOTICE KEEPS WHETHER IT WOKE ITS RECIPIENT, by the notifier's own rule: an
+// agent's comment that asks nothing tells the agent it names without waking it,
+// and one that asks wakes it. The work pickup reads the row for the last change
+// that would have woken the seat (ADR-0112).
+//
+// Mutation: write every notice as waking, and the comment that asks nothing
+// reads as having woken qa.
+func TestANoticeKeepsWhetherItWokeItsRecipient(t *testing.T) {
 	t.Parallel()
-	no := false
 	for _, c := range []struct {
 		name string
-		v    int
-		kept bool
+		asks bool
 		want int
 	}{
-		{"a version-6 record, before the rule", 6, false, 1},
-		{"a version-7 record that is not marked", worklet.NoticeWokeVersion, false, 1},
-		{"a marked version-7 record", worklet.NoticeWokeVersion, true, 0},
+		{"a comment that asks", true, 1},
+		{"a comment that asks nothing", false, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -1322,8 +1316,8 @@ func TestANoticeKeepsWhetherItWokeOnlyFromTheVersionThatSaysSo(t *testing.T) {
 			rec := taskRecord("t-1", worklet.OpPatch, worklet.TaskPatch{Comment: &comment},
 				&worklet.Notify{Kind: worklet.ChangeComment, Mentions: []string{"qa"}, CommentID: "c-1",
 					Snapshot: worklet.Snapshot{Key: "ENG-1", CommentAuthorKind: worklet.AuthorAgent,
-						CommentAsks: &no, MentionedAgents: []string{"qa"}}})
-			rec.V, rec.Actor, rec.ActorKind, rec.NoticeWokeKept = c.v, "pm", worklet.AuthorAgent, c.kept
+						CommentAsks: &c.asks, MentionedAgents: []string{"qa"}}})
+			rec.Actor, rec.ActorKind = "pm", worklet.AuthorAgent
 			if _, err := h.apply(rec, at.Add(time.Second)); err != nil {
 				t.Fatalf("apply the comment: %v", err)
 			}

@@ -1963,7 +1963,6 @@ func (w *Writer) decideAssigning(ctx context.Context, tx *sql.Tx, stamp statelog
 	if err != nil {
 		return statelog.Decision{}, err
 	}
-	apps := w.recordedApps(carries)
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return statelog.Decision{}, fmt.Errorf("worklet: encode the %s payload "+
@@ -1976,23 +1975,16 @@ func (w *Writer) decideAssigning(ctx context.Context, tx *sql.Tx, stamp statelog
 			OpID: opID, Subject: subject, Op: op,
 			CreatedAt: at, Gen: stamp.Gen, Writer: stamp.Writer, Scope: scope,
 		},
-		Kind:      kind,
-		Mutation:  body,
-		Actor:     w.Actor,
-		ActorKind: w.ActorKind,
-		ActorApps: apps,
-		// THE HISTORY ROW KEEPS THEM from this version on (ADR-0112).
-		ActorAppsKept: len(apps) > 0,
-		// THE NOTICE ROWS KEEP THE STATEMENT from this version on.
-		NoticeAsksKept: notify != nil && notify.Snapshot.CommentAsks != nil,
-		// AND WHETHER IT WOKE EACH RECIPIENT, from this version on, where it
-		// tells somebody it does not wake.
-		NoticeWokeKept: tellsWithoutWaking(notify, w.Actor),
-		WorkingFor:     writtenFor,
-		OperatorID:     w.OperatorID,
-		TurnID:         w.TurnID,
-		Chain:          w.Chain,
-		Notify:         notify,
+		Kind:       kind,
+		Mutation:   body,
+		Actor:      w.Actor,
+		ActorKind:  w.ActorKind,
+		ActorApps:  w.recordedApps(carries),
+		WorkingFor: writtenFor,
+		OperatorID: w.OperatorID,
+		TurnID:     w.TurnID,
+		Chain:      w.Chain,
+		Notify:     notify,
 	}
 	encoded, err := record.Encode()
 	if err != nil {

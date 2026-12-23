@@ -298,11 +298,12 @@ func (d *timelineDriver) woken(before int, actor string) []string {
 	return out
 }
 
-// A COMMENT WHOSE AUTHOR STATED ASKS IS STAMPED AT THE VERSION THAT KEEPS IT, so
-// a node on a build before the rule retains it rather than applying it with no
+// A COMMENT WHOSE AUTHOR STATED ASKS IS STAMPED AT THE STATEMENT'S VERSION, so a
+// node on a build that does not read it retains it rather than applying it with no
 // statement, and two nodes never keep different notice rows for it.
 func TestAStatedCommentIsStampedSoAnOlderNodeRetainsIt(t *testing.T) {
 	t.Parallel()
+	const asksVersion = 5 // Snapshot.CommentAsks
 	for _, name := range []string{"agent_handoffs", "agent_mentions_without_ask"} {
 		tl, err := scenario.Named(name)
 		if err != nil {
@@ -323,25 +324,13 @@ func TestAStatedCommentIsStampedSoAnOlderNodeRetainsIt(t *testing.T) {
 			if err != nil || rec.Notify == nil || rec.Notify.Kind != worklet.ChangeComment {
 				continue
 			}
-			// A RECORD THAT TELLS SOMEBODY IT DOES NOT WAKE is stamped at the
-			// version that keeps that decision, whatever its statement.
-			woke := worklet.NoticeAsksVersion
-			if rec.NoticeWokeKept {
-				woke = worklet.NoticeWokeVersion
-			}
-			switch rec.Notify.Snapshot.CommentAsks {
-			case nil:
+			if rec.Notify.Snapshot.CommentAsks == nil {
 				unstated++
-				if rec.NoticeAsksKept || (!rec.NoticeWokeKept && rec.V >= worklet.NoticeAsksVersion) {
-					t.Errorf("%s: a comment that states nothing is version %d, kept %v; want below %d",
-						name, rec.V, rec.NoticeAsksKept, worklet.NoticeAsksVersion)
-				}
-			default:
-				stated++
-				if !rec.NoticeAsksKept || rec.V != woke {
-					t.Errorf("%s: a stated comment is version %d, kept %v; want %d, kept",
-						name, rec.V, rec.NoticeAsksKept, woke)
-				}
+				continue
+			}
+			stated++
+			if rec.V != asksVersion {
+				t.Errorf("%s: a stated comment is version %d, want %d", name, rec.V, asksVersion)
 			}
 		}
 		if stated == 0 || name == "agent_mentions_without_ask" && unstated == 0 {
@@ -353,7 +342,7 @@ func TestAStatedCommentIsStampedSoAnOlderNodeRetainsIt(t *testing.T) {
 
 // A STATED REFERENCE THAT WOKE ITS SEAT IS COUNTED, AND AN UNKNOWN ONE IS NOT:
 // routing wakes no stated reference today, so the case writes the regression
-// by hand; a notice an older build kept no statement on is never counted.
+// by hand; a notice whose comment stated nothing is never counted.
 func TestAStatedReferenceThatWokeIsCountedAndAnUnknownOneIsNot(t *testing.T) {
 	t.Parallel()
 	tl, err := scenario.Named("agent_mentions_without_ask")
@@ -386,7 +375,7 @@ func TestAStatedReferenceThatWokeIsCountedAndAnUnknownOneIsNot(t *testing.T) {
 	}
 	if woken != 2 || asked != 0 || told != 8 {
 		t.Fatalf("read %d woken, %d asked of %d told; want the 2 stated references woken, "+
-			"and the 6 an older build wrote counted as neither", woken, asked, told)
+			"and the 6 that state nothing counted as neither", woken, asked, told)
 	}
 }
 

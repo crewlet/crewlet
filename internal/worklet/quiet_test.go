@@ -163,9 +163,8 @@ func TestAPersonsOpenAskMakesACoAsker(t *testing.T) {
 
 // AN AGENT'S MENTION THAT ASKS NOTHING IS A REFERENCE, through the record it
 // writes (ADR-0113): an agent's "nothing for @qa" stating it asks nothing wakes
-// no agent, at the version that says so, while asking, a person's mention, and
-// an older build's comment with no statement wake qa; the person it names is
-// addressed either way.
+// no agent, at the version that says so, while asking, a person's mention, and a
+// comment with no statement wake qa; the person it names is addressed either way.
 func TestAnAgentsMentionThatAsksNothingWakesNoAgent(t *testing.T) {
 	t.Parallel()
 	r := newRoundTrip(t)
@@ -178,12 +177,10 @@ func TestAnAgentsMentionThatAsksNothingWakesNoAgent(t *testing.T) {
 		woken   bool
 		version int
 	}{
-		// STATED: stamped at the version that keeps the statement in its
-		// notice rows (one that tells qa without waking it keeps that too).
-		{"pm", worklet.AuthorAgent, ptr(false), []string{"qa"}, false, worklet.NoticeWokeVersion},
-		{"pm", worklet.AuthorAgent, ptr(true), []string{"qa"}, true, worklet.NoticeAsksVersion},
-		// AN OLDER BUILD'S, with no statement, and one naming its agents
-		// without a statement: the statement alone makes a reference.
+		{"pm", worklet.AuthorAgent, ptr(false), []string{"qa"}, false, 5},
+		{"pm", worklet.AuthorAgent, ptr(true), []string{"qa"}, true, 5},
+		// NO STATEMENT, and one naming its agents without a statement: the
+		// statement alone makes a reference.
 		{"pm", worklet.AuthorAgent, nil, nil, true, 1},
 		{"pm", worklet.AuthorAgent, nil, []string{"qa"}, true, 5},
 		{"jane", worklet.AuthorHuman, nil, nil, true, 1},

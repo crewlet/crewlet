@@ -28,22 +28,10 @@ import (
 // version no field introduced, which would drop the field it was minted for.
 const RecordVersion = CarrierGrantsVersion
 
-// AppsKeptVersion is the version from which the applier keeps a record's
-// apps on its history row; every older record keeps an empty column.
-const AppsKeptVersion = 4
-
 // WorkingForVersion is the version from which a record carries whom it was
 // written for ([MutationRecord.WorkingFor]), which the applier keeps on its
 // history row.
 const WorkingForVersion = 13
-
-// NoticeAsksVersion is the version from which the applier keeps a comment
-// author's statement on its notice rows; every older record leaves it NULL.
-const NoticeAsksVersion = 6
-
-// NoticeWokeVersion is the version from which the applier keeps on a notice row
-// whether the change woke its recipient; every older record reads it as woken.
-const NoticeWokeVersion = 7
 
 // baseRecordVersion is version 1: what every build reads, and what a record
 // carrying no versioned field is stamped at.
@@ -71,11 +59,8 @@ var versionedFields = statelog.RecordFields{
 	{Name: "MutationRecord.ActorApps", Since: 2, Path: []string{"actor_apps"}},
 	{Name: "Snapshot.ThreadOwing", Since: 3, Path: []string{"notify", "snapshot", "thread_owing"}},
 	{Name: "Snapshot.ThreadAwaiting", Since: 3, Path: []string{"notify", "snapshot", "thread_awaiting"}},
-	{Name: "MutationRecord.ActorAppsKept", Since: AppsKeptVersion, Path: []string{"actor_apps_kept"}},
 	{Name: "Snapshot.CommentAsks", Since: 5, Path: []string{"notify", "snapshot", "comment_asks"}},
 	{Name: "Snapshot.MentionedAgents", Since: 5, Path: []string{"notify", "snapshot", "mentioned_agents"}},
-	{Name: "MutationRecord.NoticeAsksKept", Since: NoticeAsksVersion, Path: []string{"notice_asks_kept"}},
-	{Name: "MutationRecord.NoticeWokeKept", Since: NoticeWokeVersion, Path: []string{"notice_woke_kept"}},
 	{Name: "TaskPatch.AskWatch", Since: 8, Path: []string{"mutation", "ask_watch"}},
 	{Name: "TaskPatch.WaitReason", Since: 9, Path: []string{"mutation", "wait_reason"}},
 	{Name: "TaskPatch.ClearStart", Since: 10, Op: string(OpPatch), Path: []string{"mutation", "clear_start"}},
@@ -769,15 +754,10 @@ type MutationRecord struct {
 	// assignee, and any other record whose wake may start an agent's turn
 	// ([Writer.carries]); absent otherwise, a gate always. The change feed and
 	// the work pickup read it, and a turn the record wakes or hands work to
-	// uses no app outside it (ADR-0109, ADR-0112, notify.FirstPartyWriter).
-	// Version 2: an older build retains such a record rather than wake a seat
+	// uses no app outside it (ADR-0109, ADR-0112, notify.FirstPartyWriter); its
+	// history row keeps them (`tracker_history.actor_apps`). Version 2: an older build retains such a record rather than wake a seat
 	// for a credential it would read as a stranger.
 	ActorApps []iam.Grant `json:"actor_apps,omitempty"`
-
-	// ActorAppsKept marks a record whose [MutationRecord.ActorApps] its
-	// history row keeps (`tracker_history.actor_apps`, ADR-0112). Version 4,
-	// so a record older than the rule keeps an empty column on every node.
-	ActorAppsKept bool `json:"actor_apps_kept,omitempty"`
 
 	// WorkingFor is whom an [AuthorAgent] record a later turn reads was
 	// written for (ADR-0109): whoever the writing turn worked for, composed
@@ -790,17 +770,6 @@ type MutationRecord struct {
 	// pickup. Version 13: an older build retains such a record rather than
 	// wake a seat for the writing agent.
 	WorkingFor *types.WorkingFor `json:"working_for,omitempty"`
-
-	// NoticeAsksKept marks a record whose comment author's statement its notice
-	// rows keep (`tracker_notifications.asks`). Version 6, so a record older than
-	// the rule leaves the column NULL on every node.
-	NoticeAsksKept bool `json:"notice_asks_kept,omitempty"`
-
-	// NoticeWokeKept marks a record that tells somebody it does not wake, whose
-	// notice rows keep whether each recipient was woken
-	// (`tracker_notifications.starts_turn`). Version 7, so a record older than
-	// the rule reads as waking every recipient on every node.
-	NoticeWokeKept bool `json:"notice_woke_kept,omitempty"`
 
 	TurnID string   `json:"turn_id,omitempty"`
 	Chain  []string `json:"chain,omitempty"`
@@ -893,9 +862,8 @@ func Decode(payload []byte) (MutationRecord, error) {
 // it to the struct in both directions.
 var knownKeys = []string{
 	"v", "op_id", "subject", "op", "created_at", "gen", "writer", "scope",
-	"expect", "mutation", "actor", "actor_kind", "actor_apps", "actor_apps_kept",
-	"notice_asks_kept", "notice_woke_kept", "working_for", "operator_id", "turn_id", "chain", "kind",
-	"notify",
+	"expect", "mutation", "actor", "actor_kind", "actor_apps",
+	"working_for", "operator_id", "turn_id", "chain", "kind", "notify",
 }
 
 // ErrFutureVersion reports a record a newer build wrote.
