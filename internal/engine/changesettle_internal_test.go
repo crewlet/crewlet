@@ -27,7 +27,7 @@ func changeNode(t *testing.T) (*Engine, []string) {
 	writer := e.native.Load().writer
 	at := time.Now().UTC()
 	key := fmt.Sprintf("C%05d", seededProjects.Add(1))
-	mustApply(t, "the project", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "the project", func() (worklet.WriteResult, error) {
 		return writer.WriteDocument(t.Context(), statelog.NewOpID(at, "project"),
 			worklet.ProjectSubject(key), "", worklet.Project{V: worklet.DocumentVersion, Key: key,
 				Name: "Changes " + key, CreatedAt: at, UpdatedAt: at}, worklet.ChangeProjectCreated, nil)
@@ -35,7 +35,7 @@ func changeNode(t *testing.T) (*Engine, []string) {
 	var ids []string
 	for i := range 2 {
 		id := fmt.Sprintf("%s-t%d", key, i)
-		mustApply(t, "task "+id, func() (worklet.WriteResult, error) {
+		mustApply(t, e, "task "+id, func() (worklet.WriteResult, error) {
 			return writer.CreateTask(t.Context(), statelog.NewOpID(at, "create"), worklet.Task{
 				V: worklet.DocumentVersion, ID: id, Project: key, Type: "task", Title: "ship it",
 				Assignee: "ceo", Status: worklet.StatusTodo, StatusGroup: worklet.GroupNotStarted,

@@ -13,12 +13,13 @@
 // WHAT IS CHECKED IS WHAT EVERY RUNNER PROMISES, whatever its harness: a run
 // that is handed its repository's instructions, and those of one it clones,
 // reaches its shell and the seat's tools, takes a person's note, is charged what
-// it spent and is held to its cap; its session, taken and carried into another
-// box, remembered there; an account its provider says is spent, read as one; and
-// the doctor's own probes on the engine's host. What one harness alone does is
-// its runner's suite's. What a runner reads of its harness's own code is held by
-// a run that says it went without nothing: each says what it did without on its
-// error stream, a name gone from that code among it.
+// it spent and is held to its cap; its session, kept with every field its harness
+// wrote and carried into another box, remembered there; an account its provider
+// says is spent, read as one; and the doctor's own probes on the engine's host.
+// What one harness alone does is its runner's suite's. What a runner reads of its
+// harness's own code is held by a run that says it went without nothing: each
+// says what it did without on its error stream, a name gone from that code among
+// it.
 //
 // A HARNESS IS SET UP AS ITS VENDOR'S OWN SERVICE HAS IT where a stand-in would
 // have it do less: its tool search on, a model of its own list named. What keeps

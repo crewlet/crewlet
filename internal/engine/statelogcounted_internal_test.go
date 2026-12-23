@@ -73,7 +73,7 @@ func TestTheSnapshotLoopCountsWhatTheTrimCounts(t *testing.T) {
 	if got, want := others(now), []string{"node-gone", "node-joiner"}; !slices.Equal(got, want) {
 		t.Fatalf("with node-gone's row the fleet counts %v beside this node, want %v", got, want)
 	}
-	mustApply(t, "evict node-gone", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "evict node-gone", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.EvictNode(ctx, statelog.NewOpID(now, "evict-node-gone"), "node-gone")
 	})
 	if got, want := others(now), []string{"node-gone", "node-joiner"}; !slices.Equal(got, want) {

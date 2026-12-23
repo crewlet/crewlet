@@ -42,22 +42,19 @@ func (AntigravityCLI) meter(context.Context, io.Reader, string, string, *passBud
 	return meterReading{}, nil
 }
 
-// Continues reports whether a conversation release writer wrote can be
-// continued in a box of release box ([carrier]): only from [agySupported] to
-// it, the one release the runner drives ([exactCarry]).
-func (AntigravityCLI) Continues(box, writer string) (bool, string) {
-	return exactCarry("Antigravity CLI", agySupported(), box, writer)
+// releases is which releases of Antigravity CLI continue a session ([releaseRule]).
+func (AntigravityCLI) releases() releaseRule {
+	return releaseRule{harness: "Antigravity CLI", floor: agySupported(), exact: true}
 }
 
-// ContinuesWriter is [AntigravityCLI.Continues] judged of the writer alone.
-func (AntigravityCLI) ContinuesWriter(writer string) (bool, string) {
-	return exactWriter("Antigravity CLI", agySupported(), writer)
+// Continues is the rule of [AntigravityCLI.releases] on a session carried to box ([carrier]).
+func (a AntigravityCLI) Continues(box, writer string) (bool, string) {
+	return a.releases().continues(box, writer)
 }
 
-// continuesInPlace is [AntigravityCLI.Continues] judged of the box alone
-// ([inPlaceGate]): its script refuses any other release before it starts.
-func (AntigravityCLI) continuesInPlace(box string) (bool, string) {
-	return exactInPlace("Antigravity CLI", agySupported(), box)
+// ContinuesWriter is [AntigravityCLI.Continues] judged of the writer alone ([carrier]).
+func (a AntigravityCLI) ContinuesWriter(writer string) (bool, string) {
+	return a.releases().writer(writer)
 }
 
 // agyConversation is the shell word of the store of the conversation whose id

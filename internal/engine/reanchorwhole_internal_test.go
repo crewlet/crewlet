@@ -30,10 +30,7 @@ func TestAReanchorIsRefusedWhileAPeerReanchoredAnotherLog(t *testing.T) {
 	if _, _, err := e.native.Load().pages.EnsureContainer(t.Context(), testActivation, "ENG", "Engineering", "here"); err != nil {
 		t.Fatalf("a page write: %v", err)
 	}
-	if res, err := e.native.Load().writer.EvictNode(t.Context(), "op-1", "node-x"); err != nil ||
-		res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("a tracker write: %+v, %v", res, err)
-	}
+	mustEvict(t, e, "a tracker write", "op-1", "node-x")
 	stats, err := pages.log.Stats(t.Context())
 	if err != nil {
 		t.Fatalf("read the pages log: %v", err)
@@ -222,9 +219,10 @@ func TestANodeThatReanchoredARebuiltLogEvictsItselfAndAnotherGoesOn(t *testing.T
 
 	// A EVICTS ITSELF while it runs: refused on the log it has not re-anchored.
 	e, back = bootNode(t, &a, cfg)
-	if on := evict(e, "from-a"); on[tracker].Err != nil || on[tracker].Outcome != statelog.OutcomeApplied || on[pages].Err == nil {
-		t.Fatalf("A's eviction of itself = tracker %+v, knowledge base %+v, want it on the tracker alone",
-			on[tracker], on[pages])
+	on := evict(e, "from-a")
+	requireGate(t, e.core.Load().log, "A's eviction of itself", on[tracker])
+	if on[pages].Err == nil {
+		t.Fatalf("A's eviction of itself on the knowledge base = %+v, want it on the tracker alone", on[pages])
 	}
 	e.Stop(context.Background())
 	back.Close(context.Background())

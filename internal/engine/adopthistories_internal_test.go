@@ -30,7 +30,7 @@ func keepsATaskAlone(t *testing.T, b *config.Bootstrap, cfg *config.Company, pas
 	e, back := bootNode(t, b, cfg)
 	waitUntil(t, 20*time.Second, "B to admit seats", hydrated(t, e))
 	at := time.Now().UTC()
-	mustApply(t, "the task on B alone", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "the task on B alone", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.CreateTask(t.Context(), "op-only-b", worklet.Task{
 			V: worklet.DocumentVersion, ID: onlyOnB, Project: "ENG", Type: "task", Title: onlyOnBTitle,
 			Status: worklet.StatusTodo, StatusGroup: worklet.GroupNotStarted, Priority: worklet.PriorityNormal,

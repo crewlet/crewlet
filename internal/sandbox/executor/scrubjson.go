@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math/bits"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/jsonscan"
@@ -456,6 +457,9 @@ type jsonRewrite struct {
 	// gate is held while a name or a string past [scrubPieceBaseBytes] is
 	// scrubbed: an export's, whose text is never one piece of its own.
 	gate pieceGate
+	// record says each text is a transcript's line, whose own object's
+	// members its harness alone names ([ownFields]).
+	record bool
 }
 
 // rewriteFrame is one open object or array.
@@ -691,9 +695,9 @@ func (j *jsonRewrite) name() error {
 		}
 	}
 	reads := namesRead[f.role]
-	capMax := 0
+	capMax := j.scrub.ownMax
 	if reads != nil {
-		capMax = nameCaptureBytes
+		capMax = max(capMax, nameCaptureBytes)
 	}
 	j.key.reset()
 	if err := j.text(&j.key, capMax); err != nil {
@@ -702,12 +706,20 @@ func (j *jsonRewrite) name() error {
 	if err := j.out.writeByte(':'); err != nil {
 		return err
 	}
-	f.credential = f.under || j.key.Credential()
+	f.credential = f.under || (j.key.Credential() && !j.ownField())
 	f.member = readOther
 	if reads != nil && !j.str.over {
 		f.member = reads[string(j.str.capture)]
 	}
 	return nil
+}
+
+// ownField reports whether the name just written is one of its harness's own
+// fields ([ownFields]).
+func (j *jsonRewrite) ownField() bool {
+	own, name := j.scrub.own, string(j.str.capture)
+	return slices.Contains(own.anywhere, name) ||
+		(j.record && len(j.frames) == 1 && slices.Contains(own.record, name))
 }
 
 // stringValue writes a string value as it is kept: under a credential's key,

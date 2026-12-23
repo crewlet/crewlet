@@ -235,7 +235,7 @@ func TestATickRemovesTheAnchorsBelowWhatItPurged(t *testing.T) {
 	e, back, running := trimmedTracker(t)
 	at := time.Now().UTC()
 	for _, key := range []string{"ENG", "OPS"} {
-		mustApply(t, "the project "+key, func() (worklet.WriteResult, error) {
+		mustApply(t, e, "the project "+key, func() (worklet.WriteResult, error) {
 			return e.native.Load().writer.WriteDocument(t.Context(), "op-"+key,
 				worklet.ProjectSubject(key), "", worklet.Project{
 					V: worklet.DocumentVersion, Key: key, Name: "Project " + key,
@@ -344,7 +344,7 @@ func TestATickThatPurgesNothingSweepsBelowTheLogsFirstRecord(t *testing.T) {
 	t.Parallel()
 	e, back, running := trimmedTracker(t)
 	at := time.Now().UTC()
-	mustApply(t, "the project", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "the project", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.WriteDocument(t.Context(), "op-ENG",
 			worklet.ProjectSubject("ENG"), "", worklet.Project{
 				V: worklet.DocumentVersion, Key: "ENG", Name: "Engineering",
@@ -400,7 +400,7 @@ func TestTheTrimsOwnDepsSignTheTrimmedRecord(t *testing.T) {
 	t.Parallel()
 	e, back, running := trimmedTracker(t)
 	at := time.Now().UTC()
-	mustApply(t, "the project", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "the project", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.WriteDocument(t.Context(), "op-ENG",
 			worklet.ProjectSubject("ENG"), "", worklet.Project{
 				V: worklet.DocumentVersion, Key: "ENG", Name: "Engineering",
