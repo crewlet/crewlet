@@ -127,6 +127,7 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		}
 	})
 	if taken.err == nil {
+		c.fact(t, "kept", func(f *fact) { f.keptWhole(run, taken) })
 		c.continued(t, taken)
 	}
 
@@ -518,10 +519,11 @@ func (r ran) agentRequests() int {
 // takenSession is a run's session as a capture keeps it.
 type takenSession struct {
 	archive sandbox.SessionArchive
-	body    []byte
-	count   *sandbox.ResumedCount
-	anchor  string
-	err     error
+	// packed is what the run packed, and body that as the take keeps it.
+	packed, body []byte
+	count        *sandbox.ResumedCount
+	anchor       string
+	err          error
 	// resumeRead is whether this build read how its release resumes one
 	// ([sandbox.TakenSession.ResumeRead]).
 	resumeRead bool
@@ -530,6 +532,12 @@ type takenSession struct {
 // take takes the session of r, box's last run, as the engine's capture does.
 func (c *check) take(t *testing.T, box sandbox.Sandbox, r ran) takenSession {
 	t.Helper()
+	var out takenSession
+	if r.Captured != nil {
+		if out.packed, out.err = os.ReadFile(r.Captured.Path); out.err != nil {
+			return out
+		}
+	}
 	taken, err := c.runner.TakeSession(t.Context(), box, sandbox.SessionTake{
 		Session: r.SessionID, MaxBytes: executorkeep.SessionMaxBytes, Scrub: []string{key},
 		Spool: sandbox.SessionSpool{Dir: t.TempDir(), Take: func(int64) error { return nil }, Give: func(int64) {},
@@ -541,7 +549,7 @@ func (c *check) take(t *testing.T, box sandbox.Sandbox, r ran) takenSession {
 	if err != nil {
 		return takenSession{err: err}
 	}
-	out := takenSession{archive: taken.Archive, resumeRead: taken.ResumeRead}
+	out.archive, out.resumeRead = taken.Archive, taken.ResumeRead
 	out.body, out.err = io.ReadAll(taken.Body)
 	_ = taken.Body.Close()
 	if taken.Count != nil {
