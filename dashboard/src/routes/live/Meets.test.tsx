@@ -275,6 +275,25 @@ test("an objection is drawn with its reason under the outcome", async () => {
   expect(screen.getByText("The migration needs Monday.")).toBeTruthy();
 });
 
+// WHERE THE OUTCOME WAS POSTED IS SAID ONCE IT WAS, by the words the engine
+// names the place with. Mutation: draw the place's id, or the line without one.
+test("the outcome says where it was posted, once it was", async () => {
+  const closed = meet({
+    status: "closed",
+    closed_by: "pm",
+    close_reason: "outcome",
+    closed_at: "2026-12-20T10:05:00Z",
+  });
+  mount({ meet: () => answer({ meet: closed, outcome: "Launch on Friday." }) });
+  expect(await screen.findByText("Launch on Friday.")).toBeTruthy();
+  expect(screen.queryByText(/Posted on/)).toBeNull();
+  cleanup();
+
+  const posted = { ...closed, outcome_posted: { kind: "work_item", id: "t-7", text: "ENG-7" } };
+  mount({ meet: () => answer({ meet: posted, outcome: "Launch on Friday." }) });
+  expect((await screen.findByText(/Posted on/)).textContent).toBe("Posted on Task: ENG-7.");
+});
+
 // A RUN IS ITS SEAT AND ITS TURN: one of the caller's own runs (`pm/t-9`) is
 // named as its seat, with a link to the run's transcript, wherever a key names
 // it, and its row says it is another run of that seat.

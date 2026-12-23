@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/caveat"
+	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -99,6 +100,19 @@ type Result struct {
 	// reason: it is for the run's record of what its turn read, which a
 	// seat's harness memory is attributed by (ADR-0211).
 	Read []provenance.Author
+
+	// Posted is where a call that LANDED put words people read, a comment or a
+	// message, and those words: set by the engine's own tools alone. NEVER
+	// RENDERED, for Cause's reason: it is for the run's record, which finds in
+	// it where a meet's outcome was posted (internal/engine's outcomePosted).
+	Posted Posted
+}
+
+// Posted is one post: the object it is on, as a line names it, and its words.
+// Zero is no post.
+type Posted struct {
+	On    named.Ref
+	Words string
 }
 
 // Callable is the least a phase surface needs to offer something to a model

@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -1046,6 +1047,7 @@ func (t *commentOnPage) CallForTurn(ctx context.Context, turn *turnctx.Turn, arg
 	case err != nil:
 		return pageReadFailure(ctx, CommentOnPageTool, err), nil
 	}
+	on := named.PageRef(detail.Page.ID, detail.Page.Title)
 
 	// AN EDIT IS THE SAME GESTURE, which is why it is this tool rather than
 	// a sixth name in the registry: a model correcting its own remark is
@@ -1065,12 +1067,12 @@ func (t *commentOnPage) CallForTurn(ctx context.Context, turn *turnctx.Turn, arg
 			return pageUnknown(CommentOnPageTool, written.Outcome, editNext), nil
 		}
 		t.deps.settle(ctx, written.Outcome.Position)
-		return pageReceipt(ctx, turn, actor, map[string]any{
+		return posting(on, body)(pageReceipt(ctx, turn, actor, map[string]any{
 			"comment_id": comment.ID, "page": detail.Page.Title,
 			"edited": true, "revision": written.Revision,
 			"outcome":  outcomeOf(written.Outcome),
 			"position": positionOf(written.Outcome.Position),
-		})
+		}))
 	}
 
 	in := doclet.NewComment{
@@ -1108,12 +1110,12 @@ func (t *commentOnPage) CallForTurn(ctx context.Context, turn *turnctx.Turn, arg
 			commentNext(written.Outcome.Unvouched)), nil
 	}
 	t.deps.settle(ctx, written.Outcome.Position)
-	return pageReceipt(ctx, turn, actor, map[string]any{
+	return posting(on, body)(pageReceipt(ctx, turn, actor, map[string]any{
 		"comment_id": comment.ID, "page": detail.Page.Title,
 		"mentioned": comment.Mentions, "revision": written.Revision,
 		"outcome":  outcomeOf(written.Outcome),
 		"position": positionOf(written.Outcome.Position),
-	})
+	}))
 }
 
 // outcomeOf is a page write's outcome as its receipt states it, as every work
