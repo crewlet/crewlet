@@ -9,9 +9,10 @@ import (
 )
 
 // BoxUses are what each seat's last boxes used, in whichever cell, one record
-// per seat, so every node knows what the seat's next box may need (ADR-0194). In
-// the positions register, which no clock ages: a use is read only within its
-// reader's horizon, and a removed seat's record goes with it.
+// per seat, so every node knows what the seat's next box may need (ADR-0194) and
+// how much of a node the seat takes up (internal/seat/placement). In the positions
+// register, which no clock ages: a use is read only within its reader's horizon,
+// and a removed seat's record goes with it.
 type BoxUses interface {
 	// SeatBoxUse is seat's record, false where none is kept.
 	SeatBoxUse(ctx context.Context, seat uuid.UUID) (SeatBoxUse, bool, error)
@@ -23,10 +24,23 @@ type BoxUses interface {
 	DeleteSeatBoxUse(ctx context.Context, seat uuid.UUID) error
 }
 
-// SeatBoxUse is what one seat's last boxes used, oldest first.
+// SeatBoxUse is what one seat's last boxes used, oldest first, and what its runs on
+// nodes' own machines come to.
 type SeatBoxUse struct {
 	Seat  uuid.UUID `json:"seat"`
 	Boxes []BoxUse  `json:"boxes"`
+	Runs  RunsUse   `json:"runs,omitzero"`
+}
+
+// RunsUse is what every run of a seat on a node's own machine used, added up, each
+// counting for less the longer it is over (internal/sandbox, KeepSeatUse): the
+// processor time and the memory times how long it was held, as of At, counted since
+// Since. Its zero is a seat that had none.
+type RunsUse struct {
+	CPUSeconds       float64   `json:"cpu_seconds,omitempty"`
+	MemoryMiBSeconds float64   `json:"memory_mib_seconds,omitempty"`
+	Since            time.Time `json:"since,omitzero"`
+	At               time.Time `json:"at,omitzero"`
 }
 
 // BoxUse is what one box used at most, and of CPU also on average over the time
@@ -59,6 +73,13 @@ func (u SeatBoxUse) Validate() error {
 		case b.At.IsZero():
 			return errors.New("coord: a box's use needs the instant its box ended")
 		}
+	}
+	switch r := u.Runs; {
+	case r == (RunsUse{}):
+	case r.CPUSeconds < 0 || r.MemoryMiBSeconds < 0:
+		return errors.New("coord: what a seat's runs used is never negative")
+	case r.Since.IsZero() || r.At.IsZero():
+		return errors.New("coord: what a seat's runs used says since when and as of when it counts")
 	}
 	return nil
 }
