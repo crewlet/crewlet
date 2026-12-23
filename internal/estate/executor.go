@@ -59,6 +59,8 @@ type ExecutorReader interface {
 		fresh statelog.Freshness) (executordomain.HarnessUnmerged, error)
 	HarnessSaved(ctx context.Context, handle, harness, launch string,
 		fresh statelog.Freshness) (executordomain.HarnessSavedCopies, error)
+	HarnessOpen(ctx context.Context, handle, harness string,
+		fresh statelog.Freshness) (executordomain.HarnessOpenTexts, error)
 	BoxArchive(ctx context.Context, handle, turn string,
 		fresh statelog.Freshness) (executorkeep.BoxArchiveRow, error)
 	AgedBoxArchives(ctx context.Context, cutoff time.Time, limit int) ([]executorkeep.BoxArchiveRow, error)
@@ -371,6 +373,30 @@ type executorHarnessSavedArgs struct {
 	Harness string
 	Launch  string
 	Fresh   statelog.Freshness
+}
+
+type executorHarnessOpenArgs struct {
+	Handle  string
+	Harness string
+	Fresh   statelog.Freshness
+}
+
+// The texts beside a set its next launch shows: [executorkeep.HarnessUnmergedMaxBytes]
+// of them, which JSON may write sixfold.
+var opExecutorHarnessOpen = define("executor.harness_open", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorHarnessOpenArgs) (executordomain.HarnessOpenTexts, error) {
+		r, err := b.executorReader()
+		if err != nil {
+			return executordomain.HarnessOpenTexts{}, err
+		}
+		return r.HarnessOpen(ctx, a.Handle, a.Harness, a.Fresh)
+	}).ownBound(statelog.AnswerBytes)
+
+// HarnessOpen answers the texts a seat's runs left that its next launch shows.
+func (x ExecutorReads) HarnessOpen(ctx context.Context, handle, harness string,
+	fresh statelog.Freshness) (executordomain.HarnessOpenTexts, error) {
+	return call(ctx, x.r, opExecutorHarnessOpen, nil, executorHarnessOpenArgs{Handle: handle, Harness: harness,
+		Fresh: fresh})
 }
 
 // What a job saved last of each file of a set, no contents: a digest a file and

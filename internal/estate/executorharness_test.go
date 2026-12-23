@@ -137,6 +137,13 @@ func TestASetsInstantsAtTheirCapsCrossTheEstateRouter(t *testing.T) {
 	for i := range executorkeep.HarnessSetMaxEntries {
 		instants.Turns[fmt.Sprintf("%0*d", executorkeep.TurnIDMaxBytes, i)] = at
 	}
+	open := executordomain.HarnessOpenTexts{Complete: true}
+	for i := range executorkeep.HarnessUnmergedMax {
+		open.Texts = append(open.Texts, executordomain.HarnessUnmerged{Path: path(i), Kind: executorkeep.FileMemory,
+			Digest: strings.Repeat("d", 64), Turn: strings.Repeat("t", executorkeep.TurnIDMaxBytes),
+			Content: strings.Repeat("\x01", executorkeep.HarnessUnmergedMaxBytes/executorkeep.HarnessUnmergedMax)})
+	}
+	t.Logf("the texts a launch shows at their caps: %d bytes", crossesTheRouter(t, opExecutorHarnessOpen.spec, open))
 	saved := executordomain.HarnessSavedCopies{Files: map[string]executordomain.HarnessSavedFile{}, Complete: true}
 	for i := range executorkeep.HarnessSetMaxFiles {
 		base := executorkeep.FileBase{Digest: strings.Repeat("d", 64), Unsplit: true, Executable: true}

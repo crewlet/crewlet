@@ -602,6 +602,14 @@ func (l *logbook) HarnessFile(_ context.Context, handle, harness, path string,
 	return harnessFileOf(handle, harness, path), nil
 }
 
+func (l *logbook) HarnessOpen(_ context.Context, _, harness string, fresh statelog.Freshness) (
+	executordomain.HarnessOpenTexts, error) {
+	l.asked("harness_open", fresh)
+	return executordomain.HarnessOpenTexts{Texts: []executordomain.HarnessUnmerged{{Path: harness + ".md",
+		Kind: executorkeep.FileMemory, Digest: "d1", Size: 4, Content: "text", Turn: "t1", KeptAt: time.Unix(1, 0).UTC(),
+		Provenance: &executorkeep.TurnProvenance{Turn: "t1"}, Shown: 1}}, Complete: true}, nil
+}
+
 func (l *logbook) HarnessSaved(_ context.Context, _, _, launch string, fresh statelog.Freshness) (
 	executordomain.HarnessSavedCopies, error) {
 	l.asked("harness_saved", fresh)
@@ -850,6 +858,14 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		executordomain.ErrNotFound) {
 		t.Errorf("a harness file the set does not hold crossed as %v", err)
 	}
+
+	open, err := reads.HarnessOpen(ctx, "swe", "claude-code", linearizable)
+	if err != nil || len(open.Texts) != 1 || open.Texts[0].Content != "text" {
+		t.Errorf("the texts a launch shows = (%+v, %v)", open, err)
+	}
+	whole(t, "the texts a launch shows", open)
+	hereOpen, err := here.HarnessOpen(ctx, "swe", "claude-code", linearizable)
+	sameHere(t, "the texts a launch shows", open, hereOpen, err)
 
 	saved, err := reads.HarnessSaved(ctx, "swe", "claude-code", "l1", linearizable)
 	if err != nil || saved.Files["l1.md"].Base == nil {
