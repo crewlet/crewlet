@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -38,6 +40,49 @@ func (l *lineLog) count(msg string) int {
 		}
 	}
 	return n
+}
+
+// A READER THE BROKER WILL NOT PLACE IS A FAULT OF THE LOOP'S, like a failed fetch: said
+// once as it starts, reported past the retry budget by what every standing applier is
+// ([statelog.Runner.Fault]), and nothing is fetched through it meanwhile.
+//
+// Mutation: the loop goes on to fetch though its reader was not placed.
+func TestAReaderTheBrokerWillNotPlaceIsAFaultOfTheLoop(t *testing.T) {
+	t.Parallel()
+	lines := &lineLog{}
+	h := newApplyHarnessOn(t, probeDomain{}, store.Options{},
+		func(d *statelog.RunnerDeps) { d.Logger = slog.New(slog.NewJSONHandler(lines, nil)) })
+	h.fetch.offer(1, env(1, "edit", "o1", "op-1", 1))
+	loop := h.looping(t)
+	until(t, "the write before", func() bool { return h.runner.Committed().Seq >= 1 })
+
+	const refusals = 1 << 20
+	h.fetch.mu.Lock()
+	h.fetch.unplaced, h.fetch.failures = refusals, 1
+	h.fetch.mu.Unlock()
+	asked := func(n int) (fetches int) {
+		until(t, "the loop to ask for its reader's place again", func() bool {
+			h.fetch.mu.Lock()
+			defer h.fetch.mu.Unlock()
+			fetches = h.fetch.fetches
+			return h.fetch.unplaced <= refusals-n
+		})
+		return fetches
+	}
+	first := asked(1)
+	if again := asked(3); again != first {
+		t.Errorf("the loop fetched %d time(s) through a reader the broker had not placed", again-first)
+	}
+	if got := lines.count("statelog_apply_retrying"); got != 1 {
+		t.Errorf("%d statelog_apply_retrying lines for one reader not placed, want one", got)
+	}
+	if msg, faulted := h.runner.Fault(time.Now().Add(statelog.ApplyRetryBudget)); !faulted ||
+		!strings.Contains(msg, "did not place the consumer") {
+		t.Errorf("past the retry budget the runner's fault is %q (%t), want the broker's refusal", msg, faulted)
+	}
+	if err := loop.stop(); err != nil {
+		t.Fatalf("the applier stopped with %v", err)
+	}
 }
 
 // A COMMIT BESIDE THE LOOP IS NO RETRY OF A FAILED FETCH.

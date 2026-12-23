@@ -66,26 +66,16 @@ func TestAStrictReaderGoesBackForWhatNeverArrived(t *testing.T) {
 			},
 		},
 		// A REJOIN THAT FOUND NO DONOR runs the same runner again on the same reader.
-		"the loop ended before its commit, and runs again": {
-			arrange: func(t *testing.T, _ *js.Queue, a, b *wiredNode, hold *storetest.CommitHold) {
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				ended := make(chan error, 1)
-				go func() { ended <- a.runner.Run(ctx) }()
-				before := b.mustWrite(t, "before")
-				until(t, "the write before", func() bool { return a.runner.Committed().Seq >= before.Seq })
-				hold.Arm()
-				b.mustWrite(t, "held")
-				if err := hold.AwaitHeld(t.Context(), 1); err != nil {
-					t.Fatalf("the write never reached its commit: %v", err)
+		"the loop ended with a write at its commit, and runs again": {
+			arrange: endAtACommit(func(t *testing.T, b *wiredNode) { b.mustWrite(t, "held") }),
+		},
+		// WHOSE CHECKPOINT COMMITS BESIDE THE LOOP.
+		"the loop ended with a barrier at its commit, and runs again": {
+			arrange: endAtACommit(func(t *testing.T, b *wiredNode) {
+				if _, err := b.barrier(t.Context()); err != nil {
+					t.Fatalf("barrier: %v", err)
 				}
-				cancel()
-				hold.ReleaseFailing(errors.New("the loop ended before the commit returned"))
-				if err := <-ended; !errors.Is(err, context.Canceled) {
-					t.Fatalf("the first loop ended with %v", err)
-				}
-				a.start()
-			},
+			}),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -111,6 +101,33 @@ func TestAStrictReaderGoesBackForWhatNeverArrived(t *testing.T) {
 					"waited out its ack window", last, by.Consumer, by.Stream)
 			}
 		})
+	}
+}
+
+// endAtACommit ends a's loop with the record that held writes at its commit and one more
+// behind it, and runs it again.
+func endAtACommit(held func(t *testing.T, b *wiredNode)) func(*testing.T, *js.Queue, *wiredNode,
+	*wiredNode, *storetest.CommitHold) {
+
+	return func(t *testing.T, _ *js.Queue, a, b *wiredNode, hold *storetest.CommitHold) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ended := make(chan error, 1)
+		go func() { ended <- a.runner.Run(ctx) }()
+		before := b.mustWrite(t, "before")
+		until(t, "the write before", func() bool { return a.runner.Committed().Seq >= before.Seq })
+		hold.Arm()
+		held(t, b)
+		if err := hold.AwaitHeld(t.Context(), 1); err != nil {
+			t.Fatalf("the record never reached its commit: %v", err)
+		}
+		b.mustWrite(t, "behind")
+		cancel()
+		hold.ReleaseFailing(errors.New("the loop ended before the commit returned"))
+		if err := <-ended; !errors.Is(err, context.Canceled) {
+			t.Fatalf("the first loop ended with %v", err)
+		}
+		a.start()
 	}
 }
 
