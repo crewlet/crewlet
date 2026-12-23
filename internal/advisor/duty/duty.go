@@ -6,9 +6,11 @@
 // # When it runs
 //
 // It asks every [Tick] what is due. The rule pass (the setup and evidence
-// groups, one reading of everything) runs hourly and as soon as the setup it
-// reads changes: a new revision of the company, a seat paused or resumed, an
-// integration's reconcile. The model pass runs once a day at [ModelPassHour]
+// groups, one reading of everything) runs hourly, as soon as the setup it reads
+// changes (a new revision of the company, a seat paused or resumed, an
+// integration's reconcile), and within [EngineEvery] of what the engine says of
+// itself changing: a defect of its own, an error that keeps coming back, an alarm
+// that stays. The model pass runs once a day at [ModelPassHour]
 // on the company clock where the company assigns the Advisor a model. A
 // person's Run is a request on the log, which the holder takes on its next
 // tick, so a press on any node runs on the one that holds the duty.
@@ -82,6 +84,13 @@ const LeaseTTL = 3 * Tick
 // classes read a week, so an hour moves their counts by little.
 const RulePassEvery = time.Hour
 
+// EngineEvery is how close together runs for what the engine says of itself may
+// come. One fault says it several ways over some minutes (its errors, then the
+// alarm, then a node that restarts and is not heard from), and every run reads the
+// company's whole week, on a fleet that is struggling already. Five minutes takes a
+// fault in as one run or two.
+const EngineEvery = 5 * time.Minute
+
 // ModelPassHour is the company-clock hour the daily model pass starts at,
 // before a working day, after the night's schedules have run.
 const ModelPassHour = 6
@@ -116,15 +125,25 @@ type Reader interface {
 	// Observe reads the company once at now: every finding the rule groups
 	// observe, the sources it could not read, and the subjects the company has.
 	Observe(ctx context.Context, now time.Time) (Observed, error)
-	// Signature is a cheap read of everything the setup group reads, which
-	// changes when any of it does.
-	Signature(ctx context.Context) (string, error)
+	// Signature is a cheap read of what a run is worth starting early for.
+	Signature(ctx context.Context) (Signature, error)
 	// Holds asks a finding's premise again: whether it holds now.
 	Holds(ctx context.Context, p advisor.Premise) (bool, error)
 	// Week reads the week [from, to) a report is written for: its numbers,
 	// and the sources it could not read; [advisor.ErrWeekUnmeasured] for a
 	// week the company's records do not reach back over all of.
 	Week(ctx context.Context, from, to time.Time) ([]advisor.Metric, []string, error)
+}
+
+// Signature is what a run is worth starting early for, in two halves, each a digest
+// that changes when any of it does.
+type Signature struct {
+	// Setup is what people and integrations change, which starts a run on the next
+	// tick: whoever changed it is waiting to see what it did.
+	Setup string
+	// Engine is what the engine says of itself, which starts one at most every
+	// [EngineEvery].
+	Engine string
 }
 
 // DayReader is a [Reader] that reads a week day by day as well: each company
@@ -321,7 +340,7 @@ type Duty struct {
 	// judged on (the engine's FleetTime).
 	Fleet fleettime.Clock
 
-	signature string
+	signature Signature
 	// reported is the week whose report this holder saw written.
 	reported string
 	// deep is the deep run in flight on this holder.
@@ -358,10 +377,10 @@ func (d *Duty) Step(ctx context.Context) error {
 			return fmt.Errorf("claim the advisor's lease: %w", err)
 		}
 		if !held {
-			// A peer runs it, and this node's setup signature would be
-			// stale when it next takes over: forget it. A deep run in
-			// flight here is the new holder's to run again.
-			d.signature = ""
+			// A peer runs it, and this node's signature would be stale when
+			// it next takes over: forget it. A deep run in flight here is
+			// the new holder's to run again.
+			d.signature = Signature{}
 			d.claimed(time.Time{})
 			d.cancelDeep()
 			return nil
@@ -392,12 +411,13 @@ func (d *Duty) Step(ctx context.Context) error {
 	kept = errors.Join(kept, unowned)
 	signature, err := d.Read.Signature(ctx)
 	if err != nil {
-		log.WarnContext(ctx, "advisor_setup_signature_unread", "error", err.Error())
+		log.WarnContext(ctx, "advisor_signature_unread", "error", err.Error())
 	}
 	trigger := TriggerSchedule
 	rules := last.due(string(advisor.GroupEvidence), RulePassEvery) ||
 		last.due(string(advisor.GroupSetup), RulePassEvery)
-	if !rules && err == nil && signature != d.signature {
+	if !rules && err == nil && (signature.Setup != d.signature.Setup ||
+		signature.Engine != d.signature.Engine && last.due(string(advisor.GroupSetup), EngineEvery)) {
 		rules, trigger = true, TriggerEvent
 	}
 	if d.deepDue(last) {
@@ -408,7 +428,8 @@ func (d *Duty) Step(ctx context.Context) error {
 	if !rules && !model {
 		return errors.Join(kept, d.report(ctx, now))
 	}
-	if err == nil {
+	// TAKEN BY THE RUN THAT READS IT: a model pass alone reads none of it.
+	if err == nil && rules {
 		d.signature = signature
 	}
 	run := d.run(ctx, now, rules, model, trigger, "", d.NewID())

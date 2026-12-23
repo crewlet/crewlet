@@ -946,7 +946,7 @@ describe("seat fields", () => {
     const doc = fixtureCompany();
     Object.assign(doc.units![0]!.roles![1]!, {
       llm_review: ["smart", "fast"],
-      llm_triage: "smart",
+      llm_intake: "smart",
       sandbox: { env: { KEY: "__redacted__" }, max_turns: 40 },
       placement: { labels: { region: "eu" } },
     });
@@ -956,7 +956,7 @@ describe("seat fields", () => {
     expect(reviewer.textContent).toContain("smart");
     expect(reviewer.textContent).toContain("fast");
     expect(
-      screen.getByRole("list", { name: "Chosen: Wake triage model providers" }).textContent,
+      screen.getByRole("list", { name: "Chosen: Intake model providers" }).textContent,
     ).toContain("smart");
     tab("Advanced");
     expect(screen.getByRole("list", { name: "Chosen: Node labels" }).textContent).toContain(
@@ -1895,7 +1895,7 @@ describe("a seat's model pickers offer the fleets, then the models", () => {
       keyedState(
         seatWith({
           llm: { default: "fleet:claude-opus", review: "smart" },
-          llm_triage: "fleet:claude-opus",
+          llm_intake: "fleet:claude-opus",
         }),
       ),
       "seat:dev",
@@ -1903,9 +1903,9 @@ describe("a seat's model pickers offer the fleets, then the models", () => {
     );
     tab("Model");
     await waitFor(() =>
-      expect(chips("Wake triage model providers").textContent).toContain("Fleet · Claude Opus"),
+      expect(chips("Intake model providers").textContent).toContain("Fleet · Claude Opus"),
     );
-    expect(chips("Wake triage model providers").textContent).not.toContain("fleet:");
+    expect(chips("Intake model providers").textContent).not.toContain("fleet:");
     const fact = screen.getByText(/^default: /);
     expect(fact.textContent).toBe("default: Fleet · Claude Opus");
   });

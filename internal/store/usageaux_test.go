@@ -46,8 +46,8 @@ func TestAnAuxiliaryRecordIsPartOfItsSeatsDay(t *testing.T) {
 	}
 
 	aux, err := json.Marshal(types.AuxiliarySpend{
-		Agent: "seat-1", RoleName: "Dev", Stage: types.AuxStageTurn,
-		Purpose: types.AuxWakeTriage, Model: "haiku", ProviderKey: "cheap",
+		Agent: "seat-1", RoleName: "Dev", Stage: types.AuxStageBackground,
+		Purpose: types.AuxIntake, Model: "haiku", ProviderKey: "cheap",
 		Calls: 3, InputTokens: 900, OutputTokens: 30, TotalTokens: 930,
 	})
 	if err != nil {
@@ -86,7 +86,7 @@ func TestAnAuxiliaryRecordIsPartOfItsSeatsDay(t *testing.T) {
 	if c := cells["review/"]; c.Total != 110 || c.Calls != 2 {
 		t.Errorf("the phase's cell = %+v, want 110 tokens over its 2 rounds", c)
 	}
-	if c := cells["auxiliary/wake_triage"]; c.Total != 930 || c.Calls != 3 ||
+	if c := cells["auxiliary/intake"]; c.Total != 930 || c.Calls != 3 ||
 		c.Model != "haiku" || c.ProviderKey != "cheap" {
 		t.Errorf("the auxiliary cell = %+v, want 930 tokens over its 3 coalesced calls "+
 			"on haiku via cheap", c)
@@ -112,8 +112,8 @@ func TestAPersonsAuxiliarySpendIsTheirDayNotASeats(t *testing.T) {
 		{ActorSeat: "maya", ActorRole: "Founder", Stage: types.AuxStageOperator,
 			Purpose: types.AuxAssistantTitle, Model: "haiku", ProviderKey: "cheap",
 			Calls: 2, InputTokens: 100, OutputTokens: 10, TotalTokens: 110},
-		{Agent: "seat-1", RoleName: "Dev", Stage: types.AuxStageTurn,
-			Purpose: types.AuxWakeTriage, Model: "haiku", ProviderKey: "cheap",
+		{Agent: "seat-1", RoleName: "Dev", Stage: types.AuxStageBackground,
+			Purpose: types.AuxIntake, Model: "haiku", ProviderKey: "cheap",
 			Calls: 1, InputTokens: 50, OutputTokens: 5, TotalTokens: 55},
 	} {
 		payload, err := json.Marshal(rec)

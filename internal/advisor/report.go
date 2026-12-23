@@ -339,7 +339,7 @@ func TopOf(stored []Stored, end time.Time) []ReportFinding {
 	for _, s := range open[:min(len(open), ReportTop)] {
 		f := s.Observation.Finding
 		out = append(out, ReportFinding{ID: s.ID, Class: f.Class, Severity: f.Severity, Title: f.Title,
-			Subject: cmp.Or(f.Subject.Name, f.Subject.Seat, f.Subject.Unit, string(f.Subject.Kind)), Item: f.Item})
+			Subject: cmp.Or(SubjectName(f.Subject), f.Subject.Seat, f.Subject.Unit, string(f.Subject.Kind)), Item: f.Item})
 	}
 	return out
 }

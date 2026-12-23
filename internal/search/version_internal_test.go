@@ -13,8 +13,8 @@ import (
 // which the builds before it READ, and refused by each as a writer fault and
 // retried on every redelivery, where the rolling upgrade's contract is that they
 // defer it. A base-format member names no row: one for an embed would hold every
-// vector back from every peer on the previous version. The table is empty today;
-// the first member a later build adds fails here until it has its row.
+// vector back from every peer on the previous version. The first
+// member a later build adds fails here until it has its row.
 func TestEveryKindAboveTheBaseFormatHasItsRow(t *testing.T) {
 	t.Parallel()
 	base := struct {
@@ -44,21 +44,22 @@ func TestEveryKindAboveTheBaseFormatHasItsRow(t *testing.T) {
 		}
 	}
 
-	// AND A RECORD IS STAMPED BY IT: the base format's at one.
+	// AND A RECORD IS STAMPED BY IT: the base format's at one, and one naming
+	// an index at two.
 	for _, tc := range []struct {
 		op     Op
 		source Source
+		rec    VectorRecord
 		want   int
 	}{
-		{OpEmbed, SourcePage, 1},
-		{OpForget, SourceTask, 1},
-		{OpCentroids, IndexSource, 1},
-		{OpReassign, IndexSource, 1},
-		{OpMeasure, IndexSource, 1},
+		{OpEmbed, SourcePage, VectorRecord{}, 1},
+		{OpForget, SourceTask, VectorRecord{}, 1},
+		{OpCentroids, IndexSource, VectorRecord{Index: &IndexRecord{}}, 1},
+		{OpReassign, IndexSource, VectorRecord{Reassign: &ReassignRecord{Name: "7-ab"}}, 2},
+		{OpMeasure, IndexSource, VectorRecord{Measure: &MeasureRecord{Name: "7-ab"}}, 2},
 	} {
-		got, err := VectorRecord{RecordEnvelope: RecordEnvelope{
-			Op: tc.op, Subject: Subject{Source: tc.source},
-		}}.minimumVersion()
+		tc.rec.RecordEnvelope = RecordEnvelope{Op: tc.op, Subject: Subject{Source: tc.source}}
+		got, err := tc.rec.minimumVersion()
 		if err != nil || got != tc.want {
 			t.Errorf("a %s record on a %s is stamped %d (%v), want %d",
 				tc.op, tc.source, got, err, tc.want)

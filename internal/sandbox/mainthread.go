@@ -13,14 +13,14 @@ import (
 // job's own box continues the copy the box holds, which its harness may
 // compact before its first request (resumed.go); the event stream measures
 // only the newest request's input ([Result.LastRequest]), so only the box's
-// thread bounds its count: Claude Code's, Codex's, OpenCode's, Qwen Code's. It
-// is read ONCE, on the box's host, before the take, every reading sharing the
-// read ([Coordinator.readMainThread], [MainThreadAsk]): the count and next
-// request, written in the collection's one write of the job's end ([EndRead]);
-// a serve's receipts ([TakeReceipts]), off the thread for Claude Code's, Grok
-// Build's and Muse Code's hooks, else off the session record; every runner's
-// newest summary ([ThreadSummary]). A stop's and a loss's read ask no count. A
-// job not over is counted unread.
+// thread bounds its count: Claude Code's, Codex's, OpenCode's, Qwen Code's,
+// Copilot CLI's. It is read ONCE, on the box's host, before the take, every
+// reading sharing the read ([Coordinator.readMainThread], [MainThreadAsk]): the
+// count and next request, written in the collection's one write of the job's
+// end ([EndRead]); a serve's receipts ([TakeReceipts]), off the thread for
+// Claude Code's, Grok Build's and Muse Code's hooks, else off the session
+// record; every runner's newest summary ([ThreadSummary]). A stop's and a
+// loss's read ask no count. A job not over is counted unread.
 
 // MainThreadReadWait bounds the read of a job's main thread at its collection
 // ([Coordinator.readMainThread]): one wait every reading of the read shares.

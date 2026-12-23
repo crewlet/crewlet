@@ -206,7 +206,7 @@ var humanSeatKeys = []humanSeatKey{
 	{"manages", "[Dev]", ""},
 	{"llm", "main", agentOnlyOnHuman},
 	{"llm_review", "main", agentOnlyOnHuman},
-	{"llm_triage", "main", agentOnlyOnHuman},
+	{"llm_intake", "main", agentOnlyOnHuman},
 	{"sandbox", "{max_turns: 5}", agentOnlyOnHuman},
 	{"token_budget", "{day: 5}", agentOnlyOnHuman},
 	{"schedules", `[{name: digest, cron: "0 9 * * *", task: post}]`, agentOnlyOnHuman},

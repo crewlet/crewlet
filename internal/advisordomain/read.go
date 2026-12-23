@@ -84,6 +84,12 @@ type FindingRow struct {
 	// shown only while that is the row's VerdictDigest.
 	Explanation, ExplainedDigest string
 
+	// Look is what the model found when it looked into this episode, or into the
+	// earlier one its Episode names, nil where it looked into neither; LookedAt
+	// is when the log took it.
+	Look     *Look
+	LookedAt time.Time
+
 	Body       json.RawMessage
 	KeyVersion uint64
 }
@@ -94,7 +100,7 @@ const findingColumns = `f.id, f.key, f.key_id, f.class, f.source, f.actor, f.are
 	f.impact_minutes, f.impact_tokens, f.opened_at, f.revised_at, f.facts_at, f.closed_at,
 	f.snoozed_until, f.effect_due_at, f.applied_at, f.ineffective_at, f.useful_at, f.applied_fix,
 	f.applied_by, f.ineffective_fix, f.useful_by, f.seen_before, f.explanation, f.explained_digest,
-	f.body, COALESCE(k.version, 0)
+	f.look, f.looked_at, f.body, COALESCE(k.version, 0)
 	FROM advisor_findings f LEFT JOIN advisor_keys k ON k.key_id = f.key_id`
 
 // scanFinding reads one row of [findingColumns].
@@ -102,16 +108,24 @@ func scanFinding(rows interface{ Scan(...any) error }) (FindingRow, error) {
 	var (
 		f                                            FindingRow
 		source, actor, severity, state, reason, body string
+		look                                         string
 		minutes, tokens                              sql.NullInt64
 		opened, revised, facts, closed, snoozed, due int64
 		applied, ineffective, useful, version        int64
+		looked                                       int64
 	)
 	if err := rows.Scan(&f.ID, &f.Key, &f.KeyID, &f.Class, &source, &actor, &f.Area, &severity,
 		&f.SubjectKind, &f.SubjectID, &state, &reason, &f.Revision, &f.VerdictDigest, &f.FixDigest,
 		&minutes, &tokens, &opened, &revised, &facts, &closed, &snoozed, &due, &applied,
 		&ineffective, &useful, &f.AppliedFix, &f.AppliedBy, &f.IneffectiveFix, &f.UsefulBy,
-		&f.SeenBefore, &f.Explanation, &f.ExplainedDigest, &body, &version); err != nil {
+		&f.SeenBefore, &f.Explanation, &f.ExplainedDigest, &look, &looked, &body, &version); err != nil {
 		return FindingRow{}, err
+	}
+	if look != "" {
+		if err := json.Unmarshal([]byte(look), &f.Look); err != nil {
+			return FindingRow{}, fmt.Errorf("advisordomain: the look into episode %s does not decode: %w", f.ID, err)
+		}
+		f.LookedAt = store.DecodeTime(looked)
 	}
 	f.Source, f.Actor, f.Severity = Source(source), Actor(actor), Severity(severity)
 	f.State, f.CloseReason = State(state), CloseReason(reason)
@@ -556,9 +570,10 @@ func (r *Reader) Counts(ctx context.Context, fresh statelog.Freshness) (map[Seve
 
 // ---- runs --------------------------------------------------------------- //
 
-// RunRow is one run: requested by a person, recorded when it ended, or both.
-// Status is empty while it is only requested. RecordedAt is when the log took
-// its record, zero until it has one (and in an older data node's answer).
+// RunRow is one run: requested by a person, begun by the engine, recorded when
+// it ended. Status is empty until it has. RequestedAt is when the log took its
+// request or its begin, and RecordedAt its record, zero until it has one (and in
+// an older data node's answer).
 type RunRow struct {
 	ID      string
 	Trigger Trigger
@@ -571,22 +586,27 @@ type RunRow struct {
 	Model   json.RawMessage
 	// Kind is what the run does, [RunKindRules] for every run before kinds.
 	Kind RunKind
+	// Findings are the episodes a look is into, none for another kind.
+	Findings []string
 }
 
 // runColumns are a [RunRow]'s columns, in [scanRun]'s order.
 const runColumns = `run_id, trigger_kind, by_name, requested_at, started_at, ended_at, recorded_at, status,
-	classes, model, kind FROM advisor_runs`
+	classes, model, kind, findings FROM advisor_runs`
 
 // scanRun reads one row of [runColumns].
 func scanRun(rows interface{ Scan(...any) error }) (RunRow, error) {
 	var (
-		r                                     RunRow
-		trigger, status, classes, model, kind string
-		requested, started, ended, recorded   int64
+		r                                               RunRow
+		trigger, status, classes, model, kind, findings string
+		requested, started, ended, recorded             int64
 	)
 	if err := rows.Scan(&r.ID, &trigger, &r.By, &requested, &started, &ended, &recorded, &status, &classes,
-		&model, &kind); err != nil {
+		&model, &kind, &findings); err != nil {
 		return RunRow{}, err
+	}
+	if err := json.Unmarshal([]byte(findings), &r.Findings); err != nil {
+		return RunRow{}, fmt.Errorf("advisordomain: run %s's findings do not decode: %w", r.ID, err)
 	}
 	r.Trigger, r.Status = Trigger(trigger), RunStatus(status)
 	r.RequestedAt, r.StartedAt, r.EndedAt, r.RecordedAt = decodeOptional(requested), decodeOptional(started),
@@ -616,10 +636,12 @@ func (r *Reader) oneRun(ctx context.Context, q statelog.Query, statement string,
 	return out, found, err
 }
 
-// LatestRun reads the run that ended last, and whether one has.
+// LatestRun reads the run that ended last, and whether one has: when the company
+// was last checked, so a look, which checks one thing, is left to [Reader.Looks].
 func (r *Reader) LatestRun(ctx context.Context, fresh statelog.Freshness) (RunRow, bool, error) {
 	out, found, err := r.oneRun(ctx, fresh.Query(RunsScope(), true),
-		`INDEXED BY advisor_runs_ended_idx WHERE status != '' ORDER BY ended_at DESC, run_id DESC LIMIT 1`)
+		`INDEXED BY advisor_runs_ended_idx WHERE status != '' AND kind != 'look'
+		ORDER BY ended_at DESC, run_id DESC LIMIT 1`)
 	if err != nil {
 		return RunRow{}, false, fmt.Errorf("advisordomain: read the latest run: %w", err)
 	}
@@ -641,11 +663,33 @@ func (r *Reader) Run(ctx context.Context, id string, fresh statelog.Freshness) (
 // PendingRequests reads every run a person requested that no record has
 // ended yet, oldest first.
 func (r *Reader) PendingRequests(ctx context.Context, fresh statelog.Freshness) ([]RunRow, error) {
+	out, err := r.manyRuns(ctx, fresh, `INDEXED BY advisor_runs_pending_idx
+		WHERE status = '' AND kind != 'look' ORDER BY requested_at, run_id LIMIT ?`, MaxPending)
+	if err != nil {
+		return nil, fmt.Errorf("advisordomain: read the pending run requests: %w", err)
+	}
+	return out, nil
+}
+
+// Looks reads the looks, begun last first, at most [MaxLooks]: each with the
+// episodes it is into, and no status while no record has ended it.
+func (r *Reader) Looks(ctx context.Context, fresh statelog.Freshness) ([]RunRow, error) {
+	out, err := r.manyRuns(ctx, fresh, `INDEXED BY advisor_runs_looks_idx
+		WHERE kind = 'look' ORDER BY requested_at DESC, run_id DESC LIMIT ?`, MaxLooks)
+	if err != nil {
+		return nil, fmt.Errorf("advisordomain: read the looks: %w", err)
+	}
+	return out, nil
+}
+
+// manyRuns reads the runs a statement selects, in its order.
+func (r *Reader) manyRuns(ctx context.Context, fresh statelog.Freshness, statement string,
+	args ...any) ([]RunRow, error) {
+
 	var out []RunRow
 	_, err := r.log.Read(ctx, fresh.Query(RunsScope(), true), func(tx *sql.Tx) error {
 		out = nil
-		rows, err := tx.QueryContext(ctx, `SELECT `+runColumns+` INDEXED BY advisor_runs_pending_idx
-			WHERE status = '' ORDER BY requested_at, run_id LIMIT ?`, MaxPending)
+		rows, err := tx.QueryContext(ctx, `SELECT `+runColumns+` `+statement, args...)
 		if err != nil {
 			return err
 		}
@@ -659,10 +703,7 @@ func (r *Reader) PendingRequests(ctx context.Context, fresh statelog.Freshness) 
 		}
 		return errors.Join(rows.Err(), rows.Close())
 	})
-	if err != nil {
-		return nil, fmt.Errorf("advisordomain: read the pending run requests: %w", err)
-	}
-	return out, nil
+	return out, err
 }
 
 // LastRunOfClasses reads, per class, the end of its newest run whose class

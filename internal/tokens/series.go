@@ -98,7 +98,7 @@ const (
 	// BandReview is the reviewer's pass over it.
 	BandReview Band = "review"
 	// BandAuxiliary is everything that is not the turn's own work: an
-	// `auxiliary_spend` record's calls (a busy seat's wake triage, a
+	// `auxiliary_spend` record's calls (a busy seat's intake, a
 	// person's Dashboard Assistant — its `auxiliary` phase) and any phase
 	// this build does not know.
 	BandAuxiliary Band = "auxiliary"

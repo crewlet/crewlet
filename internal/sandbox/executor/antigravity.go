@@ -183,7 +183,7 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths) string {
 	b.WriteString(agyStageRoots(paths))
 	line(`cd "$rd" || { echo 'crewlet: the run directory could not be entered' >&2; exit 1; }`)
 	b.WriteString(agyThread(paths))
-	named, unnamed := watcher("tpid", `while kill -0 $$ 2> /dev/null; do agythread && break; sleep 0.1; done; `+watcherIdle)
+	named, unnamed := watcher("tpid", `while ! gone $$; do agythread && break; sleep 0.1; done; `+watcherIdle)
 	watchTools, unwatchTools := watcher("wpid", "agywatch; "+watcherIdle)
 	b.WriteString(named)
 	line(`wpid=; rm -f %s || exit 1`, q(paths.AgyDenied()))
@@ -275,23 +275,22 @@ const (
 const agyRunName = "crewlet-agy-run"
 
 // agyRunDir is the part of a run's script that makes its run directory, rd:
-// [agyRunName] under the box's temporary directory, outside the home and every
-// checkout, made afresh for this start and removed however it ends short of a
-// kill (agytidy, with the roots, gn, that no conversation took:
-// [agyStageRoots]). A SIGNAL HAS A TRAP OF ITS OWN: before agyquit's, dash and
-// busybox end on one with no EXIT trap run, mksh with exit code 0. It holds the
-// engine's `.git` file (harnessprofile.ProjectRootGitdir), which ends 1.5.30's
-// walk for rules and hooks there (measured: an AGENTS.md or .agents/hooks.json
-// above it neither loads nor runs), and the staged files ([Paths.AgyStage]),
-// copied fresh so nothing a model wrote there before reaches this start. The
-// sign-in's settings, ag, are chosen here ([agySettings]).
+// [agyRunName] under the box's temporary directory, outside the home and
+// every checkout, made afresh for this start and removed however it ends
+// short of a kill (agytidy, with the roots, gn, that no conversation took:
+// [agyStageRoots]), its traps, a signal's too ([putOnSignal]), set before it
+// is made. It holds the engine's `.git` file
+// (harnessprofile.ProjectRootGitdir), which ends 1.5.30's walk for rules and
+// hooks there (measured: an AGENTS.md or .agents/hooks.json above it neither
+// loads nor runs), and the staged files ([Paths.AgyStage]), copied fresh so
+// nothing a model wrote there before reaches this start. The sign-in's
+// settings, ag, are chosen here ([agySettings]).
 func agyRunDir() string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	line(`rd="${TMPDIR:-/tmp}"/%s gn=; { rm -rf "$rd" && mkdir -m 700 "$rd"; } || { echo 'crewlet: the run directory could not be made' >&2; exit 1; }`,
-		agyRunName)
-	line(`agytidy() { rm -rf "$rd"; [ -z "$gn" ] || rm -f "$gn"; }; trap agytidy EXIT; ` +
-		`trap 'trap - EXIT; agytidy; exit 143' TERM; trap 'trap - EXIT; agytidy; exit 130' INT; trap 'trap - EXIT; agytidy; exit 129' HUP`)
+	line(`rd="${TMPDIR:-/tmp}"/%s gn=; agytidy() { rm -rf "$rd"; [ -z "$gn" ] || rm -f "$gn"; }; trap agytidy EXIT`, agyRunName)
+	b.WriteString(putOnSignal("agytidy"))
+	line(`{ rm -rf "$rd" && mkdir -m 700 "$rd"; } || { echo 'crewlet: the run directory could not be made' >&2; exit 1; }`)
 	line(`{ cp -R "$st"/. "$rd"/ && printf '%%s\n' %s > "$rd/.git"; } || { echo 'crewlet: the run directory could not be staged' >&2; exit 1; }`,
 		shellword.Quote(strings.TrimSuffix(harnessprofile.ProjectRootGitdir, "\n")))
 	line(`ag=%s; [ -n "${AGY_ADC_AUTH:-}" ] && ag=%s`, shellword.Quote(agyKeySettings), shellword.Quote(agyADCSettings))

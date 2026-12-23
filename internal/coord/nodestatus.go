@@ -142,6 +142,11 @@ type NodeStatus struct {
 	// table bounds the marks, so nothing here needs clipping.
 	Alarms []AlarmMark
 
+	// AlarmsLapsed is each alarm that has cleared within the last
+	// statelog.ExplainsFor and stands nowhere on the node, in alphabetical order:
+	// what it caused can be met for as long after it.
+	AlarmsLapsed []AlarmLapse
+
 	// AlarmsEvaluated is whether this node has evaluated an alarm table,
 	// false before its first evaluation: a data node's whole table, or a
 	// node without `data`'s own (statelog.LocalKinds). A FLAG, NOT A NIL LIST: "nothing firing" and "cannot say"
@@ -150,7 +155,7 @@ type NodeStatus struct {
 	AlarmsEvaluated bool
 }
 
-// AlarmMark is one alarm firing on a node: which, and since when.
+// AlarmMark is one alarm firing on a node: which, since when, and whether it stays.
 type AlarmMark struct {
 	// Kind is the alarm's name as the published table spells it
 	// (docs/reference/alarms.md): `backup_age`, `apply_lag`. A STRING, not
@@ -163,6 +168,22 @@ type AlarmMark struct {
 	// make it look newer. A raise soon after a clear keeps its run's first
 	// (statelog.RelapseWindow).
 	Since time.Time
+
+	// Settled is the node's word that the condition stays: its run has lasted
+	// statelog.SettledAfter, or nothing but a person ends it (statelog.Halts). A
+	// VERDICT, because Since is the node's clock, which no other judges (ADR-0203).
+	Settled bool
+}
+
+// AlarmLapse is one alarm that has cleared on a node.
+type AlarmLapse struct {
+	// Kind is the alarm's name, as [AlarmMark.Kind].
+	Kind string
+
+	// Settled is the node's word that its run had settled ([AlarmMark.Settled])
+	// and is not over: a raise now would go on with it (statelog.RelapseWindow),
+	// so what was made of it stands.
+	Settled bool
 }
 
 // Meta renders the status for a lease's Meta map.
@@ -209,9 +230,23 @@ func (s NodeStatus) Meta() map[string]any {
 			if !m.Since.IsZero() {
 				mark["since"] = m.Since.UTC().Format(time.RFC3339)
 			}
+			if m.Settled {
+				mark["settled"] = true
+			}
 			marks = append(marks, mark)
 		}
 		out["alarms"] = marks
+		if len(s.AlarmsLapsed) > 0 {
+			lapsed := make([]map[string]any, 0, len(s.AlarmsLapsed))
+			for _, l := range s.AlarmsLapsed {
+				lapse := map[string]any{"kind": l.Kind}
+				if l.Settled {
+					lapse["settled"] = true
+				}
+				lapsed = append(lapsed, lapse)
+			}
+			out["alarms_lapsed"] = lapsed
+		}
 	}
 	return out
 }
@@ -243,6 +278,10 @@ func StatusFromMeta(meta map[string]any) (NodeStatus, bool) {
 		status.StartedAt = at
 	}
 	status.Alarms, status.AlarmsEvaluated = alarmsFromMeta(raw["alarms"])
+	lapsed, _ := alarmsFromMeta(raw["alarms_lapsed"])
+	for _, l := range lapsed {
+		status.AlarmsLapsed = append(status.AlarmsLapsed, AlarmLapse{Kind: l.Kind, Settled: l.Settled})
+	}
 	return status, true
 }
 
@@ -270,6 +309,7 @@ func alarmsFromMeta(v any) ([]AlarmMark, bool) {
 		if at, err := time.Parse(time.RFC3339, stringFromMeta(mark["since"])); err == nil {
 			m.Since = at
 		}
+		m.Settled, _ = mark["settled"].(bool)
 		out = append(out, m)
 	}
 	return out, true

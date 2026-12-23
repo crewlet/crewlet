@@ -162,8 +162,8 @@ function lines({ cpu, memory, network, pressure, system }: MachineReading, now: 
   return out;
 }
 
-/** A bar for one thing the machine can run out of, and a line under it. */
-function Bar({
+/** A bar for one thing that can run out, and a line under it. */
+export function Bar({
   label,
   of,
   whole,

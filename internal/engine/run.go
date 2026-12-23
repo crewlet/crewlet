@@ -439,6 +439,10 @@ type Engine struct {
 	// published on its status record.
 	machine machineMeter
 
+	// errorCounts is what this node logged at error, by name, over the last hour
+	// (errorcounts.go), published on its status record.
+	errorCounts errorCounts
+
 	// reviews is this node's watched copy of the definitions the fleet's MCP
 	// tools' levels were decided on ([mcpReviews]).
 	reviews mcpReviews
@@ -646,6 +650,9 @@ type Engine struct {
 	// mcpDown is when each MCP instance this node holds stopped serving, kept
 	// in its own file across a restart ([Engine.keepMCPDown]).
 	mcpDown mcpDown
+	// harnessSeen is held over one run's word on its harness's release, so two runs
+	// ending together say a new one once (nodechanges.go).
+	harnessSeen sync.Mutex
 
 	// fake is the double a `providers.sandbox.fake` company's catalogue is
 	// built over: Options.fakePlay's runs, in boxes every apply's catalogue
@@ -805,7 +812,7 @@ type Engine struct {
 	// log; nil elsewhere.
 	custody *observe.Custody
 
-	// issueReports is the opt-in defect reporter (ADR-0101); nil on an engine
+	// issueReports finds the engine's own defects (ADR-0101); nil on an engine
 	// with no broker, which has nothing to detect.
 	issueReports *issuereport.Reporter
 	// endIssueSender stops the sender [Engine.startIssueSender] started.
@@ -1122,6 +1129,9 @@ type Engine struct {
 	// boxMeter is the box meter's loop ([Engine.startBoxMeter]), nil until
 	// a node that runs the sandbox arms it.
 	boxMeter atomic.Pointer[boxMeter]
+	// boxPods is what its last pass read of the boxes on Kubernetes, nil on a
+	// node that reads none ([Engine.sayBoxPods]).
+	boxPods atomic.Pointer[coord.BoxPods]
 
 	// codeRepos runs this node's reconciles of code.repos beside the applies
 	// that ask for them ([codeReconciler]): never nil, idle on a node hosting
@@ -1214,7 +1224,7 @@ type Engine struct {
 	// its record, from launch to the turn's end (runsteer.go, ADR-0067).
 	runSteers *runSteers
 	// wakeRouters is this node's routers of its busy seats' held inboxes
-	// (wakerouter.go, ADR-0167).
+	// (wakerouter.go, ADR-3065).
 	wakeRouters seatRouters
 	// runWaits is this node's watches over its seats' runs parked by
 	// `wait_for_run` (runwaits.go, ADR-0176).
@@ -1387,8 +1397,8 @@ type Options struct {
 	Recovered func()
 
 	// NextStart is what this node keeps on its disk between processes for its
-	// issue reports: the setting's copy and a crash's output, opened once by
-	// the process before the engine ([issuereport.OpenNextStart]). Nil keeps
+	// issue reports, a crash's output and a migration that failed, opened once
+	// by the process before the engine ([issuereport.OpenNextStart]). Nil keeps
 	// nothing.
 	NextStart *issuereport.NextStart
 
@@ -2095,6 +2105,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	}()
 	// The sessions are the engine's from here: the failure path removes them.
 	sessionsHanded = true
+	// What this node logs at error from here on is counted, whatever fails next.
+	e.startErrorCount()
 
 	// The first thing that outlives this call, so the failure path stops it if
 	// the boot goes no further.
@@ -2872,6 +2884,9 @@ func (e *Engine) Start(ctx context.Context) error {
 		e.publishLifecycle(ctx, events.New(
 			types.OrgStarted{OrgName: company.Config.Name}, tracing.TraceOf(ctx)))
 	}
+	// And what of this node is not what its last start found, for whoever reads why
+	// something broke (nodechanges.go).
+	e.sayWhatChanged(ctx)
 	return nil
 }
 
@@ -2884,16 +2899,21 @@ func (e *Engine) publishLifecycle(ctx context.Context, ev *events.Event) {
 	if e.backends == nil || e.backends.Queue == nil {
 		return
 	}
+	if err := e.publishOwn(ctx, ev); err != nil {
+		log.WarnContext(ctx, "lifecycle_event_not_published", "type", ev.Type,
+			"error", err.Error(),
+			"detail", "the audit log has no line for it; the engine log does")
+	}
+}
+
+// publishOwn is [Engine.publishLifecycle] for a caller that acts on whether it landed.
+func (e *Engine) publishOwn(ctx context.Context, ev *events.Event) error {
 	if e.node != nil {
 		ev.Source = e.node.ID()
 	}
 	publishCtx, cancel := lifecycleContext(ctx)
 	defer cancel()
-	if err := e.backends.Queue.Publish(publishCtx, topics.Event(ev.Type), ev); err != nil {
-		log.WarnContext(ctx, "lifecycle_event_not_published", "type", ev.Type,
-			"error", err.Error(),
-			"detail", "the audit log has no line for it; the engine log does")
-	}
+	return e.backends.Queue.Publish(publishCtx, topics.Event(ev.Type), ev)
 }
 
 // lifecyclePublishBudget bounds the publish of one lifecycle event: a node's
@@ -3495,6 +3515,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// Last, once nothing can run a phase: a phase still serving from the
 	// directory would find its socket removed under its harness.
 	e.closeSessions(ctx)
+	e.stopErrorCount()
 }
 
 // closeSessions removes this process's tool-session directory. Nil-safe: a
@@ -4023,7 +4044,7 @@ func (e *Engine) nodeStatus(ctx context.Context) (coord.NodeStatus, error) {
 	// publishes no alarms, which a peer reads as "not saying", not a quiet node
 	// ([coord.NodeStatus.AlarmsEvaluated]).
 	if tracker := e.alarms.Load(); tracker != nil {
-		status.Alarms, status.AlarmsEvaluated = tracker.Marks()
+		status.Alarms, status.AlarmsLapsed, status.AlarmsEvaluated = tracker.Marks()
 	}
 	if fn := e.posture.Load(); fn != nil {
 		// A posture read that did not answer says nothing, however it failed. The

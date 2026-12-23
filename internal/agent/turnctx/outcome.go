@@ -47,7 +47,7 @@ func (w *Written) Outcome() types.TurnOutcome { return types.OutcomeOf(w.Changes
 // Wrote records records a committed write created or wrote, each once and
 // held to [types.MaxWrittenRecords] ([types.FoldWritten]); a nil set records
 // nothing. What a bridged call adds is its log's ([Written.RecordsSince]),
-// which a running run's router reads (ADR-0167): a resumed turn's set starts
+// which a running run's router reads (ADR-3065): a resumed turn's set starts
 // with none, since the log holds what its calls wrote.
 func (w *Written) Wrote(records ...types.WrittenRecord) {
 	if w == nil {

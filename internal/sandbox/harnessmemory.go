@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"time"
@@ -73,20 +74,22 @@ type MemoryTake struct {
 	// take is applied.
 	Stores map[string]*HarnessStore
 
-	// Together is the store of Stores the rest of the take means nothing
-	// without, by its path, empty for none: where its change cannot be kept, no
-	// other is.
-	Together string
+	// Together is each store other files of the take mean nothing without: where
+	// the seat's set would not hold it as the run left it, no change of those is
+	// kept (internal/executordomain's HarnessTurn).
+	Together []executorkeep.Together
 
 	// Unheard is what of the memory the harness did not read and may have
-	// dropped, in words for the log, though the take keeps the rest: empty for
-	// nothing.
+	// dropped, or why nothing kept with a store is ([MemoryTake.Asked]), in
+	// words for the log, though the take keeps the rest: empty for nothing.
 	Unheard string
 
-	// Check asks what the harness itself left whether the take may be kept, nil
-	// for one with nothing to ask: words for the log ([MemoryTake.Unheard]), or
-	// why none of it is. CALLED BY THE TAKE'S READER, once the box's record is
-	// known for the launch's own (Launch), which the asking goes by.
+	// Check asks what the harness itself left whether the take's stores may be
+	// kept, with what is kept with them (Together), nil for one with nothing to
+	// ask: words for the log (Unheard), or why none of that is, unless nothing
+	// answered ([ErrMemoryUnanswered]). CALLED BY THE
+	// TAKE'S READER ([MemoryTake.Asked]), once the box's record is known for the
+	// launch's own (Launch), which the asking goes by.
 	Check func(ctx context.Context) (string, error)
 
 	// Web says the run's stream shows the harness's own web tool, which reads
@@ -96,6 +99,59 @@ type MemoryTake struct {
 
 // Empty reports whether the take carries nothing to apply or name.
 func (t MemoryTake) Empty() bool { return len(t.Changes) == 0 && t.LeftOut.Empty() }
+
+// ErrMemoryUnanswered is a [MemoryTake]'s Check that nothing answered: its box or
+// this node did not, so what the harness left is neither good nor refused.
+var ErrMemoryUnanswered = errors.New("sandbox: nothing answered what the harness left of its memory")
+
+// Asked is t once its harness was asked (Check): where that refuses it, less what
+// is kept with a store ([MemoryTake.withoutStores]), named
+// [executorkeep.LeftUntaken]. An error is no answer, ctx's end or
+// [ErrMemoryUnanswered], and says nothing of the take.
+func (t MemoryTake) Asked(ctx context.Context) (MemoryTake, error) {
+	if t.Check == nil {
+		return t, nil
+	}
+	said, err := t.Check(ctx)
+	switch {
+	case err == nil:
+		t.Unheard = said
+		return t, nil
+	case ctx.Err() != nil, errors.Is(err, ErrMemoryUnanswered):
+		return MemoryTake{}, err
+	}
+	return t.withoutStores(executorkeep.LeftUntaken, err), nil
+}
+
+// withoutStores is t less each change of a store other files are kept with and of
+// those, for cause, each named for what became of the store, else why. THE REST
+// STAYS: a note a person asked for is in no store, and the run's copy is the only
+// one, where the stored copy of a store stands.
+func (t MemoryTake) withoutStores(why executorkeep.LeftOutReason, cause error) MemoryTake {
+	t.Unheard = cause.Error()
+	left := executorkeep.LeftOuts{}
+	left.Join(t.LeftOut)
+	kept, stores := make([]executorkeep.FileChange, 0, len(t.Changes)), maps.Clone(t.Stores)
+	for _, f := range t.Changes {
+		of := slices.IndexFunc(t.Together, func(at executorkeep.Together) bool {
+			return f.Path == at.Path || at.Holds(f.Path)
+		})
+		if of < 0 {
+			kept = append(kept, f)
+			continue
+		}
+		named := why
+		for _, l := range t.LeftOut.Files {
+			if l.Path == t.Together[of].Path {
+				named = l.Why.ForWith()
+			}
+		}
+		LeaveOut(&left, f, named, nil)
+		delete(stores, f.Path)
+	}
+	t.Changes, t.LeftOut, t.Stores = kept, left, stores
+	return t
+}
 
 // MemoryOutcome is what came of a take, as the run's record keeps it
 // ([PendingStore.RecordMemoryTake]).
@@ -153,7 +209,7 @@ type MemoryCapture struct {
 	Stores map[string]*HarnessStore
 
 	// Together is [MemoryTake]'s.
-	Together string
+	Together []executorkeep.Together
 
 	// Launch is the job's launch, State what the take found the job in and
 	// MintedAt the instant [MemoryWrites.MintedAt] answered: with the seat, the
@@ -345,7 +401,7 @@ func (c *Coordinator) takeMemory(ctx context.Context, due *memoryDue, box Sandbo
 	defer room.release()
 	take, state, err := c.readMemory(taking, due, box, over, &room)
 	if take.Unheard != "" && state == executorkeep.TakeFinal {
-		log.WarnContext(ctx, "harness_memory_partly_read", "seat", due.row.AgentHandle, "run", due.row.TurnID,
+		log.WarnContext(ctx, "harness_memory_partly_kept", "seat", due.row.AgentHandle, "run", due.row.TurnID,
 			"harness", take.Harness, "detail", take.Unheard)
 	}
 	switch {
@@ -429,12 +485,56 @@ func (c *Coordinator) readMemory(ctx context.Context, due *memoryDue, box Sandbo
 		return take.leftAll(executorkeep.LeftUnbased), executorkeep.TakeUnbased, nil
 	case !over:
 		return take.leftAll(executorkeep.LeftStillRunning), executorkeep.TakeStillRunning, nil
-	case take.Check != nil:
-		if take.Unheard, err = take.Check(ctx); err != nil {
-			return MemoryTake{}, "", err
-		}
+	}
+	if take, err = c.askedOfMemory(ctx, take); err != nil {
+		return MemoryTake{}, "", err
 	}
 	return take, executorkeep.TakeFinal, nil
+}
+
+// memoryAsks is how often a take's harness is asked at most where nothing answers:
+// three times, three seconds of waits at [sessionRetryBase], which a box's short
+// silence ends within.
+const memoryAsks = 3
+
+// askedOfMemory is take once its harness was asked ([MemoryTake.Asked]), asked again
+// where nothing answered. THE LAST SILENCE IS TAKEN AS FINAL: a read that got this
+// far is made again only where its own answer is lost, which it cannot know, so what
+// it left for a next read, a note among it, would be lost. Only what is kept with a
+// store is given up, named [executorkeep.LeftUnanswered].
+//
+// ALL ITS ASKS HAVE HALF OF WHAT THE TAKE HAS LEFT, and its end is the last silence
+// too: a box that hangs holds one for [ControlTimeout], and three of them would spend
+// the time the rest is applied in. Only the take's own end is an error.
+func (c *Coordinator) askedOfMemory(ctx context.Context, take MemoryTake) (MemoryTake, error) {
+	asking, cancel := halfLeft(ctx)
+	defer cancel()
+	for attempt := 1; ; attempt++ {
+		asked, err := take.Asked(asking)
+		switch {
+		case err == nil:
+			return asked, nil
+		case ctx.Err() != nil:
+			return MemoryTake{}, err
+		case attempt == memoryAsks, asking.Err() != nil:
+			return take.withoutStores(executorkeep.LeftUnanswered, err), nil
+		}
+		wait := time.NewTimer(backoff.Doubling(attempt, c.sessionRetry, sessionRetryCeiling))
+		select {
+		case <-asking.Done():
+			wait.Stop()
+		case <-wait.C:
+		}
+	}
+}
+
+// halfLeft is ctx ended once half of what it has left is over, or as ctx itself
+// where it has no deadline.
+func halfLeft(ctx context.Context) (context.Context, context.CancelFunc) {
+	if by, ok := ctx.Deadline(); ok {
+		return context.WithTimeout(ctx, time.Until(by)/2)
+	}
+	return context.WithCancel(ctx)
 }
 
 // capture is take as the engine applies it. A take naming files left out is
@@ -563,20 +663,24 @@ func (c *Coordinator) sessionTakeBegins(ctx context.Context) time.Time {
 func (t MemoryTake) leftAll(why executorkeep.LeftOutReason) MemoryTake {
 	var left executorkeep.LeftOuts
 	for _, f := range t.Changes {
-		LeaveOut(&left, f, why)
+		LeaveOut(&left, f, why, t.Together)
 	}
 	left.Join(t.LeftOut)
-	t.Changes, t.Beside, t.Stores, t.LeftOut = nil, nil, nil, left
+	t.Changes, t.Beside, t.Stores, t.Together, t.LeftOut = nil, nil, nil, nil, left
 	return t
 }
 
-// LeaveOut names change f left out for why in left, a store with its size.
-func LeaveOut(left *executorkeep.LeftOuts, f executorkeep.FileChange, why executorkeep.LeftOutReason) {
+// LeaveOut names change f, of a take kept with kept ([MemoryTake.Together]), left
+// out for why in left, a store with its size.
+func LeaveOut(left *executorkeep.LeftOuts, f executorkeep.FileChange, why executorkeep.LeftOutReason,
+	kept []executorkeep.Together) {
+
+	why = f.LeftFor(why, executorkeep.WrittenAgain(kept, f.Path))
 	if f.Binary {
-		left.AddSized(f.Path, f.LeftFor(why), f.Size)
+		left.AddStore(f.Path, why, f.Size)
 		return
 	}
-	left.Add(f.Path, f.LeftFor(why))
+	left.Add(f.Path, why)
 }
 
 // recordMemoryTake puts came on due's run's record in one write

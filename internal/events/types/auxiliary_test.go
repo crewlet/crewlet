@@ -10,7 +10,7 @@ import (
 // The store promotes a top-level `failed: true` into the tag the turn list
 // marks a whole turn failed by, and the live projection derives a turn's
 // failure from the same key — so a record of spend that carried one would
-// paint a turn red because its wake triage timed out. Failure travels as a
+// paint a turn red because a model call beside it timed out. Failure travels as a
 // COUNT, which no reader takes for the turn's outcome.
 func TestAnAuxiliaryRecordCarriesNoFailureMark(t *testing.T) {
 	t.Parallel()
@@ -67,9 +67,9 @@ func TestAnAuxiliarySummaryNamesTheSpendAndWhoItWasFor(t *testing.T) {
 		want string
 	}{{
 		name: "a seat's",
-		rec: AuxiliarySpend{RoleName: "Dev", Purpose: AuxWakeTriage, Calls: 1,
+		rec: AuxiliarySpend{RoleName: "Dev", Purpose: AuxIntake, Calls: 1,
 			TotalTokens: 420, Model: "claude-haiku-4-5"},
-		want: "Dev spent 420 tokens on wake triage (1 call, claude-haiku-4-5)",
+		want: "Dev spent 420 tokens on intake (1 call, claude-haiku-4-5)",
 	}, {
 		name: "a person's, with a failed call",
 		rec: AuxiliarySpend{ActorSeat: "alice", Purpose: AuxAssistantTitle, Calls: 3,

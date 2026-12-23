@@ -54,7 +54,7 @@
 //   - A subscription's mail can be READ WITHOUT CONSUMING IT (Backlog): lane
 //     first, at most a limit, no delivery made or spent and no hold touched,
 //     possibly with mail already acked. A busy seat's router reads its held
-//     inbox so (internal/engine, ADR-0167), which is why it is contract and
+//     inbox so (internal/engine, ADR-3065), which is why it is contract and
 //     not a test's inspection.
 //   - DEAD LETTERS ARE ONE PLACE with one retention, whoever gives up on a
 //     message: a subscription's backend when its budget runs out, or a

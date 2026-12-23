@@ -946,7 +946,7 @@ func TestAWakeServedOnceSettlesAtTheRunsEndOffItsRecord(t *testing.T) {
 	spy := watchConfirmed(rig.coordinator)
 	launched := rig.launch("t1")
 	wake, err := rig.pending.FileWake(t.Context(), "t1", WakeFiling{Launch: launched.LaunchID,
-		Wake: SealedWake{ID: "w-1", Sealed: []byte(strings.Repeat("s", 64))}})
+		Wake: SealedWake{ID: "w-1", Sealed: []byte(strings.Repeat("s", 64)), Units: 64}})
 	if err != nil {
 		t.Fatalf("filing the wake: %v", err)
 	}

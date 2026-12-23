@@ -580,7 +580,7 @@ func (b *slowHeartbeat) finish() {
 // stays put for as long as the alarm stands.
 func clockSkewSince(t *testing.T, r *retention) time.Time {
 	t.Helper()
-	marks, observed := r.alarms.Marks()
+	marks, _, observed := r.alarms.Marks()
 	if !observed {
 		t.Fatal("the node's alarm table has not been evaluated")
 	}

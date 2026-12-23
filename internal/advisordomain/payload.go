@@ -141,6 +141,34 @@ type Explanation struct {
 	Text          string `json:"text"`
 }
 
+// Look is what the Advisor's model found when it looked into an episode by
+// itself (op `look`). An episode keeps its last.
+type Look struct {
+	// Episode is the episode looked into, closed since or not, and Run the run
+	// that did ([RunKindLook]).
+	Episode string `json:"episode"`
+	Run     string `json:"run"`
+
+	// Severity and VerdictDigest are the episode's as it was looked into.
+	Severity      Severity `json:"severity"`
+	VerdictDigest string   `json:"verdict_digest"`
+
+	// Outcome is what it comes to; Cause what causes the finding, and Advice
+	// what to do about it, in the model's words: each empty where it gave none
+	// the engine keeps.
+	Outcome LookOutcome `json:"outcome"`
+	Cause   string      `json:"cause,omitempty"`
+	Advice  string      `json:"advice,omitempty"`
+
+	// Read is what it read to say so, in the engine's words.
+	Read []string `json:"read,omitempty"`
+
+	// For is how long from this record's stamp an episode of the key opens with
+	// this look, so a condition that comes and goes is not looked into each
+	// time. A span, as [Hold]'s is: the applier sets its end on the log's clock.
+	For time.Duration `json:"for,omitzero"`
+}
+
 // Release lifts a key's hold (op `release`): a person's reopen. It carries
 // nothing: the key is its subject.
 type Release struct{}
@@ -155,6 +183,18 @@ type RunRequest struct {
 	// RunKind is what the run does: [RunKindRules] (the empty kind, every
 	// record before version 2) or [RunKindDeep], an investigation.
 	RunKind RunKind `json:"run_kind,omitempty"`
+}
+
+// RunBegun is a run the engine begins for some findings (op `begin` on the run),
+// written before it spends anything: a run its holder never ended is still
+// counted, and still says what it was looking into.
+type RunBegun struct {
+	Run     string  `json:"run"`
+	Trigger Trigger `json:"trigger"`
+	RunKind RunKind `json:"run_kind"`
+
+	// Findings are the episodes it looks into.
+	Findings []string `json:"findings"`
 }
 
 // RunProgress is one line of a deep run's progress (op `progress` on the run),
@@ -358,8 +398,12 @@ func DecodeMutation(rec MutationRecord) (any, error) {
 		return decodePayload[Explanation](rec)
 	case k == KindFinding && op == OpRelease:
 		return decodePayload[Release](rec)
+	case k == KindFinding && op == OpLook:
+		return decodePayload[Look](rec)
 	case k == KindRun && op == OpRequest:
 		return decodePayload[RunRequest](rec)
+	case k == KindRun && op == OpBegin:
+		return decodePayload[RunBegun](rec)
 	case k == KindRun && op == OpRecord:
 		return decodePayload[RunRecord](rec)
 	case k == KindRun && op == OpProgress:

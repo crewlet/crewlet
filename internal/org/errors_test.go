@@ -89,7 +89,7 @@ func TestASeatErrorCarriesItsSeatAndField(t *testing.T) {
 		}), ErrHumanSeatField, []any{"integrations", "slack"}},
 		{"several agent-only fields on a person", human(func(r *Role) {
 			r.TokenBudget = TokenCeilings{period.Month: 10}
-			r.LLMTriage = ProviderKeys{"gpt-4o"}
+			r.LLMIntake = ProviderKeys{"gpt-4o"}
 		}), ErrHumanSeatField, nil},
 		{"a human-only field on an agent", &Role{Name: "Dev", Availability: "mornings"},
 			ErrAgentSeatField, []any{"availability"}},

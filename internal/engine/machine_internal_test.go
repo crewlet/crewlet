@@ -84,6 +84,34 @@ func TestANodesStatusRecordCarriesWhatItsMachineIsDoing(t *testing.T) {
 	})
 }
 
+// A NODE THAT STOPS WAITS FOR NO READING, however long its runtimes and its processes
+// still have to answer: the context its meter reads with ends as the meter is stopped.
+//
+// Mutation: read with the context the meter was started with, and the stop never
+// returns.
+func TestAStoppedMeterEndsTheReadingInFlight(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := &Engine{boot: &config.Bootstrap{}}
+		reading := false
+		e.measureWith(t.Context(), machine.NewMeter(func() []machine.Dir { return nil },
+			func(ctx context.Context) (machine.Counted, error) {
+				reading = true
+				<-ctx.Done()
+				return machine.Counted{}, ctx.Err()
+			}))
+		synctest.Wait()
+		if !reading {
+			t.Fatal("premise: a reading is in flight")
+		}
+		began := time.Now()
+		e.stopMachineMeter()
+		if took := time.Since(began); took != 0 {
+			t.Errorf("the stop took %s of a reading that only its context ends", took)
+		}
+	})
+}
+
 // THE METER A NODE STARTS READS THE VOLUMES IT KEEPS THINGS ON, AND THIS PROCESS as
 // what its engine uses. On the real clock, and on the next reading where the first
 // could not tell what the processes had used.
@@ -287,15 +315,20 @@ func TestAGitletNodesChecksAreBoxesOnItsMachine(t *testing.T) {
 	}
 }
 
-// machineSeries is every `crewlet.node` series rec holds, by its name and
-// attributes: a gauge's value, a counter's total.
+// machineSeries is every `crewlet.node` series rec holds ([seriesUnder]).
 func machineSeries(rec *metrics.Recorder) map[string]float64 {
+	return seriesUnder(rec, "crewlet.node.")
+}
+
+// seriesUnder is every series rec holds under prefix, by the rest of its name and
+// its attributes: a gauge's value, a counter's total.
+func seriesUnder(rec *metrics.Recorder, prefix string) map[string]float64 {
 	out := map[string]float64{}
 	for _, s := range rec.Read() {
-		if !strings.HasPrefix(s.Name, "crewlet.node.") {
+		name, under := strings.CutPrefix(s.Name, prefix)
+		if !under {
 			continue
 		}
-		name := strings.TrimPrefix(s.Name, "crewlet.node.")
 		for _, key := range slices.Sorted(maps.Keys(s.Attrs)) {
 			name += " " + s.Attrs[key]
 		}

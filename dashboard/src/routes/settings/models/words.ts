@@ -181,7 +181,7 @@ export const EVERYTHING = {
  * it does not stall a turn.
  */
 export const DEADLINE_NOTE: Partial<Record<SeatJob, string>> = {
-  triage: "On a deadline, so pick a fast model",
+  intake: "On a deadline, so pick a fast model",
 };
 
 /** A harness's product name, or its key for a custom one. */

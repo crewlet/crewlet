@@ -239,7 +239,6 @@ const (
 	ExecutorBoxMemoryHeldBytes      = "crewlet.executor.box_memory.held_bytes"
 	ExecutorBoxMemoryWait           = "crewlet.executor.box_memory.wait"
 	ExecutorBoxMemoryCorrectedBytes = "crewlet.executor.box_memory.corrected_bytes"
-	ExecutorBoxMemoryReclaimed      = "crewlet.executor.box_memory.reclaimed"
 
 	ExecutorReadingsDropped          = "crewlet.executor.readings.dropped"
 	ExecutorReadingsCountsOverBudget = "crewlet.executor.readings.counts_over_budget"
@@ -339,4 +338,13 @@ const (
 	NodeVolumeTotal     = "crewlet.node.volume.total_bytes"
 	NodeVolumeUsed      = "crewlet.node.volume.used_bytes"
 	NodeVolumeWritten   = "crewlet.node.volume.written_bytes"
+)
+
+// THE BOXES ON KUBERNETES, on machines no node reads: internal/sandbox asks the
+// cluster what they use, and internal/engine records it on the one node that does.
+const (
+	BoxPodsCPUUsed    = "crewlet.box_pods.cpu.used"
+	BoxPodsMemoryUsed = "crewlet.box_pods.memory.used_bytes"
+	BoxPodsOpen       = "crewlet.box_pods.open"
+	BoxPodsQuotaTaken = "crewlet.box_pods.quota.taken"
 )

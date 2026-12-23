@@ -41,7 +41,3 @@ func (m boxBudgetMeter) BoxHeld(bytes int64) {
 func (m boxBudgetMeter) BoxCorrected(bytes int64) {
 	m.metrics.Add(metrics.ExecutorBoxMemoryCorrectedBytes, uint64(bytes), nil)
 }
-
-func (m boxBudgetMeter) BoxReclaimed() {
-	m.metrics.Add(metrics.ExecutorBoxMemoryReclaimed, 1, nil)
-}

@@ -22,13 +22,20 @@ import (
 // memoryThreads is a harness that keeps its memory only of threads the box has
 // a session of, so a launch has it read them ([memoryStore.Threads]). ONE THAT
 // DROPS A THREAD DROPS WHAT IT LEARNED THERE, which a take cannot tell from
-// the run's own change, so a take keeps nothing it has reason to doubt.
+// the run's own change, so where a take has reason to doubt it keeps neither the
+// database nor what is made from it, and every other file as it would.
 type memoryThreads struct {
 	// Store is the stored path of the database naming the threads, Texts the
 	// stored directory holding a file of each, and File where the launch leaves
 	// the run's script what Ready made of them.
 	Store, Texts string
 	File         func(Paths) string
+
+	// With is what of the memory means nothing without Store, Texts within it:
+	// each a file or a directory, stored ([executorkeep.Together]), which the
+	// harness makes from Store, and never one that holds words from elsewhere.
+	// Texts it writes again.
+	With []string
 
 	// Ready is File's content for the set mem, whose database a launch
 	// restored, and what a take needs of it: read in room.
@@ -47,21 +54,32 @@ type memoryThreads struct {
 		room sandbox.MemoryRoom) (string, error)
 }
 
-// MemoryGoesWith is the directory of harness's memory whose files mean nothing
-// without the file at path, "" for none: each of a thread's own files without the
-// database that names the threads. A PERSON WHO DELETES THE ONE DELETES BOTH: the
-// files left alone, no launch could hand its run the threads
-// ([memoryThreads.ready]), and every take would keep nothing.
-func MemoryGoesWith(harness, path string) string {
+// MemoryGoesWith is what of harness's memory means nothing without the file at
+// path, none for most, each a file or a directory: all made from the database
+// that names the threads. A PERSON WHO DELETES THE ONE DELETES ALL OF IT: the
+// next run would still be told what they deleted by the files left, or with a
+// thread's left alone be handed no threads ([memoryThreads.ready]) and have
+// none of them kept. A note they asked for is not made from it, and stays.
+func MemoryGoesWith(harness, path string) []string {
 	row, _ := memoryOf(harness)
 	return row.goesWith(path)
 }
 
-func (row memoryStore) goesWith(path string) string {
+func (row memoryStore) goesWith(path string) []string {
 	if row.Threads == nil || path != row.Threads.Store {
-		return ""
+		return nil
 	}
-	return row.Threads.Texts
+	return row.Threads.With
+}
+
+// together is each database files of row's memory mean nothing without, for a take
+// that leaves it of digest: none for most.
+func (row memoryStore) together(digest string) []executorkeep.Together {
+	if row.Threads == nil {
+		return nil
+	}
+	return []executorkeep.Together{{Path: row.Threads.Store, Digest: digest, With: row.Threads.With,
+		Again: []string{row.Threads.Texts}}}
 }
 
 // memoryHanded is what a launch handed its run of a memory's threads, as its
@@ -96,8 +114,8 @@ type memoryLeft struct {
 
 // ready writes File for a launch that restored mem as rec records, answering
 // why the harness cannot be handed the threads, "" where it is. THE LAUNCH
-// GOES ON EITHER WAY: the run reads its memory, and only its take keeps none
-// ([memoryLaunch.Unready]). An error is the launch's own end.
+// GOES ON EITHER WAY: the run reads its memory, and only its take keeps none of
+// what is made from them ([memoryLaunch.Unready]). An error is the launch's own end.
 func (m *memoryThreads) ready(ctx context.Context, box sandbox.Sandbox, paths Paths, req sandbox.RunRequest,
 	rec *memoryLaunch) (string, error) {
 	var stored, texts bool
@@ -127,11 +145,15 @@ func (m *memoryThreads) ready(ctx context.Context, box sandbox.Sandbox, paths Pa
 }
 
 // check is [sandbox.MemoryTake]'s Check for take, of the job rec launched:
-// what the harness said it read, then what the run left. A database the take did
-// not keep, for why in came, would leave files naming threads the next launch
-// hands nobody.
+// whether it was handed the threads, what it said it read, then what the run
+// left. A database the take did not keep, for why in came, would leave files
+// naming threads the next launch hands nobody.
 func (m *memoryThreads) check(ctx context.Context, box sandbox.Sandbox, paths Paths, rec memoryLaunch,
 	take sandbox.MemoryTake, came map[string]executorkeep.LeftOutReason, room sandbox.MemoryRoom) (string, error) {
+	if rec.Unready != "" {
+		return "", fmt.Errorf("executor: the launch could not hand the harness the threads its memory is of: %s",
+			rec.Unready)
+	}
 	unread, err := m.Kept(ctx, box, paths, rec.Handed)
 	if err != nil {
 		return "", fmt.Errorf("executor: %w", err)
@@ -164,13 +186,13 @@ func (m *memoryThreads) check(ctx context.Context, box sandbox.Sandbox, paths Pa
 	switch {
 	case left.database.Store != nil:
 	case lost && why != "" || !lost && had:
-		return "", fmt.Errorf("executor: the database of the threads the memory is of was not kept (%s), so none "+
-			"of the memory is", cmp.Or(why, executorkeep.LeftUntaken))
+		return "", fmt.Errorf("executor: the database of the threads the memory is of was not kept (%s), so nothing "+
+			"made from it is", cmp.Or(why, executorkeep.LeftUntaken))
 	case lost:
 		return unread, nil // it stands as the launch restored it, so the harness consolidated nothing
 	case len(left.texts) > 0:
 		return "", errors.New("executor: the run left files of the threads its memory is of and no database that " +
-			"names them, so none of the memory is kept")
+			"names them, so none of those is kept")
 	}
 	if left.database.Store == nil || len(rec.Handed.Threads) == 0 {
 		return unread, nil
@@ -188,15 +210,20 @@ func (m *memoryThreads) check(ctx context.Context, box sandbox.Sandbox, paths Pa
 // to come back.
 const memoryThreadsWait = 15 * time.Second
 
-// codexMemoryThreads is Codex's ([codexRememberedThread]).
+// codexMemoryThreads is Codex's ([codexRememberedThread]). With is what its
+// consolidation makes, as 0.171.0's source has it: the summary its agent writes,
+// each thread's own, and the baseline it tells changes by. Not MEMORY.md, which it
+// writes in the first format alone, nor the notes a person asked for
+// (extensions/ad_hoc/notes), which it only reads.
 func codexMemoryThreads() *memoryThreads {
 	return &memoryThreads{Store: codexMemoryDatabase, Texts: codexSummariesDir, File: Paths.CodexRemembered,
+		With:  []string{codexMemoryDir + "/memory_summary.md", codexSummariesDir, codexBaselineFile(codexMemoryDir)},
 		Ready: codexThreadsReady, Kept: codexThreadsKept, Chosen: codexThreadsChosen}
 }
 
 // codexSummariesDir holds, under Codex's home, a summary of each thread its
 // memory is of.
-const codexSummariesDir = "memories_v2/rollout_summaries"
+const codexSummariesDir = codexMemoryDir + "/rollout_summaries"
 
 func codexThreadsReady(ctx context.Context, paths Paths, mem *sandbox.HarnessMemory, room sandbox.MemoryRoom) (string,
 	memoryHanded, error) {
@@ -345,8 +372,12 @@ type codexHeldThreads struct {
 func readCodexHeld(ctx context.Context, database sandbox.HarnessMemoryFile, room sandbox.MemoryRoom,
 	ids []string) (codexHeldThreads, error) {
 	rows, err := readStore(ctx, database, room, codexHeldQuery(ids))
-	if err != nil {
+	var refused *storeRefusal
+	switch {
+	case errors.As(err, &refused):
 		return codexHeldThreads{}, err
+	case err != nil:
+		return codexHeldThreads{}, fmt.Errorf("%w: %w", sandbox.ErrMemoryUnanswered, err)
 	}
 	held := codexHeldThreads{chosen: map[string]bool{}}
 	for _, row := range rows {
@@ -441,11 +472,12 @@ func codexThreadsChosen(ctx context.Context, box sandbox.Sandbox, paths Paths, h
 }
 
 // readCodexAnswered reads a report the run's script left at p, an empty one
-// where it left none or what stands there is no report.
+// where it left none or what stands there is no report. A box that does not
+// answer is no report's absence ([sandbox.ErrMemoryUnanswered]).
 func readCodexAnswered(ctx context.Context, box sandbox.Sandbox, paths Paths, p string) (codexAnswered, error) {
 	raw, err := readIfAny(ctx, box, paths, p)
 	if err != nil {
-		return codexAnswered{}, err
+		return codexAnswered{}, fmt.Errorf("%w: %w", sandbox.ErrMemoryUnanswered, err)
 	}
 	var said codexAnswered
 	if err = json.Unmarshal(raw, &said); err != nil {

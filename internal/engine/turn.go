@@ -1707,10 +1707,6 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 			out = append(out, ev)
 		case isMarked(joinedKey(id)):
 			skipped[ev.ID] = skipJoined
-		case isMarked(steeredKey(id)):
-			skipped[ev.ID] = skipSteered
-		case isMarked(absorbedKey(id)):
-			skipped[ev.ID] = skipTriaged
 		default:
 			skipped[ev.ID] = cause
 		}
@@ -1847,10 +1843,8 @@ func deliveryKeys(ev *events.Event) []string {
 	return keys
 }
 
-// markedOf is which of the deliveries drops names a running turn took while its
-// run held the seat, by the mark it recorded: read as a wake ([joinedKey]),
-// filed as its lead's steer note ([steeredKey]), or absorbed by its triage
-// ([absorbedKey]); and which it handed back, and whether the turn of its own
+// markedOf is which of the deliveries drops names a running turn's run read as
+// a wake while it held the seat ([joinedKey]); and which it handed back, and whether the turn of its own
 // worked it since ([handedBackKey], [handedBackWorkedKey]). Each with its
 // detail. OF EVERY DELIVERY ABOUT TO BE DROPPED, whichever key drops it: one
 // handed back before its read was confirmed has no key of its own recorded.
@@ -1860,11 +1854,10 @@ func (d *Dispatcher) markedOf(ctx context.Context, handle string, drops map[uuid
 	if d.Completions == nil {
 		return nil, nil
 	}
-	keys := make([]string, 0, 6*len(drops)+len(given))
+	keys := make([]string, 0, 3*len(drops)+len(given))
 	for ev := range drops {
 		id := ev.String()
-		keys = append(keys, joinedKey(id), steeredKey(id), absorbedKey(id), handedBackKey(id),
-			handedBackWorkedKey(id))
+		keys = append(keys, joinedKey(id), handedBackKey(id), handedBackWorkedKey(id))
 	}
 	for _, ev := range given {
 		keys = append(keys, givenBackKey(ev.String(), ""))
@@ -2222,10 +2215,6 @@ func (d *Dispatcher) noteSkipped(ctx context.Context, handle string, all, surviv
 			reason, disposition = "a completed turn already read its conversation past it, and it asks nothing", types.DispositionAbsorbed
 		case skipJoined:
 			reason, disposition = joinedReason(markedBy[joinedKey(ev.ID.String())]), types.DispositionJoined
-		case skipSteered:
-			reason, disposition = steeredReason(markedBy[steeredKey(ev.ID.String())]), types.DispositionJoined
-		case skipTriaged:
-			reason, disposition = triagedReason(markedBy[absorbedKey(ev.ID.String())]), types.DispositionAbsorbed
 		}
 		// THE SKIPPED TRIGGER'S OWN TRACE, not the dispatch's: the
 		// question this record answers is "what happened to my webhook",
@@ -2248,13 +2237,8 @@ func (d *Dispatcher) markedBy(ctx context.Context, handle string, all []*events.
 		if ev == nil {
 			continue
 		}
-		switch id := ev.ID.String(); skipped[ev.ID] {
-		case skipJoined:
-			keys = append(keys, joinedKey(id))
-		case skipSteered:
-			keys = append(keys, steeredKey(id))
-		case skipTriaged:
-			keys = append(keys, absorbedKey(id))
+		if skipped[ev.ID] == skipJoined {
+			keys = append(keys, joinedKey(ev.ID.String()))
 		}
 	}
 	if len(keys) == 0 || d.Completions == nil {

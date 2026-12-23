@@ -58,9 +58,8 @@ var dev = auxspend.Seat{AgentID: "a-1", Handle: "dev", Role: "Dev"}
 func call(purpose types.AuxPurpose, turn string, at time.Duration, in, out int) auxspend.Call {
 	spent := auxspend.Spent{Input: in, Output: out, CacheRead: in / 2}
 	return auxspend.Call{
-		Seat: dev,
-		Use: auxspend.Use{Stage: types.AuxStageTurn, Purpose: purpose,
-			TurnID: turn, WorkKey: "wk-" + turn},
+		Seat:  dev,
+		Use:   auxspend.Use{Stage: types.AuxStageBackground, Purpose: purpose, TurnID: turn},
 		Model: "haiku", ProviderKey: "cheap",
 		Days:    []auxspend.DaySpent{{Day: "2026-09-23", Spent: spent}},
 		Started: t0.Add(at), Ended: t0.Add(at + 2*time.Second),
@@ -79,8 +78,8 @@ func recordDay(t *testing.T, r types.AuxiliarySpend) types.SpendDay {
 
 // ONE RECORD PER KEY PER FLUSH, carrying every call of it.
 //
-// Seventy triaged wakes as seventy rows would push a turn's own
-// records out of every bounded read of it; as one row it is what it cost. The
+// An Advisor pass of seventy calls as seventy rows would push the turns' own
+// records out of every bounded read; as one row it is what it cost. The
 // record is stamped with its LAST call's instant — the day the counters
 // charged it in — and spans its first call's start to its last call's end,
 // with the calls' own time summed beside.
@@ -88,11 +87,11 @@ func TestALedgerCoalescesOneKeysCallsIntoOneRecord(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{}
 	l := auxspend.NewLedger(pub, nil)
-	l.Add(call(types.AuxWakeTriage, "t-1", 0, 1000, 100))
-	failed := call(types.AuxWakeTriage, "t-1", 10*time.Second, 500, 0)
+	l.Add(call(types.AuxIntake, "", 0, 1000, 100))
+	failed := call(types.AuxIntake, "", 10*time.Second, 500, 0)
 	failed.Failed = true
 	l.Add(failed)
-	l.Add(call(types.AuxProviderProbe, "t-1", 20*time.Second, 300, 20))
+	l.Add(call(types.AuxProviderProbe, "", 20*time.Second, 300, 20))
 	l.Flush(t.Context())
 
 	got := pub.records(t)
@@ -103,20 +102,20 @@ func TestALedgerCoalescesOneKeysCallsIntoOneRecord(t *testing.T) {
 	for _, r := range got {
 		byPurpose[r.Purpose] = r
 	}
-	r := byPurpose[types.AuxWakeTriage]
+	r := byPurpose[types.AuxIntake]
 	if r.Calls != 2 || r.FailedCalls != 1 || r.InputTokens != 1500 || r.OutputTokens != 100 ||
 		r.TotalTokens != 1600 || r.CacheReadTokens != 750 {
-		t.Errorf("the triage's record = %+v, want two calls (one failed) and every token", r)
+		t.Errorf("the intake's record = %+v, want two calls (one failed) and every token", r)
 	}
 	if d := recordDay(t, r); d.Day != "2026-09-23" || d.Calls != 2 || d.InputTokens != 1500 ||
 		d.OutputTokens != 100 || d.TotalTokens != 1600 || d.CacheReadTokens != 750 {
-		t.Errorf("the triage's day = %+v, want 2026-09-23 holding the record's spend", d)
+		t.Errorf("the intake's day = %+v, want 2026-09-23 holding the record's spend", d)
 	}
 	if !r.StartedAt.Equal(t0) || !r.EndedAt.Equal(t0.Add(12*time.Second)) || r.DurationMS != 4000 {
 		t.Errorf("span = %s..%s over %dms, want the first call's start, the last call's "+
 			"end and four seconds of calls", r.StartedAt, r.EndedAt, r.DurationMS)
 	}
-	if r.Stage != types.AuxStageTurn || r.TurnID != "t-1" || r.WorkKey != "wk-t-1" ||
+	if r.Stage != types.AuxStageBackground || r.TurnID != "" ||
 		r.Agent != "a-1" || r.AgentHandle != "dev" || r.RoleName != "Dev" ||
 		r.Model != "haiku" || r.ProviderKey != "cheap" {
 		t.Errorf("attribution = %+v", r)
@@ -141,9 +140,9 @@ func TestALedgersBucketNeverStraddlesTwoDays(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{}
 	l := auxspend.NewLedger(pub, nil)
-	late := call(types.AuxWakeTriage, "t-1", 0, 100, 10)
+	late := call(types.AuxIntake, "", 0, 100, 10)
 	late.Days[0].Day = "2026-09-23"
-	early := call(types.AuxWakeTriage, "t-1", time.Minute, 200, 20)
+	early := call(types.AuxIntake, "", time.Minute, 200, 20)
 	early.Days[0].Day = "2026-09-24"
 	l.Add(late)
 	l.Add(early)
@@ -210,25 +209,6 @@ func TestACallsDaysSumToTheCall(t *testing.T) {
 	}
 }
 
-// A TURN'S BUCKETS FLUSH AS IT ENDS, and nobody else's: its page reads what its
-// context and its rewrites cost when it reads the turn, while every other
-// bucket waits for the timer it was going to be flushed by.
-func TestATurnsEndFlushesThatTurnsBucketsAlone(t *testing.T) {
-	t.Parallel()
-	pub := &recorder{}
-	l := auxspend.NewLedger(pub, nil)
-	l.Add(call(types.AuxWakeTriage, "t-1", 0, 100, 10))
-	l.Add(call(types.AuxWakeTriage, "t-2", 0, 100, 10))
-	l.FlushTurn(t.Context(), "t-1")
-	if got := pub.records(t); len(got) != 1 || got[0].TurnID != "t-1" {
-		t.Fatalf("records = %+v, want t-1's alone", got)
-	}
-	l.Flush(t.Context())
-	if got := pub.records(t); len(got) != 2 || got[1].TurnID != "t-2" {
-		t.Fatalf("records = %+v, want t-2's on the next flush", got)
-	}
-}
-
 // THE STOP FLUSHES WHAT THE TIMER HAS NOT: the last calls a draining node's
 // passes made are published before the stream it publishes on closes. The
 // timer, the refusals and the backlog are internal/coalesce's, and its suite
@@ -279,9 +259,8 @@ func TestAPersonsSpendNamesThePerson(t *testing.T) {
 func TestANilLedgerIsInert(t *testing.T) {
 	t.Parallel()
 	var l *auxspend.Ledger
-	l.Add(call(types.AuxWakeTriage, "t-1", 0, 1, 1))
+	l.Add(call(types.AuxIntake, "", 0, 1, 1))
 	l.Flush(t.Context())
-	l.FlushTurn(t.Context(), "t-1")
 	l.Stop(t.Context())
-	auxspend.NewLedger(nil, nil).Add(call(types.AuxWakeTriage, "t-1", 0, 1, 1))
+	auxspend.NewLedger(nil, nil).Add(call(types.AuxIntake, "", 0, 1, 1))
 }

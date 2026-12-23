@@ -161,3 +161,41 @@ func nodeInstruments() []Instrument {
 		},
 	}
 }
+
+// boxPodInstruments is the instruments of the boxes on Kubernetes, which run on
+// machines no node reads.
+func boxPodInstruments() []Instrument {
+	return []Instrument{
+		{
+			Name: BoxPodsOpen, Kind: KindGauge, Unit: UnitCount,
+			Attributes: []string{"for"},
+			Shows: "The boxes open on Kubernetes, by what they are `for`: `run` " +
+				"(an agent's run) or `check` (a change's). One node counts them, " +
+				"every 15 seconds, and is the only one to report them or any " +
+				"other `crewlet.box_pods` figure. No node does where the company " +
+				"has no boxes there or the cluster does not answer.",
+		},
+		{
+			Name: BoxPodsCPUUsed, Kind: KindGauge, Unit: UnitCount,
+			Shows: "How many processors those boxes use together, by the " +
+				"cluster's metrics server. One it has not measured yet, as in a " +
+				"box's first minute, is not in the sum, and there is no series " +
+				"while boxes are open and none is measured.",
+		},
+		{
+			Name: BoxPodsMemoryUsed, Kind: KindGauge, Unit: UnitBytes,
+			Shows: "The memory they hold together, measured as " +
+				"`crewlet.box_pods.cpu.used` is.",
+		},
+		{
+			Name: BoxPodsQuotaTaken, Kind: KindGauge, Unit: UnitCount,
+			Attributes: []string{"resource"},
+			Shows: "How much of the quota on the boxes' namespace is taken, 0 to " +
+				"1, by `resource` as Kubernetes names it: `pods`, " +
+				"`requests.cpu`, `requests.memory`, `limits.cpu` or " +
+				"`limits.memory`. A run whose box needs more than is left waits " +
+				"until one ends or the quota is raised. No series for what no " +
+				"quota limits, nor where the engine's account may not read it.",
+		},
+	}
+}

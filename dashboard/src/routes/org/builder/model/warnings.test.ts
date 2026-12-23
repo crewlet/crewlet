@@ -15,7 +15,7 @@ import { groupNotices } from "@crewlethq/ui";
 import { configWarningEntries, subjectCount } from "~/components/ConfigWarnings.tsx";
 import { warningsOf } from "./warnings.ts";
 
-const TRIAGING = "The wake triage runs on the same model as the agent's own work.";
+const INTAKE = "The intake runs on the same model as the agent's own work.";
 
 const advisory = (
   segments: (string | number)[],
@@ -57,7 +57,7 @@ const text = (node: unknown): string =>
 
 describe("the builder's warnings", () => {
   /*
-   * SEVEN AGENTS TRIAGED ON THEIR OWN MODEL ARE ONE THING TO KNOW: the
+   * SEVEN AGENTS WHOSE INTAKE RUNS ON THEIR OWN MODEL ARE ONE THING: the
    * engine raises it once per seat in the same words for a person, and the
    * list says it once, with how many agents and where it is changed. The one
    * about no node stays a line of its own, first, as the engine said it.
@@ -67,9 +67,9 @@ describe("the builder's warnings", () => {
     const got = lines(
       [
         advisory(["providers", "sandbox", "default_run_in"], "", "Agents run on the server."),
-        advisory(["roles", 0, "llm_triage"], "ceo", TRIAGING, "ceo's triage"),
-        advisory(["units", 0, "roles", 0, "llm_triage"], "vp-engineering", TRIAGING, "vp's"),
-        advisory(["units", 0, "roles", 1, "llm_triage"], "dev", TRIAGING, "dev's"),
+        advisory(["roles", 0, "llm_intake"], "ceo", INTAKE, "ceo's intake"),
+        advisory(["units", 0, "roles", 0, "llm_intake"], "vp-engineering", INTAKE, "vp's"),
+        advisory(["units", 0, "roles", 1, "llm_intake"], "dev", INTAKE, "dev's"),
       ],
       derived([
         { handle: "ceo", name: "CEO", kind: "agent" },
@@ -79,7 +79,7 @@ describe("the builder's warnings", () => {
     );
     expect(got).toEqual([
       { who: null, words: "Agents run on the server.", link: "models" },
-      { who: "3 agents", words: TRIAGING, link: "models" },
+      { who: "3 agents", words: INTAKE, link: "models" },
     ]);
   });
 
@@ -88,8 +88,8 @@ describe("the builder's warnings", () => {
       { handle: "ceo", name: "CEO", kind: "agent" },
       { handle: "designer", name: "Designer", kind: "human" },
     ]);
-    expect(lines([advisory(["roles", 0, "llm_triage"], "ceo", TRIAGING)], answer)).toEqual([
-      { who: "CEO", words: TRIAGING, link: "models" },
+    expect(lines([advisory(["roles", 0, "llm_intake"], "ceo", INTAKE)], answer)).toEqual([
+      { who: "CEO", words: INTAKE, link: "models" },
     ]);
     expect(
       lines(

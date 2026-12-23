@@ -9,7 +9,7 @@ import (
 
 // commit records on the turn's write record the change a write committed and
 // the records it created or wrote, each named as a wake about it names it
-// ([types.WrittenRecord]), which a running run's router reads (ADR-0167): a
+// ([types.WrittenRecord]), which a running run's router reads (ADR-3065): a
 // record appended (applied or pending), never one nobody heard back from.
 func commit(turn *turnctx.Turn, outcome statelog.Outcome, change types.CommittedChange,
 	wrote ...types.WrittenRecord) {

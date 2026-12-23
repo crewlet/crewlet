@@ -10,9 +10,9 @@ import (
 )
 
 // Auxiliary spend: what a model call cost for work that is not a phase of a
-// turn: wake triage and a seat's intake (`llm_triage`), the provider park's
-// probe, the Advisor's model pass (`advisor.model`) and a person's Dashboard
-// Assistant (`assistant.model`). Those calls reached no event, so spend figures
+// turn: a busy seat's intake (`llm_intake`), the provider park's probe, the
+// Advisor's model pass (`advisor.model`) and a person's Dashboard Assistant
+// (`assistant.model`). Those calls reached no event, so spend figures
 // understated them. Not an `agent_phase_completed` with `phase: auxiliary`:
 // that type DRIVES the live seat state, so a late call would reopen an ended
 // turn and clear a held provider stop; this type is read by no state machine.
@@ -34,13 +34,6 @@ func init() {
 type AuxStage string
 
 const (
-	// AuxStageTurn is spent for a turn's work: a busy seat's wake triage,
-	// while the turn's run is parked. It is part of the turn's cost as the
-	// history reads it, filed under the run and its unit of work, and never
-	// charged to the work item the turn is on: no segment is open to pay it
-	// (ADR-0022).
-	AuxStageTurn AuxStage = "turn"
-
 	// AuxStageBackground is spent on no turn: the provider park's probe, a
 	// seat's intake and the Advisor's model pass.
 	AuxStageBackground AuxStage = "background"
@@ -52,7 +45,7 @@ const (
 )
 
 // AuxStages is every stage this build publishes.
-var AuxStages = []AuxStage{AuxStageTurn, AuxStageBackground, AuxStageOperator}
+var AuxStages = []AuxStage{AuxStageBackground, AuxStageOperator}
 
 // Valid reports whether this build knows the stage.
 func (s AuxStage) Valid() bool { return slices.Contains(AuxStages, s) }
@@ -92,10 +85,6 @@ const (
 	// AuxAdvisorModel is a round of the Advisor's model pass: company
 	// background spend on no seat, charged to the company's windows (ADR-0164).
 	AuxAdvisorModel AuxPurpose = "advisor_model"
-	// AuxWakeTriage describes one wake that reached a seat while its executor
-	// ran, for the engine's gate (ADR-0168): spent for the running turn and
-	// charged to its seat's meter.
-	AuxWakeTriage AuxPurpose = "wake_triage"
 	// AuxIntake decides whether a working seat takes a new piece of work on now
 	// or finishes first (ADR-0169): spent before that work has a turn, and
 	// charged to the seat's and the company's windows as it returns.
@@ -105,7 +94,7 @@ const (
 // auxPurposes is every purpose this build publishes.
 var auxPurposes = []AuxPurpose{
 	AuxProviderProbe, AuxAssistantTurn, AuxAssistantTitle, AuxAssistantBrief,
-	AuxAssistantSummary, AuxAssistantSearch, AuxAdvisorModel, AuxWakeTriage, AuxIntake,
+	AuxAssistantSummary, AuxAssistantSearch, AuxAdvisorModel, AuxIntake,
 }
 
 // AuxPurposes is every purpose this build publishes.
@@ -144,11 +133,10 @@ type AuxiliarySpend struct {
 	Stage   AuxStage   `json:"stage"`
 	Purpose AuxPurpose `json:"purpose"`
 
-	// TurnID is the RUN the calls were made in or for, and WorkKey the
-	// unit of work behind it (ADR-0017). Set on [AuxStageTurn]; empty on
-	// the other two, which serve no turn.
-	TurnID  string `json:"turn_id,omitempty"`
-	WorkKey string `json:"work_key,omitempty"`
+	// TurnID is the assistant's turn the calls were made for, on
+	// [AuxStageOperator]; empty where they served none. Never a seat's turn,
+	// whose cost is its phases' and its executor's launches' alone.
+	TurnID string `json:"turn_id,omitempty"`
 
 	// Model is the model the calls reported, and ProviderKey the
 	// configured entry that served them (`providers.llm.<key>`).

@@ -339,30 +339,27 @@
 // # A busy seat's wake router
 //
 // While a seat's executor run holds it, the seat's node reads the held inbox
-// with the queue's backlog read, which spends nothing, and files to the run as
-// a wake item each wake from its requester under the run's pin in its
-// conversation, about its work item or about a record its calls wrote, by exact
-// identity ([routeOf], [sandbox.BridgeLog.Wrote]); another writer's never on
-// that rule, a write for the requester under another pin included (ADR-0109).
-// One router per busy seat ([Engine.seatRunsMoved]), nudged by the inbox's and
-// lane's streams, an idle dispatch and a backstop ([routeBackstop]); each wake
-// decided once per job. A claimed wake's delivery is skipped `joined`, naming
-// its turn, its seen-through mark moved at the claim and its owed answer the
-// resumed turn's ([runSteers.turnReply]); an unread one runs on its own
-// (ADR-0167). Each filed wake states its writer, their relation by identity
-// ([wakeRelation]) and whose permissions the run holds ([Engine.stamped]).
-//
-// A wake that rule leaves about the run's work ([candidate]), from its
-// requester or a lead ([weighed]), is described once a job by one call on the
-// role's `triage` chain ([runTriage]) and the engine gates it ([gateOf]): input joins as
-// information, a lead's steer as a note ([Engine.fileSteer]), noise only
-// where [absorbable], the rest waits; takes are on receipts (ADR-0168).
-// A wake from neither the run's requester nor a lead of the seat, or one for
-// the requester under another pin ([pinApart]), is a turn of its own, decided
-// before any triage (ADR-0109). A waiting person is
+// with the queue's backlog read, which spends nothing, and files to the run
+// as a wake item every comment on its work, whoever wrote it, by exact
+// identity: in a conversation it works, on its work item or on a record its
+// calls wrote ([routeOf], [sandbox.BridgeLog.Wrote]). A lead's message put to
+// the seat joins wherever it was written: the run whose chat room it is in,
+// else the seat's only run, else none ([leadRun]). No model is asked and the
+// agent decides (ADR-3065, superseding ADR-0167 and ADR-0168): each item
+// states, by identity and outside its fence, who wrote it, their relation
+// ([wakeRelation]) and whose permissions the run holds ([Engine.stamped]),
+// and the agent keeps it or hands it back to its writer. Only the record's
+// caps and a held inbox ([Engine.mailHeld]) keep such a wake from the run,
+// and the counter names which. One router per busy seat
+// ([Engine.seatRunsMoved]), nudged by the inbox's and lane's streams, an idle
+// dispatch, a lifted pause and a backstop ([routeBackstop]); each wake
+// decided once per job, and filed to one run at a time. A claimed wake's
+// delivery is skipped `joined`, naming its turn, its seen-through mark moved
+// at the claim and its owed answer the resumed turn's
+// ([runSteers.turnReply]); an unread one runs on its own. A waiting person is
 // told why once ([Engine.tellWaiting]). Runs see each other (ADR-0176).
 //
-// A seat set to `sandbox.concurrency: auto` decides, by one call on its `triage`
+// A seat set to `sandbox.concurrency: auto` decides, by one call on its `intake`
 // chain, whether new work starts beside its runs ([Engine.intake]) and whether
 // it stays out of a meet ([Engine.whoStaysOut]).
 package engine

@@ -21,7 +21,7 @@ var issueReportClass = entryClass[coord.IssueReport]{
 		// A RECORD DESCRIBES THE FINGERPRINT IT IS FILED UNDER, whatever its
 		// body says.
 		r.Fingerprint, r.Version = fingerprint, version
-		r.FirstSent, r.ClaimedAt = r.FirstSent.UTC(), r.ClaimedAt.UTC()
+		r.FirstAt, r.ClaimedAt = r.FirstAt.UTC(), r.ClaimedAt.UTC()
 		// A WRITE'S ANSWER HAS NO STORED INSTANT: only a read is told one.
 		r.StoredAt = coord.Stored[coord.InPositions]{}
 		return r
@@ -88,4 +88,9 @@ func (f *FleetStore) SettleIssueReport(ctx context.Context, r coord.IssueReport)
 		return coord.IssueReport{}, false, err
 	}
 	return issueReportClass.update(ctx, f, r.Fingerprint, r, r.Version)
+}
+
+// DeleteIssueReport removes a fingerprint's record at a version.
+func (f *FleetStore) DeleteIssueReport(ctx context.Context, fingerprint string, version uint64) (bool, error) {
+	return issueReportClass.remove(ctx, f, fingerprint, version)
 }

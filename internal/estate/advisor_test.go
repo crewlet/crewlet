@@ -118,6 +118,11 @@ func (d *advisorDesk) Explain(_ context.Context, c advisordomain.Call, key strin
 	return d.wrote("explain:"+key+":"+e.Text, c)
 }
 
+func (d *advisorDesk) Look(_ context.Context, c advisordomain.Call, key string,
+	l advisordomain.Look) (statelog.Result, error) {
+	return d.wrote(fmt.Sprintf("look:%s:%+v", key, l), c)
+}
+
 func (d *advisorDesk) Release(_ context.Context, c advisordomain.Call, key string,
 	ifMatch uint64) (statelog.Result, error) {
 	return d.wrote(fmt.Sprintf("release:%s:%d", key, ifMatch), c)
@@ -126,6 +131,11 @@ func (d *advisorDesk) Release(_ context.Context, c advisordomain.Call, key strin
 func (d *advisorDesk) RequestRun(_ context.Context, c advisordomain.Call,
 	r advisordomain.RunRequest) (statelog.Result, error) {
 	return d.wrote("request:"+r.Run+":"+r.By, c)
+}
+
+func (d *advisorDesk) BeginRun(_ context.Context, c advisordomain.Call,
+	r advisordomain.RunBegun) (statelog.Result, error) {
+	return d.wrote(fmt.Sprintf("begin:%+v", r), c)
 }
 
 func (d *advisorDesk) RecordRun(_ context.Context, c advisordomain.Call,
@@ -166,11 +176,25 @@ func (d *advisorDesk) Expire(_ context.Context, c advisordomain.Call, day time.T
 // advisorDomainReads answers every read with one row of each shape.
 type advisorDomainReads struct{}
 
+// advisorLook is what the model found in it, and advisorLooks the run that looked, as its
+// row is read while it goes on.
+var (
+	advisorLook = advisordomain.Look{Episode: "0b6e3c52-7d1a-4f8e-9c2b-5a4d3e2f1a0b",
+		Run: "1f0e9d8c-7b6a-4594-8372-615041302f1e", Severity: advisordomain.SeverityCosts, VerdictDigest: "verdict",
+		Outcome: advisordomain.LookByHand, Cause: "Its login ended.", Advice: "Sign it in.",
+		Read: []string{"what it logged"}, For: 7 * 24 * time.Hour}
+	advisorLooks = []advisordomain.RunRow{{ID: advisorLook.Run, Trigger: advisordomain.TriggerEvent,
+		Kind: advisordomain.RunKindLook, Findings: []string{advisorLook.Episode},
+		Classes: json.RawMessage("[]"), Model: json.RawMessage("null")}}
+)
+
 // advisorRow is the one finding the desk holds.
 var advisorRow = advisordomain.FindingRow{ID: "0b6e3c52-7d1a-4f8e-9c2b-5a4d3e2f1a0b",
 	Key: "seats.idle_with_queue:seat:sre", Severity: advisordomain.SeverityCosts,
 	State: advisordomain.StateApplied, ImpactTokens: new(int64(120_000)),
 	Body:     json.RawMessage(`{"title":"An idle seat"}`),
+	Look:     &advisorLook,
+	LookedAt: time.Date(2026, 11, 18, 9, 30, 0, 0, time.UTC),
 	OpenedAt: time.Date(2026, 11, 18, 9, 0, 0, 0, time.UTC), KeyVersion: 42}
 
 func (advisorDomainReads) Findings(context.Context, advisordomain.Filter,
@@ -214,6 +238,9 @@ func (advisorDomainReads) Run(context.Context, string, statelog.Freshness) (advi
 }
 func (advisorDomainReads) PendingRequests(context.Context, statelog.Freshness) ([]advisordomain.RunRow, error) {
 	return nil, nil
+}
+func (advisorDomainReads) Looks(context.Context, statelog.Freshness) ([]advisordomain.RunRow, error) {
+	return advisorLooks, nil
 }
 func (advisorDomainReads) Unowned(context.Context, statelog.Freshness) ([]advisordomain.UnownedRun, error) {
 	return nil, nil
@@ -269,11 +296,11 @@ func (advisorDomainReads) MachineHistory(_ context.Context, q advisordomain.Mach
 }
 
 // THE ADVISOR LOG FROM A NODE HOLDING NO DATA IS A DATA NODE'S: an opening, a
-// dismissal's hold, an alarm's series and a minute of the machines cross whole
-// with the version they were decided from, the author and the operation; every
-// refusal keeps its identity; a finding read back keeps its optional counts
-// and its body, and a machine's history its stretch, its steps and whether there
-// is one.
+// dismissal's hold, a look and the run that looks, an alarm's series and a minute
+// of the machines cross whole with the version they were decided from, the author
+// and the operation; every refusal keeps its identity; a finding read back keeps
+// its optional counts, its look and its body, a look what it is into, and a
+// machine's history its stretch, its steps and whether there is one.
 //
 // Mutation: drop IfMatch from advisorOpenArgs, Instance from advisorClearArgs,
 // or Found from advisorMachine, and the case goes red.
@@ -313,6 +340,14 @@ func TestTheAdvisorLogFromANodeWithoutDataCrossesWhole(t *testing.T) {
 		Hold: &advisordomain.Hold{For: 90 * 24 * time.Hour, Severity: advisordomain.SeverityCosts}}, 5); err != nil {
 		t.Errorf("move: %v", err)
 	}
+	if _, err := w.Look(ctx, engineCall, o.Key, advisorLook); err != nil {
+		t.Errorf("look: %v", err)
+	}
+	begun := advisordomain.RunBegun{Run: advisorLook.Run, Trigger: advisordomain.TriggerEvent,
+		RunKind: advisordomain.RunKindLook, Findings: []string{o.Episode}}
+	if _, err := w.BeginRun(ctx, engineCall, begun); err != nil {
+		t.Errorf("begin a look: %v", err)
+	}
 	if _, err := w.ClearAlarm(ctx, engineCall, "data-1", "pool_starved", "replicated",
 		advisordomain.AlarmClear{ClearedAt: until, StoodFor: 7 * time.Minute}); err != nil {
 		t.Errorf("clear: %v", err)
@@ -329,6 +364,8 @@ func TestTheAdvisorLogFromANodeWithoutDataCrossesWhole(t *testing.T) {
 			"|engine|system|" + engineCall.OpID,
 		"move:seats.idle_with_queue:seat:sre:closed:dismissed:dismissed_wont_fix:2160h0m0s:false:costs:5" +
 			"|ana|human|" + ana.OpID,
+		fmt.Sprintf("look:%s:%+v|engine|system|%s", o.Key, advisorLook, engineCall.OpID),
+		fmt.Sprintf("begin:%+v|engine|system|%s", begun, engineCall.OpID),
 		"clear:data-1:pool_starved:replicated:2027-02-16T09:00:00Z:7m0s|engine|system|" + engineCall.OpID,
 		fmt.Sprintf("machines:2027-02-16T09:00:00Z:0:%v:%+v|engine|system|%s", advisordomain.MachinesKept,
 			measured.Nodes, engineCall.OpID),
@@ -342,8 +379,12 @@ func TestTheAdvisorLogFromANodeWithoutDataCrossesWhole(t *testing.T) {
 	page, next, err := r.Findings(ctx, advisordomain.Filter{Open: true}, statelog.Freshness{})
 	if err != nil || next != "next" || len(page) != 1 || page[0].ImpactTokens == nil ||
 		*page[0].ImpactTokens != 120_000 || page[0].ImpactMinutes != nil ||
-		string(page[0].Body) != string(advisorRow.Body) || page[0].KeyVersion != 42 {
+		string(page[0].Body) != string(advisorRow.Body) || page[0].KeyVersion != 42 ||
+		!reflect.DeepEqual(page[0].Look, advisorRow.Look) || !page[0].LookedAt.Equal(advisorRow.LookedAt) {
 		t.Errorf("a page of findings crossed as %+v next %q (%v)", page, next, err)
+	}
+	if looks, err := r.Looks(ctx, statelog.Freshness{}); err != nil || !reflect.DeepEqual(looks, advisorLooks) {
+		t.Errorf("the looks crossed as %+v (%v), want %+v", looks, err, advisorLooks)
 	}
 	if _, _, err := r.Finding(ctx, "missing", statelog.Freshness{}); !errors.Is(err, advisordomain.ErrNotFound) {
 		t.Errorf("a missing finding crossed as %v", err)
