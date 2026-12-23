@@ -364,15 +364,58 @@ func TestARunThatBeganAfterAnEndIsNotToldOfIt(t *testing.T) {
 	}
 }
 
+// AN END THAT COMES WHILE A RUN'S TURN IS LAUNCHING IS TOLD: the run's record is newer than
+// the end, its work is not. The end that started the turn is no news to it, and neither is
+// one that came before.
+//
+// Mutations: go by when the record was written, and the run that was launching works on;
+// tell a run whose work began on the end, and it hears of its own trigger.
+func TestARunHearsOfAnEndThatCameAsItLaunched(t *testing.T) {
+	t.Parallel()
+	for name, how := range endings {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newItemRig(t)
+			coordinator := besideRigOf(t, r, 5)
+			notice, tasks := endedItem(how)
+			r.e.wakeTasks = tasks
+			end := trackerNotice(t, r.e.notify.registry, "op", "t-1", "ceo", worklet.AuthorHuman, notice, 40, "swe")
+			for turn, since := range map[string]time.Time{
+				"run-2": end.Timestamp.Add(-time.Second), "run-3": end.Timestamp, "run-4": end.Timestamp.Add(time.Second),
+			} {
+				r.startRunOn(t, turn, "t-1", func(run *sandbox.PendingRun) {
+					run.WorkSince, run.CreatedAt = since, end.Timestamp.Add(time.Minute)
+				})
+				if err := coordinator.OnStarted(t.Context(), types.ExecutorLaunched{AgentHandle: "swe", TurnID: turn}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			subscribeBeside(t, r, func(r *routerRig, d *Dispatcher) { d.StaleWakes = r.e.dropStaleWakes })
+			if err := r.q.Publish(t.Context(), r.subject, end); err != nil {
+				t.Fatal(err)
+			}
+			for turn, want := range map[string]int{"run-1": 1, "run-2": 1, "run-3": 0, "run-4": 0} {
+				if got := r.heldBy(t, turn); got != want {
+					t.Errorf("%s holds %d messages, want %d", turn, got, want)
+				}
+			}
+		})
+	}
+}
+
 // startRunOn puts a second run of swe's on the store, turn's, working item from a
-// conversation of its own.
-func (r *routerRig) startRunOn(t *testing.T, turn, item string) {
+// conversation of its own, whose record each of with has set further.
+func (r *routerRig) startRunOn(t *testing.T, turn, item string, with ...func(*sandbox.PendingRun)) {
 	t.Helper()
 	ctx := t.Context()
-	if _, err := r.store.BeginLaunch(ctx, sandbox.PendingRun{TurnID: turn, AgentID: sweAgent, AgentHandle: "swe",
+	run := sandbox.PendingRun{TurnID: turn, AgentID: sweAgent, AgentHandle: "swe",
 		Role: "SWE", Harness: "claude-code", TraceID: "tr-" + turn, CreatedAt: time.Now().UTC(), Requester: "lead",
 		ConversationKey: "chat:" + turn, WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: item, Key: "ENG-1"},
-		Steer: sandbox.RunSteer{Seat: r.runs.anchor(turn, sweAgent, "swe")}}, sandbox.Fence{}); err != nil {
+		Steer: sandbox.RunSteer{Seat: r.runs.anchor(turn, sweAgent, "swe")}}
+	for _, set := range with {
+		set(&run)
+	}
+	if _, err := r.store.BeginLaunch(ctx, run, sandbox.Fence{}); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := r.store.MarkSuspended(ctx, turn,
@@ -431,9 +474,11 @@ func TestEveryRunOnATaskHearsThatItEnded(t *testing.T) {
 
 // A RUN CARRIED ON READS WHAT BECAME OF ITS TASK, for whichever tracker task it works on:
 // one over, one removed with its history, one a colleague holds now. A run on no task
-// of the tracker reads none, and a read that fails is an error, never "still yours".
+// of the tracker reads none, and a read that fails is an error, never "still yours". An
+// end from while its turn was launching is told, and the one that started it is not.
 //
-// Mutation: answer nothing for a task that is gone, and the run works on.
+// Mutations: answer nothing for a task that is gone, or go by when the run's record was
+// written, and the run works on.
 func TestACarriedOnRunReadsWhatBecameOfItsTask(t *testing.T) {
 	t.Parallel()
 	began := time.Now().UTC()
@@ -457,6 +502,21 @@ func TestACarriedOnRunReadsWhatBecameOfItsTask(t *testing.T) {
 		got, err := e.taskLeftFor(run)(t.Context())
 		if (err != nil) != c.fails || (got == nil) != (c.want == nil) || got != nil && *got != *c.want {
 			t.Errorf("a run whose task is %s reads %+v, %v; want %+v, failing %v", name, got, err, c.want, c.fails)
+		}
+	}
+	for name, c := range map[string]struct {
+		since time.Time
+		told  bool
+	}{
+		"while its turn was launching": {since: began, told: true},
+		"and started its turn":         {since: over.StatusEnteredAt},
+	} {
+		late := run
+		late.CreatedAt, late.WorkSince = over.StatusEnteredAt.Add(time.Second), c.since
+		e := &Engine{wakeTasks: &staleTasks{tasks: map[string]worklet.Task{"t-1": over}}}
+		got, err := e.taskLeftFor(late)(t.Context())
+		if err != nil || (got != nil) != c.told {
+			t.Errorf("a run whose task ended %s reads %+v, %v; want it told: %v", name, got, err, c.told)
 		}
 	}
 	elsewhere := run

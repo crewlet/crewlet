@@ -55,7 +55,19 @@ func (e *Engine) taskReads() taskReader {
 	return e.router.Work()
 }
 
-// taskLeftFor is the read of how run's task ended for its seat since the run began
+// takenUpAt is when run's work began: the earliest of what started its turn, or, where
+// nothing says, when its record was written. THE RECORD COMES AS THE TURN LAUNCHES, so a
+// task that ended while it was being prepared would else be news to nobody.
+// An end that started the turn together with older words is told once more as it is
+// carried on: what the end says is true, and the brief asks the run to weigh it.
+func takenUpAt(run sandbox.PendingRun) time.Time {
+	if run.WorkSince.IsZero() {
+		return run.CreatedAt
+	}
+	return run.WorkSince
+}
+
+// taskLeftFor is the read of how run's task ended for its seat since its work began
 // ([worklet.LeftSeat]), for the brief of whatever carries its turn on: a notice of it
 // may have found the run waiting, its box gone, or its record full. Nil for a run on
 // no task of the tracker.
@@ -74,7 +86,7 @@ func (e *Engine) taskLeftFor(run sandbox.PendingRun) func(context.Context) (*pro
 		if err != nil {
 			return nil, err
 		}
-		left, ok := worklet.LeftSeat(detail, run.AgentHandle, run.TurnID, run.CreatedAt)
+		left, ok := worklet.LeftSeat(detail, run.AgentHandle, run.TurnID, takenUpAt(run))
 		if !ok {
 			return nil, nil
 		}

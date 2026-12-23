@@ -3848,7 +3848,9 @@ item is the seat's own or one it only takes part in. Every run of the seat on a
 Worklet task is told when somebody else finishes, cancels or removes that task
 (alone or with its parent) or takes it from the seat, and may stop there: that
 notice asks for no answer. It isn't told where the task is open and the seat's
-again by then, nor to a run that began after the end. A run that takes no
+again by then, nor to a run whose work began with the end or after it: what
+counts is the earliest message its turn started on, so an end that comes while
+the turn is still launching is told. A run that takes no
 message then, or whose record is full, reads it off the task's history as it is
 carried on or sent back by its reviewer: who ended or moved the task meanwhile,
 never what the run did itself, and nobody named where the change is further back
