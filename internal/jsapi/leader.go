@@ -141,6 +141,22 @@ func (l *Leader) Carrying(messageBytes int, pace time.Duration) *Leader {
 	return &c
 }
 
+// Within is l for the subject pages of a stream of more names than the client's
+// five seconds sort ([Leader.Subjects]): each is held to bound where the caller
+// set no deadline, never to less than the client's own, and to the lookup
+// ceiling still.
+//
+// THE FIRST PAGE IS PRESUMED LOST AFTER A THIRD OF THAT, so a slow one is
+// sorted three times at once at most, as inside five seconds; each after it is
+// given what the one before took. What it learns is its own, not l's.
+func (l *Leader) Within(bound time.Duration) *Leader {
+	c := *l
+	c.timeout = max(l.timeout, bound)
+	c.paged = new(atomic.Int64)
+	c.paged.Store(int64(max(min(c.timeout, jsprovision.LookupBudget)/3-jsprovision.ReadTerm, 0)))
+	return &c
+}
+
 // Deciding is [Leader.Carrying] for a reader whose reads DECIDE A WRITE its
 // caller is waiting on (a sandbox run's record, internal/coord/kv's runs): each
 // read is given its reply's [Crossing] beyond the read term, the client's own
