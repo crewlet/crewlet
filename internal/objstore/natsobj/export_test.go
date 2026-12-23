@@ -15,6 +15,10 @@ import (
 // pull holds.
 const WalkAhead = walkAhead
 
+// ListedName is [listedName], for a case that gives a listing's pull across a
+// link room for so many names.
+const ListedName = listedName
+
 // ReadAhead, PullHeartbeat, QuietWait and FirstPullRemakes are [readAhead],
 // [pullHeartbeat], [quietWait] and [jsapi.FirstPullRemakes], for the cases
 // that hold a read's waits to the floor and to the pulls it can lose.
@@ -105,3 +109,9 @@ const (
 	ServedBufferBytes = servedBufferBytes
 	ServedPlainBytes  = objstore.ServedReads * servedGetHeldBytes
 )
+
+// LeftOut settles subjects a listing was not handed ([Backend.leftOut]),
+// calling visited for each it hands on.
+func LeftOut(ctx context.Context, b *Backend, left []string, since uint64, visited func()) error {
+	return b.leftOut(ctx, left, since, func(*jetstream.ObjectInfo) error { visited(); return nil })
+}

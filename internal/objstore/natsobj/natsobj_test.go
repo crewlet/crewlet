@@ -1231,6 +1231,8 @@ func (m lastHeld) Metadata() (*jetstream.MsgMetadata, error) {
 type skippingStream struct {
 	jetstream.Stream
 	after int
+	// forever spends every wait after that one on nothing too.
+	forever bool
 	// skipped counts the waits spent hearing nothing.
 	skipped atomic.Int32
 }
@@ -1280,7 +1282,7 @@ type skippingMessages struct {
 }
 
 func (m *skippingMessages) Next(opts ...jetstream.NextOpt) (jetstream.Msg, error) {
-	if m.taken == m.s.after && !m.spent {
+	if m.taken == m.s.after && (m.s.forever || !m.spent) {
 		m.spent = true
 		m.s.skipped.Add(1)
 		return m.quiet.Next(opts...)

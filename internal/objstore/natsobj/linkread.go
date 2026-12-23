@@ -57,7 +57,7 @@ func (r *reading) handed(ctx context.Context) (*message, error) {
 		case len(r.hand) == 0:
 			// A PULL THAT ENDED WITH NOTHING, its expiry or its bytes: the
 			// read's stall still runs, across as many pulls as it takes.
-			if since := time.Since(r.word); r.stall > 0 && since >= r.stall && !r.b.held(since) {
+			if since := time.Since(r.word); since >= r.stall && !r.b.held(since) {
 				return nil, fmt.Errorf("no message arrived for %v: %w", since.Round(time.Second),
 					context.DeadlineExceeded)
 			}
@@ -180,12 +180,9 @@ func (r *reading) heard() (time.Time, uint64) {
 func (r *reading) judgedAt(heard time.Time) time.Time {
 	now := time.Now()
 	next := now.Add(quietWait)
-	at := []time.Time{heard.Add(2 * linkHeartbeat)}
+	at := []time.Time{heard.Add(2 * linkHeartbeat), r.word.Add(r.stall)}
 	if r.fresh {
 		at = append(at, heard.Add(quietWait))
-	}
-	if r.stall > 0 {
-		at = append(at, r.word.Add(r.stall))
 	}
 	for _, t := range at {
 		if t.After(now) && t.Before(next) {
@@ -215,7 +212,7 @@ func (r *reading) judge(ctx context.Context, heard time.Time, read uint64, bound
 		}
 		r.fresh = false
 	}
-	if since := time.Since(r.word); r.stall > 0 && since >= r.stall && !r.b.held(since) {
+	if since := time.Since(r.word); since >= r.stall && !r.b.held(since) {
 		return fmt.Errorf("no message arrived for %v: %w", since.Round(time.Second), context.DeadlineExceeded)
 	}
 	if quiet < 2*linkHeartbeat {
@@ -261,7 +258,7 @@ func (r *reading) again(ctx context.Context) (*message, error) {
 			r.stop(ctx)
 			msg, err = r.open(ctx)
 		}
-		if err == nil || !jsprovision.Unanswered(ctx, err) || (r.stall > 0 && time.Since(r.word) >= r.stall) {
+		if err == nil || !jsprovision.Unanswered(ctx, err) || time.Since(r.word) >= r.stall {
 			return msg, err
 		}
 		pause := time.NewTimer(quietWait)

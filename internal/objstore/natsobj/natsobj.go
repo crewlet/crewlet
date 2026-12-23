@@ -175,6 +175,16 @@
 //     [Backend.Pending] lists piece SUBJECTS through the leader, never walks
 //     the pieces, which reads the bucket's bytes where the subject index is
 //     in memory (2,000 objects: 103 ms against 2.2 ms).
+//   - A LISTING THAT LEFT OUT A NAME THE LEADER HOLDS FAILS. A broker that
+//     cannot open or read one of its files, for a moment or for good, reports
+//     no failure: it answers a read of a held message "no message found", makes
+//     a last-per-subject consumer at the stream's end, or steps over the name.
+//     Such a listing passed as whole, and [Backend.Pending] answered every
+//     finished object it left out as an unfinished upload, which the collector
+//     abandons on every replica. The leader's subject index is in its memory
+//     and answers without a file, so each listing is held to it
+//     ([Backend.eachMeta]). NOT COVERED: an index the broker rebuilt without a
+//     file that is gone, which is short itself.
 //
 // # The window across a link
 //
@@ -274,6 +284,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io"
 	"maps"
 	"math"
@@ -935,6 +946,17 @@ func (r leaderReads) Subjects(ctx context.Context, filter string, visit func(map
 	return err
 }
 
+// SubjectCount is how many subjects filter names, and the stream's last
+// sequence no later than the count ([jsapi.Leader.SubjectCount]).
+func (r leaderReads) SubjectCount(ctx context.Context, filter string) (held int, since uint64, err error) {
+	held, err = jsprovision.ThroughElection(ctx, Stream, func(ctx context.Context) (int, error) {
+		n, last, err := r.l.SubjectCount(ctx, filter)
+		since = last
+		return n, jsapi.ClientError(err)
+	})
+	return held, since, err
+}
+
 // Term is how long one read is given before it is asked again.
 func (r leaderReads) Term() time.Duration { return r.l.Term() }
 
@@ -1142,8 +1164,7 @@ var errBehind = errors.New("natsobj: every consumer the broker made for the read
 const everything = math.MaxUint64
 
 // reading is one ordered consumer being read (a get's, seek's or listing's),
-// each message waited for no longer than stall, or as long as the caller's
-// context allows where stall is zero.
+// each message waited for no longer than stall.
 //
 // THE END OF A REPLICA'S COPY IS NOT THE END OF THE STREAM: the broker makes
 // the consumer on ONE replica at random among those it counts as up, a member
@@ -1192,8 +1213,9 @@ type reading struct {
 	// again for a first pull it never had; lost that it went quiet and is
 	// made again once hand is handed over ([reading.again]).
 	fresh, lost bool
-	// word is when the read last had a message, which its stall is counted
-	// from, and seq the stream sequence of the last it handed over.
+	// word is when the read last had a message or, where later, was asked for
+	// its next: what its stall is counted from. seq is the stream sequence of
+	// the last message it handed over.
 	word time.Time
 	seq  uint64
 }
@@ -1232,6 +1254,11 @@ func (r *reading) open(ctx context.Context) (*message, error) {
 		cons, err := r.create(ctx)
 		if err != nil {
 			return nil, err
+		}
+		if r.begin > 0 {
+			// ITS MAKING HAD A BOUND OF ITS OWN, which may be longer than
+			// the stall: the wait for a message is counted from here.
+			r.word = time.Now()
 		}
 		if info := cons.CachedInfo(); info == nil || info.NumPending == 0 {
 			r.b.drop(ctx, cons)
@@ -1429,6 +1456,11 @@ func (r *reading) resume(ctx context.Context, after uint64) (*message, error) {
 // across a link, the next its own pulls hand over ([reading.handed]).
 func (r *reading) next(ctx context.Context) (*message, error) {
 	if r.b.across {
+		if len(r.hand) == 0 {
+			// FROM WHEN THE READER ASKS, as a member's wait is: how long
+			// it held the last message is no silence of the broker's.
+			r.word = time.Now()
+		}
 		return r.handed(ctx)
 	}
 	wait, cancel := r.waiting(ctx)
@@ -1447,11 +1479,8 @@ func (r *reading) quietly(ctx, wait context.Context) (*message, error) {
 	return r.from(ctx, wait, soon)
 }
 
-// waiting is ctx bounded by r's stall, where it has one.
+// waiting is ctx bounded by r's stall.
 func (r *reading) waiting(ctx context.Context) (context.Context, context.CancelFunc) {
-	if r.stall == 0 {
-		return context.WithCancel(ctx)
-	}
 	return context.WithTimeout(ctx, r.stall)
 }
 
@@ -1881,11 +1910,131 @@ func (b *Backend) List(ctx context.Context, visit func(objstore.Info) error) err
 // bytes, which the collector clears with the usual delete ([Backend.Delete]),
 // and metadata that does not decode ([objstore.ErrCorrupt] to a stat or get)
 // is one of no bytes named by its subject; left out, nothing would ever judge
-// or clear it. Only a subject spelling no name is logged and stepped over. See
-// [Backend.List] for why it is a consumer of its own, and [Backend.listBegin]
-// for what its beginning is given: the broker reads every name's newest block
-// first, beyond the client's five seconds.
+// or clear it. Only a subject spelling no name is logged and stepped over.
+//
+// HELD TO THE LEADER'S SUBJECT INDEX: a broker that cannot read one of its
+// files hands over less and says nothing (package doc). The index is counted
+// before the walk, and a walk handed that many names stored by then left none
+// out. One short of it, because a name was deleted or put again meanwhile or
+// because the broker left it out, reads the index's names after the walk, and
+// each it was not handed is asked about ([Backend.leftOut]).
+//
+// COUNTED FIRST, since the leader sorts every name for each hundred thousand it
+// lists: of a million, the count takes 2.6 s and the names 30 (BenchmarkAListing,
+// two cores), beside the walk's 24.
 func (b *Backend) eachMeta(ctx context.Context, visit func(*jetstream.ObjectInfo) error) error {
+	leader := b.leaderFor(metaSubjects)
+	held, since, err := leader.SubjectCount(ctx, metaSubjects)
+	if err != nil {
+		return fmt.Errorf("natsobj: list the bucket: count its names at the stream's leader: %w", err)
+	}
+	if held == 0 {
+		return nil
+	}
+	// EIGHT BYTES A NAME, not the subject, which is ten times that. One left
+	// out is missed only where it hashes, under a seed drawn for this listing,
+	// like one handed over: at a million names, once in 18 million million.
+	handed, seed := make(map[uint64]struct{}), maphash.MakeSeed()
+	// known is how many names the walk was handed as they stood at the count.
+	// NEVER ALL IT WAS HANDED: one put since would make up for one left out.
+	known := 0
+	if err := b.walkMeta(ctx, func(msg *message) error {
+		h := maphash.String(seed, msg.subject)
+		if _, again := handed[h]; !again && msg.seq <= since {
+			known++
+		}
+		handed[h] = struct{}{}
+		return visitMeta(ctx, msg.subject, msg.data, msg.stamp, visit)
+	}); err != nil {
+		return err
+	}
+	if known == held {
+		return nil
+	}
+	var left []string
+	if err := leader.Subjects(ctx, metaSubjects, func(page map[string]uint64) error {
+		for subject := range page {
+			h := maphash.String(seed, subject)
+			if _, ok := handed[h]; !ok {
+				handed[h] = struct{}{}
+				left = append(left, subject)
+			}
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("natsobj: list the bucket: read its names from the stream's leader: %w", err)
+	}
+	return b.leftOut(ctx, left, since, visit)
+}
+
+// leftOut settles left, the metadata subjects the leader held after a walk
+// that was not handed them, since being the stream's last sequence before it.
+// One stored since is handed to visit now, and one deleted by now is gone. ANY
+// OTHER FAILS THE LISTING: the broker holds a name it did not hand over, and a
+// caller would take the object for gone.
+//
+// THE LEADER'S "NO MESSAGE" IS HELD TO ITS INDEX TOO, since a leader that
+// cannot read the message answers that as well.
+func (b *Backend) leftOut(ctx context.Context, left []string, since uint64,
+	visit func(*jetstream.ObjectInfo) error) error {
+
+	leader := b.leaderFor(metaSubjects)
+	for _, subject := range left {
+		name, ok := nameOfMeta(subject)
+		if !ok {
+			name = subject
+		}
+		newest, err := leader.Last(ctx, subject)
+		held := 1
+		if errors.Is(err, jsapi.ErrNoMessage) {
+			held, _, err = leader.SubjectCount(ctx, subject)
+		}
+		switch {
+		case err != nil:
+			return fmt.Errorf("natsobj: list the bucket: ask the stream's leader about %s, "+
+				"which the listing left out: %w", name, err)
+		case newest.Sequence > since:
+			if err := visitMeta(ctx, subject, newest.Data, newest.Time, visit); err != nil {
+				return err
+			}
+		case held > 0:
+			return fmt.Errorf("natsobj: list the bucket: %w: %s; where the broker could not "+
+				"read a file, its log names it", errLeftOut, name)
+		}
+	}
+	return nil
+}
+
+// errLeftOut is a listing the broker ended without a name its leader holds.
+var errLeftOut = errors.New("natsobj: the broker left out metadata the stream's leader holds")
+
+// visitMeta hands visit the object that data, stored on subject at stamp,
+// describes: see [Backend.eachMeta] for what each name reads as.
+func visitMeta(ctx context.Context, subject string, data []byte, stamp time.Time,
+	visit func(*jetstream.ObjectInfo) error) error {
+
+	var info jetstream.ObjectInfo
+	if err := json.Unmarshal(data, &info); err != nil {
+		// NO OBJECT, AND STILL A NAME: what the subject spells, held with
+		// no bytes and no pieces — see [Backend.List].
+		name, ok := nameOfMeta(subject)
+		if !ok {
+			log.WarnContext(ctx, "object_metadata_unnamed", "subject", subject,
+				"error", err, "detail", "metadata on a subject that spells no name; "+
+					"nothing can judge or clear it, so it is left where it is")
+			return nil
+		}
+		info = jetstream.ObjectInfo{ObjectMeta: jetstream.ObjectMeta{Name: name}}
+	}
+	info.ModTime = stamp
+	return visit(&info)
+}
+
+// walkMeta hands visit the newest message on every metadata subject the broker
+// can read. See [Backend.List] for why it is a consumer of its own, and
+// [Backend.listBegin] for what its beginning is given: the broker reads every
+// name's newest block first, beyond the client's five seconds.
+func (b *Backend) walkMeta(ctx context.Context, visit func(*message) error) error {
 	var through uint64
 	switch newest, err := b.leaderFor(metaSubjects).Last(ctx, metaSubjects); {
 	case errors.Is(err, jsapi.ErrNoMessage):
@@ -1898,12 +2047,13 @@ func (b *Backend) eachMeta(ctx context.Context, visit func(*jetstream.ObjectInfo
 	if err != nil {
 		return fmt.Errorf("natsobj: list the bucket: read its size from the stream's leader: %w", err)
 	}
-	// NO STALL: a listing is waited on for as long as its caller allows,
-	// since a visitor that is slow holds the next name back on purpose.
+	// ONLY THE WAIT FOR A NAME IS TIMED, never the visitor, which holds the
+	// next one back on purpose. Untimed, a listing waited for ever: a name the
+	// broker cannot read stays counted as still to come.
 	r, msg, err := b.consume(ctx, metaSubjects, jetstream.OrderedConsumerConfig{
 		DeliverPolicy:    jetstream.DeliverLastPerSubjectPolicy,
 		MaxResetAttempts: listResets,
-	}, walkAhead, 0, 0, through, b.listBegin(info.State.Bytes))
+	}, walkAhead, 0, b.stall, through, b.listBegin(info.State.Bytes))
 	if err != nil {
 		return fmt.Errorf("natsobj: list the bucket: %w", err)
 	}
@@ -1912,29 +2062,8 @@ func (b *Backend) eachMeta(ctx context.Context, visit func(*jetstream.ObjectInfo
 	}
 	defer r.stop(ctx)
 	for {
-		var info jetstream.ObjectInfo
-		named := true
-		if jerr := json.Unmarshal(msg.data, &info); jerr != nil {
-			// NO OBJECT, AND STILL A NAME: what the subject spells, held
-			// with no bytes and no pieces — see [Backend.List].
-			name, ok := nameOfMeta(msg.subject)
-			if ok {
-				info = jetstream.ObjectInfo{ObjectMeta: jetstream.ObjectMeta{Name: name}}
-			} else {
-				log.WarnContext(ctx, "object_metadata_unnamed", "subject", msg.subject,
-					"error", jerr, "detail", "metadata on a subject that spells no name; "+
-						"nothing can judge or clear it, so it is left where it is")
-				named = false
-			}
-		}
-		// STEPPED OVER, NEVER RETURNED FROM: the walk still advances below,
-		// since the next message is read at the bottom of the loop and a
-		// `continue` here would read this one again for ever.
-		if named {
-			info.ModTime = msg.stamp
-			if verr := visit(&info); verr != nil {
-				return verr
-			}
+		if verr := visit(msg); verr != nil {
+			return verr
 		}
 		if msg.pending == 0 {
 			done, cerr := r.caughtUp(ctx, msg.seq)
