@@ -14,10 +14,10 @@ import (
 func Chat(names Names, handle string, w chatlet.WaitingMessage) Item {
 	thread := w.RootID != ""
 	item := Item{
-		Source: SourceChat, ID: w.ChannelID, Group: GroupMessages, At: w.At,
-		// EACH MESSAGE IS NEWS OF THE PLACE'S, so the mark is its instant:
-		// one reworded keeps it, and one taken back lowers it.
-		Mark:  w.At.UnixMicro(),
+		Source: SourceChat, ID: w.ChannelID, Group: GroupMessages,
+		// EACH MESSAGE IS NEWS OF THE PLACE'S, so its newest one dates it: one
+		// reworded keeps that, and one taken back lowers it.
+		At:    w.At,
 		Title: chatTitle(names, handle, w),
 		Text:  plain(w.Excerpt),
 		Open:  addressOf(roomAddress, w.ChannelID) + "?message=" + w.MessageID,

@@ -21,6 +21,8 @@ type Stopped struct {
 // Budget is a spent limit as its person is told it; false for one that is not
 // turning work away. A LIMIT TELLS ONCE IT HAS STOPPED SOMETHING, so a seat
 // with nothing to do rings nobody's phone by ending its day at its limit.
+//
+// UNDATED: a window keeps when it last turned work away, not when it first did.
 func Budget(s Stopped) (Item, bool) {
 	// THE WINDOW WAITED ON LONGEST, where several are spent: naming an earlier
 	// one would say work starts again when it does not.

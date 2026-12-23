@@ -11,7 +11,8 @@ import (
 type Run struct {
 	sandbox.PendingRun
 
-	// Since is when it began to wait.
+	// Since is when it came to wait on whoever answers it now, zero where
+	// nothing says.
 	Since time.Time
 
 	// Asks and Names say whether the reader may be shown what it asks, and the

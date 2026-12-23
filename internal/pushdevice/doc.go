@@ -46,6 +46,17 @@
 // only proof that messages arrive, and a push service that refuses the browser
 // says so while the person is still looking.
 //
+// # A message goes only where this node can vouch
+//
+// [Devices.Tell] asks the same table as each message goes, and there a node that
+// cannot say sends nothing: a sign-out must stop the messages at once, and one
+// held back a moment is only late. What the push service then answers decides
+// what follows. One that no longer has the subscription ends the device. One
+// that cannot answer is left alone for a while, and so is a device it asks to
+// slow down for, so that an outage costs one attempt a minute and not one for
+// every message. One that will not take the company's TOKEN ends nothing: a node
+// whose clock is hours off is refused by every service, for every device.
+//
 // # What is kept, and where
 //
 // A record of the coordination store (coord.PushDevices). The address, its two

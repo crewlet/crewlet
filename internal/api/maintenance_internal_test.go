@@ -110,7 +110,11 @@ func nodeEngine(t *testing.T, mode statelog.MaintenanceMode) *engine.Engine {
 // And its keyring is drawn through the minter `crewlet secrets keygen` uses,
 // because every state-log record is signed under one and a node without one
 // refuses to start.
-func bootNode(t *testing.T, mode statelog.MaintenanceMode) (*engine.Engine, *config.Bootstrap) {
+//
+// Each shape changes the Tier A before the node boots on it.
+func bootNode(t *testing.T, mode statelog.MaintenanceMode, shapes ...func(*config.Bootstrap)) (*engine.Engine,
+	*config.Bootstrap) {
+
 	t.Helper()
 	dir := brokertest.TempDir(t)
 	boot := config.DefaultBootstrap()
@@ -123,6 +127,9 @@ func bootNode(t *testing.T, mode statelog.MaintenanceMode) (*engine.Engine, *con
 	}
 	boot.Secrets.ActiveKeyID = "test"
 	boot.Secrets.Keys = []config.SecretKey{{ID: "test", Material: secrets.EncodeKey(key)}}
+	for _, shape := range shapes {
+		shape(&boot)
+	}
 	if !engine.HoldsEstate(&boot) {
 		t.Fatal("the premise: the default bootstrap holds no estate, so this " +
 			"node would be no data node")

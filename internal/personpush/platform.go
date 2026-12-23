@@ -11,12 +11,16 @@ import (
 // that asks nothing of them ([notice.ClassConversationHeld]: the engine holds
 // the conversation and somebody writing on it lets it go) and for one this
 // build has no words for, an alarm of a newer node's.
+//
+// UNDATED: a notice says since when its condition stands, and an administrator
+// is told of one later (an alarm after [notice.AlarmAfter], a version's
+// retirement from ninety days before it, whenever its product was turned on).
 func Platform(n notice.Notice) (Item, bool) {
 	if n.Class == notice.ClassConversationHeld {
 		return Item{}, false
 	}
 	item := Item{Source: SourcePlatform, ID: n.Class + "/" + subjectID(n.Subject), Group: GroupNeedsYou,
-		At: n.Since, Title: n.Title, Text: n.Person}
+		Title: n.Title, Text: n.Person}
 	kind := n.Subject.Name
 	switch {
 	case n.Class == string(advisor.ClassEngineAlarm) && strings.HasPrefix(kind, "mcp_"):

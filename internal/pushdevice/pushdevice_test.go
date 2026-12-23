@@ -187,6 +187,26 @@ func (w *world) record(id string) (coord.PushDevice, bool) {
 	return rec, found
 }
 
+// tell hands a device one message, as the duty does.
+func (w *world) tell(id string) webpush.Outcome {
+	w.t.Helper()
+	return w.devices.Tell(w.t.Context(), w.to(id), message)
+}
+
+// to is the device by that id as messages go to it.
+func (w *world) to(id string) To {
+	w.t.Helper()
+	on, err := w.devices.On(w.t.Context())
+	if err != nil {
+		w.t.Fatalf("the devices that are on: %v", err)
+	}
+	at := slices.IndexFunc(on, func(to To) bool { return to.ID == id })
+	if at < 0 {
+		w.t.Fatalf("device %s is not among those that are on", id)
+	}
+	return on[at]
+}
+
 func (w *world) sweep() int64 {
 	w.t.Helper()
 	ended, err := w.devices.Sweep(w.t.Context())
@@ -536,50 +556,62 @@ func TestAPersonHasSoManyDevicesAtMost(t *testing.T) {
 
 // A DEVICE ENDS WITH WHATEVER ENDS ITS SESSION SOONER, NEVER WITH ITS DEADLINE,
 // and never because a node cannot say: a phone's session runs out most nights,
-// and a node restarting is behind for a while.
+// and a node restarting is behind for a while. A MESSAGE GOES ONLY WHERE THE
+// NODE CAN SAY THE DEVICE IS ON: whatever it cannot vouch for waits.
 //
 // Mutation: read a session that is gone as ended, and every phone goes quiet a
 // week after its last sign-in; read a node behind as an end, and a restart ends
-// every device in the company.
+// every device in the company; or send where it cannot say, and a phone signed
+// out of is told what the company says until this node hears of it.
 func TestADeviceEndsWithItsSessionAndNotWithItsDeadline(t *testing.T) {
 	t.Parallel()
+	const on, over, unsaid = webpush.Delivered, webpush.Gone, webpush.Retry
 	for name, c := range map[string]struct {
 		change func(*rows)
-		over   bool
+		told   webpush.Outcome
 	}{
-		"signed in":           {func(*rows) {}, false},
-		"the session ran out": {func(r *rows) { r.identity.Session = session.LineageRow{} }, false},
-		"signed out there":    {func(r *rows) { r.identity.Session.Ended = true }, true},
+		"signed in":           {func(*rows) {}, on},
+		"the session ran out": {func(r *rows) { r.identity.Session = session.LineageRow{} }, on},
+		"signed out there":    {func(r *rows) { r.identity.Session.Ended = true }, over},
 		"signed out everywhere": {func(r *rows) {
 			r.identity.Person.Epoch = 4
-		}, true},
+		}, over},
 		"signed out everywhere, its session's row gone": {func(r *rows) {
 			r.identity.Person.Epoch, r.identity.Session = 4, session.LineageRow{}
-		}, true},
-		"every session of the company ended": {func(r *rows) { r.identity.Generation = 2 }, true},
-		"the person suspended":               {func(r *rows) { r.identity.Person.Stage = iam.StageSuspended }, true},
+		}, over},
+		"every session of the company ended": {func(r *rows) { r.identity.Generation = 2 }, over},
+		"the person suspended":               {func(r *rows) { r.identity.Person.Stage = iam.StageSuspended }, over},
 		"the person removed": {func(r *rows) {
 			r.identity.Person, r.identity.Session = session.PersonRow{}, session.LineageRow{}
-		}, true},
+		}, over},
 		"a node that has not applied the sign-in": {func(r *rows) {
 			r.identity.Applied, r.identity.Session = startedAt-1, session.LineageRow{}
-		}, false},
+		}, unsaid},
 		"a node that has not applied the person": {func(r *rows) {
 			r.identity = session.Identity{Applied: startedAt - 1}
-		}, false},
+		}, unsaid},
 		"a node stalled": {func(r *rows) {
 			r.identity.Session.Ended, r.identity.Lag = true, statelog.StallGrace+time.Second
-		}, false},
+		}, unsaid},
 		"a node holding a record it cannot read": {func(r *rows) {
 			r.identity.Session.Ended, r.identity.Deferred = true, true
-		}, false},
+		}, unsaid},
 		"rows that cannot be read whole": {func(r *rows) {
 			r.identity.Session.Ended, r.err = true, errors.New("no estate")
-		}, false},
+		}, unsaid},
 	} {
 		w := newWorld(t)
 		id := w.turnOn(caller(ada, laptop), browser(t, "a"))
+		c := struct {
+			change func(*rows)
+			told   webpush.Outcome
+			over   bool
+		}{c.change, c.told, c.told == over}
 		c.change(w.rows)
+		before := len(w.service.Took())
+		if told := w.tell(id); told != c.told || (len(w.service.Took()) > before) != (c.told == on) {
+			t.Errorf("%s: a message is %s, %d sent; want %s", name, told, len(w.service.Took())-before, c.told)
+		}
 		if listed := len(w.on(ada)) == 1; listed == c.over {
 			t.Errorf("%s: listed %v, over %v", name, listed, c.over)
 		}

@@ -2298,6 +2298,11 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// The socket's artifact rooms, by that same admission, fed by this
 	// engine's appliers and presence hub.
 	opts.Rooms = artifactRooms
+	// Who is using the dashboard, told to every node. A NIL STAYS A NIL
+	// INTERFACE, as the presence hub's does.
+	if people := e.PeopleUsing(); people != nil {
+		opts.People = people
+	}
 	// Worklet, Doclet and Chatlet through the estate router as a seat's
 	// tools reach them, resolved per question: the native halves come up with
 	// the node's first company (at an apply, on a node booted with none), so

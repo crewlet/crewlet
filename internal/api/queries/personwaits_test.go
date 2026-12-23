@@ -3,14 +3,19 @@ package queries_test
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/advisor"
+	"github.com/crewlet/crewlet/internal/advisor/duty"
+	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/artifacts"
@@ -89,6 +94,19 @@ type readThrough coord.ChatReadState
 
 func (r readThrough) ChatRead(context.Context, string) (coord.ChatReadState, error) {
 	return coord.ChatReadState(r), nil
+}
+
+// onlyOf is the chat read records where one seat alone has any.
+type onlyOf struct {
+	seat  string
+	state coord.ChatReadState
+}
+
+func (r onlyOf) ChatRead(_ context.Context, seat string) (coord.ChatReadState, error) {
+	if seat != r.seat {
+		return coord.ChatReadState{}, nil
+	}
+	return r.state, nil
 }
 
 // everyWait stands the company up.
@@ -323,6 +341,126 @@ func TestACallItsDelegatesLetLapseWaitsOnTheLead(t *testing.T) {
 				t.Errorf("Ada is told %q, want %q, of a call held for %s", got, tc.want, tc.held)
 			}
 		})
+	}
+}
+
+// AN ITEM IS DATED BY WHEN IT CAME TO WAIT ON ITS PERSON, never by when it began
+// or was last written: somebody who looked in between has not seen it, and one
+// told of it is not told again. A notice they put off waits again since it came
+// back, a call its delegates were asked first since it was escalated, and what
+// nothing dates says so.
+//
+// Mutation: date a call by when it was held, a question by its run's last write
+// or a notice that came back by what it reports, and its case fails.
+func TestWhatWaitsIsDatedByWhenItCameToWait(t *testing.T) {
+	t.Parallel()
+	waited, since := atlasNow.Add(-time.Hour), atlasNow.Add(-10*time.Minute)
+	asked := func(edit func(*adasCompany, *sandbox.PendingRun)) func(*testing.T, *adasCompany) {
+		return func(_ *testing.T, w *adasCompany) {
+			run := w.parked("t-3", "ada")
+			run.AskedAt, run.UpdatedAt = waited, since
+			edit(w, &run)
+			w.Sandbox = fixedRuns{run}
+		}
+	}
+	held := func(delegation sandbox.HeldDelegation) func(*adasCompany, *sandbox.PendingRun) {
+		return func(w *adasCompany, run *sandbox.PendingRun) {
+			// HELD BY THIS PROCESS, so its deadline is read on its own clock.
+			w.Incarnation = "node-a:reader"
+			delegation.Rule, delegation.Delegates = 1, []string{"release-manager"}
+			run.HeldCall = &sandbox.HeldCall{ID: "0190f3a8-0000-7000-8000-0000000000a1", LaunchID: run.LaunchID,
+				Server: "crewlet", Tool: "ask_to_merge", Raw: "ask_to_merge", Fixed: true,
+				Approvers: sandbox.HeldApproversRelease, Act: string(delegated.KindPRMerge),
+				HeldAt: atlasNow.Add(-delegated.DefaultDeadline - time.Minute), HeldClock: w.Incarnation,
+				Delegation: &delegation}
+		}
+	}
+	for name, tc := range map[string]struct {
+		source personpush.Source
+		edit   func(*testing.T, *adasCompany)
+		want   time.Time
+	}{
+		"a question":          {source: personpush.SourceAsks, want: waited},
+		"an agent's question": {personpush.SourceRuns, asked(func(*adasCompany, *sandbox.PendingRun) {}), waited},
+		"a call its delegates escalated": {personpush.SourceRuns,
+			asked(held(sandbox.HeldDelegation{Escalated: &sandbox.HeldEscalation{At: since}})), since},
+		"a call its delegates let lapse": {personpush.SourceRuns, asked(held(sandbox.HeldDelegation{})), time.Time{}},
+		"a call nobody is a delegate for now": {personpush.SourceRuns, func(t *testing.T, w *adasCompany) {
+			asked(held(sandbox.HeldDelegation{}))(t, w)
+			company := parsed(t, strings.Replace(waitsCompany, "enabled: true", "enabled: false", 1))
+			_, organization := w.Company()
+			w.Company = func() (*config.Company, *org.Organization) { return company, organization }
+		}, time.Time{}},
+		"a notice": {source: personpush.SourceWork, want: waited},
+		"a notice put off, and back": {personpush.SourceWork, func(_ *testing.T, w *adasCompany) {
+			w.work.inbox.Notices[0].SnoozedUntil = &since
+		}, since},
+		"a notice of code put off, and back": {personpush.SourceCode, func(_ *testing.T, w *adasCompany) {
+			read := w.host.answer
+			w.host.answer = func(q gitlet.ReadQuery) (gitlet.ReadAnswer, error) {
+				a, err := read(q)
+				if q.Kind == gitlet.ReadInbox {
+					a.Inbox.Notices[0].SnoozedUntil = &since
+				}
+				return a, err
+			}
+		}, since},
+		"a comment put off, and back": {personpush.SourceArtifacts, func(_ *testing.T, w *adasCompany) {
+			w.page.answer.Notices[0].SnoozedUntil = &since
+		}, since},
+		"a message":             {source: personpush.SourceChat, want: waited},
+		"a report of the atlas": {source: personpush.SourceAtlas},
+		"a spent limit":         {source: personpush.SourceBudgets},
+		"an alarm":              {source: personpush.SourcePlatform},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := everyWait(t)
+			if tc.edit != nil {
+				tc.edit(t, &w)
+			}
+			got, err := w.PersonWaits(asAda(t))
+			if err != nil {
+				t.Fatalf("what waits: %v", err)
+			}
+			items := slices.DeleteFunc(got.Items, func(i personpush.Item) bool { return i.Source != tc.source })
+			if len(items) != 1 || !items[0].At.Equal(tc.want) {
+				t.Errorf("Ada is told %+v, want one thing dated %s", items, tc.want)
+			}
+		})
+	}
+}
+
+// DO-NOT-DISTURB IS READ AS ITS PERSON SET IT, and nobody has one where the
+// engine keeps no chat for them. A record that cannot be read is an error, never
+// somebody who asked for no quiet.
+//
+// Mutation: answer an unreadable record with the zero instant, or ask a
+// colleague's.
+func TestDoNotDisturbIsReadAsItsPersonSetIt(t *testing.T) {
+	t.Parallel()
+	until := atlasNow.Add(time.Hour)
+	for name, tc := range map[string]struct {
+		as     context.Context
+		edit   func(*adasCompany)
+		want   time.Time
+		failed bool
+	}{
+		"set":                     {as: asAda(t), want: until},
+		"not set":                 {as: asAda(t), edit: func(w *adasCompany) { w.ChatReads = readThrough{} }},
+		"no chat of the engine's": {as: asAda(t), edit: func(w *adasCompany) { w.Chat = notHere{} }},
+		"no chat app":             {as: waitsAs(t, "ada")},
+		"unreadable": {as: asAda(t), edit: func(w *adasCompany) { w.ChatReads = &unreadableReads{} },
+			failed: true},
+	} {
+		w := everyWait(t)
+		w.ChatReads = onlyOf{"ada", coord.ChatReadState{DNDUntil: until}}
+		if tc.edit != nil {
+			tc.edit(&w)
+		}
+		if got, err := w.PersonQuiet(tc.as); !got.Equal(tc.want) || (err != nil) != tc.failed {
+			t.Errorf("%s: quiet until %s, %v; want %s, failed %t", name, got, err, tc.want, tc.failed)
+		}
 	}
 }
 
@@ -576,6 +714,54 @@ func TestAPartReadShortIsSaidToHoldMore(t *testing.T) {
 			tc.cut(&w)
 			same(asAda(t), t, w.Sources, but(), map[personpush.Source]bool{tc.source: false})
 		})
+	}
+}
+
+// halfSeen is an Advisor whose latest run could not read one of its sources.
+type halfSeen struct{ emptyAdvisor }
+
+func (halfSeen) LatestRun(context.Context, statelog.Freshness) (advisordomain.RunRow, bool, error) {
+	classes, err := json.Marshal([]duty.ScopeRecord{{Class: "work/" + advisor.UnreadFlow,
+		Status: advisordomain.ClassUnread}})
+	return advisordomain.RunRow{ID: "r", Status: advisordomain.RunDone, Classes: classes}, true, err
+}
+
+// WHAT THE ADVISOR'S LATEST RUN COULD NOT READ HIDES NO NOTICE, so the part is
+// whole: one it no longer holds has cleared, on a company whose every run leaves
+// something unread as on any other.
+//
+// Mutation: call the part whole only where the run read everything.
+func TestAnAdvisorsRunThatReadLessHidesNoNotice(t *testing.T) {
+	t.Parallel()
+	w := everyWait(t)
+	w.Advisor = halfSeen{}
+	same(asAda(t), t, w.Sources, but(), nil)
+}
+
+// A PART LEFT OUT IS NOT READ, and is said to be: nothing of it is told, and
+// nobody takes that for nothing waiting there.
+//
+// Mutation: read it all the same, or leave it out without a word.
+func TestAPartLeftOutIsNotRead(t *testing.T) {
+	t.Parallel()
+	w := everyWait(t)
+	got, err := w.PersonWaits(asAda(t), personpush.SourceChat, personpush.SourceCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inboxed := slices.ContainsFunc(w.host.asked, func(q gitlet.ReadQuery) bool { return q.Kind == gitlet.ReadInbox })
+	if inboxed || w.rooms.reads != 0 {
+		t.Errorf("Gitlet was asked for an inbox %t and chat %d times, both left out", inboxed, w.rooms.reads)
+	}
+	for _, source := range personpush.Sources() {
+		out := source == personpush.SourceChat || source == personpush.SourceCode
+		if got.Whole(source) == out || got.Answered(source) == out {
+			t.Errorf("%s is whole %t and answered %t, left out %t", source, got.Whole(source), got.Answered(source), out)
+		}
+	}
+	if len(got.Partial) != 2 || !errors.Is(got.Partial[0].Err, personpush.ErrLeftOut) ||
+		len(got.Items) != len(adasWaits)-2 {
+		t.Errorf("the read answered %d things and is short of %+v", len(got.Items), got.Partial)
 	}
 }
 

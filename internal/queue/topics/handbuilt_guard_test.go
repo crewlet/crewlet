@@ -53,7 +53,7 @@ func TestNoPackageBuildsASubjectByHand(t *testing.T) {
 		"crewlet.tracker.log", "crewlet.pages.log", "crewlet.iam.log",
 		"crewlet.chat.log", "crewlet.executor.log", "crewlet.code.log",
 		"crewlet.access.log", "crewlet.atlas.log", "crewlet.advisor.log", "crewlet.rooms",
-		"crewlet.browser",
+		"crewlet.people.using", "crewlet.browser",
 	} {
 		if !markers[want] {
 			t.Errorf("marker %q was not derived from topics.go's constants; the "+
@@ -76,7 +76,7 @@ func TestNoPackageBuildsASubjectByHand(t *testing.T) {
 		"crewlet.access.log.told.x", "crewlet.access.log.%s.%s",
 		"crewlet.atlas.log.entry.x", "crewlet.atlas.log.%s.%s",
 		"crewlet.advisor.log.finding.x", "crewlet.advisor.log.%s.%s",
-		"crewlet.rooms.artifact.0f3c", "crewlet.rooms.chat.0f3c", "crewlet.rooms.ask",
+		"crewlet.rooms.artifact.0f3c", "crewlet.rooms.chat.0f3c", "crewlet.rooms.ask", "crewlet.people.using",
 		"crewlet.browser.live.0f3c", "crewlet.browser.view.node-a", "crewlet.browser.input.node-a",
 		// A leaf suffix: the base of a concatenation, and the end of a
 		// format string a seat's subject would come from.
@@ -109,6 +109,7 @@ func TestNoPackageBuildsASubjectByHand(t *testing.T) {
 		topics.PresenceSubject("artifact", uuid.New()),
 		topics.PresenceSubject("chat", uuid.New()),
 		topics.PresenceAsk,
+		topics.PeopleUsing,
 		topics.BrowserLive(uuid.New()),
 	} {
 		if _, hit := violation(markers, built); !hit {

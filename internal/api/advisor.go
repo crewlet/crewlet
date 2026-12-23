@@ -313,21 +313,3 @@ func refuseAdvisorLog(w http.ResponseWriter, r *http.Request, logger *slog.Logge
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 	}
 }
-
-// startAdvisor runs the duty's loop until Stop, on every node that reaches the
-// log: the lease makes one of them run it.
-func (a *App) startAdvisor(ctx context.Context) {
-	if a.advisorDuty == nil {
-		return
-	}
-	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		a.advisorDuty.Serve(ctx)
-	}()
-	a.stopAdvisor = func() {
-		cancel()
-		<-done
-	}
-}

@@ -16,10 +16,10 @@ import (
 // reads, and without the override "mark unread" after "mark all read" is
 // invisible. The position is a triple: a notice on another stream is never
 // covered, and a later generation is above every sequence of an earlier one.
-// A snooze is asleep until its instant.
+// A snooze is asleep until its instant, which then says when it came back.
 //
-// Mutation: drop the unread override, the stream check or the generation
-// order from Classify, or read a due snooze as asleep, and a row fails.
+// Mutation: drop the unread override, the stream check, the generation order or
+// a due snooze's instant from Classify, or read one as asleep, and a row fails.
 func TestANoticeReadsByThePositionThenTheMarks(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2031, 4, 16, 9, 0, 0, 0, time.UTC)
@@ -63,7 +63,7 @@ func TestANoticeReadsByThePositionThenTheMarks(t *testing.T) {
 		{"asleep", inbox.Ref{RecordID: "asleep", At: at(2, 160)},
 			inbox.Mark{Snoozed: true, SnoozedUntil: &later}},
 		{"a snooze whose time has come", inbox.Ref{RecordID: "due", At: at(2, 170)},
-			inbox.Mark{}},
+			inbox.Mark{SnoozedUntil: &lapsed}},
 		{"under a primary reason", inbox.Ref{RecordID: "mentioned", At: at(2, 180),
 			Reason: "mention"}, inbox.Mark{Primary: true}},
 	} {
