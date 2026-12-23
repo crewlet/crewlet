@@ -152,6 +152,7 @@ var alarmFindings = map[string]Notice{
 // FromAlarms is one notice per alarm kind whose earliest raise on any node is
 // at least [AlarmAfter] before now, naming every node it stands on. A mark that
 // says no raise instant has no known age, so alone it is not past the threshold.
+// One that halts work ([statelog.Halts]) waits for nothing: no time ends it.
 func FromAlarms(nodes []NodeAlarms, now time.Time) []Notice {
 	var raised []Notice
 	for _, n := range nodes {
@@ -169,7 +170,8 @@ func FromAlarms(nodes []NodeAlarms, now time.Time) []Notice {
 		}
 	}
 	return slices.DeleteFunc(Merge(raised), func(n Notice) bool {
-		return n.Since.IsZero() || now.Sub(n.Since) < AlarmAfter
+		return !statelog.Halts(statelog.Kind(n.Subject.Name)) &&
+			(n.Since.IsZero() || now.Sub(n.Since) < AlarmAfter)
 	})
 }
 

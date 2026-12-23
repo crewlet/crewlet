@@ -83,6 +83,20 @@ func TestAnAlarmPastItsThresholdReachesTheAdministratorsOnce(t *testing.T) {
 	}
 }
 
+// AN ALARM THAT HALTS WORK REACHES THEM AS IT IS RAISED, since waiting is what no time
+// ends: it is told at the first read, and with no known raise too.
+//
+// Mutation: hold it to the threshold of the others.
+func TestAnAlarmThatHaltsWorkWaitsForNothing(t *testing.T) {
+	t.Parallel()
+	stopped, blocked := string(statelog.KindLogStopped), string(statelog.KindExecutorResumeBlocked)
+	fleet := []notice.NodeAlarms{marks("node-a", map[string]time.Time{stopped: t0, "apply_lag": t0, blocked: {}})}
+	want := []notice.Notice{alarm(stopped, t0, "node-a"), alarm(blocked, time.Time{}, "node-a")}
+	if got := notice.FromAlarms(fleet, t0); !reflect.DeepEqual(got, want) {
+		t.Errorf("as they are raised the notices are\n%+v\nwant\n%+v", got, want)
+	}
+}
+
 // A PLATFORM NOTICE CLEARS WITH ITS CONDITION: the next read of a fleet whose
 // alarm cleared holds no notice, and a later raise is a new notice from its own
 // instant once it is past the threshold.
