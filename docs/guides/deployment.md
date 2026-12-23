@@ -1430,11 +1430,9 @@ the node more memory, or lower the caps.
 
 Each launch into such a cell waits, in arrival order, until its run fits in the
 line beside the runs already holding it, each weighed at the session it resumes.
-Every box holds its weight until it is gone, a paused one too. A waiting
-launch reclaims paused boxes whose session is already kept; a paused box whose
-take was refused keeps its weight until `pause_ttl_seconds`, which is how long
-a launch behind it can wait. A session too heavy for the whole line starts
-fresh instead ([A launch waits for its node's memory](../concepts/code-sandbox.md#a-launch-waits-for-its-nodes-memory)).
+A run holds its weight while its job is at work; a finished run holds none, its
+box paused or kept included. A session too heavy for the whole line starts fresh
+instead ([A launch waits for its node's memory](../concepts/code-sandbox.md#a-launch-waits-for-its-nodes-memory)).
 `crewlet.executor.box_memory.wait` and `.held_bytes` show how full the line runs.
 A launch waiting past ten minutes raises `box_memory_held`, naming the seat
 waiting longest; a node whose launches keep waiting is the Advisor's

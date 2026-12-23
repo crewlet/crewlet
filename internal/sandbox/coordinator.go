@@ -970,12 +970,11 @@ type Coordinator struct {
 	conversations ConversationTeller
 	// answerBudget is the node's answer budget ([CoordinatorOptions.AnswerBudget]).
 	answerBudget *queue.AnswerBudget
-	// boxBudget is [CoordinatorOptions.BoxBudget]; boxStarted says it was
-	// counted from the store before its first admission
+	// boxBudget is [CoordinatorOptions.BoxBudget], counted from the store before
+	// its first admission by one launch at a time, under boxStart
 	// ([Coordinator.boxesCounted]).
-	boxBudget  *BoxBudget
-	boxStart   sync.Mutex
-	boxStarted bool
+	boxBudget *BoxBudget
+	boxStart  sync.Mutex
 	// kept is the node's kept boxes (keptbox.go).
 	kept keptState
 	// memoryWaits is each launch waiting for the box line now, by turn
@@ -2480,6 +2479,11 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 		if run.CommandID != "" {
 			_ = c.killJob(ctx, run, box, "")
 		}
+	}
+	if over {
+		// ITS MEMORY GOES BACK where no poll said so first: passes this read cut,
+		// or a stopped job.
+		c.boxBudget.JobOver(run.SandboxID, run.LaunchID)
 	}
 	handle := run.Handle()
 	handle.Finishing = read == BoxReadAnswer

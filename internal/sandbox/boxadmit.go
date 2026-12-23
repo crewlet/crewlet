@@ -3,7 +3,6 @@ package sandbox
 import (
 	"context"
 	"fmt"
-	"slices"
 	"sync"
 	"time"
 )
@@ -11,28 +10,22 @@ import (
 // A LAUNCH WAITS FOR ITS BOX'S MEMORY (docs/concepts/code-sandbox.md, "A
 // launch waits for its node's memory"): a launch the engine weighed
 // ([LaunchRequest.BoxWeight]) is admitted against the node's box line before
-// it gets a box ([BoxBudget]), and where the head of the queue does not fit,
-// the paused boxes that hold nothing but a fast resume are reclaimed for it
-// first, the longest paused first ([Coordinator.makeRoom]).
+// it gets a box ([BoxBudget]). It waits for jobs at work alone: a box whose job
+// is over holds nothing, whatever it is kept for ([PendingRun.jobAtWork]).
 
 // BoxBudget is the node's box budget, nil where it keeps no line.
 func (c *Coordinator) BoxBudget() *BoxBudget { return c.boxBudget }
 
 // admitBox holds req's weight of the node's box line, waiting in arrival order
-// where it does not fit, the row marked as waiting meanwhile. prior is the box
-// the row names, set aside where it is on this node's host ([BoxBudget.Admit]).
-// The admission is given back unbound by its caller's release where the launch
-// gets no box ([BoxAdmission.Release]).
-func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest, prior PriorBox) (*BoxAdmission, error) {
+// where it does not fit, the row marked as waiting meanwhile. The admission is
+// given back unbound by its caller's release where the launch gets no box
+// ([BoxAdmission.Release]).
+func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest) (*BoxAdmission, error) {
 	if req.BoxWeight <= 0 || c.boxBudget.Line() == 0 {
 		return &BoxAdmission{}, nil
 	}
 	if err := c.boxesCounted(ctx); err != nil {
 		return nil, err
-	}
-	own := ""
-	if prior.SandboxID != "" && prior.ReachableFrom(c.node) {
-		own = prior.SandboxID
 	}
 	waited := false
 	waiting := func() {
@@ -41,12 +34,11 @@ func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest, prior Pri
 		log.InfoContext(ctx, "sandbox_launch_waits_for_memory", "turn_id", req.Turn.TurnID,
 			"agent", req.Turn.AgentHandle, "harness", req.Spec.Harness, "weight", req.BoxWeight,
 			"held", c.boxBudget.Held(), "line", c.boxBudget.Line(),
-			"detail", "the node's memory for its boxes' harness runs is held by other runs; the launch "+
-				"waits its turn, and paused boxes whose session is kept are reclaimed for it first")
+			"detail", "the node's memory for its boxes' harness runs is held by runs at work; the launch "+
+				"waits its turn, and a run gives its memory back once its job is over")
 		c.markMemoryWait(ctx, req)
-		c.makeRoom(ctx, nil)
 	}
-	admission, err := c.boxBudget.Admit(ctx, own, req.BoxWeight, waiting)
+	admission, err := c.boxBudget.Admit(ctx, req.BoxWeight, waiting)
 	if waited {
 		c.memoryWaits.done(req.Turn.TurnID)
 	}
@@ -123,13 +115,13 @@ func (c *Coordinator) markMemoryWait(ctx context.Context, req LaunchRequest) {
 	}
 }
 
-// boxesCounted recounts the budget from the store once before its first
-// admission: boxes a run of this node's left on its host before it started
-// hold their weight from the start, not from the waiter's first pass.
+// boxesCounted counts the budget from the store before its first admission,
+// where no pass of the waiter has: the jobs at work on this node's host from
+// before it started hold their weight from the start.
 func (c *Coordinator) boxesCounted(ctx context.Context) error {
 	c.boxStart.Lock()
 	defer c.boxStart.Unlock()
-	if c.boxStarted {
+	if c.boxBudget.Counted() {
 		return nil
 	}
 	mark := c.boxBudget.Mark()
@@ -138,145 +130,54 @@ func (c *Coordinator) boxesCounted(ctx context.Context) error {
 		return fmt.Errorf("sandbox: reading which boxes hold this node's memory: %w", err)
 	}
 	c.recountBoxes(ctx, mark, runs)
-	c.boxStarted = true
 	return nil
 }
 
 // BoxPass is one pass of the node's waiter over runs, listed after mark
-// ([BoxBudget.Mark]): the budget recounted from them, and room made for the
-// head of the queue where it waits.
+// ([BoxBudget.Mark]): the budget recounted from them.
 func (c *Coordinator) BoxPass(ctx context.Context, mark uint64, runs []PendingRun) {
 	if c.boxBudget.Line() == 0 {
 		return
 	}
 	c.recountBoxes(ctx, mark, runs)
-	c.makeRoom(ctx, runs)
 }
 
-// recountBoxes hands the budget the weight of each box on this node's host a
-// run names, logging any correction: a teardown that missed its release.
+// recountBoxes hands the budget what each box on this node's host a run names
+// holds for that run's job, logging any correction ([BoxBudget.Recount]).
 func (c *Coordinator) recountBoxes(ctx context.Context, mark uint64, runs []PendingRun) {
-	held := map[string]int64{}
+	held := map[string]BoxHold{}
 	for _, run := range runs {
-		if run.LaunchNode == c.node && run.SandboxID != "" && run.BoxWeight > 0 {
-			held[run.SandboxID] = run.BoxWeight
+		if run.LaunchNode == c.node && run.SandboxID != "" {
+			hold := BoxHold{Launch: run.LaunchID}
+			if run.jobAtWork() {
+				hold.Weight = run.BoxWeight
+			}
+			held[run.SandboxID] = hold
 		}
 	}
 	if corrected := c.boxBudget.Recount(mark, held); corrected != 0 {
 		log.WarnContext(ctx, "sandbox_box_budget_corrected", "bytes", corrected, "held", c.boxBudget.Held(),
-			"detail", "the node's box budget held a weight no run's row named, or missed one a row names; "+
-				"a box was torn down without its weight given back, which this recount healed")
+			"detail", "the node's box budget held a weight for a job no run's row names, or missed one at "+
+				"work; a job's end did not give its weight back, which this recount healed")
 	}
 }
 
-// makeRoom reclaims the paused boxes on this node's host that hold nothing but
-// a fast resume ([reclaimableForMemory]), the longest paused first, until the
-// head of the box budget's queue fits; runs is a listing to choose from, nil
-// to read one. Each through the pause reaper's own path ([reapPause]).
-func (c *Coordinator) makeRoom(ctx context.Context, runs []PendingRun) {
-	short := c.boxBudget.Short()
-	if short == 0 {
-		return
+// jobAtWork reports whether run's row has its job at work in its box, which is
+// what holds the box's weight ([BoxBudget]): launched into it and not claimed, or
+// in its harness's own passes, which run on whatever the turn does. Claimed,
+// parked, read back or paused, the job is over: a collection ends what is left of
+// it before it reads the box ([Coordinator.readBox]). A job its node found over
+// under a row still reading as running is the budget's to know
+// ([BoxBudget.JobOver]).
+func (r PendingRun) jobAtWork() bool {
+	if p := r.JobPasses(); p != nil {
+		return p.Over == "" && !p.Collected
 	}
-	if runs == nil {
-		listed, err := c.pending.ListActive(ctx)
-		if err != nil {
-			log.WarnContext(ctx, "sandbox_memory_reclaim_unread", "error", err.Error())
-			return
-		}
-		runs = listed
+	switch r.Status {
+	case StatusLaunching, StatusRunning:
+		return !r.Launch.Collected && !r.Paused()
 	}
-	type held struct {
-		run   PendingRun
-		since time.Time
-	}
-	var paused []held
-	for _, run := range runs {
-		if run.LaunchNode != c.node || run.BoxWeight <= 0 || !reclaimableForMemory(run) {
-			continue
-		}
-		since, _ := run.HeldSince()
-		paused = append(paused, held{run, since})
-	}
-	slices.SortFunc(paused, func(a, b held) int { return a.since.Compare(b.since) })
-	for _, p := range paused {
-		if short <= 0 {
-			return
-		}
-		// THE FLIP UNDER A TEARDOWN'S GRACE, as the reaper's: once won, the
-		// kill follows whatever the launch's own context does.
-		flip := func() (bool, error) {
-			write, cancel := c.rowContext(ctx, discardGrace)
-			defer cancel()
-			return c.pending.ExpirePause(write, p.run.TurnID)
-		}
-		won, killed := reapPause(ctx, c.mgr(), p.run, flip)
-		if !won {
-			continue
-		}
-		if killed {
-			c.boxBudget.Release(p.run.SandboxID)
-		}
-		short -= p.run.BoxWeight
-		c.boxBudget.reclaimed()
-		log.InfoContext(ctx, "sandbox_pause_reclaimed_for_memory", "turn_id", p.run.TurnID,
-			"agent", p.run.AgentHandle, "sandbox_id", p.run.SandboxID, "box_killed", killed,
-			"weight", p.run.BoxWeight, "paused_for_s", c.now().Sub(p.since).Seconds(),
-			"detail", "a launch waits for the node's memory, and this paused box held only a fast resume: "+
-				"its session is kept, so the answer's run continues it in a fresh box")
-	}
-}
-
-// reclaimableForMemory reports whether run's box is a paused one a launch
-// waiting for the node's memory may reclaim before its pause TTL: parked on a
-// person, as the pause reaper's are ([pauseExpired]), with its job's session
-// kept whole, so the box holds nothing but a fast resume. Its job's newest
-// capture is final and landed, and no save of the turn may still land: a box
-// whose take was refused, or still lands, holds the only copy of the job's
-// work since the turn's kept session, and keeps its weight until its TTL.
-func reclaimableForMemory(run PendingRun) bool {
-	if run.Ending != nil || (run.Status != StatusAwaiting && run.Status != StatusAnswered) {
-		return false
-	}
-	if _, held := run.HeldSince(); !held {
-		return false
-	}
-	newest := run.Capture
-	return newest != nil && newest.LaunchSeq == run.LaunchSeq && newest.Final &&
-		newest.State == CaptureLanded && run.savingTake() == nil
-}
-
-// reapPause reclaims a paused box as the pause reaper does: the row's flip
-// first, through flip ([PendingStore.ExpirePause]), and the box killed by id
-// only once the flip won, so an answer claiming the run meanwhile is never
-// resumed on a box being destroyed. Reports whether the flip won and the box
-// was killed; a failed kill leaves the box to its host's sweep.
-func reapPause(ctx context.Context, manager *Manager, run PendingRun, flip func() (bool, error)) (won, killed bool) {
-	won, err := flip()
-	if err != nil || !won {
-		return false, false
-	}
-	// THE KILL OUTLIVES ITS CALLER'S BOUND, a teardown's context of its own:
-	// the flip has released the row, so a kill cut short would hold the box
-	// until its host's sweep came round.
-	killCtx, cancel := detached(ctx)
-	defer cancel()
-	// Kill by id: Connect would auto-resume the box, letting its frozen
-	// processes run again purely to shut them down.
-	provider, err := manager.Provider(Placement(run.Placement))
-	if err != nil {
-		log.WarnContext(ctx, "sandbox_pause_reap_no_backend",
-			"turn_id", run.TurnID, "placement", run.Placement, "error", err.Error())
-		return true, false
-	}
-	if err := provider.Kill(killCtx, run.SandboxID); err != nil {
-		// THE ROW IS RELEASED EITHER WAY: the box keeps the record of its run,
-		// which no row names now, so its host's sweep tries again.
-		log.WarnContext(ctx, "sandbox_pause_reap_kill_failed",
-			"turn_id", run.TurnID, "sandbox_id", run.SandboxID, "error", err.Error())
-		return true, false
-	}
-	return true, true
+	return false
 }
 
 // boxGone gives back the weight box held, killed by a teardown.
