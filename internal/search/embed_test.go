@@ -1909,6 +1909,32 @@ func (h *embedHarness) peer(reanchored uint32) *store.DB {
 	return db
 }
 
+// peerFilesEveryRow requires a peer a generation on to hold the index of here, by its name
+// and as it was last measured, with every row filed under it.
+func (h *embedHarness) peerFilesEveryRow(here search.IndexState) {
+	h.t.Helper()
+	if err := h.peer(1).Replicated().Read(h.t.Context(), func(tx *sql.Tx) error {
+		head, _, err := search.ReadIndex(h.t.Context(), tx)
+		if err != nil {
+			return err
+		}
+		var rows, filed int
+		if err := tx.QueryRowContext(h.t.Context(), `SELECT COUNT(*), COALESCE(SUM(ivf_gen = ?), 0)
+			FROM kb_vectors_bin`, head.Generation).Scan(&rows, &filed); err != nil {
+			return err
+		}
+		if head.Generation == here.Head.Generation || head.Name() != here.Head.Name() ||
+			!head.MeasuredAt.Equal(here.Head.MeasuredAt) || rows != here.Sources || filed != rows {
+			return fmt.Errorf("a peer a generation on holds index %s at %d, measured at %v, with %d of %d rows filed; "+
+				"want %s at another than %d, measured at %v, with all %d", head.Name(), head.Generation,
+				head.MeasuredAt, filed, rows, here.Head.Name(), here.Head.Generation, here.Head.MeasuredAt, here.Sources)
+		}
+		return nil
+	}); err != nil {
+		h.t.Error(err)
+	}
+}
+
 // applyRecord applies one record read off the log in tx, on a node that re-anchored
 // its copy of the log that many times more than the record's writer.
 func (h *embedHarness) applyRecord(tx *sql.Tx, rec logRecord, reanchored uint32) error {

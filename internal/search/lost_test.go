@@ -27,6 +27,9 @@ type restoredLog struct {
 	removed    uint64
 	removedErr error
 
+	// unknown is a record signed under a key this node no longer holds.
+	unknown uint64
+
 	compared store.VectorsCompared
 	walks    int
 }
@@ -37,6 +40,9 @@ func (r *restoredLog) Newest(ctx context.Context) (map[string]uint64, error) {
 }
 
 func (r *restoredLog) Payload(ctx context.Context, seq uint64) ([]byte, bool, error) {
+	if seq == r.unknown {
+		return nil, true, statelog.ErrRecordUnverified
+	}
 	_, framed, _, held, err := r.h.log.At(ctx, seq)
 	if err != nil || !held {
 		return nil, false, err
@@ -315,6 +321,29 @@ func TestAWithdrawalARestoredLogLostIsPublishedAgain(t *testing.T) {
 	}
 }
 
+// A RECORD UNDER A KEY DROPPED SINCE ENDS NO COMPARISON: the restored log holds one again
+// after a rotation, these rows hold nothing of it, and nobody can read which it is. It is
+// withdrawn, once, and the comparison after finds nothing left.
+//
+// Mutation: take it for a failure, and every tick fails on it.
+func TestARecordUnderADroppedKeyIsWithdrawn(t *testing.T) {
+	t.Parallel()
+	h := newEmbedHarness(t)
+	h.embedded(0, "t-kept", "t-before")
+	h.withdraw("t-before")
+	copied := h.copyLog()
+	h.restore(copied, copied.end+1)
+	h.view.unknown = copied.end
+
+	if n := h.compare(h.duty); n != 1 {
+		t.Fatalf("the duty published %d records, want the one withdrawal", n)
+	}
+	_, records := h.readLog(copied.end + 1)
+	if env := h.envelopeOf(records[0]); env.Op != search.OpForget || env.Subject.ID != "t-before" {
+		t.Fatalf("it published %s of %s, want t-before's withdrawal", env.Op, env.Subject)
+	}
+}
+
 // withdraw removes a task and publishes its vector's withdrawal.
 func (h *embedHarness) withdraw(id string) {
 	h.t.Helper()
@@ -450,6 +479,8 @@ func TestTheIndexARestoredLogLostIsPublishedAgain(t *testing.T) {
 				after.Head.TrainedOn != before.Head.TrainedOn || after.Stale() != 0 {
 				t.Errorf("the index came to rest as %+v, want the one trained before, %+v", after, before)
 			}
+			// THE NODES THE INDEX IS SENT FOR stand at another generation than the duty's.
+			h.peerFilesEveryRow(after)
 			if got := embedder.requests.Load(); got != requests {
 				t.Errorf("the duty asked the provider %d times", got-requests)
 			}

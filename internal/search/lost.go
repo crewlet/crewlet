@@ -137,13 +137,13 @@ func (e *Embedder) republishLost(ctx context.Context, dim int) (int, error) {
 	e.deps.Budget.Advanced()
 
 	lost, unknown := e.lostRows(ctx, c, rows)
-	published, left, err := e.republishRows(ctx, dim, lost)
+	published, more, err := e.republishRows(ctx, dim, lost)
 	if err != nil {
 		return published, err
 	}
-	if left == 0 {
-		n, more, forgetErr := e.withdrawAgain(ctx, c, held, EmbedSourcesPerTick-published)
-		published, left = published+n, more
+	if !more {
+		n, left, forgetErr := e.withdrawAgain(ctx, c, held, EmbedSourcesPerTick-published)
+		published, more = published+n, left
 		if forgetErr != nil {
 			return published, forgetErr
 		}
@@ -153,10 +153,10 @@ func (e *Embedder) republishLost(ctx context.Context, dim int) (int, error) {
 	if err != nil {
 		return published, err
 	}
-	if published > 0 || left > 0 {
+	if published > 0 || more {
 		// NOT YET THROUGH: what was sent has to be applied and compared again.
 		e.deps.Logger.InfoContext(ctx, "search_lost_vectors_republished", "records", published,
-			"left", left, "generation", c.at,
+			"more", more, "generation", c.at,
 			"detail", "the vectors' log was restored from an older copy, and this node "+
 				"published what it held and the log lacked, at no provider call")
 		return published, nil
@@ -190,8 +190,8 @@ func (e *Embedder) comparisonOwed(ctx context.Context) (store.VectorsCompared, u
 }
 
 // olderRowsStatement is every vector of one source with the record that wrote it, a
-// range of the primary key. It walks each row past its embedding to reach the version:
-// once a restore, over the corpus.
+// range of the primary key. Its columns stand on both sides of the embedding, so it
+// reads each row whole: once a tick until a comparison finds nothing left.
 const olderRowsStatement = `
 	SELECT source_id, model, dim, version, embedded_at FROM kb_vectors WHERE source = ?`
 
@@ -276,10 +276,10 @@ const storedRowStatement = `
 	WHERE source = ? AND source_id = ? AND version = ?`
 
 // republishRows publishes a tick's worth of lost rows, each as its own embed record, and
-// reports how many it sent and how many it left for the next tick.
+// reports how many it sent and whether it left any for the next tick.
 //
 // A ROW THAT MOVED since it was judged has a newer record, and is passed over.
-func (e *Embedder) republishRows(ctx context.Context, dim int, lost []lostRow) (published, left int, err error) {
+func (e *Embedder) republishRows(ctx context.Context, dim int, lost []lostRow) (published int, more bool, err error) {
 	run := lost[:min(len(lost), EmbedSourcesPerTick)]
 	for batch := range slices.Chunk(run, EmbedBatch) {
 		stored := make([]storedRow, 0, len(batch))
@@ -304,17 +304,17 @@ func (e *Embedder) republishRows(ctx context.Context, dim int, lost []lostRow) (
 			}
 			return nil
 		}); err != nil {
-			return published, 0, fmt.Errorf("read the vectors the log lost: %w", err)
+			return published, false, fmt.Errorf("read the vectors the log lost: %w", err)
 		}
 		for _, row := range stored {
 			if err := e.publishPacked(ctx, row.subject.Source, dim, row.p, row.packed); err != nil {
-				return published, 0, err
+				return published, false, err
 			}
 			published++
 			e.deps.Budget.Advanced()
 		}
 	}
-	return published, len(lost) - len(run), nil
+	return published, len(lost) > len(run), nil
 }
 
 // storedRow is a vector as its row holds it.
@@ -325,14 +325,17 @@ type storedRow struct {
 }
 
 // withdrawAgain publishes the withdrawal of up to limit vectors that these rows had
-// dropped and the restored log still holds, and reports how many it left.
+// dropped and the restored log still holds, and reports whether it left any.
 //
 // BELOW WHERE THE LOG WAS FOLLOWED FROM ALONE: every record there is of the history
 // these rows applied, so one without a row was withdrawn. Above it, or where that
 // position is unknown, it may be a vector this node never saw.
 //
-// THE BODY SAYS WHICH: a withdrawal the log kept is a record on the subject too.
-func (e *Embedder) withdrawAgain(ctx context.Context, c comparison, held map[string]bool, limit int) (published, left int, err error) {
+// THE BODY SAYS WHICH: a withdrawal the log kept is a record on the subject too. One
+// signed under a key this node dropped since says neither, and is withdrawn: these rows
+// consumed it and hold nothing of it, so at worst that repeats a withdrawal. As a
+// failure it would come back on every tick, and no comparison would finish.
+func (e *Embedder) withdrawAgain(ctx context.Context, c comparison, held map[string]bool, limit int) (published int, more bool, err error) {
 	ours := map[string]bool{}
 	for _, corpus := range e.deps.Corpora {
 		ours[string(corpus.Source())] = true
@@ -342,30 +345,37 @@ func (e *Embedder) withdrawAgain(ctx context.Context, c comparison, held map[str
 		if !ours[kind] || held[subject] || seq >= c.followed {
 			continue
 		}
-		payload, there, err := e.deps.Restored.Payload(ctx, seq)
+		still, err := e.stillEmbedded(ctx, seq)
 		if err != nil {
-			return published, left, fmt.Errorf("read what the vector log holds on %s: %w", subject, err)
+			return published, false, fmt.Errorf("read what the vector log holds on %s: %w", subject, err)
 		}
 		e.deps.Budget.Advanced()
-		if !there {
-			continue
-		}
-		env, err := DecodeEnvelope(payload)
 		switch {
-		case err != nil:
-			return published, left, err
-		case env.Op != OpEmbed:
+		case !still:
 			continue
 		case published == limit:
-			left++
-			continue
+			return published, true, nil
 		}
 		if err := e.forget(ctx, Source(kind), id); err != nil {
-			return published, left, err
+			return published, false, err
 		}
 		published++
 	}
-	return published, left, nil
+	return published, false, nil
+}
+
+// stillEmbedded is whether the log's record at seq may be a vector: all but a withdrawal
+// and one that is no longer there.
+func (e *Embedder) stillEmbedded(ctx context.Context, seq uint64) (bool, error) {
+	payload, there, err := e.deps.Restored.Payload(ctx, seq)
+	switch {
+	case errors.Is(err, statelog.ErrRecordUnverified):
+		return true, nil
+	case err != nil || !there:
+		return false, err
+	}
+	env, err := DecodeEnvelope(payload)
+	return env.Op == OpEmbed, err
 }
 
 // republishIndex publishes the installed index again where the log lost its record, and
