@@ -388,6 +388,10 @@ carried on once in a fresh session told its history.
 
 A harness that does not answer the question decides nothing: the run goes on.
 
+Claude Code, Grok Build, Muse Code, Hermes Agent and Antigravity CLI are not
+asked. Each refused, in its own words, every session tried that it could read
+nothing of.
+
 **A part of a Qwen Code session that is missing is told, not refused.** Qwen
 Code names a gap in the history it replays. Where no compaction follows the gap
 the model has lost that part, so the run continues, its prompt saying so and
