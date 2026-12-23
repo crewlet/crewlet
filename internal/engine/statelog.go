@@ -1221,7 +1221,8 @@ func (s *stateLog) publisherFrom(entry registration, spec statelog.StreamSpec,
 		Waiter: runner, NodeID: s.nodeID,
 		// The same log read by position through its verifier: decoding the
 		// raw frame would read every record as nobody's.
-		Records: statelog.VerifiedLog{Log: appendTo, Verifier: verifier},
+		Records:   statelog.VerifiedLog{Log: appendTo, Verifier: verifier},
+		Standings: appendTo,
 		// The rules its reanchors void records by, the runner's own, so a
 		// write they dropped is refused under them.
 		Voids: runner,

@@ -283,7 +283,7 @@ func (d *DataNode) start(t testing.TB, q *js.Queue) *dataIncarnation {
 		fence.Committed = p.runner.Committed
 		pub, perr := statelog.NewPublisher(statelog.Deps{
 			Domain: gitlet.Domain{}, Spec: spec, Log: p.log, Signer: signer,
-			Records: p.records, Rows: rows, Fence: fence,
+			Standings: p.log, Records: p.records, Rows: rows, Fence: fence,
 			Gates: gitlet.NewGates(p.estate.Reader()), Waiter: p.runner, Voids: p.runner, Identity: p.runner,
 			Admission: reserve, NodeID: writer, Generation: gen,
 		})

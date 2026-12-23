@@ -184,8 +184,8 @@ func newRoundTripReserving(t *testing.T, log *js.DomainLog, db store.ReplicatedH
 	signer, verifier := testSigner(t, doclet.Domain{}), testVerifier(t, doclet.Domain{})
 	publisher, err := statelog.NewPublisher(statelog.Deps{
 		Domain: doclet.Domain{}, Spec: doclet.Domain{}.Stream(), Log: log,
-		Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
-		Rows:    rows, Fence: fence, Signer: signer,
+		Standings: log, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
+		Rows: rows, Fence: fence, Signer: signer,
 		Gates: doclet.NewGates(db.Reader()), Waiter: waiter, Voids: waiter, Identity: waiter,
 		NodeID:        nodeID,
 		Admission:     reserve,

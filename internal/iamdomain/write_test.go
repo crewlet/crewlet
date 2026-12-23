@@ -176,9 +176,9 @@ func newWriteRigWith(t *testing.T,
 		// THE SAME LOG READ BY POSITION through this node's verifier, as the
 		// engine hands it: a resolution asks a record it did not put there who
 		// wrote it.
-		Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
-		Gates:   iamdomain.NewGates(db.Reader()),
-		Waiter:  waiter, Voids: waiter, Identity: waiter, Admission: reserve,
+		Standings: log, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
+		Gates:  iamdomain.NewGates(db.Reader()),
+		Waiter: waiter, Voids: waiter, Identity: waiter, Admission: reserve,
 		NodeID:     "node-a",
 		Generation: func() uint32 { return 0 },
 		// THE PRODUCTION BUDGET, not a shorter one: this rig's polling applier

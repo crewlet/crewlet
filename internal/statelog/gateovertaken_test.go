@@ -12,7 +12,7 @@ import (
 // A NODE'S EVICTION COUNTS ON EVERY NODE, WHOEVER WROTE IT BELOW A RESTORED REANCHOR.
 //
 // The node a peer re-anchored past writes one thing still, the eviction of that peer,
-// stamped with its own lower generation. [statelog.EvictedOnLog] counts that record, so the
+// stamped with its own lower generation. [statelog.Standings] counts that record, so the
 // nodes standing on the restored reanchor must apply it, and their rows NAME it as consumed.
 // What was decided from rows stays void, and so does a gate of an ABANDONED generation.
 //

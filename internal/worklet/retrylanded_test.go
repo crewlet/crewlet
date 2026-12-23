@@ -224,8 +224,8 @@ func (r *roundTrip) writerOver(t *testing.T, appender statelog.Appender) *workle
 	fence.Committed = r.waiter.Committed
 	publisher, err := statelog.NewPublisher(statelog.Deps{
 		Domain: worklet.Domain{}, Spec: worklet.Domain{}.Stream(), Log: appender,
-		Records: statelog.VerifiedLog{Log: r.log, Verifier: r.verifier},
-		Signer:  testSigner(t, worklet.Domain{}), Rows: rows, Fence: fence,
+		Standings: r.log, Records: statelog.VerifiedLog{Log: r.log, Verifier: r.verifier},
+		Signer: testSigner(t, worklet.Domain{}), Rows: rows, Fence: fence,
 		Gates: worklet.NewGates(r.db.Reader()), Waiter: r.waiter, Voids: r.waiter, Identity: r.waiter,
 		NodeID: r.nodeID, Admission: r.reserve,
 		Generation:    func() uint32 { return 0 },

@@ -203,30 +203,40 @@ func (c *copyRead) at(ctx context.Context, seq uint64) (copyAt, error) {
 // next is the first message the stream holds at or past seq, read from its headers
 // alone (none of its payload) on the leader's own copy. None is held there where the
 // stream's newest lies before seq.
-func (c *copyRead) next(ctx context.Context, seq uint64) (found copyAt, err error) {
+func (c *copyRead) next(ctx context.Context, seq uint64) (copyAt, error) {
+	return c.nextOn(ctx, ">", seq)
+}
+
+// nextOn is [copyRead.next] among the messages on a subject filter matches.
+func (c *copyRead) nextOn(ctx context.Context, filter string, seq uint64) (found copyAt, err error) {
 	ctx, cancel := c.bounded(ctx, 0)
 	defer cancel()
 	_, err = c.leader.Confirm(func() (bool, error) {
-		found, err = c.nextDelivered(ctx, seq)
+		found, err = c.nextDelivered(ctx, filter, seq)
 		return found.held, err
 	}, func() (bool, error) {
-		newest, newestErr := c.newest(ctx, ">")
-		return newest.Seq >= seq, newestErr
+		newest, newestErr := c.newest(ctx, filter)
+		return newest.Seq > 0 && newest.Seq >= seq, newestErr
 	})
 	return found, err
 }
 
-// nextDelivered is [copyRead.next] on the word of one consumer.
-func (c *copyRead) nextDelivered(ctx context.Context, seq uint64) (found copyAt, err error) {
-	err = c.read(ctx, jetstream.ConsumerConfig{
-		Description:   fmt.Sprintf("a read of the first message %s holds from %d, headers only", c.stream, seq),
+// nextDelivered is [copyRead.nextOn] on the word of one consumer.
+func (c *copyRead) nextDelivered(ctx context.Context, filter string, seq uint64) (found copyAt, err error) {
+	cfg := jetstream.ConsumerConfig{
+		Description:   fmt.Sprintf("a read of the first message %s holds on %s from %d, headers only", c.stream, filter, seq),
 		DeliverPolicy: jetstream.DeliverByStartSequencePolicy,
-		OptStartSeq:   seq,
-		// NO PAYLOAD CROSSES: the broker delivers the message's headers
-		// and states its payload's size in place of it — whatever subject
-		// it is on, since this read is unfiltered to see that.
+		// A STREAM STARTS AT 1, and the broker refuses a start at zero.
+		OptStartSeq: max(seq, 1),
+		// NO PAYLOAD CROSSES: the broker delivers the message's headers and
+		// states its payload's size in place of it.
 		HeadersOnly: true,
-	}, 0, 0, func(d jsapi.Event) error {
+	}
+	if filter != ">" {
+		// UNFILTERED OTHERWISE, to see a message whatever subject it is on.
+		cfg.FilterSubject = filter
+	}
+	err = c.read(ctx, cfg, 0, 0, func(d jsapi.Event) error {
 		if early := atOrPast(d, seq); early != nil {
 			return early
 		}

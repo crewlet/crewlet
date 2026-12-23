@@ -207,6 +207,13 @@ func (c Checkpoint) Judged() Checkpoint {
 // ([CheckpointDiverged]): a sequence from one read paired with the instant of
 // another's names no record this node ever consumed.
 func CheckpointOf(ctx context.Context, db ReadEstate, stream string) (Checkpoint, bool, error) {
+	cp, _, found, err := reanchoredCheckpoint(ctx, db, stream)
+	return cp, found, err
+}
+
+// reanchoredCheckpoint is [CheckpointOf] with the reanchors the rows stand after, from one
+// read.
+func reanchoredCheckpoint(ctx context.Context, db ReadEstate, stream string) (Checkpoint, reanchorRows, bool, error) {
 	var generation, seq, created, storedAt, newest, followed int64
 	var reanchors reanchorRows
 	err := db.Read(ctx, func(tx *sql.Tx) error {
@@ -222,9 +229,9 @@ func CheckpointOf(ctx context.Context, db ReadEstate, stream string) (Checkpoint
 	})
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return Checkpoint{At: Position{Stream: stream}}, false, nil
+		return Checkpoint{At: Position{Stream: stream}}, nil, false, nil
 	case err != nil:
-		return Checkpoint{}, false, fmt.Errorf("statelog: read %s's checkpoint: %w", stream, err)
+		return Checkpoint{}, nil, false, fmt.Errorf("statelog: read %s's checkpoint: %w", stream, err)
 	}
 	return Checkpoint{
 		At:       Position{Stream: stream, Generation: uint32(generation), Seq: uint64(seq)},
@@ -234,5 +241,5 @@ func CheckpointOf(ctx context.Context, db ReadEstate, stream string) (Checkpoint
 
 		FollowedFrom: uint64(followed),
 		Opener:       reanchors.opener(uint64(seq)),
-	}, true, nil
+	}, reanchors, true, nil
 }

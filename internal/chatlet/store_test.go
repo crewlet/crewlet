@@ -145,8 +145,8 @@ func newWriteRound(t *testing.T, roster chatlet.Roster,
 	signer, verifier := testSigner(t), testVerifier(t)
 	publisher, err := statelog.NewPublisher(statelog.Deps{
 		Domain: chatlet.Domain{}, Spec: spec, Log: log,
-		Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
-		Rows:    rows, Fence: fence, Signer: signer,
+		Standings: log, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
+		Rows: rows, Fence: fence, Signer: signer,
 		Gates: chatlet.NewGates(db.Reader()), Waiter: waiter,
 		Voids: waiter, Identity: waiter, NodeID: "node-a",
 		Admission:     reserve,

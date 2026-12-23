@@ -239,7 +239,11 @@ func (s *stateLog) evictedForGood(ctx context.Context, domain statelog.Domain, s
 	if err != nil || !evicted[s.nodeID] {
 		return false, err
 	}
-	at, err := statelog.EvictionInForce(ctx, domain, spec, standing, s.nodeID)
+	standings, err := statelog.NewStandings(ctx, domain, spec, standing, s.estate().Reader())
+	if err != nil {
+		return false, err
+	}
+	at, err := standings.EvictedAt(ctx, s.nodeID)
 	if err != nil || at.IsZero() {
 		// The rows alone know of it, and of no readmission.
 		return err == nil, err

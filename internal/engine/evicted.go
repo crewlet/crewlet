@@ -19,9 +19,9 @@ import (
 // node's row and floor count toward neither the fleet's generation nor the
 // reanchor guards, and a reanchor opens the generation after the one it held,
 // abandoning its records ([statelog.ReanchorInputs.Abandoned]). Eviction is
-// asked of the log first ([statelog.EvictedOnLog]), as the peers it stranded
-// stopped applying before it; the rows answer only where the trim removed the
-// record, and what it removed the rows keep.
+// asked of the log first ([statelog.Standings]), as the peers it stranded
+// stopped applying before it; the rows answer where the trim removed the
+// record, which they keep, and where they settled it.
 
 // evictedOn reports which of nodes are evicted from one domain's log.
 //
@@ -45,8 +45,12 @@ func (s *stateLog) evictedOn(ctx context.Context, domain statelog.Domain,
 				domain.Name(), err)
 		}
 	}
+	standings, err := statelog.NewStandings(ctx, domain, spec, log, s.estate().Reader())
+	if err != nil {
+		return nil, err
+	}
 	for _, node := range nodes {
-		onLog, found, err := statelog.EvictedOnLog(ctx, domain, spec, log, node)
+		onLog, found, err := standings.Evicted(ctx, node)
 		if err != nil {
 			return nil, err
 		}

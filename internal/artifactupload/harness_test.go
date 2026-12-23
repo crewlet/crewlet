@@ -727,8 +727,8 @@ func newDomainNode(t *testing.T, clock *clock) *domainNode {
 	}
 	publisher, err := statelog.NewPublisher(statelog.Deps{
 		Domain: d, Spec: spec, Log: log,
-		Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
-		Rows:    rows, Fence: fence, Signer: signer,
+		Standings: log, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
+		Rows: rows, Fence: fence, Signer: signer,
 		Gates: artifactsdomain.NewGates(db.Reader()), Waiter: w, Voids: w,
 		Identity: w, NodeID: "node-a", Admission: reserve,
 		Generation: func() uint32 { return 0 }, ResolveBudget: 2 * time.Second,

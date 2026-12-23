@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/iam"
@@ -752,6 +753,29 @@ func (l *reanchorLog) LastSeq(_ context.Context, subject string) (uint64, bool, 
 	defer l.mu.Unlock()
 	seq, held := l.last[subject]
 	return seq, held, nil
+}
+
+// Next is the first record at or after from on a subject filter matches.
+func (l *reanchorLog) Next(_ context.Context, filter string, from uint64) (uint64, bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for seq := max(from, 1); seq <= l.seq; seq++ {
+		if rec, held := l.bySeq[seq]; held && server.SubjectMatchesFilter(rec.subject, filter) {
+			return seq, true, nil
+		}
+	}
+	return 0, false, nil
+}
+
+// Span is the stream's instant and both ends of what is left of it.
+func (l *reanchorLog) Span(context.Context) (created time.Time, first, last uint64, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	first = l.seq + 1
+	for seq := range l.bySeq {
+		first = min(first, seq)
+	}
+	return l.created[len(l.created)-1], first, l.seq, nil
 }
 
 func (l *reanchorLog) At(_ context.Context, seq uint64) (string, []byte, time.Time, bool, error) {
@@ -2680,9 +2704,9 @@ func TestANodesStandingIsReadOffTheLog(t *testing.T) {
 	}
 	ask := func() (bool, bool) {
 		t.Helper()
-		evicted, found, err := statelog.EvictedOnLog(t.Context(), evictingProbe{}, specOf(evictingProbe{}), log, "node-x")
+		evicted, found, err := standingsOn(t, evictingProbe{}, log, nil).Evicted(t.Context(), "node-x")
 		if err != nil {
-			t.Fatalf("EvictedOnLog: %v", err)
+			t.Fatalf("Evicted: %v", err)
 		}
 		return evicted, found
 	}
@@ -2699,9 +2723,19 @@ func TestANodesStandingIsReadOffTheLog(t *testing.T) {
 			"LAST record is its standing", evicted, found)
 	}
 	// A DOMAIN WITH NO GATE has nothing to read.
-	if _, found, err := statelog.EvictedOnLog(t.Context(), probeDomain{}, specOf(probeDomain{}), log, "node-x"); err != nil || found {
+	if _, found, err := standingsOn(t, probeDomain{}, log, nil).Evicted(t.Context(), "node-x"); err != nil || found {
 		t.Fatalf("a domain with no eviction gate answered found=%v, %v", found, err)
 	}
+}
+
+// standingsOn is nodes' standing on d's log beside the rows of db, nil for none.
+func standingsOn(t *testing.T, d statelog.Domain, log statelog.StandingLog, db statelog.ReadEstate) *statelog.Standings {
+	t.Helper()
+	s, err := statelog.NewStandings(t.Context(), d, specOf(d), log, db)
+	if err != nil {
+		t.Fatalf("NewStandings: %v", err)
+	}
+	return s
 }
 
 // evictingProbe is the probe domain with an eviction gate on its log.

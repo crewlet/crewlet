@@ -34,7 +34,7 @@ type reanchorRows []reanchorRow
 //
 // A NODE GATE ([Domain.NodeGate]) IS NEVER OVERTAKEN: that rule is for what was decided from
 // rows the restored log lost, and a gate is decided from none. The node a peer re-anchored
-// past evicts that peer in its own, lower generation, and [EvictedOnLog] counts it. An
+// past evicts that peer in its own, lower generation, and [Standings] counts it. An
 // abandoned generation still takes its gates along: the operator gave that history up.
 func (rows reanchorRows) voids(gen uint32, seq uint64, nodeGate bool) (Reason, bool) {
 	for _, r := range rows {

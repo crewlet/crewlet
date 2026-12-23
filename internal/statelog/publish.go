@@ -291,16 +291,17 @@ type Publisher struct {
 	// record is held to before anything is sent.
 	maxRecord int64
 
-	log      Appender
-	records  VerifiedReader
-	rows     Rows
-	fence    Fence
-	gates    Gates
-	waiter   Waiter
-	voids    Voids
-	identity Identity
-	metrics  *metrics.Recorder
-	logger   *slog.Logger
+	log       Appender
+	records   VerifiedReader
+	standings StandingReads
+	rows      Rows
+	fence     Fence
+	gates     Gates
+	waiter    Waiter
+	voids     Voids
+	identity  Identity
+	metrics   *metrics.Recorder
+	logger    *slog.Logger
 
 	// duplicates is the log's duplicate window ([StreamSpec.Duplicates]):
 	// how long the broker collapses an append onto the record its operation
@@ -389,6 +390,10 @@ type Deps struct {
 	// a signed frame read raw decodes as nothing.
 	Records VerifiedReader
 
+	// Standings is where the same log's records stand, read past this node's rows:
+	// required of a domain with an [EvictionProbe], whose evictions are read off it.
+	Standings StandingReads
+
 	Rows   Rows
 	Fence  Fence
 	Gates  Gates
@@ -433,6 +438,9 @@ func NewPublisher(d Deps) (*Publisher, error) {
 		return nil, fmt.Errorf("statelog: publisher has no reader of its log: a " +
 			"write collapsed onto another node's copy of its operation is judged " +
 			"by that copy's writer, which only the record on the log names")
+	case d.Standings == nil && evictions(d.Domain):
+		return nil, fmt.Errorf("statelog: %s's evictions are read off its log, and its "+
+			"publisher can't ask where the log's records stand", d.Domain.Name())
 	case d.Rows == nil:
 		return nil, fmt.Errorf("statelog: publisher has no rows")
 	case d.Fence == nil:
@@ -491,6 +499,7 @@ func NewPublisher(d Deps) (*Publisher, error) {
 		duplicates:    spec.Duplicates,
 		log:           log,
 		records:       d.Records,
+		standings:     d.Standings,
 		rows:          d.Rows,
 		fence:         d.Fence,
 		gates:         d.Gates,
@@ -1202,6 +1211,14 @@ func (p *Publisher) unresolved(ctx context.Context, req Request, at Position,
 	return pending
 }
 
+// gateReader reads the evictions and readmissions on this publisher's log, for a domain
+// that keeps them ([evictions]).
+func (p *Publisher) gateReader() gateReader {
+	probe, _ := p.domain.(EvictionProbe)
+	return gateReader{domain: p.domain, probe: probe, prefix: p.prefix, stream: p.stream,
+		log: standing{VerifiedReader: p.records, StandingReads: p.standings}}
+}
+
 // copyStands reports whether another node's copy of this operation at `at`
 // applies on every node as far as this node can tell, and if not, why.
 //
@@ -1209,7 +1226,7 @@ func (p *Publisher) unresolved(ctx context.Context, req Request, at Position,
 // this node's rows have reached `at`, they are the whole answer (the
 // checkpoint is read BEFORE the rows, so a commit between cannot hide a
 // record). Otherwise the log: the writer's last eviction-subject record
-// ([lastStanding]) is held by the rows if at or below their checkpoint;
+// ([gateReader.last]) is held by the rows if at or below their checkpoint;
 // between them and `at` it is the standing at the copy (an eviction holds it,
 // a readmission does not); above `at`, what held at the copy cannot be read,
 // so the copy is not vouched for.
@@ -1224,20 +1241,21 @@ func (p *Publisher) copyStands(ctx context.Context, req Request, at Position,
 	if gated {
 		return false, fmt.Sprintf("this node's rows hold the copy under the %s gate", reason), nil
 	}
-	probe, probed := p.domain.(EvictionProbe)
-	if !probed {
+	if !evictions(p.domain) {
 		return true, "", nil
 	}
 	if committed.Stream == at.Stream && committed.Generation == at.Generation &&
 		committed.Seq >= at.Seq {
 		return true, "", nil
 	}
-	last, found, err := lastStanding(ctx, probe, p.prefix, p.stream,
-		standing{VerifiedReader: p.records, last: p.log}, env.Writer)
+	last, found, err := p.gateReader().last(ctx, env.Writer)
+	if err != nil || !found {
+		return err == nil, "", err
+	}
+	_, void := p.voids.Voided(last.gen, last.seq, true)
 	switch {
-	case err != nil:
-		return false, "", err
-	case !found:
+	case void:
+		// It says nothing of the writer on any node standing here.
 		return true, "", nil
 	case committed.Stream == at.Stream && committed.Generation == at.Generation &&
 		last.seq <= committed.Seq:
