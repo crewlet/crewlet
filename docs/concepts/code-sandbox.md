@@ -3882,7 +3882,9 @@ again by then, nor to a run whose work began with the end or after it: what
 counts is the earliest message its turn started on, so an end that comes while
 the turn is still launching is told. A run that takes no
 message then, or whose record is full, reads it off the task's history as it is
-carried on or sent back by its reviewer: who ended or moved the task meanwhile,
+carried on or sent back by its reviewer, and a turn's first run as it starts,
+where the task ended after the message that started the turn or was over when it
+was written: who ended or moved the task, and whether before or after the message,
 never what the run did itself, and nobody named where the change is further back
 than the history's first page. Only there does a run hear of an end the seat made
 itself, in another run or turn. A task that could not be read is not reported
@@ -3906,14 +3908,15 @@ the checkouts under its workspace, their worktrees and submodules, where a
 commit it made reads otherwise than one it fetched or checked out; no git is run
 and nothing is installed in them. A box that cannot be asked (gone, paused,
 silent, on another node) hides no maker another box names, and is asked again
-for its run's next job. Where no box says it made the commit, or two do, the
-event goes to the next closest run, or runs as a turn of its own. The same holds
-for a commit whose checkout keeps no such log (`core.logAllRefUpdates` off, a
-reftable repository), lies outside the workspace or was removed since, and for
-GitLab's merged results pipelines, which name the merge commit GitLab made and
-no box did. The event waits aside on the inbox for the answer, ten seconds at
-most, or twenty where another commit's boxes were being asked; the seat's other
-messages do not wait.
+for its run's next job, though for an event that waits for room only once there
+is some. Where no box says it made the commit, or two do, the event goes to the
+next closest run, or runs as a turn of its own. The same holds for a commit
+whose checkout keeps no such log (`core.logAllRefUpdates` off, a reftable
+repository), lies outside the workspace or was removed since, and for GitLab's
+merged results pipelines, which name the merge commit GitLab made and no box
+did. The event waits aside on the inbox for the answer, ten seconds at most, or
+twenty where another commit's boxes were being asked; the seat's other messages
+do not wait.
 
 **What asks for a turn of its own gets one**: a mention in a description, a
 question put for a decision, an answer that picks an option, an access review,

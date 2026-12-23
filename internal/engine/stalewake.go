@@ -58,8 +58,6 @@ func (e *Engine) taskReads() taskReader {
 // takenUpAt is when run's work began: the earliest of what started its turn, or, where
 // nothing says, when its record was written. THE RECORD COMES AS THE TURN LAUNCHES, so a
 // task that ended while it was being prepared would else be news to nobody.
-// An end that started the turn together with older words is told once more as it is
-// carried on: what the end says is true, and the brief asks the run to weigh it.
 func takenUpAt(run sandbox.PendingRun) time.Time {
 	if run.WorkSince.IsZero() {
 		return run.CreatedAt
@@ -67,12 +65,17 @@ func takenUpAt(run sandbox.PendingRun) time.Time {
 	return run.WorkSince
 }
 
-// taskLeftFor is the read of how run's task ended for its seat since its work began
-// ([worklet.LeftSeat]), for the brief of whatever carries its turn on: a notice of it
-// may have found the run waiting, its box gone, or its record full. Nil for a run on
-// no task of the tracker.
-func (e *Engine) taskLeftFor(run sandbox.PendingRun) func(context.Context) (*prompts.TaskLeft, error) {
-	tasks, item := e.taskReads(), run.WorkItem
+// taskLeftFor is the read of how item, the task handle's turn works on, ended for the
+// seat, before or after since, when that work began, wakes the ids of what started the
+// turn ([worklet.LeftSeat]), for every brief the turn launches on. THE FIRST TOO: words
+// about a task that is over start a turn, a message may wait for its turn, for room or a
+// run of its conversation, and the notice of an end that came meanwhile is let go where no
+// run is at work on the task. A later one's may have found the run waiting, its box gone,
+// or its record full. Nil for a turn on no task of the tracker.
+func (e *Engine) taskLeftFor(handle, turn string, item *types.WorkItem,
+	since time.Time, wakes []string) func(context.Context) (*prompts.TaskLeft, error) {
+
+	tasks := e.taskReads()
 	if tasks == nil || item == nil || item.Backend != types.WorkWorklet || item.ID == "" {
 		return nil
 	}
@@ -86,12 +89,12 @@ func (e *Engine) taskLeftFor(run sandbox.PendingRun) func(context.Context) (*pro
 		if err != nil {
 			return nil, err
 		}
-		left, ok := worklet.LeftSeat(detail, run.AgentHandle, run.TurnID, takenUpAt(run))
+		left, ok := worklet.LeftSeat(detail, handle, turn, since, wakes)
 		if !ok {
 			return nil, nil
 		}
 		return &prompts.TaskLeft{Key: left.Key, Finished: string(left.Status), Removed: left.Removed,
-			Holder: left.Holder, By: left.By}, nil
+			Holder: left.Holder, By: left.By, Before: left.Before}, nil
 	}
 }
 

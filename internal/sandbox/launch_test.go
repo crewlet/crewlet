@@ -24,7 +24,7 @@ func launchReq(turnID string) LaunchRequest {
 	return LaunchRequest{
 		Turn: TurnRef{
 			TurnID: turnID, AgentID: sweID, AgentHandle: "swe", Role: "SWE",
-			WorkKey: "wk-1", WorkSince: launchWorkSince,
+			WorkKey: "wk-1", WorkSince: launchWorkSince, WakeIDs: []string{"wake-1", "wake-2"},
 			// A DIRECT MESSAGE, the one shape where the two keys differ
 			// (the bare channel, and a thread inside it): equal ones would
 			// let a launch that copied one field onto both look correct.
@@ -165,6 +165,9 @@ func TestALaunchStartsTheJobAndRecordsWhatOutlivesTheTurn(t *testing.T) {
 	if run.WorkKey != "wk-1" || !run.WorkSince.Equal(launchWorkSince) {
 		t.Fatalf("the row keeps work %q begun at %s, want %q begun at %s",
 			run.WorkKey, run.WorkSince, "wk-1", launchWorkSince)
+	}
+	if !slices.Equal(run.WakeIDs, []string{"wake-1", "wake-2"}) {
+		t.Fatalf("the row says %v started the turn, want its two wakes", run.WakeIDs)
 	}
 	if !rig.runner.Installed(res.SandboxID) {
 		t.Fatal("the harness was never installed in the box")
