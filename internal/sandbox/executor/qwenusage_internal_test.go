@@ -135,6 +135,45 @@ func TestAUsageLineOfTheRunsOwnIsChargedWhole(t *testing.T) {
 	}
 }
 
+// A REQUEST THAT WAS REFUSED OR LOST IS NO STEP OF ITS RUN'S, though the usage
+// line counts it beside the answered ones: 0.31.0's says how many it was, 0.28.4's
+// does not, and the run's own record does. A session's earlier runs' come off with
+// their requests, never twice, and a line that says more failed than were made does
+// not read.
+//
+// Mutation: take none off, take the record's off beside the line's own, or leave
+// the earlier runs' among the run's, and a row goes red.
+func TestARequestThatFailedIsNoStepOfItsRuns(t *testing.T) {
+	t.Parallel()
+	line := func(requests, errors string) string {
+		return `{"models":{"m":{"requests":` + requests + `,"inputTokens":30,"outputTokens":15,"cachedTokens":0` + errors + `}}}` + "\n"
+	}
+	for name, c := range map[string]struct {
+		line            string
+		earlier, record recordSpend
+		want            int
+	}{
+		"the line says":                  {line("5", `,"errors":1`), recordSpend{}, recordSpend{requests: 4, failed: 1}, 4},
+		"the record says":                {line("5", ``), recordSpend{}, recordSpend{requests: 4, failed: 1}, 4},
+		"none failed":                    {line("5", ``), recordSpend{}, recordSpend{requests: 4}, 5},
+		"an earlier run's, the line's":   {line("9", `,"errors":2`), recordSpend{requests: 3, failed: 1}, recordSpend{requests: 4, failed: 1}, 4},
+		"an earlier run's, the record's": {line("9", ``), recordSpend{requests: 3, failed: 1}, recordSpend{requests: 4, failed: 1}, 4},
+		"more failed than were made":     {line("5", `,"errors":6`), recordSpend{}, recordSpend{}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			box := qwenUsageBox(t, "0", c.line)
+			total, err := QwenCode{}.usageTotal(t.Context(), box, PathsFor(box), &c.earlier)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := total.answered(&c.record).requests; got != c.want || (total.why == "") != (c.want > 0) {
+				t.Errorf("the run took %d steps by its usage line (%q), want %d", got, total.why, c.want)
+			}
+		})
+	}
+}
+
 func TestAKilledRunIsChargedItsChatFileAndTheGapIsNamed(t *testing.T) {
 	first, _ := qwenUsageFixture(t)
 	// A kill -9 writes no line: the file stands at its launch size.

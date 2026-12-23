@@ -55,12 +55,13 @@ func qwenUsageBefore(paths Paths) string {
 // and requests, or why it could not be read whole (why is "" where it was).
 // unwritten is a total the harness never wrote, as a kill -9 leaves it, rather
 // than one that does not read: its run is marked so ([markTotal]). own is one
-// that says it counts the run alone, past which nothing is taken off.
+// that says it counts the run alone, past which nothing is taken off. failed is
+// how many of the requests it says were refused or lost.
 type usageTotal struct {
-	spend          runSpend
-	requests       int
-	why            string
-	unwritten, own bool
+	spend            runSpend
+	requests, failed int
+	why              string
+	unwritten, own   bool
 }
 
 // usageTotalled is a harness that keeps a total of each run's usage beside
@@ -156,12 +157,25 @@ func (t usageTotal) past(earlier recordSpend) usageTotal {
 		return usageTotal{why: "the usage line counts the session's earlier runs, whose requests do not all read"}
 	}
 	t.requests -= earlier.requests + earlier.failed
+	t.failed = max(0, t.failed-earlier.failed)
 	t.spend.input -= earlier.spend.input
 	t.spend.cacheRead -= earlier.spend.cacheRead
 	t.spend.output -= earlier.spend.output
 	if min(t.requests, t.spend.input, t.spend.cacheRead, t.spend.output) < 0 {
 		return usageTotal{why: "the usage line shows less than the session's earlier runs recorded"}
 	}
+	return t
+}
+
+// answered is t with the requests that were refused or lost taken off, which are
+// no steps of the run's: as many as the line says (0.31.0's `errors`), or, of one
+// that does not say (0.28.4's), as many as the run's record shows.
+func (t usageTotal) answered(record *recordSpend) usageTotal {
+	failed := t.failed
+	if failed == 0 && record != nil {
+		failed = record.failed
+	}
+	t.requests -= failed
 	return t
 }
 
@@ -182,6 +196,7 @@ func qwenUsageLines(body []byte) usageTotal {
 			RunScoped bool `json:"runScoped"`
 			Models    map[string]struct {
 				Requests     json.Number `json:"requests"`
+				Errors       json.Number `json:"errors"`
 				InputTokens  json.Number `json:"inputTokens"`
 				OutputTokens json.Number `json:"outputTokens"`
 				CachedTokens json.Number `json:"cachedTokens"`
@@ -193,15 +208,20 @@ func qwenUsageLines(body []byte) usageTotal {
 		total.own = total.own && rec.RunScoped
 		for _, m := range rec.Models {
 			req, okR := usageCount(m.Requests)
+			failed, okF := 0, true
+			if m.Errors != "" {
+				failed, okF = usageCount(m.Errors)
+			}
 			in, okI := usageCount(m.InputTokens)
 			out, okO := usageCount(m.OutputTokens)
 			cached, okC := usageCount(m.CachedTokens)
-			if !okR || !okI || !okO || !okC || cached > in {
+			if !okR || !okF || !okI || !okO || !okC || cached > in || failed > req {
 				return usageTotal{why: "a usage line's counters do not read"}
 			}
 			// INPUT HOLDS THE CACHE, OUTPUT THE THOUGHTS, as each chat line
 			// states them ([qwenEvents.countRequest]).
 			total.requests += req
+			total.failed += failed
 			total.spend.input += in - cached
 			total.spend.cacheRead += cached
 			total.spend.output += out
@@ -226,7 +246,7 @@ func usageCount(n json.Number) (int, bool) {
 // shape the total did not read whole in ([totalUnread] marks the run).
 func chargedTotal(spent *runSpend, requests int, total usageTotal) (*runSpend, int, string) {
 	if total.why == "" && total.requests < requests {
-		total.why = fmt.Sprintf("the usage file shows %d requests, fewer than the %d counted", total.requests, requests)
+		total.why = fmt.Sprintf("the usage file shows %d requests answered, fewer than the %d counted", total.requests, requests)
 	}
 	if total.why != "" {
 		return spent, requests, total.why
