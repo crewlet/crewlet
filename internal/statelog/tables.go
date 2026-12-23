@@ -820,7 +820,7 @@ func (t tables) deferredIn(ctx context.Context, tx *sql.Tx, s ScopeSet) (Deferra
 		return Deferral{}, false, err
 	}
 	var framed []byte
-	if err := tx.QueryRowContext(ctx,
+	if err = tx.QueryRowContext(ctx,
 		`SELECT payload FROM `+t.deferred+` WHERE position = ?`, packed).Scan(&framed); err != nil {
 		return Deferral{}, false, fmt.Errorf("statelog: read the retained record a scope is behind: %w", err)
 	}
