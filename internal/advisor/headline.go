@@ -149,6 +149,13 @@ func headlines() map[Class]headlineFunc {
 			return fmt.Sprintf("%s has been gone for %s, and %s.", who,
 				hoursOrDays(time.Duration(n("gone_hours"))*time.Hour), counts)
 		},
+		ClassEngineDefect: func(f Finding, _ string, n func(string) int64) string {
+			first := "in the last hour"
+			if hours := n("first_met_hours"); hours > 0 {
+				first = hoursOrDays(time.Duration(hours)*time.Hour) + " ago"
+			}
+			return fmt.Sprintf("Crewlet first met this bug of its own %s: %s.", first, f.Item)
+		},
 		ClassSandboxOutOfMemory: func(_ Finding, who string, n func(string) int64) string {
 			return fmt.Sprintf("%s's sandbox ran out of memory in %s this week.", who,
 				countSaid(int(n("runs")), "run", "runs"))

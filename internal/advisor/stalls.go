@@ -157,6 +157,9 @@ var stallWords = map[Class]said{
 		"Crewlet can't tell a server that is off from one that is lost, so it waits for it. The logs keep " +
 			"every change for it until it's evicted, and a log that fills up refuses more. The message " +
 			"broker works while more than half of its members do, and counts this one until it's removed."},
+	ClassEngineDefect: {"Crewlet hit a bug in its own code.",
+		"The mistake is Crewlet's own, so it takes a new release to fix it. It can come back until one " +
+			"does, and the Crewlet team has not heard of it from your company."},
 	ClassBoxMemoryHeld: {"Agents waited for a node's memory before they could start.",
 		"Their work waited with them. Other agents' runs held the memory the node keeps for its " +
 			"agents' runs, so each launch queued until one ended."},

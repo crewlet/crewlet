@@ -380,6 +380,8 @@ const (
 	// UnreadGoneNodes is whom the logs and the message broker still count, against who
 	// is there.
 	UnreadGoneNodes = "gone_nodes"
+	// UnreadDefects is the defects the engine found in itself.
+	UnreadDefects = "engine_defects"
 )
 
 // Inputs is what one answer is read from.
