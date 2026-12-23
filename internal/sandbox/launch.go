@@ -1478,6 +1478,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		freshWiring = fresh
 	}
 	memoryRoom := memorySpool{c: c}
+	loginFiles, logins := loginsHeld(req.Spec.CredentialFiles, req.Spec.CredentialRules)
 	handle, err := runner.Start(ctx, box, RunRequest{
 		System:       buildSystem(req, Workspace(box.Home()), browserOut),
 		Brief:        continued.brief,
@@ -1495,13 +1496,14 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// caller passed alongside would be a second answer to the same
 		// question, and it was the one nobody filled in: every launch
 		// went out uncapped while the field looked wired.
-		Limits:    Limits{MaxTurns: req.Spec.MaxTurns},
-		Model:     req.Model,
-		Effort:    req.Effort,
-		Logins:    loginsHeld(req.Spec.CredentialFiles, req.Spec.CredentialRules),
-		WebDenied: req.WebDenied,
-		Workflows: req.Workflows,
-		Memory:    memory,
+		Limits:     Limits{MaxTurns: req.Spec.MaxTurns},
+		Model:      req.Model,
+		Effort:     req.Effort,
+		Logins:     logins,
+		LoginFiles: loginFiles,
+		WebDenied:  req.WebDenied,
+		Workflows:  req.Workflows,
+		Memory:     memory,
 		// WHERE A STORE OF THAT MEMORY IS READ FOR ITS HARNESS: taken only by a
 		// runner that asks, and given back below.
 		MemoryRoom: memoryRoom.spool,

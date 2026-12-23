@@ -691,10 +691,11 @@ func hermesGuarded(t *testing.T, runner *executor.Runner, box sandbox.Sandbox) (
 	return hermesGuardedWith(t, runner, box, nil)
 }
 
-// hermesGuardedWith is [hermesGuarded] of a run whose box is meant to hold logins.
-func hermesGuardedWith(t *testing.T, runner *executor.Runner, box sandbox.Sandbox, logins []string) (sandbox.Result, string, string) {
+// hermesGuardedWith is [hermesGuarded] of a run whose box is meant to hold logins,
+// and beside them files of settings alone.
+func hermesGuardedWith(t *testing.T, runner *executor.Runner, box sandbox.Sandbox, logins []string, beside ...string) (sandbox.Result, string, string) {
 	t.Helper()
-	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", Logins: logins, MCPServers: map[string]sandbox.MCPServer{
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", Logins: logins, LoginFiles: slices.Concat(logins, beside), MCPServers: map[string]sandbox.MCPServer{
 		"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}})
 	paths := executor.PathsFor(box)
 	return res, boxFile(t, box, paths.Err()), boxFile(t, box, paths.SessionRecord())
@@ -993,7 +994,8 @@ func hermesConfigIn(t *testing.T, box sandbox.Sandbox, linked bool, config strin
 //
 // Mutations, each red: say it of every linked home; of every run with a login; of
 // any login handed; where only a file of the home leads out; on the error stream
-// alone; name no file, or not those the box lacks, or one the box has.
+// alone; name no file, or not those the box lacks, or one the box has; look for a
+// link among the files that hold a login alone.
 func TestARunSaysWhoseSignInItUsesWhereItIsNotTheCompanys(t *testing.T) {
 	t.Parallel()
 	const says = "this box's Hermes home is a link out of it, so the run uses the sign-in kept there, not the login the company set for the seat"
@@ -1006,6 +1008,7 @@ func TestARunSaysWhoseSignInItUsesWhereItIsNotTheCompanys(t *testing.T) {
 		links  []string // files of the login that are
 		holds  []string // files of the login the box has
 		logins []string
+		beside []string // files of the login's seed that hold none
 		says   int
 		names  string // the files not given, "" for nothing said
 	}{
@@ -1022,6 +1025,11 @@ func TestARunSaysWhoseSignInItUsesWhereItIsNotTheCompanys(t *testing.T) {
 		"its .env a link, the rest there": {links: login[:1], holds: login[1:], logins: login, names: ".hermes/.env" + link},
 		"both links":                      {links: login, logins: login, names: ".hermes/.env" + link + ", .hermes/auth.json" + link},
 		"its .env a link and no login":    {links: login[:1]},
+		"its .env a link, settings alone": {links: login[:1], logins: login[1:], beside: login[:1],
+			names: ".hermes/auth.json (not in this box), since .hermes/.env is a link that leads elsewhere and a login's files are given whole or not at all"},
+		"its .env a link, settings alone, the login there": {links: login[:1], holds: login[1:], logins: login[1:], beside: login[:1]},
+		"its .env a link, settings alone and no login":     {links: login[:1], beside: login[:1]},
+		"both links, its .env settings alone":              {links: login, logins: login[1:], beside: login[:1], names: ".hermes/auth.json" + link},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1044,7 +1052,7 @@ func TestARunSaysWhoseSignInItUsesWhereItIsNotTheCompanys(t *testing.T) {
 			for _, rel := range tc.holds {
 				plant(t, box, map[string]string{rel: content[rel]})
 			}
-			res, errs, record := hermesGuardedWith(t, runner, box, tc.logins)
+			res, errs, record := hermesGuardedWith(t, runner, box, tc.logins, tc.beside...)
 			if !res.Success {
 				t.Fatalf("the run failed: %s", res.Error)
 			}

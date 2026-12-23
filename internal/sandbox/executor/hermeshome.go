@@ -83,23 +83,34 @@ const hermesNotGiven = "not given to the run, of the login the company set for t
 // seed runs before the setup steps, and fails only where the link stood already.
 //
 // In a home of the box's own, where a file of that login is a link, it names each
-// file the run was not given and what is there: a login is written whole or not at
-// all, so those the box lacks too. NEVER WHOSE SIGN-IN WINS, which what the files
-// hold decides.
+// login file the run was not given and what is there. All are written or none, so
+// it names those the box lacks too, and a link that is a settings file alone as the
+// reason. A FILE THAT IS THERE IS NOT NAMED: the seed may have written it before a
+// setup step made the link. NEVER WHOSE SIGN-IN WINS, which the files decide.
 func hermesSignInSaid(req sandbox.RunRequest, paths Paths) string {
 	home := paths.HermesHome() + "/"
-	logins := slices.DeleteFunc(slices.Clone(req.Logins),
-		func(rel string) bool { return !strings.HasPrefix(paths.Home+"/"+rel, home) })
+	elsewhere := func(rel string) bool { return !strings.HasPrefix(paths.Home+"/"+rel, home) }
+	logins := slices.DeleteFunc(slices.Clone(req.Logins), elsewhere)
 	if len(logins) == 0 {
 		return ""
 	}
+	beside := ""
+	if settings := slices.DeleteFunc(slices.Clone(req.LoginFiles), func(rel string) bool {
+		return elsewhere(rel) || slices.Contains(logins, rel)
+	}); len(settings) > 0 {
+		beside = strings.NewReplacer("%BOX%", shellword.Quote(paths.Home), "%SETTINGS%", shellQuoteAll(settings)).Replace(
+			`  [ -n "$hhl" ] || [ -z "$hhk" ] || for hhf in %SETTINGS%; do
+    if [ -L %BOX%/"$hhf" ] || ! crocin %BOX%/"$hhf"; then hhl="${hhk#, }, since $hhf is a link that leads elsewhere and a login's files are given whole or not at all" hhk=; break; fi
+  done
+`)
+	}
 	return strings.NewReplacer("%SIGNIN%", shellword.Quote(hermesSignIn), "%NOT%", shellword.Quote(hermesNotGiven),
-		"%BOX%", shellword.Quote(paths.Home), "%LOGINS%", shellQuoteAll(logins)).Replace(`if [ "$hhin" = 1 ]; then unchecked %SIGNIN%; else hhl= hhk=
+		"%BOX%", shellword.Quote(paths.Home), "%LOGINS%", shellQuoteAll(logins), "%BESIDE%", beside).Replace(`if [ "$hhin" = 1 ]; then unchecked %SIGNIN%; else hhl= hhk=
   for hhf in %LOGINS%; do
     if [ -L %BOX%/"$hhf" ] || ! crocin %BOX%/"$hhf"; then hhl="$hhl${hhl:+, }$hhf (a link there leads elsewhere, and Hermes finds what stands where it leads)"
     elif [ ! -e %BOX%/"$hhf" ]; then hhk="$hhk, $hhf (not in this box)"; fi
   done
-  [ -z "$hhl" ] || unchecked %NOT%"$hhl$hhk"
+%BESIDE%  [ -z "$hhl" ] || unchecked %NOT%"$hhl$hhk"
 fi
 `)
 }

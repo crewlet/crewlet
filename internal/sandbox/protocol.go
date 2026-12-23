@@ -1604,6 +1604,11 @@ type RunRequest struct {
 	// runner whose harness signs in with another login all the same says so.
 	Logins []string
 
+	// LoginFiles is every file that login's seed writes, named as Logins are and
+	// those among them: a file of settings alone too, since a box takes all of a
+	// login's files or none, so one it refuses costs the run the login.
+	LoginFiles []string
+
 	// Memory is the seat's own memory for the run's harness, restored into
 	// the box before the harness starts (harnessmemory.go), nil where the
 	// launch carries none: the runner then neither restores nor takes it.

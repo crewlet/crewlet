@@ -144,10 +144,12 @@ func TestNoLoginIsWrittenThroughALinkedHermesHome(t *testing.T) {
 // the shared login has as it starts, and none where nobody signed in, though its
 // entry names every file such a login may keep. One that holds settings and no key,
 // as a logout leaves it, is no login; nor is one named whose content cannot be read
-// or judged, since the run would speak of a login nothing shows was set.
+// or judged, since the run would speak of a login nothing shows was set. It is told
+// of every file that is there too, since the box takes all of them or none.
 //
 // Mutations, each red: leave them off the runner's request; name every file the
-// entry names, or every one that is there; take one that does not read for a login.
+// entry names, or every one that is there; take one that does not read for a login;
+// leave a file of settings alone out of the login's files.
 func TestARunIsToldTheLoginItsBoxIsMeantToHold(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
@@ -179,8 +181,18 @@ func TestARunIsToldTheLoginItsBoxIsMeantToHold(t *testing.T) {
 	}
 	if want := slices.Sorted(maps.Keys(bodies)); !slices.Equal(started[0].Logins, want) {
 		t.Errorf("the run was told of %v, want %v", started[0].Logins, want)
+	} else if !slices.Equal(started[0].LoginFiles, want) {
+		t.Errorf("the run was told its login's files are %v, want %v", started[0].LoginFiles, want)
 	}
 	for i, run := range started[1:] {
+		// A FILE THAT IS THERE is the login's to write, whatever it holds.
+		var there []string
+		if turn := reqs[i+1].Turn.TurnID; turn == "t-signed-out" || turn == "t-unjudged" {
+			there = []string{".hermes/.env"}
+		}
+		if !slices.Equal(run.LoginFiles, there) {
+			t.Errorf("the run of %s was told its login's files are %v, want %v", reqs[i+1].Turn.TurnID, run.LoginFiles, there)
+		}
 		if len(run.Logins) != 0 {
 			t.Errorf("the run of %s was told of %v, want none", reqs[i+1].Turn.TurnID, run.Logins)
 		}
