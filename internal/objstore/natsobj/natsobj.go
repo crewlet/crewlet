@@ -153,7 +153,8 @@
 //     ending short of its object's size, a walk short of its offset and a
 //     listing short of the newest metadata the leader held when it began
 //     ask the leader what follows — the get and the walk going on from a
-//     consumer made again, the listing failing.
+//     consumer made again, the listing reading the rest from the leader
+//     ([Backend.past]).
 //   - A DELETE IS A PURGE AND NOTHING ELSE: of the object's metadata, then
 //     of its pieces. The library's delete writes a delete MARKER in the
 //     metadata's place, which no later put of the name ever replaces — the
@@ -175,16 +176,19 @@
 //     [Backend.Pending] lists piece SUBJECTS through the leader, never walks
 //     the pieces, which reads the bucket's bytes where the subject index is
 //     in memory (2,000 objects: 103 ms against 2.2 ms).
-//   - A LISTING THAT LEFT OUT A NAME THE LEADER HOLDS FAILS. A broker that
-//     cannot open or read one of its files, for a moment or for good, reports
-//     no failure: it answers a read of a held message "no message found", makes
-//     a last-per-subject consumer at the stream's end, or steps over the name.
-//     Such a listing passed as whole, and [Backend.Pending] answered every
-//     finished object it left out as an unfinished upload, which the collector
-//     abandons on every replica. The leader's subject index is in its memory
-//     and answers without a file, so each listing is held to it
-//     ([Backend.eachMeta]). NOT COVERED: an index the broker rebuilt without a
-//     file that is gone, which is short itself.
+//   - A LISTING IS HELD TO THE LEADER'S INDEX OF NAMES, which is in its memory
+//     and answers without a file, since a broker hands over less and says
+//     nothing of it. One that cannot open or read a file answers a read of a
+//     held message "no message found", makes a last-per-subject consumer at
+//     the stream's end, or steps over the name; a healthy one drops a name it
+//     took off its list as the pull ran out or had no room for it; a member
+//     behind never had it. Such a listing passed as whole, and
+//     [Backend.Pending] answered every finished object it left out as an
+//     unfinished upload, which the collector abandons on every replica. So
+//     each name a listing was not handed is asked for by itself, and one the
+//     leader holds and cannot read fails it ([Backend.eachMeta]). NOT COVERED:
+//     a leader whose index is itself short, rebuilt without a damaged or
+//     missing file (crewlet/crewlet#3267).
 //
 // # The window across a link
 //
@@ -439,6 +443,10 @@ type Backend struct {
 	// each mebibyte of the bucket ([Backend.listBegin]): a field so a test
 	// can give a bucket of a few bytes the beginning a large one is given.
 	beginPace time.Duration
+	// expiry is how long one pull across a link is served, [linkExpiry]
+	// where it is zero: a field so a test can have one run out in the middle
+	// of a listing.
+	expiry time.Duration
 	// window is what b's transfers take their bytes from: the link's one
 	// window ([Config.Window]) where across reads, the puts' own
 	// [memberWindow] where it does not.
@@ -1161,6 +1169,9 @@ func fromPull(ev jsapi.Event) *message {
 var errBehind = errors.New("natsobj: every consumer the broker made for the read was on " +
 	"a replica behind the stream's leader")
 
+// errSilent is a read no message arrived for within its stall.
+var errSilent = errors.New("no message arrived")
+
 // everything is the [reading.through] of a read every message of which the
 // leader holds on its filter is its own: an object's pieces, every one of
 // them stored before the metadata a get read from the leader.
@@ -1447,7 +1458,7 @@ func (r *reading) caughtUp(ctx context.Context, after uint64) (bool, error) {
 // A READ OF EVERY MESSAGE ONLY — a get's or a seek's. A listing's consumer
 // delivers the last message on each subject, and made again from a sequence
 // it would deliver every message from there, superseded ones included, so a
-// listing behind the leader fails instead ([Backend.eachMeta]).
+// listing that ends behind the leader reads the rest from it ([Backend.past]).
 func (r *reading) resume(ctx context.Context, after uint64) (*message, error) {
 	r.stop(ctx)
 	r.cfg.DeliverPolicy, r.cfg.OptStartSeq = jetstream.DeliverByStartSequencePolicy, after+1
@@ -1498,7 +1509,7 @@ func (r *reading) from(ctx, wait, until context.Context) (*message, error) {
 	case ctx.Err() != nil:
 		return nil, ctx.Err()
 	case wait.Err() != nil:
-		return nil, fmt.Errorf("no message arrived for %v: %w", r.stall, wait.Err())
+		return nil, fmt.Errorf("%w for %v: %w", errSilent, r.stall, wait.Err())
 	case until.Err() != nil:
 		return nil, errQuiet
 	}
@@ -1896,36 +1907,48 @@ func (b *Backend) listBegin(bytes uint64) time.Duration {
 // holds its caller for ever on unreadable newest metadata; here every message
 // carries how many follow it. Streamed, as the library's List holds the whole
 // inventory in one slice. A LISTING REACHES WHAT THE LEADER HELD WHEN IT BEGAN,
-// or fails: a consumer on a replica still catching up lists only the names it
-// stored ([reading]), and a skipped name is an object the caller takes for
-// gone ([Backend.Pending] would hand the collector a finished upload's pieces
-// to abandon). It cannot go on from a consumer made again as a get does: one
-// made from a sequence delivers superseded messages too.
+// or fails ([Backend.eachMeta]): a skipped name is an object the caller takes
+// for gone.
 func (b *Backend) List(ctx context.Context, visit func(objstore.Info) error) error {
-	return b.eachMeta(ctx, func(info *jetstream.ObjectInfo) error {
+	from, err := b.listedFrom(ctx)
+	if err != nil {
+		return err
+	}
+	return b.eachMeta(ctx, from, func() bool { return false }, func(info *jetstream.ObjectInfo) error {
 		return visit(infoOf(info))
 	})
 }
 
+// listedFrom is the stream as its leader states it before a listing's first
+// read: its bytes, which say how long a read of every name may take, and who
+// leads it.
+func (b *Backend) listedFrom(ctx context.Context) (*jetstream.StreamInfo, error) {
+	info, err := b.info(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("natsobj: list the bucket: read its size from the stream's leader: %w", err)
+	}
+	return info, nil
+}
+
 // eachMeta hands visit the newest metadata on every name's subject, its
 // ModTime the instant the broker stored it. Every name is visited as it is
-// ([visitMeta]).
+// ([visitMeta]). from is the stream before the caller's first read.
 //
 // HELD TO THE LEADER'S SUBJECT INDEX (package doc): a walk handed as many names
-// stored by the count as the count found left none out. One that falls short,
-// for a name deleted or put again meanwhile or one the broker left out, reads
-// the names after the walk and asks about each it was not handed
+// stored by the count as the count found left none out. One that falls short
+// reads the names after it and asks for each it was not handed
 // ([Backend.leftOut]). Only then, since the leader sorts every name for each
 // hundred thousand it lists: of a million, the count takes 2.6 s and the names
 // 30 (BenchmarkAListing, two cores), beside the walk's 24.
-func (b *Backend) eachMeta(ctx context.Context, visit func(*jetstream.ObjectInfo) error) error {
-	leader := b.leaderFor(metaSubjects)
-	held, since, err := leader.SubjectCount(ctx, metaSubjects)
+func (b *Backend) eachMeta(ctx context.Context, from *jetstream.StreamInfo, doubted func() bool,
+	visit func(*jetstream.ObjectInfo) error) error {
+
+	// A PAGE IS A SORT OF EVERY NAME, past the client's five seconds from about
+	// two million on two cores, so it is given what the walk's beginning is.
+	names := leaderReads{b.leader.Within(b.listBegin(from.State.Bytes))}
+	held, since, err := names.SubjectCount(ctx, metaSubjects)
 	if err != nil {
 		return fmt.Errorf("natsobj: list the bucket: count its names at the stream's leader: %w", err)
-	}
-	if held == 0 {
-		return nil
 	}
 	// EIGHT BYTES A NAME, not the subject, which is ten times that. One left
 	// out is missed only where it hashes, under a seed drawn for this listing,
@@ -1934,21 +1957,37 @@ func (b *Backend) eachMeta(ctx context.Context, visit func(*jetstream.ObjectInfo
 	// known is how many names the walk was handed as they stood at the count.
 	// NEVER ALL IT WAS HANDED: one put since would make up for one left out.
 	known := 0
-	if err := b.walkMeta(ctx, func(msg *message) error {
-		h := maphash.String(seed, msg.subject)
-		if _, again := handed[h]; !again && msg.seq <= since {
-			known++
+	// short is how many the broker left out and the leader answered.
+	short := 0
+	if held > 0 {
+		short, err = b.walkMeta(ctx, from.State.Bytes, func(msg *message) error {
+			h := maphash.String(seed, msg.subject)
+			if _, again := handed[h]; !again && msg.seq <= since {
+				known++
+			}
+			handed[h] = struct{}{}
+			return visitMeta(ctx, msg.subject, msg.data, msg.stamp, visit)
+		})
+		if err != nil {
+			return err
 		}
-		handed[h] = struct{}{}
-		return visitMeta(ctx, msg.subject, msg.data, msg.stamp, visit)
-	}); err != nil {
-		return err
 	}
-	if known == held {
+	defer func() {
+		if short > 0 {
+			log.WarnContext(ctx, "object_names_left_out", "names", short, "detail",
+				"the broker left them out of a listing, which read them from the stream's leader: "+
+					"its disk is slower than a pull is given, or the member the listing was read "+
+					"from holds fewer names than the leader")
+		}
+	}()
+	// THE COUNT CAN BE FILLED by names just deleted, which a member behind
+	// still hands over. A caller about to act on a name it was not handed says
+	// so (doubted), and is answered from the names.
+	if known == held && !doubted() {
 		return nil
 	}
 	var left []string
-	if err := leader.Subjects(ctx, metaSubjects, func(page map[string]uint64) error {
+	err = names.Subjects(ctx, metaSubjects, func(page map[string]uint64) error {
 		for subject := range page {
 			h := maphash.String(seed, subject)
 			if _, ok := handed[h]; !ok {
@@ -1957,48 +1996,100 @@ func (b *Backend) eachMeta(ctx context.Context, visit func(*jetstream.ObjectInfo
 			}
 		}
 		return nil
-	}); err != nil {
+	})
+	if err != nil {
 		return fmt.Errorf("natsobj: list the bucket: read its names from the stream's leader: %w", err)
 	}
-	return b.leftOut(ctx, left, since, visit)
+	dropped, err := b.leftOut(ctx, left, since, visit)
+	short += dropped
+	if err != nil {
+		return err
+	}
+	return b.sameLead(ctx, from)
 }
 
-// leftOut settles left, the metadata subjects the leader held after a walk
-// that was not handed them, since being the stream's last sequence before it.
-// One stored since is handed to visit now, and one deleted by now is gone. ANY
-// OTHER FAILS THE LISTING: the broker holds a name it did not hand over, and a
-// caller would take the object for gone.
+// leftOutMost is how many names the broker left out a listing asks for one by
+// one before it fails. A PULL'S WORTH: each is a round trip, and an expiring
+// pull drops one name at most, so more is a member short of the bucket, not a
+// slow one.
+const leftOutMost = walkAhead
+
+// errShort is a listing the broker left more than [leftOutMost] names out of.
+var errShort = fmt.Errorf("natsobj: list the bucket: the broker left out more than %d names the "+
+	"stream's leader holds, as a member still catching up does; list again", leftOutMost)
+
+// leftOut settles left, the metadata subjects the leader's index held after a
+// walk that was not handed them, since being the stream's last sequence before
+// it. One the leader answers is handed to visit, whether it was put meanwhile
+// or the broker left it out, which it counts, and one deleted by now is gone.
+// ONE THE LEADER HOLDS AND CANNOT READ FAILS THE LISTING: a caller would take
+// the object for gone.
 //
 // THE LEADER'S "NO MESSAGE" IS HELD TO ITS INDEX TOO, since a leader that
 // cannot read the message answers that as well.
 func (b *Backend) leftOut(ctx context.Context, left []string, since uint64,
-	visit func(*jetstream.ObjectInfo) error) error {
+	visit func(*jetstream.ObjectInfo) error) (int, error) {
 
-	leader := b.leaderFor(metaSubjects)
+	leader, dropped := b.leaderFor(metaSubjects), 0
 	for _, subject := range left {
-		name, ok := nameOfMeta(subject)
-		if !ok {
-			name = subject
-		}
 		newest, err := leader.Last(ctx, subject)
 		held := 1
 		if errors.Is(err, jsapi.ErrNoMessage) {
 			held, _, err = leader.SubjectCount(ctx, subject)
 		}
+		name, ok := nameOfMeta(subject)
+		if !ok {
+			name = subject
+		}
 		switch {
 		case err != nil:
-			return fmt.Errorf("natsobj: list the bucket: ask the stream's leader about %s, "+
+			return dropped, fmt.Errorf("natsobj: list the bucket: ask the stream's leader about %s, "+
 				"which the listing left out: %w", name, err)
-		case newest.Sequence > since:
-			if err := visitMeta(ctx, subject, newest.Data, newest.Time, visit); err != nil {
-				return err
+		case held == 0:
+			continue
+		case newest.Sequence == 0:
+			return dropped, fmt.Errorf("natsobj: list the bucket: the broker left out %s, whose "+
+				"metadata the stream's leader holds and does not answer; where it could not read a "+
+				"file, its log names it", name)
+		case newest.Sequence <= since:
+			if dropped == leftOutMost {
+				return dropped, errShort
 			}
-		case held > 0:
-			return fmt.Errorf("natsobj: list the bucket: the broker left out %s, whose metadata "+
-				"the stream's leader holds; where it could not read a file, its log names it", name)
+			dropped++
+		}
+		if err := visitMeta(ctx, subject, newest.Data, newest.Time, visit); err != nil {
+			return dropped, err
 		}
 	}
+	return dropped, nil
+}
+
+// sameLead fails a listing that was answered from the leader's index once the
+// lead has moved since from was read: the names, and "no longer held", would
+// be a new leader's word, which may hold fewer than the one that counted.
+func (b *Backend) sameLead(ctx context.Context, from *jetstream.StreamInfo) error {
+	now, err := b.info(ctx)
+	if err != nil {
+		return fmt.Errorf("natsobj: list the bucket: ask who leads its stream: %w", err)
+	}
+	if was, is := leadOf(from), leadOf(now); was != is {
+		return fmt.Errorf("natsobj: list the bucket: the stream's lead moved from %s to %s "+
+			"meanwhile; list again", was, is)
+	}
 	return nil
+}
+
+// leadOf is which member leads the stream by info, and since when, so a lead
+// that moved and came back is another.
+func leadOf(info *jetstream.StreamInfo) string {
+	switch c := info.Cluster; {
+	case c == nil || c.Leader == "":
+		return "nobody"
+	case c.LeaderSince == nil:
+		return c.Leader
+	default:
+		return c.Leader + " (since " + c.LeaderSince.UTC().Format(time.RFC3339Nano) + ")"
+	}
 }
 
 // visitMeta hands visit the object that data, stored on subject at stamp,
@@ -2029,56 +2120,76 @@ func visitMeta(ctx context.Context, subject string, data []byte, stamp time.Time
 }
 
 // walkMeta hands visit the newest message on every metadata subject the broker
-// can read. See [Backend.List] for why it is a consumer of its own, and
-// [Backend.listBegin] for what its beginning is given: the broker reads every
-// name's newest block first, beyond the client's five seconds.
-func (b *Backend) walkMeta(ctx context.Context, visit func(*message) error) error {
-	var through uint64
-	switch newest, err := b.leaderFor(metaSubjects).Last(ctx, metaSubjects); {
+// hands over, in the order they were stored, of a bucket of bytes. See
+// [Backend.List] for why it is a consumer of its own, and [Backend.listBegin]
+// for what its beginning is given.
+//
+// IT ENDS AT THE NEWEST NAME THE LEADER HELD, whatever the broker still counts
+// as to come: a name it dropped, cannot read or has deleted stays counted, so
+// the count never ends a walk short of one. Where the broker hands over no
+// more before that name, the rest is read from the leader ([Backend.past]),
+// and it answers how many. A NAME LEFT OUT ON THE WAY IS THE CALLER'S TO FIND,
+// from the leader's index ([Backend.eachMeta]).
+func (b *Backend) walkMeta(ctx context.Context, bytes uint64, visit func(*message) error) (int, error) {
+	newest, err := b.leaderFor(metaSubjects).Last(ctx, metaSubjects)
+	switch {
 	case errors.Is(err, jsapi.ErrNoMessage):
+		return 0, nil
 	case err != nil:
-		return fmt.Errorf("natsobj: list the bucket: read its newest metadata from the stream's leader: %w", err)
-	default:
-		through = newest.Sequence
-	}
-	info, err := b.info(ctx)
-	if err != nil {
-		return fmt.Errorf("natsobj: list the bucket: read its size from the stream's leader: %w", err)
+		return 0, fmt.Errorf("natsobj: list the bucket: read its newest metadata from the stream's leader: %w", err)
 	}
 	// ONLY THE WAIT FOR A NAME IS TIMED, never the visitor, which holds the
-	// next one back on purpose. Untimed, a listing waited for ever: a name the
-	// broker cannot read stays counted as still to come.
+	// next one back on purpose.
 	r, msg, err := b.consume(ctx, metaSubjects, jetstream.OrderedConsumerConfig{
 		DeliverPolicy:    jetstream.DeliverLastPerSubjectPolicy,
 		MaxResetAttempts: listResets,
-	}, walkAhead, 0, b.stall, through, b.listBegin(info.State.Bytes))
-	if err != nil {
-		return fmt.Errorf("natsobj: list the bucket: %w", err)
+	}, walkAhead, 0, b.stall, newest.Sequence, b.listBegin(bytes))
+	if r != nil {
+		defer r.stop(ctx)
 	}
-	if r == nil {
-		return nil
-	}
-	defer r.stop(ctx)
-	for {
+	after := uint64(0)
+	for err == nil && msg != nil {
 		if verr := visit(msg); verr != nil {
-			return verr
+			return 0, verr
 		}
-		if msg.pending == 0 {
-			done, cerr := r.caughtUp(ctx, msg.seq)
-			switch {
-			case cerr != nil:
-				return fmt.Errorf("natsobj: list the bucket: %w", cerr)
-			case !done:
-				return fmt.Errorf("natsobj: list the bucket: %w: it ended at sequence %d, short "+
-					"of metadata the leader held when it began; list again", errBehind,
-					msg.seq)
-			}
-			return nil
+		if after = msg.seq; msg.pending == 0 || after >= newest.Sequence {
+			break
 		}
-		if msg, err = r.next(ctx); err != nil {
-			return fmt.Errorf("natsobj: list the bucket: %w", err)
-		}
+		msg, err = r.next(ctx)
 	}
+	if err != nil && !errors.Is(err, errSilent) {
+		return 0, fmt.Errorf("natsobj: list the bucket: %w", err)
+	}
+	return b.past(ctx, after, newest.Sequence, visit)
+}
+
+// past hands visit the metadata the stream's leader holds after the sequence
+// after and through through, one read each, and answers how many: what a
+// replica behind had not stored, or the newest name, dropped. READ AND NOT ONLY
+// COUNTED, since a replica behind handed over a name's older metadata, which
+// names pieces an upload has replaced. Where the leader answers nothing it
+// ends: that is deleted, or the leader cannot read it, which its index shows.
+func (b *Backend) past(ctx context.Context, after, through uint64, visit func(*message) error) (int, error) {
+	leader, read := b.leaderFor(metaSubjects), 0
+	for after < through {
+		next, err := leader.Next(ctx, metaSubjects, after+1)
+		switch {
+		case errors.Is(err, jsapi.ErrNoMessage):
+			return read, nil
+		case err != nil:
+			return read, fmt.Errorf("natsobj: list the bucket: ask the stream's leader what follows %d: %w", after, err)
+		case next.Sequence > through:
+			return read, nil
+		case read == leftOutMost:
+			return read, errShort
+		}
+		if err := visit(&message{subject: next.Subject, data: next.Data, seq: next.Sequence, stamp: next.Time}); err != nil {
+			return read, err
+		}
+		after = next.Sequence
+		read++
+	}
+	return read, nil
 }
 
 // pieceSubjects is every subject the bucket keeps an object's pieces on:
@@ -2089,10 +2200,10 @@ func (b *Backend) walkMeta(ctx context.Context, visit func(*message) error) erro
 // Each page costs the leader a sort of every piece subject, so a listing asked
 // again whole would repeat that for every page before the slow one. A page is
 // 0.13 s at a hundred thousand objects, 1.26 s at a million, 4.22 s at three
-// million (BenchmarkASubjectListing, four cores), held to the client's five
-// seconds: outgrown at about three and a half million objects, past which
-// every sweep fails. The S3 backend lists unfinished uploads at any size
-// (`crewlet validate` warns of the nats bucket on a fleet).
+// million (BenchmarkASubjectListing, four cores), held to the lookup ceiling's
+// thirty seconds ([jsapi.Leader.Within]): outgrown at about twenty million
+// objects, past which every sweep fails. The S3 backend lists unfinished
+// uploads at any size (`crewlet validate` warns of the nats bucket on a fleet).
 const pieceSubjects = "$O." + Bucket + ".C.>"
 
 // Pending implements [objstore.Backend]: every subject holding pieces that no
@@ -2102,11 +2213,11 @@ const pieceSubjects = "$O." + Bucket + ".C.>"
 // [objstore.Pending] with its piece identifier as ID.
 //
 // IN THIS ORDER (piece subjects, metadata, each orphan's oldest piece) so a
-// put completing during the walk is never answered: its metadata is written
-// and read after its pieces. A put still running is answered; the collector
-// abandons only what is older than a put may take. Every read is the
-// LEADER's ([jsapi.Leader]): a replica behind would answer a subject as empty;
-// one it then holds nothing on was finished or purged, and is stepped over.
+// put complete before the walk is never answered: its metadata is read after
+// its pieces. One still running, or replacing an object meanwhile, may be; the
+// collector abandons only what is older than a put may take. Every read is the
+// LEADER's: a replica behind would answer a subject as empty; one it then holds
+// nothing on was finished or purged, and is stepped over.
 func (b *Backend) Pending(ctx context.Context, visit func(objstore.Pending) error) error {
 	// WHY NOT A WALK OF THE PIECES, headers only as the metadata walk does:
 	// it is linear in the objects, but the broker loads the file-store block
@@ -2121,8 +2232,12 @@ func (b *Backend) Pending(ctx context.Context, visit func(objstore.Pending) erro
 	// THE CANDIDATES ARE THE SUBJECT LISTING ITSELF, whittled down by the
 	// metadata walk, so the pass holds no more than the broker's answers
 	// already did, never a second copy of the bucket's inventory.
+	from, err := b.listedFrom(ctx)
+	if err != nil {
+		return err
+	}
 	orphans := make(map[string]uint64)
-	err := leaderReads{b.leader}.Subjects(ctx, pieceSubjects, func(page map[string]uint64) error {
+	err = leaderReads{b.leader.Within(b.listBegin(from.State.Bytes))}.Subjects(ctx, pieceSubjects, func(page map[string]uint64) error {
 		maps.Copy(orphans, page)
 		return nil
 	})
@@ -2132,7 +2247,10 @@ func (b *Backend) Pending(ctx context.Context, visit func(objstore.Pending) erro
 	if len(orphans) == 0 {
 		return nil
 	}
-	err = b.eachMeta(ctx, func(info *jetstream.ObjectInfo) error {
+	// ONE LEFT IS A FINISHED OBJECT OR AN UNFINISHED UPLOAD, by whether some
+	// name was not handed over, so the names decide it, never their count.
+	orphaned := func() bool { return len(orphans) > 0 }
+	err = b.eachMeta(ctx, from, orphaned, func(info *jetstream.ObjectInfo) error {
 		// A DELETE MARKER NAMES NOTHING, whatever NUID it kept: the
 		// delete that wrote it purged the pieces, and pieces still on
 		// its subject are the leftovers of one that failed between.

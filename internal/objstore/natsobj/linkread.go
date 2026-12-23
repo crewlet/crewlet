@@ -1,6 +1,7 @@
 package natsobj
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -57,7 +58,7 @@ func (r *reading) handed(ctx context.Context) (*message, error) {
 			// A PULL THAT ENDED WITH NOTHING, its expiry or its bytes: the
 			// read's stall still runs, across as many pulls as it takes.
 			if since := time.Since(r.word); since >= r.stall && !r.b.held(since) {
-				return nil, fmt.Errorf("no message arrived for %v: %w", since.Round(time.Second),
+				return nil, fmt.Errorf("%w for %v: %w", errSilent, since.Round(time.Second),
 					context.DeadlineExceeded)
 			}
 		}
@@ -108,7 +109,8 @@ func (r *reading) fill(ctx context.Context) error {
 		return err
 	}
 	defer r.b.window.Give(bound)
-	if err := r.pulls.AskToEnd(n, limit, linkExpiry, linkHeartbeat); err != nil {
+	expiry := cmp.Or(r.b.expiry, linkExpiry)
+	if err := r.pulls.AskToEnd(n, limit, expiry, min(linkHeartbeat, expiry/2)); err != nil {
 		return err
 	}
 	heard, read := r.heard()
@@ -212,7 +214,7 @@ func (r *reading) judge(ctx context.Context, heard time.Time, read uint64, bound
 		r.fresh = false
 	}
 	if since := time.Since(r.word); since >= r.stall && !r.b.held(since) {
-		return fmt.Errorf("no message arrived for %v: %w", since.Round(time.Second), context.DeadlineExceeded)
+		return fmt.Errorf("%w for %v: %w", errSilent, since.Round(time.Second), context.DeadlineExceeded)
 	}
 	if quiet < 2*linkHeartbeat {
 		return nil

@@ -10,13 +10,16 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord/kv/kvtest"
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
@@ -212,39 +215,42 @@ func unreadable(t *testing.T, file string) (mend func()) {
 	}
 }
 
-// A NAME A LISTING WAS NOT HANDED IS ASKED ABOUT, and only one the leader
-// still holds as it was fails the listing: a delete or another put meanwhile is
-// ordinary traffic. One put meanwhile never makes up for one left out, though
-// the listing is then handed as many names as the leader held before it.
+// A NAME THE BROKER DROPPED FROM A LISTING IS READ FROM THE LEADER, and one
+// deleted or put meanwhile, ordinary traffic, fails nothing.
 //
-// The consumer is an [omittingStream]'s, which leaves "asked" out silently. A
-// case writes once the names are counted and before the consumer is made.
+// The consumer is an [omittingStream]'s, which leaves "asked" out silently; a
+// case writes just before it is made. The listing keeps its minute's stall, the
+// case's whole deadline, so one that waits for the dropped name fails.
 //
-// Mutation: count every name handed over, not only those stored by the count,
-// and "another_put_meanwhile" passes a listing short of "asked".
-func TestANameAListingWasNotHandedIsAskedAbout(t *testing.T) {
+// Mutation: pass a listing on what it was handed, and this goes red; end the
+// walk only where the broker says nothing follows, and "still_counted" waits.
+func TestANameTheBrokerDroppedIsReadFromTheLeader(t *testing.T) {
 	t.Parallel()
 	put := func(ctx context.Context, b *natsobj.Backend, name, body string) error {
 		return b.Put(ctx, name, strings.NewReader(body), objstore.PutMeta{})
 	}
+	nothing := func(context.Context, *natsobj.Backend) error { return nil }
+	all := map[string]int64{"first": 1, "asked": 1, "last": 1}
 	for _, c := range []struct {
 		name string
+		// counted says the broker goes on counting the name as to come.
+		counted bool
 		// meanwhile is what is written while the listing runs.
 		meanwhile func(ctx context.Context, b *natsobj.Backend) error
-		// want is what the listing names, nil where it must fail.
-		want map[string]int64
+		want      map[string]int64
 	}{
-		{"held_as_it_was", func(context.Context, *natsobj.Backend) error { return nil }, nil},
-		{"another_put_meanwhile", func(ctx context.Context, b *natsobj.Backend) error {
+		{"held_as_it_was", false, nothing, all},
+		{"still_counted", true, nothing, all},
+		{"another_put_meanwhile", false, func(ctx context.Context, b *natsobj.Backend) error {
 			return put(ctx, b, "new", "new")
-		}, nil},
-		{"deleted_meanwhile", func(ctx context.Context, b *natsobj.Backend) error {
+		}, map[string]int64{"first": 1, "asked": 1, "last": 1, "new": 3}},
+		{"deleted_meanwhile", false, func(ctx context.Context, b *natsobj.Backend) error {
 			return b.Delete(ctx, "asked")
 		}, map[string]int64{"first": 1, "last": 1}},
-		{"put_again_meanwhile", func(ctx context.Context, b *natsobj.Backend) error {
+		{"put_again_meanwhile", false, func(ctx context.Context, b *natsobj.Backend) error {
 			return put(ctx, b, "asked", "again")
 		}, map[string]int64{"first": 1, "asked": 5, "last": 1}},
-		{"deleted_and_another_put_meanwhile", func(ctx context.Context, b *natsobj.Backend) error {
+		{"deleted_and_another_put_meanwhile", false, func(ctx context.Context, b *natsobj.Backend) error {
 			if err := put(ctx, b, "new", "new"); err != nil {
 				return err
 			}
@@ -262,26 +268,455 @@ func TestANameAListingWasNotHandedIsAskedAbout(t *testing.T) {
 			}
 			writer := open(t, client)
 			natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
-				return &omittingStream{Stream: s, subject: natsobj.MetaSubject("asked"),
-					meanwhile: func(ctx context.Context) error { return c.meanwhile(ctx, writer) }}
+				return &omittingStream{Stream: s, subjects: []string{natsobj.MetaSubject("asked")},
+					counted: c.counted, meanwhile: func(ctx context.Context) error { return c.meanwhile(ctx, writer) }}
 			})
 			got := map[string]int64{}
-			err := b.List(deadline(t), func(info objstore.Info) error {
+			if err := b.List(deadline(t), func(info objstore.Info) error {
 				got[info.Name] = info.Size
 				return nil
-			})
-			switch {
-			case c.want == nil && err == nil:
-				t.Fatalf("a listing left out a name the leader holds, and passed naming %v", got)
-			case c.want == nil && !strings.Contains(err.Error(), "asked"):
-				t.Fatalf("a listing left out a name the leader holds, and failed without naming it: %v", err)
-			case c.want != nil && err != nil:
-				t.Fatalf("a listing failed for what was written while it ran: %v", err)
-			case c.want != nil && fmt.Sprint(got) != fmt.Sprint(c.want):
+			}); err != nil {
+				t.Fatalf("a listing the leader could answer whole failed: %v", err)
+			}
+			if fmt.Sprint(got) != fmt.Sprint(c.want) {
 				t.Fatalf("a listing named %v, want %v", got, c.want)
 			}
 		})
 	}
+}
+
+// A NAME PUT ONCE THE NAMES ARE COUNTED NEVER MAKES UP FOR ONE LEFT OUT, though
+// the listing is then handed as many names as the leader counted. It is put
+// while the listing's next question, the newest name, is on its way.
+//
+// Mutation: count every name handed over, not only those stored by the count,
+// and the listing passes short of the first.
+func TestANamePutAfterTheCountNeverMakesUpForOneLeftOut(t *testing.T) {
+	t.Parallel()
+	srv, b, first := accountBucketAt(t, natsobj.Config{MaxBytes: testCeiling, Replicas: 1})
+	nc, err := nats.Connect("", nats.InProcessServer(srv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	client, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(name string) error {
+		_, err := client.Publish(t.Context(), natsobj.MetaSubject(name),
+			fmt.Appendf(nil, `{"name":%q,"bucket":%q}`, name, natsobj.Bucket))
+		return err
+	}
+	if err := put("second"); err != nil {
+		t.Fatal(err)
+	}
+	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
+		return &omittingStream{Stream: s, subjects: []string{natsobj.MetaSubject(first)}}
+	})
+	held := jsapitest.Hold(t, srv, jsapitest.MsgGet(natsobj.Stream))
+	answered := make(chan error, 1)
+	go func() {
+		r, err := held.Next(t.Context())
+		if err == nil {
+			err = put("third")
+		}
+		if err == nil {
+			held.Release()
+			err = r.Answer()
+		}
+		answered <- err
+	}()
+	names := listed(t, b)
+	if err := <-answered; err != nil {
+		t.Fatalf("put a name behind the count: %v", err)
+	}
+	if want := []string{first, "second", "third"}; !slices.Equal(names, want) {
+		t.Fatalf("the listing named %q, want %q", names, want)
+	}
+}
+
+// A LISTING ACROSS A LINK WHOSE PULLS RUN OUT NAMES EVERY OBJECT. The server
+// takes a name off a listing's list before it finds that the pull has run out,
+// and never delivers it: a bucket on a slow disk lost one a pull. Each pull
+// here is served a millisecond, some of the names, and the case lists until a
+// listing has lost one.
+//
+// Mutation: pass a listing on what it was handed, and this goes red.
+func TestAListingWhosePullsRunOutNamesEveryObject(t *testing.T) {
+	t.Parallel()
+	leaf := leafClient(t)
+	b := openWith(t, leaf, acrossLink())
+	want := publishMetadata(t, leaf, natsobj.LeftOutMost)
+	natsobj.SetExpiry(b, time.Millisecond)
+	// Only the newest name is waited for, where that is the one lost.
+	natsobj.SetStall(b, 2*natsobj.QuietWait)
+	lists := watch(b)
+	for ctx, short := deadline(t), false; !short; {
+		if ctx.Err() != nil {
+			t.Fatal("no pull of a millisecond ran out in the middle of a listing")
+		}
+		var names []string
+		if names, short = lists.run(t, b); !slices.Equal(names, want) {
+			t.Fatalf("a listing whose pulls ran out named %d of %d objects", len(names), len(want))
+		}
+	}
+}
+
+// watched tells whether the broker handed a backend's listing across a link
+// every name: one it did not asks who leads the stream once it has made its
+// consumer.
+type watched struct{ walking, short atomic.Bool }
+
+func watch(b *natsobj.Backend) *watched {
+	w := &watched{}
+	natsobj.SwapClient(b, func(inner jetstream.JetStream) jetstream.JetStream {
+		return watchedClient{JetStream: inner, w: w}
+	})
+	natsobj.SwapStream(b, func(inner jetstream.Stream) jetstream.Stream {
+		return &slowMakingStream{Stream: inner, making: func() { w.walking.Store(true) }}
+	})
+	return w
+}
+
+// run is one listing of b's, its names sorted, and whether it was short of any.
+func (w *watched) run(t *testing.T, b *natsobj.Backend) (names []string, short bool) {
+	t.Helper()
+	w.walking.Store(false)
+	w.short.Store(false)
+	return listed(t, b), w.short.Load()
+}
+
+type watchedClient struct {
+	jetstream.JetStream
+	w *watched
+}
+
+func (c watchedClient) Stream(ctx context.Context, name string) (jetstream.Stream, error) {
+	if c.w.walking.Load() {
+		c.w.short.Store(true)
+	}
+	return c.JetStream.Stream(ctx, name)
+}
+
+// MORE NAMES LEFT OUT THAN A PULL'S WORTH FAIL THE LISTING, whether the broker
+// stepped over them or ended it before them, as a member behind does: each is a
+// round trip of its own, and the member catches up. A pull's worth is read.
+func TestAListingShortOfMoreThanAPullsWorthFails(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		left   int
+		behind bool
+	}{
+		{"a_pulls_worth_dropped", natsobj.LeftOutMost, false},
+		{"one_more_dropped", natsobj.LeftOutMost + 1, false},
+		{"a_pulls_worth_behind", natsobj.LeftOutMost, true},
+		{"one_more_behind", natsobj.LeftOutMost + 1, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			client := memberClient(t)
+			b := open(t, client)
+			before := lastSeq(t, client)
+			want := publishMetadata(t, client, c.left+2)
+			natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
+				if c.behind {
+					lag := &laggingStream{Stream: s, holds: before + 2}
+					lag.lagging.Store(1)
+					return lag
+				}
+				var subjects []string
+				for _, name := range want[1 : c.left+1] {
+					subjects = append(subjects, natsobj.MetaSubject(name))
+				}
+				return &omittingStream{Stream: s, subjects: subjects}
+			})
+			var names []string
+			err := b.List(deadline(t), func(info objstore.Info) error {
+				names = append(names, info.Name)
+				return nil
+			})
+			slices.Sort(names)
+			switch {
+			case c.left > natsobj.LeftOutMost && (err == nil || !strings.Contains(err.Error(), "list again")):
+				t.Errorf("a listing short of %d names ended %v, want it to fail", c.left, err)
+			case c.left == natsobj.LeftOutMost && (err != nil || !slices.Equal(names, want)):
+				t.Errorf("a listing short of %d names ended %v naming %d of %d", c.left, err, len(names), len(want))
+			}
+		})
+	}
+}
+
+// A LISTING ANSWERED FROM THE LEADER'S NAMES IS ONE LEADER'S WORD. Once the lead
+// has moved the names are another member's, which may hold fewer than the one
+// that counted them, and the listing fails, to be run again; so does one whose
+// leader lost the lead and won it back.
+//
+// Mutation: drop [natsobj.Backend]'s second question of who leads.
+func TestAListingWhoseLeaderChangedMeanwhileFails(t *testing.T) {
+	t.Parallel()
+	since := time.Unix(1_700_000_000, 0)
+	later := since.Add(time.Second)
+	for _, c := range []struct {
+		name string
+		then jetstream.ClusterInfo
+		want bool
+	}{
+		{"the_same_leader", jetstream.ClusterInfo{Leader: "a", LeaderSince: &since}, true},
+		{"another_leader", jetstream.ClusterInfo{Leader: "b", LeaderSince: &later}, false},
+		{"lost_and_won_back", jetstream.ClusterInfo{Leader: "a", LeaderSince: &later}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			b := open(t, memberClient(t))
+			for _, name := range []string{"first", "asked", "last"} {
+				if err := b.Put(t.Context(), name, strings.NewReader("x"), objstore.PutMeta{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			led := &ledClient{}
+			natsobj.SwapClient(b, func(inner jetstream.JetStream) jetstream.JetStream { led.JetStream = inner; return led })
+			natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
+				return &omittingStream{Stream: s, subjects: []string{natsobj.MetaSubject("asked")},
+					meanwhile: func(context.Context) error { led.lead.Store(&c.then); return nil }}
+			})
+			for pass, run := range map[string]func() error{
+				"a listing": func() error {
+					return b.List(deadline(t), func(objstore.Info) error { return nil })
+				},
+				"a pass over the unfinished uploads": func() error {
+					return b.Pending(deadline(t), func(p objstore.Pending) error {
+						return fmt.Errorf("the pieces %s of a finished object were answered", p.ID)
+					})
+				},
+			} {
+				led.lead.Store(&jetstream.ClusterInfo{Leader: "a", LeaderSince: &since})
+				err := run()
+				if c.want && err != nil {
+					t.Errorf("%s with one leader throughout: %v", pass, err)
+				}
+				if !c.want && (err == nil || !strings.Contains(err.Error(), "lead moved")) {
+					t.Errorf("%s whose leader changed ended %v, want it to say so", pass, err)
+				}
+			}
+		})
+	}
+}
+
+// ledClient is a client whose streams say lead leads them.
+type ledClient struct {
+	jetstream.JetStream
+	lead atomic.Pointer[jetstream.ClusterInfo]
+}
+
+func (c *ledClient) Stream(ctx context.Context, name string) (jetstream.Stream, error) {
+	s, err := c.JetStream.Stream(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return ledStream{Stream: s, lead: c.lead.Load()}, nil
+}
+
+type ledStream struct {
+	jetstream.Stream
+	lead *jetstream.ClusterInfo
+}
+
+func (s ledStream) CachedInfo() *jetstream.StreamInfo {
+	info := *s.Stream.CachedInfo()
+	info.Cluster = s.lead
+	return &info
+}
+
+// A DELETED NAME NEVER MAKES UP FOR ONE LEFT OUT where an upload's pieces are
+// judged. A replica behind still hands over a name deleted since, so a listing
+// short of "asked" was handed as many names as the leader counted, and "asked"'s
+// pieces were answered as an unfinished upload, for the collector to abandon.
+//
+// Mutation: go by the count alone though pieces are left, and this goes red.
+func TestADeletedNameNeverMakesUpForOneLeftOut(t *testing.T) {
+	t.Parallel()
+	b := open(t, memberClient(t))
+	for _, name := range []string{"first", "asked", "last"} {
+		if err := b.Put(t.Context(), name, strings.NewReader("x"), objstore.PutMeta{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
+		return &omittingStream{Stream: s, subjects: []string{natsobj.MetaSubject("asked")},
+			deleted: natsobj.MetaSubject("deleted")}
+	})
+	if err := b.Pending(deadline(t), func(p objstore.Pending) error {
+		return fmt.Errorf("the pieces %s of a finished object were answered as an unfinished upload", p.ID)
+	}); err != nil {
+		t.Error(err)
+	}
+}
+
+// AN OBJECT PUT AGAIN IS NOT TAKEN FOR AN UNFINISHED UPLOAD on the word of a
+// replica that holds only its older metadata. That names the pieces the put
+// replaced, so the listing was handed the name and the new pieces were nobody's.
+//
+// Mutation: hand on only names the walk was not handed, not what the leader
+// holds past where it ended, and this goes red.
+func TestAnObjectPutAgainIsNotJudgedByItsOlderMetadata(t *testing.T) {
+	t.Parallel()
+	client := memberClient(t)
+	b := open(t, client)
+	put := func(body string) {
+		t.Helper()
+		if err := b.Put(t.Context(), "asked", strings.NewReader(body), objstore.PutMeta{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("older")
+	bucket, err := client.Stream(t.Context(), natsobj.Stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cons, err := bucket.OrderedConsumer(t.Context(), jetstream.OrderedConsumerConfig{
+		FilterSubjects: []string{natsobj.MetaSubject("asked")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	older, err := cons.Next(jetstream.FetchMaxWait(30 * time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	put("newer")
+	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream { return olderStream{Stream: s, older: older} })
+	if err := b.Pending(deadline(t), func(p objstore.Pending) error {
+		return fmt.Errorf("the pieces %s of a finished object were answered as an unfinished upload", p.ID)
+	}); err != nil {
+		t.Error(err)
+	}
+}
+
+// olderStream makes each ordered consumer one on a replica that holds older and
+// nothing after it.
+type olderStream struct {
+	jetstream.Stream
+	older jetstream.Msg
+}
+
+func (s olderStream) OrderedConsumer(ctx context.Context, cfg jetstream.OrderedConsumerConfig) (jetstream.Consumer, error) {
+	cons, err := s.Stream.OrderedConsumer(ctx, cfg)
+	return olderConsumer{Consumer: cons, older: s.older}, err
+}
+
+type olderConsumer struct {
+	jetstream.Consumer
+	older jetstream.Msg
+}
+
+func (c olderConsumer) Messages(opts ...jetstream.PullMessagesOpt) (jetstream.MessagesContext, error) {
+	msgs, err := c.Consumer.Messages(opts...)
+	return olderMessages{MessagesContext: msgs, older: c.older}, err
+}
+
+type olderMessages struct {
+	jetstream.MessagesContext
+	older jetstream.Msg
+}
+
+func (m olderMessages) Next(...jetstream.NextOpt) (jetstream.Msg, error) {
+	return lastHeld{Msg: m.older}, nil
+}
+
+// A SORT OF EVERY NAME IS GIVEN WHAT ITS LISTING'S BEGINNING IS, past the
+// client's own bound, the count's and that of the pieces an unfinished upload is
+// looked for among: the leader's outgrows the client's five seconds at two to
+// three million names, past which no collection completed.
+//
+// Mutation: ask either at the client's bound, and its case goes red.
+func TestAListingsSortOfEveryNameIsGivenPastItsClientsBound(t *testing.T) {
+	t.Parallel()
+	const bound = time.Second
+	for _, c := range []struct {
+		name string
+		// run asks its sort of names first of all.
+		run func(ctx context.Context, b *natsobj.Backend) error
+	}{
+		{"the_count", func(ctx context.Context, b *natsobj.Backend) error {
+			return b.List(ctx, func(objstore.Info) error { return nil })
+		}},
+		{"the_pieces", func(ctx context.Context, b *natsobj.Backend) error {
+			return b.Pending(ctx, func(objstore.Pending) error { return nil })
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			srv, b, _ := accountBucketAt(t, natsobj.Config{MaxBytes: testCeiling, Replicas: 1},
+				jetstream.WithDefaultTimeout(bound))
+			natsobj.SetBeginPace(b, 4*bound)
+			natsobj.SetWriteTerm(b, bound)
+			// THE BUCKET'S SIZE IS KNOWN, so the first stream info held is the sort.
+			natsobj.SwapClient(b, func(inner jetstream.JetStream) jetstream.JetStream {
+				s, err := inner.Stream(t.Context(), natsobj.Stream)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return knownClient{JetStream: inner, stream: s}
+			})
+			held := jsapitest.Hold(t, srv, jsapitest.StreamInfo(natsobj.Stream))
+			answered := make(chan error, 1)
+			go func() {
+				r, err := held.Next(t.Context())
+				if err == nil {
+					time.Sleep(2 * bound) //fixedwait:simulated a leader sorting more names than its client's bound allows
+					held.Release()
+					err = r.Answer()
+				}
+				answered <- err
+			}()
+			// NO DEADLINE OF THE CALLER'S, as the collector sets none.
+			err := c.run(context.Background(), b)
+			if aerr := <-answered; aerr != nil {
+				t.Fatalf("answer the sort: %v", aerr)
+			}
+			if err != nil {
+				t.Fatalf("a sort answered in %v, past its client's %v, failed: %v", 2*bound, bound, err)
+			}
+		})
+	}
+}
+
+// knownClient is a client that answers stream without asking the broker.
+type knownClient struct {
+	jetstream.JetStream
+	stream jetstream.Stream
+}
+
+func (c knownClient) Stream(context.Context, string) (jetstream.Stream, error) { return c.stream, nil }
+
+// publishMetadata stores the metadata of n objects of no pieces, and answers
+// their names, sorted and in the order they were stored.
+func publishMetadata(t *testing.T, client jetstream.JetStream, n int) []string {
+	t.Helper()
+	names := make([]string, n)
+	for i := range names {
+		names[i] = fmt.Sprintf("files/%04d", i)
+		if _, err := client.Publish(t.Context(), natsobj.MetaSubject(names[i]),
+			fmt.Appendf(nil, `{"name":%q,"bucket":%q}`, names[i], natsobj.Bucket)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return names
+}
+
+// listed is every name of b, sorted.
+func listed(t *testing.T, b *natsobj.Backend) []string {
+	t.Helper()
+	var names []string
+	if err := b.List(deadline(t), func(info objstore.Info) error {
+		names = append(names, info.Name)
+		return nil
+	}); err != nil {
+		t.Errorf("a listing of a healthy bucket: %v", err)
+	}
+	slices.Sort(names)
+	return names
 }
 
 // A NAME DELETED AS IT IS ASKED ABOUT IS GONE, not left out: the delete landed
@@ -301,36 +736,47 @@ func TestANameDeletedAsItIsAskedAboutFailsNoListing(t *testing.T) {
 }
 
 // omittingStream stands between a backend and its bucket's stream, runs
-// meanwhile before it makes the one ordered consumer it is asked for, and
-// leaves the message on subject out of what that hands over, uncounted: each
-// message before it says one fewer follows.
+// meanwhile before it makes each ordered consumer it is asked for, and leaves
+// the messages on subjects out of what that hands over: uncounted, each message
+// before one saying one fewer follows, or counted, each after one saying one
+// more does. deleted, where set, is a name's subject handed over beside the
+// first message, one the leader no longer holds.
 type omittingStream struct {
 	jetstream.Stream
-	subject   string
+	subjects  []string
+	counted   bool
+	deleted   string
 	meanwhile func(context.Context) error
 }
 
 func (s *omittingStream) OrderedConsumer(ctx context.Context, cfg jetstream.OrderedConsumerConfig) (jetstream.Consumer, error) {
-	if err := s.meanwhile(ctx); err != nil {
-		return nil, fmt.Errorf("meanwhile: %w", err)
+	if s.meanwhile != nil {
+		if err := s.meanwhile(ctx); err != nil {
+			return nil, fmt.Errorf("meanwhile: %w", err)
+		}
 	}
-	left, err := s.Stream.GetLastMsgForSubject(ctx, s.subject)
-	if errors.Is(err, jetstream.ErrMsgNotFound) {
-		left, err = &jetstream.RawStreamMsg{}, nil
-	}
-	if err != nil {
-		return nil, err
+	left := map[uint64]bool{}
+	for _, subject := range s.subjects {
+		msg, err := s.Stream.GetLastMsgForSubject(ctx, subject)
+		switch {
+		case errors.Is(err, jetstream.ErrMsgNotFound):
+		case err != nil:
+			return nil, err
+		default:
+			left[msg.Sequence] = true
+		}
 	}
 	cons, err := s.Stream.OrderedConsumer(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &omittingConsumer{Consumer: cons, left: left.Sequence}, nil
+	return &omittingConsumer{Consumer: cons, s: s, left: left}, nil
 }
 
 type omittingConsumer struct {
 	jetstream.Consumer
-	left uint64
+	s    *omittingStream
+	left map[uint64]bool
 }
 
 func (c *omittingConsumer) Messages(opts ...jetstream.PullMessagesOpt) (jetstream.MessagesContext, error) {
@@ -338,15 +784,23 @@ func (c *omittingConsumer) Messages(opts ...jetstream.PullMessagesOpt) (jetstrea
 	if err != nil {
 		return nil, err
 	}
-	return &omittingMessages{MessagesContext: msgs, left: c.left}, nil
+	return &omittingMessages{MessagesContext: msgs, c: c, deleted: c.s.deleted}, nil
 }
 
 type omittingMessages struct {
 	jetstream.MessagesContext
-	left uint64
+	c *omittingConsumer
+	// deleted is the subject still to hand over beside first.
+	deleted string
+	first   jetstream.Msg
 }
 
 func (m *omittingMessages) Next(opts ...jetstream.NextOpt) (jetstream.Msg, error) {
+	if m.first != nil && m.deleted != "" {
+		msg := renamed{Msg: m.first, subject: m.deleted}
+		m.deleted = ""
+		return msg, nil
+	}
 	for {
 		msg, err := m.MessagesContext.Next(opts...)
 		if err != nil {
@@ -356,39 +810,53 @@ func (m *omittingMessages) Next(opts ...jetstream.NextOpt) (jetstream.Msg, error
 		if err != nil {
 			return nil, err
 		}
-		switch seq := meta.Sequence.Stream; {
-		case seq == m.left:
+		if m.c.left[meta.Sequence.Stream] {
 			continue
-		case seq < m.left:
-			return oneFewer{Msg: msg}, nil
 		}
-		return msg, nil
+		says := *meta
+		for seq := range m.c.left {
+			switch {
+			case m.c.s.counted && seq < meta.Sequence.Stream:
+				says.NumPending++
+			case !m.c.s.counted && seq > meta.Sequence.Stream:
+				says.NumPending--
+			}
+		}
+		m.first = saying{Msg: msg, meta: says}
+		return m.first, nil
 	}
 }
 
-// oneFewer is a message that says one fewer follows it than does.
-type oneFewer struct{ jetstream.Msg }
-
-func (m oneFewer) Metadata() (*jetstream.MsgMetadata, error) {
-	meta, err := m.Msg.Metadata()
-	if err != nil {
-		return nil, err
-	}
-	fewer := *meta
-	fewer.NumPending--
-	return &fewer, nil
+// saying is a message whose consumer says meta of it.
+type saying struct {
+	jetstream.Msg
+	meta jetstream.MsgMetadata
 }
 
-// A LISTING WAITS FOR A NAME NO LONGER THAN ITS STALL. A broker that cannot
-// read a name's metadata steps over it and goes on counting it as still to
-// come, so a listing with no bound of its own waited for ever, holding the
-// collector's pass. The consumer is a [skippingStream]'s that hears nothing
-// after the first name, which said another follows it.
+func (m saying) Metadata() (*jetstream.MsgMetadata, error) { return &m.meta, nil }
+
+// renamed is a message on another subject.
+type renamed struct {
+	jetstream.Msg
+	subject string
+}
+
+func (m renamed) Subject() string { return m.subject }
+
+// A LISTING WAITS FOR A NAME NO LONGER THAN ITS STALL, and then reads what the
+// leader holds past the last it was handed. Where the name the broker dropped
+// is the newest, none after it tells the listing that it has ended. The
+// consumer is a [skippingStream]'s that hears nothing after the first name,
+// which said another follows it.
+//
+// Mutation: wait with no bound, or fail once the stall is out, and this goes
+// red.
 func TestAListingWaitsForANameNoLongerThanItsStall(t *testing.T) {
 	t.Parallel()
 	client := memberClient(t)
 	b := open(t, client)
-	for _, name := range []string{"first", "never handed over"} {
+	want := []string{"first", "never handed over"}
+	for _, name := range want {
 		if err := b.Put(t.Context(), name, strings.NewReader("x"), objstore.PutMeta{}); err != nil {
 			t.Fatal(err)
 		}
@@ -397,15 +865,8 @@ func TestAListingWaitsForANameNoLongerThanItsStall(t *testing.T) {
 		return &skippingStream{Stream: s, after: 1, forever: true}
 	})
 	natsobj.SetStall(b, 2*natsobj.QuietWait)
-	ctx := deadline(t)
-	var names []string
-	err := b.List(ctx, func(info objstore.Info) error {
-		names = append(names, info.Name)
-		return nil
-	})
-	if err == nil || ctx.Err() != nil {
-		t.Fatalf("a listing whose next name never came = %v naming %q, its caller's deadline %v; "+
-			"want it ended by its own stall", err, names, ctx.Err())
+	if names := listed(t, b); !slices.Equal(names, want) {
+		t.Errorf("a listing whose newest name never came named %q, want %q", names, want)
 	}
 	if left := consumers(t, client); left != 0 {
 		t.Fatalf("the listing left %d consumers behind", left)

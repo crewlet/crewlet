@@ -35,6 +35,16 @@ func SwapStream(b *Backend, wrap func(jetstream.Stream) jetstream.Stream) {
 	b.stream = wrap(b.stream)
 }
 
+// SwapClient puts what wrap makes of b's client between b and the broker, so a
+// case can state who leads the stream.
+func SwapClient(b *Backend, wrap func(jetstream.JetStream) jetstream.JetStream) { b.js = wrap(b.js) }
+
+// SetExpiry sets how long one of b's pulls across a link is served.
+func SetExpiry(b *Backend, d time.Duration) { b.expiry = d }
+
+// LeftOutMost is [leftOutMost].
+const LeftOutMost = leftOutMost
+
 // OpenAt is [Open] at timing, so a case that exhausts a lookup's ceiling on
 // purpose spends a fraction of a second rather than the production thirty.
 func OpenAt(ctx context.Context, js jetstream.JetStream, cfg Config, timing jsprovision.Timing) (*Backend, error) {
@@ -113,5 +123,6 @@ const (
 // LeftOut settles subjects a listing was not handed ([Backend.leftOut]),
 // calling visited for each it hands on.
 func LeftOut(ctx context.Context, b *Backend, left []string, since uint64, visited func()) error {
-	return b.leftOut(ctx, left, since, func(*jetstream.ObjectInfo) error { visited(); return nil })
+	_, err := b.leftOut(ctx, left, since, func(*jetstream.ObjectInfo) error { visited(); return nil })
+	return err
 }

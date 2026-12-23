@@ -820,15 +820,12 @@ func TestAListingAcrossALinkNamesEveryObject(t *testing.T) {
 		t.Fatal(err)
 	}
 	natsobj.SetWindow(b, small)
-	var names []string
-	if err := b.List(deadline(t), func(info objstore.Info) error {
-		names = append(names, info.Name)
-		return nil
-	}); err != nil {
-		t.Errorf("a listing across a link of a healthy bucket: %v", err)
-	}
-	if slices.Sort(names); !slices.Equal(names, want) {
+	names, short := watch(b).run(t, b)
+	if !slices.Equal(names, want) {
 		t.Errorf("a listing across a link named %d of %d objects", len(names), len(want))
+	}
+	if short {
+		t.Error("the broker dropped a name of a listing across a link, which read it from the leader")
 	}
 	if err := b.Pending(deadline(t), func(p objstore.Pending) error {
 		return fmt.Errorf("the pieces %s of a finished object were answered as an unfinished upload", p.ID)
