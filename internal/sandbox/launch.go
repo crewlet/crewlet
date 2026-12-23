@@ -381,9 +381,10 @@ type LaunchRequest struct {
 	// node takes the pause into its copy before it lists.
 	Fence func() error
 
-	// Draining answers why once the launch's node drains, nil before, and ends
-	// its wait for a cluster that does not answer ([Coordinator.waitOver]). Nil
-	// asks nothing.
+	// Draining answers why once the launch's node drains, nil before, and ends its
+	// waits for room and for a cluster that does not answer
+	// ([Coordinator.waitOver]). Nil asks nothing: a turn's LATER launch, whose turn
+	// would end with it and lose what its runs did, waits on through a drain.
 	Draining func() error
 
 	// SteerSeat is the turn's seat, sealed by the engine — the anchor a

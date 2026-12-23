@@ -1988,6 +1988,8 @@ With no run at work a turn starts whatever else the machine is doing.
 
 **A launch takes the room its turn was given.** One that needs more, as a run resuming a long session does, or a turn's next launch, waits in arrival order for the whole of it, holding none, ahead of every message. While it waits its run's record says `room_wait_since`, which the dashboard's executors show, and `sandbox_launch_waits_for_room` is logged.
 
+The wait ends with its launch: a person's stop of the run or a move of its seat ends it within a second. So does the node's drain for a turn's first launch, whose messages go to the seat's next node (`turn_drained`). A later launch waits on through a drain, since ending it would end the turn and lose what its runs did.
+
 Once a launch, or an agent with no run, has waited ten minutes, the node raises `box_room_held`, naming the seat waiting longest and what is short.
 
 **A run holds its room only while its job is at work**: from its turn's start until the node's completion poll finds the job over, at most 15 seconds after it ends. A harness's [own passes after the turn](#a-harnesss-own-passes-after-the-turn) are its job still at work, so it holds its room until they are over, at most to their bound, though its turn was answered before. So nothing waits for a finished run to be collected: a collection takes one of the node's turn segments and its seat's next turn, either of which a waiting launch may hold. A box kept past its job, paused for a person's answer or stopped for the conversation's next turn, holds none.

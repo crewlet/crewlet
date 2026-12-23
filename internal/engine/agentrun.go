@@ -545,7 +545,7 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		// [sandbox.LaunchRequest.Fence]: a stop that lands while this
 		// launch is being built either finds the row or is refused here.
 		Fence:    req.Fence,
-		Draining: e.draining,
+		Draining: l.draining(),
 	}))
 	holds.settle(err)
 	if err != nil {
@@ -841,6 +841,23 @@ func (l *agentLauncher) droppedAlone(ctx context.Context, s *runner.SessionConti
 // resumed reports whether a resumed segment makes l's launches, by the window
 // only its launcher holds ([agentLauncher.relaunchRefusedIn]).
 func (l *agentLauncher) resumed() bool { return l.relaunchRefusedIn != nil }
+
+// draining is what a launch of l's waits by once its node drains
+// ([sandbox.LaunchRequest.Draining]): [node.ErrDraining], which hands the turn's
+// messages to the seat's next node. NIL ON A RESUMED SEGMENT, which has none to hand
+// on: a relaunch that ends takes its run and its turn with it, what the turn's runs
+// did unanswered for, where one that waits on may still start.
+func (l *agentLauncher) draining() func() error {
+	if l.resumed() {
+		return nil
+	}
+	return func() error {
+		if l.engine.ShuttingDown() {
+			return node.ErrDraining
+		}
+		return nil
+	}
+}
 
 // refusedIn is every window an earlier try of this launcher's work was refused
 // below its floor in, none where none is known: on a resumed segment, the one
@@ -1465,16 +1482,6 @@ func (e *Engine) agentRunFor(company *Company, handle string, t *turnctx.Turn,
 	return &agentLauncher{engine: e, turn: t, seat: seat, company: company,
 		conversation: conversation, told: told, delivery: delivery, notes: notes,
 		relaunchRefusedIn: relaunchRefusedIn, fence: e.seatFence(handle)}
-}
-
-// draining is [node.ErrDraining] once this node drains, nil before: what a
-// launch's wait for something outside the node ends by
-// ([sandbox.LaunchRequest.Draining]).
-func (e *Engine) draining() error {
-	if e.ShuttingDown() {
-		return node.ErrDraining
-	}
-	return nil
 }
 
 // agentPlacement is the cell an executor entry runs in: its own `run_in`, then

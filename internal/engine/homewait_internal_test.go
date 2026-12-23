@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -158,6 +159,62 @@ func TestAStartWaitingForASilentClusterEndsWithItsTurn(t *testing.T) {
 			if jobs := k.jobs.Started(); len(jobs) != 0 {
 				t.Errorf("%d jobs started, want none", len(jobs))
 			}
+		})
+	}
+}
+
+// A DRAIN ENDS THE WAIT FOR ROOM OF A TURN'S FIRST LAUNCH ALONE, whose messages the
+// seat's next node starts the turn on. A LATER launch, made as the turn resumes, waits
+// on and starts once there is room: ended, it would take the turn with it, and what
+// the turn's runs did would never be answered for.
+//
+// Mutations, each red: hand the first launch no word of the drain, or a later one the
+// same word.
+func TestADrainEndsTheWaitForRoomOfATurnsFirstLaunchAlone(t *testing.T) {
+	t.Parallel()
+	for name, later := range map[string]bool{"its first launch": false, "a later one": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				room := sandbox.BoxRoom{Memory: 8 << 30, CPU: 8000}
+				budget := sandbox.NewBoxBudget(room, nil)
+				k := newConversingLaunch(t, 0, 0, func(o *sandbox.CoordinatorOptions) { o.BoxBudget = budget })
+				k.e.boxMemory.Store(&boxMemory{room: room})
+				held, err := budget.Admit(t.Context(), room, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				l := k.launcher("t1", nil)
+				if later {
+					l.relaunchRefusedIn = &sandbox.BudgetWindow{}
+				}
+				// A BOUND FOR A WAIT NOTHING ENDS, which the case then fails by.
+				ctx, cancel := context.WithTimeout(k.ctx, time.Hour)
+				defer cancel()
+				k.ctx = ctx
+				ended := make(chan error, 1)
+				go func() {
+					_, err := k.launch(t, l, runner.SessionBasis{}, "")
+					ended <- err
+				}()
+				synctest.Wait()
+				coordinator := k.e.sandbox.Load().coordinator
+				if waits := coordinator.RoomWaits(); waits.Launches != 1 {
+					t.Fatalf("the premise: the launch waits for room, read %+v", waits)
+				}
+				drains(k)
+				time.Sleep(time.Minute)
+				waits := coordinator.RoomWaits().Launches
+				held.Release()
+				err = <-ended
+				if jobs := len(k.jobs.Started()); later && (waits != 1 || err != nil || jobs != 1) {
+					t.Errorf("a minute into the drain %d launches waited, and the launch ended %v with %d jobs "+
+						"started; want it waiting, then started", waits, err, jobs)
+				} else if !later && (waits != 0 || !byDrain(err) || jobs != 0) {
+					t.Errorf("a minute into the drain %d launches waited, and the launch ended %v with %d jobs "+
+						"started; want it ended by the drain", waits, err, jobs)
+				}
+			})
 		})
 	}
 }

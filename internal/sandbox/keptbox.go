@@ -991,7 +991,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	if own != nil && unasked(asking, err) {
 		// NOT KNOWN IS NOT NONE: a launch that went on would end its turn past the
 		// home, which no later turn then continues in.
-		return c.homeUnread(ctx, req, askedUntil(asking, err))
+		return c.homeUnread(ctx, req, waitedUntil(asking, err))
 	}
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_kept_unread", "turn_id", req.Turn.TurnID, "error", err.Error(),

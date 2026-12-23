@@ -21,7 +21,8 @@ func (c *Coordinator) BoxBudget() *BoxBudget { return c.boxBudget }
 // admitBox holds the room req's run needs on the node, waiting in arrival order
 // where it does not fit, the row marked as waiting meanwhile. The admission is
 // given back unbound by its caller's release where the launch gets no box
-// ([BoxAdmission.Release]).
+// ([BoxAdmission.Release]). The wait ends with the launch, which is asked after only
+// once it waits ([Coordinator.endOnceOver]), and its context with it.
 func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest) (*BoxAdmission, error) {
 	had := c.roomGiven(req.Turn.TurnID, req.Spec.Placement)
 	if req.BoxRoom.Memory <= 0 || !c.boxBudget.keeps() {
@@ -32,9 +33,12 @@ func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest) (*BoxAdmi
 		had.Release()
 		return nil, err
 	}
+	waitCtx, end := context.WithCancelCause(ctx)
+	defer end(context.Canceled)
 	waited := false
 	waiting := func() {
 		waited = true
+		go c.endOnceOver(waitCtx, req, end)
 		c.roomWaits.add(req.Turn.TurnID, req.Turn.AgentHandle, c.now())
 		log.InfoContext(ctx, "sandbox_launch_waits_for_room", "turn_id", req.Turn.TurnID,
 			"agent", req.Turn.AgentHandle, "harness", req.Spec.Harness, "needs", req.BoxRoom,
@@ -43,12 +47,12 @@ func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest) (*BoxAdmi
 				"turn, and a run gives its room back once its job is over")
 		c.markRoomWait(ctx, req)
 	}
-	admission, err := c.boxBudget.Admit(ctx, req.BoxRoom, had, waiting)
+	admission, err := c.boxBudget.Admit(waitCtx, req.BoxRoom, had, waiting)
 	if waited {
 		c.roomWaits.done(req.Turn.TurnID)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("sandbox: waiting for room on the node for the run's box: %w", err)
+		return nil, fmt.Errorf("sandbox: waiting for room on the node for the run's box: %w", waitedUntil(waitCtx, err))
 	}
 	admission.For(req.Turn.TurnID)
 	return admission, nil
