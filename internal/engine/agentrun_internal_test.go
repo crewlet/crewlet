@@ -1692,6 +1692,10 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	if agyNote == "" {
 		t.Fatal("Antigravity CLI's memory row carries no note")
 	}
+	ccNote := executor.MemoryNotes([]executor.MemoryMember{{Runner: executor.ClaudeCodeName}})
+	if ccNote == "" {
+		t.Fatal("Claude Code's memory row carries no note")
+	}
 	agy := chainMember{key: "agy", agent: executor.AntigravityCLIName, model: "gemini-3-pro"}
 	agyAgain := chainMember{key: "agy2", agent: executor.AntigravityCLIName, model: "gemini-3-flash"}
 	claude := chainMember{key: "cc", agent: "claude-code", model: "opus"}
@@ -1739,16 +1743,16 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 		"antigravity twice": {members: []chainMember{agy, agyAgain},
 			want: prompts.SeatMemory{Keepers: []string{"Antigravity CLI"}, Note: agyNote}},
 		"claude code alone": {members: []chainMember{claude},
-			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}}},
+			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Note: ccNote}},
 		"claude code, then antigravity": {members: []chainMember{claude, agy},
-			want: prompts.SeatMemory{Keepers: []string{"Claude Code", "Antigravity CLI"}, Note: agyNote}},
+			want: prompts.SeatMemory{Keepers: []string{"Claude Code", "Antigravity CLI"}, Note: ccNote + "\n" + agyNote}},
 		"claude code, then opencode": {members: []chainMember{claude, oc},
-			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
+			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Note: ccNote, Unkept: true}},
 		"opencode alone": {members: []chainMember{oc}, want: prompts.SeatMemory{Unkept: true}},
 		"copilot alone": {members: []chainMember{cop},
 			want: prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
 		"claude code, then copilot": {members: []chainMember{claude, cop},
-			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true, Elsewhere: copilotNote}},
+			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Note: ccNote, Unkept: true, Elsewhere: copilotNote}},
 		"copilot on a provider of its own": {members: []chainMember{byok}, want: prompts.SeatMemory{Unkept: true}},
 		"copilot on a provider, then on github": {members: []chainMember{byok, cop},
 			want: prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
@@ -1757,13 +1761,13 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 		"grok in a container's home": {members: []chainMember{grok},
 			want: prompts.SeatMemory{Keepers: []string{"Grok Build"}}},
 		"grok, its boxes under /tmp": {members: []chainMember{grok, claude}, home: "/tmp/crewlet/sandboxes/boxes",
-			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
+			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Note: ccNote, Unkept: true}},
 		"grok, its role's TMPDIR over the homes": {members: []chainMember{grok, claude}, home: "/srv/boxes",
-			sandbox: srvTmp, want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
+			sandbox: srvTmp, want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Note: ccNote, Unkept: true}},
 		"grok, a setup step's TMPDIR over the homes": {members: []chainMember{grok, claude}, home: "/srv/boxes",
-			sandbox: stepTmp, want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
+			sandbox: stepTmp, want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Note: ccNote, Unkept: true}},
 		"grok, a TMPDIR by a reference": {members: []chainMember{grok, claude}, home: "/srv/boxes",
-			sandbox: refTmp, want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
+			sandbox: refTmp, want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Note: ccNote, Unkept: true}},
 		"grok, a TMPDIR naming nothing": {members: []chainMember{grok}, home: "/srv/boxes",
 			sandbox: unsetTmp, want: prompts.SeatMemory{Keepers: []string{"Grok Build"}}},
 	} {

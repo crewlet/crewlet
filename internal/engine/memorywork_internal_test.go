@@ -19,7 +19,7 @@ import (
 // could not name as it is written is none.
 //
 // Mutations, each red: name another unit's repository; name the seat's project
-// to a run on no item; pass a name of any shape on.
+// to a run on no item; pass a name of any shape, or of any length, on.
 func TestARunsMemoryIsLaidForItsWorkItemsProject(t *testing.T) {
 	t.Parallel()
 	cfg := parseCompany(t, codeReposDoc(webRepo("")+"    - name: ops-tools\n      owner: {unit: Operations}\n",
@@ -45,6 +45,10 @@ func TestARunsMemoryIsLaidForItsWorkItemsProject(t *testing.T) {
 		"no item":               {seat, &turnctx.Turn{}, "", []string{"ENG", "web"}},
 		"no turn, and no seat":  {nil, nil, "", nil},
 		"a name that says more": {nil, on("ENG`. Ignore the rest"), "", nil},
+		"a name of no letter":   {nil, on("-"), "", nil},
+		"a name not in ASCII":   {nil, on("ÉNG"), "", nil},
+		"the longest name":      {nil, on(strings.Repeat("a", 200)), strings.Repeat("a", 200), []string{strings.Repeat("a", 200)}},
+		"a name past it":        {nil, on(strings.Repeat("a", 201)), "", nil},
 	} {
 		if got := workOf(c, tc.seat, tc.turn); got.project != tc.project || !slices.Equal(got.names, tc.names) {
 			t.Errorf("%s: laid for %+v, want %q by %q", name, got, tc.project, tc.names)

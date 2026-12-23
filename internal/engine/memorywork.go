@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -25,10 +24,21 @@ type memoryWork struct {
 	names   []string
 }
 
-// memoryProjectName is a project a brief may name as the label to write: the
-// keys and repository paths every tracker gives, which YAML and an index's line
-// carry as they are, and no text somebody could speak through.
-var memoryProjectName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`)
+// memoryProjectMax is the longest name a brief gives: past any tracker's key and
+// any repository's path, and short of a paragraph.
+const memoryProjectMax = 200
+
+// nameableProject reports whether a brief may name project as the label to
+// write: the keys and repository paths every tracker gives, which YAML and an
+// index's line carry as they are, and no text somebody could speak through.
+func nameableProject(project string) bool {
+	if project == "" || len(project) > memoryProjectMax || strings.ContainsRune("._/-", rune(project[0])) {
+		return false
+	}
+	return !strings.ContainsFunc(project, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("._/-", r)
+	})
+}
 
 // workOf is what seat's turn is laid its memory for: the project of the one work
 // item the turn is charged to, set at dispatch, so every launch of a turn lays
@@ -41,7 +51,7 @@ var memoryProjectName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`
 // written from a guess would.
 func workOf(c *Company, seat *org.Role, turn *turnctx.Turn) memoryWork {
 	var work memoryWork
-	if turn != nil && turn.WorkItem != nil && memoryProjectName.MatchString(turn.WorkItem.Project) {
+	if turn != nil && turn.WorkItem != nil && nameableProject(turn.WorkItem.Project) {
 		work.project = turn.WorkItem.Project
 	}
 	chart := codeOwners(c)
