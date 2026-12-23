@@ -2225,6 +2225,33 @@ func TestACommandIsKilledWithNoDescriptorFree(t *testing.T) {
 	}
 }
 
+// A COMMAND THAT CANNOT HAVE ITS PIPES LEAVES NONE OPEN: it is on a node short of file
+// descriptors that one fails to open.
+//
+// Mutation: leave open either end of one that did open, and its case finds it.
+func TestPipesThatCannotAllBeOpenedAreAllClosed(t *testing.T) {
+	t.Parallel()
+	for opens := range 3 {
+		var opened []*os.File
+		_, err := openPipes(true, func() (*os.File, *os.File, error) {
+			if len(opened) == 2*opens {
+				return nil, nil, syscall.EMFILE
+			}
+			r, w, err := os.Pipe()
+			opened = append(opened, r, w)
+			return r, w, err
+		})
+		if !errors.Is(err, syscall.EMFILE) {
+			t.Errorf("with pipe %d failing: %v, want why", opens+1, err)
+		}
+		for i, f := range opened {
+			if err := f.Close(); !errors.Is(err, os.ErrClosed) {
+				t.Errorf("with pipe %d failing, end %d of those opened was left open: %v", opens+1, i+1, err)
+			}
+		}
+	}
+}
+
 // takeDescriptors opens files until this process may open no more, held to a few
 // hundred, and answers what gives them back.
 func takeDescriptors(t *testing.T) func() {
@@ -2240,9 +2267,7 @@ func takeDescriptors(t *testing.T) func() {
 	}
 	var taken []*os.File
 	giveBack := sync.OnceFunc(func() {
-		for _, f := range taken {
-			_ = f.Close()
-		}
+		closeAll(taken...)
 		if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &was); err != nil {
 			t.Error(err)
 		}

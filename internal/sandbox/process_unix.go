@@ -99,23 +99,19 @@ func hostProc(ctx context.Context, cmd hostCommand, stdout, stderr io.Writer) (*
 	// a process the command left behind may hold its output open for as long as it
 	// lives: the command is reaped, and counted ([procgroup.Tally.Wait]), all the
 	// same.
-	var feed io.WriteCloser
+	pipes, err := openPipes(cmd.stdin != nil, os.Pipe)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: the pipes of %q: %w", cmd.argv[0], err)
+	}
+	defer closeAll(pipes.stdin, pipes.stdout, pipes.stderr)
+	proc.Stdout, proc.Stderr = pipes.itsStdout, pipes.itsStderr
 	if cmd.stdin != nil {
-		var err error
-		if feed, err = proc.StdinPipe(); err != nil {
-			return nil, fmt.Errorf("sandbox: a pipe for %q's input: %w", cmd.argv[0], err)
-		}
-		defer func() { _ = feed.Close() }()
+		proc.Stdin = pipes.itsStdin
 	}
-	outPipe, err := proc.StdoutPipe()
+	err = proc.Start()
+	// The command has its own of these now, or never will.
+	closeAll(pipes.itsStdin, pipes.itsStdout, pipes.itsStderr)
 	if err != nil {
-		return nil, fmt.Errorf("sandbox: a pipe for %q's output: %w", cmd.argv[0], err)
-	}
-	errPipe, err := proc.StderrPipe()
-	if err != nil {
-		return nil, fmt.Errorf("sandbox: a pipe for %q's errors: %w", cmd.argv[0], err)
-	}
-	if err = proc.Start(); err != nil {
 		return nil, fmt.Errorf("sandbox: starting %q: %w", cmd.argv[0], err)
 	}
 	pid := proc.Process.Pid
@@ -125,24 +121,23 @@ func hostProc(ctx context.Context, cmd hostCommand, stdout, stderr io.Writer) (*
 	leader, err := procgroup.Identify(pid)
 	if err != nil {
 		logSignal("kill", pid, procgroup.Kill(pid))
-		_, _ = outPipe.Close(), errPipe.Close()
 		_, _ = proc.Process.Wait()
 		return nil, fmt.Errorf("sandbox: %q was ended as it started, since no later signal to it could be "+
 			"checked: %w", cmd.argv[0], err)
 	}
 	var held *heldReader
-	if feed != nil {
+	if cmd.stdin != nil {
 		held = &heldReader{r: readUnder(ctx, cmd.stdin)}
 		defer held.release()
 		go func() {
-			_, _ = io.Copy(feed, held)
-			_ = feed.Close()
+			_, _ = io.Copy(pipes.stdin, held)
+			_ = pipes.stdin.Close()
 		}()
 	}
 	var copies sync.WaitGroup
 	var failed [2]error
-	copies.Go(func() { failed[0] = copyOutput(stdout, outPipe) })
-	copies.Go(func() { failed[1] = copyOutput(stderr, errPipe) })
+	copies.Go(func() { failed[0] = copyOutput(stdout, pipes.stdout) })
+	copies.Go(func() { failed[1] = copyOutput(stderr, pipes.stderr) })
 	var state *os.ProcessState
 	done, reaped := make(chan error, 1), make(chan struct{})
 	go func() {
@@ -174,7 +169,7 @@ func hostProc(ctx context.Context, cmd hostCommand, stdout, stderr io.Writer) (*
 	case <-time.After(killedWait):
 		// THE COPIES END WITH THE COMMAND, not with what holds its output, which is
 		// told that nobody reads; and nothing is written to the caller's after this.
-		_, _ = outPipe.Close(), errPipe.Close()
+		closeAll(pipes.stdout, pipes.stderr)
 		copies.Wait()
 		localLog.Warn("local_sandbox_command_outlived", "pgid", pid, "detail", "the command was killed at its "+
 			"timeout or its caller's cancel, and a process it started runs on in a session of its own with its "+
@@ -203,6 +198,42 @@ func killSession(leader procgroup.Leader, reaped <-chan struct{}) {
 				"sent: it may be another's by now")
 	case current:
 		logSignal("kill", leader.PID, procgroup.Kill(leader.PID))
+	}
+}
+
+// hostPipes is a command's pipes: this process's end of each, and the command's. stdin
+// is nil for a command that is given nothing.
+type hostPipes struct {
+	stdin, stdout, stderr          *os.File
+	itsStdin, itsStdout, itsStderr *os.File
+}
+
+// openPipes opens a command's pipes by pipe, all of them or none. NOT os/exec's
+// (StdoutPipe): each keeps the command's end to itself, open until the collector
+// finds it where a later one fails, which is where a node is short of descriptors.
+func openPipes(fed bool, pipe func() (r, w *os.File, err error)) (hostPipes, error) {
+	var p hostPipes
+	var err error
+	if fed {
+		p.itsStdin, p.stdin, err = pipe()
+	}
+	if err == nil {
+		p.stdout, p.itsStdout, err = pipe()
+	}
+	if err == nil {
+		p.stderr, p.itsStderr, err = pipe()
+	}
+	if err != nil {
+		closeAll(p.stdin, p.itsStdin, p.stdout, p.itsStdout)
+		return hostPipes{}, err
+	}
+	return p, nil
+}
+
+// closeAll closes files, those that are nil or closed already left as they are.
+func closeAll(files ...*os.File) {
+	for _, f := range files {
+		_ = f.Close() // [os.ErrInvalid] for nil, [os.ErrClosed] for one closed.
 	}
 }
 
