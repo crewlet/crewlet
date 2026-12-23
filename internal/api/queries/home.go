@@ -746,9 +746,9 @@ func (s Sources) decisions(ctx context.Context, p Params) (any, error) {
 		answer["complete"] = asks.Complete
 	}
 	answerable := 0
-	runs, err := s.waitingRuns(ctx, handle, own)
-	if err != nil {
-		return nil, err
+	runs, runsErr := s.waitingRuns(ctx, handle, own)
+	if runsErr != nil {
+		return nil, runsErr
 	}
 	for _, w := range runs {
 		at := waitingSince(w.run)

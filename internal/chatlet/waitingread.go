@@ -185,9 +185,9 @@ func readWaitingMessages(ctx context.Context, tx *sql.Tx, who string,
 		}
 		out = append(out, m)
 	}
-	people, err := participantsOf(ctx, tx, direct)
-	if err != nil {
-		return nil, err
+	people, peopleErr := participantsOf(ctx, tx, direct)
+	if peopleErr != nil {
+		return nil, peopleErr
 	}
 	for i := range out {
 		out[i].Participants = people[out[i].ChannelID]
