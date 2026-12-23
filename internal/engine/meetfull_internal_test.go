@@ -94,6 +94,18 @@ func fullMeetRig(t *testing.T, full bool) (*routerRig, meet.Meet, *silentMeets) 
 	return r, m, meets
 }
 
+// fillOthers fills run-1's record to the last wake it may hold of what is no meet's.
+func fillOthers(t *testing.T, r *routerRig) {
+	t.Helper()
+	for i := range sandbox.MaxJobWakes {
+		if _, err := r.store.FileWake(t.Context(), "run-1", sandbox.WakeFiling{Launch: r.job, Room: sandbox.RoomKept,
+			Wake: sandbox.SealedWake{ID: "busy-" + strconv.Itoa(i), Sealed: []byte("sealed"),
+				Units: sandbox.MaxWakeItemUnits}}); err != nil {
+			t.Fatalf("filling the run's record: %v after %d", err, i)
+		}
+	}
+}
+
 // A BUSY THREAD COSTS A MEET NO MESSAGE: a run whose record holds every other wake it
 // may, none of them read while its job works, is handed the meet's whole budget at
 // its widest, and no writer is told that a message did not reach it.
@@ -104,13 +116,7 @@ func TestABusyThreadCostsAMeetNoMessage(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r, m, _ := fullMeetRig(t, false)
-	for i := range sandbox.MaxJobWakes {
-		if _, err := r.store.FileWake(ctx, "run-1", sandbox.WakeFiling{Launch: r.job, Room: sandbox.RoomKept,
-			Wake: sandbox.SealedWake{ID: "busy-" + strconv.Itoa(i), Sealed: []byte("sealed"),
-				Units: sandbox.MaxWakeItemUnits}}); err != nil {
-			t.Fatalf("filling the run's record: %v after %d", err, i)
-		}
-	}
+	fillOthers(t, r)
 	// SIX BYTES A CHARACTER in its seal, which writes the words as JSON does.
 	widest := strings.Repeat("<", steer.MaxWakeRunes)
 	for seq := 1; seq <= meet.MessageBudget; seq++ {
@@ -851,7 +857,8 @@ func TestACommentAFullRunRefusedIsHandedOverOnceItEnds(t *testing.T) {
 		t.Run("in a meet meanwhile "+strconv.FormatBool(meets), func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
-			r, m, _ := fullMeetRig(t, true)
+			r, m, _ := fullMeetRig(t, false)
+			fillOthers(t, r)
 			ran := subscribeBeside(t, r)
 			row := mustRow(t, r.store, "run-1")
 			ledger := newBridgeLedger(r.store)

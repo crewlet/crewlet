@@ -436,8 +436,8 @@
 // the whole thread to the small path.
 //
 // No walk is made for takes on a release whose resume was not read, where
-// none can be held and so none absent, nor for more than [maxAskedTakes], which
-// a hook record's masks cannot name ([unreadTakes]): each is undecided.
+// none can be held and so none absent, nor for more than one hook record's
+// masks name ([maxAskedTakes], [unreadTakes]): each is undecided.
 //
 // ABSENT only where the thread proves it: its harness ended its own run, it
 // was read to its end with no refused line and no torn last piece, it never
