@@ -32,7 +32,7 @@ func TestARunningPublisherPublishesWhatArrivesAfterItsFirstFlush(t *testing.T) {
 		Zone:        func() *time.Location { return santiago },
 		Now:         func() time.Time { return at },
 		Every:       20 * time.Millisecond,
-		FireHistory: fireHistory,
+		FireHistory: fireHistory, Records: intact("node-a"),
 	})
 	if err != nil {
 		t.Fatalf("build the publisher: %v", err)
@@ -68,7 +68,7 @@ func TestANegativeCadenceIsRefused(t *testing.T) {
 		Generations: unseen,
 		Zone:        func() *time.Location { return santiago },
 		Every:       -time.Second,
-		FireHistory: fireHistory,
+		FireHistory: fireHistory, Records: intact("node-a"),
 	})
 	if err == nil || !strings.Contains(err.Error(), "negative") {
 		t.Fatalf("a negative cadence built a publisher (%v)", err)
@@ -107,7 +107,7 @@ func TestAPublisherWithoutTheFleetsTimeIsRefused(t *testing.T) {
 		Store: &countedMarks{}, Log: &loopback{t: t}, Estate: store.ReplicatedReader{}, NodeID: "node-a", Caught: caught,
 		Generations: unseen,
 		Zone:        func() *time.Location { return santiago },
-		FireHistory: fireHistory,
+		FireHistory: fireHistory, Records: intact("node-a"),
 	})
 	if err == nil || !strings.Contains(err.Error(), "Fleet") {
 		t.Fatalf("a publisher without the fleet's time was built (%v)", err)

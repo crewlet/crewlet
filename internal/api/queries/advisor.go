@@ -191,9 +191,13 @@ func (s Sources) advisorEvidence(ctx context.Context, company *config.Company, n
 	} else {
 		ev.Backup = backupEvidence(s.latestAlarms())
 	}
-	if ev.Unproven, err = s.unprovenBackups(ctx); err != nil {
-		log.WarnContext(ctx, "advisor_backup_tests_unreadable", "error", err.Error())
-		ev.UnprovenUnread = true
+	if ev.Own, err = s.ownBackups(ctx); err != nil {
+		log.WarnContext(ctx, "advisor_own_backups_unreadable", "error", err.Error())
+		ev.OwnUnread = true
+	}
+	if ev.Gone, err = s.goneNodes(ctx); err != nil {
+		log.WarnContext(ctx, "advisor_gone_nodes_unreadable", "error", err.Error())
+		ev.GoneUnread = true
 	}
 	if ev.Paused, err = s.pausedSeats(ctx, company); err != nil {
 		log.WarnContext(ctx, "advisor_seat_pauses_unreadable", "error", err.Error())
@@ -376,29 +380,55 @@ func backupEvidence(alarms []statelog.Alarm) advisor.Backup {
 	return advisor.Backup{}
 }
 
-// unprovenBackups is every live node whose own backups nothing shows would restore,
-// by id. ONE THAT HAS SAID NOTHING YET leaves the source unread, as a node just
-// started does: read as clear, it would close what the last run found of it.
-func (s Sources) unprovenBackups(ctx context.Context) ([]advisor.UnprovenBackups, error) {
+// ownBackups is what the live nodes say of their own backups, by id. ONE THAT HAS SAID
+// NOTHING YET leaves the source unread, as a node just started does: read as clear, it
+// would close what the last run found of it.
+func (s Sources) ownBackups(ctx context.Context) (advisor.OwnBackups, error) {
 	if s.Coord == nil || s.NodeStatuses == nil {
-		return nil, errors.New("queries: this node reads no status record to tell how the nodes' backups stand")
+		return advisor.OwnBackups{}, errors.New("queries: this node reads no status record to tell how the " +
+			"nodes' backups stand")
 	}
 	nodes, err := s.backupNodes(ctx)
 	if err != nil {
-		return nil, err
+		return advisor.OwnBackups{}, err
 	}
-	var out []advisor.UnprovenBackups
+	var out advisor.OwnBackups
+	// WHERE THE COMPANY GOES BY ITS OPERATOR'S WORD, that word is that a backup has
+	// left its node.
+	elsewhere := s.BackupFloor == config.BackupFloorOperator
 	for _, n := range nodes {
-		switch {
-		case !n.said:
-			return nil, fmt.Errorf("queries: %s has not said yet how its backups stand", n.id)
-		case n.backups != nil && n.backups.Tests.Unproven:
-			tests := n.backups.Tests
-			out = append(out, advisor.UnprovenBackups{Node: n.id, Failed: tests.InARow, Due: tests.Since,
-				NoRoom: tests.Owed == string(backupschedule.SkipNoRoom)})
+		if !n.said {
+			return advisor.OwnBackups{}, fmt.Errorf("queries: %s has not said yet how its backups stand", n.id)
+		}
+		if n.backups == nil {
+			continue
+		}
+		if tests := n.backups.Tests; tests.Unproven {
+			out.Unproven = append(out.Unproven, advisor.UnprovenBackups{Node: n.id, Failed: tests.InARow,
+				Due: tests.Since, NoRoom: tests.Owed == string(backupschedule.SkipNoRoom)})
+		}
+		if n.backups.Kept > 0 {
+			out.Beside++
+		}
+		if copies := n.backups.Copies; copies != nil {
+			elsewhere = true
+			if copies.Overdue {
+				out.Uncopied = append(out.Uncopied, advisor.UncopiedBackups{Node: n.id, Since: copies.Since})
+			}
 		}
 	}
+	if elsewhere {
+		out.Beside = 0
+	}
 	return out, nil
+}
+
+// goneNodes is whom the fleet still counts that is not there, as the engine reads it.
+func (s Sources) goneNodes(ctx context.Context) ([]advisor.GoneNode, error) {
+	if s.GoneNodes == nil {
+		return nil, errors.New("queries: this node can't tell which nodes the fleet still counts are gone")
+	}
+	return s.GoneNodes(ctx)
 }
 
 // AccessFixAnswer is `advisor_access`: the change that grants an agent one

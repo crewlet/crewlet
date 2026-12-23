@@ -1891,7 +1891,7 @@ The **current turn** card shows where the turn is: Context, Execute ("in its box
 Beside it are the seat's open work (the five most urgent, and "All n") and its turns per company day over the fortnight the delta spans, today in the accent. The side column is:
 
 - **About**: the goal to three lines and the first three responsibilities to two each, as inline markdown, and "Show all" where that cut anything. A charter is the seat's prompt text and is never summarised.
-- **Setup**: the model chain and tool grants from the org projection, which carries both only to an admin (both derive from the seat's configuration); anybody else is told Admin access shows them, not that the seat has none. The sandbox, placement and workers come from the company document, read by an admin, or for the lead of the seat's unit from the seat's own entity and its home unit's (`GET /config/roles/{handle}`, `GET /config/units/{key}`), which the engine admits a lead to; anybody else is never asked and is told they are unread, with the access that reads them, or absent when the active revision names no seat by this handle. The node holding the seat now: the fleet's lease, asked only of an admin; for anybody else what the health push says, this node by name or "another node" (the seat's peek says it too). And Edit.
+- **Setup**: the model chain and tool grants from the org projection, which carries both only to an admin (both derive from the seat's configuration); anybody else is told Admin access shows them, not that the seat has none. The sandbox, placement and workers come from the company document, read by an admin, or for the lead of the seat's unit from the seat's own entity and its home unit's (`GET /config/roles/{handle}`, `GET /config/units/{key}`), which the engine admits a lead to; anybody else is never asked and is told they are unread, with the access that reads them, or absent when the active revision names no seat by this handle. The node holding the seat now: the fleet's lease, asked only of an admin; for anybody else what the health push says, this node by name or "another node" (the seat's peek says it too). What each run uses, for an admin: the most memory and CPU any of the seat's last ten runs used, and the CPU one used on average, off the same fleet read, with how many runs that is; "Not measured yet" where none was. And Edit.
 - **Schedules**.
 
 A person's Overview is **Their day**, or **Your day** on your own seat (with the way to your Inbox and My work):
@@ -5055,7 +5055,11 @@ asks for nobody. **Tested** is a time, "Not yet", or a warning with its reason u
 the row: "Failed", "No room", "Not run", or "Overdue" once the node calls its
 backups unproven, which is what the Advisor sends a person here for. One backup that
 failed says that another is taken and tested by itself; what keeps that from
-happening is said instead of it.
+happening is said instead of it. **Copied** is when the newest backup in the node's
+bucket was taken, "Copying now", "Not yet", "No bucket", or a warning with the
+bucket's own words under the row: "Failed", or "Overdue" once the node says one has
+waited more than a day. A **Bucket** column names the place, only where some node has
+one.
 
 **Backup policy** has **Backups that count**, the `backup_floor` policy in words
 ("Any node's verified copy" or "Copies an operator confirmed"), and **Backup

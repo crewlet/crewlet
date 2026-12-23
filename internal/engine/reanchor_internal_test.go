@@ -1230,8 +1230,8 @@ func TestAReanchorOfTheUsageLogLetsTodaysSpendMoveAgain(t *testing.T) {
 
 // A REANCHOR OF THE USAGE LOG ENDS BY PUBLISHING EVERY DAY AGAIN.
 //
-// A restored usage log is followed from its end, so the re-anchoring node
-// misses what data nodes published since and a day unmoved after stays stale.
+// What a node published into the records a restored usage log lost is in its own
+// rows alone, and a day unmoved after stays stale on every other node.
 // Its reanchor is a rise in its generation, which every data node's publisher
 // answers by republishing every day its event log holds (internal/usage's
 // republish.go). The heartbeat hands the publisher each data node's generation
@@ -1498,10 +1498,11 @@ func notReanchored(t *testing.T, e *Engine, domain string, before cursorRow, dur
 
 // takenOfItsOwn reports a record a log takes on a booting node whatever a
 // reanchor does: every alarm the node raises is kept as an episode on the
-// Advisor's log ([advisordomain.KindAlarm]), a write no reanchor of another log
-// makes.
+// Advisor's log ([advisordomain.KindAlarm]), and so is each minute of its machine
+// ([advisordomain.KindMachines]), writes no reanchor of another log makes.
 func takenOfItsOwn(domain string, env statelog.Envelope) bool {
-	return domain == (advisordomain.Domain{}).Name() && env.Kind == string(advisordomain.KindAlarm)
+	own := []string{string(advisordomain.KindAlarm), string(advisordomain.KindMachines)}
+	return domain == (advisordomain.Domain{}).Name() && slices.Contains(own, env.Kind)
 }
 
 // testActivation is the activation an internal test's direct container writes

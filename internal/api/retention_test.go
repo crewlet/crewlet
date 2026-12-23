@@ -1456,6 +1456,12 @@ func TestTheReanchorStatusTellsAnUnknownStreamFromAnUnreadableOne(t *testing.T) 
 	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["splitting"] != node.view.Splitting {
 		t.Fatalf("a reanchor that would split the fleet answered %v, want why", body)
 	}
+	// WHAT ONE WOULD GO ON WITHOUT, on a log each node keeps its own copy of.
+	node.view.Lacking, node.view.OwnCopy = "it no longer holds records these rows lack", true
+	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["lacking"] != node.view.Lacking ||
+		body["own_copy"] != true {
+		t.Fatalf("a reanchor that goes on without records answered %v, want why", body)
+	}
 	node.view = engine.ReanchorView{Refusal: "nothing to re-anchor: the applier follows it"}
 	if code, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); code != http.StatusOK ||
 		body["case"] != nil || body["nothing_to_reanchor"] != node.view.Refusal {

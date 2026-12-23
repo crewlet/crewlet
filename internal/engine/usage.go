@@ -48,6 +48,8 @@ func (e *Engine) startUsage(ctx context.Context, s *stateLog) {
 	publisher, err := usage.NewPublisher(usage.PublisherDeps{
 		Store: e.backends.Store,
 		Log:   running.publisher,
+		// The same log, which may have lost what this node published.
+		Records: running.log,
 		// Resolved on every read ([Engine.usageEstate]), and THIS NODE'S
 		// OWN COPY, never the router's: a day is joined with the rows this
 		// node's applier wrote, whose readiness is [stateLog.usageCaught].

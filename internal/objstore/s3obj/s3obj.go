@@ -386,6 +386,14 @@ type Config struct {
 	// node on AWS should hold none at all.
 	AccessKeyID     string
 	SecretAccessKey string
+	// OneUpload holds the client to the buffers of a single upload at full width
+	// ([OneUploadBytes]), for work that sends one large object at a time beside the
+	// node's own: puts smaller than a part share its first, and it serves nobody.
+	OneUpload bool
+	// ReadOnly opens the bucket with nothing put there to prove it can be, for work
+	// that only reads: a credential that may not write is no fault then, and a wrong
+	// one is refused at its first read.
+	ReadOnly bool
 	// Metrics is the node's recorder, which the client counts its attempts,
 	// its requests and its gate into from its first request — the check of
 	// the bucket at open (see "What it counts"). Nil counts nothing: a test,
@@ -512,6 +520,16 @@ const engineBufferBytes = (firstPartsAtOnce+spareParts)*(PartBytes+requestHeldBy
 const servedBufferBytes = servedConns*(connectionHeldBytes+servedGetHeldBytes) +
 	objstore.StreamedGzips*objstore.GzipHeldBytes
 
+// oneUploadConns is the most connections a client of [Config.OneUpload] holds at
+// once: a request for each part buffer, and as many again for the small puts and
+// listings that share the first's room.
+const oneUploadConns = 2 * partsInFlight
+
+// OneUploadBytes is the most a client of [Config.OneUpload] holds at once: the parts
+// of one upload at full width, each with its request, and its connections.
+// internal/nodebudget counts it.
+const OneUploadBytes = partsInFlight*(PartBytes+requestHeldBytes) + oneUploadConns*connectionHeldBytes
+
 // callBudget bounds a request that carries no object's bytes: a head, a
 // delete, a batch deletion — whose body is at most a thousand keys, a hundred
 // kilobytes — a page of a listing, the start or the abandonment of an upload.
@@ -592,8 +610,13 @@ type Backend struct {
 	partBytes int
 
 	// firsts is the budget every put's first buffer is taken from, waited
-	// for in arrival order ([firstPartsAtOnce] parts).
+	// for in arrival order ([Backend.firstsAtOnce] parts).
 	firsts *objstore.Buffers
+
+	// firstsAtOnce and sparesAtOnce are how many whole parts firsts and spares
+	// allow: [firstPartsAtOnce] and [spareParts], or one upload's
+	// ([Config.OneUpload]).
+	firstsAtOnce, sparesAtOnce int
 
 	// gate is how many attempts the client lets the bucket hold at once:
 	// every request of the node's, slowed together once the bucket has
@@ -630,8 +653,8 @@ type reach struct {
 // hold them.
 func (b *Backend) cutParts(n int) {
 	b.partBytes = n
-	b.spares = &spareBuffers{partBytes: n, most: spareParts}
-	b.firsts = objstore.NewBuffers(int64(firstPartsAtOnce * (n + requestHeldBytes)))
+	b.spares = &spareBuffers{partBytes: n, most: b.sparesAtOnce}
+	b.firsts = objstore.NewBuffers(int64(b.firstsAtOnce * (n + requestHeldBytes)))
 }
 
 // spareBuffers is an allowance of part buffers ([spareParts]), and the
@@ -747,7 +770,12 @@ func open(ctx context.Context, cfg Config, backoff retry.BackoffDelayer, c clock
 	if err != nil {
 		return nil, fmt.Errorf("s3obj: load the S3 credentials: %w", err)
 	}
-	b := &Backend{bucket: cfg.Bucket, prefix: cfg.Prefix, stall: newStallBound(objstore.Stall)}
+	b := &Backend{bucket: cfg.Bucket, prefix: cfg.Prefix, stall: newStallBound(objstore.Stall),
+		firstsAtOnce: firstPartsAtOnce, sparesAtOnce: spareParts}
+	conns := engineConns
+	if cfg.OneUpload {
+		b.firstsAtOnce, b.sparesAtOnce, conns = 1, partsInFlight-1, oneUploadConns
+	}
 	count := counted{rec: cfg.Metrics}
 	b.gate = newGate(c, count)
 	// ONE RETRYER, read by the SDK's retry step and by the judge alike, so
@@ -763,7 +791,7 @@ func open(ctx context.Context, cfg Config, backoff retry.BackoffDelayer, c clock
 	for _, r := range []struct {
 		reach *reach
 		conns int
-	}{{&b.engine, engineConns}, {&b.served, servedConns}} {
+	}{{&b.engine, conns}, {&b.served, servedConns}} {
 		httpClient, cerr := bucketClient(os.Getenv("AWS_CA_BUNDLE"), r.conns)
 		if cerr != nil {
 			return nil, cerr
@@ -773,6 +801,9 @@ func open(ctx context.Context, cfg Config, backoff retry.BackoffDelayer, c clock
 	}
 	b.presigner = s3.NewPresignClient(b.engine.client)
 	b.cutParts(PartBytes)
+	if cfg.ReadOnly {
+		return b, nil
+	}
 	caps, err := b.probe(ctx)
 	if err != nil {
 		return nil, err

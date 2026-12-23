@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisor/modelpass"
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/api/configapi"
@@ -237,6 +238,10 @@ type Sources struct {
 	// without the machines.
 	NodeStatuses NodeStatusReader
 
+	// SeatUses is what each seat's last boxes used, for the fleet's rows; nil says of
+	// none.
+	SeatUses SeatUseLister
+
 	// Builtins is the engine's own tools as this node's revision offers its
 	// seats them ([BuiltinOffer]): `mcp_servers_status`'s built-in groups, and
 	// what each agent is withheld of them, which its `builtin_tools` counts.
@@ -282,6 +287,10 @@ type Sources struct {
 	// unregistered. AdvisorModel is what the Advisor's model pass runs on.
 	Advisor      AdvisorLog
 	AdvisorModel modelpass.Models
+
+	// Machines is the same log's reads of what each node's machine did, nil where
+	// Advisor is, which leaves both questions of it unregistered.
+	Machines MachineLog
 
 	// MCPChecks reads each MCP server's latest test, which a server's
 	// detail answers. Nil answers none.
@@ -622,6 +631,10 @@ type Sources struct {
 	// of the process), so `backups` marks exactly the points the trim
 	// counts. Empty reads as the default, `engine`.
 	BackupFloor config.BackupFloor
+
+	// GoneNodes is the data nodes the fleet still counts that are not there
+	// ([engine.Engine.GoneNodes]). Nil leaves the Advisor's source of them unread.
+	GoneNodes func(ctx context.Context) ([]advisor.GoneNode, error)
 
 	// NodeID names this node in the fleet answer, so a reader can tell
 	// which row is the one they are talking to. The RESOLVED id
@@ -1275,6 +1288,11 @@ func Register(r *Registry, s Sources) {
 		r.Register("advisor_report", Requires(iam.GrantAdmin), s.advisorReport)
 		r.Register("advisor_snapshot", Requires(iam.GrantAdmin), s.advisorSnapshot)
 		r.Register("advisor_capacity", Requires(iam.GrantAdmin), s.advisorCapacity)
+	}
+	if s.Machines != nil {
+		// WHAT EACH NODE'S MACHINE DID, the reader's of the fleet it is of.
+		r.Register("machine_histories", Requires(iam.GrantAdmin), s.machineHistories)
+		r.Register("machine_history", Requires(iam.GrantAdmin), s.machineHistory)
 	}
 	if s.Config != nil {
 		// ADMIN'S, all four. Reading the config document exposes the

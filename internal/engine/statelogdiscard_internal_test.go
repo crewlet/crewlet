@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -83,6 +84,83 @@ func TestARestoredReanchorOverRecordsWrittenAfterTheRestoreAsksTheOperator(t *te
 	})
 	if res.Position.Generation != plan.Generation {
 		t.Fatalf("the edit landed at %s, want generation %d", res.Position, plan.Generation)
+	}
+}
+
+// A SECOND RESTORE TAKES NOTHING FROM WHAT THE ROWS HOLD.
+//
+// The broker is restored, A re-anchors, and the broker is restored again from the same
+// copy, so the log ends at records A consumed a generation ago. With nothing written
+// since, the second reanchor discards nothing and asks for no word: refused over A's own
+// record, the operator is told to give up A's rows to keep it. A record node B wrote
+// since is still named.
+func TestASecondRestoredReanchorNamesNoRecordTheRowsHold(t *testing.T) {
+	t.Parallel()
+	for name, written := range map[string]bool{"nothing written since": false, "a record written since": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := stageRestoredBroker(t)
+			again, other := d.a, d.b
+			restoreBroker(t, d.a.Stream.StoreDir, &again, &other)
+			stream := worklet.Domain{}.Stream().Name
+			reanchor := func(e *Engine) (*statelog.TailRecord, error) {
+				t.Helper()
+				view, err := e.ReanchorStatus(t.Context(), stream)
+				if err != nil {
+					t.Fatalf("ReanchorStatus: %v", err)
+				}
+				plan, err := e.Reanchor(t.Context(), ReanchorRequest{
+					Stream: stream, Confirm: statelog.ConfirmationOf(view.CreatedAt), By: reanchorOperator,
+				})
+				if err != nil {
+					return view.Discards, err
+				}
+				running := e.core.Load().log.Domain(worklet.Domain{}.Name())
+				waitUntil(t, 10*time.Second, "the tracker to resume in the new generation", func() bool {
+					at := running.runner.Committed()
+					return running.runner.StreamIdentity() == nil && at.Generation == plan.Generation && at.Seq > plan.Cursor
+				})
+				return view.Discards, nil
+			}
+
+			e, back := bootNode(t, &d.a, d.cfg)
+			if named, err := reanchor(e); err != nil || named != nil {
+				t.Fatalf("the first reanchor = %v, naming %v", err, named)
+			}
+			mustApply(t, "an edit after the first reanchor", func() (worklet.WriteResult, error) {
+				title := "after the first reanchor"
+				return e.native.Load().writer.UpdateTask(t.Context(), "op-a-between", "t-1", "ENG",
+					worklet.NoIfMatch, worklet.TaskPatch{Title: &title}, worklet.ChangeFields, nil)
+			})
+			kept := taskState(t, e, "t-1")
+			e.Stop(context.Background())
+			back.Close(context.Background())
+
+			if written {
+				eb, backB := bootNode(t, &other, d.cfg)
+				waitUntil(t, 20*time.Second, "node B to admit seats", hydrated(t, eb))
+				mustApply(t, "B's write after the second restore", func() (worklet.WriteResult, error) {
+					title := "written after the second restore"
+					return eb.native.Load().writer.UpdateTask(t.Context(), "op-b-since", "t-1", "ENG",
+						worklet.NoIfMatch, worklet.TaskPatch{Title: &title}, worklet.ChangeFields, nil)
+				})
+				eb.Stop(context.Background())
+				backB.Close(context.Background())
+			}
+
+			e, _ = bootNode(t, &again, d.cfg)
+			named, err := reanchor(e)
+			switch {
+			case written && (named == nil || named.Writer != d.b.Node.ID ||
+				!strings.Contains(named.OpID, "op-b-since") || !errors.Is(err, statelog.ErrReanchorRefused)):
+				t.Fatalf("the second reanchor = %v, naming %v, want it refused over node B's op-b-since", err, named)
+			case !written && (named != nil || err != nil):
+				t.Fatalf("the second reanchor = %v, naming %v as a record the rows lack", err, named)
+			}
+			if got := taskState(t, e, "t-1"); got != kept {
+				t.Fatalf("the task is %+v after the second restore, want A's own %+v", got, kept)
+			}
+		})
 	}
 }
 

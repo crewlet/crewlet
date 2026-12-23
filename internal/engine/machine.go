@@ -37,15 +37,28 @@ type machineMeter struct {
 // [coord.ReconcileInterval], the pace the fleet's state is read at: often
 // enough to see a run start and end, and a write of one small row each time.
 func (e *Engine) startMachineMeter(ctx context.Context) {
-	meter := machine.NewMeter(e.machineDirs, e.machineUses)
+	e.measureWith(ctx, machine.NewMeter(e.machineDirs, e.machineUses))
+}
+
+// measureWith is [Engine.startMachineMeter] with a meter of the caller's.
+func (e *Engine) measureWith(ctx context.Context, meter *machine.Meter) {
 	unread := ""
 	e.machine.loop = startLoop(ctx, sleep, func(ctx context.Context) time.Duration {
-		reading, moved, err := meter.Read(ctx)
-		e.machine.latest.Store(&reading)
-		recordMachine(e.metrics, reading, moved)
-		unread = sayMachineUnread(ctx, unread, err)
+		unread = e.readMachine(ctx, meter, unread)
 		return coord.ReconcileInterval
 	})
+}
+
+// readMachine takes one reading, for the fleet and for a collector, and keeps what
+// each run it finds over used. It answers what could not be read, unread being what
+// the reading before could not.
+func (e *Engine) readMachine(ctx context.Context, meter *machine.Meter, unread string) string {
+	reading, since, err := meter.Read(ctx)
+	e.machine.latest.Store(&reading)
+	recordMachine(e.metrics, reading, since)
+	e.keepRunUses(ctx, since.Over)
+	return sayFailing(ctx, unread, err, "machine_unread", "machine_read_again", "these figures of this node's "+
+		"machine are shown as not measured until they read again; the others are not affected")
 }
 
 // stopMachineMeter ends the meter, waiting out a reading in flight. Nil-safe.
@@ -53,23 +66,6 @@ func (e *Engine) stopMachineMeter() {
 	if e.machine.loop != nil {
 		e.machine.loop.stop()
 	}
-}
-
-// sayMachineUnread logs what of the machine could not be read where that is not
-// what said names, and answers what is now said: what fails one reading fails
-// the next, and a line every reading would bury the rest of the log.
-func sayMachineUnread(ctx context.Context, said string, err error) string {
-	switch {
-	case err == nil && said == "":
-		return ""
-	case err == nil:
-		log.InfoContext(ctx, "machine_read_again", "was", said)
-		return ""
-	case err.Error() != said:
-		log.WarnContext(ctx, "machine_unread", "error", err.Error(), "detail", "these figures of this "+
-			"node's machine are shown as not measured until they read again; the others are not affected")
-	}
-	return err.Error()
 }
 
 // machineUses is what this process and the boxes on its machine have used of it.
@@ -88,7 +84,7 @@ func countedBy(ctx context.Context, manager *sandbox.Manager, seats *org.Organiz
 	out := machine.Counted{Engine: own, Boxes: make([]machine.CountedBox, len(boxes))}
 	for i, b := range boxes {
 		seat, _ := uuid.Parse(b.Seat) // A check's names none.
-		out.Boxes[i] = machine.CountedBox{Made: b.Made, Use: b.Use, Box: machine.Box{ID: b.SandboxID,
+		out.Boxes[i] = machine.CountedBox{Made: b.Made, Use: b.Use, Kept: b.Kept, Box: machine.Box{ID: b.SandboxID,
 			Agent: seats.AgentHandleByID(seat), TurnID: b.TurnID, Check: checkName(b.Check)}}
 	}
 	return out, err
@@ -181,7 +177,7 @@ func localBoxes(profile placement.NodeProfile, c *config.Company) (dir string, m
 
 // recordMachine says a reading by this node's gauges, and by its counters the
 // bytes moved since the one before.
-func recordMachine(rec *metrics.Recorder, r machine.Reading, moved machine.Moved) {
+func recordMachine(rec *metrics.Recorder, r machine.Reading, moved machine.Since) {
 	g := machineGauges{rec}
 
 	cpu := cmp.Or(r.CPU, &machine.CPU{})

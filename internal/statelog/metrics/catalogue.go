@@ -94,6 +94,7 @@ func Catalogue() []Instrument {
 		gitInstruments(),
 		servingInstruments(),
 		nodeInstruments(),
+		boxPodInstruments(),
 	)
 }
 

@@ -3,11 +3,14 @@ package advisordomain
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -103,6 +106,8 @@ func (a *Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record,
 		return applyReport(ctx, tx, c, payload)
 	case KindAlarm:
 		return applyAlarm(ctx, tx, c, payload)
+	case KindMachines:
+		return applyMachines(ctx, tx, c, payload)
 	case KindRetention:
 		return applyExpire(ctx, tx, c, payload)
 	}
@@ -549,15 +554,103 @@ func stoodFor(d time.Duration) sql.NullInt64 {
 	return sql.NullInt64{Int64: d.Microseconds(), Valid: d.Microseconds() > 0}
 }
 
+// ---- the machines ------------------------------------------------------- //
+
+// applyMachines adds a minute of each machine to its rows, one for each span it is
+// kept by, and drops the rows of it kept no longer. ONE THAT HAS GONE IS IN NO RECORD,
+// so what it was last doing stays as fine as it was until the expiry.
+func applyMachines(ctx context.Context, tx *sql.Tx, c applyContext, payload any) (int, error) {
+	m, ok := payload.(Machines)
+	if !ok {
+		return 0, fmt.Errorf("advisordomain: the machines' record at %s carries a %T", c.position, payload)
+	}
+	written := 0
+	for _, n := range m.Nodes {
+		wrote, err := applyMachine(ctx, tx, c, m, n)
+		if err != nil {
+			return 0, fmt.Errorf("advisordomain: keep what %s's machine did at %s: %w", n.Node, c.position, err)
+		}
+		written += wrote
+	}
+	return written, nil
+}
+
+// applyMachine is [applyMachines] for one. ITS WIDEST ROW SAYS WHETHER IT HAS TAKEN
+// THIS RECORD (a redelivery writes nothing): a record is in a row of each span, and
+// the expiry alone removes the widest.
+func applyMachine(ctx context.Context, tx *sql.Tx, c applyContext, m Machines, n NodeMachine) (int, error) {
+	written := 0
+	for i, k := range m.Kept {
+		start := m.Minute.Truncate(k.Span)
+		did, position, err := machineRow(ctx, tx, n.Node, k.Span, start)
+		if err != nil {
+			return 0, err
+		}
+		if i == 0 && position >= c.packed {
+			return 0, nil
+		}
+		figures, err := json.Marshal(did.Add(n.Did))
+		if err != nil {
+			return 0, err
+		}
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO advisor_machines (node, span, start, figures, logged_at, position)
+			VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT (node, span, start) DO UPDATE SET figures = excluded.figures, position = excluded.position`,
+			n.Node, spanSeconds(k.Span), store.EncodeTime(start), string(figures), c.at(), c.packed)
+		if err != nil {
+			return 0, err
+		}
+		written += affected(res)
+		if k.Keep <= 0 {
+			continue
+		}
+		// A WIDEST ROW'S AT A TIME, so that a span has every reading of one or none of
+		// them, and a reader tells which by the rows alone.
+		cut := c.brokerAt.Add(-k.Keep).Truncate(m.Kept[0].Span)
+		res, err = tx.ExecContext(ctx, `DELETE FROM advisor_machines WHERE node = ? AND span = ? AND start < ?`,
+			n.Node, spanSeconds(k.Span), store.EncodeTime(cut))
+		if err != nil {
+			return 0, err
+		}
+		written += affected(res)
+	}
+	return written, nil
+}
+
+// machineRow is what node's machine did in the span from start, as kept so far, and the
+// newest record in it: neither where there is none.
+func machineRow(ctx context.Context, tx *sql.Tx, node string, span time.Duration, start time.Time) (
+	did machine.Summary, position int64, err error) {
+
+	var figures string
+	err = tx.QueryRowContext(ctx, `
+		SELECT figures, position FROM advisor_machines WHERE node = ? AND span = ? AND start = ?`,
+		node, spanSeconds(span), store.EncodeTime(start)).Scan(&figures, &position)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return machine.Summary{}, 0, nil
+	case err != nil:
+		return machine.Summary{}, 0, fmt.Errorf("advisordomain: read %s's %s from %s: %w", node, span, start, err)
+	}
+	if err := json.Unmarshal([]byte(figures), &did); err != nil {
+		return machine.Summary{}, 0, fmt.Errorf("advisordomain: read %s's %s from %s: %w", node, span, start, err)
+	}
+	return did, position, nil
+}
+
+// spanSeconds is a span as its column keeps it.
+func spanSeconds(span time.Duration) int64 { return int64(span / time.Second) }
+
 // ---- retention ---------------------------------------------------------- //
 
 // expiryStatements are what a day's expiry deletes, each cutting at the
 // expiry's broker instant less the span it is held to, against the broker
 // instant the applier stamped the row with: closed episodes and their history;
 // a key with nothing left on it (no episode, no hold standing at the expiry's
-// broker instant, no ineffective fix); runs, reports and cleared alarm
-// episodes past theirs; and the record of older expiries. A zero stamp, an
-// open episode's, is never past a cut.
+// broker instant, no ineffective fix); runs, reports, cleared alarm episodes
+// and machines' rows past theirs; and the record of older expiries. A zero
+// stamp, an open episode's, is never past a cut.
 var expiryStatements = []struct {
 	statement string
 	span      func(e Expiry) time.Duration
@@ -582,6 +675,8 @@ var expiryStatements = []struct {
 		func(e Expiry) time.Duration { return e.ReportsFor }},
 	{`DELETE FROM advisor_alarm_episodes WHERE cleared_logged_at != 0 AND cleared_logged_at < ?`,
 		func(e Expiry) time.Duration { return e.AlarmsFor }},
+	{`DELETE FROM advisor_machines WHERE logged_at != 0 AND logged_at < ?`,
+		func(e Expiry) time.Duration { return e.MachinesFor }},
 	{`DELETE FROM advisor_expiries WHERE at != 0 AND at < ?`,
 		func(e Expiry) time.Duration { return e.RunsFor }},
 }

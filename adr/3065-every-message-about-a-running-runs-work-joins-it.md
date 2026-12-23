@@ -120,6 +120,11 @@
   - `internal/engine.TestACommentAFullRunRefusedIsHandedOverOnceItEnds`
   - `internal/engine.TestAStopWrittenAsARunIsAboutToWaitReachesTheRunItWaitsFor`
   - `internal/engine.TestAWaitInAMeetHearsWhatComesAsItsJobEnds`
+  - `internal/engine.TestASecondMessageForAWaitThatHeardOneWaitsForTheNextJob`
+  - `internal/engine.TestAMessageForARunOnItsOwnCallsWaitsForItsNextJob`
+  - `internal/engine.TestALeaveTheMeetsRecordDidNotTakeIsTriedAgainBehindTheMail`
+  - `internal/engine.TestAMessageTheRunsRowDidNotAnswerForArrivesOnce`
+  - `internal/engine.TestALastMessageBehindTheCloseReachesTheNextJob`
   - `internal/agent/prompts.TestAnEventIsToldAsWhatHappenedAndAsNobodysWords`
   - `internal/notify.TestWhatAnEventStatesIsBoundedAndCountsWhatItLeavesOut`
   - `internal/github.TestAnEventStatesWhatHappened`
