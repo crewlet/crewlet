@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -303,6 +304,55 @@ func TestAListOfSkillsTooLongForAnyAnswerIsCutNotOwed(t *testing.T) {
 				t.Errorf("%d of the %d skills are copied", len(copied), len(g.Skills))
 			}
 		})
+	}
+}
+
+// WHAT WAS LEFT OUT NEVER TAKES A COPIED SKILL'S PLACE: beside more of its lines than
+// the room holds, a list that fits is named whole and the lines are cut, and one too
+// long is cut with the lines held to half the room. No skill is copied and struck
+// from what is owed unnamed, and the answer stays within its room.
+//
+// Mutations, each red: count the left-out lines for the list's cut; take them first,
+// whole or within their half, where the list fits; or whole where it does not.
+func TestWhatWasLeftOutNeverHidesACopiedSkill(t *testing.T) {
+	t.Parallel()
+	for _, room := range []int{1000, 4000, 4200, 5600, 10000} {
+		for _, long := range []int{0, 6, 20} {
+			if long > 0 && room < hermesListingRoom+500 {
+				continue // too little to cut a list in, beside the instructions
+			}
+			t.Run(fmt.Sprintf("room %d, %d long skills", room, long), func(t *testing.T) {
+				t.Parallel()
+				r, gate := ownedSkill(t, false)
+				root := filepath.Join(r.workdir(t), "late")
+				g := gate.Checkouts[root]
+				for i := range 80 {
+					g.Said = append(g.Said, fmt.Sprintf("the skill %s/.hermes/skills/quarantined-%d is left out: Hermes's scan quarantines it", root, i))
+				}
+				files := map[string]string{}
+				for i := range long {
+					name := "long" + strconv.Itoa(i)
+					files["late/.hermes/skills/"+name+"/SKILL.md"] = "---\nname: " + name + "\ndescription: " + strings.Repeat("d", 900) + "\n---\n"
+					g.Skills = append(g.Skills, root+"/.hermes/skills/"+name)
+				}
+				r.add(t, files)
+				gate.Checkouts[root] = g
+				r.hermesLaunch(t, []byte("OWN"), len("OWN"), gate)
+				out, _ := r.hermesFire(t, gate, room)
+				if copied, _ := os.ReadDir(r.skills); !strings.Contains(out, "- late:s: S. (file: ") || len(copied) != len(g.Skills) || len(r.hermesPeek(t)) != 0 {
+					t.Errorf("%d of %d skills are copied, %q wait and the answer reads %q", len(copied), len(g.Skills), r.hermesPeek(t), out)
+				}
+				if n := strings.Count(out, "\n- late:"); (n == len(g.Skills)) != (long == 0 || long == 6 && room == 10000) {
+					t.Errorf("the answer names %d of %d skills: %q", n, len(g.Skills), out)
+				}
+				if n := len(out) + len("\n\n"); n > room {
+					t.Errorf("the answer holds %d characters past a room of %d", n, room)
+				}
+				if room >= 4000 && !strings.Contains(out, "quarantined-0 is left out") || strings.Contains(out, "quarantined-79 ") {
+					t.Errorf("the left-out lines are not cut after their first: %q", out)
+				}
+			})
+		}
 	}
 }
 

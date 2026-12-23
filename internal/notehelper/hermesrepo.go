@@ -48,15 +48,15 @@ func (b launchBudget) known() bool {
 // characters. sep is what the next block's separator costs (a blank line, or
 // nothing where no text precedes it); where names the channel for a checkout
 // it names; whole holds the roots handed whole. listed is what of left the skills
-// to list hold, their own bytes in it skills ([hermesRoom.lists]); cut whether they
-// pass it all the same; tells whether the answer names what the firing left out.
+// to list hold, their own bytes in it skills ([hermesRoom.lists]); tells whether the
+// answer names what the firing left out.
 type hermesRoom struct {
 	left, sep      int
 	count          func(string) int
 	where          string
 	whole          map[string]bool
 	listed, skills int
-	cut, tells     bool
+	tells          bool
 }
 
 // hermesLaunchRoom is the room the ephemeral prompt leaves the launch's
@@ -127,30 +127,29 @@ func (r *hermesRoom) take(h handedCheckout, said *skips) bool {
 // ordinary answer its own, and a list is never owed for good for its length.
 const hermesListingRoom = 4 << 10
 
-// lists is whether h's skills are listed whole in what is left beside leftOut, the
-// lines the answer names, and the line of a cut; or cut, the first the answer lists
-// and [hermesListingRoom] left. hold reserves it: a skill is copied, and no longer
-// owed, only where the answer then names it.
+// lists is whether h's skills are listed whole in what is left beside the line of a
+// cut; or cut, the first the answer lists and [hermesListingRoom] left. leftOut, the
+// lines the answer names, never decides it: they are cut for the skills
+// ([listingBudget.keepsSkills]). hold reserves the room of both: a skill is copied,
+// and no longer owed, only where the answer then names it.
 func (r *hermesRoom) lists(h handedCheckout, leftOut []string) (hold func(), fits bool) {
 	skills := r.skills + listingCost(skillsListing(h))
 	all := skills + listingCost(newListingBudgetWithin(maxListing-1).cutLine)
+	bound := min(r.left, maxListing)
+	if all > bound && (r.listed > 0 || r.left < hermesListingRoom) {
+		return nil, false
+	}
 	if r.tells {
 		all += listingCost(skippedListing(leftOut))
 	}
-	bound := min(r.left, maxListing)
-	cut := all > bound
-	if cut && (r.listed > 0 || r.left < hermesListingRoom) {
-		return nil, false
-	}
-	return func() { r.listed, r.skills, r.cut = min(all, bound), skills, cut }, true
+	return func() { r.listed, r.skills = min(all, bound), skills }, true
 }
 
 // hermesAnswer is what a Hermes run is handed of the checkouts claimed: each
 // one's instructions as its room took them ([hermesRoom.take]), then the
 // skills copied ([skillsListing]) and what was left out ([skippedListing]),
-// within what the room has left and [maxListing], the left out taken first
-// ([listingBudget.listings]), but after skills it has room for whole; "" for
-// nothing.
+// within what the room has left and [maxListing], the left out cut for the
+// skills ([listingBudget.keepsSkills]); "" for nothing.
 func hermesAnswer(handed []handedCheckout, skipped []string, r *hermesRoom) string {
 	var blocks []string
 	for _, h := range handed {
@@ -164,7 +163,7 @@ func hermesAnswer(handed []handedCheckout, skipped []string, r *hermesRoom) stri
 	}
 	// IN BYTES, which no character count passes, from what the blocks left.
 	b := newListingBudgetWithin(min(maxListing, r.left))
-	b.skillsFirst = r.listed > 0 && !r.cut
+	b.keepsSkills = true
 	skills, left := b.listings(handed, skipped)
 	return strings.Join(appendNonEmpty(appendNonEmpty(blocks, skills...), left), "\n\n")
 }

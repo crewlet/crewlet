@@ -649,9 +649,10 @@ type listingBudget struct {
 	left    int
 	cutLine string
 	cut     bool
-	// skillsFirst takes the skills before what was left out, where they were
-	// given their room ([hermesRoom.lists]).
-	skillsFirst bool
+	// keepsSkills lists the skills whole where they fit the bound alone, what was
+	// left out cut beside them, and else keeps them half of it: they are copied on
+	// the word that the answer names them ([hermesRoom.lists]).
+	keepsSkills bool
 }
 
 func newListingBudget() *listingBudget { return newListingBudgetWithin(maxListing) }
@@ -693,6 +694,17 @@ func (b *listingBudget) take(block string) string {
 	return b.cutLine
 }
 
+// takeHalf is [listingBudget.take] of block within half the bound, the rest of what
+// is left kept for what follows, which a cut of block does not cut.
+func (b *listingBudget) takeHalf(block string) string {
+	half := *b
+	half.left -= b.bound / 2
+	half.cut = b.cut || half.left < 0
+	kept := half.take(block)
+	b.left -= listingCost(kept)
+	return kept
+}
+
 // listingCost is what block takes of a bound on listings: its bytes and the blank
 // line before it, nothing for "".
 func listingCost(block string) int {
@@ -716,26 +728,31 @@ func appendNonEmpty(blocks []string, more ...string) []string {
 // what the firing left out ([skippedListing]) within b, in the order they
 // are shown (each checkout's, then the left out), the left-out lines taken
 // first: a checkout is claimed for good, so a file or skill it was not
-// handed is the model's to find only by the line naming it. Where all of it
+// handed is the model's to find only by the line naming it, but for a budget
+// that keeps the skills their room ([listingBudget.keepsSkills]). Where all of it
 // fits the bound, none is cut for the cut line's own room.
 func (b *listingBudget) listings(handed []handedCheckout, skipped []string) (skills []string, left string) {
 	left = skippedListing(skipped)
 	skills = make([]string, len(handed))
-	all := listingCost(left)
+	own := 0
 	for i, h := range handed {
 		skills[i] = skillsListing(h)
-		all += listingCost(skills[i])
+		own += listingCost(skills[i])
 	}
-	if all <= b.bound {
+	if own+listingCost(left) <= b.bound {
 		return skills, left
 	}
-	if !b.skillsFirst {
+	last := b.keepsSkills && own <= b.left
+	switch {
+	case !b.keepsSkills:
 		left = b.take(left)
+	case !last:
+		left = b.takeHalf(left)
 	}
 	for i, listing := range skills {
 		skills[i] = b.take(listing)
 	}
-	if b.skillsFirst {
+	if last {
 		left = b.take(left)
 	}
 	return skills, left
