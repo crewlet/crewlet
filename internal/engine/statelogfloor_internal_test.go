@@ -732,9 +732,7 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 			"identity-claiming one (%d)", len(res.Domains), len(identity))
 	}
 	for _, d := range res.Domains {
-		if d.Err != nil || d.Outcome != statelog.OutcomeApplied {
-			t.Fatalf("the readmission answered %+v on %s, want applied", d, d.Domain)
-		}
+		requireGate(t, s, "the readmission", d)
 	}
 	for _, r := range identity {
 		lister, ok := r.domain.(evictionLister)

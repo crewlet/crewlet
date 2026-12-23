@@ -1128,7 +1128,7 @@ func TestTheBacklogAlarmBorrowsEachChecksTimeout(t *testing.T) {
 				Purpose: gitlet.PurposeTip,
 				Def:     &gitlet.CheckDef{Name: c.name, Run: "make " + c.name, TimeoutSeconds: c.timeout},
 				Reason:  gitlet.QueueDispatch, QueuedAt: queued}})
-		engine.RequireAppliedForTest(t, e, gitlet.Domain{}.Name(), "queue "+c.name,
+		engine.RequireAppliedForTest(t, e, gitlet.Domain{}.Name(), fmt.Sprintf("queue %s (%+v)", c.name, res),
 			statelog.Result{Outcome: res.Outcome, Position: res.Position, OpID: opID}, err)
 	}
 	const lint = "web@111111111111 for main: lint (attempt 1)"

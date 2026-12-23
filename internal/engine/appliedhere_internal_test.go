@@ -13,8 +13,8 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// appliesWithin ends the wait for an applier that never reaches a durable write, one
-// that stopped among them, which nothing else would end before the suite's own timeout.
+// appliesWithin ends the wait for an applier that never reaches a durable write, which
+// nothing else would end before the suite's own timeout.
 //
 // LIVENESS ALONE: a minute, past the 20 and 30 seconds these cases give their other
 // waits, so it is never what a loaded runner fails first. No claim rests on how late an
@@ -38,6 +38,10 @@ func appliedHere(ctx context.Context, running *runningLog, res statelog.Result, 
 	case res.Outcome != statelog.OutcomePending || res.Position.IsZero():
 		return res, fmt.Errorf("the write answered %q at %s, want it applied, or pending at its position",
 			res.Outcome, res.Position)
+	}
+	// ASKED FIRST: a waiter that comes after the loop ended is never told.
+	if err := running.runner.Stopped(); err != nil {
+		return res, fmt.Errorf("the write is durable at %s and this node's applier has stopped: %w", res.Position, err)
 	}
 	wait, cancel := context.WithTimeout(ctx, appliesWithin)
 	defer cancel()
@@ -93,13 +97,20 @@ func mustEvict(t *testing.T, e *Engine, what, opID, node string) statelog.Result
 	})
 }
 
+// requireGate is [requireApplied] for one log's answer to a gate's gesture on s.
+func requireGate(t *testing.T, s *stateLog, what string, d DomainGate) statelog.Result {
+	t.Helper()
+	return requireApplied(t, s.Domain(d.Domain), fmt.Sprintf("%s on %q (%+v)", what, d.Domain, d),
+		statelog.Result{Outcome: d.Outcome, Position: d.Position, OpID: d.OpID}, d.Err)
+}
+
 // requirePushed is [requireApplied] for a push of one command, which it wants taken.
 func requirePushed(t *testing.T, e *Engine, what string, res gitlet.ProposeResult, err error) {
 	t.Helper()
-	requireApplied(t, e.core.Load().log.Domain(gitlet.Domain{}.Name()), what,
+	requireApplied(t, e.core.Load().log.Domain(gitlet.Domain{}.Name()), fmt.Sprintf("%s (%+v)", what, res),
 		statelog.Result{Outcome: res.Outcome, Position: res.Position, OpID: res.OpID}, err)
 	if got := res.Answer.Commands; len(got) != 1 || got[0].Result != gitlet.ResultOK {
-		t.Fatalf("%s: %+v, want its one command taken", what, got)
+		t.Fatalf("%s: %+v, want its one command taken", what, res)
 	}
 }
 
@@ -163,11 +174,12 @@ func TestAStagingWriteWaitsForAnApplierSlowerThanTheBudget(t *testing.T) {
 }
 
 // WHAT IS NOT APPLIED HERE IS STILL A FAILURE: a refused write, one nothing is known
-// of, a durable one the applier does not reach, and a durable one it passes without
-// applying, this node having been evicted below it.
+// of, a durable one the applier does not reach, one it passes without applying, this
+// node having been evicted below it, and one on an applier that stopped, at once.
 //
 // Mutations: answer applied once the wait ends, however it ended, and the write nobody
-// reached is taken for applied; ask no ledger, and so is the one the applier dropped.
+// reached is taken for applied; ask no ledger, and so is the one the applier dropped;
+// wait on a stopped applier, and its case is red with the wait's own end.
 func TestAStagingWriteThisNodeNeverAppliesIsAFailure(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
@@ -212,5 +224,15 @@ func TestAStagingWriteThisNodeNeverAppliesIsAFailure(t *testing.T) {
 	if reached := tracker.runner.Reached(); reached.Packed() < res.Position.Packed() {
 		t.Errorf("the applier stands at %s, want it past the dropped write at %s, or nothing dropped it",
 			reached, res.Position)
+	}
+
+	appendRecord(t, tracker, worklet.EvictionSubject("node-y").String(), []byte("no envelope"))
+	waitUntil(t, 20*time.Second, "the applier to stop on a record it cannot read", func() bool {
+		return tracker.runner.Stopped() != nil
+	})
+	ahead.Position = tracker.runner.Reached().At(1 << 30)
+	if got, err := appliedHere(t.Context(), tracker, ahead, nil); !errors.Is(err, statelog.ErrStopped) ||
+		errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a write on a stopped applier settled as %+v, %v, want the stop, not a wait's end", got, err)
 	}
 }

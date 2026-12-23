@@ -341,15 +341,7 @@ func TestACheckpointPastTheLogsEndRefusesTheNodesWrites(t *testing.T) {
 	stream := worklet.Domain{}.Stream().Name
 
 	// FIRST BOOT: an object with history on the log, and the log's end.
-	back, err := OpenBackends(t.Context(), &b, nil)
-	if err != nil {
-		t.Fatalf("OpenBackends: %v", err)
-	}
-	e, err := New(t.Context(), Options{Bootstrap: &b, Company: cfg, Backends: back})
-	if err != nil {
-		back.Close(context.Background())
-		t.Fatalf("New: %v", err)
-	}
+	e, back := bootNode(t, &b, cfg)
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
 	mustEvict(t, e, "the write before the restore", "op-evict-x", "node-x")
 	end := endOf(t, e.core.Load().log.Domain(worklet.Domain{}.Name()))
@@ -366,7 +358,6 @@ func TestACheckpointPastTheLogsEndRefusesTheNodesWrites(t *testing.T) {
 			`UPDATE statelog_cursor SET seq = ? WHERE stream = ?`, ahead, stream)
 		return err
 	}); err != nil {
-		back.Close(context.Background())
 		t.Fatalf("stage the checkpoint: %v", err)
 	}
 	back.Close(context.Background())
