@@ -202,7 +202,7 @@ func heldOurs(failed string) string {
 }
 
 // heldReap is [heldReapKept] removing the last dead entry too.
-func heldReap() string { return heldReapKept() + "; " + heldDeadGone }
+func heldReap() string { return heldReapKept() + "; " + heldDeadGone() }
 
 // heldReapKept is the shell, under the lock of the shared hold "$k" names, that
 // sorts its entries: "$o"'s, where set, the run's own (m); each other one live
@@ -221,7 +221,7 @@ func heldReapKept() string {
 }
 
 // heldLeaseReap is [heldLeaseReapKept] removing the last dead entry too.
-func heldLeaseReap() string { return heldLeaseReapKept() + "; " + heldDeadGone }
+func heldLeaseReap() string { return heldLeaseReapKept() + "; " + heldDeadGone() }
 
 // heldLeaseReapKept is [heldReapKept] with the lease alone deciding. A killed run's
 // token record stands while its box is kept, and a skill's hold refuses others
@@ -239,7 +239,9 @@ func heldLeaseReapKept() string {
 // entry is taken for one killed before its run wrote, and what stands there for the
 // person's; and its time and its text's sum still tell the next look, where the
 // person's own could not go back, whether anybody edited the file since.
-var heldDeadGone = `{ [ -z "$r" ] || ` + removeAny(`"$r"`) + `; }`
+func heldDeadGone() string {
+	return `{ [ -z "$r" ] || ` + removeAny(`"$r"`) + `; }`
+}
 
 // heldReapBy is [heldReapKept], proof what proves an entry live beside its lease,
 // edited whether "$t" was changed since the entry "$f"'s holder was last alive.
@@ -255,7 +257,7 @@ func heldReapBy(proof, edited string) string {
 		`b=1; continue;; esac; %[4]s; if [ "$hrg" -lt %[2]d ]; then b=1; continue; fi; `+
 		`if [ -z "$r" ] || [ "$f" -nt "$r" ]; then n=$f; f=$r; r=$n; fi; [ -z "$f" ] || %[3]s; done; `+
 		`[ -z "$b" ] || %[8]s`, proof, heldLapseSeconds, removeAny(`"$f"`), heldAge, heldTime(`"$f"`), edited,
-		heldTime(`"$k.lock"`), heldDeadGone)
+		heldTime(`"$k.lock"`), heldDeadGone())
 }
 
 // heldTime is the shell setting hra to when the file the shell word names was
@@ -320,14 +322,16 @@ const heldEdited = `hedited() { [ -z "${hed-}" ] || { [ -z "${che-}" ] && { [ -z
 // starts from the person's own and never takes the run's for it; COPY is opened
 // as the words ask FILE to be, so giving it back closes nothing again. Any
 // other failure is said and fails.
-var heldBack = heldEdited + `hback() { if ` + liveFileOnly(`"$1"`) + ` 2> /dev/null; then if [ -e "$3" ]; then ` +
-	`rm -f "$1" 2> /dev/null && { hedited "$4" "removed, as there was none before that run"; return 0; }; elif [ ! -e "$2" ]; then return 0; else ` +
-	`hmode "$2"; hbm=$hmo; hmode "$1"; hbs=; hbc=$(od -An -v -tx1 "$2") && hbo=$(od -An -v -tx1 "$1" 2> /dev/null) && ` +
-	`[ "$hbo" = "$hbc" ] && hbs=1; { [ -n "$hbs" ] || cat "$2" > "$1"; } 2> /dev/null && ` +
-	`{ [ -z "$hbm" ] || [ "$hbm" = "$hmo" ] || chmod "$hbm" "$1" 2> /dev/null || echo "crewlet: $4 was put back, but not its mode $hbm" >&2; [ -n "$hbs" ] || hedited "$4" "given back as it was before that run"; return 0; }; ` +
-	`if [ -f "$1" ] && [ ! -w "$1" ]; then echo "crewlet: $4 was not put back: it changed under a run and is read-only. ` +
-	`Make it writable (chmod u+w) for the next launch to put your own back from $2, or delete $2 to keep the file as it is" >&2; ` +
-	`chmod u+w "$2" 2> /dev/null; return ` + heldKeeps + `; fi; fi; fi; echo "crewlet: $4 was not put back from $2" >&2; return 1; }; `
+func heldBack() string {
+	return heldEdited + `hback() { if ` + liveFileOnly(`"$1"`) + ` 2> /dev/null; then if [ -e "$3" ]; then ` +
+		`rm -f "$1" 2> /dev/null && { hedited "$4" "removed, as there was none before that run"; return 0; }; elif [ ! -e "$2" ]; then return 0; else ` +
+		`hmode "$2"; hbm=$hmo; hmode "$1"; hbs=; hbc=$(od -An -v -tx1 "$2") && hbo=$(od -An -v -tx1 "$1" 2> /dev/null) && ` +
+		`[ "$hbo" = "$hbc" ] && hbs=1; { [ -n "$hbs" ] || cat "$2" > "$1"; } 2> /dev/null && ` +
+		`{ [ -z "$hbm" ] || [ "$hbm" = "$hmo" ] || chmod "$hbm" "$1" 2> /dev/null || echo "crewlet: $4 was put back, but not its mode $hbm" >&2; [ -n "$hbs" ] || hedited "$4" "given back as it was before that run"; return 0; }; ` +
+		`if [ -f "$1" ] && [ ! -w "$1" ]; then echo "crewlet: $4 was not put back: it changed under a run and is read-only. ` +
+		`Make it writable (chmod u+w) for the next launch to put your own back from $2, or delete $2 to keep the file as it is" >&2; ` +
+		`chmod u+w "$2" 2> /dev/null; return ` + heldKeeps + `; fi; fi; fi; echo "crewlet: $4 was not put back from $2" >&2; return 1; }; `
+}
 
 // sharedRestore is the shell giving the file "$t" back from the shared hold
 // "$k" names ([heldBack]), naming the shell word l; kept is what follows where
@@ -398,7 +402,7 @@ func holdHomeWith(live, held string, terms holdTerms) string {
 		"OURS", heldOurs("$l was not held"), "JUDGE", terms.judge, "ALONE", terms.alone, "ENTRY", terms.entry,
 		"RESTORE", sharedRestore(`"$l"`, ":"), "KLOST", lostFile(`"$k"`)+" || "+lostFile(`"$k`+heldNone+`"`),
 		"GONE", removeAny(`"$f"`), "TARGET", homeTarget(`"$l"`, "t"), "LIVE", live, "HELD", held).Replace(
-		`( ` + heldCopy + heldBack + `l=LIVE; h=HELD; [ ! -e "$h" ] && [ ! -e "$hNONE" ] && [ ! -L "$hLINK" ] || ` + stands + `; ` +
+		`( ` + heldCopy + heldBack() + `l=LIVE; h=HELD; [ ! -e "$h" ] && [ ! -e "$hNONE" ] && [ ! -L "$hLINK" ] || ` + stands + `; ` +
 			`mkdir -p "$(dirname "$h")" || exit 1; ` +
 			`if [ -L "$l" ] && [ ! -e "$l" ]; then mv -f "$l" "$hLINK"; ` + aside + `; fi; TARGET; ` +
 			`o=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n'); [ -n "$o" ] || exit 1; k=$tSHARED; ` +
@@ -411,7 +415,7 @@ func holdHomeWith(live, held string, terms holdTerms) string {
 			`{ ln "$k.lockn.$o" "$k" 2> /dev/null || { OURS; [ -e "$k" ] || mv -f "$k.lockn.$o" "$k"; }; }; ` +
 			`hlx=$?; rm -f "$k.lockn.$o"; [ "$hlx" = 0 ]; ` +
 			`else ( set -C; : > "$kNONE" ) 2> /dev/null || { OURS; [ -e "$kNONE" ] || ` +
-			`{ echo "crewlet: $l was not held: $kNONE could not be made" >&2; false; }; }; fi; }; } && mkdir -p "$k.d" && ENTRY > "$k.d/$o" && ` + heldDeadGone + ` && ` +
+			`{ echo "crewlet: $l was not held: $kNONE could not be made" >&2; false; }; }; fi; }; } && mkdir -p "$k.d" && ENTRY > "$k.d/$o" && ` + heldDeadGone() + ` && ` +
 			`if [ -e "$k" ]; then hcopy "$k" "$hPART" && mv -f "$hPART" "$h"; else : > "$hNONE"; fi` + write + ` )`)
 }
 
@@ -629,7 +633,7 @@ func putBackHomeWord(live, held, box, reap, look string, kind sandbox.HomeLeftKi
 		"NONELOST", lostFile(none), "HELDLOST", lostFile(h),
 		"HELD", held, "NONE", held+heldNone, "LIVE", live, "LINK", held+heldLink, "PART", held+heldPart,
 		"TARGET", held+heldTarget, "TOKEN", held+heldToken, "BOXID", shellword.Quote(box),
-	).Replace(`{ ` + heldMode + heldBack + `crkp= crb=BOXID crh=HELD crn=NONE crl=LIVE crk=LINK crp=PART crt=TARGET cro=TOKEN crhl= crs=; PARTGONE; ` +
+	).Replace(`{ ` + heldMode + heldBack() + `crkp= crb=BOXID crh=HELD crn=NONE crl=LIVE crk=LINK crp=PART crt=TARGET cro=TOKEN crhl= crs=; PARTGONE; ` +
 		`if SHAREDHERE; then crs=1; SHAREDBACK || case $? in 3) crhl=1;; ` + heldKeeps + `) crkp=1;; *) false;; esac; ` +
 		`elif [ -L "$crk" ]; then { LIVEFILE && rm -f "$crl" && mv -f "$crk" "$crl"; } 2> /dev/null || ` +
 		`{ echo "crewlet: $crl was not put back from $crk" >&2; false; }; ` +
@@ -689,10 +693,10 @@ func dropDeadHold(live string) string {
 		"KLOST", lostFile(`"$k"`)+" || "+lostFile(`"$k`+heldNone+`"`), "GONE", removeAny(`"$f"`), "LOCK", heldLockNow(),
 		"OURS", heldOurs("$l was not put back"), "REAP", heldLeaseReapKept(), "STANDS", sharedStands(`"$t"`), "NONE", heldNone,
 		"SHARED", heldShared, "TARGET", homeTarget(`"$l"`, "t"), "LIVE", live).Replace(
-		`( ` + heldMode + heldBack + `l=LIVE; TARGET; [ -n "$t" ] || exit 0; k=$tSHARED o=; ` +
+		`( ` + heldMode + heldBack() + `l=LIVE; TARGET; [ -n "$t" ] || exit 0; k=$tSHARED o=; ` +
 			`set -- "$k.lock"*; [ -e "$1" ] || STANDS || exit 0; LOCK; REAP; ` +
 			`[ -z "$b" ] || exit 0; OURS; ` +
-			`if [ -n "$r" ] && ! { KLOST; } && { [ -e "$k" ] || [ -e "$kNONE" ]; }; then RESTORE; fi; ` + heldDeadGone + `; ` +
+			`if [ -n "$r" ] && ! { KLOST; } && { [ -e "$k" ] || [ -e "$kNONE" ]; }; then RESTORE; fi; ` + heldDeadGone() + `; ` +
 			`for f in "$k" "$kNONE"; do GONE; done; rmdir "$k.d" 2> /dev/null || : )`)
 }
 

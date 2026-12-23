@@ -61,15 +61,17 @@ const (
 // that request is the session's in the awk variable own, else 1 where the log
 // shows a request asked, 0 where not, then the directory its Grok started in,
 // none where the log names none, two that differ, or in another form.
-var grokWhoseLog = `BEGIN { at = ` + awkString(grokServingAt) + `; end = ` + awkString(grokServingEnd) + ` } ` +
-	`index($0, ` + awkString(grokServingOpen) + `) == 1 && (i = index($0, at)) { ` +
-	`p = substr($0, i + length(at)); n = length(p) - length(end); ` +
-	`if (n < 1 || substr(p, n + 1) != end || (dir != "" && dir != substr(p, 1, n))) bad = 1; else dir = substr(p, 1, n) } ` +
-	`index($0, ` + awkString(grokStepPrefix) + `) == 1 { asked = 1 } ` +
-	`index($0, ` + awkString(grokTurnPrefix) + `) == 1 || index($0, ` + awkString(grokUsagePrefix) + `) == 1 { ` +
-	`asked = 1; if (index($0, own)) { print "own"; done = 1; exit } } ` +
-	`index($0, ` + awkString(grokUsagePrefix) + `) == 1 { exit } ` +
-	`END { if (!done) print (asked + 0) (bad ? "" : dir) }`
+func grokWhoseLog() string {
+	return `BEGIN { at = ` + awkString(grokServingAt) + `; end = ` + awkString(grokServingEnd) + ` } ` +
+		`index($0, ` + awkString(grokServingOpen) + `) == 1 && (i = index($0, at)) { ` +
+		`p = substr($0, i + length(at)); n = length(p) - length(end); ` +
+		`if (n < 1 || substr(p, n + 1) != end || (dir != "" && dir != substr(p, 1, n))) bad = 1; else dir = substr(p, 1, n) } ` +
+		`index($0, ` + awkString(grokStepPrefix) + `) == 1 { asked = 1 } ` +
+		`index($0, ` + awkString(grokTurnPrefix) + `) == 1 || index($0, ` + awkString(grokUsagePrefix) + `) == 1 { ` +
+		`asked = 1; if (index($0, own)) { print "own"; done = 1; exit } } ` +
+		`index($0, ` + awkString(grokUsagePrefix) + `) == 1 { exit } ` +
+		`END { if (!done) print (asked + 0) (bad ? "" : dir) }`
+}
 
 // grokCharged defines grokcharged, whether the daemon log $1 is charged to the
 // run, its session $s: 0 for one that is, 1 for one that is not, another box's or
@@ -82,7 +84,7 @@ var grokWhoseLog = `BEGIN { at = ` + awkString(grokServingAt) + `; end = ` + awk
 func grokCharged(paths Paths) string {
 	return homeInsideShell(paths.Home) + whoseShell(paths.Home) + `grokall=; ! crinhome ` + shellword.Quote(paths.GrokDaemonLogs()) + ` || grokall=1
 grokcharged() { [ -z "$grokall" ] || return 0
-gd=$(awk -v own='"conversationId":"'"${s-}"'"' ` + shellword.Quote(grokWhoseLog) + ` "$1" 2> /dev/null) || return 3
+gd=$(awk -v own='"conversationId":"'"${s-}"'"' ` + shellword.Quote(grokWhoseLog()) + ` "$1" 2> /dev/null) || return 3
 [ "$gd" != own ] || return 0
 crwhose "${gd#?}"; case $?$gd in 0*) return 0 ;; 1* | 20*) return 1 ;; esac; return 2; }
 `

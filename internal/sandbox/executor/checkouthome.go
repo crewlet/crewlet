@@ -438,7 +438,7 @@ func (h checkoutHome) launchConfig(paths Paths, spec checkoutSpec, repos []strin
 		// THE LOCK AND THE REMOVAL ARE THIS PACKAGE'S SHELL, which the run's end
 		// and the clear run too, so the helper holds a copy by one protocol.
 		config["share"] = map[string]string{"held": h.copied, "box": h.box, "lock": copyLockShell(),
-			"gone": copyGoneShell}
+			"gone": copyGoneShell()}
 	}
 	if spec.ListedAs != "" {
 		config["listedAs"] = spec.ListedAs

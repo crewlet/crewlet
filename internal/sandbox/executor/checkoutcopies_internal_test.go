@@ -518,7 +518,7 @@ func TestAChangedSkillFileIsSetAsideAsItsCopyGoes(t *testing.T) {
 			}
 			putAt(t, shared+copyLists+"/repo:s", copyListOf("f "+file, "S", "f notes", "N"))
 			putAt(t, shared+heldShared+".lock", "held")
-			argv := append(slices.Clone(sh.argv), "-c", copyGoneShell, "crewlet-copies", shared, "repo:s", "held")
+			argv := append(slices.Clone(sh.argv), "-c", copyGoneShell(), "crewlet-copies", shared, "repo:s", "held")
 			out, err := exec.CommandContext(t.Context(), argv[0], argv[1:]...).CombinedOutput() //nolint:gosec // a shell of this machine's
 			if err != nil {
 				t.Errorf("%s, %s: the removal failed: %v\n%s", sh.name, name, err, out)
@@ -573,7 +573,7 @@ func TestACopysListLeadsNowhereElse(t *testing.T) {
 		}
 		putAt(t, shared+copyLists+"/repo:s", copyListOf(entries...))
 		putAt(t, shared+heldShared+".lock", "held")
-		argv := append(slices.Clone(sh.argv), "-c", copyGoneShell, "crewlet-copies", shared, "repo:s", "held")
+		argv := append(slices.Clone(sh.argv), "-c", copyGoneShell(), "crewlet-copies", shared, "repo:s", "held")
 		out, err := exec.CommandContext(t.Context(), argv[0], argv[1:]...).CombinedOutput() //nolint:gosec // a shell of this machine's
 		if err != nil {
 			t.Errorf("%s: the removal failed: %v\n%s", sh.name, err, out)

@@ -423,7 +423,7 @@ func TestEveryRecordedGrokLogNamesWhereItsGrokStarted(t *testing.T) {
 		t.Fatalf("no recorded log was found (%v)", err)
 	}
 	for _, log := range logs {
-		out := string(runSh(t, "awk -v own=none "+shellword.Quote(grokWhoseLog)+" "+shellword.Quote(log)))
+		out := string(runSh(t, "awk -v own=none "+shellword.Quote(grokWhoseLog())+" "+shellword.Quote(log)))
 		if out != "1/home/user\n" && out != "1/home/user/work\n" {
 			t.Errorf("%s reads %q, want a request asked and the directory its recording ran in", log, out)
 		}

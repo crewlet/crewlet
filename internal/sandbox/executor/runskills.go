@@ -174,7 +174,7 @@ func holdRunSkills(skills []runSkill, dir string, held func(string) string, path
 	}
 	hold := holdHomeWith(`"$skl"`, `"$skh"`, holdTerms{
 		reap:  heldLeaseReapKept(),
-		judge: strings.NewReplacer("BOXID", q(paths.Box), "TARGET", heldTarget, "TOKEN", heldToken).Replace(skillJudge),
+		judge: strings.NewReplacer("BOXID", q(paths.Box), "TARGET", heldTarget, "TOKEN", heldToken).Replace(skillJudge()),
 		alone: skillUnheld,
 		entry: `printf '%s\n%s\n%s\n%s\n' "$hn" "$h" ` + q(paths.Box) + ` "$skw"`,
 		text:  `"$sks/$skn"`,
@@ -224,14 +224,16 @@ func skillDirGone() string {
 // joins only a text that is its own: every entry's, and the file's too unless
 // that was never written (absent, or the home's own as held: a run killed
 // between its entry and its text, [heldWrite]).
-var skillJudge = `hjo= hjx=; for f in "$k.d"/*; do [ "$f" != "$r" ] && [ -f "$f" ] && [ ! -L "$f" ] || continue; eh= ep= eb= ew=; ` +
-	`{ IFS= read -r eh; IFS= read -r ep; IFS= read -r eb; IFS= read -r ew; } < "$f" || :; ` +
-	`if [ "$ep" = "$h" ] && [ "$eb" = BOXID ]; then rm -f "$f"; continue; fi; hjo=1; [ "$ew" = "$skw" ] || hjx=1; done; ` +
-	`[ -z "$hjo" ] || [ ! -e "$t" ] || hsame "$t" "$sks/$skn" || hsame "$t" "$k" || hjx=1; ` +
-	`if [ -n "$hjx" ]; then ` +
-	`rm -f "$hTARGET" "$hTOKEN"; echo "crewlet: $l is in use by another run with another text under the same name, ` +
-	`so this run was not started: launch it again once that run has ended, or ` + strconv.Itoa(heldLapseSeconds/60) +
-	` minutes after it was killed" >&2; exit 1; fi; `
+func skillJudge() string {
+	return `hjo= hjx=; for f in "$k.d"/*; do [ "$f" != "$r" ] && [ -f "$f" ] && [ ! -L "$f" ] || continue; eh= ep= eb= ew=; ` +
+		`{ IFS= read -r eh; IFS= read -r ep; IFS= read -r eb; IFS= read -r ew; } < "$f" || :; ` +
+		`if [ "$ep" = "$h" ] && [ "$eb" = BOXID ]; then rm -f "$f"; continue; fi; hjo=1; [ "$ew" = "$skw" ] || hjx=1; done; ` +
+		`[ -z "$hjo" ] || [ ! -e "$t" ] || hsame "$t" "$sks/$skn" || hsame "$t" "$k" || hjx=1; ` +
+		`if [ -n "$hjx" ]; then ` +
+		`rm -f "$hTARGET" "$hTOKEN"; echo "crewlet: $l is in use by another run with another text under the same name, ` +
+		`so this run was not started: launch it again once that run has ended, or ` + strconv.Itoa(heldLapseSeconds/60) +
+		` minutes after it was killed" >&2; exit 1; fi; `
+}
 
 // releaseRunSkills is the shell giving up every skill the box holds in dir,
 // by the records it holds them by ([putBackHomeAt]): run by the run's script

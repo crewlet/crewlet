@@ -75,8 +75,10 @@ const copyAt = `crat() { crb=${1##*/} crp=; [ "$crb" = "$1" ] || crp=/${1%/*}; `
 // it does not, said. A removal asks right before each thing it removes or writes,
 // starting no program for it: at the bound it takes seconds, and one that stood
 // still past the lock's break finds another run's copy under the same name.
-var copyOurs = `crhas() { crt=; { IFS= read -r crt < "$k.lock"; } 2> /dev/null; [ -n "$crt" ] && [ "$crt" = "$hln" ]; }; ` +
-	`crours() { crhas || ` + heldOurs("the copied skill $crd was not taken out whole") + `; }; `
+func copyOurs() string {
+	return `crhas() { crt=; { IFS= read -r crt < "$k.lock"; } 2> /dev/null; [ -n "$crt" ] && [ "$crt" = "$hln" ]; }; ` +
+		`crours() { crhas || ` + heldOurs("the copied skill $crd was not taken out whole") + `; }; `
+}
 
 // copyAside is the shell function `craside SUM` setting "$crx", a changed SKILL.md of
 // the copy "$crd", aside as its removal finds it, its directory entered and SUM its
@@ -99,36 +101,38 @@ const copyAside = `craside() { crz=${1#????????}; for cry in "${1%"$crz"}" "$1";
 // files changed, for it to set aside; that is said once. A damaged list goes for a
 // deleted one, all of it a person's. It answers 3, nothing removed, where no
 // program here tells a checksum.
-var copyGone = copySums + copyAt + copyOurs + copyAside + `crgone() ( LC_ALL=C; export LC_ALL; crl=$1` + copyLists + `/$2 crd=$1/$2; ` +
-	`[ -e "$crl" ] || [ -L "$crl" ] || exit 0; crx=1; ` +
-	`if [ -f "$crl" ] && [ ! -L "$crl" ]; then cat "$crl" > /dev/null 2>&1 || ` +
-	`{ echo "crewlet: the list of what was copied to $crd cannot be read, so all of it stays" >&2; exit 1; }; ` +
-	`[ "$(tail -n 1 "$crl")" != end ] || ! head -n 1 "$crl" | grep -Eqx 'copy (-|[0-9a-f]{64})' || ` +
-	`sed '1d;$d' "$crl" | grep -Evq '^(d|[fx] [0-9a-f]{64}) .' || crx=; fi; ` +
-	`[ -z "$crx" ] || { echo "crewlet: the list of what was copied to $crd is damaged, so all of it stays as a person's own" >&2; ` +
-	`crours; rm -f "$crl"; exit 0; }; ` +
-	`[ -d "$crd" ] && [ ! -L "$crd" ] || { crours; rm -f "$crl"; exit 0; }; ` +
-	`crh=; ! grep -q '^[fx] ' "$crl" || crh=1; [ -z "$crh" ] || [ -n "$crs" ] || exit 3; ` +
-	`[ "$(head -n 1 "$crl")" != 'copy -' ] || crh=; ` +
-	`crours; chmod u+rwx "$crd" 2> /dev/null; cd -P "$crd" 2> /dev/null || ` +
-	`{ echo "crewlet: the copied skill $crd cannot be entered, so it stays" >&2; exit 1; }; cro=$(pwd -P) crf=; ` +
-	`crno() { echo "crewlet: the list of what was copied to $crd names $1, which is no entry of it, so that was left alone" >&2; }; ` +
-	`while IFS= read -r crx; do case $crx in d\ *) ! crat "${crx#d }" || [ -L "./$crb" ] || [ ! -d "./$crb" ] || ` +
-	`chmod u+rwx "./$crb" 2> /dev/null;; esac; done < "$crl"; ` +
-	`while IFS= read -r crx; do case $crx in [fx]\ *) ;; *) continue;; esac; crx=${crx#??}; crw=${crx%% *} crx=${crx#* } crr=0; ` +
-	`crat "$crx" || crr=$?; case $crr in 1) continue;; 2) crno "$crx"; continue;; esac; ` +
-	`[ -f "./$crb" ] && [ ! -L "./$crb" ] || continue; { crv=$($crs < "./$crb"); } 2> /dev/null || ` +
-	`{ [ -z "$crh" ] || echo "crewlet: $crd/$crx cannot be read, so it stays as one changed since" >&2; continue; }; ` +
-	`[ "${crv%% *}" = "$crw" ] || { [ "$crb" != SKILL.md ] || craside "${crv%% *}" || crf=1; continue; }; ` +
-	`crours; rm -f "./$crb" || crf=1; done < "$crl"; ` +
-	`[ -z "$crf" ] || { echo "crewlet: the copied skill $crd was not taken out whole" >&2; exit 1; }; ` +
-	`grep '^d ' "$crl" | sort -r | while IFS= read -r crx; do crr=0; crat "${crx#d }" || crr=$?; crhas || exit 1; ` +
-	`case $crr in 0) rmdir "./$crb" 2> /dev/null;; 2) crno "${crx#d }";; esac; done; ` +
-	`cd /; crours; if rmdir "$crd" 2> /dev/null; then crours; rm -f "$crl"; exit 0; fi; crn=$k.lockn.$hln; ` +
-	`{ echo 'copy -'; sed '1d;$d' "$crl" | while IFS= read -r crx; do crw=${crx#??} crr=-f; case $crx in d\ *) crr=-d;; *) crw=${crw#* };; esac; ` +
-	`! crat "$crw" || [ -L "./$crb" ] || [ ! "$crr" "./$crb" ] || printf '%s\n' "$crx"; done; echo end; } > "$crn" && { crhas || rm -f "$crn"; crours; mv -f "$crn" "$crl"; } || ` +
-	`{ echo "crewlet: the list of what is left of the skill copied to $crd was not written" >&2; exit 1; }; ` +
-	`[ -z "$crh" ] || echo "crewlet: $crd holds files that did not come with the skill copied there, or were changed since, so they stay" >&2 ); `
+func copyGone() string {
+	return copySums + copyAt + copyOurs() + copyAside + `crgone() ( LC_ALL=C; export LC_ALL; crl=$1` + copyLists + `/$2 crd=$1/$2; ` +
+		`[ -e "$crl" ] || [ -L "$crl" ] || exit 0; crx=1; ` +
+		`if [ -f "$crl" ] && [ ! -L "$crl" ]; then cat "$crl" > /dev/null 2>&1 || ` +
+		`{ echo "crewlet: the list of what was copied to $crd cannot be read, so all of it stays" >&2; exit 1; }; ` +
+		`[ "$(tail -n 1 "$crl")" != end ] || ! head -n 1 "$crl" | grep -Eqx 'copy (-|[0-9a-f]{64})' || ` +
+		`sed '1d;$d' "$crl" | grep -Evq '^(d|[fx] [0-9a-f]{64}) .' || crx=; fi; ` +
+		`[ -z "$crx" ] || { echo "crewlet: the list of what was copied to $crd is damaged, so all of it stays as a person's own" >&2; ` +
+		`crours; rm -f "$crl"; exit 0; }; ` +
+		`[ -d "$crd" ] && [ ! -L "$crd" ] || { crours; rm -f "$crl"; exit 0; }; ` +
+		`crh=; ! grep -q '^[fx] ' "$crl" || crh=1; [ -z "$crh" ] || [ -n "$crs" ] || exit 3; ` +
+		`[ "$(head -n 1 "$crl")" != 'copy -' ] || crh=; ` +
+		`crours; chmod u+rwx "$crd" 2> /dev/null; cd -P "$crd" 2> /dev/null || ` +
+		`{ echo "crewlet: the copied skill $crd cannot be entered, so it stays" >&2; exit 1; }; cro=$(pwd -P) crf=; ` +
+		`crno() { echo "crewlet: the list of what was copied to $crd names $1, which is no entry of it, so that was left alone" >&2; }; ` +
+		`while IFS= read -r crx; do case $crx in d\ *) ! crat "${crx#d }" || [ -L "./$crb" ] || [ ! -d "./$crb" ] || ` +
+		`chmod u+rwx "./$crb" 2> /dev/null;; esac; done < "$crl"; ` +
+		`while IFS= read -r crx; do case $crx in [fx]\ *) ;; *) continue;; esac; crx=${crx#??}; crw=${crx%% *} crx=${crx#* } crr=0; ` +
+		`crat "$crx" || crr=$?; case $crr in 1) continue;; 2) crno "$crx"; continue;; esac; ` +
+		`[ -f "./$crb" ] && [ ! -L "./$crb" ] || continue; { crv=$($crs < "./$crb"); } 2> /dev/null || ` +
+		`{ [ -z "$crh" ] || echo "crewlet: $crd/$crx cannot be read, so it stays as one changed since" >&2; continue; }; ` +
+		`[ "${crv%% *}" = "$crw" ] || { [ "$crb" != SKILL.md ] || craside "${crv%% *}" || crf=1; continue; }; ` +
+		`crours; rm -f "./$crb" || crf=1; done < "$crl"; ` +
+		`[ -z "$crf" ] || { echo "crewlet: the copied skill $crd was not taken out whole" >&2; exit 1; }; ` +
+		`grep '^d ' "$crl" | sort -r | while IFS= read -r crx; do crr=0; crat "${crx#d }" || crr=$?; crhas || exit 1; ` +
+		`case $crr in 0) rmdir "./$crb" 2> /dev/null;; 2) crno "${crx#d }";; esac; done; ` +
+		`cd /; crours; if rmdir "$crd" 2> /dev/null; then crours; rm -f "$crl"; exit 0; fi; crn=$k.lockn.$hln; ` +
+		`{ echo 'copy -'; sed '1d;$d' "$crl" | while IFS= read -r crx; do crw=${crx#??} crr=-f; case $crx in d\ *) crr=-d;; *) crw=${crw#* };; esac; ` +
+		`! crat "$crw" || [ -L "./$crb" ] || [ ! "$crr" "./$crb" ] || printf '%s\n' "$crx"; done; echo end; } > "$crn" && { crhas || rm -f "$crn"; crours; mv -f "$crn" "$crl"; } || ` +
+		`{ echo "crewlet: the list of what is left of the skill copied to $crd was not written" >&2; exit 1; }; ` +
+		`[ -z "$crh" ] || echo "crewlet: $crd holds files that did not come with the skill copied there, or were changed since, so they stay" >&2 ); `
+}
 
 // copySumless is what is said, once however many copies it is of, where a hold
 // was given up and copies stay for want of a program to check them with.
@@ -136,7 +140,9 @@ const copySumless = "neither sha256sum nor shasum is here to tell what was copie
 
 // copyGoneShell is the shell the helper takes one copy out by, "$1" the
 // directory, "$2" its name and "$3" the token the helper holds the lock by.
-var copyGoneShell = copyGone + `k=$1` + heldShared + ` hln=$3 crr=0; crgone "$1" "$2" || crr=$?; [ "$crr" != 3 ] || echo "` + copySumless + `" >&2; exit "$crr"`
+func copyGoneShell() string {
+	return copyGone() + `k=$1` + heldShared + ` hln=$3 crr=0; crgone "$1" "$2" || crr=$?; [ "$crr" != 3 ] || echo "` + copySumless + `" >&2; exit "$crr"`
+}
 
 // mountTable lists the mounts a process sees, the fifth field of a line where.
 const mountTable = "/proc/self/mountinfo"
@@ -163,7 +169,7 @@ const copyMine = `crmy() { crm=; for f in "$k.d"/*; do [ -f "$f" ] && [ ! -L "$f
 func releaseCopies(skills, held, box string) string {
 	q := shellword.Quote
 	return strings.NewReplacer("SKILLS", q(skills), "HELDPATH", q(held), "TARGET", heldTarget,
-		"TOKEN", heldToken, "RETAKE", copyRetake, "SHARED", heldShared, "MOUNTS", mountTable, "FUNCTION", copyGone,
+		"TOKEN", heldToken, "RETAKE", copyRetake, "SHARED", heldShared, "MOUNTS", mountTable, "FUNCTION", copyGone(),
 		"MINE", strings.ReplaceAll(copyMine, "BOXID", q(box)),
 		"EVERYLIST", `"$t`+copyLists+`"/* "$t`+copyLists+`"/.[!.]* "$t`+copyLists+`"/..?*`, "LISTS", copyLists, "SUMLESS", copySumless,
 		"LOCK", heldLock("$t was not looked over for the run's copied skills"), "REAP", heldReap(),
