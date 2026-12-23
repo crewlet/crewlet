@@ -2460,16 +2460,18 @@ copilot:
   sign_in_env: ["GH_TOKEN", "GITHUB_TOKEN"]
   # Which endpoint a call reaches where an entry's env names a provider of its
   # own, and the GitHub host its sign-in and API requests go to (`copilot help
-  # environment`, 1.0.129), none of it a credential: two entries that differ
+  # environment`, 1.0.129, and two API addresses that help leaves out, measured),
+  # none of it a credential: two entries that differ
   # here are two sign-ins, and a session one ran is not continued under the
   # other. COPILOT_PROVIDERS_CONFIG is a file's path, which is all the entry
   # names: the providers in the file are the box's.
   identity_env: ["COPILOT_PROVIDERS_CONFIG", "COPILOT_PROVIDER_BASE_URL", "COPILOT_PROVIDER_TYPE",
-    "COPILOT_PROVIDER_WIRE_API", "COPILOT_GH_HOST", "GH_HOST"]
+    "COPILOT_PROVIDER_WIRE_API", "COPILOT_GH_HOST", "GH_HOST", "COPILOT_API_URL", "COPILOT_DEBUG_GITHUB_API_URL"]
   # The two it can go to: GitHub, and a provider of the entry's own, whose key,
   # key command, bearer token and headers each sign a request in.
   sign_in_routes:
-    - {id: github, address: [COPILOT_GH_HOST, GH_HOST], signs: [COPILOT_GITHUB_TOKEN, GH_TOKEN, GITHUB_TOKEN]}
+    - {id: github, address: [COPILOT_GH_HOST, GH_HOST, COPILOT_API_URL, COPILOT_DEBUG_GITHUB_API_URL],
+       signs: [COPILOT_GITHUB_TOKEN, GH_TOKEN, GITHUB_TOKEN]}
     - {id: provider,
        address: [COPILOT_PROVIDERS_CONFIG, COPILOT_PROVIDER_BASE_URL, COPILOT_PROVIDER_TYPE,
          COPILOT_PROVIDER_WIRE_API],
@@ -2787,10 +2789,11 @@ grok:
   # variable and this is not that program.
   api_key_env: "XAI_API_KEY"
   # Where the key is sent, and the models list fetched from (measured on
-  # 2.0.15: each call asks the base's /v1/api-key first).
-  identity_env: ["GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL"]
+  # 2.0.15: each call asks the base's /v1/api-key first), and where a login's
+  # account and team are asked for.
+  identity_env: ["GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL", "CURSOR_API_ENDPOINT"]
   sign_in_routes:
-    - {id: xai, address: [GROK_XAI_API_BASE_URL, GROK_MODELS_BASE_URL],
+    - {id: xai, address: [GROK_XAI_API_BASE_URL, GROK_MODELS_BASE_URL, CURSOR_API_ENDPOINT],
        signs: [XAI_API_KEY, GROK_CODE_XAI_API_KEY, GROK_AUTH_PROVIDER_COMMAND]}
   # `grok login`, which writes credential_paths' file (above).
   login_args: ["login"]

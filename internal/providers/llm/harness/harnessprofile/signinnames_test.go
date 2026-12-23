@@ -132,9 +132,9 @@ var namedRoutes = map[string]map[string]namedRoute{
 		"claude-agent":          {endpoint: "ANTHROPIC_BASE_URL", signs: "ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN"},
 		"gitlab":                {place: "GITLAB_INSTANCE_URL", signs: "GITLAB_TOKEN"},
 	},
-	// `copilot help environment`, 1.0.129.
+	// `copilot help environment`, 1.0.129, and two API addresses that help leaves out, measured.
 	"copilot": {
-		"github": {address: "COPILOT_GH_HOST GH_HOST", signs: "COPILOT_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN"},
+		"github": {address: "COPILOT_GH_HOST GH_HOST COPILOT_API_URL COPILOT_DEBUG_GITHUB_API_URL", signs: "COPILOT_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN"},
 		"provider": {
 			address: "COPILOT_PROVIDERS_CONFIG COPILOT_PROVIDER_BASE_URL COPILOT_PROVIDER_TYPE COPILOT_PROVIDER_WIRE_API",
 			signs:   "COPILOT_PROVIDER_API_KEY COPILOT_PROVIDER_API_KEY_COMMAND COPILOT_PROVIDER_BEARER_TOKEN",
@@ -144,7 +144,7 @@ var namedRoutes = map[string]map[string]namedRoute{
 	// 2.0.15's binary.
 	"grok": {
 		"xai": {
-			address: "GROK_XAI_API_BASE_URL GROK_MODELS_BASE_URL",
+			address: "GROK_XAI_API_BASE_URL GROK_MODELS_BASE_URL CURSOR_API_ENDPOINT",
 			signs:   "XAI_API_KEY GROK_CODE_XAI_API_KEY GROK_AUTH_PROVIDER_COMMAND",
 		},
 	},
