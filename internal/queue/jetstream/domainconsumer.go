@@ -1047,9 +1047,9 @@ func (l *DomainLog) Group(ctx context.Context, name string, from uint64) (*Domai
 		MaxDeliver: -1,
 	}
 	if from > 0 {
-		// The broker clamps a start below the first record to it and one
-		// past the last to the next publish, so a mark from before a trim
-		// starts where it means to.
+		// The broker clamps a start below the first record to it, so a mark
+		// from before a trim starts where it means to. One past the end it
+		// waits for: what is written below it is never delivered.
 		cfg.DeliverPolicy, cfg.OptStartSeq = jetstream.DeliverByStartSequencePolicy, from
 	}
 	// Through [Queue.ensureDurableConsumer], so a group every node ensures
