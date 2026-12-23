@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/inbox"
+	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/events"
@@ -152,6 +153,85 @@ func TestTheNoticeOfAnEndIsNobodysAnswer(t *testing.T) {
 			d.Dispatch(t.Context(), "swe", []*events.Event{end})
 			if len(offered) != 1 || len(ran) != 0 {
 				t.Errorf("the notice alone was offered as an answer or ran a turn: %v, %v", offered, ran)
+			}
+		})
+	}
+}
+
+// stoppedRun is the phases of a turn whose run ended having done nothing, counting the
+// rounds it is sent back for.
+type stoppedRun struct{ rounds int }
+
+func (s *stoppedRun) Resume(context.Context, []ledger.Iteration) (turn.Work, turn.Surface, error) {
+	return turn.Work{Outcome: turn.OutcomeNoAction, Summary: "the task is over, so I stopped"}, turn.Surface{}, nil
+}
+
+func (s *stoppedRun) Execute(context.Context, int, string, []ledger.Iteration) (turn.Work, turn.Surface, error) {
+	s.rounds++
+	return turn.Work{Outcome: turn.OutcomeNoAction, Summary: "still nothing to do"}, turn.Surface{}, nil
+}
+
+func (s *stoppedRun) Review(context.Context, int, turn.Work, []ledger.Iteration) (turn.Review, error) {
+	return turn.Review{Decision: phase.Done}, nil
+}
+
+// A RUN TOLD THAT ITS TASK IS OVER MAY STOP. The notice asks for no answer and no act,
+// so the turn owes nothing for it: a run that stops ends its turn, with no round more
+// and nothing left to run again. News of a task the seat filed for somebody else still
+// asks it to check the outcome.
+//
+// Mutations: have the end owe what an assignment does, and the run is sent back to
+// write on a task that is over; have no finished task owe anything, and nobody checks
+// what the seat filed.
+func TestARunToldItsTaskIsOverMayStop(t *testing.T) {
+	t.Parallel()
+	type told struct {
+		notice *worklet.Notify
+		tasks  *staleTasks
+		owes   bool
+	}
+	cases := map[string]told{}
+	for name, status := range endings {
+		notice, tasks := endedItem(status)
+		cases[name] = told{notice, tasks, false}
+	}
+	before := itemTask("t-1", worklet.StatusInProgress)
+	before.Assignee, before.Reporter = "qa", "swe"
+	after := before
+	after.Status, after.StatusGroup = worklet.StatusDone, worklet.StatusDone.Group()
+	cases["finished, filed by the seat"] = told{
+		worklet.Wake{Kind: worklet.ChangeStatus, Before: before, After: after}.Notify(nil),
+		&staleTasks{tasks: map[string]worklet.Task{"t-1": after}}, true}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newItemRig(t)
+			r.e.wakeTasks = c.tasks
+			ev := r.tracked(t, "op", "ceo", c.notice, 40)
+			r.readWakes(t, 1)
+			row := mustRow(t, r.store, "run-1")
+			for _, n := range wakeItems(row.Steer.Notes) {
+				for _, w := range r.runs.openWakes("run-1", n) {
+					if w.OwesAnswer != c.owes {
+						t.Errorf("the run is told it asks for something: %v, want %v", w.OwesAnswer, c.owes)
+					}
+				}
+			}
+			run := &stoppedRun{}
+			res, err := turn.Run(t.Context(), run, turn.Settings{MaxIterations: 3},
+				turn.Input{RunID: "run-1", Reply: parkedReply(t, r.runs, row), Resume: true, Round: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (run.rounds > 0) != c.owes || (!c.owes && res.Decision != phase.Done) {
+				t.Errorf("the run that stopped was sent back %d times and its turn ended %q; want sent back: %v",
+					run.rounds, res.Decision, c.owes)
+			}
+			if err := r.runs.ended(t.Context(), r.owedRow(t, `{"outcome":"completed"}`, sandbox.EndFacts{})); err != nil {
+				t.Fatal(err)
+			}
+			if left, _ := r.dispatcher().dropWorked(t.Context(), "swe", []*events.Event{ev}); (len(left) == 1) != c.owes {
+				t.Errorf("after the turn %d deliveries are left to run, want one: %v", len(left), c.owes)
 			}
 		})
 	}

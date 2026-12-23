@@ -614,9 +614,10 @@ func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.W
 	}
 	// WHAT ITS TURN IS HELD TO, THE RUN IS TOLD: a state notice obliges no turn
 	// past its item's own (ADR-0162), and a run that read "a task was assigned to
-	// you" and did nothing leaves it to a turn of its own.
+	// you" and did nothing leaves it to a turn of its own. The notice of its own
+	// task's end asks for nothing: stopping is the whole answer.
 	owes, asks := "", obliges(ev)
-	if reply := ReplyFor([]*events.Event{ev}); reply.Awaited() {
+	if reply := ReplyFor([]*events.Event{ev}); reply.Awaited() && !tellsOwnEnd(ev) {
 		owes = reply.String()
 	}
 	seen := ""
