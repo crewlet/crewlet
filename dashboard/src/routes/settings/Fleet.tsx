@@ -83,6 +83,7 @@ import { BrokerKindTag, BrokerMembership } from "./FleetBroker.tsx";
 import { InUseCell, MachineCard, cpuInUse, diskInUse, memoryInUse, shareOf } from "./Machine.tsx";
 import { MachineUseCard } from "./MachineUse.tsx";
 import { MachineHistoryCard } from "./MachineHistory.tsx";
+import { BoxPodsCard } from "./BoxPods.tsx";
 import { GoneNode, GoneNodes } from "./GoneNodes.tsx";
 import { ROLE_LABELS, LABEL_LABELS } from "~/lib/listNouns.ts";
 
@@ -494,6 +495,8 @@ function FleetScreen() {
               ]}
             />
           </Card>
+
+          {data.box_pods && <BoxPodsCard pods={data.box_pods} />}
 
           <GoneNodes live={nodes} now={now} />
 

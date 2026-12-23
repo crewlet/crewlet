@@ -39,7 +39,7 @@ func recorded(t *testing.T, r coord.NodeStatusRecord) coord.NodeStatusRecord {
 // wireOf is r as a peer's decoder first meets it: its own row's JSON object,
 // with every other row's object beside it as a part of its own, "mcp" and
 // "models" each a list of their rows (their name under "server" and "key", as
-// their key files it), "growth" and "machine".
+// their key files it), "growth", "machine" and "box_pods".
 func wireOf(t *testing.T, r coord.NodeStatusRecord) map[string]any {
 	t.Helper()
 	rows, err := r.Rows()
@@ -65,8 +65,9 @@ func wireOf(t *testing.T, r coord.NodeStatusRecord) map[string]any {
 		case coord.NodeStatusGrowth:
 			delete(obj, "epoch")
 			out["growth"] = obj
-		case coord.NodeStatusMachine:
-			out["machine"] = obj["machine"]
+		case coord.NodeStatusMachine, coord.NodeStatusBoxPods:
+			delete(obj, "epoch")
+			maps.Copy(out, obj)
 		}
 	}
 	if mcp != nil {
@@ -116,7 +117,9 @@ func decoded(t *testing.T, wire map[string]any) coord.NodeStatusRecord {
 				row(coord.NodeStatusGrowth, "", body)
 			}
 		case "machine":
-			row(coord.NodeStatusMachine, "", map[string]any{"machine": value})
+			row(coord.NodeStatusMachine, "", map[string]any{key: value})
+		case "box_pods":
+			row(coord.NodeStatusBoxPods, "", map[string]any{key: value})
 		default:
 			own[key] = value
 		}
@@ -794,6 +797,61 @@ func TestAStatusRecordCarriesWhatItsMachineIsDoing(t *testing.T) {
 	if got := decoded(t, map[string]any{"epoch": 2, "machine": map[string]any{"cpu": map[string]any{"cores": 2},
 		"a_later_builds": 1}}); got.Machine == nil || got.Machine.CPU.Cores != 2 {
 		t.Errorf("a row with a figure this build does not know read as %+v, want the rest of it", got.Machine)
+	}
+}
+
+// THE NODE THAT COUNTS THE BOXES ON KUBERNETES SAYS WHAT THEY USE TOGETHER, and
+// what it has not got is absent: a use nothing measured is not nothing used, and a
+// quota that could not be read is not a namespace that has none. Of two nodes'
+// readings the newer is the fleet's, by the clock both read them on.
+//
+// Mutation: drop omitempty from a figure or from the quota, or answer the first
+// reading found, and a case goes red.
+func TestAStatusRecordCarriesWhatTheBoxesOnKubernetesUse(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 22, 20, 0, 0, 0, time.UTC)
+	for name, c := range map[string]struct {
+		pods coord.BoxPods
+		says string
+	}{
+		"every figure": {coord.BoxPods{At: at, Runs: 5, Checks: 1, Measured: 4, Cores: new(3.25),
+			Memory: new(int64(1<<53 + 1)), Quota: &coord.BoxQuota{Pods: &coord.QuotaTaken{Used: 6, Hard: 20},
+				RequestsMemory: &coord.QuotaTaken{Used: 6 << 30, Hard: 40 << 30}}},
+			`"runs":5,"checks":1,"measured":4,"cores":3.25,"memory_bytes":9007199254740993,"quota":{"pods":` +
+				`{"used":6,"hard":20},"requests_memory_bytes":{"used":6442450944,"hard":42949672960}}`},
+		"none measured, their quota not read": {coord.BoxPods{At: at, Runs: 2}, `"runs":2,"checks":0,"measured":0`},
+		"none open, in a namespace with no quota": {coord.BoxPods{At: at, Cores: new(0.0), Memory: new(int64(0)),
+			Quota: &coord.BoxQuota{}}, `"runs":0,"checks":0,"measured":0,"cores":0,"memory_bytes":0,"quota":{}`},
+	} {
+		want := coord.NodeStatusRecord{Node: "n1", Epoch: 2, At: at, BoxPods: &c.pods}
+		if got := recorded(t, want); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: read back %+v, want %+v", name, got.BoxPods, want.BoxPods)
+		}
+		rows, err := want.Rows()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		says := `{"box_pods":{"at":"2026-12-22T20:00:00Z",` + c.says + `},"epoch":2}`
+		if got := string(rows[0].Value); got != says {
+			t.Errorf("%s: the row holds %s, want %s", name, got, says)
+		}
+	}
+
+	for name, body := range map[string]any{"no reading": nil, "one of another shape": "five"} {
+		if got := decoded(t, map[string]any{"epoch": 2, "box_pods": body}); got.BoxPods != nil {
+			t.Errorf("a row holding %s read as %+v, want a node not saying", name, got.BoxPods)
+		}
+	}
+
+	older, newer := &coord.BoxPods{At: at, Runs: 1}, &coord.BoxPods{At: at.Add(time.Second), Runs: 2}
+	for _, two := range [][2]*coord.BoxPods{{older, newer}, {newer, older}} {
+		got := coord.LatestBoxPods(map[string]coord.NodeStatusRecord{"n1": {BoxPods: two[0]}, "n2": {BoxPods: two[1]}, "n3": {}})
+		if got != newer {
+			t.Errorf("of two nodes' readings %+v is the fleet's, want the newer", got)
+		}
+	}
+	if got := coord.LatestBoxPods(map[string]coord.NodeStatusRecord{"n1": {}}); got != nil {
+		t.Errorf("a fleet none of whose nodes counts the boxes says %+v, want nothing", got)
 	}
 }
 

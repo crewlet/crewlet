@@ -1122,6 +1122,9 @@ type Engine struct {
 	// boxMeter is the box meter's loop ([Engine.startBoxMeter]), nil until
 	// a node that runs the sandbox arms it.
 	boxMeter atomic.Pointer[boxMeter]
+	// boxPods is what its last pass read of the boxes on Kubernetes, nil on a
+	// node that reads none ([Engine.sayBoxPods]).
+	boxPods atomic.Pointer[coord.BoxPods]
 
 	// codeRepos runs this node's reconciles of code.repos beside the applies
 	// that ask for them ([codeReconciler]): never nil, idle on a node hosting

@@ -52,7 +52,7 @@ func (f *kubeFixture) totals(t *testing.T) coord.BoxMeterFigures {
 
 func meter(t *testing.T, boxes *sandbox.KubeBoxes) {
 	t.Helper()
-	if err := boxes.Meter(t.Context(), nil); err != nil {
+	if _, err := boxes.Meter(t.Context(), nil); err != nil {
 		t.Fatalf("Meter: %v", err)
 	}
 }
@@ -276,7 +276,10 @@ func (f *kubeFixture) stalledPass(t *testing.T) (finish func()) {
 	g := &gatedMeters{Fleet: f.uses, entered: make(chan struct{}), release: make(chan struct{})}
 	stale := f.engineOf(t, "f1eet/node-b", g)
 	done := make(chan error, 1)
-	go func() { done <- stale.Meter(context.Background(), nil) }()
+	go func() {
+		_, err := stale.Meter(context.Background(), nil)
+		done <- err
+	}()
 	<-g.entered
 	return func() {
 		t.Helper()

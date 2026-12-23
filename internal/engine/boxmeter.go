@@ -1,17 +1,21 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/schedule"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
 // THE COMPANY'S KUBERNETES BOXES ARE COUNTED BY ONE NODE AT A TIME (ADR-0197):
 // the box meter reads every box pod and its resource metrics and raises each
 // box's figures in the coordination store ([sandbox.KubeBoxes.Meter]), which
-// the usage totals add to the copy's meters.
+// the usage totals add to the copy's meters. That node alone says what they use
+// together now ([Engine.sayBoxPods]).
 
 // boxMeterDutyName is the fleet singleton the meter claims, on the
 // `worker:{duty}` lease ([Engine.workerDuty]). Two holders count nothing twice:
@@ -72,36 +76,62 @@ func (e *Engine) stopBoxMeter() {
 }
 
 // meterBoxes is one pass: the current manager's kubernetes backend metered,
-// where this node holds the duty. It reports whether the pass failed.
+// where this node holds the duty, and what it read said. It reports whether the
+// pass failed.
 func (e *Engine) meterBoxes(ctx context.Context, claim schedule.DutyFunc) bool {
 	var roster sandbox.NodeRoster
 	if e.backends != nil && e.backends.Coord != nil {
 		roster = nodeRoster{coord: e.backends.Coord}
 	}
-	return meterManager(ctx, e.sandboxManager(), claim, roster)
+	pods, failed := meterManager(ctx, e.sandboxManager(), claim, roster)
+	e.sayBoxPods(pods)
+	return failed
+}
+
+// sayBoxPods says what the boxes on Kubernetes use together: to the fleet on this
+// node's status record ([Engine.statusRecordRows]), and to a collector by its
+// gauges. Nil, from a pass that read none, WITHDRAWS both: a node the duty has left
+// would go on saying its last reading beside the new holder's.
+func (e *Engine) sayBoxPods(pods *coord.BoxPods) {
+	e.boxPods.Store(pods)
+	g := machineGauges{e.metrics}
+	now := cmp.Or(pods, &coord.BoxPods{})
+	for purpose, open := range map[string]int{"run": now.Runs, "check": now.Checks} {
+		g.say(metrics.BoxPodsOpen, whenMeasured(pods != nil, float64(open)), metrics.Attrs{"for": purpose})
+	}
+	g.say(metrics.BoxPodsCPUUsed, now.Cores, nil)
+	g.sayBytes(metrics.BoxPodsMemoryUsed, now.Memory, nil)
+	quota := cmp.Or(now.Quota, &coord.BoxQuota{})
+	for resource, taken := range map[string]*coord.QuotaTaken{"pods": quota.Pods,
+		"requests.cpu": quota.RequestsCores, "requests.memory": quota.RequestsMemory,
+		"limits.cpu": quota.LimitsCores, "limits.memory": quota.LimitsMemory} {
+		share := cmp.Or(taken, &coord.QuotaTaken{}).Share()
+		g.say(metrics.BoxPodsQuotaTaken, whenMeasured(taken != nil, share), metrics.Attrs{"resource": resource})
+	}
 }
 
 // kubeCellMeter is the kubernetes cell's meter pass ([sandbox.KubeBoxes.Meter],
 // [sandbox.KubeHomes.Meter]).
 type kubeCellMeter interface {
-	Meter(ctx context.Context, roster sandbox.NodeRoster) error
+	Meter(ctx context.Context, roster sandbox.NodeRoster) (*coord.BoxPods, error)
 }
 
 // meterManager meters manager's kubernetes backend, where it has one and
 // claim says this node holds the duty, sweeping the boxes of nodes roster
-// says left the fleet, and reports whether the pass failed.
+// says left the fleet. It answers what the boxes use together, nil where the
+// pass read none, and whether the pass failed.
 func meterManager(ctx context.Context, manager *sandbox.Manager, claim schedule.DutyFunc,
-	roster sandbox.NodeRoster) bool {
+	roster sandbox.NodeRoster) (pods *coord.BoxPods, failed bool) {
 	if manager == nil {
-		return false
+		return nil, false
 	}
 	provider, err := manager.Provider(sandbox.Kubernetes)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	boxes, ok := provider.(kubeCellMeter)
 	if !ok {
-		return false
+		return nil, false
 	}
 	if claim != nil {
 		switch held, claimErr := claim(ctx); {
@@ -109,16 +139,16 @@ func meterManager(ctx context.Context, manager *sandbox.Manager, claim schedule.
 			if ctx.Err() == nil {
 				log.WarnContext(ctx, "box_meter_duty_unclaimed", "error", claimErr.Error())
 			}
-			return false
+			return nil, false
 		case !held:
-			return false
+			return nil, false
 		}
 	}
-	err = boxes.Meter(ctx, roster)
+	pods, err = boxes.Meter(ctx, roster)
 	if err != nil && ctx.Err() == nil {
 		log.WarnContext(ctx, "box_meter_pass_failed", "error", err.Error(), "detail", "the next pass counts "+
 			"what this one missed: box time from each pod's record, CPU and memory from the next sample; the "+
 			"duty is given back for a peer to take")
 	}
-	return err != nil
+	return pods, err != nil
 }
