@@ -65,7 +65,8 @@ func (w wakes) Publish(ctx context.Context, topic string, ev *events.Event) erro
 // THE WHOLE PASS, not a create for this seat alone: the one place that
 // registers before creating, reads the broker's listing rather than this node's
 // memory, and counts a mailbox missing its lane as missing
-// ([queue.Subscription.Partial]). Serialised: a wake waits for a pass in flight.
+// ([queue.Subscription.Partial]). Serialised: a wake waits for a pass in flight,
+// for as long as its own context lets it.
 func (n *Node) ConfirmMailbox(ctx context.Context, id uuid.UUID) error {
 	if n.mail.has(id) {
 		return nil
