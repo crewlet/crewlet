@@ -877,8 +877,8 @@ func readHarnessInstants(ctx context.Context, tx *sql.Tx, statement, handle, har
 }
 
 // harnessRecorded reports whether the set holds every file record wrote, at
-// its digest and executable bit, and none it removed, nor an unmerged text it
-// dropped. Not its unloaded bit,
+// its digest and executable bit, and none it removed, and every unmerged text it
+// kept, and none it dropped. Not its unloaded bit,
 // which follows from its path alone, as each runner's row declares it.
 func (w *Writer) harnessRecorded(ctx context.Context, record HarnessFiles) (bool, error) {
 	recorded := true
@@ -907,9 +907,12 @@ func (w *Writer) harnessRecorded(ctx context.Context, record HarnessFiles) (bool
 			}
 		}
 		texts, err := readHarnessUnmerged(ctx, tx, record.Handle, record.Harness)
-		recorded = !slices.ContainsFunc(texts, func(u unmergedRow) bool {
-			return slices.Contains(record.UnmergedGone, u.key())
-		})
+		held := map[HarnessUnmergedText]bool{}
+		for _, u := range texts {
+			held[u.key()] = true
+		}
+		recorded = !slices.ContainsFunc(record.UnmergedGone, func(k HarnessUnmergedText) bool { return held[k] }) &&
+			!slices.ContainsFunc(record.Unmerged, func(u HarnessUnmerged) bool { return !held[u.key()] })
 		return err
 	})
 	return recorded, err
@@ -930,8 +933,8 @@ func (w harnessPlans) packHarness(ctx context.Context, c Call, objects HarnessOb
 	uploaded *harnessUploads) (record HarnessFiles, crowded string, err error) {
 
 	record = HarnessFiles{V: baseRecordVersion, Handle: p.snap.set.Handle, Harness: p.snap.set.Harness,
-		Turn: p.turn, Remove: p.removes, LeftOut: p.leftOut, AsOf: p.filedAt,
-		Unmerged: slices.Clone(p.unmerged), UnmergedGone: p.unmergedGone,
+		Turn: p.turn, Remove: p.removes, AsOf: p.filedAt,
+		Unmerged: slices.Clone(p.unmerged), UnmergedAgain: p.unmergedAgain,
 		SeenRemoval: p.snap.basis.removal}
 	names := func(put *HarnessPut, sealed executorkeep.SealedObject) {
 		put.Content, put.Object, put.ObjectHash = "", sealed.Object.Key.String(), string(sealed.Object.Hash)
@@ -969,6 +972,7 @@ func (w harnessPlans) packHarness(ctx context.Context, c Call, objects HarnessOb
 	}
 	record.Wide = record.isWide()
 	for {
+		record.UnmergedGone, record.LeftOut = p.roomForUnmerged(record.Unmerged)
 		var size int
 		if size, err = w.harnessRecordSize(c, p.op, record); err != nil {
 			return HarnessFiles{}, "", err
@@ -1129,12 +1133,15 @@ type harnessPlanner struct {
 	// kept is [HarnessTurn.Together].
 	kept []executorkeep.Together
 
-	// unmerged is each text of the turn's kept beside the set, unmergedGone each
-	// kept one that goes, and lostText each file merged by entry of which a text
-	// the turn wrote is not kept ([harnessPlanner.overtaken]).
-	unmerged     []HarnessUnmerged
-	unmergedGone []HarnessUnmergedText
-	lostText     map[string]bool
+	// unmerged is each text of the turn's to keep beside the set, unkept each that
+	// has no room there, unmergedAgain each the set keeps already, unmergedGone each
+	// kept one that goes whatever the record carries, and unmergedStay the rest,
+	// oldest first ([harnessPlanner.roomForUnmerged]). lostText is each file merged
+	// by entry of which a text the turn wrote is not kept ([harnessPlanner.overtaken]).
+	unmerged, unkept            []HarnessUnmerged
+	unmergedAgain, unmergedGone []HarnessUnmergedText
+	unmergedStay                []unmergedRow
+	lostText                    map[string]bool
 }
 
 // turnLosses is what plans of one turn's change, from one snapshot, could not
@@ -1900,16 +1907,20 @@ func (p *harnessPlanner) applyStore(t HarnessTurn, f executorkeep.FileChange) {
 // alone is refused ([PartOfSkillError]). It meets no pins: a delete never
 // crowds a record, so no index is left as stored ([harnessPlanner.pins]). EVERY
 // UNMERGED TEXT of what goes goes too, or a run would be handed what a person
-// deleted; one whose file is gone already is deleted by its path alike.
+// deleted; one whose file is gone already is deleted by its path alike, a skill's by
+// the skill's. No other directory names what is below it.
 func (p *harnessPlanner) removeFile(path string, with []string) error {
-	f := p.stored(path)
+	f, skill := p.stored(path), p.storedSkill(path+"/"+executorkeep.SkillFile)
+	isSkill := skill != nil || slices.ContainsFunc(p.snap.unmerged, func(u unmergedRow) bool {
+		return u.Kind == executorkeep.FileSkill && u.Path == path+"/"+executorkeep.SkillFile
+	})
 	unmerged := func() bool {
 		return p.dropUnmerged(func(u unmergedRow) bool {
-			return u.Path == path || strings.HasPrefix(u.Path, path+"/") || (executorkeep.Together{With: with}).Holds(u.Path)
+			return u.Path == path || isSkill && strings.HasPrefix(u.Path, path+"/") ||
+				(executorkeep.Together{With: with}).Holds(u.Path)
 		})
 	}
 	if f == nil {
-		skill := p.storedSkill(path + "/" + executorkeep.SkillFile)
 		if skill == nil && unmerged() {
 			return nil
 		}
@@ -2055,6 +2066,9 @@ func (p *harnessPlanner) removeEntry(path, key string) error {
 	}
 	p.write(plannedPut{path: path, kind: f.Kind, format: f.Format, executable: f.Executable,
 		unloaded: f.Unloaded}, m, "")
+	if slices.Contains(p.removes, path) { // ITS LAST: the file goes, as by its own delete
+		p.dropUnmerged(func(u unmergedRow) bool { return u.Path == path })
+	}
 	return nil
 }
 

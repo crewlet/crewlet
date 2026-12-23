@@ -132,6 +132,7 @@ var fieldsRead = map[string][]string{
 		"HarnessFiles.Put.Executable",
 		"HarnessFiles.Put.Unloaded",
 		"HarnessFiles.Unmerged",
+		"HarnessFiles.UnmergedAgain",
 		"HarnessFiles.UnmergedGone",
 		"HarnessFiles.Wide",
 		"RecordEnvelope.Op begin",

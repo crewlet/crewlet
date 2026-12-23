@@ -523,24 +523,29 @@ func sameJob(a, b string) bool {
 	return xOK && yOK && x.Equal(y)
 }
 
-// harnessTurnsStand reports whether every turn the record's entries name is
-// its own or one the set keeps the provenance of, so no entry names a turn
+// harnessTurnsStand reports whether every turn the record's entries and unmerged
+// texts name is its own or one the set keeps the provenance of, so none names a turn
 // nobody can read.
 func harnessTurnsStand(ctx context.Context, tx *sql.Tx, p HarnessFiles) (bool, error) {
-	asked := map[string]bool{}
+	named := map[string]bool{}
 	for _, put := range p.Put {
 		for _, group := range put.Entries {
-			if group.Turn == "" || asked[group.Turn] || (p.Turn != nil && group.Turn == p.Turn.Turn) {
-				continue
+			named[group.Turn] = true
+		}
+	}
+	for _, u := range p.Unmerged {
+		named[u.Turn] = true
+	}
+	for turn := range named {
+		if turn == "" || (p.Turn != nil && turn == p.Turn.Turn) {
+			continue
+		}
+		if _, err := scanHarnessTurn(tx.QueryRowContext(ctx, harnessTurnStatement, p.Handle, p.Harness,
+			turn)); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return false, nil
 			}
-			asked[group.Turn] = true
-			if _, err := scanHarnessTurn(tx.QueryRowContext(ctx, harnessTurnStatement, p.Handle, p.Harness,
-				group.Turn)); err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					return false, nil
-				}
-				return false, err
-			}
+			return false, err
 		}
 	}
 	return true, nil

@@ -249,7 +249,13 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	case "HarnessFiles.Unmerged":
 		h, left := harnessOf(id), "what "+id+" left"
 		h.Unmerged = []executordomain.HarnessUnmerged{{Path: "memory/" + id + "-lost.md", Kind: executorkeep.FileMemory,
-			Digest: executorkeep.FileDigest(left), Size: int64(len(left)), Content: left}}
+			Digest: executorkeep.FileDigest(left), Size: int64(len(left)), Content: left, Turn: h.Turn.Turn}}
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
+	case "HarnessFiles.UnmergedAgain":
+		h := harnessOf(id)
+		h.UnmergedAgain = []executordomain.HarnessUnmergedText{{Path: "memory/" + id + ".md",
+			Digest: executorkeep.FileDigest(id)}}
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessApply, seatScope(id), h
 	case "HarnessFiles.UnmergedGone":
@@ -560,6 +566,7 @@ func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 		"HarnessFiles.AsOf":                                                late,
 		"HarnessFiles.Wide":                                                wide,
 		"HarnessFiles.Unmerged":                                            unmerged,
+		"HarnessFiles.UnmergedAgain":                                       unmerged,
 		"HarnessFiles.UnmergedGone":                                        unmerged,
 	} {
 		raw, err := carryingSuiteRecord(statelog.VersionedField{Name: name})

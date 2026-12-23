@@ -262,11 +262,12 @@ type HarnessFiles struct {
 	LeftOut executorkeep.LeftOuts `json:"left_out,omitzero"`
 
 	// Unmerged is each text an apply left out that is kept beside the set, for a
-	// run to merge or a person to read, and UnmergedGone each the record drops:
-	// for newer ones, since the file says the same, or for a person. Stamped
-	// [harnessUnmergedVersion].
-	Unmerged     []HarnessUnmerged     `json:"unmerged,omitempty"`
-	UnmergedGone []HarnessUnmergedText `json:"unmerged_gone,omitempty"`
+	// run to merge or a person to read, UnmergedAgain each one kept already that it
+	// lost again, and UnmergedGone each the record drops: for newer ones, since the
+	// file says the same, or for a person. Stamped [harnessUnmergedVersion].
+	Unmerged      []HarnessUnmerged     `json:"unmerged,omitempty"`
+	UnmergedAgain []HarnessUnmergedText `json:"unmerged_again,omitempty"`
+	UnmergedGone  []HarnessUnmergedText `json:"unmerged_gone,omitempty"`
 
 	// AsOf is the instant a late apply's change is of, its capture's filing
 	// ([HarnessTurn.FiledAt]); zero on every other record, whose change is of
