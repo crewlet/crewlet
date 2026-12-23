@@ -35,7 +35,7 @@ type loginHolder interface {
 // loginSeeded reports whether req's launch put its entry's login into box, which
 // signs its job in there ([RunRequest.SeededLogin], [PointAsk.SeededLogin]).
 func loginSeeded(req LaunchRequest, box Sandbox) bool {
-	holder, holds := box.(loginHolder)
+	holder, holds := Inner(box).(loginHolder)
 	return holds && len(req.Spec.CredentialFiles) > 0 && holder.LoginGiven()
 }
 
