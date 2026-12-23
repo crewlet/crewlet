@@ -355,8 +355,8 @@ func TestAReanchorRefusesOverAnotherNodesOfALogBuiltAgain(t *testing.T) {
 // restarted. And with A gone the refusal's other way out keeps B's own rows: B evicts A
 // over the ones it took, gets its own back and re-anchors.
 //
-// Mutations: count a row, or this node's own, whatever stream it is of; let the trim of a
-// node keyed to the deleted stream publish.
+// Mutations: count a row, whatever stream it is of; let the trim of a node keyed to the deleted
+// stream publish.
 func TestARowOfTheDeletedLogStopsNobodyOnTheNewOne(t *testing.T) {
 	t.Parallel()
 	d := stageRestoredBroker(t)
@@ -385,12 +385,18 @@ func TestARowOfTheDeletedLogStopsNobodyOnTheNewOne(t *testing.T) {
 	if at := trackerStands(eb); at.Generation != 2 {
 		t.Fatalf("B stands at %s, want generation 2: the premise fails", at)
 	}
+	// ITS TICKS GIVE THE DUTY BACK, and one already past that asks about each log.
 	trim := eb.retention.Load()
-	waitUntil(t, 20*time.Second, "B to hold the trim's duty", func() bool {
-		mine, err := trim.claim(t.Context())
-		return err == nil && mine
-	})
-	trim.tick(t.Context())
+	if domain, out := trim.copies(t.Context(), name); !out || domain != name {
+		t.Errorf("B's copy of the tracker reads as in service (%q), so it would hold the trim's duty", domain)
+	}
+	shared, err := trim.read(t.Context())
+	if err != nil {
+		t.Fatalf("read what B's trim counts: %v", err)
+	}
+	if at, err := trim.domain(t.Context(), eb.core.Load().log.Domain(name), shared); err == nil {
+		t.Errorf("over rows of the deleted log B's trim ran, through %s", at)
+	}
 	if floor, published, err := backB.Fleet.Floor(t.Context(), name); err != nil || published && floor.By == d.b.Node.ID {
 		t.Errorf("over rows of the deleted log B published the floor %+v (%v), want none", floor, err)
 	}

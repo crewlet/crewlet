@@ -728,6 +728,16 @@ func TestANodeAdoptsWhicheverOfTheTwoReanchoredItsUsageDays(t *testing.T) {
 					t.Errorf("A reads as past B's rows of %s: %v, want %v", log, got, past)
 				}
 			}
+			// WHATEVER NUMBER B HAD OF A STREAM THAT WAS DELETED, and by none past a B on
+			// this one that is further. Mutation: compare the numbers alone.
+			live := a.Domain(tracker).runner.StreamCreatedAt()
+			for on, past := range map[time.Time]bool{live.Add(-time.Hour): true, live: false} {
+				row := coord.NodePositions{NodeID: d.b.Node.ID, Domains: map[string]coord.DomainPosition{
+					tracker: {Generation: 9, StreamCreatedAt: on}}}
+				if got := a.aheadOf([]coord.NodePositions{row}, d.b.Node.ID); got != past {
+					t.Errorf("A reads as past B at 9 of the stream created %s: %v, want %v", on, got, past)
+				}
+			}
 			a.publishPositions(t.Context())
 			offered := snapshotOf(t, ea, d.a.Node.ID)
 			// A TRIM ON EITHER SIDE keeps the floor both read, at the newer generation.
