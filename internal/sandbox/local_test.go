@@ -2084,7 +2084,7 @@ func TestATimedOutControlCommandTakesItsChildrenWithIt(t *testing.T) {
 				})
 				done <- err
 			}()
-			child, command := pidIn(t, filepath.Join(dir, "child")), pidIn(t, filepath.Join(dir, "command"))
+			child, command := readPID(t, filepath.Join(dir, "child")), readPID(t, filepath.Join(dir, "command"))
 			if tc.exits && !procgrouptest.AwaitGone(t, command, 30*time.Second) {
 				t.Fatal("the command never exited, so the case is the other one")
 			}
@@ -2100,22 +2100,6 @@ func TestATimedOutControlCommandTakesItsChildrenWithIt(t *testing.T) {
 			}
 		})
 	}
-}
-
-// pidIn is the pid a script says in file, waited for.
-func pidIn(t *testing.T, file string) int {
-	t.Helper()
-	waitFor(t, 30*time.Second, func() bool { return fileSize(file) > 0 },
-		"nothing said its pid in "+file+", so the fixture never came up")
-	raw, err := os.ReadFile(file) //nolint:gosec // the case's own file
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return pid
 }
 
 // dueContext is a context whose deadline passes as due is closed.
@@ -2161,7 +2145,7 @@ sleep 300`},
 		})
 		answered <- answer{res, err}
 	}()
-	holder := pidIn(t, filepath.Join(dir, "holder"))
+	holder := readPID(t, filepath.Join(dir, "holder"))
 	t.Cleanup(func() { _ = syscall.Kill(-holder, syscall.SIGKILL) })
 	close(due)
 	var got answer

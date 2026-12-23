@@ -367,7 +367,7 @@ func TestAHeldOutputBlindsNoReading(t *testing.T) {
 			ExecOptions{TimeoutSec: 300})
 		over <- err
 	}()
-	if pid := pidIn(t, filepath.Join(box.Home(), "pid")); !procgrouptest.AwaitGone(t, pid, 30*time.Second) {
+	if pid := readPID(t, filepath.Join(box.Home(), "pid")); !procgrouptest.AwaitGone(t, pid, 30*time.Second) {
 		t.Fatalf("the command, pid %d, was never reaped", pid)
 	}
 	own, boxes, err := MachineUse(t.Context(), m)
