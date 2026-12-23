@@ -83,6 +83,8 @@ func newTransferHarnessWith(t *testing.T, bytes, maxTransfers int) *transferHarn
 					Generation: 1,
 					Seq:        4_200,
 					Replay:     statelog.ReplayStrict,
+
+					RecordFields: []string{},
 				},
 			},
 		},
@@ -797,7 +799,7 @@ func TestAnUnusableOfferIsRefusedBeforeTheTransfer(t *testing.T) {
 			Domains: map[string]statelog.DomainPosition{
 				"probe": {
 					Stream: probeStream, Generation: 1, Seq: 4_200,
-					Replay: statelog.ReplayStrict,
+					Replay: statelog.ReplayStrict, RecordFields: []string{},
 				},
 			},
 		}}
@@ -834,6 +836,14 @@ func TestAnUnusableOfferIsRefusedBeforeTheTransfer(t *testing.T) {
 				o.Manifest.Domains["probe"] = p
 			},
 			names: "never can",
+		},
+		"nothing said of the fields its rows were applied from": {
+			breaks: func(o *statelog.Offer) {
+				p := o.Manifest.Domains["probe"]
+				p.RecordFields = nil
+				o.Manifest.Domains["probe"] = p
+			},
+			names: "does not say which fields",
 		},
 		"a different replay protocol": {
 			breaks: func(o *statelog.Offer) {
@@ -1417,7 +1427,7 @@ func TestAnArtefactNamingALogThisBuildDoesNotRegisterIsRefused(t *testing.T) {
 		m := statelog.Manifest{V: statelog.ManifestVersion,
 			Domains: map[string]statelog.DomainPosition{"probe": {
 				Stream: probeStream, Generation: 1, Seq: 4_200,
-				Replay: statelog.ReplayStrict,
+				Replay: statelog.ReplayStrict, RecordFields: []string{},
 			}}}
 		change(&m)
 		return statelog.Offer{Manifest: m}

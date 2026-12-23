@@ -209,6 +209,12 @@ func (o Offer) Usable(req OfferRequest, build map[string]Registered, known []str
 				"it does not name is one this node would believe it was caught "+
 				"up on", name)
 		}
+		// SAYING NOTHING IS NOT NEEDING NOTHING: every donor names the fields, an
+		// empty list where its rows need none.
+		if pos.RecordFields == nil {
+			return fmt.Errorf("the artefact does not say which fields the records %s's rows were "+
+				"applied from need, so this node cannot tell whether it reads them", name)
+		}
 		if unread := reg.Domain.RecordFields().Unread(pos.RecordFields); len(unread) > 0 {
 			return fmt.Errorf("%s's rows were applied from records needing %s, "+
 				"which this build does not read — its checkpoint sits above records "+

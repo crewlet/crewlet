@@ -176,7 +176,8 @@ type DomainPosition struct {
 	// A recipient whose build does not read one refuses: its rows would sit
 	// past a record it could never apply, defer or reprocess once trimmed.
 	// Never what the donor's build reads, which would refuse every upgraded
-	// donor through a rolling upgrade over records that do not exist.
+	// donor through a rolling upgrade over records that do not exist. EMPTY,
+	// never absent, where they need none ([Offer.Usable]).
 	RecordFields []string `json:"record_fields"`
 
 	// Replay is the protocol the donor's build declares. A recipient
@@ -508,7 +509,7 @@ func (s *Snapshotter) positionsIn(ctx context.Context, path string) (map[string]
 			Generation:      at.Position.Generation,
 			StreamCreatedAt: at.StreamCreatedAt,
 			Seq:             at.Position.Seq,
-			RecordFields:    at.AppliedFields,
+			RecordFields:    append([]string{}, at.AppliedFields...),
 			Replay:          spec.Replay,
 
 			CheckpointStoredAt: at.StoredAt,

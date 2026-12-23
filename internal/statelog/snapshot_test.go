@@ -878,6 +878,7 @@ func TestAnOfferFromAnotherStreamInstanceIsRefused(t *testing.T) {
 			Generation:      1,
 			Seq:             9_000,
 			StreamCreatedAt: liveStreamCreatedAt.Add(-72 * time.Hour),
+			RecordFields:    []string{},
 			Replay:          statelog.ReplayStrict,
 		}},
 	}}
@@ -916,6 +917,7 @@ func TestAnOfferFromAnotherStreamInstanceIsRefused(t *testing.T) {
 	offer.Manifest.Domains["probe"] = statelog.DomainPosition{
 		Stream: probeStream, Generation: 1, Seq: 9_000,
 		StreamCreatedAt: liveStreamCreatedAt,
+		RecordFields:    []string{},
 		Replay:          statelog.ReplayStrict,
 	}
 	req.StreamCreatedAt["probe"] = liveStreamCreatedAt.Add(37 * time.Nanosecond)

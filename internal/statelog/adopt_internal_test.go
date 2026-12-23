@@ -89,6 +89,17 @@ func TestAManifestNamingAnotherStreamInstanceIsRefused(t *testing.T) {
 			"came from its live broker handle")
 	}
 
+	// THE FIELDS THE ROWS WERE APPLIED FROM decide whether a build may follow
+	// them, so a manifest naming fewer than the file keeps, or more, is refused.
+	// Mutation: compare neither, or only that the file's are not empty.
+	needing := Manifest{Domains: maps.Clone(honest.Domains)}
+	at = needing.Domains["probe"]
+	at.RecordFields = []string{"Probe.Later"}
+	needing.Domains["probe"] = at
+	if err := a.verifyPositions(t.Context(), path, needing); err == nil {
+		t.Fatal("a manifest naming a field the file does not keep was accepted")
+	}
+
 	// AND A MANIFEST MAKING NO CLAIM IS NOT A MISMATCH: the column
 	// post-dates some rows.
 	silent := Manifest{Domains: map[string]DomainPosition{"probe": {
