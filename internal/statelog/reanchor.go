@@ -383,24 +383,36 @@ const (
 	ReanchorRepeated ReanchorCase = "repeated"
 )
 
-// Repeat is what a reanchor done again takes over from the one a restore undid: From is the
-// generation the rows stood at before that one ([Opener.From]).
-type Repeat struct{ From uint32 }
+// Repeat is what a reanchor done again takes over from the ones a restore undid: From is the
+// generation the rows stood at before the first of them ([Opener.From]), and Lost the
+// numbers they had opened, the newest first.
+type Repeat struct {
+	From uint32
+	Lost []uint32
+}
 
 // RepeatOf is whether the rows at checkpoint cp can go on from where they stand once the
-// log has lost their [Opener], nil where they cannot or none is outstanding. ends are the
-// log's, and another whether it holds another record at the checkpoint itself.
+// log has lost their [Opener], nil where they cannot or none is outstanding. with is the
+// earlier ones it lost along with it ([LostWith]), ends are the log's, and another whether
+// it holds another record at the checkpoint itself.
 //
-// NOT AFTER A RESTORED REANCHOR, which put the checkpoint at an end these rows held
+// NOT AFTER A LOST RESTORED REANCHOR, which put the checkpoint at an end these rows held
 // everything below: the restored case says that again, over the end there is now. NOR WHERE
 // THE LOG LOST MORE than the opener, the record they stand on or the next one, since
 // going on from there would skip or mix what stands in its place.
-func RepeatOf(cp Checkpoint, ends LogEnds, another bool) *Repeat {
-	if cp.Opener.Seq <= cp.At.Seq || cp.Opener.Restored || another || pastEnd(cp.At.Seq, ends.Last) ||
+func RepeatOf(cp Checkpoint, with []Opener, ends LogEnds, another bool) *Repeat {
+	if cp.Opener.Seq <= cp.At.Seq || another || pastEnd(cp.At.Seq, ends.Last) ||
 		!Replayable(cp.At.Seq, ends.First) {
 		return nil
 	}
-	return &Repeat{From: cp.Opener.From}
+	repeat := &Repeat{}
+	for _, lost := range append([]Opener{cp.Opener}, with...) {
+		if lost.Restored {
+			return nil
+		}
+		repeat.From, repeat.Lost = lost.From, append(repeat.Lost, lost.Generation)
+	}
+	return repeat
 }
 
 // Valid reports whether c is one of the four cases.
@@ -417,11 +429,10 @@ type ReanchorPlan struct {
 	Cursor     uint64
 
 	// From is the generation the rows stood at before the transition, for the REPEATED
-	// case before the one it does again. A
-	// record written in a generation strictly between From and Generation
-	// (one only an evicted node held, [ReanchorInputs.Abandoned]) is void
-	// wherever this checkpoint is followed from: consumed, its anchor
-	// advanced, applied into no row.
+	// case before the first one it does again ([Repeat]). A record written in a generation
+	// strictly between From and Generation (one only an evicted node held,
+	// [ReanchorInputs.Abandoned]) is void wherever this checkpoint is followed
+	// from: consumed, its anchor advanced, applied into no row.
 	From uint32
 
 	// Discarded is the newest record the operator accepted discarding (a
@@ -442,6 +453,17 @@ type ReanchorPlan struct {
 	// reanchor did not keep. An abandoned reanchor keeps such records, since
 	// there the other nodes' rows are the history these continue.
 	StaleAfter uint64
+}
+
+// keeps is the generation up to which the reanchors before this one go on saying what is
+// void. ALL OF THEM where the checkpoint stays, which still has the records they judged to
+// come, but for the lost ones this does again. NONE where it moves: a rebuilt log is another
+// history, and a restored one's end is past all of them, with every older generation void.
+func (p ReanchorPlan) keeps() uint32 {
+	if p.Case == ReanchorAbandoned || p.Case == ReanchorRepeated {
+		return p.From
+	}
+	return 0
 }
 
 // Case is which case these facts describe and where the new checkpoint goes,
@@ -1003,7 +1025,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 				"%d, and its record couldn't be read back, which the new checkpoint names. Nothing "+
 				"else is committed; re-run the reanchor", d.Domain.Name(), gen, opened)
 		}
-		opener = Opener{Seq: opened, StoredAt: AppliedInstant(openedAt), From: plan.From,
+		opener = Opener{Generation: gen, Seq: opened, StoredAt: AppliedInstant(openedAt), From: plan.From,
 			Restored: plan.Case == ReanchorRestored}
 	}
 
@@ -1042,7 +1064,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 	if keeps && plan.Case == ReanchorRepeated {
 		// WALKED AGAIN FOR THE SAME REASON: the other node writes in its generation until
 		// it learns of this one.
-		voided, walkErr := VoidedTail(post, d.Domain, spec, d.Record, d.Stream, in.Generation, opened-1)
+		voided, walkErr := VoidedTail(post, d.Domain, spec, d.Record, d.Stream, in.Repeats.Lost, opened-1)
 		if walkErr != nil {
 			return ReanchorPlan{}, stoppedReanchor(walkErr, "%s's generation %d is open at sequence %d, "+
 				"and this node couldn't read what the records below it that it makes void are. Nothing "+
@@ -1100,7 +1122,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 
 	// THE ONE CHECKPOINT, alone in its transaction.
 	if err := d.DB.Tx(post, func(tx *sql.Tx) error {
-		return t.reanchorCursor(post, tx, placed, plan.From, plan.StaleAfter, d.Now())
+		return t.reanchorCursor(post, tx, placed, plan.From, plan.keeps(), plan.StaleAfter, d.Now())
 	}); err != nil {
 		return ReanchorPlan{}, fmt.Errorf("statelog: move %s's checkpoint into "+
 			"generation %d: %w", d.Domain.Name(), gen, err)

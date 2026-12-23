@@ -271,7 +271,18 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 				"this node's rows stand on couldn't be read, and it decides whether they can go on from "+
 				"there. Check the broker and re-run", stream)
 		}
-		in.Repeats = statelog.RepeatOf(checkpoint, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, another)
+		var with []statelog.Opener
+		earlier, lostErr := statelog.EarlierOpeners(ctx, s.estate().Reader(), checkpoint)
+		if lostErr == nil {
+			with, lostErr = statelog.LostWith(ctx, running.log, checkpoint, earlier, stats.LastSeq,
+				s.removedOf(running.domain))
+		}
+		if lostErr != nil {
+			return statelog.ReanchorInputs{}, reanchorUnread(lostErr, "which of this node's earlier "+
+				"reanchors %s still holds couldn't be read, and it decides what this one makes void. "+
+				"Check the broker and re-run", stream)
+		}
+		in.Repeats = statelog.RepeatOf(checkpoint, with, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, another)
 	}
 	in.ClaimsIdentity = running.domain.ClaimsIdentity()
 	if !in.ClaimsIdentity {
@@ -452,7 +463,7 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, c *core,
 	}
 	if which == statelog.ReanchorRepeated {
 		in.Unheld, err = statelog.VoidedTail(ctx, running.domain, running.spec, enc, running.standing(),
-			in.Generation, bound)
+			in.Repeats.Lost, bound)
 		if err != nil {
 			return reanchorUnread(err, "what another node wrote to %s in the generation this reanchor would "+
 				"make void couldn't be read. Check the broker and re-run", stream)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -113,10 +114,10 @@ func UnheldTail(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, l
 	return nil, nil
 }
 
-// VoidedTail walks a log back from last to generation gen's opener, and answers the
-// newest record written in that generation, the opener itself where there is no later one,
-// or nil where the log holds none: what a reanchor done again makes void, gen being the
-// number its lost record had ([ReanchorRepeated]).
+// VoidedTail walks a log back from last to the first opener of the generations in lost, and
+// answers the newest record written in one of them, an opener itself where there is no later
+// one, or nil where the log holds none: what a reanchor done again makes void, lost being
+// the numbers whose records of this node's the log lost ([Repeat.Lost]).
 //
 // BY THE GENERATION A RECORD SAYS, NEVER ITS PLACE: one that a node which had not learned
 // of that opener wrote after it, in a lower one, is the history these rows go on along.
@@ -124,13 +125,19 @@ func UnheldTail(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, l
 // A retry under the operation's id still lands once: one written in the opener's generation
 // is void here, and a later one finds the first in the ledger.
 func VoidedTail(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log StandingLog,
-	gen uint32, last uint64) (*TailRecord, error) {
+	lost []uint32, last uint64) (*TailRecord, error) {
 
-	opener, _, err := generationAt(ctx, d, spec, enc, log, gen)
-	if err != nil {
-		return nil, err
+	first := uint64(0)
+	for _, gen := range lost {
+		opener, _, err := generationAt(ctx, d, spec, enc, log, gen)
+		if err != nil {
+			return nil, err
+		}
+		if opener.seq > 0 && (first == 0 || opener.seq < first) {
+			first = opener.seq
+		}
 	}
-	for seq := last; opener.seq > 0 && seq >= opener.seq; seq-- {
+	for seq := last; first > 0 && seq >= first; seq-- {
 		_, payload, storedAt, ok, err := log.At(ctx, seq)
 		if err != nil {
 			return nil, fmt.Errorf("statelog: read %s's record at %d: %w", spec.Name, seq, err)
@@ -143,7 +150,7 @@ func VoidedTail(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEn
 			return nil, fmt.Errorf("statelog: %s's record at %d does not decode, so which "+
 				"generation it was written in cannot be told: %w", spec.Name, seq, err)
 		}
-		if frameworkRecord(env.Subject.Kind) || env.Gen != gen {
+		if frameworkRecord(env.Subject.Kind) || !slices.Contains(lost, env.Gen) {
 			continue
 		}
 		return &TailRecord{Seq: seq, Kind: env.Kind, Subject: env.Subject.String(), Writer: env.Writer,

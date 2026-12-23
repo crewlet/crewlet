@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"database/sql"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -262,4 +265,69 @@ func TestAReanchorsRecordLostWithNoneInItsPlaceIsDoneAgain(t *testing.T) {
 			holdsExactly(t, e, tc.holds...)
 		})
 	}
+}
+
+// A RESTORE CAN TAKE SEVERAL REANCHORS THE ROWS HAD NOT READ, each of which left the
+// checkpoint where it was. The next one does all of them again, from before the first the
+// log lost, and a record standing in an earlier one's place tells it as an end below does.
+//
+// Mutations: go back past the newest alone; past one whose record the log holds.
+func TestAReanchorDoesEveryLostOneAgain(t *testing.T) {
+	t.Parallel()
+	base, node := brokertest.TempDir(t), testBootstrap(t)
+	node.Store.Path = filepath.Join(base, "crewlet.db")
+	brokertest.StoreIn(&node.Stream, filepath.Join(base, "stream"))
+	SeedStore(t, &node)
+	cfg, err := config.ParseCompany([]byte(nativeCleanupCompany))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _ := bootNode(t, &node, cfg)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	at := time.Now().UTC()
+	mustApply(t, "the project", func() (worklet.WriteResult, error) {
+		return e.native.Load().writer.WriteDocument(t.Context(), "op-project", worklet.ProjectSubject("ENG"), "",
+			worklet.Project{V: worklet.DocumentVersion, Key: "ENG", Name: "Engineering", CreatedAt: at, UpdatedAt: at},
+			worklet.ChangeProjectCreated, nil)
+	})
+	addsATask(t, e, "t-1", "ENG", "the rows stand before this one")
+	s := e.core.Load().log
+	tracker := s.Domain(worklet.Domain{}.Name())
+	s.haltApplier(tracker.domain.Name())
+	stats, err := tracker.log.Stats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	storedAt := func(seq uint64) time.Time {
+		_, _, stored, ok, err := tracker.log.At(t.Context(), seq)
+		if err != nil || !ok {
+			t.Fatalf("read the record at %d: %v, %v", seq, ok, err)
+		}
+		return stored
+	}
+	exec := func(statement string, args ...any) {
+		t.Helper()
+		if err := s.estate().Tx(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), statement, args...)
+			return err
+		}); err != nil {
+			t.Fatalf("%v\n%s", err, statement)
+		}
+	}
+	last, stream := stats.LastSeq, tracker.spec.Name
+	exec(`UPDATE statelog_cursor SET generation = 5, seq = ?, stored_at = ? WHERE stream = ?`,
+		int64(last-1), store.EncodeTime(storedAt(last-1)), stream)
+	exec(`INSERT INTO statelog_reanchored (stream, generation, from_generation, stale_after, opener_seq, opener_stored_at)
+		VALUES (?, 3, 1, 0, ?, ?), (?, 5, 3, 0, ?, ?)`, stream, int64(last), store.EncodeTime(storedAt(last)),
+		stream, int64(last+1), store.EncodeTime(storedAt(last)))
+	repeats := func(from uint32, lost ...uint32) {
+		t.Helper()
+		in, err := e.reanchorInputs(t.Context(), tracker)
+		if err != nil || in.Repeats == nil || in.Repeats.From != from || !slices.Equal(in.Repeats.Lost, lost) {
+			t.Fatalf("the reanchor would rest on %+v (%v), want one from %d, over the lost %v", in.Repeats, err, from, lost)
+		}
+	}
+	repeats(3, 5)
+	exec(`UPDATE statelog_reanchored SET opener_stored_at = opener_stored_at + 1000000 WHERE generation = 3`)
+	repeats(1, 5, 3)
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -51,7 +52,7 @@ func TestAReanchoredCheckpointNamesItsGenerationRecord(t *testing.T) {
 			var want statelog.Opener
 			if tc.opened > 0 {
 				_, _, stored, _, _ := f.log.At(t.Context(), tc.opened)
-				want = statelog.Opener{Seq: tc.opened, StoredAt: statelog.AppliedInstant(stored), From: 1, Restored: tc.restored}
+				want = statelog.Opener{Generation: 2, Seq: tc.opened, StoredAt: statelog.AppliedInstant(stored), From: 1, Restored: tc.restored}
 			}
 			cp, _, err := statelog.CheckpointOf(t.Context(), f.estate, probeStream)
 			if err != nil || cp.Opener != want {
@@ -264,12 +265,13 @@ func TestATrimPastTheReanchorsRecordIsNoDivergence(t *testing.T) {
 // record: only where it still holds the record they stand on and everything past it, and
 // not after a restored reanchor, whose checkpoint stood at an end they held it all below.
 //
-// Mutations, one a row: each condition dropped; answer once the record was read.
+// Mutations, one a row: each condition dropped; answer once the record was read; look at
+// the newest lost reanchor alone.
 func TestAReanchorIsRepeatedOnlyWhereTheRowsCanGoOn(t *testing.T) {
 	t.Parallel()
 	cp := func(edit func(*statelog.Checkpoint)) statelog.Checkpoint {
 		c := statelog.Checkpoint{At: statelog.Position{Stream: "S", Generation: 2, Seq: 30},
-			Opener: statelog.Opener{Seq: 40, From: 1}}
+			Opener: statelog.Opener{Generation: 2, Seq: 40, From: 1}}
 		if edit != nil {
 			edit(&c)
 		}
@@ -293,10 +295,21 @@ func TestAReanchorIsRepeatedOnlyWhereTheRowsCanGoOn(t *testing.T) {
 		"they read the record":  {cp(func(c *statelog.Checkpoint) { c.At.Seq = 40 }), 1, 45, false, false},
 		"no reanchor placed it": {cp(func(c *statelog.Checkpoint) { c.Opener = statelog.Opener{} }), 1, 35, false, false},
 	} {
-		got := statelog.RepeatOf(tc.cp, statelog.LogEnds{First: tc.first, Last: tc.last}, tc.another)
-		if (got != nil) != tc.repeats || got != nil && got.From != 1 {
+		got := statelog.RepeatOf(tc.cp, nil, statelog.LogEnds{First: tc.first, Last: tc.last}, tc.another)
+		if (got != nil) != tc.repeats || got != nil && (got.From != 1 || !slices.Equal(got.Lost, []uint32{2})) {
 			t.Errorf("%s: RepeatOf = %+v, want one: %v", name, got, tc.repeats)
 		}
+	}
+	// THE EARLIER ONES LOST ALONG WITH IT are done again too, from before the first.
+	twice := cp(func(c *statelog.Checkpoint) { c.At.Generation, c.Opener.Generation, c.Opener.From = 6, 6, 4 })
+	with := []statelog.Opener{{Generation: 4, Seq: 36, From: 1}}
+	if got := statelog.RepeatOf(twice, with, statelog.LogEnds{First: 1, Last: 35}, false); got == nil || got.From != 1 ||
+		!slices.Equal(got.Lost, []uint32{6, 4}) {
+		t.Errorf("over two lost reanchors RepeatOf = %+v, want both, from before the first", got)
+	}
+	with[0].Restored = true
+	if got := statelog.RepeatOf(twice, with, statelog.LogEnds{First: 1, Last: 35}, false); got != nil {
+		t.Errorf("where the first was a restored log's RepeatOf = %+v, want none", got)
 	}
 }
 
@@ -307,7 +320,7 @@ func repeatedInputs() statelog.ReanchorInputs {
 	in.KeyedTo = reanchorCreated.Truncate(time.Microsecond)
 	in.FirstSeq, in.LastSeq, in.Position, in.Highest = 1, 45, 30, 30
 	in.Generation, in.Opener, in.Diverged = 2, 40, true
-	in.Repeats = &statelog.Repeat{From: 1}
+	in.Repeats = &statelog.Repeat{From: 1, Lost: []uint32{2}}
 	return in
 }
 
@@ -398,7 +411,7 @@ func voidedLog(t *testing.T, f *reanchorFixture, after ...uint32) {
 // is all another node may have done.
 //
 // Mutations: name whatever stands past the opener; take no generation but a later one;
-// skip the opener; walk on below it.
+// skip the opener; walk on below it; ask for the first lost number alone.
 func TestTheRecordsARepeatedReanchorVoidsAreNamedByTheirGeneration(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -417,7 +430,7 @@ func TestTheRecordsARepeatedReanchorVoidsAreNamedByTheirGeneration(t *testing.T)
 			f := newReanchorFixture(t)
 			voidedLog(t, f, tc.after...)
 			got, err := statelog.VoidedTail(t.Context(), probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true},
-				f.log, 2, tc.last)
+				f.log, []uint32{2}, tc.last)
 			if err != nil || got == nil || got.Seq != tc.want {
 				t.Fatalf("VoidedTail = %+v (%v), want the record at %d", got, err, tc.want)
 			}
@@ -426,8 +439,14 @@ func TestTheRecordsARepeatedReanchorVoidsAreNamedByTheirGeneration(t *testing.T)
 	f := newReanchorFixture(t)
 	voidedLog(t, f, 2)
 	if got, err := statelog.VoidedTail(t.Context(), probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true},
-		f.log, 4, 3); err != nil || got != nil {
+		f.log, []uint32{4}, 3); err != nil || got != nil {
 		t.Errorf("under a number no node opened = %+v (%v), want none", got, err)
+	}
+	several := newReanchorFixture(t)
+	voidedLog(t, several, 2, 5, 1)
+	if got, err := statelog.VoidedTail(t.Context(), probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true},
+		several.log, []uint32{5, 2}, 5); err != nil || got == nil || got.Seq != 4 {
+		t.Errorf("of two lost numbers the newest record is %+v (%v), want the one at 4", got, err)
 	}
 }
 
@@ -484,4 +503,175 @@ func TestARepeatedReanchorsTransitionKeepsTheCheckpoint(t *testing.T) {
 			t.Errorf("the checkpoint is %+v (%v), want generation 3 at 1 following the log to 5", cp, err)
 		}
 	})
+}
+
+// A REANCHOR THAT LEAVES THE CHECKPOINT WHERE IT WAS KEEPS WHAT THE ONES BEFORE IT MADE
+// VOID, for the rows still have those records to come: what a generation abandoned
+// before it wrote, and what a restored one overtook. What was written in the generation
+// between, which the rows stood in, is their history and is applied. One done again takes
+// the place of the one it repeats, and of no other.
+//
+// Mutations: keep the last reanchor's rule alone; widen it back over all of them; keep the
+// lost one's; go back past a reanchor the log still holds.
+func TestAReanchorKeepsWhatTheOnesBeforeItMadeVoid(t *testing.T) {
+	t.Parallel()
+	abandons := func(t *testing.T, f *reanchorFixture, gen, evicted uint32, last uint64) {
+		t.Helper()
+		in := reanchorInputs()
+		in.KeyedTo, in.Generation, in.Abandoned = reanchorCreated, gen, evicted
+		in.Position, in.Highest, in.FirstSeq, in.LastSeq = 10, 10, 1, last
+		f.log.seq = last
+		if plan, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, confirmed()); err != nil ||
+			plan.Case != statelog.ReanchorAbandoned || plan.Generation != evicted+1 || plan.Cursor != 10 {
+			t.Fatalf("the abandoned reanchor past %d = %+v (%v)", evicted, plan, err)
+		}
+	}
+	repeats := func(t *testing.T, f *reanchorFixture, gen, from uint32, last uint64) {
+		t.Helper()
+		in := repeatedInputs()
+		in.Generation, in.Repeats = gen, &statelog.Repeat{From: from, Lost: []uint32{gen}}
+		in.Position, in.Highest, in.LastSeq, in.Opener = 10, 10, last, last+5
+		f.log.seq = last
+		if plan, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, confirmed()); err != nil ||
+			plan.Case != statelog.ReanchorRepeated || plan.Generation != gen+1 || plan.Cursor != 10 {
+			t.Fatalf("the reanchor into %d done again = %+v (%v)", gen, plan, err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		stage   func(*testing.T, *reanchorFixture)
+		stands  []string
+		written map[uint64]uint32 // the generation of each record past the checkpoint
+		applied []uint64
+	}{
+		"an abandoned one": {
+			func(t *testing.T, f *reanchorFixture) { abandons(t, f, 1, 2, 14); abandons(t, f, 3, 4, 18) },
+			[]string{"1 to 3", "3 to 5"},
+			map[uint64]uint32{11: 1, 12: 2, 13: 1, 14: 2, 15: 3, 16: 2, 17: 3, 18: 4, 19: 5}, []uint64{11, 13, 15, 17, 19},
+		},
+		"a restored one": {
+			func(t *testing.T, f *reanchorFixture) {
+				in := reanchorInputs()
+				in.KeyedTo, in.Position, in.Highest, in.FirstSeq, in.LastSeq = reanchorCreated, 20, 20, 1, 10
+				f.log.seq = 9
+				f.log.put("probe.object.last", "op-last", probeBody(t, 10, "op-last"))
+				holdRecord(t, f.estate, 10, "op-last")
+				if plan, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, confirmed()); err != nil ||
+					plan.Case != statelog.ReanchorRestored || plan.StaleAfter != 11 {
+					t.Fatalf("the restored reanchor = %+v (%v)", plan, err)
+				}
+				abandons(t, f, 2, 3, 15)
+			},
+			[]string{"1 to 2, stale after 11", "2 to 4"},
+			map[uint64]uint32{11: 2, 12: 1, 13: 2, 14: 3, 15: 1, 16: 4}, []uint64{11, 13, 16},
+		},
+		"an abandoned one, lost and done again": {
+			func(t *testing.T, f *reanchorFixture) { abandons(t, f, 1, 2, 14); repeats(t, f, 3, 1, 12) },
+			[]string{"1 to 4"},
+			map[uint64]uint32{11: 1, 12: 2, 13: 4, 14: 3, 15: 1, 16: 4}, []uint64{11, 13, 15, 16},
+		},
+		"two abandoned ones, the later done again": {
+			func(t *testing.T, f *reanchorFixture) {
+				abandons(t, f, 1, 2, 11)
+				abandons(t, f, 3, 4, 18)
+				repeats(t, f, 5, 3, 15)
+			},
+			[]string{"1 to 3", "3 to 6"},
+			map[uint64]uint32{11: 2, 12: 3, 13: 1, 14: 4, 15: 3, 16: 6, 17: 5, 18: 2}, []uint64{12, 13, 15, 16},
+		},
+		"one done again, then an abandoned one": {
+			func(t *testing.T, f *reanchorFixture) {
+				abandons(t, f, 1, 2, 14)
+				repeats(t, f, 3, 1, 12)
+				abandons(t, f, 4, 5, 16)
+			},
+			[]string{"1 to 4", "4 to 6"},
+			map[uint64]uint32{11: 2, 12: 1, 13: 4, 14: 3, 15: 5, 16: 4, 17: 6}, []uint64{12, 13, 16, 17},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, f := newApplyHarness(t, probeDomain{}), newReanchorFixture(t)
+			f.estate = h.estate
+			seedCursor(t, h.estate, probeStream, statelog.Position{Stream: probeStream, Generation: 1, Seq: 10}, reanchorCreated)
+			tc.stage(t, f)
+			if got := reanchorsOf(t, h.estate); !slices.Equal(got, tc.stands) {
+				t.Errorf("the rows stand after the reanchors %v, want %v", got, tc.stands)
+			}
+			h.rebuild(probeDomain{}, reanchorCreated)
+			for _, seq := range slices.Sorted(maps.Keys(tc.written)) {
+				e := env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1)
+				e.Gen = tc.written[seq]
+				_, _, stored, ok, _ := f.log.At(t.Context(), seq)
+				if !ok {
+					stored = reanchorCreated.Add(time.Duration(seq) * time.Second)
+				}
+				h.fetch.offerStored(seq, stored, e)
+			}
+			if err := h.run(slices.Max(slices.Collect(maps.Keys(tc.written)))); err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			var applied []uint64
+			for seq := range tc.written {
+				if appliedAt(h, seq) {
+					applied = append(applied, seq)
+				}
+			}
+			slices.Sort(applied)
+			if !slices.Equal(applied, tc.applied) {
+				t.Errorf("of the records written in %v the rows applied %v, want %v", tc.written, applied, tc.applied)
+			}
+		})
+	}
+}
+
+// EVERY REANCHOR A RESTORE TOOK IS FOUND, not the newest alone: the rows had read the record
+// of none of them. The log it left is another node's to write, so one in the place of an
+// earlier record is as lost as an end below it, and a record still there ends the search.
+//
+// Mutations: look at the newest alone; at the end alone; answer one the rows have read;
+// go on past one the log holds.
+func TestARestoreThatTookSeveralReanchorsIsSeenWhole(t *testing.T) {
+	t.Parallel()
+	h := appliedThrough(t, 3)
+	placeCursor(t, h.estate, `UPDATE statelog_cursor SET generation = 9`)
+	for i, opened := range []uint32{2, 5, 7, 9} {
+		seq := []uint64{3, 5, 8, 12}[i]
+		placeReanchor(t, h.estate, opened, opened-1, 0, statelog.Opener{Seq: seq, StoredAt: probeStoredAt(seq)})
+	}
+	cp, _, err := statelog.CheckpointOf(t.Context(), h.estate, probeStream)
+	if err != nil || cp.Opener.Generation != 9 || cp.Opener.Seq != 12 {
+		t.Fatalf("the checkpoint is %+v (%v), want it to name the record at 12 that opened 9", cp, err)
+	}
+	earlier, err := statelog.EarlierOpeners(t.Context(), h.estate, cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generations := func(openers []statelog.Opener) []uint32 {
+		out := []uint32{}
+		for _, o := range openers {
+			out = append(out, o.Generation)
+		}
+		return out
+	}
+	if got := generations(earlier); !slices.Equal(got, []uint32{7, 5}) {
+		t.Fatalf("the earlier openers still to read are %v, want 7 and 5", got)
+	}
+	other := probeStoredAt(5).Add(time.Hour)
+	for name, tc := range map[string]struct {
+		last   uint64
+		stored map[uint64]time.Time
+		want   []uint32
+	}{
+		"the log holds both":                  {10, map[uint64]time.Time{5: probeStoredAt(5), 8: probeStoredAt(8)}, []uint32{}},
+		"it ends below the later":             {7, map[uint64]time.Time{5: probeStoredAt(5)}, []uint32{7}},
+		"another stands in the later's place": {10, map[uint64]time.Time{5: probeStoredAt(5), 8: other}, []uint32{7}},
+		"it ends below both":                  {4, nil, []uint32{7, 5}},
+		"others stand in both places":         {10, map[uint64]time.Time{5: other, 8: other}, []uint32{7, 5}},
+	} {
+		got, err := statelog.LostWith(t.Context(), &timedLog{first: 1, last: tc.last, stored: tc.stored}, cp, earlier, tc.last,
+			func(context.Context, time.Time, uint64) (statelog.Removed, error) { return statelog.Removed{}, nil })
+		if err != nil || !slices.Equal(generations(got), tc.want) {
+			t.Errorf("%s: lost with it are %v (%v), want %v", name, generations(got), err, tc.want)
+		}
+	}
 }

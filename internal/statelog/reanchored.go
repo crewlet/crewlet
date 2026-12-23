@@ -56,7 +56,43 @@ func (rows reanchorRows) opener(seq uint64) Opener {
 
 // openerOf is the row's generation record, whether or not the rows consumed it.
 func (r reanchorRow) openerOf() Opener {
-	return Opener{Seq: r.openerSeq, StoredAt: r.openerAt, From: r.from, Restored: r.staleAfter > 0}
+	return Opener{Generation: r.opened, Seq: r.openerSeq, StoredAt: r.openerAt, From: r.from, Restored: r.staleAfter > 0}
+}
+
+// EarlierOpeners is the generation records these rows have still to read of the reanchors
+// before the one that placed cp, the newest first: each left the checkpoint where it was.
+func EarlierOpeners(ctx context.Context, db ReadEstate, cp Checkpoint) ([]Opener, error) {
+	var rows reanchorRows
+	if err := db.Read(ctx, func(tx *sql.Tx) (err error) {
+		rows, err = readReanchors(ctx, tx, cp.At.Stream)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	var out []Opener
+	for _, r := range rows {
+		if r.opened < cp.Opener.Generation && r.openerSeq > cp.At.Seq {
+			out = append(out, r.openerOf())
+		}
+	}
+	return out, nil
+}
+
+// LostWith is which of earlier, cp's [EarlierOpeners], a log that ends at last lost along
+// with cp's own, the newest first. A copy that kept one kept all before it.
+func LostWith(ctx context.Context, log CheckpointLog, cp Checkpoint, earlier []Opener, last uint64,
+	removed RemovedOf) ([]Opener, error) {
+
+	for i, opener := range earlier {
+		if pastEnd(opener.Seq, last) {
+			continue
+		}
+		cp.Opener = opener
+		if _, another, err := CheckpointDiverged(ctx, log, cp, removed); err != nil || !another {
+			return earlier[:i], err
+		}
+	}
+	return earlier, nil
 }
 
 // readReanchors reads the reanchors the rows on stream stand after.
@@ -83,10 +119,11 @@ func readReanchors(ctx context.Context, tx *sql.Tx, stream string) (reanchorRows
 	return out, nil
 }
 
-// writeReanchor puts r in place of the reanchors before it, in the transaction that places
-// its checkpoint.
-func (t tables) writeReanchor(ctx context.Context, tx *sql.Tx, r reanchorRow) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM statelog_reanchored WHERE stream = ?`, t.stream); err != nil {
+// writeReanchor adds r to the reanchors into a generation up to keeps, in the transaction
+// that places its checkpoint, and removes the ones after ([ReanchorPlan.keeps]).
+func (t tables) writeReanchor(ctx context.Context, tx *sql.Tx, r reanchorRow, keeps uint32) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM statelog_reanchored WHERE stream = ? AND generation > ?`,
+		t.stream, int64(keeps)); err != nil {
 		return fmt.Errorf("statelog: drop the reanchors %s's generation %d replaces: %w", t.stream, r.opened, err)
 	}
 	if _, err := tx.ExecContext(ctx, `

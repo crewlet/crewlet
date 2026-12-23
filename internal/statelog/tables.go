@@ -277,14 +277,15 @@ func (t tables) setDerivation(ctx context.Context, tx *sql.Tx, v int) error {
 // reanchorCursor writes the checkpoint cp a reanchor places, and the [reanchorRow] of that
 // reanchor: it voids the generations strictly between from and cp's own, and a restored
 // one the lower-generation records after staleAfter (zero for no such rule). cp's [Opener]
-// is the generation record it appended, zero on a log that keeps none.
+// is the generation record it appended, zero on a log that keeps none. keeps is
+// [ReanchorPlan.keeps].
 //
 // NOT A FLAG ON setCursor: the applier's checkpoint leaves those rows alone, since a node
 // part-way through an abandoned generation keeps voiding it after a restart. Nor does it
 // write the derivation: it re-derives no rows, so a created row takes zero,
 // "unknown" ([tables.derivation]).
 func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint,
-	from uint32, staleAfter uint64, now time.Time) error {
+	from, keeps uint32, staleAfter uint64, now time.Time) error {
 
 	p := cp.At
 	// A CREATED ROW STARTS AT APPLIED VERSION ZERO (no row means nothing
@@ -310,7 +311,7 @@ func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint,
 		return fmt.Errorf("statelog: write the reanchored cursor at %s: %w", p, err)
 	}
 	return t.writeReanchor(ctx, tx, reanchorRow{opened: p.Generation, from: from, staleAfter: staleAfter,
-		openerSeq: cp.Opener.Seq, openerAt: cp.Opener.StoredAt})
+		openerSeq: cp.Opener.Seq, openerAt: cp.Opener.StoredAt}, keeps)
 }
 
 // advanceAnchor records that this node consumed a record at p on subject,

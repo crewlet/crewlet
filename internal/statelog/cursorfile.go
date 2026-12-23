@@ -175,8 +175,9 @@ type Checkpoint struct {
 // judged by ([Checkpoint.Judged]): a broker restored again from the same copy can hold
 // another node's opener of the same generation in its place.
 type Opener struct {
-	Seq      uint64
-	StoredAt time.Time
+	Generation uint32 // the one it opened
+	Seq        uint64
+	StoredAt   time.Time
 
 	// From is the generation the rows stood at before that reanchor, and Restored
 	// whether it was a restored log's, whose checkpoint every later one can repeat.
