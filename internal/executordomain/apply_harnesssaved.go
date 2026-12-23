@@ -11,10 +11,10 @@ import (
 // counts the runs an unmerged text was shown to.
 const (
 	putHarnessSavedStatement = `
-		INSERT INTO executor_harness_saved (agent_handle, harness, launch, path, base, stored, saved_at, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO executor_harness_saved (agent_handle, harness, launch, path, base, stored, refused, saved_at, version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (agent_handle, harness, launch, path) DO UPDATE SET base = excluded.base,
-			stored = excluded.stored, saved_at = excluded.saved_at, version = excluded.version
+			stored = excluded.stored, refused = excluded.refused, saved_at = excluded.saved_at, version = excluded.version
 		WHERE excluded.version > executor_harness_saved.version`
 	endHarnessSavedStatement = `DELETE FROM executor_harness_saved INDEXED BY ` + harnessSavedKey + `
 		WHERE agent_handle = ? AND harness = ? AND launch = ? AND version < ?`
@@ -52,8 +52,8 @@ func (w *harnessApply) saved() error {
 			raw, _ := json.Marshal(f.Base) // strings and flags cannot fail to encode
 			base = string(raw)
 		}
-		if err := w.exec(putHarnessSavedStatement, w.p.Handle, w.p.Harness, s.Launch, f.Path, base, f.Stored, w.c.at(),
-			w.c.packed); err != nil {
+		if err := w.exec(putHarnessSavedStatement, w.p.Handle, w.p.Harness, s.Launch, f.Path, base, f.Stored, f.Refused,
+			w.c.at(), w.c.packed); err != nil {
 			return err
 		}
 	}

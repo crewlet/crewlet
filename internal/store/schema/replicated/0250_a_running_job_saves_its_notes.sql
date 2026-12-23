@@ -7,7 +7,9 @@
 -- with what the job saved last rather than with what its launch restored.
 -- `launch` is the job's launch; `base` the box's copy as JSON
 -- (executorkeep.FileBase), empty for a file the box no longer holds; `stored` the
--- digest the set's file had once the save landed, empty for none; `saved_at` the
+-- digest the set's file had once the save landed, empty for none; `refused` the
+-- digest of a text of the job's another's stood in the place of, which is left
+-- beside the set once and never again; `saved_at` the
 -- record's broker instant and `version` its packed position. A job's rows go with
 -- its final take, or once they are past the operation ledger's horizon, and with
 -- the seat.
@@ -18,6 +20,7 @@ CREATE TABLE executor_harness_saved (
     path         TEXT    NOT NULL,
     base         TEXT    NOT NULL,
     stored       TEXT    NOT NULL,
+    refused      TEXT    NOT NULL,
     saved_at     INTEGER NOT NULL,
     version      INTEGER NOT NULL,
     PRIMARY KEY (agent_handle, harness, launch, path)
@@ -26,3 +29,7 @@ CREATE TABLE executor_harness_saved (
 -- How many runs were shown a text kept beside the set and ended without merging
 -- it: past executorkeep.HarnessUnmergedRuns no launch shows it any more.
 ALTER TABLE executor_harness_unmerged ADD COLUMN shown INTEGER NOT NULL DEFAULT 0;
+
+-- Whether a person deleted the file, 0 for a run or where no record said: no text of
+-- one is kept beside the set, where a run's delete keeps it for the next run.
+ALTER TABLE executor_harness_removals ADD COLUMN by_person INTEGER NOT NULL DEFAULT 0;

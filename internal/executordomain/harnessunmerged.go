@@ -239,7 +239,8 @@ func (r *Reader) HarnessOpen(ctx context.Context, handle, harness string, fresh 
 // ([executorkeep.Together]), nor one of its state, whose text is no note; not an
 // index a later line stands in, which names notes and says nothing of its own; and
 // not a text the turn was given and left as it was. A text the set keeps already is
-// as new as this turn. WHAT NO RECORD OR SET HAS ROOM FOR, in path order, is not
+// as new as this turn, and one a person deleted, or its file, comes back by no run
+// that still has it ([harnessPlanner.refused]). WHAT NO RECORD OR SET HAS ROOM FOR, in path order, is not
 // kept ([executorkeep.LeftChangedUnkept]): a turn past a bound loses those texts
 // and never its other changes.
 func (p *harnessPlanner) keepUnmerged(t HarnessTurn) error {
@@ -264,6 +265,9 @@ func (p *harnessPlanner) keepUnmerged(t HarnessTurn) error {
 		if _, ok := held[u.key()]; ok {
 			p.unmergedAgain, size = append(p.unmergedAgain, u.key()), size+u.Size
 			delete(held, u.key())
+			continue
+		}
+		if p.refused(f) {
 			continue
 		}
 		lost = append(lost, u)
@@ -320,6 +324,31 @@ func (p *harnessPlanner) isOvertaken(path string) bool {
 func (p *harnessPlanner) lostHere(path string) bool {
 	_, lost := p.losses.files[path]
 	return lost || p.lostText[path] || p.noRoom[path]
+}
+
+// deletedByPerson reports whether the set holds no file at path since a person deleted
+// it, or the skill it was in, by what the set still says of it.
+func (p *harnessPlanner) deletedByPerson(path string) bool {
+	deleted := func(q string) bool { _, ok := p.snap.basis.refused[q]; return ok && p.stored(q) == nil }
+	_, skill := executorkeep.SkillDir(path, deleted)
+	return p.stored(path) == nil && (deleted(path) || skill)
+}
+
+// refused reports whether f's text is not to be kept beside the set, for a person
+// deleted its file, or for its job's text was kept there once and is gone since.
+func (p *harnessPlanner) refused(f executorkeep.FileChange) bool {
+	return p.deletedByPerson(f.Path) || p.snap.saved[f.Path].Refused == f.Digest
+}
+
+// refusedStill reports whether f is the text its job was refused last and a person
+// deleted its file: with nothing stored to stand in its place it would land as new.
+// An agent told of the delete that wrote it again is taken at its word.
+func (p *harnessPlanner) refusedStill(t HarnessTurn, f executorkeep.FileChange) bool {
+	if t.Job == nil || f.Removed() || p.snap.saved[f.Path].Refused != f.Digest || !p.deletedByPerson(f.Path) {
+		return false
+	}
+	handed, told := t.Job.Handed[f.Path]
+	return !told || handed.Digest != ""
 }
 
 // landed reports whether k is a text the capture holds in its own ([HarnessJob.Past])

@@ -104,7 +104,8 @@ type memoryFile struct {
 // empty for a note removed meanwhile; File where it is written, whose removal ends the
 // merge; Wrote the digest of the note's own text it stood in the place of. Kept is a
 // text the engine keeps beside the notes rather than as the note, an earlier run's or
-// one this run's note replaced unmerged.
+// one this run's note replaced unmerged. ByPerson is a note a person removed, and Gone
+// one that was not there as the run began, its text an earlier run's.
 type memoryText struct {
 	Path   string `json:"path"`
 	Digest string `json:"digest,omitempty"`
@@ -112,6 +113,9 @@ type memoryText struct {
 	Wrote  string `json:"wrote,omitempty"`
 	Kept   bool   `json:"kept,omitempty"`
 	Told   bool   `json:"told,omitempty"`
+
+	ByPerson bool `json:"by_person,omitempty"`
+	Gone     bool `json:"gone,omitempty"`
 }
 
 // memoryState is what one firing leaves the next.
@@ -156,6 +160,8 @@ type (
 		Wrote   string `json:"wrote"`
 		Stored  string `json:"stored"`
 		Content string `json:"content"`
+
+		ByPerson bool `json:"by_person"`
 	}
 )
 
@@ -222,6 +228,10 @@ func (m memorySaver) start() error {
 		err = json.Unmarshal(raw, &s.Texts)
 	} else if errors.Is(err, fs.ErrNotExist) {
 		err = nil
+	}
+	for i, t := range s.Texts {
+		_, there := files[t.Path]
+		s.Texts[i].Gone = !there
 	}
 	return errors.Join(err, m.keep(s))
 }
@@ -504,7 +514,7 @@ func (m memorySaver) stand(s *memoryState, answer memorySaved) error {
 		if s.Asked[at.Path] >= memoryAsks || at.Stored != "" && at.Content == "" {
 			continue // the engine keeps the run's own text for the seat's next run
 		}
-		t := memoryText{Path: at.Path, Digest: at.Stored, Wrote: at.Wrote}
+		t := memoryText{Path: at.Path, Digest: at.Stored, Wrote: at.Wrote, ByPerson: at.ByPerson}
 		if at.Stored != "" {
 			t.File = filepath.Join(m.c.Merge, mergeName(at.Path, at.Stored))
 			if err := errors.Join(os.MkdirAll(m.c.Merge, 0o700), replaceMemoryFile(t.File, []byte(at.Content))); err != nil {
@@ -537,20 +547,30 @@ func (m memorySaver) tell(s *memoryState) string {
 			continue
 		}
 		say, text := "", ""
-		if t.File == "" {
-			say = fmt.Sprintf("Your note `%s` was deleted by a person or another run of yours while you worked, and "+
-				"stays deleted. If it is still needed, write it again.", t.Path)
+		if t.File == "" && t.ByPerson {
+			say = fmt.Sprintf("A person deleted your note `%s` while you worked. It stays deleted, and what you wrote in "+
+				"it is not kept. Write it again only if somebody asks you to.", t.Path)
+		} else if t.File == "" {
+			say = fmt.Sprintf("Another run of yours deleted your note `%s` while you worked, so it stays deleted. It may "+
+				"have moved what the note said into another one: look there first, and write the note again only if "+
+				"something in it is missing.", t.Path)
 		} else {
 			raw, err := os.ReadFile(t.File)
 			if err != nil {
 				continue
 			}
-			who := "Another run of yours changed your note `%s` while you worked, and its text stands."
+			who := "Another run of yours changed your note `%s` while you worked, and that text stands."
 			if t.Kept {
 				who = "An earlier run of yours wrote your note `%s` as another run changed it, and nobody merged its text."
 			}
-			say = fmt.Sprintf(who+" It is in `%s`. Write the note so it holds what both say, then delete that file. If it "+
-				"adds nothing to yours, just delete the file.", t.Path, t.File)
+			do := "Write the note so it holds what both say, then delete that file. If it adds nothing to yours, just " +
+				"delete the file."
+			if t.Gone {
+				who = "An earlier run of yours wrote your note `%s`, and another run deleted the note meanwhile."
+				do = "What it says may be in another of your notes by now. Write what is missing where it belongs, then " +
+					"delete that file."
+			}
+			say = fmt.Sprintf(who+" Its text is in `%s`. "+do, t.Path, t.File)
 			mark := t.Digest[:min(len(t.Digest), 8)]
 			text = fmt.Sprintf("\n----- text %s begins -----\n%s\n----- text %s ends -----", mark,
 				strings.TrimRight(string(raw), "\n"), mark)

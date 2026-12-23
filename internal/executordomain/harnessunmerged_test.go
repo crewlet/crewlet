@@ -186,7 +186,8 @@ func TestASetKeepsItsNewestUnmergedTexts(t *testing.T) {
 // and the seat's removal takes every one.
 //
 // Mutations, each red: delete the file and leave its texts; take another file's;
-// answer a text not kept as deleted; leave the rows of a removed seat.
+// answer a text not kept as deleted; leave the rows of a removed seat; let a run's
+// text of a file a person deleted in.
 func TestAPersonsDeleteTakesTheUnmergedTexts(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
@@ -217,12 +218,16 @@ func TestAPersonsDeleteTakesTheUnmergedTexts(t *testing.T) {
 	if got := unmergedTexts(t, n); len(got["memory/a.md"]) != 0 || len(got["memory/b.md"]) != 2 {
 		t.Errorf("after a's delete the set keeps %q; want both of b's alone", got)
 	}
-	lose("memory/a.md", "after the delete")
-	if got := unmergedTexts(t, n)["memory/a.md"]; !slices.Equal(got, []string{"after the delete"}) {
-		t.Fatalf("a text of a deleted file: %q; want it kept", got)
+	// ONE A RUN DELETED keeps its texts, and those of runs after, until a person's
+	// delete by its path; from then on no run leaves one.
+	applyTurn(t, w, turnOf(newTurnID(), memory("memory/b.md", some("stands"), nil)))
+	lose("memory/b.md", "after the delete")
+	if got := unmergedTexts(t, n)["memory/b.md"]; len(got) != 3 {
+		t.Fatalf("the texts of a file a run deleted: %q; want all three kept", got)
 	}
-	deletes(t, w, "memory/a.md")
-	if got := unmergedTexts(t, n)["memory/a.md"]; len(got) != 0 {
+	deletes(t, w, "memory/b.md")
+	lose("memory/b.md", "after a person's")
+	if got := unmergedTexts(t, n)["memory/b.md"]; len(got) != 0 {
 		t.Errorf("a deleted file's text outlives a delete by its path: %q", got)
 	}
 	if _, err := n.writer.DeleteSeat(t.Context(), engineCall(), "ana"); err != nil {
@@ -422,7 +427,9 @@ func TestOnlyASkillsDirectoryNamesTheTextsBelowIt(t *testing.T) {
 		if got := unmergedTexts(t, n); len(got) != 1 || len(got["memory/a.md"]) != 1 {
 			t.Errorf("%s: the set keeps %q; want the note's text alone", gone, got)
 		}
-		if gone == "with its skill" {
+		if gone == "with its skill" { // written again, and deleted by a run, which leaves the texts be
+			applyTurn(t, w, turnOf(newTurnID(), skillFile(md, nil, some("stands")), skillFile(script, nil, some("stands"))))
+			applyTurn(t, w, turnOf(newTurnID(), skillFile(md, some("stands"), nil), skillFile(script, some("stands"), nil)))
 			lose()
 		}
 	}

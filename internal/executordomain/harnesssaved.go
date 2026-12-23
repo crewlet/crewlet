@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -83,6 +84,9 @@ type HarnessStanding struct {
 	// has no room for it.
 	Stored  string `json:"stored,omitempty"`
 	Content string `json:"content,omitempty" untrusted:"fence"`
+
+	// ByPerson is that a person removed it, so what the job wrote is kept nowhere.
+	ByPerson bool `json:"by_person,omitempty"`
 }
 
 // HarnessSaved is what a record says of its job's saved copies.
@@ -108,10 +112,16 @@ type HarnessShown struct {
 // HarnessSavedFile is one file as the job's box held it when it was saved: Base,
 // nil for one the box no longer held, and Stored the digest of the set's file once
 // the record landed, "" for none.
+//
+// Refused is the digest of the job's text another's stands in the place of, Base and
+// Stored then being what they were before: a text kept beside the set, or refused for
+// a person's delete, once. Gone from there since, it is not left there again.
 type HarnessSavedFile struct {
 	Path   string                 `json:"path"`
 	Base   *executorkeep.FileBase `json:"base,omitempty"`
 	Stored string                 `json:"stored,omitempty"`
+
+	Refused string `json:"refused,omitempty"`
 }
 
 // savedRow is a saved copy's row and the position that wrote it.
@@ -124,7 +134,7 @@ type savedRow struct {
 const (
 	harnessSavedKey = "sqlite_autoindex_executor_harness_saved_1"
 
-	harnessSavedStatement = `SELECT path, base, stored, version FROM executor_harness_saved INDEXED BY ` +
+	harnessSavedStatement = `SELECT path, base, stored, refused, version FROM executor_harness_saved INDEXED BY ` +
 		harnessSavedKey + ` WHERE agent_handle = ? AND harness = ? AND launch = ? ORDER BY path`
 )
 
@@ -141,7 +151,7 @@ func readHarnessSaved(ctx context.Context, tx *sql.Tx, handle, harness, launch s
 	for rows.Next() {
 		var r savedRow
 		var base string
-		err = rows.Scan(&r.Path, &base, &r.Stored, &r.version)
+		err = rows.Scan(&r.Path, &base, &r.Stored, &r.Refused, &r.version)
 		if err == nil && base != "" {
 			err = json.Unmarshal([]byte(base), &r.Base)
 		}
@@ -191,7 +201,7 @@ func (r *Reader) HarnessSaved(ctx context.Context, handle, harness, launch strin
 // saved copy's, or the text its agent was handed where that is what is stored, and
 // no change of a file that is as it was saved.
 func (p *harnessPlanner) asSaved(t HarnessTurn) (HarnessTurn, error) {
-	p.replaced = nil
+	p.replaced, p.linesKept = nil, map[string][]executorkeep.EntryDigest{}
 	if t.Job == nil {
 		return t, nil
 	}
@@ -237,7 +247,7 @@ func (p *harnessPlanner) asSaved(t HarnessTurn) (HarnessTurn, error) {
 					Size: was.Size, Content: *text, Turn: cmp.Or(whoseText(was), t.Provenance.Turn)})
 			}
 		}
-		if t.Job.Cut {
+		if t.Job.Cut || t.Job.Running {
 			f.Base = p.withoutLostLines(t, f)
 		}
 		files = append(files, f)
@@ -259,7 +269,8 @@ func whoseText(f *HarnessFile) string {
 }
 
 // withoutLostLines is the base of f less each line f lost of a note that stands, so
-// the merge leaves the line as stored: a cut job's alone ([HarnessJob.Cut]).
+// the merge leaves the line as stored: a cut job's ([HarnessJob.Cut]), and a running
+// one's, which may be about to write the line again. linesKept is each of them.
 func (p *harnessPlanner) withoutLostLines(t HarnessTurn, f executorkeep.FileChange) *executorkeep.FileBase {
 	index, ok := p.format(f.Format).(executorkeep.Index)
 	if !ok || f.Base == nil {
@@ -276,7 +287,11 @@ func (p *harnessPlanner) withoutLostLines(t HarnessTurn, f executorkeep.FileChan
 	base.Entries = slices.DeleteFunc(slices.Clone(base.Entries), func(was executorkeep.EntryDigest) bool {
 		note, names := index.Refers(f.Path, executorkeep.Entry{Key: was.Key})
 		removed := slices.ContainsFunc(t.Files, func(o executorkeep.FileChange) bool { return o.Path == note && o.Removed() })
-		return names && !has(now, was.Key) && !removed && p.stored(note) != nil
+		kept := names && !has(now, was.Key) && !removed && p.stored(note) != nil
+		if kept {
+			p.linesKept[f.Path] = append(p.linesKept[f.Path], was)
+		}
+		return kept
 	})
 	return &base
 }
@@ -292,7 +307,7 @@ func asSavedLast(f executorkeep.FileChange, base *executorkeep.FileBase) bool {
 
 // savedNow is what the record says of the job's copies: each file of t the plan
 // kept, as the box holds it. One it left out keeps the copy before, so the job's
-// next save offers it again.
+// next save offers it again, and says which text of it was refused.
 func (p *harnessPlanner) savedNow(t HarnessTurn) (*HarnessSaved, error) {
 	if t.Job == nil {
 		return nil, nil
@@ -310,6 +325,15 @@ func (p *harnessPlanner) savedNow(t HarnessTurn) (*HarnessSaved, error) {
 	for _, path := range slices.Sorted(maps.Keys(p.changes)) {
 		f := p.changes[path]
 		if p.lostHere(path) {
+			row := p.snap.saved[path]
+			base := f.Base
+			if row.Path != "" {
+				base = row.Base
+			}
+			if _, index := p.format(f.Format).(executorkeep.Index); !index && p.isOvertaken(path) && !f.Removed() &&
+				row.Refused != f.Digest && !slices.ContainsFunc(p.unkept, func(u HarnessUnmerged) bool { return u.Path == path }) {
+				out.Files = append(out.Files, HarnessSavedFile{Path: path, Base: base, Stored: row.Stored, Refused: f.Digest})
+			}
 			continue
 		}
 		file := HarnessSavedFile{Path: path, Stored: p.digestAfter(path)}
@@ -323,11 +347,34 @@ func (p *harnessPlanner) savedNow(t HarnessTurn) (*HarnessSaved, error) {
 			}
 			base := executorkeep.BaseOf(p.format(f.Format), *text)
 			base.Executable = f.Executable
+			if kept := p.linesKept[path]; len(kept) != 0 && !base.Unsplit && file.Stored != "" {
+				// A LINE THE SAVE KEPT IS STILL THE JOB'S TO LOSE: said to be in its copy,
+				// whose digest is then the set's, or its final take would find the file as
+				// saved and the line would outlive a run that ended by itself.
+				base.Entries, base.Digest = append(base.Entries, kept...), file.Stored
+			}
 			file.Base = &base
+		}
+		if row, saved := p.snap.saved[path]; saved && reflect.DeepEqual(row.HarnessSavedFile, file) {
+			continue
 		}
 		out.Files = append(out.Files, file)
 	}
 	return out, nil
+}
+
+// savedWith is what the record that carries of the turn's new texts says of the job's
+// copies: a text it has no room for was not refused, and is offered again.
+func (p *harnessPlanner) savedWith(carries []HarnessUnmerged) *HarnessSaved {
+	if p.saved == nil || len(carries) == len(p.unmerged) {
+		return p.saved
+	}
+	out := *p.saved
+	out.Files = slices.DeleteFunc(slices.Clone(out.Files), func(f HarnessSavedFile) bool {
+		of := func(u HarnessUnmerged) bool { return u.Path == f.Path && u.Digest == f.Refused }
+		return slices.ContainsFunc(p.unmerged, of) && !slices.ContainsFunc(carries, of)
+	})
+	return &out
 }
 
 // standingFor is each file of t that stands as stored in the place of what the job
@@ -343,7 +390,7 @@ func (p *harnessPlanner) standingFor(t HarnessTurn) ([]HarnessStanding, error) {
 		if f.Binary || !p.isOvertaken(path) || p.digestAfter(path) == f.Digest {
 			continue
 		}
-		s := HarnessStanding{Path: path, Wrote: f.Digest}
+		s := HarnessStanding{Path: path, Wrote: f.Digest, ByPerson: p.deletedByPerson(path)}
 		if was := p.stored(path); was != nil && !was.Binary {
 			text, err := p.content(was)
 			if err != nil {
@@ -383,11 +430,13 @@ func (p HarnessFiles) savedWellFormed(op OpKind) error {
 	}
 	named := map[string]bool{}
 	for _, f := range s.Files {
-		digest, err := hex.DecodeString(f.Stored)
-		if !executorkeep.ValidHarnessPath(f.Path) || named[f.Path] || f.Base != nil && !f.Base.Within() ||
-			err != nil || len(digest) != 0 && len(digest) != 32 {
-			return invalid("the saved copy of %q is at no path, named twice, past its bounds, or names a stored digest "+
-				"that is none", f.Path)
+		for _, digest := range []string{f.Stored, f.Refused} {
+			if raw, err := hex.DecodeString(digest); err != nil || len(raw) != 0 && len(raw) != 32 {
+				return invalid("the saved copy of %q names the digest %q, which is none", f.Path, digest)
+			}
+		}
+		if !executorkeep.ValidHarnessPath(f.Path) || named[f.Path] || f.Base != nil && !f.Base.Within() {
+			return invalid("the saved copy of %q is at no path, named twice, or past its bounds", f.Path)
 		}
 		named[f.Path] = true
 	}

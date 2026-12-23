@@ -231,7 +231,8 @@ const unstartedVersion = 28
 const harnessUnmergedVersion = 29
 
 // harnessSavedVersion stamps a record that says what its job saved
-// ([HarnessFiles.Saved]). An older build retains it: applied without it, its rows
+// ([HarnessFiles.Saved]), or that a person deleted a file ([HarnessFiles.ByPerson]),
+// which its rows would never say either. An older build retains it: applied without it, its rows
 // would lack the job's copies, and the job's next save decided there would meet the
 // job's own text as another run's. Gated as [HarnessRecordVersion] is.
 const harnessSavedVersion = 30
@@ -348,6 +349,7 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "unmerged"}},
 	{Name: "HarnessFiles.UnmergedAgain", Since: harnessUnmergedVersion, Op: string(OpHarnessApply),
 		Path: []string{"mutation", "unmerged_again"}},
+	{Name: "HarnessFiles.ByPerson", Since: harnessSavedVersion, Path: []string{"mutation", "by_person"}},
 	{Name: "HarnessFiles.Saved", Since: harnessSavedVersion, Op: string(OpHarnessApply),
 		Path: []string{"mutation", "saved"}},
 	{Name: "HarnessFiles.UnmergedGone", Since: harnessUnmergedVersion,

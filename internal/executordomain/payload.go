@@ -273,6 +273,11 @@ type HarnessFiles struct {
 	// saves nothing while it runs. Stamped [harnessSavedVersion].
 	Saved *HarnessSaved `json:"saved,omitempty"`
 
+	// ByPerson is that a person deleted what Remove names: no run writes one back but
+	// by writing it again, and no text of one is kept for a run to merge. Stamped
+	// [harnessSavedVersion].
+	ByPerson bool `json:"by_person,omitempty"`
+
 	// AsOf is the instant a late apply's change is of, its capture's filing
 	// ([HarnessTurn.FiledAt]); zero on every other record, whose change is of
 	// the instant it lands at. Stamped [harnessAsOfVersion].

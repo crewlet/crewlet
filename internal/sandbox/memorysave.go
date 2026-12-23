@@ -100,12 +100,15 @@ type MemoryJob struct {
 
 // MemoryStanding is a file a save changed that stands as stored: Wrote the digest of
 // what the job wrote, Stored that of what is stored ("" for a file removed
-// meanwhile) and Content its text, empty where the answer has no room for it.
+// meanwhile) and Content its text, empty where the answer has no room for it. ByPerson
+// is that a person removed it, so what the job wrote is kept nowhere.
 type MemoryStanding struct {
 	Path    string
 	Wrote   string
 	Stored  string
 	Content string `untrusted:"fence"`
+
+	ByPerson bool
 }
 
 // MemorySaved is what came of a save: what stands in its place, and each file that

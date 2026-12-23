@@ -280,6 +280,44 @@ func TestANoteIsAskedForAtMostThreeTimes(t *testing.T) {
 	}
 }
 
+// WHO DELETED A NOTE DECIDES WHAT ITS AGENT IS TOLD: a person's delete stands and the
+// note is not to come back unasked; another run may have moved what it said. A text an
+// earlier run left of a note that is gone says so too, one whose note is there does not.
+//
+// Mutations, each red: tell both deletes alike; call every earlier run's note there.
+func TestTheAgentIsToldWhoDeletedANote(t *testing.T) {
+	for name, tc := range map[string]struct {
+		byPerson  bool
+		says, not string
+	}{
+		"a person":    {true, "only if somebody asks you to", "Another run"},
+		"another run": {false, "look there first", "A person"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newMemoryRig(t)
+			r.answer = func(memorySave) memorySaved {
+				return memorySaved{Standing: []memoryStanding{{Path: "deploy.md", Wrote: "mine", ByPerson: tc.byPerson}}}
+			}
+			r.begin()
+			r.note("deploy.md", "ours")
+			if told := r.batch(); !strings.Contains(told, tc.says) || strings.Contains(told, tc.not) {
+				t.Errorf("the agent was told %q", told)
+			}
+		})
+	}
+	m := memorySaver{}
+	for _, gone := range []bool{true, false} {
+		file := filepath.Join(t.TempDir(), "text.md")
+		if err := os.WriteFile(file, []byte("earlier"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s := memoryState{Texts: []memoryText{{Path: "a.md", Digest: "d1", File: file, Kept: true, Gone: gone}}}
+		if told := m.tell(&s); strings.Contains(told, "another run deleted the note") != gone {
+			t.Errorf("of a note gone (%t) the agent was told %q", gone, told)
+		}
+	}
+}
+
 // A NOTE A PERSON DELETED may be written again, once the agent was told.
 func TestADeletedNoteMayBeWrittenAgain(t *testing.T) {
 	r := newMemoryRig(t)
@@ -299,17 +337,33 @@ func TestADeletedNoteMayBeWrittenAgain(t *testing.T) {
 	}
 }
 
-// A SUB-AGENT'S BATCH SAVES AND IS TOLD NOTHING; the main agent's next is.
+// A SUB-AGENT'S BATCH SAVES AND IS TOLD NOTHING, nor is one whose input does not read,
+// which may be a sub-agent's; the main agent's next is.
+//
+// Mutations, each red: tell whoever's batch it is; save nothing for a sub-agent.
 func TestASubAgentIsHandedNoText(t *testing.T) {
 	r := newMemoryRig(t)
 	r.answer = standsOnce("deploy.md", "abcdef0123", "theirs")
 	r.begin()
 	r.note("deploy.md", "ours")
-	told, err := r.m.fire(t.Context(), "PostToolBatch", false)
-	if err != nil || told != "" || len(r.asked) != 1 {
-		t.Fatalf("a sub-agent's batch = (%q, %v) after %d saves", told, err, len(r.asked))
+	config, _ := json.Marshal(r.m.c)
+	file := filepath.Join(t.TempDir(), "config.json")
+	r.file(file, string(config))
+	hook := func(stdin string) string {
+		t.Helper()
+		var out, errs bytes.Buffer
+		if code := runClaudeMemory(t.Context(), flags{config: file, event: "PostToolBatch"}, strings.NewReader(stdin), &out,
+			&errs, nil); code != exitDone || errs.Len() != 0 {
+			t.Fatalf("the hook exited %d: %s", code, errs.String())
+		}
+		return out.String()
 	}
-	if told = r.batch(); !strings.Contains(told, "theirs") {
+	for _, stdin := range []string{`{"agent_id":"sub"}`, `{"agent_id":`} {
+		if told := hook(stdin); told != "" || len(r.asked) != 1 {
+			t.Fatalf("on %s the agent was told %q after %d saves", stdin, told, len(r.asked))
+		}
+	}
+	if told := hook(`{}`); !strings.Contains(told, "theirs") {
 		t.Errorf("the main agent was told %q", told)
 	}
 }
@@ -323,7 +377,8 @@ func TestAnEarlierRunsTextIsHandedAtTheFirstBatch(t *testing.T) {
 	open, _ := json.Marshal([]memoryText{{Path: "deploy.md", Digest: "abcdef0123", File: file, Kept: true}})
 	r.file(filepath.Join(r.m.c.State, "open.json"), string(open))
 	r.begin()
-	if told := r.batch(); !strings.Contains(told, "earlier run") || !strings.Contains(told, "left behind") {
+	if told := r.batch(); !strings.Contains(told, "earlier run") || !strings.Contains(told, "left behind") ||
+		!strings.Contains(told, "another run deleted the note") { // which the launch laid no file of
 		t.Fatalf("the agent was told %q", told)
 	}
 	if err := os.Remove(file); err != nil {
@@ -354,6 +409,7 @@ func TestASlowEngineStopsBeingWaitedFor(t *testing.T) {
 			t.Fatal("a late answer was read as one")
 		}
 	}
+	r.m.wait = time.Hour // which no firing waits any more
 	if err := fire(); err != nil {
 		t.Fatalf("a save nobody waits for failed: %v", err)
 	}
@@ -388,7 +444,11 @@ func TestAFileWithoutRoomWaits(t *testing.T) {
 	}
 }
 
-// A DIRECTORY THE RUN MADE A LINK IS NEVER READ AS EMPTY, which would remove every note.
+// A DIRECTORY THE RUN MADE A LINK IS NEVER READ AS EMPTY, which would remove every
+// note; and one that is a link as the run begins has its script start no hook, which
+// would find no look to compare with.
+//
+// Mutations, each red: read a link's directory; begin all the same.
 func TestALinkedMemoryDirectoryIsNotEmpty(t *testing.T) {
 	r := newMemoryRig(t)
 	r.note("a.md", "a")
@@ -402,6 +462,14 @@ func TestALinkedMemoryDirectoryIsNotEmpty(t *testing.T) {
 	r.at = r.at.Add(time.Hour)
 	if _, err := r.m.fire(t.Context(), "PostToolBatch", true); err == nil || len(r.asked) != 0 {
 		t.Errorf("a linked directory was saved: %v, %+v", err, r.asked)
+	}
+	config, _ := json.Marshal(r.m.c)
+	file := filepath.Join(t.TempDir(), "config.json")
+	r.file(file, string(config))
+	var errs bytes.Buffer
+	if code := runClaudeMemory(t.Context(), flags{config: file, left: true}, strings.NewReader(""), &errs, &errs,
+		nil); code != exitError {
+		t.Errorf("the look before the run exited %d (%s), want a failure its script reads", code, errs.String())
 	}
 }
 
@@ -456,9 +524,12 @@ func TestAnIndexInTwoFilesIsSavedWhole(t *testing.T) {
 	r.begin()
 	last := func(when string, want ...string) {
 		t.Helper()
-		r.at = r.at.Add(time.Hour)
+		saves := len(r.asked)
 		r.batch()
-		if got := paths(r.asked[len(r.asked)-1]); !slices.Equal(got, want) {
+		if len(r.asked) != saves+1 {
+			t.Fatalf("%s: %d saves, want one", when, len(r.asked)-saves)
+		}
+		if got := paths(r.asked[saves]); !slices.Equal(got, want) {
 			t.Errorf("%s: the save held %v, want %v", when, got, want)
 		}
 	}
@@ -482,4 +553,13 @@ func TestAnIndexInTwoFilesIsSavedWhole(t *testing.T) {
 	if f := end.Files; !f[0].Removed || f[1].Removed || !slices.Equal(end.There, []string{"d.md"}) {
 		t.Errorf("the index was saved as %+v beside %v", f, end.There)
 	}
+	// ROOM FOR ONE HALF ALONE is room for neither, and both go with the next.
+	third := strings.Repeat("x", memorySaveBytes/3)
+	for _, name := range []string{"e.md", "f.md", "g.md"} {
+		r.note(name, third)
+	}
+	r.note(memoryIndexMore, "\n")
+	r.note(memoryIndexName, "- [A](a.md)\n- [E](e.md)\n")
+	last("one half has room", "e.md", "f.md", "g.md")
+	last("the next save", memoryIndexMore, memoryIndexName)
 }

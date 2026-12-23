@@ -258,6 +258,10 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 			Digest: executorkeep.FileDigest(id)}}
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessApply, seatScope(id), h
+	case "HarnessFiles.ByPerson":
+		subject, op, scope = executordomain.HarnessSubject(id, "claude-code"), executordomain.OpHarnessRemove, seatScope(id)
+		payload = executordomain.HarnessFiles{V: 1, Handle: id, Harness: "claude-code", ByPerson: true,
+			Remove: []string{"memory/" + id + ".md"}}
 	case "HarnessFiles.Saved":
 		h := harnessOf(id)
 		h.Saved = &executordomain.HarnessSaved{Launch: "launch-" + id, Files: []executordomain.HarnessSavedFile{
@@ -576,6 +580,7 @@ func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 		"HarnessFiles.Unmerged":                                            unmerged,
 		"HarnessFiles.UnmergedAgain":                                       unmerged,
 		"HarnessFiles.UnmergedGone":                                        unmerged,
+		"HarnessFiles.ByPerson":                                            saved,
 		"HarnessFiles.Saved":                                               saved,
 	} {
 		raw, err := carryingSuiteRecord(statelog.VersionedField{Name: name})

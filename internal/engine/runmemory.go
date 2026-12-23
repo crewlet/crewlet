@@ -45,7 +45,7 @@ func (e *Engine) runMemory(turnID, job, dir string) func(context.Context, mcpbri
 		var out mcpbridge.MemorySaved
 		for _, s := range saved.Standing {
 			out.Standing = append(out.Standing, mcpbridge.MemoryStanding{Path: strings.TrimPrefix(s.Path, dir+"/"),
-				Wrote: s.Wrote, Stored: s.Stored, Content: s.Content})
+				Wrote: s.Wrote, Stored: s.Stored, Content: s.Content, ByPerson: s.ByPerson})
 		}
 		for _, path := range saved.Later {
 			out.Later = append(out.Later, strings.TrimPrefix(path, dir+"/"))

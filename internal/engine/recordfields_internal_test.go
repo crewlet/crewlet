@@ -131,6 +131,7 @@ var fieldsRead = map[string][]string{
 		"HarnessFiles.Put.Binary",
 		"HarnessFiles.Put.Executable",
 		"HarnessFiles.Put.Unloaded",
+		"HarnessFiles.ByPerson",
 		"HarnessFiles.Saved",
 		"HarnessFiles.Unmerged",
 		"HarnessFiles.UnmergedAgain",

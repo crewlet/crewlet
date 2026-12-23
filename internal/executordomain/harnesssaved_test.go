@@ -3,6 +3,7 @@ package executordomain_test
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/executordomain"
@@ -286,5 +287,214 @@ func TestACutRunsIndexDropsNoLineOfANoteThatStands(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A TEXT REFUSED ONCE IS LEFT BESIDE THE SET ONCE: deleted there by a person, the job
+// that still has it does not leave it again, by a save or by its final take. What it
+// writes since is another text; and one the record had no room for was never left, so
+// the next save leaves it.
+//
+// Mutations, each red: leave a refused text again; call one refused that the record
+// did not carry; forget the refusal with the job's next save.
+func TestATextRefusedOnceIsLeftBesideTheSetOnce(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	const path = "memory/a.md"
+	turn := newTurnID()
+	save := func(running bool, says string, more ...executorkeep.FileChange) {
+		t.Helper()
+		applyTurn(t, w, savedBy("l1", turn, running, append(more, memory(path, some("given"), &says))...))
+	}
+	keeps := func(when string, want ...string) {
+		t.Helper()
+		if got := unmergedTexts(t, n)[path]; !slices.Equal(got, want) {
+			t.Fatalf("%s the set keeps %.40q; want %.40q", when, got, want)
+		}
+	}
+	applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, some("given"))))
+	applyTurn(t, w, turnOf(newTurnID(), memory(path, some("given"), some("theirs"))))
+	save(true, "ours")
+	keeps("after the save", "ours")
+	if err := removeUnmerged(t, w, path, executorkeep.FileDigest("ours")); err != nil {
+		t.Fatal(err)
+	}
+	save(true, "ours", memory("memory/b.md", nil, some("another note")))
+	keeps("after a person deleted the text and the job saved once more")
+	big := strings.Repeat("b", 90<<10)
+	var notes []executorkeep.FileChange
+	for i := range 240 {
+		notes = append(notes, memory(fmt.Sprintf("memory/%s-%03d.md", strings.Repeat("n", 60), i), nil, some(fmt.Sprint(i))))
+	}
+	save(true, big, notes...)
+	keeps("after a save with no room for it")
+	save(true, big)
+	keeps("after the next one", big)
+	if err := removeUnmerged(t, w, path, executorkeep.FileDigest(big)); err != nil {
+		t.Fatal(err)
+	}
+	save(false, big)
+	keeps("after the final take")
+}
+
+// WHO DELETED A NOTE DECIDES WHAT BECOMES OF A RUN'S TEXT OF IT: a person's delete
+// stands, so the text is kept nowhere and the job is told a person did it; another run
+// may only have moved what the note said, so the text is kept for the next run. A
+// person's delete of a note a run had deleted already is the person's, and the note
+// written again ends it.
+//
+// Mutations, each red: keep a text a person's delete stands against; drop one another
+// run's stands against; let the first delete decide; keep a person's delete past the
+// file written again.
+func TestWhoDeletedANoteDecidesWhatBecomesOfARunsText(t *testing.T) {
+	t.Parallel()
+	const path = "memory/a.md"
+	run := func(files ...executorkeep.FileChange) func(*testing.T, *executordomain.Writer) {
+		return func(t *testing.T, w *executordomain.Writer) { applyTurn(t, w, turnOf(newTurnID(), files...)) }
+	}
+	person := func(t *testing.T, w *executordomain.Writer) { deletes(t, w, path) }
+	gone, theirs := memory(path, some("given"), nil), memory(path, some("never given"), some("another's"))
+	for name, tc := range map[string]struct {
+		deletes  []func(*testing.T, *executordomain.Writer)
+		byPerson bool
+		keeps    []string
+	}{
+		"another run":                       {deletes: []func(*testing.T, *executordomain.Writer){run(gone)}, keeps: []string{"ours"}},
+		"a person":                          {deletes: []func(*testing.T, *executordomain.Writer){person}, byPerson: true},
+		"another run, then a person":        {deletes: []func(*testing.T, *executordomain.Writer){run(gone), run(theirs), person}, byPerson: true},
+		"a person, written again, then run": {deletes: []func(*testing.T, *executordomain.Writer){person, run(memory(path, nil, some("again"))), run(memory(path, some("again"), nil))}, keeps: []string{"ours"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, some("given"))))
+			for _, d := range tc.deletes {
+				d(t, w)
+			}
+			turn := newTurnID()
+			res := applyTurn(t, w, savedBy("l1", turn, true, memory(path, some("given"), some("ours"))))
+			if len(res.Standing) != 1 || res.Standing[0].Stored != "" || res.Standing[0].ByPerson != tc.byPerson {
+				t.Errorf("the save answered %+v; want the note gone, by a person: %t", res.Standing, tc.byPerson)
+			}
+			applyTurn(t, w, savedBy("l1", turn, false, memory(path, some("given"), some("ours"))))
+			if got := unmergedTexts(t, n)[path]; !slices.Equal(got, tc.keeps) {
+				t.Errorf("the set keeps %q; want %q", got, tc.keeps)
+			}
+			if _, held := fileIn(harnessSet(t, n), path); held {
+				t.Error("the deleted note is back")
+			}
+		})
+	}
+}
+
+// A NEW NOTE A PERSON DELETED COMES BACK BY NO SAVE OF THE SAME TEXT: two runs made one
+// at the same path, a person deletes the one that stands, and the other run's text,
+// refused before, does not land in its place as if it were new. Written again by an
+// agent told of the delete, it does.
+//
+// Mutations, each red: let a refused text land where nothing stands; refuse what a told
+// agent wrote again.
+func TestARefusedNewNoteDoesNotLandOnceAPersonDeletedTheOther(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	const path = "memory/a.md"
+	turn := newTurnID()
+	applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, some("theirs"))))
+	ours := savedBy("l1", turn, true, memory(path, nil, some("ours")))
+	applyTurn(t, w, ours)
+	deletes(t, w, path)
+	res := applyTurn(t, w, ours)
+	if f, held := fileIn(harnessSet(t, n), path); held || len(unmergedOf(t, n)) != 0 ||
+		len(res.Standing) != 1 || !res.Standing[0].ByPerson {
+		t.Errorf("saved again the text is %+v, beside it %+v, answered %+v; want it nowhere, and the job told", f,
+			unmergedOf(t, n), res.Standing)
+	}
+	ours.Job.Handed = map[string]executordomain.HandedText{path: {Merged: true}}
+	applyTurn(t, w, ours)
+	if f, _ := fileIn(harnessSet(t, n), path); f.Content != "ours" {
+		t.Errorf("the note a told agent wrote again is %+v; want it kept", f)
+	}
+}
+
+// A SAVE KEEPS THE LINE OF A NOTE THAT STANDS, and says it does: the index a run is
+// rewriting may be about to hold the line again, so no save takes it away, whether the
+// launch gave it or the run wrote it itself. Once the run ended by itself the line it
+// lost goes, though its index is as the save sent it; cut off, it stays; and a note the
+// run deleted takes its line along.
+//
+// Mutations, each red: let a save drop the line; leave the line out of the job's copy;
+// keep the digest the box has of it; keep the line of a deleted note; put the same
+// save on the log twice.
+func TestASaveKeepsTheLineOfANoteThatStands(t *testing.T) {
+	t.Parallel()
+	const a, b, c = "- [A](a.md)\n", "- [B](b.md)\n", "- [C](c.md)\n"
+	index := func(captured string) executorkeep.FileChange {
+		return change("MEMORY.md", executorkeep.ClaudeMemoryIndex, some(a+b), some(captured))
+	}
+	for name, tc := range map[string]struct {
+		cut   bool
+		notes []executorkeep.FileChange
+		want  string
+	}{
+		"the run ended":       {want: a},
+		"the run was cut off": {cut: true, want: a + b + c},
+		"cut off, its note deleted": {cut: true, notes: []executorkeep.FileChange{memory("b.md", some("b"), nil)},
+			want: a + c},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			holds := func(when, want string) {
+				t.Helper()
+				if f, _ := fileIn(harnessSet(t, n), "MEMORY.md"); f.Digest != executorkeep.FileDigest(want) {
+					t.Fatalf("%s the index is not %q", when, want)
+				}
+			}
+			applyTurn(t, w, turnOf(newTurnID(), memory("a.md", nil, some("a")), memory("b.md", nil, some("b")),
+				change("MEMORY.md", executorkeep.ClaudeMemoryIndex, nil, some(a+b))))
+			turn := newTurnID()
+			applyTurn(t, w, savedBy("l1", turn, true, memory("c.md", nil, some("c")), index(a+b+c)))
+			applyTurn(t, w, savedBy("l1", turn, true, index(a)))
+			if again := applyTurn(t, w, savedBy("l1", turn, true, index(a))); again.Version != 0 {
+				t.Errorf("the same save asked again is on the log at version %d", again.Version)
+			}
+			holds("after two saves without two lines", a+b+c)
+			last := savedBy("l1", turn, false, append(tc.notes, index(a))...)
+			last.Job.Cut = tc.cut
+			applyTurn(t, w, last)
+			holds("after the final take", tc.want)
+		})
+	}
+}
+
+// THE LINE OF A NOTE A SAVE REMOVED IS NOT KEPT AS THE JOB'S: another run that writes the
+// note again, with its line, keeps both, whatever the job's final take still lacks.
+//
+// Mutation, red: say the job's copy holds the line of a note its save removed.
+func TestANoteAnotherRunWritesAgainKeepsItsLine(t *testing.T) {
+	t.Parallel()
+	const a, b = "- [A](a.md)\n", "- [B](b.md)\n"
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	index := func(base, captured string) executorkeep.FileChange {
+		return change("MEMORY.md", executorkeep.ClaudeMemoryIndex, some(base), some(captured))
+	}
+	applyTurn(t, w, turnOf(newTurnID(), memory("a.md", nil, some("a")), memory("b.md", nil, some("b")),
+		change("MEMORY.md", executorkeep.ClaudeMemoryIndex, nil, some(a+b))))
+	turn := newTurnID()
+	applyTurn(t, w, savedBy("l1", turn, true, memory("b.md", some("b"), nil), index(a+b, a)))
+	applyTurn(t, w, turnOf(newTurnID(), memory("b.md", nil, some("b once more")), index(a, a+b)))
+	applyTurn(t, w, savedBy("l1", turn, false, index(a+b, a)))
+	if f, _ := fileIn(harnessSet(t, n), "MEMORY.md"); f.Digest != executorkeep.FileDigest(a+b) {
+		t.Errorf("the index lost the line of a note another run wrote again: %+v", f)
 	}
 }

@@ -298,6 +298,7 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"when a turn was as of":           seek(harnessTurnsKey, harnessTurnAsOfStatement, seat, "claude-code", turn),
 		"a harness set's version":         seek(harnessFilesKey, harnessSetVersionStatement, seat, "claude-code"),
 		"when a set's files went":         seek(harnessRemovalsKey, harnessRemovalsStatement, seat, "claude-code"),
+		"what a person deleted of a set":  seek(harnessRemovalsKey, harnessRefusedStatement, seat, "claude-code"),
 		"when a harness file went":        seek(harnessRemovalsKey, harnessRemovalStatement, seat, "claude-code", "a.md"),
 		"a removed file's instant gone":   seek(harnessRemovalsKey, dropHarnessRemovalStatement, seat, "claude-code", "a.md"),
 		"a harness set's left-out files":  inOrder(harnessLeftIdx, harnessLeftOutsStatement, seat, "claude-code"),
