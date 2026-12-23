@@ -22,6 +22,7 @@ import type {
   HarnessFileAnswer,
   HarnessMemoryFile,
   HarnessMemoryLeftOut,
+  HarnessMemoryUnmerged,
 } from "~/contract/harnessMemory.ts";
 
 // THE DELETE CONTROL STANDS IN AS WHAT IT DELETES: its own suite
@@ -31,10 +32,10 @@ vi.mock("./HarnessMemoryDelete.tsx", () => ({
   DeleteMemoryButton: ({
     target,
   }: {
-    target: { path: string; entry?: string; skill?: boolean };
+    target: { path: string; entry?: string; skill?: boolean; unmerged?: string };
   }) => (
     <button type="button">
-      {`delete ${target.skill ? "skill " : ""}${target.path}${target.entry ? ` # ${target.entry}` : ""}`}
+      {`delete ${target.skill ? "skill " : ""}${target.path}${target.entry ? ` # ${target.entry}` : ""}${target.unmerged ? ` # unmerged ${target.unmerged}` : ""}`}
     </button>
   ),
 }));
@@ -111,7 +112,7 @@ test("a seat whose memory a vendor keeps says where, empty or not", () => {
     <Router>
       <HarnessSets
         handle="ana"
-        sets={[{ harness: "claude-code", files: [], left_outs: [] }]}
+        sets={[{ harness: "claude-code", files: [], left_outs: [], unmerged: [] }]}
         now={NOW}
         vendorKept={[KEPT]}
       />
@@ -132,11 +133,13 @@ test("every harness lists its files by path, kind and writer, closed", () => {
             harness: "claude-code",
             files: [file(), file({ path: "skills/deploy/SKILL.md", kind: "skill" })],
             left_outs: [],
+            unmerged: [],
           },
           {
             harness: "codex",
             files: [file({ path: "AGENTS.md", kind: "instructions" })],
             left_outs: [],
+            unmerged: [],
           },
         ]}
         now={NOW}
@@ -383,7 +386,7 @@ test("left-outs an older data node does not send are said not to be known", () =
     <Router>
       <HarnessSets
         handle="ana"
-        sets={[{ harness: "claude-code", files: [file()], left_outs }]}
+        sets={[{ harness: "claude-code", files: [file()], left_outs, unmerged: left_outs }]}
         now={NOW}
         vendorKept={[]}
       />
@@ -394,6 +397,44 @@ test("left-outs an older data node does not send are said not to be known", () =
   cleanup();
   render(sets([]));
   expect(screen.queryByText(/left out/i)).toBeNull();
+});
+
+// A TEXT NO RUN HAS MERGED IS LISTED ABOVE THE FILE IT IS OF, with a delete of its own
+// beside the file's, and a set that keeps none says nothing of it.
+test("a text not merged yet is listed with its own delete, and none is not", () => {
+  const sets = (unmerged: HarnessMemoryUnmerged[]) => (
+    <Router>
+      <HarnessSets
+        handle="ana"
+        sets={[{ harness: "claude-code", files: [file()], left_outs: [], unmerged }]}
+        now={NOW}
+        vendorKept={[]}
+      />
+    </Router>
+  );
+  render(
+    sets([
+      {
+        path: "memory/MEMORY.md",
+        kind: "memory",
+        digest: "d1",
+        size: 2048,
+        turn_id: TURN,
+        read: null,
+        at: "2026-12-14T09:00:00Z",
+      },
+    ]),
+  );
+  expect(screen.getByText("Not merged yet")).toBeTruthy();
+  const row = screen.getByRole("button", { name: /memory\/MEMORY\.md.*left out/ });
+  expect(row.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.getAllByText(/^delete /).map((b) => b.textContent)).toEqual([
+    "delete memory/MEMORY.md # unmerged d1",
+    "delete memory/MEMORY.md",
+  ]);
+  cleanup();
+  render(sets([]));
+  expect(screen.queryByText("Not merged yet")).toBeNull();
 });
 
 // A DELETE ON EVERY FILE, AND ON EVERY KEYED ENTRY OF ONE OPENED: a part with no
@@ -437,6 +478,7 @@ test("a skill lists its files under one delete of its directory, and they offer 
               file({ path: "skills/deploy/run.sh", ...inSkill }),
             ],
             left_outs: [],
+            unmerged: [],
           },
         ]}
         now={NOW}

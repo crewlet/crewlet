@@ -2,15 +2,18 @@
 
 - **Status:** accepted
 - **Authority:** `internal/engine`
-- **Enforced-by:** `internal/engine.TestTaskSpendNeverExceedsTheRollup`
+- **Enforced-by:**
+  - `internal/engine.TestTaskSpendNeverExceedsTheRollup`
+  - `internal/engine.TestAPickupIsOnTheItemItHandsItsSeat`
+  - `internal/engine.TestTheOneItemARunsCallsWroteIsTheTurns`
 - **Cost-when-tried:** `worklet.Writer.RecordTurn` existed with the applier behind it and had no caller, so every task's `spend_*` columns read zero for every task in every company while the docs promised "spend is on the task". The turn records that should have named the item declared a `task_id` nothing assigned. And the applier gated a purge's marker for the task's own records only: a turn decided while its task existed and landing after the task's purge found no row, which the applier reads as a writer's bug and stops on, on every node, since every node applies the same log in the same order.
 - **Tag-status:** unreleased
 
 ## The decision
 
 A turn is charged to **one work item or to none**, and never split between
-two. The item is resolved by five rules, tried in order — `trigger`,
-`asked_by`, `called_by`, `resume`, and at completion only `sole_write` — in
+two. The item is resolved by four rules, tried in order — `trigger`,
+`called_by`, `resume`, and at completion only `sole_write` — in
 `internal/engine/worksubject.go`, and every turn-level record carries the
 answer as `work_item` and `work_item_basis`.
 
@@ -93,6 +96,18 @@ record lands after a launch that started a new round, is no longer unrecorded:
 the new round's log lists it, marked late and with no place
 ([ADR-0073](0073-a-seats-executor-session-is-a-sealed-object-its-turns-row-names.md),
 its amendment on a call that outlives its round's collection).
+
+## Amendment: a sole write counts the writes of the turn's run
+
+Every executor is its own run, whose calls are made on the tool bridge after the
+park recorded what the turn had written, so a turn judged on its parked state
+alone was charged to nothing however plainly it worked on one item. The run's
+log keeps the first work item its calls wrote, whole, beside the record of every
+item they wrote (`internal/sandbox`, `BridgeLog.WroteItem`), and the segment that
+ends the turn, a stopped turn's close included, judges "exactly one" over both.
+A log that could not be read, or that lost a record, is one that may have
+written another item, and charges none. Only the first is kept whole because
+every append writes the log again and a second charges the turn to neither.
 
 ## What this does not decide
 

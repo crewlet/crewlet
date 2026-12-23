@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/execstate"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
@@ -42,9 +44,15 @@ func halfwayPlay(context.Context, sandbox.RunRequest) sandbox.Result {
 // parkOnRun runs swe's turn on a task to its park on its executor's run.
 func parkOnRun(t *testing.T, e *Engine) {
 	t.Helper()
+	parkWoken(t, e, taskWake("task-9", "ENG-9"))
+}
+
+// parkWoken is [parkOnRun] for the turn wake starts.
+func parkWoken(t *testing.T, e *Engine, wake *events.Event) {
+	t.Helper()
 	res, err := e.runTurn(t.Context(), Request{
 		Handle: "swe", WorkKey: "wk-1", RunID: "run-1", WorkSince: time.Now().UTC(),
-		Events: []*events.Event{taskWake("task-9", "ENG-9")},
+		Events: []*events.Event{wake},
 	})
 	if err != nil || !res.Suspended {
 		t.Fatalf("runTurn = %+v, %v; want the turn parked on its executor's run", res, err)
@@ -165,6 +173,71 @@ func TestAStopEndsTheSeatsParkedRunAndClosesItsTurnAsStopped(t *testing.T) {
 	}
 }
 
+// A STOP THAT LANDS WHILE A JOB'S COLLECTION IS OUT ENDS THE JOB, however it
+// reached the seat, where the job was given up out of reach and goes back to work:
+// its box not answering its collection, or answering with the job at work.
+//
+// Mutation: leave a claimed run to its turn alone, and the job works on with no
+// turn to hear the stop.
+func TestAStopEndsAJobItsCollectionPutsBackToWork(t *testing.T) {
+	t.Parallel()
+	stops := map[string]struct {
+		by   string
+		land func(*testing.T, *Engine)
+	}{
+		"a seat's stop": {by: "jane", land: func(t *testing.T, e *Engine) {
+			pause := janeStops()
+			e.applySeatPause(t.Context(), coord.SeatPauseUpdate{Seat: pause.Seat, Pause: &pause})
+		}},
+		"the stop of every box": {by: "operate", land: func(t *testing.T, e *Engine) {
+			got := e.StopHeldRuns(t.Context(), sandbox.RunStop{By: "operate", ByKind: string(iam.ActorOperator),
+				OperatorID: "operate", Reason: "stopped by whatever runs the deployment"})
+			if !slices.Contains(got.Seats, "swe") || len(got.Failed) != 0 {
+				t.Errorf("StopHeldRuns = %+v, want swe stopped and nothing failed", got)
+			}
+		}},
+	}
+	for landing, answer := range map[string]error{
+		"its box does not answer": errors.New("exec: i/o timeout"),
+		"its box has it at work":  nil,
+	} {
+		for name, stop := range stops {
+			t.Run(name+", "+landing, func(t *testing.T) {
+				t.Parallel()
+				e, _ := spendingEngine(t)
+				q := e.backends.Queue.(*memory.Queue)
+				rig := rigRuns(t, e, halfwayPlay)
+				parkOnRun(t, e)
+				row := rig.row(t, "run-1")
+				runner := rig.runners[row.Harness]
+				stored := func() sandbox.PendingRun { return rig.row(t, "run-1") }
+				landed := false
+				runner.PollFunc = func(context.Context, sandbox.Sandbox) (sandbox.JobState, error) {
+					runner.PollFunc, landed = nil, true
+					stop.land(t, e)
+					if now := stored(); now.Status != sandbox.StatusResumed || now.Ending != nil {
+						t.Errorf("the control: the run is %s with the ending %+v as the stop lands, want it claimed",
+							now.Status, now.Ending)
+					}
+					return sandbox.JobRunning, answer
+				}
+
+				completion, ev := completionOf(row)
+				completion.Unreached = true
+				err := e.sandbox.Load().coordinator.OnCompleted(t.Context(), completion, ev)
+				if !landed || (err != nil) != (answer != nil) {
+					t.Fatalf("the collection answered %v, the stop landing in it %v", err, landed)
+				}
+				stopFinished(t, e, "run-1")
+				records := closedAsStopped(t, q, "run-1")
+				if len(records.stops) != 1 || records.stops[0].Data.(*types.AgentTurnStopped).StoppedBy != stop.by {
+					t.Fatalf("published %d agent_turn_stopped, want one, by %s", len(records.stops), stop.by)
+				}
+			})
+		}
+	}
+}
+
 // THE OPERATE STOP ENDS EVERY HELD SEAT'S RUNNING RUN AS A PAUSE'S STOP DOES,
 // and pauses nothing: the run ended and its turn closed as stopped by the stop
 // it names, and the seat left free for its next turn.
@@ -258,6 +331,61 @@ func TestAStoppedTurnsCloseIsTheSameRecordsEveryTime(t *testing.T) {
 	turns, ops := served.recorded()
 	if len(turns) != 3 || ops[1] != ops[2] {
 		t.Fatalf("two closes charged the task as %v, want the one segment twice under one operation", ops)
+	}
+}
+
+// A STOPPED TURN IS CHARGED TO THE ONE ITEM ITS RUN'S CALLS WROTE, as one that
+// finished is, paying what every segment spent; and to none where its log could
+// not be read, since a call no reader saw may have written another.
+//
+// Mutation: close the turn on the park's set alone, and the item is charged
+// nothing; read an unread log as one that wrote nothing, and a turn that may
+// have written two items is charged to the first.
+func TestAStoppedTurnIsChargedToTheOneItemItsRunWrote(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		parked []types.WorkItem
+		calls  func(t *testing.T) sandbox.RunCalls
+		want   string
+	}{
+		"its calls wrote one item": {calls: func(t *testing.T) sandbox.RunCalls {
+			return sandbox.RunCalls{Log: itemsLogged(t, workletTask)}
+		}, want: workletTask.ID},
+		"its log could not be read": {parked: []types.WorkItem{workletTask}, calls: func(*testing.T) sandbox.RunCalls {
+			return sandbox.RunCalls{Unread: errors.New("the coordination store is electing a leader")}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, served := spendingEngine(t)
+			rig := rigRuns(t, e, halfwayPlay)
+			parkWoken(t, e, chatTrigger("D0ANA"))
+			row := rig.row(t, "run-1")
+			state, ok, err := execstate.Decode(row.ExecuteState)
+			if err != nil || !ok {
+				t.Fatalf("decode the suspension: ok=%v err=%v", ok, err)
+			}
+			state.Written = tc.parked
+			if row.ExecuteState, err = execstate.Encode(state); err != nil {
+				t.Fatal(err)
+			}
+			row.Ending = &sandbox.RecordedEnding{ID: "ending-1", At: time.Now().UTC(), Reclaim: true}
+			row.Stop = &sandbox.RunStop{By: "jane", ByKind: "human", Collected: true, InputTokens: 4000, OutputTokens: 600}
+			if _, err := e.closeStoppedTurn(t.Context(), row, tc.calls(t)); err != nil {
+				t.Fatalf("closeStoppedTurn: %v", err)
+			}
+			turns, _ := served.recorded()
+			if tc.want == "" {
+				if len(turns) != 0 {
+					t.Fatalf("the close charged %+v, want no item", turns)
+				}
+				return
+			}
+			if len(turns) != 1 || turns[0].Task != tc.want || turns[0].Outcome != segmentStopped ||
+				turns[0].Spend.Turns != 1 || turns[0].Spend.Input < 4000 {
+				t.Fatalf("the close charged %+v, want one stopped segment on %s paying the whole turn", turns, tc.want)
+			}
+		})
 	}
 }
 

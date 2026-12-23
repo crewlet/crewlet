@@ -254,11 +254,54 @@ func TestAJobsEndIsRememberedPastAListingOlderThanTheJob(t *testing.T) {
 	}
 }
 
+// A JOB SEEN AT WORK HOLDS ITS ROOM AGAIN, whatever was let in since it was said to
+// be over, unless it was said so once more after the poll that saw it began: that
+// poll's word is the older one. A listing asked for while the job read as over does
+// not take the room back, and nothing is let in beside it until all of it fits.
+//
+// Mutations, each red: hold the room only where it fits, take the word of a poll
+// older than the job's end, not count an end said again as one, or not count the
+// job's return as a move of its box.
+func TestAJobSeenAtWorkHoldsItsRoomAgain(t *testing.T) {
+	t.Parallel()
+	b := sandbox.NewBoxBudget(memoryRoom(10), nil)
+	job := sandbox.BoxHold{Launch: "job-1", Room: memoryRoom(7)}
+	at(t, b, "box-1", "job-1", 7)
+	b.JobOver("box-1", "job-1")
+	at(t, b, "box-2", "job-2", 6)
+	before := b.Mark()
+	b.JobOver("box-1", "job-1")
+	b.JobAtWork(before, "box-1", job)
+	if held := b.Held(); held != memoryRoom(6) {
+		t.Fatalf("a poll begun before the job was said over has %+v held, want the other job's 6", held)
+	}
+
+	listing := b.Mark()
+	b.JobAtWork(listing, "box-1", job)
+	if held := b.Held(); held != memoryRoom(13) {
+		t.Fatalf("%+v is held with the job seen at work beside the other, want 13", held)
+	}
+	got := b.Recount(listing, says("box-2", "job-2", 6))
+	if held := b.Held(); got != 0 || held != memoryRoom(13) {
+		t.Fatalf("a listing older than the job's return corrected %d and has %+v held, want the 13 kept", got, held)
+	}
+	next := admitting(t.Context(), t, b, memoryRoom(4))
+	b.Recount(b.Mark(), map[string]sandbox.BoxHold{"box-1": job, "box-2": {Launch: "job-2", Room: memoryRoom(6)}})
+	if held := b.Held(); held != memoryRoom(13) {
+		t.Fatalf("a recount has %+v held of the two jobs at work, want 13 and nothing let in", held)
+	}
+	b.JobOver("box-2", "job-2")
+	b.JobOver("box-1", "job-1")
+	if a := <-next; a == nil || a.Holds() != memoryRoom(4) {
+		t.Fatalf("the waiting launch was handed %v once both jobs are over, want its 4", a)
+	}
+}
+
 // A LATE WORD OF AN EARLIER JOB FREES NOTHING OF THE ONE AT WORK in the same
 // box: a poll started before the box's next launch may answer after it.
 //
-// Mutation: free what the box holds whichever job is said to be over, and it
-// goes red.
+// Mutations, each red: free what the box holds whichever job is said to be over,
+// or hold a job's room again whichever one was.
 func TestALateWordOfAnEarlierJobFreesNothingOfTheOneAtWork(t *testing.T) {
 	t.Parallel()
 	b := sandbox.NewBoxBudget(memoryRoom(10), nil)
@@ -266,6 +309,10 @@ func TestALateWordOfAnEarlierJobFreesNothingOfTheOneAtWork(t *testing.T) {
 	b.JobOver("box", "job-1")
 	if b.Holds("box") != memoryRoom(7) {
 		t.Errorf("the box holds %+v after a late word of its earlier job, want the 7 of the one at work", b.Holds("box"))
+	}
+	b.JobAtWork(b.Mark(), "box", sandbox.BoxHold{Launch: "job-1", Room: memoryRoom(9)})
+	if held := b.Holds("box"); held != memoryRoom(7) {
+		t.Errorf("an earlier job found at work late has the box hold %+v, want the later job's 7", held)
 	}
 	b.JobOver("box", "job-2")
 	if b.Held() != memoryRoom(0) {

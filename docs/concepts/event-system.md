@@ -588,8 +588,8 @@ session_plans_reset        # a person reset the plans a seat's conversation
                            # reset_by_kind, operator_id, position), published
                            # once the executor log's record landed
 seat_memory_deleted        # a person deleted a file a seat's harness keeps,
-                           # or one entry of it (harness, path, entry,
-                           # deleted_by, deleted_by_kind, operator_id,
+                           # one entry of it, or one text of it not merged
+                           # yet (harness, path, entry, unmerged, deleted_by, deleted_by_kind, operator_id,
                            # position, records_kept: a deleted skill's
                            # record files it could not read or key, or
                            # whose skill files it could not read), published
@@ -626,7 +626,9 @@ executor_launched        # names the providers.llm entry the launch picked
                            # and its model (provider_key, model), and a
                            # browser seat's browser, ready or withheld (browser)
 executor_asked
-executor_finished
+executor_finished       # a run's job is over, or was given up with its box
+                           # out of reach (unreached) and may still be at work:
+                           # published again once that job is found over
 executor_failed         # a run failed, once, naming the job it ended
                            # (launch_id): published under an id and an
                            # instant its ending recorded on the run's row, so
@@ -667,11 +669,12 @@ scheduled_fire_superseded  # a fire that waited in its seat's inbox and was
 
 # meet: one row per change to a meet's record, its words redacted: the call,
 #       each join, decline and leave (with its reason code), each message,
-#       the close and each participant's verdict on its outcome. The start of
-#       a called seat's turn (meet_start, on its control topic) and each
-#       message's wake (meet_message, one per addressee) are not stored
+#       the close, each participant's verdict on its outcome and where the
+#       outcome was posted. The start of a called seat's turn (meet_start, on
+#       its control topic) and each message's wake (meet_message, one per
+#       addressee) are not stored
 meet_called, meet_joined, meet_declined, meet_left
-meet_message_sent, meet_closed, meet_confirmed
+meet_message_sent, meet_closed, meet_confirmed, meet_outcome_posted
 
 # decision: NOTHING in Crewlet publishes these four. DACI discussion is
 #           behavioural guidance on the org's own chat surfaces, and a
@@ -744,8 +747,8 @@ agent_turn_started         # a turn, or a resumed segment of one, beginning —
                            # work item the turn is charged to (`work_item`
                            # {backend, id, key, project}, absent when nothing
                            # named one) and the rule that named it
-                           # (`work_item_basis`: trigger, asked_by, resume,
-                           # sole_write), what woke it, and `resumed` — a
+                           # (`work_item_basis`: trigger, called_by or
+                           # resume), what woke it, and `resumed` — a
                            # turn parked on its executor publishes one
                            # per resumed segment under the same turn_id. Its depth is
                            # the envelope's delegation_depth. Every start is

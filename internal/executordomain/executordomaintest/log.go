@@ -160,6 +160,17 @@ func (l *Log) HarnessFile(ctx context.Context, handle, harness, path string) (ex
 	return reader.HarnessFile(ctx, handle, harness, path, statelog.Freshness{Level: statelog.ReadStale})
 }
 
+// HarnessUnmerged is one text of a seat's harness file no run has merged yet.
+func (l *Log) HarnessUnmerged(ctx context.Context, handle, harness, path, digest string) (
+	executordomain.HarnessUnmerged, error) {
+
+	reader, err := l.reader()
+	if err != nil {
+		return executordomain.HarnessUnmerged{}, err
+	}
+	return reader.HarnessUnmerged(ctx, handle, harness, path, digest, statelog.Freshness{Level: statelog.ReadStale})
+}
+
 // apply encodes one record, as a writer of this build stamps it, and applies it
 // at the next position: the gate first, then the apply, in one transaction.
 func (l *Log) apply(ctx context.Context, subject executordomain.Subject, op executordomain.OpKind,

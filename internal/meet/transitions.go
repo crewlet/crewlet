@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
@@ -292,6 +293,31 @@ func (m Meet) Answer(seat string, v Verdict, at time.Time) (Meet, types.MeetConf
 	}
 	m.Confirmations = append(slices.Clone(m.Confirmations), Confirmation{Seat: seat, Verdict: v, At: at.UTC()})
 	return m, types.MeetConfirmed{MeetID: m.ID, Seat: seat, Verdict: string(v)}, nil
+}
+
+// PostOutcome records that seat posted the closed meet's outcome on on, with
+// its row. The post is the closer's, or the caller's where the engine closed
+// the meet. The first place stands, until the outcome is posted on the work
+// the meet is about, where it belongs: a post that changes neither, or that is
+// another seat's, is [ErrNoChange].
+func (m Meet) PostOutcome(seat string, on named.Ref) (Meet, types.MeetOutcomePosted, error) {
+	if !on.Valid() {
+		return Meet{}, types.MeetOutcomePosted{}, fmt.Errorf("meet: %q %q is no place an outcome is posted on: "+
+			"name a kind of internal/named, its id and its words", on.Kind, on.ID)
+	}
+	if m.Open() {
+		return Meet{}, types.MeetOutcomePosted{}, ErrNotClosed
+	}
+	poster := m.Caller.Seat
+	if m.ClosedBy != "" {
+		poster = types.MeetSeatOf(m.ClosedBy)
+	}
+	place := Ref{Kind: on.Kind, ID: on.ID}
+	if seat != poster || (m.OutcomePosted != nil && (place != m.Work || place == *m.OutcomePosted)) {
+		return Meet{}, types.MeetOutcomePosted{}, ErrNoChange
+	}
+	m.OutcomePosted = &place
+	return m, types.MeetOutcomePosted{MeetID: m.ID, Seat: seat, On: on}, nil
 }
 
 // with is m with participant i replaced by p, the participants copied first.

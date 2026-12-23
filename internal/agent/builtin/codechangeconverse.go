@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
+	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -111,6 +112,11 @@ func (cv conversing) wrote() types.WrittenRecord {
 		return types.WrittenRecord{}
 	}
 	return changeRecord(cv.change.ID)
+}
+
+// posting is [posting] on cv's change.
+func (cv conversing) posting(words string) func(tools.Result, error) (tools.Result, error) {
+	return posting(named.ChangeRef(cv.g.repo.Name, cv.g.number), words)
 }
 
 // decided stamps w's asker, ceiling and written-for together from the call's
@@ -580,7 +586,7 @@ func (t *codeReviewChange) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if refusal != nil {
 		return *refusal, nil
 	}
-	return cv.page(ctx, cv.answerOf(res))
+	return cv.posting(review.Summary)(cv.page(ctx, cv.answerOf(res)))
 }
 
 // reviewArgs is the review a call asks for, its findings' commits and blobs
@@ -752,7 +758,7 @@ func (t *codeCommentOnChange) CallForTurn(ctx context.Context, turn *turnctx.Tur
 		if refusal != nil {
 			return *refusal, nil
 		}
-		return cv.page(ctx, cv.answerOf(res))
+		return cv.posting(body)(cv.page(ctx, cv.answerOf(res)))
 	}
 	if !saying {
 		//nolint:govet // shadow: `x, refusal := f()` declares x too; see .golangci.yml
@@ -783,7 +789,7 @@ func (t *codeCommentOnChange) CallForTurn(ctx context.Context, turn *turnctx.Tur
 	if resolving {
 		cv.setThread(ctx, res, thread, resolve, &out)
 	}
-	return cv.page(ctx, out)
+	return cv.posting(body)(cv.page(ctx, out))
 }
 
 // anchorLine is a comment's anchor: a line of a file of a revision (the head

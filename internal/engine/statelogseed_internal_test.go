@@ -68,6 +68,7 @@ func TestANodeWithNoCheckpointTakesTheFleetsGeneration(t *testing.T) {
 	if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{
 		Domain: name, Generation: 3, TrimTo: 0,
 		BlockedBy: "applied", At: time.Now().UTC(), By: "peer",
+		RemovedFrom: s.Domain(name).runner.StreamCreatedAt(),
 	}); err != nil {
 		t.Fatalf("publish a floor at the fleet's generation: %v", err)
 	}

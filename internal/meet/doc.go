@@ -44,16 +44,17 @@
 // Each change is a pure function of the record that returns the changed
 // record and the one audit row to publish: [Open], which makes the record
 // with every named seat called, then [Meet.Join], [Meet.Decline],
-// [Meet.Leave], [Meet.Close] and [Meet.Answer]. [Meet.Send] returns the new
-// seq, and the caller builds the message's row with [MessageSent], which
-// carries the words the record never holds. So a writer cannot change the
-// record without the row that says so, nor publish a row for a change that
-// did not land. The usage is: run the transition inside [Store.Update]'s
-// apply (or on [Open]'s value before [Store.Create]), keep the row in the
-// closure, and publish it once the write returns nil. The store publishes
-// nothing. The two wakes are built off the record too ([Meet.Message],
-// [Meet.Start]), so whichever node sends one, a turn it starts continues
-// the caller's conversation and item and works for whom the caller does.
+// [Meet.Leave], [Meet.Close], [Meet.Answer] and [Meet.PostOutcome].
+// [Meet.Send] returns the new seq, and the caller builds the message's row
+// with [MessageSent], which carries the words the record never holds. So a
+// writer cannot change the record without the row that says so, nor publish a
+// row for a change that did not land. The usage is: run the transition inside
+// [Store.Update]'s apply (or on [Open]'s value before [Store.Create]), keep
+// the row in the closure, and publish it once the write returns nil. The store
+// publishes nothing. The two wakes are built off the record too
+// ([Meet.Message], [Meet.Start]), so whichever node sends one, a turn it
+// starts continues the caller's conversation and item and works for whom the
+// caller does.
 //
 // A transition that would change nothing answers [ErrNoChange] (leaving a meet
 // already left, closing one already closed): Update writes nothing and the
