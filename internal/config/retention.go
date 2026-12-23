@@ -300,12 +300,12 @@ const (
 	// CodeLogMaxBytesCeiling is the mutation log's ceiling, because the two grow at the same
 	// order. What each takes a day at the reference company is its records plus the barriers its
 	// linearizable reads append (170 bytes each, gitlet.BarrierRecordBytes; every figure is of
-	// SIGNED records, ADR-0031): the mutation log about 12.1 MB a day: 9.9 MB of records
+	// SIGNED records, ADR-0031): the mutation log about 12.0 MB a day: 9.9 MB of records
 	// (MEASURED, internal/worklet's "What a day costs the log, measured") and 2.1 MB of
-	// barriers, its seats' 12 500 reads and the object collector's 25; the code log 22.7–100.5
-	// MB a day: 3 000 pushes at 1 667 bytes (a seat's coding box's push alone, the most a push
-	// takes; internal/gitlet's BenchmarkPushLogBytes, its push=box arm beside a person's; 1 528
-	// where the engine builds the push for a tool), 5.0 MB; the compactions that merge those
+	// barriers, its seats' 12 500 reads and the object collector's 25; the code log 22.9–100.6
+	// MB a day: 3 000 pushes at 1 694 bytes (a seat's coding box's push alone, the most a push
+	// takes; internal/gitlet's BenchmarkPushLogBytes, its push=box arm beside a person's; 1 555
+	// where the engine builds the push for a tool), 5.1 MB; the compactions that merge those
 	// pushes' packs, 0.32 MB at 108 bytes a push, and the code-retention duty's sweeps of what
 	// they retired, 0.13 MB at 44 (internal/gitlet/compact's BenchmarkCompact steady arm, every
 	// merge swept a day later).
@@ -315,13 +315,13 @@ const (
 	// of its git clients, 2.3–4.8 MB — so a seat's push three times, 9 000 a day, beside thirty
 	// people fetching every three minutes of a working day (4 800) and, where one runs, a CI
 	// polling ten repositories a minute (14 400); and the records of its 300 changes a day,
-	// 14.7–86.6 MB (TestAChangesRecordsCostTheLogWhatTheCodeLogsDayPricesThemAt in
-	// internal/gitlet). So the code log takes 1.87–8.27 of the mutation log's day — 0.41 on its
-	// push records alone (0.50 of the tracker's records) — and TWO THIRDS IS BELOW THAT RANGE:
-	// under a blocked trim a code log at two thirds of the mutation log's ceiling fills in 0.36
+	// 14.8–86.7 MB (TestAChangesRecordsCostTheLogWhatTheCodeLogsDayPricesThemAt in
+	// internal/gitlet). So the code log takes 1.90–8.35 of the mutation log's day — 0.42 on its
+	// push records alone (0.51 of the tracker's records) — and TWO THIRDS IS BELOW THAT RANGE:
+	// under a blocked trim a code log at two thirds of the mutation log's ceiling fills in 0.35
 	// of the mutation log's time at the least and 0.08 at the most.
 
-	// Even a company whose seats only push takes 0.66–1.15 of the mutation log's day here; two
+	// Even a company whose seats only push takes 0.67–1.15 of the mutation log's day here; two
 	// thirds is at the least of that range: such a code log fills in 1.00 of the mutation log's
 	// time at the least and 0.58 at the most.
 
@@ -355,7 +355,7 @@ const (
 
 	// A HALF SUFFICES WHILE THE CODE LOG TAKES AT MOST HALF OF WHAT THE MUTATION LOG TAKES A DAY, so
 	// half the mutation log's ceiling fills no sooner under a blocked trim. That is only a company
-	// whose seats open no changes: at the reference company the changes' records alone, 14.7 MB a day
+	// whose seats open no changes: at the reference company the changes' records alone, 14.8 MB a day
 	// at their least, are more than the mutation log's whole day. HALF IS OF THE CEILING THE MUTATION
 	// LOG IS CREATED WITH, never of its ask: a ceiling set in stream.code_log_max_bytes comes off the
 	// logs' share whole and is never scaled, while the derived ones are scaled into what it leaves, so

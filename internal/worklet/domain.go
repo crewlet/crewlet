@@ -27,7 +27,7 @@ func (Domain) Name() string { return "tracker" }
 //
 // Five years of the reference company, measured: its day takes 9.9 MB of this
 // log (package doc, "What a day costs the log, measured"), which fills it in
-// 4.7 years (TestTheMutationLogsCeilingIsFiveYearsOfAMeasuredDay holds it
+// 4.8 years (TestTheMutationLogsCeilingIsFiveYearsOfAMeasuredDay holds it
 // within a tenth of five). Its seats' linearizable reads add 2.1 MB a day of
 // barriers, so a completely blocked trim reaches it in nearly four years; the
 // operator dial is real because at a three-year-old company whose trim never

@@ -120,11 +120,11 @@ const (
 	// Tier A): TWO THIRDS of the tracker's 16 GiB, what an unset stream.code_log_max_bytes
 	// derives (TestTheCodeLogIsDeclaredAtTierAsRatioToTheTrackers), weighed against the logs
 	// beside it since every node reserves this one. A day prices 3 000 pushes at the MEASURED
-	// 1 667 bytes a seat's coding box's push alone in its record (BenchmarkPushLogBytes),
-	// 5.0 MB, the compactions that merge their packs and the sweeps of what those retired at
+	// 1 694 bytes a seat's coding box's push alone in its record (BenchmarkPushLogBytes),
+	// 5.1 MB, the compactions that merge their packs and the sweeps of what those retired at
 	// the MEASURED 108 and 44 bytes a push (internal/gitlet/compact's steady arm at the floor),
 	// 0.5 MB, the publications of their layers, 0.18–3.51 MB, its git clients' barriers at
-	// BarrierRecordBytes, 2.3–4.8 MB, and its changes' records, 14.7–86.6 MB
+	// BarrierRecordBytes, 2.3–4.8 MB, and its changes' records, 14.8–86.7 MB
 	// (TestAChangesRecordsCostTheLogWhatTheCodeLogsDayPricesThemAt), against the tracker's
 	// measured 9.9 MB of records and 2.1 MB of barriers. A company whose seats open changes
 	// sets its own ratio (config's DerivedCodeLogNumerator).
