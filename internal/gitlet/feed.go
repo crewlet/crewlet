@@ -84,15 +84,15 @@ func (t *Translator) Translate(_ context.Context, rec changefeed.Record) (change
 		// A newer build's record: waking anybody from a payload this node
 		// cannot read would invent a notification, so it defers (see
 		// Translate).
-		var future *ErrFutureVersion
-		if errors.As(err, &future) {
+		var unread *statelog.UnreadError
+		if errors.As(err, &unread) {
 			return changefeed.Delivery{}, false, changefeed.Defer(changefeed.DeferNewerRecord, err)
 		}
 		return changefeed.Delivery{}, false, fmt.Errorf("gitlet: read the record on %s: %w", rec.Key, err)
 	}
 	payload, err := DecodeMutation(record)
 	if err != nil {
-		// A pair this build does not know at a version it reads: the applier
+		// A pair this build does not know on a record needing nothing it lacks: the applier
 		// stops on it too, so the feed waits beside it rather than ack a
 		// record nobody here has applied.
 		return changefeed.Delivery{}, false, fmt.Errorf("gitlet: read the payload on %s: %w", rec.Key, err)

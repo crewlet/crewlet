@@ -1,0 +1,111 @@
+artifactdata.ConfigurePayload.authority
+artifactdata.ConfigurePayload.collections
+artifactdata.Eviction.evicted_at
+artifactdata.Eviction.evicted_by
+artifactdata.Eviction.node_id
+artifactdata.Eviction.readmitted
+artifactdata.Generation.by
+artifactdata.Generation.from
+artifactdata.Generation.generation
+artifactdata.Generation.given_up
+artifactdata.Generation.prev_highest
+artifactdata.Generation.stream_created_at
+artifactdata.MutationRecord.actor
+artifactdata.MutationRecord.actor_kind
+artifactdata.MutationRecord.mutation
+artifactdata.MutationRecord.operator_id
+artifactdata.MutationRecord.turn_id
+artifactdata.RecordEnvelope.created_at
+artifactdata.RecordEnvelope.gen
+artifactdata.RecordEnvelope.needs
+artifactdata.RecordEnvelope.op
+artifactdata.RecordEnvelope.op_id
+artifactdata.RecordEnvelope.scope
+artifactdata.RecordEnvelope.subject
+artifactdata.RecordEnvelope.writer
+artifactdata.ScopeSet.Subject
+artifactdata.ScopeSet.Terms
+artifactdata.ScopeTerm.i
+artifactdata.ScopeTerm.k
+artifactdata.Subject.i
+artifactdata.Subject.k
+artifactdata.UndoPayload.authority
+artifactdata.UndoPayload.client_id
+artifactdata.UndoPayload.ops
+artifactdata.UndoPayload.undoes
+artifactdata.WritePayload.authority
+artifactdata.WritePayload.write
+artifacts.Authority.actor
+artifacts.Authority.elevated
+artifacts.Authority.limits
+artifacts.Authority.origin
+artifacts.Authority.role
+artifacts.Authority.work_item
+artifacts.Collection.columns
+artifacts.Collection.create
+artifacts.Collection.delete
+artifacts.Collection.indexed
+artifacts.Collection.max_rows
+artifacts.Collection.max_rows_per_principal
+artifacts.Collection.name
+artifacts.Collection.once_per_principal
+artifacts.Collection.preset
+artifacts.Collection.read
+artifacts.Collection.title
+artifacts.Column.assigned_field
+artifacts.Column.default
+artifacts.Column.hidden
+artifacts.Column.humans_only
+artifacts.Column.immutable
+artifacts.Column.key
+artifacts.Column.label
+artifacts.Column.max
+artifacts.Column.max_items
+artifacts.Column.max_length
+artifacts.Column.min
+artifacts.Column.mode
+artifacts.Column.options
+artifacts.Column.primary
+artifacts.Column.required
+artifacts.Column.type
+artifacts.Column.when
+artifacts.Column.write
+artifacts.DataOp.collection
+artifacts.DataOp.doc
+artifacts.DataOp.field
+artifacts.DataOp.fields
+artifacts.DataOp.if_version
+artifacts.DataOp.op
+artifacts.DataOp.value
+artifacts.DataWrite.client_id
+artifacts.DataWrite.ops
+artifacts.Limits.artifacts
+artifacts.Limits.company_bytes
+artifacts.Limits.data_bytes
+artifacts.Limits.data_store_bytes
+artifacts.Limits.pending_bytes
+artifacts.Option.archived
+artifacts.Option.category
+artifacts.Option.color
+artifacts.Option.id
+artifacts.Option.label
+iam.Actor.kind
+iam.Actor.name
+iam.Actor.operator_id
+kind barrier
+kind eviction
+kind generation
+kind store
+kind trimmed
+op barrier
+op configure
+op eviction
+op generation
+op purge
+op trimmed
+op undo
+op write
+statelog.GivenUp.generation
+statelog.GivenUp.node
+statelog.GivenUp.seq
+statelog.GivenUp.stored_at

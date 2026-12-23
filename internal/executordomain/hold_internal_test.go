@@ -72,7 +72,7 @@ func TestABeginHoldsTheBaseItsReadNamed(t *testing.T) {
 		// Only the read missing: no turns handed out and no base, so the
 		// turns' own check cannot be what refuses it.
 		"no read at all": func(b *Begin) {
-			*b = Begin{V: b.V, Handle: b.Handle, Turn: b.Turn, ConversationKey: b.ConversationKey}
+			*b = Begin{Handle: b.Handle, Turn: b.Turn, ConversationKey: b.ConversationKey}
 		},
 		"no conversation":                    func(b *Begin) { b.ConversationKey = "" },
 		"a base session no reader can parse": func(b *Begin) { b.BaseObject = "session-7" },
@@ -153,7 +153,7 @@ func TestABeginHoldsOnlyTheSessionItsReadSaw(t *testing.T) {
 		if !found || !s.HasObject() {
 			e.t.Fatalf("the premise: base %s's row is (%+v, %v), want one naming a session", base, s, found)
 		}
-		return Begin{V: 1, Handle: "ana", Turn: newTurn(), ConversationKey: "chat:room",
+		return Begin{Handle: "ana", Turn: newTurn(), ConversationKey: "chat:room",
 			ReadThrough: read.Packed(), Absorbs: []string{base}, BaseTurn: base,
 			BaseObject: s.Object.Key.String(), BaseHash: string(s.Object.Hash)}
 	}
@@ -284,7 +284,7 @@ func TestABeginOfATurnThatEndedWritesNothing(t *testing.T) {
 		"row is still there":     {kept, "chat:kept"},
 		"row was absorbed since": {absorbed, "chat:room"},
 	} {
-		if _, n := e.begin(Begin{V: 1, Handle: "ana", Turn: tc.turn, ConversationKey: tc.conversation,
+		if _, n := e.begin(Begin{Handle: "ana", Turn: tc.turn, ConversationKey: tc.conversation,
 			ReadThrough: e.at().Packed()}); n != 0 {
 			t.Errorf("a begin of an ended turn whose %s wrote %d rows", name, n)
 		}
@@ -378,7 +378,7 @@ func TestNoReleaseTakesAHeldBase(t *testing.T) {
 		t.Parallel()
 		e, base, _ := holding(t, 100, budget, "", false)
 		e.apply(ConversationSubject("ana", "chat:room", base), OpDelete, ScopeSet{Subject: true},
-			Delete{V: 1, Handle: "ana", Turn: base, ConversationKey: "chat:room", Cutoff: stamped(e.seq)})
+			Delete{Handle: "ana", Turn: base, ConversationKey: "chat:room", Cutoff: stamped(e.seq)})
 		named(t, e, base, "a delete past its cutoff")
 	})
 
@@ -387,7 +387,7 @@ func TestNoReleaseTakesAHeldBase(t *testing.T) {
 		e, base, h := holding(t, 100, budget, "", false)
 		lost := newTurn()
 		e.capture(launching(h, capturing("ana", "chat:room", lost, 1, 1, 100, budget)))
-		e.end(End{V: 1, Handle: "ana", Turn: lost, ConversationKey: "chat:room",
+		e.end(End{Handle: "ana", Turn: lost, ConversationKey: "chat:room",
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeLost, Failure: lostFailure}})
 		named(t, e, base, "the lost end of a turn that was handed it")
 	})
@@ -450,7 +450,7 @@ func TestTheHoldLiftsWhenTheHolderEnds(t *testing.T) {
 			if err != nil || len(lost) != 1 || lost[0].Turn != holder {
 				t.Fatalf("the turns whose end may be lost are (%+v, %v), want the holder", lost, err)
 			}
-			e.end(End{V: 1, Handle: "ana", Turn: holder, ConversationKey: "chat:room",
+			e.end(End{Handle: "ana", Turn: holder, ConversationKey: "chat:room",
 				Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeLost, Failure: lostFailure}})
 		},
 	} {

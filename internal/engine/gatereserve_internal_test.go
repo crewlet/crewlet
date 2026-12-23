@@ -91,7 +91,7 @@ func paddedBarrierOn(t *testing.T, running *runningLog, pad int) {
 			running.domain.Name())
 	}
 	body, err := encode(statelog.Envelope{
-		V: statelog.BarrierVersion, Kind: statelog.BarrierKind,
+		Kind:    statelog.BarrierKind,
 		Subject: statelog.Subject{Kind: statelog.BarrierKind},
 		Gen:     running.runner.Committed().Generation,
 		Scope:   statelog.ScopeSet{Paths: []string{statelog.FrameworkScope}},

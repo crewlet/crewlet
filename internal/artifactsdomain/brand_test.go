@@ -399,8 +399,8 @@ func (n *node) brandFileRows() map[string]objstore.Object {
 // the declaration's reader answers what the applier wrote: one row per file
 // served, spelled as the walk spells it, each the adoption's fresh copy. A
 // clear (which removes rows it does not list) and a record of another kind
-// answer none; an adoption a newer build wrote is the refusal a backup
-// recognises.
+// answer none; an adoption needing a field this build does not read is
+// the refusal a backup recognises.
 //
 // Mutation: answer an adoption's files under the kit's id rather than the
 // stylesheet's hash, and the walk and the record disagree on every row.
@@ -459,13 +459,13 @@ func TestAnAdoptionNamesTheFilesItsRowsName(t *testing.T) {
 	if err := json.Unmarshal(adopted, &doc); err != nil {
 		t.Fatal(err)
 	}
-	doc["v"] = artifactsdomain.RecordVersion + 1
-	newer, err := json.Marshal(doc)
+	doc["needs"] = []string{"suite.Unread"}
+	unread, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := records(newer); !errors.Is(err, objstore.ErrRecordUnreadable) {
-		t.Errorf("an adoption a newer build wrote: %v; want ErrRecordUnreadable", err)
+	if _, err := records(unread); !errors.Is(err, objstore.ErrRecordUnreadable) {
+		t.Errorf("an adoption needing a field this build does not read: %v; want ErrRecordUnreadable", err)
 	}
 	if _, err := records([]byte("not a record")); err == nil {
 		t.Error("bytes no build reads were answered as naming nothing")
@@ -543,7 +543,7 @@ func TestAnAdoptionOfAVersionGoneByItsApplyIsRefusedThere(t *testing.T) {
 	e.apply(handRecord(t, artifactsdomain.BrandSubject(), artifactsdomain.OpAdopt, "op-adopt",
 		artifactsdomain.ScopeSet{Terms: []artifactsdomain.ScopeTerm{artifactsdomain.BrandTerm(),
 			{Kind: artifactsdomain.TermArtifact, ID: id}}},
-		artifactsdomain.BrandAdoptPayload{V: 1, Kit: id, KitVersion: 7, BrandJSON: []byte(`{"v":1}`),
+		artifactsdomain.BrandAdoptPayload{Kit: id, KitVersion: 7, BrandJSON: []byte(`{"v":1}`),
 			CSSSha: string(in.Files[0].Object.Hash), Files: in.Files, Authority: suiteAuthority()}),
 		monday.Add(time.Minute))
 	if got := e.count(`SELECT COUNT(*) FROM artifact_brand_history WHERE op_id = 'op-adopt' AND
@@ -572,7 +572,7 @@ func TestAPinOfAPrunedStylesheetFollowsTheAdoptionAtTheApply(t *testing.T) {
 		e.apply(handRecord(t, artifactsdomain.BrandSubject(), artifactsdomain.OpAdopt, opID,
 			artifactsdomain.ScopeSet{Terms: []artifactsdomain.ScopeTerm{artifactsdomain.BrandTerm(),
 				{Kind: artifactsdomain.TermArtifact, ID: kit}}},
-			artifactsdomain.BrandAdoptPayload{V: 1, Kit: kit, KitVersion: 1, BrandJSON: []byte(`{"v":1}`),
+			artifactsdomain.BrandAdoptPayload{Kit: kit, KitVersion: 1, BrandJSON: []byte(`{"v":1}`),
 				CSSSha: string(in.Files[0].Object.Hash), Files: in.Files, Authority: suiteAuthority()}),
 			monday.Add(time.Minute))
 		return in

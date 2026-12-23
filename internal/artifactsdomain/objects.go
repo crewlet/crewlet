@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // THE THREE TABLES WHOSE ROWS KEEP OBJECTS ALIVE, collected in
@@ -150,14 +151,14 @@ func recordForReferences(payload []byte) (MutationRecord, bool, error) {
 	if err != nil {
 		return MutationRecord{}, false, fmt.Errorf("artifactsdomain: a record no build reads: %w", err)
 	}
-	if env.V > RecordVersion || !env.Subject.Kind.Valid() || !env.Op.Valid() {
+	if len(versionedFields.Unread(env.Needs)) > 0 || !env.Subject.Kind.Valid() || !env.Op.Valid() {
 		if !mayWriteObjects(env) {
 			return MutationRecord{}, false, nil
 		}
-		return MutationRecord{}, false, fmt.Errorf("%w: the record on %s is version %d "+
-			"(this build reads %d) of a kind or op this build may not know, and the "+
-			"scope its writer stated reaches an artifact", objstore.ErrRecordUnreadable,
-			env.Subject, env.V, RecordVersion)
+		return MutationRecord{}, false, fmt.Errorf("%w: the %s record on %s needs %s, "+
+			"of which this build does not read %s, and the scope its writer stated "+
+			"reaches an artifact", objstore.ErrRecordUnreadable, env.Op, env.Subject,
+			words.And(env.Needs), words.And(versionedFields.Unread(env.Needs)))
 	}
 	rec, err := Decode(payload)
 	if err != nil {

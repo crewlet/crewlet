@@ -60,7 +60,6 @@ func MarkGestureOf(g inbox.Gesture[NotifyReason]) MarkGesture {
 // gesture, and the PACKED position of each notice it names as the decide read
 // it, which the apply uses since it reads no notice.
 type PersonMarks struct {
-	V         int               `json:"v"`
 	Handle    string            `json:"handle"`
 	Gesture   MarkGesture       `json:"gesture"`
 	Positions map[string]uint64 `json:"positions,omitempty"`
@@ -127,7 +126,7 @@ func (w *Writer) MarkInbox(ctx context.Context, c Call, in MarkInput) (Written, 
 				return statelog.Decision{}, nil
 			}
 			return w.decision(stamp, c, subject, OpInboxMarks, scope, opID,
-				PersonMarks{V: baseRecordVersion, Handle: handle, Gesture: in.Gesture, Positions: positions}, at)
+				PersonMarks{Handle: handle, Gesture: in.Gesture, Positions: positions}, at)
 		})
 	req.Session = in.Seen
 	res, err := w.publish(ctx, req)

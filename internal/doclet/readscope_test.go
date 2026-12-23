@@ -33,8 +33,8 @@ func (r *roundTrip) retainReported(reported uint64, position int64,
 	if err := r.db.Tx(r.t.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(r.t.Context(), `
 			INSERT INTO pages_log_deferred
-				(position, subject, subject_kind, subject_id, version, payload, stored_at)
-			VALUES (?, 'crewlet.pages.page.x', 'page', 'x', 99, x'00', ?)`,
+				(position, subject, subject_kind, subject_id, payload, stored_at)
+			VALUES (?, 'crewlet.pages.page.x', 'page', 'x', x'00', ?)`,
 			position, store.EncodeTime(wednesday)); err != nil {
 			return err
 		}

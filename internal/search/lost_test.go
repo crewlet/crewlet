@@ -139,8 +139,8 @@ func (h *embedHarness) placeCheckpoint(seq, followed uint64) {
 	if err := h.db.Replicated().Tx(h.t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(h.t.Context(), `
 			INSERT INTO statelog_cursor
-				(stream, generation, seq, stream_created_at, updated_at, followed_from, applied_version)
-			VALUES (?, ?, ?, 1, 0, ?, 0)
+				(stream, generation, seq, stream_created_at, updated_at, followed_from, applied_fields)
+			VALUES (?, ?, ?, 1, 0, ?, '[]')
 			ON CONFLICT (stream) DO UPDATE SET generation = excluded.generation, seq = excluded.seq,
 				followed_from = excluded.followed_from`,
 			search.Domain{}.Stream().Name, int64(h.generation), int64(seq), int64(followed))

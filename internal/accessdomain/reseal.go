@@ -98,7 +98,7 @@ func (w *Writer) reseal(ctx context.Context, by iam.Actor, handle, id string) (s
 				return statelog.Decision{}, err
 			}
 			return decision(stamp, by, subject, OpResealed, scope, opID, Resealed{
-				V: baseRecordVersion, ID: id, Handle: handle,
+				ID: id, Handle: handle,
 				CommandSealed: next.Sealed, ContentKey: next.Key,
 			}, w.now())
 		}))
@@ -130,7 +130,7 @@ func (w *Writer) resealVerdict(ctx context.Context, by iam.Actor, handle, id str
 				return statelog.Decision{}, err
 			}
 			return decision(stamp, by, subject, OpResealed, scope, opID, VerdictResealed{
-				V: baseRecordVersion, ID: id, Handle: handle,
+				ID: id, Handle: handle,
 				SubjectSealed: next.Subject, WordsSealed: next.Words, ContentKey: next.Key,
 			}, w.now())
 		}))

@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/routing"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // The metadata keys a code wake carries and [Prompt] reads back. Named, since
@@ -303,10 +304,10 @@ func wakeText(payload any, change string) (string, provenance.Source) {
 // recordFromBody recovers the record the feed relayed through the domain's
 // own decoder, so a newer build's record arrives with everything it carried.
 //
-// A record at a newer version is deferred to a peer on that build
+// A record needing a field this build does not read is deferred to a peer whose build does
 // ([notify.Defer]), never refused: notify acks a refusal on the one group every
 // node takes inbound mail from, so an older node winning the delivery during a
-// roll would lose the wake fleet-wide. It is the feed's future-version arm
+// roll would lose the wake fleet-wide. It is the feed's unread-field arm
 // ([Translator]) on this side of the relay.
 func recordFromBody(body map[string]any) (MutationRecord, error) {
 	if len(body) == 0 {
@@ -317,8 +318,8 @@ func recordFromBody(body map[string]any) (MutationRecord, error) {
 		return MutationRecord{}, fmt.Errorf("gitlet: read the delivery: %w", err)
 	}
 	record, err := Decode(data)
-	var future *ErrFutureVersion
-	if errors.As(err, &future) {
+	var unread *statelog.UnreadError
+	if errors.As(err, &unread) {
 		return MutationRecord{}, notify.Defer(notify.DeferNewerRecord, err)
 	}
 	return record, err

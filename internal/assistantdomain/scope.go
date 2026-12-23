@@ -11,7 +11,7 @@ import (
 )
 
 // A RECORD'S SCOPE is the complete set of objects its apply may write, stated
-// by the writer and readable at every version: a node that cannot decode a
+// by the writer and readable whatever the record needs: a node that cannot decode a
 // record defers it under its scope, which later reads and writes probe. Paths
 // nest as the rows do (a turn and a proposal under their conversation, whose
 // activity they move), so a deferred turn record blocks a conversation read

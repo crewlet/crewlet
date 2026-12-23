@@ -560,9 +560,16 @@ func TestTheBoundsFitTheRecordBudgets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// NEEDING EVERY FIELD A PUSH MAY CARRY, whose names are the envelope's.
+	var needs []string
+	for _, field := range (gitlet.Domain{}).RecordFields() {
+		if field.Op == string(gitlet.OpPush) {
+			needs = append(needs, field.Name)
+		}
+	}
 	record, err := gitlet.Encode(gitlet.MutationRecord{
 		RecordEnvelope: gitlet.RecordEnvelope{
-			OpID: statelog.NewOpID(at, "code_push"), Subject: gitlet.RepoSubject(repo), Op: gitlet.OpPush,
+			Needs: needs, OpID: statelog.NewOpID(at, "code_push"), Subject: gitlet.RepoSubject(repo), Op: gitlet.OpPush,
 			CreatedAt: at, Gen: 1<<32 - 1, Writer: nodeID, Scope: gitlet.Scope{gitlet.RepoPath(repo)},
 		},
 		Expect: 1 << 63, Mutation: payload, Actor: nodeID, ActorKind: gitlet.ActorSystem,
@@ -668,14 +675,14 @@ func TestGitReadsFollowTheCodeLogsCeiling(t *testing.T) {
 		minAge  time.Duration
 		want    int
 	}{
-		{1 << 30, week, 87_154},
-		{16 << 30, week, 1_394_469},
-		{1 << 30, time.Hour, 610_080},
-		{1 << 30, 24 * time.Hour, 610_080},
-		{1 << 30, 36 * time.Hour, 406_720},
-		{1 << 30, 47 * time.Hour, 311_530},
-		{math.MaxInt64, 24 * time.Hour, 5_240_552_293_667_486},
-		{math.MaxInt64, week, 748_650_327_666_783},
+		{1 << 30, week, 90_230},
+		{16 << 30, week, 1_443_686},
+		{1 << 30, time.Hour, 631_612},
+		{1 << 30, 24 * time.Hour, 631_612},
+		{1 << 30, 36 * time.Hour, 421_075},
+		{1 << 30, 47 * time.Hour, 322_525},
+		{math.MaxInt64, 24 * time.Hour, 5_425_512_962_855_750},
+		{math.MaxInt64, week, 775_073_280_407_964},
 		{0, week, 0},
 	} {
 		if got := gitlet.GitReadsPerDay(tc.ceiling, tc.minAge); got != tc.want {

@@ -111,7 +111,7 @@ func WidestPositionsRecords() []PositionsWidest {
 			StreamCreatedAt: widestAt, CheckpointStoredAt: widestAt, OpenerSeq: math.MaxUint64, OpenerStoredAt: widestAt,
 			SnapshotSeq:        math.MaxUint64,
 			SnapshotGeneration: math.MaxUint32, SnapshotAt: widestAt, Deferred: math.MinInt64,
-			RecordVersion: math.MinInt64, LogDiverged: true}
+			LogDiverged: true}
 	}
 	add(PositionsWidest{Class: coord.PositionClass, Key: coord.PositionKey(node.NodeID),
 		Bound: coord.SmallValueBytes, Record: node,

@@ -25,8 +25,8 @@ import (
 // ChangeWindow is how far back a `changes` listing narrowed to a window
 // reaches: the changes that moved within it, by [ChangeSummary.UpdatedAt].
 // An estate request's field, not a record's, so it takes no versionedFields
-// row: it came with the domain ([RecordVersion]), so no build that carries the
-// domain ignores it and answers the wider listing.
+// row: every build that carries the domain narrows by it, and none answers the
+// wider listing.
 type ChangeWindow string
 
 // The windows a listing of changes is narrowed to: what a person opening the

@@ -1,16 +1,18 @@
 package shortcopy
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 )
 
-// The first look that finds a copy short takes the stream's consumers off it, a mailbox's
-// too, and the looks after it do again, a second apart at least.
+// Each look that finds a copy short takes the stream's consumers off it, the first one too,
+// and on a mailbox as well.
 func TestAShortCopysConsumersAreGivenUp(t *testing.T) {
 	t.Parallel()
 	mailbox := func(c *streamCopy) { c.dropsOnAcks = true }
@@ -31,13 +33,12 @@ func TestAShortCopysConsumersAreGivenUp(t *testing.T) {
 		want   []string
 	}{
 		{0, "b", 266, []string{"BUCKET", "MAIL"}},
-		{500 * time.Millisecond, "c", 266, nil},
-		{time.Second, "c", 266, []string{"BUCKET", "MAIL"}},
+		{time.Millisecond, "c", 266, []string{"BUCKET", "MAIL"}},
 		{3 * time.Second, "b", 197, nil},
 	} {
 		now := noon.Add(c.after)
 		r.look(own, theirs(c.member, c.msgs), now)
-		if got := r.giveUp(c.member, now); !slices.Equal(got, c.want) {
+		if got := r.giveUp(now); !slices.Equal(got, c.want) {
 			t.Errorf("after %s, against %s with %d: gives up %q, want %q", c.after, c.member, c.msgs, got, c.want)
 		}
 		// A consumer won on a stream not compared with every member's may be on a short copy.
@@ -47,6 +48,63 @@ func TestAShortCopysConsumersAreGivenUp(t *testing.T) {
 		}
 		if !r.unsettled(now) {
 			t.Errorf("after %s: a short copy may wait a minute for the next look", c.after)
+		}
+	}
+}
+
+// A consumer is given up once for the answers of all members to one question, and again where
+// this member still leads it a second later. Another one won in between goes at once.
+func TestAConsumerIsGivenUpOnceForAllAnswers(t *testing.T) {
+	t.Parallel()
+	r := newRecord("a")
+	for _, c := range []struct {
+		after  time.Duration
+		stream string
+		led    []string
+		want   []string
+	}{
+		{0, "S", []string{"one"}, []string{"one"}},
+		{time.Millisecond, "S", []string{"one"}, nil},
+		{500 * time.Millisecond, "S", []string{"one", "two"}, []string{"two"}},
+		{500 * time.Millisecond, "OTHER", []string{"one"}, []string{"one"}},
+		{consumersEvery, "S", []string{"one", "two"}, []string{"one"}},
+		{consumersEvery + 500*time.Millisecond, "S", []string{"one", "two"}, []string{"two"}},
+	} {
+		if got := r.moves(c.stream, c.led, noon.Add(c.after)); !slices.Equal(got, c.want) {
+			t.Errorf("after %s, leading %q on %s: gives up %q, want %q", c.after, c.led, c.stream, got, c.want)
+		}
+	}
+	if r.moves("S", nil, noon.Add(time.Hour)); len(r.moved) != 0 {
+		t.Errorf("an hour later %d hand-overs are still kept", len(r.moved))
+	}
+}
+
+// A consumer won back goes again at once: it steps over what the copy lacks from the election
+// on. The win of another member, or on another stream, changes nothing.
+func TestAConsumerWonBackIsGivenUpAtOnce(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		leader, stream string
+		want           int
+	}{
+		"won back":          {"a", "S", 1},
+		"won by another":    {"b", "S", 0},
+		"on another stream": {"a", "OTHER", 0},
+	} {
+		w := &Watch{wake: make(chan struct{}, 1), record: newRecord("a")}
+		w.record.look(copies(held("a", 197, 70, 266), false), copies(held("b", 266, 1, 266), false), noon)
+		w.record.moves("S", []string{"one"}, noon)
+		adv, err := json.Marshal(server.JSConsumerLeaderElectedAdvisory{Stream: c.stream, Consumer: "one", Leader: c.leader,
+			Account: server.DEFAULT_GLOBAL_ACCOUNT})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.consumerElected(&nats.Msg{Data: adv})
+		if asks := len(w.wake); asks != 0 != (c.leader == "a") {
+			t.Errorf("%s: %d looks asked for", name, asks)
+		}
+		if got := w.record.moves("S", []string{"one"}, noon); len(got) != c.want {
+			t.Errorf("%s: gives up %q, want %d", name, got, c.want)
 		}
 	}
 }

@@ -63,10 +63,10 @@ const (
 // an eight-hour day, and a CI polling ten repositories a minute.
 const (
 	referencePushesADay = 3_000
-	codePushRecordBytes = 1_667
+	codePushRecordBytes = 1_694
 	// codeEnginePushRecordBytes is a seat's push the engine builds for a tool
 	// (the push=agent arm): no term of the day, printed beside the box's.
-	codeEnginePushRecordBytes = 1_528
+	codeEnginePushRecordBytes = 1_555
 	codeCompactionBytes       = 108
 	codeSweepBytes            = 44
 	referencePushReads        = 3 * referencePushesADay
@@ -91,22 +91,22 @@ const consumedNameBytes = 77
 // 47 bytes each; why the home's own records carry none is routingReasons'
 // "working_for".
 const (
-	codeChangeOpenBytes           = 3_160
+	codeChangeOpenBytes           = 3_180
 	codeChangeEditBytes           = 2_770
-	codeReviewersBytes            = 1_240
-	codeReviseBytes               = 1_460
+	codeReviewersBytes            = 1_260
+	codeReviseBytes               = 1_490
 	codeMergeabilityBytes         = 1_030
 	codeMergeabilityRecheckBytes  = 880
 	codeMergeabilityRefreshBytes  = 860
 	codeMergeabilityReadyBytes    = 1_460
 	codeCheckDispatchedEmptyBytes = 840
-	codeReviewFindingsBytes       = 5_070
-	codeReviewBytes               = 2_380
-	codeAnswerBytes               = 1_340
+	codeReviewFindingsBytes       = 5_100
+	codeReviewBytes               = 2_410
+	codeAnswerBytes               = 1_360
 	codeCommentBytes              = 1_950
 	codeThreadResolveBytes        = 840
-	codeMergeBytes                = 2_040
-	codeEnqueueBytes              = 1_030
+	codeMergeBytes                = 2_060
+	codeEnqueueBytes              = 1_050
 	// A queued change as its home's queue worker takes it on: its train of one
 	// candidate, a check of the candidate's tip queued (its claim, its box and
 	// its ending carry a head's keys, priced at theirs), its landing, and its
@@ -359,7 +359,7 @@ var codeLogNegligible = map[gitlet.OpKind]string{
 		"tools) — so it records none. That is the whole case for leaving it out, and what rides on " +
 		"it is not small: were each of its 3 000 turns a day to name one, at the most a hold record " +
 		"takes as the engine writes one (896 bytes, codeHoldRecordBytes), they would append 2.69 " +
-		"MB a day, 12 % of the day's least of 22.7 MB — a company whose seats work so reads it in " +
+		"MB a day, 12 % of the day's least of 22.9 MB — a company whose seats work so reads it in " +
 		"its code log's crewlet.statelog.log.bytes_per_day. The window is that long because " +
 		"gitlet.HoldRecordAfter is idle_days' floor, not the idle_days in force; pricing the rate " +
 		"needs a figure from a running company's tool calls, which nobody has, as codeLogManagers " +
@@ -530,21 +530,21 @@ var codeLogUnwritten = map[gitlet.OpKind]struct {
 // fails until it is priced into the day or argued out of it here.
 var codeLogPushVias = map[gitlet.PushVia]string{
 	gitlet.ViaEngine: "a write the engine builds for a tool: a seat's takes the log less than its " +
-		"coding box's push (1 528 bytes alone in its record against 1 667, BenchmarkPushLogBytes), " +
+		"coding box's push (1 555 bytes alone in its record against 1 694, BenchmarkPushLogBytes), " +
 		"at which the day prices every one of the reference company's 3 000 a day, and a " +
 		"person's takes it less still, naming no run and no day",
 	gitlet.ViaGit: "received by git: a seat's coding box's push, the one seat's push git may receive " +
 		"(gitlet.Proposal.Validate), naming the executor that pushed, its harness and its work " +
 		"item's identity and project beside the turn — the push term's records (codeLogDay), at which the day " +
 		"prices every one of the reference company's 3 000; a person's push, which takes the log less " +
-		"(1 380 bytes alone in its record against a box's 1 667), and none of the reference company's " +
+		"(1 374 bytes alone in its record against a box's 1 694), and none of the reference company's " +
 		"3 000 is one; and an import's batches (crewlet gitlet import), up to gitlet.MaxCommandsPerPush " +
 		"refs a record, once a repository when a person imports it",
 	gitlet.ViaExpiry: "the ref lifecycle's deletion of seats' branches idle past gitlet.RefExpiry, on the " +
 		"engine's own account: at most ONE deletion of each seat branch some priced push created, never " +
 		"more, and up to gitlet.MaxCommandsPerPush of them a record with no pack, no run and no day — a " +
 		"deletion command takes its record under a tenth of a seat's push (a ref and two ids against " +
-		"1 667 bytes alone in its record) — so the day's expiries cost the log less than the creations a " +
+		"1 694 bytes alone in its record) — so the day's expiries cost the log less than the creations a " +
 		"fortnight earlier did, which the push term already prices",
 	gitlet.ViaMerge: "the push a merge record lands, written by the merge's own apply and never a push " +
 		"record: its bytes are the merge record's (gitlet.OpMerge), which the day prices one a change " +
@@ -1124,7 +1124,7 @@ func (referenceChart) UnitLead(string) string    { return referenceLead }
 const (
 	publishedCreateBytes  = 5_266
 	publishedCommentBytes = 3_037
-	publishedEditBytes    = 1_181
+	publishedEditBytes    = 1_146
 	publishedTurnBytes    = 1_608
 
 	// AT HALF THE TEXT, a 1 KiB description and a 512-byte comment. An edit
@@ -1148,9 +1148,9 @@ const (
 // (TestABarrierCostsTheMutationLogWhatTheForecastPricesItAt), and the pages to
 // these (TestTheDocsPrintTheMeasuredDay).
 const (
-	publishedFirstBarrierBytes = 168
-	publishedBarrierBytes      = 176
-	publishedLastBarrierBytes  = 185
+	publishedFirstBarrierBytes = 162
+	publishedBarrierBytes      = 170
+	publishedLastBarrierBytes  = 179
 )
 
 // A corpus is the text the reference company's records carry, what each

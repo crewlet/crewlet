@@ -193,10 +193,11 @@ func (w *Watch) elected(m *nats.Msg) {
 // and what all consumers stepped over leaves the whole copies too.
 func (w *Watch) consumerElected(m *nats.Msg) {
 	var adv server.JSConsumerLeaderElectedAdvisory
-	if json.Unmarshal(m.Data, &adv) != nil || adv.Account != server.DEFAULT_GLOBAL_ACCOUNT || adv.Leader != w.ns.Name() {
+	if json.Unmarshal(m.Data, &adv) != nil || adv.Account != server.DEFAULT_GLOBAL_ACCOUNT || adv.Leader != w.record.self {
 		return
 	}
 	w.mu.Lock()
+	delete(w.record.moved, consumer{adv.Stream, adv.Consumer})
 	suspect := w.record.suspect(adv.Stream)
 	w.mu.Unlock()
 	if suspect {
@@ -240,13 +241,13 @@ func (w *Watch) answered(m *nats.Msg) {
 	w.mu.Lock()
 	w.record.said[resp.Server.Name] = report{now, theirs}
 	hand, again := w.record.look(copiesIn(info, w.ns.Name()), theirs, now)
-	giveUp := w.record.giveUp(resp.Server.Name, now)
+	giveUp := w.record.giveUp(now)
 	w.mu.Unlock()
 	for _, h := range hand {
 		w.handOver(h)
 	}
 	if len(giveUp) > 0 {
-		w.handOverConsumers(giveUp, resp.Server.Name)
+		w.handOverConsumers(giveUp, resp.Server.Name, now)
 	}
 	if again {
 		w.ask(fmt.Sprintf(oneServer, resp.Server.ID))
@@ -276,9 +277,10 @@ func (w *Watch) handOver(h handOver) {
 		"detail", "this member led a stream it holds fewer messages of than another, and gave it the lead")
 }
 
-// handOverConsumers gives the consumers this member leads on streams to member.
-// No answer is waited for: the next look finds what it still leads.
-func (w *Watch) handOverConsumers(streams []string, member string) {
+// handOverConsumers gives the consumers this member leads on streams to member. No
+// answer is waited for: one it wins back is looked at again at once
+// ([Watch.consumerElected]), and one it still leads at the next look.
+func (w *Watch) handOverConsumers(streams []string, member string, now time.Time) {
 	opts := asked
 	opts.Consumer = true
 	info, err := w.ns.Jsz(&opts)
@@ -289,8 +291,14 @@ func (w *Watch) handOverConsumers(streams []string, member string) {
 	if err != nil {
 		return
 	}
-	for stream, consumers := range consumersLed(info, w.ns.Name()) {
+	for stream, led := range consumersLed(info, w.ns.Name()) {
 		if !slices.Contains(streams, stream) {
+			continue
+		}
+		w.mu.Lock()
+		consumers := w.record.moves(stream, led, now)
+		w.mu.Unlock()
+		if len(consumers) == 0 {
 			continue
 		}
 		log := logging.Get("shortcopy").With("stream", stream, "to", member, "consumers", len(consumers))

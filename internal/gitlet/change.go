@@ -245,8 +245,6 @@ type ChangeOpen struct {
 	// work and for every open no agent made. The apply keeps it on revision
 	// 1's row (code_revisions.working_for), where that revision's fact records
 	// and a failed check of its head read it back ([revisionPusher]).
-	//
-	// VERSION 2, as every payload's working_for is ([versionedFields]).
 	WorkingFor *types.WorkingFor `json:"working_for,omitempty"`
 	// WorkItem is the work item the change carries out, nil for none.
 	WorkItem *types.WorkItem `json:"work_item,omitempty"`
@@ -337,8 +335,6 @@ type ChangeReopen struct {
 	// WorkingFor is whom an agent's reopen was made for, as
 	// [ChangeOpen.WorkingFor] is, kept on the revision a reopen adds where the
 	// source moved while the change was closed and read back from it the same.
-	//
-	// VERSION 2, as every payload's working_for is ([versionedFields]).
 	WorkingFor *types.WorkingFor `json:"working_for,omitempty"`
 	// Routing is stamped as [ChangeOpen.Routing] is.
 	Routing *ChangeRouting `json:"routing,omitempty"`

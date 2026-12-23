@@ -1687,7 +1687,7 @@ func TestTheWidestDispatchNamesEachChangeItQueuesAt(t *testing.T) {
 
 	other := uuid.Must(uuid.NewV7()).String()
 	n.exec(`INSERT INTO code_log_deferred (position, subject, subject_kind, subject_id,
-		version, payload, stored_at) VALUES (999998, ?, 'repo', ?, 9, x'7b7d', 0)`,
+		payload, stored_at) VALUES (999998, ?, 'repo', ?, x'7b7d', 0)`,
 		"crewlet.code.log.repo."+other, other)
 	n.exec(`INSERT INTO code_log_deferred_scope (position, path) VALUES (999998, ?)`, gitlet.RepoPath(other))
 	req, changes = widest("second")
@@ -1701,7 +1701,7 @@ func TestTheWidestDispatchNamesEachChangeItQueuesAt(t *testing.T) {
 	req, changes = widest("third")
 	named := changes[len(changes)/2]
 	n.exec(`INSERT INTO code_log_deferred (position, subject, subject_kind, subject_id,
-		version, payload, stored_at) VALUES (999999, ?, 'change', ?, 9, x'7b7d', 0)`,
+		payload, stored_at) VALUES (999999, ?, 'change', ?, x'7b7d', 0)`,
 		"crewlet.code.log.change."+named, named)
 	n.exec(`INSERT INTO code_log_deferred_scope (position, path) VALUES (999999, ?)`, gitlet.ChangePath(named))
 	appended, end := counter.appended.Load(), n.end()
@@ -1804,7 +1804,7 @@ func TestAChecksWriteIsUnavailableWhereARecordItReadsIsDeferred(t *testing.T) {
 
 			subject, kind, id := tc.subject(repo, change)
 			n.exec(`INSERT INTO code_log_deferred (position, subject, subject_kind, subject_id,
-				version, payload, stored_at) VALUES (999999, ?, ?, ?, 9, x'7b7d', 0)`, subject, kind, id)
+				payload, stored_at) VALUES (999999, ?, ?, ?, x'7b7d', 0)`, subject, kind, id)
 			n.exec(`INSERT INTO code_log_deferred_scope (position, path) VALUES (999999, ?)`,
 				tc.path(repo, change))
 

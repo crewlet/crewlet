@@ -167,7 +167,7 @@ func (w *Writer) CreateProposal(ctx context.Context, c Call, p NewProposal) (sta
 			}
 			return decision(stamp, c.By, subject, OpProposalCreated, scope, c.OpID,
 				ProposalCreated{
-					V: baseRecordVersion, Turn: p.Turn.String(), Owner: c.Owner.String(),
+					Turn: p.Turn.String(), Owner: c.Owner.String(),
 					Tool: p.Tool, Act: p.Act, Scope: p.Scope, Method: p.Method,
 					Path: p.Path, QuerySealed: query, BodySealed: body,
 					RequestDigest: p.RequestDigest, Digest: p.Digest, OpKey: p.OpKey,
@@ -285,7 +285,7 @@ func (w *Writer) MoveProposal(ctx context.Context, c Call, proposal uuid.UUID,
 				return statelog.Decision{}, &AlreadyDecided{State: state}
 			}
 			return decision(stamp, c.By, subject, op, scope, c.OpID, ProposalMoved{
-				V: baseRecordVersion, From: m.From, To: m.To, Outcome: m.Outcome,
+				From: m.From, To: m.To, Outcome: m.Outcome,
 				Position: m.Position, ReceiptSealed: receipt, RefusalCode: m.RefusalCode,
 			}, at)
 		}))

@@ -58,7 +58,7 @@ type VersionPayload struct {
 	// Brand is the adopted stylesheet a FRAMED version (html, design) is
 	// published under: the generated CSS's SHA-256 in hex from the writer's
 	// snapshot of the brand subject, empty for none (no brand, a native
-	// kind, or `<html data-crewlet-brand="off">`). Since record version 2.
+	// kind, or `<html data-crewlet-brand="off">`).
 	Brand string `json:"brand,omitempty"`
 }
 
@@ -69,8 +69,6 @@ type VersionPayload struct {
 // transaction, and recomputes the subject from Owner and SourceKey, refusing
 // a record that arbitrated on one address and claims another.
 type CreatePayload struct {
-	V int `json:"v"`
-
 	// Artifact is the id, derived from the create's operation. On an
 	// artifact subject it equals the subject's id.
 	Artifact string `json:"artifact"`
@@ -89,8 +87,7 @@ type CreatePayload struct {
 
 	// Folder is where the artifact is created, empty for the top level,
 	// checked live in the writer's snapshot and named in the scope
-	// ([FolderTerm]) so the apply orders behind any record about it. Since
-	// record version 2.
+	// ([FolderTerm]) so the apply orders behind any record about it.
 	Folder string `json:"folder,omitempty"`
 
 	Version VersionPayload `json:"version"`
@@ -108,7 +105,6 @@ type CreatePayload struct {
 // PublishPayload adds a version: a publish, or a rollback with RestoredFrom set
 // and every entry carried.
 type PublishPayload struct {
-	V         int                 `json:"v"`
 	Version   VersionPayload      `json:"version"`
 	Authority artifacts.Authority `json:"authority"`
 }
@@ -123,7 +119,6 @@ type VersionLabel struct {
 // PatchPayload changes the head's displayed fields or one version's label. A
 // nil field is unchanged.
 type PatchPayload struct {
-	V           int           `json:"v"`
 	Title       *string       `json:"title,omitempty"`
 	Description *string       `json:"description,omitempty"`
 	Icon        *string       `json:"icon,omitempty"`
@@ -138,20 +133,17 @@ type PatchPayload struct {
 // SharePayload grants one audience a role. A grant that LOWERS an existing
 // role is a narrowing, and moves the artifact's access epoch.
 type SharePayload struct {
-	V     int             `json:"v"`
 	Share artifacts.Share `json:"share"`
 }
 
 // UnsharePayload withdraws one audience's share.
 type UnsharePayload struct {
-	V        int                `json:"v"`
 	Audience artifacts.Audience `json:"audience"`
 }
 
 // TransferPayload moves ownership. The previous owner's source address is
 // released: an address is an owner's, and the new owner does not hold it.
 type TransferPayload struct {
-	V      int           `json:"v"`
 	To     string        `json:"to"`
 	ToKind iam.ActorKind `json:"to_kind"`
 }
@@ -161,7 +153,6 @@ type TransferPayload struct {
 // it and how, so its history row is filed under the item as a create made for
 // it is.
 type LinkPayload struct {
-	V         int                 `json:"v"`
 	Authority artifacts.Authority `json:"authority"`
 }
 
@@ -172,14 +163,12 @@ type LinkPayload struct {
 // domains' per-artifact state (the datastore), so the log shows the whole
 // gesture.
 type StatusPayload struct {
-	V          int      `json:"v"`
 	Dependents []string `json:"dependents,omitempty"`
 }
 
 // AssetPayload adds one asset. Never carried: its object is a fresh upload,
 // named by no other row.
 type AssetPayload struct {
-	V           int                 `json:"v"`
 	Name        string              `json:"name"`
 	ContentType string              `json:"content_type"`
 	Object      objstore.Object     `json:"object"`
@@ -189,7 +178,6 @@ type AssetPayload struct {
 // ReaderPayload is one person's pin, unpin, opened mark or elevated read of
 // one artifact. Version is the version an elevated read opened.
 type ReaderPayload struct {
-	V        int    `json:"v"`
 	Artifact string `json:"artifact"`
 	Version  int    `json:"version,omitempty"`
 }
@@ -199,7 +187,6 @@ type ReaderPayload struct {
 // scope names each that is a folder. The apply refuses `folder_gone` for a To
 // no longer live, and leaves `updated_at` alone: a move is not an edit.
 type MovePayload struct {
-	V         int                 `json:"v"`
 	From      string              `json:"from,omitempty"`
 	To        string              `json:"to,omitempty"`
 	Authority artifacts.Authority `json:"authority"`
@@ -224,8 +211,6 @@ type FolderSpec struct {
 // FolderCreatePayload makes one folder, or a chain of them (a path created
 // with its missing parents in one record), on the tree subject.
 type FolderCreatePayload struct {
-	V int `json:"v"`
-
 	// Folders is the chain, parents first. Every folder after the first
 	// sits in the one before it.
 	Folders []FolderSpec `json:"folders"`
@@ -257,7 +242,6 @@ type FolderCreatePayload struct {
 
 // FolderRenamePayload renames one folder.
 type FolderRenamePayload struct {
-	V         int                 `json:"v"`
 	Folder    string              `json:"folder"`
 	Name      string              `json:"name"`
 	NameKey   string              `json:"name_key"`
@@ -268,7 +252,6 @@ type FolderRenamePayload struct {
 // another parent (empty for the top level). The writer refuses a cycle and a
 // depth past the stamp from its snapshot; the apply checks both again.
 type FolderMovePayload struct {
-	V      int    `json:"v"`
 	Folder string `json:"folder"`
 	Parent string `json:"parent,omitempty"`
 
@@ -296,7 +279,6 @@ type FolderMovePayload struct {
 // tombstone. Its scope is the tree and every artifact ([TreeTerm],
 // [ArtifactsTerm]).
 type FolderRemovePayload struct {
-	V         int                 `json:"v"`
 	Folder    string              `json:"folder"`
 	Parent    string              `json:"parent,omitempty"`
 	Authority artifacts.Authority `json:"authority"`
@@ -320,8 +302,6 @@ type BrandFile struct {
 // artifact term), so it orders behind any record about the kit; the apply
 // refuses `version_not_found` if the version is gone by then.
 type BrandAdoptPayload struct {
-	V int `json:"v"`
-
 	// Kit and KitVersion are the brand artifact and the version adopted.
 	Kit        string `json:"kit"`
 	KitVersion int    `json:"kit_version"`
@@ -346,14 +326,12 @@ type BrandAdoptPayload struct {
 // BrandClearPayload withdraws the company's adopted brand. Pages pinned to a
 // stylesheet keep it while a retained version names it.
 type BrandClearPayload struct {
-	V         int                 `json:"v"`
 	Authority artifacts.Authority `json:"authority"`
 }
 
-// Eviction is a node's eviction from this log, or its readmission. A gate
-// pinned at [GateRecordVersion] for ever: its shape only grows by addition.
+// Eviction is a node's eviction from this log, or its readmission. As a gate it
+// may carry no versioned field, so its shape only grows by addition.
 type Eviction struct {
-	V      int    `json:"v"`
 	NodeID string `json:"node_id"`
 
 	EvictedBy string    `json:"evicted_by,omitempty"`
@@ -367,7 +345,6 @@ type Eviction struct {
 // Generation is a reanchor's record: this log was recreated, and every
 // position below this generation is comparable and safely stale.
 type Generation struct {
-	V           int       `json:"v"`
 	Generation  uint32    `json:"generation"`
 	By          string    `json:"by,omitempty"`
 	PrevHighest uint64    `json:"prev_highest,omitempty"`
@@ -511,8 +488,6 @@ func EncodeTrimmed(env statelog.Envelope) ([]byte, error) {
 	}
 	return Encode(MutationRecord{
 		RecordEnvelope: RecordEnvelope{
-			// PINNED, for the barrier's reason: see [baseRecordVersion].
-			V:       baseRecordVersion,
 			Subject: TrimmedSubject(floor), Op: OpTrimmed,
 			Scope: ScopeSet{Subject: true}, Gen: env.Gen, Writer: env.Writer,
 		},

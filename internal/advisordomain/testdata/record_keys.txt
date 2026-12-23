@@ -1,0 +1,171 @@
+advisordomain.AlarmClear.cleared_at
+advisordomain.AlarmRaise.instance
+advisordomain.AlarmRaise.kind
+advisordomain.AlarmRaise.node
+advisordomain.AlarmRaise.raised_at
+advisordomain.Eviction.evicted_at
+advisordomain.Eviction.evicted_by
+advisordomain.Eviction.node_id
+advisordomain.Eviction.readmitted
+advisordomain.Explanation.episode
+advisordomain.Explanation.text
+advisordomain.Explanation.verdict_digest
+advisordomain.Generation.by
+advisordomain.Generation.from
+advisordomain.Generation.generation
+advisordomain.Generation.given_up
+advisordomain.Generation.prev_highest
+advisordomain.Generation.stream_created_at
+advisordomain.Hold.reason
+advisordomain.Hold.severity
+advisordomain.Kept.keep
+advisordomain.Kept.span
+advisordomain.Look.advice
+advisordomain.Look.cause
+advisordomain.Look.episode
+advisordomain.Look.for
+advisordomain.Look.outcome
+advisordomain.Look.read
+advisordomain.Look.run
+advisordomain.Look.severity
+advisordomain.Look.verdict_digest
+advisordomain.Machines.kept
+advisordomain.Machines.minute
+advisordomain.Machines.nodes
+advisordomain.Machines.part
+advisordomain.Move.effect_due_at
+advisordomain.Move.episode
+advisordomain.Move.event
+advisordomain.Move.fix_digest
+advisordomain.Move.hold
+advisordomain.Move.moved
+advisordomain.Move.reason
+advisordomain.Move.snoozed_until
+advisordomain.Move.state
+advisordomain.MutationRecord.actor
+advisordomain.MutationRecord.actor_kind
+advisordomain.MutationRecord.mutation
+advisordomain.MutationRecord.operator_id
+advisordomain.NodeMachine.did
+advisordomain.NodeMachine.node
+advisordomain.Opening.actor
+advisordomain.Opening.area
+advisordomain.Opening.body
+advisordomain.Opening.class
+advisordomain.Opening.episode
+advisordomain.Opening.fix_digest
+advisordomain.Opening.impact_minutes
+advisordomain.Opening.impact_tokens
+advisordomain.Opening.key
+advisordomain.Opening.revision
+advisordomain.Opening.severity
+advisordomain.Opening.source
+advisordomain.Opening.subject_id
+advisordomain.Opening.subject_kind
+advisordomain.Opening.verdict_digest
+advisordomain.RecordEnvelope.created_at
+advisordomain.RecordEnvelope.gen
+advisordomain.RecordEnvelope.needs
+advisordomain.RecordEnvelope.op
+advisordomain.RecordEnvelope.op_id
+advisordomain.RecordEnvelope.scope
+advisordomain.RecordEnvelope.subject
+advisordomain.RecordEnvelope.writer
+advisordomain.Refresh.body
+advisordomain.Refresh.episode
+advisordomain.Refresh.impact_minutes
+advisordomain.Refresh.impact_tokens
+advisordomain.Refresh.revision
+advisordomain.Report.body
+advisordomain.Report.from
+advisordomain.Report.to
+advisordomain.Report.week
+advisordomain.Revision.body
+advisordomain.Revision.episode
+advisordomain.Revision.fix_digest
+advisordomain.Revision.impact_minutes
+advisordomain.Revision.impact_tokens
+advisordomain.Revision.moved
+advisordomain.Revision.revision
+advisordomain.Revision.severity
+advisordomain.Revision.verdict_digest
+advisordomain.RunBegun.findings
+advisordomain.RunBegun.run
+advisordomain.RunBegun.trigger
+advisordomain.RunProgress.at
+advisordomain.RunProgress.run
+advisordomain.RunProgress.text
+advisordomain.RunRecord.by
+advisordomain.RunRecord.classes
+advisordomain.RunRecord.ended_at
+advisordomain.RunRecord.model
+advisordomain.RunRecord.run
+advisordomain.RunRecord.started_at
+advisordomain.RunRecord.status
+advisordomain.RunRecord.trigger
+advisordomain.RunRequest.by
+advisordomain.RunRequest.run
+advisordomain.ScopeSet.Subject
+advisordomain.ScopeSet.Terms
+advisordomain.ScopeTerm.i
+advisordomain.ScopeTerm.k
+advisordomain.Subject.i
+advisordomain.Subject.k
+kind alarm
+kind barrier
+kind eviction
+kind finding
+kind generation
+kind machines
+kind report
+kind retention
+kind run
+kind trimmed
+machine.ShareSummary.cores
+machine.ShareSummary.memory
+machine.Summary.checks
+machine.Summary.cores
+machine.Summary.cpu
+machine.Summary.cpu_waited
+machine.Summary.engine
+machine.Summary.in
+machine.Summary.io_waited
+machine.Summary.iowait
+machine.Summary.load
+machine.Summary.memory
+machine.Summary.memory_room
+machine.Summary.memory_waited
+machine.Summary.out
+machine.Summary.readings
+machine.Summary.runs
+machine.Summary.steal
+machine.Summary.swap
+machine.Summary.swap_room
+machine.Summary.volumes
+machine.TogetherSummary.count
+machine.VolumeSummary.holds
+machine.VolumeSummary.mount
+machine.VolumeSummary.read
+machine.VolumeSummary.room
+machine.VolumeSummary.used
+machine.VolumeSummary.written
+op barrier
+op clear
+op eviction
+op expire
+op explain
+op generation
+op move
+op open
+op raise
+op record
+op refresh
+op release
+op request
+op revise
+op trimmed
+op write
+statelog.GivenUp.generation
+statelog.GivenUp.node
+statelog.GivenUp.seq
+statelog.GivenUp.stored_at

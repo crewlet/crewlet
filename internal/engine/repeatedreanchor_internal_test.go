@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -430,6 +431,55 @@ func TestARowOfTheDeletedLogStopsNobodyOnTheNewOne(t *testing.T) {
 	reanchorWhatItIsAheadOn(t, eb)
 	servesItsRows(t, eb, "B, over its own rows again")
 	holdsExactly(t, eb, onlyOnB)
+}
+
+// BOTH STAND ON THE LOGS THAT WERE DELETED, B a generation further, and neither has been on
+// the new ones. A re-anchors none of them and is sent to B, which re-anchored nothing there
+// yet: no snapshot of B's to adopt, and no eviction that would be refused on either node.
+//
+// Mutations: name B among those that re-anchored the log; send A to evict B there.
+func TestAPeerFurtherOnTheDeletedLogsReanchorsThemFirst(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredBroker(t)
+	d.a.Stream.StoreDir = filepath.Join(brokertest.TempDir(t), "built-again")
+	e, back := bootNode(t, &d.a, d.cfg)
+	findsItsTrackerElsewhere(t, e)
+	row := coord.NodePositions{NodeID: d.b.Node.ID, At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{}}
+	var deleted []*runningLog
+	for _, running := range e.core.Load().log.running() {
+		if !running.domain.ClaimsIdentity() || !errors.Is(running.runner.StreamIdentity(), statelog.ErrStreamRecreated) {
+			continue
+		}
+		stance := running.runner.Stance()
+		deleted = append(deleted, running)
+		row.Domains[running.domain.Name()] = coord.DomainPosition{Generation: stance.At.Generation + 1,
+			Seq: stance.At.Seq, AppliedThrough: stance.At.Seq, StreamCreatedAt: stance.KeyedTo}
+	}
+	if len(deleted) < 2 {
+		t.Fatalf("A holds rows of %d deleted logs, want several: the premise fails", len(deleted))
+	}
+	if err := back.Fleet.PutPositions(t.Context(), row); err != nil {
+		t.Fatalf("publish B's row: %v", err)
+	}
+	for _, running := range deleted {
+		stream := running.spec.Name
+		view, err := e.ReanchorStatus(t.Context(), stream)
+		if err != nil {
+			t.Fatalf("ReanchorStatus of %s: %v", stream, err)
+		}
+		_, err = e.Reanchor(t.Context(), ReanchorRequest{Stream: stream, Confirm: statelog.ConfirmationOf(view.CreatedAt),
+			Force: true, Discard: true, By: reanchorOperator})
+		if !errors.Is(err, statelog.ErrReanchorRefused) {
+			t.Fatalf("A's reanchor of %s = %v, want it refused over B's rows", stream, err)
+		}
+		for what, said := range map[string]string{"the refusal": toldOrError(err), "the status": view.Splitting} {
+			if !strings.Contains(said, d.b.Node.ID+" first. This node then adopts its snapshot by itself") ||
+				!strings.Contains(said, string(statelog.StopUndecidedRebuilt)) || !strings.Contains(said, statelog.MoveAside) ||
+				strings.Contains(said, "already re-anchored") || strings.Contains(said, "evict it there") {
+				t.Errorf("over B's rows of the deleted %s %s says %q, want B to re-anchor first", stream, what, said)
+			}
+		}
+	}
 }
 
 // servesItsRows holds e to serving its tracker, over several beats.

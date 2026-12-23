@@ -60,7 +60,6 @@ func specOf(d statelog.Domain) statelog.StreamSpec {
 	return d.Stream()
 }
 
-func (probeDomain) RecordVersion() int                  { return 1 }
 func (probeDomain) RecordFields() statelog.RecordFields { return nil }
 
 // Envelope decodes the half every build can read: a REAL decoder, since every
@@ -953,7 +952,7 @@ func probeRecord(stamp statelog.Stamp, subject statelog.Subject, scope statelog.
 		Body string
 	}{
 		Envelope: statelog.Envelope{
-			V: 1, Kind: "object", Subject: subject, OpID: opID,
+			Kind: "object", Subject: subject, OpID: opID,
 			Gen: stamp.Gen, Writer: stamp.Writer, Scope: scope,
 		},
 		Body: body,

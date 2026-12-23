@@ -243,8 +243,8 @@ func (v IndexVerdict) Valid() bool { return slices.Contains(IndexVerdicts, v) }
 // STRUCTURE ONLY — the shape of the bytes and the ranges, never a TUNING
 // CONSTANT. A decoded record is a record another build wrote, and a check
 // against this build's [IVFMaxLists] would refuse, as a writer fault, the
-// index of a later build that raised the ceiling and wrote it at the same
-// version because the record's shape did not change: every older node of the
+// index of a later build that raised the ceiling and named no new field,
+// because the record's shape did not change: every older node of the
 // upgrade would fail the record on every redelivery. The ceilings are the
 // trainer's to respect ([IVFLists]); a reader applies what the structure
 // allows. The same goes for a verdict this build has not heard of: a record

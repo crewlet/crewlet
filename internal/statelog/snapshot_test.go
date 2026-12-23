@@ -102,19 +102,17 @@ func newSnapHarnessWith(t *testing.T, opts store.Options) *snapHarness {
 }
 
 // cursor commits the probe domain's checkpoint in the replicated estate, which
-// is what a real applier does with every batch — over rows applied from the
-// probe's own record version.
+// is what a real applier does with every batch.
 func (h *snapHarness) cursor(seq uint64) {
 	h.t.Helper()
 	if err := h.estate.Tx(h.t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(h.t.Context(), `
 			INSERT INTO statelog_cursor
-				(stream, generation, seq, stream_created_at, updated_at, applied_version)
-			VALUES (?, 1, ?, ?, 0, ?)
+				(stream, generation, seq, stream_created_at, updated_at, applied_fields)
+			VALUES (?, 1, ?, ?, 0, '[]')
 			ON CONFLICT (stream) DO UPDATE SET
 				seq = excluded.seq, stream_created_at = excluded.stream_created_at`,
-			probeStream, int64(seq), store.EncodeTime(h.created),
-			int64(probeDomain{}.RecordVersion()))
+			probeStream, int64(seq), store.EncodeTime(h.created))
 		return err
 	}); err != nil {
 		h.t.Fatalf("commit the checkpoint at %d: %v", seq, err)
@@ -178,11 +176,9 @@ func TestASnapshotNamesEveryDomainAndItsManifestIsTheClaim(t *testing.T) {
 	if got.Seq != 4_200 || got.Generation != 1 {
 		t.Errorf("the manifest names position %d/%d, want 1/4200", got.Generation, got.Seq)
 	}
-	if want := (probeDomain{}).RecordVersion(); got.RecordVersion != want {
-		t.Errorf("the manifest names record version %d, want the %d its rows were "+
-			"applied from — a recipient refuses a donor whose rows hold more than "+
-			"its build reads",
-			got.RecordVersion, want)
+	if len(got.RecordFields) != 0 {
+		t.Errorf("the manifest names the fields %q, want none: its rows were applied "+
+			"from records in the base format", got.RecordFields)
 	}
 	if got.Replay != statelog.ReplayStrict {
 		t.Errorf("the manifest names replay %q — a recipient whose build "+
@@ -870,7 +866,7 @@ func TestASnapshotNamesTheStreamItsFileWasApplying(t *testing.T) {
 // AND AN OFFER FROM ANOTHER STREAM INSTANCE IS REFUSED BEFORE THE TRANSFER.
 //
 // A rebuilt stream comes back at generation 0 counting from 1, so it matches
-// on generation, on record version and on replay protocol. The broker's own
+// on generation, on record fields and on replay protocol. The broker's own
 // creation instant is the only term that separates them — which is why it is
 // stamped into every checkpoint and carried in every manifest.
 func TestAnOfferFromAnotherStreamInstanceIsRefused(t *testing.T) {
@@ -882,7 +878,7 @@ func TestAnOfferFromAnotherStreamInstanceIsRefused(t *testing.T) {
 			Generation:      1,
 			Seq:             9_000,
 			StreamCreatedAt: liveStreamCreatedAt.Add(-72 * time.Hour),
-			RecordVersion:   probeDomain{}.RecordVersion(),
+			RecordFields:    []string{},
 			Replay:          statelog.ReplayStrict,
 		}},
 	}}
@@ -921,7 +917,7 @@ func TestAnOfferFromAnotherStreamInstanceIsRefused(t *testing.T) {
 	offer.Manifest.Domains["probe"] = statelog.DomainPosition{
 		Stream: probeStream, Generation: 1, Seq: 9_000,
 		StreamCreatedAt: liveStreamCreatedAt,
-		RecordVersion:   probeDomain{}.RecordVersion(),
+		RecordFields:    []string{},
 		Replay:          statelog.ReplayStrict,
 	}
 	req.StreamCreatedAt["probe"] = liveStreamCreatedAt.Add(37 * time.Nanosecond)
@@ -1089,7 +1085,7 @@ func TestATakeWritesTheManifestEveryBuildReads(t *testing.T) {
 		t.Fatalf("the manifest names the logs %v, want every registered one: [probe]", got)
 	}
 	wantPos := []string{"first_seq_at_take", "generation", "last_seq_at_take",
-		"record_version", "replay", "seq", "stream", "stream_created_at"}
+		"record_fields", "replay", "seq", "stream", "stream_created_at"}
 	if got := slices.Sorted(maps.Keys(domains["probe"])); !slices.Equal(got, wantPos) {
 		t.Errorf("a log's position is written as %v, want exactly %v", got, wantPos)
 	}
@@ -1120,9 +1116,9 @@ func TestAManifestIsReadOnlyAtTheVersionThisBuildReads(t *testing.T) {
 		read bool
 	}{
 		"this version": {read: true,
-			body: `{"v":2,"artifact":"snapshot-1-1.db","domains":{"probe":{"seq":1}}}`},
-		"version 1": {body: `{"v":1,"domains":{}}`},
-		"version 3": {body: `{"v":3,"artifact":"snapshot-1-1.db","domains":{}}`},
+			body: `{"v":3,"artifact":"snapshot-1-1.db","domains":{"probe":{"seq":1}}}`},
+		"version 2": {body: `{"v":2,"domains":{}}`},
+		"version 4": {body: `{"v":4,"artifact":"snapshot-1-1.db","domains":{}}`},
 		"no JSON":   {body: `snapshot`},
 	} {
 		path := filepath.Join(dir, strings.ReplaceAll(name, " ", "-")+".json")

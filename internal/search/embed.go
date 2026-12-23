@@ -969,8 +969,8 @@ func (e *Embedder) publish(ctx context.Context, source Source, dim int, p pendin
 // each source ALREADY HAS — read back from the estate — under the source's
 // current version and container: no provider call, one record each.
 //
-// A restamp is an [OpEmbed] at the version that has always carried one: the
-// stored digest covers the same bytes at the same model and width, so every
+// A restamp is an [OpEmbed] of the base format: the stored
+// digest covers the same bytes at the same model and width, so every
 // build applies it as a fresh embed, with no reader gate. Its operation id
 // carries the source version, so the broker's duplicate window keeps it.
 // The VECTOR is read here with its digest in one statement and published only

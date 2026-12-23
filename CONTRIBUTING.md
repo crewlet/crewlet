@@ -2017,12 +2017,13 @@ older build:
   forward mechanisms stay:
   - the event envelope evolves additive-only, and a type this build does not
     know round-trips losslessly;
-  - a state-log record this build cannot read is deferred and kept, never
-    dropped, except a gate record above the version it reads or one whose
-    envelope it cannot decode, which stops the applier. So every data node names
-    the version it reads on its position heartbeat, a writer of a gate above the
-    base version waits on that census before publishing one, and an envelope
-    never refuses what a newer build may add to it;
+  - a state-log record names the fields it needs, and one this build cannot read
+    whole is deferred and kept, never dropped, except a gate record needing such
+    a field or one whose envelope it cannot decode, which stops the applier. So
+    every data node records the fields it reads on each log before it claims
+    presence, a writer of a gate needing one waits until every node the log
+    counts has said it reads it, and an envelope never refuses what a newer
+    build may add to it;
   - a parked run's unknown keys ride `PendingRun.Extra`;
   - a run's standing this build cannot read (an older build wrote the record
     without its headers) is judged on its record, read whole, never skipped;

@@ -166,7 +166,7 @@ func TestACancelledApplierIsNotAHaltedOne(t *testing.T) {
 	}{
 		{"the node shutting down", context.Canceled, false},
 		{"wrapped by the applier", fmt.Errorf("apply loop: %w", context.Canceled), false},
-		{"a record it cannot decode", errors.New("record at version 3"), true},
+		{"a record it cannot decode", errors.New("a record states no op id"), true},
 		{"a deadline, which is a real stall", context.DeadlineExceeded, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

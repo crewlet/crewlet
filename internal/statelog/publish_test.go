@@ -545,7 +545,7 @@ func TestADeferredScopeRefusesBeforeAnyExpectation(t *testing.T) {
 		s.Deferred = true
 		s.Deferral = statelog.Deferral{
 			Position: statelog.Position{Stream: probeStream, Generation: 1, Seq: 42},
-			Version:  9,
+			Unread:   needsLater,
 			// The deferred record's SUBJECT is b and the write is to a, so a's own
 			// subject has nothing to probe: hence the probe over the scope.
 			Scope: statelog.ScopeSet{Paths: []string{"object.b", "object.a"}},
@@ -560,9 +560,9 @@ func TestADeferredScopeRefusesBeforeAnyExpectation(t *testing.T) {
 	if refusal.Reason != statelog.ReasonDeferred {
 		t.Fatalf("reason = %q, want %q", refusal.Reason, statelog.ReasonDeferred)
 	}
-	if !strings.Contains(refusal.Detail, "9") {
-		t.Errorf("the refusal does not name the record version an operator has "+
-			"to run a build for: %q", refusal.Detail)
+	if !strings.Contains(refusal.Detail, needsLater[0]) {
+		t.Errorf("the refusal does not name the field an operator has to run a "+
+			"build that reads: %q", refusal.Detail)
 	}
 	if got := h.appends.appends.Load(); got != 0 {
 		t.Fatalf("appended %d time(s) with a deferred scope covering the object", got)

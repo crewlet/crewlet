@@ -28,8 +28,9 @@ func runBarrier(t *testing.T, new Factory) {
 // written for it is one those reads miss or one that rolls back under them.
 // The tables are compared whole: a row count of zero is only a count. A
 // domain with no read index states [Candidate.NoBarrier]; one stating neither
-// is refused, since nothing else certifies its barrier. It returns the verdict
-// for [Declaration]'s reason.
+// is refused, since nothing else certifies its barrier. The barrier must need no
+// field, or a node that does not read it retains every barrier and answers no
+// linearizable read. It returns the verdict for [Declaration]'s reason.
 func ABarrierWritesNoRow(t *testing.T, new Factory) error {
 	t.Helper()
 	c := new(t)
@@ -53,7 +54,7 @@ func ABarrierWritesNoRow(t *testing.T, new Factory) error {
 
 	// The generation the candidate's records are stamped in, which the read
 	// index appends its barrier in: the runner's.
-	probe, err := c.Encode(c.Kinds[0], "suite-probe", "suite-probe", 0)
+	probe, err := c.Encode(c.Kinds[0], "suite-probe", "suite-probe", nil)
 	if err != nil {
 		t.Fatalf("encode a %s %s record: %v", name, c.Kinds[0], err)
 	}
@@ -92,7 +93,7 @@ func ABarrierWritesNoRow(t *testing.T, new Factory) error {
 	before := tableContents(t, db, c.Domain.Tables())
 
 	env := statelog.Envelope{
-		V: statelog.BarrierVersion, Kind: statelog.BarrierKind,
+		Kind:    statelog.BarrierKind,
 		Subject: statelog.Subject{Kind: statelog.BarrierKind}, Gen: stamp.Gen,
 		Scope: statelog.ScopeSet{Paths: []string{statelog.FrameworkScope}},
 	}
@@ -100,6 +101,15 @@ func ABarrierWritesNoRow(t *testing.T, new Factory) error {
 	if err != nil {
 		return fmt.Errorf("%s's barrier encoder refused the read index's envelope: %w",
 			name, err)
+	}
+	sent, err := c.Domain.Envelope(body)
+	if err != nil {
+		t.Fatalf("read the envelope of %s's barrier: %v", name, err)
+	}
+	if len(sent.Needs) > 0 {
+		return fmt.Errorf("%s's barrier needs %q: a node that does not read one of them "+
+			"retains every barrier, so none of its linearizable reads is ever released — "+
+			"a barrier needs no field, for ever", name, sent.Needs)
 	}
 	seq, _, err := log.Append(t.Context(), subjectOf(spec, env.Subject), "", nil, signer.Seal(body))
 	if err != nil {

@@ -816,13 +816,13 @@ func measuredAhead(now time.Time, within time.Duration) fleettime.Clock {
 func TestAProposalsExpiryKeepsItsRecordAndRowBytes(t *testing.T) {
 	t.Parallel()
 	expires := fleettime.StoredLapse(monday.Add(15 * time.Minute))
-	payload, err := json.Marshal(assistantdomain.ProposalCreated{V: 1, Turn: "t", Owner: "o",
+	payload, err := json.Marshal(assistantdomain.ProposalCreated{Turn: "t", Owner: "o",
 		Tool: "create_task", Scope: wire.ScopeServer, Method: "POST", Path: "/operator/act/create_task",
 		RequestDigest: "r", Digest: "d", OpKey: "k", CardSealed: "c", ExpiresAt: expires})
 	if err != nil {
 		t.Fatal(err)
 	}
-	const golden = `{"v":1,"turn":"t","owner":"o","tool":"create_task","scope":"server",` +
+	const golden = `{"turn":"t","owner":"o","tool":"create_task","scope":"server",` +
 		`"method":"POST","path":"/operator/act/create_task","request_digest":"r","digest":"d",` +
 		`"op_key":"k","card_sealed":"c","expires_at":"2031-04-07T09:15:00Z"}`
 	if string(payload) != golden {
@@ -1402,7 +1402,7 @@ func TestACardInAnEarlierShapeIsReadAsANotice(t *testing.T) {
 }
 
 // A PLAN STATE KEEPS WHAT A NEWER BUILD WROTE: the plans are sealed text no
-// record version sees, so a move this build makes during a rolling upgrade
+// record's needs name, so a move this build makes during a rolling upgrade
 // writes back every key it cannot read, and a key it knows wins over a
 // carried copy. Mutation: decode into the struct alone, and the newer key is
 // dropped on the next write.

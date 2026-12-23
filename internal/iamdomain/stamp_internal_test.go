@@ -3,6 +3,7 @@ package iamdomain
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -11,15 +12,15 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// EVERY RECORD THE WRITER BUILDS IS STAMPED AT THE LOWEST VERSION THAT READS
-// IT. A peer applies or retains a record by its version alone, so one higher
-// than its fields need makes every older node retain what it could apply
-// (every sign-in, for a session start), and one lower makes it apply a link it
-// would drop. Only an issuer link's record, a redemption holding one and a
-// session start under the issuer's session are above the base, whoever writes them, and so are none of the records nothing
-// decides. Mutation: stamp every record at the base, or above it, and a row
-// here fails.
-func TestEveryRecordTheWriterBuildsIsStampedAtTheLowestVersionThatReadsIt(t *testing.T) {
+// EVERY RECORD THE WRITER BUILDS NAMES THE VERSIONED FIELDS IT CARRIES, AND NO
+// OTHER. A peer applies or retains a record by those names alone, so a name too
+// many makes an older node retain what it could apply (every sign-in, for a
+// session start), and one too few makes it apply a link it would drop. Only an
+// issuer link's record, a redemption holding one, a session start under the
+// issuer's session and a sweep name any, whoever writes them; the records
+// nothing decides name none. Mutation: name nothing, or a field a record does
+// not carry, and a row here fails.
+func TestEveryRecordTheWriterBuildsNamesExactlyTheFieldsItCarries(t *testing.T) {
 	t.Parallel()
 	const (
 		via    = "pat:0192f00d-0000-7000-8000-00000000000a"
@@ -100,11 +101,15 @@ func TestEveryRecordTheWriterBuildsIsStampedAtTheLowestVersionThatReadsIt(t *tes
 		{"a sweep", OpSweep, SweepSubject(bucket), BucketScope(bucket), "",
 			Sweep{V: DocumentVersion, Bucket: bucket, Expired: now(), Closed: now()}},
 		{"an eviction", OpEviction, EvictionSubject("node-z"), RootScope(), "",
-			Eviction{V: GateRecordVersion, By: "suite"}},
+			Eviction{By: "suite"}},
 	}
-	// THE ISSUER LINK'S RECORDS (ADR-0185), at the version that added them.
-	linked := map[string]bool{"a redemption through the issuer": true,
-		"an issuer link": true, "an issuer link removed": true}
+	needs := map[string][]string{
+		"a redemption through the issuer":            {"Identifiers.Issuer"},
+		"an issuer link":                             {"RecordEnvelope.Op link"},
+		"an issuer link removed":                     {"RecordEnvelope.Op link"},
+		"a session start under the issuer's session": {"Session.IssuerSession"},
+		"a sweep": {"Sweep.Closed"},
+	}
 	covered := map[OpKind]bool{OpBarrier: true, OpTrimmed: true, OpGeneration: true}
 	for _, b := range builds {
 		covered[b.op] = true
@@ -117,24 +122,14 @@ func TestEveryRecordTheWriterBuildsIsStampedAtTheLowestVersionThatReadsIt(t *tes
 			{"a party acting through a token", &Writer{Actor: "ana.admin",
 				ActorKind: iam.KindPerson, OperatorID: via, Now: now}},
 		} {
-			got, err := stampedAsWritten(party.writer, b.subject, b.op, b.person,
+			got, err := needsAsWritten(party.writer, b.subject, b.op, b.person,
 				b.scope, b.payload)
 			if err != nil {
 				t.Errorf("%s by %s: %v", b.name, party.name, err)
 				continue
 			}
-			want := BaseRecordVersion
-			switch {
-			case linked[b.name]:
-				want = 2
-			case b.name == "a session start under the issuer's session":
-				want = 3
-			case b.name == "a sweep":
-				want = LogClockVersion
-			}
-			if got != want {
-				t.Errorf("%s by %s is stamped version %d, want %d",
-					b.name, party.name, got, want)
+			if want := needs[b.name]; !slices.Equal(got, want) {
+				t.Errorf("%s by %s names %q, want %q", b.name, party.name, got, want)
 			}
 		}
 	}
@@ -172,36 +167,35 @@ func TestEveryRecordTheWriterBuildsIsStampedAtTheLowestVersionThatReadsIt(t *tes
 		if err != nil {
 			t.Fatalf("decode %s: %v", name, err)
 		}
-		if env.V != BaseRecordVersion {
-			t.Errorf("%s is stamped version %d, want the base %d", name,
-				env.V, BaseRecordVersion)
+		if len(env.Needs) != 0 {
+			t.Errorf("%s names %q, want nothing: every build must read it", name, env.Needs)
 		}
 	}
 }
 
-// stampedAsWritten builds one record through the writer's funnel with its
-// gesture's payload and reads back the version it is published at.
-func stampedAsWritten(w *Writer, subject Subject, op OpKind, person string,
-	scope ScopeSet, payload any) (int, error) {
+// needsAsWritten builds one record through the writer's funnel with its
+// gesture's payload and reads back the fields it is published naming.
+func needsAsWritten(w *Writer, subject Subject, op OpKind, person string,
+	scope ScopeSet, payload any) ([]string, error) {
 
 	var mutation []byte
 	if payload != nil {
 		var err error
 		if mutation, err = json.Marshal(payload); err != nil {
-			return 0, err
+			return nil, err
 		}
 	}
 	rec, err := w.record(subject, op, person, scope, mutation, "")
 	if err != nil {
-		return 0, fmt.Errorf("build the record: %w", err)
+		return nil, fmt.Errorf("build the record: %w", err)
 	}
 	body, err := Encode(rec)
 	if err != nil {
-		return 0, fmt.Errorf("encode the record: %w", err)
+		return nil, fmt.Errorf("encode the record: %w", err)
 	}
 	env, err := DecodeEnvelope(body)
 	if err != nil {
-		return 0, fmt.Errorf("decode the envelope: %w", err)
+		return nil, fmt.Errorf("decode the envelope: %w", err)
 	}
-	return env.V, nil
+	return env.Needs, nil
 }

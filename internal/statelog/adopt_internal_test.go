@@ -49,9 +49,10 @@ func TestAManifestNamingAnotherStreamInstanceIsRefused(t *testing.T) {
 	if err := estate.Tx(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `
 			INSERT INTO statelog_cursor
-				(stream, generation, seq, stream_created_at, stored_at, updated_at, applied_version)
-			VALUES (?, 1, 9, ?, ?, 0, 0)`,
-			"CREWLET_PROBE_LOG", store.EncodeTime(applying), encodeInstant(applying.Add(time.Hour)))
+				(stream, generation, seq, stream_created_at, stored_at, updated_at, applied_fields)
+			VALUES (?, 1, 9, ?, ?, 0, '[]'), (?, 1, 9, ?, 0, 0, '["Probe.Later"]')`,
+			"CREWLET_PROBE_LOG", store.EncodeTime(applying), encodeInstant(applying.Add(time.Hour)),
+			"CREWLET_LATER_LOG", store.EncodeTime(applying))
 		return err
 	}); err != nil {
 		t.Fatalf("seed the checkpoint: %v", err)
@@ -87,6 +88,27 @@ func TestAManifestNamingAnotherStreamInstanceIsRefused(t *testing.T) {
 			"file never names was accepted — that is the shape a donor produced " +
 			"for as long as the position came from the file and the identity " +
 			"came from its live broker handle")
+	}
+
+	// THE FIELDS THE ROWS WERE APPLIED FROM decide whether a build may follow
+	// them, so a manifest naming fewer than the file keeps, or more, is refused.
+	// Mutations: compare neither; compare only where the file names one, or
+	// only where it names none.
+	for name, tc := range map[string]struct {
+		stream string
+		fields []string
+		kept   bool
+	}{
+		"a field the file names too":      {"CREWLET_LATER_LOG", []string{"Probe.Later"}, true},
+		"none where the file names one":   {"CREWLET_LATER_LOG", []string{}, false},
+		"a field where the file has none": {"CREWLET_PROBE_LOG", []string{"Probe.Later"}, false},
+	} {
+		stated := Manifest{Domains: map[string]DomainPosition{"probe": {
+			Stream: tc.stream, Generation: 1, Seq: 9, RecordFields: tc.fields,
+		}}}
+		if err := a.verifyPositions(t.Context(), path, stated); (err == nil) != tc.kept {
+			t.Fatalf("a manifest naming %s: %v, want it accepted: %t", name, err, tc.kept)
+		}
 	}
 
 	// AND A MANIFEST MAKING NO CLAIM IS NOT A MISMATCH: the column

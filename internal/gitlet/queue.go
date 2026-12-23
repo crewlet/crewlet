@@ -28,8 +28,8 @@ import (
 // nobody enqueued. An enqueue is judged by [JudgeGate] from ONE snapshot, its
 // asker the merger (M5-D8), on all but the merge itself, which the candidate
 // proves; its landing judges again from its own, a race left deliberate. Every
-// op, payload and field is base format ([RecordVersion]) but
-// [Enqueue.WorkingFor] and [ChangeRouting.WorkingFor], version 2 and no gate.
+// op, payload and field is base format but [Enqueue.WorkingFor] and
+// [ChangeRouting.WorkingFor] ([versionedFields]), and none is a gate.
 
 // MergeMethod is how a change merges into its target: a merge commit, one
 // squashed commit, or a fast-forward of the target to the change's head.
@@ -162,8 +162,6 @@ type Enqueue struct {
 	// the entry's landing fills its push row ([Land.pushes]), the queue's
 	// later records about the entry read it back, and the home's close of the
 	// landed change's item is made for them ([QueueWorkEntry.WorkingFor]).
-	//
-	// VERSION 2, as every payload's working_for is ([versionedFields]).
 	WorkingFor *types.WorkingFor `json:"working_for,omitempty"`
 }
 
@@ -213,8 +211,8 @@ type QueueProposal struct {
 	// carries none: the Gitlet node that forms it judged its merge's ceiling
 	// (internal/gitlet/host's merge.go).
 	//
-	// A proposal is no record, so no versionedFields row; it crosses the
-	// estate's wire, and every node reads it ([RecordVersion]).
+	// A proposal is no record, so no versionedFields row: it crosses the
+	// estate's wire.
 	Ceiling *WriteCeiling `json:"ceiling,omitempty"`
 	// WrittenFor is whom a SEAT'S enqueue or dequeue is made for (ADR-0109),
 	// as [ChangeProposal.WrittenFor] is: whoever its turn works for, from the

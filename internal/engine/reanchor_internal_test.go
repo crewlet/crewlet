@@ -1358,14 +1358,14 @@ func appendStanding(t *testing.T, running *runningLog, opID string, gen uint32, 
 
 	t.Helper()
 	subject := worklet.EvictionSubject(standing.NodeID)
-	standing.V, standing.EvictedBy, standing.EvictedAt = worklet.DocumentVersion, "ops-1", time.Now().UTC()
+	standing.EvictedBy, standing.EvictedAt = "ops-1", time.Now().UTC()
 	body, err := json.Marshal(standing)
 	if err != nil {
 		t.Fatalf("encode the standing: %v", err)
 	}
 	record, err := worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.GateRecordVersion, OpID: opID, Subject: subject,
+			OpID: opID, Subject: subject,
 			Op: worklet.OpEviction, CreatedAt: time.Now().UTC(),
 			Scope: worklet.ScopeSet{Subject: true}, Gen: gen, Writer: writer,
 		},

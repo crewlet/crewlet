@@ -136,6 +136,46 @@ func TestARecordWithLateCallsTellsARequestOnceTheRecordMovesPastIt(t *testing.T)
 	}
 }
 
+// AN ANTIGRAVITY REQUEST IS EVERY PIECE OF ITS STEP, TOLD ONCE THE NEXT BEGINS,
+// though it asked the engine for nothing: each release's recorded run spoke,
+// ran a command of its own and answered, each response sent in six chunks over
+// a second (the executor's fixtures).
+//
+// Mutation: tell a request that only spoke at the run's end alone, or read its
+// last piece alone, or open a request a piece.
+func TestAnAntigravityRequestIsEveryPieceOfItsStep(t *testing.T) {
+	t.Parallel()
+	const said = "piece 00 of the answer. piece 01 of the answer. piece 02 of the answer. " +
+		"piece 03 of the answer. piece 04 of the answer. piece 05 of the answer."
+	for _, release := range []string{"1.5.30", "1.6.2"} {
+		t.Run(release, func(t *testing.T) {
+			t.Parallel()
+			raw, err := os.ReadFile(filepath.Join("..", "..", "..", "sandbox", "executor", "testdata", "agy", release,
+				"pieces.stream.jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := harnessprofile.Load("antigravity-cli", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			host := newTestHost(t)
+			r := newRecordReader(p, llm.Request{Tools: host}, "the prompt", time.Now)
+			for line := range strings.Lines(string(raw)) {
+				r.stdoutLine(line)
+			}
+			if turns := host.latestTurns(); len(turns) != 1 || turns[0].Text != said {
+				t.Errorf("before the run ended the host was told %+v, want the first request whole", turns)
+			}
+			r.finish()
+			turns, _, spent, _ := host.snapshot()
+			if len(turns) != 2 || turns[1].Text != said || spent.Input != 1800 {
+				t.Errorf("the host was told %+v and charged %d input, want two requests whole and 1800", turns, spent.Input)
+			}
+		})
+	}
+}
+
 // A REQUEST TOLD AT THE END IS DATED BY ITS RECORD. In a record whose calls
 // show late, a request no later event follows is told only at the run's
 // finish, after whatever the run's end waited for. The turn the host is told

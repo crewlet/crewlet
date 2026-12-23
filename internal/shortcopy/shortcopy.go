@@ -63,12 +63,16 @@
 // minute leads until it is over, or until the other one's server starts anew.
 //
 // CONSUMERS go at the first look that finds the copy short, a mailbox's too, where a
-// lead waits a minute: whole copies of a mailbox differ for 182 ms at most (measured
-// at a thousand letters a second; at two a second not at all), so a look can cost a
-// consumer an election of milliseconds, while what one steps over is lost for good.
-// It is what a look can still save: a consumer somebody is reading from can step over
-// messages in the milliseconds it is led here, and one nothing was read from yet is
-// placed at the first message this copy has by its very election.
+// lead waits a minute, since what one steps over is lost for good. Whole copies of a
+// mailbox differ while acknowledgements are on their way, for 182 ms at most at a
+// thousand letters a second. Measured with three whole copies and 20 readers, that
+// moved no consumer in five minutes at 2 letters a second, 3 in five minutes at 50 and
+// 3 in two minutes at 1,000, where one letter in 98,577 waited out its AckWait.
+//
+// The member looks again whenever it wins a consumer back. A look can't undo what came
+// before it: a consumer somebody reads from steps over messages in the milliseconds
+// it is led here, and one nothing was read from yet is placed at the first message
+// this copy has by its very election.
 //
 // # How a copy is refilled
 //
@@ -171,9 +175,9 @@ const (
 	// 130 messages decides at the first.
 	electionAsks = 50
 
-	// consumersEvery is the least time between two hand-overs of one stream's
-	// consumers. One takes milliseconds; a member that wins them again and again,
-	// since the other is catching up, would leave them without a leader.
+	// consumersEvery is how long a consumer given up isn't given up again, unless
+	// this member won it back meanwhile: every member's answer to one question
+	// finds the copy short, and the election the first one led to takes milliseconds.
 	consumersEvery = time.Second
 
 	// maxUnseen is how long a new difference may go unseen and still be the same
@@ -379,12 +383,12 @@ type record struct {
 	// one's own start included: for a lookEvery after, a copy may still be catching
 	// up, its counts open.
 	fresh map[string]time.Time
-	// said is each other member's latest report, for what takes the whole group.
+	// moved is when a consumer was given up that this member hasn't won since.
+	moved map[consumer]time.Time
+	// said is each other member's latest report, for what takes the whole group, and
+	// held why a short copy is not taken anew.
 	said map[string]report
-	// moved is when the consumers of a stream were last given up, and held why a
-	// short copy is not taken anew.
-	moved map[string]time.Time
-	held  map[string]string
+	held map[string]string
 }
 
 // report is one member's copies, by stream, as they came in.
@@ -393,10 +397,13 @@ type report struct {
 	copies map[string]streamCopy
 }
 
+// consumer names a consumer of a stream.
+type consumer struct{ stream, name string }
+
 func newRecord(self string) *record {
 	return &record{self: self, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{},
 		groups: map[string][]string{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
-		said: map[string]report{}, moved: map[string]time.Time{}, held: map[string]string{}}
+		moved: map[consumer]time.Time{}, said: map[string]report{}, held: map[string]string{}}
 }
 
 // handOver is a lead to give up.
@@ -467,23 +474,33 @@ func (r *record) forget(own map[string]streamCopy) {
 	maps.DeleteFunc(r.handed, func(p pair, _ handed) bool { return gone(p.stream) })
 	maps.DeleteFunc(r.asks, func(stream string, _ int) bool { return gone(stream) })
 	maps.DeleteFunc(r.fresh, func(stream string, _ time.Time) bool { return gone(stream) })
-	maps.DeleteFunc(r.moved, func(stream string, _ time.Time) bool { return gone(stream) })
 	maps.DeleteFunc(r.held, func(stream string, _ string) bool { return gone(stream) })
 }
 
 // giveUp is the streams whose consumers this member may not lead: the look at now
-// found its copy short of member's. One look does, a mailbox's too: what a consumer
-// steps over is lost, and a move nobody needed costs it an election of milliseconds.
-func (r *record) giveUp(member string, now time.Time) (streams []string) {
+// found its copy short. One look does, on a mailbox too.
+func (r *record) giveUp(now time.Time) (streams []string) {
 	for p, d := range r.differs {
-		if p.member != member || !d.last.Equal(now) || now.Sub(r.moved[p.stream]) < consumersEvery {
-			continue
+		if d.last.Equal(now) {
+			streams = append(streams, p.stream)
 		}
-		r.moved[p.stream] = now
-		streams = append(streams, p.stream)
 	}
 	slices.Sort(streams)
 	return streams
+}
+
+// moves is which of the consumers led on stream are given up at now: all but those
+// whose election is under way already ([consumersEvery]).
+func (r *record) moves(stream string, led []string, now time.Time) (names []string) {
+	maps.DeleteFunc(r.moved, func(_ consumer, at time.Time) bool { return now.Sub(at) >= consumersEvery })
+	for _, name := range led {
+		c := consumer{stream, name}
+		if _, moved := r.moved[c]; !moved {
+			r.moved[c] = now
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // suspect is whether this member's copy of stream is known to be short, or hasn't been

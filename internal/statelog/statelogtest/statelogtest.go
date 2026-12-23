@@ -13,7 +13,11 @@
 // read, the version a record is stamped at — the lowest that reads what it
 // carries, because an older build decides by it, and for a record that
 // installs a gate exactly what its own changed apply needs, because an older
-// build HALTS at a gate it cannot read rather than retaining it — the record
+// build HALTS at a gate it cannot read rather than retaining it — the key a
+// record may hold that no row names, which an older build would apply the record
+// without — the record
+// no build that read a version number may take for one of its own, because it
+// would apply it by rules its writer no longer keeps — the record
 // that must name the node that wrote it and the generation it was decided in,
 // the evictions a domain that claims identity must be able to list — because
 // the trim counts nodes per log, and a log whose evictions nothing reads
@@ -113,19 +117,27 @@ type Candidate struct {
 	// estate. The framework's three are already there.
 	Migrate func(ctx context.Context, db store.ReplicatedHandle) error
 
-	// Encode builds a valid record for an object of this domain. A version
-	// above the domain's own must still encode: it is what a later build
-	// publishes and this one must retain. Version zero leaves the stamp to
-	// the domain's encoder, which [Stamping] reads back; such a record
-	// carries no versioned field.
-	Encode func(kind, id, opID string, version int) ([]byte, error)
+	// Encode builds a valid record for an object of this domain, stating it
+	// needs the fields named. One this build does not read must still encode:
+	// it is what a later build publishes and this one must retain. The record
+	// carries no versioned field but its kind's own, and nil leaves what it
+	// states to the domain's encoder, which [Stamping] reads back.
+	Encode func(kind, id, opID string, needs []string) ([]byte, error)
 
-	// Carrying builds a valid record carrying exactly the named field and
-	// no other versioned field, its version left to the encoder. Required
-	// whenever the domain has any ([statelog.Domain.RecordFields]): it
-	// proves each field's path is where the encoder writes it, since a path
-	// that misses stamps nothing and fails nowhere else.
+	// Carrying builds a valid record carrying the named field and no versioned
+	// field it can do without, what it needs left to the encoder. Required
+	// whenever the domain's table is not empty: it proves each field's path is where
+	// the encoder writes it, since a path that misses stamps nothing and
+	// fails nowhere else.
 	Carrying func(field statelog.VersionedField) ([]byte, error)
+
+	// Record is the zero value of the domain's record, envelope and all, and
+	// Payload that of the one a record of (kind, op) carries under "mutation":
+	// nil where it carries none, an error where the domain has no such record.
+	// Together they are every key its records may hold, which [Keys] holds to
+	// the domain's table. A nil Payload says the record holds everything itself.
+	Record  any
+	Payload func(kind, op string) (any, error)
 
 	// Kinds are the subject kinds the suite may publish; the first is used
 	// wherever one is needed.
@@ -180,7 +192,9 @@ func Run(t *testing.T, new Factory) {
 	t.Run("envelope", func(t *testing.T) { runEnvelope(t, new) })
 	t.Run("apply", func(t *testing.T) { runApply(t, new) })
 	t.Run("versions", func(t *testing.T) { runVersions(t, new) })
+	t.Run("keys", func(t *testing.T) { runKeys(t, new) })
 	t.Run("stamp", func(t *testing.T) { runStamp(t, new) })
+	t.Run("numbered builds", func(t *testing.T) { runNumbered(t, new) })
 	t.Run("evictions", func(t *testing.T) { runEvictions(t, new) })
 	t.Run("node gates", func(t *testing.T) { runNodeGates(t, new) })
 	t.Run("trimmed anchors", func(t *testing.T) { runTrimmed(t, new) })

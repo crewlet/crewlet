@@ -2,6 +2,7 @@ package gitlet_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -187,7 +188,7 @@ func TestAPrincipalsCheckWriteWeighsWhatItAsks(t *testing.T) {
 
 // A REPORT SAYS WHAT THE GATE REQUIRES: a person's CI check holds no queue, so the report's decide
 // reads the target's gate: lint (main's gate requires it) is required from run to end, e2e is not;
-// the record saying so is version 8. Mutation: record required as false; lint reads "not required".
+// the record saying so names Required. Mutation: record required as false; lint reads "not required".
 func TestAReportSaysWhatTheGateRequires(t *testing.T) {
 	t.Parallel()
 	n := newNode(t)
@@ -205,9 +206,8 @@ func TestAReportSaysWhatTheGateRequires(t *testing.T) {
 	if !res.Row.Required {
 		t.Fatalf("lint reported running holds %+v, want it required: main's gate requires it", res.Row)
 	}
-	if v := n.recordAt(res.Position).V; v != gitlet.GateChecksVersion {
-		t.Errorf("the report of a required check is stamped %d, want %d (GateChecksVersion)", v,
-			gitlet.GateChecksVersion)
+	if got, want := n.recordAt(res.Position).Needs, []string{"CheckStarted.Required"}; !slices.Equal(got, want) {
+		t.Errorf("the report of a required check needs %v, want %v", got, want)
 	}
 	res, err = w.Publish(t.Context(), reporting(lint, gitlet.CheckStateFailed, ""))
 	requireChecked(t, "lint reported failed", res, err)
@@ -219,7 +219,7 @@ func TestAReportSaysWhatTheGateRequires(t *testing.T) {
 	if res.Row.Required {
 		t.Fatalf("e2e reported passed holds %+v, want it not required: main's gate names lint alone", res.Row)
 	}
-	if v := n.recordAt(res.Position).V; v != 1 {
-		t.Errorf("the report of a check no gate requires is stamped %d, want the base format", v)
+	if got := n.recordAt(res.Position).Needs; len(got) != 0 {
+		t.Errorf("the report of a check no gate requires needs %v, want the base format", got)
 	}
 }

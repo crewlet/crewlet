@@ -144,7 +144,7 @@ func (h *applyHarness) offerThrough(from, through uint64) {
 	h.t.Helper()
 	for seq := from; seq <= through; seq++ {
 		id := string(rune('0' + seq))
-		h.fetch.offer(seq, env(seq, "edit", id, "op-"+id, 1))
+		h.fetch.offer(seq, env(seq, "edit", id, "op-"+id, nil))
 	}
 }
 
@@ -182,7 +182,7 @@ func TestTheLogIsJudgedByTheRecordTheReanchorAppended(t *testing.T) {
 		t.Parallel()
 		h := reanchoredBelow(t)
 		h.offerThrough(3, 4)
-		h.fetch.offerStored(5, otherHistory, env(5, "edit", "5", "op-other-5", 1))
+		h.fetch.offerStored(5, otherHistory, env(5, "edit", "5", "op-other-5", nil))
 		if err := h.run(5); !errors.Is(err, statelog.ErrLogDiverged) {
 			t.Fatalf("the loop over another node's record in its place = %v, want the divergence stop", err)
 		}
@@ -196,7 +196,7 @@ func TestTheLogIsJudgedByTheRecordTheReanchorAppended(t *testing.T) {
 		}
 		// RECALLED at a restart, over a log that no longer holds the record it was found by.
 		h.rebuild(probeDomain{}, time.Time{})
-		h.fetch.offerStored(9, otherHistory.Add(time.Second), env(9, "edit", "9", "op-other-9", 1))
+		h.fetch.offerStored(9, otherHistory.Add(time.Second), env(9, "edit", "9", "op-other-9", nil))
 		if recalled, err := h.runner.VerifyCheckpoint(t.Context()); err != nil ||
 			!errors.Is(recalled, statelog.ErrLogDiverged) || !strings.Contains(recalled.Error(), "generation 2") {
 			t.Fatalf("a restarted node's finding = %v (%v), want the same one", recalled, err)
@@ -455,7 +455,7 @@ func TestAReanchorNamesNoOtherNodesRecordAsItsOwn(t *testing.T) {
 func writtenIn(t *testing.T, f *reanchorFixture, gen uint32, writer string) uint64 {
 	t.Helper()
 	seq := f.log.seq + 1
-	e := env(seq, "edit", "c", "op-"+string(rune('a'+seq)), 1)
+	e := env(seq, "edit", "c", "op-"+string(rune('a'+seq)), nil)
 	e.Gen, e.Writer = gen, writer
 	body, err := json.Marshal(e)
 	if err != nil {
@@ -804,7 +804,7 @@ func TestAReanchorKeepsWhatTheOnesBeforeItMadeVoid(t *testing.T) {
 			}
 			h.rebuild(probeDomain{}, reanchorCreated)
 			for _, seq := range slices.Sorted(maps.Keys(tc.written)) {
-				e := env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1)
+				e := env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), nil)
 				e.Gen = tc.written[seq]
 				_, _, stored, ok, _ := f.log.At(t.Context(), seq)
 				if !ok {
@@ -951,19 +951,19 @@ func TestARecordKeptUnreadOutlivesARestoredReanchor(t *testing.T) {
 // log has for it.
 func offerWritten(t *testing.T, h *applyHarness, f *reanchorFixture, seq uint64, gen uint32) {
 	t.Helper()
-	offerAt(t, h, f, seq, gen, 1)
+	offerAt(t, h, f, seq, gen, nil)
 }
 
 // offerUnread is [offerWritten] of a record only a later build reads.
 func offerUnread(t *testing.T, h *applyHarness, f *reanchorFixture, seq uint64, gen uint32) {
 	t.Helper()
-	offerAt(t, h, f, seq, gen, 2)
+	offerAt(t, h, f, seq, gen, needsLater)
 }
 
-func offerAt(t *testing.T, h *applyHarness, f *reanchorFixture, seq uint64, gen uint32, version int) {
+func offerAt(t *testing.T, h *applyHarness, f *reanchorFixture, seq uint64, gen uint32, needs []string) {
 	t.Helper()
 	letter := string(rune('a' + seq))
-	e := env(seq, "edit", letter, "op-"+letter, version)
+	e := env(seq, "edit", letter, "op-"+letter, needs)
 	e.Gen = gen
 	_, _, stored, ok, err := f.log.At(t.Context(), seq)
 	if err != nil {
@@ -994,9 +994,9 @@ func restoredFrom(t *testing.T, h *applyHarness, gen uint32, seq, last uint64) {
 // upgradedReads restarts h under the build that reads what it kept, up to one more record.
 func upgradedReads(t *testing.T, h *applyHarness) {
 	t.Helper()
-	h.rebuild(upgradedDomain{reads: 2}, reanchorCreated)
+	h.rebuild(upgradedDomain{reads: needsLater}, reanchorCreated)
 	at, _ := cursorOf(t, h.estate, probeStream)
-	e := env(at.Seq+1, "edit", "z", "op-z", 1)
+	e := env(at.Seq+1, "edit", "z", "op-z", nil)
 	e.Gen = at.Generation
 	h.fetch.offerStored(at.Seq+1, reanchorCreated.Add(time.Duration(at.Seq+1)*time.Second), e)
 	if err := h.run(at.Seq + 1); err != nil {

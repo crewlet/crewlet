@@ -30,7 +30,7 @@ its holder by the work pickup, once per head.**
    (ADR-0121) reads each one's movers with its settle, through the same agents'
    apps, and the fleet's held calls once a pass. It records a dead wait on each
    task that has waited on the pull request at least 15 minutes, at the head it
-   read (`TaskPatch.DeadWait`, record version 15), and ends it once something
+   read (`TaskPatch.DeadWait`), and ends it once something
    moves it (`TaskPatch.DeadWaitEnded`). A settle, or the task no longer
    waiting, drops it. The record notifies nobody, and the dependency edge
    carries its head (`tracker_task_deps.dead_head`).

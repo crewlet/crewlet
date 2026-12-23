@@ -239,8 +239,7 @@ func vectorOf(e *Engine, page, text string, rev uint64) search.VectorRecord {
 	subject := search.Subject{Source: search.SourcePage, ID: page}
 	return search.VectorRecord{
 		RecordEnvelope: search.RecordEnvelope{
-			V: search.Domain{}.RecordVersion(), OpID: fmt.Sprintf("op-%s-%s", page, text),
-			Subject: subject, Op: search.OpEmbed, CreatedAt: time.Now().UTC(),
+			OpID: fmt.Sprintf("op-%s-%s", page, text), Subject: subject, Op: search.OpEmbed, CreatedAt: time.Now().UTC(),
 			Writer: e.core.Load().nodeID,
 			Scope:  statelog.ScopeSet{Paths: []string{search.ScopePath("ENG", subject)}},
 		},

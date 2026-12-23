@@ -177,8 +177,8 @@ func (a *Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record,
 		return a.applyStore(ctx, tx, c)
 	}
 	return 0, fmt.Errorf("artifactdata: %s is not a kind this build applies, and the record at "+
-		"%s claims version %d: a kind is declared before it is published",
-		record.Subject.Kind, rec.Position, record.V)
+		"%s names no field that says so: a kind is declared before it is published",
+		record.Subject.Kind, rec.Position)
 }
 
 // applyStore dispatches a store-subject record on its op.

@@ -63,7 +63,7 @@ func TestANodeWithTheWholeLogAheadOfItDoesNotAsk(t *testing.T) {
 	// it changes only the log's bounds.
 	peerLog := peersTrackerLog(t, backends)
 	body, err := worklet.EncodeBarrier(statelog.Envelope{
-		V: statelog.BarrierVersion, Kind: statelog.BarrierKind,
+		Kind:    statelog.BarrierKind,
 		Subject: statelog.Subject{Kind: statelog.BarrierKind},
 		Scope:   statelog.ScopeSet{Paths: []string{statelog.FrameworkScope}},
 	})

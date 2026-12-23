@@ -1397,8 +1397,8 @@ func TestResolveAnswersADeletedRepository(t *testing.T) {
 	if _, err := n.reader.Resolve(t.Context(), gitlet.ResolveQuery{Name: "nobody", Fresh: stale}); !errors.Is(err, gitlet.ErrRepoNotFound) {
 		t.Fatalf("Resolve(nobody) = %v, want ErrRepoNotFound", err)
 	}
-	n.exec(`INSERT INTO code_log_deferred (position, subject, subject_kind, subject_id, version,
-		payload, stored_at) VALUES (999999, ?, 'repo', ?, 9, x'7b7d', 0)`, "crewlet.code.log.repo."+id, id)
+	n.exec(`INSERT INTO code_log_deferred (position, subject, subject_kind, subject_id,
+		payload, stored_at) VALUES (999999, ?, 'repo', ?, x'7b7d', 0)`, "crewlet.code.log.repo."+id, id)
 	n.exec(`INSERT INTO code_log_deferred_scope (position, path) VALUES (999999, ?)`, gitlet.RepoPath(id))
 	_, err = n.reader.Resolve(t.Context(), gitlet.ResolveQuery{Name: "app", Fresh: stale})
 	var refused *statelog.Refused

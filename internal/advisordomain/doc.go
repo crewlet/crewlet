@@ -105,9 +105,9 @@
 //
 // # A new record kind joins without reshaping
 //
-// A kind is a subject kind, an op and a payload: its row in [versionedFields]
-// at the next [RecordVersion], a case in [DecodeMutation] and the applier, a
-// table in [ReproducibleTables], and a writer method. Builds below it retain
+// A kind is a subject kind, an op and a payload: its row in
+// [versionedFields], a case in [DecodeMutation] and the applier, a table in
+// [ReproducibleTables], and a writer method. A build without the row retains
 // its records.
 //
 // # Reads

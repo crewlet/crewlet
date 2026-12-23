@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -21,36 +20,34 @@ import (
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// errFutureVersion is a domain's refusal of a record a newer build writes, as
-// each native domain's decode answers one (internal/worklet's
-// ErrFutureVersion and its kin).
-var errFutureVersion = errors.New("record: written by a newer build")
+// laterField is the versioned field a newer build's records name and an older
+// build does not read.
+const laterField = "TaskPatch.Later"
 
-// versionedParser reads a relayed record as the engine's native parsers do
-// (internal/worklet's parse.go is the shape): the record's own version first —
-// one past what this build reads refused with its domain's future-version
-// error, which the parser answers as a deferral to a peer — and otherwise the
-// record's wake for the seat it names, under the id derived from the change
-// and the recipient.
-type versionedParser struct {
-	// reads is the newest record version this build decodes.
-	reads int
+// recordParser reads a relayed record as the engine's native parsers do
+// (internal/worklet's parse.go is the shape): what the record needs first, a
+// field this build does not read refused as its domain's decode refuses it
+// ([statelog.UnreadError]), which the parser answers as a deferral to a peer;
+// and otherwise the record's wake for the seat it names, under the id derived
+// from the change and the recipient.
+type recordParser struct {
+	// reads is the versioned field this build reads, empty for none.
+	reads string
 }
 
-func (versionedParser) Source() string { return "tracker" }
+func (recordParser) Source() string { return "tracker" }
 
-func (p versionedParser) Parse(_ context.Context, w types.RawWebhook, _ *notify.Registry) ([]notify.Routed, error) {
-	stated, _ := w.Body["version"].(string)
-	version, err := strconv.Atoi(stated)
-	if err != nil {
-		return nil, fmt.Errorf("tracker: the record states no version: %w", err)
+func (p recordParser) Parse(_ context.Context, w types.RawWebhook, _ *notify.Registry) ([]notify.Routed, error) {
+	needs, ok := w.Body["needs"].(string)
+	if !ok {
+		return nil, errors.New("tracker: the delivery is no record")
 	}
-	if version > p.reads {
-		return nil, notify.Defer(notify.DeferNewerRecord, fmt.Errorf(
-			"tracker: the record is version %d and this build reads %d: %w",
-			version, p.reads, errFutureVersion))
+	if needs != "" && needs != p.reads {
+		return nil, notify.Defer(notify.DeferNewerRecord, &statelog.UnreadError{
+			Domain: "tracker", Subject: "task.t-1", Fields: []string{needs}})
 	}
 	change, _ := w.Body["change"].(string)
 	r := to(notify.Recipient{Handle: "engineering-lead"}, "the record's change")
@@ -59,10 +56,10 @@ func (p versionedParser) Parse(_ context.Context, w types.RawWebhook, _ *notify.
 }
 
 // relayed is the delivery a newer node's feed relays for one change: the
-// record at version, under its change id.
-func relayed(version, change string) *events.Event {
+// record needing the field named, or nothing, under its change id.
+func relayed(needs, change string) *events.Event {
 	ev := events.New(types.RawWebhook{
-		Body: map[string]any{"version": version, "change": change}, Headers: map[string]string{},
+		Body: map[string]any{"needs": needs, "change": change}, Headers: map[string]string{},
 	}, events.NewTrace())
 	ev.Source = "tracker"
 	return ev
@@ -163,14 +160,14 @@ func passedOff(t *testing.T, h *harness, ev *events.Event) queue.Kept {
 func TestAPassedWakeNoNodeTookIsReplayedByTheNextStartOfANodeThatReadsIt(t *testing.T) {
 	ctx := t.Context()
 	older := newService(t, func(o *notify.Options, _ *harness) {
-		o.Parsers = []notify.Parser{versionedParser{reads: 1}}
+		o.Parsers = []notify.Parser{recordParser{}}
 	})
 	start(t, older.svc)
 	lead := inbox("engineering-lead")
 
 	// POISON BESIDE IT: a delivery a failure retired, kept on the group's
 	// poison subject — a wake a newer node would deliver, were it replayed.
-	poison, err := json.Marshal(relayed("1", "op-poison"))
+	poison, err := json.Marshal(relayed("", "op-poison"))
 	if err != nil {
 		t.Fatalf("encode the poison: %v", err)
 	}
@@ -180,7 +177,7 @@ func TestAPassedWakeNoNodeTookIsReplayedByTheNextStartOfANodeThatReadsIt(t *test
 
 	// The twin dispatches inline: the publish returns once the older node
 	// has passed the delivery through the group's whole budget.
-	rec := relayed("2", "op-7")
+	rec := relayed(laterField, "op-7")
 	if err := older.q.Publish(ctx, topics.NotificationsInbound, rec); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
@@ -188,7 +185,7 @@ func TestAPassedWakeNoNodeTookIsReplayedByTheNextStartOfANodeThatReadsIt(t *test
 	older.quiet(t, lead)
 
 	// ANOTHER OLDER NODE starts: it cannot read the record either.
-	start(t, node(t, older, versionedParser{reads: 1}, nil))
+	start(t, node(t, older, recordParser{}, nil))
 	if again := passedOff(t, older, rec); again.Seq != passed.Seq {
 		t.Fatalf("an older node's start replaced the passed copy %d with %d", passed.Seq, again.Seq)
 	}
@@ -196,7 +193,7 @@ func TestAPassedWakeNoNodeTookIsReplayedByTheNextStartOfANodeThatReadsIt(t *test
 
 	// A NEWER NODE STARTS after the copy is kept, and delivers what the group
 	// never did.
-	start(t, node(t, older, versionedParser{reads: 2}, nil))
+	start(t, node(t, older, recordParser{reads: laterField}, nil))
 	woken := older.settledN(t, lead, 1)
 	if len(woken) != 1 || woken[0].ID != changefeed.WakeID("op-7", "engineering-lead") {
 		t.Fatalf("the seat was woken %d time(s), want once, by the wake derived from op-7",
@@ -222,17 +219,17 @@ func TestAPassedWakeNoNodeTookIsReplayedByTheNextStartOfANodeThatReadsIt(t *test
 func TestAPassedCopyWhoseWakeFailedIsKeptForALaterStart(t *testing.T) {
 	ctx := t.Context()
 	older := newService(t, func(o *notify.Options, _ *harness) {
-		o.Parsers = []notify.Parser{versionedParser{reads: 1}}
+		o.Parsers = []notify.Parser{recordParser{}}
 	})
 	start(t, older.svc)
-	rec := relayed("2", "op-8")
+	rec := relayed(laterField, "op-8")
 	if err := older.q.Publish(ctx, topics.NotificationsInbound, rec); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	passed := passedOff(t, older, rec)
 
 	boom := errors.New("broker unreachable")
-	start(t, node(t, older, versionedParser{reads: 2}, func(q queue.EventQueue) queue.EventQueue {
+	start(t, node(t, older, recordParser{reads: laterField}, func(q queue.EventQueue) queue.EventQueue {
 		return failingWakes{EventQueue: q, boom: boom}
 	}))
 	older.quiet(t, inbox("engineering-lead"))
@@ -269,16 +266,16 @@ func (q failingWakes) Publish(ctx context.Context, topic string, ev *events.Even
 func TestAWakeWhoseLastDeliveryItsNodeCouldNotPublishIsReplayed(t *testing.T) {
 	ctx := t.Context()
 	older := newService(t, func(o *notify.Options, _ *harness) {
-		o.Parsers = []notify.Parser{versionedParser{reads: 1}}
+		o.Parsers = []notify.Parser{recordParser{}}
 	})
 	unreachable := fmt.Errorf("publish the wake: %w", queue.ErrUnavailable)
-	start(t, node(t, older, versionedParser{reads: 2}, func(q queue.EventQueue) queue.EventQueue {
+	start(t, node(t, older, recordParser{reads: laterField}, func(q queue.EventQueue) queue.EventQueue {
 		return failingWakes{EventQueue: q, boom: unreachable}
 	}))
 	start(t, older.svc)
 	lead := inbox("engineering-lead")
 
-	rec := relayed("2", "op-12")
+	rec := relayed(laterField, "op-12")
 	if err := older.q.Publish(ctx, topics.NotificationsInbound, rec); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
@@ -289,7 +286,7 @@ func TestAWakeWhoseLastDeliveryItsNodeCouldNotPublishIsReplayed(t *testing.T) {
 			"failure was its own, not the wake's", len(poison))
 	}
 
-	start(t, node(t, older, versionedParser{reads: 2}, nil))
+	start(t, node(t, older, recordParser{reads: laterField}, nil))
 	woken := older.settledN(t, lead, 1)
 	if len(woken) != 1 || woken[0].ID != changefeed.WakeID("op-12", "engineering-lead") {
 		t.Fatalf("the seat was woken %d time(s), want once, by the wake derived from op-12",
@@ -315,10 +312,10 @@ func staged(t *testing.T, h *harness, id string, ev *events.Event) uint64 {
 	return kept[len(kept)-1].Seq
 }
 
-// panickingParser reads a relayed record as versionedParser does, and panics
+// panickingParser reads a relayed record as recordParser does, and panics
 // on the one whose change is panicsOn.
 type panickingParser struct {
-	versionedParser
+	recordParser
 	panicsOn string
 }
 
@@ -326,7 +323,7 @@ func (p panickingParser) Parse(ctx context.Context, w types.RawWebhook, r *notif
 	if change, _ := w.Body["change"].(string); change == p.panicsOn {
 		panic("the parser met a record it was never written for")
 	}
-	return p.versionedParser.Parse(ctx, w, r)
+	return p.recordParser.Parse(ctx, w, r)
 }
 
 // A REPLAYED COPY WHOSE HANDLING PANICS IS KEPT, AND THE REPLAY GOES ON.
@@ -341,11 +338,11 @@ func (p panickingParser) Parse(ctx context.Context, w types.RawWebhook, r *notif
 // Mutation: drop the recover from handleContained and the panic fails the case.
 func TestAReplayedCopyThatPanicsIsKeptAndTheReplayGoesOn(t *testing.T) {
 	newer := newService(t, func(o *notify.Options, _ *harness) {
-		o.Parsers = []notify.Parser{panickingParser{versionedParser{reads: 2}, "op-panic"}}
+		o.Parsers = []notify.Parser{panickingParser{recordParser{reads: laterField}, "op-panic"}}
 	})
-	broken := relayed("2", "op-panic")
+	broken := relayed(laterField, "op-panic")
 	brokenAt := staged(t, newer, "the copy that panics", broken)
-	staged(t, newer, "the copy after it", relayed("2", "op-9"))
+	staged(t, newer, "the copy after it", relayed(laterField, "op-9"))
 
 	newer.svc.ReplayNow(t.Context())
 	woken := newer.settledN(t, inbox("engineering-lead"), 1)
@@ -360,10 +357,10 @@ func TestAReplayedCopyThatPanicsIsKeptAndTheReplayGoesOn(t *testing.T) {
 	}
 }
 
-// blockingParser reads a relayed record as versionedParser does, and holds the
+// blockingParser reads a relayed record as recordParser does, and holds the
 // first one it is handed until released, saying when it has it.
 type blockingParser struct {
-	versionedParser
+	recordParser
 	once             *sync.Once
 	entered, release chan struct{}
 }
@@ -373,7 +370,7 @@ func (p blockingParser) Parse(ctx context.Context, w types.RawWebhook, r *notify
 		close(p.entered)
 		<-p.release
 	})
-	return p.versionedParser.Parse(ctx, w, r)
+	return p.recordParser.Parse(ctx, w, r)
 }
 
 // A START RETURNS WHILE ITS REPLAY RUNS, AND A STOP ENDS THE REPLAY, KEEPING
@@ -389,13 +386,13 @@ func (p blockingParser) Parse(ctx context.Context, w types.RawWebhook, r *notify
 // holds its copy; never end it and the second copy is replayed after Stop.
 func TestAStartReturnsWhileItsReplayRunsAndAStopEndsIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		parser := blockingParser{versionedParser: versionedParser{reads: 2}, once: &sync.Once{},
+		parser := blockingParser{recordParser: recordParser{reads: laterField}, once: &sync.Once{},
 			entered: make(chan struct{}), release: make(chan struct{})}
 		newer := newService(t, func(o *notify.Options, _ *harness) {
 			o.Parsers = []notify.Parser{parser}
 		})
-		staged(t, newer, "the copy held", relayed("2", "op-10"))
-		secondAt := staged(t, newer, "the copy never reached", relayed("2", "op-11"))
+		staged(t, newer, "the copy held", relayed(laterField, "op-10"))
+		secondAt := staged(t, newer, "the copy never reached", relayed(laterField, "op-11"))
 
 		if err := newer.svc.Start(t.Context()); err != nil {
 			t.Fatalf("Start: %v", err)
@@ -450,10 +447,10 @@ func TestAStartReturnsWhileItsReplayRunsAndAStopEndsIt(t *testing.T) {
 func TestARunningNodeReplaysACopyKeptAfterItStarted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		newer := newService(t, func(o *notify.Options, _ *harness) {
-			o.Parsers = []notify.Parser{versionedParser{reads: 2}}
+			o.Parsers = []notify.Parser{recordParser{reads: laterField}}
 		})
 		start(t, newer.svc)
-		staged(t, newer, "kept after the start", relayed("2", "op-50"))
+		staged(t, newer, "kept after the start", relayed(laterField, "op-50"))
 
 		time.Sleep(notify.ReplayPoll + time.Second)
 		synctest.Wait()
@@ -469,15 +466,15 @@ func TestARunningNodeReplaysACopyKeptAfterItStarted(t *testing.T) {
 	})
 }
 
-// countingParser is versionedParser, counting what it is handed.
+// countingParser is recordParser, counting what it is handed.
 type countingParser struct {
-	versionedParser
+	recordParser
 	parsed *atomic.Int32
 }
 
 func (p countingParser) Parse(ctx context.Context, w types.RawWebhook, r *notify.Registry) ([]notify.Routed, error) {
 	p.parsed.Add(1)
-	return p.versionedParser.Parse(ctx, w, r)
+	return p.recordParser.Parse(ctx, w, r)
 }
 
 // A RUNNING REPLAY NEVER HANDLES AGAIN WHAT ITS BUILD CANNOT, AND TRIES AGAIN
@@ -497,14 +494,14 @@ func TestARunningReplayHoldsBackWhatItsBuildCannotRead(t *testing.T) {
 		var refusing atomic.Bool
 		refusing.Store(true)
 		older := newService(t, func(o *notify.Options, h *harness) {
-			o.Parsers = []notify.Parser{countingParser{versionedParser{reads: 1}, parsed}}
+			o.Parsers = []notify.Parser{countingParser{recordParser{}, parsed}}
 			o.Queue = refusingWakes{EventQueue: h.q, refusing: &refusing,
 				tooLarge: changefeed.WakeID("op-62", "engineering-lead")}
 		})
 		start(t, older.svc)
-		staged(t, older, "a newer record", relayed("3", "op-60"))
-		stagedAt := staged(t, older, "a record whose wake fails", relayed("1", "op-61"))
-		staged(t, older, "a record whose wake is too large", relayed("1", "op-62"))
+		staged(t, older, "a newer record", relayed(laterField, "op-60"))
+		stagedAt := staged(t, older, "a record whose wake fails", relayed("", "op-61"))
+		staged(t, older, "a record whose wake is too large", relayed("", "op-62"))
 
 		// THE COUNT MOVES with each keep: a pass parses all three copies,
 		// passes the newer one, fails the too-large one as itself and keeps
@@ -609,7 +606,7 @@ func (v *windowValve) Reopens(now time.Time) time.Time {
 func TestAReplayedBurstIsPacedByTheValveAndLosesNoWake(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		newer := newService(t, func(o *notify.Options, _ *harness) {
-			o.Parsers = []notify.Parser{versionedParser{reads: 2}}
+			o.Parsers = []notify.Parser{recordParser{reads: laterField}}
 			o.Valve = &windowValve{counts: map[string]int{}}
 			// The bubble's clock, which its timers move.
 			o.Now = nil
@@ -617,7 +614,7 @@ func TestAReplayedBurstIsPacedByTheValveAndLosesNoWake(t *testing.T) {
 		newer.limit = 2
 		const copies = 5
 		for i := range copies {
-			staged(t, newer, fmt.Sprintf("copy %d", i), relayed("2", fmt.Sprintf("op-%d", i)))
+			staged(t, newer, fmt.Sprintf("copy %d", i), relayed(laterField, fmt.Sprintf("op-%d", i)))
 		}
 
 		start(t, newer.svc)
@@ -653,14 +650,14 @@ func TestAReplayNeverSpendsASlotTheLivePathWouldDropAWakeFor(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		valve := &windowValve{counts: map[string]int{}}
 		newer := newService(t, func(o *notify.Options, _ *harness) {
-			o.Parsers = []notify.Parser{versionedParser{reads: 2}}
+			o.Parsers = []notify.Parser{recordParser{reads: laterField}}
 			o.Valve = valve
 			o.Now = nil
 		})
 		newer.limit = 1
 		const copies = 3
 		for i := range copies {
-			staged(t, newer, fmt.Sprintf("copy %d", i), relayed("2", fmt.Sprintf("op-%d", i)))
+			staged(t, newer, fmt.Sprintf("copy %d", i), relayed(laterField, fmt.Sprintf("op-%d", i)))
 		}
 		start(t, newer.svc)
 
@@ -671,7 +668,7 @@ func TestAReplayNeverSpendsASlotTheLivePathWouldDropAWakeFor(t *testing.T) {
 			t.Fatalf("the replay admitted no copy in the window the live wake is asked in, " +
 				"so the case cannot tell the replays' bucket from the live path's")
 		}
-		if got := newer.svc.Handle(t.Context(), relayed("2", "op-live")); got.Outcome != queue.OutcomeAck {
+		if got := newer.svc.Handle(t.Context(), relayed(laterField, "op-live")); got.Outcome != queue.OutcomeAck {
 			t.Fatalf("the live delivery was answered %+v, want an ack", got)
 		}
 		newer.settledN(t, inbox("engineering-lead"), copies+1)
@@ -681,9 +678,9 @@ func TestAReplayNeverSpendsASlotTheLivePathWouldDropAWakeFor(t *testing.T) {
 
 // replayedRelay is relayed's delivery as a change feed's replay relays it:
 // marked replayed.
-func replayedRelay(version, change string) *events.Event {
+func replayedRelay(needs, change string) *events.Event {
 	ev := events.New(types.RawWebhook{
-		Body: map[string]any{"version": version, "change": change}, Headers: map[string]string{},
+		Body: map[string]any{"needs": needs, "change": change}, Headers: map[string]string{},
 		Replayed: true,
 	}, events.NewTrace())
 	ev.Source = "tracker"
@@ -705,7 +702,7 @@ func replayedRelay(version, change string) *events.Event {
 func TestAFeedsReplayedWakesArePacedNoneSkipped(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		newer := newService(t, func(o *notify.Options, _ *harness) {
-			o.Parsers = []notify.Parser{versionedParser{reads: 2}}
+			o.Parsers = []notify.Parser{recordParser{reads: laterField}}
 			o.Valve = &windowValve{counts: map[string]int{}}
 			o.Now = nil
 		})
@@ -714,7 +711,7 @@ func TestAFeedsReplayedWakesArePacedNoneSkipped(t *testing.T) {
 		const wakes = 5
 		for i := range wakes {
 			if err := newer.q.Publish(t.Context(), topics.NotificationsInbound,
-				replayedRelay("2", fmt.Sprintf("op-%d", i))); err != nil {
+				replayedRelay(laterField, fmt.Sprintf("op-%d", i))); err != nil {
 				t.Fatalf("Publish: %v", err)
 			}
 		}
@@ -740,12 +737,12 @@ func TestAFeedsReplayedWakesArePacedNoneSkipped(t *testing.T) {
 // it counts against the delivery.
 func TestAFeedsReplayedWakeTheValveStillRefusesFailsAsTheNodesOwn(t *testing.T) {
 	newer := newService(t, func(o *notify.Options, _ *harness) {
-		o.Parsers = []notify.Parser{versionedParser{reads: 2}}
+		o.Parsers = []notify.Parser{recordParser{reads: laterField}}
 	})
 	newer.limit = 1
 	newer.valve.allow = false
 
-	got := newer.svc.Handle(t.Context(), replayedRelay("2", "op-70"))
+	got := newer.svc.Handle(t.Context(), replayedRelay(laterField, "op-70"))
 	if got.Outcome != queue.OutcomeNak || !got.NodeFault {
 		t.Fatalf("Handle = %+v, want a failure of the node's own", got)
 	}
@@ -768,11 +765,11 @@ func TestAFeedsReplayedWakeTheValveStillRefusesFailsAsTheNodesOwn(t *testing.T) 
 // its copy is dropped with the wake never delivered.
 func TestAReplayedWakeTheValveStillRefusesIsKept(t *testing.T) {
 	newer := newService(t, func(o *notify.Options, _ *harness) {
-		o.Parsers = []notify.Parser{versionedParser{reads: 2}}
+		o.Parsers = []notify.Parser{recordParser{reads: laterField}}
 	})
 	newer.limit = 1
 	newer.valve.allow = false
-	at := staged(t, newer, "the copy refused", relayed("2", "op-20"))
+	at := staged(t, newer, "the copy refused", relayed(laterField, "op-20"))
 
 	start(t, newer.svc)
 	newer.quiet(t, inbox("engineering-lead"))
@@ -794,7 +791,7 @@ func TestAReplayedWakeTheValveStillRefusesIsKept(t *testing.T) {
 // Mutation: drop a copy whose body does not decode, and it is gone.
 func TestAReplayedCopyThatReadsAsNoEventIsKept(t *testing.T) {
 	newer := newService(t, func(o *notify.Options, _ *harness) {
-		o.Parsers = []notify.Parser{versionedParser{reads: 2}}
+		o.Parsers = []notify.Parser{recordParser{reads: laterField}}
 	})
 	if _, err := newer.q.KeepDeadLetter(t.Context(), notify.UnhandledSubject(), "no event", nil,
 		[]byte("this is no event")); err != nil {
@@ -817,10 +814,10 @@ func TestAReplayedCopyThatReadsAsNoEventIsKept(t *testing.T) {
 // Mutation: drop a copy the node deferred, and its wake is lost with it.
 func TestAReplayedCopyASheddingNodeDefersIsKept(t *testing.T) {
 	newer := newService(t, func(o *notify.Options, _ *harness) {
-		o.Parsers = []notify.Parser{versionedParser{reads: 2}}
+		o.Parsers = []notify.Parser{recordParser{reads: laterField}}
 	})
 	newer.admits = false
-	at := staged(t, newer, "the copy deferred", relayed("2", "op-30"))
+	at := staged(t, newer, "the copy deferred", relayed(laterField, "op-30"))
 
 	start(t, newer.svc)
 	newer.quiet(t, inbox("engineering-lead"))
@@ -934,11 +931,11 @@ func (d *droppedThrough) DropDeadLetter(ctx context.Context, subject string, seq
 func TestAReplayDropsThroughTheDeadLettersItIsGiven(t *testing.T) {
 	var letters *droppedThrough
 	newer := newService(t, func(o *notify.Options, h *harness) {
-		o.Parsers = []notify.Parser{versionedParser{reads: 2}}
+		o.Parsers = []notify.Parser{recordParser{reads: laterField}}
 		letters = &droppedThrough{EventQueue: h.q}
 		o.DeadLetters = letters
 	})
-	at := staged(t, newer, "the copy replayed", relayed("2", "op-40"))
+	at := staged(t, newer, "the copy replayed", relayed(laterField, "op-40"))
 
 	start(t, newer.svc)
 	letters.mu.Lock()

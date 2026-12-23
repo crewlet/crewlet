@@ -43,8 +43,8 @@ func TestAStopIsWrittenOnceSayingWhatResumesIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
-	h.fetch.offer(2, env(2, "eviction", "node-b", "op-2", 9)) // a gate, unreadable
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	h.fetch.offer(2, env(2, "eviction", "node-b", "op-2", needsLater)) // a gate, unreadable
 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -131,7 +131,7 @@ func TestTheReplicationGuideSaysWhatTheRecordGatedLineCarries(t *testing.T) {
 	t.Parallel()
 	line := gatedLine(t, func(h *applyHarness) {
 		h.applier.gate, h.applier.gated[1] = statelog.ReasonEvicted, true
-		h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
+		h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
 	})
 	row := guideRow(t, "statelog_record_gated")
 	for key := range line {
@@ -221,7 +221,7 @@ func TestTheRecordsGatedRemedyNamesWhatItsLineCarries(t *testing.T) {
 	t.Parallel()
 	line := gatedLine(t, func(h *applyHarness) {
 		h.applier.gate, h.applier.gated[1] = statelog.ReasonEvicted, true
-		h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
+		h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
 	})
 
 	alarm, found := find(statelog.Evaluate(statelog.Reading{RecordsGated: 1}),

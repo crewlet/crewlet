@@ -26,20 +26,15 @@ type Domain interface {
 	// protocol its own shape implies.
 	Stream() StreamSpec
 
-	// RecordVersion is the highest record version THIS BUILD can decode;
-	// a record above it is retained, not skipped (package doc, "A record
-	// this build cannot decode is RETAINED, with one exception").
-	RecordVersion() int
-
-	// RecordFields is every field a record of this domain may carry beyond
-	// the base format that THIS BUILD reads: what its encoder stamps by, what
-	// its suite certifies and what a node records that it reads
-	// ([coord.RecordReads]). Empty where no record has gained one.
+	// RecordFields is every field a record may carry beyond the base format
+	// that THIS BUILD reads; a record needing another is retained, not
+	// skipped (package doc, "A record this build cannot decode is RETAINED,
+	// with one exception").
 	RecordFields() RecordFields
 
 	// Envelope decodes the always-readable half of a record.
 	//
-	// It MUST NOT FAIL ON AN UNKNOWN VERSION: without an envelope, a record
+	// It MUST NOT FAIL ON AN UNREAD FIELD: without an envelope, a record
 	// this build cannot decode has no position, kind, subject or scope to
 	// be indexed, probed for or reported on, and could only be dropped. Its
 	// Scope is NEVER empty: an empty scope reads as "touches nothing" and
@@ -50,7 +45,7 @@ type Domain interface {
 	// rule under which a durable record produces no rows on ANY node.
 	//
 	// Answered from the envelope alone: the only caller is the
-	// unknown-version arm, which cannot decode the payload. An undecodable
+	// unread-field arm, which cannot decode the payload. An undecodable
 	// record that may be a gate is a STOP, not a deferral (package doc, "A
 	// record this build cannot decode is RETAINED, with one exception").
 	InstallsGate(env Envelope) bool
@@ -447,9 +442,10 @@ func (s ScopeSet) Empty() bool { return len(s.Paths) == 0 }
 // decode is retained and indexed by these fields, so a field added later is
 // readable by every build except the one that needs it.
 type Envelope struct {
-	// V is the record version. A record above this build's
-	// RecordVersion is retained rather than skipped.
-	V int
+	// Needs names the versioned fields the record carries, none for the
+	// base format. A record needing one this build does not read
+	// ([RecordFields.Unread]) is retained rather than skipped.
+	Needs []string
 
 	// Kind is the record kind within the domain.
 	Kind string

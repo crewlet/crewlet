@@ -133,7 +133,7 @@ func handCreate(t *testing.T, id, opID string, obj objstore.Object, lim artifact
 	return handRecord(t, artifactsdomain.Subject{Kind: artifactsdomain.KindArtifact, ID: id},
 		artifactsdomain.OpCreate, opID, artifactsdomain.ScopeSet{Subject: true},
 		artifactsdomain.CreatePayload{
-			V: 1, Artifact: id, Kind: artifacts.KindHTML, Title: "Hand " + id,
+			Artifact: id, Kind: artifacts.KindHTML, Title: "Hand " + id,
 			Owner: "jane", OwnerKind: iam.ActorHuman,
 			Version: artifactsdomain.VersionPayload{
 				Number: 1, VersionID: uuid.NewString(), Contract: "1.0.0",
@@ -150,7 +150,7 @@ func handPublish(t *testing.T, id, opID string, number int, prune []int, files .
 	t.Helper()
 	return handRecord(t, artifactsdomain.Subject{Kind: artifactsdomain.KindArtifact, ID: id},
 		artifactsdomain.OpPublish, opID, artifactsdomain.ScopeSet{Subject: true},
-		artifactsdomain.PublishPayload{V: 1, Authority: suiteAuthority(),
+		artifactsdomain.PublishPayload{Authority: suiteAuthority(),
 			Version: artifactsdomain.VersionPayload{
 				Number: number, VersionID: uuid.NewString(), Base: number - 1,
 				Contract: "1.0.0", Prune: prune,
@@ -397,7 +397,7 @@ func TestANarrowingMovesTheAccessEpoch(t *testing.T) {
 	epoch := func() int { return e.count(`SELECT access_epoch FROM artifacts WHERE id = ?`, id) }
 	share := func(op string, role artifacts.Role) {
 		e.apply(handRecord(t, subject, artifactsdomain.OpShare, op, artifactsdomain.ScopeSet{Subject: true},
-			artifactsdomain.SharePayload{V: 1, Share: artifacts.Share{Audience: bob, Role: role,
+			artifactsdomain.SharePayload{Share: artifacts.Share{Audience: bob, Role: role,
 				GrantedBy: iam.Actor{Name: "jane", Kind: iam.ActorHuman}}}), monday)
 	}
 	for _, step := range []struct {
@@ -411,20 +411,20 @@ func TestANarrowingMovesTheAccessEpoch(t *testing.T) {
 		{"unsharing narrows", func() {
 			e.apply(handRecord(t, subject, artifactsdomain.OpUnshare, "op-unshare",
 				artifactsdomain.ScopeSet{Subject: true},
-				artifactsdomain.UnsharePayload{V: 1, Audience: bob}), monday)
+				artifactsdomain.UnsharePayload{Audience: bob}), monday)
 		}, 2},
 		{"trashing narrows", func() {
 			e.apply(handRecord(t, subject, artifactsdomain.OpTrash, "op-trash",
-				artifactsdomain.ScopeSet{Subject: true}, artifactsdomain.StatusPayload{V: 1}), monday)
+				artifactsdomain.ScopeSet{Subject: true}, artifactsdomain.StatusPayload{}), monday)
 		}, 3},
 		{"restoring widens", func() {
 			e.apply(handRecord(t, subject, artifactsdomain.OpRestore, "op-restore",
-				artifactsdomain.ScopeSet{Subject: true}, artifactsdomain.StatusPayload{V: 1}), monday)
+				artifactsdomain.ScopeSet{Subject: true}, artifactsdomain.StatusPayload{}), monday)
 		}, 3},
 		{"transferring narrows", func() {
 			e.apply(handRecord(t, subject, artifactsdomain.OpTransfer, "op-transfer",
 				artifactsdomain.ScopeSet{Subject: true},
-				artifactsdomain.TransferPayload{V: 1, To: "bob", ToKind: iam.ActorHuman}), monday)
+				artifactsdomain.TransferPayload{To: "bob", ToKind: iam.ActorHuman}), monday)
 		}, 4},
 	} {
 		step.do()
@@ -449,15 +449,15 @@ func TestAPurgeRemovesEveryRowAndItsMarkerGatesWhatFollows(t *testing.T) {
 	asset := uuid.NewString()
 	e.apply(handRecord(t, artifactsdomain.Subject{Kind: artifactsdomain.KindAsset, ID: id + "." + asset},
 		artifactsdomain.OpCreate, "op-asset", artifactsdomain.ScopeSet{Subject: true},
-		artifactsdomain.AssetPayload{V: 1, Name: "logo.png", ContentType: "image/png",
+		artifactsdomain.AssetPayload{Name: "logo.png", ContentType: "image/png",
 			Object: suiteObject("logo", "png"), Authority: suiteAuthority()}), monday)
 	e.apply(handRecord(t, artifactsdomain.ReaderSubject("bob"), artifactsdomain.OpPin, "op-pin",
 		artifactsdomain.ScopeSet{Terms: []artifactsdomain.ScopeTerm{
 			{Kind: artifactsdomain.TermReader, ID: "bob"}, {Kind: artifactsdomain.TermArtifact, ID: id}}},
-		artifactsdomain.ReaderPayload{V: 1, Artifact: id}), monday)
+		artifactsdomain.ReaderPayload{Artifact: id}), monday)
 	e.apply(handRecord(t, artifactsdomain.Subject{Kind: artifactsdomain.KindArtifact, ID: id},
 		artifactsdomain.OpPurge, "op-purge", artifactsdomain.ScopeSet{Subject: true},
-		artifactsdomain.StatusPayload{V: 1}), monday)
+		artifactsdomain.StatusPayload{}), monday)
 
 	for _, table := range []string{"artifacts WHERE id", "artifact_versions WHERE artifact_id",
 		"artifact_objects WHERE artifact_id", "artifact_assets WHERE artifact_id",
@@ -475,12 +475,12 @@ func TestAPurgeRemovesEveryRowAndItsMarkerGatesWhatFollows(t *testing.T) {
 	title := "back from the dead"
 	if reason := e.apply(handRecord(t, artifactsdomain.Subject{Kind: artifactsdomain.KindArtifact, ID: id},
 		artifactsdomain.OpPatch, "op-late", artifactsdomain.ScopeSet{Subject: true},
-		artifactsdomain.PatchPayload{V: 1, Title: &title}), monday); reason != statelog.ReasonDeleted {
+		artifactsdomain.PatchPayload{Title: &title}), monday); reason != statelog.ReasonDeleted {
 		t.Errorf("a late patch on the purged artifact was not gated: %q", reason)
 	}
 	if reason := e.apply(handRecord(t, artifactsdomain.Subject{Kind: artifactsdomain.KindAsset, ID: id + "." + uuid.NewString()},
 		artifactsdomain.OpCreate, "op-late-asset", artifactsdomain.ScopeSet{Subject: true},
-		artifactsdomain.AssetPayload{V: 1, Name: "x.png", ContentType: "image/png",
+		artifactsdomain.AssetPayload{Name: "x.png", ContentType: "image/png",
 			Object: suiteObject("late", "png"), Authority: suiteAuthority()}), monday); reason != statelog.ReasonDeleted {
 		t.Errorf("a late asset on the purged artifact was not gated: %q", reason)
 	}
@@ -488,7 +488,7 @@ func TestAPurgeRemovesEveryRowAndItsMarkerGatesWhatFollows(t *testing.T) {
 	// changes nothing.
 	if reason := e.apply(handRecord(t, artifactsdomain.Subject{Kind: artifactsdomain.KindArtifact, ID: id},
 		artifactsdomain.OpPurge, "op-purge", artifactsdomain.ScopeSet{Subject: true},
-		artifactsdomain.StatusPayload{V: 1}), monday); reason != "" {
+		artifactsdomain.StatusPayload{}), monday); reason != "" {
 		t.Errorf("the purge's own record was gated by its own marker: %q", reason)
 	}
 	if n := e.count(`SELECT artifacts FROM artifact_usage`); n != 1 {
@@ -553,8 +553,8 @@ func TestASourceAddressIsHeldByOneArtifact(t *testing.T) {
 
 // A CREATE NAMES A KIND THIS BUILD SERVES, at the apply as at the writer: every
 // reader draws a row by the kind table, so an unknown kind would be an artifact
-// nothing can open. A newer kind arrives under a raised record version, which
-// this build defers rather than applies.
+// nothing can open. A create of a newer kind names it in what it needs, which this
+// build defers rather than applies.
 //
 // Mutation: check only that the kind is non-empty and the unknown kind applies.
 func TestACreateOfAKindThisBuildDoesNotServeIsRefused(t *testing.T) {

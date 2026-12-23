@@ -16,9 +16,9 @@ import (
 // A MAILBOX'S CONSUMER IS NOT LEFT TO A SHORT COPY. Its leader hands out from its own copy
 // and steps over what that lacks, and a letter every consumer was past is deleted from the
 // whole copies too. Here the member that lost a block of letters is given each consumer on
-// purpose, with nobody asking for letters: it gives them up by itself, and every letter is
-// handed out. A consumer that never handed any out is no case here: the server places it by
-// the short copy in the very step that elects it.
+// purpose, twice, with nobody asking for letters: it gives them up by itself each time, and
+// every letter is handed out once. A consumer that never handed any out is no case here: the
+// server places it by the short copy in the very step that elects it.
 //
 // NOT PARALLEL, as TestAMemberWhoseCopyIsShortGivesUpTheLead isn't.
 //
@@ -29,10 +29,10 @@ func TestAConsumerIsNotLeftToAShortCopy(t *testing.T) {
 	conn, api := memberAPI(t, c, 0)
 	readers := []string{"one", "two"}
 	mailboxOf(t, api, mail, readers, letters)
+	had := map[string]map[uint64]bool{}
 	for _, reader := range readers {
-		if got := lettersFor(t, api, mail, reader, taken); got != taken {
-			t.Fatalf("reader %s was handed %d letters, want %d", reader, got, taken)
-		}
+		had[reader] = map[uint64]bool{}
+		lettersFor(t, api, mail, reader, had[reader], taken)
 	}
 	elected := make(chan server.JSConsumerLeaderElectedAdvisory, 64)
 	if _, err := conn.Subscribe(server.JSAdvisoryConsumerLeaderElectedPre+"."+mail+".*", func(m *nats.Msg) {
@@ -48,33 +48,38 @@ func TestAConsumerIsNotLeftToAShortCopy(t *testing.T) {
 	c.restartServer(t, short)
 
 	name := c.Configs[short].ServerName
-	led, after := map[string]bool{}, map[string]bool{}
+	// wins is how often the short member was given each consumer, and led by whom it is.
+	wins, led := map[string]int{}, map[string]string{}
+	back := func() bool {
+		for _, reader := range readers {
+			if wins[reader] < 2 || led[reader] == name {
+				return false
+			}
+		}
+		return true
+	}
 	deadline := time.After(time.Minute)           //fixedwait:liveness
 	ask := time.NewTicker(500 * time.Millisecond) //fixedwait:liveness
 	defer ask.Stop()
-	for len(after) < len(readers) {
+	for !back() {
 		select {
 		case adv := <-elected:
+			led[adv.Consumer] = adv.Leader
 			if adv.Leader == name {
-				led[adv.Consumer] = true
-				delete(after, adv.Consumer)
-			} else if led[adv.Consumer] {
-				after[adv.Consumer] = true
+				wins[adv.Consumer]++
 			}
 		case <-ask.C:
 			for _, reader := range readers {
-				if !led[reader] {
+				if wins[reader] < 2 && led[reader] != name {
 					askConsumerToMove(t, conn, mail, reader, name)
 				}
 			}
 		case <-deadline:
-			t.Fatalf("%s led %v; a minute later another member has %v of them back", name, led, after)
+			t.Fatalf("a minute later the short %s has won the consumers %v times, and they are led by %v", name, wins, led)
 		}
 	}
 	for _, reader := range readers {
-		if got := lettersFor(t, api, mail, reader, letters-taken); got != letters-taken {
-			t.Errorf("reader %s was handed %d of the other %d letters", reader, got, letters-taken)
-		}
+		lettersFor(t, api, mail, reader, had[reader], letters)
 	}
 }
 
@@ -100,17 +105,17 @@ func mailboxOf(t *testing.T, api jetstream.JetStream, name string, readers []str
 	}
 }
 
-// lettersFor takes letters for reader until want of them came, or none comes any more, and
-// answers how many different ones did.
-func lettersFor(t *testing.T, api jetstream.JetStream, mailbox, reader string, want int) int {
+// lettersFor takes letters for reader, whose acknowledged ones are in had, until it has had
+// want of them or none comes any more. One that comes again after its acknowledgement was
+// confirmed fails the test.
+func lettersFor(t *testing.T, api jetstream.JetStream, mailbox, reader string, had map[uint64]bool, want int) {
 	t.Helper()
 	consumer, err := api.Consumer(t.Context(), mailbox, reader)
 	if err != nil {
 		t.Fatalf("open reader %s: %v", reader, err)
 	}
-	seen := map[uint64]bool{}
-	for empty := 0; len(seen) < want && empty < 3; empty++ {
-		batch, err := consumer.Fetch(min(100, want-len(seen)), jetstream.FetchMaxWait(5*time.Second))
+	for empty := 0; len(had) < want && empty < 3; empty++ {
+		batch, err := consumer.Fetch(min(100, want-len(had)), jetstream.FetchMaxWait(5*time.Second))
 		if err != nil {
 			t.Fatalf("take letters for %s: %v", reader, err)
 		}
@@ -119,13 +124,19 @@ func lettersFor(t *testing.T, api jetstream.JetStream, mailbox, reader string, w
 			if err != nil {
 				t.Fatal(err)
 			}
+			if had[at.Sequence.Stream] {
+				t.Errorf("reader %s was handed letter %d again after its acknowledgement", reader, at.Sequence.Stream)
+			}
 			if err := m.DoubleAck(t.Context()); err != nil {
 				t.Logf("acknowledge letter %d: %v", at.Sequence.Stream, err)
+				continue
 			}
-			seen[at.Sequence.Stream], empty = true, -1
+			had[at.Sequence.Stream], empty = true, -1
 		}
 	}
-	return len(seen)
+	if len(had) != want {
+		t.Errorf("reader %s was handed %d letters, want %d", reader, len(had), want)
+	}
 }
 
 // askConsumerToMove asks a consumer's leader to hand its lead to the member name.

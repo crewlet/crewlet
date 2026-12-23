@@ -212,13 +212,13 @@ func CheckTables(ctx context.Context, db Estate, d Domain, spec StreamSpec) erro
 	at := Position{Stream: t.stream, Generation: 1, Seq: 1}
 	rec := Record{
 		Envelope: Envelope{
-			V: d.RecordVersion() + 1, Kind: "probe",
+			Needs: []string{"probe"}, Kind: "probe",
 			Subject: Subject{Kind: "probe", ID: "check"},
 			OpID:    "statelog-check",
 			Scope:   ScopeSet{Paths: []string{"check"}},
 		},
 		Position: at,
-		Payload:  []byte(`{"v":0}`),
+		Payload:  []byte(`{}`),
 		// A KNOWN INSTANT, which zero is not: the two reads below compare by it.
 		StoredAt: store.DecodeTime(1),
 	}

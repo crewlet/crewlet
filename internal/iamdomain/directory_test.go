@@ -152,11 +152,10 @@ func TestADirectoryWriteRefusesWhileThisNodeRetainsARecord(t *testing.T) {
 	if err := rig.db.Tx(t.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(t.Context(), `
 			INSERT INTO iam_log_deferred
-				(position, subject, subject_kind, subject_id, version, payload, stored_at)
-			VALUES (?, ?, ?, ?, ?, x'00', 0)`,
+				(position, subject, subject_kind, subject_id, payload, stored_at)
+			VALUES (?, ?, ?, ?, x'00', 0)`,
 			at.Packed(), iamdomain.PersonSubject(somebody).Wire(),
-			string(iamdomain.KindPerson), somebody,
-			iamdomain.RecordVersion+1); err != nil {
+			string(iamdomain.KindPerson), somebody); err != nil {
 			return err
 		}
 		for _, path := range iamdomain.BucketScope(away).
@@ -294,7 +293,7 @@ func TestAContentRecordNeverCreatesAPerson(t *testing.T) {
 	})
 	payload, err := iamdomain.Encode(iamdomain.MutationRecord{
 		RecordEnvelope: iamdomain.RecordEnvelope{
-			V: iamdomain.BaseRecordVersion, OpID: "op-content-" + nobody,
+			OpID:    "op-content-" + nobody,
 			Subject: iamdomain.PersonSubject(nobody), Op: iamdomain.OpUpdate,
 			Writer: "node-a", Gen: 1, CreatedAt: brokerAt,
 			Scope: iamdomain.PeopleScope(nobody),
@@ -307,7 +306,7 @@ func TestAContentRecordNeverCreatesAPerson(t *testing.T) {
 	}
 	record := statelog.Record{
 		Envelope: statelog.Envelope{
-			V: iamdomain.BaseRecordVersion, Kind: string(iamdomain.KindPerson),
+			Kind:    string(iamdomain.KindPerson),
 			Subject: statelog.Subject{Kind: string(iamdomain.KindPerson), ID: nobody},
 			Op:      string(iamdomain.OpUpdate), OpID: "op-content-" + nobody,
 		},

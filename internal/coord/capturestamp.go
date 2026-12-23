@@ -63,7 +63,16 @@ type CaptureStampRecords interface {
 	// only the node writes its own key.
 	PutCaptureStamp(ctx context.Context, r CaptureStampRecord) error
 
-	// CaptureStamps reads every node's record, each with the instant the
-	// store took it.
-	CaptureStamps(ctx context.Context) ([]CaptureStampRecord, error)
+	// NodeRecords reads what the register holds of every node ([NodeRecords]).
+	NodeRecords(ctx context.Context) (NodeRecords, error)
+}
+
+// NodeRecords is what the positions register holds of every node: its position
+// row, its capture stamp record and its retirement, each with the instant the
+// store took it. READ TOGETHER, in one listing: who may read a record turns on
+// all three, and a listing costs a round trip however few keys it answers.
+type NodeRecords struct {
+	Positions     []NodePositions
+	CaptureStamps []CaptureStampRecord
+	Retirements   []NodeRetirement
 }

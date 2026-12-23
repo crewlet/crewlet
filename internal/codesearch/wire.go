@@ -19,7 +19,7 @@ import (
 // does not speak. A request is stamped with the lowest protocol that carries
 // what it asks ([requestProtocol]), so an older answerer still answers every
 // search it can whole; a reply carries its request's. No record has this
-// shape, so the code domain's RecordVersion does not move for it.
+// shape, so it takes no row of the code domain's versioned fields.
 
 // ContextProtocol is the protocol from which a request may ask context lines
 // and a per-file bound; a request asking neither is stamped baseProtocol,

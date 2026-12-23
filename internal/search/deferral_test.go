@@ -19,15 +19,15 @@ import (
 
 // A RECORD ABOUT AN INDEX IS RETAINED BEHIND THAT INDEX'S DEFERRED CENTROIDS.
 //
-// A later build that reshapes the centroids record writes it above this
-// build's version, and its rollout and measurements may keep the version this
-// build reads. Applied here, those would be no-ops against the index this node
-// still holds — acknowledged and consumed — and once the node could read the
-// centroids its rows would stay filed under the old index for ever, read in
-// full by every search, while the duty's own node saw nothing to re-publish.
-// Their scope paths nest under the centroids record's, so the framework's own
-// deferral probe retains them behind it; a document's embed, scoped elsewhere,
-// still applies.
+// A later build that reshapes the centroids record names the new field on it,
+// and its rollout and measurements may carry none this build does not read.
+// Applied here, those would be no-ops against the index this node still holds —
+// acknowledged and consumed — and once the node could read the centroids its
+// rows would stay filed under the old index for ever, read in full by every
+// search, while the duty's own node saw nothing to re-publish. Their scope
+// paths nest under the centroids record's, so the framework's own deferral
+// probe retains them behind it; a document's embed, scoped elsewhere, still
+// applies.
 func TestAnIndexsRecordsWaitBehindItsDeferredCentroids(t *testing.T) {
 	t.Parallel()
 	const dim, model = 16, "nested-embed"
@@ -36,7 +36,7 @@ func TestAnIndexsRecordsWaitBehindItsDeferredCentroids(t *testing.T) {
 		Generation: 1, Seq: 1}.Packed()
 	later := indexRecordOver(model, dim)
 	name := search.IndexNameAt(generation, later)
-	later.V = search.RecordVersion + 1 // a later build's reshaped centroids
+	later.Needs = []string{unreadField} // a later build's reshaped centroids
 	var payloads [][]byte
 	for _, rec := range []search.VectorRecord{
 		later,
@@ -61,7 +61,7 @@ func TestAnIndexsRecordsWaitBehindItsDeferredCentroids(t *testing.T) {
 	}
 
 	db := openPinned(t)
-	runLog(t, db, versionDomain{reads: search.RecordVersion}, payloads)
+	runLog(t, db, search.Domain{}, payloads)
 	if retained := retainedSeqs(t, db); fmt.Sprint(retained) != "[1 2 3]" {
 		t.Fatalf("behind a deferred centroids record this node retained %v — "+
 			"its rollout batch and its measurement must wait behind it rather "+
@@ -76,9 +76,9 @@ func TestAnIndexsRecordsWaitBehindItsDeferredCentroids(t *testing.T) {
 
 // A BUILD THAT DOES NOT READ AN INDEX'S NAME KEEPS THE RECORDS CARRYING ONE.
 //
-// It reads up to version 1. It installs the index and applies documents, and
-// retains the batch and the measurement until its upgrade: read as version 1 they
-// would name no index, and its applier would stand still on them.
+// It installs the index and applies documents, and retains the batch and the
+// measurement until its upgrade: read without the name they would name no index,
+// and its applier would stand still on them.
 // Mutation: drop a row of versionedFields.
 func TestABuildBeforeIndexNamesRetainsTheRecordsCarryingOne(t *testing.T) {
 	t.Parallel()
@@ -101,14 +101,19 @@ func TestABuildBeforeIndexNamesRetainsTheRecordsCarryingOne(t *testing.T) {
 		payloads = append(payloads, payload)
 	}
 	db := openPinned(t)
-	runLog(t, db, versionDomain{reads: 1}, payloads)
+	runLog(t, db, baseDomain{}, payloads)
 	if retained := retainedSeqs(t, db); fmt.Sprint(retained) != "[2 3]" {
-		t.Fatalf("a build reading version 1 retained %v, want the batch and the measurement", retained)
+		t.Fatalf("a build reading the base format alone retained %v, want the batch and the measurement", retained)
 	}
 	if got := queryStrings(t, db, `SELECT source_id FROM kb_vectors`); len(got) != 1 {
 		t.Fatalf("the document's embed was not applied beside them: %v", got)
 	}
 }
+
+// baseDomain is the vector domain as a build reading no field beside the base format.
+type baseDomain struct{ search.Domain }
+
+func (baseDomain) RecordFields() statelog.RecordFields { return nil }
 
 // openPinned is a store with the one pinned writer an applier loop holds.
 func openPinned(t *testing.T) *store.DB {
@@ -135,15 +140,6 @@ func indexRecordOver(model string, dim int) search.VectorRecord {
 			Rollout: search.RolloutRanges(nil, search.IVFReassignBatch)},
 	}
 }
-
-// versionDomain is the vector domain as a build reading only up to reads
-// declares it.
-type versionDomain struct {
-	search.Domain
-	reads int
-}
-
-func (d versionDomain) RecordVersion() int { return d.reads }
 
 // retainedSeqs is the sequence of every record this node retained, ascending.
 func retainedSeqs(t *testing.T, db *store.DB) []uint64 {

@@ -425,10 +425,10 @@ func deferFrame(t *testing.T, db *store.DB, seq int64, body, framed []byte) {
 	payload := framed
 	if err := db.Replicated().Tx(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `INSERT INTO tracker_log_deferred
-			(position, subject, subject_kind, subject_id, version, payload, stored_at)
-			VALUES (?, ?, ?, ?, ?, ?, 0)`,
+			(position, subject, subject_kind, subject_id, payload, stored_at)
+			VALUES (?, ?, ?, ?, ?, 0)`,
 			int64(1)<<40|seq, env.Subject.String(), string(env.Subject.Kind), env.Subject.ID,
-			env.V, payload)
+			payload)
 		return err
 	}); err != nil {
 		t.Fatalf("defer the record: %v", err)
@@ -495,7 +495,7 @@ func TestABackupRefusesALogRecordItCannotRead(t *testing.T) {
 				if err := json.Unmarshal(fileRecord(t, "ENG", "new.md", &held[0]), &doc); err != nil {
 					t.Fatal(err)
 				}
-				doc["v"] = worklet.RecordVersion + 1
+				doc["needs"] = []string{"File.FromANewerBuild"}
 				rewrite(doc)
 				newer, err := json.Marshal(doc)
 				if err != nil {

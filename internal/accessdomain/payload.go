@@ -18,8 +18,6 @@ import (
 // ran under, and the changes since the seat's previous told record, or none on
 // a baseline. Snapshot and Changes are the capability package's JSON, opaque here.
 type Told struct {
-	V int `json:"v"`
-
 	// Handle is the seat's handle and Turn the turn's id: the record's key.
 	Handle string `json:"handle"`
 	Turn   string `json:"turn"`
@@ -82,8 +80,6 @@ func (p CertificatePurpose) Valid() bool { return slices.Contains(CertificatePur
 // Certificate is one SSH certificate the engine signed. Only its public facts:
 // the private key it certifies never leaves the engine's memory.
 type Certificate struct {
-	V int `json:"v"`
-
 	// Serial is the certificate's serial, KeyID its key id.
 	Serial uint64 `json:"serial"`
 	KeyID  string `json:"key_id"`
@@ -177,8 +173,6 @@ func (f CommandFailure) Valid() bool { return f == FailureNone || slices.Contain
 // command text is sealed by the writer and never opened by the applier; stdin
 // and output are kept as their sizes and SHA-256 digests only.
 type Command struct {
-	V int `json:"v"`
-
 	// ID is the command's own id, Handle the seat that asked for it, and Turn
 	// and HeldCall what it served.
 	ID       string `json:"id"`
@@ -263,8 +257,6 @@ func (t VerdictThrough) Valid() bool { return slices.Contains(VerdictPaths, t) }
 // quote it, are sealed by the writer like a command's text; the rest is closed
 // words, ids, sizes and digests.
 type Verdict struct {
-	V int `json:"v"`
-
 	// ID is the record's own id, [VerdictID] of Request and By, and Handle
 	// the seat whose request it is: the record's key.
 	ID      string `json:"id"`
@@ -321,7 +313,6 @@ type Verdict struct {
 // VerdictResealed is one verdict's two texts sealed afresh under the keyring's
 // active key, in one record, so they never sit under two keys.
 type VerdictResealed struct {
-	V      int    `json:"v"`
 	ID     string `json:"id"`
 	Handle string `json:"handle"`
 
@@ -332,21 +323,18 @@ type VerdictResealed struct {
 
 // Forget removes what a seat the company removed was told.
 type Forget struct {
-	V      int    `json:"v"`
 	Handle string `json:"handle"`
 }
 
 // Expire removes every record broker-stamped before Through, but each seat's
 // newest told record. Through is never later than the retention's cutoff.
 type Expire struct {
-	V       int       `json:"v"`
 	Through time.Time `json:"through"`
 }
 
-// Eviction is a node's eviction from this log, or its readmission: pinned at
-// [GateRecordVersion] for ever.
+// Eviction is a node's eviction from this log, or its readmission. Every
+// build must read it, so it carries no versioned field.
 type Eviction struct {
-	V      int    `json:"v"`
 	NodeID string `json:"node_id"`
 
 	EvictedBy string    `json:"evicted_by,omitempty"`
@@ -358,7 +346,6 @@ type Eviction struct {
 
 // Generation is a reanchor's record.
 type Generation struct {
-	V           int       `json:"v"`
 	Generation  uint32    `json:"generation"`
 	By          string    `json:"by,omitempty"`
 	PrevHighest uint64    `json:"prev_highest,omitempty"`
@@ -373,7 +360,6 @@ type Generation struct {
 // Resealed is one command's text sealed afresh under the keyring's active key,
 // for a rotation that drops the key it was sealed under.
 type Resealed struct {
-	V      int    `json:"v"`
 	ID     string `json:"id"`
 	Handle string `json:"handle"`
 
@@ -461,8 +447,7 @@ func EncodeTrimmed(env statelog.Envelope) ([]byte, error) {
 	}
 	return Encode(MutationRecord{
 		RecordEnvelope: RecordEnvelope{
-			// Pinned at the base version for ever: every build must read it.
-			V: baseRecordVersion, Subject: TrimmedSubject(floor), Op: OpTrimmed,
+			Subject: TrimmedSubject(floor), Op: OpTrimmed,
 			Scope: ScopeSet{Subject: true}, Gen: env.Gen, Writer: env.Writer,
 		},
 	})

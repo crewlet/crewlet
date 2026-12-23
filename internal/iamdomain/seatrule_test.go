@@ -808,7 +808,7 @@ func applyByHand(t *testing.T, rig *writeRig, op iamdomain.OpKind, person string
 	opID := operationKey()
 	payload, err := iamdomain.Encode(iamdomain.MutationRecord{
 		RecordEnvelope: iamdomain.RecordEnvelope{
-			V: iamdomain.BaseRecordVersion, OpID: opID,
+			OpID:    opID,
 			Subject: iamdomain.DirectorySubject(), Op: op, Writer: "node-b",
 			Gen: 1, CreatedAt: brokerAt, Scope: scope,
 		},
@@ -820,7 +820,7 @@ func applyByHand(t *testing.T, rig *writeRig, op iamdomain.OpKind, person string
 	}
 	record := statelog.Record{
 		Envelope: statelog.Envelope{
-			V: iamdomain.BaseRecordVersion, Kind: string(iamdomain.KindDirectory),
+			Kind:    string(iamdomain.KindDirectory),
 			Subject: statelog.Subject{Kind: string(iamdomain.KindDirectory)},
 			Op:      string(op), OpID: opID,
 		},

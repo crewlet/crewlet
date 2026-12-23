@@ -3,6 +3,7 @@ package gitlet_test
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -17,9 +18,9 @@ import (
 // reopen, a push's entry, a merge and an enqueue whatever they wake — each
 // decided by the shipped committer or change writer, read back off the log.
 
-// carriedRecord is the record at p on n's log: its version, its payload, and
+// carriedRecord is the record at p on n's log: what it needs, its payload, and
 // whom its routings carry, one entry a routing.
-func carriedRecord(t *testing.T, n *node, p statelog.Position) (int, any, []*types.WorkingFor) {
+func carriedRecord(t *testing.T, n *node, p statelog.Position) ([]string, any, []*types.WorkingFor) {
 	t.Helper()
 	rec := n.recordAt(p)
 	payload, err := gitlet.DecodeMutation(rec)
@@ -30,7 +31,7 @@ func carriedRecord(t *testing.T, n *node, p statelog.Position) (int, any, []*typ
 	for _, r := range gitlet.RoutingsOf(payload) {
 		carried = append(carried, r.WorkingFor)
 	}
-	return rec.V, payload, carried
+	return rec.Needs, payload, carried
 }
 
 // audience is whom a case's write tells: an agent's seat, or persons alone.
@@ -52,13 +53,13 @@ func told[T any](to audience, seat, person T) T {
 
 // A CODE RECORD CARRIES WHOM ITS AGENT WROTE IT FOR WHERE IT WAKES A SEAT
 // (ADR-0109): each write below, by dev in a turn founder woke, carries founder
-// on its routing beside dev, stamped version 2 (retained by a build that
-// cannot read it), when the routing tells an agent's seat; telling persons
-// alone it carries nobody, since a person starts no turn to carry it. A turn
-// nobody woke carries nobody, at version 1. A merge's and a push's own payload
+// on its routing beside dev, its record naming that (so a build that does not
+// read it retains the record), when the routing tells an agent's seat; telling
+// persons alone it carries nobody, since a person starts no turn to carry it. A turn
+// nobody woke carries nobody, and names nothing. A merge's and a push's own payload
 // carries founder whatever its routing tells
 // (TestAnOpenAPushAMergeAndAnEnqueueCarryWhomTheyWereMadeForWhateverTheyWake),
-// so they are version 2 even telling persons alone.
+// so they name that field even telling persons alone.
 //
 // Mutations: stamp every routing — the writes telling persons alone carry
 // founder, red; never stamp — the writes waking a seat carry nobody, red.
@@ -88,28 +89,29 @@ func TestACodeRecordCarriesWhomItsAgentWroteItForWhereItWakesASeat(t *testing.T)
 		// make is the write, made for f and telling to, whose record's
 		// position it answers.
 		make func(f types.WrittenFor, to audience) statelog.Position
-		// carries is whether the write's own payload carries whom it was
-		// made for, which stamps its record whatever its routing carries.
-		carries bool
+		// routing is the versioned field its routing carries somebody under,
+		// and own the one its own payload does whatever its routing carries,
+		// "" for a payload that carries nobody.
+		routing, own string
 	}{
 		{"a comment naming somebody", func(f types.WrittenFor, to audience) statelog.Position {
 			repo, change := fresh(dev)
 			said := saying(repo, change, dev, "", "Look at the retry loop.")
 			said.Comment.Mentions, said.WrittenFor = []string{told(to, "cto", "founder")}, f
 			return converse(t, w, said).Position
-		}, false},
+		}, "ChangeRouting.WorkingFor", ""},
 		{"a review of somebody's change", func(f types.WrittenFor, to audience) statelog.Position {
 			repo, change := fresh(told(to, cto, ada))
 			review := reviewing(repo, change, dev, 1, gitlet.VerdictComment, nil)
 			review.WrittenFor = f
 			return converse(t, w, review).Position
-		}, false},
+		}, "ChangeRouting.WorkingFor", ""},
 		{"an ask to review", func(f types.WrittenFor, to audience) statelog.Position {
 			repo, change := fresh(dev)
 			ask := asking(repo, change, dev, told(to, "plat-lead", "founder"))
 			ask.WrittenFor = f
 			return converse(t, w, ask).Position
-		}, false},
+		}, "ChangeRouting.WorkingFor", ""},
 		{"a close told to the change's watchers", func(f types.WrittenFor, to audience) statelog.Position {
 			repo, change := fresh(dev)
 			converse(t, w, asking(repo, change, dev, told(to, "plat-lead", "founder")))
@@ -118,7 +120,7 @@ func TestACodeRecordCarriesWhomItsAgentWroteItForWhereItWakesASeat(t *testing.T)
 			res, err := c.ProposeChange(t.Context(), closed)
 			requireChanged(t, res, err)
 			return res.Position
-		}, false},
+		}, "ChangeRouting.WorkingFor", ""},
 		{"a dequeue of somebody's enqueue", func(f types.WrittenFor, to audience) statelog.Position {
 			repo, change := queueRepo(t, n, c, name())
 			ready(t, n, w, repo, change)
@@ -132,7 +134,7 @@ func TestACodeRecordCarriesWhomItsAgentWroteItForWhereItWakesASeat(t *testing.T)
 				t.Fatalf("dev's dequeue answered %+v %v, want applied", res, err)
 			}
 			return res.Position
-		}, false},
+		}, "ChangeRouting.WorkingFor", ""},
 		{"a merge of somebody's change", func(f types.WrittenFor, to audience) statelog.Position {
 			repo, change := fresh(told(to, cto, ada))
 			approved(t, n, w, repo, change)
@@ -141,7 +143,7 @@ func TestACodeRecordCarriesWhomItsAgentWroteItForWhereItWakesASeat(t *testing.T)
 			res, err := c.ProposeMerge(t.Context(), merge)
 			requireMerged(t, res, err, oidOf("B"))
 			return res.Position
-		}, true},
+		}, "ChangeRouting.WorkingFor", "Mutation.WorkingFor"},
 		{"a push merging somebody's change", func(f types.WrittenFor, to audience) statelog.Position {
 			repo := changeRepo(t, n, name())
 			opened, err := c.ProposeChange(t.Context(), opening(repo, featureRef, releaseRef, told(to, cto, ada)))
@@ -153,7 +155,7 @@ func TestACodeRecordCarriesWhomItsAgentWroteItForWhereItWakesASeat(t *testing.T)
 			res, err := c.Propose(t.Context(), push)
 			requireOK(t, answer{res, err})
 			return res.Position
-		}, true},
+		}, "PushEntry.Routing.WorkingFor", "PushEntry.WorkingFor"},
 	} {
 		for _, tc := range []struct {
 			name    string
@@ -165,10 +167,13 @@ func TestACodeRecordCarriesWhomItsAgentWroteItForWhereItWakesASeat(t *testing.T)
 			{"made for founder, telling persons alone", types.ForTurn(founder), toPersons, nil},
 			{"in a turn nobody woke", types.ForTurn(nil), toASeat, nil},
 		} {
-			v, _, carried := carriedRecord(t, n, write.make(tc.f, tc.to))
-			want := 1
-			if tc.routing != nil || (write.carries && tc.f.Carrier() != nil) {
-				want = gitlet.WorkingForVersion
+			needs, _, carried := carriedRecord(t, n, write.make(tc.f, tc.to))
+			var want []string
+			if tc.routing != nil {
+				want = append(want, write.routing)
+			}
+			if write.own != "" && tc.f.Carrier() != nil {
+				want = append(want, write.own)
 			}
 			switch {
 			case len(carried) != 1:
@@ -177,8 +182,8 @@ func TestACodeRecordCarriesWhomItsAgentWroteItForWhereItWakesASeat(t *testing.T)
 			case !reflect.DeepEqual(carried[0], tc.routing):
 				t.Errorf("%s %s: its routing carries %+v, want %+v", write.name, tc.name, carried[0], tc.routing)
 			}
-			if v != want {
-				t.Errorf("%s %s is stamped version %d, want %d", write.name, tc.name, v, want)
+			if !slices.Equal(needs, want) {
+				t.Errorf("%s %s needs %v, want %v", write.name, tc.name, needs, want)
 			}
 		}
 	}
@@ -188,12 +193,12 @@ func TestACodeRecordCarriesWhomItsAgentWroteItForWhereItWakesASeat(t *testing.T)
 // FOR WHATEVER THEY WAKE (ADR-0109): later records read each back (a
 // revision's facts its open or push, the home's landing the merging push, a
 // queue's landing and close the enqueue), so each of dev's made for founder
-// carries founder on its own payload at version 2, with no routing or one
+// carries founder on its own payload, and names it, with no routing or one
 // telling nobody (dev merging dev's own change). Made for nobody, the seat's
-// own work, each carries nothing at version 1.
+// own work, each carries and names nothing.
 //
 // Mutation: an open's payload left without its carrier — the open made for
-// founder carries nobody, at version 1, red.
+// founder carries nobody, red.
 func TestAnOpenAPushAMergeAndAnEnqueueCarryWhomTheyWereMadeForWhateverTheyWake(t *testing.T) {
 	t.Parallel()
 	n := newNode(t)
@@ -210,8 +215,10 @@ func TestAnOpenAPushAMergeAndAnEnqueueCarryWhomTheyWereMadeForWhateverTheyWake(t
 		name string
 		// make is the write made for f, and the position of its record.
 		make func(f types.WrittenFor) statelog.Position
-		// carrier is whom the record's own payload carries.
+		// carrier is whom the record's own payload carries, under the
+		// versioned field field.
 		carrier func(payload any) *types.WorkingFor
+		field   string
 	}{
 		{"an open naming nobody", func(f types.WrittenFor) statelog.Position {
 			open := opening(changeRepo(t, n, name()), featureRef, mainRef, dev)
@@ -225,7 +232,7 @@ func TestAnOpenAPushAMergeAndAnEnqueueCarryWhomTheyWereMadeForWhateverTheyWake(t
 				t.Fatalf("the open's record carries %T, want an open naming nobody", payload)
 			}
 			return p.WorkingFor
-		}},
+		}, "Mutation.WorkingFor"},
 		{"a reopen nobody watches", func(f types.WrittenFor) statelog.Position {
 			repo := changeRepo(t, n, name())
 			opened, err := c.ProposeChange(t.Context(), opening(repo, featureRef, mainRef, dev))
@@ -243,7 +250,7 @@ func TestAnOpenAPushAMergeAndAnEnqueueCarryWhomTheyWereMadeForWhateverTheyWake(t
 				t.Fatalf("the reopen's record carries %T, want a reopen telling nobody", payload)
 			}
 			return p.WorkingFor
-		}},
+		}, "Mutation.WorkingFor"},
 		{"a push moving a change's head", func(f types.WrittenFor) statelog.Position {
 			repo, _ := mergeRepo(t, n, c, name(), gitlet.DirectPersons, mergeGate())
 			push := proposal(repo, update(seatRef, oidOf("B"), oidOf("C")))
@@ -260,7 +267,7 @@ func TestAnOpenAPushAMergeAndAnEnqueueCarryWhomTheyWereMadeForWhateverTheyWake(t
 					payload)
 			}
 			return p.Pushes[0].WorkingFor
-		}},
+		}, "PushEntry.WorkingFor"},
 		{"a merge of dev's own change", func(f types.WrittenFor) statelog.Position {
 			repo, change := mergeRepo(t, n, c, name(), gitlet.DirectPersons, mergeGate())
 			approved(t, n, w, repo, change)
@@ -277,7 +284,7 @@ func TestAnOpenAPushAMergeAndAnEnqueueCarryWhomTheyWereMadeForWhateverTheyWake(t
 					"carries nobody", payload)
 			}
 			return p.WorkingFor
-		}},
+		}, "Mutation.WorkingFor"},
 		{"an enqueue", func(f types.WrittenFor) statelog.Position {
 			repo, change := queueRepo(t, n, c, name())
 			ready(t, n, w, repo, change)
@@ -292,21 +299,24 @@ func TestAnOpenAPushAMergeAndAnEnqueueCarryWhomTheyWereMadeForWhateverTheyWake(t
 				t.Fatalf("the enqueue's record carries %T, want an enqueue", payload)
 			}
 			return p.WorkingFor
-		}},
+		}, "Mutation.WorkingFor"},
 	} {
 		for _, tc := range []struct {
 			name string
 			f    types.WrittenFor
 			want *types.WorkingFor
-			v    int
 		}{
-			{"made for founder", types.ForTurn(founder), founder, gitlet.WorkingForVersion},
-			{"the seat's own work", types.ForTurn(nil), nil, 1},
+			{"made for founder", types.ForTurn(founder), founder},
+			{"the seat's own work", types.ForTurn(nil), nil},
 		} {
-			v, payload, _ := carriedRecord(t, n, write.make(tc.f))
-			if got := write.carrier(payload); !reflect.DeepEqual(got, tc.want) || v != tc.v {
-				t.Errorf("%s %s carries %+v at version %d, want %+v at %d", write.name, tc.name, got, v, tc.want,
-					tc.v)
+			needs, payload, _ := carriedRecord(t, n, write.make(tc.f))
+			var named []string
+			if tc.want != nil {
+				named = []string{write.field}
+			}
+			if got := write.carrier(payload); !reflect.DeepEqual(got, tc.want) || !slices.Equal(needs, named) {
+				t.Errorf("%s %s carries %+v and its record needs %v, want %+v and %v", write.name, tc.name, got,
+					needs, tc.want, named)
 			}
 		}
 	}

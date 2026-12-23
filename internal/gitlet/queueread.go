@@ -94,7 +94,7 @@ type CandidateRow struct {
 // when, and the train its checks failed on.
 //
 // An answer's row, not a record's, so it takes no versionedFields row: every
-// build that answers a `queue` read answers its ejections ([RecordVersion]).
+// build that answers a `queue` read answers its ejections.
 type EjectedRow struct {
 	RepoID    string `json:"repo_id"`
 	Repo      string `json:"repo"`
@@ -119,7 +119,7 @@ type EjectedRow struct {
 	EnqueuedAt   time.Time      `json:"enqueued_at"`
 	EjectedAt    time.Time      `json:"ejected_at"`
 	// TestedIn is the train its checks failed on, where its ejection names one ([Ejection.TestedIn]):
-	// its run is `check` at CommitOID for TargetRef. Absent before [TestedInVersion].
+	// its run is `check` at CommitOID for TargetRef.
 	TestedIn *EjectionTrain `json:"tested_in,omitempty"`
 }
 

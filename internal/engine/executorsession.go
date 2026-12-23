@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/turn"
@@ -27,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // THE EXECUTOR'S SESSIONS, KEPT, AND EVERY TURN'S END RECORDED (ADR-0073): the
@@ -269,25 +272,24 @@ type mediaAnswer struct {
 	keptBelow     string
 
 	// plain says every log reader reads a capture stating its plaintext
-	// (executordomain.PlainCaptureVersion), and keptOn an end naming the node
-	// that kept its box (executordomain.KeptOnEndVersion), and boxArchive a
-	// sealed box's records (executordomain.BoxArchiveVersion), and shed a
+	// (executordomain.PlainCaptureNeeds), and keptOn an end naming the node
+	// that kept its box (executordomain.KeptOnEndNeeds), and boxArchive a
+	// sealed box's records (executordomain.BoxArchiveNeeds), and shed a
 	// capture naming the plan files its pack shed
-	// (executordomain.ShedCaptureVersion), and workedFor an end naming whom
-	// its turn worked for (executordomain.WorkedForEndVersion), whatever the
-	// rest answer.
+	// (executordomain.ShedCaptureNeeds), and workedFor an end naming whom its
+	// turn worked for (executordomain.WorkedForEndNeeds), whatever the rest answer.
 	plain, keptOn, boxArchive, shed, workedFor bool
 
 	// harness is whether every log reader reads a record of a seat's
-	// harness files (executordomain.HarnessRecordVersion), which a take of
+	// harness files (executordomain.HarnessRecordNeeds), which a take of
 	// its memory is applied only beside (harnessmemory.go), and late the same
-	// of a late apply's (executordomain.HarnessLateRecordVersion).
+	// of a late apply's (executordomain.HarnessLateRecordNeeds).
 	harness, late harnessReaders
 }
 
 // harnessReaders is the media gate's three-valued answer for a record of a
 // seat's harness files: every log reader reads it, or below names the first
-// that reads short of it, or unread says why which could not be told.
+// that does not, or unread says why which could not be told.
 type harnessReaders struct {
 	reads         bool
 	below, unread string
@@ -295,13 +297,13 @@ type harnessReaders struct {
 
 // executorMediaRead says whether a take keeps its media apart: every node
 // applying the executor log reads a capture naming them
-// (executordomain.MediaCaptureVersion), its counted set as the trim counts it
+// (executordomain.MediaCaptureNeeds), its counted set as the trim counts it
 // ([statelog.CountedSet], [statelog.Readers]), and every node that may settle
 // a run's row asks its stamp again whole ([stampReaders]). Never a guess: a
 // node below either answers inline, naming the first in node order; a node
 // that has not said, or readers not read in [sandbox.MediaReadersRoom], answer
-// unknown; either is logged once each time its sentence changes. A node below
-// the log's version that joins after the answer defers such a capture on its
+// unknown; either is logged once each time its sentence changes. A node that does
+// not read one that joins after the answer defers such a capture on its
 // applier, never drops it (.claude/rules/compatibility.md), so its estate
 // names none of the media until it upgrades, and its collector deletes
 // nothing meanwhile (ADR-0073's amendment, "Mid-upgrade").
@@ -335,8 +337,8 @@ func (e *Engine) executorMediaRead(ctx context.Context) mediaAnswer {
 // the position register, the log's evictions and who may settle a run's row
 // ([mediaReads]), read together in [sandbox.MediaReadersRoom], the live data
 // nodes taken off that one listing as [Engine.holdersOf] takes them. A NODE
-// THAT HAS NOT SAID IS UNKNOWN, NEVER BELOW: a log reader at zero (a live data
-// node with no position row yet, [statelog.Readers]) and a live node whose
+// THAT HAS NOT SAID IS UNKNOWN, NEVER BELOW: a node the log counts with no
+// record of what it reads ([statelog.LogReaders.Unsaid]) and a live node whose
 // presence carried no status this beat and that recorded nothing
 // ([stampReaders]). Any definite below answers first, then any unsaid.
 func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
@@ -351,43 +353,37 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 	}
 	readers := executorLogReaders(read)
 	if len(readers) == 0 {
-		return mediaAnswer{unread: "no node the executor log counts has said which record version it reads"}
+		return mediaAnswer{unread: "the executor log counts no node"}
 	}
 	stamps, unsaid := stampReaders(e.selfNode(), read)
-	_, _, plainBelow := firstBelow(readers, 0, executordomain.PlainCaptureVersion)
-	_, _, keptOnBelow := firstBelow(readers, 0, executordomain.KeptOnEndVersion)
-	_, _, boxArchiveBelow := firstBelow(readers, 0, executordomain.BoxArchiveVersion)
-	_, _, shedBelow := firstBelow(readers, 0, executordomain.ShedCaptureVersion)
-	_, _, workedForBelow := firstBelow(readers, 0, executordomain.WorkedForEndVersion)
-	harness := func(want int, record string) harnessReaders {
-		if node, version, ok := firstBelow(readers, 1, want); ok {
-			return harnessReaders{below: fmt.Sprintf("node %s reads the executor log to record version %d, "+
-				"below the %d %s recorded at", node, version, want, record)}
+	harness := func(needs []string, record string) harnessReaders {
+		if node, lacks, ok := readers.Short(needs...); ok {
+			return harnessReaders{below: readsShort(node, lacks, record)}
 		}
-		if node, _, ok := firstBelow(readers, 0, 1); ok {
-			return harnessReaders{unread: fmt.Sprintf("node %s has not said which record version it reads on "+
-				"the executor log", node)}
+		if node, ok := readers.Unsaid(); ok {
+			return harnessReaders{unread: readsUnsaid(node)}
 		}
 		return harnessReaders{reads: true}
 	}
 	answer := func(a mediaAnswer) mediaAnswer {
-		a.plain, a.keptOn, a.boxArchive, a.shed = !plainBelow, !keptOnBelow, !boxArchiveBelow, !shedBelow
-		a.workedFor = !workedForBelow
-		a.harness = harness(executordomain.HarnessRecordVersion, "a seat's harness files are")
-		a.late = harness(executordomain.HarnessLateRecordVersion, "harness memory that waited is")
+		a.plain = readers.Read(executordomain.PlainCaptureNeeds()...)
+		a.keptOn = readers.Read(executordomain.KeptOnEndNeeds()...)
+		a.boxArchive = readers.Read(executordomain.BoxArchiveNeeds()...)
+		a.shed = readers.Read(executordomain.ShedCaptureNeeds()...)
+		a.workedFor = readers.Read(executordomain.WorkedForEndNeeds()...)
+		a.harness = harness(executordomain.HarnessRecordNeeds(), "a seat's harness files")
+		a.late = harness(executordomain.HarnessLateRecordNeeds(), "harness memory that waited")
 		return a
 	}
-	if node, version, ok := firstBelow(readers, 1, executordomain.MediaCaptureVersion); ok {
-		return answer(mediaAnswer{below: fmt.Sprintf("node %s reads the executor log to record version %d, below "+
-			"the %d a capture naming media is stamped at", node, version, executordomain.MediaCaptureVersion)})
+	if node, lacks, ok := readers.Short(executordomain.MediaCaptureNeeds()...); ok {
+		return answer(mediaAnswer{below: readsShort(node, lacks, "a capture naming media")})
 	}
-	if node, version, ok := firstBelow(stamps, 0, sandbox.MediaStampVersion); ok {
+	if node, version, ok := firstBelow(stamps, sandbox.MediaStampVersion); ok {
 		return answer(mediaAnswer{below: fmt.Sprintf("node %s says capture stamp version %d, below the %d a "+
 			"capture naming media is asked again at", node, version, sandbox.MediaStampVersion)})
 	}
-	if node, _, ok := firstBelow(readers, 0, 1); ok {
-		return answer(mediaAnswer{unread: fmt.Sprintf("node %s has not said which record version it reads on the "+
-			"executor log", node)})
+	if node, ok := readers.Unsaid(); ok {
+		return answer(mediaAnswer{unread: readsUnsaid(node)})
 	}
 	if len(unsaid) > 0 {
 		return answer(mediaAnswer{unread: fmt.Sprintf("node %s is live and said no capture stamp version on its "+
@@ -395,7 +391,7 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 	}
 	// THE KEPT BOUND OFF THE SAME READ, and only beside media apart: its text
 	// stays within executorkeep.SessionMaxBytes only with its media out of it.
-	if node, version, ok := firstBelow(stamps, 0, sandbox.KeptStampVersion); ok {
+	if node, version, ok := firstBelow(stamps, sandbox.KeptStampVersion); ok {
 		return answer(mediaAnswer{apart: true, keptBelow: fmt.Sprintf("node %s says capture stamp version %d, "+
 			"below the %d a take at the kept bound is asked again at", node, version, sandbox.KeptStampVersion)})
 	}
@@ -405,11 +401,14 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 // mediaReads is what the media gate reads of the fleet within its room.
 type mediaReads struct {
 	held    []coord.Lease
-	rows    []coord.NodePositions
-	tombs   []statelog.Tombstone
-	clock   coord.LogReading
 	stamps  []coord.CaptureStampRecord
 	retired []coord.NodeRetirement
+
+	// counted is the nodes the executor log counts as the trim does
+	// ([statelog.CountedSet]), and says each one's record of what it reads
+	// there, none for a node that has not said.
+	counted []statelog.NodePosition
+	says    []coord.RecordReads
 }
 
 // readMediaReaders reads [mediaReads] on room, or names what could not be read.
@@ -419,39 +418,87 @@ func (e *Engine) readMediaReaders(room context.Context) (mediaReads, string, err
 	if read.held, err = e.backends.Coord.ListLive(room, coord.ClassNode); err != nil {
 		return read, "the live nodes could not be listed", err
 	}
-	if read.rows, err = e.backends.Fleet.Positions(room); err != nil {
+	nodes, err := e.backends.Fleet.NodeRecords(room)
+	if err != nil {
 		return read, "the position register could not be read", err
 	}
-	read.tombs, _ = logTombstones(room, e.backends.Store, executordomain.Domain{}, 0)
+	read.stamps, read.retired = nodes.CaptureStamps, nodes.Retirements
+	tombs, _ := logTombstones(room, e.backends.Store, executordomain.Domain{}, 0)
 	// THE LOG'S CLOCK AGES ITS TOMBSTONES (ADR-0210); unread, it uncounts
 	// nobody, the side that holds a writer back.
-	if len(read.tombs) > 0 {
-		read.clock = e.domainLogReading(room, executordomain.Domain{}.Name())
+	var clock coord.LogReading
+	if len(tombs) > 0 {
+		clock = e.domainLogReading(room, executordomain.Domain{}.Name())
 	}
 	if err = room.Err(); err != nil {
 		return read, "the executor log's evictions could not be read", err
 	}
-	if read.stamps, err = e.backends.Fleet.CaptureStamps(room); err != nil {
-		return read, "the nodes' capture stamp records could not be read", err
-	}
-	if read.retired, err = e.backends.Fleet.NodeRetirements(room); err != nil {
-		return read, "the retired nodes could not be read", err
+	read.counted = statelog.CountedSet(clock, reportedPositions(nodes.Positions, executordomain.Domain{}.Name()),
+		presencesOf(dataNodesOf(read.held)), tombs)
+	if read.says, err = e.saidReads(room, executordomain.Domain{}.Name(), read.counted); err != nil {
+		return read, "what each node reads on the executor log could not be read", err
 	}
 	return read, "", nil
 }
 
-// executorLogReaders is the record version each node the executor log counts
-// reads, off the gate's one read ([statelog.Readers]).
-func executorLogReaders(read mediaReads) map[string]int {
-	return statelog.Readers(statelog.CountedSet(read.clock, reportedPositions(read.rows,
-		executordomain.Domain{}.Name()), presencesOf(dataNodesOf(read.held)), read.tombs))
+// saidReads is the record each counted node holds of what it reads on log, none
+// for a node that has not said, read by key, [saidReadsAtOnce] at a time.
+func (e *Engine) saidReads(ctx context.Context, log string,
+	counted []statelog.NodePosition) ([]coord.RecordReads, error) {
+
+	records := make([]*coord.RecordReads, len(counted))
+	reads, ctx := errgroup.WithContext(ctx)
+	reads.SetLimit(saidReadsAtOnce)
+	for i, n := range counted {
+		reads.Go(func() error {
+			record, said, err := e.backends.Fleet.RecordReadsOf(ctx, log, n.NodeID)
+			if said {
+				records[i] = &record
+			}
+			return err
+		})
+	}
+	if err := reads.Wait(); err != nil {
+		return nil, err
+	}
+	var says []coord.RecordReads
+	for _, record := range records {
+		if record != nil {
+			says = append(says, *record)
+		}
+	}
+	return says, nil
 }
 
-// firstBelow is the first node, in node order, whose version is from or more
-// and below want.
-func firstBelow(versions map[string]int, from, want int) (string, int, bool) {
+// saidReadsAtOnce is how many of those records are asked for at once. AT THE
+// FLOOR PACE EIGHT WIDEST REPLIES CROSS A LINK INSIDE THE TWO SECONDS a read
+// waits before it is asked again ([jsprovision.ReadTerm] and
+// [jsprovision.ReAsk]): sixteen would not, and each late reply would cross
+// twice. The records then take their crossings and one read term, as one listing
+// of them would.
+const saidReadsAtOnce = 8
+
+// executorLogReaders is what each node the executor log counts says it reads
+// there, off the gate's one read ([statelog.Readers]).
+func executorLogReaders(read mediaReads) statelog.LogReaders {
+	return statelog.Readers(read.counted, read.says)
+}
+
+// readsShort says node does not read what records of record need.
+func readsShort(node string, lacks []string, record string) string {
+	return fmt.Sprintf("node %s does not read %s on the executor log, which %s may need",
+		node, words.And(lacks), record)
+}
+
+// readsUnsaid says node has not said what it reads.
+func readsUnsaid(node string) string {
+	return fmt.Sprintf("node %s has not said which record fields it reads on the executor log", node)
+}
+
+// firstBelow is the first node, in node order, whose version is below want.
+func firstBelow(versions map[string]int, want int) (string, int, bool) {
 	for _, node := range slices.Sorted(maps.Keys(versions)) {
-		if v := versions[node]; v >= from && v < want {
+		if v := versions[node]; v < want {
 			return node, versions[node], true
 		}
 	}

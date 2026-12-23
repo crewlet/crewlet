@@ -45,12 +45,12 @@ func NewApplier() Applier { return Applier{index: &ivfMemo{}} }
 func (a Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record, _ statelog.ApplyOptions) (int, error) {
 	vec, err := Decode(rec.Payload)
 	if err != nil {
-		// A FUTURE VERSION IS THE FRAMEWORK'S TO RETAIN, not this
+		// A RECORD NEEDING AN UNREAD FIELD IS THE FRAMEWORK'S TO RETAIN, not this
 		// applier's to interpret: it is handed back unchanged so the
 		// replication loop files the record at its position, byte for
 		// byte, with its declared scope.
-		var future *ErrFutureVersion
-		if errors.As(err, &future) {
+		var unread *statelog.UnreadError
+		if errors.As(err, &unread) {
 			return 0, err
 		}
 		return 0, fmt.Errorf("search: apply at %s: %w", rec.Position, err)
@@ -67,12 +67,12 @@ func (a Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record, _ s
 	case OpMeasure:
 		return a.measure(ctx, tx, vec, rec.Position)
 	}
-	// AN UNKNOWN OP AT A KNOWN VERSION IS A WRITER FAULT, not a newer
-	// build: the version gate above already let this record through as one
-	// this build reads in full, so there is no later build to defer to.
+	// AN UNKNOWN OP NAMING NO UNREAD FIELD IS A WRITER FAULT, not a newer
+	// build: the decode above let this record through as one this build
+	// reads in full, so there is no later build to defer to.
 	return 0, fmt.Errorf("search: the record on %s at %s carries op %q, which "+
-		"is not one this build writes at version %d",
-		vec.Subject, rec.Position, vec.Op, RecordVersion)
+		"is not one this build writes, and names no field for it",
+		vec.Subject, rec.Position, vec.Op)
 }
 
 // embed writes the vector and its sign code.

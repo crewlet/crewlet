@@ -30,11 +30,12 @@ func TestTheArtifactsDomainIsACertifiedDomain(t *testing.T) {
 		return statelogtest.Candidate{
 			Domain:  artifactsdomain.Domain{},
 			Applier: artifactsdomain.NewApplier("suite-node", nil, nil),
+			Record:  artifactsdomain.MutationRecord{},
+			Payload: recordPayload,
 			// Migrate is nil: the replicated estate's migration 0043 ships
 			// these tables.
 			Encode: encodeSuiteRecord,
-			// THE VERSIONED-FIELD TABLE names what each later version
-			// added, and carrying builds a record of each.
+			// A RECORD OF EACH ROW of the domain's versioned-field table.
 			Carrying:   carryingSuiteRecord,
 			Kinds:      kindNames(),
 			Rows:       artifactsdomain.NewRows,
@@ -74,11 +75,11 @@ func TestTheArtifactsGateReaderKeepsTheSharedRule(t *testing.T) {
 			Write: func(id, writer, opID string) ([]byte, error) {
 				title := "renamed by " + opID
 				return rawRecord(artifactsdomain.KindArtifact, id, writer, opID,
-					artifactsdomain.OpPatch, artifactsdomain.PatchPayload{V: 1, Title: &title})
+					artifactsdomain.OpPatch, artifactsdomain.PatchPayload{Title: &title})
 			},
 			Purge: func(id, writer, opID string) ([]byte, error) {
 				return rawRecord(artifactsdomain.KindArtifact, id, writer, opID,
-					artifactsdomain.OpPurge, artifactsdomain.StatusPayload{V: 1})
+					artifactsdomain.OpPurge, artifactsdomain.StatusPayload{})
 			},
 			Evict: func(node, writer, opID string) ([]byte, error) {
 				return rawRecord(artifactsdomain.KindEviction, node, writer, opID,
@@ -112,20 +113,20 @@ func suiteArtifact(id string) string { return uuid.NewSHA1(suiteNamespace, []byt
 // object minted at.
 var suiteStamped = time.Unix(1_700_000_000, 0).UTC()
 
-// encodeSuiteRecord builds one valid record of each kind at any version, the id
+// encodeSuiteRecord builds one valid record of each kind stating needs, the id
 // mapped onto an artifact id.
-func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
-	return encodeRecord(kind, suiteArtifact(id), id, opID, version)
+func encodeSuiteRecord(kind, id, opID string, needs []string) ([]byte, error) {
+	return encodeRecord(kind, suiteArtifact(id), id, opID, needs)
 }
 
 // encodeRawRecord is [encodeSuiteRecord] with the id used as given.
-func encodeRawRecord(kind, id, opID string, version int) ([]byte, error) {
-	return encodeRecord(kind, id, id, opID, version)
+func encodeRawRecord(kind, id, opID string, needs []string) ([]byte, error) {
+	return encodeRecord(kind, id, id, opID, needs)
 }
 
 // encodeRecord is one record of kind about artifact (or naming id where the
-// kind's object is not an artifact), at version.
-func encodeRecord(kind, artifact, id, opID string, version int) ([]byte, error) {
+// kind's object is not an artifact), stating needs.
+func encodeRecord(kind, artifact, id, opID string, needs []string) ([]byte, error) {
 	subject, op, payload := suitePayload(artifactsdomain.ObjectKind(kind), artifact, id)
 	body, err := marshalPayload(payload)
 	if err != nil {
@@ -133,7 +134,7 @@ func encodeRecord(kind, artifact, id, opID string, version int) ([]byte, error) 
 	}
 	return artifactsdomain.Encode(artifactsdomain.MutationRecord{
 		RecordEnvelope: artifactsdomain.RecordEnvelope{
-			V: version, OpID: opID, Subject: subject, Op: op,
+			Needs: needs, OpID: opID, Subject: subject, Op: op,
 			CreatedAt: suiteStamped, Gen: 1, Writer: "suite-node",
 			Scope: suiteScope(subject, artifact),
 		},
@@ -173,13 +174,13 @@ func suitePayload(kind artifactsdomain.ObjectKind, artifact, id string) (
 		asset := uuid.NewSHA1(suiteNamespace, []byte("asset-"+id)).String()
 		return artifactsdomain.Subject{Kind: kind, ID: artifact + "." + asset},
 			artifactsdomain.OpCreate, artifactsdomain.AssetPayload{
-				V: 1, Name: "logo.png", ContentType: "image/png",
+				Name: "logo.png", ContentType: "image/png",
 				Object:    suiteObject("asset-"+id, "png bytes of "+id),
 				Authority: suiteAuthority(),
 			}
 	case artifactsdomain.KindReader:
 		return artifactsdomain.ReaderSubject("reader-" + id), artifactsdomain.OpPin,
-			artifactsdomain.ReaderPayload{V: 1, Artifact: artifact}
+			artifactsdomain.ReaderPayload{Artifact: artifact}
 	case artifactsdomain.KindSource:
 		sourced := uuid.NewSHA1(suiteNamespace, []byte("sourced-"+id)).String()
 		p := createPayload(sourced)
@@ -189,7 +190,7 @@ func suitePayload(kind artifactsdomain.ObjectKind, artifact, id string) (
 		return artifactsdomain.EvictionSubject(id), artifactsdomain.OpEviction, evictionOf(id, false)
 	case artifactsdomain.KindGeneration:
 		return artifactsdomain.GenerationSubject(2), artifactsdomain.OpGeneration,
-			artifactsdomain.Generation{V: 1, Generation: 2, By: "suite", StreamAt: suiteStamped}
+			artifactsdomain.Generation{Generation: 2, By: "suite", StreamAt: suiteStamped}
 	case artifactsdomain.KindBarrier:
 		return artifactsdomain.BarrierSubject(), artifactsdomain.OpBarrier, nil
 	case artifactsdomain.KindTrimmed:
@@ -216,7 +217,7 @@ func folderCreatePayload(id string) artifactsdomain.FolderCreatePayload {
 		panic(err)
 	}
 	return artifactsdomain.FolderCreatePayload{
-		V: 1, Owner: "suite", OwnerKind: iam.ActorHuman, MaxDepth: artifacts.MaxFolderDepth,
+		Owner: "suite", OwnerKind: iam.ActorHuman, MaxDepth: artifacts.MaxFolderDepth,
 		MaxFolders: artifacts.MaxFolders, MaxChildren: artifacts.MaxFolderChildren,
 		Folders: []artifactsdomain.FolderSpec{{
 			ID: artifactsdomain.FolderIDOf("suite-folder-"+id, 0).String(), Name: name, NameKey: key,
@@ -229,8 +230,8 @@ func folderCreatePayload(id string) artifactsdomain.FolderCreatePayload {
 // declares, with one remark named for id.
 func commentOpenPayload(id string) artifactsdomain.CommentOpenPayload {
 	return artifactsdomain.CommentOpenPayload{
-		V: 1, Remark: uuid.NewSHA1(suiteNamespace, []byte("remark-"+id)).String(),
-		Body: "Is this the right total for " + id + "?", Version: 1,
+		Remark: uuid.NewSHA1(suiteNamespace, []byte("remark-"+id)).String(),
+		Body:   "Is this the right total for " + id + "?", Version: 1,
 		Anchor: commentanchor.Anchor{Kind: commentanchor.KindHTML, Page: "index.html", Name: "summary"},
 		Quote:  "the total", Mentions: []string{"suite"}, MaxThreads: artifacts.MaxThreadsPerArtifact,
 		Notify: &artifactsdomain.CommentNotify{Agents: []artifactsdomain.Recipient{{
@@ -243,7 +244,7 @@ func brandAdoptPayload(kit string) artifactsdomain.BrandAdoptPayload {
 	css := []byte(":root{--brand-primary:#2450e6}")
 	sum := objstore.HashOf(css)
 	return artifactsdomain.BrandAdoptPayload{
-		V: 1, Kit: kit, KitVersion: 1, BrandJSON: []byte(`{"v":1}`), CSSSha: string(sum),
+		Kit: kit, KitVersion: 1, BrandJSON: []byte(`{"v":1}`), CSSSha: string(sum),
 		Files: []artifactsdomain.BrandFile{{
 			Slot: "css", ContentType: "text/css; charset=utf-8",
 			Object: suiteObject("brand-css-"+kit, string(css)),
@@ -252,8 +253,8 @@ func brandAdoptPayload(kit string) artifactsdomain.BrandAdoptPayload {
 	}
 }
 
-// carryingSuiteRecord is a record carrying exactly one versioned field, its
-// version left for the encoder to stamp.
+// carryingSuiteRecord is a record carrying field, and no versioned field it can
+// do without, what it needs left for the encoder to state.
 func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	artifact := suiteArtifact("carrying")
 	var (
@@ -270,7 +271,7 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 			brandAdoptPayload(artifact)
 	case "RecordEnvelope.Op move":
 		op, payload = artifactsdomain.OpMove, artifactsdomain.MovePayload{
-			V: 1, To: artifactsdomain.FolderIDOf("suite-folder-carrying", 0).String(),
+			To:        artifactsdomain.FolderIDOf("suite-folder-carrying", 0).String(),
 			Authority: suiteAuthority(),
 		}
 	case "CreatePayload.Folder":
@@ -297,7 +298,7 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		op, payload = artifactsdomain.OpCommentOpen, p
 	case "RecordEnvelope.Op inbox_marks":
 		subject, op = artifactsdomain.ReaderSubject("suite"), artifactsdomain.OpInboxMarks
-		payload = artifactsdomain.PersonMarks{V: 1, Handle: "suite", Gesture: artifactsdomain.MarkGesture{
+		payload = artifactsdomain.PersonMarks{Handle: "suite", Gesture: artifactsdomain.MarkGesture{
 			Read: []string{"suite-notice"}}, Positions: map[string]uint64{"suite-notice": 1}}
 	default:
 		return nil, fmt.Errorf("no suite record carries %s: add one here with its row", field.Name)
@@ -344,7 +345,7 @@ func suiteObject(name, content string) objstore.Object {
 func createPayload(artifact string) artifactsdomain.CreatePayload {
 	content := "<!doctype html><title>" + artifact + "</title>"
 	return artifactsdomain.CreatePayload{
-		V: 1, Artifact: artifact, Kind: artifacts.KindHTML, Title: "Suite " + artifact,
+		Artifact: artifact, Kind: artifacts.KindHTML, Title: "Suite " + artifact,
 		Owner: "suite", OwnerKind: iam.ActorHuman,
 		Version: artifactsdomain.VersionPayload{
 			Number: 1, VersionID: uuid.NewSHA1(suiteNamespace, []byte("v1-"+artifact)).String(),
@@ -375,18 +376,17 @@ func createPayloadOfKind(artifact string, kind artifacts.Kind) artifactsdomain.C
 	return p
 }
 
-// baseRecordKinds are the artifact kinds record version 1 shipped with. FROZEN:
-// a kind added since is a value an older build refuses, and needs its row.
+// baseRecordKinds are the artifact kinds of the base format. FROZEN: any other
+// kind is a value a build may refuse, and needs its row.
 var baseRecordKinds = []artifacts.Kind{
 	artifacts.KindHTML, artifacts.KindDoc, artifacts.KindSlides,
 	artifacts.KindDashboard, artifacts.KindSheet, artifacts.KindDesign,
 }
 
-// A KIND THE BASE FORMAT LACKED STAMPS ITS CREATE PAST IT: an older build's
-// apply refuses a kind it does not serve, so a create stamped at the base
-// version would be refused by older nodes and applied by newer ones, and the
-// fleet would diverge. Mutation: drop the brand kind's row and the brand kit's
-// create is stamped 1.
+// A CREATE OF A KIND THE BASE FORMAT LACKED NAMES IT: an older build's apply
+// refuses a kind it does not serve, so a create that named nothing would be
+// refused by older nodes and applied by newer ones, and the fleet would diverge.
+// Mutation: drop the brand kind's row and the brand kit's create needs nothing.
 func TestEveryArtifactKindTheBaseFormatLackedHasAVersionedRow(t *testing.T) {
 	t.Parallel()
 	for _, kind := range artifacts.Kinds {
@@ -399,10 +399,11 @@ func TestEveryArtifactKindTheBaseFormatLackedHasAVersionedRow(t *testing.T) {
 			t.Fatalf("%s: envelope: %v", kind, err)
 		}
 		base := slices.Contains(baseRecordKinds, kind)
-		if got := env.ReadableBy(1); got != base {
-			t.Errorf("a create of kind %q is stamped %d: a build reading the base format "+
-				"would apply it = %v, want %v; a kind added since the base format needs a "+
-				"versioned-field row at mutation.kind (record.go)", kind, env.V, got, base)
+		if got := len(env.Needs) == 0; got != base {
+			t.Errorf("a create of kind %q states it needs %q: a build reading the base "+
+				"format alone would apply it = %v, want %v; a kind added since the base "+
+				"format needs a versioned-field row at mutation.kind (record.go)", kind,
+				env.Needs, got, base)
 		}
 	}
 }
@@ -428,7 +429,7 @@ func createRecordOfKind(kind artifacts.Kind) ([]byte, error) {
 // evictionOf is node's eviction, or its readmission.
 func evictionOf(node string, readmit bool) artifactsdomain.Eviction {
 	return artifactsdomain.Eviction{
-		V: artifactsdomain.GateRecordVersion, NodeID: node, EvictedBy: "suite",
+		NodeID: node, EvictedBy: "suite",
 		EvictedAt: suiteStamped, Readmitted: readmit,
 	}
 }
@@ -443,8 +444,7 @@ func rawRecord(kind artifactsdomain.ObjectKind, id, writer, opID string, op arti
 	}
 	return artifactsdomain.Encode(artifactsdomain.MutationRecord{
 		RecordEnvelope: artifactsdomain.RecordEnvelope{
-			V: artifactsdomain.RecordVersion, OpID: opID,
-			Subject: artifactsdomain.Subject{Kind: kind, ID: id}, Op: op,
+			OpID: opID, Subject: artifactsdomain.Subject{Kind: kind, ID: id}, Op: op,
 			CreatedAt: suiteStamped, Gen: 1, Writer: writer,
 			Scope: artifactsdomain.ScopeSet{Subject: true},
 		},
@@ -496,4 +496,15 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 			},
 		})
 	return err
+}
+
+// recordPayload is the zero value of what a record of (kind, op) carries, off the
+// domain's own decoder.
+func recordPayload(kind, op string) (any, error) {
+	return artifactsdomain.DecodeMutation(artifactsdomain.MutationRecord{
+		RecordEnvelope: artifactsdomain.RecordEnvelope{
+			Subject: artifactsdomain.Subject{Kind: artifactsdomain.ObjectKind(kind)}, Op: artifactsdomain.OpKind(op),
+		},
+		Mutation: []byte(`{}`),
+	})
 }

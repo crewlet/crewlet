@@ -3,7 +3,6 @@ package worklet_test
 import (
 	"encoding/json"
 	"errors"
-	"strconv"
 	"testing"
 	"time"
 
@@ -152,7 +151,7 @@ func TestTheFeedBodyIsTheWholeRecord(t *testing.T) {
 // answered "no wake": the feed's consumer is the fleet's, so an ack here would
 // lose its wake for every peer.
 //
-// Mutation: answer the future-version arm with no wake, and the deferral is
+// Mutation: answer a record it cannot read with no wake, and the deferral is
 // gone.
 func TestARecordANewerBuildWroteIsDeferredToAPeer(t *testing.T) {
 	t.Parallel()
@@ -167,7 +166,7 @@ func TestARecordANewerBuildWroteIsDeferredToAPeer(t *testing.T) {
 	if err := json.Unmarshal(payload, &raw); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	raw["v"] = json.RawMessage(strconv.Itoa(worklet.RecordVersion + 1))
+	raw["needs"] = json.RawMessage(`["` + unreadField + `"]`)
 	if payload, err = json.Marshal(raw); err != nil {
 		t.Fatalf("re-encode: %v", err)
 	}
@@ -186,7 +185,7 @@ func feedRecord(subject worklet.Subject, op worklet.OpKind,
 
 	return worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.RecordVersion, OpID: "op-" + subject.ID,
+			OpID:    "op-" + subject.ID,
 			Subject: subject, Op: op, CreatedAt: at, Writer: "node-a",
 			Scope: worklet.ScopeSet{Subject: true, Container: "ENG"},
 		},

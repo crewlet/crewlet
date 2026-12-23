@@ -1,7 +1,7 @@
 package gitlet
 
 // A DIRECTORY'S LAST COMMITS ([GitTreeCommits]): each entry's commit as `git
-// log -1 -- <entry>` names it, an estate request that moves no RecordVersion.
+// log -1 -- <entry>` names it, an estate request that takes no versionedFields row.
 
 // TreeCommitsQuery is the commit that last changed each entry of a directory
 // (GitTreeCommits), a page at a time from GitQuery.Cursor, which is the

@@ -270,7 +270,7 @@ func domainConsumerConfig(name string, after uint64) jetstream.ConsumerConfig {
 		AckWait:       domainConsumerAckWait,
 		MaxAckPending: domainConsumerMaxAckPending,
 		// No MaxDeliver: a record this node cannot apply is a transient
-		// failure the loop retries or a version this build defers, never
+		// failure the loop retries or one this build defers, never
 		// poison, and a spent budget would leave the node silently past it.
 		MaxDeliver: -1,
 	}

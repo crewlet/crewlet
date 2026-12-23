@@ -224,10 +224,9 @@ func TestTheRetentionCutsOnTheLogsStampsNeverARecordsInstant(t *testing.T) {
 }
 
 // A ZERO STAMP OR SPAN CUTS NOTHING: a run the log has not recorded, a line,
-// a checkpoint or a clear with no stamp (no row this build writes, a row only
-// an older one could leave) outlive every retention, as an episode still
-// standing does; and an expiry carrying no span (an older build's, which
-// carried instants) removes nothing, while the next day's removes it all.
+// a checkpoint or a clear with no stamp (a row no record writes) outlive every
+// retention, as an episode still standing does; and an expiry carrying no span
+// removes nothing, while the next day's removes it all.
 // Mutation: drop a cut's zero test, or read a zero span as no retention, and a
 // case goes red.
 func TestAZeroStampOrSpanCutsNothing(t *testing.T) {

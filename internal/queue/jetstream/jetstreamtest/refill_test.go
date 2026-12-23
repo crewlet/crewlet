@@ -154,9 +154,7 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 			t.Errorf("%s is configured as %+v now, and was %+v", name, now, was)
 		}
 	}
-	if got := lettersFor(t, api, mail, "one", posted); got != posted {
-		t.Errorf("the reader was handed %d of %d letters", got, posted)
-	}
+	lettersFor(t, api, mail, "one", map[uint64]bool{}, posted)
 	// The refilled member leads, so each answer is its own copy's.
 	ask := time.NewTicker(500 * time.Millisecond) //fixedwait:liveness
 	defer ask.Stop()

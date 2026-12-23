@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // PackReferences declares code_packs: a row per pack bundle a push stored.
@@ -93,13 +94,12 @@ func checkLogRecordReferences(payload []byte) ([]objstore.RecordReference, error
 	if err != nil {
 		return nil, fmt.Errorf("gitlet: a record no build reads: %w", err)
 	}
-	if env.V > RecordVersion || !env.Subject.Kind.Valid() {
+	if why := unreadable(env); why != "" {
 		if !mayWriteCheckLogs(env) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("%w: the record on %s is version %d of a kind this build %s (it reads "+
-			"version %d), and the scope its writer stated reaches a repository's checks",
-			objstore.ErrRecordUnreadable, env.Subject, env.V, knownOrNot(env.Subject.Kind), RecordVersion)
+		return nil, fmt.Errorf("%w: the record on %s %s, and the scope its writer stated reaches a "+
+			"repository's checks", objstore.ErrRecordUnreadable, env.Subject, why)
 	}
 	if env.Subject.Kind != KindChecks || env.Op != OpCheckFinished {
 		return nil, nil
@@ -173,14 +173,12 @@ func packRecordReferences(payload []byte) ([]objstore.RecordReference, error) {
 	if err != nil {
 		return nil, fmt.Errorf("gitlet: a record no build reads: %w", err)
 	}
-	if env.V > RecordVersion || !env.Subject.Kind.Valid() {
+	if why := unreadable(env); why != "" {
 		if !mayWritePacks(env) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("%w: the record on %s is version %d of a kind this build "+
-			"%s (it reads version %d), and the scope its writer stated reaches a repository",
-			objstore.ErrRecordUnreadable, env.Subject, env.V, knownOrNot(env.Subject.Kind),
-			RecordVersion)
+		return nil, fmt.Errorf("%w: the record on %s %s, and the scope its writer stated reaches a "+
+			"repository", objstore.ErrRecordUnreadable, env.Subject, why)
 	}
 	if env.Subject.Kind != KindRepo || !slices.Contains(packOps, env.Op) {
 		return nil, nil
@@ -273,12 +271,15 @@ func removed(repoID string, ids []string) []objstore.RecordReference {
 	return out
 }
 
-// knownOrNot words whether this build knows a kind.
-func knownOrNot(k ObjectKind) string {
-	if k.Valid() {
-		return "knows"
+// unreadable says why this build cannot read a record, "" where it can.
+func unreadable(env RecordEnvelope) string {
+	if !env.Subject.Kind.Valid() {
+		return "is of a kind this build has never heard of"
 	}
-	return "has never heard of"
+	if unread := versionedFields.Unread(env.Needs); len(unread) > 0 {
+		return "needs " + words.And(unread) + ", which this build does not read"
+	}
+	return ""
 }
 
 // mayWritePacks reports whether a record this build cannot read may write a

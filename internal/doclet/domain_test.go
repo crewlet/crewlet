@@ -210,9 +210,9 @@ func TestATrimmedRecordIntersectsNothing(t *testing.T) {
 }
 
 // TestTheTrimmedRecordIsItsLiteral: through the encoder the trim calls, so what
-// is pinned is what is appended — the base version whatever this build reads,
-// the writer the eviction gate reads, the floor in the subject, no operation —
-// and the framework's own check of it passes.
+// is pinned is what is appended — nothing needed of a reader, the writer the
+// eviction gate reads, the floor in the subject, no operation — and the
+// framework's own check of it passes.
 func TestTheTrimmedRecordIsItsLiteral(t *testing.T) {
 	t.Parallel()
 	body, err := doclet.EncodeTrimmed(statelog.TrimmedEnvelope(statelog.Position{
@@ -224,7 +224,7 @@ func TestTheTrimmedRecordIsItsLiteral(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if env.V != 1 || env.OpID != "" || env.Writer != "node-a" || env.Gen != 3 ||
+	if len(env.Needs) != 0 || env.OpID != "" || env.Writer != "node-a" || env.Gen != 3 ||
 		env.Op != doclet.OpTrimmed || env.Subject != (doclet.Subject{Kind: doclet.KindTrimmed, ID: "3.42"}) {
 		t.Fatalf("the trimmed record decodes as %+v", env)
 	}

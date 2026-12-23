@@ -23,14 +23,11 @@ import (
 // wakeRecord is a valid committed record, as the broker hands one to the feed.
 //
 // BUILT AND ENCODED rather than written through the store, because these cases
-// are about records this build would never WRITE — a newer build's version, a
+// are about records this build would never WRITE — a newer build's field, a
 // kind that carries no payload — and a harness that could only produce what
 // the writer produces could not state them.
 func wakeRecord(t *testing.T, rec chatlet.MutationRecord) changefeed.Record {
 	t.Helper()
-	if rec.V == 0 {
-		rec.V = chatlet.RecordVersion
-	}
 	payload, err := chatlet.Encode(rec)
 	if err != nil {
 		t.Fatalf("encode the record: %v", err)
@@ -42,7 +39,7 @@ func wakeRecord(t *testing.T, rec chatlet.MutationRecord) changefeed.Record {
 func aPost() chatlet.MutationRecord {
 	return chatlet.MutationRecord{
 		RecordEnvelope: chatlet.RecordEnvelope{
-			V: chatlet.RecordVersion, OpID: "op-1",
+			OpID:    "op-1",
 			Subject: chatlet.MessageSubject("room-1"),
 			Op:      chatlet.OpPost, Writer: "node-a",
 		},
@@ -199,7 +196,7 @@ func TestTheFeedDefersANewerBuildsRecordToAPeerThatCanReadIt(t *testing.T) {
 	if err := json.Unmarshal(payload, &raw); err != nil {
 		t.Fatalf("read the record back: %v", err)
 	}
-	raw["v"] = chatlet.RecordVersion + 1
+	raw["needs"] = []string{"MessagePost.Later"}
 	future, err := json.Marshal(raw)
 	if err != nil {
 		t.Fatalf("re-encode: %v", err)
@@ -228,10 +225,10 @@ func TestTheFeedDefersANewerBuildsRecordToAPeerThatCanReadIt(t *testing.T) {
 func TestTheFeedRefusesBytesThatAreNotARecord(t *testing.T) {
 	t.Parallel()
 	_, _, err := chatlet.NewTranslator(nil).Translate(t.Context(),
-		changefeed.Record{Payload: []byte(`{"v":0}`), Key: "chat.message.room-1"})
+		changefeed.Record{Payload: []byte(`{}`), Key: "chat.message.room-1"})
 	if err == nil {
-		t.Fatal("a payload with no version was accepted — a record that does " +
-			"not state its version cannot be told apart from a newer build's")
+		t.Fatal("a payload naming no subject was accepted — there is no room " +
+			"it could wake anybody about")
 	}
 }
 

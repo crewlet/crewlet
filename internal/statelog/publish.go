@@ -962,10 +962,9 @@ func (p *Publisher) refuseFromSnapshot(req Request, snap Snap) error {
 	if snap.Deferred {
 		return &Unavailable{
 			Reason: ReasonDeferred,
-			Detail: fmt.Sprintf("this node holds a record at version %d it cannot "+
-				"decode, at %s, whose scope covers %s, so its rows are stale here "+
-				"and another node can serve this write",
-				snap.Deferral.Version, snap.Deferral.Position, req.Subject),
+			Detail: fmt.Sprintf("this node holds %s, and its scope covers %s, so "+
+				"its rows are stale here and another node can serve this write",
+				snap.Deferral.Told(), req.Subject),
 			Position: snap.Deferral.Position,
 			OpID:     req.OpID,
 		}

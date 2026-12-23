@@ -21,7 +21,7 @@ func TestAMessageKeepsAFaultyPinAsAStrangers(t *testing.T) {
 		{faulty, &types.WorkingFor{Kind: types.WorkingForStranger}},
 		{pinned, pinned},
 	} {
-		if got := workingForOf(MutationRecord{V: RecordVersion, WorkingFor: c.carrier}); !reflect.DeepEqual(got, c.want) {
+		if got := workingForOf(MutationRecord{WorkingFor: c.carrier}); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("a record carrying %+v keeps %+v, want %+v", c.carrier, got, c.want)
 		}
 	}

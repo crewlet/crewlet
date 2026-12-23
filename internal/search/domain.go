@@ -93,9 +93,6 @@ func (Domain) Stream() statelog.StreamSpec {
 	}
 }
 
-// RecordVersion is the record shape this build reads.
-func (Domain) RecordVersion() int { return RecordVersion }
-
 // RecordFields is every versioned field this build reads.
 func (Domain) RecordFields() statelog.RecordFields { return versionedFields.Clone() }
 
@@ -106,7 +103,7 @@ func (Domain) Envelope(payload []byte) (statelog.Envelope, error) {
 		return statelog.Envelope{}, err
 	}
 	return statelog.Envelope{
-		V:       env.V,
+		Needs:   env.Needs,
 		Kind:    string(env.Subject.Source),
 		Subject: statelog.Subject{Kind: string(env.Subject.Source), ID: env.Subject.ID},
 		Op:      string(env.Op),
@@ -117,7 +114,8 @@ func (Domain) Envelope(payload []byte) (statelog.Envelope, error) {
 	}, nil
 }
 
-// InstallsGate reports a record whose unknown version must STOP the applier.
+// InstallsGate reports a record that must STOP the applier where it needs a
+// field this build does not read.
 //
 // FALSE, ALWAYS, and it is a claim about this domain rather than a default. A
 // gate is a rule under which a durable record produces no rows on ANY node —

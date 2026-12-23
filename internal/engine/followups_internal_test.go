@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
-	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -31,23 +30,27 @@ import (
 
 // A FOLLOW-UP'S RECORDS WAIT FOR EVERY READER: its fire's record, and a
 // seat's set of one, are written only once every node the executor log counts
-// reads executordomain.FollowUpRecordVersion, so no older applier defers them
-// and holds the log back behind them; the fire is left due, the set refused.
+// says it reads executordomain.FollowUpNeeds, so no older applier defers them and
+// holds the log back behind them; the fire is left due, the set refused.
 //
-// Mutation: gate on the version before, or record the fire or the set
+// Mutation: gate on one of the fields alone, or record the fire or the set
 // ungated, and a case goes red.
 func TestAFollowUpsRecordsWaitForEveryReader(t *testing.T) {
 	t.Parallel()
-	version := executordomain.FollowUpRecordVersion
+	needs := executordomain.FollowUpNeeds()
 	for name, tc := range map[string]struct {
-		rows []coord.NodePositions
+		rows []fieldReader
 		want string
 	}{
-		"every log reader at the version": {rows: []coord.NodePositions{mediaRow("data-a", version),
-			mediaRow("data-b", version+1)}},
-		"a log reader at the version before": {rows: []coord.NodePositions{mediaRow("data-a", version),
-			mediaRow("data-b", version-1)}, want: "node data-b reads the executor log to record version"},
-		"a log reader that has not said": {rows: []coord.NodePositions{mediaRow("data-a", version)},
+		"every log reader reads them": {rows: []fieldReader{mediaRow("data-a", needs),
+			mediaRow("data-b", readsAll())}},
+		"a log reader that lacks the last of them": {rows: []fieldReader{mediaRow("data-a", needs),
+			mediaRow("data-b", readsWithout(needs[len(needs)-1]))}, want: "node data-b does not read"},
+		"a log reader that lacks the first of them": {rows: []fieldReader{mediaRow("data-a", needs),
+			mediaRow("data-b", readsWithout(needs[0]))}, want: "node data-b does not read"},
+		"a log reader that has not said": {rows: []fieldReader{mediaRow("data-a", needs), mediaRow("data-b", nil)},
+			want: "node data-b has not said"},
+		"a live log reader with no row": {rows: []fieldReader{mediaRow("data-a", needs)},
 			want: "node data-b has not said"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -75,13 +78,11 @@ func TestAFollowUpsRecordsWaitForEveryReader(t *testing.T) {
 
 // beforeReaders is a node of a fleet whose executor log two data nodes read,
 // data-a and data-b, each as rows say of it.
-func beforeReaders(t *testing.T, rows ...coord.NodePositions) *Engine {
+func beforeReaders(t *testing.T, rows ...fieldReader) *Engine {
 	t.Helper()
 	fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
 	for _, row := range rows {
-		if err := fleet.PutPositions(t.Context(), row); err != nil {
-			t.Fatal(err)
-		}
+		row.join(t, fleet)
 	}
 	data := placement.Roles(placement.RoleData, placement.RoleSeats)
 	sayStamp(t, leases, "data-a", data, sandbox.MediaStampVersion)
@@ -93,33 +94,35 @@ func beforeReaders(t *testing.T, rows ...coord.NodePositions) *Engine {
 
 // A FOLLOW-UP'S WORK ITEM WAITS FOR EVERY READER, AND THE FOLLOW-UP DOES NOT:
 // beside a node the executor log counts that reads a follow-up but not its item
-// (executordomain.FollowUpItemRecordVersion) it is set naming none, so a rolling
+// (executordomain.FollowUpItemNeeds) it is set naming none, so a rolling
 // upgrade never costs a seat its follow-up; only a node that reads no follow-up
 // holds it back.
 //
-// Mutation: gate the item on the follow-up's own version, refuse the follow-up
+// Mutation: gate the item on what a follow-up without one needs, refuse the follow-up
 // where its item must wait, or leave the item out for a fleet that reads it.
 func TestAFollowUpsWorkItemWaitsForEveryReader(t *testing.T) {
 	t.Parallel()
-	itemRead, read := executordomain.FollowUpItemRecordVersion, executordomain.FollowUpRecordVersion
+	item, read := executordomain.FollowUpItemNeeds(), executordomain.FollowUpNeeds()
 	for name, tc := range map[string]struct {
-		// other is the version data-b reads beside a data-a of this build.
-		other int
+		// other is what data-b reads beside a data-a of this build.
+		other []string
 		named bool
 		why   string
 	}{
-		"every node reads the item":       {other: itemRead, named: true},
-		"a node a version before it":      {other: itemRead - 1},
-		"a node at the follow-ups' first": {other: read},
-		"a node that reads no follow-up": {other: read - 1,
-			why: "node data-b reads the executor log to record version"},
+		"every node reads the item": {other: item, named: true},
+		"a node that lacks the item alone": {other: readsWithout(slices.DeleteFunc(slices.Clone(item), func(f string) bool {
+			return slices.Contains(read, f)
+		})...)},
+		"a node of the follow-ups' first build": {other: read},
+		"a node that reads no follow-up": {other: readsWithout(item...),
+			why: "node data-b does not read"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e := beforeReaders(t, mediaRow("data-a", itemRead), mediaRow("data-b", tc.other))
-			item := workletTask
+			e := beforeReaders(t, mediaRow("data-a", readsAll()), mediaRow("data-b", tc.other))
+			task := workletTask
 			n, why := e.followUpAsRead(t.Context(), executordomain.NewFollowUp{ID: uuid.New(), Handle: "swe",
-				Turn: uuid.NewString(), Task: "x", WorkItem: &item})
+				Turn: uuid.NewString(), Task: "x", WorkItem: &task})
 			if (why == "") != (tc.why == "") || !strings.Contains(why, tc.why) {
 				t.Errorf("the follow-up waits for %q, want %q", why, tc.why)
 			}
