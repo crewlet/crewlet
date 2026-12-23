@@ -332,6 +332,12 @@ func (e Ending) Validate() error {
 		return fmt.Errorf("the ending counts %d runs that did not start in a session, and it holds 0 to %d of a "+
 			"valid UTF-8 id of 1 to %d bytes", u.Times, UnstartedLimit, SessionIDMaxBytes)
 	}
+	// THE WRITER'S ALONE: an apply takes any id inside its bound ([Ending.Within]),
+	// so two builds side by side apply one record alike.
+	if _, odd := e.NameableSessions(); odd > 0 {
+		return fmt.Errorf("the ending names %d sessions by an id that is not letters, digits, - and _, at most %d "+
+			"of them", odd, SessionIDMaxBytes)
+	}
 	return nil
 }
 

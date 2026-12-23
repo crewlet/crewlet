@@ -4752,6 +4752,12 @@ func (c *Coordinator) recordEnd(ctx context.Context, end TurnEnd) error {
 		return nil
 	}
 	end.Ending.Failure = executorkeep.Excerpt(end.Ending.Failure, executorkeep.FailureMaxBytes)
+	var left int
+	if end.Ending, left = end.Ending.NameableSessions(); left > 0 {
+		log.WarnContext(ctx, "executor_turn_end_sessions_unnamed", "turn_id", end.TurnID, "sessions", left,
+			"detail", "the end leaves out each session whose id is not letters, digits, - and _ within its bound, "+
+				"since the executor log would refuse the whole end")
+	}
 	minted, err := c.keep.MintedAt(ctx, end.TurnID, end.WorkKey, end.WorkSince)
 	if err != nil {
 		return fmt.Errorf("sandbox: the operations of turn %s could not be minted to record its end: %w",
