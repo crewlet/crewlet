@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -363,9 +364,10 @@ func logReaderGate(t *testing.T, needs []string, got func(sandbox.SessionPolicy)
 // read term for each round trip. The records of what the nodes read count one:
 // few enough are read at once ([saidReadsAtOnce]) that none is asked for twice.
 // The log's evictions are this node's own rows. A second at least stays spare,
-// and the figure is MediaReadersRoom's doc's.
+// and the figure is MediaReadersRoom's doc's. That the register is listed once is
+// [mediaFleet]'s to hold.
 //
-// Mutation: drop a listing or the pointer, raise coord.MaxReadFields to 96, or
+// Mutation: drop a part, raise coord.MaxReadFields to 96, or
 // ask for every counted node's record at once.
 func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 	t.Parallel()
@@ -374,24 +376,39 @@ func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 		widest[w.Class] = max(widest[w.Class], w.Stored())
 	}
 	cross := func(n int) time.Duration { return jsapi.Crossing(n, objstore.MiBPace) }
-	node := cross(coord.SmallValueBytes) + cross(widest[coord.PositionClass]) +
-		cross(widest[coord.RecordReadsClass]) + cross(widest[coord.CaptureStampClass]) +
-		cross(widest[coord.RetirementClass])
-	const listings, keyed = 4, 1
+	fleet := func(class string) time.Duration {
+		return time.Duration(coord.MaxMaintenanceParticipants) * cross(widest[class])
+	}
 	if at, again := saidReadsAtOnce*cross(widest[coord.RecordReadsClass]),
 		jsprovision.ReadTerm+jsprovision.ReAsk; at >= again {
 		t.Errorf("%d records at once cross in %v at the floor, and a read is asked again after %v: "+
 			"ask for fewer at once", saidReadsAtOnce, at, again)
 	}
-	pointer := cross(coord.MaxPointerBytes) + jsprovision.ReadTerm
-	reads := pointer + time.Duration(coord.MaxMaintenanceParticipants)*node + (listings+keyed)*jsprovision.ReadTerm
+	var reads time.Duration
+	var parts []string
+	for _, part := range []struct {
+		what  string
+		takes time.Duration
+	}{
+		{"the activation pointer", cross(coord.MaxPointerBytes) + jsprovision.ReadTerm},
+		{"the listing of live nodes", time.Duration(coord.MaxMaintenanceParticipants)*cross(coord.SmallValueBytes) +
+			jsprovision.ReadTerm},
+		{"the register's listing", jsprovision.ReadTerm},
+		{"its position rows", fleet(coord.PositionClass)},
+		{"its capture stamp records", fleet(coord.CaptureStampClass)},
+		{"its retirements", fleet(coord.RetirementClass)},
+		{"what each node reads, by key", fleet(coord.RecordReadsClass) + jsprovision.ReadTerm},
+	} {
+		reads += part.takes
+		parts = append(parts, fmt.Sprintf("%s %v", part.what, part.takes.Round(10*time.Millisecond)))
+	}
 	if spare := sandbox.MediaReadersRoom - reads; spare < time.Second {
 		t.Errorf("the gate's reads take %v at the floor and leave %v of its room, %v, want a second at least: "+
-			"lower what a record may hold (coord.MaxReadFields)", reads, spare, sandbox.MediaReadersRoom)
+			"make the part that grew cheaper (%s)", reads, spare, sandbox.MediaReadersRoom, strings.Join(parts, ", "))
 	}
-	if got := reads.Round(100 * time.Millisecond).String(); got != "29s" {
-		t.Errorf("the gate's reads take %s at the floor, and sandbox.MediaReadersRoom's doc states 29s: "+
-			"restate it", got)
+	if got := reads.Round(100 * time.Millisecond).String(); got != "27s" {
+		t.Errorf("the gate's reads take %s at the floor (%s), and sandbox.MediaReadersRoom's doc states 27s: "+
+			"restate it", got, strings.Join(parts, ", "))
 	}
 }
 
@@ -414,14 +431,8 @@ func TestEveryUnknownKeepsMediaInlineAsUnknown(t *testing.T) {
 		"live nodes that cannot be listed": {leases: func() coord.Backend {
 			return unlistedNodes{coordmemory.New()}
 		}},
-		"capture stamp records that cannot be read": {fleet: func(f *rosterFleet) coord.Fleet {
-			return mediaFleet{rosterFleet: f, stampsErr: failed}
-		}},
 		"what each node reads that cannot be read": {fleet: func(f *rosterFleet) coord.Fleet {
 			return mediaFleet{rosterFleet: f, readsErr: failed}
-		}},
-		"retirements that cannot be read": {fleet: func(f *rosterFleet) coord.Fleet {
-			return mediaFleet{rosterFleet: f, retiredErr: failed}
 		}},
 		"no node the log counts": {},
 		"no coordination store":  {leases: func() coord.Backend { return nil }},
@@ -638,21 +649,30 @@ func btoi(b bool) int {
 }
 
 // mediaFleet is a fleet whose capture stamp records and retirements are the
-// case's, each at the instant it names, or fail.
+// case's, each at the instant it names, and whose reads by key may fail.
 type mediaFleet struct {
 	*rosterFleet
-	stamps                []coord.CaptureStampRecord
-	retired               []coord.NodeRetirement
-	stampsErr, retiredErr error
-	readsErr              error
+	stamps   []coord.CaptureStampRecord
+	retired  []coord.NodeRetirement
+	readsErr error
 }
 
-func (f mediaFleet) CaptureStamps(context.Context) ([]coord.CaptureStampRecord, error) {
-	return f.stamps, f.stampsErr
+func (f mediaFleet) NodeRecords(ctx context.Context) (coord.NodeRecords, error) {
+	nodes, err := f.rosterFleet.NodeRecords(ctx)
+	nodes.CaptureStamps, nodes.Retirements = f.stamps, f.retired
+	return nodes, err
 }
 
-func (f mediaFleet) NodeRetirements(context.Context) ([]coord.NodeRetirement, error) {
-	return f.retired, f.retiredErr
+// errListedApart refuses a listing of one class of the register: the gate reads
+// the nodes' records in one, which is all its room is counted for.
+var errListedApart = errors.New("the gate listed one class of the register by itself")
+
+func (mediaFleet) Positions(context.Context) ([]coord.NodePositions, error) {
+	return nil, errListedApart
+}
+
+func (mediaFleet) NodeRetirements(context.Context) ([]coord.NodeRetirement, error) {
+	return nil, errListedApart
 }
 
 func (f mediaFleet) RecordReadsOf(ctx context.Context, log, node string) (coord.RecordReads, bool, error) {
@@ -665,17 +685,17 @@ func (f mediaFleet) RecordReadsOf(ctx context.Context, log, node string) (coord.
 // unreadablePositions is a fleet whose position register cannot be read.
 type unreadablePositions struct{ *rosterFleet }
 
-func (unreadablePositions) Positions(context.Context) ([]coord.NodePositions, error) {
-	return nil, errors.New("the store did not answer")
+func (unreadablePositions) NodeRecords(context.Context) (coord.NodeRecords, error) {
+	return coord.NodeRecords{}, errors.New("the store did not answer")
 }
 
 // silentPositions is a fleet whose position register answers no read before
 // its reader stops waiting.
 type silentPositions struct{ *rosterFleet }
 
-func (silentPositions) Positions(ctx context.Context) ([]coord.NodePositions, error) {
+func (silentPositions) NodeRecords(ctx context.Context) (coord.NodeRecords, error) {
 	<-ctx.Done()
-	return nil, ctx.Err()
+	return coord.NodeRecords{}, ctx.Err()
 }
 
 // unlistedNodes is a coordination store whose live nodes cannot be listed.

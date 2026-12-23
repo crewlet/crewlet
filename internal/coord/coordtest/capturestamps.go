@@ -1,7 +1,6 @@
 package coordtest
 
 import (
-	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -27,21 +26,21 @@ var captureStampCases = []fleetCase{
 			ByKind: iam.ActorOperator, At: time.Now().UTC()}); err != nil {
 			h.t.Fatal(err)
 		}
-		got, err := h.node().CaptureStamps(h.ctx)
+		nodes, err := h.node().NodeRecords(h.ctx)
+		got, retired := nodes.CaptureStamps, nodes.Retirements
 		if err != nil || len(got) != 1 || got[0].NodeID != "node-9" || got[0].CaptureStampVersion != 1 ||
 			got[0].At.IsZero() || got[0].StoredAt.IsZero() {
 			h.t.Fatalf("the records read %+v, %v, want node-9's at 1 alone, its instants filled", got, err)
 		}
-		retired, err := h.node().NodeRetirements(h.ctx)
-		if err != nil || len(retired) != 1 {
-			h.t.Fatalf("the retirements read %+v, %v", retired, err)
+		if len(retired) != 1 {
+			h.t.Fatalf("the retirements read %+v, want node-9's", retired)
 		}
 		if !retired[0].Stands(got[0].StoredAt) {
 			h.t.Errorf("node-9's retirement, stored at %v, does not stand against the record it wrote "+
 				"before, stored at %v", retired[0].StoredAt, got[0].StoredAt)
 		}
 	}},
-	{"a record is filed apart from the rows and retirements beside it", func(h *fleetHarness) {
+	{"one listing answers each node's row, record and retirement, and nothing filed beside them", func(h *fleetHarness) {
 		if err := h.f.PutPositions(h.ctx, coord.NodePositions{NodeID: "node-1",
 			Domains: map[string]coord.DomainPosition{}}); err != nil {
 			h.t.Fatal(err)
@@ -54,14 +53,23 @@ var captureStampCases = []fleetCase{
 			CaptureStampVersion: 1}); err != nil {
 			h.t.Fatal(err)
 		}
+		if err := h.f.PutRecordReads(h.ctx, coord.RecordReads{Log: "tracker", NodeID: "node-4",
+			Fields: []string{}}); err != nil {
+			h.t.Fatal(err)
+		}
 		peer := h.node()
-		stamps, err := peer.CaptureStamps(h.ctx)
-		if err != nil || len(stamps) != 1 || stamps[0].NodeID != "node-3" {
-			h.t.Errorf("the records read %+v, %v, want node-3's alone", stamps, err)
+		nodes, err := peer.NodeRecords(h.ctx)
+		if err != nil || len(nodes.Positions) != 1 || len(nodes.CaptureStamps) != 1 || len(nodes.Retirements) != 1 ||
+			nodes.Positions[0].NodeID != "node-1" || nodes.Retirements[0].NodeID != "node-2" ||
+			nodes.CaptureStamps[0].NodeID != "node-3" {
+			h.t.Fatalf("the nodes' records read %+v, %v, want node-1's row, node-2's retirement and node-3's "+
+				"record", nodes, err)
+		}
+		if nodes.Positions[0].StoredAt.IsZero() || nodes.Retirements[0].StoredAt.IsZero() {
+			h.t.Errorf("a record came without the instant the store took it: %+v", nodes)
 		}
 		rows, err := peer.Positions(h.ctx)
-		if err != nil || !slices.EqualFunc(rows, []string{"node-1"},
-			func(r coord.NodePositions, id string) bool { return r.NodeID == id }) {
+		if err != nil || len(rows) != 1 || rows[0].NodeID != "node-1" {
 			h.t.Errorf("the positions read %+v, %v, want node-1's row alone", rows, err)
 		}
 	}},
@@ -72,8 +80,8 @@ var captureStampCases = []fleetCase{
 				h.t.Errorf("the record %+v was written", bad)
 			}
 		}
-		if got, err := h.node().CaptureStamps(h.ctx); err != nil || len(got) != 0 {
-			h.t.Errorf("the records read %+v, %v after two refusals, want none", got, err)
+		if got, err := h.node().NodeRecords(h.ctx); err != nil || len(got.CaptureStamps) != 0 {
+			h.t.Errorf("the records read %+v, %v after two refusals, want none", got.CaptureStamps, err)
 		}
 	}},
 }

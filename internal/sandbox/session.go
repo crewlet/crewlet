@@ -1408,12 +1408,12 @@ const keepReadRoom = sessionRecordBudget
 
 // MediaReadersRoom is the room the read of the policy and who reads a capture
 // naming media is held to ([SessionPolicy.MediaApart]): the activation pointer,
-// four listings of small values (the live nodes' presences, the position
-// register's rows, the nodes' capture stamp records and the retired node ids),
-// each counted node's record of what it reads on the executor log, by key, and
-// that log's evictions, this node's own rows. COMPUTED, 29 s for a fleet at its widest
+// the live nodes' presences, what the positions register holds of each node (its
+// row, its capture stamp record and its retirement, one listing), each counted
+// node's record of what it reads on the executor log, by key, and that log's
+// evictions, this node's own rows. COMPUTED, 27 s for a fleet at its widest
 // (coord.MaxMaintenanceParticipants nodes, each record at its widest, each reply
-// at the floor pace, a read term a read; internal/engine's
+// at the floor pace, a read term a round trip; internal/engine's
 // TestTheMediaGatesReadsFitItsRoomAtTheFloor, which keeps a second spare), so a
 // record's budget ([sessionRecordBudget]) holds them. Past it the take keeps its media inline,
 // logged with why. Read before the take's budget begins
