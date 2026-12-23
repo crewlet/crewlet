@@ -80,6 +80,7 @@ func TestANodeBelowTheFloorAdoptsWhileRunning(t *testing.T) {
 			// uses: never another derivation of the file's name.
 			return filepath.Join(snapDir, m.Artifact)
 		},
+		Holds: holdsNothing,
 	})
 	if err != nil {
 		t.Fatalf("NewDonor: %v", err)
@@ -740,8 +741,9 @@ func (l *listingWindow) ended() func() error {
 	return l.listed
 }
 
-// quietHeartbeat stops the heartbeat requesting anything of s, so a case that
-// drives the restore or the rejoin itself is the only caller.
+// quietHeartbeat stops the heartbeat requesting anything more of s, so a case that
+// drives the restore or the rejoin itself is the only caller. A request already under
+// way runs on.
 func quietHeartbeat(s *stateLog) {
 	s.rejoinMu.Lock()
 	defer s.rejoinMu.Unlock()
@@ -1121,6 +1123,25 @@ func TestABootWhoseJoinMetAFaultOfItsOwnComesUpBehind(t *testing.T) {
 		t.Fatalf("the tracker's rows stand at %d after a join that installed "+
 			"nothing, want the %d they held", got.Seq, at.Seq)
 	}
+}
+
+// THE REJOIN A HEARTBEAT ASKED FOR IS THE ONE THAT RUNS, whatever becomes of the
+// field after: a case takes it away while a request may be under way ([quietHeartbeat]).
+//
+// Mutation: read the field again as the request runs; the race detector reports the
+// two, and a request that loses the race calls nothing.
+func TestTheRejoinAHeartbeatAskedForIsTheOneThatRuns(t *testing.T) {
+	t.Parallel()
+	db, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, estateLogs())
+	t.Cleanup(func() { _ = db.Close() })
+	ctx, cancel := context.WithCancel(t.Context())
+	asked := make(chan struct{})
+	s := &stateLog{nodeID: "node-0", db: db, run: ctx, stop: cancel,
+		rejoin: func(context.Context) error { close(asked); return nil }}
+	t.Cleanup(s.Stop)
+	s.requestRejoin(time.Now())
+	quietHeartbeat(s)
+	<-asked
 }
 
 // A LOST ESTATE IS REOPENED ON THE NEXT HEARTBEAT; THE FLEET IS ASKED ON ITS

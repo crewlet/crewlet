@@ -107,7 +107,9 @@ test("a failed read is counted, named, and explained", async () => {
 });
 
 // A RUN WHOSE OWNER STOPPED IS SAID AS INTERRUPTED, never as running: the
-// engine closed it, and the head says it did not finish and why.
+// engine closed it, and the head says it did not finish, why, and what it had
+// cost by then, as it does of one that failed. Mutation: say only why, and
+// tokens the company paid for go unsaid.
 test("an interrupted run reads as interrupted, with the engine's reason", () => {
   const stopped: ViewRun = {
     ...running,
@@ -123,6 +125,17 @@ test("an interrupted run reads as interrupted, with the engine's reason", () => 
   });
   expect(runWords(stopped, NOW)).toBe(
     "The last deep run stopped 1 hour ago. The engine stopped during the run, so it did not finish.",
+  );
+  const budget = { tokens: 1_200_000, tokens_ceiling: 2_000_000, minutes: 13, minutes_ceiling: 20 };
+  expect(runWords({ ...stopped, budget }, NOW)).toBe(
+    "The last deep run stopped 1 hour ago, having used 1.2M of 2M tokens in 13 of 20 minutes. The engine stopped during the run, so it did not finish.",
+  );
+  const failed: ViewRun = { ...stopped, status: "failed", reason: "The model did not answer." };
+  expect(runWords({ ...failed, budget }, NOW)).toBe(
+    "The last deep run did not finish, having used 1.2M of 2M tokens in 13 of 20 minutes. The model did not answer.",
+  );
+  expect(runWords({ ...failed, budget: { ...budget, tokens: 0 } }, NOW)).toBe(
+    "The last deep run did not finish. The model did not answer.",
   );
 });
 

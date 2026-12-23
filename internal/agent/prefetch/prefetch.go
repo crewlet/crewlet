@@ -119,14 +119,19 @@ type Blocks struct {
 	// behind newer mail, so running one later would answer it twice. The dispatch
 	// drops a redelivery of their wake or the shown edit's, never a later edit's.
 	// Not bound-dropped messages or the seat's own. Empty if the read stopped short.
-	ThreadContextAnswered []Answered
+	ThreadContextAnswered []ShownMessage
+
+	// ThreadContextShown is every message this block showed the turn but the
+	// seat's own, whoever wrote it. THE TURN WAS SHOWN THEM AND OWES THEM NOTHING:
+	// a message that asks the seat for something still gets a turn of its own, and
+	// one that asks nothing is not told twice (ADR-0120). Never one a bound dropped.
+	ThreadContextShown []ShownMessage
 }
 
-// Answered is one waiting message a thread block showed its turn: the
-// backend's own id for it, and the version it was shown at, empty for a
-// message never edited ([notify.Message.Version]). See
-// [Blocks.ThreadContextAnswered].
-type Answered struct {
+// ShownMessage is one message a thread block showed its turn: the backend's own
+// id for it, and the version it was shown at, empty for a message never edited
+// ([notify.Message.Version]).
+type ShownMessage struct {
 	ID      string
 	Version string
 }
@@ -396,7 +401,7 @@ func (f *Fetcher) Fetch(ctx context.Context, r Request) Blocks {
 		blocks.ThreadContext, blocks.ThreadContextPosts = block.text, block.posts
 		blocks.ThreadContextRead = block.read
 		blocks.ThreadContextStoppedShort = block.stoppedShort
-		blocks.ThreadContextAnswered = block.answered
+		blocks.ThreadContextAnswered, blocks.ThreadContextShown = block.answered, block.shown
 	})
 	wg.Wait()
 	return blocks
@@ -434,6 +439,6 @@ func recoverThread(b *Blocks) {
 		// And what it says the turn was shown: a panicked render showed
 		// nothing, and a message recorded as answered by a turn that never
 		// saw it would be dropped unanswered.
-		b.ThreadContextAnswered = nil
+		b.ThreadContextAnswered, b.ThreadContextShown = nil, nil
 	}
 }

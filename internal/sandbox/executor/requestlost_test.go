@@ -147,7 +147,7 @@ var lostRows = map[string]lostRow{
 	executor.OpenCodeName: {into: func(p executor.Paths) string { return appendTo(p.OpenCodeRequestLost()) },
 		lost: []string{"", "a word of nobody's"}},
 	executor.QwenCodeName: {into: func(p executor.Paths) string {
-		return ofSession(p) + `d=` + shellword.Quote(p.QwenDir()) + `/projects/-work/chats; mkdir -p "$d" && cat >> "$d/$s.jsonl"`
+		return ofSession(p) + `d=` + shellword.Quote(p.QwenDir()) + `/projects/-work/chats; mkdir -p "$d" && echo "{}" >> "$d/$s.jsonl" && cat >> "$d/$s$at"`
 	}, lost: []string{
 		qwenFailed("s###1", `"error_message":"Request timeout after 120s. words"`) + "\n" + qwenStarted("s###1"),
 		qwenFailed("s#general-purpose-call_5#1", `"error_message":"terminated (cause: UND_ERR_SOCKET: other side closed)"`) + "\n" +
@@ -162,7 +162,7 @@ var lostRows = map[string]lostRow{
 	}},
 }
 
-// qwenFailed and qwenStarted are the chat file's records of a request of prompt
+// qwenFailed and qwenStarted are Qwen Code's records of a request of prompt
 // that failed, with what more it says of it, and of one started for it.
 func qwenFailed(prompt, more string) string {
 	return `{"type":"system","subtype":"ui_telemetry","systemPayload":{"uiEvent":{"event.name":"qwen-code.api_error","model":"m","prompt_id":"` +
@@ -179,7 +179,8 @@ func qwenStarted(prompt string) string {
 // stand-in writing the line where the harness does, and its stream then holds
 // the mark once, the run is marked short, and no word of the record is on the
 // stream; a request a status refused marks nothing. Muse's are its main
-// thread's record and a subagent's alike.
+// thread's record and a subagent's alike, Qwen Code's its chat file and the file
+// beside it.
 //
 // Mutation: leave the read out of a runner's script, narrow its pattern to one
 // of the lines, or let a refused one through, and its row goes red.
@@ -188,8 +189,11 @@ func TestARequestAHarnessLostMarksItsRun(t *testing.T) {
 	prereqtest.OnPath(t, "ps", "a stand-in reads how it was launched", "install procps")
 	for name, row := range lostRows {
 		ats := []string{""}
-		if name == executor.MuseName {
+		switch name {
+		case executor.MuseName:
 			ats = []string{"session.jsonl", "subagent/t1/session.jsonl"}
+		case executor.QwenCodeName:
+			ats = []string{".jsonl", ".telemetry.json"}
 		}
 		for _, at := range ats {
 			for i, line := range append(append([]string{}, row.lost...), row.refused...) {

@@ -501,7 +501,7 @@ func (d *museEvents) ending(kind string, p musePayload, line []byte) {
 // flush adds the model's words since its last request began, if any.
 func (d *museEvents) flush() {
 	if text := strings.TrimSpace(d.prose.String()); text != "" {
-		d.transcript.add(text)
+		d.transcript.said(text)
 	}
 	d.prose.Reset()
 }

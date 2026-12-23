@@ -74,7 +74,7 @@ func holdsMemory(t *testing.T, rig *coordRig, run PendingRun, memory int64) Pend
 	}, Fence{Owner: run.Owner, Epoch: run.OwnerEpoch}); err != nil {
 		t.Fatalf("attach the room: %v", err)
 	}
-	a, err := rig.coordinator.boxBudget.Admit(t.Context(), memoryRoom(memory), nil)
+	a, err := rig.coordinator.boxBudget.Admit(t.Context(), memoryRoom(memory), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func waiting(t *testing.T, budget *BoxBudget, memory int64) <-chan *BoxAdmission
 	t.Helper()
 	queued, granted := make(chan struct{}), make(chan *BoxAdmission, 1)
 	go func() {
-		a, _ := budget.Admit(t.Context(), memoryRoom(memory), func() { close(queued) })
+		a, _ := budget.Admit(t.Context(), memoryRoom(memory), nil, func() { close(queued) })
 		granted <- a
 	}()
 	select {
@@ -163,6 +163,187 @@ func TestAJobsMemoryGoesToAWaitingLaunchOnceItsNodeKnowsItIsOver(t *testing.T) {
 			}
 			if rig.tick(); budget.Holds(run.SandboxID) != memoryRoom(0) {
 				t.Errorf("a later pass gave the finished job its %+v back", budget.Holds(run.SandboxID))
+			}
+		})
+	}
+}
+
+// A JOB ENTERING ITS HARNESS'S PASSES KEEPS ITS ROOM, though the poll that finds
+// it there announces its turn's answer: its harness works on until the passes are
+// over, and then the launch waiting for that room gets it with no collection.
+//
+// Mutation: give a job's room back with every answer a poll announces, and it
+// goes red.
+func TestAJobEnteringItsPassesKeepsItsRoomUntilTheyAreOver(t *testing.T) {
+	t.Parallel()
+	rig := budgeted(t)
+	budget := rig.coordinator.boxBudget
+	run := holdsMemory(t, rig, rig.launch("t1"), 7)
+	next := waiting(t, budget, 7)
+	state := JobFinishing
+	rig.polls(&state)
+	rig.finishesWithin(time.Hour)
+	if fired := rig.tick(); fired != 1 || rig.get("t1").JobPasses() == nil {
+		t.Fatalf("the premise: the poll fired %d with the passes %+v, want the answer announced and them recorded",
+			fired, rig.get("t1").JobPasses())
+	}
+	// THE POLL THAT FOUND THEM, then one whose recount reads the row in them.
+	for _, when := range []string{"entering its passes", "in its passes"} {
+		if budget.Holds(run.SandboxID) != memoryRoom(7) || budget.Held() != memoryRoom(7) {
+			t.Fatalf("%s the job holds %+v of the %+v held, want its 7 alone", when,
+				budget.Holds(run.SandboxID), budget.Held())
+		}
+		rig.tick()
+	}
+	state = JobEnded
+	if rig.tick(); budget.Holds(run.SandboxID) != memoryRoom(0) {
+		t.Fatalf("its passes over, the job holds %+v still", budget.Holds(run.SandboxID))
+	}
+	if a := <-next; a == nil || a.Holds() != memoryRoom(7) {
+		t.Fatalf("the waiting launch was handed %v, want its 7", a)
+	}
+	if n := len(rig.runner.Collected()); n != 0 {
+		t.Fatalf("the premise: the box was read %d times; want the room given back with no collection", n)
+	}
+}
+
+// AN ANSWER AND A LAUNCH NEVER WAIT FOR EACH OTHER PAST A SHORT WHILE. t2's launch
+// waits for the room t1's passes hold, its seat's control topic with it, so t1's
+// answer is delivered only once t2 is in: the passes come forward, t2 gets the
+// room, and the answer is read, long before the passes' own hour.
+//
+// Mutation: leave the passes their whole bound, and it goes red.
+func TestAnAnswerBehindALaunchWaitingForItsPassesRoomIsReadSoon(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		rig := budgeted(t)
+		rig.withCap(4)
+		run := holdsMemory(t, rig, rig.launch("t1"), 7)
+		req := launchReq("t2")
+		req.Turn.PartitionKey, req.Turn.ConversationKey = "chat:t2", "chat:t2"
+		req.BoxRoom = memoryRoom(7)
+		topic := make(chan error, 1)
+		go func() {
+			_, err := rig.coordinator.Launch(t.Context(), rig.manager, req)
+			topic <- err
+		}()
+		synctest.Wait()
+		if got := rig.coordinator.RoomWaits(); got.Launches != 1 {
+			t.Fatalf("the premise: %+v wait for room, want t2's launch", got)
+		}
+		state := JobRunning
+		rig.polls(&state)
+		rig.finishesWithin(time.Hour)
+		state = JobFinishing
+		start := rig.now
+		for {
+			rig.tick()
+			synctest.Wait()
+			if rig.coordinator.RoomWaits().Launches == 0 {
+				break
+			}
+			if rig.now = rig.now.Add(rig.waiter.interval); rig.now.Sub(start) > 2*time.Minute {
+				t.Fatalf("t2 waits %s for the room of t1's passes, which read %+v", rig.now.Sub(start), rig.get("t1").JobPasses())
+			}
+		}
+		if err := <-topic; err != nil {
+			t.Fatalf("t2's launch: %v", err)
+		}
+		if p := rig.get("t1").JobPasses(); p.Over != PassCut || p.Why != passesForRoom {
+			t.Errorf("t1's passes read %+v, want them cut for the waiting launch", p)
+		}
+		rig.runner.Finish(Result{Success: true, Text: "fixed it"})
+		if err := rig.complete("t1"); err != nil {
+			t.Fatalf("t1's answer, delivered once t2 was in: %v", err)
+		}
+		if n := len(rig.runner.Collected()); n != 1 || rig.coordinator.boxBudget.Holds(run.SandboxID) != (BoxRoom{}) {
+			t.Errorf("t1's box was read %d times and holds %+v, want one read and nothing", n,
+				rig.coordinator.boxBudget.Holds(run.SandboxID))
+		}
+	})
+}
+
+// finishesWithin has the box of every finishing job of r name the memory pass,
+// bound to bound.
+func (r *waiterRig) finishesWithin(bound time.Duration) {
+	r.runner.PassCeiling = bound
+	r.runner.Finishes(PassMark{Passes: []HarnessPass{PassMemory}, Bound: bound})
+}
+
+// ONLY AN ANSWER HELD UP WITH A LAUNCH WAITING FOR ITS ROOM BRINGS ITS PASSES
+// FORWARD, however late that launch comes: one claimed in time, one nobody waits
+// behind, one whose passes hold no room, one just announced (a nudge polls again
+// within seconds) and one held keep their passes whole.
+//
+// Mutations, each red: ask whether a launch waits only at the first poll, or drop
+// any one condition.
+func TestOnlyAnAnswerHeldUpBringsItsPassesForwardForRoom(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		roomless, claimed, held, alone, young bool
+		waitsAfter                            int
+		hastened                              PassHaste
+	}{
+		"held up, a launch waiting":               {hastened: HasteForRoom},
+		"held up, a launch waiting only later":    {waitsAfter: 4, hastened: HasteForRoom},
+		"claimed in time":                         {claimed: true},
+		"nobody waiting":                          {alone: true},
+		"passes younger than a poll's interval":   {young: true},
+		"a launch waiting for another run's room": {roomless: true},
+		"held by its seat's gate":                 {held: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := budgeted(t)
+			budget := rig.coordinator.boxBudget
+			var run PendingRun
+			if tc.held {
+				run = inItsPasses(t, rig, func(run *PendingRun) {
+					run.HeldFor, run.HeldUntil = "budget", deadlineAt(rig.now.Add(24*time.Hour))
+				})
+			} else {
+				run = rig.launch("t1")
+			}
+			if tc.roomless {
+				if _, err := budget.Admit(t.Context(), memoryRoom(7), nil, nil); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				run = holdsMemory(t, rig, run, 7)
+			}
+			state := JobFinishing
+			rig.polls(&state)
+			rig.finishesWithin(time.Hour)
+			if tc.waitsAfter == 0 && !tc.alone {
+				waiting(t, budget, 7)
+			}
+			rig.tick()
+			before := rig.get("t1").JobPasses()
+			if before == nil || before.Hastened != "" {
+				t.Fatalf("the poll that announced the answer left the passes %+v, want their whole bound", before)
+			}
+			if tc.claimed {
+				if _, won, err := rig.pending.ClaimForResume(t.Context(), "t1", CompletionTail(run.LaunchID), rigLease); err != nil || !won {
+					t.Fatalf("ClaimForResume = %v, %v", won, err)
+				}
+			}
+			step := rig.waiter.interval
+			if tc.young {
+				step /= 10
+			}
+			for i := range 6 {
+				if tc.waitsAfter != 0 && i == tc.waitsAfter {
+					if p := rig.get("t1").JobPasses(); p.Hastened != "" {
+						t.Fatalf("with nobody waiting yet the passes read %+v", p)
+					}
+					waiting(t, budget, 7)
+				}
+				rig.now = rig.now.Add(step)
+				rig.tick()
+			}
+			after := rig.get("t1").JobPasses()
+			if after.Hastened != tc.hastened || after.Until.Before(before.Until) != (tc.hastened != "") {
+				t.Errorf("the passes read %+v, want them hastened for %q, from %v", after, tc.hastened, before.Until)
 			}
 		})
 	}
@@ -253,7 +434,7 @@ func TestAPassHealsABoxTornDownWithoutItsRelease(t *testing.T) {
 	rig := budgeted(t)
 	budget := rig.coordinator.boxBudget
 	run := holdsMemory(t, rig, rig.launch("t1"), 3)
-	gone, err := budget.Admit(t.Context(), memoryRoom(7), nil)
+	gone, err := budget.Admit(t.Context(), memoryRoom(7), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +469,7 @@ func TestALaunchWaitingForRoomIsCountedUntilItsAdmissionReturns(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				budget := NewBoxBudget(memoryRoom(4), nil)
 				rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = budget })
-				held, err := budget.Admit(t.Context(), memoryRoom(4), nil)
+				held, err := budget.Admit(t.Context(), memoryRoom(4), nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -355,7 +536,7 @@ func TestAStopEndsALaunchsWaitForRoom(t *testing.T) {
 				hook := &grantedHook{}
 				budget := NewBoxBudget(memoryRoom(4), hook)
 				rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = budget })
-				held, err := budget.Admit(t.Context(), memoryRoom(3), nil)
+				held, err := budget.Admit(t.Context(), memoryRoom(3), nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -383,7 +564,7 @@ func TestAStopEndsALaunchsWaitForRoom(t *testing.T) {
 					budget.Release("another-box")
 				} else {
 					go func() {
-						a, err := budget.Admit(t.Context(), memoryRoom(1), nil)
+						a, err := budget.Admit(t.Context(), memoryRoom(1), nil, nil)
 						if a != nil {
 							defer a.Release()
 						}

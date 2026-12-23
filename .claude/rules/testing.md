@@ -24,7 +24,7 @@ paths:
 - `go mod tidy -diff` (`make tidy` applies it)
 - `scripts/check-signoff.sh`, and the suites `check-signoff_test.sh`, `check-adr-numbers_test.sh` (that gate is CI's: it needs the PR's number), `release-commit_test.sh` and `docs-changed_test.sh`
 - `scripts/git-pin_test.sh` (`make git-test`), `scripts/chromium-pin_test.sh` (`make chromium-test`), `scripts/node-pin_test.sh` (`make node-test`) and `scripts/sherpa-pin_test.sh` (`make speech-pin-test`): the recipes' and weekly pin checks' suites, offline; git's and Node's need GnuPG and `xz`, Chromium's `zip` and `unzip`
-- `scripts/playwright-tree_test.sh` (`make playwright-tree-test`): the Playwright tree recipe's suite, against a stand-in registry and reading no network; it needs `node` and an npm of `MinNPMMajor` or newer
+- `scripts/playwright-tree_test.sh` (`make playwright-tree-test`, npm `MinNPMMajor` or newer) and `scripts/keep-issue_test.mjs` (`make keep-issue-test`), of the scheduled checks' issues: offline, under `node`
 - `go vet ./...`, the only vet (both test targets run `go test -vet=off`)
 - `golangci-lint run`, a prebuilt release (`CLAUDE.md` says which Go)
 - `go build ./...`, and a cross-compile of every release target

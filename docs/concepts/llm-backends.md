@@ -777,7 +777,7 @@ A launch's completion, or a person's answer to its executor, that arrives while 
 
 The sit-out is the sign-in's, on the node that heard the sentence ([below](#a-limit-is-the-sign-ins)); every other node holds it too once a reading of the spent window reaches it ([The engine reads each plan's status](#the-engine-reads-each-plans-status)). A later sit-out never shortens an earlier one.
 
-**An executor's run is heard too.** A seat's executor runs in a box, never as a call on this host, so the node that collects a run reads how it ended (answer, error, failure, the harness's terminal event: Claude Code's result line with `api_error_status`) against the same `limit_events` and `limit_markers` and sits the entry out before the turn launches again (`harness_run_limit_reported`).
+**An executor's run is heard too.** A seat's executor runs in a box, never as a call on this host, so the node that collects a run reads how it ended (answer, error, failure, the harness's terminal event: Claude Code's result line with `api_error_status`, OpenCode's `error` event) against the same `limit_events` and `limit_markers` and sits the entry out before the turn launches again (`harness_run_limit_reported`).
 
 - A reset named as a time of day is read against when the run's ending was first collected, so a resume held for hours past it reads it as over, not tomorrow's. A job collected again after a hold reads the same ending as the same report: it sits out nothing more once its window is over (`harness_run_limit_report_over`) and takes no backoff step, so the review the hold waited for reaches the model.
 - A run that succeeded, ending after the entry's window, resets the backoff to the first step; one from before the window's end says nothing, and the window keeps the vendor's reset.
@@ -2005,7 +2005,7 @@ Measured per harness against the installed binary, through the engine's own code
 | `harness` | Handed the server by | Record of its requests | Call joined by | A response's calls | Re-reads the list | Tool timeout | Own turn cap |
 |---|---|---|---|---|---|---|---|
 | `claude-code` | a file in the call's directory named by `--mcp-config`; `--strict-mcp-config` admits no other; `--allowedTools mcp__crewlet__*` | its `stream-json` output, with `--include-partial-messages` for true counts | `claudecode/toolUseId` | at once only when every one is to a read-only tool | yes | 600 s (the server's `timeout`) | `--max-turns`, where added: exit 1, `error_max_turns` |
-| `codex` | `-c mcp_servers.crewlet.…` on argv: approval `approve`, not deferred behind its tool search; `--ignore-user-config` | its rollout file in the seat's home, told from a concurrent run's by the working directory its first line names | `callId` | at once (`supports_parallel_tool_calls`) | no | 600 s (`tool_timeout_sec`) | none |
+| `codex` | `-c mcp_servers.crewlet.…` on argv: approval `approve`, its tools the model's own, neither behind Codex's tool search nor inside its code mode's programs (`omit_tools_from`); `--ignore-user-config` | its rollout file in the seat's home, told from a concurrent run's by the working directory its first line names | `callId` | at once (`supports_parallel_tool_calls`) | no | 600 s (`tool_timeout_sec`) | none |
 | `qwen-code` | a file named by `--mcp-config`; `--allowed-mcp-server-names crewlet`, on every call; `--allowed-tools mcp__crewlet` | its `stream-json` output | name and arguments | at once only when every one is to a read-only tool | no | 600 s | `--max-session-turns`, where added: exit 53 |
 | `opencode` | `opencode serve` started first, the server in the call's own `opencode.jsonc` (`codemode: false`, `crewlet_*` allowed), polled until connected; the run is `run --server` | its JSON output, a step per request; calls only once they have run; the last step's counts from the server's session | name and arguments | at once | yes | 600 s (`timeout.execution`) | none it reports: its step limit exits 0 |
 | `copilot` | `--additional-mcp-config` naming a file in the call's directory; `--available-tools crewlet`, `--allow-tool crewlet`; the home's own server list seeded empty | its session's events file in the seat's home, by the working directory it names | `com.github.copilot/toolCallId` | at once | yes | 600 s | none |
@@ -2881,8 +2881,11 @@ The published container image ships none of them; see
 
 ### Harness flags drift — and that's a config edit, not a release
 
-Every field of every profile is replaceable from YAML. When a vendor renames a
-flag or changes its JSON shape, fix it in place:
+Every harness's newest release is run each day against its built-in profile and
+its in-box runner, on a stand-in model (`internal/harnesscheck`), so drift is met
+within a day of the release that brings it. You need not wait for the fix: every
+field of every profile is replaceable from YAML. When a vendor renames a flag or
+changes its JSON shape, fix it in place:
 
 ```yaml
 providers:

@@ -84,5 +84,6 @@ done
 [ "${#wrong[@]}" -eq 0 ] ||
 	die "this pull request adds ${wrong[*]} under adr/, and a record it adds takes its own number, $want." \
 		"rename it adr/$want-<its slug>.md, its heading ADR-$want, and every citation of its old id." \
-		"a second decision is a pull request of its own; an existing record keeps its number."
+		"a second decision is a pull request of its own; an existing record keeps its number." \
+		"the record of a piece this one builds on stays: once that piece is on main, take main in and push."
 echo "check-adr-numbers.sh: $added record(s) added, numbered $want; $retitled retitled"

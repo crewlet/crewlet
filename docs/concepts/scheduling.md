@@ -500,11 +500,13 @@ then the run itself (for a standup, five to ten harness rounds, ten minutes at
 the slow end) and the reviewer. A slow ritual that is not stuck takes about a
 quarter of an hour; half an hour is twice that, so a reviewer's send-back still
 fits and a turn reaching the cap is stuck rather than slow. A longer cap is not
-free: a seat at its run cap (`sandbox.max_concurrent_runs`, two by default)
+free: a seat at its run cap (`sandbox.max_concurrent_runs`)
 takes no other work, so messages to a seat whose ritual is wedged wait until the
 cap ends it. A fire a seat set to `sandbox.concurrency: auto` [puts
 off](code-sandbox.md#a-seat-can-decide-what-it-takes-on) spends none of its cap
-while it waits. Give a schedule whose runs routinely
+while it waits, nor does one waiting for [room on its
+node](code-sandbox.md#a-message-waits-for-room-on-its-node) or [in the boxes'
+quota](code-sandbox.md#a-message-waits-for-room-in-the-boxes-quota). Give a schedule whose runs routinely
 need longer (each one that does logs `sandbox_run_past_deadline`) a
 `timeout_seconds` of its own.
 

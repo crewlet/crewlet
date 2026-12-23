@@ -7,11 +7,13 @@ import (
 	"time"
 )
 
-// A LAUNCH WAITS FOR ROOM ON ITS NODE (docs/concepts/code-sandbox.md, "A launch
-// waits for room on its node"): a launch whose room the engine reckoned
+// A LAUNCH IS ADMITTED TO ITS NODE'S ROOM (docs/concepts/code-sandbox.md, "A message
+// waits for room on its node"): one whose room the engine reckoned
 // ([LaunchRequest.BoxRoom]) is admitted against the node's before it gets a box
-// ([BoxBudget]). It waits for jobs at work alone: a box whose job is over holds
-// nothing, whatever it is kept for ([PendingRun.jobAtWork]).
+// ([BoxBudget]). A turn's first launch takes what the turn was given as it started
+// (roomline.go); a turn's later one, and one that needs more than that, waits here. It
+// waits for jobs at work alone: a box whose job is over holds nothing, whatever it is
+// kept for ([PendingRun.jobAtWork]).
 
 // BoxBudget is the node's box budget, nil where it keeps no room for boxes.
 func (c *Coordinator) BoxBudget() *BoxBudget { return c.boxBudget }
@@ -23,10 +25,13 @@ func (c *Coordinator) BoxBudget() *BoxBudget { return c.boxBudget }
 // caller's end does, and is its error: the launch would else hold its turn and
 // its place in the line for as long as other runs hold the room.
 func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest) (*BoxAdmission, error) {
+	had := c.roomGiven(req.Turn.TurnID, req.Spec.Placement)
 	if req.BoxRoom.Memory <= 0 || !c.boxBudget.keeps() {
+		had.Release()
 		return &BoxAdmission{}, nil
 	}
 	if err := c.boxesCounted(ctx); err != nil {
+		had.Release()
 		return nil, err
 	}
 	waited := false
@@ -43,7 +48,7 @@ func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest) (*BoxAdmi
 	waitCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	defer c.launchWaits(req.Turn.TurnID, stop)()
-	admission, err := c.boxBudget.Admit(waitCtx, req.BoxRoom, waiting)
+	admission, err := c.boxBudget.Admit(waitCtx, req.BoxRoom, had, waiting)
 	if waited {
 		c.roomWaits.done(req.Turn.TurnID)
 	}
@@ -53,6 +58,7 @@ func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest) (*BoxAdmi
 		}
 		return nil, fmt.Errorf("sandbox: waiting for room on the node for the run's box: %w", err)
 	}
+	admission.For(req.Turn.TurnID)
 	return admission, nil
 }
 
@@ -73,31 +79,74 @@ func (c *Coordinator) launchWaits(turn string, stop context.CancelFunc) func() {
 	}
 }
 
-// RoomWaits is what this node says of the launches waiting for room on it now:
-// how many, the one waiting longest, and what is short. From this coordinator's
-// memory, each counted from the moment its row is marked waiting until its
-// admission returns, granted or given up; internal/engine raises `box_room_held`
-// on it.
+// RoomWaits is what this node says of the launches and the agents waiting for room on
+// it now: how many, the one waiting longest, and what is short. From this
+// coordinator's memory, a launch counted from the moment its row is marked waiting
+// until its admission returns, granted or given up, and an agent while its mail is in
+// line and it has no run: one with a run going is at work, and its next waiting is
+// the sharing of the room. internal/engine raises `box_room_held` on it.
 func (c *Coordinator) RoomWaits() RoomWaits {
 	waits := c.roomWaits.read()
-	if waits.Launches > 0 {
+	j := &roomJudge{c: c, starts: c.seatStarts(), now: c.now()}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	line := j.line()
+	waits.agents(line)
+	switch {
+	case waits.Launches > 0:
 		waits.Short = c.boxBudget.Short()
+	case waits.Agents > 0:
+		waits.Short = c.boxBudget.lacks(line[0].asks(nil, RunRoom{}))
 	}
 	return waits
 }
 
-// RoomWaits is the launches waiting for room on the node ([Coordinator.RoomWaits]).
-type RoomWaits struct {
-	// Launches is how many wait; Seat is the seat of the one waiting longest
-	// and Since when it began, on this coordinator's clock. Zero where none
-	// waits.
-	Launches int
-	Seat     string
-	Since    time.Time
+// PodWaits is what this node says of the agents waiting for room in the boxes'
+// namespace now, those [Coordinator.RoomWaits] would count and as the quota was last read
+// (kube_room.go). internal/engine raises `box_quota_held` on it.
+func (c *Coordinator) PodWaits() RoomWaits {
+	j := &roomJudge{c: c, starts: c.seatStarts(), now: c.now(), pod: true}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var waits RoomWaits
+	if waits.agents(j.line()); waits.Agents > 0 {
+		waits.QuotaShort = c.room.podsLack.String()
+	}
+	return waits
+}
 
-	// Short is how much more room the first in line needs than is free
-	// ([BoxBudget.Short]).
-	Short BoxRoom
+// RoomWaits is what waits for room in one place ([Coordinator.RoomWaits],
+// [Coordinator.PodWaits]).
+type RoomWaits struct {
+	// Launches is how many launches wait, and Agents how many agents with no run
+	// whose mail does; Seat is the seat of the one waiting longest and Since when it
+	// began, on this coordinator's clock. Zero where none waits.
+	Launches, Agents int
+	Seat             string
+	Since            time.Time
+
+	// Short is how much more room the first in line needs than is free on the node, and
+	// QuotaShort what the namespace's quota lacks for its box, in words.
+	Short      BoxRoom
+	QuotaShort string
+}
+
+// agents takes in the seats at the head of line with no run, which come first in it.
+func (w *RoomWaits) agents(line []roomTurn) {
+	for _, turn := range line {
+		if turn.running > 0 {
+			return
+		}
+		w.add(turn.handle, turn.since)
+		w.Agents++
+	}
+}
+
+// add takes one more wait, of seat since at, into the longest; ties to the lower seat.
+func (w *RoomWaits) add(seat string, at time.Time) {
+	if w.Since.IsZero() || at.Before(w.Since) || (at.Equal(w.Since) && seat < w.Seat) {
+		w.Seat, w.Since = seat, at
+	}
 }
 
 // roomWaits is the launches waiting now, by turn.
@@ -127,16 +176,13 @@ func (w *roomWaits) done(turn string) {
 	delete(w.turns, turn)
 }
 
-// read is the count and the longest wait, ties to the lower seat.
+// read is the count and the longest wait.
 func (w *roomWaits) read() RoomWaits {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	var out RoomWaits
+	out := RoomWaits{Launches: len(w.turns)}
 	for _, m := range w.turns {
-		out.Launches++
-		if out.Launches == 1 || m.since.Before(out.Since) || (m.since.Equal(out.Since) && m.seat < out.Seat) {
-			out.Seat, out.Since = m.seat, m.since
-		}
+		out.add(m.seat, m.since)
 	}
 	return out
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
@@ -592,7 +593,7 @@ func TestABackupsPointIsItsStartOnTheFleetsTime(t *testing.T) {
 		if err != nil {
 			t.Fatalf("skew %s: BackupPoints: %v", skew, err)
 		}
-		newest, ok := coord.NewestBackupOf(points, "CREWLET_TRACKER_LOG")
+		newest, ok := coord.NewestBackupOf(points, "CREWLET_TRACKER_LOG", statelog.MaxGeneration, false)
 		start := fleettime.New(func() time.Time { return clock }, nil).Proved()
 		if !ok || !newest.At.Equal(start) {
 			t.Errorf("a taker %s off the fleet's clock announced %s (found %v), want the copy's "+
@@ -630,7 +631,7 @@ func TestAFinishedBackupAnnouncesWhatItCovers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BackupPoints: %v", err)
 	}
-	newest, ok := coord.NewestBackupOf(points, "CREWLET_TRACKER_LOG")
+	newest, ok := coord.NewestBackupOf(points, "CREWLET_TRACKER_LOG", statelog.MaxGeneration, false)
 	if !ok {
 		t.Fatal("a finished backup announced nothing — the trim's backup term " +
 			"has no input at all and refuses for ever, so this fleet's log " +

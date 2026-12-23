@@ -2,6 +2,7 @@ package notify
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -55,6 +56,34 @@ func Commented(meta map[string]string, body, on string) *types.NotificationComme
 		return nil
 	}
 	return &types.NotificationComment{On: on}
+}
+
+// Happening is a parser's statement ([Inbound.Happened]) of an event that is more
+// than words somebody wrote, nil where did is "": did is the engine's sentence,
+// with NOTHING ANYBODY ELSE CHOSE in it, and facts what it names, the ones to
+// keep first: a blank one is left out, one past [types.MaxFactRunes] is cut at
+// "…", and what [types.MaxFactsRunes] has no room for is counted.
+func Happening(did string, facts ...types.NotificationFact) *types.NotificationEvent {
+	if did == "" {
+		return nil
+	}
+	said, room := &types.NotificationEvent{Did: did}, types.MaxFactsRunes
+	for _, f := range facts {
+		if f.Value = strings.TrimSpace(f.Value); f.Value == "" {
+			continue
+		}
+		if runes := []rune(f.Value); len(runes) > types.MaxFactRunes {
+			f.Value = string(runes[:types.MaxFactRunes-1]) + "…"
+		}
+		size := utf8.RuneCountInString(f.Label) + utf8.RuneCountInString(f.Value)
+		if size > room {
+			said.Left++
+			continue
+		}
+		room -= size
+		said.Facts = append(said.Facts, f)
+	}
+	return said
 }
 
 // Provenance is what a notification's body is and who wrote it, as its fence

@@ -31,7 +31,11 @@ func (m boxBudgetMeter) BoxWaited(granted bool, waited time.Duration) {
 	if !granted {
 		outcome = "ended"
 	}
-	m.metrics.Observe(metrics.ExecutorBoxRoomWait, waited, metrics.Attrs{"outcome": outcome})
+	m.metrics.Observe(metrics.ExecutorBoxRoomWait, waited, metrics.Attrs{"place": "node", "outcome": outcome})
+}
+
+func (m boxBudgetMeter) PodWaited(waited time.Duration) {
+	m.metrics.Observe(metrics.ExecutorBoxRoomWait, waited, metrics.Attrs{"place": "quota", "outcome": "admitted"})
 }
 
 func (m boxBudgetMeter) BoxHeld(held sandbox.BoxRoom) {

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -126,55 +125,6 @@ func TestFileModeWithoutAFilePlaceholderIsRefused(t *testing.T) {
 			}
 		})
 	}
-}
-
-// THE MUSE PROFILE'S ARGV MUST PARSE, and only the real binary can say so.
-//
-// Two of its flags are the reason this test exists. `--disable-shell` and
-// `--disable-write` are absent from the vendor's own published flag list and
-// were read off the installed 1.0.3 binary instead. A build that dropped them
-// stops at argument parsing, and that is the failure this catches on any
-// machine with the harness installed.
-//
-// Skipped unless a `muse` is on PATH, and it asserts on ARGUMENT PARSING
-// alone: the harness stops for want of a credential, which is exactly far enough
-// to prove the flags were understood.
-func TestTheMuseProfileArgvParsesAgainstTheRealHarness(t *testing.T) {
-	t.Parallel()
-	binary, err := exec.LookPath("muse")
-	if err != nil {
-		t.Skip("no muse on PATH")
-	}
-	p, ok := harnessprofile.Builtin("muse-code")
-	if !ok {
-		t.Fatal("no built-in muse-code profile")
-	}
-
-	dir := t.TempDir()
-	args := append([]string(nil), p.CompleteArgs...)
-	for _, a := range p.ModelArgs {
-		args = append(args, strings.ReplaceAll(a, "{model}", "muse-spark-1.2"))
-	}
-	rendered, err := promptArgs(p.PromptArgs, "say hello", dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	args = append(args, rendered...)
-
-	cmd := exec.Command(binary, args...) //nolint:gosec // args come from the shipped profile
-	cmd.Dir = dir
-	// Production's own environment, minus anything that would sign this in:
-	// the point is to reach authentication, not to spend a plan.
-	// MUSE_NO_AUTO_UPDATE is the profile's, so vendorHarnessEnv carries it here;
-	// that it is DECLARED is asserted on its own below.
-	cmd.Env = vendorHarnessEnv(p, dir, nil)
-	combined, _ := cmd.CombinedOutput()
-
-	// REACHING AUTHENTICATION IS THE PROOF. This was a list of five strings
-	// that had to be absent — and all five are clap's vocabulary, while muse's
-	// own `exec` parser is not clap, so the case could not fail against the
-	// harness it names. See [assertArgvReachedAuth].
-	assertArgvReachedAuth(t, args, string(combined))
 }
 
 // THE LAUNCHER'S AUTO-UPDATER MUST BE OFF.

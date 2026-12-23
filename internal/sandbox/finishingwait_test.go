@@ -69,7 +69,7 @@ func TestAMessageShortensThePassesARelaunchWaitsOn(t *testing.T) {
 		if !finds() {
 			t.Error("the run was not named as waiting on its passes")
 		}
-		if won, err := rig.pending.HastenPasses(ctx, "t1", made.LaunchID, PassesMailWait); err != nil || !won {
+		if won, err := rig.pending.HastenPasses(ctx, "t1", made.LaunchID, HasteForMail, PassesMailWait); err != nil || !won {
 			t.Errorf("HastenPasses = %v, %v, want the message to shorten them", won, err)
 		}
 		rig.now = rig.now.Add(PassesMailWait + time.Second)

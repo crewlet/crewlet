@@ -1175,29 +1175,33 @@ class Host {
   }
 
   // limitRecord is the provider's own words for the 429 Qwen Code failed the
-  // turn on: the error record its chat file holds for the request that
-  // failed last, "" where none names it. The file is the box's and the model's
-  // shell can write it, so only the record of the failing request is read,
-  // the first naming its execution id, and only after a 429 failure.
+  // turn on: the error record of the request that failed last, in the telemetry
+  // file beside its chat file (0.31.0) or in the chat file (0.28.4), "" where
+  // neither names it. Both are the box's and the model's shell can write them,
+  // so only the record of the failing request is read, the first naming its
+  // execution id, and only after a 429 failure.
   limitRecord(session) {
     if (this.failedRequest === "") return ""
-    let text = ""
-    try {
-      text = fs.readFileSync(this.chatFile(session), "utf8")
-    } catch {
-      return ""
-    }
-    for (const line of text.split("\n")) {
-      let record
+    const chat = this.chatFile(session)
+    for (const file of [chat.replace(/\.jsonl$/, ".telemetry.json"), chat]) {
+      let text = ""
       try {
-        record = JSON.parse(line)
+        text = fs.readFileSync(file, "utf8")
       } catch {
         continue
       }
-      const ev = record?.systemPayload?.uiEvent
-      if (record?.type === "system" && record?.subtype === "ui_telemetry" && ev?.["event.name"] === "qwen-code.api_error" &&
-        ev.execution_id === this.failedRequest && ev.status_code === 429 && typeof ev.error_message === "string") {
-        return ev.error_message
+      for (const line of text.split("\n")) {
+        let record
+        try {
+          record = JSON.parse(line)
+        } catch {
+          continue
+        }
+        const ev = record?.systemPayload?.uiEvent
+        if (record?.type === "system" && record?.subtype === "ui_telemetry" && ev?.["event.name"] === "qwen-code.api_error" &&
+          ev.execution_id === this.failedRequest && ev.status_code === 429 && typeof ev.error_message === "string") {
+          return ev.error_message
+        }
       }
     }
     return ""

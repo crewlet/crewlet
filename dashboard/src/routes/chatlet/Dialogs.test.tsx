@@ -19,6 +19,7 @@ import { MAX_TOPIC_CHARS } from "~/contract/chat.ts";
 import { ADA, actEngine, applied, pending, type Pressed } from "~/test/chat.tsx";
 import { toastText } from "~/testing.tsx";
 import { CHAT_ORG, SERVED, WRITE_READERS, heldWith } from "~/test/chatAccess.ts";
+import { afterMicrotasks } from "~/test/settle.ts";
 
 import { ChatDialogHost, SuggestedPerson, characters, foundingMembers } from "./Dialogs.tsx";
 import { mountInFrame } from "./frameKit.tsx";
@@ -97,8 +98,12 @@ afterEach(() => {
   location.hash = "#/";
 });
 
-/** One dialog, open in the frame, over the room it is about. */
-function open(
+/**
+ * One dialog, open in the frame, over the room it is about, once the frame
+ * knows who reads it. A dialog draws what it was given at once and holds its
+ * write until the viewer is read, so a press made in between is lost.
+ */
+async function open(
   dialog: ChatDialog,
   {
     viewer = ADA as Record<string, unknown>,
@@ -113,35 +118,39 @@ function open(
     answers: { chat_channel: detail(room), chat_channels: rail(fresh, room) },
   });
   act(() => mounted.store.applyOrg(CHAT_ORG as never));
+  await afterMicrotasks();
   return { ...mounted, onClose };
 }
 
 describe("every dialog's write is drawn for every reader, held with why", () => {
   test.each(WRITE_READERS)("New room, for $who", async (reader) => {
-    open({ kind: "new-room" }, { viewer: reader.viewer });
+    await open({ kind: "new-room" }, { viewer: reader.viewer });
     fireEvent.change(await screen.findByLabelText(/^Name/), { target: { value: "launch" } });
     await heldWith(screen.getByRole("button", { name: /create room/i }), reader.reason);
   });
 
   test.each(WRITE_READERS)("Add people, for $who", async (reader) => {
-    open({ kind: "people", room: ROOM }, { viewer: reader.viewer });
+    await open({ kind: "people", room: ROOM }, { viewer: reader.viewer });
     fireEvent.click(await screen.findByRole("button", { name: /Bo Chen/ }));
     await heldWith(screen.getByRole("button", { name: /^add$/i }), reader.reason);
   });
 
   test.each(WRITE_READERS)("a topic, for $who", async (reader) => {
-    open({ kind: "topic", room: ROOM }, { viewer: reader.viewer });
+    await open({ kind: "topic", room: ROOM }, { viewer: reader.viewer });
     fireEvent.change(await screen.findByRole("textbox"), { target: { value: "Shipping" } });
     await heldWith(screen.getByRole("button", { name: /^save$/i }), reader.reason);
   });
 
   test.each(WRITE_READERS)("a template, for $who", async (reader) => {
-    open({ kind: "template", room: ROOM }, { viewer: reader.viewer });
+    await open({ kind: "template", room: ROOM }, { viewer: reader.viewer });
     await heldWith(await screen.findByRole("button", { name: /use template/i }), reader.reason);
   });
 
   test.each(WRITE_READERS)("a delete, for $who", async (reader) => {
-    open({ kind: "delete", channelID: ROOM, message: said as never }, { viewer: reader.viewer });
+    await open(
+      { kind: "delete", channelID: ROOM, message: said as never },
+      { viewer: reader.viewer },
+    );
     await heldWith(await screen.findByRole("button", { name: /^delete$/i }), reader.reason);
   });
 });
@@ -152,7 +161,7 @@ describe("Add people", () => {
   // (`dialogs.layout.test.tsx` measures that). As the kit's scrolling block,
   // the list had nothing to grow into, so it carried a cap of its own.
   test("the dialog's body is one its form fills, so the list can grow into it", async () => {
-    open({ kind: "people", room: ROOM });
+    await open({ kind: "people", room: ROOM });
     await screen.findByRole("textbox", { name: /find people and agents/i });
     const list = document.querySelector<HTMLElement>(".chat-suggest__list")!;
     const form = list.closest<HTMLElement>(".chat-form")!;
@@ -161,7 +170,7 @@ describe("Add people", () => {
   });
 
   test("Enter takes the first match, Backspace gives back the last chip, Add sends the handles", async () => {
-    const { onClose } = open({ kind: "people", room: ROOM });
+    const { onClose } = await open({ kind: "people", room: ROOM });
     const field = await screen.findByRole("textbox", { name: /find people and agents/i });
     fireEvent.change(field, { target: { value: "bo" } });
     fireEvent.keyDown(field, { key: "Enter" });
@@ -184,7 +193,7 @@ describe("Add people", () => {
   });
 
   test("leaving a new room with nobody chosen asks once, and Skip for now leaves", async () => {
-    const { onClose } = open({ kind: "people", room: ROOM }, { fresh: true });
+    const { onClose } = await open({ kind: "people", room: ROOM }, { fresh: true });
     fireEvent.click(await screen.findByRole("button", { name: /skip for now/i }));
     const ask = await screen.findByRole("dialog", { name: /skip without adding anyone/i });
     expect(onClose).not.toHaveBeenCalled();
@@ -193,7 +202,7 @@ describe("Add people", () => {
   });
 
   test("a room with messages in it is left without asking", async () => {
-    const { onClose } = open({ kind: "people", room: ROOM });
+    const { onClose } = await open({ kind: "people", room: ROOM });
     fireEvent.click(await screen.findByRole("button", { name: /^cancel$/i }));
     expect(onClose).toHaveBeenCalled();
     expect(screen.queryByText(/skip without adding anyone/i)).toBeNull();
@@ -204,7 +213,7 @@ describe("Add people", () => {
     ["an admin on a private room", ["chatlet", "admin"], "private", false],
     ["a member who is not an admin", ["chatlet"], "public", false],
   ] as const)("the auto-join switch: %s sees it: %s", async (_, grants, kind, shown) => {
-    open({ kind: "people", room: ROOM }, { viewer: { ...ADA, grants }, room: { kind } });
+    await open({ kind: "people", room: ROOM }, { viewer: { ...ADA, grants }, room: { kind } });
     await screen.findByRole("textbox", { name: /find people and agents/i });
     expect(!!screen.queryByRole("switch", { name: /when new agents and people join/i })).toBe(
       shown,
@@ -212,7 +221,10 @@ describe("Add people", () => {
   });
 
   test("the auto-join switch sends the room's flag", async () => {
-    open({ kind: "people", room: ROOM }, { viewer: { ...ADA, grants: ["chatlet", "admin"] } });
+    await open(
+      { kind: "people", room: ROOM },
+      { viewer: { ...ADA, grants: ["chatlet", "admin"] } },
+    );
     fireEvent.click(
       await screen.findByRole("switch", { name: /when new agents and people join/i }),
     );
@@ -224,7 +236,7 @@ describe("Add people", () => {
   });
 
   test("a team room's people are the org chart's, and nobody is added here", async () => {
-    open({ kind: "people", room: ROOM }, { room: { kind: "unit", unit: "Platform" } });
+    await open({ kind: "people", room: ROOM }, { room: { kind: "unit", unit: "Platform" } });
     expect(await screen.findByText(/members come from the org chart/i)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^add$/i })).toBeNull();
   });
@@ -258,7 +270,7 @@ describe("a room's topic and description", () => {
   });
 
   test("past the limit in characters it is held, at the limit it is sent, and only the topic travels", async () => {
-    open({ kind: "topic", room: ROOM });
+    await open({ kind: "topic", room: ROOM });
     const box = await screen.findByRole("textbox");
     fireEvent.change(box, { target: { value: "🚀".repeat(MAX_TOPIC_CHARS + 1) } });
     await heldWith(screen.getByRole("button", { name: /^save$/i }), "Shorten it first.");
@@ -269,7 +281,7 @@ describe("a room's topic and description", () => {
   });
 
   test("an unchanged description is not sent", async () => {
-    open({ kind: "description", room: ROOM }, { room: { purpose: "Release work" } });
+    await open({ kind: "description", room: ROOM }, { room: { purpose: "Release work" } });
     await heldWith(
       await screen.findByRole("button", { name: /^save$/i }),
       "Nothing has changed yet.",
@@ -279,7 +291,7 @@ describe("a room's topic and description", () => {
 
 describe("a template", () => {
   test("sets the topic and the description in one change that names the template", async () => {
-    open({ kind: "template", room: ROOM });
+    await open({ kind: "template", room: ROOM });
     fireEvent.click(await screen.findByRole("button", { name: /use template/i }));
     await waitFor(() => expect(presses).toHaveLength(1));
     expect(presses[0]).toMatchObject({
@@ -292,9 +304,11 @@ describe("a template", () => {
 });
 
 describe("a delete", () => {
+  // PRESSED WITH NOTHING WAITED FOR in between. Mutation: return from `open`
+  // before the viewer is read, and the press is lost.
   test("shows the message and deletes it", async () => {
-    const { onClose } = open({ kind: "delete", channelID: ROOM, message: said as never });
-    expect(await screen.findByText("morning")).toBeTruthy();
+    const { onClose } = await open({ kind: "delete", channelID: ROOM, message: said as never });
+    expect(screen.getByText("morning")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^delete$/i }));
     await waitFor(() => expect(presses).toHaveLength(1));
     expect(presses[0]).toMatchObject({
@@ -308,7 +322,7 @@ describe("a delete", () => {
 describe("New room", () => {
   test("claims the name as the engine spells it and opens the room it made", async () => {
     presses = actEngine((tool) => applied(tool, { channel: "room-new" }));
-    open({ kind: "new-room" });
+    await open({ kind: "new-room" });
     fireEvent.change(await screen.findByLabelText(/^Name/), { target: { value: "Launch" } });
     fireEvent.click(screen.getByRole("checkbox", { name: /Bo Chen/ }));
     fireEvent.click(screen.getByRole("button", { name: /create room/i }));
@@ -322,7 +336,7 @@ describe("New room", () => {
 
   test("a team room's agents get every message, and its people are added as they are", async () => {
     presses = actEngine((tool) => applied(tool, { channel: "room-new" }));
-    open({ kind: "new-room" });
+    await open({ kind: "new-room" });
     fireEvent.change(await screen.findByLabelText(/^Name/), { target: { value: "core" } });
     fireEvent.click(screen.getByRole("checkbox", { name: /Bo Chen/ }));
     fireEvent.click(screen.getByRole("checkbox", { name: /Ops Agent/ }));
@@ -346,7 +360,7 @@ describe("New room", () => {
   // the pending note in the dialog and keep it open, and this fails.
   test("a room recorded but not yet applied here is said by a toast, and the dialog closes", async () => {
     presses = actEngine((tool) => pending(tool, { channel: "room-new" }));
-    const { onClose } = open({ kind: "new-room" });
+    const { onClose } = await open({ kind: "new-room" });
     fireEvent.change(await screen.findByLabelText(/^Name/), { target: { value: "Launch" } });
     fireEvent.click(screen.getByRole("button", { name: /create room/i }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());

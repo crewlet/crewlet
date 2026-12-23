@@ -37,9 +37,13 @@ type recordFixture struct {
 
 const fixtureSession = "0b5e0000-0000-4000-8000-000000000001"
 
-// qwenChatRow is the row of a record named apart from its runner
-// ([recordFixtures]).
-const qwenChatRow = executor.QwenCodeName + " chat"
+// qwenChatRow and qwenTelemetryRow are the rows of a record named apart from its
+// runner ([recordFixtures]): Qwen Code's chat file, and the file beside it that
+// 0.31.0 records its requests in.
+const (
+	qwenChatRow      = executor.QwenCodeName + " chat"
+	qwenTelemetryRow = executor.QwenCodeName + " telemetry"
+)
 
 // qwenChatLine is a line of a Qwen Code chat file: kind "response" an answered
 // request's ui_telemetry line, "error" a failed attempt's, else an assistant entry.
@@ -161,6 +165,15 @@ var recordFixtures = map[string]recordFixture{
 		request: func(i int) []string {
 			return []string{qwenChatLine(i, "response"), qwenChatLine(i, "assistant")}
 		},
+	},
+	qwenTelemetryRow: {
+		harness: executor.QwenCodeName,
+		path: func(p executor.Paths) string {
+			return p.QwenDir() + "/projects/-tmp-sb-work-proj/chats/" + fixtureSession + ".telemetry.json"
+		},
+		pointed: true, depth: 2,
+		earlier: []string{qwenChatLine(91, "response"), qwenChatLine(92, "response")},
+		request: func(i int) []string { return []string{qwenChatLine(i, "response")} },
 	},
 }
 

@@ -207,6 +207,39 @@ func TestOverlappingTurnsNeverReadAboveTheirSeatsCapacity(t *testing.T) {
 	}
 }
 
+// A GROUP WITH A SEAT NO NUMBER LIMITS IS NEVER OFFERED A SEAT, however busy: it has
+// no capacity to be full against, and what waits for it waits on its node's room or
+// its own choice. Measured against one turn's time, the least it could have spent, it
+// is still told when it sat idle.
+//
+// Mutation: measure it at the default of two turns, or skip it in both classes, and
+// this goes red.
+func TestASeatNoNumberLimitsIsNeverFullAndMayStillBeIdle(t *testing.T) {
+	t.Parallel()
+	shape := replace(t, teamShape, "        handle: dev-a\n        llm: p\n        sandbox: {max_concurrent_runs: 1}\n",
+		"        handle: dev-a\n        llm: p\n        sandbox: {concurrency: auto}\n")
+	window := func(days int, a time.Duration, due map[string]time.Duration) *advisor.Staffing {
+		s := staffing(t, days, map[string]advisor.SeatTime{"dev-a": seatTime(a),
+			"dev-b": seatTime(time.Duration(days) * 24 * time.Hour / 14)}, due, map[string]int{"dev-a": 6, "dev-b": 5})
+		s.Documents = []*config.Company{company(t, shape)}
+		return s
+	}
+	week, due := 7*24*time.Hour, map[string]time.Duration{"dev-a": 20 * time.Hour, "dev-b": 15 * time.Hour}
+	full := window(7, 2*week, due)
+	full.Seats["dev-b"] = seatTime(week)
+	if got := staffed(t, shape, advisor.Evidence{StaffingWeek: full}, advisor.ClassAddSeat); len(got) != 0 {
+		t.Errorf("a group with a seat no number limits was offered a seat: %+v", got)
+	}
+	if got := staffed(t, shape, advisor.Evidence{StaffingFortnight: window(14, 2*week/5, nil)},
+		advisor.ClassRemoveSeat); len(got) != 1 {
+		t.Errorf("a group idle against one turn's time raised %+v, want it told it could lose a seat", got)
+	}
+	if got := staffed(t, shape, advisor.Evidence{StaffingFortnight: window(14, week, nil)},
+		advisor.ClassRemoveSeat); len(got) != 0 {
+		t.Errorf("a seat at work half of the time was called idle: %+v", got)
+	}
+}
+
 // A GROUP OF SEATS IDLE MOST OF TWO WEEKS IS TOLD IT COULD LOSE ONE, the least
 // busy, when nothing waited for them; a seat stopped is not idle. Mutation:
 // count stopped time as idle, and the stopped group is told to shrink.
