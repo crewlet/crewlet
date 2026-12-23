@@ -575,7 +575,7 @@ node's slow clock does not reorder a seat's captures. An entry that cannot be
 ended yet holds up those behind it: applied after them, it would lose to them what
 both changed. **One no live node opens is passed**, a day old and found so for an
 hour, and goes on waiting. Applied after all, it takes nothing from a later one,
-and only loses to it. Held behind it, a seat would learn nothing for the 29 days,
+nor its room in a full set, and only loses to it. Held behind it, a seat would learn nothing for the 29 days,
 and with a database in it each later take's own would be left out as changed.
 A record that does not read is not among them: nothing will ever apply it. While
 a fleet mixes builds, a node of one without this queue takes from the seat

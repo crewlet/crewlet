@@ -141,10 +141,11 @@ func (r *pendingRig) held() {
 }
 
 // WHAT NO LIVE NODE OPENS ENDS WHERE A CAPTURE THAT MUST WAIT HAS NO ROOM: at the
-// seat's bound the oldest is dropped, named on its run, and the new one waits. It is left, and the new one refused, while a live node may open
-// it (one that holds its key, or a build too old to say), while the nodes cannot
-// be read, and until this node's turns have found it so for an hour: a day since
-// the take is not a day in which it could be applied.
+// seat's bound the oldest is dropped, named on its run, and the new one waits. It is
+// left, and the new one refused, while a live node may open it (one that holds its
+// key, or a build too old to say), while the nodes cannot be read, and until this
+// node's turns have found it so for an hour: a day since the take is not a day in
+// which it could be applied.
 //
 // Mutations, each red: end it by its age alone; take a silent node as one that
 // cannot, or one of an older build that holds its key as one that can; end it at
@@ -570,6 +571,28 @@ func TestNothingEndsBesideANodeThatWouldNotReadIt(t *testing.T) {
 	}
 }
 
+// NOR ON A READ OF THE LIVE NODES THAT FAILED, though the next one answers: a drain
+// that could read them would have passed the lost one, and nothing need end.
+// Mutation: make room behind one whose nodes were not read.
+func TestNothingEndsWhereTheDrainDidNotReadTheNodes(t *testing.T) {
+	t.Parallel()
+	r := fullOfKeyGone(t)
+	r.stands()
+	r.log.ops = nil
+	answers, asked := r.nodes, 0
+	r.nodes = func(ctx context.Context) (map[string]*coord.HarnessReads, error) {
+		if asked++; asked == 1 {
+			return silentNodes(ctx)
+		}
+		return answers(ctx)
+	}
+	if left := r.take(r.run("new")); came(left) != executorkeep.LeftUnapplied || len(r.dropped()) != 0 ||
+		len(r.heads()) != coord.MaxHarnessPendingCaptures || asked == 0 {
+		t.Errorf("the new one came to %+v, %v ended and %d wait, the nodes asked %d times; want it refused and all as they were",
+			left, r.dropped(), len(r.heads()), asked)
+	}
+}
+
 // A DATABASE A LOST CAPTURE CHANGES TOO IS TAKEN ALL THE SAME, sealed once, with what
 // means nothing without it: applied, and where the take waits behind another, waiting
 // whole. A lost one is not ahead of it.
@@ -628,35 +651,61 @@ func TestADatabaseBehindALostOneIsTaken(t *testing.T) {
 	}
 }
 
-// A DATABASE THAT IS NOT SEALED IN TIME COSTS ITSELF ALONE: the time a take keeps to
-// file what no node applied is never the seal's. Mutation: seal it on the take's
-// whole time.
+// A DATABASE THAT IS NOT SEALED IN TIME COSTS ITSELF ALONE: the rest of the take has
+// a write's whole time left on the log, with a queue or without one, and where that
+// does not answer the time to be filed.
+//
+// Mutations, each red: seal it on all the time before the filing, or on the take's.
 func TestAStoreSealedTooSlowlyCostsTheRestNothing(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		const at, content = "db/state.sqlite", "a store's bytes"
-		r := newPendingRig(t)
-		r.log.err = errNoNodeServes
-		c, digest := r.run("t1"), executorkeep.FileDigest(content)
-		c.Changes = append(c.Changes, executorkeep.FileChange{Path: at, Kind: executorkeep.FileMemory,
-			Format: executorkeep.WholeFile.Name(), Digest: digest, Size: int64(len(content)), Binary: true})
-		c.Stores = map[string]*sandbox.HarnessStore{at: {Size: int64(len(content)), Digest: digest,
-			Open: func(ctx context.Context) (io.ReadCloser, error) {
-				<-ctx.Done()
-				return nil, ctx.Err()
-			}}}
-		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
-		defer cancel()
-		left, _, waits := r.queued().ApplyMemory(ctx, c)
-		want := map[string]executorkeep.LeftOutReason{"t1.md": executorkeep.LeftPending, at: executorkeep.LeftNoRoom}
-		got := map[string]executorkeep.LeftOutReason{}
-		for _, f := range left.Files {
-			got[f.Path] = f.Why
-		}
-		if !maps.Equal(got, want) || !waits || len(r.heads()) != 1 {
-			t.Errorf("it came to %v, waiting %v with %d filed; want %v, waiting and one", got, waits, len(r.heads()), want)
-		}
-	})
+	const at, content, text = "db/state.sqlite", "a store's bytes", "t1.md"
+	digest := executorkeep.FileDigest(content)
+	for name, c := range map[string]struct {
+		alone bool // the company keeps no queue
+		err   error
+		want  map[string]executorkeep.LeftOutReason
+	}{
+		"the log answers":              {want: map[string]executorkeep.LeftOutReason{at: executorkeep.LeftNoRoom}},
+		"the log answers, no queue":    {alone: true, want: map[string]executorkeep.LeftOutReason{at: executorkeep.LeftNoRoom}},
+		"the log answers nothing":      {err: errNoNodeServes, want: map[string]executorkeep.LeftOutReason{at: executorkeep.LeftNoRoom, text: executorkeep.LeftPending}},
+		"nothing answers and no queue": {alone: true, err: errNoNodeServes, want: map[string]executorkeep.LeftOutReason{at: executorkeep.LeftNoRoom, text: executorkeep.LeftUnapplied}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				r := newPendingRig(t)
+				r.log.err = c.err
+				if c.alone {
+					r.fleet.HoldHarnessPending(0)
+				}
+				var had time.Duration
+				r.log.within = func(ctx context.Context) {
+					by, _ := ctx.Deadline()
+					had = time.Until(by)
+				}
+				take := r.run("t1")
+				take.Changes = append(take.Changes, executorkeep.FileChange{Path: at, Kind: executorkeep.FileMemory,
+					Format: executorkeep.WholeFile.Name(), Digest: digest, Size: int64(len(content)), Binary: true})
+				take.Stores = map[string]*sandbox.HarnessStore{at: {Size: int64(len(content)), Digest: digest,
+					Open: func(ctx context.Context) (io.ReadCloser, error) {
+						<-ctx.Done()
+						return nil, ctx.Err()
+					}}}
+				ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+				defer cancel()
+				left, _, waits := r.queued().ApplyMemory(ctx, take)
+				got := map[string]executorkeep.LeftOutReason{}
+				for _, f := range left.Files {
+					got[f.Path] = f.Why
+				}
+				filed := c.err != nil && !c.alone
+				if !maps.Equal(got, c.want) || waits != filed || (len(r.heads()) > 0) != filed || had < harnessPendingWrite {
+					t.Errorf("it came to %v, waiting %v with %d filed, the log given %s; want %v, waiting %v, and a write's %s",
+						got, waits, len(r.heads()), had, c.want, filed, harnessPendingWrite)
+				}
+			})
+		})
+	}
 }
 
 // A GAP OF TURNS STARTS THE HOUR AGAIN: what this node found before one says

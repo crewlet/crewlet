@@ -1896,9 +1896,9 @@ var table = []rule{
 			"records older than these. A key it is sealed under that no node holds, which this alarm " +
 			"names: put it back in `secrets.keys`, the same on every node. An executor log that refuses " +
 			"writes has an alarm of its own. What waits is applied within a quarter of an hour once it can " +
-			"be. Until then what its seat learns next waits behind it, except behind what no live node has " +
-			"been able to open for a day: past the seat's or the company's bound a newer run's memory is " +
-			"refused and named on that run. What still waits after 29 days is dropped, and so is, where a " +
+			"be. Until then what its seat learns next waits behind it, except behind what is over a day old " +
+			"and no live node was found able to open for an hour: past the seat's or the company's bound a " +
+			"newer run's memory is refused and named on that run. What still waits after 29 days is dropped, and so is, where a " +
 			"newer run's memory needs its room, what no live node can open. The seat's Memory page names " +
 			"its files, or only counts them where no node could open it. A record that cannot be read is " +
 			"removed by itself a day after it was taken, and until then no unused file is deleted from the " +

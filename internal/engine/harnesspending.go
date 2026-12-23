@@ -423,8 +423,8 @@ func (p harnessPending) drain(ctx context.Context, handle, harness string) (ende
 					"taken_at", h.ID.TakenAt, "detail", err.Error())
 				continue
 			}
-			if asked != nil {
-				err = fmt.Errorf("%w, and whether another does is not known: %w", err, asked)
+			if asked != nil { // NOT KNOWN TO BE OPENED ELSEWHERE OR NOT, so nothing ends for room on it
+				err = fmt.Errorf("%v, and whether another does is not known: %w", err, asked)
 			}
 		}
 		if err == nil {

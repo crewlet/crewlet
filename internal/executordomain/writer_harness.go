@@ -1941,7 +1941,8 @@ func (p *harnessPlanner) removeEntry(path, key string) error {
 // again, of those a harness does ([executorkeep.WrittenAgain]), oldest first and
 // each named ([executorkeep.LeftEvicted]), where that makes room: a set ages as
 // the harness's own home does. No other loaded file is displaced, nor one whose
-// removal is held. A FILE THE TURN CHANGED KEEPS ITS STORED COPY'S ROOM until its
+// removal is held, nor by a late turn one changed since that was filed: in order it
+// had come after. A FILE THE TURN CHANGED KEEPS ITS STORED COPY'S ROOM until its
 // own place, or a new file before it takes it and the change is lost for a file
 // with no room itself. Turn is the turn's changes.
 func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
@@ -1968,6 +1969,12 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 		kept, keyed = kept+int64(by)*f.KeptBytes, keyed+by*keyedOf(f.Entries)
 	}
 	again := func(path string) bool { return executorkeep.WrittenAgain(p.kept, path) }
+	since := map[string]bool{} // changed after a late turn was filed ([harnessPlanner.since])
+	if !p.filedAt.IsZero() {
+		for _, v := range p.snap.basis.versions {
+			since[v.path] = v.asOf >= store.EncodeTime(p.filedAt)
+		}
+	}
 	var evictable, rewritten []HarnessFile
 	for _, f := range p.snap.set.Files {
 		if removed[f.Path] {
@@ -1975,7 +1982,7 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 		}
 		room(&f, 1)
 		switch {
-		case f.Binary, planned[f.Path], p.pins[f.Path], heldRemoval[f.Path]:
+		case f.Binary, planned[f.Path], p.pins[f.Path], heldRemoval[f.Path], since[f.Path]:
 			// A STORE IS NEVER EVICTED: its harness loads it.
 		case f.Unloaded:
 			evictable = append(evictable, f)

@@ -3,6 +3,7 @@ package executordomain_test
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -448,5 +449,113 @@ func TestATurnLosesNothingToAnEarlierOneAppliedAfterIt(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// WHAT MEANS NOTHING WITHOUT ITS DATABASE STAYS OUT WITH IT when an earlier turn is
+// applied after a later one that changed the same database, waited or not: the later
+// one's stands, and the rest of the earlier one's lands. Mutation: apply the earlier
+// one without what its files are kept with.
+func TestAnEarlierTurnsDatabaseTakesItsFilesWithIt(t *testing.T) {
+	t.Parallel()
+	const db = "memory/state.sqlite"
+	for _, waited := range []bool{true, false} {
+		t.Run(fmt.Sprintf("the later waited %v", waited), func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			turn := func(base, size int, files ...executorkeep.FileChange) executordomain.HarnessTurn {
+				f := storeChange(db, storeBytes(size), sealStore(t, objects, db, storeBytes(size)))
+				if base > 0 {
+					f.Base = storeBase(storeBytes(base))
+				}
+				ht := turnOf(newTurnID(), append(files, f)...)
+				ht.Together = []executorkeep.Together{{Path: db, Digest: f.Digest, With: []string{"of"}}}
+				return ht
+			}
+			applyTurn(t, w, turn(0, 1<<10, memory("of/a.md", nil, some("given"))))
+			taken := takenNow(t, n)
+			earlier := filedAt(turn(1<<10, 2<<10, memory("of/a.md", some("given"), some("the earlier's")),
+				memory("of/new.md", nil, some("the earlier's")), memory("memory/free.md", nil, some("the earlier's"))), taken)
+			later := turn(1<<10, 3<<10, memory("of/b.md", nil, some("the later's")))
+			if waited {
+				later = filedAt(later, taken.Add(time.Microsecond))
+			}
+			applyTurn(t, w, later)
+			res := applyTurn(t, w, earlier)
+
+			set, got := harnessSet(t, n), map[string]string{}
+			for _, f := range set.Files {
+				if got[f.Path] = f.Content; f.Binary {
+					got[f.Path] = f.Digest
+				}
+			}
+			want := map[string]string{db: executorkeep.FileDigest(string(storeBytes(3 << 10))), "of/a.md": "given",
+				"of/b.md": "the later's", "memory/free.md": "the earlier's"}
+			if !maps.Equal(got, want) {
+				t.Errorf("the set holds %v, want %v", got, want)
+			}
+			var named []string
+			for _, f := range res.LeftOut.Files {
+				named = append(named, f.Path)
+			}
+			if slices.Sort(named); !slices.Equal(named, []string{db, "of/a.md", "of/new.md"}) {
+				t.Errorf("the earlier apply left out %v, want its database and what rests on it", named)
+			}
+		})
+	}
+}
+
+// A LATE TURN MAKES ITS ROOM IN A FULL SET OUT OF WHAT IS OLDER THAN ITS FILING, and
+// what does not fit then is named on it: nothing written since is pushed out, waited
+// or not, since in order that had pushed the late turn's own out.
+//
+// Mutations, each red: push out what was changed since; push out nothing.
+func TestALateTurnPushesOutNothingNewer(t *testing.T) {
+	t.Parallel()
+	note := func(path string) executorkeep.FileChange {
+		f := memory(path, nil, some("said"))
+		f.Unloaded = true
+		return f
+	}
+	for _, waited := range []bool{true, false} {
+		t.Run(fmt.Sprintf("the newer waited %v", waited), func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			applyTurn(t, w, turnOf(newTurnID(), note("notes/old.md")))
+			taken := takenNow(t, n)
+			var files []executorkeep.FileChange
+			for i := range executorkeep.HarnessSetMaxFiles - 1 {
+				files = append(files, note(fmt.Sprintf("notes/newer-%03d.md", i)))
+			}
+			newer := turnOf(newTurnID(), files...)
+			if waited {
+				newer = filedAt(newer, taken.Add(time.Microsecond))
+			}
+			applyTurn(t, w, newer)
+			res := applyTurn(t, w, filedAt(turnOf(newTurnID(), note("notes/a.md"), note("notes/b.md")), taken))
+
+			set, kept := harnessSet(t, n), 0
+			for _, f := range files {
+				if _, held := fileIn(set, f.Path); held {
+					kept++
+				}
+			}
+			_, a := fileIn(set, "notes/a.md")
+			_, b := fileIn(set, "notes/b.md")
+			named := map[string]executorkeep.LeftOutReason{}
+			for _, f := range res.LeftOut.Files {
+				named[f.Path] = f.Why
+			}
+			want := map[string]executorkeep.LeftOutReason{"notes/old.md": executorkeep.LeftEvicted,
+				"notes/b.md": executorkeep.LeftOverSet}
+			if kept != len(files) || !a || b || !maps.Equal(named, want) {
+				t.Errorf("%d of %d newer files stand, its own %v and %v, and it names %v; want all, true, false and %v",
+					kept, len(files), a, b, named, want)
+			}
+		})
 	}
 }
