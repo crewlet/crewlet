@@ -23,7 +23,11 @@ type testLogin struct {
 	Swap    map[string]string `json:"swap"`
 	Planted map[string]string `json:"planted"`
 	Dropped map[string]string `json:"dropped"`
-	Broken  []struct {
+	Lapsed  []struct {
+		Copy    map[string]string `json:"copy"`
+		Carried map[string]string `json:"carried"`
+	} `json:"lapsed"`
+	Broken []struct {
 		Copy   map[string]string `json:"copy"`
 		Logged bool              `json:"logged"`
 	} `json:"broken"`
@@ -135,6 +139,12 @@ func TestASeatCarriesOnlyItsTokensAndOnlyItsAccount(t *testing.T) {
 				t.Errorf("%s: a setting the harness wrote left the shared login %v, want it as it was", harness, got)
 			}
 			seeded()
+		}
+		// ONE OF THE FILE'S LOGINS EMPTIED, ANOTHER REFRESHED: each on its own.
+		for i, lapsed := range login.Lapsed {
+			if got, _ := carry(syncRefresh, lapsed.Copy); !maps.Equal(got, lapsed.Carried) {
+				t.Errorf("%s: copy %d, one login of it emptied, left the shared login %v, want %v", harness, i, got, lapsed.Carried)
+			}
 		}
 		for i, broken := range login.Broken {
 			got, said := carry(syncRefresh, broken.Copy)

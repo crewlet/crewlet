@@ -258,7 +258,8 @@ func TestARefusedKimiCodeRefreshCarriesNothingBack(t *testing.T) {
 // judged on its own: the others' refresh is carried.
 //
 // Mutations, each red: drop a profile's token_keys; judge by the account alone; carry
-// an emptied login's expiry; ask for every token; judge a file's logins as one.
+// an emptied login's expiry; ask for every token; judge a file's logins as one, or its
+// accounts.
 func TestACopyWhoseTokensAreGoneIsNoLogin(t *testing.T) {
 	t.Parallel()
 	logins := testLogins(t, "testdata/logins.json")
@@ -317,6 +318,21 @@ func TestACopyWhoseTokensAreGoneIsNoLogin(t *testing.T) {
 		}
 		if got, err := rule.Carry([]byte(tc.home), []byte(shared)); err != nil || string(got) != tc.want {
 			t.Errorf("%s: carried\n%s\n%v; want\n%s", name, got, err, tc.want)
+		}
+	}
+	grok, _ := Builtin("grok")
+	entry := func(user, key string) string { return `{"user_id":"` + user + `","key":"` + key + `"}` }
+	both := `{"a":` + entry("u-1", testJWT(t, map[string]any{"sub": "u-1"})) + `,"b":` + entry("u-2", "k-1") + `}`
+	for name, tc := range map[string]struct {
+		home string
+		want bool
+	}{
+		"one login emptied, the other refreshed":         {`{"a":` + entry("u-1", "") + `,"b":` + entry("u-2", "k-2") + `}`, true},
+		"one login gone, the other refreshed":            {`{"b":` + entry("u-2", "k-2") + `}`, true},
+		"one login emptied, the other another account's": {`{"a":` + entry("u-1", "") + `,"b":` + entry("u-9", "k-9") + `}`, false},
+	} {
+		if got := grok.FileRule("auth.json").SameAccount([]byte(tc.home), []byte(both)); got != tc.want {
+			t.Errorf("%s: the same account: %v, want %v", name, got, tc.want)
 		}
 	}
 	bare := `{"mode":"key","expires":1}`

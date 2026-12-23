@@ -235,7 +235,10 @@ func (r FileRule) signedOut(home, shared map[string]any) [][]string {
 // from both. A `*` part stands for every key of the object there, so
 // `*.user_id` holds each entry's user_id and the set of entries alike. A copy
 // that does not read in its format names no login it can be held to, so it is
-// the same only where the rule names no identity key.
+// the same only where the rule names no identity key. Where the file holds several
+// logins, one home is signed out of ([FileRule.signedOut]) is left out of both: a
+// refresh carries nothing of it, and its emptied token names nobody. A file that is
+// one login has no other to judge, so its emptied copy is no account of shared's.
 func (r FileRule) SameAccount(home, shared []byte) bool {
 	if len(r.IdentityKeys) == 0 {
 		return true
@@ -247,6 +250,12 @@ func (r FileRule) SameAccount(home, shared []byte) bool {
 	s, err := r.decode(shared)
 	if err != nil {
 		return false
+	}
+	for _, entry := range r.signedOut(h, s) {
+		if len(entry) > 0 {
+			dropKey(h, entry)
+			dropKey(s, entry)
+		}
 	}
 	for _, key := range r.IdentityKeys {
 		path := strings.Split(key, ".")
