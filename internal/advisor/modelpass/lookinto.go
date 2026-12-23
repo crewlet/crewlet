@@ -428,7 +428,7 @@ How each answer is checked before anybody sees it:
   instead, such as "the sign-in at the model's vendor". A name with a dot in it is taken for an address, unless it is
   a file, a setting, or in the documentation you read.
 - No markup, and no read's or tool's name. Call a server by its id, an agent by its handle, a setting by its path as
-  the configuration names it.
+  the configuration names it, with an entry of a list by its name (roles.sre.sandbox), never by a number in brackets.
 - Prefer unclear to a guess. An answer that is wrong costs the administrator more than none.`
 
 // LookService is the look over the duty ([duty.LookPass]).
