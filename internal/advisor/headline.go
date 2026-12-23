@@ -3,6 +3,7 @@ package advisor
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 )
@@ -128,6 +129,32 @@ func headlines() map[Class]headlineFunc {
 			}
 			return fmt.Sprintf("No backup of %s has passed a test restore in the %s since one was due.", who,
 				countSaid(int(n("due_hours")), "hour", "hours"))
+		},
+		ClassBackupUncopied: func(_ Finding, who string, n func(string) int64) string {
+			return fmt.Sprintf("%s has had a backup waiting %s to be copied to its bucket.", who,
+				countSaid(int(n("uncopied_hours")), "hour", "hours"))
+		},
+		ClassBackupNotOffsite: func(_ Finding, _ string, n func(string) int64) string {
+			servers := "server"
+			if held := n("backup_nodes"); held > 1 {
+				servers = fmt.Sprintf("%d servers", held)
+			}
+			return fmt.Sprintf("The only backups Crewlet knows of are on the company's own %s.", servers)
+		},
+		ClassNodeGone: func(_ Finding, who string, n func(string) int64) string {
+			counts := "the message broker still counts it as a member"
+			if logs := n("waiting_logs"); logs > 0 {
+				counts = countSaid(int(logs), "log still keeps", "logs still keep") + " every change for it"
+			}
+			return fmt.Sprintf("%s has been gone for %s, and %s.", who,
+				hoursOrDays(time.Duration(n("gone_hours"))*time.Hour), counts)
+		},
+		ClassEngineDefect: func(f Finding, _ string, n func(string) int64) string {
+			first := "in the last hour"
+			if hours := n("first_met_hours"); hours > 0 {
+				first = hoursOrDays(time.Duration(hours)*time.Hour) + " ago"
+			}
+			return fmt.Sprintf("Crewlet first met this bug of its own %s: %s.", first, f.Item)
 		},
 		ClassSandboxOutOfMemory: func(_ Finding, who string, n func(string) int64) string {
 			return fmt.Sprintf("%s's sandbox ran out of memory in %s this week.", who,

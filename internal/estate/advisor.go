@@ -48,6 +48,9 @@ type AdvisorReader interface {
 		fresh statelog.Freshness) ([]advisordomain.AlarmEpisodeRow, error)
 	AlarmEpisodesPage(ctx context.Context, since time.Time, cursor string,
 		fresh statelog.Freshness) ([]advisordomain.AlarmEpisodeRow, string, error)
+	MachineHistories(ctx context.Context, fresh statelog.Freshness) ([]advisordomain.MachineKept, int, error)
+	MachineHistory(ctx context.Context, q advisordomain.MachineQuery,
+		fresh statelog.Freshness) (advisordomain.MachineHistory, bool, error)
 }
 
 // AdvisorWriter is the advisor log's write side: the duty's records and a
@@ -70,6 +73,7 @@ type AdvisorWriter interface {
 	RaiseAlarm(ctx context.Context, c advisordomain.Call, a advisordomain.AlarmRaise) (statelog.Result, error)
 	ClearAlarm(ctx context.Context, c advisordomain.Call, node, kind, instance string,
 		a advisordomain.AlarmClear) (statelog.Result, error)
+	RecordMachines(ctx context.Context, c advisordomain.Call, m advisordomain.Machines) (statelog.Result, error)
 	Expire(ctx context.Context, c advisordomain.Call, day time.Time, e advisordomain.Expiry) (statelog.Result, error)
 }
 
@@ -341,6 +345,36 @@ var opAdvisorAlarmEpisodes = advisorRead("advisor.alarm_episodes",
 		return advisorAlarms{Rows: rows, Next: next}, err
 	}).rowsTo(statelog.AnswerBytes)
 
+// advisorMachines is the machines whose history a read lists, and how many have one.
+type advisorMachines struct {
+	Rows  []advisordomain.MachineKept
+	Total int
+}
+
+var opAdvisorMachineHistories = advisorRead("advisor.machine_histories",
+	func(ctx context.Context, r AdvisorReader, a advisorFreshArgs) (advisorMachines, error) {
+		rows, total, err := r.MachineHistories(ctx, a.Fresh)
+		return advisorMachines{Rows: rows, Total: total}, err
+	}).cappedAt(advisordomain.MaxMachines, advisordomain.MaxWordBytes+2*timeBytes)
+
+type advisorMachineArgs struct {
+	Query advisordomain.MachineQuery
+	Fresh statelog.Freshness
+}
+
+// advisorMachine is a stretch of one machine's history and whether any of it is kept.
+type advisorMachine struct {
+	History advisordomain.MachineHistory
+	Found   bool
+}
+
+// A HISTORY OF MORE BYTES THAN ITS BOUND COMES IN LONGER STEPS, never cut.
+var opAdvisorMachineHistory = advisorRead("advisor.machine_history",
+	func(ctx context.Context, r AdvisorReader, a advisorMachineArgs) (advisorMachine, error) {
+		history, found, err := r.MachineHistory(ctx, a.Query, a.Fresh)
+		return advisorMachine{History: history, Found: found}, err
+	}).rowsTo(statelog.AnswerBytes)
+
 // ---- the writes, each under the operation it carries -------------------- //
 
 type advisorOpenArgs struct {
@@ -473,6 +507,16 @@ type advisorClearArgs struct {
 var opAdvisorClearAlarm = advisorWrite("advisor.clear_alarm",
 	func(ctx context.Context, w AdvisorWriter, a advisorClearArgs) (statelog.Result, error) {
 		return w.ClearAlarm(ctx, a.Call, a.Node, a.Kind, a.Instance, a.Clear)
+	})
+
+type advisorMachinesArgs struct {
+	Call     advisordomain.Call
+	Machines advisordomain.Machines
+}
+
+var opAdvisorRecordMachines = advisorWrite("advisor.record_machines",
+	func(ctx context.Context, w AdvisorWriter, a advisorMachinesArgs) (statelog.Result, error) {
+		return w.RecordMachines(ctx, a.Call, a.Machines)
 	})
 
 type advisorExpireArgs struct {
@@ -670,6 +714,22 @@ func (x AdvisorReads) AlarmEpisodesPage(ctx context.Context, since time.Time, cu
 	return out.Rows, out.Next, err
 }
 
+// MachineHistories answers which nodes' machines the log keeps the history of, and how
+// many there are.
+func (x AdvisorReads) MachineHistories(ctx context.Context,
+	fresh statelog.Freshness) ([]advisordomain.MachineKept, int, error) {
+	out, err := call(ctx, x.r, opAdvisorMachineHistories, nil, advisorFreshArgs{Fresh: fresh})
+	return out.Rows, out.Total, err
+}
+
+// MachineHistory answers a stretch of what one node's machine did, and whether any of
+// it is kept.
+func (x AdvisorReads) MachineHistory(ctx context.Context, q advisordomain.MachineQuery,
+	fresh statelog.Freshness) (advisordomain.MachineHistory, bool, error) {
+	out, err := call(ctx, x.r, opAdvisorMachineHistory, nil, advisorMachineArgs{Query: q, Fresh: fresh})
+	return out.History, out.Found, err
+}
+
 // AdvisorWrites is the advisor log's writes, made by a data node whose copy
 // serves and publishes (this one where it does), so a write is the same call
 // from a node holding no data.
@@ -751,6 +811,12 @@ func (x AdvisorWrites) ClearAlarm(ctx context.Context, c advisordomain.Call, nod
 	a advisordomain.AlarmClear) (statelog.Result, error) {
 	return call(ctx, x.r, opAdvisorClearAlarm, nil, advisorClearArgs{Call: c, Node: node, Kind: kind,
 		Instance: instance, Clear: a})
+}
+
+// RecordMachines writes what some machines did in one minute.
+func (x AdvisorWrites) RecordMachines(ctx context.Context, c advisordomain.Call,
+	m advisordomain.Machines) (statelog.Result, error) {
+	return call(ctx, x.r, opAdvisorRecordMachines, nil, advisorMachinesArgs{Call: c, Machines: m})
 }
 
 // Expire writes one day's expiry.

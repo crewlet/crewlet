@@ -81,7 +81,7 @@ func newLiveNode(t *testing.T, node string, own, fleet *store.DB, seq uint64) *l
 	p, err := usage.NewPublisher(usage.PublisherDeps{
 		Fleet: fleettime.New(n.clock.now, nil),
 		Store: own, Log: log, Estate: fleet.Replicated(), NodeID: node, Caught: caught,
-		Generations: unseen, Zone: func() *time.Location { return time.UTC }, FireHistory: fireHistory,
+		Generations: unseen, Zone: func() *time.Location { return time.UTC }, FireHistory: fireHistory, Records: intact(node),
 		Now: n.clock.now, Segments: n.segs, Logger: slog.New(slog.NewTextHandler(n.lines, nil)),
 	})
 	if err != nil {

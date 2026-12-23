@@ -70,6 +70,32 @@ func TestEveryNodeCountsItsObjectStoresBuffers(t *testing.T) {
 	}
 }
 
+// A NODE THAT COPIES ITS BACKUPS TO A BUCKET COUNTS WHAT THEY HOLD ON THE WAY, beside
+// its object store's: one that names none, takes none or holds none counts nothing.
+//
+// Mutations, each red: leave it out; count it wherever a bucket is named.
+func TestANodeCountsTheCopiesItMakesOfItsBackups(t *testing.T) {
+	t.Parallel()
+	off := false
+	named := config.BackupOffsite{S3: config.S3Bucket{Bucket: "acme-backups", Region: "eu-west-1"}}
+	for name, tc := range map[string]struct {
+		roles  []string
+		backup config.Backup
+		want   int64
+	}{
+		"a bucket named":         {nil, config.Backup{Offsite: named}, s3obj.OneUploadBytes},
+		"none":                   {nil, config.Backup{}, 0},
+		"no schedule":            {nil, config.Backup{Enabled: &off, Offsite: named}, 0},
+		"a node with no company": {[]string{"seats"}, config.Backup{Offsite: named}, 0},
+	} {
+		boot := &config.Bootstrap{Backup: tc.backup}
+		boot.Node.Roles = tc.roles
+		if got := Work(boot.Profile("node-a"), boot).ObjectBuffers; got != natsobj.BufferBytes+tc.want {
+			t.Errorf("%s: %d bytes beside the object store's, want %d", name, got-natsobj.BufferBytes, tc.want)
+		}
+	}
+}
+
 // A SET node.max_box_runs IS THE RUNS A NODE'S BOXES' LINE HOLDS; unset, the
 // line's floor is one.
 //

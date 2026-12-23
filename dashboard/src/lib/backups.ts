@@ -191,6 +191,36 @@ export function testTrouble(
 }
 
 /**
+ * What keeps a node's backups out of their bucket, and what to do about it: the word its
+ * row says, and the sentence under it, with the bucket's own answer. Undefined where
+ * every one is there, or one is on its way and may be the end of it.
+ *
+ * What the node calls overdue is always said, for [testTrouble]'s reason.
+ */
+export function copyTrouble(
+  schedule: BackupScheduleRow,
+  now: number,
+): { label: string; says: string } | undefined {
+  const copies = schedule.copies;
+  if (!copies || (!copies.overdue && (!copies.failure || copies.copying))) return undefined;
+  const due =
+    `A copy to \`${copies.where}\` was due ${ago(copies.since, now, { clock: true })} ` +
+    "and has not arrived";
+  if (copies.failure) {
+    return {
+      label: "Failed",
+      says:
+        `${due}. The last try said: “${copies.failure}”. Check the bucket, and \`backup.offsite\` in ` +
+        "the node configuration file.",
+    };
+  }
+  return {
+    label: "Overdue",
+    says: copies.copying ? `${due}: it is still being sent.` : `${due}.`,
+  };
+}
+
+/**
  * The oldest of the points some log's trim reads, and how many there are — or
  * undefined while no log's trim reads any.
  *

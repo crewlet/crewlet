@@ -15,6 +15,8 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/procgroup"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -352,4 +354,36 @@ func selfTime(t *testing.T) time.Duration {
 		t.Fatal(err)
 	}
 	return time.Duration(had.Utime.Nano() + had.Stime.Nano())
+}
+
+// A KEPT BOX SAYS ITS RUN IS OVER, until its conversation's next turn takes it: what
+// the run used is told at once, not once the box goes or is taken, which may be days.
+//
+// Mutation: leave the mark on a box taken, and a run in it is never seen at work.
+func TestAKeptBoxSaysItsRunIsOver(t *testing.T) {
+	t.Parallel()
+	local := newDirect(t)
+	m := &Manager{providers: map[Placement]Provider{Direct: local}}
+	seat := uuid.NewString()
+	box, _, err := local.CreateProvisioned(t.Context(), Spec{TurnID: "t1", Seat: seat, Placement: Direct}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	says := func(when, turn string, kept bool) {
+		t.Helper()
+		_, boxes, err := MachineUse(t.Context(), m)
+		if err != nil || len(boxes) != 1 || boxes[0].TurnID != turn || boxes[0].Seat != seat || boxes[0].Kept != kept {
+			t.Errorf("%s the box says %+v, %v; want turn %s's, kept %v", when, boxes, err, turn, kept)
+		}
+	}
+	says("at work,", "t1", false)
+	if _, err := local.KeepBox(t.Context(), box.ID(), nil); err != nil {
+		t.Fatal(err)
+	}
+	says("kept,", "t1", true)
+	if _, _, err := local.TakeBox(t.Context(), KeptBox{Box: box.ID()}, Spec{TurnID: "t2", Seat: seat,
+		Placement: Direct}); err != nil {
+		t.Fatal(err)
+	}
+	says("taken,", "t2", false)
 }

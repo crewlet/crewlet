@@ -22,7 +22,7 @@ func between(t *testing.T, first, second look, elapsed time.Duration) Reading {
 }
 
 // movedBetween is [between] and the bytes moved in elapsed.
-func movedBetween(t *testing.T, first, second look, elapsed time.Duration) (Reading, Moved) {
+func movedBetween(t *testing.T, first, second look, elapsed time.Duration) (Reading, Since) {
 	t.Helper()
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	looks := []look{first, second}

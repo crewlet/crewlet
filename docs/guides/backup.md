@@ -2,7 +2,7 @@
 
 What durable state a Crewlet deployment holds, where it lives, how to back all of it up so a restore works, and which losses are survivable without one.
 
-**Every data node backs itself up**, with nothing to set up: a verified copy every 6 hours, beside its database, the newest read back once a day as a restore would ([the schedule](#every-data-node-backs-itself-up)). What is left to you is getting a copy off that disk.
+**Every data node backs itself up**, with nothing to set up: a verified copy every 6 hours, beside its database, the newest read back once a day as a restore would ([the schedule](#every-data-node-backs-itself-up)). Name a bucket and the node copies each one [there as well](#off-the-node-to-a-bucket); without one, getting a copy off that disk is left to you.
 
 **`crewlet backup` takes one when you ask**, of a running node, without stopping it. It goes through the engine because the store's files are locked to that process and the embedded broker binds no socket. With no `-dir` the copy joins the node's scheduled ones and goes as newer ones come; name a directory for one that is yours to keep. The cold runbook further down remains the fallback.
 
@@ -121,7 +121,7 @@ The manifest records the position **read from the copy itself**, not the live da
 
 The same screen shows what the fleet has backed up ([`GET /backups`](../reference/api-endpoints.md#get-backups)):
 
-- **Backup schedule**: for each data node, when it next takes one, when one last passed its test restore, how often, how many it keeps, their size and where. A node that owes one it could not take, or whose newest failed its test, says why, and what to do about it.
+- **Backup schedule**: for each data node, when it next takes one, when one last passed its test restore, which is the newest in its bucket, how often, how many it keeps, their size and where. A node that owes one it could not take, whose newest failed its test, or whose bucket takes none says why, and what to do about it.
 - **Newest per node and log**: each node's newest copy and the operator's newest acknowledgement of each log (directory, size, reach, whether the trim counts it, with every point some log's trim reads marked **newest**).
 - **Backup history**: every backup over the event log's 30 days, a schedule's or a person's, and every test restore, each with the host that holds it.
 
@@ -170,9 +170,48 @@ A backup no restore would take is no backup: the fleet stops counting it, anothe
 
 **A backup that was due and is not there says why**, on [the dashboard](#from-the-dashboard) and in the node's log. `backup_schedule_skipped` names the reason once, until it changes: `no_room` (with what it needs and what is free), `busy` (another backup is running), `behind` (the node is catching up with its logs) or `stopping`. `backup_schedule_failed` is every backup that ended in an error, tried again after 5 minutes, then after twice as long each time, up to an hour. A test restore says it too: `backup_test_refused` is a backup no restore would take, and `backup_test_skipped` a test that was due and could not be run, with the same reasons or `failed`. The history holds each backup taken and each test that ended, and the first of a row that failed or had no room. The fleet says it with [`backup_age`](retention.md#a-company-that-never-backs-up-never-trims) once no backup is within `backup_max_age`.
 
+### Off the node, to a bucket
+
+A backup beside what it backs up is lost with it. Name an S3-compatible bucket in each data node's Tier A, and the node copies its backups there too:
+
+```yaml
+backup:
+  offsite:
+    s3:
+      region: eu-west-1
+      bucket: acme-backups
+      prefix: crewlet/
+      access_key_id: ${BACKUP_S3_ACCESS_KEY_ID}
+      secret_access_key: ${BACKUP_S3_SECRET_ACCESS_KEY}
+```
+
+| Field of `offsite` | Unset | Sets |
+|---|---|---|
+| `s3` | none, and nothing is copied | the bucket, with the fields and the credentials of [`store.objects.s3`](../concepts/object-store.md#an-s3-bucket--s3) |
+| `keep_last` | 4 | how many of the node's newest are kept there, whatever their age |
+| `keep_daily` | 14 | of how many days (UTC) the last one is kept there too, counting only days that have one |
+
+Each is a full copy of the databases, so the defaults send their size four times a day and keep about sixteen times it there.
+
+**Each node keeps to its own part of it**, `<prefix><node id>/`, so the nodes may share a bucket and a credential need reach no further than one node's part, with the six permissions [the object store's needs](../concepts/object-store.md#an-s3-bucket--s3). In the bucket `store.objects.s3` names, the files' prefix may not start with this one, which is refused: a node could take the live files for its own copies, and remove them. `backups/` beside the files' `acme/` is fine.
+
+**Give it a bucket and a credential of its own, in another account where you can.** What is there holds every sealed credential the company has, so guard it as you do the secret store, and keep the keyring out of it. Whoever takes over a node can delete that node's copies; the bucket's versioning keeps them from being gone.
+
+**The newest is copied as soon as it is finished**, beside the schedule, which waits for nothing. Where the link is too slow for every one, the node goes on to the newest and leaves out those between. A copy that was cut off goes on from the files already there, and every byte is checked against the backup's own digests on its way. A bucket that takes none is tried again after 5 minutes, then after twice as long each time, up to an hour: `backup_copy_failed` in the node's log and [the dashboard](#from-the-dashboard) carry its answer. The [Advisor](advisor.md) lists a node where one has waited more than a day (`durability.backup_uncopied`), and says once that no node copies its backups anywhere (`durability.backup_not_offsite`).
+
+**Nothing is downloaded until you restore**, so nothing there needs Crewlet to be read:
+
+- `<its start>/` is one backup as the node has it, its `manifest.json` put last. One without it is no backup.
+- `objects/files/` holds the company's files, where they are on an `s3` object store: each once, for all the node's copies.
+- A file past 64 GiB is in numbered pieces beside each other: `store-replicated.db.part-0001`, and so on.
+
+**It removes what it put there** once `keep_last` and `keep_daily` let it go, and each of the company's files once no copy holds it. So put no expiry rule on that prefix: a rule goes by a file's age, and the oldest file may be in the newest backup. A node that is gone for good leaves its copies there, for you to delete. Two companies with the same bucket, prefix and node ids would write over each other: give a clone a prefix of its own before it starts.
+
+[Restoring from a bucket](#restoring-from-a-bucket) is the way back.
+
 ### Where to put it, and how often
 
-A backup on the node's own disk covers a mistake, not the disk: it is not safe until it leaves the host. Name another disk in `backup.dir`, and ship the directories to object storage or another machine as a second step. A directory with a `manifest.json` is finished, and nothing changes it after.
+A backup on the node's own disk covers a mistake, not the disk: it is not safe until it leaves the host. [Name a bucket](#off-the-node-to-a-bucket), or name another disk in `backup.dir` and ship the directories from there yourself. A directory with a `manifest.json` is finished, and nothing changes it after.
 
 **Every run is a full copy of the databases:**
 
@@ -209,7 +248,7 @@ Two rules carry over from the cold runbook: the directory holds every credential
 
 A backup is never rewritten. When a person purges a repository's unreachable objects (the commit a leaked secret was force-pushed away from, the history a deleted branch left; [Expunge](../concepts/gitlet.md#expunge)), the purge takes them out of the repository, every Gitlet node's cache and, a day later, the object store, but not out of a backup that already holds them:
 
-- **A backup taken before the purge commits holds them, for as long as it is kept.** Its replicated copy names the packs that held them as live, and its objects carry those packs: on `s3` in its `objects/`, on `nats` in the bucket's stream snapshot.
+- **A backup taken before the purge commits holds them, for as long as it is kept**, and so does its copy [in a bucket](#off-the-node-to-a-bucket), which is kept longer. Its replicated copy names the packs that held them as live, and its objects carry those packs: on `s3` in its `objects/`, on `nats` in the bucket's stream snapshot.
 - **On `nats`, so does a backup taken after the commit and before the store deletes them** (a day after the commit, then the collector's next hourly pass): its stream snapshot carries every byte the bucket holds, retired packs included, uncounted. On `s3` a backup taken after the commit copies only what a live row names, so it holds none.
 - **Restoring a backup taken before the commit brings them back.** Its rows name the packs as the repository's own again, served to every clone. On `s3`, copy the backup's `objects/` into the bucket as [Restoring](#restoring) says even where the bucket otherwise needs nothing (the collector has deleted those packs, and without them the next audit raises `objects_missing`), then purge the repository again once the fleet runs.
 
@@ -397,6 +436,31 @@ store files and objects and points the record.
 
 Then start the node and, before anybody is told the restore is finished, run
 [`crewlet iam invalidate-all`](#the-last-step-is-crewlet-iam-invalidate-all).
+
+### Restoring from a bucket
+
+A node whose disk is gone is restored from [its bucket](#off-the-node-to-a-bucket) with its configuration file and its keyring:
+
+```bash
+crewlet restore -list
+crewlet restore -from s3://acme-backups/crewlet/node-0/20261220T060000.000000000Z -dry-run
+crewlet restore -from s3://acme-backups/crewlet/node-0/20261220T060000.000000000Z
+```
+
+`-list` prints every finished copy in the bucket `backup.offsite.s3` names, with the address `-from` takes. A credential that reaches one node's part alone needs that node named, with `-node`.
+
+**The copy is fetched to `restoring/` beside `store.path`** and restored from there as from any directory. The node's id, its keyring, its object store, a company already on it and the room on its disk are checked first, from the copy's manifest: a fetch can take hours. What was fetched is removed once the restore completes. After a dry run or a failure it stays, and the next try fetches only what is not there; remove it if there is none.
+
+**Without Crewlet**, the provider's own tool brings one back:
+
+```sh
+aws s3 sync s3://acme-backups/crewlet/node-0/20261220T060000.000000000Z/ copy/
+aws s3 sync s3://acme-backups/crewlet/node-0/objects/files/ copy/objects/files/   # where the files are on s3
+cat copy/store-replicated.db.part-* > copy/store-replicated.db                    # only a file in pieces
+crewlet restore -from copy
+```
+
+The second line brings the files of every copy there; the restore takes the ones this backup lists.
 
 ### Restoring by hand
 

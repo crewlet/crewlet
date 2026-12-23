@@ -67,8 +67,8 @@ func watchDelivers(t *testing.T, w *waitsRig) <-chan sandbox.PendingRun {
 // Unheard, its wait is no watch's to keep or deliver; a message of another
 // meet passes it by to the next rule; its own meet's message is written on its
 // row, sealed to its job, and the seat's watch delivers the carrying on; the
-// same delivery offered again is heard by it again; a second message waits
-// for its next job, undecided.
+// same delivery offered again is heard by it again; a second message is not
+// heard, and names the run whose next job it waits for.
 //
 // Mutation: count an unheard meet wait as waiting or deliver it, hear another
 // meet's message, or leave the watch asleep after the write, and this goes
@@ -122,9 +122,10 @@ func TestARunParkedInAMeetIsCarriedOnDurablyByItsMeetsMessage(t *testing.T) {
 		by.TurnID != "run-m" {
 		t.Errorf("the same delivery again = %s, %v, %v; want heard by run-m", by.TurnID, heard, err)
 	}
-	if _, heard, err := w.e.heardInMeet(ctx, "swe", w.listed(t), inMeet(meet),
-		meetMessage("mw-3", "and the docs")); heard || !errors.Is(err, sandbox.ErrHeardPending) {
-		t.Errorf("a second message = %v, %v; want undecided, ErrHeardPending", heard, err)
+	if by, heard, err := w.e.heardInMeet(ctx, "swe", w.listed(t), inMeet(meet),
+		meetMessage("mw-3", "and the docs")); heard || by.TurnID != "run-m" ||
+		!errors.Is(err, sandbox.ErrHeardPending) {
+		t.Errorf("a second message = %s, %v, %v; want it unheard, for run-m, ErrHeardPending", by.TurnID, heard, err)
 	}
 }
 

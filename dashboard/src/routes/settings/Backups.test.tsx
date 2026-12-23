@@ -70,8 +70,24 @@ const backingUp = (node: string, over: Partial<Schedule> = {}): BackupNodeRow =>
     needs: 0,
     free: 0,
     test: tests(),
+    copies: null,
     ...over,
   },
+});
+
+/** A node's copies in its bucket, the last of them of the backup two hours old. */
+const copies = (
+  node: string,
+  over: Partial<NonNullable<Schedule["copies"]>> = {},
+): Schedule["copies"] => ({
+  where: `s3://acme-backups/${node}/`,
+  kept: 9,
+  newest: hoursAgo(2),
+  copying: null,
+  since: null,
+  failure: "",
+  overdue: false,
+  ...over,
 });
 
 /** The node serving the page, told not to back itself up. */
@@ -424,6 +440,57 @@ test("each node says when a backup was last shown to restore, and what is wrong"
   expect(alerts[4]).toMatch(
     /has not passed: the node is still catching up with the company's logs\.$/,
   );
+});
+
+// WHETHER ANY HAS LEFT ITS NODE, per node, and what the bucket answered where none
+// arrives: the page is where the Advisor sends a person whose node's copies are late.
+// One on its way, one just due and a node told of no bucket need nobody here.
+// Mutations: draw a node with no bucket as one that has not copied yet; leave the
+// bucket's answer to a hover; keep the column where no node has a bucket.
+test("each node says whether its backups reach a bucket, and what the bucket answered", async () => {
+  mount({
+    nodes: [
+      backingUp("node-a", { copies: copies("node-a") }),
+      backingUp("node-b", {
+        copies: copies("node-b", { copying: hoursAgo(2), since: hoursAgo(1) }),
+      }),
+      backingUp("node-c", {
+        copies: copies("node-c", { since: hoursAgo(3), failure: "access denied" }),
+      }),
+      backingUp("node-d", {
+        copies: copies("node-d", { kept: 0, newest: null, since: hoursAgo(30), overdue: true }),
+      }),
+      backingUp("node-e"),
+      backingUp("node-f", { copies: copies("node-f", { kept: 0, newest: null }) }),
+    ],
+  });
+  await settle();
+  const said = (node: string) => rowOf("Backup schedule", node).textContent ?? "";
+  expect(said("node-a")).toMatch(/s3:\/\/acme-backups\/node-a\//);
+  expect(said("node-b")).toMatch(/Copying now/);
+  expect(said("node-c")).toMatch(/Failed/);
+  expect(said("node-d")).toMatch(/Overdue/);
+  expect(said("node-e")).toMatch(/No bucket/);
+  expect(said("node-f")).toMatch(/Not yet/);
+  const card = screen.getByText("Backup schedule").closest(".crewlet-card") as HTMLElement;
+  const alerts = within(card)
+    .getAllByRole("alert")
+    .map((a) => a.textContent ?? "");
+  expect(alerts).toHaveLength(2);
+  expect(alerts[0]).toMatch(
+    /^A copy to s3:\/\/acme-backups\/node-c\/ was due .* and has not arrived\. The last try said: “access denied”\. Check the bucket, and backup\.offsite in the node configuration file\.$/,
+  );
+  expect(alerts[1]).toMatch(
+    /^A copy to s3:\/\/acme-backups\/node-d\/ was due .* and has not arrived\.$/,
+  );
+});
+
+test("a company with no bucket has no column for one", async () => {
+  mount({ nodes: [backingUp("node-a"), backingUp("node-b")] });
+  await settle();
+  const card = screen.getByText("Backup schedule").closest(".crewlet-card") as HTMLElement;
+  expect(within(card).queryByText("Bucket")).toBeNull();
+  expect(within(card).getAllByText("No bucket")).toHaveLength(2);
 });
 
 // EVERY BACKUP, WITH THE HOST THAT HOLDS IT, a failure drawn as one and a person

@@ -98,7 +98,7 @@ const HarnessPendingClass = "harness_pending"
 // HarnessPendingVersion is the version of the record this build writes. A
 // reader meets a newer one in its head, which only ever grows fields, and
 // leaves the body alone ([HarnessPendingHead.Readable]).
-const HarnessPendingVersion = 1
+const HarnessPendingVersion = 2
 
 // The bounds on what waits.
 const (

@@ -27,8 +27,9 @@ import (
 //
 // Mutation: hand the note to the first routable run whatever its meets
 // (any-run), ask rule 5 before rule 4 (start-first), match a run key by
-// anything but its turn id, have the seat leave for the engine's word, or settle
-// what a run in a closed meet cannot take yet, and this goes red.
+// anything but its turn id, have the seat leave for the engine's word, settle what
+// a run in a closed meet cannot take yet, or leave undecided what one on its own
+// calls takes next, and this goes red.
 func TestAMeetMessageFollowsTheDeliveryOrder(t *testing.T) {
 	t.Parallel()
 	id := uuid.New()
@@ -53,6 +54,8 @@ func TestAMeetMessageFollowsTheDeliveryOrder(t *testing.T) {
 	asking := sandbox.PendingRun{TurnID: "asking", Status: sandbox.StatusAwaiting, Meets: []uuid.UUID{id},
 		ParkedCalls: []sandbox.CallWait{{Ask: true}}}
 	parked := sandbox.PendingRun{TurnID: "parked", Status: sandbox.StatusAwaiting, Meets: []uuid.UUID{id}}
+	inOnCalls := asking
+	inOnCalls.TurnID = "in"
 	reviewed := inIt
 	reviewed.Status = sandbox.StatusResumed
 	onItemReviewed := onItem
@@ -111,8 +114,10 @@ func TestAMeetMessageFollowsTheDeliveryOrder(t *testing.T) {
 			meetVerdict{act: meetNote, run: inIt}, false},
 		{"a run on the work joins with it", open, "", "lead", []sandbox.PendingRun{other, onTalk}, free,
 			meetVerdict{act: meetNote, run: onTalk, joins: true}, false},
-		{"a run in it on its own calls is undecided", open, "", "lead", []sandbox.PendingRun{asking}, free,
-			meetVerdict{act: meetUndecided}, false},
+		{"a message to a run in it on its own calls waits for its next job", open, "", "lead",
+			[]sandbox.PendingRun{asking}, free, meetVerdict{act: meetWaits, run: asking}, false},
+		{"a message to a run's key on its own calls waits for its next job", withRun, "swe/in", "lead",
+			[]sandbox.PendingRun{inOnCalls}, free, meetVerdict{act: meetWaits, run: inOnCalls}, false},
 		{"a run in it that reads no note leaves the seat busy", open, "", "lead", []sandbox.PendingRun{parked}, free,
 			meetVerdict{act: meetLeave, why: meet.ReasonBusyOnWork}, false},
 		{"a run on the item that reads no note leaves the seat busy", open, "", "lead",
@@ -281,7 +286,7 @@ func TestAMeetsDeferralIsToldToTheSeatHost(t *testing.T) {
 	for _, tc := range []struct {
 		result queue.Result
 		told   int
-	}{{queue.Defer(queue.DeferExecutorHolds, "a run in the meet is between steps"), 1}, {queue.Ack(), 0}} {
+	}{{queue.Defer(queue.DeferExecutorHolds, "this node may not decide the seat's mail"), 1}, {queue.Ack(), 0}} {
 		var told []string
 		d := &Dispatcher{
 			NoteDeferred: func(handle string) { told = append(told, handle) },

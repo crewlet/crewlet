@@ -32,7 +32,7 @@
 | `atlas/codescan` | Reads a Gitlet or forge repository's deploy and dependency files into LIKELY atlas claims by exact keys only, in the repository's own voice (ADR-0133, ADR-0136). |
 | `atlaswake` | Wakes the agent seat that owns an atlas entry when it drifts, at most once a UTC day, bounded by a coordination record claimed before the publish. |
 | `atlasdomain` | The state log's thirteenth domain: what people, agents and integrations' reads tell the engine about what the company runs on, as claims on one subject an entry (ADR-0126). |
-| `advisordomain` | The state log's fourteenth domain: what the Advisor found and what became of it (each finding key's episodes and their history, runs, weekly reports, alarm episodes), one subject a finding key. |
+| `advisordomain` | The state log's fourteenth domain: what the Advisor found and what became of it (each finding key's episodes, runs, weekly reports, alarm episodes), and what each node's machine did. |
 | `configplane` | The control plane: how a fleet agrees which company configuration it runs, via an append-only activation pointer and per-node apply status, and the posture a node takes when it lacks the current one. |
 | `seat` | Which seats this node runs: greedy fair-share claim and give-back by lease, a freshness-based admission gate, the heartbeat and presence row, and the watchdog. |
 | `estate` | Routes every node's reads and writes of the replicated estate, signed, to the one data node (or, for git work, the Gitlet node) whose copy serves it, with read-your-writes floors and a failover rule per operation. |
@@ -246,7 +246,7 @@
 | `searchconsole` | Google Search Console, Site Verification and the Indexing API: every method in one catalog, offered as growth tools at the seat's level and sites, as its Google growth identity. |
 | `googleplay` | Google Play: every Android Developer, Reporting and reports bucket method in one catalog, edits opened and committed by the engine, writes classed by their target, as the seat's Google growth identity. |
 | `origin` | records where a failure left the engine's own code: a deferred stamp names the function a failure passed through. |
-| `issuereport` | Opt-in anonymous reports of the engine's own defects, built from typed fields only and filed by a relay as GitHub issues. |
+| `issuereport` | The defects the engine finds in itself, as typed records; a relay files them as GitHub issues for a company that opts in. |
 | `platformmail` | Opt-in mail through an operator's hook: template-only mail, signed, queued sealed in the coordination store and retried until the hook takes or refuses it. |
 | `panics` | The one way a contained panic is read: every `recover()` that keeps a defect from ending the process calls `Recovered`, which names the panicking function and its kind and tells the observers. |
 | `integration` | The app-neutral reconcile spine for external surfaces: the finding/phase vocabulary, the who-acts schedule, the fleet-singleton worker, the disconnect intent and the tool roll-up; `integrationtest` certifies every reconciler. |

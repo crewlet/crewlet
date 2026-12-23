@@ -19,13 +19,13 @@ import (
 // cleared; drop the source's unread flag, and an unread fleet reads as proven.
 func TestANodeWhoseBackupsNothingProvesIsNamed(t *testing.T) {
 	t.Parallel()
-	ev := advisor.Evidence{Until: monday, Unproven: []advisor.UnprovenBackups{
+	ev := advisor.Evidence{Until: monday, Own: advisor.OwnBackups{Unproven: []advisor.UnprovenBackups{
 		{Node: "data-1", Failed: 2, Due: monday.Add(-7 * time.Hour)},
 		{Node: "data-2", NoRoom: true, Due: monday.Add(-30*time.Hour - time.Minute)},
 		{Node: "data-3", Failed: 1, NoRoom: true, Due: monday.Add(-25 * time.Hour)},
 		{Node: "data-4", Due: monday.Add(-26 * time.Hour)},
 		{Node: "data-5", Failed: 3, Due: monday.Add(time.Minute)},
-	}}
+	}}}
 	want := map[string]struct{ headline, item, step string }{
 		"data-1": {"data-1's last 2 backups failed their test restore.", "2 in a row failed, due for 7 hours",
 			"check the disk"},
@@ -54,10 +54,59 @@ func TestANodeWhoseBackupsNothingProvesIsNamed(t *testing.T) {
 			t.Errorf("%s = %+v, want the owner's, costing, taken on the backups page", f.Subject.Name, f)
 		}
 	}
-	ev.UnprovenUnread = true
+	ev.OwnUnread = true
 	answer := advisor.ReadWithEvidence(advisor.Inputs{Company: company(t, stallShape), Revision: "r1",
 		Integrations: []integration.State{}}, ev)
-	if hasClass(answer, advisor.ClassBackupUnproven) || !slices.Contains(answer.Unread, advisor.UnreadBackupTests) {
+	if hasClass(answer, advisor.ClassBackupUnproven) || !slices.Contains(answer.Unread, advisor.UnreadOwnBackups) {
 		t.Errorf("an unread fleet raised %+v and names %v unread", answer.Findings, answer.Unread)
+	}
+}
+
+// A NODE WHOSE BUCKET TAKES NOTHING IS THE OWNER'S, on that node's own word, with how
+// long one has waited; the page has what the bucket answered.
+//
+// Mutation: leave the class out of the detectors.
+func TestANodeWhoseBackupsReachNoBucketIsNamed(t *testing.T) {
+	t.Parallel()
+	found := stalls(t, stallShape, advisor.Evidence{Until: monday, Own: advisor.OwnBackups{
+		Uncopied: []advisor.UncopiedBackups{{Node: "data-1", Since: monday.Add(-25*time.Hour - time.Minute)}}}},
+		advisor.ClassBackupUncopied)
+	if len(found) != 1 {
+		t.Fatalf("raised %+v, want one", found)
+	}
+	f := found[0]
+	if f.Subject.Kind != advisor.SubjectNode || f.Subject.Name != "data-1" || f.Item != "waiting for 25 hours" ||
+		f.Headline != "data-1 has had a backup waiting 25 hours to be copied to its bucket." {
+		t.Errorf("it reads %q (%s) of %+v", f.Headline, f.Item, f.Subject)
+	}
+	if f.Severity != advisor.SeverityCosts || f.Actor != advisor.ActorOwner || f.Area != advisor.AreaDurability ||
+		f.Fix.Kind != advisor.FixOpenPage || f.Fix.Page != advisor.PageBackups {
+		t.Errorf("it is %+v, want the owner's, costing, taken on the backups page", f)
+	}
+}
+
+// A COMPANY WHOSE BACKUPS ARE ALL BESIDE ITS DATA IS TOLD ONCE, as worth knowing: what
+// else copies its disks is nothing the engine sees.
+//
+// Mutation: raise it with none beside, or as what costs.
+func TestACompanyWithNoBackupElsewhereIsTold(t *testing.T) {
+	t.Parallel()
+	for beside, headline := range map[int]string{
+		0: "",
+		1: "The only backups Crewlet knows of are on the company's own server.",
+		3: "The only backups Crewlet knows of are on the company's own 3 servers.",
+	} {
+		found := stalls(t, stallShape, advisor.Evidence{Until: monday, Own: advisor.OwnBackups{Beside: beside}},
+			advisor.ClassBackupNotOffsite)
+		if headline == "" {
+			if len(found) != 0 {
+				t.Errorf("raised %+v with none beside", found)
+			}
+			continue
+		}
+		if len(found) != 1 || found[0].Headline != headline || found[0].Severity != advisor.SeverityNote ||
+			found[0].Subject.Kind != advisor.SubjectCompany || found[0].Fix.Setting != "backup.offsite" {
+			t.Errorf("%d nodes raise %+v, want one note of the company reading %q", beside, found, headline)
+		}
 	}
 }

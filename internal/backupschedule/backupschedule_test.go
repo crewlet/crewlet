@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/backup"
+	"github.com/crewlet/crewlet/internal/objstore"
 )
 
 // noon is when every case starts unless it says otherwise: a Wednesday at
@@ -59,6 +60,10 @@ type node struct {
 
 	// skip is what Ready answers.
 	skip Skip
+
+	// company is the files a company keeps as each backup is taken, nil in a case that
+	// needs no backup anybody could read.
+	company map[objstore.Key]string
 }
 
 func newNode(t *testing.T) *node {
@@ -124,15 +129,21 @@ func (n *node) Room(string) (backup.Room, error) { return n.room, nil }
 func (n *node) finish(dir string) {
 	n.t.Helper()
 	n.write(filepath.Join(dir, "store.db"), 10)
+	if n.company != nil {
+		n.finishWith(dir, n.company)
+		return
+	}
 	n.write(filepath.Join(dir, backup.ManifestName), 1)
 }
 
-func (n *node) write(path string, bytes int) {
+func (n *node) write(path string, bytes int) { n.put(path, make([]byte, bytes)) }
+
+func (n *node) put(path string, body []byte) {
 	n.t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		n.t.Fatal(err)
 	}
-	if err := os.WriteFile(path, make([]byte, bytes), 0o600); err != nil {
+	if err := os.WriteFile(path, body, 0o600); err != nil {
 		n.t.Fatal(err)
 	}
 }
@@ -145,8 +156,8 @@ func (n *node) hold(ago time.Duration) string {
 	return name
 }
 
-// held is the name of everything in the node's directory but what the schedule
-// remembers of its tests.
+// held is the name of everything in the node's directory but what the schedule and
+// its copier remember.
 func (n *node) held() []string {
 	n.t.Helper()
 	entries, err := os.ReadDir(n.opts.Dir)
@@ -155,7 +166,7 @@ func (n *node) held() []string {
 	}
 	out := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if entry.Name() != memoryFile {
+		if entry.Name() != memoryFile && entry.Name() != copiesFile {
 			out = append(out, entry.Name())
 		}
 	}

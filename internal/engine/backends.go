@@ -583,12 +583,9 @@ func openObjects(ctx context.Context, b *config.Bootstrap, out *Backends, js nat
 	out.objectsIdentity = identity
 	switch objects.BackendOrDefault() {
 	case config.ObjectBackendS3:
-		s3 := objects.S3
-		backend, err := s3obj.Open(ctx, s3obj.Config{
-			Endpoint: s3.Endpoint, Region: s3.Region, Bucket: s3.Bucket, Prefix: s3.Prefix,
-			PathStyle: s3.PathStyle, AccessKeyID: s3.AccessKeyID, SecretAccessKey: s3.SecretAccessKey,
-			Metrics: rec,
-		})
+		bucket := bucketConfig(objects.S3)
+		bucket.Metrics = rec
+		backend, err := s3obj.Open(ctx, bucket)
 		if err != nil {
 			return fmt.Errorf("engine: the object store (store.objects.s3): %w", err)
 		}

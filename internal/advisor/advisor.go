@@ -374,8 +374,14 @@ const (
 	UnreadFailures = "failed_turns"
 	// UnreadMarks is what the turns' reviews marked in their runs.
 	UnreadMarks = "step_marks"
-	// UnreadBackupTests is where the nodes' test restores of their backups stand.
-	UnreadBackupTests = "backup_tests"
+	// UnreadOwnBackups is where the nodes' own backups stand: their test restores and
+	// their copies in a bucket.
+	UnreadOwnBackups = "own_backups"
+	// UnreadGoneNodes is whom the logs and the message broker still count, against who
+	// is there.
+	UnreadGoneNodes = "gone_nodes"
+	// UnreadDefects is the defects the engine found in itself.
+	UnreadDefects = "engine_defects"
 )
 
 // Inputs is what one answer is read from.

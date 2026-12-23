@@ -151,8 +151,8 @@ const (
 )
 
 // ErrHeardPending is a message for a job something else carries on already
-// (its row holds another message, or mail, not yet taken): undecided until
-// the job runs, when the message reaches it as a note.
+// (its row holds another message, or mail, not yet taken): kept for the job that
+// opens, which it reaches as a note.
 var ErrHeardPending = errors.New("sandbox: the run is being carried on with another message")
 
 // HearInMeet records what carries a job parked on a meet on. See the contract
