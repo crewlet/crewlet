@@ -106,7 +106,7 @@ func TestNoSentenceNamingAServerCarriesTheCredentialItsURLHolds(t *testing.T) {
 		}
 		t.Cleanup(nc.Close)
 		var logged bytes.Buffer
-		reconnectWatch{log: slog.New(slog.NewTextHandler(&logged, nil))}.reconnected(nc)
+		newReconnectWatch(slog.New(slog.NewTextHandler(&logged, nil)), false).reconnected(nc)
 		if !strings.Contains(logged.String(), "jetstream_max_payload_below_contract") {
 			t.Fatalf("a reconnect to a server below the contract logged %q, "+
 				"so this row certifies nothing", logged.String())

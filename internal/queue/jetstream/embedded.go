@@ -1286,8 +1286,8 @@ func (e *embeddedServer) connect(at watched, as processUser) (*nats.Conn, error)
 		// would run on with it dead instead of running out its reconnects.
 		// No member advertises a peer now; this keeps it so if that changes.
 		nats.IgnoreDiscoveredServers(),
-		nats.ReconnectHandler(reconnectWatch{
-			log: logging.Get("queue.jetstream"), embedded: true}.reconnected),
+		nats.ReconnectHandler(newReconnectWatch(
+			logging.Get("queue.jetstream"), true).reconnected),
 		// Async errors through the engine's logger, not raw stderr
 		// ([clientErrors]).
 		nats.ErrorHandler(clientErrors{log: logging.Get("queue.jetstream")}.reported),
@@ -1469,7 +1469,8 @@ func dialLeases(cfg Config, at watched) (*nats.Conn, error) {
 
 // dialWith opens a connection to an external server with opts, which dial
 // through recorded, held to the transport's contract and to a server that
-// authenticates; the one dial [dial] and [dialLeases] share.
+// authenticates and is of a supported release ([releaseFloors]); the one dial
+// [dial] and [dialLeases] share.
 func dialWith(cfg Config, at watched, opts []nats.Option, recorded *infoDialer) (*nats.Conn, error) {
 	opts = append(opts, watchClose(at, false, cfg.URL)...)
 	nc, err := nats.Connect(cfg.URL, opts...)
@@ -1482,10 +1483,11 @@ func dialWith(cfg Config, at watched, opts []nats.Option, recorded *infoDialer) 
 	if nc, err = heldToTheContract(nc, false); err != nil {
 		return nil, err
 	}
-	// Then to a server that authenticates, from the handshake's INFO. After
-	// the contract, so a server short of both is refused for its max_payload,
-	// as the suites staging that refusal expect.
-	if nc, err = heldToAuthentication(nc, recorded, cfg.URL); err != nil {
+	// Then to a server that authenticates and is of a release that keeps its
+	// streams, from the handshake's INFO. After the contract, so a server
+	// short of both is refused for its max_payload, as the suites staging that
+	// refusal expect.
+	if nc, err = heldToItsInfo(nc, recorded, cfg.URL); err != nil {
 		return nil, err
 	}
 	at.track(nc)
@@ -1542,11 +1544,11 @@ func dialOptions(cfg Config, meter *LinkMeter) ([]nats.Option, *infoDialer, erro
 		// The largest Write at the floor, not the client's minute
 		// ([externalWriteDeadline]).
 		nats.FlusherTimeout(externalWriteDeadline),
-		// Say so when a reconnect lands on a member holding this connection
-		// to less than the contract, which a boot cannot check
+		// Say so when a reconnect lands on a member below the contract or
+		// of a release a boot refuses, which a boot cannot check
 		// ([reconnectWatch]).
-		nats.ReconnectHandler(reconnectWatch{
-			log: logging.Get("queue.jetstream")}.reconnected),
+		nats.ReconnectHandler(newReconnectWatch(
+			logging.Get("queue.jetstream"), false).reconnected),
 		// Async errors through the engine's logger, not raw stderr
 		// ([clientErrors]).
 		nats.ErrorHandler(clientErrors{log: logging.Get("queue.jetstream")}.reported),
