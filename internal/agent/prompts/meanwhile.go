@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/provenance"
-	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -81,13 +80,12 @@ const meanwhileHeader = "## What your seat did while this work waited" +
 
 // SeatMeanwhile is the section telling m under b, for the seat whose handle is
 // seat: "" for no turn. The newest are told while they fit [MeanwhileMaxBytes],
-// the newest always; the rest are counted, with how to read them where readable
-// says the run is offered the seat's session tools.
-func SeatMeanwhile(m Meanwhile, seat string, b provenance.Boundary, readable bool) string {
+// the newest always; the rest are counted.
+func SeatMeanwhile(m Meanwhile, seat string, b provenance.Boundary) string {
 	if m.Total == 0 || len(m.Turns) == 0 {
 		return ""
 	}
-	room := MeanwhileMaxBytes - len(meanwhileHeader) - len("\n\n") - len(notListed(m.Total, readable))
+	room := MeanwhileMaxBytes - len(meanwhileHeader) - len("\n\n") - len(notListed(m.Total))
 	told := make([]string, 0, len(m.Turns))
 	for i := len(m.Turns) - 1; i >= 0; i-- {
 		said := seatTurn(b, seat, m.Turns[i], true)
@@ -105,22 +103,19 @@ func SeatMeanwhile(m Meanwhile, seat string, b provenance.Boundary, readable boo
 		w.WriteString("\n\n" + told[i])
 	}
 	if left := m.Total - len(told); left > 0 {
-		w.WriteString("\n\n" + notListed(left, readable))
+		w.WriteString("\n\n" + notListed(left))
 	}
 	return w.String()
 }
 
-// notListed counts the n turns the section does not tell.
-func notListed(n int, readable bool) string {
-	line := fmt.Sprintf("%d earlier turns that ended in that time are not told here.", n)
+// notListed counts the n turns the section does not tell. IT NAMES NO TOOL: a turn
+// whose row a later one's end took, as in any conversation of several turns, is on no
+// page of list_sessions and has no session for read_session.
+func notListed(n int) string {
 	if n == 1 {
-		line = "1 earlier turn that ended in that time is not told here."
+		return "1 earlier turn that ended in that time is not told here."
 	}
-	if readable {
-		line += " `" + toolname.ListSessions + "` lists the sessions your seat keeps, and `" + toolname.ReadSession +
-			"` with a `turn_id` reads one."
-	}
-	return line
+	return fmt.Sprintf("%d earlier turns that ended in that time are not told here.", n)
 }
 
 // seatTurn is one turn as the section tells it: what it bears on, whom it

@@ -5,7 +5,6 @@ import (
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/agent/prompts"
-	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // runsAround is the runs in flight around this turn's run as its launch reads
@@ -72,9 +71,8 @@ func (r *Runner) besideWork(ctx context.Context, around []prompts.RunAround, mee
 		return out
 	}
 	seat := r.cfg.Turn.Context.Handle()
-	readable := slices.Contains(r.cfg.Resume.State.ActiveTools, toolname.ReadSession)
-	out.sinceTurn = prompts.SeatMeanwhile(m, seat, fence, readable)
-	out.sinceBrief = prompts.SeatMeanwhile(m.SinceBrief(), seat, fence, readable)
+	out.sinceTurn = prompts.SeatMeanwhile(m, seat, fence)
+	out.sinceBrief = prompts.SeatMeanwhile(m.SinceBrief(), seat, fence)
 	out.through = max(out.through, m.Through)
 	return out
 }

@@ -33,7 +33,7 @@ func TestACarriedOnRunIsToldItsSeatsOwnTurnsWhole(t *testing.T) {
 	m := Meanwhile{Turns: []SeatTurn{seatTurnAt(1, "the first ask", "seat", "bob"),
 		seatTurnAt(2, "the second ask", "", ""), item, seatTurnAt(4, "the fourth ask", "stranger", "")},
 		Total: 4, Unbriefed: 2, Briefed: 2}
-	got := SeatMeanwhile(m, "swe", b, true)
+	got := SeatMeanwhile(m, "swe", b)
 	last := -1
 	for _, want := range []string{"It ran in this conversation. It worked for `bob`.", "landed the first ask",
 		"For whom it worked is not recorded.", "landed the second ask",
@@ -52,27 +52,28 @@ func TestACarriedOnRunIsToldItsSeatsOwnTurnsWhole(t *testing.T) {
 	if strings.Contains(got, "not told here") {
 		t.Errorf("a section that tells every turn counts one left out:\n%s", got)
 	}
-	since := SeatMeanwhile(m.SinceBrief(), "swe", b, true)
+	since := SeatMeanwhile(m.SinceBrief(), "swe", b)
 	if strings.Contains(since, "the second ask") || !strings.Contains(since, "the third ask") ||
 		strings.Contains(since, "not told here") {
 		t.Errorf("a session holding the last brief is not told only the turns after it:\n%s", since)
 	}
 	// AN END NOT ON THE LOG YET holds no position, and no brief told it.
 	m.Turns = append(m.Turns, seatTurnAt(0, "the fifth ask", "own", ""))
-	if since := SeatMeanwhile(m.SinceBrief(), "swe", b, true); !strings.Contains(since, "the fifth ask") {
+	if since := SeatMeanwhile(m.SinceBrief(), "swe", b); !strings.Contains(since, "the fifth ask") {
 		t.Errorf("a session holding the last brief is not told the turn whose end is not logged yet:\n%s", since)
 	}
-	if said := SeatMeanwhile(Meanwhile{}, "swe", b, true); said != "" {
+	if said := SeatMeanwhile(Meanwhile{}, "swe", b); said != "" {
 		t.Errorf("a run whose seat did nothing is told %q", said)
 	}
 }
 
-// WHAT THE SECTION LEAVES OUT IS COUNTED, WITH HOW TO READ IT: the read's own bound
-// and the section's bytes alike, the newest told first; and the section stays
-// within its bound, a turn past it alone told without its accounts.
+// WHAT THE SECTION LEAVES OUT IS COUNTED: the read's own bound and the section's bytes
+// alike, the newest told first; and the section stays within its bound, a turn past it
+// alone told without its accounts. No tool is named for the rest, since none shows a turn
+// whose row a later one's end took.
 //
-// Mutation: leave out the turns past the room uncounted, or tell the oldest that
-// fit, and this goes red.
+// Mutation: leave out the turns past the room uncounted, tell the oldest that fit, or
+// point to the session tools, and this goes red.
 func TestWhatTheSectionLeavesOutIsCounted(t *testing.T) {
 	t.Parallel()
 	b := provenance.NewBoundary()
@@ -81,19 +82,21 @@ func TestWhatTheSectionLeavesOutIsCounted(t *testing.T) {
 	for i := range int64(4) {
 		m.Turns = append(m.Turns, seatTurnAt(i+1, fmt.Sprintf("ask-%d %s", i+1, long), "seat", "bob"))
 	}
-	got := SeatMeanwhile(m, "swe", b, true)
+	got := SeatMeanwhile(m, "swe", b)
 	if len(got) > MeanwhileMaxBytes {
 		t.Errorf("the section is %d bytes, past its bound of %d", len(got), MeanwhileMaxBytes)
 	}
 	if !strings.Contains(got, "ask-4 ") || strings.Contains(got, "ask-3 ") ||
-		!strings.Contains(got, "6 earlier turns") || !strings.Contains(got, "`"+toolname.ReadSession+"`") {
+		!strings.Contains(got, "6 earlier turns") {
 		t.Errorf("the section does not tell the newest and count the other six:\n%.600s", got)
 	}
-	if bare := SeatMeanwhile(m, "swe", b, false); strings.Contains(bare, toolname.ReadSession) {
-		t.Error("a run offered no session tool is told to read with one")
+	for _, tool := range []string{toolname.ListSessions, toolname.ReadSession} {
+		if strings.Contains(got, tool) {
+			t.Errorf("the turns not told are looked for with %s, which shows none a later turn stands in for", tool)
+		}
 	}
 	huge := Meanwhile{Total: 1, Turns: []SeatTurn{seatTurnAt(1, strings.Repeat("x", MeanwhileMaxBytes), "seat", "bob")}}
-	if got := SeatMeanwhile(huge, "swe", b, true); len(got) > MeanwhileMaxBytes ||
+	if got := SeatMeanwhile(huge, "swe", b); len(got) > MeanwhileMaxBytes ||
 		!strings.Contains(got, "It worked for `bob`.") || !strings.Contains(got, "too long to show here") {
 		t.Errorf("one turn past the bound is told as:\n%.600s", got)
 	}

@@ -95,6 +95,6 @@ A run that waited (on a question, a held call, another run, or a review that sen
 - **One whose end is not logged yet**, its captures settling or its harness's own passes running, is told from its run's row, and once more after the log has it.
 - **Not past the retention.** A run that waited longer (30 days as shipped) is not told the turns the retention took, nor counted them; with `conversation_session.enabled: false`, none.
 - **Once.** The parked turn keeps the log position its brief told through. A session that holds that brief is told only what ended after it; one that may lack it (restored from an earlier job's capture, cut off before its brief, compacted, or new) is told everything since the turn began. A failed read tells nothing and moves no position.
-- **The newest eight, within 16,000 bytes, the rest counted** with how to read them (`list_sessions`, `read_session`).
+- **The newest eight, within 16,000 bytes, the rest counted**, naming no tool to read them with: `list_sessions` and `read_session` show none whose row a later turn's end took.
 
 **Reading the runs' rows instead** finds nothing: a run's row goes with its end. **Telling them since the park** misses what ended between a brief and the park, which the run was never told either.
