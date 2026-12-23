@@ -37,7 +37,8 @@ type announced struct {
 	// holder is the lease the run was held under when it was announced.
 	holder Fence
 	at     time.Time
-	times  int
+	// times is how often it went out, 0 where the first did not.
+	times int
 }
 
 // announcing reports whether run's completion is due to be announced now, and
@@ -47,8 +48,8 @@ type announced struct {
 // due at once again where it says what its seat's holder has not heard, on whose
 // word that holder closes the job's tools: a job given up unreached is now seen
 // over, or the run has a new holder, which may have opened them again. asGivenUp
-// is unreached as the announcement says it: false for a job this waiter announced
-// as seen over, whose box going silent since says nothing of it.
+// is unreached as the announcement says it: false for a job this waiter saw over,
+// whose box going silent since says nothing of it.
 func (w *Waiter) announcing(run PendingRun, unreached bool) (asGivenUp, first, due bool) {
 	now := w.now()
 	w.mu.Lock()
@@ -57,7 +58,7 @@ func (w *Waiter) announcing(run PendingRun, unreached bool) (asGivenUp, first, d
 	seen = seen && last.launch == run.LaunchID
 	unreached = unreached && (!seen || last.unreached)
 	over, holder := run.announcesOver(), Fence{Owner: run.Owner, Epoch: run.OwnerEpoch}
-	if !seen || last.over != over {
+	if !seen || last.times == 0 || last.over != over {
 		w.announced[run.TurnID] = announced{launch: run.LaunchID, over: over, unreached: unreached,
 			holder: holder, at: now, times: 1}
 		return unreached, true, true
@@ -77,20 +78,14 @@ func (w *Waiter) announcing(run PendingRun, unreached bool) (asGivenUp, first, d
 	return unreached, false, true
 }
 
-// unannounce forgets an announcement that did not go out, so the next poll
-// makes it again.
+// unannounce takes back an announcement that did not go out, so the next poll
+// makes it again. What the waiter saw of the job is kept: one seen over is over,
+// whatever its box says by then.
 func (w *Waiter) unannounce(turnID string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	last, seen := w.announced[turnID]
-	if !seen {
-		return
+	if last, seen := w.announced[turnID]; seen {
+		last.at, last.times = time.Time{}, last.times-1
+		w.announced[turnID] = last
 	}
-	if last.times <= 1 {
-		delete(w.announced, turnID)
-		return
-	}
-	last.times--
-	last.at = time.Time{}
-	w.announced[turnID] = last
 }

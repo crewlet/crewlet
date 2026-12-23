@@ -321,6 +321,36 @@ func TestAJobSeenOverStaysOverWhereItsBoxGoesSilent(t *testing.T) {
 	}
 }
 
+// NOR IS IT FORGOTTEN WHERE THE BROKER REFUSED ITS ANNOUNCEMENT: made again with
+// the box silent by then, it says all the same that the job is over, whose tools
+// its seat's holder closes on that word, and is the end's one record on the event
+// stream.
+//
+// Mutation: forget an announcement that did not go out, and the finished job is
+// announced as given up, its tools left open.
+func TestAJobSeenOverStaysOverWhereItsAnnouncementIsRefused(t *testing.T) {
+	t.Parallel()
+	rig, over, _ := limited(t)
+	run := rig.launch("t1")
+	rig.runner.Finish(Result{Success: true})
+	rig.failPublishes(errors.New("the broker is unreachable"))
+	if fired := rig.tick(); fired != 0 {
+		t.Fatalf("the control: fired %d with the broker unreachable, want 0", fired)
+	}
+	rig.failPublishes(nil)
+	ev, completion := rig.givenUp(t, rig.silent)
+	if _, _, public := rig.heard(t); completion.Unreached || public != 1 {
+		t.Errorf("the finished job's completion says unreached %v, recorded %d times; want it seen over, "+
+			"recorded once", completion.Unreached, public)
+	}
+	if err := rig.coordinator.OnEvent(delivery(t.Context(), ev), ev); controlResult(err).Outcome != queue.OutcomeAck {
+		t.Fatalf("the refused completion answered %v, want it acknowledged and owed", err)
+	}
+	if got, want := over.said(), []string{"t1/" + run.LaunchID}; !slices.Equal(got, want) {
+		t.Errorf("the jobs said to be over are %v, want %v", got, want)
+	}
+}
+
 // A JOB HEARD OVER WHILE ITS RUN IS TAKEN OVER IS SAID OVER ONCE MORE, after the
 // takeover served its box its calls: the takeover decided that on a row read
 // before the completion came, and the completion found nothing open to close. An
