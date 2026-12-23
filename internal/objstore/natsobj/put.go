@@ -57,6 +57,18 @@ func (b *Backend) pieceTake(dataBytes int) int {
 	return jsapi.RequestBytes(dataBytes)
 }
 
+// objectHeader is the header a put's FIRST piece names its object in, as the
+// object's metadata subject ends ([nameToken]).
+//
+// THE PIECES' OWN WORD FOR WHOSE THEY ARE. Without it only the metadata joins
+// them to a name, and a copy of the bucket that lost the block file holding the
+// metadata shows a finished object as an upload that never finished. The
+// collector then asks what still names the object ([objstore.Pending]) before
+// it takes the pieces from every copy. On the first piece alone, since a sweep
+// reads the oldest; a block file holds a run of the stream, so losing the one
+// that held both the first and the metadata loses every piece between them too.
+const objectHeader = "Crewlet-Object"
+
 // purgeWait bounds each step of a failed put's clean-up: the wait for the
 // acknowledgements still out, and each purge after it.
 //
@@ -205,7 +217,11 @@ func (p *put) run(ctx context.Context, r io.Reader, m objstore.PutMeta) error {
 		}
 		if n > 0 {
 			_, _ = digest.Write(buf[:n])
-			if err := p.publish(ctx, &nats.Msg{Subject: pieceSubject(p.nuid), Data: buf[:n]}, false); err != nil {
+			msg := &nats.Msg{Subject: pieceSubject(p.nuid), Data: buf[:n]}
+			if chunks == 0 {
+				msg.Header = nats.Header{objectHeader: []string{nameToken(p.name)}}
+			}
+			if err := p.publish(ctx, msg, false); err != nil {
 				return err
 			}
 			size += uint64(n)

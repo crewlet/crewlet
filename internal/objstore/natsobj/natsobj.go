@@ -167,6 +167,8 @@
 //     pieces no metadata names, which a put killed before its last message
 //     and a delete interrupted between its purges both leave, and which no
 //     listing of the names shows. The library has no word for them at all.
+//     A put's first piece names its object ([objectHeader]), so the
+//     collector can ask whether anything still does.
 //   - A LISTING IS AN ORDERED CONSUMER OF ITS OWN over the metadata subjects,
 //     never the library's List, which gathers the company's whole inventory
 //     into one slice, nor its Watch, which never finishes when the newest
@@ -186,9 +188,12 @@
 //     [Backend.Pending] answered every finished object it left out as an
 //     unfinished upload, which the collector abandons on every replica. So
 //     each name a listing was not handed is asked for by itself, and one the
-//     leader holds and cannot read fails it ([Backend.eachMeta]). NOT COVERED:
-//     a leader whose index is itself short, rebuilt without a damaged or
-//     missing file (crewlet/crewlet#3267).
+//     leader holds and cannot read fails it ([Backend.eachMeta]). A LEADER
+//     WHOSE INDEX IS ITSELF SHORT, rebuilt without a damaged or missing file,
+//     passes (crewlet/crewlet#3267): a finished object is then answered as an
+//     unfinished upload under the name its first piece says, which the
+//     collector keeps while anything names it. NOT COVERED: pieces whose first
+//     is lost too, or says no name.
 //
 // # The window across a link
 //
@@ -898,11 +903,21 @@ func (b *Backend) info(ctx context.Context) (*jetstream.StreamInfo, error) {
 // metaSubject is the subject the bucket keeps name's metadata on, and
 // pieceSubject the subject an object's pieces are on — the object store's own
 // documented layout, the name in base64url exactly as the library encodes it.
-func metaSubject(name string) string {
-	return "$O." + Bucket + ".M." + base64.URLEncoding.EncodeToString([]byte(name))
-}
+func metaSubject(name string) string { return "$O." + Bucket + ".M." + nameToken(name) }
 
 func pieceSubject(nuid string) string { return "$O." + Bucket + ".C." + nuid }
+
+// nameToken is name as the last token of its metadata subject spells it, and
+// nameOfToken the name a token spells, and whether it spells one.
+func nameToken(name string) string { return base64.URLEncoding.EncodeToString([]byte(name)) }
+
+func nameOfToken(token string) (string, bool) {
+	name, err := base64.URLEncoding.DecodeString(token)
+	if err != nil || len(name) == 0 {
+		return "", false
+	}
+	return string(name), true
+}
 
 // leaderFor is the leader reads of what filter names: b's pieces for an
 // object's pieces, every message of which may be a whole piece, and its
@@ -975,14 +990,10 @@ func (r leaderReads) Term() time.Duration { return r.l.Term() }
 // — [metaSubject] read back.
 func nameOfMeta(subject string) (string, bool) {
 	token, ok := strings.CutPrefix(subject, metaSubject(""))
-	if !ok || token == "" {
+	if !ok {
 		return "", false
 	}
-	name, err := base64.URLEncoding.DecodeString(token)
-	if err != nil || len(name) == 0 {
-		return "", false
-	}
-	return string(name), true
+	return nameOfToken(token)
 }
 
 // meta reads name's metadata from the stream's leader: the object, a delete
@@ -2218,14 +2229,14 @@ func (b *Backend) past(ctx context.Context, after, through uint64, visit func(*m
 const pieceSubjects = "$O." + Bucket + ".C.>"
 
 // Pending implements [objstore.Backend]: every subject holding pieces that no
-// object's metadata names, dated by its oldest piece. Pieces of a put that died
-// before its completing metadata, or of a delete interrupted between its two
-// purges ([Backend.Delete]), are on a subject no name reaches; each is
-// [objstore.Pending] with its piece identifier as ID.
+// object's metadata names, dated by its oldest piece, its piece identifier as
+// ID and the name its first piece says ([Backend.pendingOf]). A put that died
+// before its metadata leaves them, or a delete interrupted between its two
+// purges ([Backend.Delete]).
 //
-// IN THIS ORDER (piece subjects, metadata, each orphan's oldest piece) so a
-// put complete before the walk is never answered: its metadata is read after
-// its pieces. One still running, or replacing an object meanwhile, may be; the
+// IN THIS ORDER (piece subjects, metadata, each orphan's oldest piece, the
+// metadata under the name it says) so a put complete before the walk is never
+// answered. One still running, or replacing an object meanwhile, may be; the
 // collector abandons only what is older than a put may take. Every read is the
 // LEADER's: a replica behind would answer a subject as empty; one it then holds
 // nothing on was finished or purged, and is stepped over.
@@ -2285,11 +2296,62 @@ func (b *Backend) Pending(ctx context.Context, visit func(objstore.Pending) erro
 		case err != nil:
 			return fmt.Errorf("natsobj: read the oldest piece on %s: %w", subject, err)
 		}
-		if err := visit(objstore.Pending{ID: nuid, Started: first.Time.UTC()}); err != nil {
+		p, unfinished, err := b.pendingOf(ctx, nuid, first)
+		switch {
+		case err != nil:
+			return fmt.Errorf("natsobj: read what is stored under %s, which the pieces %s name: %w",
+				p.Name, nuid, err)
+		case !unfinished:
+			continue
+		}
+		if err := visit(p); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// pendingOf is the upload of the pieces nuid, whose oldest is first, and whether
+// it is unfinished as far as the leader's metadata under its own name says:
+// not where that names these very pieces, a put that finished since the walk.
+//
+// ANOTHER UPLOAD'S PIECES NAMED THERE make these a leftover
+// ([objstore.Pending.Leftover]) only where that metadata was stored AFTER them:
+// a name is put again only once a put of it failed, so the later upload is the
+// one that finished. NOTHING READABLE THERE, or a delete marker, says nothing:
+// the leader may be the copy that lost it.
+func (b *Backend) pendingOf(ctx context.Context, nuid string, first jsapi.Message) (
+	p objstore.Pending, unfinished bool, err error) {
+
+	p = objstore.Pending{ID: nuid, Name: objectOf(first), Started: first.Time.UTC()}
+	if p.Name == "" {
+		return p, true, nil
+	}
+	info, seq, err := b.metaAt(ctx, p.Name)
+	switch {
+	case errors.Is(err, objstore.ErrNotFound), errors.Is(err, objstore.ErrCorrupt):
+		return p, true, nil
+	case err != nil:
+		return p, false, err
+	case info.Deleted:
+		return p, true, nil
+	}
+	p.Leftover = seq > first.Sequence
+	return p, info.NUID != nuid, nil
+}
+
+// objectOf is the object the piece msg says it is of ([objectHeader]), empty
+// where it says none: an older build's piece, or another client's.
+func objectOf(msg jsapi.Message) string {
+	if len(msg.Header) == 0 {
+		return ""
+	}
+	header, err := nats.DecodeHeadersMsg(msg.Header)
+	if err != nil {
+		return ""
+	}
+	name, _ := nameOfToken(header.Get(objectHeader))
+	return name
 }
 
 // Abandon implements [objstore.Backend]: a purge of the pieces' subject.

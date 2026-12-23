@@ -213,10 +213,18 @@ type Info struct {
 // abandons one only once it is older than any upload is allowed to take.
 type Pending struct {
 	// Name is what the upload was being stored under, verbatim — or empty
-	// where the backend cannot say: the broker's object store names an
-	// upload only in the message that completes it, so pieces it never
-	// completed belong to no name.
+	// where the backend cannot say: broker pieces whose oldest does not name
+	// their object, as an older build's put or another client's left them.
 	Name string
+
+	// Leftover is whether the backend KNOWS these bytes are no finished
+	// object's: S3 keeps its unfinished uploads apart from its objects, and
+	// the broker's bucket says so where Name is a finished object made of
+	// another upload's pieces. False is "cannot tell", never "no": pieces no
+	// metadata names are also what a finished object looks like to a copy of
+	// the bucket that lost its metadata, so whether anything still names the
+	// object decides (internal/objstore/collect).
+	Leftover bool
 
 	// ID is the backend's own handle on the upload — an S3 upload id, a
 	// broker object's piece identifier — which [Backend.Abandon] takes

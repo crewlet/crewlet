@@ -9,6 +9,7 @@
   - `internal/objstore/collect.TestAnObjectIsJudgedByBothItsInstants`
   - `internal/objstore/collect.TestAnIncompleteEstateDeletesNothing`
   - `internal/objstore/collect.TestAnUnfinishedUploadIsAbandonedOnlyAfterTheGrace`
+  - `internal/objstore/collect.TestAnUploadStillNamedIsKeptAndReported`
   - `internal/objstore/collect.TestAnythingThisNodeCannotSeeDeletesNothing`
   - `internal/engine.TestTheEnginesCollectorKeepsWhatANewerBuildMayName`
   - `internal/engine.TestARolledBackCopyOfTheEstateIsUnseen`
@@ -62,8 +63,11 @@ an S3 multipart upload nobody completed or aborted, broker pieces no metadata
 names — is abandoned once it BEGAN more than the grace ago, on the backend's clock as
 a stored object's age is, and where it is
 under a key, once that key was also minted more than the grace ago: every
-upload in flight is pending too, and none takes as long as the grace. It needs
-no estate, since no row names an upload that never finished.
+upload in flight is pending too, and none takes as long as the grace. Where the
+backend cannot rule out that the bytes are a finished object's
+(`objstore.Pending.Leftover`), as the broker cannot once a copy has lost the
+message that finished one, an upload under a key also needs the third
+condition: still named, it is kept and reported.
 
 ## Why the obvious alternatives are wrong
 
