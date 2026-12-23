@@ -492,7 +492,7 @@ func meetSection(offered []string) []string {
 	out = append(out, MeetWeigh)
 	return append(out, "`"+toolname.SpeakInMeet+"` with `wait`, or `"+toolname.WaitInMeet+"`, hears the "+
 		"answer without ending your turn. One of you closes with `"+toolname.CloseMeet+"` and the outcome, "+
-		"and posts it once where the work lives, citing the meet; the others confirm or object with `"+
+		"and posts it once where the work lives, citing the meet; the other seats confirm or object with `"+
 		toolname.AnswerMeetOutcome+"`.")
 }
 

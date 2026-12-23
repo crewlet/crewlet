@@ -409,14 +409,14 @@ func TestAnUnheardMeetReadIsNeverCalledUnknown(t *testing.T) {
 
 // A WAIT SAYS HOW IT ENDED AND WHAT TO DO NEXT. A wait at its bound names the
 // seats that owe an answer and leaves the run its choice; a parked run is told
-// to end its turn; one ended by other mail is told the mail reaches it next;
-// Crewlet's closing word on a seat's close asks for an answer to its outcome,
-// and on its own close with none sends the outcome to the caller; and speaking
+// to end its turn; one ended by other mail is told the mail reaches it next; one
+// that heard Crewlet's closing word is sent to that word for whether it is asked to
+// answer an outcome, with the tools to read and to answer one; and speaking
 // with `wait` holds for the next message in the same call, never parking.
 //
 // Mutation: speak with wait without waiting (no-wait), close with a bound
-// whatever `wait` says, drop the owed seats from a wait at its bound, or say
-// every close alike whoever closed it, and this goes red.
+// whatever `wait` says, drop the owed seats from a wait at its bound, or tell
+// every run that heard a close to answer its outcome, and this goes red.
 func TestAWaitSaysHowItEndedAndWhatToDoNext(t *testing.T) {
 	t.Parallel()
 	turn, _ := readerTurn(t)
@@ -429,13 +429,11 @@ func TestAWaitSaysHowItEndedAndWhatToDoNext(t *testing.T) {
 		"at its bound": {builtin.MeetHeard{Ended: builtin.MeetHeardNothing, Owed: []string{"agent-ceo"}}, "Not answered yet: agent-ceo."},
 		"parked":       {builtin.MeetHeard{Ended: builtin.MeetHeardParked}, "END YOUR TURN NOW"},
 		"other mail":   {builtin.MeetHeard{Ended: builtin.MeetHeardOtherMail}, "Other mail reached your run"},
-		"a seat's close heard": {builtin.MeetHeard{Ended: builtin.MeetHeardMessages, ClosedBy: "agent-ceo",
+		"a close heard": {builtin.MeetHeard{Ended: builtin.MeetHeardMessages,
 			Messages: []builtin.MeetMessage{{Seq: 5, Text: "agent-ceo closed this meet.", Closing: true}}},
-			"agent-ceo closed the meet with its outcome, and posts it where the work lives. Read it with `" +
-				builtin.ReadMeetTool + "`. Confirm or object with `" + builtin.AnswerMeetOutcomeTool + "`, once."},
-		"Crewlet's close heard": {builtin.MeetHeard{Ended: builtin.MeetHeardMessages,
-			Messages: []builtin.MeetMessage{{Seq: 5, Text: "The meet's messages are spent.", Closing: true}}},
-			"Crewlet closed the meet with no outcome"},
+			"The meet is closed: its last message says how, and what is asked of you. Read the outcome, where it " +
+				"has one, with `" + builtin.ReadMeetTool + "`. Where you are asked to confirm or object, do it with `" +
+				builtin.AnswerMeetOutcomeTool + "`."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
