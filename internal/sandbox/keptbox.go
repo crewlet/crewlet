@@ -239,19 +239,15 @@ type boxLoser interface {
 }
 
 // selfRecording is a [boxKeeper] whose kept boxes every node reaches, so it
-// records them itself, where every node reads them, rather than in the host's
-// own record. A box's own steps use its records ([keeperAndRecordsIn]):
-// the keep, the take, a record's drop and the lookups. The node's passes over
-// its host's (its budget, meter, watch and seals) never read them.
-// KeptLoss is why the box turn left is not among them for its next turn, ""
-// where it left none: it outlives the record, which goes with its box.
-// Activated is the activation instant of the revision the cell serves
-// ([coord.ActivationAt], ordered as the activations are), which a record's
-// setup key is compared under; zero for a company no activation named.
-// TakeRecords is KeptRecords for a launch that takes a box: List and Take ask
-// again while the cell's API does not answer, within the take's own bound.
-// GiveBack has a box that a turn took wait again, its taker's box ended
-// ([KubeHomes.GiveBack]).
+// records them itself, not in the host's own record. A box's own steps use its
+// records ([keeperAndRecordsIn]); the node's passes over its host's (its budget,
+// meter, watch and seals) never read them. TakeRecords is KeptRecords for a
+// take: asked again while the cell's API does not answer, within its bound.
+// GiveBack has a box a turn took wait again ([KubeHomes.GiveBack]). KeptLoss is
+// why the box turn left is not there for its next turn, "" where it left none:
+// it outlives the record, which goes with its box. Activated is the activation
+// instant of the revision the cell serves ([coord.ActivationAt]), which a
+// record's setup key is compared under; zero for a company no activation named.
 type selfRecording interface {
 	KeptRecords() KeptBoxes
 	TakeRecords() KeptBoxes

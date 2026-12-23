@@ -11,18 +11,16 @@ import (
 )
 
 // GiveBack has kept's home, which the turn kept.TakenBy took, wait for another
-// turn as its keep left it, for a take that ended on an error saying nothing of
-// the home. box is the taker's box, ended here, "" for none left. In this order:
-// the claim to no owner, or the collector deletes it with the box's pod; the
-// pod; why the home is not there, gone by nobody's hand again; and the taker's
-// name off the record. Under a context of its own, since the take's having
-// ended is one of its causes.
+// turn as its keep left it, for a take whose error says nothing of the home. box
+// is the taker's box, ended here, "" for none left. The claim goes to no owner
+// before box's pod goes, or the collector deletes it with the pod. Under a
+// context of its own, since the take's having ended is one of its causes.
 //
 // ONLY WHERE IT IS STILL THIS TAKE'S, judged at the version each write is made
-// over: a home another turn took, or one the pod of another launch of the same
-// turn owns, is left as it is, with no error. An error leaves the home named as
-// taken: no other turn takes it, its own turn launched again does, and the sweep
-// deletes it as a claim left behind ([kubeClaimOrphanAge]).
+// over: one another turn took, or the pod of another launch of the same turn
+// owns, is left as it is, with no error. After an error the home stays taken:
+// only its own turn, launched again, takes it, or the sweep deletes it as a
+// claim left behind ([kubeClaimOrphanAge]).
 func (h *KubeHomes) GiveBack(ctx context.Context, kept KeptBox, box string) error {
 	ctx = context.WithoutCancel(ctx)
 	if box != "" {
