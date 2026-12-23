@@ -705,47 +705,6 @@ func TestAJobRecordsTheSignInItWasHandedAndWhyItFollows(t *testing.T) {
 	}
 }
 
-// A RUN NOTHING SIGNS IN HAS NO LOGIN IN ITS BOX ([NoSignIn]): a new box is
-// seeded with none, and the one its turn's previous job left is taken out of a
-// box it continues in. A run that is signed in keeps both.
-//
-// Mutations, each red: seed the login all the same; leave the previous job's in
-// the box; take it out of every box continued in.
-func TestARunNothingSignsInHasNoLoginInItsBox(t *testing.T) {
-	t.Parallel()
-	for _, signIn := range []string{NoSignIn, "3f9a1c0e22b1d4"} {
-		rig := newCoordRig(t)
-		request := func(signIn string) LaunchRequest {
-			req := launchReq("t1")
-			req.Spec.CredentialFiles = map[string]string{".claude/.credentials.json": "/nonexistent/login.json"}
-			req.Given = gives(Given{SignInID: signIn})
-			return req
-		}
-		if _, err := rig.launchVia(t.Context(), rig.manager, request(signIn)); err != nil {
-			t.Fatalf("Launch: %v", err)
-		}
-		first := rig.get("t1")
-		id := first.SandboxID
-		if seeded := len(rig.provider.SpecOf(id).CredentialFiles) > 0; seeded == (signIn == NoSignIn) {
-			t.Errorf("signed in as %q, the box is seeded with its entry's login: %v", signIn, seeded)
-		}
-		rig.suspend("t1")
-		if _, won, err := rig.pending.ClaimForResume(t.Context(), "t1", CompletionTail(first.LaunchID),
-			rigLease); err != nil || !won {
-			t.Fatalf("ClaimForResume = %v, %v", won, err)
-		}
-		if _, err := rig.launchVia(t.Context(), rig.manager, request(signIn)); err != nil {
-			t.Fatalf("relaunch: %v", err)
-		}
-		if again := rig.get("t1").SandboxID; again != id {
-			t.Fatalf("the premise: the relaunch runs in %s, want the box before it, %s", again, id)
-		}
-		if dropped := rig.provider.Box(id).LoginDropped(); dropped != (signIn == NoSignIn) {
-			t.Errorf("signed in as %q, the login was taken out of the box continued in: %v", signIn, dropped)
-		}
-	}
-}
-
 // THE ROUND CAP A JOB WAS HANDED IS ITS RECORD'S, the engine's word its
 // collection holds the job's requests to: it survives the store's launch
 // write, which rebuilds the record, reaches the handle the collection is

@@ -127,7 +127,7 @@ func TestALoginTakenOutOfABoxIsWrittenBackFirst(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Connect: %v", err)
 			}
-			if err = box.(loginHolder).DropLogin(t.Context()); err != nil {
+			if _, err = box.(loginHolder).DropLogin(t.Context(), nil); err != nil {
 				t.Fatalf("DropLogin: %v", err)
 			}
 			if inHome(box, ".claude/.credentials.json") {

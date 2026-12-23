@@ -511,8 +511,14 @@ type Given struct {
 	// its command ([LaunchRecord.SignInID]). READ WITH THEM: named as the
 	// request was built, a credential replaced during the launch's waits would
 	// leave the job on record under the one before it. [NoSignIn] is a run
-	// nothing signs in, whose box is seeded with no login and keeps none.
+	// none of the entry's signs in.
 	SignInID string
+
+	// NoLogin is a run its entry's login ([Spec.CredentialFiles]) has no part
+	// in signing in, since its agent signs in itself, or nothing does: its box
+	// is seeded with none and keeps none. A harness may rank a login over the
+	// environment, and would send it to the agent's address.
+	NoLogin bool
 
 	// HomePaths is each variable the job is handed a path in its box under,
 	// to that path relative to the box's home: a file a CLI is pointed at by
@@ -522,16 +528,10 @@ type Given struct {
 	HomePaths map[string]string
 }
 
-// NoSignIn is the [Given.SignInID] of a run nothing signs in: its agent's own
-// sign-in resolved to nothing, and its entry's is not used in its place. How the
-// run ends says nothing of any sign-in of the entry's.
+// NoSignIn is the [Given.SignInID] of a run no sign-in of its entry's signs in:
+// its agent signs in itself, or would and what it does so by resolved to nothing.
+// How the run ends says nothing of any sign-in of the entry's.
 const NoSignIn = "none"
-
-// loginHolder is a box seeded with a login ([Spec.CredentialFiles]), which
-// DropLogin takes out of it, what a job refreshed of it written back first.
-type loginHolder interface {
-	DropLogin(ctx context.Context) error
-}
 
 // AskBrief is what a run is told of asking a person ([LaunchRequest.Ask]). The
 // ENGINE composes it, because the tools and the names are the seat's and the
@@ -1250,8 +1250,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	}
 	req.given.MCPServers = withServers(req.given.MCPServers, servers)
 	req.Spec.Env = req.given.Env
-	if req.given.SignInID == NoSignIn {
-		// A LOGIN SIGNS THE RUN IN AS SURELY AS A KEY DOES.
+	if req.given.NoLogin {
 		req.Spec.CredentialFiles, req.Spec.CredentialRules = nil, nil
 	}
 
@@ -1295,9 +1294,10 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// launch continues that turn's session (keptbox.go); else the turn's own
 	// previous box or a new one.
 	var (
-		box    Sandbox
-		runner Runner
-		reused bool
+		box     Sandbox
+		runner  Runner
+		reused  bool
+		dropped droppedLogin
 	)
 	defer c.launchTakes(req.Turn.TurnID)()
 	took := c.takeKept(ctx, m, req, opened)
@@ -1305,7 +1305,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	if took.box != nil {
 		box, runner = took.box, took.runner
 	} else {
-		box, runner, reused, err = c.acquire(ctx, m, req, opened.Prior)
+		box, runner, reused, dropped, err = c.acquire(ctx, m, req, opened.Prior)
 	}
 	if err != nil {
 		// The row is open and this launch is over. Every failure past this
@@ -1331,14 +1331,6 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// goes: a relaunch before here restores it again (boxrestore.go).
 	if took.sealed != nil {
 		c.releaseSealed(ctx, *took.sealed, executorkeep.BoxReleaseRestored)
-	}
-	// NOR THE LOGIN THE TURN'S PREVIOUS JOB LEFT IN THE BOX, before anything of
-	// this job's is written there; a kept box holds none ([Local.KeepBox]).
-	if holder, holds := box.(loginHolder); reused && holds && req.given.SignInID == NoSignIn {
-		if err = holder.DropLogin(ctx); err != nil {
-			c.abandon(ctx, m, req, fence, box.ID())
-			return LaunchResult{}, fmt.Errorf("sandbox: taking the last job's login out of the run's box: %w", err)
-		}
 	}
 	// THE JOB'S OWN CREDENTIAL, over whatever an earlier job of a kept box
 	// left there, before the job starts: a fresh box's setup ran without it,
@@ -1562,7 +1554,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// in it: the box holds them still, and the session it resumes their
 		// lines ([PriorBox.Handed]); and the tokens the refresh above wrote
 		// into it.
-		Handed: c.sealHanded(ctx, req, jobEnv, opened.Prior, reused, renewed),
+		Handed: c.sealHanded(ctx, req, jobEnv, opened.Prior, reused, renewed, dropped),
 		// AND WHICH BRIEF IT WAS HANDED, for the record its collection
 		// publishes beside whether its run did continue the session, with the
 		// launch's verdict on the session it did not.
@@ -1702,7 +1694,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 // fresh box exists: the attach overwrites the row's reference, so nothing
 // else would name it. Its own cell: a fallback onto a member with another
 // run_in moves the run. An unreattachable box is reclaimed, then replaced.
-func (c *Coordinator) acquire(ctx context.Context, m *Manager, req LaunchRequest, prior PriorBox) (_ Sandbox, _ Runner, _ bool, err error) {
+func (c *Coordinator) acquire(ctx context.Context, m *Manager, req LaunchRequest, prior PriorBox) (_ Sandbox, _ Runner, reused bool, _ droppedLogin, err error) {
 	defer origin.Stamp(&err)
 	if prior.SandboxID != "" && !prior.ReachableFrom(c.node) {
 		// ANOTHER NODE'S HOST: the seat moved since the previous job
@@ -1727,21 +1719,28 @@ func (c *Coordinator) acquire(ctx context.Context, m *Manager, req LaunchRequest
 		}
 		if prior.ContinuesIn(req.Spec, now) {
 			box, runner, reconnectErr := m.Reconnect(ctx, req.Spec.Placement, prior.SandboxID, req.Spec.Harness)
+			detail := "the turn's previous box could not be reattached"
 			if reconnectErr == nil {
-				return box, runner, true, nil
+				// THIS JOB'S SIGN-IN, NOT THE LAST ONE'S, before anything of this
+				// job's is written there. A box whose login could not be written
+				// back or put in is reclaimed, which tries the write-back again.
+				var dropped droppedLogin
+				if dropped, reconnectErr = c.settleLogin(ctx, req, prior, box); reconnectErr == nil {
+					return box, runner, true, dropped, nil
+				}
+				detail = "the login of the turn's previous box could not be settled for this job"
 			}
 			log.WarnContext(ctx, "sandbox_reuse_failed",
 				"turn_id", req.Turn.TurnID, "sandbox_id", prior.SandboxID, "error", reconnectErr.Error(),
-				"detail", "the turn's previous box could not be reattached; it is reclaimed "+
-					"and the job starts in a fresh one, from the pushed branch")
+				"detail", detail+"; it is reclaimed and the job starts in a fresh one, from the pushed branch")
 		}
 		c.reclaimPrior(ctx, m, req, prior)
 	}
 	box, runner, err := m.Acquire(ctx, req.Spec, req.given.Setup)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, false, droppedLogin{}, err
 	}
-	return box, runner, false, nil
+	return box, runner, false, droppedLogin{}, nil
 }
 
 // checkRepos refuses a launch whose repositories its row could not carry:
