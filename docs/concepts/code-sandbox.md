@@ -638,7 +638,7 @@ Link a harness's directory out of a box's home only if you would let the agent w
 - **Everything else** stays in the box.
 - **A file put in the place of a link** is replaced by the link at the next launch, which names it on the run's error stream. Once `~/.claude` lies in the home again, the launch removes `~/.crewlet/claude-home` and says so there too.
 - **A `.claude.json` that the linked directory holds as a file of its own** is read instead of the home's, and the run's error stream says so where the home's names MCP servers.
-- **The sign-in** stays the linked directory's (`.credentials.json`); one in `~/.crewlet/claude-home` is removed before each run. Where the company set a login file for the seat, the run says, on its error stream and in its session record (logged as `harness_launch_unchecked`), that it uses the sign-in kept there and not that login; it says nothing where a key, a token or a cloud in its environment or settings signs it in before any login file.
+- **The sign-in** stays the linked directory's (`.credentials.json`), also where the company set a login for the seat; one in `~/.crewlet/claude-home` is removed before each run.
 - **It needs Claude Code 2.1.144 or later**, and an older one is refused, naming it. A run whose release no longer takes the sign-in from there ends as not signed in and says so.
 
 A `~/.claude` that is a link the box cannot follow to a directory is refused, naming it, before anything is started or written there.
