@@ -15,6 +15,10 @@
 // person's Run is a request on the log, which the holder takes on its next
 // tick, so a press on any node runs on the one that holds the duty.
 //
+// That model also looks into the findings no rule can fix, beside the tick: the
+// holder asks which are due once a run ends, and every [LookEvery] (look.go,
+// ADR-3210).
+//
 // Each is due on the fleet's time (ADR-0203): a run's start and end are
 // stamped as fleettime Starts, and a step ages each group's last run, and
 // takes each slot, on one pinned reading held to fleettime.WindowClockErr
@@ -42,13 +46,13 @@
 // # Every step has a deadline
 //
 // The rule pass's reading ([ObserveFor]), the daily model pass
-// ([ModelPassFor]) and a report's summary ([SummaryFor]) each have one, and a
-// deep run's reads before its loop take [ObserveFor] while its loop takes its
-// own minutes. Every read and write of the log is the estate router's, bounded
-// a node at a time (internal/estate's ReadAttempt and writeAttempt). A step
-// past its deadline says so on its record: a rules run fails with the reason
-// on every class, a model pass's summary gives it, and a report is written
-// without its summary.
+// ([ModelPassFor]) and a report's summary ([SummaryFor]) each have one, and the
+// reads before a deep run's loop or a look's take [ObserveFor] while each loop
+// takes its own minutes. Every read and write of the log is the estate
+// router's, bounded a node at a time (internal/estate's ReadAttempt and
+// writeAttempt). A step past its deadline says so on its record: a rules run
+// fails with the reason on every class, a model pass's summary gives it, and a
+// report is written without its summary.
 //
 // # What it never does
 //
