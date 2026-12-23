@@ -102,7 +102,7 @@ func TestAWakeAboutWorkTheSeatNoLongerHoldsStartsNoTurn(t *testing.T) {
 	for _, ev := range drop {
 		evs = append(evs, ev)
 	}
-	got := staleWakes(t.Context(), tasks, time.Now(), "cy", evs)
+	got, _ := staleWakes(t.Context(), tasks, time.Now(), "cy", evs)
 	for name, ev := range keep {
 		if !slices.Contains(got, ev) {
 			t.Errorf("%s: the wake was dropped, want it to run", name)
@@ -121,12 +121,12 @@ func TestAWakeAboutWorkTheSeatNoLongerHoldsStartsNoTurn(t *testing.T) {
 
 	// A READ THAT FAILS, OR A WAKE THAT NAMES NO CHANGE, KEEPS THE WAKE.
 	unread := &staleTasks{err: errors.New("the estate did not answer")}
-	if got := staleWakes(t.Context(), unread, time.Now(), "cy", []*events.Event{drop["a finished item"]}); len(got) != 1 {
+	if got, _ := staleWakes(t.Context(), unread, time.Now(), "cy", []*events.Event{drop["a finished item"]}); len(got) != 1 {
 		t.Error("a wake whose item could not be read was dropped")
 	}
 	bare := workletWake("done", worklet.ReasonAssignee, worklet.ChangeStatus)
 	bare.Payload = nil
-	if got := staleWakes(t.Context(), tasks, time.Now(), "cy", []*events.Event{bare}); len(got) != 1 {
+	if got, _ := staleWakes(t.Context(), tasks, time.Now(), "cy", []*events.Event{bare}); len(got) != 1 {
 		t.Error("a wake with no committing position was dropped")
 	}
 }
@@ -250,7 +250,7 @@ func TestAWakeWhoseRelationEndedStartsNoTurn(t *testing.T) {
 			return inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true}
 		},
 		Ledgered: inbox.Ledgered,
-		StaleWakes: func(ctx context.Context, handle string, evs []*events.Event) []*events.Event {
+		StaleWakes: func(ctx context.Context, handle string, evs []*events.Event) (left, ends []*events.Event) {
 			return staleWakes(ctx, tasks, time.Now(), handle, evs)
 		},
 		Turn: func(context.Context, Request) (turn.Result, error) {
@@ -366,7 +366,7 @@ func TestAFlowNoticeWhoseItemLeftItsStateStartsNoTurn(t *testing.T) {
 		{"a hold behind a blocker", "blocked", worklet.FlowHeld, false, true},
 	} {
 		wake := flowNotice(t, reg, "op-"+c.item, c.item, c.state, 40)
-		got := staleWakes(t.Context(), tasks(c.live), time.Now(), "cto", []*events.Event{wake})
+		got, _ := staleWakes(t.Context(), tasks(c.live), time.Now(), "cto", []*events.Event{wake})
 		if moot := len(got) == 0; moot != c.moot {
 			t.Errorf("%s: the notice is moot %v, want %v", c.what, moot, c.moot)
 		}
