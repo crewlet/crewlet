@@ -779,7 +779,7 @@ So every member of an embedded cluster compares its number of messages with the 
 What this doesn't cover:
 
 - **The copy stays short.** Neither the broker nor the engine refills it. While the alarm stands, keep the member it names running, since it may hold the only whole copy.
-- **The whole copy down, the other two short.** They have nobody to compare with that holds more, so one of them leads, and what both lack reads as never written. Bring the whole member back first.
+- **The whole copy down, the other two short.** They have nobody to compare with that holds more, so one of them leads, and what both lack reads as never written. An alarm raised while the whole member was up stands, but a loss that happens while it's down raises none until it's back. Bring the whole member back first.
 - **A restart of all members at once.** If the short one is elected first, it can make a member that was stopped before the last writes as short as itself, before it hands the lead over. The member that was stopped last keeps everything and gets the lead. Restart one member at a time, and none while the alarm stands.
 - **An external cluster.** Its copies are its operator's, and nothing is compared.
 
