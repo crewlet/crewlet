@@ -152,7 +152,7 @@ test("an outcome is named in words, and a skip is never the needs-you amber", ()
   );
   expect(
     screen.getByText("skipped · missed").closest(".crewlet-tag")?.getAttribute("title"),
-  ).toMatch(/catchup window/);
+  ).toMatch(/too late to send/);
   // A RUN A PERSON ASKED FOR READS AS ONE, and as a run.
   const manual = screen.getByText("fired · run now").closest(".crewlet-tag");
   expect(manual?.getAttribute("title")).toMatch(/ran it now/);
