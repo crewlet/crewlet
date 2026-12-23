@@ -518,8 +518,9 @@ func (m *grantedHook) BoxWaited(granted bool, _ time.Duration) {
 		m.granted()
 	}
 }
-func (*grantedHook) BoxHeld(BoxRoom)    {}
-func (*grantedHook) BoxCorrected(int64) {}
+func (*grantedHook) BoxHeld(BoxRoom)         {}
+func (*grantedHook) PodWaited(time.Duration) {}
+func (*grantedHook) BoxCorrected(int64)      {}
 
 // A PERSON'S STOP ENDS A LAUNCH'S WAIT FOR ROOM with no room coming: the launch
 // returns as stopped and leaves the line, so the one behind it that fits gets in.
