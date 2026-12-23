@@ -278,17 +278,17 @@ func TestNothingAnEntrySignsInByIsLeftBesideAnAgentsOwn(t *testing.T) {
 	}
 }
 
-// WHAT COUNTS AS AN AGENT'S ADDRESS OR SIGN-IN: a cloud's region or endpoint, set
-// for its own tools, only where that cloud is on; a provider's own key; and, on a
-// harness of many providers, an absent key for the model's provider alone, and one two
-// of them share only where the agent sets an address it serves. Mutations, each red:
-// count a region wherever it is set, or beside keys that only displace the entry's;
-// hold an AWS endpoint as a region, or as an address off its cloud; leave out the
+// WHAT COUNTS AS AN AGENT'S ADDRESS OR SIGN-IN: a cloud's region or endpoint, set for
+// its tools, only where that cloud is on; a provider's own key; and, on a harness of many
+// providers, an absent key for the model's provider alone, and one two of them share only
+// where the agent sets an address it serves. Mutations, each red: count a region wherever
+// it is set, or beside keys that only displace the entry's; hold an AWS endpoint as a
+// region, or as an address off its cloud; leave out the file an AWS profile is in, or the
 // region's own address, set it on the agent's sign-in, or take one the entry sets for
 // another service; judge an absent key whatever the model's provider; leave the login's
-// switch beside a key; take a shared key wherever a route of it is the agent's; count
-// an off switch, one whose keys are absent, or a header beside an absent key; let keys
-// displace a header where the entry skips signing; record a run as the entry's whose key was taken.
+// switch beside a key; take a shared key wherever a route of it is the agent's; count an
+// off switch, one whose keys are absent, or a header beside an absent key; let keys displace
+// a header where the entry skips signing; record a run as the entry's whose key was taken.
 func TestWhatCountsAsAnAgentsOwnSignIn(t *testing.T) {
 	t.Parallel()
 	bedrock := map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_BEARER_TOKEN_BEDROCK": "company-key"}
@@ -300,6 +300,7 @@ func TestWhatCountsAsAnAgentsOwnSignIn(t *testing.T) {
 		"ANTHROPIC_CUSTOM_HEADERS": "x-gateway: company", "AWS_ACCESS_KEY_ID": "company-id", "AWS_SECRET_ACCESS_KEY": "company-secret"}
 	regional := map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "eu-west-1", "AWS_BEARER_TOKEN_BEDROCK": "company-key"}
 	endpoint := map[string]string{"AWS_ENDPOINT_URL": agentURL, "AWS_ACCESS_KEY_ID": "agents-id", "AWS_SECRET_ACCESS_KEY": "agents-secret"}
+	awsFile := map[string]string{"AWS_CONFIG_FILE": "/home/agent/aws"}
 	openai := map[string]string{"HERMES_INFERENCE_PROVIDER": "openai-api", "OPENAI_API_KEY": "company-key",
 		"OPENROUTER_API_KEY": "company-router"}
 	for name, tc := range map[string]struct {
@@ -383,6 +384,10 @@ func TestWhatCountsAsAnAgentsOwnSignIn(t *testing.T) {
 		"an AWS configuration file for its tools": {harness: "claude-code", entry: regional, auth: harness.Auth{Mode: harness.AuthEnv},
 			values: map[string]string{"AWS_CONFIG_FILE": "/home/agent/aws", "AWS_REGION": "cn-north-1"}, entrys: true, login: true,
 			want: map[string]string{"AWS_ENDPOINT_URL_BEDROCK": "https://bedrock.cn-north-1.amazonaws.com.cn"}},
+		"an AWS credentials file for its tools": {harness: "claude-code", entry: regional, auth: harness.Auth{Mode: harness.AuthEnv},
+			values: map[string]string{"AWS_SHARED_CREDENTIALS_FILE": "/home/agent/aws"}, entrys: true, login: true,
+			want: map[string]string{"AWS_BEARER_TOKEN_BEDROCK": "company-key",
+				"AWS_ENDPOINT_URL_BEDROCK": "https://bedrock.eu-west-1.amazonaws.com"}},
 		"an AWS endpoint beside the entry's": {harness: "claude-code", auth: harness.Auth{Mode: harness.AuthEnv},
 			entry: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_BEARER_TOKEN_BEDROCK": "company-key",
 				"AWS_ENDPOINT_URL": entryURL}, values: endpoint, entrys: true, login: true,
@@ -429,6 +434,22 @@ func TestWhatCountsAsAnAgentsOwnSignIn(t *testing.T) {
 		"an AWS endpoint, and its own token that may be absent": {harness: "pi", model: "amazon-bedrock/some-model", entry: bearer,
 			values: map[string]string{"AWS_ENDPOINT_URL": agentURL}, mayBeAbsent: []string{"AWS_BEARER_TOKEN_BEDROCK"},
 			unsigned: true, want: map[string]string{"AWS_ENDPOINT_URL": agentURL}, gone: []string{"AWS_BEARER_TOKEN_BEDROCK"}},
+		"an AWS configuration file, and its own token that may be absent": {harness: "pi", model: "amazon-bedrock/some-model", entry: bearer,
+			values: awsFile, mayBeAbsent: []string{"AWS_BEARER_TOKEN_BEDROCK"}, unsigned: true, want: awsFile,
+			gone: []string{"AWS_BEARER_TOKEN_BEDROCK"}},
+		"that file and token on OpenCode": {harness: "opencode", model: "amazon-bedrock/some-model", entry: bearer,
+			values: awsFile, mayBeAbsent: []string{"AWS_BEARER_TOKEN_BEDROCK"}, unsigned: true, want: awsFile,
+			gone: []string{"AWS_BEARER_TOKEN_BEDROCK"}},
+		"that file and token on Hermes": {harness: "hermes", values: awsFile, mayBeAbsent: []string{"AWS_BEARER_TOKEN_BEDROCK"},
+			entry:    map[string]string{"HERMES_INFERENCE_PROVIDER": "bedrock", "AWS_BEARER_TOKEN_BEDROCK": "company-key"},
+			unsigned: true, want: awsFile, gone: []string{"AWS_BEARER_TOKEN_BEDROCK"}},
+		"a profile by its other name on Hermes, and that token": {harness: "hermes", unsigned: true,
+			entry:  map[string]string{"HERMES_INFERENCE_PROVIDER": "bedrock", "AWS_BEARER_TOKEN_BEDROCK": "company-key"},
+			values: map[string]string{"AWS_DEFAULT_PROFILE": "agent"}, mayBeAbsent: []string{"AWS_BEARER_TOKEN_BEDROCK"},
+			gone: []string{"AWS_BEARER_TOKEN_BEDROCK"}},
+		"that file off that cloud": {harness: "pi", model: "openai/some-model", entry: map[string]string{"OPENAI_API_KEY": "company-key"},
+			values: awsFile, mayBeAbsent: []string{"AWS_BEARER_TOKEN_BEDROCK"}, entrys: true, login: true,
+			want: map[string]string{"OPENAI_API_KEY": "company-key"}},
 		"an AWS endpoint alone": {harness: "claude-code", entry: bedrock, auth: harness.Auth{Mode: harness.AuthEnv},
 			values: map[string]string{"AWS_ENDPOINT_URL": agentURL}, entrys: true, login: true, want: bedrock},
 		"an AWS endpoint and keys for its tools, off that cloud": {harness: "claude-code", values: endpoint, entrys: true, login: true},

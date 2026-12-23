@@ -662,11 +662,12 @@ func (Pi) Output(paths Paths) Output {
 
 // piRouting is every variable 1.6.0's provider modules, and the cloud SDKs they
 // call, read where a model's calls go from: Azure's address or resource name, a
-// cloud's region, profile, configuration file or project, the SDKs' endpoints for
-// Bedrock and Vertex, a Cloudflare account and gateway, Kimi's sign-in host, a llama.cpp server. Any
-// credential-named variable signs a run in (env_sign_in). No other provider's
-// address moves by one: with no network, ANTHROPIC_BASE_URL, OPENAI_BASE_URL and
-// OPENROUTER_BASE_URL at a stand-in, its models still dialled their own hosts.
+// cloud's region, project or profile and its file, the SDKs' endpoints for Bedrock
+// and Vertex, a Cloudflare account and gateway, Kimi's sign-in host, a llama.cpp
+// server. Any credential-named variable signs a run in (env_sign_in). No other
+// provider's address moves by one: with no network, ANTHROPIC_BASE_URL,
+// OPENAI_BASE_URL and OPENROUTER_BASE_URL at a stand-in, its models still dialled
+// their own hosts.
 var piRouting = routes(roleEndpoint,
 	"AWS_CONFIG_FILE", "AWS_DEFAULT_REGION", "AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
 	"AWS_PROFILE", "AWS_REGION", "AZURE_OPENAI_BASE_URL", "AZURE_OPENAI_RESOURCE_NAME",
