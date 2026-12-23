@@ -58,7 +58,8 @@ func LogOf(reads LogReads, writes LogWrites, now func() time.Time) Log {
 func RecordFor(ctx context.Context, reads LogReads, writes LogWrites, by iam.Actor, t advisor.Transition,
 	now time.Time) error {
 
-	return advisorLog{reads: reads, writes: writes, now: func() time.Time { return now }, by: by}.record(ctx, t, now)
+	_, err := advisorLog{reads: reads, writes: writes, now: func() time.Time { return now }, by: by}.record(ctx, t, now)
+	return err
 }
 
 type advisorLog struct {
@@ -162,84 +163,81 @@ func (l advisorLog) Unowned(ctx context.Context) ([]Unowned, error) {
 }
 
 // Record publishes t. A key another writer moved since the run read it, one
-// held quiet by a dismissal, and one a peer opened first are left for the
-// next run, which reads them as they now are.
+// held quiet by a dismissal, one a peer opened first and one the log holds no
+// more are left for the next run, which reads them as they now are: so is one
+// an earlier attempt of the same step moved.
 func (l advisorLog) Record(ctx context.Context, t advisor.Transition, now time.Time) error {
-	err := l.record(ctx, t, now)
+	err := taken(l.record(ctx, t, now))
 	if errors.Is(err, advisordomain.ErrStaleVersion) || errors.Is(err, advisordomain.ErrHeld) ||
-		errors.Is(err, advisordomain.ErrExists) {
+		errors.Is(err, advisordomain.ErrExists) || errors.Is(err, advisordomain.ErrNotFound) {
 		return nil
 	}
 	return err
 }
 
-func (l advisorLog) record(ctx context.Context, t advisor.Transition, now time.Time) error {
+func (l advisorLog) record(ctx context.Context, t advisor.Transition, now time.Time) (statelog.Result, error) {
+	none := statelog.Result{}
 	switch t.Step {
 	case advisor.StepOpen:
 		o := *t.Observed
 		key, held, err := l.reads.Key(ctx, o.Key(), fresh)
 		if err != nil {
-			return err
+			return none, err
 		}
 		if held {
 			o.Finding = advisor.WithoutIneffective(o.Finding, key.Ineffective)
 		}
 		body, err := json.Marshal(o)
 		if err != nil {
-			return err
+			return none, err
 		}
 		f := o.Finding
-		_, err = l.writes.Open(ctx, l.call("advisor_open"), advisordomain.Opening{
+		return l.writes.Open(ctx, l.call("advisor_open"), advisordomain.Opening{
 			Episode: advisordomain.EpisodeID(o.Key(), now), Key: o.Key(), Class: string(f.Class),
 			Source: sourceOf(f), Actor: advisordomain.Actor(f.Actor), Area: string(f.Area),
 			Severity: advisordomain.Severity(f.Severity), SubjectKind: string(f.Subject.Kind),
 			SubjectID: advisor.SubjectID(f.Subject), Revision: 1,
 			VerdictDigest: advisor.VerdictDigest(f), FixDigest: advisor.FixDigest(f.Fix), Body: body,
 		}, advisordomain.NoIfMatch)
-		return err
 	case advisor.StepRevise:
 		o, s := *t.Observed, t.Stored
 		body, moved, err := bodyAndMoved(o, t.Moved)
 		if err != nil {
-			return err
+			return none, err
 		}
-		_, err = l.writes.Revise(ctx, l.call("advisor_revise"), o.Key(), advisordomain.Revision{
+		return l.writes.Revise(ctx, l.call("advisor_revise"), o.Key(), advisordomain.Revision{
 			Episode: s.ID, Revision: s.Revision + 1, Severity: advisordomain.Severity(o.Finding.Severity),
 			VerdictDigest: advisor.VerdictDigest(o.Finding), FixDigest: advisor.FixDigest(o.Finding.Fix),
 			Body: body, Moved: moved,
 		}, s.Version)
-		return err
 	case advisor.StepRefresh:
 		o, s := *t.Observed, t.Stored
 		body, err := json.Marshal(o)
 		if err != nil {
-			return err
+			return none, err
 		}
-		_, err = l.writes.Refresh(ctx, l.call("advisor_refresh"), o.Key(), advisordomain.Refresh{
+		return l.writes.Refresh(ctx, l.call("advisor_refresh"), o.Key(), advisordomain.Refresh{
 			Episode: s.ID, Revision: s.Revision, Body: body}, s.Version)
-		return err
 	case advisor.StepClose:
 		s := t.Stored
 		_, moved, err := bodyAndMoved(s.Observation, t.Moved)
 		if err != nil {
-			return err
+			return none, err
 		}
-		_, err = l.writes.Move(ctx, l.call("advisor_close"), s.Observation.Key(), advisordomain.Move{
+		return l.writes.Move(ctx, l.call("advisor_close"), s.Observation.Key(), advisordomain.Move{
 			Episode: s.ID, Event: advisordomain.EventClosed, State: advisordomain.State(t.State),
 			Reason: advisordomain.CloseReason(t.Reason), Moved: moved}, s.Version)
-		return err
 	case advisor.StepIneffective:
 		s := t.Stored
 		_, moved, err := bodyAndMoved(s.Observation, t.Moved)
 		if err != nil {
-			return err
+			return none, err
 		}
-		_, err = l.writes.Move(ctx, l.call("advisor_ineffective"), s.Observation.Key(), advisordomain.Move{
+		return l.writes.Move(ctx, l.call("advisor_ineffective"), s.Observation.Key(), advisordomain.Move{
 			Episode: s.ID, Event: advisordomain.EventIneffective, State: advisordomain.StateOpen,
 			FixDigest: s.AppliedFix, Moved: moved}, s.Version)
-		return err
 	}
-	return fmt.Errorf("duty: %q is not a step the log records", t.Step)
+	return none, fmt.Errorf("duty: %q is not a step the log records", t.Step)
 }
 
 // bodyAndMoved is o and moved as the log keeps them.
@@ -391,8 +389,8 @@ func (l advisorLog) WriteReport(ctx context.Context, r advisor.Report) error {
 // whose verdict moved since the pass read it, or that closed, is left for the
 // next pass to explain as it then is.
 func (l advisorLog) Explain(ctx context.Context, e advisor.Explained) error {
-	_, err := l.writes.Explain(ctx, l.call("advisor_explain"), e.Key,
-		advisordomain.Explanation{Episode: e.ID, VerdictDigest: e.VerdictDigest, Text: e.Text})
+	err := taken(l.writes.Explain(ctx, l.call("advisor_explain"), e.Key,
+		advisordomain.Explanation{Episode: e.ID, VerdictDigest: e.VerdictDigest, Text: e.Text}))
 	if errors.Is(err, advisordomain.ErrStaleVersion) || errors.Is(err, advisordomain.ErrNotFound) {
 		return nil
 	}

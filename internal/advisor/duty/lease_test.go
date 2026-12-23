@@ -25,19 +25,20 @@ type slowPass struct {
 	mu           sync.Mutex
 	began, ended int
 	stopped      bool
+	// over is told passTakes after a pass begins, on the bubble's clock.
+	over func() <-chan time.Time
 }
 
 const passTakes = 8 * time.Minute
 
 func (*slowPass) Assigned() bool { return true }
 
-//fixedwait:bubble
 func (m *slowPass) Run(ctx context.Context, _ time.Time, _, _ []advisor.Stored) (duty.ModelRun, error) {
 	m.mu.Lock()
 	m.began++
 	m.mu.Unlock()
 	select {
-	case <-time.After(passTakes):
+	case <-m.over():
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		m.ended++
@@ -72,7 +73,8 @@ func beforeThePass(ctx context.Context, t *testing.T, claim func(context.Context
 	l := &fakeLog{clock: wall{}, live: []advisor.Stored{unanswered("f", advisor.SeverityBlocks, midnight, 0)},
 		runs: []duty.Run{{ID: "yesterday", StartedAt: fleettime.StoredStarted(midnight.Add(-12 * time.Hour)),
 			Scopes: []duty.ScopeRun{{Scope: string(advisor.GroupModel), Status: duty.ScopeDone}}}}}
-	p, m := &fakeLook{release: make(chan struct{}), gave: make(chan struct{})}, &slowPass{}
+	p := &fakeLook{release: make(chan struct{}), gave: make(chan struct{})}
+	m := &slowPass{over: func() <-chan time.Time { return time.After(passTakes) }}
 	d := newDuty(l, &fakeReader{signature: "r1", observed: []advisor.Observation{l.live[0].Observation}}, nil, &clock{})
 	d.Now, d.Fleet, d.Model, d.Look, d.Claim = wall{}.Now, fleettime.New(wall{}.Now, nil), m, p, claim
 	time.Sleep(duty.ModelPassHour*time.Hour - 5*time.Minute)

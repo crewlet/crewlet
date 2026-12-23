@@ -297,7 +297,9 @@ func runSummary(row advisordomain.RunRow) (*AdvisorRunSummary, error) {
 		out.Resolved += s.Resolved
 		switch s.Status {
 		case advisordomain.ClassDone:
-			out.ClassesRun++
+			if !duty.MarksAPass(s.Class) {
+				out.ClassesRun++
+			}
 		case advisordomain.ClassUnread:
 			if _, word, ok := strings.Cut(s.Class, "/"); ok && !slices.Contains(out.Unread, word) {
 				out.Unread = append(out.Unread, word)
